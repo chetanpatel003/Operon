@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Operon Quick Panel</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent;
+    overflow: hidden;
+    font-family: "Segoe UI", sans-serif;
+    -webkit-user-select: none; user-select: none;
+  }
+  #panel { position: relative; width: 100%; height: 100%; }
+
+  /* Collapsed state: just the glowing logo, centered — same fluid-glow
+     technique as the main app's brand mark (two blurred, independently
+     drifting radial gradients), self-contained here since this page
+     doesn't load style.css. */
+  #orb {
+    position: absolute;
+    top: 50%; left: 50%;
+    width: 60px; height: 60px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.35s ease;
+    -webkit-app-region: drag;
+  }
+  body.collapsed #orb { opacity: 1; pointer-events: auto; }
+  #orb img { position: relative; z-index: 2; width: 100%; height: 100%; display: block; }
+  #orb::before, #orb::after {
+    content: "";
+    position: absolute;
+    inset: -55%;
+    border-radius: 50%;
+    filter: blur(7px);
+    mix-blend-mode: screen;
+    pointer-events: none;
+  }
+  #orb::before {
+    background: radial-gradient(circle at 50% 50%, rgba(31, 227, 161, 0.65), rgba(31, 227, 161, 0) 68%);
+    animation: fluid-glow-a 7s ease-in-out infinite;
+  }
+  #orb::after {
+    background: radial-gradient(circle at 50% 50%, rgba(124, 255, 206, 0.55), rgba(124, 255, 206, 0) 68%);
+    animation: fluid-glow-b 9s ease-in-out infinite;
+  }
+  @keyframes fluid-glow-a {
+    0%, 100% { transform: translate(0,0) scale(1); }
+    33% { transform: translate(3%, -4%) scale(1.08); }
+    66% { transform: translate(-4%, 3%) scale(0.95); }
+  }
+  @keyframes fluid-glow-b {
+    0%, 100% { transform: translate(0,0) scale(1); }
+    40% { transform: translate(-3%, 4%) scale(1.05); }
+    75% { transform: translate(4%, -3%) scale(0.96); }
+  }
+
+  /* Expanded state: the actual mini-panel card. Margin around it (via
+     inset) gives its box-shadow room to fade out before the window's hard
+     edge, same reasoning as the overlay bar. */
+  #card {
+    position: absolute;
+    inset: 20px;
+    border-radius: 18px;
+    background: rgba(9, 13, 12, 0.94);
+    border: 1px solid rgba(31, 227, 161, 0.22);
+    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.4);
+    backdrop-filter: blur(14px);
+    display: flex;
+    flex-direction: column;
+    padding: 16px;
+    gap: 10px;
+    opacity: 0;
+    transform: scale(0.94);
+    pointer-events: none;
+    transition: opacity 0.3s cubic-bezier(0.34, 1.2, 0.64, 1), transform 0.3s cubic-bezier(0.34, 1.2, 0.64, 1);
+  }
+  body.expanded #card { opacity: 1; transform: scale(1); pointer-events: auto; }
+
+  #cardHead { display: flex; align-items: center; gap: 8px; -webkit-app-region: drag; }
+  #cardHead .mark { width: 18px; height: 18px; flex-shrink: 0; }
+  #cardHead .mark img { width: 100%; height: 100%; display: block; }
+  #cardTitle { font-size: 12px; font-weight: 600; color: #e8faf1; letter-spacing: 0.03em; text-transform: uppercase; }
+  #closeBtn {
+    margin-left: auto; -webkit-app-region: no-drag;
+    width: 22px; height: 22px; border-radius: 6px; border: none;
+    background: transparent; color: #6b8a80; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #closeBtn:hover { background: rgba(255, 255, 255, 0.08); color: #e8faf1; }
+  #closeBtn svg { width: 13px; height: 13px; }
+
+  #composerRow { display: flex; gap: 8px; -webkit-app-region: no-drag; }
+  #qpInput {
+    flex: 1; min-width: 0; background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px;
+    color: #e8faf1; font-size: 13px; padding: 9px 11px; font-family: inherit;
+    resize: none; height: 38px;
+  }
+  #qpInput:focus { outline: none; border-color: rgba(31, 227, 161, 0.5); }
+  #qpSend {
+    flex-shrink: 0; width: 38px; height: 38px; border-radius: 10px; border: none;
+    background: #1fe3a1; color: #06110d; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #qpSend:hover { background: #37f0b4; }
+  #qpSend:disabled { opacity: 0.5; cursor: default; }
+  #qpSend svg { width: 15px; height: 15px; }
+
+  #controlsRow { display: flex; gap: 6px; -webkit-app-region: no-drag; }
+  #qpMic {
+    flex-shrink: 0; width: 38px; height: 38px; border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.05);
+    color: #e8faf1; cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  #qpMic svg { width: 15px; height: 15px; }
+  #qpMic.active { background: rgba(31, 227, 161, 0.18); border-color: rgba(31, 227, 161, 0.4); color: #7cffce; }
+  #qpTool, #qpModel {
+    flex: 1; min-width: 0; background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px;
+    color: #cfe9df; font-size: 11px; padding: 0 6px; height: 38px;
+  }
+  #qpModel:disabled { opacity: 0.5; }
+
+  #answerArea {
+    flex: 1; min-height: 0; overflow-y: auto;
+    font-size: 12.5px; line-height: 1.5; color: #cfe9df;
+    -webkit-app-region: no-drag;
+  }
+  #qpStatus { font-size: 11px; color: #6b8a80; margin-bottom: 4px; min-height: 14px; }
+  #qpAnswerText { color: #e8faf1; white-space: pre-wrap; }
+  #qpAnswerText.error { color: #ff9d8a; }
+
+  #openFull {
+    -webkit-app-region: no-drag;
+    align-self: flex-start;
+    background: none; border: none; color: #7cffce; font-size: 11px;
+    cursor: pointer; padding: 0;
+  }
+  #openFull:hover { text-decoration: underline; }
+</style>
+</head>
+<body class="expanded">
+  <div id="panel">
+    <div id="orb"><img src="assets/logo-ring.png" alt="" /></div>
+    <div id="card">
+      <div id="cardHead">
+        <span class="mark"><img src="assets/logo-ring.png" alt="" /></span>
+        <span id="cardTitle">Operon</span>
+        <button id="closeBtn" title="Close (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div id="composerRow">
+        <textarea id="qpInput" placeholder="Ask Operon anything…"></textarea>
+        <button id="qpSend" title="Send"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button>
+      </div>
+      <div id="controlsRow">
+        <button id="qpMic" title="Start a conversation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg></button>
+        <select id="qpTool"><option value="">Auto</option></select>
+        <select id="qpModel" disabled><option value="">Auto</option></select>
+      </div>
+      <div id="answerArea">
+        <div id="qpStatus"></div>
+        <div id="qpAnswerText"></div>
+      </div>
+      <button id="openFull">Open Operon &rarr;</button>
+    </div>
+  </div>
+  <script src="quickpanel.js"></script>
+</body>
+</html>

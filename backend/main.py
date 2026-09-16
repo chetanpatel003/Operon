@@ -1,0 +1,1001 @@
+"""Operon backend — FastAPI server.
+
+Runs entirely on the local machine (default: http://127.0.0.1:7842). Serves
+the overlay UI (frontend/) and the router API. No Operon server, no
+telemetry, no data leaves this machine except the transcript + context of a
+query the user actually submits, sent directly to the AI provider they
+picked (or the router picked for them) using their own API key.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+import webbrowser
+
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+import json
+
+from . import account
+from . import app_credentials
+from . import auth_flow
+from . import capability_registry as registry
+from . import config
+from . import conversations
+from . import live as live_engine
+from . import logs
+from . import oauth_engine
+from . import router as router_engine
+from . import settings as app_settings
+from .clients import ModelClientError, get_client
+from .models import (
+    AppCredentialsRequest,
+    AuthLoginRequest,
+    AuthRegisterRequest,
+    ConversationSaveRequest,
+    KeySetRequest,
+    LiveTurnRequest,
+    OpenExternalRequest,
+    QueryRequest,
+    RouteDecision,
+    RoutingLogEntry,
+    StatusResponse,
+    VoiceSessionRequest,
+)
+from .oauth_registry import APP_REGISTRY, AUTH_PROVIDERS
+from .paths import data_dir, frontend_dir
+
+app = FastAPI(title="Operon Router")
+
+DEBUG_LOG_PATH = data_dir() / "click-debug.log"
+
+
+@app.post("/api/debug/log")
+def debug_log(body: dict) -> dict:
+    """Temporary diagnostic sink for the live-share stop/exit button
+    investigation — the frontend posts here on every click and on every
+    caught exception in that flow, so real user clicks can be inspected
+    after the fact instead of relying on synthetic-click automation, which
+    WebView2 filters differently from genuine input."""
+    data_dir().mkdir(parents=True, exist_ok=True)
+    line = f"{time.strftime('%H:%M:%S')} {json.dumps(body)}\n"
+    with open(DEBUG_LOG_PATH, "a", encoding="utf-8") as f:
+        f.write(line)
+    return {"ok": True}
+
+FRONTEND_DIR = frontend_dir()
+
+
+@app.middleware("http")
+async def _no_store_frontend(request, call_next):
+    """The desktop WebView2 caches http responses aggressively, so after a
+    rebuild the window can keep running the previous build's HTML/JS. Never
+    let the frontend be cached — always serve the freshly-installed files."""
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.endswith((".html", ".js", ".css", ".png", ".jpg", ".jpeg", ".svg", ".ttf", ".woff", ".woff2")):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
+
+@app.on_event("startup")
+async def _preload_voice_pipeline() -> None:
+    """Load the STT model and warm up a TTS engine in the background at
+    startup rather than lazily on the first voice turn — otherwise the
+    user's very first voice interaction eats several extra seconds of
+    one-time model-load cost on top of the actual response time."""
+    def _warm():
+        from .voice import stt as voice_stt
+        from .voice import tts as voice_tts
+
+        voice_stt._get_model()
+        voice_tts._ensure_worker()
+
+    threading.Thread(target=_warm, daemon=True).start()
+
+# Shared "what is Operon doing right now" state. The main window writes it as
+# the voice turn progresses (listening/thinking/speaking/idle); the separate
+# always-on-top overlay window (its own webview, no shared JS state) polls it
+# so the ambient bar shown while you work in another app reflects reality
+# instead of a canned animation.
+_voice_status_lock = threading.Lock()
+_voice_status: dict = {"state": "idle", "text": "Operon is listening and watching your screen"}
+
+
+@app.post("/api/voice/status")
+def set_voice_status(payload: dict) -> dict:
+    global _voice_status
+    with _voice_status_lock:
+        _voice_status = {
+            "state": str(payload.get("state", "idle")),
+            "text": str(payload.get("text", "")),
+        }
+    return {"ok": True}
+
+
+@app.get("/api/voice/status")
+def get_voice_status() -> dict:
+    with _voice_status_lock:
+        return dict(_voice_status)
+
+
+# One-shot signal that the OVERLAY window's "Stop sharing" button was
+# clicked, so the MAIN window (a separate webview — nothing shared directly)
+# can put its own pin button and widget back to the off state. Deliberately
+# a consumed-once trigger (same shape as the pre-existing _voice_trigger_pending
+# above) rather than a persistent "is float mode on" flag that both windows
+# poll and compare against their own local state: a level-compare version of
+# this raced against the main window's own optimistic UI update — polling
+# read the backend flag *before* the main window's own POST had landed,
+# saw a stale "off", and immediately reverted the widget it had just shown,
+# which is what "the pin just blinks" was.
+_float_stop_lock = threading.Lock()
+_float_stop_pending = False
+
+
+@app.post("/api/float-mode/stop")
+def request_float_stop() -> dict:
+    global _float_stop_pending
+    with _float_stop_lock:
+        _float_stop_pending = True
+    return {"ok": True}
+
+
+@app.get("/api/float-mode/stop")
+def check_float_stop() -> dict:
+    global _float_stop_pending
+    with _float_stop_lock:
+        pending, _float_stop_pending = _float_stop_pending, False
+    return {"stop_requested": pending}
+
+
+# --- Live screen-share ("Gemini Live") session control --------------------
+# Set when the session is being ended, so an in-progress mic recording in a
+# live turn breaks out immediately rather than waiting out its silence timer.
+_live_abort = threading.Event()
+
+
+@app.post("/api/live/start")
+def live_start() -> dict:
+    """User clicked the screen-share button: begin watching the screen (the
+    background keyframe capturer starts building change-detected context)."""
+    _live_abort.clear()
+    live_engine.session.start()
+    return {"ok": True}
+
+
+@app.post("/api/live/stop")
+def live_stop() -> dict:
+    """End the live session from anywhere (main window's close, or the
+    overlay's 'Stop sharing'). Stops the capturer, breaks any in-progress
+    recording, and raises the one-shot stop signal the main window polls so
+    its own UI winds the session down even when the overlay initiated it."""
+    global _float_stop_pending
+    _live_abort.set()
+    live_engine.session.stop()
+    with _float_stop_lock:
+        _float_stop_pending = True
+    return {"ok": True}
+
+
+@app.post("/api/conversation/stop")
+def conversation_stop() -> dict:
+    """Ends an ongoing voice-only conversation (no screen involved, so
+    unlike /api/live/stop this never touches live_engine.session — it just
+    breaks whatever mic recording is currently in progress)."""
+    _live_abort.set()
+    return {"ok": True}
+
+
+@app.post("/api/live/turn")
+async def live_turn(request: LiveTurnRequest):
+    """One turn of the live conversational loop: listen -> transcribe ->
+    grab the right screen context -> route to a vision model -> stream and
+    speak the answer. The frontend calls this in a loop while sharing; each
+    call is bounded (one utterance), which keeps cancellation clean."""
+    from .voice import audio as voice_audio
+    from .voice import stt as voice_stt
+    from .voice import tts as voice_tts
+
+    log_id = logs.new_id()
+    if request.share_screen and not live_engine.session.running:
+        live_engine.session.start()
+
+    async def event_stream():
+        _live_abort.clear()
+        yield _sse("listening", {})
+        recorded = await asyncio.to_thread(voice_audio.record_until_silence, _live_abort.is_set)
+        if _live_abort.is_set():
+            yield _sse("stopped", {})
+            return
+        if recorded.size == 0:
+            # No speech this window — the frontend just loops and listens
+            # again. This is the natural "waiting for you" idle state.
+            yield _sse("silence", {})
+            return
+
+        yield _sse("transcribing", {})
+        transcript = await asyncio.to_thread(voice_stt.transcribe, recorded)
+        if not transcript:
+            yield _sse("silence", {})
+            return
+
+        yield _sse("transcript", {"text": transcript})
+
+        if request.share_screen:
+            images, labels = await asyncio.to_thread(live_engine.session.context_for_query, transcript)
+            if images:
+                # Hand the ask-moment frame (always last) to the UI so it can
+                # attach it to the user's message in the chat.
+                yield _sse("screenshot", {"image_b64": images[-1]})
+        else:
+            images, labels = [], []
+
+        query_request = QueryRequest(
+            transcript=transcript,
+            context=request.context,
+            user_override_tool=request.user_override_tool,
+            user_override_model=request.user_override_model,
+            attached_images_b64=images or None,
+            image_labels=labels or None,
+        )
+        decision = await router_engine.route(query_request, fast=True)
+        voice_tts.stop_pending()
+        speaker = voice_tts.SentenceSpeaker()
+        async for event in _stream_answer(query_request, decision, log_id, speaker=speaker):
+            yield event
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+@app.get("/api/voice/voices")
+async def get_voice_voices() -> dict:
+    """List installed OS voices for the Settings picker, plus the
+    currently-selected one."""
+    from .voice import tts as voice_tts
+
+    voices = await asyncio.to_thread(voice_tts.list_voices)
+    current = app_settings.load()
+    return {"voices": voices, "selected": current["voice_id"], "rate": current["voice_rate"]}
+
+
+@app.post("/api/voice/test")
+async def test_voice() -> dict:
+    from .voice import tts as voice_tts
+
+    voice_tts.speak("Hi, I'm Operon. This is what I sound like.")
+    return {"ok": True}
+
+
+@app.post("/api/voice/voices/select")
+async def set_voice_voice(payload: dict) -> dict:
+    from .voice import tts as voice_tts
+
+    voice_id = str(payload.get("voice_id", ""))
+    rate = payload.get("rate")
+    update = {"voice_id": voice_id}
+    if isinstance(rate, (int, float)):
+        update["voice_rate"] = int(rate)
+    saved = app_settings.save(update)
+    voice_tts.set_voice(voice_id)
+    if "voice_rate" in update:
+        voice_tts.set_rate(update["voice_rate"])
+    return saved
+
+
+@app.get("/api/status", response_model=StatusResponse)
+async def get_status() -> StatusResponse:
+    connected = config.connected_providers()
+    connected["ollama"] = await registry.is_connected("ollama")
+    router_mode = "llm" if (connected.get("anthropic") or connected.get("openai") or connected.get("ollama")) else "rule_based"
+    return StatusResponse(connected_tools=connected, router_mode=router_mode)
+
+
+@app.get("/api/capabilities")
+async def get_capabilities() -> dict:
+    ollama_running, ollama_models = await registry.ollama_status()
+    out = {}
+    for name, profile in registry.TOOL_REGISTRY.items():
+        if name == "ollama":
+            connected = bool(ollama_models)
+        else:
+            connected = await registry.is_connected(name)
+        entry = {
+            "label": profile["label"],
+            "strengths": profile["strengths"],
+            "models": profile["models"],
+            "connected": connected,
+            "requires_key": profile["requires_key"],
+        }
+        if name == "ollama":
+            entry["server_running"] = ollama_running
+        out[name] = entry
+    return out
+
+
+# The webview inside the packaged desktop app doesn't send target="_blank"
+# links to the OS browser, so "Get a key" links call this endpoint instead,
+# which uses Python's webbrowser module to open the user's real default
+# browser. Restricted to an exact allowlist — this must never become a way
+# to open an arbitrary URL supplied by page content.
+ALLOWED_EXTERNAL_URLS = {
+    "https://aistudio.google.com/apikey",
+    "https://console.anthropic.com/settings/keys",
+    "https://platform.openai.com/api-keys",
+    "https://www.perplexity.ai/settings/api",
+    "https://console.mistral.ai/api-keys/",
+    "https://platform.deepseek.com/api_keys",
+    "https://ollama.com/download",
+    "https://ollama.com/search",
+    # Connect Apps / sign-in provider developer-app registration pages —
+    # same allowlist reasoning as the AI provider key pages above.
+    "https://console.cloud.google.com/apis/credentials",
+    "https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps/CreateApplicationBlade",
+    "https://api.slack.com/apps",
+    "https://www.notion.so/my-integrations",
+    "https://www.dropbox.com/developers/apps",
+    "https://app.box.com/developers/console",
+    "https://app.asana.com/0/my-apps",
+    "https://www.canva.com/developers/apps",
+    "https://developer.apple.com/account/resources/identifiers/list/serviceId",
+}
+
+
+@app.post("/api/open-external")
+def open_external(body: OpenExternalRequest) -> dict:
+    if body.url not in ALLOWED_EXTERNAL_URLS:
+        raise HTTPException(400, "URL not allowed")
+    opened = webbrowser.open(body.url)
+    return {"ok": opened}
+
+
+@app.post("/api/keys")
+def set_key(body: KeySetRequest) -> dict:
+    if not body.api_key.strip():
+        raise HTTPException(400, "API key cannot be empty")
+    config.set_key(body.provider, body.api_key.strip())
+    return {"ok": True}
+
+
+@app.delete("/api/keys/{provider}")
+def delete_key(provider: str) -> dict:
+    config.clear_key(provider)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Account — local email/password + "Sign in with Google/Apple". See
+# account.py and auth_flow.py for why this is all local, no Operon server.
+# ---------------------------------------------------------------------------
+
+
+def _current_user(authorization: str | None) -> dict | None:
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
+    return account.get_session_user(authorization.removeprefix("Bearer ").strip())
+
+
+@app.post("/api/auth/register")
+def auth_register(body: AuthRegisterRequest) -> dict:
+    try:
+        return account.register(body.email, body.password, body.display_name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/auth/login")
+def auth_login(body: AuthLoginRequest) -> dict:
+    try:
+        return account.login(body.email, body.password)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/auth/logout")
+def auth_logout(authorization: str | None = Header(None)) -> dict:
+    if authorization and authorization.startswith("Bearer "):
+        account.logout(authorization.removeprefix("Bearer ").strip())
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def auth_me(authorization: str | None = Header(None)) -> dict:
+    user = _current_user(authorization)
+    return {"user": user}
+
+
+@app.get("/api/auth/providers")
+def auth_providers() -> dict:
+    return {
+        pid: {"label": p.label, "configured": app_credentials.has_credentials(pid), "docs_url": p.docs_url}
+        for pid, p in AUTH_PROVIDERS.items()
+    }
+
+
+@app.post("/api/auth/providers/{provider_id}/credentials")
+def auth_set_credentials(provider_id: str, body: AppCredentialsRequest) -> dict:
+    if provider_id not in AUTH_PROVIDERS:
+        raise HTTPException(404, "unknown identity provider")
+    if not body.client_id.strip():
+        raise HTTPException(400, "Client ID cannot be empty")
+    app_credentials.set_credentials(
+        provider_id, body.client_id.strip(), body.client_secret,
+        body.apple_team_id, body.apple_key_id, body.apple_private_key,
+    )
+    return {"ok": True}
+
+
+@app.get("/api/auth/oauth/{provider_id}/start")
+def auth_oauth_start(provider_id: str) -> dict:
+    provider = AUTH_PROVIDERS.get(provider_id)
+    if not provider:
+        raise HTTPException(404, "unknown identity provider")
+    try:
+        url = oauth_engine.build_authorize_url("auth", provider_id, provider)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    webbrowser.open(url)
+    return {"opened": True}
+
+
+@app.get("/api/auth/oauth/{provider_id}/callback", response_class=HTMLResponse)
+async def auth_oauth_callback(provider_id: str, code: str = "", state: str = "", error: str = "") -> str:
+    provider = AUTH_PROVIDERS.get(provider_id)
+    if not provider:
+        return _oauth_landing_page("Unknown provider.", ok=False)
+    if error:
+        auth_flow.set_pending_error(error)
+        return _oauth_landing_page(f"{provider.label} sign-in was cancelled.", ok=False)
+    try:
+        tokens = await oauth_engine.exchange_code(provider, code, state)
+        await auth_flow.complete_sign_in(provider_id, tokens)
+    except Exception as e:  # noqa: BLE001 — shown to the user in the landing page + surfaced via /pending
+        return _oauth_landing_page(f"Sign-in failed: {e}", ok=False)
+    return _oauth_landing_page(f"Signed in with {provider.label}.", ok=True)
+
+
+@app.get("/api/auth/pending")
+def auth_pending() -> dict:
+    """The desktop app polls this right after opening the system browser for
+    a sign-in — one-shot, consumed on read, same pattern as the rest of
+    Operon's cross-window state sync."""
+    result = auth_flow.take_pending_result()
+    error = auth_flow.take_pending_error()
+    return {"session": result, "error": error}
+
+
+def _oauth_landing_page(message: str, ok: bool) -> str:
+    color = "#1fe3a1" if ok else "#ef4444"
+    return f"""<!doctype html><html><head><meta charset="utf-8">
+<title>Operon</title>
+<style>body{{background:#0a0d10;color:#e0e6ed;font-family:system-ui,sans-serif;
+display:flex;align-items:center;justify-content:center;height:100vh;margin:0}}
+.card{{text-align:center;padding:32px}}.dot{{width:10px;height:10px;border-radius:50%;
+background:{color};display:inline-block;margin-right:8px}}</style></head>
+<body><div class="card"><p><span class="dot"></span>{message}</p>
+<p style="color:#6b7a8d;font-size:13px">You can close this tab and return to Operon.</p>
+</div></body></html>"""
+
+
+# ---------------------------------------------------------------------------
+# App connections ("Connect Apps") — Google Workspace, Microsoft 365, Slack,
+# Notion, Dropbox, Box, Asana, Canva, Power BI, Teams. See oauth_registry.py.
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/apps")
+async def list_apps() -> dict:
+    out = {}
+    for pid, p in APP_REGISTRY.items():
+        connected = oauth_engine.is_connected("apps", pid)
+        out[pid] = {
+            "label": p.label,
+            "category": p.category,
+            "unlocks": p.unlocks,
+            "docs_url": p.docs_url,
+            "configured": app_credentials.has_credentials(pid),
+            "connected": connected,
+        }
+    return out
+
+
+@app.post("/api/apps/{provider_id}/credentials")
+def apps_set_credentials(provider_id: str, body: AppCredentialsRequest) -> dict:
+    if provider_id not in APP_REGISTRY:
+        raise HTTPException(404, "unknown app")
+    if not body.client_id.strip():
+        raise HTTPException(400, "Client ID cannot be empty")
+    app_credentials.set_credentials(provider_id, body.client_id.strip(), body.client_secret)
+    return {"ok": True}
+
+
+@app.delete("/api/apps/{provider_id}/credentials")
+def apps_clear_credentials(provider_id: str) -> dict:
+    app_credentials.clear_credentials(provider_id)
+    oauth_engine.clear_tokens("apps", provider_id)
+    return {"ok": True}
+
+
+@app.get("/api/apps/{provider_id}/connect")
+def apps_connect(provider_id: str) -> dict:
+    provider = APP_REGISTRY.get(provider_id)
+    if not provider:
+        raise HTTPException(404, "unknown app")
+    try:
+        url = oauth_engine.build_authorize_url("apps", provider_id, provider)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    webbrowser.open(url)
+    return {"opened": True}
+
+
+@app.get("/api/apps/{provider_id}/callback", response_class=HTMLResponse)
+async def apps_callback(provider_id: str, code: str = "", state: str = "", error: str = "") -> str:
+    provider = APP_REGISTRY.get(provider_id)
+    if not provider:
+        return _oauth_landing_page("Unknown app.", ok=False)
+    if error:
+        return _oauth_landing_page(f"Connecting {provider.label} was cancelled.", ok=False)
+    try:
+        await oauth_engine.exchange_code(provider, code, state)
+    except Exception as e:  # noqa: BLE001
+        return _oauth_landing_page(f"Couldn't connect {provider.label}: {e}", ok=False)
+    return _oauth_landing_page(f"{provider.label} connected.", ok=True)
+
+
+@app.post("/api/apps/{provider_id}/disconnect")
+def apps_disconnect(provider_id: str) -> dict:
+    oauth_engine.clear_tokens("apps", provider_id)
+    return {"ok": True}
+
+
+@app.post("/api/route")
+async def route_only(request: QueryRequest) -> dict:
+    """Dry-run the router: return the decision without calling any model."""
+    decision = await router_engine.route(request)
+    entry = RoutingLogEntry(
+        id=logs.new_id(),
+        timestamp=logs.now_iso(),
+        transcript=request.transcript,
+        context_types=[k for k, v in request.context.model_dump().items() if v],
+        decision=decision,
+        status="routed",
+    )
+    logs.append(entry)
+    return {"decision": decision.model_dump(), "log_id": entry.id}
+
+
+@app.post("/api/query")
+async def query(request: QueryRequest):
+    """Route the query, then stream the chosen model's response back as SSE."""
+    decision = await router_engine.route(request)
+    log_id = logs.new_id()
+    return StreamingResponse(_stream_answer(request, decision, log_id), media_type="text/event-stream")
+
+
+async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id: str, speaker=None):
+    """Shared by /api/query and /api/voice/session: route -> stream tokens
+    with quota-fallback -> log. If `speaker` (a voice.tts.SentenceSpeaker)
+    is given, completed sentences are also spoken aloud as they stream.
+    """
+    started = time.perf_counter()
+    yield _sse("route", decision.model_dump())
+
+    if request.dry_run:
+        entry = RoutingLogEntry(
+            id=log_id, timestamp=logs.now_iso(), transcript=request.transcript,
+            context_types=[k for k, v in request.context.model_dump().items() if v],
+            decision=decision, status="routed",
+        )
+        logs.append(entry)
+        yield _sse("done", {})
+        return
+
+    if decision.requested_tool_unavailable and decision.tool not in decision.connected_tools:
+        message = (
+            'Ollama has no models pulled yet. Run "ollama pull mistral" (or any model) in a terminal, then try again.'
+            if decision.tool == "ollama"
+            else "No API key configured for the selected tool. Add one in Settings."
+        )
+        entry = RoutingLogEntry(
+            id=log_id, timestamp=logs.now_iso(), transcript=request.transcript,
+            context_types=[k for k, v in request.context.model_dump().items() if v],
+            decision=decision, status="error", error=message,
+        )
+        logs.append(entry)
+        yield _sse("error", {"message": message})
+        return
+
+    if not decision.model:
+        label = registry.TOOL_REGISTRY.get(decision.tool, {}).get("label", decision.tool)
+        message = (
+            f"{label} has no model to run. If this is Ollama, pull one first — "
+            f"run \"ollama pull mistral\" (or any model) in a terminal, then try again."
+            if decision.tool == "ollama"
+            else f"{label} has no usable model configured."
+        )
+        entry = RoutingLogEntry(
+            id=log_id, timestamp=logs.now_iso(), transcript=request.transcript,
+            context_types=[k for k, v in request.context.model_dump().items() if v],
+            decision=decision, status="error", error=message,
+        )
+        logs.append(entry)
+        yield _sse("error", {"message": message})
+        return
+
+    messages = [{"role": "user", "content": _compose_prompt(request)}]
+    full_text = ""
+    current_tool = decision.tool
+    current_model = decision.model
+    tried: set[str] = set()
+    reset_estimates: dict[str, float] = {}  # tool -> retry_after_seconds
+    vision_unsupported: set[str] = set()  # tools whose current model rejected an image this turn
+    transient_retries = 0  # same-tool retries for a non-quota transient error (e.g. a 503), not a fallback
+    screen_caption: str | None = None  # filled in lazily, at most once, if a fallback tool needs it
+    screen_caption_tried = False
+
+    images: list[str] = []
+    if request.attached_images_b64:
+        # Live screen-share keyframes (already captured, possibly several).
+        images = [img for img in request.attached_images_b64 if img]
+    elif request.attached_image_b64:
+        images = [request.attached_image_b64]
+    elif decision.needs_image:
+        from . import screen
+
+        shot = await asyncio.to_thread(screen.capture_screenshot_b64)
+        if shot:
+            images = [shot]
+        yield _sse("notice", {"message": (
+            "Captured your current screen to answer this." if shot
+            else "Couldn't capture your screen — answering from the request text alone."
+        )})
+    elif router_engine.needs_screen_capture(request.transcript):
+        yield _sse("notice", {"message": (
+            "This needs to see your screen, but none of your connected tools support images "
+            "(Claude, GPT-4o, Gemini, or a vision-capable Ollama model can) — answering from text alone."
+        )})
+
+    while True:
+        tried.add(current_tool)
+        try:
+            client = get_client(current_tool)
+            tool_images = (
+                images
+                if current_tool in registry.VISION_CAPABLE_ORDER and current_tool not in vision_unsupported
+                else None
+            )
+            async for chunk in client.complete(model=current_model, messages=messages, images_b64=tool_images):
+                full_text += chunk
+                if speaker:
+                    speaker.push(chunk)
+                yield _sse("token", {"text": chunk})
+            if speaker:
+                speaker.flush()
+                # Wait for Operon to actually finish speaking before this
+                # turn is considered "done" — TTS runs on its own
+                # queue/thread, decoupled from this response, so without
+                # this the caller starts listening again while Operon is
+                # still talking, either picking up its own voice or just
+                # missing the user's actual reply.
+                #
+                # But don't just block on that: race it against the mic —
+                # if the user starts talking while Operon is still
+                # speaking, stop immediately instead of finishing the
+                # sentence out. The caller's next listen cycle (already
+                # running back-to-back in conversation mode) then picks up
+                # the rest of what they're saying, which is what makes
+                # this feel like a real interruption instead of "wait your
+                # turn." No dedicated echo cancellation is wired in, so
+                # audio.monitor_for_speech uses a higher, sustained-only
+                # threshold to avoid Operon's own voice (bleeding back
+                # through the mic without headphones) triggering this.
+                from .voice import audio as voice_audio
+                from .voice import tts as voice_tts
+
+                done_event = threading.Event()
+
+                def _wait_then_signal() -> None:
+                    voice_tts.wait_until_done()
+                    done_event.set()
+
+                wait_task = asyncio.create_task(asyncio.to_thread(_wait_then_signal))
+                monitor_task = asyncio.create_task(
+                    asyncio.to_thread(voice_audio.monitor_for_speech, done_event.is_set)
+                )
+                done, _pending = await asyncio.wait(
+                    {wait_task, monitor_task}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if monitor_task in done and monitor_task.result():
+                    await asyncio.to_thread(voice_tts.interrupt)
+                    await wait_task
+                else:
+                    await monitor_task
+            latency_ms = (time.perf_counter() - started) * 1000
+            final_decision = decision.model_copy(update={"tool": current_tool, "model": current_model})
+            entry = RoutingLogEntry(
+                id=log_id, timestamp=logs.now_iso(), transcript=request.transcript,
+                context_types=[k for k, v in request.context.model_dump().items() if v],
+                decision=final_decision, status="executed", latency_ms=latency_ms,
+            )
+            logs.append(entry)
+            yield _sse("done", {"full_text": full_text})
+            return
+        except ModelClientError as e:
+            if e.is_vision_unsupported and tool_images:
+                # Don't just drop the screenshot and answer blind — try to
+                # get a text description of it from another connected tool
+                # that CAN see images first, and fold that into the prompt.
+                # That's Operon doing its own screen-reading step so a
+                # text-only fallback model still has real context to work
+                # with, instead of nothing.
+                vision_unsupported.add(current_tool)
+                tried.discard(current_tool)  # let the retry-without-image attempt count fresh
+                if screen_caption is None and not screen_caption_tried:
+                    screen_caption_tried = True
+                    yield _sse("notice", {"message": "Reading your screen before answering…"})
+                    screen_caption = await _caption_screen_for_fallback(
+                        images, request.transcript, decision.connected_tools, exclude_tool=current_tool
+                    )
+                    if screen_caption:
+                        messages[0]["content"] += (
+                            "\n\n[What's visible on the user's screen, described for you since "
+                            f"you can't view images directly]\n{screen_caption}"
+                        )
+                base_message = str(e).split(": ", 1)[-1]
+                suffix = (
+                    " Answering using a description of your screen instead." if screen_caption
+                    else " Answering from your words alone."
+                )
+                yield _sse("notice", {"message": base_message + suffix})
+                continue
+
+            if e.is_retryable and not e.is_quota_error and transient_retries < 2:
+                # A transient provider-side blip (503 "overloaded") rather
+                # than real capacity exhaustion — worth a couple of quick
+                # retries on the SAME tool before downgrading to a
+                # potentially much weaker fallback tool, since the outage is
+                # often gone within a second or two.
+                transient_retries += 1
+                tried.discard(current_tool)
+                await asyncio.sleep(1.5 * transient_retries)
+                continue
+
+            if not e.is_retryable:
+                entry = RoutingLogEntry(
+                    id=log_id, timestamp=logs.now_iso(), transcript=request.transcript,
+                    context_types=[k for k, v in request.context.model_dump().items() if v],
+                    decision=decision, status="error", error=str(e),
+                )
+                logs.append(entry)
+                yield _sse("error", {"message": str(e)})
+                return
+
+            if e.retry_after_seconds is not None:
+                reset_estimates[current_tool] = e.retry_after_seconds
+
+            next_tool = registry.next_fallback(tried, decision.connected_tools)
+            current_label = registry.TOOL_REGISTRY[current_tool]["label"]
+            if next_tool is None:
+                message = (
+                    f"Out of capacity on {current_label}." if e.is_quota_error
+                    else f"{current_label} is temporarily unavailable."
+                )
+                if reset_estimates:
+                    soonest_tool = min(reset_estimates, key=reset_estimates.get)
+                    wait_str = _format_reset_time(reset_estimates[soonest_tool])
+                    message = (
+                        f"All connected AI tools are at capacity right now. Closest reset: "
+                        f"{registry.TOOL_REGISTRY[soonest_tool]['label']} around {wait_str}."
+                    )
+                elif not reset_estimates and e.is_quota_error:
+                    message = "All connected AI tools are at capacity right now. Please try again shortly."
+                entry = RoutingLogEntry(
+                    id=log_id, timestamp=logs.now_iso(), transcript=request.transcript,
+                    context_types=[k for k, v in request.context.model_dump().items() if v],
+                    decision=decision, status="error", error=message,
+                )
+                logs.append(entry)
+                yield _sse("error", {"message": message})
+                return
+
+            next_label = registry.TOOL_REGISTRY[next_tool]["label"]
+            why = "hit its rate limit" if e.is_quota_error else "was temporarily unavailable"
+            yield _sse("notice", {"message": f"{current_label} {why} — rerouting to {next_label}."})
+            current_tool = next_tool
+            current_model = registry.TOOL_REGISTRY[next_tool]["best_model"]
+            yield _sse("route", {**decision.model_dump(), "tool": current_tool, "model": current_model,
+                                  "source": "fallback", "reason": f"Rerouted after {current_label} {why}."})
+
+
+@app.post("/api/voice/session")
+async def voice_session(request: VoiceSessionRequest):
+    """Record from the mic (push-to-talk, silence-terminated), transcribe
+    locally, then run the exact same routing/streaming pipeline as a typed
+    query — plus speak the response aloud as it streams. No wake word, no
+    background listening: this only runs when explicitly triggered (hotkey
+    or the mic button).
+    """
+    from .voice import audio as voice_audio
+    from .voice import stt as voice_stt
+    from .voice import tts as voice_tts
+
+    log_id = logs.new_id()
+
+    async def event_stream():
+        yield _sse("listening", {})
+        recorded = await asyncio.to_thread(voice_audio.record_until_silence)
+        if recorded.size == 0:
+            yield _sse("error", {"message": "Didn't catch any speech — try again and speak right after the tone."})
+            return
+
+        yield _sse("transcribing", {})
+        transcript = await asyncio.to_thread(voice_stt.transcribe, recorded)
+        if not transcript:
+            yield _sse("error", {"message": "Couldn't make out any words in that — try again."})
+            return
+
+        yield _sse("transcript", {"text": transcript})
+
+        query_request = QueryRequest(
+            transcript=transcript,
+            context=request.context,
+            user_override_tool=request.user_override_tool,
+            user_override_model=request.user_override_model,
+            attached_image_b64=request.attached_image_b64,
+        )
+        decision = await router_engine.route(query_request, fast=True)
+        voice_tts.stop_pending()
+        speaker = voice_tts.SentenceSpeaker()
+        async for event in _stream_answer(query_request, decision, log_id, speaker=speaker):
+            yield event
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+@app.get("/api/conversations")
+def list_conversations() -> list[dict]:
+    return conversations.list_all()
+
+
+@app.post("/api/conversations")
+def create_conversation() -> dict:
+    return conversations.create()
+
+
+@app.get("/api/conversations/{conversation_id}")
+def get_conversation(conversation_id: str) -> dict:
+    doc = conversations.get(conversation_id)
+    if doc is None:
+        raise HTTPException(404, "Conversation not found")
+    return doc
+
+
+@app.put("/api/conversations/{conversation_id}")
+def save_conversation(conversation_id: str, body: ConversationSaveRequest) -> dict:
+    return conversations.save(
+        conversation_id,
+        [m.model_dump() for m in body.messages],
+        title=body.title,
+    )
+
+
+@app.delete("/api/conversations/{conversation_id}")
+def delete_conversation(conversation_id: str) -> dict:
+    conversations.delete(conversation_id)
+    return {"ok": True}
+
+
+async def _caption_screen_for_fallback(
+    images: list[str], transcript: str, connected_tools: list[str], exclude_tool: str
+) -> str | None:
+    """Called when the tool about to answer can't view images. Rather than
+    just dropping the screenshot and answering blind, ask whichever OTHER
+    connected vision-capable tool is available to describe it in words
+    first — Operon doing its own screen-reading step so a text-only tool
+    still gets real context instead of nothing. Only the most recent frame
+    is captioned (the "ask-moment" one), matching what the live overlay
+    already treats as the one that matters. Returns None if no other
+    vision-capable tool is connected to ask, or if the captioning call
+    itself fails (e.g. that tool is also out of quota) — the caller then
+    just answers blind, same as before this existed.
+    """
+    if not images:
+        return None
+    candidates = [t for t in registry.VISION_CAPABLE_ORDER if t != exclude_tool and t in connected_tools]
+    if not candidates:
+        return None
+    vision_tool = candidates[0]
+    try:
+        vision_model = (
+            await registry.ollama_vision_model() if vision_tool == "ollama"
+            else registry.TOOL_REGISTRY[vision_tool]["best_model"]
+        )
+        client = get_client(vision_tool)
+        caption_prompt = (
+            "Describe exactly what is visible on this screen in concrete, specific detail — "
+            "visible text, UI elements, what app or content is shown — so someone who cannot "
+            "see the image can still answer this question about it:\n" + transcript
+        )
+        caption = ""
+        async for chunk in client.complete(
+            model=vision_model,
+            messages=[{"role": "user", "content": caption_prompt}],
+            images_b64=[images[-1]],
+        ):
+            caption += chunk
+        return caption.strip() or None
+    except Exception:
+        return None
+
+
+def _compose_prompt(request: QueryRequest) -> str:
+    parts = []
+    labels = request.image_labels or []
+    if request.attached_images_b64 and labels:
+        # Live screen-share: tell the model these are screenshots of the
+        # user's screen and, when there's more than one, which is which and
+        # in what order — so "combine the sheet with the slide" resolves.
+        if len(labels) == 1:
+            parts.append(
+                "You are looking at a screenshot of the user's screen (labelled "
+                f"'{labels[0]}'). Answer their spoken request using what is visible on it."
+            )
+        else:
+            listing = "; ".join(f"image {i + 1} = {lbl}" for i, lbl in enumerate(labels))
+            parts.append(
+                "You are looking at several screenshots of the user's screen, in order "
+                f"({listing}). They may be from different apps or moments. Use whichever "
+                "are relevant to answer their spoken request, combining them if needed."
+            )
+    elif request.attached_images_b64 or request.attached_image_b64:
+        parts.append("You are looking at an image the user shared. Answer their request using it.")
+
+    parts.append(request.transcript)
+    ctx = request.context
+    if ctx.app:
+        parts.append(f"\n[Active app: {ctx.app}]")
+    if ctx.window_title:
+        parts.append(f"[Window: {ctx.window_title}]")
+    if ctx.pasted_text:
+        parts.append(f"\n[Pasted context]\n{ctx.pasted_text}")
+    if ctx.url:
+        parts.append(f"[Browser URL: {ctx.url}]")
+    return "\n".join(parts)
+
+
+def _format_reset_time(retry_after_seconds: float) -> str:
+    from datetime import datetime, timedelta
+
+    reset_at = datetime.now() + timedelta(seconds=retry_after_seconds)
+    return reset_at.strftime("%I:%M %p").lstrip("0")
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+@app.get("/api/logs")
+def get_logs(limit: int = 50) -> list[dict]:
+    return logs.read_recent(limit)
+
+
+@app.post("/api/logs/{log_id}/feedback")
+def set_feedback(log_id: str, feedback: str) -> dict:
+    # Simple append-only log: MVP just records a feedback event, no rewrite.
+    entry = RoutingLogEntry(
+        id=logs.new_id(), timestamp=logs.now_iso(), transcript=f"[feedback for {log_id}]",
+        decision=router_engine.RouteDecision(
+            tool="claude", model="-", reason="feedback event", source="fallback", connected_tools=[]
+        ),
+        status="routed", feedback=feedback if feedback in ("helpful", "not_helpful") else None,
+    )
+    logs.append(entry)
+    return {"ok": True}
+
+
+app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")

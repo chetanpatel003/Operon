@@ -1,0 +1,115 @@
+"""Shared data models for the Operon router engine."""
+
+from __future__ import annotations
+
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+ToolName = Literal["claude", "gpt4o", "perplexity", "gemini", "mistral", "deepseek", "ollama"]
+
+
+class AppContext(BaseModel):
+    app: Optional[str] = None
+    window_title: Optional[str] = None
+    pasted_text: Optional[str] = None
+    file_name: Optional[str] = None
+    url: Optional[str] = None
+
+
+class QueryRequest(BaseModel):
+    transcript: str
+    context: AppContext = Field(default_factory=AppContext)
+    user_override_tool: Optional[ToolName] = None
+    user_override_model: Optional[str] = None
+    dry_run: bool = False  # route only, do not call the model
+    attached_image_b64: Optional[str] = None  # user-attached image (the "+" picker), not a screen capture
+    # Several images together — live screen-share keyframes (Excel then
+    # PowerPoint, etc.). Takes precedence over attached_image_b64 for routing
+    # (any non-empty list means "this needs a vision-capable model").
+    attached_images_b64: Optional[list[str]] = None
+    image_labels: Optional[list[str]] = None  # human labels for each image ("2s ago: Excel", "now: PowerPoint")
+
+
+class VoiceSessionRequest(BaseModel):
+    context: AppContext = Field(default_factory=AppContext)
+    user_override_tool: Optional[ToolName] = None
+    user_override_model: Optional[str] = None
+    attached_image_b64: Optional[str] = None
+
+
+class LiveTurnRequest(BaseModel):
+    context: AppContext = Field(default_factory=AppContext)
+    user_override_tool: Optional[ToolName] = None
+    user_override_model: Optional[str] = None
+    # False for plain ongoing voice conversation (no screen capture at all);
+    # True for the screen-share live mode, which also grabs keyframe context.
+    share_screen: bool = False
+
+
+class RouteDecision(BaseModel):
+    tool: ToolName
+    model: str
+    reason: str
+    chain: Optional[list[ToolName]] = None
+    source: Literal["manual_override", "llm_router", "rule_based", "fallback"]
+    connected_tools: list[str] = Field(default_factory=list)
+    requested_tool_unavailable: Optional[str] = None
+    needs_image: bool = False
+
+
+class RoutingLogEntry(BaseModel):
+    id: str
+    timestamp: str
+    transcript: str
+    task_category: Optional[str] = None
+    context_types: list[str] = Field(default_factory=list)
+    decision: RouteDecision
+    status: Literal["routed", "executed", "error"] = "routed"
+    latency_ms: Optional[float] = None
+    error: Optional[str] = None
+    feedback: Optional[Literal["helpful", "not_helpful"]] = None
+
+
+class KeySetRequest(BaseModel):
+    provider: Literal["anthropic", "openai", "google", "perplexity", "azure_openai", "mistral", "deepseek"]
+    api_key: str
+
+
+class OpenExternalRequest(BaseModel):
+    url: str
+
+
+class AppCredentialsRequest(BaseModel):
+    client_id: str
+    client_secret: str | None = None
+    apple_team_id: str | None = None
+    apple_key_id: str | None = None
+    apple_private_key: str | None = None
+
+
+class AuthRegisterRequest(BaseModel):
+    email: str
+    password: str
+    display_name: str | None = None
+
+
+class AuthLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class StatusResponse(BaseModel):
+    connected_tools: dict[str, bool]
+    router_mode: Literal["llm", "rule_based"]
+
+
+class ConversationMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str
+    decision: Optional[dict[str, Any]] = None
+
+
+class ConversationSaveRequest(BaseModel):
+    messages: list[ConversationMessage]
+    title: Optional[str] = None

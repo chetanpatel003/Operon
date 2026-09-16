@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Operon</title>
+<link rel="stylesheet" href="style.css?v=20" />
+</head>
+<body>
+  <div id="app">
+    <!-- FLOATING WIDGET — shown bottom-right during / after a live screen-share -->
+    <div id="widgetBar" class="widget-bar" hidden>
+      <!-- LIVE view: while actively sharing the screen and listening -->
+      <div class="widget-live-view" id="widgetLiveView">
+        <div class="widget-row widget-row-main">
+          <span class="widget-ring"><img src="assets/logo-ring.png" alt="" /></span>
+          <span class="widget-title">Operon</span>
+          <span class="widget-live"><span class="dot"></span>Live</span>
+          <span class="widget-wave"><span></span><span></span><span></span><span></span><span></span></span>
+          <button id="widgetStop" class="widget-x" title="Stop sharing" aria-label="Stop sharing">
+            <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="widget-status" id="widgetStatus">Listening…</div>
+        <div class="widget-row widget-row-controls">
+          <select id="widgetTool" class="widget-select"></select>
+          <select id="widgetModel" class="widget-select"></select>
+        </div>
+      </div>
+      <!-- REVIEW view: after 'Stop sharing' — the exchange + the shared screen -->
+      <div class="widget-review-view" id="widgetReviewView">
+        <div class="widget-row widget-row-main">
+          <span class="widget-ring"><img src="assets/logo-ring.png" alt="" /></span>
+          <span class="widget-title">Operon</span>
+          <button id="widgetExit" class="widget-x" title="Back to Operon" aria-label="Back to Operon">
+            <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="widget-review-chat" id="widgetReviewChat"></div>
+        <div class="widget-review-shot" id="widgetReviewShot" hidden></div>
+        <div class="widget-row widget-row-composer">
+          <input id="widgetInput" type="text" placeholder="Reply or ask more…" />
+          <button id="widgetSend" class="widget-send" title="Send" aria-label="Send">
+            <svg viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <header class="titlebar">
+      <div class="titlebar-actions">
+        <button id="sidebarBtn" class="icon-btn" title="Chat history" aria-label="Chat history">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        </button>
+      </div>
+      <button id="brandHome" class="brand" title="Go to Operon home">
+        <span class="brand-mark"><img src="assets/logo-ring.png" alt="" class="brand-ring-img" /></span>
+        <img src="assets/wordmark.png" alt="Operon" class="name-wordmark-img" />
+      </button>
+      <div class="titlebar-actions">
+        <button id="activityBtn" class="icon-btn" title="Routing activity" aria-label="Routing activity">
+          <svg viewBox="0 0 24 24"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg>
+        </button>
+        <button id="settingsBtn" class="icon-btn" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="views">
+      <!-- CHAT VIEW -->
+      <section id="chatView" class="view view-active">
+        <div id="thread" class="thread">
+          <div id="emptyState" class="empty-state">
+            <div class="empty-mark"><span class="brand-mark big"><img src="assets/logo-ring.png" alt="" class="brand-ring-img" /></span></div>
+            <img src="assets/wordmark.png" alt="Operon" class="empty-wordmark-img" />
+            <div class="empty-tagline wordmark">One Intelligence. Million Possibilities.</div>
+            <h1>What would you like to get done?</h1>
+            <p class="muted">Describe the outcome. Operon picks the right connected AI tool and model.</p>
+            <div class="starter-chips" id="starterChips">
+              <button class="starter-chip">Explain what I'm looking at</button>
+              <button class="starter-chip">Research this company and its competitors</button>
+              <button class="starter-chip">Turn this into a concise client email</button>
+              <button class="starter-chip">Create a LinkedIn post from this</button>
+              <button class="starter-chip">Summarize this for an executive</button>
+              <button class="starter-chip">Help me understand this error</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer">
+          <div class="collapsible" id="composerChiprow">
+            <div class="collapsible-inner">
+              <div class="composer-chiprow">
+                <div class="attachment-chips" id="attachmentChips"></div>
+                <label class="chip chip-input">
+                  <span>Paste text</span>
+                  <input type="text" id="ctxPasted" placeholder="optional context…" />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="composer-main">
+            <input type="file" id="fileInput" multiple hidden
+              accept="image/*,.pdf,.txt,.md,.csv,.json,.py,.js,.ts,.jsx,.tsx,.html,.css,.log" />
+            <button id="contextToggle" class="pill-icon-btn" title="Attach files or images" aria-label="Attach files or images">
+              <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <textarea id="transcript" placeholder="What would you like to get done?" rows="1"></textarea>
+            <button id="tuneToggle" class="pill-icon-btn" title="Choose tool &amp; model" aria-label="Choose tool and model">
+              <svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+            </button>
+            <button id="micBtn" class="pill-icon-btn" title="Start a conversation with Operon (Ctrl+Shift+O)" aria-label="Start conversation">
+              <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
+            </button>
+            <button id="screenShareBtn" class="pill-icon-btn" title="Share your screen & talk to Operon (live)" aria-label="Share screen and talk live">
+              <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M8.5 10l2.5 2.5L16 7"/></svg>
+            </button>
+            <button id="sendBtn" class="send-btn" title="Send" aria-label="Send">
+              <svg viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z"/></svg>
+            </button>
+          </div>
+
+          <div class="collapsible" id="composerAdvanced">
+            <div class="collapsible-inner">
+              <div class="composer-advanced">
+                <label>Tool
+                  <select id="toolOverride">
+                    <option value="">Auto</option>
+                  </select>
+                </label>
+                <label>Model
+                  <select id="modelOverride" disabled>
+                    <option value="">Auto</option>
+                  </select>
+                </label>
+                <label class="dry-run-toggle">
+                  <input type="checkbox" id="dryRun" />
+                  <span>Route only, no API call</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS VIEW -->
+      <section id="settingsView" class="view">
+        <div class="settings-header">
+          <button id="backToChat" class="icon-btn" title="Back" aria-label="Back to chat">
+            <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <h2>Settings</h2>
+        </div>
+        <div class="settings-layout">
+          <nav class="settings-nav" id="settingsNav">
+            <button class="settings-nav-item active" data-panel="account">
+              <svg viewBox="0 0 24 24"><path d="M20 21a8 8 0 1 0-16 0"/><circle cx="12" cy="7" r="4"/></svg>
+              Account
+            </button>
+            <button class="settings-nav-item" data-panel="ai">
+              <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4M8 16h.01M16 16h.01"/></svg>
+              Connect AI
+            </button>
+            <button class="settings-nav-item" data-panel="apps">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+              Connect Apps
+            </button>
+            <button class="settings-nav-item" data-panel="voice">
+              <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
+              Voice
+            </button>
+            <button class="settings-nav-item" data-panel="shortcuts">
+              <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h12"/></svg>
+              Shortcuts
+            </button>
+          </nav>
+          <div class="settings-panels">
+            <div class="settings-panel active" data-panel="account">
+              <h3>Account</h3>
+              <p class="muted">Operon has no server of its own — this just identifies you on this PC. Local accounts
+                are hashed and stored here; Google/Apple sign-in only confirms who you are, nothing else.</p>
+              <div id="accountStatus"></div>
+
+              <h3 class="settings-subhead">Sign-in providers</h3>
+              <p class="muted">To enable "Continue with Google"/"Continue with Apple" above, add that provider's own
+                sign-in credentials here (separate from Connect Apps — this is identity-only, no Gmail/Drive access).</p>
+              <div id="authProviderList"></div>
+            </div>
+
+            <div class="settings-panel" data-panel="ai">
+              <h3>Connect AI</h3>
+              <p class="muted">"Connecting" a tool means pasting in its API key — not signing into the
+                ChatGPT/Claude.ai/Gemini website, since those consumer apps don't expose a way for another app to act
+                on your behalf. Keys are stored in Windows Credential Manager on this PC only, and are never sent to
+                any Operon server — Operon has none.</p>
+              <div id="providerList"></div>
+            </div>
+
+            <div class="settings-panel" data-panel="apps">
+              <h3>Connect Apps</h3>
+              <p class="muted">Let Operon read and act on real apps — Gmail, Calendar, Excel, Slack, and more. Each
+                needs its own developer app registered with that service first (free, a few minutes) — the "Get
+                credentials" link goes straight to where you create one, then paste the Client ID/Secret it gives you
+                here, same as an AI provider key.</p>
+              <div id="appList"></div>
+            </div>
+
+            <div class="settings-panel" data-panel="voice">
+              <h3>Voice</h3>
+              <p class="muted">Choose the voice Operon speaks replies with, and how fast it talks. Uses the voices
+                already installed on this PC (Windows Settings → Time &amp; Language → Speech has more to install).</p>
+              <div class="voice-settings-row">
+                <label>Voice
+                  <select id="voiceSelect"><option value="">Loading…</option></select>
+                </label>
+                <label>Speed
+                  <select id="voiceRateSelect">
+                    <option value="150">Slower</option>
+                    <option value="185" selected>Normal</option>
+                    <option value="220">Faster</option>
+                    <option value="260">Fastest</option>
+                  </select>
+                </label>
+                <button id="voiceTestBtn" class="ghost-btn">Test voice</button>
+              </div>
+            </div>
+
+            <div class="settings-panel" data-panel="shortcuts">
+              <h3>Shortcuts</h3>
+              <p class="muted">Press this combination anywhere to open Operon's quick-access panel — a small
+                floating widget for typing, talking, or switching AI tool without opening the full app.</p>
+              <div class="hotkey-row">
+                <div id="hotkeyDisplay" class="hotkey-display">Ctrl+Shift+O</div>
+                <button id="hotkeyChangeBtn" class="ghost-btn">Change</button>
+              </div>
+              <p id="hotkeyHint" class="muted hotkey-hint" hidden>Press a key combination (must include Ctrl, Alt, or
+                Shift, plus a letter, digit, F-key, or Space) — Esc to cancel.</p>
+              <p id="hotkeyError" class="hotkey-error" hidden></p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- CHAT HISTORY SLIDE-OVER (left) -->
+    <div id="sidebarOverlay" class="overlay-backdrop" hidden>
+      <aside id="sidebarPanel" class="slide-over slide-over-left">
+        <div class="slide-over-header">
+          <h3>Chats</h3>
+          <button id="closeSidebar" class="icon-btn" aria-label="Close">
+            <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="sidebar-new-chat-wrap">
+          <button id="newChatBtn" class="ghost-btn new-chat-btn">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            New chat
+          </button>
+        </div>
+        <div id="conversationList" class="conversation-list"></div>
+      </aside>
+    </div>
+
+    <!-- VOICE OVERLAY -->
+    <div id="voiceOverlay" class="overlay-backdrop voice-overlay" hidden>
+      <div class="voice-panel">
+        <div class="voice-ring-wrap">
+          <span class="brand-mark voice-mark"><span class="brand-ring"></span></span>
+          <span class="voice-pulse"></span>
+        </div>
+        <div id="voiceStatusText" class="voice-status">Listening…</div>
+        <button id="voiceCancel" class="ghost-btn">End conversation</button>
+      </div>
+    </div>
+
+    <!-- SIGN IN -->
+    <div id="authOverlay" class="overlay-backdrop" hidden>
+      <div class="auth-modal">
+        <div class="slide-over-header">
+          <h3>Sign in to Operon</h3>
+          <button id="closeAuth" class="icon-btn" aria-label="Close">
+            <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="auth-body">
+          <div id="authError" class="auth-error" hidden></div>
+          <button id="authGoogleBtn" class="ghost-btn auth-oauth-btn">Continue with Google</button>
+          <button id="authAppleBtn" class="ghost-btn auth-oauth-btn">Continue with Apple</button>
+          <div class="auth-divider"><span>or</span></div>
+          <input id="authEmail" type="email" placeholder="Email" autocomplete="username" />
+          <input id="authPassword" type="password" placeholder="Password" autocomplete="current-password" />
+          <input id="authDisplayName" type="text" placeholder="Your name" hidden />
+          <button id="authSubmit" class="ghost-btn auth-submit-btn">Sign in</button>
+          <p class="auth-toggle">
+            <span id="authToggleText">Don't have an account?</span>
+            <a id="authToggleLink" href="#">Create one</a>
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ACTIVITY SLIDE-OVER -->
+    <div id="activityOverlay" class="overlay-backdrop" hidden>
+      <aside id="activityPanel" class="slide-over">
+        <div class="slide-over-header">
+          <h3>Routing activity</h3>
+          <button id="closeActivity" class="icon-btn" aria-label="Close">
+            <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div id="logsList" class="logs-list"></div>
+      </aside>
+    </div>
+
+    <footer class="statusbar">
+      <span id="connectedSummary">Checking connections…</span>
+    </footer>
+  </div>
+
+  <script src="app.js?v=20"></script>
+</body>
+</html>

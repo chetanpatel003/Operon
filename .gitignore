@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+data/routing_log.jsonl
+build/
+dist/
+src-tauri/binaries/
+src-tauri/target/
+.pytest_cache/
+# 138MB Windows installer — over GitHub's 100MB file limit; kept on disk only
+windows-build/
+data/

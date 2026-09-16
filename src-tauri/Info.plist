@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Merged into the .app bundle's Info.plist by tauri-bundler on macOS.
+	     Without a microphone usage string macOS denies the mic outright (and
+	     can terminate the app) when the backend sidecar starts recording. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Operon listens to your voice for push-to-talk requests. Audio is transcribed on this Mac and never uploaded.</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
+</dict>
+</plist>

@@ -1,0 +1,90 @@
+# Running and building on macOS
+
+Operon runs on macOS (Apple Silicon verified; Intel should work with the
+`x86_64-apple-darwin` sidecar triple). The Windows build (`run.ps1`,
+`build_exe.ps1`, `operon-backend.spec`) is untouched — the macOS path lives
+alongside it.
+
+## Run from source (dev, in your browser)
+
+```bash
+./run.sh
+```
+
+First run creates `.venv` (Homebrew Python 3.12 preferred — see note below),
+installs `requirements.txt`, and opens http://127.0.0.1:7842. Everything
+works here except the Tauri-only pieces (native window, global hotkey,
+overlay + quick panel).
+
+macOS will ask for **Microphone** (voice) and **Screen Recording** (screen
+capture / live share) permission for your terminal app the first time each
+is used. Grant them in System Settings → Privacy & Security if you dismissed
+the prompt.
+
+## Build the desktop app (.app + .dmg)
+
+Prereqs (one-time):
+
+```bash
+xcode-select --install                         # if not already present
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+# tauri-cli: either compile it (slow) …
+cargo install tauri-cli --version "^2"
+# … or drop the prebuilt `cargo-tauri` from
+# https://github.com/tauri-apps/tauri/releases (tauri-cli-v2.x, *-apple-darwin.zip)
+# into ~/.cargo/bin.
+```
+
+Then:
+
+```bash
+./build_mac.sh
+```
+
+This freezes the backend with PyInstaller (`--onefile`), stages it as
+`src-tauri/binaries/operon-backend-<triple>`, and runs
+`cargo tauri build --bundles app,dmg`. Output:
+
+- App: `src-tauri/target/release/bundle/macos/Operon.app`
+- DMG: `src-tauri/target/release/bundle/dmg/Operon_0.1.0_aarch64.dmg`
+
+Rebuild after any change to `backend/` or `frontend/` — both are snapshotted
+into the bundle at build time.
+
+The bundle is ad-hoc signed only. Running it locally from the build output
+is fine; on another Mac, Gatekeeper needs right-click → Open the first time.
+
+## Python version
+
+`faster-whisper` depends on `ctranslate2`, whose wheels lag the newest
+CPython. `run.sh` / `build_mac.sh` prefer `/opt/homebrew/opt/python@3.12`
+(`brew install python@3.12`); override with `PYTHON=/path/to/python ./run.sh`.
+
+## Ollama on small-memory Macs
+
+Operon picks whichever Ollama model is first in `ollama list`. A model
+larger than your RAM (e.g. an 18 GB model on an 8 GB machine) will make
+Ollama thrash for minutes and never answer — pull something that fits
+(`ollama pull qwen2.5:1.5b` is ~1 GB and answers in about a second) and
+remove the oversized one.
+
+## What differs from Windows in the code
+
+- `backend/voice/tts.py` — macOS uses the built-in `/usr/bin/say` (one
+  subprocess per sentence; `say -v ?` for the voice list; `interrupt()`
+  kills the process). Windows keeps the pyttsx3/SAPI5 COM path. Chosen at
+  import time on `sys.platform`.
+- `backend/live.py` — the live-share keyframe label (frontmost app name)
+  comes from `lsappinfo` on macOS, which needs no Accessibility permission;
+  Windows keeps the `user32` FFI path.
+- `src-tauri/src/main.rs` — the sidecar cleanup on close uses `pkill -x
+  operon-backend` on non-Windows (the onefile bootloader's re-exec'd child
+  outlives a plain `.kill()` on every platform). Everything else that was
+  Windows-only (`focus_existing_window`, `taskkill`) was already
+  `#[cfg(windows)]`-gated.
+- `src-tauri/Info.plist` — `NSMicrophoneUsageDescription`; macOS refuses mic
+  access to a bundle without it.
+- `requirements.txt` — `pyttsx3` is now `sys_platform == "win32"` only;
+  `Pillow` (used by `screen.py`/`live.py`) is declared explicitly.
+- Tests: `.venv/bin/python -m pytest tests/` covers the macOS TTS and
+  window-title branches (a couple of them are audible — they speak).

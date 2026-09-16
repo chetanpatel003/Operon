@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-float-mode"
+description = "Enables the set_float_mode command without any pre-configured scope."
+commands.allow = ["set_float_mode"]
+
+[[permission]]
+identifier = "deny-set-float-mode"
+description = "Denies the set_float_mode command without any pre-configured scope."
+commands.deny = ["set_float_mode"]

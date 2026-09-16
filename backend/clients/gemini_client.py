@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+from typing import AsyncIterator
+
+from .. import config
+from .base import ModelClient, ModelClientError, normalize_images
+
+
+class GeminiClient(ModelClient):
+    provider_name = "gemini"
+    supports_vision = True
+
+    async def complete(
+        self, model: str, messages: list[dict], system: str | None = None,
+        image_b64: str | None = None, images_b64: list[str] | None = None,
+    ) -> AsyncIterator[str]:
+        api_key = config.get_key("google")
+        if not api_key:
+            raise ModelClientError("gemini", "no Google API key configured")
+
+        import base64
+
+        import google.generativeai as genai
+        from google.api_core.exceptions import ResourceExhausted, ServiceUnavailable, TooManyRequests
+
+        genai.configure(api_key=api_key)
+        gm = genai.GenerativeModel(model_name=model, system_instruction=system)
+
+        prompt = "\n\n".join(m["content"] for m in messages if m.get("role") == "user")
+        content: list = [prompt]
+        for img in normalize_images(image_b64, images_b64):
+            content.append({"mime_type": "image/jpeg", "data": base64.b64decode(img)})
+
+        try:
+            response = await gm.generate_content_async(content, stream=True)
+            async for chunk in response:
+                if chunk.text:
+                    yield chunk.text
+        except (ResourceExhausted, TooManyRequests) as e:
+            # The free Google AI Studio tier doesn't expose a precise reset
+            # timestamp via this SDK; its quotas are commonly per-minute, so
+            # a short fixed backoff is a reasonable default.
+            raise ModelClientError("gemini", str(e), is_quota_error=True, retry_after_seconds=60) from e
+        except ServiceUnavailable as e:
+            # A transient "model overloaded / high demand" 503 — not the
+            # caller's fault, and not worth surfacing as a hard error when
+            # another connected tool can just pick this up instead.
+            raise ModelClientError("gemini", str(e), is_retryable=True) from e
+        except Exception as e:  # google's SDK raises its own exception tree
+            raise ModelClientError("gemini", str(e)) from e

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-quickpanel-visible"
+description = "Enables the set_quickpanel_visible command without any pre-configured scope."
+commands.allow = ["set_quickpanel_visible"]
+
+[[permission]]
+identifier = "deny-set-quickpanel-visible"
+description = "Denies the set_quickpanel_visible command without any pre-configured scope."
+commands.deny = ["set_quickpanel_visible"]
