@@ -107,7 +107,11 @@ remove the oversized one.
 - `backend/voice/tts.py` — macOS uses the built-in `/usr/bin/say` (one
   subprocess per sentence; `say -v ?` for the voice list; `interrupt()`
   kills the process). Windows keeps the pyttsx3/SAPI5 COM path. Chosen at
-  import time on `sys.platform`.
+  import time on `sys.platform`. `-v` is always passed: with no explicit
+  system-voice preference, `say`'s default resolves non-deterministically
+  (measured alternating between Alex and another voice call to call), which
+  made one reply come out in two voices. Unset preference → Samantha if
+  installed, else Alex, else the first en_US voice.
 - `backend/live.py` — the live-share keyframe label (frontmost app name)
   comes from `lsappinfo` on macOS, which needs no Accessibility permission;
   Windows keeps the `user32` FFI path.

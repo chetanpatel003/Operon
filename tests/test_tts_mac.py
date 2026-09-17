@@ -29,14 +29,32 @@ def test_parse_say_voices_skips_blank_and_malformed_lines():
     assert voices[0]["name"] == "Albert"
 
 
-def test_say_command_passes_rate_and_optional_voice():
-    assert tts._say_command(voice_id="", rate=185) == ["say", "-r", "185"]
+def test_say_command_uses_the_chosen_voice():
     assert tts._say_command(voice_id="Eddy (English (UK))", rate=200) == [
         "say", "-r", "200", "-v", "Eddy (English (UK))",
     ]
 
 
 darwin_only = pytest.mark.skipif(sys.platform != "darwin", reason="macOS only — drives /usr/bin/say")
+
+
+@darwin_only
+def test_say_command_never_omits_voice_when_none_is_chosen():
+    # `say` with no -v resolves the OS default non-deterministically on some
+    # Macs (measured: alternating between Alex and another voice from one
+    # call to the next), which came out as "two different voices" in a
+    # multi-sentence reply. An unset preference must still pin one voice.
+    cmd = tts._say_command(voice_id="", rate=185)
+
+    assert cmd[:3] == ["say", "-r", "185"]
+    assert cmd[3] == "-v"
+    assert cmd[4] in {v["name"] for v in tts.list_voices()}
+
+
+@darwin_only
+def test_default_voice_is_stable_across_calls():
+    assert tts._default_mac_voice() == tts._default_mac_voice()
+    assert tts._say_command(voice_id="", rate=185) == tts._say_command(voice_id="", rate=185)
 
 
 def _wait_until_done(timeout: float) -> None:

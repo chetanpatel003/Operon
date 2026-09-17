@@ -65,11 +65,37 @@ def _parse_say_voices(output: str) -> list[dict]:
     return voices
 
 
+_default_voice_cache: str | None = None
+
+
+def _default_mac_voice() -> str:
+    """The voice to use when the user hasn't picked one in Settings.
+
+    Never leave `say` to resolve the OS default itself: with no explicit
+    system-voice preference set, macOS resolves it non-deterministically —
+    measured on a 2026 MacBook Air, eight back-to-back `say` calls came out
+    as Alex, Alex, Alex, <other>, <other>, <other>, Alex, <other> — and
+    since Operon runs one `say` per sentence, a single reply came out in
+    two different voices. Resolved once, then pinned for the process.
+    """
+    global _default_voice_cache
+    if _default_voice_cache is None:
+        try:
+            out = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, timeout=5).stdout
+        except Exception:
+            out = ""
+        voices = _parse_say_voices(out)
+        names = [v["name"] for v in voices]
+        en_us = [v["name"] for v in voices if v["languages"] == ["en_US"]]
+        _default_voice_cache = next(
+            (n for n in ("Samantha", "Alex") if n in names),
+            (en_us or names or [""])[0],
+        )
+    return _default_voice_cache
+
+
 def _say_command(voice_id: str, rate: int) -> list[str]:
-    cmd = ["say", "-r", str(rate)]
-    if voice_id:
-        cmd += ["-v", voice_id]
-    return cmd
+    return ["say", "-r", str(rate), "-v", voice_id or _default_mac_voice()]
 
 
 def _worker_mac() -> None:
