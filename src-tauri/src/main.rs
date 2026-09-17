@@ -758,11 +758,17 @@ fn stop_sidecar() {
             .status();
     }
     // Same grandchild problem on macOS/Linux; pkill by exact process name
-    // is the unix equivalent of taskkill /IM.
+    // is the unix equivalent of taskkill /IM. SIGKILL (-9), matching
+    // taskkill's /F: a plain SIGTERM lets uvicorn do a graceful shutdown
+    // that measured several seconds on Cmd+Q, during which port 7842 stays
+    // bound — long enough for an immediate relaunch to trip the
+    // single-instance guard above and exit silently. The backend keeps no
+    // state that needs a graceful stop (conversations/log/settings are all
+    // written through on each request).
     #[cfg(not(windows))]
     {
         let _ = std::process::Command::new("pkill")
-            .args(["-x", "operon-backend"])
+            .args(["-9", "-x", "operon-backend"])
             .status();
     }
 }

@@ -54,8 +54,47 @@ echo
 echo "== 3/3  Building the desktop app (cargo tauri build) =="
 # --bundles overrides tauri.conf.json's Windows-only "nsis" target list, so
 # that file stays valid for build_exe.ps1.
-BUNDLES="${BUNDLES:-app,dmg}"
-(cd src-tauri && cargo tauri build --bundles "$BUNDLES")
+(cd src-tauri && cargo tauri build --bundles app)
+
+APP="src-tauri/target/release/bundle/macos/Operon.app"
+VERSION="$(.venv/bin/python -c 'import json;print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
+ARCH="${triple%%-*}"
+DMG_DIR="src-tauri/target/release/bundle/dmg"
+DMG="$DMG_DIR/Operon_${VERSION}_${ARCH}.dmg"
+
+if [ "${SKIP_DMG:-0}" != "1" ]; then
+    echo
+    echo "== 3b   Packaging the .dmg =="
+    # Tauri's bundled create-dmg script styles the Finder window via
+    # AppleScript and intermittently dies with "Can't get disk (-1728)" —
+    # a race inside Finder, not anything in this project. Retry a few
+    # times; if Finder still won't cooperate, fall back to a plain hdiutil
+    # image with identical contents (app + Applications link), just without
+    # the icon layout.
+    #
+    # Always ask for "app,dmg" together, never "dmg" alone: a dmg-only
+    # bundle treats the .app as an intermediate and deletes it afterwards.
+    # The app step above already compiled everything, so this is seconds.
+    built=0
+    for attempt in 1 2 3; do
+        if (cd src-tauri && cargo tauri build --bundles app,dmg); then built=1; break; fi
+        echo "  dmg attempt $attempt failed (Finder race) — retrying..."
+        sleep 2
+    done
+    if [ "$built" != "1" ]; then
+        echo "  styled dmg failed 3x; building a plain dmg with hdiutil instead"
+        staging="$(mktemp -d)"
+        cp -R "$APP" "$staging/"
+        ln -s /Applications "$staging/Applications"
+        mkdir -p "$DMG_DIR"
+        rm -f "$DMG"
+        hdiutil create -volname Operon -srcfolder "$staging" -ov -format UDZO -quiet "$DMG"
+        rm -rf "$staging"
+    fi
+    echo "  -> $DMG"
+fi
 
 echo
-echo "Done. Output under src-tauri/target/release/bundle/macos/ (and dmg/)."
+echo "Done."
+echo "  App: $APP"
+[ -f "$DMG" ] && echo "  DMG: $DMG"

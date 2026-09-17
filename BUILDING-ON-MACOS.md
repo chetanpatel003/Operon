@@ -51,6 +51,12 @@ This freezes the backend with PyInstaller (`--onefile`), stages it as
 Rebuild after any change to `backend/` or `frontend/` — both are snapshotted
 into the bundle at build time.
 
+The DMG step uses Tauri's `create-dmg`, which styles the Finder window via
+AppleScript and intermittently fails with "Can't get disk (-1728)".
+`build_mac.sh` retries it up to 3× and then falls back to a plain `hdiutil`
+image (same contents, no icon layout). `SKIP_DMG=1 ./build_mac.sh` builds
+only the `.app`.
+
 The bundle is ad-hoc signed only. Running it locally from the build output
 is fine; on another Mac, Gatekeeper needs right-click → Open the first time.
 
@@ -77,11 +83,14 @@ remove the oversized one.
 - `backend/live.py` — the live-share keyframe label (frontmost app name)
   comes from `lsappinfo` on macOS, which needs no Accessibility permission;
   Windows keeps the `user32` FFI path.
-- `src-tauri/src/main.rs` — the sidecar cleanup on close uses `pkill -x
-  operon-backend` on non-Windows (the onefile bootloader's re-exec'd child
-  outlives a plain `.kill()` on every platform). Everything else that was
-  Windows-only (`focus_existing_window`, `taskkill`) was already
-  `#[cfg(windows)]`-gated.
+- `src-tauri/src/main.rs` — sidecar cleanup lives in `stop_sidecar()` and
+  runs on both the main window's close button and `RunEvent::Exit` (⌘Q).
+  On non-Windows it's `pkill -9 -x operon-backend`: the onefile bootloader's
+  re-exec'd child outlives a plain `.kill()` on every platform, and a
+  graceful SIGTERM kept port 7842 bound for several seconds — long enough
+  for an immediate relaunch to hit the single-instance guard and exit
+  silently. Everything else that was Windows-only (`focus_existing_window`,
+  `taskkill`) was already `#[cfg(windows)]`-gated.
 - `src-tauri/Info.plist` — `NSMicrophoneUsageDescription`; macOS refuses mic
   access to a bundle without it.
 - `requirements.txt` — `pyttsx3` is now `sys_platform == "win32"` only;
