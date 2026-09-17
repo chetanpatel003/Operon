@@ -57,8 +57,36 @@ AppleScript and intermittently fails with "Can't get disk (-1728)".
 image (same contents, no icon layout). `SKIP_DMG=1 ./build_mac.sh` builds
 only the `.app`.
 
-The bundle is ad-hoc signed only. Running it locally from the build output
-is fine; on another Mac, Gatekeeper needs right-click → Open the first time.
+## Signing, and why the Screen Recording prompt kept coming back
+
+Run this once per Mac before building:
+
+```bash
+./scripts/make_dev_cert.sh      # creates + trusts a local "Operon Dev" cert
+tccutil reset ScreenCapture com.operon.app   # clear the stale ad-hoc grant
+tccutil reset Microphone com.operon.app
+```
+
+An ad-hoc-signed app's identity is the hash of its exact binary
+(`codesign -d -r- Operon.app` → `cdhash H"…"`). macOS keys privacy grants
+(Screen Recording, Microphone) on that identity, so every rebuild is a
+"new" app: System Settings still shows Operon as allowed, but the running
+binary no longer matches the stored grant, and the "would like to record
+this computer's screen" prompt returns. With the local certificate the
+identity becomes `certificate leaf = H"…"`, identical across rebuilds, and
+`build_mac.sh` uses it automatically (or set `APPLE_SIGNING_IDENTITY`).
+
+After granting Screen Recording, macOS requires the app to be relaunched
+before it takes effect — that's macOS, not Operon.
+
+`bundle.macOS.hardenedRuntime` is `false` in `tauri.conf.json`: with a real
+signing identity Tauri would otherwise sign with `--options runtime`, whose
+library validation refuses the unsigned `.dylib`s PyInstaller unpacks at
+runtime. Hardened runtime is only required for notarization.
+
+This is still not an Apple Developer ID: on another Mac, Gatekeeper needs
+right-click → Open the first time. Notarization would need a paid Apple
+Developer account.
 
 ## Python version
 
