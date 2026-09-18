@@ -77,7 +77,22 @@ identity becomes `certificate leaf = H"…"`, identical across rebuilds, and
 `build_mac.sh` uses it automatically (or set `APPLE_SIGNING_IDENTITY`).
 
 After granting Screen Recording, macOS requires the app to be relaunched
-before it takes effect — that's macOS, not Operon.
+before it takes effect — that's macOS, not Operon. The "would like to
+record this computer's screen" alert can't grant anything itself: it
+reappears on every launch until the toggle is on in System Settings →
+Privacy & Security → Screen & System Audio Recording. Operon checks the
+grant up front (`screen.capture_permitted()`, CoreGraphics preflight) and
+refuses to start a live session with a clear message instead of capturing
+a wallpaper-only image — which is what `screencapture` silently returns
+without the permission.
+
+**Keychain prompt** ("operon-backend wants to access key operon"): API
+keys live in the login keychain. An item created under a different process
+identity — the dev server's Python, or a build before the stable cert —
+asks for access the first time the app reads it; that dialog needs your
+login password typed in, then **Always Allow**, and it never asks again for
+that item. `backend/config.py` reads each key from the keychain at most once
+per run, so a Deny costs one dialog per launch, not one per request.
 
 `bundle.macOS.hardenedRuntime` is `false` in `tauri.conf.json`: with a real
 signing identity Tauri would otherwise sign with `--options runtime`, whose

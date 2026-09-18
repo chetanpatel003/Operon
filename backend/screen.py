@@ -10,15 +10,43 @@ from __future__ import annotations
 
 import base64
 import io
+import sys
 
 from PIL import ImageGrab
 
 MAX_LONG_EDGE = 1568  # matches Claude's documented ideal max image dimension
 
+PERMISSION_HELP = (
+    "Screen Recording permission is off for Operon. Turn it on in System Settings → "
+    "Privacy & Security → Screen & System Audio Recording, then quit and reopen Operon."
+)
+
+
+def capture_permitted() -> bool:
+    """Whether this process may capture the screen. macOS only: asks
+    CoreGraphics (CGPreflightScreenCaptureAccess) rather than trying a grab
+    and inspecting the result — without the grant, `screencapture` (what
+    PIL.ImageGrab shells out to) doesn't fail, it silently returns a
+    wallpaper-only image, and the OS shows its "would like to record this
+    computer's screen" alert on every launch. Other platforms: always True."""
+    if sys.platform != "darwin":
+        return True
+    try:
+        import ctypes
+        import ctypes.util
+
+        cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics"))
+        cg.CGPreflightScreenCaptureAccess.restype = ctypes.c_bool
+        return bool(cg.CGPreflightScreenCaptureAccess())
+    except Exception:
+        return True  # can't tell — don't block capture on a preflight failure
+
 
 def capture_screenshot_b64() -> str | None:
     """Returns a base64-encoded JPEG of the primary screen, or None if
-    capture fails (e.g. no display available)."""
+    capture fails (e.g. no display available) or isn't permitted."""
+    if not capture_permitted():
+        return None
     try:
         img = ImageGrab.grab()
     except Exception:

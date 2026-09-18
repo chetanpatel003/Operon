@@ -29,6 +29,7 @@ from . import live as live_engine
 from . import logs
 from . import oauth_engine
 from . import router as router_engine
+from . import screen
 from . import settings as app_settings
 from .clients import ModelClientError, get_client
 from .models import (
@@ -163,6 +164,8 @@ _live_abort = threading.Event()
 def live_start() -> dict:
     """User clicked the screen-share button: begin watching the screen (the
     background keyframe capturer starts building change-detected context)."""
+    if not screen.capture_permitted():
+        return {"ok": False, "error": screen.PERMISSION_HELP}
     _live_abort.clear()
     live_engine.session.start()
     return {"ok": True}
@@ -202,6 +205,10 @@ async def live_turn(request: LiveTurnRequest):
     from .voice import tts as voice_tts
 
     log_id = logs.new_id()
+    if request.share_screen and not screen.capture_permitted():
+        async def _denied():
+            yield _sse("error", {"message": screen.PERMISSION_HELP})
+        return StreamingResponse(_denied(), media_type="text/event-stream")
     if request.share_screen and not live_engine.session.running:
         live_engine.session.start()
 

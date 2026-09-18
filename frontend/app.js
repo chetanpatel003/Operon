@@ -207,7 +207,17 @@ async function startLiveShare() {
   setLiveStatus("listening", "Listening…");
 
   try {
-    await fetch("/api/live/start", { method: "POST" });
+    const res = await fetch("/api/live/start", { method: "POST" });
+    const started = await res.json().catch(() => ({ ok: true }));
+    if (started.ok === false) {
+      // The backend refused (e.g. macOS Screen Recording permission is off).
+      // Say so in the chat and put the window back, rather than shrinking
+      // into the widget and then answering without ever seeing the screen.
+      liveStarting = false;
+      await exitFloat();
+      addAssistantMessage().setError("⚠ " + started.error);
+      return;
+    }
     await invokeTauri("set_float_mode", { enabled: true });   // shrink to the small widget
     await invokeTauri("set_overlay_visible", { visible: true }); // show the top bar
   } catch (err) {
