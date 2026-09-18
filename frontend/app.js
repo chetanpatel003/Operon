@@ -300,6 +300,7 @@ async function runLiveTurn() {
   liveAbort = new AbortController();
   const body = {
     context: {},
+    history: historyForRequest(),
     user_override_tool: els.widgetTool.value || els.toolOverride.value || null,
     user_override_model: els.widgetModel.value || els.modelOverride.value || null,
     share_screen: true,
@@ -404,9 +405,11 @@ async function sendFromReview(text) {
   const idx = liveMessages.length - 1;
   renderReviewWidget();
   await ensureConversation();
+  const history = historyForRequest();
   currentMessages.push({ role: "user", text });
   const body = {
     transcript: text,
+    history,
     context: {},
     attached_image_b64: liveLastShotB64 || null,
     user_override_tool: els.widgetTool.value || els.toolOverride.value || null,
@@ -851,9 +854,17 @@ function escapeHtml(s) {
 
 /* ---------------- Sending ---------------- */
 
+// The whole current thread, oldest first, as the backend's ConversationMessage
+// shape — the model sees the conversation, not just the latest message.
+// Snapshot it BEFORE pushing the turn being sent.
+function historyForRequest() {
+  return currentMessages.map(({ role, text }) => ({ role, text }));
+}
+
 function buildRequestBody(transcript) {
   return {
     transcript,
+    history: historyForRequest(),
     ...buildContext(),
     user_override_tool: els.toolOverride.value || null,
     user_override_model: els.modelOverride.value || null,
@@ -1032,6 +1043,7 @@ async function runConversationTurn() {
 
   const body = {
     context: buildContext().context,
+    history: historyForRequest(),
     user_override_tool: els.toolOverride.value || null,
     user_override_model: els.modelOverride.value || null,
     share_screen: false,

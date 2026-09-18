@@ -18,6 +18,9 @@ class AppContext(BaseModel):
 
 
 class QueryRequest(BaseModel):
+    # Prior turns of this conversation, oldest first — the model sees the
+    # thread, not just the current message.
+    history: Optional[list[ConversationMessage]] = None
     transcript: str
     context: AppContext = Field(default_factory=AppContext)
     user_override_tool: Optional[ToolName] = None
@@ -32,6 +35,9 @@ class QueryRequest(BaseModel):
 
 
 class VoiceSessionRequest(BaseModel):
+    # Prior turns of this conversation, oldest first — the model sees the
+    # thread, not just the current message.
+    history: Optional[list[ConversationMessage]] = None
     context: AppContext = Field(default_factory=AppContext)
     user_override_tool: Optional[ToolName] = None
     user_override_model: Optional[str] = None
@@ -39,6 +45,9 @@ class VoiceSessionRequest(BaseModel):
 
 
 class LiveTurnRequest(BaseModel):
+    # Prior turns of this conversation, oldest first — the model sees the
+    # thread, not just the current message.
+    history: Optional[list[ConversationMessage]] = None
     context: AppContext = Field(default_factory=AppContext)
     user_override_tool: Optional[ToolName] = None
     user_override_model: Optional[str] = None

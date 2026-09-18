@@ -71,6 +71,18 @@ static CURRENT_HOTKEY_STR: OnceLock<std::sync::Mutex<String>> = OnceLock::new();
 // window — doing nothing visible. See the CloseRequested handler below.
 static SIDECAR_CHILD: OnceLock<std::sync::Mutex<Option<CommandChild>>> = OnceLock::new();
 
+/// The main window's geometry from just before it shrank into the floating
+/// widget, so leaving widget mode puts it back where the user had it —
+/// including macOS fullscreen. Restoring a fixed "normal" size instead
+/// (what this did before) squeezed the webview to 780px tall inside a
+/// still-fullscreen window, and threw away any manual resize.
+struct SavedFrame {
+    size: tauri::PhysicalSize<u32>,
+    position: tauri::PhysicalPosition<i32>,
+    fullscreen: bool,
+}
+static SAVED_FRAME: OnceLock<std::sync::Mutex<Option<SavedFrame>>> = OnceLock::new();
+
 /// Appends a line to a plain-text log file next to the app's data dir —
 /// readable after the fact with no console, no devtools, no debugger
 /// attached. Exists specifically because release builds have no window
@@ -275,22 +287,51 @@ fn set_float_mode(window: tauri::WebviewWindow, enabled: bool) -> Result<(), Str
     log_line(&format!("set_float_mode({enabled}) called"));
 
     let result = (|| -> Result<(), String> {
-        window.set_always_on_top(enabled).map_err(|e| e.to_string())?;
+        let saved = SAVED_FRAME.get_or_init(|| std::sync::Mutex::new(None));
 
-        let target = if enabled { WIDGET_SIZE } else { NORMAL_SIZE };
-        window
-            .set_size(tauri::Size::Logical(tauri::LogicalSize {
-                width: target.0,
-                height: target.1,
-            }))
-            .map_err(|e| e.to_string())?;
+        if !enabled {
+            window.set_always_on_top(false).map_err(|e| e.to_string())?;
+            // Only touch geometry if we were the ones who changed it. The
+            // frontend also calls this on paths that never entered widget
+            // mode (e.g. a refused live-share start) — leave the window as
+            // the user has it in that case.
+            let Some(frame) = saved.lock().unwrap().take() else {
+                log_line("  set_float_mode(false): no saved frame — leaving window geometry alone");
+                return Ok(());
+            };
+            window
+                .set_size(tauri::Size::Physical(frame.size))
+                .map_err(|e| e.to_string())?;
+            window
+                .set_position(tauri::Position::Physical(frame.position))
+                .map_err(|e| e.to_string())?;
+            if frame.fullscreen {
+                window.set_fullscreen(true).map_err(|e| e.to_string())?;
+            }
+            log_line(&format!(
+                "  restored frame {}x{} at ({},{}) fullscreen={}",
+                frame.size.width, frame.size.height, frame.position.x, frame.position.y, frame.fullscreen
+            ));
+            return Ok(());
+        }
 
-        // current_monitor() — NOT primary_monitor() — because Windows'
-        // "primary monitor" designation is independent of which physical
-        // screen this window actually sits on; positioning relative to the
-        // wrong one on a multi-monitor setup would silently place the
-        // window off the screen the user is actually looking at, which
-        // looks exactly like "nothing happened" from the user's chair.
+        let was_fullscreen = window.is_fullscreen().unwrap_or(false);
+        {
+            let mut slot = saved.lock().unwrap();
+            if slot.is_none() {
+                *slot = Some(SavedFrame {
+                    size: window.inner_size().map_err(|e| e.to_string())?,
+                    position: window.outer_position().map_err(|e| e.to_string())?,
+                    fullscreen: was_fullscreen,
+                });
+            }
+        }
+        if was_fullscreen {
+            // A fullscreen NSWindow can't be shrunk; leave fullscreen first.
+            window.set_fullscreen(false).map_err(|e| e.to_string())?;
+        }
+        window.set_always_on_top(true).map_err(|e| e.to_string())?;
+
         let monitor = window
             .current_monitor()
             .map_err(|e| e.to_string())?
@@ -305,34 +346,30 @@ fn set_float_mode(window: tauri::WebviewWindow, enabled: bool) -> Result<(), Str
         log_line(&format!(
             "  current_monitor size={logical_w}x{logical_h} origin=({origin_x},{origin_y}) scale={scale}"
         ));
-        if enabled {
-            window
-                .set_position(tauri::Position::Logical(tauri::LogicalPosition {
-                    x: origin_x + logical_w - WIDGET_SIZE.0 - 24.0,
-                    y: origin_y + logical_h - WIDGET_SIZE.1 - 48.0,
-                }))
+        let widget_pos = tauri::LogicalPosition {
+            x: origin_x + logical_w - WIDGET_SIZE.0 - 24.0,
+            y: origin_y + logical_h - WIDGET_SIZE.1 - 48.0,
+        };
+        let apply = move |w: &tauri::WebviewWindow| -> Result<(), String> {
+            w.set_size(tauri::Size::Logical(tauri::LogicalSize { width: WIDGET_SIZE.0, height: WIDGET_SIZE.1 }))
                 .map_err(|e| e.to_string())?;
-            // Same reasoning as the overlay bar's set_focus() — the widget
-            // floats over whatever app actually has focus, so its own
-            // buttons (Stop sharing, the X) need it to already be the
-            // active window or their first click just activates instead of
-            // registering.
-            let _ = window.set_focus();
-        } else {
-            // Restoring to the full-size window from the small widget's
-            // bottom-right corner position — without an explicit
-            // reposition here, the window keeps that corner as its
-            // top-left, so the now-much-larger window extends mostly off
-            // the bottom-right of the screen. Center it on-screen instead;
-            // there's no "original" position worth returning to since the
-            // widget can be triggered from anywhere.
-            window
-                .set_position(tauri::Position::Logical(tauri::LogicalPosition {
-                    x: origin_x + (logical_w - NORMAL_SIZE.0) / 2.0,
-                    y: origin_y + (logical_h - NORMAL_SIZE.1) / 2.0,
-                }))
-                .map_err(|e| e.to_string())?;
+            w.set_position(tauri::Position::Logical(widget_pos)).map_err(|e| e.to_string())?;
+            Ok(())
+        };
+        apply(&window)?;
+        if was_fullscreen {
+            // Leaving fullscreen is animated on macOS and the window's
+            // pre-fullscreen frame lands after the animation, on top of the
+            // widget size set above — so apply the widget geometry once more
+            // after it settles.
+            let w = window.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(900));
+                let _ = apply(&w);
+                let _ = w.set_focus();
+            });
         }
+        let _ = window.set_focus();
         Ok(())
     })();
 

@@ -45,7 +45,10 @@ own API keys — or, for Ollama, no key at all.
   the UI's "Show logs" panel.
 - **UI** (`frontend/`) — a proper two-view app, not a single scrolling page:
   - **Chat**: an actual conversation thread (message bubbles, not a
-    one-shot composer+result). Each assistant reply carries a small route
+    one-shot composer+result). The whole thread is sent with every turn,
+    so the model has the conversation's context, not just the latest
+    message (Gemini included — its client builds proper multi-turn
+    `contents`). Each assistant reply carries a small route
     pill ("Perplexity · sonar-pro · Max") that expands in place to show the
     full reasoning and source, and per-message copy/feedback actions.
     Empty state shows suggested starter prompts (PRD 10.2) you can click.

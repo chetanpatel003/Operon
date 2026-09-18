@@ -6,6 +6,19 @@ from .. import config
 from .base import ModelClient, ModelClientError, normalize_images
 
 
+def _to_gemini_contents(messages: list[dict], images: list[dict]) -> list[dict]:
+    """Chat messages -> Gemini `contents`. Assistant turns become role
+    "model" (Gemini's name for them); any images ride on the final user
+    turn, which is the one they were captured for."""
+    contents = [
+        {"role": "model" if m.get("role") == "assistant" else "user", "parts": [m["content"]]}
+        for m in messages
+    ]
+    if images and contents and contents[-1]["role"] == "user":
+        contents[-1]["parts"].extend(images)
+    return contents
+
+
 class GeminiClient(ModelClient):
     provider_name = "gemini"
     supports_vision = True
@@ -26,13 +39,14 @@ class GeminiClient(ModelClient):
         genai.configure(api_key=api_key)
         gm = genai.GenerativeModel(model_name=model, system_instruction=system)
 
-        prompt = "\n\n".join(m["content"] for m in messages if m.get("role") == "user")
-        content: list = [prompt]
-        for img in normalize_images(image_b64, images_b64):
-            content.append({"mime_type": "image/jpeg", "data": base64.b64decode(img)})
+        images = [
+            {"mime_type": "image/jpeg", "data": base64.b64decode(img)}
+            for img in normalize_images(image_b64, images_b64)
+        ]
+        contents = _to_gemini_contents(messages, images)
 
         try:
-            response = await gm.generate_content_async(content, stream=True)
+            response = await gm.generate_content_async(contents, stream=True)
             async for chunk in response:
                 if chunk.text:
                     yield chunk.text

@@ -249,6 +249,7 @@ async def live_turn(request: LiveTurnRequest):
             user_override_model=request.user_override_model,
             attached_images_b64=images or None,
             image_labels=labels or None,
+            history=request.history,
         )
         decision = await router_engine.route(query_request, fast=True)
         voice_tts.stop_pending()
@@ -634,7 +635,7 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
         yield _sse("error", {"message": message})
         return
 
-    messages = [{"role": "user", "content": _compose_prompt(request)}]
+    messages = _history_messages(request.history) + [{"role": "user", "content": _compose_prompt(request)}]
     full_text = ""
     current_tool = decision.tool
     current_model = decision.model
@@ -854,6 +855,7 @@ async def voice_session(request: VoiceSessionRequest):
             user_override_tool=request.user_override_tool,
             user_override_model=request.user_override_model,
             attached_image_b64=request.attached_image_b64,
+            history=request.history,
         )
         decision = await router_engine.route(query_request, fast=True)
         voice_tts.stop_pending()
@@ -938,6 +940,25 @@ async def _caption_screen_for_fallback(
         return caption.strip() or None
     except Exception:
         return None
+
+
+def _history_messages(history) -> list[dict]:
+    """Prior conversation turns as chat messages for the provider clients.
+    Providers need the first turn to be the user's, and consecutive
+    same-role turns are merged (Claude would merge them itself; Gemini
+    won't). Blank turns are dropped."""
+    out: list[dict] = []
+    for m in history or []:
+        text = (m.text or "").strip()
+        if not text:
+            continue
+        if not out and m.role != "user":
+            continue
+        if out and out[-1]["role"] == m.role:
+            out[-1]["content"] += "\n\n" + text
+        else:
+            out.append({"role": m.role, "content": text})
+    return out
 
 
 def _compose_prompt(request: QueryRequest) -> str:
