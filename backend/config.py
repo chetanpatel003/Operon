@@ -13,15 +13,20 @@ raised out of keyring and 500'd the API.
 
 from __future__ import annotations
 
+import json
 import sys
+from datetime import datetime, timezone
 
 import keyring
 import keyring.errors
+
+from .paths import data_dir
 
 SERVICE_NAME = "operon"
 
 # provider -> keyring username
 PROVIDERS = {
+    "openrouter": "openrouter_api_key",
     "anthropic": "anthropic_api_key",
     "openai": "openai_api_key",
     "google": "google_api_key",
@@ -45,6 +50,9 @@ def set_key(provider: str, api_key: str) -> None:
         raise ValueError(f"Unknown provider: {provider}")
     keyring.set_password(SERVICE_NAME, PROVIDERS[provider], api_key)
     _cache[provider] = api_key
+    meta = _load_meta()
+    meta[provider] = {"added_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    _save_meta(meta)
 
 
 def get_key(provider: str) -> str | None:
@@ -73,7 +81,68 @@ def clear_key(provider: str) -> None:
     except keyring.errors.PasswordDeleteError:
         pass
     _cache[provider] = None
+    meta = _load_meta()
+    meta.pop(provider, None)
+    _save_meta(meta)
 
 
 def connected_providers() -> dict[str, bool]:
     return {p: bool(get_key(p)) for p in PROVIDERS}
+
+
+# --- Key metadata -----------------------------------------------------
+# Everything the Settings "keys" list shows about a key EXCEPT the key: when
+# it was added, and its last four characters. Non-secret by construction, so
+# it lives in a plain JSON file next to settings.json rather than the OS
+# credential store (which has no room for it and would cost another
+# interactive read to get at).
+
+
+def _meta_path():
+    return data_dir() / "keys.json"
+
+
+def _load_meta() -> dict:
+    try:
+        return json.loads(_meta_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _save_meta(meta: dict) -> None:
+    path = _meta_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+
+def mask_key(api_key: str) -> str:
+    """Last four characters only — enough to tell two keys apart, useless
+    to anyone who sees a screenshot of the Settings screen."""
+    if not api_key:
+        return ""
+    return "\u2026" + api_key[-4:]
+
+
+def key_metadata() -> dict[str, dict]:
+    """Per-provider {connected, masked, added_at} for the Settings list.
+    Never returns the key itself."""
+    meta = _load_meta()
+    out = {}
+    for provider in PROVIDERS:
+        key = get_key(provider)  # cached; no extra credential-store reads
+        out[provider] = {
+            "connected": bool(key),
+            "masked": mask_key(key) if key else "",
+            "added_at": meta.get(provider, {}).get("added_at") if key else None,
+        }
+    return out
+
+
+def key_store_label() -> str:
+    """Human name of the OS credential store, for Settings copy that used to
+    say "Windows Credential Manager" on every platform."""
+    if sys.platform == "darwin":
+        return "macOS Keychain"
+    if sys.platform == "win32":
+        return "Windows Credential Manager"
+    return "the system keyring"

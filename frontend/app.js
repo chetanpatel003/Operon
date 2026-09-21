@@ -95,6 +95,7 @@ let currentConversationId = null;
 let currentMessages = [];
 
 const PROVIDER_LABELS = {
+  openrouter: "OpenRouter",
   anthropic: "Anthropic (Claude)", openai: "OpenAI (GPT-4o)", perplexity: "Perplexity",
   google: "Google (Gemini)", mistral: "Mistral", deepseek: "DeepSeek", ollama: "Ollama (local)",
 };
@@ -709,6 +710,26 @@ function refreshModelOptions() {
   }
   els.modelOverride.disabled = false;
   const cap = capabilities[tool];
+  if (tool === "openrouter" && cap.catalogue?.length) {
+    // Hundreds of entries — grouped, with the free image-capable ones first,
+    // since those are the ones that make screen questions cost nothing.
+    const groups = [
+      ["Free · can read images", cap.catalogue.filter((m) => m.free && m.vision)],
+      ["Free", cap.catalogue.filter((m) => m.free && !m.vision)],
+      ["Paid · can read images", cap.catalogue.filter((m) => !m.free && m.vision)],
+      ["Paid", cap.catalogue.filter((m) => !m.free && !m.vision)],
+    ];
+    els.modelOverride.innerHTML =
+      '<option value="">Auto</option>' +
+      groups
+        .filter(([, list]) => list.length)
+        .map(([label, list]) =>
+          `<optgroup label="${label}">` +
+          list.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)}</option>`).join("") +
+          "</optgroup>")
+        .join("");
+    return;
+  }
   els.modelOverride.innerHTML =
     '<option value="">Auto</option>' + cap.models.map((m) => `<option value="${m}">${m}</option>`).join("");
 }
@@ -1183,10 +1204,16 @@ async function loadLogs() {
 /* ---------------- Settings / Accounts ---------------- */
 
 const PROVIDER_KEY_FOR_TOOL = {
+  openrouter: "openrouter",
   gemini: "google", claude: "anthropic", gpt4o: "openai", perplexity: "perplexity",
   mistral: "mistral", deepseek: "deepseek",
 };
 const PROVIDER_CONNECT_INFO = {
+  openrouter: {
+    url: "https://openrouter.ai/settings/keys",
+    note: "One key, every major lab — and the only way Operon can read your screen for free.",
+    free: false,
+  },
   gemini: { url: "https://aistudio.google.com/apikey", note: "Free, no credit card — click Create API key, then paste it below.", free: true },
   claude: { url: "https://console.anthropic.com/settings/keys", note: "Separate from Claude Pro — a small prepaid API balance is required.", free: false },
   gpt4o: { url: "https://platform.openai.com/api-keys", note: "Separate from ChatGPT Plus — a small prepaid API balance is required.", free: false },
@@ -1194,12 +1221,41 @@ const PROVIDER_CONNECT_INFO = {
   mistral: { url: "https://console.mistral.ai/api-keys/", note: "Has a limited free-tier quota, then a small prepaid API balance.", free: false },
   deepseek: { url: "https://platform.deepseek.com/api_keys", note: "Very low-cost prepaid API balance.", free: false },
 };
-const SETUP_ORDER = ["ollama", "gemini", "claude", "gpt4o", "mistral", "deepseek", "perplexity"];
+const SETUP_ORDER = ["openrouter", "ollama", "gemini", "claude", "gpt4o", "mistral", "deepseek", "perplexity"];
 
 async function openExternal(url) {
   await fetch("/api/open-external", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }),
   });
+}
+
+// {store, keys: {provider: {connected, masked, added_at}}} from GET /api/keys.
+// Metadata only — the backend never sends a key back out.
+let keyMeta = { store: "the system keyring", keys: {} };
+
+async function loadKeyMetadata() {
+  try {
+    const res = await fetch("/api/keys");
+    keyMeta = await res.json();
+  } catch {
+    keyMeta = { store: "the system keyring", keys: {} };
+  }
+}
+
+function formatAdded(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  return `Added ${d.toLocaleDateString(undefined, { day: "numeric", month: "short" })}`;
+}
+
+// The "· 446 models · 14 free with vision" line that makes OpenRouter's
+// pitch concrete. Counts come from its live catalogue, so they stay true.
+function openrouterFacts(cap) {
+  if (!cap || !cap.total_models) return "";
+  const parts = [`${cap.total_models} models`];
+  if (cap.free_vision_models) parts.push(`${cap.free_vision_models} free ones can read images`);
+  return parts.join(" · ");
 }
 
 function renderOllamaRow(cap) {
@@ -1224,18 +1280,40 @@ function renderOllamaRow(cap) {
 
 function renderKeyedRow(toolKey, cap) {
   const info = PROVIDER_CONNECT_INFO[toolKey];
-  return `<div class="provider-row" data-provider="${PROVIDER_KEY_FOR_TOOL[toolKey]}">
+  const provider = PROVIDER_KEY_FOR_TOOL[toolKey];
+  const meta = keyMeta.keys?.[provider] || {};
+  const featured = toolKey === "openrouter";
+  const facts = featured ? openrouterFacts(cap) : "";
+
+  // Connected providers collapse to one line (masked key + when it was
+  // added) with the paste field hidden behind "Replace" — the state you're
+  // in most of the time is "already set up", and that shouldn't look like
+  // an empty form.
+  const detail = cap.connected
+    ? `<span class="key-mask" title="last four characters">${meta.masked || "key set"}</span>
+       ${meta.added_at ? `<span class="key-added">${formatAdded(meta.added_at)}</span>` : ""}`
+    : "";
+  // Facts ride on the note line: the top line has to stay one row at any
+  // window width, and it already carries the mask, date and buttons.
+  const note = facts ? `${info.note} <span class="key-facts">${facts}</span>` : info.note;
+
+  return `<div class="provider-row key-row${featured ? " key-row-featured" : ""}" data-provider="${provider}">
     <div class="provider-row-top">
       <span class="status-dot ${cap.connected ? "connected" : ""}"></span>
       <span class="p-label">${cap.label}</span>
+      ${featured ? '<span class="free-badge">One key · many models</span>' : ""}
       ${info.free ? '<span class="free-badge">Free</span>' : ""}
-      <button class="ghost-btn get-key-link" data-url="${info.url}" style="margin-left:auto">Get a key ↗</button>
+      <span class="key-detail">${detail}</span>
+      <span class="key-actions">
+        ${cap.connected
+          ? '<button class="ghost-btn replace-key">Replace</button><button class="ghost-btn remove-key">Remove</button>'
+          : `<button class="ghost-btn get-key-link" data-url="${info.url}">Create key ↗</button>`}
+      </span>
     </div>
-    <p class="provider-note">${info.note}</p>
-    <div class="provider-row-input">
-      <input type="password" placeholder="API key" />
+    <p class="provider-note">${note}</p>
+    <div class="provider-row-input"${cap.connected ? ' hidden' : ""}>
+      <input type="password" placeholder="Paste API key" />
       <button class="ghost-btn save-key">Save</button>
-      ${cap.connected ? '<button class="ghost-btn remove-key">Remove</button>' : ""}
     </div>
   </div>`;
 }
@@ -1612,9 +1690,22 @@ function renderSettings() {
   renderAccountStatus();
   renderAppList();
   renderAuthProviderList();
-  els.providerList.innerHTML = SETUP_ORDER.filter((k) => capabilities[k])
-    .map((k) => (k === "ollama" ? renderOllamaRow(capabilities[k]) : renderKeyedRow(k, capabilities[k])))
-    .join("");
+  // Key metadata (masked key, added date) arrives async; re-render once it
+  // lands rather than blocking the whole Settings screen on it.
+  if (!keyMeta.loaded) {
+    loadKeyMetadata().then(() => { keyMeta.loaded = true; renderSettings(); });
+  }
+
+  const rows = SETUP_ORDER.filter((k) => capabilities[k]);
+  const connectedCount = rows.filter((k) => capabilities[k].connected).length;
+  els.providerList.innerHTML =
+    `<div class="keys-summary">
+       <span><strong>${connectedCount}</strong> of ${rows.length} connected</span>
+       <span class="muted">Keys are stored in ${keyMeta.store}, on this computer only.</span>
+     </div>` +
+    rows
+      .map((k) => (k === "ollama" ? renderOllamaRow(capabilities[k]) : renderKeyedRow(k, capabilities[k])))
+      .join("");
 
   els.providerList.querySelectorAll(".get-key-link:not(.ollama-install-link)").forEach((btn) => {
     btn.addEventListener("click", () => openExternal(btn.dataset.url));
@@ -1635,14 +1726,22 @@ function renderSettings() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ provider, api_key: input.value.trim() }),
       });
-      await loadCapabilities(); await loadStatus(); renderSettings();
+      await loadKeyMetadata(); await loadCapabilities(); await loadStatus(); renderSettings();
+    });
+  });
+  els.providerList.querySelectorAll(".replace-key").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      const row = e.target.closest(".provider-row");
+      const field = row.querySelector(".provider-row-input");
+      field.hidden = false;
+      field.querySelector("input").focus();
     });
   });
   els.providerList.querySelectorAll(".remove-key").forEach((btn) => {
     btn.addEventListener("click", async (e) => {
       const provider = e.target.closest(".provider-row").dataset.provider;
       await fetch(`/api/keys/${provider}`, { method: "DELETE" });
-      await loadCapabilities(); await loadStatus(); renderSettings();
+      await loadKeyMetadata(); await loadCapabilities(); await loadStatus(); renderSettings();
     });
   });
 }

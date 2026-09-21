@@ -6,7 +6,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-ToolName = Literal["claude", "gpt4o", "perplexity", "gemini", "mistral", "deepseek", "ollama"]
+ToolName = Literal["claude", "gpt4o", "perplexity", "gemini", "mistral", "deepseek", "ollama", "openrouter"]
 
 
 class AppContext(BaseModel):

@@ -5,6 +5,7 @@ from .gemini_client import GeminiClient
 from .mistral_client import MistralClient
 from .ollama_client import OllamaClient
 from .openai_client import OpenAIClient
+from .openrouter_client import OpenRouterClient
 from .perplexity_client import PerplexityClient
 
 CLIENT_REGISTRY: dict[str, type[ModelClient]] = {
@@ -15,6 +16,7 @@ CLIENT_REGISTRY: dict[str, type[ModelClient]] = {
     "mistral": MistralClient,
     "deepseek": DeepSeekClient,
     "ollama": OllamaClient,
+    "openrouter": OpenRouterClient,
 }
 
 
@@ -35,6 +37,7 @@ __all__ = [
     "MistralClient",
     "DeepSeekClient",
     "OllamaClient",
+    "OpenRouterClient",
     "CLIENT_REGISTRY",
     "get_client",
 ]

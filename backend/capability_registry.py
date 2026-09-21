@@ -17,6 +17,7 @@ from typing import TypedDict
 
 from . import config
 from .clients import ollama_client
+from .clients import openrouter_client
 
 
 class ToolProfile(TypedDict):
@@ -30,6 +31,19 @@ class ToolProfile(TypedDict):
 
 
 TOOL_REGISTRY: dict[str, ToolProfile] = {
+    "openrouter": {
+        "label": "OpenRouter",
+        "provider_key": "openrouter",
+        "strengths": "one key for hundreds of models from every major lab — including free models that can read "
+                     "images; good default when a specific provider isn't connected",
+        # Populated live from openrouter.ai/api/v1/models — see
+        # openrouter_status(). Hundreds of models exist and the lineup
+        # changes weekly, so nothing here is hardcoded.
+        "cheapest_model": "",
+        "best_model": "",
+        "models": [],
+        "requires_key": True,
+    },
     "claude": {
         "label": "Claude (Anthropic)",
         "provider_key": "anthropic",
@@ -105,13 +119,14 @@ TOOL_REGISTRY: dict[str, ToolProfile] = {
 # Ollama goes last: free and private, but typically weaker than the
 # frontier cloud models, so it's the fallback-of-last-resort rather than
 # a bumped-up default.
-FALLBACK_ORDER: list[str] = ["claude", "gpt4o", "gemini", "perplexity", "mistral", "deepseek", "ollama"]
+FALLBACK_ORDER: list[str] = ["claude", "gpt4o", "gemini", "perplexity", "mistral", "deepseek",
+                             "openrouter", "ollama"]
 
 # Tools whose client implementations know how to attach an image (see each
 # client's `supports_vision`). Perplexity/Mistral/DeepSeek's configured
 # models are text-only. Kept as a preference order for "this query needs to
 # see the screen" routing.
-VISION_CAPABLE_ORDER: list[str] = ["claude", "gpt4o", "gemini", "ollama"]
+VISION_CAPABLE_ORDER: list[str] = ["claude", "gpt4o", "gemini", "openrouter", "ollama"]
 
 
 def next_fallback(tried: set[str], connected: list[str]) -> str | None:
@@ -210,6 +225,59 @@ async def ollama_vision_model() -> str:
     if vision_models:
         return vision_models[0]
     return models[0] if models else ""
+
+
+_openrouter_models_cache: list[dict] | None = None
+
+
+def reset_openrouter_cache() -> None:
+    global _openrouter_models_cache
+    _openrouter_models_cache = None
+
+
+async def openrouter_catalogue() -> list[dict]:
+    """Full live model list (hundreds of entries), fetched once per run.
+
+    Only the router shortlist goes into the profile's `models` — that field
+    is rendered into the routing prompt, and the full catalogue would swamp
+    it. The whole list is still returned here for the Settings UI and the
+    manual model-override dropdown.
+    """
+    global _openrouter_models_cache
+    if _openrouter_models_cache is None:
+        models = await openrouter_client.list_models()
+        _openrouter_models_cache = models
+        profile = TOOL_REGISTRY["openrouter"]
+        if models:
+            shortlist = openrouter_client.router_shortlist(models)
+            profile["models"] = shortlist
+            free = [m["id"] for m in models if m["free"]]
+            profile["cheapest_model"] = (free or [m["id"] for m in models])[0]
+            profile["best_model"] = max(models, key=lambda m: (not m["free"], m["context"]))["id"]
+    return _openrouter_models_cache or []
+
+
+async def openrouter_models() -> list[str]:
+    return [m["id"] for m in await openrouter_catalogue()]
+
+
+async def openrouter_vision_model() -> str:
+    """Model to hand a screenshot to — free and image-capable if possible,
+    which is what makes screen questions cost nothing on this provider."""
+    return openrouter_client.pick_vision_model(await openrouter_catalogue())
+
+
+async def vision_model_for(tool: str) -> str:
+    """The model to use when `tool` was chosen specifically to look at an
+    image. Two providers need a live lookup rather than the profile's
+    `best_model`: Ollama (whichever vision model happens to be pulled) and
+    OpenRouter (prefers a free image-capable model). Everything else routes
+    images to its strongest model."""
+    if tool == "ollama":
+        return await ollama_vision_model()
+    if tool == "openrouter":
+        return await openrouter_vision_model()
+    return TOOL_REGISTRY[tool]["best_model"]
 
 
 async def capability_summary_for_prompt() -> str:

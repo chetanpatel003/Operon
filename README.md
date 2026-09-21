@@ -24,6 +24,17 @@ own API keys — or, for Ollama, no key at all.
     zero API keys.
   - Manual override is supported (dropdowns in the UI), same as the spec's
     Decision 05.
+- **OpenRouter — one key, hundreds of models** (`backend/clients/openrouter_client.py`)
+  — a single key reaches every major lab's models through one
+  OpenAI-compatible endpoint, instead of a separate account and prepaid
+  balance per provider. Operon fetches the live catalogue (446 models at
+  time of writing) and, crucially for a screen-first app, **14 of them are
+  free *and* accept images** — so "what's on my screen?" can be answered at
+  zero cost, which no local model small enough for an 8GB machine does well.
+  The routing prompt only ever sees a short shortlist of those models (a
+  free text one, a free vision one, and the strongest paid ones); the full
+  catalogue is in the manual model dropdown, grouped by free/paid and
+  whether it can read images.
 - **Capability registry** (`backend/capability_registry.py`) — tracks which
   tools are actually connected (have a key) so the router never routes to
   something you haven't set up.

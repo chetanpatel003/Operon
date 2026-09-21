@@ -260,6 +260,10 @@ def _pick_router_backend(connected: list[str]) -> tuple[ToolName | None, str]:
         return "mistral", "mistral-small-latest"
     if config.get_key("deepseek"):
         return "deepseek", "deepseek-chat"
+    if config.get_key("openrouter"):
+        # Its free models classify for nothing, which beats spending a
+        # local model's CPU (and accuracy) on the routing decision.
+        return "openrouter", registry.TOOL_REGISTRY["openrouter"]["cheapest_model"]
     if "ollama" in connected:
         return "ollama", registry.TOOL_REGISTRY["ollama"]["cheapest_model"]
     return None, ""
@@ -283,6 +287,11 @@ def _parse_router_json(raw: str) -> dict | None:
 
 async def route(request: QueryRequest, fast: bool = False) -> RouteDecision:
     connected = await registry.connected_tools()
+    if "openrouter" in connected:
+        # Warm the live catalogue so the profile's cheapest/best/shortlist
+        # models exist before anything reads them (routing prompt, router
+        # brain, manual override). Cached after the first call.
+        await registry.openrouter_catalogue()
     # An explicitly attached image (the composer's "+" picker) or live
     # screen-share frames are an even stronger signal than a "see my screen"
     # phrase — always route to a vision-capable tool for them, regardless of
@@ -337,10 +346,7 @@ async def route(request: QueryRequest, fast: bool = False) -> RouteDecision:
     if needs_image and decision.tool not in registry.VISION_CAPABLE_ORDER:
         vision_tool = _best_available(connected, registry.VISION_CAPABLE_ORDER)
         if vision_tool:
-            vision_model = (
-                await registry.ollama_vision_model() if vision_tool == "ollama"
-                else registry.TOOL_REGISTRY[vision_tool]["best_model"]
-            )
+            vision_model = await registry.vision_model_for(vision_tool)
             decision = RouteDecision(
                 tool=vision_tool,
                 model=vision_model,

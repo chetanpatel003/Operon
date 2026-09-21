@@ -306,6 +306,9 @@ async def get_status() -> StatusResponse:
 @app.get("/api/capabilities")
 async def get_capabilities() -> dict:
     ollama_running, ollama_models = await registry.ollama_status()
+    # Fetched whether or not a key is present: Setup shows what a key would
+    # unlock ("446 models, 14 of them free with vision") before you have one.
+    openrouter_catalogue = await registry.openrouter_catalogue()
     out = {}
     for name, profile in registry.TOOL_REGISTRY.items():
         if name == "ollama":
@@ -321,6 +324,15 @@ async def get_capabilities() -> dict:
         }
         if name == "ollama":
             entry["server_running"] = ollama_running
+        if name == "openrouter":
+            # The dropdown gets every model; `models` above stays the short
+            # router list so the routing prompt isn't swamped.
+            entry["catalogue"] = [
+                {"id": m["id"], "name": m["name"], "free": m["free"], "vision": m["vision"]}
+                for m in openrouter_catalogue
+            ]
+            entry["total_models"] = len(openrouter_catalogue)
+            entry["free_vision_models"] = sum(1 for m in openrouter_catalogue if m["free"] and m["vision"])
         out[name] = entry
     return out
 
@@ -359,6 +371,15 @@ def open_external(body: OpenExternalRequest) -> dict:
         raise HTTPException(400, "URL not allowed")
     opened = webbrowser.open(body.url)
     return {"ok": opened}
+
+
+@app.get("/api/keys")
+def list_keys() -> dict:
+    """What the Settings keys list shows about each stored key — whether it
+    is set, its last four characters, and when it was added. Never the key
+    itself: nothing in Operon has a reason to send a key back out, and this
+    response reaches the webview."""
+    return {"store": config.key_store_label(), "keys": config.key_metadata()}
 
 
 @app.post("/api/keys")
@@ -920,10 +941,7 @@ async def _caption_screen_for_fallback(
         return None
     vision_tool = candidates[0]
     try:
-        vision_model = (
-            await registry.ollama_vision_model() if vision_tool == "ollama"
-            else registry.TOOL_REGISTRY[vision_tool]["best_model"]
-        )
+        vision_model = await registry.vision_model_for(vision_tool)
         client = get_client(vision_tool)
         caption_prompt = (
             "Describe exactly what is visible on this screen in concrete, specific detail — "

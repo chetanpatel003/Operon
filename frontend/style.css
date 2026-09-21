@@ -1028,3 +1028,58 @@ textarea#transcript:focus { outline: none; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--muted-2); }
+
+/* ---- Connect AI: keys layout ------------------------------------------
+   The provider list reads as a keys page (status, masked key, when it was
+   added, actions) rather than a column of empty password fields — the
+   state you're in most of the time is "already set up". */
+.keys-summary {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 12.5px;
+}
+.keys-summary strong { color: var(--accent); }
+
+.key-row .key-detail {
+  display: flex; align-items: center; gap: 10px;
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.key-row .free-badge { white-space: nowrap; }
+.key-facts { color: var(--accent); opacity: 0.85; }
+.key-row .key-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.key-row .key-mask {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  white-space: nowrap;
+}
+.key-row .key-added { white-space: nowrap; }
+
+/* OpenRouter earns the top slot: one key covers what the rows below it
+   need six separate accounts for. */
+.key-row-featured {
+  padding: 14px 12px;
+  margin: 10px 0;
+  border: 1px solid rgba(31, 227, 161, 0.28);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(31, 227, 161, 0.07), rgba(31, 227, 161, 0.02));
+}
+
+/* Narrow window: let the detail line wrap under the provider name instead
+   of squeezing the buttons off the edge. */
+@media (max-width: 620px) {
+  .key-row .provider-row-top { flex-wrap: wrap; }
+  .key-row .key-detail { margin-left: 18px; width: 100%; order: 3; }
+  .key-row .key-actions { margin-left: auto; }
+}
