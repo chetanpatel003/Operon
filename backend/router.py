@@ -359,5 +359,15 @@ async def route(request: QueryRequest, fast: bool = False) -> RouteDecision:
         # main.py's screen-capture step will just skip attaching an image
         # since decision.needs_image stays False below.
 
+    if needs_image and decision.tool in registry.VISION_CAPABLE_ORDER:
+        # The tool can see, but the model it picked may not: Ollama,
+        # OpenRouter and Oculiz Pro all expose a mix of text-only and
+        # image-capable models, and the correction above only ever swaps
+        # the *tool*. Without this a screenshot reaches a text-only model.
+        if not await registry.model_can_see(decision.tool, decision.model):
+            better = await registry.vision_model_for(decision.tool)
+            if better:
+                decision.model = better
+
     decision.needs_image = needs_image and decision.tool in registry.VISION_CAPABLE_ORDER
     return decision

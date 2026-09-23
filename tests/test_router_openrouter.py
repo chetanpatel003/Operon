@@ -68,3 +68,28 @@ async def test_screen_question_routes_to_a_free_vision_model(openrouter_only, mo
     assert decision.tool == "openrouter"
     assert decision.model == "free/vl"
     assert decision.needs_image is True
+
+
+async def test_screenshot_never_goes_to_a_text_only_model(openrouter_only, monkeypatch):
+    """The tool-level vision correction only fires for tools outside
+    VISION_CAPABLE_ORDER. OpenRouter is inside it, so a router that picks
+    one of its text-only models for a screen question used to sail straight
+    through and send the screenshot to a model that can't see."""
+    # Two connected tools, so route() actually consults the LLM router
+    # (with one it short-circuits to the rule-based tier, which picks a
+    # vision model on its own and hides this).
+    async def two_tools():
+        return ["openrouter", "ollama"]
+    monkeypatch.setattr(registry, "connected_tools", two_tools)
+
+    from backend.models import RouteDecision
+    async def picks_a_text_model(*args, **kwargs):
+        return RouteDecision(tool="openrouter", model="free/text", reason="llm said so",
+                             source="llm_router", connected_tools=["openrouter", "ollama"])
+    monkeypatch.setattr(router, "llm_route", picks_a_text_model)
+
+    from backend.models import QueryRequest
+    decision = await router.route(QueryRequest(transcript="read my screen", attached_image_b64="x"))
+
+    assert decision.needs_image is True
+    assert decision.model == "free/vl", "a screenshot must go to a model that can actually see it"

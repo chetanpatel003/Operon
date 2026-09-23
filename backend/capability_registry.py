@@ -359,6 +359,25 @@ async def vision_model_for(tool: str) -> str:
     return TOOL_REGISTRY[tool]["best_model"]
 
 
+async def model_can_see(tool: str, model: str) -> bool:
+    """Whether this *specific* model accepts images.
+
+    Being in VISION_CAPABLE_ORDER only says the tool has some model that
+    can see. For Ollama, OpenRouter and Oculiz Pro the catalogue is a mix,
+    so the chosen model has to be checked individually — otherwise a
+    screenshot can be sent to a text-only model, which fails or (worse)
+    answers confidently about an image it never received.
+    """
+    if tool == "ollama":
+        return _is_vision_model(model)
+    if tool == "openrouter":
+        return any(m["id"] == model and m["vision"] for m in await openrouter_catalogue())
+    if tool == "oculiz_pro":
+        return any(m["id"] == model and m["vision"] for m in await oculiz_pro_catalogue())
+    # The rest expose only vision-capable models in their profiles.
+    return tool in VISION_CAPABLE_ORDER
+
+
 async def capability_summary_for_prompt() -> str:
     lines = []
     for name, profile in TOOL_REGISTRY.items():

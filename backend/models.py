@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from . import config
 
 ToolName = Literal[
     "claude", "gpt4o", "perplexity", "gemini", "mistral", "deepseek", "ollama", "openrouter", "oculiz_pro"
@@ -83,8 +85,19 @@ class RoutingLogEntry(BaseModel):
 
 
 class KeySetRequest(BaseModel):
-    provider: Literal["anthropic", "openai", "google", "perplexity", "azure_openai", "mistral", "deepseek"]
+    # Validated against config.PROVIDERS rather than repeating it as a
+    # Literal here: the two silently drifted apart once already (openrouter
+    # was added everywhere else, so the UI offered it, sent it, and got a
+    # 422 — the key was never stored and the provider could never connect).
+    provider: str
     api_key: str
+
+    @field_validator("provider")
+    @classmethod
+    def _must_be_a_known_provider(cls, value: str) -> str:
+        if value not in config.PROVIDERS:
+            raise ValueError(f"unknown provider {value!r} — expected one of {', '.join(config.PROVIDERS)}")
+        return value
 
 
 class OpenExternalRequest(BaseModel):

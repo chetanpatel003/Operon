@@ -1245,6 +1245,17 @@ async function loadKeyMetadata() {
   }
 }
 
+function showKeyError(row, message) {
+  let el = row.querySelector(".key-error");
+  if (!el) {
+    el = document.createElement("p");
+    el.className = "key-error";
+    row.appendChild(el);
+  }
+  el.textContent = "⚠ " + message;
+}
+
+
 function formatAdded(iso) {
   if (!iso) return "";
   const d = new Date(iso);
@@ -1864,10 +1875,25 @@ function renderSettings() {
       const provider = row.dataset.provider;
       const input = row.querySelector("input");
       if (!input.value.trim()) return;
-      await fetch("/api/keys", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider, api_key: input.value.trim() }),
-      });
+      // A failed save used to be swallowed: the row just re-rendered as
+      // "not connected", which reads as the button doing nothing. Say what
+      // went wrong instead, and keep what was typed so it can be retried.
+      let res;
+      try {
+        res = await fetch("/api/keys", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider, api_key: input.value.trim() }),
+        });
+      } catch (err) {
+        showKeyError(row, `Couldn't reach Operon's backend: ${err?.message || err}`);
+        return;
+      }
+      if (!res.ok) {
+        const detail = await res.json().catch(() => null);
+        const msg = detail?.detail?.[0]?.msg || detail?.detail || `save failed (HTTP ${res.status})`;
+        showKeyError(row, msg);
+        return;
+      }
       await loadKeyMetadata(); await loadCapabilities(); await loadStatus(); renderSettings();
     });
   });
