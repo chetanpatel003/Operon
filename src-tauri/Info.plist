@@ -6,7 +6,7 @@
 	     Without a microphone usage string macOS denies the mic outright (and
 	     can terminate the app) when the backend sidecar starts recording. -->
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Operon listens to your voice for push-to-talk requests. Audio is transcribed on this Mac and never uploaded.</string>
+	<string>Oculiz listens to your voice for push-to-talk requests. Audio is transcribed on this Mac and never uploaded.</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
 </dict>

@@ -1,6 +1,6 @@
-"""Operon's local account system.
+"""Oculiz's local account system.
 
-There is no Operon server — this app runs entirely on the user's own PC, so
+There is no Oculiz server — this app runs entirely on the user's own PC, so
 "signing in" doesn't mean authenticating against a remote user database. It
 means:
   - "Continue with email": a real local account, password hashed with
@@ -8,7 +8,7 @@ means:
     dependency) and stored in a local SQLite file. Nothing leaves this PC.
   - "Continue with Google" / "Continue with Apple": a real OAuth sign-in
     against that provider (see oauth_engine.py), used only to establish who
-    you are (name, email, avatar) — Operon never sees your Google/Apple
+    you are (name, email, avatar) — Oculiz never sees your Google/Apple
     password, and requests only identity scopes (openid/email/profile),
     never Gmail/Drive/etc access (that's the separate "Connect Apps" flow).
 

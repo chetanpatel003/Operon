@@ -1,9 +1,9 @@
-// Operon desktop shell.
+// Oculiz desktop shell.
 //
 // This binary does not implement the router, the model clients, or the UI —
-// those live in the Python backend (frozen into the `operon-backend`
+// those live in the Python backend (frozen into the `oculiz-backend`
 // sidecar) and the static frontend/ page. This Rust code:
-//   1. Spawns operon-backend as a child process on a known local port.
+//   1. Spawns oculiz-backend as a child process on a known local port.
 //   2. Waits for it to come up, then opens a window pointed at it.
 //   3. Registers a global hotkey (Ctrl+Shift+O) that brings the window to
 //      the front and tells the frontend to start a push-to-talk voice
@@ -263,7 +263,7 @@ fn get_global_hotkey() -> String {
 }
 
 /// Brings the main window to the front — used by the quick panel's
-/// "Open Operon" button, called from a different window than "main" itself
+/// "Open Oculiz" button, called from a different window than "main" itself
 /// (unlike set_float_mode/resize_widget, which act on whichever window
 /// invoked them), so it has to name "main" explicitly rather than relying
 /// on the calling window being the target.
@@ -277,7 +277,7 @@ fn show_main_window(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Toggles Operon between a normal window and a small always-on-top
+/// Toggles Oculiz between a normal window and a small always-on-top
 /// floating widget parked near the screen's bottom-right corner — the
 /// piece that lets it stay visible while you work in another app (Fusion
 /// 360, Excel, ...), matching the reference mockups. Called from the
@@ -408,9 +408,9 @@ fn resize_widget(window: tauri::WebviewWindow, tall: bool) -> Result<(), String>
     Ok(())
 }
 
-/// Shows or hides the ambient "Operon is listening and watching your
+/// Shows or hides the ambient "Oculiz is listening and watching your
 /// screen" bar docked to the top of the primary monitor — the piece from
-/// the Fusion 360 mockup that pairs with the floating widget so Operon
+/// the Fusion 360 mockup that pairs with the floating widget so Oculiz
 /// visibly stays present while you work in another app. A separate
 /// always-on-top window (not a child of "main") because it needs to sit
 /// above whatever app has focus. It does take focus for itself once shown
@@ -481,7 +481,7 @@ fn set_overlay_visible(app: tauri::AppHandle, visible: bool) -> Result<(), Strin
     result
 }
 
-/// Bring an already-running Operon's main window to the front (called when a
+/// Bring an already-running Oculiz's main window to the front (called when a
 /// second launch is detected). Raw user32 FFI so it needs no extra crate —
 /// the plugin-based single-instance path pulled in native deps that tripped
 /// this machine's Application Control policy at build time.
@@ -496,7 +496,7 @@ fn focus_existing_window() {
         fn SetForegroundWindow(hwnd: isize) -> i32;
     }
 
-    let title: Vec<u16> = std::ffi::OsStr::new("Operon")
+    let title: Vec<u16> = std::ffi::OsStr::new("Oculiz")
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
@@ -511,7 +511,7 @@ fn focus_existing_window() {
 }
 
 fn main() {
-    // Single-instance guard, dependency-free. Operon spawns a Python backend
+    // Single-instance guard, dependency-free. Oculiz spawns a Python backend
     // that binds port 7842; if a second copy launches (a stray earlier
     // instance still running, a double-click, or an orphaned backend left by
     // a past crash) its sidecar can't bind the port and the app appears to
@@ -541,22 +541,22 @@ fn main() {
             let resource_dir = app.path().resource_dir().expect("no resource dir");
             let data_dir = app.path().app_data_dir().expect("no app data dir");
             std::fs::create_dir_all(&data_dir).ok();
-            let _ = LOG_PATH.set(data_dir.join("operon-shell.log"));
+            let _ = LOG_PATH.set(data_dir.join("oculiz-shell.log"));
             let _ = DATA_DIR.set(data_dir.clone());
-            log_line("=== Operon shell starting ===");
+            log_line("=== Oculiz shell starting ===");
 
             let frontend_dir = resource_dir.join("frontend");
 
             let sidecar_command = app
                 .shell()
-                .sidecar("operon-backend")
-                .expect("failed to locate operon-backend sidecar")
-                .env("OPERON_FRONTEND_DIR", frontend_dir.to_string_lossy().to_string())
-                .env("OPERON_DATA_DIR", data_dir.to_string_lossy().to_string());
+                .sidecar("oculiz-backend")
+                .expect("failed to locate oculiz-backend sidecar")
+                .env("OCULIZ_FRONTEND_DIR", frontend_dir.to_string_lossy().to_string())
+                .env("OCULIZ_DATA_DIR", data_dir.to_string_lossy().to_string());
 
             let (mut rx, child) = sidecar_command
                 .spawn()
-                .expect("failed to spawn operon-backend");
+                .expect("failed to spawn oculiz-backend");
             SIDECAR_CHILD
                 .get_or_init(|| std::sync::Mutex::new(None))
                 .lock()
@@ -609,7 +609,7 @@ fn main() {
             // set_size(), so the constraint from here must already be small
             // enough for every size they reach or the OS refuses the resize.
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(main_url.parse().unwrap()))
-                .title("Operon")
+                .title("Oculiz")
                 .inner_size(NORMAL_SIZE.0, NORMAL_SIZE.1)
                 .min_inner_size(WIDGET_SIZE.0, WIDGET_SIZE.1)
                 .build()?;
@@ -627,7 +627,7 @@ fn main() {
             // occupies — not spanning past it into space the app underneath
             // still needs to be clickable.
             WebviewWindowBuilder::new(app, "overlay", WebviewUrl::External(overlay_url.parse().unwrap()))
-                .title("Operon Overlay")
+                .title("Oculiz Overlay")
                 .decorations(false)
                 .transparent(true)
                 // window.transparent(true) alone isn't enough on Windows —
@@ -660,7 +660,7 @@ fn main() {
             // panel's own rounded card / the collapsed glowing-logo state).
             let quickpanel_url = format!("{}/quickpanel.html?_={}", BACKEND_URL, nonce);
             WebviewWindowBuilder::new(app, "quickpanel", WebviewUrl::External(quickpanel_url.parse().unwrap()))
-                .title("Operon Quick Panel")
+                .title("Oculiz Quick Panel")
                 .decorations(false)
                 .transparent(true)
                 .background_color(tauri::webview::Color(0, 0, 0, 0))
@@ -740,7 +740,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building Operon")
+        .expect("error while building Oculiz")
         .run(|app_handle, event| match event {
             // The "overlay" window is created hidden and never closed (only
             // shown/hidden), so Tauri's default "quit when all windows are
@@ -781,7 +781,7 @@ fn stop_sidecar() {
     // reaches) unpacks itself and then execs the REAL Python process as its
     // own grandchild — a process Tauri's handle to the sidecar never sees,
     // so it survives the kill above and keeps port 7842 bound forever.
-    // Since this is a single-instance app, any operon-backend running is
+    // Since this is a single-instance app, any oculiz-backend running is
     // unambiguously ours; taskkill's /T tree-kills the bootloader + that
     // grandchild together regardless of the exact parent/child
     // relationship between them.
@@ -790,7 +790,7 @@ fn stop_sidecar() {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         let _ = std::process::Command::new("taskkill")
-            .args(["/F", "/IM", "operon-backend.exe", "/T"])
+            .args(["/F", "/IM", "oculiz-backend.exe", "/T"])
             .creation_flags(CREATE_NO_WINDOW)
             .status();
     }
@@ -805,7 +805,7 @@ fn stop_sidecar() {
     #[cfg(not(windows))]
     {
         let _ = std::process::Command::new("pkill")
-            .args(["-9", "-x", "operon-backend"])
+            .args(["-9", "-x", "oculiz-backend"])
             .status();
     }
 }

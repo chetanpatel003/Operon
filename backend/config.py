@@ -5,7 +5,7 @@ plain text or sent anywhere except the provider they belong to.
 Reads are cached for the life of the process. The OS store is consulted at
 most once per provider (and refreshed on set/clear), because every read is
 potentially an interactive event: on macOS, reading an item created under a
-different process identity pops an "operon-backend wants to access key"
+different process identity pops an "oculiz-backend wants to access key"
 dialog, and these reads sit on hot paths (/api/status, /api/capabilities,
 every query) — uncached, one dialog became an endless stream, and a Deny
 raised out of keyring and 500'd the API.
@@ -22,7 +22,10 @@ import keyring.errors
 
 from .paths import data_dir
 
-SERVICE_NAME = "operon"
+# Renamed from "operon" during the Oculiz rebrand — a fresh install reads
+# under this new service name, so previously-saved keys (stored under the
+# old "operon" service) won't show as connected until re-entered once.
+SERVICE_NAME = "oculiz"
 
 # provider -> keyring username
 PROVIDERS = {

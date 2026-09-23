@@ -75,7 +75,7 @@ def _default_mac_voice() -> str:
     system-voice preference set, macOS resolves it non-deterministically —
     measured on a 2026 MacBook Air, eight back-to-back `say` calls came out
     as Alex, Alex, Alex, <other>, <other>, <other>, Alex, <other> — and
-    since Operon runs one `say` per sentence, a single reply came out in
+    since Oculiz runs one `say` per sentence, a single reply came out in
     two different voices. Resolved once, then pinned for the process.
     """
     global _default_voice_cache
@@ -217,9 +217,9 @@ def _worker() -> None:
             # Marks this item done for wait_until_done()'s queue.join() —
             # without this, a conversation loop that starts listening again
             # the instant the LLM finishes streaming would start recording
-            # while Operon is still audibly speaking the previous answer
+            # while Oculiz is still audibly speaking the previous answer
             # (TTS runs on this separate queue/thread, decoupled from the
-            # HTTP response), so the mic picks up Operon's own voice instead
+            # HTTP response), so the mic picks up Oculiz's own voice instead
             # of the user's — that's the actual mechanism behind "it kept
             # talking over me and never heard my reply."
             _queue.task_done()
@@ -257,10 +257,10 @@ def wait_until_done() -> None:
     """Blocks until every queued sentence has actually finished being
     spoken out loud — not just queued. Call this before starting to listen
     for the next utterance in a conversation loop; without it, listening
-    starts the instant the LLM finishes streaming text, while Operon is
+    starts the instant the LLM finishes streaming text, while Oculiz is
     still speaking the previous answer through the speakers (TTS runs on
     its own worker thread, decoupled from the HTTP response lifecycle) —
-    the mic then either picks up Operon's own voice or simply never gets a
+    the mic then either picks up Oculiz's own voice or simply never gets a
     clean recording of the user's actual reply."""
     _queue.join()
 
@@ -306,7 +306,7 @@ def stop_pending() -> None:
 
 
 def interrupt() -> None:
-    """Stops whatever Operon is saying right now, and drops anything still
+    """Stops whatever Oculiz is saying right now, and drops anything still
     queued behind it — called the instant the user is heard talking over
     it, so it shuts up immediately instead of finishing the sentence.
 

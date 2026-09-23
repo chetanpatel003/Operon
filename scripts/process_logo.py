@@ -1,4 +1,4 @@
-"""Process the real Operon logo (C:\\Users\\shahb\\Downloads\\Operon_Logo.png)
+"""Process the real Oculiz logo (C:\\Users\\shahb\\Downloads\\Operon_Logo.png)
 into themed assets: a transparent ring mark (for the animated header/empty
 state glyph) and app icons, so it blends into any background instead of
 sitting inside a visible black box.

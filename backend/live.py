@@ -1,6 +1,6 @@
 """Live screen-share context engine — the "Gemini Live for the desktop" core.
 
-While a live session is active, Operon needs to know what's on the user's
+While a live session is active, Oculiz needs to know what's on the user's
 screen when they speak — but a naive "screenshot every frame" approach is
 heavy on memory, CPU and (worst of all) tokens once those frames are sent
 to a vision model. This module is the intelligent, memory-light middle

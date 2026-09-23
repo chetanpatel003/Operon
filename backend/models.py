@@ -1,4 +1,4 @@
-"""Shared data models for the Operon router engine."""
+"""Shared data models for the Oculiz router engine."""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-ToolName = Literal["claude", "gpt4o", "perplexity", "gemini", "mistral", "deepseek", "ollama", "openrouter"]
+ToolName = Literal[
+    "claude", "gpt4o", "perplexity", "gemini", "mistral", "deepseek", "ollama", "openrouter", "oculiz_pro"
+]
 
 
 class AppContext(BaseModel):

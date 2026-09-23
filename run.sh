@@ -22,7 +22,7 @@ fi
 .venv/bin/pip install -r requirements.txt --quiet
 
 echo
-echo "Starting Operon on http://127.0.0.1:7842 ..."
+echo "Starting Oculiz on http://127.0.0.1:7842 ..."
 echo "Press Ctrl+C to stop."
 echo
 

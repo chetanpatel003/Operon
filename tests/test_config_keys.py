@@ -1,7 +1,7 @@
 """backend/config.py — API-key storage must not hammer the OS keychain.
 
 On macOS every keychain read of an item created by another process identity
-pops an "operon-backend wants to access key" dialog. Reads happen on every
+pops an "oculiz-backend wants to access key" dialog. Reads happen on every
 /api/status, /api/capabilities and query, so without caching one dialog
 became an endless stream; and keyring raises on Deny, which 500'd the API.
 """

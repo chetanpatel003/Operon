@@ -184,7 +184,7 @@ svg {
 @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
 /* Waveform: animates ONLY while actually listening (mic recording). When
-   Operon is thinking or speaking, the bars sit still — mirroring Gemini
+   Oculiz is thinking or speaking, the bars sit still — mirroring Gemini
    Live, where the waveform moves only as it hears you. */
 .widget-wave { display: flex; align-items: center; gap: 2.5px; height: 14px; margin-left: auto; }
 .widget-wave span {
@@ -667,6 +667,21 @@ svg {
 .hotkey-hint { font-size: 12px; margin-top: 4px; }
 .hotkey-error { font-size: 12px; color: #ff9d8a; margin-top: 4px; }
 
+.pro-card {
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px;
+  padding: 18px; display: flex; flex-direction: column; gap: 10px; max-width: 420px;
+}
+.pro-card-title { font-size: 15px; font-weight: 700; color: var(--text); }
+.pro-upgrade-btn { border-color: var(--accent); color: var(--accent); align-self: flex-start; }
+.pro-upgrade-btn:hover { background: rgba(31, 227, 161, 0.1); }
+.pro-upgrade-btn:disabled { opacity: 0.6; cursor: default; }
+.pro-usage-row { display: flex; flex-direction: column; gap: 6px; }
+.pro-usage-bar {
+  height: 6px; border-radius: 999px; background: var(--border); overflow: hidden;
+}
+.pro-usage-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.3s ease; }
+.pro-disconnect-note { font-size: 11px; }
+
 .composer-main {
   display: flex;
   align-items: flex-end;
@@ -782,6 +797,18 @@ textarea#transcript:focus { outline: none; }
 .settings-panel h3.settings-subhead { margin-top: 30px; padding-top: 22px; border-top: 1px solid var(--border-soft); }
 .settings-panel > .muted { font-size: 12.5px; margin: 0 0 16px; }
 
+.settings-advanced {
+  margin-top: 30px; padding-top: 18px; border-top: 1px solid var(--border-soft);
+}
+.settings-advanced summary {
+  cursor: pointer; font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px;
+  color: var(--muted); list-style: none; user-select: none;
+}
+.settings-advanced summary::-webkit-details-marker { display: none; }
+.settings-advanced summary::before { content: "▸ "; }
+.settings-advanced[open] summary::before { content: "▾ "; }
+.settings-advanced .muted { font-size: 12.5px; margin: 10px 0 16px; }
+
 .provider-row {
   padding: 14px 0;
   border-bottom: 1px solid var(--border-soft);
@@ -798,6 +825,11 @@ textarea#transcript:focus { outline: none; }
 .provider-row .status-dot.connected { background: var(--success); box-shadow: 0 0 8px rgba(34,197,94,0.5); }
 .free-badge {
   background: var(--success-soft); color: var(--success);
+  font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;
+  padding: 2px 7px; border-radius: 999px;
+}
+.managed-badge {
+  background: var(--accent-soft, rgba(31,227,161,0.12)); color: var(--accent);
   font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;
   padding: 2px 7px; border-radius: 999px;
 }

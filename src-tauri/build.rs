@@ -1,5 +1,5 @@
 fn main() {
-    // Declares Operon's own custom commands (set_float_mode, set_overlay_visible,
+    // Declares Oculiz's own custom commands (set_float_mode, set_overlay_visible,
     // resize_widget) so tauri-build auto-generates their allow-<command> ACL
     // permissions — without this, those identifiers never exist at all, and
     // referencing them in capabilities/default.json fails the build; without

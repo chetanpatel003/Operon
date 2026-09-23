@@ -1,11 +1,11 @@
-// Ambient status bar shown while Operon floats over another app. It has no
+// Ambient status bar shown while Oculiz floats over another app. It has no
 // state of its own — it just polls the main window's last-posted voice
 // status every 300ms and reflects it. Kept separate from app.js because this
 // runs in its own always-on-top webview (Tauri window "overlay"), not inside
 // the main window's DOM.
 const textEl = document.getElementById("text");
 const barEl = document.getElementById("bar");
-const IDLE_TEXT = "Operon is listening and watching your screen";
+const IDLE_TEXT = "Oculiz is listening and watching your screen";
 let lastState = null;
 
 async function poll() {

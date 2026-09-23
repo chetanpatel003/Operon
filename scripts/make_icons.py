@@ -1,4 +1,4 @@
-"""Generate Operon's app icon set for the Tauri bundle: a simple dark
+"""Generate Oculiz's app icon set for the Tauri bundle: a simple dark
 rounded square with a violet dot, matching the overlay UI's brand mark.
 Run once from the venv: python scripts/make_icons.py
 """

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Operon</title>
-<link rel="stylesheet" href="style.css?v=20" />
+<title>Oculiz</title>
+<link rel="stylesheet" href="style.css?v=23" />
 </head>
 <body>
   <div id="app">
@@ -14,7 +14,7 @@
       <div class="widget-live-view" id="widgetLiveView">
         <div class="widget-row widget-row-main">
           <span class="widget-ring"><img src="assets/logo-ring.png" alt="" /></span>
-          <span class="widget-title">Operon</span>
+          <span class="widget-title">Oculiz</span>
           <span class="widget-live"><span class="dot"></span>Live</span>
           <span class="widget-wave"><span></span><span></span><span></span><span></span><span></span></span>
           <button id="widgetStop" class="widget-x" title="Stop sharing" aria-label="Stop sharing">
@@ -31,8 +31,8 @@
       <div class="widget-review-view" id="widgetReviewView">
         <div class="widget-row widget-row-main">
           <span class="widget-ring"><img src="assets/logo-ring.png" alt="" /></span>
-          <span class="widget-title">Operon</span>
-          <button id="widgetExit" class="widget-x" title="Back to Operon" aria-label="Back to Operon">
+          <span class="widget-title">Oculiz</span>
+          <button id="widgetExit" class="widget-x" title="Back to Oculiz" aria-label="Back to Oculiz">
             <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
         </div>
@@ -53,9 +53,9 @@
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
         </button>
       </div>
-      <button id="brandHome" class="brand" title="Go to Operon home">
+      <button id="brandHome" class="brand" title="Go to Oculiz home">
         <span class="brand-mark"><img src="assets/logo-ring.png" alt="" class="brand-ring-img" /></span>
-        <img src="assets/wordmark.png" alt="Operon" class="name-wordmark-img" />
+        <img src="assets/wordmark.png" alt="Oculiz" class="name-wordmark-img" />
       </button>
       <div class="titlebar-actions">
         <button id="activityBtn" class="icon-btn" title="Routing activity" aria-label="Routing activity">
@@ -73,10 +73,10 @@
         <div id="thread" class="thread">
           <div id="emptyState" class="empty-state">
             <div class="empty-mark"><span class="brand-mark big"><img src="assets/logo-ring.png" alt="" class="brand-ring-img" /></span></div>
-            <img src="assets/wordmark.png" alt="Operon" class="empty-wordmark-img" />
+            <img src="assets/wordmark.png" alt="Oculiz" class="empty-wordmark-img" />
             <div class="empty-tagline wordmark">One Intelligence. Million Possibilities.</div>
             <h1>What would you like to get done?</h1>
-            <p class="muted">Describe the outcome. Operon picks the right connected AI tool and model.</p>
+            <p class="muted">Describe the outcome. Oculiz picks the right connected AI tool and model.</p>
             <div class="starter-chips" id="starterChips">
               <button class="starter-chip">Explain what I'm looking at</button>
               <button class="starter-chip">Research this company and its competitors</button>
@@ -111,10 +111,10 @@
             <button id="tuneToggle" class="pill-icon-btn" title="Choose tool &amp; model" aria-label="Choose tool and model">
               <svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
             </button>
-            <button id="micBtn" class="pill-icon-btn" title="Start a conversation with Operon (Ctrl+Shift+O)" aria-label="Start conversation">
+            <button id="micBtn" class="pill-icon-btn" title="Start a conversation with Oculiz (Ctrl+Shift+O)" aria-label="Start conversation">
               <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
             </button>
-            <button id="screenShareBtn" class="pill-icon-btn" title="Share your screen & talk to Operon (live)" aria-label="Share screen and talk live">
+            <button id="screenShareBtn" class="pill-icon-btn" title="Share your screen & talk to Oculiz (live)" aria-label="Share screen and talk live">
               <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M8.5 10l2.5 2.5L16 7"/></svg>
             </button>
             <button id="sendBtn" class="send-btn" title="Send" aria-label="Send">
@@ -159,6 +159,10 @@
               <svg viewBox="0 0 24 24"><path d="M20 21a8 8 0 1 0-16 0"/><circle cx="12" cy="7" r="4"/></svg>
               Account
             </button>
+            <button class="settings-nav-item" data-panel="pro">
+              <svg viewBox="0 0 24 24"><path d="M12 2l2.6 6.6L22 9l-5.6 4.8L18 22l-6-4-6 4 1.6-8.2L2 9l7.4-.4L12 2z"/></svg>
+              Oculiz Pro
+            </button>
             <button class="settings-nav-item" data-panel="ai">
               <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4M8 16h.01M16 16h.01"/></svg>
               Connect AI
@@ -179,14 +183,25 @@
           <div class="settings-panels">
             <div class="settings-panel active" data-panel="account">
               <h3>Account</h3>
-              <p class="muted">Operon has no server of its own — this just identifies you on this PC. Local accounts
+              <p class="muted">Oculiz has no server of its own — this just identifies you on this PC. Local accounts
                 are hashed and stored here; Google/Apple sign-in only confirms who you are, nothing else.</p>
               <div id="accountStatus"></div>
 
-              <h3 class="settings-subhead">Sign-in providers</h3>
-              <p class="muted">To enable "Continue with Google"/"Continue with Apple" above, add that provider's own
-                sign-in credentials here (separate from Connect Apps — this is identity-only, no Gmail/Drive access).</p>
-              <div id="authProviderList"></div>
+              <details id="authProviderAdvanced" class="settings-advanced" hidden>
+                <summary>Advanced: developer sign-in credentials</summary>
+                <p class="muted">Optional — only needed for a sign-in provider Oculiz hasn't registered its own app
+                  for yet. Paste in your own developer app's credentials to enable "Continue with ___" for it
+                  (identity-only, no Gmail/Drive access).</p>
+                <div id="authProviderList"></div>
+              </details>
+            </div>
+
+            <div class="settings-panel" data-panel="pro">
+              <h3>Oculiz Pro</h3>
+              <p class="muted">The one feature that does talk to a real Oculiz server: your subscription unlocks
+                Claude, GPT, Gemini, Grok, Llama and more, all through Oculiz — no separate API key or provider
+                account needed. Everything else in Oculiz stays local; this is opt-in.</p>
+              <div id="proStatus"></div>
             </div>
 
             <div class="settings-panel" data-panel="ai">
@@ -194,13 +209,13 @@
               <p class="muted">"Connecting" a tool means pasting in its API key — not signing into the
                 ChatGPT/Claude.ai/Gemini website, since those consumer apps don't expose a way for another app to act
                 on your behalf. Keys are stored in Windows Credential Manager on this PC only, and are never sent to
-                any Operon server — Operon has none.</p>
+                any Oculiz server — Oculiz has none.</p>
               <div id="providerList"></div>
             </div>
 
             <div class="settings-panel" data-panel="apps">
               <h3>Connect Apps</h3>
-              <p class="muted">Let Operon read and act on real apps — Gmail, Calendar, Excel, Slack, and more. Each
+              <p class="muted">Let Oculiz read and act on real apps — Gmail, Calendar, Excel, Slack, and more. Each
                 needs its own developer app registered with that service first (free, a few minutes) — the "Get
                 credentials" link goes straight to where you create one, then paste the Client ID/Secret it gives you
                 here, same as an AI provider key.</p>
@@ -209,7 +224,7 @@
 
             <div class="settings-panel" data-panel="voice">
               <h3>Voice</h3>
-              <p class="muted">Choose the voice Operon speaks replies with, and how fast it talks. Uses the voices
+              <p class="muted">Choose the voice Oculiz speaks replies with, and how fast it talks. Uses the voices
                 already installed on this PC (Windows Settings → Time &amp; Language → Speech has more to install).</p>
               <div class="voice-settings-row">
                 <label>Voice
@@ -229,7 +244,7 @@
 
             <div class="settings-panel" data-panel="shortcuts">
               <h3>Shortcuts</h3>
-              <p class="muted">Press this combination anywhere to open Operon's quick-access panel — a small
+              <p class="muted">Press this combination anywhere to open Oculiz's quick-access panel — a small
                 floating widget for typing, talking, or switching AI tool without opening the full app.</p>
               <div class="hotkey-row">
                 <div id="hotkeyDisplay" class="hotkey-display">Ctrl+Shift+O</div>
@@ -279,16 +294,16 @@
     <div id="authOverlay" class="overlay-backdrop" hidden>
       <div class="auth-modal">
         <div class="slide-over-header">
-          <h3>Sign in to Operon</h3>
+          <h3>Sign in to Oculiz</h3>
           <button id="closeAuth" class="icon-btn" aria-label="Close">
             <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
         </div>
         <div class="auth-body">
           <div id="authError" class="auth-error" hidden></div>
-          <button id="authGoogleBtn" class="ghost-btn auth-oauth-btn">Continue with Google</button>
-          <button id="authAppleBtn" class="ghost-btn auth-oauth-btn">Continue with Apple</button>
-          <div class="auth-divider"><span>or</span></div>
+          <button id="authGoogleBtn" class="ghost-btn auth-oauth-btn" hidden>Continue with Google</button>
+          <button id="authAppleBtn" class="ghost-btn auth-oauth-btn" hidden>Continue with Apple</button>
+          <div id="authDivider" class="auth-divider"><span>or</span></div>
           <input id="authEmail" type="email" placeholder="Email" autocomplete="username" />
           <input id="authPassword" type="password" placeholder="Password" autocomplete="current-password" />
           <input id="authDisplayName" type="text" placeholder="Your name" hidden />
@@ -319,6 +334,6 @@
     </footer>
   </div>
 
-  <script src="app.js?v=20"></script>
+  <script src="app.js?v=24"></script>
 </body>
 </html>

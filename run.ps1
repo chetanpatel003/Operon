@@ -9,7 +9,7 @@ if (-not (Test-Path ".venv")) {
 & ".venv\Scripts\pip.exe" install -r requirements.txt --quiet
 
 Write-Host ""
-Write-Host "Starting Operon on http://127.0.0.1:7842 ..."
+Write-Host "Starting Oculiz on http://127.0.0.1:7842 ..."
 Write-Host "Press Ctrl+C to stop."
 Write-Host ""
 

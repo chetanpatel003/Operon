@@ -70,7 +70,7 @@ def record_until_silence(should_stop: Callable[[], bool] | None = None) -> np.nd
 
 # Higher than SILENCE_RMS_THRESHOLD, and requires several consecutive loud
 # chunks before it counts — without dedicated acoustic echo cancellation,
-# Operon's own voice can leak back into the mic if the user isn't on
+# Oculiz's own voice can leak back into the mic if the user isn't on
 # headphones, and this is the only real defense against that being
 # mistaken for the user talking over it. Not a guarantee, just the best
 # achievable with plain RMS thresholding and no AEC library.
@@ -79,9 +79,9 @@ INTERRUPT_SUSTAINED_CHUNKS = 3  # ~300ms of continuously loud input
 
 
 def monitor_for_speech(should_stop: Callable[[], bool]) -> bool:
-    """Polls the mic while Operon is speaking. Returns True the instant
+    """Polls the mic while Oculiz is speaking. Returns True the instant
     sustained, clearly-loud input is heard (treated as the user
-    interrupting); False if should_stop() becomes true first (Operon
+    interrupting); False if should_stop() becomes true first (Oculiz
     finished speaking naturally, nothing to interrupt)."""
     chunk_samples = int(SAMPLE_RATE * CHUNK_MS / 1000)
     consecutive = 0

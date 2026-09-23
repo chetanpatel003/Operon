@@ -1,4 +1,4 @@
-"""The Router Engine — Operon's brain.
+"""The Router Engine — Oculiz's brain.
 
 Given a user query (+ optional screen/app context), decides which connected
 AI tool and model should handle it, with a human-readable reason.
@@ -27,7 +27,7 @@ from . import capability_registry as registry
 from . import config
 from .models import AppContext, QueryRequest, RouteDecision, ToolName
 
-ROUTER_SYSTEM_PROMPT = """You are Operon's router. Given a user query and its context, decide which \
+ROUTER_SYSTEM_PROMPT = """You are Oculiz's router. Given a user query and its context, decide which \
 connected AI tool and model should handle it. Output JSON only, no preamble, no markdown fences.
 
 Connected tools and their strengths:
@@ -85,7 +85,7 @@ _VISUAL_HINT = re.compile(
 
 
 def needs_screen_capture(transcript: str) -> bool:
-    """Whether this query's own wording asks Operon to look at the screen —
+    """Whether this query's own wording asks Oculiz to look at the screen —
     the only trigger for actually attaching a screenshot to the outgoing
     request (PRD 8.2: explicit context, never hidden capture)."""
     return bool(_VISUAL_HINT.search(transcript))
@@ -247,7 +247,7 @@ def _pick_router_backend(connected: list[str]) -> tuple[ToolName | None, str]:
     """Prefer the cheapest configured cloud provider to act as the router
     model itself — any real cloud model classifies a request far more
     reliably than a small local one. Only fall back to a local Ollama model
-    as Operon's built-in router brain if no cloud key at all is configured —
+    as Oculiz's built-in router brain if no cloud key at all is configured —
     this is what makes automatic routing work with zero API keys and zero
     cost, not just zero-key *execution* (which Ollama already covered)."""
     if config.get_key("anthropic"):

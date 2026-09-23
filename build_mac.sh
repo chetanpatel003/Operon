@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Operon end-to-end into a macOS .app (and .dmg) — the macOS
+# Builds Oculiz end-to-end into a macOS .app (and .dmg) — the macOS
 # equivalent of build_exe.ps1:
 #   1. Freeze the Python backend (backend/) into a standalone binary via PyInstaller.
 #   2. Stage it as the Tauri sidecar (with the target-triple suffix Tauri expects).
@@ -35,7 +35,7 @@ rm -rf build dist
 # sounddevice's bundled PortAudio, ctranslate2 for faster-whisper). The
 # keyring backend must be named explicitly — it's loaded via entry points,
 # which PyInstaller's static analysis can't see.
-.venv/bin/pyinstaller --onefile --name operon-backend --noconfirm \
+.venv/bin/pyinstaller --onefile --name oculiz-backend --noconfirm \
     --collect-all anthropic --collect-all openai --collect-all google.generativeai \
     --collect-all sounddevice --collect-all faster_whisper \
     --hidden-import keyring.backends.macOS \
@@ -46,9 +46,9 @@ echo
 echo "== 2/3  Staging sidecar binary for Tauri =="
 triple="$(rustc --print host-tuple)"
 mkdir -p src-tauri/binaries
-cp dist/operon-backend "src-tauri/binaries/operon-backend-$triple"
-chmod +x "src-tauri/binaries/operon-backend-$triple"
-echo "  -> src-tauri/binaries/operon-backend-$triple"
+cp dist/oculiz-backend "src-tauri/binaries/oculiz-backend-$triple"
+chmod +x "src-tauri/binaries/oculiz-backend-$triple"
+echo "  -> src-tauri/binaries/oculiz-backend-$triple"
 
 echo
 echo "== 3/3  Building the desktop app (cargo tauri build) =="
@@ -58,10 +58,10 @@ echo "== 3/3  Building the desktop app (cargo tauri build) =="
 # APPLE_SIGNING_IDENTITY is what tauri-bundler reads; an explicit value in
 # the environment always wins.
 if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
-    if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Operon Dev"'; then
-        export APPLE_SIGNING_IDENTITY="Operon Dev"
+    if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Oculiz Dev"'; then
+        export APPLE_SIGNING_IDENTITY="Oculiz Dev"
     else
-        echo "  NOTE: no \"Operon Dev\" signing identity — building ad-hoc signed."
+        echo "  NOTE: no \"Oculiz Dev\" signing identity — building ad-hoc signed."
         echo "        macOS will re-ask for screen/mic permission after every rebuild;"
         echo "        run scripts/make_dev_cert.sh once to fix that."
     fi
@@ -71,11 +71,11 @@ fi
 # that file stays valid for build_exe.ps1.
 (cd src-tauri && cargo tauri build --bundles app)
 
-APP="src-tauri/target/release/bundle/macos/Operon.app"
+APP="src-tauri/target/release/bundle/macos/Oculiz.app"
 VERSION="$(.venv/bin/python -c 'import json;print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
 ARCH="${triple%%-*}"
 DMG_DIR="src-tauri/target/release/bundle/dmg"
-DMG="$DMG_DIR/Operon_${VERSION}_${ARCH}.dmg"
+DMG="$DMG_DIR/Oculiz_${VERSION}_${ARCH}.dmg"
 
 if [ "${SKIP_DMG:-0}" != "1" ]; then
     echo
@@ -103,7 +103,7 @@ if [ "${SKIP_DMG:-0}" != "1" ]; then
         ln -s /Applications "$staging/Applications"
         mkdir -p "$DMG_DIR"
         rm -f "$DMG"
-        hdiutil create -volname Operon -srcfolder "$staging" -ov -format UDZO -quiet "$DMG"
+        hdiutil create -volname Oculiz -srcfolder "$staging" -ov -format UDZO -quiet "$DMG"
         rm -rf "$staging"
     fi
     echo "  -> $DMG"

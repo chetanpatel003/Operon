@@ -1,4 +1,4 @@
-"""Process the exact Operon wordmark image into a transparent asset, same
+"""Process the exact Oculiz wordmark image into a transparent asset, same
 brightness->alpha technique as process_logo.py. Used as an <img> instead of
 live text so the lettering is pixel-exact to the source, not a font guess.
 """
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PIL import Image
 
-SRC = Path(r"C:\Users\shahb\Downloads\Operon_Logo_2.png")
+SRC = Path(r"C:\Users\shahb\Downloads\Oculiz logo.png")
 OUT = Path(__file__).resolve().parent.parent / "frontend" / "assets"
 OUT.mkdir(parents=True, exist_ok=True)
 

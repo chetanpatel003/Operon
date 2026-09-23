@@ -23,7 +23,7 @@ import keyring
 from . import app_credentials
 from .oauth_registry import OAuthProvider
 
-TOKEN_SERVICE_NAME = "operon_apps"
+TOKEN_SERVICE_NAME = "oculiz_apps"
 REDIRECT_BASE = "http://127.0.0.1:7842"
 
 # In-memory PKCE verifier + context per pending `state` value. This is a
@@ -95,6 +95,17 @@ def _apple_client_secret(provider: OAuthProvider, creds: dict) -> str:
     )
 
 
+def _redirect_uri(scope: str, provider_id: str) -> str:
+    """Must exactly match the FastAPI route actually listening for each
+    scope's callback — main.py registers the "auth" one under an extra
+    /oauth/ segment (/api/auth/oauth/...) but "apps" without it
+    (/api/apps/.../callback). Kept as one function so the two never drift
+    apart again."""
+    if scope == "auth":
+        return f"{REDIRECT_BASE}/api/auth/oauth/{provider_id}/callback"
+    return f"{REDIRECT_BASE}/api/{scope}/{provider_id}/callback"
+
+
 def build_authorize_url(scope: str, provider_id: str, provider: OAuthProvider) -> str:
     """`scope` is "apps" or "auth" — which half of oauth_registry.py this
     provider came from — kept distinct so a sign-in connection and a
@@ -105,7 +116,7 @@ def build_authorize_url(scope: str, provider_id: str, provider: OAuthProvider) -
         raise ValueError(f"No client ID set for {provider.label} yet — add it in Settings first")
 
     state = secrets.token_urlsafe(24)
-    redirect_uri = f"{REDIRECT_BASE}/api/{scope}/{provider_id}/callback"
+    redirect_uri = _redirect_uri(scope, provider_id)
     params = {
         "client_id": creds["client_id"],
         "redirect_uri": redirect_uri,
@@ -155,8 +166,33 @@ async def exchange_code(provider: OAuthProvider, code: str, state: str) -> dict:
         "expires_at": time.time() + payload.get("expires_in", 3600),
         "raw_scope": payload.get("scope"),
         "id_token": payload.get("id_token"),
+        # Exchanged directly from this desktop using the user's own BYOK
+        # developer app — refresh_if_needed() uses the same path back.
+        # Contrast with save_managed_tokens() below, used for the
+        # Oculiz-mediated path (cloud_oauth.py), where refreshing has to
+        # go back through the cloud service instead (it holds the secret).
+        "managed": False,
     }
     save_tokens(pending["scope"], pending["provider_id"], tokens)
+    return tokens
+
+
+def save_managed_tokens(scope: str, provider_id: str, cloud_tokens: dict) -> dict:
+    """Stores tokens obtained via the Oculiz-mediated path (cloud/oauth.py)
+    in the exact same local slot BYOK tokens use — everything downstream
+    (is_connected, load_tokens, connector code once it exists) works
+    identically either way. Only refresh_if_needed() branches on how they
+    got here, since a managed token's refresh has to go back through the
+    cloud service (it holds the secret this desktop never sees)."""
+    tokens = {
+        "access_token": cloud_tokens["access_token"],
+        "refresh_token": cloud_tokens.get("refresh_token"),
+        "expires_at": time.time() + cloud_tokens.get("expires_in", 3600),
+        "raw_scope": None,
+        "id_token": cloud_tokens.get("id_token"),
+        "managed": True,
+    }
+    save_tokens(scope, provider_id, tokens)
     return tokens
 
 
@@ -168,6 +204,19 @@ async def refresh_if_needed(scope: str, provider_id: str, provider: OAuthProvide
         return tokens
     if not tokens.get("refresh_token"):
         return tokens  # expired with nothing to refresh — caller should prompt reconnect
+
+    if tokens.get("managed"):
+        from . import cloud_oauth
+
+        try:
+            refreshed = await cloud_oauth.refresh(provider_id, tokens["refresh_token"])
+        except RuntimeError:
+            return tokens  # stale — let the caller decide whether to prompt reconnect
+        tokens["access_token"] = refreshed["access_token"]
+        tokens["expires_at"] = time.time() + refreshed.get("expires_in", 3600)
+        tokens["refresh_token"] = refreshed.get("refresh_token", tokens["refresh_token"])
+        save_tokens(scope, provider_id, tokens)
+        return tokens
 
     creds = app_credentials.get_credentials(provider_id) or {}
     data = {

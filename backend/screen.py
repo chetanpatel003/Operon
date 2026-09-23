@@ -17,8 +17,8 @@ from PIL import ImageGrab
 MAX_LONG_EDGE = 1568  # matches Claude's documented ideal max image dimension
 
 PERMISSION_HELP = (
-    "Screen Recording permission is off for Operon. Turn it on in System Settings → "
-    "Privacy & Security → Screen & System Audio Recording, then quit and reopen Operon."
+    "Screen Recording permission is off for Oculiz. Turn it on in System Settings → "
+    "Privacy & Security → Screen & System Audio Recording, then quit and reopen Oculiz."
 )
 
 

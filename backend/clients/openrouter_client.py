@@ -4,9 +4,9 @@ Its API is OpenAI-compatible, so this is the same shape as the Mistral and
 DeepSeek clients: the `openai` SDK pointed at a different base URL.
 
 What makes it worth its own provider rather than just another key: a single
-key reaches models Operon otherwise needs six separate accounts for, and a
+key reaches models Oculiz otherwise needs six separate accounts for, and a
 useful slice of them are free — including free models that accept images,
-which is the only zero-cost way Operon can actually read the user's screen
+which is the only zero-cost way Oculiz can actually read the user's screen
 (a local vision model big enough to do it well doesn't fit on a small
 machine). See pick_vision_model().
 
@@ -25,10 +25,10 @@ from .openai_client import _retry_after_seconds
 BASE_URL = "https://openrouter.ai/api/v1"
 
 # OpenRouter asks integrations to identify themselves; these show up on its
-# public app leaderboard and are how it attributes traffic to Operon.
+# public app leaderboard and are how it attributes traffic to Oculiz.
 ATTRIBUTION_HEADERS = {
-    "HTTP-Referer": "https://github.com/chetanpatel003/Operon",
-    "X-OpenRouter-Title": "Operon",
+    "HTTP-Referer": "https://github.com/chetanpatel003/Oculiz",
+    "X-OpenRouter-Title": "Oculiz",
 }
 
 
@@ -38,7 +38,7 @@ def request_config(api_key: str) -> dict:
 
 
 def parse_models(payload: dict) -> list[dict]:
-    """GET /api/v1/models -> the fields Operon actually routes on.
+    """GET /api/v1/models -> the fields Oculiz actually routes on.
 
     `free` is pricing-based rather than a ":free" id suffix: the suffix is a
     naming convention, the price is the fact. `vision` comes from the
@@ -61,6 +61,11 @@ def parse_models(payload: dict) -> list[dict]:
             "free": free,
             "vision": "image" in modalities,
             "context": int(m.get("context_length") or 0),
+            # Raw per-token USD pricing (strings, as OpenRouter returns them)
+            # — unused by the local BYOK path, kept for the Oculiz Pro cloud
+            # proxy's usage metering (cloud/billing.py), which needs the
+            # actual rate to cost a request, not just the free/paid bucket.
+            "pricing": pricing,
         })
     return models
 

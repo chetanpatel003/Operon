@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import TypedDict
 
 from . import config
+from . import pro_account
 from .clients import ollama_client
 from .clients import openrouter_client
 
@@ -111,22 +112,38 @@ TOOL_REGISTRY: dict[str, ToolProfile] = {
         "models": [],  # populated live from the local server, see ollama_models()
         "requires_key": False,
     },
+    "oculiz_pro": {
+        "label": "Oculiz Pro",
+        "provider_key": None,  # not a BYOK key — gated by pro_account.is_pro_active() instead, see is_connected()
+        "strengths": "Claude, GPT, Gemini, Grok, Llama and more, all included in your Oculiz Pro subscription — "
+                     "no separate API key needed",
+        # Populated live from the cloud service's /pro/models — the same
+        # OpenRouter catalogue the BYOK "openrouter" entry uses, since
+        # that's what actually backs Oculiz Pro (see cloud/proxy.py).
+        "cheapest_model": "",
+        "best_model": "",
+        "models": [],
+        "requires_key": False,
+    },
 }
 
 
 # Strength order used both for "best fit isn't connected" fallback (router.py)
-# and for "connected tool just hit a rate limit" fallback (main.py). Local
-# Ollama goes last: free and private, but typically weaker than the
-# frontier cloud models, so it's the fallback-of-last-resort rather than
-# a bumped-up default.
+# and for "connected tool just hit a rate limit" fallback (main.py). A
+# user's own BYOK keys are always preferred over Oculiz Pro (costs Oculiz
+# nothing, respects whatever they're already paying for directly); Oculiz
+# Pro in turn is preferred over local Ollama (a paying Pro subscriber
+# reasonably expects frontier-model quality over a small local model) but
+# still behind every direct/BYOK option, so Oculiz's own margin is only
+# ever spent when the user has no cheaper option connected.
 FALLBACK_ORDER: list[str] = ["claude", "gpt4o", "gemini", "perplexity", "mistral", "deepseek",
-                             "openrouter", "ollama"]
+                             "openrouter", "oculiz_pro", "ollama"]
 
 # Tools whose client implementations know how to attach an image (see each
 # client's `supports_vision`). Perplexity/Mistral/DeepSeek's configured
 # models are text-only. Kept as a preference order for "this query needs to
 # see the screen" routing.
-VISION_CAPABLE_ORDER: list[str] = ["claude", "gpt4o", "gemini", "openrouter", "ollama"]
+VISION_CAPABLE_ORDER: list[str] = ["claude", "gpt4o", "gemini", "openrouter", "oculiz_pro", "ollama"]
 
 
 def next_fallback(tried: set[str], connected: list[str]) -> str | None:
@@ -189,10 +206,18 @@ async def is_connected(tool: str) -> bool:
     a running-but-empty Ollama can't serve anything, so the router must
     never treat it as a valid route target (see ollama_status() for the
     finer-grained "running but empty" state, used by the Settings UI).
+    Oculiz Pro means a locally-stored Pro token whose subscription the
+    cloud service currently reports as active (cached briefly — see
+    pro_account.is_pro_active()).
     """
     profile = TOOL_REGISTRY.get(tool)
     if not profile:
         return False
+    if tool == "oculiz_pro":
+        active = await pro_account.is_pro_active()
+        if active:
+            await oculiz_pro_catalogue()  # warm the model list, same pattern as openrouter below
+        return active
     if not profile["requires_key"]:
         _, models = await ollama_status()
         return bool(models)
@@ -267,16 +292,70 @@ async def openrouter_vision_model() -> str:
     return openrouter_client.pick_vision_model(await openrouter_catalogue())
 
 
+_oculiz_pro_models_cache: list[dict] | None = None
+
+
+async def oculiz_pro_catalogue() -> list[dict]:
+    """Oculiz Pro's model list, fetched from the cloud service (which
+    proxies the same OpenRouter catalogue the BYOK path uses — see
+    cloud/proxy.py::available_models). Requires an active Pro session;
+    returns [] rather than raising if the cloud service can't be reached,
+    same fail-open-to-empty behavior as openrouter_catalogue() has when
+    unauthenticated."""
+    global _oculiz_pro_models_cache
+    if _oculiz_pro_models_cache is not None:
+        return _oculiz_pro_models_cache
+    token = pro_account.get_token()
+    if not token or not pro_account.CLOUD_URL:
+        return []
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            r = await client.get(f"{pro_account.CLOUD_URL}/pro/models",
+                                  headers={"Authorization": f"Bearer {token}"})
+            r.raise_for_status()
+            models = r.json()["models"]
+    except Exception:
+        return []
+    _oculiz_pro_models_cache = models
+    profile = TOOL_REGISTRY["oculiz_pro"]
+    if models:
+        shortlist = openrouter_client.router_shortlist(models)
+        profile["models"] = shortlist
+        free = [m["id"] for m in models if m["free"]]
+        profile["cheapest_model"] = (free or [m["id"] for m in models])[0]
+        profile["best_model"] = models[0]["id"]
+    return models
+
+
+async def oculiz_pro_vision_model() -> str:
+    models = await oculiz_pro_catalogue()
+    vision = [m for m in models if m.get("vision")]
+    if not vision:
+        return ""
+    free_vision = [m for m in vision if m.get("free")]
+    pool = free_vision or vision
+    return pool[0]["id"]
+
+
+def reset_oculiz_pro_cache() -> None:
+    global _oculiz_pro_models_cache
+    _oculiz_pro_models_cache = None
+
+
 async def vision_model_for(tool: str) -> str:
     """The model to use when `tool` was chosen specifically to look at an
-    image. Two providers need a live lookup rather than the profile's
-    `best_model`: Ollama (whichever vision model happens to be pulled) and
-    OpenRouter (prefers a free image-capable model). Everything else routes
-    images to its strongest model."""
+    image. A few providers need a live lookup rather than the profile's
+    `best_model`: Ollama (whichever vision model happens to be pulled),
+    OpenRouter and Oculiz Pro (both prefer a free image-capable model).
+    Everything else routes images to its strongest model."""
     if tool == "ollama":
         return await ollama_vision_model()
     if tool == "openrouter":
         return await openrouter_vision_model()
+    if tool == "oculiz_pro":
+        return await oculiz_pro_vision_model()
     return TOOL_REGISTRY[tool]["best_model"]
 
 

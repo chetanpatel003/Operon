@@ -1,7 +1,7 @@
 [package]
-name = "operon"
+name = "oculiz"
 version = "0.1.0"
-description = "Operon — automatic intelligent AI tool and model selector"
+description = "Oculiz — automatic intelligent AI tool and model selector"
 edition = "2021"
 
 [build-dependencies]
@@ -10,7 +10,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # macos-private-api: the overlay + quick-panel windows are transparent, which
 # on macOS needs a private AppKit call (only a blocker for Mac App Store
-# distribution, which Operon doesn't do). No-op on Windows.
+# distribution, which Oculiz doesn't do). No-op on Windows.
 tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-shell = "2"
 tauri-plugin-global-shortcut = "2"

@@ -52,14 +52,17 @@ const els = {
   closeActivity: $("#closeActivity"),
   logsList: $("#logsList"),
   providerList: $("#providerList"),
+  proStatus: $("#proStatus"),
   appList: $("#appList"),
   authProviderList: $("#authProviderList"),
+  authProviderAdvanced: $("#authProviderAdvanced"),
   accountStatus: $("#accountStatus"),
   authOverlay: $("#authOverlay"),
   closeAuth: $("#closeAuth"),
   authError: $("#authError"),
   authGoogleBtn: $("#authGoogleBtn"),
   authAppleBtn: $("#authAppleBtn"),
+  authDivider: $("#authDivider"),
   authEmail: $("#authEmail"),
   authPassword: $("#authPassword"),
   authDisplayName: $("#authDisplayName"),
@@ -125,7 +128,7 @@ document.querySelectorAll(".settings-nav-item").forEach((btn) => {
 
 /* ---------------- Live screen-share ("Gemini Live") ---------------- */
 // The screen-share icon in the composer starts a live session: the window
-// shrinks to a bottom-right widget, a top overlay bar appears, and Operon
+// shrinks to a bottom-right widget, a top overlay bar appears, and Oculiz
 // listens continuously — each time you speak it grabs the right screen
 // context (intelligently, via the backend keyframe engine), routes to a
 // vision model, and speaks the answer back. "Stop sharing" grows the widget
@@ -183,9 +186,9 @@ function setLiveStatus(state, text) {
   }
   const overlayState = state === "listening" ? "listening" : state === "answering" ? "answering" : "thinking";
   const overlayText =
-    state === "listening" ? "Operon is listening and watching your screen"
-    : state === "answering" ? "Operon is answering…"
-    : "Operon is thinking…";
+    state === "listening" ? "Oculiz is listening and watching your screen"
+    : state === "answering" ? "Oculiz is answering…"
+    : "Oculiz is thinking…";
   postVoiceStatus(overlayState, overlayText);
 }
 
@@ -274,7 +277,7 @@ function renderReviewWidget() {
   const recent = liveMessages.slice(-8);
   els.widgetReviewChat.innerHTML = recent.map((m) => `
     <div class="wmsg wmsg-${m.role}">
-      <div class="wmsg-label">${m.role === "user" ? "You" : "Operon"}</div>
+      <div class="wmsg-label">${m.role === "user" ? "You" : "Oculiz"}</div>
       ${escapeHtml(m.text)}
     </div>`).join("");
   const lastShot = [...liveMessages].reverse().find((m) => m.image);
@@ -1004,7 +1007,7 @@ function closeVoiceOverlay() {
   clearTimeout(_voiceHideTimer);
   els.voiceOverlay.classList.remove("open");
   els.micBtn.classList.remove("mic-live");
-  els.micBtn.title = "Start a conversation with Operon (Ctrl+Shift+O)";
+  els.micBtn.title = "Start a conversation with Oculiz (Ctrl+Shift+O)";
   els.micBtn.setAttribute("aria-label", "Start conversation");
   _voiceHideTimer = setTimeout(() => (els.voiceOverlay.hidden = true), 320);
   postVoiceStatus("idle", "");
@@ -1211,7 +1214,7 @@ const PROVIDER_KEY_FOR_TOOL = {
 const PROVIDER_CONNECT_INFO = {
   openrouter: {
     url: "https://openrouter.ai/settings/keys",
-    note: "One key, every major lab — and the only way Operon can read your screen for free.",
+    note: "One key, every major lab — and the only way Oculiz can read your screen for free.",
     free: false,
   },
   gemini: { url: "https://aistudio.google.com/apikey", note: "Free, no credit card — click Create API key, then paste it below.", free: true },
@@ -1438,7 +1441,7 @@ document.addEventListener("keydown", async (e) => {
 
 /* ---------------- Account (sign in / sign out) ---------------- */
 
-const AUTH_TOKEN_KEY = "operon_session_token";
+const AUTH_TOKEN_KEY = "oculiz_session_token";
 let currentUser = null;
 let authMode = "login"; // "login" | "register"
 
@@ -1496,10 +1499,22 @@ function renderAccountStatus() {
   }
 }
 
-function openAuthModal() {
+async function openAuthModal() {
   els.authError.hidden = true;
   els.authOverlay.hidden = false;
   requestAnimationFrame(() => els.authOverlay.classList.add("open"));
+
+  // Only show an OAuth button if it can actually complete — either Oculiz
+  // has its own registered app for it, or the user already pasted their own
+  // developer credentials in Settings. Otherwise it's a guaranteed error.
+  els.authGoogleBtn.hidden = true;
+  els.authAppleBtn.hidden = true;
+  try {
+    const providers = await (await fetch("/api/auth/providers")).json();
+    if (providers.google?.oculiz_managed || providers.google?.configured) els.authGoogleBtn.hidden = false;
+    if (providers.apple?.oculiz_managed || providers.apple?.configured) els.authAppleBtn.hidden = false;
+  } catch { /* leave both hidden — email/password still works */ }
+  els.authDivider.hidden = els.authGoogleBtn.hidden && els.authAppleBtn.hidden;
 }
 let _authHideTimer = null;
 function closeAuthModal() {
@@ -1545,7 +1560,7 @@ els.authSubmit.addEventListener("click", async () => {
     if (!res.ok) { showAuthError(data.detail || "Something went wrong."); return; }
     await applySession(data);
   } catch {
-    showAuthError("Couldn't reach Operon's backend.");
+    showAuthError("Couldn't reach Oculiz's backend.");
   }
 });
 
@@ -1583,6 +1598,23 @@ els.authAppleBtn.addEventListener("click", async () => {
 /* ---------------- Connect Apps + sign-in provider credentials ---------------- */
 
 function renderAppRow(id, app) {
+  if (app.oculiz_managed) {
+    // Oculiz has its own registered app for this one — no credentials to
+    // paste, just connect. See cloud/README.md's "Registering each
+    // provider" for which ones this applies to.
+    return `<div class="provider-row" data-app="${id}">
+      <div class="provider-row-top">
+        <span class="status-dot ${app.connected ? "connected" : ""}"></span>
+        <span class="p-label">${escapeHtml(app.label)}</span>
+        <span class="managed-badge" style="margin-left:auto">via Oculiz</span>
+      </div>
+      <p class="provider-note">${escapeHtml(app.unlocks)}</p>
+      <div class="provider-row-connect">
+        <button class="ghost-btn app-connect">${app.connected ? "Reconnect" : "Connect"}</button>
+        ${app.connected ? '<button class="ghost-btn app-disconnect">Disconnect</button>' : ""}
+      </div>
+    </div>`;
+  }
   return `<div class="provider-row" data-app="${id}">
     <div class="provider-row-top">
       <span class="status-dot ${app.connected ? "connected" : ""}"></span>
@@ -1639,6 +1671,16 @@ async function renderAppList() {
 }
 
 function renderAuthProviderRow(id, provider) {
+  if (provider.oculiz_managed) {
+    return `<div class="provider-row" data-authprovider="${id}">
+      <div class="provider-row-top">
+        <span class="status-dot connected"></span>
+        <span class="p-label">${escapeHtml(provider.label)}</span>
+        <span class="managed-badge" style="margin-left:auto">via Oculiz</span>
+      </div>
+      <p class="provider-note">Ready to use — no setup needed. Click "Continue with ${escapeHtml(provider.label)}" above.</p>
+    </div>`;
+  }
   const appleExtra = id === "apple" ? `
     <input type="text" class="ap-apple-team" placeholder="Team ID" />
     <input type="text" class="ap-apple-key" placeholder="Key ID" />
@@ -1661,7 +1703,12 @@ function renderAuthProviderRow(id, provider) {
 async function renderAuthProviderList() {
   let providers = {};
   try { providers = await (await fetch("/api/auth/providers")).json(); } catch {}
-  els.authProviderList.innerHTML = Object.entries(providers).map(([id, p]) => renderAuthProviderRow(id, p)).join("");
+  // Oculiz-managed providers need zero configuration — nothing to show for
+  // them here. Only surface the ones a user could actually do something
+  // about by pasting in their own developer app credentials.
+  const needsSetup = Object.entries(providers).filter(([, p]) => !p.oculiz_managed);
+  els.authProviderAdvanced.hidden = needsSetup.length === 0;
+  els.authProviderList.innerHTML = needsSetup.map(([id, p]) => renderAuthProviderRow(id, p)).join("");
 
   els.authProviderList.querySelectorAll(".get-key-link").forEach((btn) => btn.addEventListener("click", () => openExternal(btn.dataset.url)));
   els.authProviderList.querySelectorAll(".ap-save").forEach((btn) => btn.addEventListener("click", async (e) => {
@@ -1684,10 +1731,105 @@ async function renderAuthProviderList() {
   }));
 }
 
+function formatUsd(n) {
+  return "$" + (Number(n) || 0).toFixed(2);
+}
+
+async function renderProStatus() {
+  let status;
+  try {
+    status = await (await fetch("/api/pro/status")).json();
+  } catch {
+    els.proStatus.innerHTML = `<p class="muted">Couldn't reach Oculiz Pro right now.</p>`;
+    return;
+  }
+
+  if (!status.configured) {
+    els.proStatus.innerHTML = `<p class="muted">Oculiz Pro isn't available in this build yet — no cloud
+      service is configured. Your own connected keys under "Connect AI" work as normal.</p>`;
+    return;
+  }
+
+  if (!status.connected) {
+    els.proStatus.innerHTML = `
+      <div class="pro-card">
+        <div class="pro-card-title">Free plan</div>
+        <p class="muted">Bring your own key under "Connect AI" for any tool, or upgrade for Claude, GPT, Gemini,
+          Grok, Llama and more included, with no key of your own to manage.</p>
+        <button id="proUpgradeBtn" class="ghost-btn pro-upgrade-btn">Upgrade to Oculiz Pro</button>
+      </div>`;
+    $("#proUpgradeBtn").addEventListener("click", async () => {
+      const btn = $("#proUpgradeBtn");
+      btn.disabled = true;
+      btn.textContent = "Opening checkout…";
+      try {
+        const res = await fetch("/api/pro/checkout/start");
+        if (!res.ok) throw new Error((await res.json()).detail || "Couldn't start checkout");
+        btn.textContent = "Complete payment in your browser…";
+        pollProCheckout();
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = "Upgrade to Oculiz Pro";
+        els.proStatus.insertAdjacentHTML("beforeend", `<p class="hotkey-error">${escapeHtml(String(e.message || e))}</p>`);
+      }
+    });
+    return;
+  }
+
+  const usage = status.usage_this_period || {};
+  const allowance = status.monthly_allowance_usd || 0;
+  const spent = usage.cost_usd || 0;
+  const pct = allowance ? Math.min(100, Math.round((spent / allowance) * 100)) : 0;
+  const renews = status.current_period_end
+    ? new Date(status.current_period_end * 1000).toLocaleDateString()
+    : "—";
+
+  els.proStatus.innerHTML = `
+    <div class="pro-card">
+      <div class="pro-card-title">${status.active ? "Oculiz Pro — active" : `Oculiz Pro — ${escapeHtml(status.status || "inactive")}`}</div>
+      ${status.active ? `
+        <div class="pro-usage-row">
+          <div class="pro-usage-bar"><div class="pro-usage-fill" style="width:${pct}%"></div></div>
+          <span class="muted">${formatUsd(spent)} of ${formatUsd(allowance)} used this period</span>
+        </div>
+        <p class="muted">${usage.requests || 0} requests · renews ${renews}</p>
+      ` : `
+        <p class="muted">Your subscription isn't active right now — check your payment method, or upgrade again.</p>
+      `}
+      <button id="proDisconnectBtn" class="ghost-btn">Disconnect this device</button>
+      <p class="muted pro-disconnect-note">This only stops Oculiz Pro on this device — it doesn't cancel your
+        subscription. Manage or cancel billing directly with Stripe.</p>
+    </div>`;
+  $("#proDisconnectBtn").addEventListener("click", async () => {
+    await fetch("/api/pro/disconnect", { method: "POST" });
+    await loadCapabilities();
+    renderProStatus();
+  });
+}
+
+let _proCheckoutPoll = null;
+function pollProCheckout(tries = 60) {
+  clearInterval(_proCheckoutPoll);
+  _proCheckoutPoll = setInterval(async () => {
+    tries -= 1;
+    const res = await fetch("/api/pro/status").catch(() => null);
+    const status = res && res.ok ? await res.json() : null;
+    if (status && status.connected) {
+      clearInterval(_proCheckoutPoll);
+      await loadCapabilities();
+      renderProStatus();
+    } else if (tries <= 0) {
+      clearInterval(_proCheckoutPoll);
+      renderProStatus();
+    }
+  }, 2000);
+}
+
 function renderSettings() {
   if (!voicesLoaded) loadVoiceSettings();
   loadHotkeyDisplay();
   renderAccountStatus();
+  renderProStatus();
   renderAppList();
   renderAuthProviderList();
   // Key metadata (masked key, added date) arrives async; re-render once it

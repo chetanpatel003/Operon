@@ -3,6 +3,7 @@ from .claude_client import ClaudeClient
 from .deepseek_client import DeepSeekClient
 from .gemini_client import GeminiClient
 from .mistral_client import MistralClient
+from .oculiz_pro_client import OculizProClient
 from .ollama_client import OllamaClient
 from .openai_client import OpenAIClient
 from .openrouter_client import OpenRouterClient
@@ -17,6 +18,7 @@ CLIENT_REGISTRY: dict[str, type[ModelClient]] = {
     "deepseek": DeepSeekClient,
     "ollama": OllamaClient,
     "openrouter": OpenRouterClient,
+    "oculiz_pro": OculizProClient,
 }
 
 
@@ -38,6 +40,7 @@ __all__ = [
     "DeepSeekClient",
     "OllamaClient",
     "OpenRouterClient",
+    "OculizProClient",
     "CLIENT_REGISTRY",
     "get_client",
 ]

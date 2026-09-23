@@ -39,7 +39,7 @@ class OAuthProvider:
 
 
 # ---------------------------------------------------------------------------
-# App connections — what Operon can act on once granted access.
+# App connections — what Oculiz can act on once granted access.
 # ---------------------------------------------------------------------------
 APP_REGISTRY: dict[str, OAuthProvider] = {
     "google_workspace": OAuthProvider(

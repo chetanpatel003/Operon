@@ -11,7 +11,7 @@ import json
 
 import keyring
 
-SERVICE_NAME = "operon_apps"
+SERVICE_NAME = "oculiz_apps"
 
 
 def _key(provider_id: str) -> str:
@@ -38,7 +38,25 @@ def set_credentials(
 
 def get_credentials(provider_id: str) -> dict | None:
     raw = keyring.get_password(SERVICE_NAME, _key(provider_id))
-    return json.loads(raw) if raw else None
+    if raw:
+        return json.loads(raw)
+    return oculiz_default(provider_id)
+
+
+def oculiz_default(provider_id: str) -> dict | None:
+    """Oculiz's own bundled credentials for the few providers where that's
+    actually safe to ship (currently: Google's Desktop-app client — see
+    oculiz_shared_credentials.py for why that one specifically is fine).
+    A user's own pasted credentials (checked first, above) always win."""
+    if provider_id == "google":
+        from .oculiz_shared_credentials import google_desktop_credentials
+
+        return google_desktop_credentials()
+    return None
+
+
+def has_oculiz_default(provider_id: str) -> bool:
+    return oculiz_default(provider_id) is not None
 
 
 def has_credentials(provider_id: str) -> bool:

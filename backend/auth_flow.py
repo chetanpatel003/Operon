@@ -18,7 +18,7 @@ from .oauth_registry import AUTH_PROVIDERS
 
 # One pending sign-in result at a time — this is a single-user local app, and
 # the frontend polls for it right after opening the system browser. Consumed
-# on read (same one-shot pattern as the rest of Operon's cross-window state).
+# on read (same one-shot pattern as the rest of Oculiz's cross-window state).
 _pending_result: dict | None = None
 _pending_error: str | None = None
 
@@ -38,6 +38,15 @@ def take_pending_error() -> str | None:
 def set_pending_error(message: str) -> None:
     global _pending_error
     _pending_error = message
+
+
+def set_pending_result(session: dict) -> None:
+    """Used by the Oculiz-mediated sign-in path (main.py's callback, when
+    it receives a `ref` instead of a raw `code`) — identity was already
+    resolved by cloud/oauth.py, so there's no exchange to do here, just
+    the same one-shot stash complete_sign_in() uses for the BYOK path."""
+    global _pending_result
+    _pending_result = session
 
 
 async def _google_identity(access_token: str) -> dict:

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Operon",
+  "productName": "Oculiz",
   "version": "0.1.0",
-  "identifier": "com.operon.app",
+  "identifier": "com.oculiz.app",
   "build": {
     "frontendDist": "../frontend"
   },
@@ -16,9 +16,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": [
-      "nsis"
-    ],
+    "targets": "all",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -27,10 +25,11 @@
       "icons/icon.icns"
     ],
     "externalBin": [
-      "binaries/operon-backend"
+      "binaries/oculiz-backend"
     ],
     "resources": {
-      "../frontend": "frontend"
+      "../frontend": "frontend",
+      "../backend/oculiz_credentials.json": "backend/oculiz_credentials.json"
     },
     "macOS": {
       "hardenedRuntime": false

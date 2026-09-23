@@ -1,7 +1,7 @@
-"""Operon backend — FastAPI server.
+"""Oculiz backend — FastAPI server.
 
 Runs entirely on the local machine (default: http://127.0.0.1:7842). Serves
-the overlay UI (frontend/) and the router API. No Operon server, no
+the overlay UI (frontend/) and the router API. No Oculiz server, no
 telemetry, no data leaves this machine except the transcript + context of a
 query the user actually submits, sent directly to the AI provider they
 picked (or the router picked for them) using their own API key.
@@ -23,11 +23,13 @@ from . import account
 from . import app_credentials
 from . import auth_flow
 from . import capability_registry as registry
+from . import cloud_oauth
 from . import config
 from . import conversations
 from . import live as live_engine
 from . import logs
 from . import oauth_engine
+from . import pro_account
 from . import router as router_engine
 from . import screen
 from . import settings as app_settings
@@ -49,7 +51,7 @@ from .models import (
 from .oauth_registry import APP_REGISTRY, AUTH_PROVIDERS
 from .paths import data_dir, frontend_dir
 
-app = FastAPI(title="Operon Router")
+app = FastAPI(title="Oculiz Router")
 
 DEBUG_LOG_PATH = data_dir() / "click-debug.log"
 
@@ -98,13 +100,13 @@ async def _preload_voice_pipeline() -> None:
 
     threading.Thread(target=_warm, daemon=True).start()
 
-# Shared "what is Operon doing right now" state. The main window writes it as
+# Shared "what is Oculiz doing right now" state. The main window writes it as
 # the voice turn progresses (listening/thinking/speaking/idle); the separate
 # always-on-top overlay window (its own webview, no shared JS state) polls it
 # so the ambient bar shown while you work in another app reflects reality
 # instead of a canned animation.
 _voice_status_lock = threading.Lock()
-_voice_status: dict = {"state": "idle", "text": "Operon is listening and watching your screen"}
+_voice_status: dict = {"state": "idle", "text": "Oculiz is listening and watching your screen"}
 
 
 @app.post("/api/voice/status")
@@ -275,7 +277,7 @@ async def get_voice_voices() -> dict:
 async def test_voice() -> dict:
     from .voice import tts as voice_tts
 
-    voice_tts.speak("Hi, I'm Operon. This is what I sound like.")
+    voice_tts.speak("Hi, I'm Oculiz. This is what I sound like.")
     return {"ok": True}
 
 
@@ -377,7 +379,7 @@ def open_external(body: OpenExternalRequest) -> dict:
 def list_keys() -> dict:
     """What the Settings keys list shows about each stored key — whether it
     is set, its last four characters, and when it was added. Never the key
-    itself: nothing in Operon has a reason to send a key back out, and this
+    itself: nothing in Oculiz has a reason to send a key back out, and this
     response reaches the webview."""
     return {"store": config.key_store_label(), "keys": config.key_metadata()}
 
@@ -398,7 +400,7 @@ def delete_key(provider: str) -> dict:
 
 # ---------------------------------------------------------------------------
 # Account — local email/password + "Sign in with Google/Apple". See
-# account.py and auth_flow.py for why this is all local, no Operon server.
+# account.py and auth_flow.py for why this is all local, no Oculiz server.
 # ---------------------------------------------------------------------------
 
 
@@ -438,9 +440,20 @@ def auth_me(authorization: str | None = Header(None)) -> dict:
 
 
 @app.get("/api/auth/providers")
-def auth_providers() -> dict:
+async def auth_providers() -> dict:
+    managed = await cloud_oauth.managed_providers()
     return {
-        pid: {"label": p.label, "configured": app_credentials.has_credentials(pid), "docs_url": p.docs_url}
+        pid: {
+            "label": p.label, "configured": app_credentials.has_credentials(pid), "docs_url": p.docs_url,
+            # True means Oculiz has its own app for this one — the
+            # frontend shows a plain "Sign in" button, no credential
+            # paste-in needed. Either because Oculiz bundles its own
+            # default (Google's Desktop-app client — see
+            # oculiz_shared_credentials.py) or because the cloud service
+            # mediates it (SIGN_IN_AND_CONNECTIONS.md). The frontend
+            # doesn't need to know which.
+            "oculiz_managed": pid in managed or app_credentials.has_oculiz_default(pid),
+        }
         for pid, p in AUTH_PROVIDERS.items()
     }
 
@@ -459,20 +472,38 @@ def auth_set_credentials(provider_id: str, body: AppCredentialsRequest) -> dict:
 
 
 @app.get("/api/auth/oauth/{provider_id}/start")
-def auth_oauth_start(provider_id: str) -> dict:
+async def auth_oauth_start(provider_id: str) -> dict:
     provider = AUTH_PROVIDERS.get(provider_id)
     if not provider:
         raise HTTPException(404, "unknown identity provider")
+    callback_url = f"{_LOCAL_BASE}/api/auth/oauth/{provider_id}/callback"
     try:
-        url = oauth_engine.build_authorize_url("auth", provider_id, provider)
-    except ValueError as e:
+        if app_credentials.has_credentials(provider_id) or app_credentials.has_oculiz_default(provider_id):
+            # Exchanged directly from this desktop — either the user's own
+            # pasted BYOK credentials, or (for Google) Oculiz's bundled
+            # Desktop-app client, which needs no cloud hop at all: Google's
+            # loopback convention for that client type IS this exact
+            # local exchange. See oculiz_shared_credentials.py.
+            url = oauth_engine.build_authorize_url("auth", provider_id, provider)
+        elif await cloud_oauth.is_managed(provider_id):
+            # A provider whose client type genuinely needs a confidential
+            # secret kept off this desktop — mediated by the cloud
+            # service instead. See cloud/oauth.py.
+            url = await cloud_oauth.start("auth", provider_id, callback_url)
+        else:
+            # Neither configured — raises the same clear "no client ID
+            # set" message build_authorize_url always has.
+            url = oauth_engine.build_authorize_url("auth", provider_id, provider)
+    except (ValueError, RuntimeError) as e:
         raise HTTPException(400, str(e))
     webbrowser.open(url)
     return {"opened": True}
 
 
 @app.get("/api/auth/oauth/{provider_id}/callback", response_class=HTMLResponse)
-async def auth_oauth_callback(provider_id: str, code: str = "", state: str = "", error: str = "") -> str:
+async def auth_oauth_callback(
+    provider_id: str, code: str = "", state: str = "", error: str = "", ref: str = "",
+) -> str:
     provider = AUTH_PROVIDERS.get(provider_id)
     if not provider:
         return _oauth_landing_page("Unknown provider.", ok=False)
@@ -480,8 +511,21 @@ async def auth_oauth_callback(provider_id: str, code: str = "", state: str = "",
         auth_flow.set_pending_error(error)
         return _oauth_landing_page(f"{provider.label} sign-in was cancelled.", ok=False)
     try:
-        tokens = await oauth_engine.exchange_code(provider, code, state)
-        await auth_flow.complete_sign_in(provider_id, tokens)
+        if ref:
+            # Oculiz-mediated path: cloud/oauth.py already resolved who
+            # this is (see its own identity-resolution step) — just
+            # upsert the local account directly, same as complete_sign_in
+            # does for the BYOK path, without re-deriving identity here.
+            result = await cloud_oauth.resolve("auth", provider_id, ref)
+            identity = result["identity"]
+            session = account.upsert_oauth_user(
+                email=identity["email"], display_name=identity["display_name"],
+                avatar_url=identity["avatar_url"], provider=provider_id,
+            )
+            auth_flow.set_pending_result(session)
+        else:
+            tokens = await oauth_engine.exchange_code(provider, code, state)
+            await auth_flow.complete_sign_in(provider_id, tokens)
     except Exception as e:  # noqa: BLE001 — shown to the user in the landing page + surfaced via /pending
         return _oauth_landing_page(f"Sign-in failed: {e}", ok=False)
     return _oauth_landing_page(f"Signed in with {provider.label}.", ok=True)
@@ -491,7 +535,7 @@ async def auth_oauth_callback(provider_id: str, code: str = "", state: str = "",
 def auth_pending() -> dict:
     """The desktop app polls this right after opening the system browser for
     a sign-in — one-shot, consumed on read, same pattern as the rest of
-    Operon's cross-window state sync."""
+    Oculiz's cross-window state sync."""
     result = auth_flow.take_pending_result()
     error = auth_flow.take_pending_error()
     return {"session": result, "error": error}
@@ -500,14 +544,73 @@ def auth_pending() -> dict:
 def _oauth_landing_page(message: str, ok: bool) -> str:
     color = "#1fe3a1" if ok else "#ef4444"
     return f"""<!doctype html><html><head><meta charset="utf-8">
-<title>Operon</title>
+<title>Oculiz</title>
 <style>body{{background:#0a0d10;color:#e0e6ed;font-family:system-ui,sans-serif;
 display:flex;align-items:center;justify-content:center;height:100vh;margin:0}}
 .card{{text-align:center;padding:32px}}.dot{{width:10px;height:10px;border-radius:50%;
 background:{color};display:inline-block;margin-right:8px}}</style></head>
 <body><div class="card"><p><span class="dot"></span>{message}</p>
-<p style="color:#6b7a8d;font-size:13px">You can close this tab and return to Operon.</p>
+<p style="color:#6b7a8d;font-size:13px">You can close this tab and return to Oculiz.</p>
 </div></body></html>"""
+
+
+# ---------------------------------------------------------------------------
+# Oculiz Pro — subscription-based access to a hosted model proxy (cloud/),
+# additive to (never replacing) the BYOK path above: a Free user's
+# experience is unchanged if they never touch this. See pro_account.py and
+# clients/oculiz_pro_client.py. The checkout success/cancel URLs are this
+# same loopback address (127.0.0.1:7842), same pattern as every OAuth flow
+# above — the browser step happens in the system browser, never an in-app
+# webview, and lands back here once Stripe is done with it.
+# ---------------------------------------------------------------------------
+
+_LOCAL_BASE = "http://127.0.0.1:7842"
+
+
+@app.get("/api/pro/checkout/start")
+async def pro_checkout_start() -> dict:
+    try:
+        url = await pro_account.start_checkout(
+            success_url=f"{_LOCAL_BASE}/api/pro/callback",
+            cancel_url=f"{_LOCAL_BASE}/",
+        )
+    except pro_account.ProNotConfigured as e:
+        raise HTTPException(503, str(e))
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+    webbrowser.open(url)
+    return {"opened": True}
+
+
+@app.get("/api/pro/callback", response_class=HTMLResponse)
+async def pro_callback(session_id: str = "") -> str:
+    if not session_id:
+        return _oauth_landing_page("Missing checkout session — try upgrading again.", ok=False)
+    try:
+        await pro_account.resolve_checkout(session_id)
+    except Exception as e:  # noqa: BLE001 — shown directly to the user in the landing page
+        return _oauth_landing_page(f"Couldn't activate Oculiz Pro: {e}", ok=False)
+    registry.reset_oculiz_pro_cache()
+    return _oauth_landing_page("Oculiz Pro is active. Welcome!", ok=True)
+
+
+@app.get("/api/pro/status")
+async def pro_status() -> dict:
+    if not pro_account.CLOUD_URL:
+        return {"configured": False, "connected": False}
+    try:
+        status = await pro_account.fetch_status()
+    except Exception as e:  # cloud service unreachable — distinct from "not connected"
+        return {"configured": True, "connected": pro_account.is_connected(), "error": str(e)}
+    if status is None:
+        return {"configured": True, "connected": False}
+    return {"configured": True, "connected": True, **status}
+
+
+@app.post("/api/pro/disconnect")
+def pro_disconnect() -> dict:
+    pro_account.disconnect()
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------------------
@@ -518,6 +621,7 @@ background:{color};display:inline-block;margin-right:8px}}</style></head>
 
 @app.get("/api/apps")
 async def list_apps() -> dict:
+    managed = await cloud_oauth.managed_providers()
     out = {}
     for pid, p in APP_REGISTRY.items():
         connected = oauth_engine.is_connected("apps", pid)
@@ -528,6 +632,7 @@ async def list_apps() -> dict:
             "docs_url": p.docs_url,
             "configured": app_credentials.has_credentials(pid),
             "connected": connected,
+            "oculiz_managed": pid in managed,
         }
     return out
 
@@ -550,27 +655,35 @@ def apps_clear_credentials(provider_id: str) -> dict:
 
 
 @app.get("/api/apps/{provider_id}/connect")
-def apps_connect(provider_id: str) -> dict:
+async def apps_connect(provider_id: str) -> dict:
     provider = APP_REGISTRY.get(provider_id)
     if not provider:
         raise HTTPException(404, "unknown app")
+    callback_url = f"{_LOCAL_BASE}/api/apps/{provider_id}/callback"
     try:
-        url = oauth_engine.build_authorize_url("apps", provider_id, provider)
-    except ValueError as e:
+        if await cloud_oauth.is_managed(provider_id):
+            url = await cloud_oauth.start("apps", provider_id, callback_url)
+        else:
+            url = oauth_engine.build_authorize_url("apps", provider_id, provider)
+    except (ValueError, RuntimeError) as e:
         raise HTTPException(400, str(e))
     webbrowser.open(url)
     return {"opened": True}
 
 
 @app.get("/api/apps/{provider_id}/callback", response_class=HTMLResponse)
-async def apps_callback(provider_id: str, code: str = "", state: str = "", error: str = "") -> str:
+async def apps_callback(provider_id: str, code: str = "", state: str = "", error: str = "", ref: str = "") -> str:
     provider = APP_REGISTRY.get(provider_id)
     if not provider:
         return _oauth_landing_page("Unknown app.", ok=False)
     if error:
         return _oauth_landing_page(f"Connecting {provider.label} was cancelled.", ok=False)
     try:
-        await oauth_engine.exchange_code(provider, code, state)
+        if ref:
+            result = await cloud_oauth.resolve("apps", provider_id, ref)
+            oauth_engine.save_managed_tokens("apps", provider_id, result["tokens"])
+        else:
+            await oauth_engine.exchange_code(provider, code, state)
     except Exception as e:  # noqa: BLE001
         return _oauth_landing_page(f"Couldn't connect {provider.label}: {e}", ok=False)
     return _oauth_landing_page(f"{provider.label} connected.", ok=True)
@@ -705,15 +818,15 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
                 yield _sse("token", {"text": chunk})
             if speaker:
                 speaker.flush()
-                # Wait for Operon to actually finish speaking before this
+                # Wait for Oculiz to actually finish speaking before this
                 # turn is considered "done" — TTS runs on its own
                 # queue/thread, decoupled from this response, so without
-                # this the caller starts listening again while Operon is
+                # this the caller starts listening again while Oculiz is
                 # still talking, either picking up its own voice or just
                 # missing the user's actual reply.
                 #
                 # But don't just block on that: race it against the mic —
-                # if the user starts talking while Operon is still
+                # if the user starts talking while Oculiz is still
                 # speaking, stop immediately instead of finishing the
                 # sentence out. The caller's next listen cycle (already
                 # running back-to-back in conversation mode) then picks up
@@ -721,7 +834,7 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
                 # this feel like a real interruption instead of "wait your
                 # turn." No dedicated echo cancellation is wired in, so
                 # audio.monitor_for_speech uses a higher, sustained-only
-                # threshold to avoid Operon's own voice (bleeding back
+                # threshold to avoid Oculiz's own voice (bleeding back
                 # through the mic without headphones) triggering this.
                 from .voice import audio as voice_audio
                 from .voice import tts as voice_tts
@@ -759,7 +872,7 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
                 # Don't just drop the screenshot and answer blind — try to
                 # get a text description of it from another connected tool
                 # that CAN see images first, and fold that into the prompt.
-                # That's Operon doing its own screen-reading step so a
+                # That's Oculiz doing its own screen-reading step so a
                 # text-only fallback model still has real context to work
                 # with, instead of nothing.
                 vision_unsupported.add(current_tool)
@@ -926,7 +1039,7 @@ async def _caption_screen_for_fallback(
     """Called when the tool about to answer can't view images. Rather than
     just dropping the screenshot and answering blind, ask whichever OTHER
     connected vision-capable tool is available to describe it in words
-    first — Operon doing its own screen-reading step so a text-only tool
+    first — Oculiz doing its own screen-reading step so a text-only tool
     still gets real context instead of nothing. Only the most recent frame
     is captioned (the "ask-moment" one), matching what the live overlay
     already treats as the one that matters. Returns None if no other

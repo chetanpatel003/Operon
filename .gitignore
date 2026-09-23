@@ -10,3 +10,13 @@ src-tauri/target/
 # 138MB Windows installer — over GitHub's 100MB file limit; kept on disk only
 windows-build/
 data/
+
+# cloud/ secrets and local dev artifacts — never committed.
+cloud/.env
+cloud/oauth_credentials.json
+cloud/oculiz_cloud.db
+.env
+
+# Oculiz's own bundled OAuth client credentials (Google Desktop-app client) — never committed.
+backend/oculiz_credentials.json
+creds.env

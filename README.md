@@ -1,10 +1,10 @@
-# Operon — Router Engine + Desktop Shell (Step 1)
+# Oculiz — Router Engine + Desktop Shell (Step 1)
 
-This is the first build increment of Operon: the **automatic intelligent AI
+This is the first build increment of Oculiz: the **automatic intelligent AI
 tool and model selector** described in `Operon_Engineering_Spec.pdf`
 (Section 04, "The Router Engine") and `Operon_Final_Product_PRD.pdf`
 (Sections 10.6–10.9, 13). Everything here runs locally on this PC. No
-Operon server exists or is contacted — the only network calls are direct,
+Oculiz server exists or is contacted — the only network calls are direct,
 from this machine to whichever AI tool (Claude / GPT-4o / Perplexity /
 Gemini / Mistral / DeepSeek / your local Ollama) gets picked, using your
 own API keys — or, for Ollama, no key at all.
@@ -27,7 +27,7 @@ own API keys — or, for Ollama, no key at all.
 - **OpenRouter — one key, hundreds of models** (`backend/clients/openrouter_client.py`)
   — a single key reaches every major lab's models through one
   OpenAI-compatible endpoint, instead of a separate account and prepaid
-  balance per provider. Operon fetches the live catalogue (446 models at
+  balance per provider. Oculiz fetches the live catalogue (446 models at
   time of writing) and, crucially for a screen-first app, **14 of them are
   free *and* accept images** — so "what's on my screen?" can be answered at
   zero cost, which no local model small enough for an 8GB machine does well.
@@ -43,7 +43,7 @@ own API keys — or, for Ollama, no key at all.
   and Mistral and DeepSeek (all OpenAI-compatible APIs), Gemini, and
   **Ollama** — a local model runtime, not a cloud API. If you have Ollama
   installed (free, ollama.com) with any model pulled (Mistral, DeepSeek-R1,
-  Llama, Qwen, Phi, Gemma, ...), Operon detects it automatically and can
+  Llama, Qwen, Phi, Gemma, ...), Oculiz detects it automatically and can
   route to it with **zero API key, zero account, zero cost** — the only
   "connect any AI tool without an API key" option that's actually real
   (see "Connecting AI tools" below for why the others can't work that way).
@@ -73,17 +73,18 @@ own API keys — or, for Ollama, no key at all.
     local and dependency-free.
 
 - **Quota/rate-limit fallback** (`backend/main.py`'s `query()` loop) — if
-  the tool currently handling your request hits its API rate limit, Operon
+  the tool currently handling your request hits its API rate limit, Oculiz
   automatically reroutes to the next connected tool and tells you so
   ("Out of Claude capacity — rerouting to GPT-4o"), and if every connected
   tool is exhausted it tells you the soonest reset time it knows about
   ("All connected AI tools are at capacity. Closest reset: Perplexity
   around 3:45 PM").
-- **Desktop shell** (`src-tauri/`) — a real Windows app. Rust (Tauri)
-  spawns the Python backend (frozen into a standalone `operon-backend.exe`
+- **Desktop shell** (`src-tauri/`) — a real Windows/macOS app. Rust (Tauri)
+  spawns the Python backend (frozen into a standalone `oculiz-backend.exe`
   via PyInstaller — no Python installation required on the end-user's
   machine) as a child process, waits for it to come up, then opens a
-  window pointed at it. Packaged as an NSIS installer.
+  window pointed at it. Packaged as an NSIS installer on Windows and a
+  `.app`/`.dmg` on macOS.
 - **Ollama fix**: a running-but-empty Ollama (server up, zero models
   pulled) used to be silently treated as "connected," causing routed
   queries to fail with an empty model name and no clear reason. Fixed:
@@ -94,14 +95,14 @@ own API keys — or, for Ollama, no key at all.
 - **Black/green visual identity using your actual logo file** — processed
   `Operon_Logo.png` (brightness→alpha, so it blends into any background
   instead of sitting in a black box) into `frontend/assets/logo-ring.png`
-  and the app icons; self-hosted Michroma for the "OPERON" wordmark;
+  and the app icons; self-hosted Michroma for the "OCULIZ" wordmark;
   tagline "One Intelligence. Million Possibilities." Full palette swap
   (mint/teal on near-black), plus thinking-dots while waiting for the
   first token, glassy dark-with-glow message bubbles, and a real
   edge-to-edge layout fix (the shell used to cap at 680px, leaving visible
   gaps on both sides of the actual window — removed).
 - **Screen capture, wired to voice and vision-capable AIs** — say "see my
-  screen" (or similar) and Operon captures it on the spot (`backend/screen.py`,
+  screen" (or similar) and Oculiz captures it on the spot (`backend/screen.py`,
   local `PIL.ImageGrab`, never continuous/background — PRD 8.2), routes to
   a connected tool that can actually view images (Claude, GPT-4o, Gemini,
   or a vision-capable Ollama model), and speaks the answer back. Verified
@@ -109,13 +110,13 @@ own API keys — or, for Ollama, no key at all.
   content. The voice overlay now stays open through the whole cycle
   (Listening → Transcribing → Thinking → Speaking) instead of closing the
   moment your words are transcribed.
-- **Global hotkey — Ctrl+Shift+O** (`src-tauri/src/main.rs`, via
-  `tauri-plugin-global-shortcut`): brings Operon to the front and starts a
-  push-to-talk voice turn, from anywhere in Windows, while the app is
-  running. (Like any desktop hotkey, this only works while Operon is
+- **Global hotkey — customizable, Ctrl+Shift+O by default**
+  (`src-tauri/src/main.rs`, via `tauri-plugin-global-shortcut`): toggles a
+  small always-on-top quick-access panel from anywhere, while the app is
+  running. (Like any desktop hotkey, this only works while Oculiz is
   actually running — there's no background service that starts it.)
 - **Voice conversation, push-to-talk** (`backend/voice/`) — press the
-  hotkey or the mic button: Operon records from your default mic, stops
+  hotkey or the mic button: Oculiz records from your default mic, stops
   automatically once you trail off into silence (RMS energy detection —
   no wake word, no continuous listening, matching Engineering Spec
   Decision 03 / PRD 11.4), transcribes locally with faster-whisper
@@ -126,6 +127,8 @@ own API keys — or, for Ollama, no key at all.
   an explicitly-later upgrade, not built). A pulsing ring overlay shows
   Listening → Transcribing → the normal chat thread taking over once your
   words are recognized. Tested end-to-end with real microphone input.
+  Barge-in interruption is supported: talking over Oculiz while it's
+  speaking stops it immediately instead of waiting it out.
 - **TTS actually speaks now** — the first voice pass had a real bug:
   pyttsx3's SAPI5 driver is COM-based, and COM wasn't initialized on the
   background thread that ran it, so `say()`/`runAndWait()` silently no-op'd.
@@ -137,18 +140,18 @@ own API keys — or, for Ollama, no key at all.
   glassmorphism look instead of leaving the chat behind it fully legible.
 - **Real logo + stylized wordmark**: recreated your ring mark as an
   animated SVG/CSS gradient ring (scales perfectly at any size, unlike a
-  raster export) and self-hosted the Michroma display font for "OPERON"
+  raster export) and self-hosted the Michroma display font for "OCULIZ"
   everywhere the wordmark appears, matching the reference logo's geometric
   spaced-caps styling — including the "One intelligence. More
   possibilities." tagline on the home/empty state.
-- **Home navigation + chat history sidebar**: clicking the "Operon"
+- **Home navigation + chat history sidebar**: clicking the "Oculiz"
   wordmark now returns to the Chat view from anywhere. A new left-side
   panel (`backend/conversations.py` + a slide-over UI) lists past
   conversations by title/time, persisted as one JSON file per conversation
   under `data/conversations/` — click one to reload it, or start a fresh
   one. This is separate from the Activity panel, which shows routing
   *decisions* (for debugging), not full chat transcripts.
-- **Operon's own local "brain" for routing** — previously the LLM-based
+- **Oculiz's own local "brain" for routing** — previously the LLM-based
   router only worked with a Claude/OpenAI key connected; with neither, it
   silently fell back to the (less accurate) rule-based router even if
   Ollama was connected. Now Ollama's local model is used as the router's
@@ -161,11 +164,10 @@ own API keys — or, for Ollama, no key at all.
 
 ## What's deliberately not built yet
 
-- No screen capture / OCR / Excel COM extraction yet (Engineering Spec
-  Phase 3 / PRD Phase 3) — the UI has placeholder context chips
-  (pasted text, file name, "active app") so the router can be exercised,
-  but nothing actually reads your screen yet.
-- No "Hey Operon" wake word — push-to-talk (hotkey or mic button) only.
+- No OCR / Excel COM extraction yet (Engineering Spec Phase 3 / PRD Phase
+  3) — screen capture itself is built (see above); structured extraction
+  from what's captured is not.
+- No "Hey Oculiz" wake word — push-to-talk (hotkey or mic button) only.
   Always-on listening is explicitly opt-in per the spec and hasn't been
   built; ask if you want it added as an off-by-default Settings toggle.
 - No multi-step chaining execution yet (the router can *suggest* a chain,
@@ -175,7 +177,7 @@ own API keys — or, for Ollama, no key at all.
 
 ## Connecting AI tools — why it's an API key, not a login button
 
-There is no OAuth flow that lets a third-party app like Operon bill API
+There is no OAuth flow that lets a third-party app like Oculiz bill API
 calls against your existing Claude Pro / ChatGPT Plus / Gemini Advanced
 *subscription* — none of those companies expose one. The only programmatic
 access is a separate API key from each provider's own developer console,
@@ -187,12 +189,12 @@ browser control" as an explicit non-goal, because the alternative (driving
 an actual claude.ai/chatgpt.com browser session) means scripting a private,
 undocumented frontend against those companies' consumer Terms of Service.
 
-A related question is whether Operon can connect to other AI tools "via
+A related question is whether Oculiz can connect to other AI tools "via
 MCP" instead. **MCP (Model Context Protocol) isn't that** — it's a way for
 an AI model that's *already connected* to reach external tools (Notion,
 Google Drive, a database), not a way to reach a *different AI model's*
 chat API without credentials. There's no "Mistral MCP server" that would
-let Operon talk to Mistral for free; MCP doesn't remove authentication, it
+let Oculiz talk to Mistral for free; MCP doesn't remove authentication, it
 standardizes tool access for a model you've already authenticated to.
 Connecting Claude to other tools via MCP is a legitimate later phase (it's
 literally mentioned in the Engineering Spec's router prompt: "claude...
@@ -223,8 +225,8 @@ connect that's actually possible, in order:
 ## Running it
 
 **As the installed desktop app** (recommended): run
-`build_exe.ps1` once (see below), then run the generated installer. Operon
-appears in your Start Menu and installs to `%LOCALAPPDATA%\Operon` — no
+`build_exe.ps1` once (see below), then run the generated installer. Oculiz
+appears in your Start Menu and installs to `%LOCALAPPDATA%\Oculiz` — no
 admin rights needed. Launching it opens a real window; closing it stops
 the backend automatically.
 
@@ -271,8 +273,8 @@ actually execute and stream a real response back.
 
 This freezes the backend with PyInstaller, stages it as the Tauri sidecar,
 and runs `cargo tauri build`. Output:
-- Installer: `src-tauri\target\release\bundle\nsis\Operon_0.1.0_x64-setup.exe`
-- Raw exe: `src-tauri\target\release\operon.exe`
+- Installer: `src-tauri\target\release\bundle\nsis\Oculiz_0.1.0_x64-setup.exe`
+- Raw exe: `src-tauri\target\release\oculiz.exe`
 
 Rebuild this after any change to `backend/` or `frontend/` — the sidecar
 exe and bundled frontend are snapshotted at build time, not read live from
@@ -289,7 +291,7 @@ switch, `rustup default stable-x86_64-pc-windows-msvc` switches it back.
 ## Project layout
 
 ```
-Operon/
+Oculiz/
   backend/
     main.py                FastAPI app + API routes
     router.py               The router engine (LLM + rule-based)

@@ -2,7 +2,7 @@
 
 Without the permission, macOS's `screencapture` (what PIL.ImageGrab shells
 out to) silently returns a wallpaper-only image and the OS shows its
-"would like to record this computer's screen" alert on every launch. Operon
+"would like to record this computer's screen" alert on every launch. Oculiz
 must detect the missing grant up front and say so, instead of nagging and
 then sending a blank desktop to the model as "your screen".
 """

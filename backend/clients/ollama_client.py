@@ -1,6 +1,6 @@
 """Ollama — a local model runtime. Not an API provider: no key, no account,
 no network call ever leaves this machine. If the user has Ollama installed
-and running (https://ollama.com, free), Operon can route to whatever
+and running (https://ollama.com, free), Oculiz can route to whatever
 models they've pulled locally (Mistral, DeepSeek-R1, Llama, Qwen, Phi,
 Gemma, ...). This is the genuinely-zero-setup "connect any AI tool without
 an API key" option: it can't be an OAuth/API-key connect because there is

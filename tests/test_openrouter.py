@@ -1,7 +1,7 @@
 """OpenRouter provider: model-list parsing and request shape.
 
 OpenRouter is one key for hundreds of models, including free ones that
-accept images — which is the only zero-cost way Operon can read a screen.
+accept images — which is the only zero-cost way Oculiz can read a screen.
 """
 
 import json
@@ -28,7 +28,7 @@ def test_parse_models_extracts_id_free_and_vision():
 
 def test_parse_models_ignores_malformed_entries():
     assert orc.parse_models({"data": [{"no_id": 1}, {"id": "a/b"}]}) == [
-        {"id": "a/b", "name": "a/b", "free": True, "vision": False, "context": 0}
+        {"id": "a/b", "name": "a/b", "free": True, "vision": False, "context": 0, "pricing": {}}
     ]
 
 
@@ -65,4 +65,4 @@ def test_request_config_points_at_openrouter_with_attribution_headers():
     assert cfg["api_key"] == "sk-or-test"
     # Attribution headers OpenRouter asks integrations to send.
     assert cfg["default_headers"]["HTTP-Referer"]
-    assert "Operon" in cfg["default_headers"]["X-OpenRouter-Title"]
+    assert "Oculiz" in cfg["default_headers"]["X-OpenRouter-Title"]
