@@ -89,6 +89,7 @@ const els = {
   widgetReviewShot: $("#widgetReviewShot"),
   widgetInput: $("#widgetInput"),
   widgetSend: $("#widgetSend"),
+  widgetMic: $("#widgetMic"),
 };
 
 let capabilities = {};
@@ -262,7 +263,8 @@ async function exitFloat() {
   debugLog("exitFloat called", { liveActive });
   try {
     liveActive = false;
-    els.app.classList.remove("live-active", "live-review", "live-listening");
+    guideActive = false;
+    els.app.classList.remove("live-active", "live-review", "live-listening", "guide-active");
     els.widgetBar.hidden = true;
     els.screenShareBtn.classList.remove("sharing");
     await invokeTauri("set_overlay_visible", { visible: false });
@@ -275,11 +277,17 @@ async function exitFloat() {
 
 function renderReviewWidget() {
   const recent = liveMessages.slice(-8);
-  els.widgetReviewChat.innerHTML = recent.map((m) => `
+  els.widgetReviewChat.innerHTML = recent.map((m) => {
+    const chip = m.role === "user" && m.screen !== undefined
+      ? `<span class="wmsg-chip${m.screen ? "" : " off"}">${m.screen ? "📷 screen" : "no screen"}</span>`
+      : "";
+    const notices = (m.notices || []).map((n) => `<div class="wmsg-notice">${escapeHtml(n)}</div>`).join("");
+    return `
     <div class="wmsg wmsg-${m.role}">
-      <div class="wmsg-label">${m.role === "user" ? "You" : "Oculiz"}</div>
-      ${escapeHtml(m.text)}
-    </div>`).join("");
+      <div class="wmsg-label">${m.role === "user" ? "You" : "Oculiz"}${chip}</div>
+      ${notices}${escapeHtml(m.text)}
+    </div>`;
+  }).join("");
   const lastShot = [...liveMessages].reverse().find((m) => m.image);
   if (lastShot) {
     els.widgetReviewShot.hidden = false;
@@ -449,14 +457,173 @@ async function sendFromReview(text) {
   if (acc) { currentMessages.push({ role: "assistant", text: acc, decision }); persistConversation(); }
 }
 
-els.screenShareBtn.addEventListener("click", () => (liveActive ? stopLiveShare() : startLiveShare()));
+
+/* ---------------- Guide mode (screen-aware typed chat) ---------------- */
+// The screen-share button starts Guide mode: Oculiz shrinks to the floating
+// widget beside the user's app, and every message they type there carries
+// one fresh screenshot of the screen under their cursor, taken at the moment
+// they send — never in the background. Oculiz hides its own windows for that
+// instant so the widget never covers what they're asking about. Answers come
+// back as short, screen-grounded steps (backend GUIDE_INSTRUCTIONS). The mic
+// button in the widget switches to the voice live loop instead.
+let guideActive = false;
+let guideBusy = false;
+const CAPTURE_FAILED = "Couldn't capture your screen — answering from your message only.";
+
+async function startGuide() {
+  if (guideActive || liveActive || liveStarting) return;
+  let status = { permitted: true };
+  try { status = await (await fetch("/api/screen/status")).json(); } catch {}
+  if (!status.permitted) {
+    addAssistantMessage().setError("⚠ " + status.help);
+    return;
+  }
+  guideActive = true;
+  liveMessages = [];
+  liveLastShotB64 = null;
+  els.screenShareBtn.classList.add("sharing");
+  els.app.classList.remove("live-active", "live-review");
+  els.app.classList.add("guide-active");
+  els.widgetBar.hidden = false;
+  els.widgetInput.placeholder = "Ask about your screen…";
+  populateWidgetSelectors();
+  renderReviewWidget();
+  postVoiceStatus("guide", "Oculiz sees your screen when you send a message");
+  try {
+    await invokeTauri("set_float_mode", { enabled: true });
+    await invokeTauri("set_overlay_visible", { visible: true });
+    await invokeTauri("resize_widget", { tall: true }); // also refocuses the widget
+  } catch (err) {
+    debugLog("startGuide window op failed", { message: String(err) });
+  }
+  els.widgetInput.focus();
+}
+
+async function stopGuide() {
+  if (!guideActive) return;
+  guideActive = false;
+  els.app.classList.remove("guide-active");
+  els.widgetInput.placeholder = "Reply or ask more…";
+  postVoiceStatus("idle", "");
+  await invokeTauri("set_overlay_visible", { visible: false }).catch(() => {});
+  if (liveMessages.length) {
+    els.app.classList.add("live-review");
+    renderReviewWidget();
+    await invokeTauri("resize_widget", { tall: true }).catch(() => {});
+  } else {
+    await exitFloat();
+  }
+}
+
+// One screenshot, with Oculiz's own windows hidden for the instant it's
+// taken. Always restores them, even if the capture call throws.
+async function captureForGuide() {
+  try {
+    await invokeTauri("hide_for_capture", { hidden: true });
+    await new Promise((r) => setTimeout(r, 150)); // let the window server repaint without us
+    const res = await fetch("/api/screen/capture", { method: "POST" });
+    return await res.json();
+  } catch {
+    return { ok: false, error: CAPTURE_FAILED };
+  } finally {
+    await invokeTauri("hide_for_capture", { hidden: false }).catch(() => {});
+  }
+}
+
+async function sendGuideMessage(text) {
+  if (guideBusy) return;
+  guideBusy = true;
+  els.widgetSend.disabled = true;
+  const userMsg = { role: "user", text, screen: true };
+  const reply = { role: "assistant", text: "Looking at your screen…", notices: [] };
+  liveMessages.push(userMsg, reply);
+  renderReviewWidget();
+
+  const shot = await captureForGuide();
+  if (shot.ok) {
+    liveLastShotB64 = shot.image_b64;
+    userMsg.image = "data:image/jpeg;base64," + shot.image_b64;
+  } else {
+    userMsg.screen = false;
+    reply.notices.push(shot.error || CAPTURE_FAILED);
+  }
+  reply.text = "…";
+  renderReviewWidget();
+
+  await ensureConversation();
+  const history = historyForRequest();
+  currentMessages.push({ role: "user", text, screen_attached: !!shot.ok });
+  const body = {
+    transcript: text,
+    history,
+    context: {},
+    guide_mode: true,
+    attached_images_b64: shot.ok ? [shot.image_b64] : null,
+    image_labels: shot.ok ? [`now: ${shot.label || "screen"}`] : null,
+    user_override_tool: els.widgetTool.value || els.toolOverride.value || null,
+    user_override_model: els.widgetModel.value || els.modelOverride.value || null,
+  };
+
+  let acc = "";
+  let decision = null;
+  try {
+    const res = await fetch("/api/query", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let i;
+      while ((i = buffer.indexOf("\n\n")) !== -1) {
+        const raw = buffer.slice(0, i);
+        buffer = buffer.slice(i + 2);
+        const { event, payload } = parseSSE(raw);
+        if (event === "route") decision = payload;
+        else if (event === "token") { acc += payload.text; reply.text = acc; renderReviewWidget(); }
+        else if (event === "notice") { reply.notices.push(payload.message); renderReviewWidget(); }
+        else if (event === "error") { reply.text = "⚠ " + payload.message; renderReviewWidget(); }
+      }
+    }
+  } catch (e) {
+    reply.text = "⚠ " + e.message;
+    renderReviewWidget();
+  } finally {
+    guideBusy = false;
+    els.widgetSend.disabled = false;
+    els.widgetInput.focus();
+  }
+  if (acc) currentMessages.push({ role: "assistant", text: acc, decision });
+  persistConversation();
+  loadLogs().catch(() => {});
+}
+
+els.widgetMic.addEventListener("click", async () => {
+  // Switch from typed guidance to talking: same floating widget, voice loop.
+  guideActive = false;
+  els.app.classList.remove("guide-active");
+  els.widgetInput.placeholder = "Reply or ask more…";
+  await startLiveShare();
+});
+
+els.screenShareBtn.addEventListener("click", () => {
+  if (liveActive) return stopLiveShare();
+  if (guideActive) return stopGuide();
+  return startGuide();
+});
 els.widgetStop.addEventListener("click", () => { debugLog("widgetStop click handler fired", {}); stopLiveShare(); });
-els.widgetExit.addEventListener("click", () => { debugLog("widgetExit click handler fired", {}); exitFloat(); });
+els.widgetExit.addEventListener("click", () => {
+  debugLog("widgetExit click handler fired", { guideActive });
+  if (guideActive) stopGuide(); else exitFloat();
+});
 els.widgetSend.addEventListener("click", () => {
   const text = els.widgetInput.value.trim();
   if (!text) return;
   els.widgetInput.value = "";
-  sendFromReview(text);
+  if (guideActive) sendGuideMessage(text); else sendFromReview(text);
 });
 els.widgetInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); els.widgetSend.click(); }
@@ -473,6 +640,7 @@ setInterval(async () => {
     if (data.stop_requested) {
       debugLog("float-mode/stop poll saw stop_requested", { liveActive });
       if (liveActive) stopLiveShare();
+      else if (guideActive) stopGuide();
     }
   } catch {
     // backend not reachable — ignore

@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Oculiz</title>
-<link rel="stylesheet" href="style.css?v=23" />
+<link rel="stylesheet" href="style.css?v=24" />
 </head>
 <body>
   <div id="app">
@@ -32,10 +32,15 @@
         <div class="widget-row widget-row-main">
           <span class="widget-ring"><img src="assets/logo-ring.png" alt="" /></span>
           <span class="widget-title">Oculiz</span>
+          <span class="widget-live widget-guide-only" id="widgetGuideBadge"><span class="dot"></span>Sharing</span>
+          <button id="widgetMic" class="widget-x widget-guide-only widget-push-right" title="Switch to talking (voice)" aria-label="Switch to voice">
+            <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
+          </button>
           <button id="widgetExit" class="widget-x" title="Back to Oculiz" aria-label="Back to Oculiz">
             <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
         </div>
+        <div class="widget-guide-hint widget-guide-only" id="widgetGuideHint">Oculiz sees your screen each time you send. Ask anything, or say “done” to check a step.</div>
         <div class="widget-review-chat" id="widgetReviewChat"></div>
         <div class="widget-review-shot" id="widgetReviewShot" hidden></div>
         <div class="widget-row widget-row-composer">
@@ -114,7 +119,7 @@
             <button id="micBtn" class="pill-icon-btn" title="Start a conversation with Oculiz (Ctrl+Shift+O)" aria-label="Start conversation">
               <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
             </button>
-            <button id="screenShareBtn" class="pill-icon-btn" title="Share your screen & talk to Oculiz (live)" aria-label="Share screen and talk live">
+            <button id="screenShareBtn" class="pill-icon-btn" title="Share your screen &amp; get guided by Oculiz" aria-label="Share screen and get guided">
               <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M8.5 10l2.5 2.5L16 7"/></svg>
             </button>
             <button id="sendBtn" class="send-btn" title="Send" aria-label="Send">
@@ -334,6 +339,6 @@
     </footer>
   </div>
 
-  <script src="app.js?v=24"></script>
+  <script src="app.js?v=25"></script>
 </body>
 </html>

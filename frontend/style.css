@@ -93,6 +93,29 @@ svg {
 #app.live-active .widget-review-view,
 #app.live-review .widget-live-view { display: none; }
 
+/* Guide mode: screen-aware typed chat while sharing. Reuses the review
+   view's thread + composer, plus a "Sharing" badge, a mic switch and a hint. */
+#app.guide-active .titlebar,
+#app.guide-active .views,
+#app.guide-active .statusbar,
+#app.guide-active .widget-live-view { display: none; }
+.widget-guide-only { display: none; }
+#app.guide-active .widget-guide-only { display: flex; }
+#app.guide-active .widget-push-right { margin-left: auto; }
+#app.guide-active #widgetExit { margin-left: 0; }
+.widget-guide-hint {
+  font-size: 11px; line-height: 1.35; color: var(--muted-2);
+  -webkit-app-region: no-drag;
+}
+.widget-review-chat .wmsg { white-space: pre-wrap; }
+.wmsg-chip {
+  display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px;
+  font-size: 9.5px; font-weight: 600; letter-spacing: 0.02em; vertical-align: 1px;
+  color: var(--accent-2); border: 1px solid var(--border); background: var(--panel-2);
+}
+.wmsg-chip.off { color: var(--muted-2); }
+.wmsg-notice { font-size: 10.5px; color: var(--muted-2); font-style: italic; margin-bottom: 2px; }
+
 .widget-bar {
   position: relative;
   display: flex;
