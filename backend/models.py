@@ -36,6 +36,10 @@ class QueryRequest(BaseModel):
     # (any non-empty list means "this needs a vision-capable model").
     attached_images_b64: Optional[list[str]] = None
     image_labels: Optional[list[str]] = None  # human labels for each image ("2s ago: Excel", "now: PowerPoint")
+    # Guide mode: screen-aware typed chat. The frontend captures one fresh
+    # screenshot per sent message and the answer is shaped as short,
+    # screen-grounded steps (see main.GUIDE_INSTRUCTIONS).
+    guide_mode: bool = False
 
 
 class VoiceSessionRequest(BaseModel):
@@ -132,6 +136,9 @@ class ConversationMessage(BaseModel):
     role: Literal["user", "assistant"]
     text: str
     decision: Optional[dict[str, Any]] = None
+    # Guide mode: this message was sent with a screenshot. Only the marker is
+    # stored — never the image itself.
+    screen_attached: bool = False
 
 
 class ConversationSaveRequest(BaseModel):

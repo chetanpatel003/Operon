@@ -162,6 +162,30 @@ def check_float_stop() -> dict:
 _live_abort = threading.Event()
 
 
+# --- Guide mode (screen-aware typed chat) -----------------------------------
+# One screenshot per sent message, taken only when the frontend asks — right
+# after it has hidden Oculiz's own windows. No background loop: Guide mode
+# never touches live_engine.session.
+
+
+@app.get("/api/screen/status")
+def screen_status() -> dict:
+    """Whether Oculiz may capture the screen, checked before Guide mode starts."""
+    permitted = screen.capture_permitted()
+    return {"permitted": permitted, "help": None if permitted else screen.PERMISSION_HELP}
+
+
+@app.post("/api/screen/capture")
+async def screen_capture() -> dict:
+    """Capture the display under the cursor for one Guide-mode message."""
+    if not screen.capture_permitted():
+        return {"ok": False, "error": screen.PERMISSION_HELP}
+    image_b64, label = await asyncio.to_thread(screen.capture_for_guide)
+    if not image_b64:
+        return {"ok": False, "error": "Couldn't capture your screen — answering from your message only."}
+    return {"ok": True, "image_b64": image_b64, "label": label}
+
+
 @app.post("/api/live/start")
 def live_start() -> dict:
     """User clicked the screen-share button: begin watching the screen (the
@@ -703,7 +727,7 @@ async def route_only(request: QueryRequest) -> dict:
         id=logs.new_id(),
         timestamp=logs.now_iso(),
         transcript=request.transcript,
-        context_types=[k for k, v in request.context.model_dump().items() if v],
+        context_types=_context_types(request),
         decision=decision,
         status="routed",
     )
@@ -730,7 +754,7 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
     if request.dry_run:
         entry = RoutingLogEntry(
             id=log_id, timestamp=logs.now_iso(), transcript=request.transcript,
-            context_types=[k for k, v in request.context.model_dump().items() if v],
+            context_types=_context_types(request),
             decision=decision, status="routed",
         )
         logs.append(entry)
@@ -745,7 +769,7 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
         )
         entry = RoutingLogEntry(
             id=log_id, timestamp=logs.now_iso(), transcript=request.transcript,
-            context_types=[k for k, v in request.context.model_dump().items() if v],
+            context_types=_context_types(request),
             decision=decision, status="error", error=message,
         )
         logs.append(entry)
@@ -762,7 +786,7 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
         )
         entry = RoutingLogEntry(
             id=log_id, timestamp=logs.now_iso(), transcript=request.transcript,
-            context_types=[k for k, v in request.context.model_dump().items() if v],
+            context_types=_context_types(request),
             decision=decision, status="error", error=message,
         )
         logs.append(entry)
@@ -800,6 +824,12 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
         yield _sse("notice", {"message": (
             "This needs to see your screen, but none of your connected tools support images "
             "(Claude, GPT-4o, Gemini, or a vision-capable Ollama model can) — answering from text alone."
+        )})
+
+    if request.guide_mode and images and decision.tool not in registry.VISION_CAPABLE_ORDER:
+        yield _sse("notice", {"message": (
+            "None of your connected AI tools can see images, so this answer can't use your screen. "
+            "Connect OpenRouter or Gemini (both free) or pull a vision model in Ollama to fix that."
         )})
 
     while True:
@@ -861,7 +891,7 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
             final_decision = decision.model_copy(update={"tool": current_tool, "model": current_model})
             entry = RoutingLogEntry(
                 id=log_id, timestamp=logs.now_iso(), transcript=request.transcript,
-                context_types=[k for k, v in request.context.model_dump().items() if v],
+                context_types=_context_types(request),
                 decision=final_decision, status="executed", latency_ms=latency_ms,
             )
             logs.append(entry)
@@ -910,7 +940,7 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
             if not e.is_retryable:
                 entry = RoutingLogEntry(
                     id=log_id, timestamp=logs.now_iso(), transcript=request.transcript,
-                    context_types=[k for k, v in request.context.model_dump().items() if v],
+                    context_types=_context_types(request),
                     decision=decision, status="error", error=str(e),
                 )
                 logs.append(entry)
@@ -938,7 +968,7 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
                     message = "All connected AI tools are at capacity right now. Please try again shortly."
                 entry = RoutingLogEntry(
                     id=log_id, timestamp=logs.now_iso(), transcript=request.transcript,
-                    context_types=[k for k, v in request.context.model_dump().items() if v],
+                    context_types=_context_types(request),
                     decision=decision, status="error", error=message,
                 )
                 logs.append(entry)
@@ -1092,10 +1122,46 @@ def _history_messages(history) -> list[dict]:
     return out
 
 
+GUIDE_INSTRUCTIONS = (
+    "You are Oculiz, guiding the user through a task on their own computer. "
+    "Each of their messages comes with a screenshot of their screen taken the moment they sent it. "
+    "You cannot click, type or change anything: the user performs every action themselves, "
+    "so never say or imply that you did something on their screen.\n"
+    "- Refer to things by what is visible: the label text, colour and position "
+    "(for example: the **Insert** tab, top left).\n"
+    "- For a multi-step task, give only the next 1-3 steps as a numbered list, then stop "
+    "and let the user do them. Don't list every step at once.\n"
+    "- When they say done / next / is this right, compare the new screenshot with the steps "
+    "you already gave: confirm and give the next step, or say what looks wrong and how to fix it.\n"
+    "- If what's needed isn't visible (wrong app, scrolled away, a dialog in the way), say so "
+    "and tell them what to bring on screen.\n"
+    "- Keep it short and plain."
+)
+
+
+def _context_types(request: QueryRequest) -> list[str]:
+    """What kinds of context a request carried, for the routing log. Notes
+    that a screenshot was attached ("screen") without ever logging it."""
+    types = [k for k, v in request.context.model_dump().items() if v]
+    if request.attached_images_b64 or request.attached_image_b64:
+        types.append("screen")
+    return types
+
+
 def _compose_prompt(request: QueryRequest) -> str:
     parts = []
     labels = request.image_labels or []
-    if request.attached_images_b64 and labels:
+    if request.guide_mode:
+        parts.append(GUIDE_INSTRUCTIONS)
+        if request.attached_images_b64:
+            label = labels[-1] if labels else "now: screen"
+            parts.append(f"\n[Screenshot of the user's screen attached — {label}]\n")
+        else:
+            parts.append(
+                "\n[No screenshot this time — capture failed. Answer from the conversation "
+                "and say you couldn't see their screen.]\n"
+            )
+    elif request.attached_images_b64 and labels:
         # Live screen-share: tell the model these are screenshots of the
         # user's screen and, when there's more than one, which is which and
         # in what order — so "combine the sheet with the slide" resolves.

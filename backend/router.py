@@ -328,6 +328,22 @@ async def route(request: QueryRequest, fast: bool = False) -> RouteDecision:
             needs_image=needs_image and tool in registry.VISION_CAPABLE_ORDER,
         )
 
+    if request.guide_mode and needs_image and "openrouter" in connected:
+        # Guide mode sends a screenshot with every message, so the job is
+        # always "read this screen". A free OpenRouter vision model does
+        # that at no cost, and skipping the LLM-router call saves a round
+        # trip per step of a guided task.
+        guide_model = await registry.vision_model_for("openrouter")
+        if guide_model:
+            return RouteDecision(
+                tool="openrouter",
+                model=guide_model,
+                reason="Guide mode — a free OpenRouter model that can see your screen.",
+                source="rule_based",
+                connected_tools=connected,
+                needs_image=True,
+            )
+
     decision = None
     if len(connected) > 1 and not fast:
         # With only one connected tool there's nothing to actually choose
