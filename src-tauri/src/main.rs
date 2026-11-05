@@ -277,6 +277,43 @@ fn show_main_window(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Windows hidden by the last `hide_for_capture(true)`, so `false` restores
+/// exactly those (never pops up a window that was already hidden).
+static HIDDEN_FOR_CAPTURE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Guide mode: hides Oculiz's own visible windows (the floating widget and
+/// the overlay bar) for the instant a screenshot is taken, then brings back
+/// exactly those — so the widget never covers what the user is asking about.
+/// Hide/restore rather than OS content protection: content protection isn't
+/// reliably honoured by every macOS capture path, and while on it would also
+/// blank Oculiz out of the user's own Zoom/Meet screen shares.
+#[tauri::command]
+fn hide_for_capture(app: tauri::AppHandle, hidden: bool) -> Result<(), String> {
+    let mut list = HIDDEN_FOR_CAPTURE.lock().map_err(|e| e.to_string())?;
+    if hidden {
+        list.clear();
+        for label in ["overlay", "main"] {
+            if let Some(w) = app.get_webview_window(label) {
+                if w.is_visible().unwrap_or(false) {
+                    w.hide().map_err(|e| e.to_string())?;
+                    list.push(label.to_string());
+                }
+            }
+        }
+    } else {
+        for label in list.drain(..) {
+            if let Some(w) = app.get_webview_window(&label) {
+                let _ = w.show();
+            }
+        }
+        // Keep typing in the widget for the next step without a click.
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.set_focus();
+        }
+    }
+    Ok(())
+}
+
 /// Toggles Oculiz between a normal window and a small always-on-top
 /// floating widget parked near the screen's bottom-right corner — the
 /// piece that lets it stay visible while you work in another app (Fusion
@@ -535,7 +572,8 @@ fn main() {
             set_quickpanel_visible,
             set_global_hotkey,
             get_global_hotkey,
-            show_main_window
+            show_main_window,
+            hide_for_capture
         ])
         .setup(|app| {
             let resource_dir = app.path().resource_dir().expect("no resource dir");

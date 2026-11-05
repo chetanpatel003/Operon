@@ -15,6 +15,7 @@
     "allow-set-global-hotkey",
     "allow-get-global-hotkey",
     "allow-show-main-window",
+    "allow-hide-for-capture",
     "global-shortcut:allow-register",
     "global-shortcut:allow-unregister",
     {

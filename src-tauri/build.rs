@@ -14,6 +14,7 @@ fn main() {
             "set_global_hotkey",
             "get_global_hotkey",
             "show_main_window",
+            "hide_for_capture",
         ]),
     );
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
