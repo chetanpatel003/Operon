@@ -165,12 +165,17 @@ def migrate_legacy_keys() -> list[str]:
     newer by definition), leaves the old entries in place (reversible, and
     deleting them would need its own authorization), and treats a locked or
     denied credential store as "nothing to migrate" rather than failing
-    startup. Safe to call on every launch — after the first, there is
-    nothing left to copy.
+    startup.
 
-    On macOS each legacy read may prompt for keychain access, since those
-    items were authorized for the old app's binary, not this one.
+    Runs once per install, then never touches the keychain again: on macOS
+    each legacy read may prompt for keychain access (those items were
+    authorized for the old app's binary, not this one), and re-running on
+    every launch would re-ask on every launch for any key the user denied.
+    A denied key can simply be re-entered in Settings.
     """
+    marker = _migration_marker_path()
+    if marker.exists():
+        return []
     migrated: list[str] = []
     for provider, username in PROVIDERS.items():
         try:
@@ -188,4 +193,13 @@ def migrate_legacy_keys() -> list[str]:
         reset_cache()  # cached "not connected" answers are stale now
         print(f"[config] migrated {len(migrated)} key(s) from the pre-rebrand keychain: {', '.join(migrated)}",
               file=sys.stderr)
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(", ".join(migrated) or "nothing to migrate", encoding="utf-8")
+    except OSError as e:
+        print(f"[config] couldn't record the key migration as done: {e}", file=sys.stderr)
     return migrated
+
+
+def _migration_marker_path():
+    return data_dir() / ".legacy-keys-migrated"
