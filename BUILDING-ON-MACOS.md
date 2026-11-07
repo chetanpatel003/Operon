@@ -63,8 +63,8 @@ Run this once per Mac before building:
 
 ```bash
 ./scripts/make_dev_cert.sh      # creates + trusts a local "Oculiz Dev" cert
-tccutil reset ScreenCapture com.oculiz.app   # clear the stale ad-hoc grant
-tccutil reset Microphone com.oculiz.app
+tccutil reset ScreenCapture com.oculiz.desktop   # clear the stale ad-hoc grant
+tccutil reset Microphone com.oculiz.desktop
 ```
 
 An ad-hoc-signed app's identity is the hash of its exact binary

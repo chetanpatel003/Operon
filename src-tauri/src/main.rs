@@ -547,6 +547,41 @@ fn focus_existing_window() {
     }
 }
 
+/// The bundle identifier was "com.oculiz.app" until it changed to
+/// "com.oculiz.desktop" (an identifier ending in ".app" clashes with the
+/// macOS bundle extension). The app data dir is named after the identifier,
+/// so without this an update would look like a fresh install: no chat
+/// history, settings or account. Copies — never moves — the old dir the
+/// first time the new one is missing, so the old one stays as a backup.
+/// Returns whether anything was copied.
+const LEGACY_IDENTIFIER: &str = "com.oculiz.app";
+
+fn migrate_legacy_data_dir(new: &std::path::Path, old: &std::path::Path) -> std::io::Result<bool> {
+    if new.exists() || !old.is_dir() {
+        return Ok(false);
+    }
+    fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let target = to.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                copy_dir(&entry.path(), &target)?;
+            } else {
+                std::fs::copy(entry.path(), &target)?;
+            }
+        }
+        Ok(())
+    }
+    // Copy into a sibling temp dir, then rename into place, so a failure
+    // half-way never leaves a partial new dir that blocks a later retry.
+    let staging = new.with_extension("migrating");
+    let _ = std::fs::remove_dir_all(&staging);
+    copy_dir(old, &staging)?;
+    std::fs::rename(&staging, new)?;
+    Ok(true)
+}
+
 fn main() {
     // Single-instance guard, dependency-free. Oculiz spawns a Python backend
     // that binds port 7842; if a second copy launches (a stray earlier
@@ -578,10 +613,17 @@ fn main() {
         .setup(|app| {
             let resource_dir = app.path().resource_dir().expect("no resource dir");
             let data_dir = app.path().app_data_dir().expect("no app data dir");
+            let legacy_data_dir = data_dir.with_file_name(LEGACY_IDENTIFIER);
+            let migrated_data = migrate_legacy_data_dir(&data_dir, &legacy_data_dir);
             std::fs::create_dir_all(&data_dir).ok();
             let _ = LOG_PATH.set(data_dir.join("oculiz-shell.log"));
             let _ = DATA_DIR.set(data_dir.clone());
             log_line("=== Oculiz shell starting ===");
+            match &migrated_data {
+                Ok(true) => log_line(&format!("  copied app data from {}", legacy_data_dir.display())),
+                Ok(false) => {}
+                Err(e) => log_line(&format!("  WARNING: couldn't copy app data from {}: {e}", legacy_data_dir.display())),
+            }
 
             let frontend_dir = resource_dir.join("frontend");
 
@@ -845,5 +887,56 @@ fn stop_sidecar() {
         let _ = std::process::Command::new("pkill")
             .args(["-9", "-x", "oculiz-backend"])
             .status();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("oculiz-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn copies_the_old_data_dir_when_the_new_one_is_missing() {
+        let root = tmp("copy");
+        let old = root.join("com.oculiz.app");
+        std::fs::create_dir_all(old.join("conversations")).unwrap();
+        std::fs::write(old.join("settings.json"), "{\"hotkey\":\"x\"}").unwrap();
+        std::fs::write(old.join("conversations").join("a.json"), "{}").unwrap();
+        let new = root.join("com.oculiz.desktop");
+
+        assert!(migrate_legacy_data_dir(&new, &old).unwrap());
+
+        assert_eq!(std::fs::read_to_string(new.join("settings.json")).unwrap(), "{\"hotkey\":\"x\"}");
+        assert!(new.join("conversations").join("a.json").exists());
+        assert!(old.join("settings.json").exists(), "old dir is kept as a backup");
+    }
+
+    #[test]
+    fn never_touches_an_existing_new_data_dir() {
+        let root = tmp("keep");
+        let old = root.join("com.oculiz.app");
+        let new = root.join("com.oculiz.desktop");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(old.join("settings.json"), "old").unwrap();
+        std::fs::write(new.join("settings.json"), "new").unwrap();
+
+        assert!(!migrate_legacy_data_dir(&new, &old).unwrap());
+        assert_eq!(std::fs::read_to_string(new.join("settings.json")).unwrap(), "new");
+    }
+
+    #[test]
+    fn does_nothing_on_a_fresh_install() {
+        let root = tmp("fresh");
+        let new = root.join("com.oculiz.desktop");
+
+        assert!(!migrate_legacy_data_dir(&new, &root.join("com.oculiz.app")).unwrap());
+        assert!(!new.exists());
     }
 }

@@ -67,7 +67,7 @@ frontend state between them. Each polls or POSTs to the same backend.
 - **FastAPI app**, single process, single port (7842), serves both the API
   and the static frontend (`backend/main.py`).
 - **No ORM, no database.** Persistence is plain files under a per-user data
-  dir (`backend/paths.py::data_dir()` — `%APPDATA%\com.oculiz.app\` on
+  dir (`backend/paths.py::data_dir()` — `%APPDATA%\com.oculiz.desktop\` on
   Windows, resolved from `OCULIZ_DATA_DIR` set by the Rust shell):
   - `settings.json` — voice choice/rate, hotkey binding (shared with Rust)
   - `routing_log.jsonl` — one line per routed query (see §12)

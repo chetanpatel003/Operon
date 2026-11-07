@@ -74,5 +74,5 @@ security find-identity -v -p codesigning | grep "\"$NAME\"" || {
 echo
 echo "Next: ./build_mac.sh   (it will sign with \"$NAME\" automatically)"
 echo "Then, once, clear the stale ad-hoc grant so the new identity starts clean:"
-echo "  tccutil reset ScreenCapture com.oculiz.app"
-echo "  tccutil reset Microphone   com.oculiz.app"
+echo "  tccutil reset ScreenCapture com.oculiz.desktop"
+echo "  tccutil reset Microphone   com.oculiz.desktop"
