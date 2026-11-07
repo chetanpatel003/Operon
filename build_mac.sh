@@ -58,10 +58,19 @@ echo "== 3/3  Building the desktop app (cargo tauri build) =="
 # APPLE_SIGNING_IDENTITY is what tauri-bundler reads; an explicit value in
 # the environment always wins.
 if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
-    if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Oculiz Dev"'; then
-        export APPLE_SIGNING_IDENTITY="Oculiz Dev"
-    else
-        echo "  NOTE: no \"Oculiz Dev\" signing identity — building ad-hoc signed."
+    # "Operon Dev" is the pre-rebrand certificate. A self-signed dev cert's
+    # name is cosmetic — what keeps macOS permissions from resetting on
+    # every rebuild is signing with the SAME certificate each time — so an
+    # existing one is reused rather than making the user create another
+    # (which would itself be a new identity, and reset those grants again).
+    for candidate in "Oculiz Dev" "Operon Dev"; do
+        if security find-identity -v -p codesigning 2>/dev/null | grep -q "\"$candidate\""; then
+            export APPLE_SIGNING_IDENTITY="$candidate"
+            break
+        fi
+    done
+    if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+        echo "  NOTE: no local signing identity — building ad-hoc signed."
         echo "        macOS will re-ask for screen/mic permission after every rebuild;"
         echo "        run scripts/make_dev_cert.sh once to fix that."
     fi

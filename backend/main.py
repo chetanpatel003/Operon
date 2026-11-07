@@ -86,6 +86,20 @@ async def _no_store_frontend(request, call_next):
 
 
 @app.on_event("startup")
+async def _migrate_legacy_keys() -> None:
+    """Carry keys over from the pre-rebrand credential-store name, once.
+
+    Fire-and-forget on a background thread, never awaited: on macOS each
+    legacy read can sit on a keychain authorization dialog until the user
+    answers it, and awaiting that here holds up startup — measured, the
+    first request after launch took 7s and the very first returned nothing
+    at all while the dialog was up. The app serves immediately instead, and
+    whichever keys get authorized appear on the next Settings refresh.
+    """
+    threading.Thread(target=config.migrate_legacy_keys, daemon=True).start()
+
+
+@app.on_event("startup")
 async def _preload_voice_pipeline() -> None:
     """Load the STT model and warm up a TTS engine in the background at
     startup rather than lazily on the first voice turn — otherwise the

@@ -27,6 +27,12 @@ from .paths import data_dir
 # old "operon" service) won't show as connected until re-entered once.
 SERVICE_NAME = "oculiz"
 
+# The app was called Operon before the rebrand, and the credential store is
+# keyed by service name — so every key saved by an older build still exists,
+# just filed under the old name. migrate_legacy_keys() carries them over
+# once so a rebrand doesn't look like the app lost the user's keys.
+LEGACY_SERVICE_NAME = "operon"
+
 # provider -> keyring username
 PROVIDERS = {
     "openrouter": "openrouter_api_key",
@@ -149,3 +155,37 @@ def key_store_label() -> str:
     if sys.platform == "win32":
         return "Windows Credential Manager"
     return "the system keyring"
+
+
+def migrate_legacy_keys() -> list[str]:
+    """Copy keys saved under the pre-rebrand service name into the current
+    one. Returns the providers migrated.
+
+    Never overwrites a key already saved under the current name (that one is
+    newer by definition), leaves the old entries in place (reversible, and
+    deleting them would need its own authorization), and treats a locked or
+    denied credential store as "nothing to migrate" rather than failing
+    startup. Safe to call on every launch — after the first, there is
+    nothing left to copy.
+
+    On macOS each legacy read may prompt for keychain access, since those
+    items were authorized for the old app's binary, not this one.
+    """
+    migrated: list[str] = []
+    for provider, username in PROVIDERS.items():
+        try:
+            if keyring.get_password(SERVICE_NAME, username):
+                continue
+            legacy = keyring.get_password(LEGACY_SERVICE_NAME, username)
+            if not legacy:
+                continue
+            keyring.set_password(SERVICE_NAME, username, legacy)
+        except keyring.errors.KeyringError as e:
+            print(f"[config] couldn't migrate {provider!r} from the old keychain entry: {e}", file=sys.stderr)
+            continue
+        migrated.append(provider)
+    if migrated:
+        reset_cache()  # cached "not connected" answers are stale now
+        print(f"[config] migrated {len(migrated)} key(s) from the pre-rebrand keychain: {', '.join(migrated)}",
+              file=sys.stderr)
+    return migrated
