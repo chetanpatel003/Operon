@@ -25,6 +25,7 @@ import re
 
 from . import capability_registry as registry
 from . import config
+from .clients import openrouter_client
 from .models import AppContext, QueryRequest, RouteDecision, ToolName
 
 ROUTER_SYSTEM_PROMPT = """You are Oculiz's router. Given a user query and its context, decide which \
@@ -328,21 +329,29 @@ async def route(request: QueryRequest, fast: bool = False) -> RouteDecision:
             needs_image=needs_image and tool in registry.VISION_CAPABLE_ORDER,
         )
 
-    if request.guide_mode and needs_image and "openrouter" in connected:
-        # Guide mode sends a screenshot with every message, so the job is
-        # always "read this screen". A free OpenRouter vision model does
-        # that at no cost, and skipping the LLM-router call saves a round
-        # trip per step of a guided task.
-        guide_model = await registry.vision_model_for("openrouter")
-        if guide_model:
+    if "openrouter" in connected:
+        # OpenRouter first, free only (the agent-chat approach): text goes to
+        # OpenRouter's free router, a screenshot to a free model that can see
+        # it. The client rejects any reply that didn't come from a free model
+        # or has no text, which makes _stream_answer fall back to the user's
+        # other connected tools — they're only used when OpenRouter can't
+        # serve the request. No LLM-router call: nothing to choose between.
+        if needs_image:
+            free_model = await registry.openrouter_free_vision_model()
+            reason = "OpenRouter first — a free model that can see your screen."
+        else:
+            free_model = openrouter_client.FREE_ROUTER_MODEL
+            reason = "OpenRouter first — its free router picks a free model for this."
+        if free_model:
             return RouteDecision(
                 tool="openrouter",
-                model=guide_model,
-                reason="Guide mode — a free OpenRouter model that can see your screen.",
+                model=free_model,
+                reason=reason,
                 source="rule_based",
                 connected_tools=connected,
-                needs_image=True,
+                needs_image=needs_image,
             )
+        # No free model can read images: route normally, never to a paid one.
 
     decision = None
     if len(connected) > 1 and not fast:

@@ -292,6 +292,12 @@ async def openrouter_vision_model() -> str:
     return openrouter_client.pick_vision_model(await openrouter_catalogue())
 
 
+async def openrouter_free_vision_model() -> str:
+    """A free model that can read a screenshot, or "" — never a paid one.
+    Used by OpenRouter-first routing, which must stay free."""
+    return openrouter_client.pick_free_vision_model(await openrouter_catalogue())
+
+
 _oculiz_pro_models_cache: list[dict] | None = None
 
 

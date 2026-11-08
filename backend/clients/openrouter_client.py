@@ -24,6 +24,17 @@ from .openai_client import _retry_after_seconds
 
 BASE_URL = "https://openrouter.ai/api/v1"
 
+# OpenRouter's own free router: picks a free model per request. Oculiz sends
+# text requests here first (same approach as the agent-chat project). The
+# requested name is never proof of what actually answered — the reply's own
+# `model` is, and a free route always ends in ":free".
+FREE_ROUTER_MODEL = "openrouter/free"
+FREE_MODEL_SUFFIX = ":free"
+
+
+def is_free_request(model: str) -> bool:
+    return model == FREE_ROUTER_MODEL or model.endswith(FREE_MODEL_SUFFIX)
+
 # OpenRouter asks integrations to identify themselves; these show up on its
 # public app leaderboard and are how it attributes traffic to Oculiz.
 ATTRIBUTION_HEADERS = {
@@ -80,6 +91,12 @@ def pick_vision_model(models: list[dict]) -> str:
     free_vision = [m for m in vision if m["free"]]
     pool = free_vision or vision
     return max(pool, key=lambda m: m["context"])["id"]
+
+
+def pick_free_vision_model(models: list[dict]) -> str:
+    """Like pick_vision_model, but free only: "" rather than a paid model."""
+    free_vision = [m for m in models if m["vision"] and m["free"]]
+    return max(free_vision, key=lambda m: m["context"])["id"] if free_vision else ""
 
 
 def router_shortlist(models: list[dict]) -> list[str]:
@@ -158,12 +175,32 @@ class OpenRouterClient(ModelClient):
                 ],
             }]
 
+        # A free request is only accepted from a free model, and only with
+        # real text: OpenRouter can route to a paid model, and a reasoning
+        # model can spend the whole reply on `reasoning` with no `content`.
+        # Both are raised as retryable so the caller falls back to the next
+        # connected tool instead of charging the user or answering nothing.
+        free_only = is_free_request(model)
+        route_checked = False
+        produced_text = False
         try:
             stream = await client.chat.completions.create(model=model, messages=full_messages, stream=True)
             async for chunk in stream:
+                routed = getattr(chunk, "model", None)
+                if free_only and not route_checked and routed:
+                    route_checked = True
+                    if not routed.endswith(FREE_MODEL_SUFFIX):
+                        raise ModelClientError(
+                            "openrouter",
+                            f"routed to a non-free model ({routed}); refusing to use it",
+                            is_retryable=True,
+                        )
                 delta = chunk.choices[0].delta.content if chunk.choices else None
                 if delta:
+                    produced_text = True
                     yield delta
+            if not produced_text:
+                raise ModelClientError("openrouter", "the model returned an empty reply", is_retryable=True)
         except RateLimitError as e:
             headers = getattr(getattr(e, "response", None), "headers", None)
             raise ModelClientError("openrouter", str(e), is_quota_error=True,
