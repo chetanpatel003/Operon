@@ -319,6 +319,36 @@ fn hide_for_capture(app: tauri::AppHandle, hidden: bool) -> Result<(), String> {
 /// piece that lets it stay visible while you work in another app (Fusion
 /// 360, Excel, ...), matching the reference mockups. Called from the
 /// frontend via `window.__TAURI__.core.invoke("set_float_mode", {enabled})`.
+/// Keeps a floating Oculiz window (the widget, the top bar) on screen while
+/// the user moves around: on every desktop/Space, and over full-screen apps.
+/// Always-on-top alone only covers windows on the current Space, so switching
+/// desktops or into a full-screen app left the widget behind and it looked
+/// minimized. Tauri's visible_on_all_workspaces covers Spaces; full-screen
+/// apps also need AppKit's FullScreenAuxiliary flag, set directly here.
+fn keep_on_every_space(window: &tauri::WebviewWindow, enabled: bool) {
+    let _ = window.set_visible_on_all_workspaces(enabled);
+    #[cfg(target_os = "macos")]
+    {
+        let w = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+            let Ok(ptr) = w.ns_window() else { return };
+            // SAFETY: Tauri hands back this window's live NSWindow, and we're
+            // on the main thread, where AppKit requires these calls.
+            let ns_window: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
+            let flags = NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary;
+            let mut behavior = ns_window.collectionBehavior();
+            if enabled {
+                behavior |= flags;
+            } else {
+                behavior &= !flags;
+            }
+            ns_window.setCollectionBehavior(behavior);
+        });
+    }
+}
+
 #[tauri::command]
 fn set_float_mode(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
     log_line(&format!("set_float_mode({enabled}) called"));
@@ -328,6 +358,7 @@ fn set_float_mode(window: tauri::WebviewWindow, enabled: bool) -> Result<(), Str
 
         if !enabled {
             window.set_always_on_top(false).map_err(|e| e.to_string())?;
+            keep_on_every_space(&window, false);
             // Only touch geometry if we were the ones who changed it. The
             // frontend also calls this on paths that never entered widget
             // mode (e.g. a refused live-share start) — leave the window as
@@ -368,6 +399,7 @@ fn set_float_mode(window: tauri::WebviewWindow, enabled: bool) -> Result<(), Str
             window.set_fullscreen(false).map_err(|e| e.to_string())?;
         }
         window.set_always_on_top(true).map_err(|e| e.to_string())?;
+        keep_on_every_space(&window, true);
 
         let monitor = window
             .current_monitor()
@@ -496,6 +528,7 @@ fn set_overlay_visible(app: tauri::AppHandle, visible: bool) -> Result<(), Strin
                 log_line("  WARNING: no reference monitor found, showing overlay at its default position");
             }
             overlay.show().map_err(|e| e.to_string())?;
+            keep_on_every_space(&overlay, true);
             // On Windows, a click on a window that isn't already the active
             // one is often consumed just activating it — the click doesn't
             // also reach the control underneath, so "Stop sharing" needs a
