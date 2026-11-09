@@ -30,3 +30,8 @@ def test_capture_returns_none_when_not_permitted(monkeypatch):
 def test_capture_permitted_is_true_off_macos(monkeypatch):
     monkeypatch.setattr(screen.sys, "platform", "win32")
     assert screen.capture_permitted() is True
+
+
+def test_request_permission_is_a_no_op_off_macos(monkeypatch):
+    monkeypatch.setattr(screen.sys, "platform", "win32")
+    assert screen.request_permission() is True

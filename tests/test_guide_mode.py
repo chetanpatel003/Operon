@@ -194,3 +194,27 @@ def test_guide_message_warns_when_no_connected_tool_can_see(monkeypatch):
     assert "event: notice" in body
     assert "can see images" in body
     assert "OpenRouter" in body
+
+
+def test_status_asks_macos_for_permission_when_it_is_missing(monkeypatch):
+    """Preflight alone never adds the app to System Settings' Screen
+    Recording list — only a request does. After the bundle-ID change the app
+    had never requested, so the user could only toggle the old entry and
+    Oculiz stayed "not permitted" forever."""
+    asked = []
+    monkeypatch.setattr(screen, "capture_permitted", lambda: False)
+    monkeypatch.setattr(screen, "request_permission", lambda: asked.append(True) or False)
+
+    client.get("/api/screen/status")
+
+    assert asked == [True]
+
+
+def test_status_does_not_ask_when_already_permitted(monkeypatch):
+    asked = []
+    monkeypatch.setattr(screen, "capture_permitted", lambda: True)
+    monkeypatch.setattr(screen, "request_permission", lambda: asked.append(True) or True)
+
+    client.get("/api/screen/status")
+
+    assert asked == []

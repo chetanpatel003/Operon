@@ -186,6 +186,11 @@ _live_abort = threading.Event()
 def screen_status() -> dict:
     """Whether Oculiz may capture the screen, checked before Guide mode starts."""
     permitted = screen.capture_permitted()
+    if not permitted:
+        # Registers Oculiz in System Settings' Screen Recording list (and
+        # shows macOS's prompt the first time) — a preflight check alone
+        # never does, which left the user with no switch to turn on.
+        screen.request_permission()
     return {"permitted": permitted, "help": None if permitted else screen.PERMISSION_HELP}
 
 
@@ -205,6 +210,7 @@ def live_start() -> dict:
     """User clicked the screen-share button: begin watching the screen (the
     background keyframe capturer starts building change-detected context)."""
     if not screen.capture_permitted():
+        screen.request_permission()  # lists Oculiz in System Settings (see screen_status)
         return {"ok": False, "error": screen.PERMISSION_HELP}
     _live_abort.clear()
     live_engine.session.start()

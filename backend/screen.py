@@ -42,6 +42,27 @@ def capture_permitted() -> bool:
         return True  # can't tell — don't block capture on a preflight failure
 
 
+def request_permission() -> bool:
+    """Ask macOS for Screen Recording access (CGRequestScreenCaptureAccess).
+
+    Preflight only *checks*; it never adds the app to System Settings'
+    Screen Recording list. The request does: the first time, macOS shows its
+    own prompt and lists the app so the user has a switch to turn on. Later
+    calls just return the current state. The grant only takes effect after
+    the app is restarted. Other platforms: always True."""
+    if sys.platform != "darwin":
+        return True
+    try:
+        import ctypes
+        import ctypes.util
+
+        cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics"))
+        cg.CGRequestScreenCaptureAccess.restype = ctypes.c_bool
+        return bool(cg.CGRequestScreenCaptureAccess())
+    except Exception:
+        return False
+
+
 def _mac_cursor_display_bbox() -> tuple[int, int, int, int] | None:
     import ctypes
     import ctypes.util
