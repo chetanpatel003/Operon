@@ -94,8 +94,13 @@ def pick_vision_model(models: list[dict]) -> str:
 
 
 def pick_free_vision_model(models: list[dict]) -> str:
-    """Like pick_vision_model, but free only: "" rather than a paid model."""
-    free_vision = [m for m in models if m["vision"] and m["free"]]
+    """Like pick_vision_model, but free only: "" rather than a paid model.
+
+    Only ":free" ids qualify — the same test the client applies to the reply.
+    Price alone isn't enough: OpenRouter lists stealth/preview models (and
+    Google's Lyria music models) at 0 without the suffix, and picking one
+    meant every screenshot reply was rejected as a non-free route."""
+    free_vision = [m for m in models if m["vision"] and m["free"] and m["id"].endswith(FREE_MODEL_SUFFIX)]
     return max(free_vision, key=lambda m: m["context"])["id"] if free_vision else ""
 
 

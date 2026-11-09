@@ -21,6 +21,16 @@ from backend.models import QueryRequest
 from tests.test_router_openrouter import MODELS, openrouter_only  # noqa: F401  (fixture)
 
 
+FREE_VL = {"id": "free/vl:free", "name": "free/vl:free", "free": True, "vision": True, "context": 900}
+
+
+def _with_free_vl(monkeypatch):
+    async def models():
+        return [*MODELS, FREE_VL]
+    monkeypatch.setattr(orc, "list_models", models)
+    registry.reset_openrouter_cache()
+
+
 def _connected(monkeypatch, tools):
     async def connected():
         return list(tools)
@@ -47,13 +57,14 @@ async def test_text_request_goes_to_openrouter_free_router(openrouter_only, monk
 
 
 async def test_screenshot_goes_to_a_free_vision_model(openrouter_only, monkeypatch):  # noqa: F811
+    _with_free_vl(monkeypatch)
     _connected(monkeypatch, ["claude", "openrouter"])
     _no_llm_router(monkeypatch)
 
     decision = await router.route(QueryRequest(transcript="what's this?", attached_images_b64=["aGk="]))
 
     assert decision.tool == "openrouter"
-    assert decision.model == "free/vl"
+    assert decision.model == "free/vl:free"
     assert decision.needs_image is True
 
 
@@ -88,7 +99,22 @@ async def test_without_openrouter_routing_is_unchanged(monkeypatch):
 
 async def test_free_vision_picker_never_returns_a_paid_model():
     assert orc.pick_free_vision_model([m for m in MODELS if not m["free"]]) == ""
-    assert orc.pick_free_vision_model(MODELS) == "free/vl"
+    assert orc.pick_free_vision_model([*MODELS, FREE_VL]) == "free/vl:free"
+
+
+def test_free_vision_picker_only_picks_models_the_free_check_accepts():
+    """Live catalogue, Nov 2026: the largest free image-input models were a
+    stealth model and Google's Lyria music models — priced at 0 but not
+    ':free' ids, so the client's free-route check rejected every reply and
+    every screenshot fell back off OpenRouter."""
+    catalogue = [
+        {"id": "stealth/crouton-alpha", "free": True, "vision": True, "context": 1_048_576},
+        {"id": "google/lyria-3-pro-preview", "free": True, "vision": True, "context": 1_048_576},
+        {"id": "nvidia/nemotron-3.5-super-vl:free", "free": True, "vision": True, "context": 1_000_000},
+        {"id": "google/gemma-4-31b-it:free", "free": True, "vision": True, "context": 262_144},
+    ]
+
+    assert orc.pick_free_vision_model(catalogue) == "nvidia/nemotron-3.5-super-vl:free"
 
 
 # --- free-route verification in the client ----------------------------------

@@ -122,6 +122,9 @@ def test_guide_without_a_screenshot_still_gets_instructions():
 # --- routing -----------------------------------------------------------------
 
 async def test_guide_mode_prefers_openrouter_free_vision_model(openrouter_only, monkeypatch):  # noqa: F811
+    from tests.test_openrouter_first import _with_free_vl
+    _with_free_vl(monkeypatch)
+
     async def connected():
         return ["claude", "openrouter"]
     monkeypatch.setattr(registry, "connected_tools", connected)
@@ -129,7 +132,7 @@ async def test_guide_mode_prefers_openrouter_free_vision_model(openrouter_only, 
     decision = await router.route(_guide_request())
 
     assert decision.tool == "openrouter"
-    assert decision.model == "free/vl"
+    assert decision.model == "free/vl:free"
     assert decision.needs_image is True
 
 
