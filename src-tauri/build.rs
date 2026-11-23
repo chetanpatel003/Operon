@@ -1,4 +1,12 @@
 fn main() {
+    // tauri.conf.json bundles this gitignored file as a resource, so a fresh
+    // clone (which never has it) can't build unless an empty one exists. `{}`
+    // means "no bundled OAuth credentials" to backend/oculiz_shared_credentials.py.
+    let creds = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../backend/oculiz_credentials.json");
+    if !creds.exists() {
+        std::fs::write(&creds, "{}\n").expect("failed to create placeholder oculiz_credentials.json");
+    }
+
     // Declares Oculiz's own custom commands (set_float_mode, set_overlay_visible,
     // resize_widget) so tauri-build auto-generates their allow-<command> ACL
     // permissions — without this, those identifiers never exist at all, and
