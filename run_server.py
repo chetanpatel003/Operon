@@ -5,9 +5,19 @@ during development (see backend/paths.py for how each mode resolves the
 frontend/data directories).
 """
 
-import uvicorn
-
-from backend.main import app
+import multiprocessing
 
 if __name__ == "__main__":
+    # Must run first. Libraries start helper processes (loading the speech
+    # model starts multiprocessing's resource tracker); in a frozen app each
+    # helper re-runs this executable, and without freeze_support() that
+    # started a whole second backend instead. Each copy read every saved key
+    # (one macOS keychain dialog per key, again and again) and then died on
+    # "address already in use".
+    multiprocessing.freeze_support()
+
+    import uvicorn
+
+    from backend.main import app
+
     uvicorn.run(app, host="127.0.0.1", port=7842, log_level="info")
