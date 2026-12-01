@@ -13,7 +13,7 @@ It's built from the same source as the Windows app (`backend/`, `frontend/`, `sr
 
 ## Download and install (testers)
 
-1. Open the latest **[release](https://github.com/chetanpatel003/Operon/releases)** and download `Oculiz_<version>_aarch64.dmg` (Apple Silicon: M1 and later).
+1. Open the latest **[release](https://github.com/chetanpatel003/Operon/releases)** and download the `.dmg`: `Oculiz_<version>_x86_64.dmg` runs on every Mac (Intel, and Apple Silicon through Rosetta); an `_aarch64` one, when present, is native for Apple Silicon.
 2. Open the `.dmg` and drag **Oculiz** onto **Applications**.
 3. The app isn't notarised by Apple yet, so the first time:
    - **Right-click Oculiz in Applications → Open → Open.**

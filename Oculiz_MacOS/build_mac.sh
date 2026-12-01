@@ -77,7 +77,12 @@ STAGE="$(mktemp -d)"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"
-hdiutil create -volname "Oculiz" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+# hdiutil sometimes reports "Resource busy" while macOS scans the new files: retry.
+for attempt in 1 2 3 4 5 6; do
+  if hdiutil create -volname "Oculiz" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null; then break; fi
+  [ "$attempt" = 6 ] && { echo "hdiutil kept failing"; exit 1; }
+  echo "  hdiutil busy, retrying ($attempt)..."; sleep $((attempt * 5))
+done
 rm -rf "$STAGE"
 echo
 echo "Done: $DMG ($(du -h "$DMG" | cut -f1))"
