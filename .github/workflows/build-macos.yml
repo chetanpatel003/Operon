@@ -5,6 +5,12 @@ name: Build macOS app
 # from src-tauri/tauri.conf.json) so the team can download it.
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Mac to build on (Intel builds also run on Apple Silicon via Rosetta)"
+        type: choice
+        default: macos-15-intel
+        options: [macos-15-intel, macos-latest, macos-15, macos-26]
   push:
     branches: [main]
     paths:
@@ -25,7 +31,9 @@ concurrency:
 
 jobs:
   mac:
-    runs-on: macos-latest
+    # Intel by default: GitHub's Apple Silicon Macs often have no free capacity,
+    # and an Intel build runs on every Mac (Apple Silicon through Rosetta).
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
