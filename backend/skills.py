@@ -158,7 +158,9 @@ def app_name(process: str) -> str:
     p = (process or "").lower()
     if p in _APP_NAMES:
         return _APP_NAMES[p]
-    return p[:-4].replace("_", " ").title() if p.endswith(".exe") else p.title()
+    if p.endswith(".exe") or p.endswith(".app"):
+        return p[:-4].replace("_", " ").title()
+    return p.title()
 
 
 def categorise(process: str, text: str) -> str:
@@ -275,14 +277,14 @@ def record_click(x: float, y: float) -> dict:
     with _lock:
         _flush_typed(rec)
     win = displays.window_at(x, y)
-    if (win.get("process") or "") in ("oculiz.exe", "oculiz-backend.exe"):
+    if (win.get("process") or "") in ("oculiz.exe", "oculiz-backend.exe", "oculiz.app"):
         return {"ok": True, "steps": len(rec.steps), "own": True}
     el = uia.element_at(x, y)
     target = {k: (el or {}).get(k, "") for k in ("name", "kind", "aid", "cls")}
     rel = None
     r = win.get("rect")
-    if r and r[2] - r[0] > 0 and r[3] - r[1] > 0:
-        rel = [(x - r[0]) / (r[2] - r[0]), (y - r[1]) / (r[3] - r[1])]
+    if r and r[2] > 0 and r[3] > 0:  # rect is [x, y, w, h]
+        rel = [(x - r[0]) / r[2], (y - r[1]) / r[3]]
     step = {"action": "click", "target": target, "window": {"title": win.get("title", ""), "process": win.get("process", "")}}
     if rel:
         step["rel"] = rel
@@ -621,7 +623,7 @@ def _journal_loop() -> None:
             continue
         proc = (w.get("process") or "").lower()
         title = w.get("title") or ""
-        if not proc or proc in ("oculiz.exe", "oculiz-backend.exe", "lockapp.exe") or _PRIVATE.search(title):
+        if not proc or proc in ("oculiz.exe", "oculiz-backend.exe", "lockapp.exe", "oculiz.app", "loginwindow.app")             or _PRIVATE.search(title):
             continue
         key = proc
         label = app_name(proc)

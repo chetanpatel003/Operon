@@ -391,6 +391,10 @@ def _screen_rect(a: dict, shot: capture.Shot) -> list[float]:
 
 
 def _set_clipboard(text: str) -> bool:
+    if sys.platform == "darwin":
+        from . import macos
+
+        return macos.set_clipboard(text)
     if sys.platform != "win32":
         return False
     import ctypes

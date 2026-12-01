@@ -244,7 +244,30 @@
     setTimeout(loadCompanion, 1500);
   });
 
+  // A Mac asks the user to allow the companion twice: Accessibility (the talk
+  // key, clicks, reading buttons) and Screen Recording (seeing the screen).
+  async function loadMacPermissions() {
+    const box = document.getElementById("cmpMacPerm");
+    if (!box) return;
+    let p;
+    try { p = await (await fetch("/api/companion/permissions")).json(); } catch (e) { return; }
+    if (!p || !p.needed) { box.hidden = true; return; }
+    const row = (key, title, why) => `<div class="mp-row ${p[key] ? "ok" : ""}"><span class="mp-dot"></span>
+      <span class="mp-txt"><b>${title}</b><small>${why}</small></span>
+      ${p[key] ? '<span class="mp-ok">Allowed</span>' : `<button type="button" class="mp-btn" data-pane="${key}">Open System Settings</button>`}</div>`;
+    const all = p.accessibility && p.screen_recording;
+    box.hidden = false;
+    box.innerHTML = `<b class="mp-h">${all ? "macOS permissions: all set" : "Two quick permissions for the companion"}</b>
+      ${row("accessibility", "Accessibility", "Lets the companion hear Control+O, see your clicks and point at real buttons.")}
+      ${row("screen_recording", "Screen Recording", "Lets it see your screen when you ask about it. Nothing is recorded.")}
+      ${all ? "" : '<p class="mp-note">Turn Oculiz on in each list, then quit and reopen Oculiz (macOS applies it on the next start).</p>'}`;
+    box.querySelectorAll("[data-pane]").forEach((b) => b.addEventListener("click", async () => {
+      await fetch("/api/companion/permissions/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: b.dataset.pane }) });
+      setTimeout(loadMacPermissions, 4000);
+    }));
+  }
   async function loadCompanion() {
+    loadMacPermissions();
     let c, s;
     try {
       c = await (await fetch("/api/companion/config")).json();

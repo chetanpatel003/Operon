@@ -97,6 +97,34 @@ async def turn(body: TurnBody):
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
+@router.get("/permissions")
+def permissions() -> dict:
+    """What the companion needs from the OS. On a Mac: Accessibility (keys,
+    clicks, reading buttons) and Screen Recording (seeing the screen)."""
+    import sys
+
+    if sys.platform != "darwin":
+        return {"platform": sys.platform, "needed": False}
+    from . import macos
+
+    return {"platform": "darwin", "needed": True, **macos.permissions()}
+
+
+class PermissionPane(BaseModel):
+    pane: str
+
+
+@router.post("/permissions/open")
+def open_permission(body: PermissionPane) -> dict:
+    import sys
+
+    if sys.platform != "darwin":
+        return {"ok": False}
+    from . import macos
+
+    return {"ok": macos.open_settings(body.pane)}
+
+
 @router.get("/cursor-monitor")
 def cursor_monitor() -> dict:
     """Which display the mouse is on (a skill run from the app starts there)."""

@@ -1,0 +1,367 @@
+"""The real controls on screen on macOS, from the Accessibility API — the Mac
+counterpart of uia.py (Windows UI Automation), with the same functions and
+the same output, so everything above it (prompt, snapping, skills) is shared.
+
+Coordinates are macOS points, global, top-left origin. Accessibility needs
+the user to allow Oculiz in System Settings → Privacy & Security →
+Accessibility; without it every function here quietly returns nothing and
+the companion falls back to reading the screenshot.
+
+Differences from Windows worth knowing:
+  * The menu bar isn't part of any window: it's read with the front window.
+  * An open menu belongs to the app, not to a window of its own.
+  * Every attribute read is a round trip to the app, so attributes are
+    fetched in one batch per element and the walk has a time budget.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import os
+import threading
+import time
+from collections import deque
+
+from . import macos
+
+# Accessibility role → the control kinds used everywhere else.
+_KIND = {
+    "AXButton": "button", "AXMenuButton": "button", "AXDisclosureTriangle": "button", "AXPopUpButton": "combobox",
+    "AXComboBox": "combobox", "AXCheckBox": "checkbox", "AXRadioButton": "radio", "AXTextField": "edit",
+    "AXTextArea": "edit", "AXSearchField": "edit", "AXSecureTextField": "edit", "AXLink": "link", "AXMenuItem": "menuitem",
+    "AXMenuBarItem": "menuitem", "AXRow": "listitem", "AXCell": "dataitem", "AXSlider": "slider", "AXIncrementor": "button",
+    "AXColorWell": "button", "AXTab": "tab", "AXDockItem": "button",
+}
+_EDITABLE = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecureTextField"}
+# Data surfaces with thousands of children (a spreadsheet grid, a long table): not entered.
+_SKIP_SUBTREE = {"AXTable", "AXBrowser", "AXGrid", "AXLayoutArea", "AXStaticText", "AXImage", "AXTextArea"}
+_ATTRS = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXHelp", "AXPlaceholderValue", "AXPosition",
+          "AXSize", "AXEnabled", "AXSelected", "AXExpanded", "AXIdentifier", "AXChildren"]
+MAX_VISITED = 2200
+MAX_DEPTH = 30
+
+_executor: concurrent.futures.ThreadPoolExecutor | None = None
+_lock = threading.Lock()
+_inflight: concurrent.futures.Future | None = None
+
+
+def _pool() -> concurrent.futures.ThreadPoolExecutor:
+    global _executor
+    with _lock:
+        if _executor is None:
+            _executor = concurrent.futures.ThreadPoolExecutor(1, "oculiz-ax")
+        return _executor
+
+
+def _run(fn, timeout: float):
+    """Run fn on the Accessibility thread; a stuck app never blocks the next read."""
+    global _inflight, _executor
+    with _lock:
+        if _inflight is not None and not _inflight.done():
+            _executor = None  # leave the stuck read behind; read on a fresh thread
+    fut = _pool().submit(fn)
+    with _lock:
+        _inflight = fut
+    try:
+        return fut.result(timeout=timeout)
+    except Exception:
+        return None
+
+
+def trusted() -> bool:
+    try:
+        from ApplicationServices import AXIsProcessTrusted
+
+        return bool(AXIsProcessTrusted())
+    except Exception:
+        return False
+
+
+def warm_up() -> None:
+    _run(lambda: __import__("ApplicationServices"), timeout=20)
+
+
+# -- reading one element --------------------------------------------------------
+def _is_axvalue(v) -> bool:
+    return v is not None and "AXValue" in type(v).__name__
+
+
+def _point(v):
+    from ApplicationServices import AXValueGetValue, kAXValueCGPointType
+
+    ok, p = AXValueGetValue(v, kAXValueCGPointType, None)
+    return (p.x, p.y) if ok else None
+
+
+def _size(v):
+    from ApplicationServices import AXValueGetValue, kAXValueCGSizeType
+
+    ok, s = AXValueGetValue(v, kAXValueCGSizeType, None)
+    return (s.width, s.height) if ok else None
+
+
+def _read(el) -> dict | None:
+    """All the attributes Oculiz uses, in one round trip."""
+    from ApplicationServices import AXUIElementCopyMultipleAttributeValues
+
+    try:
+        err, vals = AXUIElementCopyMultipleAttributeValues(el, _ATTRS, 0, None)
+    except Exception:
+        return None
+    if err or vals is None:
+        return None
+    d = dict(zip(_ATTRS, list(vals)))
+    out: dict = {}
+    for k in ("AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXHelp", "AXPlaceholderValue", "AXIdentifier"):
+        v = d.get(k)
+        out[k] = "" if v is None or _is_axvalue(v) else str(v)
+    v = d.get("AXValue")
+    out["AXValue"] = None if v is None or _is_axvalue(v) else v
+    for k in ("AXEnabled", "AXSelected", "AXExpanded"):
+        v = d.get(k)
+        out[k] = None if v is None or _is_axvalue(v) else bool(v)
+    pos, size = d.get("AXPosition"), d.get("AXSize")
+    p = _point(pos) if _is_axvalue(pos) else None
+    s = _size(size) if _is_axvalue(size) else None
+    out["rect"] = [int(round(p[0])), int(round(p[1])), int(round(s[0])), int(round(s[1]))] if p and s else None
+    kids = d.get("AXChildren")
+    out["children"] = list(kids) if kids is not None and not _is_axvalue(kids) else []
+    return out
+
+
+def _name(a: dict) -> str:
+    for k in ("AXTitle", "AXDescription"):
+        if a.get(k):
+            return " ".join(a[k].split())[:60]
+    v = a.get("AXValue")
+    if isinstance(v, str) and v.strip() and a.get("AXRole") in ("AXButton", "AXMenuButton", "AXLink", "AXRadioButton", "AXTab"):
+        return " ".join(v.split())[:60]
+    for k in ("AXHelp", "AXPlaceholderValue"):
+        if a.get(k):
+            return " ".join(a[k].split())[:60]
+    return ""
+
+
+def _item(a: dict, keep_unnamed: bool) -> dict | None:
+    role, sub = a.get("AXRole", ""), a.get("AXSubrole", "")
+    kind = _KIND.get(role)
+    if role == "AXRadioButton" and sub == "AXTabButton":
+        kind = "tab"
+    if role == "AXRow" and sub == "AXOutlineRow":
+        kind = "treeitem"
+    if not kind:
+        return None
+    name = _name(a)
+    if not name and keep_unnamed and kind in ("menuitem", "listitem", "button"):
+        name = "(unlabelled)"
+    if not name and kind not in ("edit", "combobox"):
+        return None
+    item = {"kind": kind, "name": name, "rect": a["rect"], "enabled": a.get("AXEnabled") is not False}
+    state = []
+    if a.get("AXSelected") and kind in ("tab", "listitem", "treeitem", "dataitem", "radio"):
+        state.append("selected")
+    v = a.get("AXValue")
+    if kind == "checkbox" and v in (1, True):
+        state.append("checked")
+    if kind == "radio" and v in (1, True):
+        state.append("selected")
+    if a.get("AXExpanded") is not None and kind in ("combobox", "menuitem", "treeitem"):
+        state.append("open" if a["AXExpanded"] else "closed")
+    if state:
+        item["state"] = state
+    if role in _EDITABLE:
+        if role == "AXSecureTextField" or sub == "AXSecureTextField":
+            item["password"] = True
+        elif isinstance(v, str) and v.strip() and v.strip() != name:
+            item["value"] = " ".join(v.split())[:32]
+    return item
+
+
+# -- walking a window -------------------------------------------------------------
+def _app(pid: int):
+    from ApplicationServices import AXUIElementCreateApplication, AXUIElementSetMessagingTimeout
+
+    app = AXUIElementCreateApplication(pid)
+    try:
+        AXUIElementSetMessagingTimeout(app, 0.35)
+    except Exception:
+        pass
+    return app
+
+
+def _attr(el, name):
+    from ApplicationServices import AXUIElementCopyAttributeValue
+
+    try:
+        err, v = AXUIElementCopyAttributeValue(el, name, None)
+        return None if err else v
+    except Exception:
+        return None
+
+
+def _window_for(app, rect):
+    """The AXWindow matching a CGWindow's bounds (else the focused window)."""
+    wins = _attr(app, "AXWindows") or []
+    best, best_d = None, 1e9
+    for w in wins:
+        a = _read(w)
+        if not a or not a["rect"]:
+            continue
+        if rect:
+            d = sum(abs(p - q) for p, q in zip(a["rect"], rect))
+            if d < best_d:
+                best, best_d = w, d
+    return best if best is not None and best_d < 80 else (_attr(app, "AXFocusedWindow") or (wins[0] if wins else None))
+
+
+def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict]) -> None:
+    bx, by, bw, bh = bounds
+    deadline = time.perf_counter() + budget
+    queue = deque((r, 0) for r in roots)
+    visited = 0
+    while queue and visited < MAX_VISITED and time.perf_counter() < deadline:
+        el, depth = queue.popleft()
+        visited += 1
+        a = _read(el)
+        if not a:
+            continue
+        r = a["rect"]
+        if r and r[2] >= 4 and r[3] >= 4 and r[2] * r[3] <= 0.6 * bw * bh:
+            cx, cy = r[0] + r[2] / 2, r[1] + r[3] / 2
+            if bx <= cx < bx + bw and by <= cy < by + bh:
+                it = _item(a, keep_unnamed)
+                if it:
+                    out.append(it)
+        role = a.get("AXRole", "")
+        inside = r is None or (r[2] > 0 and r[3] > 0 and r[0] < bx + bw and r[1] < by + bh and r[0] + r[2] > bx and r[1] + r[3] > by)
+        if role not in _SKIP_SUBTREE and depth + 1 < MAX_DEPTH and inside:
+            for c in a["children"]:
+                queue.append((c, depth + 1))
+
+
+def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]:
+    pid = win.get("pid") or macos.WINDOW_PID.get(win.get("hwnd") or 0)
+    if not pid or pid in (os.getpid(), os.getppid()):
+        return []
+    app = _app(pid)
+    out: list[dict] = []
+    if win.get("popup"):
+        # An open menu: the app's own menus (context menus) and the menu bar's open one.
+        roots = [c for c in (_attr(app, "AXChildren") or []) if (_read(c) or {}).get("AXRole") == "AXMenu"]
+        bar = _attr(app, "AXMenuBar")
+        for item in (_attr(bar, "AXChildren") or []) if bar is not None else []:
+            if _attr(item, "AXSelected"):
+                roots += [c for c in (_attr(item, "AXChildren") or [])]
+        _walk(roots, bounds, budget, True, out)
+        return out
+    w = _window_for(app, win.get("rect"))
+    if w is not None:
+        _walk([w], bounds, budget * 0.85, keep_unnamed, out)
+    # The menu bar (File, Edit, View…) belongs to the app, not the window.
+    bar = _attr(app, "AXMenuBar")
+    if bar is not None:
+        _walk([bar], bounds, max(0.15, budget * 0.15), keep_unnamed, out)
+    return out
+
+
+def elements(hwnd: int, bounds: tuple[int, int, int, int], timeout: float = 0.9, keep_unnamed: bool = False,
+             win: dict | None = None) -> list[dict]:
+    """Visible controls of a window whose centre is inside `bounds`, in reading order."""
+    if not hwnd and not win:
+        return []
+    win = win or {"hwnd": hwnd, "pid": macos.WINDOW_PID.get(hwnd), "rect": macos.WINDOW_RECT.get(hwnd),
+                  "popup": hwnd in macos.POPUP_HWNDS}
+    budget = max(0.2, timeout * 0.8)
+    out = _run(lambda: _collect(win, bounds, budget, keep_unnamed), timeout) or []
+    out.sort(key=lambda e: (round(e["rect"][1] / 12), e["rect"][0]))
+    return out
+
+
+# -- one point on screen ----------------------------------------------------------
+def _element_at_point(px: float, py: float):
+    from ApplicationServices import AXUIElementCopyElementAtPosition, AXUIElementCreateSystemWide, AXUIElementGetPid
+
+    sysw = AXUIElementCreateSystemWide()
+    try:
+        err, el = AXUIElementCopyElementAtPosition(sysw, float(px), float(py), None)
+    except Exception:
+        return None, 0
+    if err or el is None:
+        return None, 0
+    try:
+        _e, pid = AXUIElementGetPid(el, None)
+    except Exception:
+        pid = 0
+    return el, int(pid or 0)
+
+
+def _clickable_ancestor(el):
+    first = el
+    for _ in range(6):
+        if el is None:
+            break
+        a = _read(el)
+        if a and a.get("AXRole") in _KIND:
+            return el, a
+        el = _attr(el, "AXParent")
+    a = _read(first) if first is not None else None
+    return first, a
+
+
+def _element_at(px: float, py: float) -> dict | None:
+    el, pid = _element_at_point(px, py)
+    if el is None or pid in (os.getpid(), os.getppid()):
+        return None
+    el, a = _clickable_ancestor(el)
+    if not a or not a.get("rect"):
+        return None
+    role, sub = a.get("AXRole", ""), a.get("AXSubrole", "")
+    return {"kind": _KIND.get(role, "control"), "name": _name(a), "aid": a.get("AXIdentifier", "")[:80], "cls": role,
+            "rect": a["rect"], "password": role == "AXSecureTextField" or sub == "AXSecureTextField",
+            "editable": role in _EDITABLE}
+
+
+def element_at(px: float, py: float, timeout: float = 0.6) -> dict | None:
+    return _run(lambda: _element_at(px, py), timeout)
+
+
+def clickable_at(px: float, py: float, timeout: float = 0.35) -> dict | None:
+    e = _run(lambda: _element_at(px, py), timeout)
+    if not e or e["kind"] == "control":
+        return None
+    return {"rect": e["rect"], "kind": e["kind"], "name": e["name"]}
+
+
+def _value_at(px: float, py: float):
+    el, pid = _element_at_point(px, py)
+    if el is None or pid in (os.getpid(), os.getppid()):
+        return None
+    a = _read(el)
+    if not a or a.get("AXRole") == "AXSecureTextField" or a.get("AXSubrole") == "AXSecureTextField":
+        return None  # never read what's typed into a password box
+    v = a.get("AXValue")
+    return v if isinstance(v, str) else None
+
+
+def value_at(px: float, py: float, timeout: float = 0.5) -> str | None:
+    return _run(lambda: _value_at(px, py), timeout)
+
+
+def _set_value_at(px: float, py: float, text: str) -> bool:
+    from ApplicationServices import AXUIElementSetAttributeValue
+
+    el, pid = _element_at_point(px, py)
+    if el is None or pid in (os.getpid(), os.getppid()):
+        return False
+    a = _read(el)
+    if not a or a.get("AXRole") not in _EDITABLE or a.get("AXRole") == "AXSecureTextField" \
+            or a.get("AXSubrole") == "AXSecureTextField":
+        return False
+    try:
+        return AXUIElementSetAttributeValue(el, "AXValue", text) == 0
+    except Exception:
+        return False
+
+
+def set_value_at(px: float, py: float, text: str, timeout: float = 0.8) -> bool:
+    return bool(_run(lambda: _set_value_at(px, py, text), timeout))

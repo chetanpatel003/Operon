@@ -65,3 +65,44 @@
     },
   };
 })();
+
+
+/* On a Mac: say it the Mac way (Command not Win, menu bar not tray, Keychain
+ * not Credential Manager...). One pass at load and on anything added later. */
+(function () {
+  "use strict";
+  const isMac = /Macintosh|Mac OS X/.test(navigator.userAgent || "");
+  if (!isMac) return;
+  document.documentElement.dataset.os = "mac";
+  const SWAPS = [
+    [/sign in to Windows/g, "log in to your Mac"],
+    [/in the tray/g, "in the menu bar"], [/the tray icon/g, "the menu bar icon"], [/\btray\b/g, "menu bar"],
+    [/Windows Credential Manager/g, "the macOS Keychain"],
+    [/Windows Settings → Time & Language → Speech/g, "System Settings → Accessibility → Spoken Content"],
+    [/Windows default/g, "macOS default"], [/the Windows voice/g, "the macOS voice"], [/Windows voice/g, "macOS voice"],
+    [/follows your Windows setting/gi, "follows your Mac's setting"], [/Follows your Windows setting/g, "Follows your Mac's setting"],
+    [/\bthis PC\b/g, "this Mac"], [/\byour PC\b/g, "your Mac"], [/\bWindows PC\b/g, "Mac"],
+    [/Ctrl\+Win/g, "Control+Command"],
+  ];
+  const fix = (node) => {
+    if (node.nodeType === 3) {
+      let t = node.nodeValue, n = t;
+      if (!t || t.length < 3) return;
+      for (const [re, to] of SWAPS) n = n.replace(re, to);
+      if (n !== t) node.nodeValue = n;
+      return;
+    }
+    if (node.nodeType !== 1 || /^(SCRIPT|STYLE|TEXTAREA|INPUT)$/.test(node.tagName)) return;
+    if (node.tagName === "KBD") {
+      if (node.textContent === "Win") node.textContent = "⌘ Cmd";
+      else if (node.textContent === "Ctrl") node.textContent = "⌃ Control";
+      return;
+    }
+    for (const c of node.childNodes) fix(c);
+  };
+  const start = () => {
+    fix(document.body);
+    new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach(fix))).observe(document.body, { childList: true, subtree: true });
+  };
+  if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
+})();

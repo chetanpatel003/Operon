@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import re
+import sys
 import threading
 import time
 from collections import deque
@@ -488,3 +489,15 @@ def set_value_at(px: float, py: float, text: str, timeout: float = 0.8) -> bool:
     """Type into the field at a point the accessible way (ValuePattern), for
     "Do it for me" skill runs. Never touches password boxes."""
     return bool(_run(lambda: _set_value_at(int(px), int(py), text), timeout))
+
+
+# -- macOS: the same functions, from the Accessibility API (ax.py) ------------------
+if sys.platform == "darwin":
+    from . import ax as _ax
+
+    warm_up = _ax.warm_up  # noqa: F811
+    elements = _ax.elements  # noqa: F811
+    clickable_at = _ax.clickable_at  # noqa: F811
+    element_at = _ax.element_at  # noqa: F811
+    value_at = _ax.value_at  # noqa: F811
+    set_value_at = _ax.set_value_at  # noqa: F811

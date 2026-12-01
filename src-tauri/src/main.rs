@@ -17,6 +17,10 @@
 
 #[cfg(windows)]
 mod companion;
+// macOS: the same companion, built on Quartz event taps and Tauri overlays.
+#[cfg(target_os = "macos")]
+#[path = "companion_mac.rs"]
+mod companion;
 
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
@@ -54,9 +58,9 @@ const QUICKPANEL_SIZE: (f64, f64) = (420.0, 360.0);
 // the .expect() that assumed the default always parses.
 // Windows: hold it to talk to the on-screen companion, tap it for the quick
 // panel (companion.rs reads it through a keyboard hook, not RegisterHotKey).
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 const DEFAULT_HOTKEY: &str = "Ctrl+KeyO";
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 const DEFAULT_HOTKEY: &str = "Ctrl+Shift+KeyO";
 
 fn backend_url() -> &'static str {
@@ -340,7 +344,7 @@ fn set_quickpanel_visible(app: tauri::AppHandle, visible: bool) -> Result<(), St
 /// invoke("set_global_hotkey", {binding: "Ctrl+Shift+KeyO"}).
 #[tauri::command]
 fn set_global_hotkey(app: tauri::AppHandle, binding: String) -> Result<(), String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         // Windows: the keyboard hook owns this key (hold = talk, tap = panel).
         let _ = &app;
@@ -353,11 +357,11 @@ fn set_global_hotkey(app: tauri::AppHandle, binding: String) -> Result<(), Strin
             .map_err(|_| "hotkey lock poisoned".to_string())? = binding;
         return Ok(());
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     set_global_hotkey_registered(app, binding)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn set_global_hotkey_registered(app: tauri::AppHandle, binding: String) -> Result<(), String> {
     let new_shortcut = parse_shortcut(&binding)?;
     let gs = app.global_shortcut();
@@ -394,9 +398,9 @@ fn get_global_hotkey() -> String {
 /// the otherwise click-through overlay accepts clicks only over them.
 #[tauri::command]
 fn companion_regions(window: tauri::WebviewWindow, rects: Vec<[f64; 4]>) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     companion::set_regions(&window, rects);
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = (window, rects);
 }
 
@@ -404,45 +408,45 @@ fn companion_regions(window: tauri::WebviewWindow, rects: Vec<[f64; 4]>) {
 /// and scrolls are reported (to advance a guided step / clear an answer).
 #[tauri::command]
 fn companion_busy(busy: bool) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     companion::set_busy(busy);
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = busy;
 }
 
 /// Teaching a skill: report clicks (never swallowing keys) until it ends.
 #[tauri::command]
 fn companion_teach(on: bool) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     companion::set_teaching(on);
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = on;
 }
 
 /// "Do it for me" in a guided step: click the highlighted control.
 #[tauri::command]
 fn companion_click(x: i32, y: i32) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     companion::click_at(x, y);
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = (x, y);
 }
 
 /// The companion is on (set up and enabled) or off: off = inert shell.
 #[tauri::command]
 fn companion_set_active(active: bool) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     companion::set_active(active);
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = active;
 }
 
 /// Give (or take back) keyboard focus for the companion's type box.
 #[tauri::command]
 fn companion_focus(window: tauri::WebviewWindow, focus: bool) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     companion::set_focus(&window, focus);
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = (window, focus);
 }
 
@@ -450,20 +454,20 @@ fn companion_focus(window: tauri::WebviewWindow, focus: bool) {
 /// screenshot (they're visible to the user's screenshots otherwise).
 #[tauri::command]
 fn companion_capture_hidden(hidden: bool) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     companion::set_capture_hidden(hidden);
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = hidden;
 }
 
 /// Type dictated text into the app the user is in.
 #[tauri::command]
 async fn paste_text(text: String) -> Result<(), String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     return tauri::async_runtime::spawn_blocking(move || companion::paste(text))
         .await
         .map_err(|e| e.to_string())?;
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = text;
         Err("dictation typing isn't available on this platform yet".into())
@@ -473,9 +477,9 @@ async fn paste_text(text: String) -> Result<(), String> {
 #[tauri::command]
 fn companion_ready(window: tauri::WebviewWindow, index: usize) {
     let _ = index;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     companion::ready(&window);
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = window;
 }
 
@@ -1059,7 +1063,7 @@ fn main() {
             // Windows: the on-screen companion. Its keyboard hook owns the
             // binding (hold = talk, tap = quick panel), so nothing is
             // registered with the global-shortcut plugin there.
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             {
                 companion::start(app.handle(), &saved_hotkey);
                 CURRENT_HOTKEY_STR

@@ -1888,6 +1888,15 @@
   listen("oc:dictate-end", () => endDictation(false));
   listen("oc:dictate-cancel", () => endDictation(true));
   listen("oc:type-open", (p) => { if (forMe(p)) { syncCursor(p); openTypeBox(); } });
+  // On a Mac, clicking an overlay makes Oculiz the active app. After a click on
+  // one of its buttons (not while typing), focus goes straight back to the
+  // app the user was in, so their next keystroke lands there.
+  if (/Macintosh|Mac OS X/.test(navigator.userAgent || "")) {
+    document.addEventListener("click", () => {
+      setTimeout(() => { if (!typeOpen && !menuFocus) invoke("companion_focus", { focus: false }); }, 80);
+    });
+  }
+
   // ------------------------------------------------------------ teaching a skill ("show me once")
   // Every overlay hears about it (clicks can land on any display); the pill
   // lives on the primary display. Clicks are reported by the shell's teach

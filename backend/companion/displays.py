@@ -14,6 +14,7 @@ import sys
 from dataclasses import asdict, dataclass
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,10 @@ def enable_dpi_awareness() -> None:
 
 def monitors() -> list[Monitor]:
     """All attached displays, primary first, then left-to-right."""
+    if IS_MAC:
+        from . import macos
+
+        return macos.monitors() or _fallback_monitors()
     if not IS_WINDOWS:
         return _fallback_monitors()
     import ctypes
@@ -132,6 +137,10 @@ def _fallback_monitors() -> list[Monitor]:
 
 
 def cursor_pos() -> tuple[int, int]:
+    if IS_MAC:
+        from . import macos
+
+        return macos.cursor_pos()
     if not IS_WINDOWS:
         return (0, 0)
     import ctypes
@@ -190,6 +199,10 @@ def _process_name(pid: int) -> str:
 def popup_windows(area: tuple[int, int, int, int], limit: int = 2) -> list[dict]:
     """Open menus / dropdowns / pickers on this display, topmost first: the
     small untitled windows stacked above the first real app window."""
+    if IS_MAC:
+        from . import macos
+
+        return macos.popup_windows(area, limit)
     if not IS_WINDOWS:
         return []
     import ctypes
@@ -255,6 +268,10 @@ def popup_windows(area: tuple[int, int, int, int], limit: int = 2) -> list[dict]
 def app_windows(area: tuple[int, int, int, int], limit: int = 3) -> list[dict]:
     """Real app windows overlapping `area` (physical x, y, w, h), topmost
     first, that are mostly visible on it."""
+    if IS_MAC:
+        from . import macos
+
+        return macos.app_windows(area, limit)
     if not IS_WINDOWS:
         return []
     import ctypes
@@ -301,6 +318,10 @@ def app_windows(area: tuple[int, int, int, int], limit: int = 3) -> list[dict]:
 def window_at(px: float, py: float) -> dict:
     """The topmost real app window at a physical screen point (skipping
     Oculiz's overlays, tool windows, hidden and cloaked windows)."""
+    if IS_MAC:
+        from . import macos
+
+        return macos.window_at(px, py)
     if not IS_WINDOWS:
         return {"title": "", "process": "", "rect": None, "hwnd": 0}
     import ctypes
@@ -344,6 +365,10 @@ def window_at(px: float, py: float) -> dict:
 
 def foreground_window() -> dict:
     """Title, process name and rect of the window the user is working in."""
+    if IS_MAC:
+        from . import macos
+
+        return macos.foreground_window()
     if not IS_WINDOWS:
         return {"title": "", "process": "", "rect": None, "hwnd": 0}
     import ctypes

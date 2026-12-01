@@ -29,3 +29,7 @@ worker/node_modules/
 worker/.wrangler/
 .wrangler/
 *.log
+
+# macOS build output
+Oculiz_MacOS/dist/
+.venv-mac/

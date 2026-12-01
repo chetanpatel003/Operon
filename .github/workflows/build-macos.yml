@@ -1,0 +1,83 @@
+name: Build macOS app
+
+# Builds Oculiz.app + .dmg on GitHub's Apple Silicon Macs, runs the tests
+# there, and attaches the .dmg to the release for this version (v<version>
+# from src-tauri/tauri.conf.json) so the team can download it.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "src-tauri/**"
+      - "requirements.txt"
+      - "run_server.py"
+      - "Oculiz_MacOS/**"
+      - ".github/workflows/build-macos.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-macos
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-14
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Unit tests (macOS)
+        continue-on-error: true
+        run: |
+          python -m venv .venv-mac
+          .venv-mac/bin/pip install -r requirements.txt -r requirements-dev.txt --quiet
+          .venv-mac/bin/python -c "import backend.companion.macos, backend.companion.ax, backend.main; print('macOS imports ok')"
+          .venv-mac/bin/python -m pytest -q
+
+      - name: Build Oculiz.app and .dmg
+        env:
+          OCULIZ_CREDENTIALS_JSON: ${{ secrets.OCULIZ_CREDENTIALS_JSON }}
+        run: bash Oculiz_MacOS/build_mac.sh
+
+      - name: Smoke test (the bundled backend starts and answers)
+        run: |
+          APP="src-tauri/target/release/bundle/macos/Oculiz.app"
+          export OCULIZ_DATA_DIR="$RUNNER_TEMP/oculiz-data" OCULIZ_NO_WAKE=1 OCULIZ_NO_JOURNAL=1
+          "$APP/Contents/Resources/backend-bin/oculiz-backend" &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:7842/api/companion/permissions && break; sleep 1; done
+          echo
+          curl -sf http://127.0.0.1:7842/api/models/catalog | head -c 200; echo
+          curl -sf "http://127.0.0.1:7842/api/companion/config" | head -c 300; echo
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Oculiz-macOS
+          path: Oculiz_MacOS/dist/*.dmg
+          retention-days: 14
+
+      - name: Attach the .dmg to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(python3 -c 'import json;print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
+          gh release view "v$VERSION" >/dev/null 2>&1 \
+            || gh release create "v$VERSION" --prerelease --title "Oculiz $VERSION" --notes "Team test build."
+          gh release upload "v$VERSION" Oculiz_MacOS/dist/*.dmg --clobber
