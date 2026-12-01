@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-companion-capture-hidden"
+description = "Enables the companion_capture_hidden command without any pre-configured scope."
+commands.allow = ["companion_capture_hidden"]
+
+[[permission]]
+identifier = "deny-companion-capture-hidden"
+description = "Denies the companion_capture_hidden command without any pre-configured scope."
+commands.deny = ["companion_capture_hidden"]

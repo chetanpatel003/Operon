@@ -87,6 +87,8 @@ def list_all(limit: int = 100) -> list[dict]:
             doc = json.loads(path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             continue
+        if not doc.get("messages"):
+            continue  # started but nothing was ever said: not a chat yet
         items.append({
             "id": doc.get("id", path.stem),
             "title": doc.get("title", "Untitled"),
@@ -95,3 +97,35 @@ def list_all(limit: int = 100) -> list[dict]:
         })
     items.sort(key=lambda d: d["updated_at"], reverse=True)
     return items[:limit]
+
+
+def search(query: str, limit: int = 40) -> list[dict]:
+    """Chats whose title or messages contain every word of the query, newest
+    first, each with a short snippet around the first match."""
+    words = [w for w in query.lower().split() if w]
+    if not words:
+        return list_all(limit)
+    hits = []
+    for path in CONVERSATIONS_DIR.glob("*.json"):
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        msgs = doc.get("messages") or []
+        if not msgs:
+            continue
+        title = doc.get("title", "Untitled")
+        body = " ".join(str(m.get("text") or "") for m in msgs)
+        hay = (title + " " + body).lower()
+        if not all(w in hay for w in words):
+            continue
+        snippet = ""
+        low = body.lower()
+        at = low.find(words[0])
+        if at >= 0:
+            start = max(0, at - 40)
+            snippet = ("…" if start else "") + " ".join(body[start:at + 80].split()) + "…"
+        hits.append({"id": doc.get("id", path.stem), "title": title, "updated_at": doc.get("updated_at", ""),
+                     "snippet": snippet})
+    hits.sort(key=lambda d: d["updated_at"], reverse=True)
+    return hits[:limit]

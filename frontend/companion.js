@@ -1,0 +1,2127 @@
+/* Oculiz companion overlay.
+ *
+ * One of these runs per display, in a transparent, click-through,
+ * always-on-top window that never takes focus. The Rust shell feeds it the
+ * cursor and the global keys (hold Ctrl+O to talk, Ctrl+Win to dictate,
+ * double-tap Ctrl to type); the Python backend does the listening, looking,
+ * thinking and talking and streams back what to draw.
+ */
+(function () {
+  "use strict";
+
+  const T = window.__TAURI__ || null;
+  const invoke = (cmd, args) => (T ? T.core.invoke(cmd, args || {}).catch((e) => console.warn(cmd, e)) : Promise.resolve());
+  const listen = (name, fn) => (T ? T.event.listen(name, (e) => fn(e.payload || {})) : null);
+  const $ = (sel) => document.querySelector(sel);
+
+  // ------------------------------------------------------------ this display
+  const qs = new URLSearchParams(location.search);
+  const MON = {
+    index: +qs.get("i") || 0,
+    x: +qs.get("x") || 0,
+    y: +qs.get("y") || 0,
+    w: +qs.get("w") || Math.round(innerWidth * devicePixelRatio),
+    h: +qs.get("h") || Math.round(innerHeight * devicePixelRatio),
+    s: +qs.get("s") || devicePixelRatio || 1,
+    primary: qs.get("p") === "1",
+  };
+  const monDict = () => ({ index: MON.index, x: MON.x, y: MON.y, w: MON.w, h: MON.h, scale: MON.s, primary: MON.primary });
+  const toLocal = (px, py) => [(px - MON.x) / MON.s, (py - MON.y) / MON.s];
+  const toPhys = (lx, ly) => [MON.x + lx * MON.s, MON.y + ly * MON.s];
+  const vw = () => innerWidth;
+  const vh = () => innerHeight;
+
+  // ------------------------------------------------------------ elements
+  const els = {
+    marks: $("#marks"), labels: $("#labels"), cards: $("#cards"),
+    buddy: $("#buddy"), bubble: $("#bubble"), you: $("#bubble .you"), say: $("#bubble .say"), pills: $("#bubble .pills"),
+    guidebar: $("#guidebar"), guideText: $("#guidebar .text"), guideDone: $("#guidebar .done"), guideStop: $("#guidebar .stop"),
+    guideDoit: $("#guidebar .doit"), planbar: $("#planbar"), planList: $("#planbar ol"), planCount: $("#planbar .pc"), planMin: $("#planbar .pmin"),
+    typebox: $("#typebox"), typeinput: $("#typeinput"), toasts: $("#toasts"),
+    waveBars: Array.from(document.querySelectorAll("#buddy .wave i")),
+    waveLabel: $("#buddy .wave .wl"),
+    orb: $("#orb"), orbCore: $("#orb .orb-core"), orbMenu: $("#orb .orb-menu"),
+    presentChip: $("#presentChip"), presentText: $("#presentChip .ptext"),
+    presentWave: Array.from(document.querySelectorAll("#presentChip .pwave i")),
+    modelMenu: $("#modelMenu"), dockGhost: $("#dockGhost"), teachPill: $("#teachPill"),
+  };
+
+  // ------------------------------------------------------------ state
+  const cfg = {
+    enabled: true, cursorStyle: "animated",
+    orb: { enabled: true, open_on: "hover", position: null },
+  };
+  const cursor = { x: vw() / 2, y: vh() / 2, inside: false, moved: 0 };
+  const buddy = { x: cursor.x, y: cursor.y, goal: null, state: "idle", visible: false };
+  let turn = null; // the answer currently on screen
+  // Where the bubble is pinned: "orb" (under the orb) or a fixed [x, y].
+  // Set when a bubble first appears, so it never chases the mouse.
+  let bubbleAnchor = null;
+  let guide = null; // {kind:"target"|"manual", rect:[x,y,w,h] local, screen, label, shot}
+  let skillRun = null; // a taught skill being replayed: {id, title, auto}
+  // A spoken back-and-forth: after each spoken answer Oculiz listens again,
+  // until "okay thanks", Stop, Esc, or silence.
+  const convo = { on: false, quietRounds: 0 };
+  let listening = ""; // "talk" | "dictate" | ""
+  let levelTimer = 0;
+  let clearTimer = 0;
+  let busy = false;
+  let typeOpen = false;
+  let lastStepText = "";
+  // The floating orb (centre, in this window's CSS px).
+  const orb = { x: 0, y: 0, shown: false, open: false, drag: null, closeTimer: 0 };
+  let orbNear = false; // pointer close to the orb (it wakes up)
+  // Hands-free listening ("Hey Oculiz" / the orb's Talk): ends on its own after a pause.
+  let hands = null;
+  // The user is in a different window (or browser tab) from the one the answer is about.
+  let away = false;
+  // Presenting: started from the app's screen button. Hands-free and always allowed to look.
+  const present = { on: false, log: [], cur: null, drag: null, dock: "top" };
+  try { present.dock = localStorage.getItem("oc_present_dock") || "top"; } catch (e) { /* storage off */ }
+  if (!["top", "bottom", "left", "right"].includes(present.dock)) present.dock = "top";
+
+  // ------------------------------------------------------------ helpers
+  async function post(path, body, signal) {
+    const r = await fetch(path, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}), signal,
+    });
+    return r;
+  }
+  async function postJSON(path, body) {
+    try {
+      const r = await post(path, body);
+      return await r.json();
+    } catch (e) {
+      return { ok: false, error: String(e) };
+    }
+  }
+  const svg = (tag, attrs) => {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const k in attrs || {}) el.setAttribute(k, attrs[k]);
+    return el;
+  };
+  const div = (cls, text) => {
+    const el = document.createElement("div");
+    el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  /** Diagnostics into companion.log (overlays have no visible console). */
+  const clog = (msg) => {
+    try { fetch("/api/companion/log", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ i: MON.index, msg }) }); } catch (e) { /* ignore */ }
+  };
+  const rectsOverlap = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+
+  function setBusy(b) {
+    b = !!b;
+    if (b === busy) return;
+    busy = b;
+    invoke("companion_busy", { busy: b });
+  }
+  function recomputeBusy() {
+    setBusy(!!(listening || typeOpen || guide || orb.open || convo.on || els.bubble.classList.contains("pinned")
+      || (turn && (!turn.ended || turn.drawn.length || turn.pillsShown))));
+  }
+
+  // Click-through except over our own controls.
+  let regionsQueued = false;
+  function updateRegions() {
+    if (regionsQueued) return;
+    regionsQueued = true;
+    requestAnimationFrame(() => {
+      regionsQueued = false;
+      const rects = [];
+      const add = (el) => {
+        if (!el || el.classList.contains("hidden")) return;
+        if (away && (el === els.guidebar || el === els.planbar)) return;
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) rects.push([r.left - 4, r.top - 4, r.width + 8, r.height + 8]);
+      };
+      if (els.bubble.classList.contains("pinned")) add(els.bubble);
+      else if (els.pills.childElementCount) add(els.pills);
+      if (els.bubble.querySelector(".act")) add(els.bubble.querySelector(".act"));
+      add(els.guidebar);
+      add(els.planbar);
+      add(els.typebox);
+      add(els.presentChip);
+      add(els.modelMenu);
+      add(els.teachPill);
+      els.toasts.querySelectorAll(".toast").forEach(add);
+      if (orb.shown) {
+        add(els.orbCore);
+        if (orb.open) add(els.orbMenu);
+      }
+      // While the orb is being dragged the whole display catches the pointer,
+      // so a fast drag never "drops" it onto the app underneath.
+      invoke("companion_regions", { rects: orb.drag || present.drag ? [[0, 0, vw(), vh()]] : rects });
+    });
+  }
+  function inOurUI(lx, ly) {
+    const hit = (el) => {
+      if (!el || el.classList.contains("hidden")) return false;
+      const r = el.getBoundingClientRect();
+      return lx >= r.left - 4 && lx <= r.right + 4 && ly >= r.top - 4 && ly <= r.bottom + 4;
+    };
+    return hit(els.pills) || (els.bubble.classList.contains("pinned") && hit(els.bubble)) || (!away && (hit(els.guidebar) || hit(els.planbar))) || hit(els.typebox) || hit(els.presentChip) || hit(els.modelMenu) || hit(els.teachPill) || Array.from(els.toasts.children).some(hit)
+      || (orb.shown && (hit(els.orbCore) || (orb.open && hit(els.orbMenu))));
+  }
+
+  // ------------------------------------------------------------ the companion
+  function setState(s) {
+    buddy.state = s;
+    els.buddy.dataset.state = s;
+    els.orb.dataset.state = s;
+    updateOrbIdle();
+    refreshBuddyVisibility();
+  }
+  /** The O by the cursor appears only while Oculiz is actually doing
+   * something (listening, thinking, talking, pointing). The rest of the
+   * time the pointer is just the user's own mouse. */
+  function refreshBuddyVisibility() {
+    const active = buddy.state !== "idle" || !!buddy.goal;
+    const visible = cfg.enabled && !present.on && active && (cursor.inside || !!buddy.goal || !!(turn && turn.mine));
+    if (visible !== buddy.visible) {
+      buddy.visible = visible;
+      els.buddy.classList.toggle("hidden", !visible);
+      if (visible && !buddy.goal) {
+        buddy.x = cursor.x + 18;
+        buddy.y = cursor.y + 20;
+      }
+    }
+  }
+  let rafOn = false;
+  function kick() {
+    // Nothing visible to move: don't spin up animation frames (an idle
+    // overlay must never repaint while the user just works).
+    if (!buddy.visible && !buddy.goal) return;
+    if (!rafOn) {
+      rafOn = true;
+      requestAnimationFrame(frame);
+    }
+  }
+  function frame() {
+    const gx = buddy.goal ? buddy.goal.x : cursor.x + 18;
+    const gy = buddy.goal ? buddy.goal.y : cursor.y + 20;
+    const k = buddy.goal ? 0.16 : 0.42;
+    if (!Number.isFinite(buddy.x) || !Number.isFinite(buddy.y)) {
+      buddy.x = gx;
+      buddy.y = gy;
+    }
+    buddy.x += (gx - buddy.x) * k;
+    buddy.y += (gy - buddy.y) * k;
+    els.buddy.style.transform = `translate3d(${buddy.x.toFixed(1)}px, ${buddy.y.toFixed(1)}px, 0)`;
+    placeBubble();
+    const settled = Math.abs(gx - buddy.x) < 0.4 && Math.abs(gy - buddy.y) < 0.4;
+    if (settled) {
+      rafOn = false;
+      return;
+    }
+    requestAnimationFrame(frame);
+  }
+  function pointBuddyAt(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    buddy.goal = { x: clamp(x, 16, vw() - 16), y: clamp(y, 16, vh() - 16) };
+    setState("pointing");
+    kick();
+  }
+  function releaseBuddy() {
+    if (!buddy.goal) return;
+    buddy.goal = null;
+    kick();
+    refreshBuddyVisibility();
+  }
+
+  // ------------------------------------------------------------ bubble
+  function showBubble({ you, say, status, error } = {}) {
+    if (you !== undefined) els.you.textContent = you || "";
+    if (say !== undefined) {
+      els.say.textContent = say || "";
+      els.say.className = "say" + (status ? " status" : "") + (error ? " error" : "");
+    }
+    if (els.bubble.classList.contains("hidden") || !bubbleAnchor) {
+      bubbleAnchor = orb.shown ? "orb"
+        : [Number.isFinite(buddy.x) ? buddy.x : cursor.x, Number.isFinite(buddy.y) ? buddy.y : cursor.y];
+    }
+    els.bubble.classList.remove("hidden", "dim");
+    placeBubble();
+    updateRegions();
+  }
+  function pinBubble(on) {
+    els.bubble.classList.toggle("pinned", !!on);
+    placeBubble();
+    updateRegions();
+    recomputeBusy();
+  }
+  function hideBubble() {
+    els.bubble.classList.add("hidden");
+    els.bubble.classList.remove("pinned");
+    bubbleAnchor = null;
+    els.pills.innerHTML = "";
+    els.you.textContent = "";
+    els.say.textContent = "";
+    updateRegions();
+  }
+  function placeBubble() {
+    if (els.bubble.classList.contains("hidden")) return;
+    const bw = els.bubble.offsetWidth, bh = els.bubble.offsetHeight;
+    if (present.on) {
+      const [x, y] = presentSpot(bw, bh, 10);
+      els.bubble.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      updateRegions();
+      return;
+    }
+    if (bubbleAnchor === "orb" && orb.shown) {
+      // Just under the orb (above it when the orb sits low), kept on screen.
+      const below = orb.y + 40 + bh < vh() - 12;
+      const x = clamp(orb.x - bw / 2, 12, vw() - bw - 12);
+      const y = below ? orb.y + 40 : orb.y - 40 - bh;
+      els.bubble.style.transform = `translate3d(${x.toFixed(1)}px, ${clamp(y, 12, vh() - bh - 12).toFixed(1)}px, 0)`;
+      updateRegions();
+      return;
+    }
+    const fixed = Array.isArray(bubbleAnchor);
+    const bx = fixed ? bubbleAnchor[0] : Number.isFinite(buddy.x) ? buddy.x : cursor.x;
+    const by = fixed ? bubbleAnchor[1] : Number.isFinite(buddy.y) ? buddy.y : cursor.y;
+    // Beside the companion, on whichever side doesn't cover what's drawn.
+    const taken = placed.concat(turn ? turn.drawn.map((d) => d.box).filter(Boolean) : []);
+    const cands = [
+      [bx + 24, by + 10], [bx - 24 - bw, by + 10], [bx + 24, by - 10 - bh], [bx - 24 - bw, by - 10 - bh],
+      [bx - bw / 2, by + 34], [bx - bw / 2, by - 34 - bh],
+    ];
+    let best = null, bestHits = Infinity;
+    for (const [cx, cy] of cands) {
+      const r = [clamp(cx, 12, vw() - bw - 12), clamp(cy, 12, vh() - bh - 12), bw, bh];
+      const hits = taken.filter((tk) => rectsOverlap(tk, r)).length;
+      if (hits < bestHits) {
+        best = r;
+        bestHits = hits;
+        if (!hits) break;
+      }
+    }
+    els.bubble.style.transform = `translate3d(${best[0].toFixed(1)}px, ${best[1].toFixed(1)}px, 0)`;
+    if (els.pills.childElementCount) updateRegions();
+  }
+
+  /** Where the companion waits beside a box: right of it if there's room,
+   * else left, else underneath. */
+  function besideBox(bx, by, bw, bh) {
+    if (bx + bw + 70 < vw()) return [bx + bw + 22, by + bh / 2 + 4];
+    if (bx - 70 > 0) return [bx - 22, by + bh / 2 + 4];
+    return [bx + bw / 2, Math.min(vh() - 20, by + bh + 34)];
+  }
+
+  // ------------------------------------------------------------ geometry from the screenshot
+  function shotPoint(shot, x, y) {
+    const m = shot.monitor;
+    return toLocal(m.x + (x * m.w) / shot.w, m.y + (y * m.h) / shot.h);
+  }
+  function shotRect(shot, r) {
+    const [x, y] = shotPoint(shot, r.x, r.y);
+    const [x2, y2] = shotPoint(shot, r.x + r.w, r.y + r.h);
+    return [x, y, x2 - x, y2 - y];
+  }
+  function physToShot(shot, px, py) {
+    const m = shot.monitor;
+    return [((px - m.x) * shot.w) / m.w, ((py - m.y) * shot.h) / m.h];
+  }
+
+  // ------------------------------------------------------------ drawing
+  function rrPath(x, y, w, h, r) {
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    return `M${x + r},${y} H${x + w - r} A${r},${r} 0 0 1 ${x + w},${y + r} V${y + h - r} A${r},${r} 0 0 1 ${x + w - r},${y + h} H${x + r} A${r},${r} 0 0 1 ${x},${y + h - r} V${y + r} A${r},${r} 0 0 1 ${x + r},${y} Z`;
+  }
+  function ringRadius(w, h) {
+    const s = Math.min(w, h), l = Math.max(w, h);
+    if (s <= 40) return s / 2; // pill for thin things, circle-ish for small ones
+    if (l <= 90 && l < s * 1.4) return s / 2;
+    return Math.max(8, Math.min(16, s * 0.12));
+  }
+  function penDraw(path, ms) {
+    els.marks.lastChild.appendChild(path);
+    const len = path.getTotalLength ? path.getTotalLength() : 600;
+    path.style.strokeDasharray = `${len}`;
+    path.style.strokeDashoffset = `${len}`;
+    path.style.setProperty("--dur", `${ms || Math.min(900, 320 + len * 0.45)}ms`);
+    path.classList.add("draw");
+  }
+
+  const placed = []; // label boxes already on screen, so names never stack
+  function placeLabel(el, box, prefer) {
+    els.labels.appendChild(el);
+    const w = el.offsetWidth, h = el.offsetHeight;
+    const [x, y, bw, bh] = box;
+    const cx = x + bw / 2;
+    const options = {
+      above: [cx - w / 2, y - h - 9],
+      below: [cx - w / 2, y + bh + 9],
+      right: [x + bw + 10, y + bh / 2 - h / 2],
+      left: [x - w - 10, y + bh / 2 - h / 2],
+    };
+    const order = prefer === "below" ? ["below", "above", "right", "left"] : ["above", "below", "right", "left"];
+    let best = null;
+    for (const k of order) {
+      let [lx, ly] = options[k];
+      lx = clamp(lx, 8, vw() - w - 8);
+      ly = clamp(ly, 8, vh() - h - 8);
+      const r = [lx, ly, w, h];
+      if (!placed.some((p) => rectsOverlap(p, r)) && !rectsOverlap(r, [x, y, bw, bh])) {
+        best = r;
+        break;
+      }
+      if (!best) best = r;
+    }
+    el.style.left = best[0] + "px";
+    el.style.top = best[1] + "px";
+    placed.push(best);
+    return best;
+  }
+
+  function drawMark(t, m) {
+    const g = svg("g", { class: "mark" });
+    els.marks.appendChild(g);
+    const drawn = { g, extra: [], anchor: null, box: null };
+    const shot = t.shot;
+    const pad = 6;
+    if (m.kind === "ring" || m.kind === "target") {
+      const [x, y, w, h] = shotRect(shot, m);
+      const bx = x - pad, by = y - pad, bw = w + pad * 2, bh = h + pad * 2;
+      const r = ringRadius(bw, bh);
+      if (m.kind === "target") {
+        const pulse = svg("path", { d: rrPath(bx, by, bw, bh, r), class: "target-pulse" });
+        g.appendChild(pulse);
+      }
+      penDraw(svg("path", { d: rrPath(bx, by, bw, bh, r), class: "pen" }), 520);
+      drawn.box = [bx, by, bw, bh];
+      drawn.anchor = besideBox(bx, by, bw, bh);
+      if (m.label || m.kind === "target") {
+        const pill = div("pill-label" + (m.kind === "target" ? " click" : ""), m.label || "here");
+        drawn.extra.push(pill);
+        placeLabel(pill, drawn.box, by < 60 ? "below" : "above");
+      }
+    } else if (m.kind === "box") {
+      const [x, y, w, h] = shotRect(shot, m);
+      const bx = x - 4, by = y - 4, bw = w + 8, bh = h + 8;
+      const r = Math.min(14, ringRadius(bw, bh));
+      const wrap = svg("g", { class: "marquee" });
+      wrap.appendChild(svg("path", { d: rrPath(bx, by, bw, bh, r), class: "tint" }));
+      wrap.appendChild(svg("path", { d: rrPath(bx, by, bw, bh, r), class: "pen thin dash" }));
+      g.appendChild(wrap);
+      drawn.box = [bx, by, bw, bh];
+      drawn.anchor = besideBox(bx, by, bw, Math.min(bh, 40));
+      if (m.label) {
+        const pill = div("pill-label", m.label);
+        drawn.extra.push(pill);
+        placeLabel(pill, drawn.box, by < 60 ? "below" : "above");
+      }
+    } else if (m.kind === "point") {
+      const [x, y] = shotPoint(shot, m.x, m.y);
+      penDraw(svg("circle", { cx: x, cy: y, r: 15, class: "pen", transform: `rotate(-90 ${x} ${y})` }), 480);
+      g.appendChild(svg("circle", { cx: x, cy: y, r: 4, class: "dot fade-in" }));
+      g.appendChild(svg("circle", { cx: x, cy: y, r: 15, class: "ripple" }));
+      drawn.box = [x - 17, y - 17, 34, 34];
+      drawn.anchor = [x + 26, y + 18];
+      if (m.label) {
+        const pill = div("pill-label", m.label);
+        drawn.extra.push(pill);
+        placeLabel(pill, drawn.box, y < 60 ? "below" : "above");
+      }
+    } else if (m.kind === "arrow") {
+      const [x1, y1] = shotPoint(shot, m.x1, m.y1);
+      const [x2, y2] = shotPoint(shot, m.x2, m.y2);
+      const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
+      const bend = Math.min(60, len * 0.18);
+      const cx = (x1 + x2) / 2 - (dy / len) * bend, cy = (y1 + y2) / 2 + (dx / len) * bend;
+      const p = svg("path", { d: `M${x1},${y1} Q${cx},${cy} ${x2},${y2}`, class: "pen", "marker-end": "url(#head)" });
+      penDraw(p, 560);
+      drawn.box = [Math.min(x1, x2), Math.min(y1, y2), Math.abs(dx), Math.abs(dy)];
+      drawn.anchor = [x2 + 18, y2 + 14];
+      if (m.label) {
+        const pill = div("pill-label", m.label);
+        drawn.extra.push(pill);
+        placeLabel(pill, [cx - 10, cy - 10, 20, 20], "above");
+      }
+    } else if (m.kind === "underline") {
+      const [x, y] = shotPoint(shot, m.x, m.y);
+      const [x2] = shotPoint(shot, m.x + m.w, m.y);
+      penDraw(svg("path", { d: `M${x},${y + 3} Q${(x + x2) / 2},${y + 5} ${x2},${y + 2}`, class: "pen thin" }), 420);
+      drawn.box = [x, y - 6, x2 - x, 12];
+      drawn.anchor = [x2 + 18, y];
+    } else if (m.kind === "num") {
+      const [x, y] = shotPoint(shot, m.x, m.y);
+      const b = div("num-badge", String(m.n));
+      b.style.left = x + "px";
+      b.style.top = y + "px";
+      els.labels.appendChild(b);
+      drawn.extra.push(b);
+      drawn.box = [x - 13, y - 13, 26, 26];
+      placed.push(drawn.box);
+      drawn.anchor = [x + 24, y + 16];
+    } else if (m.kind === "note") {
+      const [x, y] = shotPoint(shot, m.x, m.y);
+      const n = div("note-label", m.text);
+      n.style.left = clamp(x, 8, vw() - 290) + "px";
+      n.style.top = clamp(y, 8, vh() - 40) + "px";
+      els.labels.appendChild(n);
+      drawn.extra.push(n);
+      const r = n.getBoundingClientRect();
+      drawn.box = [r.left, r.top, r.width, r.height];
+      placed.push(drawn.box);
+    } else if (m.kind === "card") {
+      const c = div("card");
+      c.appendChild(div("grab"));
+      if (m.title) {
+        const h4 = document.createElement("h4");
+        h4.textContent = m.title;
+        c.appendChild(h4);
+      }
+      const ul = document.createElement("ul");
+      (m.lines || []).forEach((line, i) => {
+        const li = document.createElement("li");
+        li.textContent = line;
+        li.style.animationDelay = 120 + i * 140 + "ms";
+        ul.appendChild(li);
+      });
+      c.appendChild(ul);
+      els.cards.appendChild(c);
+      const [cx, cy] = cardSpot(t, c, m);
+      c.style.left = cx + "px";
+      c.style.top = cy + "px";
+      drawn.extra.push(c);
+      drawn.box = [cx, cy, c.offsetWidth, c.offsetHeight];
+      placed.push(drawn.box);
+    }
+    t.drawn.push(drawn);
+    return drawn;
+  }
+
+  function cardSpot(t, card, m) {
+    const w = card.offsetWidth, h = card.offsetHeight;
+    if (present.on) {
+      // Beside the answer, on the side away from the bar.
+      const b = els.bubble.getBoundingClientRect();
+      const d = present.dock, gap = 12;
+      if (d === "top") return [clamp(b.left, 16, vw() - w - 16), clamp(b.bottom + gap, 16, vh() - h - 16)];
+      if (d === "bottom") return [clamp(b.left, 16, vw() - w - 16), clamp(b.top - gap - h, 16, vh() - h - 16)];
+      if (d === "left") return [clamp(b.right + gap, 16, vw() - w - 16), clamp(b.top, 16, vh() - h - 16)];
+      return [clamp(b.left - gap - w, 16, vw() - w - 16), clamp(b.top, 16, vh() - h - 16)];
+    }
+    if (m.x != null && m.y != null) {
+      const [x, y] = shotPoint(t.shot, m.x, m.y);
+      return [clamp(x, 16, vw() - w - 16), clamp(y, 16, vh() - h - 16)];
+    }
+    // Calm space: away from everything already drawn and from the bubble.
+    const taken = t.drawn.map((d) => d.box).filter(Boolean);
+    const b = els.bubble.getBoundingClientRect();
+    if (b.width) taken.push([b.left, b.top, b.width, b.height]);
+    const cands = [
+      [cursor.x + 60, cursor.y - h / 2],
+      [cursor.x - w - 60, cursor.y - h / 2],
+      [vw() - w - 40, 90],
+      [40, 90],
+      [vw() - w - 40, vh() - h - 90],
+      [40, vh() - h - 90],
+      [vw() / 2 - w / 2, vh() / 2 - h / 2],
+    ];
+    for (const [x0, y0] of cands) {
+      const r = [clamp(x0, 16, vw() - w - 16), clamp(y0, 16, vh() - h - 16), w, h];
+      if (!taken.some((tk) => rectsOverlap(tk, r))) return [r[0], r[1]];
+    }
+    return [clamp(cands[2][0], 16, vw() - w - 16), clamp(cands[2][1], 16, vh() - h - 16)];
+  }
+
+  function clearInk(fast) {
+    if (!turn) return;
+    const drawn = turn.drawn;
+    turn.drawn = [];
+    placed.length = 0;
+    for (const d of drawn) {
+      d.g.classList.add("leaving");
+      d.extra.forEach((e) => { e.style.transition = "opacity .3s"; e.style.opacity = "0"; });
+      setTimeout(() => { d.g.remove(); d.extra.forEach((e) => e.remove()); }, fast ? 0 : 340);
+    }
+  }
+
+  function clearAnswer(fast) {
+    clearTimeout(clearTimer);
+    if (turn && turn.abort && !turn.ended) {
+      try { turn.abort.abort(); } catch (e) { /* already done */ }
+    }
+    clearInk(fast);
+    hideBubble();
+    hideGuide();
+    stopFocusWatch();
+    turn = null;
+    releaseBuddy();
+    if (!listening) setState("idle");
+    recomputeBusy();
+  }
+
+  // ------------------------------------------------------------ guide bar
+  function showGuide(text, manual) {
+    els.guideText.textContent = text;
+    els.guideDone.classList.toggle("hidden", !manual);
+    els.guideDoit.classList.toggle("hidden", !!manual || !(guide && guide.kind === "target" && guide.screen));
+    els.guidebar.classList.remove("hidden");
+    placeGuide();
+    updateRegions();
+  }
+  function placeGuide() {
+    if (els.guidebar.classList.contains("hidden")) return;
+    // Bottom centre, like a status bar for the walkthrough — out of the way of
+    // the target and the companion's bubble; moved up if the target is down there.
+    const w = els.guidebar.offsetWidth, h = els.guidebar.offsetHeight;
+    let y = vh() - h - 56;
+    if (guide && guide.rect && guide.rect[1] + guide.rect[3] > y - 20) y = 72;
+    els.guidebar.style.left = clamp(vw() / 2 - w / 2, 12, vw() - w - 12) + "px";
+    els.guidebar.style.top = clamp(y, 12, vh() - h - 12) + "px";
+  }
+  function hideGuide() {
+    guide = null;
+    els.guidebar.classList.add("hidden");
+    updateRegions();
+  }
+
+  // ------------------------------------------------------------ the plan (a checklist of the whole task)
+  const plan = { steps: [], current: 0, min: false, hideTimer: 0 };
+  function showPlan(steps) {
+    clearTimeout(plan.hideTimer);
+    plan.steps = steps || [];
+    plan.current = Math.min(plan.current || 1, plan.steps.length) || 1;
+    renderPlan();
+  }
+  function renderPlan() {
+    if (!plan.steps.length) { els.planbar.classList.add("hidden"); updateRegions(); return; }
+    els.planList.innerHTML = plan.steps.map((s, i) => {
+      const n = i + 1, cls = n < plan.current ? "done" : n === plan.current ? "now" : "";
+      return `<li class="${cls}"><i>${n < plan.current ? "✓" : n}</i><span></span></li>`;
+    }).join("");
+    els.planList.querySelectorAll("li span").forEach((sp, i) => { sp.textContent = plan.steps[i]; });
+    els.planCount.textContent = `${Math.min(plan.current, plan.steps.length)} of ${plan.steps.length}`;
+    els.planbar.classList.toggle("min", plan.min);
+    els.planbar.classList.remove("hidden");
+    placePlan();
+    updateRegions();
+  }
+  function placePlan() {
+    // Top-right, or top-left when the current target is up there.
+    const w = els.planbar.offsetWidth || 300;
+    let left = vw() - w - 18;
+    if (guide && guide.rect && guide.rect[0] + guide.rect[2] > left - 10 && guide.rect[1] < 300) left = 18;
+    els.planbar.style.left = left + "px";
+    els.planbar.style.top = "70px";
+  }
+  function setPlanStep(n) {
+    if (!plan.steps.length || !n) return;
+    plan.current = n;
+    renderPlan();
+  }
+  function hidePlan(after) {
+    clearTimeout(plan.hideTimer);
+    const go = () => { plan.steps = []; plan.current = 0; els.planbar.classList.add("hidden"); updateRegions(); };
+    if (after) plan.hideTimer = setTimeout(go, after); else go();
+  }
+  els.planMin.addEventListener("click", (e) => { e.stopPropagation(); plan.min = !plan.min; renderPlan(); });
+
+  // ------------------------------------------------------------ a turn
+  function newTurn(mine) {
+    clearAnswer(true);
+    turn = {
+      id: Math.random().toString(36).slice(2), mine: !!mine, shot: null, lines: new Map(), drawn: [],
+      next: [], step: null, ended: false, pillsShown: false, abort: new AbortController(), speaking: false,
+    };
+    return turn;
+  }
+
+  async function runTurn(body, opts) {
+    const t = newTurn(true);
+    recomputeBusy();
+    if (opts && opts.you) showBubble({ you: opts.you, say: phrase("thinking"), status: true });
+    else showBubble({ say: opts && opts.status ? opts.status : phrase("thinking"), status: true });
+    setState("thinking");
+    // Out of Oculiz's own screenshot (the AI should see the screen, not us);
+    // back in view as soon as the shot is taken ("shot" event).
+    await captureHide(true);
+    let res;
+    try {
+      const mode = present.on ? "present" : "companion";
+      res = await post("/api/companion/turn", { monitor: monDict(), cursor: toPhys(cursor.x, cursor.y), ...body, mode,
+        look: present.on || !!body.look }, t.abort.signal);
+    } catch (e) {
+      captureHide(false);
+      if (turn === t) failTurn(t, "Oculiz isn't responding. Is the app still running?");
+      return;
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const chunk = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          if (chunk.startsWith("data: ") && turn === t) {
+            try { onEvent(t, JSON.parse(chunk.slice(6))); } catch (e) { console.warn(e); }
+          }
+        }
+      }
+    } catch (e) {
+      /* aborted */
+    }
+    captureHide(false);
+    if (turn === t && !t.ended) onEvent(t, { type: "end" });
+  }
+
+  /** Overlays are visible in the user's screenshots, except while Oculiz
+   * captures the screen for the AI. */
+  let capHidden = false;
+  function captureHide(on) {
+    if (on === capHidden) return Promise.resolve();
+    capHidden = on;
+    return invoke("companion_capture_hidden", { hidden: on });
+  }
+
+  function failTurn(t, message, withOpen) {
+    if (t) t.failed = true;
+    if (convo.on) setConvo(false); // something went wrong: don't keep listening into an error
+    captureHide(false);
+    showBubble({ say: message, error: true });
+    if (withOpen) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pill-btn primary act";
+      btn.textContent = "Open Oculiz";
+      btn.addEventListener("click", () => { invoke("show_main_window"); clearAnswer(); });
+      els.say.appendChild(document.createElement("br"));
+      els.say.appendChild(btn);
+      updateRegions();
+    }
+    setState("idle");
+    t.ended = true;
+    clearTimeout(clearTimer);
+    clearTimer = setTimeout(() => { if (turn === t) clearAnswer(); }, withOpen ? 12000 : 6000);
+    recomputeBusy();
+    if (present.on) setTimeout(() => presentListen(false), 2500);
+  }
+
+  // What Oculiz says while it works: varied, human, a little time-aware.
+  const SAY = {
+    listening: ["I'm all ears", "Go on, I'm listening", "Listening closely", "Talk to me", "I'm here, go ahead"],
+    handsfree: ["I'm all ears, just talk", "Go ahead, I'm listening", "Say it however you like", "Listening, take your time"],
+    transcribing: ["Catching every word", "Got it, one sec", "Taking that in", "Mm-hmm, noted"],
+    looking: ["Taking a look", "Peeking at your screen", "Let me see what you see", "Reading your screen", "Having a look"],
+    thinking: ["Mulling it over", "Connecting the dots", "On it", "Thinking it through", "Piecing it together", "Give me a sec",
+      "Working on it", "Let me think"],
+    morning: ["Brewing an answer", "Warming up the neurons"],
+    night: ["Burning the midnight oil", "Night-owl mode on", "Quietly thinking"],
+    next: ["Nice, next step", "Got it, moving on", "Perfect, one sec"],
+    retry: ["One sec", "Let me check", "Hmm, let me look again"],
+  };
+  const lastSaid = {};
+  function phrase(kind) {
+    let pool = SAY[kind] || [kind];
+    if (kind === "thinking") {
+      const h = new Date().getHours();
+      if (h >= 22 || h < 5) pool = pool.concat(SAY.night);
+      else if (h >= 5 && h < 10) pool = pool.concat(SAY.morning);
+    }
+    let p = pool[Math.floor(Math.random() * pool.length)];
+    if (pool.length > 1 && p === lastSaid[kind]) p = pool[(pool.indexOf(p) + 1) % pool.length];
+    lastSaid[kind] = p;
+    return p;
+  }
+  const STATUS = { transcribing: () => phrase("transcribing"), looking: () => phrase("looking"), thinking: () => phrase("thinking") };
+  const EYE = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+
+  function onEvent(t, ev) {
+    switch (ev.type) {
+      case "status":
+        if (STATUS[ev.state] && !t.speaking) {
+          showBubble({ say: STATUS[ev.state](), status: true });
+          setState("thinking");
+        }
+        break;
+      case "screen":
+        if (present.cur) present.cur.shot = ev.lib_id || "";
+        break;
+      case "model":
+        setModelLabel(ev.label || "Oculiz AI", ev.tool, ev.model);
+        break;
+      case "heard":
+        showBubble({ you: ev.text });
+        if (present.on) present.cur = { you: ev.text, say: [], cards: [], shot: "" };
+        break;
+      case "shot":
+        t.shot = ev;
+        t.win = ev.window && ev.window.hwnd ? ev.window : null;
+        captureHide(false);
+        break;
+      case "line":
+        t.lines.set(ev.id, { text: ev.text, marks: [], started: false });
+        if (present.cur && ev.text && ev.text.trim()) present.cur.say.push(ev.text.trim());
+        // Show the first words straight away; the voice catches up a moment
+        // later (the drawing still follows the voice).
+        if (!t.speaking && !t.shownEarly && ev.text && ev.text.trim()) {
+          t.shownEarly = true;
+          showBubble({ say: ev.text });
+        }
+        break;
+      case "mark": {
+        if (present.cur && ev.kind === "card") present.cur.cards.push({ title: ev.title || "", lines: ev.lines || [] });
+        const line = t.lines.get(ev.line);
+        if (!line) break;
+        line.marks.push(ev);
+        if (line.started && t.shot) revealMark(t, ev, line);
+        break;
+      }
+      case "line_start": {
+        const line = t.lines.get(ev.id);
+        if (!line) break;
+        line.started = true;
+        t.speaking = true;
+        if (line.text && line.text.trim()) showBubble({ say: line.text });
+        if (buddy.state !== "pointing") setState("speaking");
+        if (line.marks.length) {
+          t.drawn.forEach((d) => {
+            d.g.classList.add("past");
+            d.extra.forEach((e) => e.classList.add("past"));
+          });
+        }
+        line.marks.forEach((m, i) => setTimeout(() => turn === t && revealMark(t, m, line), i * 160));
+        break;
+      }
+      case "step":
+        t.step = ev;
+        setPlanStep(ev.n);
+        break;
+      case "plan":
+        plan.current = 1;
+        showPlan(ev.steps);
+        break;
+      case "target": {
+        if (!t.shot) break;
+        const [x, y, w, h] = shotRect(t.shot, ev);
+        guide = { kind: "target", rect: [x - 6, y - 6, w + 12, h + 12], screen: ev.screen, label: ev.label, shot: t.shot };
+        lastStepText = `${t.step ? "Step " + t.step.n + (t.step.total ? " of " + t.step.total : "") + " · " : ""}Click ${ev.label || "the highlighted control"}`;
+        break;
+      }
+      case "wait_user":
+        guide = { kind: "manual", rect: null, label: ev.label, shot: t.shot };
+        lastStepText = `${t.step ? "Step " + t.step.n + " · " : ""}${ev.label || "Do this step"}`;
+        break;
+      case "next":
+        t.next = ev.items || [];
+        break;
+      case "need_screen":
+        t.needScreen = ev;
+        break;
+      case "guide_done":
+        t.guideDone = true;
+        guide = null;
+        skillRun = null;
+        if (plan.steps.length) { plan.current = plan.steps.length + 1; renderPlan(); hidePlan(5000); }
+        break;
+      case "handoff":
+        toast("Working on it in the background", ev.title || "Background job", "ok");
+        break;
+      case "notice":
+        toast(ev.message, "", "");
+        break;
+      case "error":
+        if (ev.soft) {
+          t.failed = true;
+          showBubble({ say: ev.message, error: true });
+          setState("idle");
+        } else {
+          failTurn(t, ev.message, !!ev.no_model);
+        }
+        break;
+      case "teach":
+        if (ev.on) startTeach();
+        break;
+      case "skill":
+        skillRun = { id: ev.id, title: ev.title || "", auto: !!ev.auto };
+        break;
+      case "offer_skill":
+        t.offerSkill = ev;
+        break;
+      case "convo_end":
+        t.convoEnd = true;
+        break;
+      case "end":
+        endTurn(t, ev);
+        break;
+    }
+  }
+
+  function revealMark(t, m, line) {
+    if (m._drawn) return;
+    m._drawn = true;
+    const d = drawMark(t, m);
+    startFocusWatch();
+    // The companion flies to the first thing each spoken line points at (a
+    // target always wins: that's where the user has to go next).
+    const pointable = d.anchor && m.kind !== "card" && m.kind !== "note";
+    if (pointable && (m.kind === "target" || !line || !line.pointed)) {
+      if (line) line.pointed = true;
+      pointBuddyAt(d.anchor[0], d.anchor[1]);
+    }
+    recomputeBusy();
+  }
+
+  function endTurn(t, ev) {
+    if (t.ended && ev.type === "end" && t.endSeen) return;
+    t.ended = true;
+    t.endSeen = true;
+    t.speaking = false;
+    if (present.cur) { present.log.push(present.cur); present.cur = null; }
+    if (guide || t.drawn.length) startFocusWatch();
+    if (present.on && !guide) setTimeout(() => presentListen(false), 450);
+    // Lines that never got a voice (stopped, failed): show their marks anyway.
+    t.lines.forEach((line) => { if (!line.started) line.marks.forEach((m) => revealMark(t, m, line)); });
+    if (guide && guide.kind === "target") {
+      showGuide(lastStepText, false);
+      if (guide.rect) {
+        const [ax, ay] = besideBox(...guide.rect);
+        pointBuddyAt(ax, ay);
+      }
+      // "Do it for me": a beat to see where it's going, then Oculiz clicks.
+      if (skillRun && skillRun.auto && guide.screen) {
+        const g = guide;
+        setTimeout(() => { if (guide === g && skillRun && skillRun.auto) els.guideDoit.click(); }, 650);
+      }
+    } else if (guide && guide.kind === "manual") {
+      showGuide(lastStepText, true);
+      if (skillRun && skillRun.auto) toast("Your turn for this step", "Do it, then press Done and I'll carry on.", "");
+    } else {
+      if (t.guideDone && t.offerSkill) {
+        // A walkthrough that worked: keep it, and next time it's instant.
+        toast("All done. Save this as a skill?", "Tap to keep it: next time I'll walk you through it instantly.", "ok", async () => {
+          let r, data;
+          try { r = await post("/api/skills/from-guide", { title: "" }); data = await r.json(); } catch (e) { data = null; }
+          if (!r || !r.ok || !data) { toast("Couldn't save that one", (data && data.detail) || "Try teaching it instead.", "err"); return; }
+          emitAll("oc:skills-changed", { id: data.id });
+          toast(`Saved: ${data.title}`, `Filed under ${data.expert_name}. Say “run my ${data.title.toLowerCase()} skill” any time.`, "ok");
+        });
+      } else if (t.guideDone) toast("All done", "That's the whole task.", "ok");
+      setState(buddy.goal ? "pointing" : "idle");
+      showPills(t);
+      clearTimeout(clearTimer);
+      // The answer stays where it is until closed or double-clicked.
+      if (!els.bubble.classList.contains("hidden") && !els.say.classList.contains("status")) pinBubble(true);
+      // The companion drifts back to the cursor once the user moves on.
+      cursor.moved = 0;
+    }
+    if (!ev.guiding && !t.guideDone && !guide) hidePlan();
+    if (els.say.classList.contains("status")) {
+      // Nothing was said (e.g. stopped): don't leave a "Thinking…" behind.
+      hideBubble();
+    }
+    if (t.convoEnd) setTimeout(() => { endConvo(true); if (els.say.textContent.length < 14) clearAnswer(); }, 900);
+    else if (convo.on && guide) setConvo(false); // a walkthrough: the user clicks now, not talks
+    else if (convo.on) convoContinue(t);
+    recomputeBusy();
+  }
+
+  function showPills(t) {
+    els.pills.innerHTML = "";
+    if (t.needScreen) {
+      const q = t.needScreen.question || "";
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pill-btn primary look";
+      b.innerHTML = EYE + "<span>Look at my screen</span>";
+      b.title = "Let Oculiz see your screen for this question only";
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        runTurn({ text: q, look: true }, { you: q });
+      });
+      els.pills.appendChild(b);
+    }
+    (t.next || []).forEach((text, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pill-btn";
+      b.style.animationDelay = i * 70 + "ms";
+      b.textContent = text;
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        runTurn({ text }, { you: text });
+      });
+      els.pills.appendChild(b);
+    });
+    t.pillsShown = !!((t.next && t.next.length) || t.needScreen);
+    if (t.pillsShown && els.bubble.classList.contains("hidden")) showBubble({});
+    placeBubble();
+    updateRegions();
+  }
+
+  // ------------------------------------------------------------ guided steps
+  function continueGuide(clickPhys) {
+    if (!guide) return;
+    const g = guide;
+    let clicked = null;
+    if (clickPhys && g.shot) {
+      const [sx, sy] = physToShot(g.shot, clickPhys.x, clickPhys.y);
+      let onTarget = false;
+      if (g.screen) {
+        const [x, y, w, h] = g.screen, tol = 14;
+        onTarget = clickPhys.x >= x - tol && clickPhys.x <= x + w + tol && clickPhys.y >= y - tol && clickPhys.y <= y + h + tol;
+      }
+      clicked = { x: sx, y: sy, on_target: onTarget };
+    }
+    clearInk();
+    hideGuide();
+    runTurn({ continue_guide: true, clicked }, { status: phrase(clicked && clicked.on_target ? "next" : "retry") });
+  }
+
+  els.guideDone.addEventListener("click", (e) => { e.stopPropagation(); continueGuide(null); });
+  els.guideDoit.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    if (!guide || !guide.screen) return;
+    const [x, y, w, h] = guide.screen;
+    const cx = Math.round(x + w / 2), cy = Math.round(y + h / 2);
+    els.guidebar.classList.add("hidden");
+    clearInk(true);
+    await invoke("companion_click", { x: cx, y: cy });
+    continueGuide({ x: cx, y: cy });
+  });
+  els.bubble.querySelector(".bx").addEventListener("click", (e) => { e.stopPropagation(); clearAnswer(); });
+  els.bubble.addEventListener("dblclick", (e) => {
+    if (e.target.closest("button")) return;
+    e.stopPropagation();
+    clearAnswer();
+  });
+  els.bubble.querySelectorAll("[data-bact]").forEach((b) => b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (b.dataset.bact === "stop") { endConvo(false); return; }
+    if (b.dataset.bact === "reply") { if (convo.on) endConvo(true); openTypeBox({ reply: true }); return; }
+    else if (b.dataset.bact === "model") toggleModelMenu(b);
+    else beginTalk({ handsFree: true, chime: true });
+  }));
+  els.guideStop.addEventListener("click", (e) => { e.stopPropagation(); stopEverything(); });
+
+  function stopEverything() {
+    skillRun = null;
+    setConvo(false);
+    hidePlan();
+    postJSON("/api/companion/stop", { end_guide: true });
+    if (listening) {
+      postJSON(listening === "dictate" ? "/api/dictation/stop" : "/api/companion/listen/cancel", {});
+      stopLevel();
+      listening = "";
+    }
+    closeTypeBox(false);
+    clearAnswer();
+    setState("idle");
+    recomputeBusy();
+  }
+
+  // ------------------------------------------------------------ listening
+  function startLevel() {
+    stopLevel();
+    levelTimer = setInterval(async () => {
+      try {
+        const r = await fetch("/api/companion/level");
+        const { level, speech } = await r.json();
+        els.waveBars.forEach((bar, i) => {
+          const shape = [0.55, 0.85, 1, 0.8, 0.6][i];
+          const jitter = 0.75 + Math.random() * 0.5;
+          bar.style.height = Math.max(4, Math.min(18, 4 + level * 26 * shape * jitter)) + "px";
+        });
+        if (present.on) els.presentWave.forEach((bar, i) => {
+          const shape = [0.6, 1, 0.85, 0.55][i];
+          bar.style.height = Math.max(4, Math.min(14, 4 + level * 20 * shape * (0.75 + Math.random() * 0.5))) + "px";
+        });
+        handsFreeTick(level, speech);
+      } catch (e) { /* backend busy */ }
+    }, 70);
+  }
+  function stopLevel() {
+    clearInterval(levelTimer);
+    levelTimer = 0;
+    els.waveBars.forEach((b) => { b.style.height = "4px"; });
+  }
+
+  /** Hands-free: stop by itself once the user has spoken and gone quiet. */
+  function handsFreeTick(level, speech) {
+    if (!hands || listening !== "talk") return;
+    const now = performance.now();
+    const loud = speech === undefined ? level > 0.2 : speech;
+    if (loud) {
+      hands.speech = true;
+      hands.quietAt = 0;
+    } else if (hands.speech) {
+      hands.quietAt = hands.quietAt || now;
+      if (now - hands.quietAt > 1100) { hands = null; endTalk(); return; }
+    }
+    if (hands.present && !hands.speech) {
+      // Presenting: keep listening quietly; refresh the mic now and then.
+      if (now - hands.t0 > 40000) {
+        hands.t0 = now;
+        postJSON("/api/companion/listen/cancel", {}).then(() =>
+          listening === "talk" && postJSON("/api/companion/listen/start", { monitor: monDict(), cursor: toPhys(cursor.x, cursor.y) }));
+      }
+      return;
+    }
+    if (hands.convo && !hands.speech && now - hands.t0 > 8000) {
+      // Nothing more to say: the conversation ends quietly, the answer stays.
+      hands = null;
+      endConvo(true);
+      return;
+    }
+    if (!hands.speech && now - hands.t0 > 7000) {
+      hands = null;
+      cancelTalk();
+      failTurn(newTurn(true), "I couldn't hear anything. Check your microphone isn't muted (Settings → Companion → Microphone), then try again.");
+      return;
+    }
+    if (now - hands.t0 > 30000) { hands = null; endTalk(); }
+  }
+
+  function chime() {
+    // A soft two-note "I'm listening" (silently skipped if audio isn't allowed).
+    try {
+      const ac = chime.ac || (chime.ac = new AudioContext());
+      if (ac.state === "suspended") ac.resume();
+      [[880, 0], [1320, 0.09]].forEach(([f, at]) => {
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.type = "sine";
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0, ac.currentTime + at);
+        g.gain.linearRampToValueAtTime(0.06, ac.currentTime + at + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + at + 0.28);
+        o.connect(g).connect(ac.destination);
+        o.start(ac.currentTime + at);
+        o.stop(ac.currentTime + at + 0.3);
+      });
+    } catch (e) { /* no audio */ }
+  }
+
+  async function beginTalk(opts) {
+    if (!cfg.enabled && !present.on) return;
+    const presenting = !!(opts && opts.present);
+    const followUp = !!(opts && opts.convo);
+    // Presenting (and a conversation's follow-up) keeps the last answer on
+    // screen while it listens for the next question.
+    if (!presenting && !followUp) clearAnswer(true);
+    listening = "talk";
+    hands = opts && opts.handsFree ? { t0: performance.now(), speech: false, quietAt: 0, present: presenting, convo: followUp } : null;
+    els.waveLabel.textContent = presenting ? "Presenting, I'm listening" : followUp ? "Go on, I'm listening" : phrase(hands ? "handsfree" : "listening");
+    if (present.on) setChip("listening", "Presenting · I'm listening");
+    setState("listening");
+    if (!presenting && !followUp) hideBubble();
+    if (followUp) els.bubble.classList.add("convo-listening");
+    recomputeBusy();
+    startLevel();
+    if (opts && opts.chime) chime();
+    const r = await postJSON("/api/companion/listen/start", { monitor: monDict(), cursor: toPhys(cursor.x, cursor.y) });
+    if (!r.ok && listening === "talk") {
+      listening = "";
+      hands = null;
+      stopLevel();
+      const t = newTurn(true);
+      failTurn(t, r.error || "Oculiz couldn't start listening.");
+    }
+  }
+  function endTalk() {
+    if (listening !== "talk") return;
+    listening = "";
+    hands = null;
+    stopLevel();
+    if (present.on) setChip("busy", "Presenting · thinking");
+    if (!present.on && cfg.conversation !== false) setConvo(true);
+    runTurn({ voice: true, look: present.on });
+  }
+  function cancelTalk(keepAnswer) {
+    if (listening !== "talk") return;
+    listening = "";
+    hands = null;
+    stopLevel();
+    els.bubble.classList.remove("convo-listening");
+    postJSON("/api/companion/listen/cancel", {});
+    if (!keepAnswer) clearAnswer();
+  }
+
+  // ------------------------------------------------------------ conversation mode
+  function setConvo(on) {
+    convo.on = !!on;
+    if (!on) convo.quietRounds = 0;
+    els.bubble.querySelector(".bstop")?.classList.toggle("hidden", !convo.on);
+    document.body.classList.toggle("conversing", convo.on);
+    updateRegions();
+  }
+  /** End the back-and-forth. `quiet`: the user just stopped talking (keep the answer up). */
+  function endConvo(quiet) {
+    const was = convo.on;
+    setConvo(false);
+    if (listening === "talk") cancelTalk(true);
+    els.bubble.classList.remove("convo-listening");
+    if (was && !els.bubble.classList.contains("hidden") && !els.say.classList.contains("status")) pinBubble(true);
+    setState(buddy.goal ? "pointing" : "idle");
+    recomputeBusy();
+  }
+  /** After a spoken answer: listen for the next thing. */
+  function convoContinue(t) {
+    if (!convo.on || present.on || typeOpen || listening || guide || teach.on) return;
+    if (t && (t.failed || t.convoEnd)) { endConvo(true); return; }
+    setTimeout(() => {
+      if (!convo.on || listening || typeOpen || guide || (turn && !turn.ended)) return;
+      beginTalk({ handsFree: true, chime: true, convo: true });
+    }, 380);
+  }
+
+  // ------------------------------------------------------------ the floating orb
+  function orbHome() {
+    const p = cfg.orb.position;
+    if (p && Number.isFinite(p.fx) && Number.isFinite(p.fy)) {
+      return p.display === MON.index ? [p.fx * vw(), p.fy * vh()] : null;
+    }
+    return MON.primary ? [vw() - 46, vh() * 0.62] : null;
+  }
+  function placeOrb() {
+    const home = cfg.enabled && cfg.orb.enabled && !present.on ? orbHome() : null;
+    orb.shown = !!home;
+    els.orb.classList.toggle("hidden", !home);
+    if (!home) {
+      setOrbOpen(false);
+      updateRegions();
+      return;
+    }
+    if (!orb.drag) {
+      orb.x = clamp(home[0], 30, vw() - 30);
+      orb.y = clamp(home[1], 30, vh() - 30);
+    }
+    els.orb.style.transform = `translate3d(${orb.x.toFixed(1)}px, ${orb.y.toFixed(1)}px, 0)`;
+    els.orb.dataset.side = orb.x > vw() / 2 ? "left" : "right";
+    updateOrbIdle();
+    if (bubbleAnchor === "orb") placeBubble();
+    updateRegions();
+  }
+  function setOrbOpen(open) {
+    open = !!open && orb.shown && !orb.drag;
+    clearTimeout(orb.closeTimer);
+    orb.closeTimer = 0;
+    if (open === orb.open) return;
+    orb.open = open;
+    els.orb.dataset.open = open ? "1" : "0";
+    updateOrbIdle();
+    // Regions after the menu has finished growing, so its full size is clickable.
+    updateRegions();
+    setTimeout(updateRegions, 420);
+    recomputeBusy();
+  }
+  function overOrb(margin) {
+    const hit = (el) => {
+      const r = el.getBoundingClientRect();
+      return r.width && cursor.x >= r.left - margin && cursor.x <= r.right + margin && cursor.y >= r.top - margin && cursor.y <= r.bottom + margin;
+    };
+    return hit(els.orbCore) || (orb.open && hit(els.orbMenu));
+  }
+  /** The orb is perfectly still while idle (no animation, so the overlay
+   * never repaints); it comes alive when hovered, opened or busy. */
+  function updateOrbIdle() {
+    const live = orb.open || orb.drag || orbNear || (buddy.state && buddy.state !== "idle");
+    els.orb.classList.toggle("idle", !live);
+  }
+  function orbHover() {
+    const near = orb.shown && Math.hypot(cursor.x - orb.x, cursor.y - orb.y) < 70;
+    if (near !== orbNear) { orbNear = near; updateOrbIdle(); }
+    if (!orb.shown || orb.drag || cfg.orb.open_on !== "hover") return;
+    if (Math.hypot(cursor.x - orb.x, cursor.y - orb.y) < 30) {
+      setOrbOpen(true);
+    } else if (orb.open && !orb.closeTimer && !overOrb(14)) {
+      orb.closeTimer = setTimeout(() => {
+        orb.closeTimer = 0;
+        if (!overOrb(14)) setOrbOpen(false);
+      }, 450);
+    }
+  }
+  function orbAction(act) {
+    clog("orb action " + act);
+    setOrbOpen(false);
+    if (act === "talk") {
+      if (listening === "talk") endTalk();
+      else beginTalk({ handsFree: true });
+    } else if (act === "type") {
+      openTypeBox();
+    } else if (act === "app") {
+      invoke("show_main_window");
+    } else if (act === "model") {
+      toggleModelMenu(els.orbCore);
+    } else if (act === "teach") {
+      startTeach();
+    }
+  }
+  els.orbMenu.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-act]");
+    if (b) {
+      e.stopPropagation();
+      orbAction(b.dataset.act);
+    }
+  });
+  els.orbCore.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    orb.drag = { sx: e.clientX, sy: e.clientY, ox: orb.x, oy: orb.y, moved: false };
+    updateOrbIdle();
+    try { els.orbCore.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
+    updateRegions();
+  });
+  /* Dragging across displays. Each display has its own overlay, so while the
+   * pointer is over another display this overlay hides its orb and tells the
+   * others where the pointer is (physical px); the overlay under it draws the
+   * orb there, and on release that overlay becomes the orb's home. This page
+   * keeps the pointer captured, so it still gets the release. */
+  const emitAll = (name, payload) => {
+    try { return T ? T.event.emit(name, payload) : null; } catch (e) { return null; }
+  };
+  const insideMe = (lx, ly) => lx >= 0 && ly >= 0 && lx < vw() && ly < vh();
+  els.orbCore.addEventListener("pointermove", (e) => {
+    const d = orb.drag;
+    if (!d) return;
+    const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
+    if (!d.moved && Math.hypot(dx, dy) < 5) return;
+    if (!d.moved) {
+      d.moved = true;
+      setOrbOpen(false);
+      els.orb.classList.add("dragging");
+    }
+    const tx = d.ox + dx, ty = d.oy + dy;
+    if (insideMe(e.clientX, e.clientY)) {
+      if (d.away) {
+        d.away = false;
+        els.orb.style.visibility = "";
+        emitAll("oc:orb-ghost", { from: MON.index, hide: true });
+      }
+      orb.x = clamp(tx, 28, vw() - 28);
+      orb.y = clamp(ty, 28, vh() - 28);
+      els.orb.style.transform = `translate3d(${orb.x.toFixed(1)}px, ${orb.y.toFixed(1)}px, 0)`;
+    } else {
+      // Over another display: hand the drawing over to that display's overlay.
+      d.away = true;
+      els.orb.style.visibility = "hidden";
+      const [px, py] = toPhys(e.clientX, e.clientY);
+      emitAll("oc:orb-ghost", { from: MON.index, x: px, y: py });
+    }
+  });
+  function endOrbDrag(cancelled, e) {
+    const d = orb.drag;
+    if (!d) return;
+    orb.drag = null;
+    updateOrbIdle();
+    els.orb.classList.remove("dragging");
+    if (d.moved && d.away && e) {
+      // Dropped on another display: that overlay takes the orb.
+      const [px, py] = toPhys(e.clientX, e.clientY);
+      emitAll("oc:orb-drop", { from: MON.index, x: px, y: py });
+      // If nobody took it (dropped in a gap between displays), it comes back here.
+      setTimeout(() => loadConfig().then(() => { els.orb.style.visibility = ""; }), 900);
+    } else if (d.moved) {
+      els.orb.style.visibility = "";
+      cfg.orb.position = { display: MON.index, fx: orb.x / vw(), fy: orb.y / vh() };
+      postJSON("/api/companion/orb/position", cfg.orb.position);
+      placeOrb();
+    } else if (!cancelled) {
+      // A click: stop listening if we are; otherwise talk (hover mode) or open the menu (click mode).
+      if (listening === "talk") endTalk();
+      else if (cfg.orb.open_on === "click") setOrbOpen(!orb.open);
+      else orbAction("talk");
+    }
+    updateRegions();
+  }
+  els.orbCore.addEventListener("pointerup", (e) => endOrbDrag(false, e));
+  els.orbCore.addEventListener("pointercancel", (e) => endOrbDrag(true, e));
+  els.orbCore.addEventListener("lostpointercapture", (e) => endOrbDrag(true, e));
+
+  // The other side of a cross-display drag.
+  const ghost = { on: false };
+  listen("oc:orb-ghost", (p) => {
+    if (+p.from === MON.index || orb.drag) return;
+    const [lx, ly] = p.hide ? [-1, -1] : toLocal(p.x, p.y);
+    if (!p.hide && insideMe(lx, ly)) {
+      if (!ghost.on) {
+        ghost.on = true;
+        orb.shown = true;
+        els.orb.classList.remove("hidden");
+        els.orb.classList.add("dragging");
+        els.orb.style.visibility = "";
+        setOrbOpen(false);
+      }
+      orb.x = clamp(lx, 28, vw() - 28);
+      orb.y = clamp(ly, 28, vh() - 28);
+      els.orb.style.transform = `translate3d(${orb.x.toFixed(1)}px, ${orb.y.toFixed(1)}px, 0)`;
+      els.orb.dataset.side = orb.x > vw() / 2 ? "left" : "right";
+    } else if (ghost.on) {
+      ghost.on = false;
+      els.orb.classList.remove("dragging");
+      placeOrb(); // back to whatever this display normally shows (usually nothing)
+    }
+  });
+  listen("oc:orb-drop", (p) => {
+    if (+p.from === MON.index) return;
+    const [lx, ly] = toLocal(p.x, p.y);
+    const wasGhost = ghost.on;
+    ghost.on = false;
+    els.orb.classList.remove("dragging");
+    if (!insideMe(lx, ly)) {
+      if (wasGhost) placeOrb();
+      return;
+    }
+    cfg.orb.position = { display: MON.index, fx: clamp(lx, 28, vw() - 28) / vw(), fy: clamp(ly, 28, vh() - 28) / vh() };
+    placeOrb();
+    postJSON("/api/companion/orb/position", cfg.orb.position).then(() => emitAll("oc:settings", {}));
+  });
+
+  // ------------------------------------------------------------ "Hey Oculiz"
+  function onWake(ev) {
+    const [lx, ly] = toLocal(ev.x, ev.y);
+    // Only the display the pointer is on answers.
+    if (!(lx >= 0 && ly >= 0 && lx < vw() && ly < vh()) || !cfg.enabled || typeOpen) return;
+    cursor.x = lx;
+    cursor.y = ly;
+    cursor.inside = true;
+    kick();
+    if (listening) return;
+    if (ev.command) runTurn({ text: ev.command }, { you: ev.command });
+    else beginTalk({ handsFree: true, chime: true });
+  }
+  (function connectWake() {
+    let es;
+    try { es = new EventSource("/api/companion/wake/stream"); } catch (e) { return; }
+    es.onmessage = (m) => {
+      try {
+        const ev = JSON.parse(m.data);
+        if (ev.type === "wake") onWake(ev);
+      } catch (e) { /* ignore */ }
+    };
+    es.onerror = () => { es.close(); setTimeout(connectWake, 5000); };
+  })();
+
+  async function beginDictation() {
+    if (!cfg.enabled) return;
+    clearAnswer(true);
+    listening = "dictate";
+    els.waveLabel.textContent = "Dictating";
+    setState("dictating");
+    hideBubble();
+    recomputeBusy();
+    startLevel();
+    const r = await postJSON("/api/dictation/start", {});
+    if (!r.ok && listening === "dictate") {
+      listening = "";
+      stopLevel();
+      const t = newTurn(true);
+      failTurn(t, r.error || "Couldn't start the microphone.");
+    }
+  }
+  async function endDictation(cancel) {
+    if (listening !== "dictate") return;
+    listening = "";
+    stopLevel();
+    setState("thinking");
+    showBubble({ say: "Typing", status: true });
+    const r = await postJSON("/api/dictation/stop", {});
+    if (cancel) {
+      clearAnswer();
+      return;
+    }
+    const text = (r && r.text) || "";
+    if (text) {
+      await invoke("paste_text", { text });
+      showBubble({ say: "Typed  ✓" });
+    } else {
+      showBubble({ say: "I didn't catch that.", error: true });
+    }
+    setState("idle");
+    clearTimeout(clearTimer);
+    clearTimer = setTimeout(() => { if (!turn && !listening) hideBubble(); recomputeBusy(); }, 1400);
+    recomputeBusy();
+  }
+
+  // ------------------------------------------------------------ only on the window it's about
+  const BROWSERS = /^(chrome|msedge|firefox|brave|opera|vivaldi|arc|iexplore|launcher)\.exe$/i;
+  const cleanTitle = (s) => String(s || "").replace(/^\(\d+\+?\)\s*/, "").trim();
+  let focusTimer = 0;
+  function watchedWindow() { return turn && turn.win ? turn.win : null; }
+  function setAway(on) {
+    if (on === away) return;
+    away = on;
+    document.body.classList.toggle("away", on);
+    if (on) {
+      if (buddy.goal) releaseBuddy();
+    } else if (guide && guide.rect) {
+      const [ax, ay] = besideBox(...guide.rect);
+      pointBuddyAt(ax, ay);
+    }
+    updateRegions();
+  }
+  async function focusTick() {
+    const w = watchedWindow();
+    if (!w || !(turn.drawn.length || guide)) { stopFocusWatch(); return; }
+    try {
+      const f = await (await fetch("/api/companion/focus")).json();
+      if (f.own || !f.hwnd || watchedWindow() !== w) return; // Oculiz itself, or a new answer meanwhile
+      const elsewhere = f.hwnd !== w.hwnd || (BROWSERS.test(w.process || "") && cleanTitle(f.title) !== cleanTitle(w.title));
+      setAway(elsewhere);
+    } catch (e) { /* backend busy */ }
+  }
+  function startFocusWatch() {
+    if (!focusTimer && watchedWindow()) focusTimer = setInterval(focusTick, 400);
+  }
+  function stopFocusWatch() {
+    clearInterval(focusTimer);
+    focusTimer = 0;
+    setAway(false);
+  }
+
+  // ------------------------------------------------------------ presenting
+  // The app's screen button: Oculiz steps aside, and the companion listens
+  // hands-free, looks at the screen for every question and points as it
+  // answers, until "Stop presenting". The exchange goes back into the chat.
+  function presentIsMine() { return MON.primary; }
+  function setChip(state, text) {
+    els.presentChip.dataset.state = state;
+    els.presentText.textContent = text.replace(/^Presenting · /, "");
+  }
+
+  // ------------------------------------------------------------ the Present bar's place on screen
+  /** Where a box of size w x h goes next to the bar, on the side away from the screen edge. */
+  function presentSpot(w, h, gap) {
+    const c = els.presentChip.getBoundingClientRect(), d = present.dock;
+    let x, y;
+    if (d === "bottom") { x = vw() / 2 - w / 2; y = c.top - gap - h; }
+    else if (d === "left") { x = c.right + gap; y = c.top + c.height / 2 - h / 2; }
+    else if (d === "right") { x = c.left - gap - w; y = c.top + c.height / 2 - h / 2; }
+    else { x = vw() / 2 - w / 2; y = c.bottom + gap; }
+    return [clamp(x, 12, vw() - w - 12), clamp(y, 12, vh() - h - 12)];
+  }
+  function nearestDock(x, y) {
+    const d = { top: y, bottom: vh() - y, left: x * 0.75, right: (vw() - x) * 0.75 };
+    return Object.keys(d).reduce((a, b) => (d[b] < d[a] ? b : a));
+  }
+  function showDockGhost(dock) {
+    const g = els.dockGhost, W = vw(), H = vh();
+    const r = { top: [W / 2 - 330, 6, 660, 58], bottom: [W / 2 - 330, H - 64, 660, 58], left: [6, H / 2 - 150, 126, 300], right: [W - 132, H / 2 - 150, 126, 300] }[dock];
+    g.style.left = r[0] + "px"; g.style.top = r[1] + "px"; g.style.width = r[2] + "px"; g.style.height = r[3] + "px";
+    g.classList.remove("hidden");
+  }
+  els.presentChip.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.closest("button")) return;
+    e.preventDefault();
+    const r = els.presentChip.getBoundingClientRect();
+    present.drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, moved: false, sx: e.clientX, sy: e.clientY };
+    try { els.presentChip.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
+    hideModelMenu();
+    updateRegions();
+  });
+  els.presentChip.addEventListener("pointermove", (e) => {
+    const d = present.drag;
+    if (!d) return;
+    if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5) return;
+    d.moved = true;
+    const chip = els.presentChip;
+    chip.classList.add("dragging");
+    chip.style.left = clamp(e.clientX - d.dx, 4, vw() - chip.offsetWidth - 4) + "px";
+    chip.style.top = clamp(e.clientY - d.dy, 4, vh() - chip.offsetHeight - 4) + "px";
+    chip.style.right = "auto";
+    chip.style.bottom = "auto";
+    showDockGhost(nearestDock(e.clientX, e.clientY));
+  });
+  function endPresentDrag(e) {
+    const d = present.drag;
+    if (!d) return;
+    present.drag = null;
+    const chip = els.presentChip;
+    chip.classList.remove("dragging");
+    ["left", "top", "right", "bottom"].forEach((k) => { chip.style[k] = ""; });
+    els.dockGhost.classList.add("hidden");
+    if (d.moved && e) {
+      present.dock = nearestDock(e.clientX, e.clientY);
+      chip.dataset.dock = present.dock;
+      try { localStorage.setItem("oc_present_dock", present.dock); } catch (err) { /* storage off */ }
+      placeBubble();
+      if (turn) turn.drawn.forEach((dr) => {
+        dr.extra.forEach((el) => {
+          if (!el.classList.contains("card")) return;
+          const [cx, cy] = cardSpot(turn, el, {});
+          el.style.left = cx + "px";
+          el.style.top = cy + "px";
+        });
+      });
+    }
+    updateRegions();
+  }
+  els.presentChip.addEventListener("pointerup", (e) => endPresentDrag(e));
+  els.presentChip.addEventListener("pointercancel", () => endPresentDrag(null));
+  els.presentChip.addEventListener("lostpointercapture", () => endPresentDrag(null));
+
+  // ------------------------------------------------------------ model picker (companion and Present)
+  function currentMode() { return present.on ? "present" : "companion"; }
+  // Logos for the label and the menu: the Oculiz models come from the catalog,
+  // the user's own AIs from this map.
+  const OWN_LOGO = { claude: "claude-color.svg", gpt4o: "openai.svg", gemini: "gemini-color.svg", grok: "grok.svg", groq: "groq.svg",
+    openrouter: "openrouter.svg", ollama: "ollama.svg", perplexity: "perplexity-color.svg" };
+  const LEVEL_N = { lite: 1, fast: 2, balanced: 3, strong: 4, strongest: 5 };
+  let modelCat = null;
+  const loadCatalog = () => modelCat || (modelCat = fetch("/api/models/catalog").then((r) => r.json())
+    .then((c) => {
+      // Warm the logos so the menu never opens with blank spaces.
+      [...new Set((c.models || []).map((m) => m.logo).filter(Boolean).concat(Object.values(OWN_LOGO)))].forEach((f) => { const i = new Image(); i.src = "assets/ai/" + f; });
+      return Object.fromEntries((c.models || []).map((m) => [m.key, m]));
+    }).catch(() => { modelCat = null; return {}; }));
+  loadCatalog();
+  const escH = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const logoHtml = (file, mark) => file ? `<img class="mlg" src="assets/ai/${escH(file)}" alt="" />`
+    : mark ? `<span class="mlg mmark">${escH(mark)}</span>` : `<img class="mlg ring oc-ring" src="assets/logo-ring-t.png" alt="" />`;
+  async function logoFor(tool, model) {
+    if (tool === "oculiz_ai") {
+      const m = (await loadCatalog())[model];
+      return m ? logoHtml(m.logo, m.logo ? "" : m.maker.slice(0, 3).toUpperCase()) : logoHtml("");
+    }
+    return tool && OWN_LOGO[tool] ? logoHtml(OWN_LOGO[tool]) : logoHtml("");
+  }
+  let labelSeq = 0;
+  async function setModelLabel(text, tool, model) {
+    const seq = ++labelSeq;
+    document.querySelectorAll(".mname").forEach((el) => { el.textContent = text; });
+    const logo = await logoFor(tool, model);
+    if (seq !== labelSeq) return; // a newer label won
+    document.querySelectorAll(".mname").forEach((el) => {
+      let slot = el.previousElementSibling;
+      if (!slot || !slot.classList.contains("mlslot")) { slot = document.createElement("span"); slot.className = "mlslot"; el.before(slot); }
+      slot.innerHTML = logo;
+    });
+  }
+  async function refreshModelLabel() {
+    try {
+      const r = await (await fetch("/api/companion/models?mode=" + currentMode())).json();
+      setModelLabel(r.choice === "best" ? r.label + " (best)" : r.label, r.choice === "auto" ? "" : r.tool, r.model);
+    } catch (e) { /* backend busy */ }
+  }
+  let menuFocus = false;
+  function hideModelMenu() {
+    document.body.classList.remove("menu-open");
+    els.modelMenu.classList.add("hidden");
+    els.modelMenu.innerHTML = "";
+    if (menuFocus && !typeOpen) invoke("companion_focus", { focus: false });
+    menuFocus = false;
+    updateRegions();
+  }
+  async function toggleModelMenu(anchor) {
+    if (!els.modelMenu.classList.contains("hidden")) { hideModelMenu(); return; }
+    let data;
+    try { data = await (await fetch("/api/companion/models?mode=" + currentMode())).json(); } catch (e) { return; }
+    const m = els.modelMenu;
+    m.innerHTML = '<div class="mhead"><b>Choose your AI</b><span>Every answer shows who replied</span></div><div class="msearch"><input type="text" placeholder="Search: code, fast, sees screens…" spellcheck="false" aria-label="Search AIs" /></div><div class="mlist" role="group"></div>';
+    const list = m.querySelector(".mlist"), search = m.querySelector("input");
+    let lastGroup = "";
+    data.choices.forEach((c) => {
+      const group = c.id === "auto" ? "" : c.group === "yours" ? "Your connected AIs · no credits" : "Oculiz models · all plans";
+      if (group && group !== lastGroup) {
+        const g = document.createElement("div");
+        g.className = "mgroup";
+        g.textContent = group;
+        list.appendChild(g);
+        lastGroup = group;
+      }
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "menuitemradio");
+      b.setAttribute("aria-checked", String(c.id === data.choice));
+      if (c.id === data.choice) b.classList.add("on");
+      if (c.level === "lite") b.classList.add("weak");
+      const off = c.available === false;
+      if (off) { b.classList.add("off"); b.setAttribute("aria-disabled", "true"); }
+      const own = c.group === "yours";
+      const logo = c.id === "auto" ? logoHtml("") : own ? logoHtml(OWN_LOGO[c.id] || "", "AI") : logoHtml(c.logo, c.logo ? "" : (c.maker || "").slice(0, 3).toUpperCase());
+      const meter = c.level ? `<span class="mmeter">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= (LEVEL_N[c.level] || 0) ? "on" : ""}"></i>`).join("")}</span>` : "";
+      const tags = (c.tags || []).slice(0, 3).map((t) => `<em class="mtag ${t === "Recommended" ? "rec" : ""}">${escH(t)}</em>`).join("");
+      b.innerHTML = `${logo}<span class="mmain"><span class="mtop"><b>${escH(c.label)}</b>${c.maker ? `<span class="mmaker">${escH(c.maker)}</span>` : ""}${meter}${c.credits ? `<em class="mcr" title="Credits per answer">${c.credits}×</em>` : ""}</span>`
+        + (c.hint ? `<small>${escH(c.hint)}</small>` : "")
+        + (tags ? `<span class="mtags">${tags}</span>` : "")
+        + (c.note ? `<small class="mnote ${c.level === "lite" ? "warn" : ""}">${escH(c.note)}</small>` : "")
+        + (off ? `<small class="moff">${c.why === "off" ? "Not switched on yet" : "Resting until tomorrow: today's allowance is used up"}</small>` : "")
+        + `</span><span class="tick">${c.id === data.choice ? "✓" : ""}</span>`;
+      b.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        if (off) return;
+        hideModelMenu();
+        const r = await postJSON("/api/companion/model", { mode: currentMode(), choice: c.id });
+        if (r && r.label) setModelLabel(r.choice === "best" ? r.label + " (best)" : r.label, r.choice === "auto" ? "" : r.tool, r.model);
+        toast(`Now answering with ${r && r.label ? r.label : c.label}`, c.level === "lite" ? "A light model: quick, but keep it to simple questions." : "", "ok");
+      });
+      b.dataset.q = (c.label + " " + c.id + " " + (c.maker || "") + " " + (c.tags || []).join(" ") + " " + (c.hint || "")).toLowerCase();
+      list.appendChild(b);
+    });
+    const none = document.createElement("div");
+    none.className = "mnone hidden";
+    none.textContent = "No model matches. Connect your own AIs in Oculiz → Settings → Connect AI.";
+    list.appendChild(none);
+    search.addEventListener("input", () => {
+      const q = search.value.trim().toLowerCase();
+      let shown = 0;
+      list.querySelectorAll("button").forEach((b) => { const on = !q || b.dataset.q.includes(q); b.hidden = !on; shown += on ? 1 : 0; });
+      list.querySelectorAll(".mgroup").forEach((g) => { g.hidden = !!q; });
+      none.classList.toggle("hidden", shown > 0);
+    });
+    search.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); hideModelMenu(); }
+      else if (e.key === "Enter") { const first = [...list.querySelectorAll("button")].find((b) => !b.hidden && !b.classList.contains("off")); if (first) first.click(); }
+    });
+    const hint = document.createElement("div");
+    hint.className = "mhint";
+    hint.textContent = "Auto is the default. Or just say “switch to Claude”.";
+    m.appendChild(hint);
+    m.classList.remove("hidden");
+    const a = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+    const side = present.on && anchor.closest("#presentChip") ? present.dock : "";
+    if (side === "left" || side === "right") {
+      m.style.left = (side === "left" ? a.right + 10 : a.left - 10 - w) + "px";
+      m.style.top = clamp(a.top + a.height / 2 - h / 2, 8, vh() - h - 8) + "px";
+    } else {
+      const below = side === "bottom" ? false : a.bottom + 8 + h < vh() - 8;
+      m.style.left = clamp(a.right - w, 8, vw() - w - 8) + "px";
+      m.style.top = (below ? a.bottom + 8 : a.top - 8 - h) + "px";
+    }
+    // Follow-up suggestions step aside while the menu is open (they come back when it closes).
+    const mr = m.getBoundingClientRect(), pr = els.pills.getBoundingClientRect();
+    const overlaps = pr.width && !(mr.right < pr.left || mr.left > pr.right || mr.bottom < pr.top || mr.top > pr.bottom);
+    document.body.classList.toggle("menu-open", overlaps);
+    updateRegions();
+    // The search box needs the keyboard: let this overlay take focus while the menu is open.
+    menuFocus = true;
+    await invoke("companion_focus", { focus: true });
+    setTimeout(() => search.focus(), 30);
+  }
+  function startPresent() {
+    if (present.on) return;
+    present.on = true;
+    clearAnswer(true);
+    document.body.classList.add("presenting");
+    invoke("companion_set_active", { active: true });
+    placeOrb();
+    refreshModelLabel();
+    present.log = [];
+    present.cur = null;
+    setChip("listening", "Presenting · I'm listening");
+    els.presentChip.dataset.dock = present.dock;
+    els.presentChip.classList.remove("hidden");
+    updateRegions();
+    presentListen(true);
+  }
+  function presentListen(withChime) {
+    if (!present.on || listening || typeOpen || guide) return;
+    if (turn && !turn.ended) return;
+    beginTalk({ handsFree: true, chime: withChime, present: true });
+  }
+  function stopPresent(fromApp) {
+    if (!present.on) return;
+    present.on = false;
+    if (present.cur) { present.log.push(present.cur); present.cur = null; }
+    if (listening === "talk") cancelTalk();
+    els.presentChip.classList.add("hidden");
+    hideModelMenu();
+    document.body.classList.remove("presenting");
+    clearAnswer(true);
+    invoke("companion_set_active", { active: !!cfg.enabled });
+    placeOrb();
+    updateRegions();
+    const log = present.log;
+    present.log = [];
+    if (!fromApp) emitAll("oc:present-done", { log });
+  }
+  els.presentChip.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-pact]");
+    if (!b) return;
+    e.stopPropagation();
+    if (b.dataset.pact === "stop") stopPresent(false);
+    else if (b.dataset.pact === "model") toggleModelMenu(b);
+    else {
+      if (listening === "talk") { listening = ""; hands = null; stopLevel(); postJSON("/api/companion/listen/cancel", {}); }
+      openTypeBox();
+    }
+  });
+  listen("oc:present", (p) => {
+    if (p.on) { if (presentIsMine()) startPresent(); }
+    else stopPresent(true);
+  });
+
+  // ------------------------------------------------------------ type box
+  async function openTypeBox(opts) {
+    if (!cfg.enabled && !present.on) return;
+    const reply = !!(opts && opts.reply) && !els.bubble.classList.contains("hidden");
+    if (!reply) clearAnswer(true);
+    typeOpen = true;
+    recomputeBusy();
+    // Remember which app they're in before the box takes focus (no screenshot).
+    const prep = postJSON("/api/companion/prepare", { monitor: monDict(), cursor: toPhys(cursor.x, cursor.y) });
+    const w = 420;
+    if (reply) {
+      // Right under the answer (above it if there's no room).
+      const r = els.bubble.getBoundingClientRect();
+      const top = r.bottom + 8 + 56 < vh() ? r.bottom + 8 : r.top - 64;
+      els.typebox.style.left = clamp(r.left, 12, vw() - w - 12) + "px";
+      els.typebox.style.top = clamp(top, 12, vh() - 70) + "px";
+    } else {
+      els.typebox.style.left = clamp(cursor.x + 18, 12, vw() - w - 12) + "px";
+      els.typebox.style.top = clamp(cursor.y + 22, 12, vh() - 70) + "px";
+    }
+    els.typeinput.value = "";
+    await prep;
+    els.typebox.classList.remove("hidden");
+    updateRegions();
+    await invoke("companion_focus", { focus: true });
+    setTimeout(() => els.typeinput.focus(), 30);
+  }
+  function closeTypeBox(send) {
+    if (!typeOpen) return;
+    typeOpen = false;
+    const text = els.typeinput.value.trim();
+    els.typebox.classList.add("hidden");
+    invoke("companion_focus", { focus: false });
+    updateRegions();
+    if (send && text) runTurn({ text, look: present.on }, { you: text });
+    else {
+      setState("idle");
+      recomputeBusy();
+      if (present.on) presentListen(false);
+    }
+  }
+  els.typebox.addEventListener("submit", (e) => { e.preventDefault(); closeTypeBox(true); });
+  els.typeinput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); closeTypeBox(false); }
+  });
+  els.typeinput.addEventListener("blur", () => setTimeout(() => { if (typeOpen && document.activeElement !== els.typeinput) closeTypeBox(false); }, 120));
+
+  // ------------------------------------------------------------ toasts
+  function toast(title, sub, kind, onClick) {
+    if (!MON.primary && !(turn && turn.mine)) return;
+    const t = div("toast" + (kind ? " " + kind : ""));
+    const img = document.createElement("img");
+    img.src = "assets/buddy-ring.png";
+    t.appendChild(img);
+    const b = document.createElement("b");
+    b.textContent = title;
+    const s = document.createElement("span");
+    s.textContent = sub || "";
+    t.appendChild(b);
+    t.appendChild(s);
+    t.addEventListener("click", () => {
+      if (onClick) onClick();
+      dismiss();
+    });
+    els.toasts.appendChild(t);
+    updateRegions();
+    const dismiss = () => {
+      t.classList.add("leaving");
+      setTimeout(() => { t.remove(); updateRegions(); }, 360);
+    };
+    setTimeout(dismiss, onClick ? 9000 : 4200);
+  }
+  window.oculizToast = toast;
+
+  // ------------------------------------------------------------ events from the shell
+  const forMe = (p) => p && (p.monitor === undefined || +p.monitor === MON.index);
+
+  listen("oc:cursor", (p) => {
+    const [lx, ly] = toLocal(p.x, p.y);
+    const dx = lx - cursor.x, dy = ly - cursor.y;
+    cursor.moved += Math.hypot(dx, dy);
+    cursor.x = lx;
+    cursor.y = ly;
+    if (!cursor.inside) {
+      cursor.inside = true;
+      refreshBuddyVisibility();
+    }
+    // After an answer, wander back to the cursor once the user moves on.
+    if (buddy.goal && turn && turn.ended && !guide && cursor.moved > 140) releaseBuddy();
+    if (buddy.goal && turn && turn.ended && !guide && buddy.state === "pointing" && cursor.moved > 140) setState("idle");
+    backToNormalCheck();
+    orbHover();
+    kick();
+  });
+
+  /** Once an answer is done and the user goes back to their own work (moves
+   * the mouse away), everything but the orb clears 2 s later — unless they
+   * come back to Oculiz's controls (follow-up pills etc.) in the meantime. */
+  let normalTimer = 0;
+  function backToNormalCheck() {
+    const settled = turn && turn.ended && !guide && !listening && !typeOpen;
+    if (!settled || inOurUI(cursor.x, cursor.y)) {
+      clearTimeout(normalTimer);
+      normalTimer = 0;
+      return;
+    }
+    if (cursor.moved > 140 && !normalTimer) {
+      const t = turn;
+      normalTimer = setTimeout(() => {
+        normalTimer = 0;
+        // The O goes back to the cursor; the answer itself stays pinned.
+        if (turn === t && !guide && !listening && !typeOpen && !inOurUI(cursor.x, cursor.y)) releaseBuddy();
+      }, 2000);
+    }
+  }
+  listen("oc:cursor-leave", () => {
+    cursor.inside = false;
+    refreshBuddyVisibility();
+    if (orb.open && cfg.orb.open_on === "hover") setOrbOpen(false);
+  });
+
+  // Key events carry the cursor, so the companion starts in the right place
+  // even if the pointer hasn't moved since this page loaded.
+  function syncCursor(p) {
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+      [cursor.x, cursor.y] = toLocal(p.x, p.y);
+      cursor.inside = true;
+      kick();
+    }
+  }
+  listen("oc:talk-start", (p) => { if (forMe(p)) { syncCursor(p); beginTalk(); } else if (turn) clearAnswer(true); });
+  listen("oc:talk-end", () => endTalk());
+  listen("oc:talk-cancel", () => cancelTalk());
+  listen("oc:dictate-start", (p) => { if (forMe(p)) { syncCursor(p); beginDictation(); } });
+  listen("oc:dictate-end", () => endDictation(false));
+  listen("oc:dictate-cancel", () => endDictation(true));
+  listen("oc:type-open", (p) => { if (forMe(p)) { syncCursor(p); openTypeBox(); } });
+  // ------------------------------------------------------------ teaching a skill ("show me once")
+  // Every overlay hears about it (clicks can land on any display); the pill
+  // lives on the primary display. Clicks are reported by the shell's teach
+  // flag, which never swallows keys, so Esc still works in the app being taught.
+  const teach = { on: false, steps: 0, sub: "", busyPost: Promise.resolve() };
+  function applyTeach(p) {
+    const was = teach.on;
+    teach.on = !!p.on;
+    teach.steps = p.steps || 0;
+    if (p.say) teach.sub = "Got it: " + p.say;
+    if (!teach.on) teach.sub = "";
+    const pill = els.teachPill;
+    pill.classList.toggle("hidden", !(teach.on && MON.primary));
+    pill.querySelector(".tp-count").textContent = teach.steps === 1 ? "1 step" : teach.steps + " steps";
+    pill.querySelector(".tp-sub").textContent = teach.sub || "Do the task once. Each click becomes a step.";
+    pill.querySelector(".tp-done").disabled = teach.steps === 0;
+    if (teach.on && p.say) { pill.classList.remove("tick"); void pill.offsetWidth; pill.classList.add("tick"); }
+    document.body.classList.toggle("teaching", teach.on);
+    if (was !== teach.on) updateRegions();
+    else if (teach.on) updateRegions();
+  }
+  async function startTeach() {
+    if (teach.on) return;
+    if (guide) stopEverything();
+    clearAnswer(true);
+    const r = await postJSON("/api/skills/record/start", {});
+    if (!r || !r.id) { toast("Couldn't start teaching", "Is Oculiz still running?", "err"); return; }
+    await invoke("companion_teach", { on: true });
+    applyTeach({ on: true, steps: 0 });
+    emitAll("oc:teach", { on: true, steps: 0 });
+  }
+  async function endTeach(save) {
+    if (!teach.on) return;
+    await teach.busyPost; // the last click is still being read
+    await invoke("companion_teach", { on: false });
+    applyTeach({ on: false });
+    emitAll("oc:teach", { on: false });
+    if (!save) {
+      postJSON("/api/skills/record/cancel", {});
+      toast("Stopped teaching", "Nothing was saved.", "");
+      return;
+    }
+    toast("Learning your skill…", "Naming it and filing it under the right Expert.", "");
+    let r, data;
+    try {
+      r = await post("/api/skills/record/finish", { title: "" });
+      data = await r.json();
+    } catch (e) { data = null; }
+    if (!r || !r.ok || !data) {
+      toast("Couldn't save that skill", (data && data.detail) || "Try teaching it again.", "err");
+      return;
+    }
+    emitAll("oc:skills-changed", { id: data.id });
+    toast(`Learned: ${data.title}`, `${data.steps.length} steps · filed under ${data.expert_name}. Tap to see it in Oculiz.`, "ok",
+      () => { invoke("show_main_window"); emitAll("oc:open-skill", { id: data.id }); });
+  }
+  function teachClick(x, y) {
+    teach.busyPost = teach.busyPost.then(async () => {
+      const r = await postJSON("/api/skills/record/click", { x, y });
+      if (r && r.ok && !r.dup && !r.own) {
+        applyTeach({ on: true, steps: r.steps, say: r.say });
+        emitAll("oc:teach", { on: true, steps: r.steps, say: r.say });
+      }
+    }).catch(() => {});
+  }
+  els.teachPill.querySelector(".tp-done").addEventListener("click", (e) => { e.stopPropagation(); endTeach(true); });
+  els.teachPill.querySelector(".tp-cancel").addEventListener("click", (e) => { e.stopPropagation(); endTeach(false); });
+  // "Teach a skill" pressed in the app: the primary display's overlay starts it.
+  listen("oc:teach-request", () => { if (MON.primary) startTeach(); });
+  listen("oc:teach", (p) => { if (!!p.on !== teach.on || p.steps !== teach.steps) applyTeach(p || {}); });
+  // A skill run started from the app (Experts → Run with me / Do it for me).
+  listen("oc:skill-run", (p) => {
+    if (!forMe(p) || !p.id) return;
+    if (teach.on) return;
+    if (guide) { hideGuide(); guide = null; }
+    clearAnswer(true);
+    runTurn({ skill: p.id, auto: !!p.auto }, { status: p.auto ? "Running your skill…" : "Getting your skill ready…" });
+  });
+
+  listen("oc:escape", () => {
+    if (orb.open) setOrbOpen(false);
+    if (busy || turn) stopEverything();
+  });
+
+  let lastOutsideDown = 0;
+  let lastDownEvent = { x: NaN, y: NaN, at: 0 };
+  listen("oc:mouse-down", (p) => {
+    // The same click can arrive twice (window + webview targets): drop the echo.
+    const at = performance.now();
+    if (p.x === lastDownEvent.x && p.y === lastDownEvent.y && at - lastDownEvent.at < 40) return;
+    lastDownEvent = { x: p.x, y: p.y, at };
+    const [lx, ly] = toLocal(p.x, p.y);
+    const onThisDisplay = lx >= 0 && ly >= 0 && lx < vw() && ly < vh();
+    if (teach.on) {
+      // Teaching: each left click in another app is a step (the display it
+      // landed on records it); nothing is cleared or stopped meanwhile.
+      if (onThisDisplay && p.button === 0 && !inOurUI(lx, ly)) teachClick(p.x, p.y);
+      return;
+    }
+    if (onThisDisplay && inOurUI(lx, ly)) return;
+    if (!els.modelMenu.classList.contains("hidden")) hideModelMenu();
+    if (orb.open) setOrbOpen(false);
+    // Double-click anywhere outside Oculiz: stop and clear everything but the
+    // orb, so the mouse is entirely the user's again. (Not while guiding —
+    // the step may itself be a double-click.)
+    const now = performance.now();
+    const doubled = now - lastOutsideDown < 450;
+    lastOutsideDown = doubled ? 0 : now;
+    if (doubled && !guide && (busy || turn)) {
+      stopEverything();
+      return;
+    }
+    if (typeOpen) return;
+    if (away) return; // a click in another window or tab: the guide waits for them to come back
+    if (guide && guide.kind === "target" && turn && turn.ended) {
+      continueGuide({ x: p.x, y: p.y });
+      return;
+    }
+    if (turn && turn.ended && !guide && !els.bubble.classList.contains("pinned")) clearAnswer();
+  });
+  let scrollTimer = 0;
+  listen("oc:wheel", () => {
+    if (away) return;
+    if (guide && guide.kind === "target") {
+      // The page moved under the target: as soon as scrolling stops, look
+      // again and point at it in its new place.
+      clearInk(true);
+      guide.screen = null;
+      els.guideDoit.classList.add("hidden");
+      els.guideText.textContent = "Keep scrolling, I'll find it again…";
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => {
+        if (!guide) return;
+        hideGuide();
+        runTurn({ continue_guide: true, scrolled: true }, { status: phrase("looking") });
+      }, 750);
+      return;
+    }
+    if (turn && turn.ended && !els.bubble.classList.contains("pinned")) clearAnswer();
+  });
+  listen("oc:monitor", (p) => {
+    if (+p.index !== MON.index) return;
+    Object.assign(MON, { x: p.x, y: p.y, w: p.w, h: p.h, s: p.scale || MON.s, primary: !!p.primary });
+  });
+  listen("oc:settings", () => loadConfig());
+  listen("oc:hidden-to-tray", () => {
+    // The first time the window is closed, say Oculiz is still around.
+    let told = false;
+    try { told = localStorage.getItem("oc_tray_told") === "1"; } catch (e) { /* storage off */ }
+    if (told || !MON.primary) return;
+    try { localStorage.setItem("oc_tray_told", "1"); } catch (e) { /* storage off */ }
+    toast("Oculiz is still here", "Say “Hey Oculiz”, hold Ctrl+O or use the orb. Quit from the tray icon.", "ok");
+  });
+
+  // ------------------------------------------------------------ config
+  async function loadConfig() {
+    try {
+      const r = await fetch("/api/companion/config");
+      const c = await r.json();
+      cfg.cursorStyle = c.cursor_style === "animated" || !c.cursor_style ? "animated" : "static";
+      cfg.enabled = c.enabled !== false;
+      cfg.conversation = c.conversation !== false;
+      if (c.orb) cfg.orb = c.orb;
+      // The shell stays inert (Ctrl+O passes through, no mouse hook) until
+      // the companion is set up and switched on.
+      invoke("companion_set_active", { active: !!cfg.enabled || present.on });
+      ["animated", "static"].forEach((s) => document.body.classList.toggle("cursor-" + s, s === cfg.cursorStyle));
+      refreshBuddyVisibility();
+      placeOrb();
+    } catch (e) { /* backend restarting */ }
+  }
+  loadConfig();
+  refreshModelLabel();
+  setInterval(loadConfig, 60000);
+  // Settings changed in the app: apply right away (cursor style, orb, hover/click, position).
+  listen("oc:settings", () => { loadConfig(); refreshModelLabel(); });
+
+  // Background jobs report in through the primary display's toasts.
+  if (MON.primary) {
+    const connect = () => {
+      let es;
+      try { es = new EventSource("/api/agents/stream"); } catch (e) { return; }
+      es.onmessage = (m) => {
+        try {
+          const ev = JSON.parse(m.data);
+          if (ev.type === "job_done") toast(ev.title || "Job finished", "Done — click to see the result", "ok", () => invoke("show_main_window", {}).then(() => fetch("/api/agents/focus/" + ev.id, { method: "POST" })));
+          else if (ev.type === "job_failed") toast(ev.title || "Job stopped", ev.message || "It couldn't finish", "warn", () => invoke("show_main_window", {}));
+          else if (ev.type === "job_needs_you") toast(ev.title || "A job needs you", ev.message || "It has a question", "warn", () => invoke("show_main_window", {}).then(() => fetch("/api/agents/focus/" + ev.id, { method: "POST" })));
+        } catch (e) { /* ignore */ }
+      };
+      es.onerror = () => { es.close(); setTimeout(connect, 5000); };
+    };
+    connect();
+  }
+
+  window.addEventListener("resize", () => { placeBubble(); placeGuide(); placeOrb(); });
+  invoke("companion_ready", { index: MON.index });
+
+  // First run: say hello once, on the main display.
+  if (MON.primary) {
+    setTimeout(async () => {
+      let seen = false;
+      try { seen = localStorage.getItem("oc_welcomed") === "1"; } catch (e) { /* storage off */ }
+      if (seen || !cfg.enabled) return;
+      let ai = null;
+      try { ai = (await (await fetch("/api/companion/config")).json()).ai; } catch (e) { return; }
+      try { localStorage.setItem("oc_welcomed", "1"); } catch (e) { /* storage off */ }
+      if (ai) {
+        toast("Hold Ctrl+O and ask me anything", "I'll look at your screen, answer out loud and point at things.", "ok");
+      } else {
+        toast("Hi, I'm Oculiz", "Connect an AI to wake me up — click here.", "",
+          () => invoke("show_main_window", {}));
+      }
+    }, 3500);
+  }
+
+  // Visual test hook (only with ?debug=1): replay a turn's events without the
+  // shell or a model, e.g. __oc.play([...events]).
+  if (qs.has("debug")) {
+    window.__oc = {
+      cursor(x, y) { cursor.x = x; cursor.y = y; cursor.inside = true; refreshBuddyVisibility(); orbHover(); kick(); },
+      orb: () => ({ ...orb }),
+      wake: (command) => onWake({ x: MON.x + cursor.x * MON.s, y: MON.y + cursor.y * MON.s, command: command || "" }),
+      play(events, gap) {
+        const t = newTurn(true);
+        setState("thinking");
+        showBubble({ say: phrase("thinking"), status: true });
+        events.forEach((ev, i) => setTimeout(() => turn === t && onEvent(t, ev), (gap || 250) * i));
+        return t;
+      },
+      state: () => ({ buddy: { ...buddy }, guide, busy, turn: turn && { ended: turn.ended, drawn: turn.drawn.length } }),
+      mouseDown(x, y) { T || continueGuide({ x, y }); },
+      present(on) { if (on) startPresent(); else stopPresent(true); },
+      dock(d) { present.dock = d; els.presentChip.dataset.dock = d; placeBubble(); },
+    };
+  }
+})();

@@ -23,19 +23,35 @@ See cloud/README.md for environment variables and real deployment notes.
 
 from __future__ import annotations
 
+import os
+
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
-from . import billing, config, db, oauth, proxy
+from . import ai, billing, config, db, oauth, proxy, waitlist
 from .auth import ProIdentity, require_pro_token
 
 app = FastAPI(title="Oculiz Cloud")
+
+# The marketing site (oculiz.com) calls /waitlist/* straight from the browser.
+# Only those origins get CORS; the desktop app talks to this service server-side
+# and needs none. Comma-separated, e.g. OCULIZ_SITE_ORIGINS=https://oculiz.com,https://www.oculiz.com
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in os.environ.get("OCULIZ_SITE_ORIGINS", "https://oculiz.com,https://www.oculiz.com").split(",") if o.strip()],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
+app.include_router(waitlist.router)
 
 
 @app.on_event("startup")
 def _startup() -> None:
     db.init()
+    ai.init()
+    waitlist.init()
 
 
 @app.get("/healthz")
@@ -44,6 +60,7 @@ def healthz() -> dict:
         "ok": True,
         "billing_configured": config.billing_configured(),
         "proxy_configured": config.proxy_configured(),
+        "free_ai": {"daily_asks": ai.FREE_DAILY_ASKS, "models": ai.FREE_MODELS},
     }
 
 
@@ -205,3 +222,140 @@ async def oauth_refresh(provider_id: str, body: dict) -> dict:
         return await oauth.refresh_app_token(provider_id, refresh_token)
     except (oauth.OAuthNotManaged, oauth.OAuthMediationError) as e:
         raise HTTPException(400, str(e))
+
+
+# --- Oculiz AI (built-in model; free daily allowance, or Pro) -------------------
+
+from fastapi import Header  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
+
+
+def _ai_error(e: "ai.AIError") -> JSONResponse:
+    # OpenAI-style error body, so OpenAI-compatible clients surface the message.
+    return JSONResponse({"error": {"message": e.message, "code": e.code, "type": e.code}}, status_code=e.status_code)
+
+
+class AISignInResolve(BaseModel):
+    ref: str
+
+
+@app.post("/ai/signin/resolve")
+def ai_signin_resolve(body: AISignInResolve) -> dict:
+    """After the managed Google sign-in (/oauth/auth/google/start ... callback),
+    the desktop hands over the one-time ref; we read the verified email
+    server-side and issue this device's Oculiz AI token."""
+    try:
+        result = oauth.resolve(body.ref)
+    except oauth.OAuthMediationError as e:
+        raise HTTPException(400, str(e))
+    identity = (result or {}).get("identity") or {}
+    try:
+        return ai.sign_in(identity.get("email") or "")
+    except ai.AIError as e:
+        raise HTTPException(e.status_code, e.message)
+
+
+@app.get("/ai/status")
+def ai_status(authorization: str | None = Header(None)):
+    try:
+        return ai.status(ai.identify(authorization))
+    except ai.AIError as e:
+        return _ai_error(e)
+
+
+@app.get("/ai/v1/models")
+def ai_models() -> dict:
+    return {"object": "list", "data": [{"id": "oculiz-ai", "object": "model", "owned_by": "oculiz"}]}
+
+
+@app.post("/ai/v1/chat/completions")
+async def ai_chat(request: Request, authorization: str | None = Header(None),
+                  x_oculiz_kind: str | None = Header(None)):
+    try:
+        identity = ai.identify(authorization)
+        body = await request.json()
+        mode, result = await ai.chat_completions(identity, body, x_oculiz_kind or "ask")
+    except ai.AIError as e:
+        return _ai_error(e)
+    if mode == "json":
+        return result
+    return StreamingResponse(result, media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+
+
+# --- Connected apps (Composio, through Oculiz's key) ------------------------------
+# The desktop's "Connect Apps" in production: each signed-in user connects their
+# own Gmail/Slack/Notion/...; the Composio key never leaves this server.
+
+from . import apps  # noqa: E402
+
+
+def _apps_identity(authorization: str | None) -> str:
+    try:
+        return ai.identify(authorization).account_id
+    except ai.AIError as e:
+        raise HTTPException(e.status_code, e.message)
+
+
+def _apps_fail(e: Exception) -> HTTPException:
+    status = getattr(e, "status", 502) or 502
+    return HTTPException(status if 400 <= status < 600 else 502, str(e))
+
+
+class AppsConnectRequest(BaseModel):
+    toolkit: str
+    callback_url: str | None = None
+
+
+class AppsSearchRequest(BaseModel):
+    use_case: str
+
+
+class AppsRunRequest(BaseModel):
+    tool_slug: str
+    arguments: dict = {}
+
+
+@app.get("/apps/v1/apps")
+async def apps_list(slugs: str = "", search: str = "", authorization: str | None = Header(None)) -> dict:
+    account = _apps_identity(authorization)
+    try:
+        return {"apps": await apps.list_apps(account, slugs, search)}
+    except (apps.AppsError, apps.ComposioError) as e:
+        raise _apps_fail(e)
+
+
+@app.post("/apps/v1/connect")
+async def apps_connect(body: AppsConnectRequest, authorization: str | None = Header(None)) -> dict:
+    account = _apps_identity(authorization)
+    try:
+        return await apps.connect(account, body.toolkit, body.callback_url)
+    except (apps.AppsError, apps.ComposioError) as e:
+        raise _apps_fail(e)
+
+
+@app.delete("/apps/v1/connections/{connected_account_id}")
+async def apps_disconnect(connected_account_id: str, authorization: str | None = Header(None)) -> dict:
+    account = _apps_identity(authorization)
+    try:
+        await apps.disconnect(account, connected_account_id)
+    except (apps.AppsError, apps.ComposioError) as e:
+        raise _apps_fail(e)
+    return {"ok": True}
+
+
+@app.post("/apps/v1/actions/search")
+async def apps_search_actions(body: AppsSearchRequest, authorization: str | None = Header(None)) -> dict:
+    account = _apps_identity(authorization)
+    try:
+        return await apps.search_actions(account, body.use_case)
+    except (apps.AppsError, apps.ComposioError) as e:
+        raise _apps_fail(e)
+
+
+@app.post("/apps/v1/actions/run")
+async def apps_run_action(body: AppsRunRequest, authorization: str | None = Header(None)) -> dict:
+    account = _apps_identity(authorization)
+    try:
+        return await apps.run_action(account, body.tool_slug, body.arguments)
+    except (apps.AppsError, apps.ComposioError) as e:
+        raise _apps_fail(e)

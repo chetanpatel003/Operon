@@ -25,6 +25,7 @@ import threading
 from typing import Literal
 
 from .. import settings as app_settings
+from . import natural
 
 _Item = tuple[Literal["speak"], str] | tuple[Literal["set_voice"], str] | tuple[Literal["set_rate"], int]
 
@@ -37,6 +38,8 @@ _lock = threading.Lock()
 # stop it — engine.stop() is safe to call from off the worker thread.
 _active_engine = None
 _active_lock = threading.Lock()
+# Stops the natural voice mid-sentence (see interrupt()).
+_natural_stop = threading.Event()
 
 _SENTENCE_END = re.compile(r"[.!?\n]")
 
@@ -183,6 +186,13 @@ def _worker() -> None:
             _queue.task_done()
             continue
         try:
+            if natural.enabled():
+                try:
+                    _natural_stop.clear()
+                    natural.play(value, _natural_stop)
+                    continue
+                except Exception as e:  # fall back to the Windows voice below
+                    print(f"[tts] natural voice failed: {e!r}", file=sys.stderr)
             if have_com:
                 pythoncom.CoInitialize()
             try:
@@ -319,6 +329,7 @@ def interrupt() -> None:
     manage for the object it owns.
     """
     stop_pending()
+    _natural_stop.set()
     if _IS_MAC:
         with _active_lock:
             proc = _active_proc

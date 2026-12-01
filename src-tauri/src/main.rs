@@ -5,14 +5,18 @@
 // sidecar) and the static frontend/ page. This Rust code:
 //   1. Spawns oculiz-backend as a child process on a known local port.
 //   2. Waits for it to come up, then opens a window pointed at it.
-//   3. Registers a global hotkey (Ctrl+Shift+O) that brings the window to
-//      the front and tells the frontend to start a push-to-talk voice
-//      turn — no wake word, no background listening; this only fires on
-//      an explicit key press (Engineering Spec Decision 03 / PRD 11.4).
+//   3. Runs the on-screen companion (companion.rs) and keeps Oculiz alive
+//      in the system tray when the window is closed, so "Hey Oculiz" (a
+//      local wake word the backend listens for, switchable in Settings),
+//      Ctrl+O and the floating orb keep working; optionally starts with
+//      Windows (--background starts it straight into the tray).
 // Per the Engineering Spec (Section 7.3): "Tauri (Rust) spawns the Python
 // backend as a child process on startup."
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod companion;
 
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
@@ -21,8 +25,6 @@ use std::time::Duration;
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-use tauri_plugin_shell::process::{CommandChild, CommandEvent};
-use tauri_plugin_shell::ShellExt;
 
 const BACKEND_URL: &str = "http://127.0.0.1:7842";
 const BACKEND_ADDR: &str = "127.0.0.1:7842";
@@ -50,7 +52,24 @@ const QUICKPANEL_SIZE: (f64, f64) = (420.0, 360.0);
 // every fresh install (nothing saved yet, so this is what's actually
 // registered), which used to take the whole process down at startup via
 // the .expect() that assumed the default always parses.
+// Windows: hold it to talk to the on-screen companion, tap it for the quick
+// panel (companion.rs reads it through a keyboard hook, not RegisterHotKey).
+#[cfg(windows)]
+const DEFAULT_HOTKEY: &str = "Ctrl+KeyO";
+#[cfg(not(windows))]
 const DEFAULT_HOTKEY: &str = "Ctrl+Shift+KeyO";
+
+fn backend_url() -> &'static str {
+    BACKEND_URL
+}
+
+/// Dev only: OCULIZ_EXTERNAL_BACKEND=1 uses a backend you already started
+/// from source (`python -m uvicorn backend.main:app --port 7842`) instead of
+/// spawning the frozen sidecar, and skips the single-instance check that
+/// would otherwise see that backend's port and exit.
+fn external_backend() -> bool {
+    std::env::var("OCULIZ_EXTERNAL_BACKEND").map(|v| v == "1").unwrap_or(false)
+}
 
 static LOG_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 static DATA_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
@@ -69,7 +88,7 @@ static CURRENT_HOTKEY_STR: OnceLock<std::sync::Mutex<String>> = OnceLock::new();
 // backend keeps the port bound. A later launch then finds the port taken,
 // assumes an existing instance, and tries to focus its (already-destroyed)
 // window — doing nothing visible. See the CloseRequested handler below.
-static SIDECAR_CHILD: OnceLock<std::sync::Mutex<Option<CommandChild>>> = OnceLock::new();
+static SIDECAR_CHILD: OnceLock<std::sync::Mutex<Option<std::process::Child>>> = OnceLock::new();
 
 /// The main window's geometry from just before it shrank into the floating
 /// widget, so leaving widget mode puts it back where the user had it —
@@ -127,6 +146,94 @@ fn write_saved_hotkey(binding: &str) -> Result<(), String> {
     let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(path.parent().unwrap_or(&path)).ok();
     std::fs::write(&path, text).map_err(|e| e.to_string())
+}
+
+fn read_setting_bool(key: &str, default: bool) -> bool {
+    settings_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get(key).and_then(|b| b.as_bool()))
+        .unwrap_or(default)
+}
+
+/// Start with Windows: a per-user Run entry that launches Oculiz straight
+/// into the tray. Rewritten on every launch so it follows the app if it moves.
+#[cfg(windows)]
+fn apply_autostart(enabled: bool) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    let status = if enabled {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let value = format!("\"{}\" --background", exe.display());
+        std::process::Command::new("reg")
+            .args(["add", RUN_KEY, "/v", "Oculiz", "/t", "REG_SZ", "/d", &value, "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+    } else {
+        std::process::Command::new("reg")
+            .args(["delete", RUN_KEY, "/v", "Oculiz", "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+    };
+    status.map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool) -> Result<(), String> {
+    log_line(&format!("set_autostart({enabled})"));
+    #[cfg(windows)]
+    {
+        if cfg!(debug_assertions) || external_backend() {
+            return Ok(()); // never register a dev build to start with Windows
+        }
+        return apply_autostart(enabled);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        Ok(())
+    }
+}
+
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let open = MenuItem::with_id(app, "open", "Open Oculiz", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Oculiz", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &sep, &quit])?;
+    let mut builder = TrayIconBuilder::with_id("oculiz")
+        .tooltip("Oculiz \u{2014} say \u{201c}Hey Oculiz\u{201d} or hold Ctrl+O")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => show_main(app),
+            "quit" => {
+                stop_sidecar();
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
 }
 
 /// Maps a single token to a `Code` variant using the exact same spelling as
@@ -233,6 +340,25 @@ fn set_quickpanel_visible(app: tauri::AppHandle, visible: bool) -> Result<(), St
 /// invoke("set_global_hotkey", {binding: "Ctrl+Shift+KeyO"}).
 #[tauri::command]
 fn set_global_hotkey(app: tauri::AppHandle, binding: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        // Windows: the keyboard hook owns this key (hold = talk, tap = panel).
+        let _ = &app;
+        let chord = companion::parse_chord(&binding)?;
+        companion::set_talk_chord(chord);
+        write_saved_hotkey(&binding)?;
+        *CURRENT_HOTKEY_STR
+            .get_or_init(|| std::sync::Mutex::new(String::new()))
+            .lock()
+            .map_err(|_| "hotkey lock poisoned".to_string())? = binding;
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    set_global_hotkey_registered(app, binding)
+}
+
+#[cfg(not(windows))]
+fn set_global_hotkey_registered(app: tauri::AppHandle, binding: String) -> Result<(), String> {
     let new_shortcut = parse_shortcut(&binding)?;
     let gs = app.global_shortcut();
     let lock = CURRENT_HOTKEY.get_or_init(|| std::sync::Mutex::new(None));
@@ -262,6 +388,97 @@ fn get_global_hotkey() -> String {
         .unwrap_or_else(|_| DEFAULT_HOTKEY.to_string())
 }
 
+// ---- On-screen companion (Windows; no-ops elsewhere) ----------------------
+
+/// The companion page's clickable controls (CSS px within its window), so
+/// the otherwise click-through overlay accepts clicks only over them.
+#[tauri::command]
+fn companion_regions(window: tauri::WebviewWindow, rects: Vec<[f64; 4]>) {
+    #[cfg(windows)]
+    companion::set_regions(&window, rects);
+    #[cfg(not(windows))]
+    let _ = (window, rects);
+}
+
+/// While the companion has something on screen: Esc stops it, and clicks
+/// and scrolls are reported (to advance a guided step / clear an answer).
+#[tauri::command]
+fn companion_busy(busy: bool) {
+    #[cfg(windows)]
+    companion::set_busy(busy);
+    #[cfg(not(windows))]
+    let _ = busy;
+}
+
+/// Teaching a skill: report clicks (never swallowing keys) until it ends.
+#[tauri::command]
+fn companion_teach(on: bool) {
+    #[cfg(windows)]
+    companion::set_teaching(on);
+    #[cfg(not(windows))]
+    let _ = on;
+}
+
+/// "Do it for me" in a guided step: click the highlighted control.
+#[tauri::command]
+fn companion_click(x: i32, y: i32) {
+    #[cfg(windows)]
+    companion::click_at(x, y);
+    #[cfg(not(windows))]
+    let _ = (x, y);
+}
+
+/// The companion is on (set up and enabled) or off: off = inert shell.
+#[tauri::command]
+fn companion_set_active(active: bool) {
+    #[cfg(windows)]
+    companion::set_active(active);
+    #[cfg(not(windows))]
+    let _ = active;
+}
+
+/// Give (or take back) keyboard focus for the companion's type box.
+#[tauri::command]
+fn companion_focus(window: tauri::WebviewWindow, focus: bool) {
+    #[cfg(windows)]
+    companion::set_focus(&window, focus);
+    #[cfg(not(windows))]
+    let _ = (window, focus);
+}
+
+/// Hide the overlays from screen capture while Oculiz takes its own
+/// screenshot (they're visible to the user's screenshots otherwise).
+#[tauri::command]
+fn companion_capture_hidden(hidden: bool) {
+    #[cfg(windows)]
+    companion::set_capture_hidden(hidden);
+    #[cfg(not(windows))]
+    let _ = hidden;
+}
+
+/// Type dictated text into the app the user is in.
+#[tauri::command]
+async fn paste_text(text: String) -> Result<(), String> {
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(move || companion::paste(text))
+        .await
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+        Err("dictation typing isn't available on this platform yet".into())
+    }
+}
+
+#[tauri::command]
+fn companion_ready(window: tauri::WebviewWindow, index: usize) {
+    let _ = index;
+    #[cfg(windows)]
+    companion::ready(&window);
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
 /// Brings the main window to the front — used by the quick panel's
 /// "Open Oculiz" button, called from a different window than "main" itself
 /// (unlike set_float_mode/resize_widget, which act on whichever window
@@ -273,6 +490,91 @@ fn show_main_window(app: tauri::AppHandle) -> Result<(), String> {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const u32, size: u32) -> i32;
+}
+
+/// The window's title bar in Oculiz's own colours (Windows 11): it blends
+/// into the app instead of a grey system strip, and follows dark/light.
+fn paint_titlebar(window: &tauri::WebviewWindow, dark: bool) {
+    // The same logo, in the theme's material: glowing on dark, graphite on light.
+    let icon_bytes: &[u8] = if dark { include_bytes!("../icons/window-dark.png") } else { include_bytes!("../icons/window-light.png") };
+    if let Ok(img) = tauri::image::Image::from_bytes(icon_bytes) {
+        let _ = window.set_icon(img);
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(h) = window.hwnd() {
+            let hwnd = h.0 as isize;
+            // COLORREF is 0x00BBGGRR.
+            let rgb = |r: u32, g: u32, b: u32| -> u32 { r | (g << 8) | (b << 16) };
+            let immersive: u32 = if dark { 1 } else { 0 };
+            let caption = if dark { rgb(0x05, 0x07, 0x0a) } else { rgb(0xF5, 0xF8, 0xF6) };
+            let text = if dark { rgb(0x86, 0x95, 0x90) } else { rgb(0x5A, 0x6A, 0x65) };
+            let border = if dark { rgb(0x12, 0x18, 0x17) } else { rgb(0xDC, 0xE5, 0xE1) };
+            unsafe {
+                DwmSetWindowAttribute(hwnd, 20, &immersive, 4);
+                DwmSetWindowAttribute(hwnd, 35, &caption, 4);
+                DwmSetWindowAttribute(hwnd, 36, &text, 4);
+                DwmSetWindowAttribute(hwnd, 34, &border, 4);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, dark);
+    }
+}
+
+/// Whether Oculiz starts dark: the saved appearance, or Windows' own app
+/// theme when it's set to follow the system.
+fn starts_dark() -> bool {
+    let pref = settings_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("theme").and_then(|b| b.as_str().map(String::from)))
+        .unwrap_or_else(|| "dark".into());
+    match pref.as_str() {
+        "light" => false,
+        "system" => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let out = std::process::Command::new("reg")
+                    .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "/v", "AppsUseLightTheme"])
+                    .creation_flags(0x08000000)
+                    .output();
+                match out {
+                    Ok(o) => !String::from_utf8_lossy(&o.stdout).contains("0x1"),
+                    Err(_) => true,
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                true
+            }
+        }
+        _ => true,
+    }
+}
+
+#[tauri::command]
+fn set_titlebar(window: tauri::WebviewWindow, dark: bool) {
+    paint_titlebar(&window, dark);
+}
+
+/// Hides the main window (it keeps running in the tray) — used when the user
+/// starts presenting their screen to the companion from the chat composer.
+#[tauri::command]
+fn hide_main_window(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
     }
     Ok(())
 }
@@ -518,8 +820,27 @@ fn main() {
     // crash / show a dead window. Detect an already-running instance by the
     // port being live, bring its window to the front, and exit — instead of
     // starting a doomed second one.
+    // An OS lock first: instant, even while the first copy is still starting
+    // (its backend loads speech models before it opens its port).
+    #[cfg(windows)]
+    if !external_backend() {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn CreateMutexW(attrs: *const u8, initial_owner: i32, name: *const u16) -> isize;
+            fn GetLastError() -> u32;
+        }
+        let name: Vec<u16> = "OculizDesktopSingleInstance".encode_utf16().chain(std::iter::once(0)).collect();
+        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        const ERROR_ALREADY_EXISTS: u32 = 183;
+        if handle != 0 && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            focus_existing_window();
+            return;
+        }
+        // Held (never closed) for the life of this process.
+        std::mem::forget(handle);
+    }
     if let Ok(addr) = BACKEND_ADDR.parse::<SocketAddr>() {
-        if TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok() {
+        if !external_backend() && TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok() {
             #[cfg(windows)]
             focus_existing_window();
             return;
@@ -529,13 +850,25 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![
+            set_titlebar,
             set_float_mode,
             set_overlay_visible,
             resize_widget,
             set_quickpanel_visible,
             set_global_hotkey,
             get_global_hotkey,
-            show_main_window
+            show_main_window,
+            hide_main_window,
+            companion_regions,
+            companion_busy,
+            companion_set_active,
+            companion_click,
+            companion_teach,
+            companion_focus,
+            paste_text,
+            companion_ready,
+            companion_capture_hidden,
+            set_autostart
         ])
         .setup(|app| {
             let resource_dir = app.path().resource_dir().expect("no resource dir");
@@ -547,35 +880,46 @@ fn main() {
 
             let frontend_dir = resource_dir.join("frontend");
 
-            let sidecar_command = app
-                .shell()
-                .sidecar("oculiz-backend")
-                .expect("failed to locate oculiz-backend sidecar")
-                .env("OCULIZ_FRONTEND_DIR", frontend_dir.to_string_lossy().to_string())
-                .env("OCULIZ_DATA_DIR", data_dir.to_string_lossy().to_string());
-
-            let (mut rx, child) = sidecar_command
-                .spawn()
-                .expect("failed to spawn oculiz-backend");
-            SIDECAR_CHILD
-                .get_or_init(|| std::sync::Mutex::new(None))
-                .lock()
-                .unwrap()
-                .replace(child);
-
-            tauri::async_runtime::spawn(async move {
-                while let Some(event) = rx.recv().await {
-                    match event {
-                        CommandEvent::Stdout(line) => {
-                            println!("[backend] {}", String::from_utf8_lossy(&line));
-                        }
-                        CommandEvent::Stderr(line) => {
-                            eprintln!("[backend] {}", String::from_utf8_lossy(&line));
-                        }
-                        _ => {}
+            if external_backend() {
+                log_line("  OCULIZ_EXTERNAL_BACKEND=1: using the backend already running on 7842");
+            } else {
+                // The backend ships as a folder (backend-bin/): starting it is
+                // instant, where a single-file build unpacked ~170 MB first.
+                // Versions before 0.10.7 shipped the backend as one big exe
+                // beside oculiz.exe; it's unused now, so tidy it away.
+                if resource_dir.join("backend-bin").is_dir() {
+                    let old = resource_dir.join(if cfg!(windows) { "oculiz-backend.exe" } else { "oculiz-backend" });
+                    if old.is_file() && std::fs::remove_file(&old).is_ok() {
+                        log_line("  removed the old single-file backend");
                     }
                 }
-            });
+                let exe = resource_dir
+                    .join("backend-bin")
+                    .join(if cfg!(windows) { "oculiz-backend.exe" } else { "oculiz-backend" });
+                let mut cmd = std::process::Command::new(&exe);
+                cmd.current_dir(exe.parent().unwrap_or(&resource_dir))
+                    .env("OCULIZ_FRONTEND_DIR", frontend_dir.to_string_lossy().to_string())
+                    .env("OCULIZ_DATA_DIR", data_dir.to_string_lossy().to_string())
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+                }
+                match cmd.spawn() {
+                    Ok(child) => {
+                        log_line(&format!("  backend started (pid {})", child.id()));
+                        SIDECAR_CHILD
+                            .get_or_init(|| std::sync::Mutex::new(None))
+                            .lock()
+                            .unwrap()
+                            .replace(child);
+                    }
+                    Err(e) => log_line(&format!("  ERROR: couldn't start the backend at {}: {}", exe.display(), e)),
+                }
+            }
 
             // Block (main setup thread) until the backend's port accepts
             // connections, so the window doesn't flash a connection-refused
@@ -608,11 +952,27 @@ fn main() {
             // purpose — set_float_mode()/resize_widget() only ever call
             // set_size(), so the constraint from here must already be small
             // enough for every size they reach or the OS refuses the resize.
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(main_url.parse().unwrap()))
+            // Started with Windows (--background): straight into the tray.
+            let start_hidden = std::env::args().any(|a| a == "--background");
+            let dark = starts_dark();
+            let main_window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(main_url.parse().unwrap()))
                 .title("Oculiz")
                 .inner_size(NORMAL_SIZE.0, NORMAL_SIZE.1)
                 .min_inner_size(WIDGET_SIZE.0, WIDGET_SIZE.1)
+                .background_color(if dark { tauri::window::Color(5, 7, 10, 255) } else { tauri::window::Color(245, 248, 246, 255) })
+                .visible(!start_hidden)
                 .build()?;
+            paint_titlebar(&main_window, dark);
+
+            if let Err(e) = build_tray(app) {
+                log_line(&format!("WARNING: tray icon failed: {e}"));
+            }
+            #[cfg(windows)]
+            if !cfg!(debug_assertions) && !external_backend() {
+                if let Err(e) = apply_autostart(read_setting_bool("start_at_login", true)) {
+                    log_line(&format!("WARNING: start-with-Windows not updated: {e}"));
+                }
+            }
 
             // Ambient top-of-screen status bar (hidden until float mode is
             // turned on from the frontend). Undecorated, transparent, and
@@ -696,6 +1056,23 @@ fn main() {
                     DEFAULT_HOTKEY.to_string(),
                 ),
             };
+            // Windows: the on-screen companion. Its keyboard hook owns the
+            // binding (hold = talk, tap = quick panel), so nothing is
+            // registered with the global-shortcut plugin there.
+            #[cfg(windows)]
+            {
+                companion::start(app.handle(), &saved_hotkey);
+                CURRENT_HOTKEY_STR
+                    .get_or_init(|| std::sync::Mutex::new(String::new()))
+                    .lock()
+                    .unwrap()
+                    .clone_from(&saved_hotkey);
+                let _ = &initial_shortcut;
+                log_line("=== setup() complete ===");
+                return Ok(());
+            }
+
+            #[allow(unreachable_code)]
             app.handle().plugin(
                 tauri_plugin_global_shortcut::Builder::new()
                     .with_handler(move |app, _shortcut, event| {
@@ -748,13 +1125,26 @@ fn main() {
             // (and the backend sidecar it spawned) would otherwise linger
             // forever, silently blocking the next launch. Force a real exit,
             // and take the sidecar down with it instead of orphaning it.
+            //
+            // Unless "Keep Oculiz running when I close the window" is on (the
+            // default): then the window just hides and Oculiz stays in the
+            // tray, so "Hey Oculiz", Ctrl+O and the orb keep working.
             tauri::RunEvent::WindowEvent {
                 label,
-                event: tauri::WindowEvent::CloseRequested { .. },
+                event: tauri::WindowEvent::CloseRequested { api, .. },
                 ..
             } if label == "main" => {
-                stop_sidecar();
-                app_handle.exit(0);
+                if read_setting_bool("run_in_background", true) {
+                    api.prevent_close();
+                    if let Some(w) = app_handle.get_webview_window("main") {
+                        let _ = w.hide();
+                    }
+                    let _ = tauri::Emitter::emit(app_handle, "oc:hidden-to-tray", serde_json::json!({}));
+                    log_line("main window closed: still running in the tray");
+                } else {
+                    stop_sidecar();
+                    app_handle.exit(0);
+                }
             }
             // Cmd+Q on macOS (and any other app-level quit) never goes
             // through the window's close button, so it never hit the arm
@@ -775,7 +1165,9 @@ fn stop_sidecar() {
         .unwrap()
         .take()
     {
+        let mut child = child;
         let _ = child.kill();
+        let _ = child.wait();
     }
     // PyInstaller's --onefile bootloader (the direct child .kill() above
     // reaches) unpacks itself and then execs the REAL Python process as its

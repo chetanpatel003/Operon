@@ -4,7 +4,15 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Oculiz</title>
-<link rel="stylesheet" href="style.css?v=23" />
+<link rel="stylesheet" href="style.css?v=25" />
+<link rel="stylesheet" href="extras.css?v=4" />
+<link rel="stylesheet" href="connect.css?v=3" />
+<link rel="stylesheet" href="apps.css?v=5" />
+<link rel="stylesheet" href="hub.css?v=13" />
+<link rel="stylesheet" href="onboarding.css?v=3" />
+<link rel="stylesheet" href="crisp.css?v=3" />
+<link rel="stylesheet" href="theme.css?v=6" />
+<script src="theme.js?v=2"></script>
 </head>
 <body>
   <div id="app">
@@ -13,7 +21,7 @@
       <!-- LIVE view: while actively sharing the screen and listening -->
       <div class="widget-live-view" id="widgetLiveView">
         <div class="widget-row widget-row-main">
-          <span class="widget-ring"><img src="assets/logo-ring.png" alt="" /></span>
+          <span class="widget-ring"><img src="assets/logo-ring-t.png" alt="" /></span>
           <span class="widget-title">Oculiz</span>
           <span class="widget-live"><span class="dot"></span>Live</span>
           <span class="widget-wave"><span></span><span></span><span></span><span></span><span></span></span>
@@ -30,7 +38,7 @@
       <!-- REVIEW view: after 'Stop sharing' — the exchange + the shared screen -->
       <div class="widget-review-view" id="widgetReviewView">
         <div class="widget-row widget-row-main">
-          <span class="widget-ring"><img src="assets/logo-ring.png" alt="" /></span>
+          <span class="widget-ring"><img src="assets/logo-ring-t.png" alt="" /></span>
           <span class="widget-title">Oculiz</span>
           <button id="widgetExit" class="widget-x" title="Back to Oculiz" aria-label="Back to Oculiz">
             <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
@@ -47,17 +55,21 @@
       </div>
     </div>
 
-    <header class="titlebar">
+    <header class="titlebar" hidden aria-hidden="true">
       <div class="titlebar-actions">
         <button id="sidebarBtn" class="icon-btn" title="Chat history" aria-label="Chat history">
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
         </button>
       </div>
       <button id="brandHome" class="brand" title="Go to Oculiz home">
-        <span class="brand-mark"><img src="assets/logo-ring.png" alt="" class="brand-ring-img" /></span>
+        <span class="brand-mark"><img src="assets/logo-ring-t.png" alt="" class="brand-ring-img" /></span>
         <img src="assets/wordmark.png" alt="Oculiz" class="name-wordmark-img" />
       </button>
       <div class="titlebar-actions">
+        <button id="jobsBtn" class="icon-btn jobs-btn" title="Background jobs" aria-label="Background jobs">
+          <svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18"/></svg>
+          <span class="jobs-badge" id="jobsBadge" hidden></span>
+        </button>
         <button id="activityBtn" class="icon-btn" title="Routing activity" aria-label="Routing activity">
           <svg viewBox="0 0 24 24"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg>
         </button>
@@ -67,28 +79,76 @@
       </div>
     </header>
 
+<div class="shell">
+      <button type="button" class="side-reopen" id="sideReopen" title="Show sidebar" aria-label="Show sidebar">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+      </button>
+      <aside id="hubSidebar" class="hub-sidebar" aria-label="Oculiz navigation">
+        <div class="side-head">
+          <button type="button" class="side-brand" id="sideBrand" title="Oculiz home">
+            <span class="omark sm side-ring" aria-hidden="true"><img src="assets/logo-ring-t.png" alt="" class="om-ring" draggable="false" /></span>
+            <img src="assets/wordmark.png" alt="Oculiz" class="side-word" />
+          </button>
+          <button type="button" class="side-icon" id="sideSearch" title="Search chats (Ctrl+K)" aria-label="Search chats">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          </button>
+          <button type="button" class="side-icon" id="sideCollapse" title="Hide sidebar" aria-label="Hide sidebar">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+          </button>
+        </div>
+        <nav class="hub-nav">
+        <button type="button" class="hub-nav-item" data-go="chat"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>New chat</span></button>
+        <button type="button" class="hub-nav-item" data-go="image"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg><span>Image Studio</span></button>
+        <button type="button" class="hub-nav-item" data-go="video"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m22 8-6 4 6 4Z"/></svg><span>Video Studio</span></button>
+        <button type="button" class="hub-nav-item" data-go="slides"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span>Slides</span></button>
+        <button type="button" class="hub-nav-item" data-go="websites"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span>Websites</span></button>
+        <button type="button" class="hub-nav-item" data-go="experts"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>Experts</span></button>
+        <button type="button" class="hub-nav-item" data-go="automations"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2.5h6M19 5l1.5 1.5"/></svg><span>Automations</span></button>
+        <button type="button" class="hub-nav-item" data-go="projects"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span>Projects</span></button>
+        <button type="button" class="hub-nav-item" data-go="library"><svg viewBox="0 0 24 24"><path d="M4 4h4v16H4zM10 4h4v16h-4zM16 5l4 1-3 14-4-1z"/></svg><span>Library</span></button>
+        <button type="button" class="hub-nav-item" data-go="activity"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg><span>Activity</span><em class="nav-badge" id="navJobsBadge" hidden></em></button>
+        </nav>
+        <div class="hub-recent">
+          <div class="hub-section-label">Recent chats</div>
+          <div id="conversationList" class="conversation-list"></div>
+        </div>
+        <div class="hub-foot">
+          <div class="hub-usage" id="hubUsage"></div>
+          <button type="button" class="hub-user" id="hubUser"></button>
+        </div>
+      </aside>
+    <div class="search-back" id="searchBack" hidden>
+      <div class="search-box" role="dialog" aria-modal="true" aria-label="Search chats">
+        <div class="search-in"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="searchQ" type="search" placeholder="Search your chats…" autocomplete="off" spellcheck="false" />
+          <kbd>Esc</kbd></div>
+        <div class="search-results" id="searchResults"></div>
+      </div>
+    </div>
     <div class="views">
       <!-- CHAT VIEW -->
       <section id="chatView" class="view view-active">
         <div id="thread" class="thread">
           <div id="emptyState" class="empty-state">
-            <div class="empty-mark"><span class="brand-mark big"><img src="assets/logo-ring.png" alt="" class="brand-ring-img" /></span></div>
-            <img src="assets/wordmark.png" alt="Oculiz" class="empty-wordmark-img" />
-            <div class="empty-tagline wordmark">One Intelligence. Million Possibilities.</div>
+            <div class="empty-mark"><span class="omark big" aria-hidden="true"><img src="assets/logo-ring-t.png" alt="" class="om-ring" draggable="false" /></span></div>
             <h1>What would you like to get done?</h1>
-            <p class="muted">Describe the outcome. Oculiz picks the right connected AI tool and model.</p>
-            <div class="starter-chips" id="starterChips">
-              <button class="starter-chip">Explain what I'm looking at</button>
-              <button class="starter-chip">Research this company and its competitors</button>
-              <button class="starter-chip">Turn this into a concise client email</button>
-              <button class="starter-chip">Create a LinkedIn post from this</button>
-              <button class="starter-chip">Summarize this for an executive</button>
-              <button class="starter-chip">Help me understand this error</button>
-            </div>
+
           </div>
         </div>
 
         <div class="composer">
+          <div id="plusMenu" class="plus-menu" role="menu" hidden>
+            <button type="button" role="menuitem" data-plus="files">
+              <svg viewBox="0 0 24 24"><path d="m21.4 11.1-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg>
+              <span><b>Add images and files</b><small>From your computer</small></span></button>
+            <button type="button" role="menuitem" data-plus="library">
+              <svg viewBox="0 0 24 24"><path d="M4 4h4v16H4zM10 4h4v16h-4zM16 5l4 1-3 14-4-1z"/></svg>
+              <span><b>Add from Library</b><small>Files and images you've used before</small></span></button>
+            <button type="button" role="menuitem" data-plus="apps">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/></svg>
+              <span><b>Use your connected apps</b><small id="plusAppsSub">Gmail, Calendar, Slack, Notion…</small></span><em class="plus-pro" id="plusAppsPro" hidden>Pro</em></button>
+          </div>
+          <div id="plusPanel" class="plus-panel" hidden></div>
           <div class="collapsible" id="composerChiprow">
             <div class="collapsible-inner">
               <div class="composer-chiprow">
@@ -108,13 +168,14 @@
               <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
             </button>
             <textarea id="transcript" placeholder="What would you like to get done?" rows="1"></textarea>
-            <button id="tuneToggle" class="pill-icon-btn" title="Choose tool &amp; model" aria-label="Choose tool and model">
-              <svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+            <button id="tuneToggle" class="model-pill" title="Choose your AI" aria-label="Choose your AI" aria-haspopup="listbox">
+              <span class="mp-in"><img class="ml-logo oc-ring" src="assets/logo-ring-t.png" alt="" /><span class="ml-name">Auto</span></span>
+              <svg class="mp-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
             </button>
-            <button id="micBtn" class="pill-icon-btn" title="Start a conversation with Oculiz (Ctrl+Shift+O)" aria-label="Start conversation">
+            <button id="micBtn" class="pill-icon-btn" title="Start a conversation with Oculiz (or hold Ctrl+O anywhere)" aria-label="Start conversation">
               <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
             </button>
-            <button id="screenShareBtn" class="pill-icon-btn" title="Share your screen & talk to Oculiz (live)" aria-label="Share screen and talk live">
+            <button id="screenShareBtn" class="pill-icon-btn" title="Present your screen: Oculiz watches, listens and points as you talk" aria-label="Present your screen to Oculiz">
               <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M8.5 10l2.5 2.5L16 7"/></svg>
             </button>
             <button id="sendBtn" class="send-btn" title="Send" aria-label="Send">
@@ -143,6 +204,11 @@
             </div>
           </div>
         </div>
+        <div class="starter-chips home-suggest" id="starterChips">
+          <button class="starter-chip">Explain what I'm looking at</button>
+          <button class="starter-chip">Turn this into a concise client email</button>
+          <button class="starter-chip">Summarize this for an executive</button>
+        </div>
       </section>
 
       <!-- SETTINGS VIEW -->
@@ -159,6 +225,14 @@
               <svg viewBox="0 0 24 24"><path d="M20 21a8 8 0 1 0-16 0"/><circle cx="12" cy="7" r="4"/></svg>
               Account
             </button>
+            <button class="settings-nav-item" data-panel="appearance">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/></svg>
+              Appearance
+            </button>
+            <button class="settings-nav-item" data-panel="memory">
+              <svg viewBox="0 0 24 24"><path d="M9.5 3a3.5 3.5 0 0 0-3.4 4.3A3.5 3.5 0 0 0 4 13.5 3.5 3.5 0 0 0 7.5 20h.5V3.6A3.4 3.4 0 0 0 9.5 3ZM14.5 3a3.5 3.5 0 0 1 3.4 4.3 3.5 3.5 0 0 1 2.1 6.2A3.5 3.5 0 0 1 16.5 20H16V3.6A3.4 3.4 0 0 1 14.5 3Z"/></svg>
+              Memory
+            </button>
             <button class="settings-nav-item" data-panel="pro">
               <svg viewBox="0 0 24 24"><path d="M12 2l2.6 6.6L22 9l-5.6 4.8L18 22l-6-4-6 4 1.6-8.2L2 9l7.4-.4L12 2z"/></svg>
               Oculiz Pro
@@ -170,6 +244,10 @@
             <button class="settings-nav-item" data-panel="apps">
               <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
               Connect Apps
+            </button>
+            <button class="settings-nav-item" data-panel="companion">
+              <svg viewBox="0 0 24 24"><path d="M4 3l7 17 2.5-7.5L21 10z"/></svg>
+              Companion
             </button>
             <button class="settings-nav-item" data-panel="voice">
               <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
@@ -183,9 +261,9 @@
           <div class="settings-panels">
             <div class="settings-panel active" data-panel="account">
               <h3>Account</h3>
-              <p class="muted">Oculiz has no server of its own — this just identifies you on this PC. Local accounts
-                are hashed and stored here; Google/Apple sign-in only confirms who you are, nothing else.</p>
-              <div id="accountStatus"></div>
+              <p class="muted">Your Oculiz account unlocks the free Oculiz AI and one-click app connections.</p>
+              <div id="oculizAccount"></div>
+              <div id="accountStatus" hidden></div>
 
               <details id="authProviderAdvanced" class="settings-advanced" hidden>
                 <summary>Advanced: developer sign-in credentials</summary>
@@ -196,6 +274,21 @@
               </details>
             </div>
 
+            <div class="settings-panel" data-panel="appearance">
+              <h3>Appearance</h3>
+              <p class="muted">Choose how Oculiz looks. It applies everywhere: the app, the companion and the window itself.</p>
+              <div class="ap-choices" id="appearanceChoices" role="radiogroup" aria-label="Theme">
+                <button type="button" class="ap-choice" data-theme-choice="dark" role="radio"><span class="ap-mock dark"><i class="ap-side"><b></b><b></b><b></b></i><i class="ap-main"><b class="ap-h"></b><b class="ap-box"></b><b class="ap-btn"></b></i></span><span class="ap-label"><b>Dark</b><small>The classic Oculiz look</small></span></button>
+                <button type="button" class="ap-choice" data-theme-choice="light" role="radio"><span class="ap-mock light"><i class="ap-side"><b></b><b></b><b></b></i><i class="ap-main"><b class="ap-h"></b><b class="ap-box"></b><b class="ap-btn"></b></i></span><span class="ap-label"><b>Light</b><small>Bright, crisp white and green</small></span></button>
+                <button type="button" class="ap-choice" data-theme-choice="system" role="radio"><span class="ap-mock split"><span class="ap-mock dark"><i class="ap-side"><b></b><b></b><b></b></i><i class="ap-main"><b class="ap-h"></b><b class="ap-box"></b><b class="ap-btn"></b></i></span><span class="ap-mock light"><i class="ap-side"><b></b><b></b><b></b></i><i class="ap-main"><b class="ap-h"></b><b class="ap-box"></b><b class="ap-btn"></b></i></span></span><span class="ap-label"><b>System</b><small>Follows your Windows setting</small></span></button>
+              </div>
+            </div>
+            <div class="settings-panel" data-panel="memory">
+              <h3>Memory</h3>
+              <p class="muted">What Oculiz knows about you, so you don't have to repeat yourself. It's kept on this computer,
+                you can see every line, and you can remove anything. Tell it “remember that…” in any chat to add more.</p>
+              <div id="memoryPanel"></div>
+            </div>
             <div class="settings-panel" data-panel="pro">
               <h3>Oculiz Pro</h3>
               <p class="muted">The one feature that does talk to a real Oculiz server: your subscription unlocks
@@ -206,20 +299,94 @@
 
             <div class="settings-panel" data-panel="ai">
               <h3>Connect AI</h3>
-              <p class="muted">"Connecting" a tool means pasting in its API key — not signing into the
-                ChatGPT/Claude.ai/Gemini website, since those consumer apps don't expose a way for another app to act
-                on your behalf. Keys are stored in Windows Credential Manager on this PC only, and are never sent to
-                any Oculiz server — Oculiz has none.</p>
+              <p class="muted">Bring your own AI: pick it, paste its key, and Oculiz uses it for everything — talking,
+                seeing your screen, background jobs. Keys are checked before they're saved and stay on this PC.</p>
               <div id="providerList"></div>
             </div>
 
             <div class="settings-panel" data-panel="apps">
               <h3>Connect Apps</h3>
-              <p class="muted">Let Oculiz read and act on real apps — Gmail, Calendar, Excel, Slack, and more. Each
-                needs its own developer app registered with that service first (free, a few minutes) — the "Get
-                credentials" link goes straight to where you create one, then paste the Client ID/Secret it gives you
-                here, same as an AI provider key.</p>
+              <p class="muted">Let Oculiz work in your apps — read and send email, manage your calendar, post in
+                Slack, update Notion and more. Click Connect, sign in, done. Oculiz asks before it sends or
+                changes anything.</p>
               <div id="appList"></div>
+            </div>
+
+            <div class="settings-panel" data-panel="companion">
+              <h3>Companion</h3>
+              <p class="muted">Oculiz lives next to your cursor. Ask it about anything on your screen and it answers out
+                loud, pointing at exactly what it means — or guides you click by click.</p>
+              <div class="cmp-keys">
+                <div class="cmp-key"><span class="kbds"><kbd>Ctrl</kbd><kbd>O</kbd></span><b>Hold and talk</b><span>Ask about your screen; release to send</span></div>
+                <div class="cmp-key"><span class="kbds"><kbd>Ctrl</kbd><kbd>Ctrl</kbd></span><b>Double-tap</b><span>Type a question instead</span></div>
+                <div class="cmp-key"><span class="kbds"><kbd>Ctrl</kbd><kbd>Win</kbd></span><b>Hold and speak</b><span>Dictate into any app</span></div>
+                <div class="cmp-key"><span class="kbds"><kbd>Ctrl</kbd><kbd>O</kbd></span><b>Tap</b><span>Open the quick panel</span></div>
+                <div class="cmp-key"><span class="kbds"><kbd>Esc</kbd></span><b>Stop</b><span>Stop talking, clear the screen</span></div>
+                <div class="cmp-key"><span class="kbds"><kbd>“Hey Oculiz”</kbd></span><b>Just say it</b><span>Hands-free, even with the window closed</span></div>
+              </div>
+              <div class="cmp-status" id="cmpStatus"></div>
+              <label class="cmp-toggle"><input type="checkbox" id="cmpEnabled" /><span class="sw"></span>
+                <span><b>Companion on</b><small>Turn off to stop drawing on screen entirely.</small></span></label>
+
+              <label class="cmp-toggle"><input type="checkbox" id="cmpConvo" /><span class="sw"></span>
+                <span><b>Keep the conversation going</b><small>After a spoken answer, Oculiz listens for your next question, like a phone
+                  assistant. Say “okay, thanks” or “stop”, press Stop, or just stay quiet to end it.</small></span></label>
+
+              <h4 class="cmp-section">“Hey Oculiz”</h4>
+              <label class="cmp-toggle"><input type="checkbox" id="cmpWake" /><span class="sw"></span>
+                <span><b>Wake Oculiz with your voice</b><small>Say “Hey Oculiz”, then your question — or say it all in one go.
+                  Listening for the phrase happens on this PC; nothing is recorded or sent until you've said it.</small></span></label>
+              <p class="cmp-wake-status" id="cmpWakeStatus"></p>
+              <label class="cmp-mic">Microphone
+                <select id="cmpMic"><option value="auto">Automatic</option></select>
+              </label>
+              <p class="muted cmp-note" id="cmpMicNote"></p>
+
+              <h4 class="cmp-section">The O by your cursor</h4>
+              <p class="muted cmp-sub">It only appears while Oculiz is listening, answering or pointing at something — the rest of the time your mouse is just your mouse.</p>
+              <div class="cmp-seg two" id="cmpCursorStyle" role="radiogroup" aria-label="Cursor O">
+                <button type="button" role="radio" data-value="animated"><span class="seg-pre pre-anim"><i></i><i></i><i></i></span><b>Animated</b><small>Gentle glow while it points</small></button>
+                <button type="button" role="radio" data-value="static"><span class="seg-pre pre-static"></span><b>Static</b><small>Just the O, no extra motion</small></button>
+              </div>
+
+              <h4 class="cmp-section">Floating orb</h4>
+              <label class="cmp-toggle"><input type="checkbox" id="cmpOrb" /><span class="sw"></span>
+                <span><b>Show the Oculiz orb on screen</b><small>Drag it anywhere. Open it to talk or type without any shortcut.</small></span></label>
+              <div class="cmp-inline" id="cmpOrbRow">
+                <span class="cmp-inline-label">Opens when I</span>
+                <div class="cmp-seg small" id="cmpOrbOpen" role="radiogroup" aria-label="Open the orb on">
+                  <button type="button" role="radio" data-value="hover"><b>Hover</b></button>
+                  <button type="button" role="radio" data-value="click"><b>Click</b></button>
+                </div>
+                <button type="button" class="ghost-btn" id="cmpOrbReset">Reset position</button>
+              </div>
+
+              <h4 class="cmp-section">In the background</h4>
+              <label class="cmp-toggle"><input type="checkbox" id="cmpBackground" /><span class="sw"></span>
+                <span><b>Keep Oculiz running when I close the window</b><small>It stays in the system tray so “Hey Oculiz”, Ctrl+O and the orb keep working.</small></span></label>
+              <label class="cmp-toggle"><input type="checkbox" id="cmpLogin" /><span class="sw"></span>
+                <span><b>Start Oculiz when I sign in to Windows</b><small>Starts quietly in the tray, ready when you need it.</small></span></label>
+
+              <h4 class="cmp-section">Voice</h4>
+              <div class="voice-settings-row cmp-row">
+                <label>Voice
+                  <select id="cmpVoiceProvider">
+                    <option value="auto">Best available (OpenAI if connected)</option>
+                    <option value="natural">Oculiz natural voice</option>
+                    <option value="system">Windows voice (robotic)</option>
+                  </select>
+                </label>
+                <label>Speaker
+                  <select id="cmpVoice"></select>
+                </label>
+                <label>Speech language
+                  <select id="cmpLanguage">
+                    <option value="en">English</option>
+                    <option value="auto">Detect automatically</option>
+                  </select>
+                </label>
+              </div>
+              <p class="muted cmp-note" id="cmpVoiceNote"></p>
             </div>
 
             <div class="settings-panel" data-panel="voice">
@@ -244,10 +411,11 @@
 
             <div class="settings-panel" data-panel="shortcuts">
               <h3>Shortcuts</h3>
-              <p class="muted">Press this combination anywhere to open Oculiz's quick-access panel — a small
-                floating widget for typing, talking, or switching AI tool without opening the full app.</p>
+              <p class="muted">Hold this combination anywhere to talk to Oculiz about your screen; tap it to open the
+                quick panel. Other apps won't receive it while Oculiz is running, so pick something you don't need
+                elsewhere if it clashes.</p>
               <div class="hotkey-row">
-                <div id="hotkeyDisplay" class="hotkey-display">Ctrl+Shift+O</div>
+                <div id="hotkeyDisplay" class="hotkey-display">Ctrl+O</div>
                 <button id="hotkeyChangeBtn" class="ghost-btn">Change</button>
               </div>
               <p id="hotkeyHint" class="muted hotkey-hint" hidden>Press a key combination (must include Ctrl, Alt, or
@@ -259,7 +427,9 @@
       </section>
     </div>
 
-    <!-- CHAT HISTORY SLIDE-OVER (left) -->
+    </div><!-- /shell -->
+
+    <!-- CHAT HISTORY SLIDE-OVER (left) — replaced by the docked sidebar; kept for older hooks -->
     <div id="sidebarOverlay" class="overlay-backdrop" hidden>
       <aside id="sidebarPanel" class="slide-over slide-over-left">
         <div class="slide-over-header">
@@ -274,7 +444,7 @@
             New chat
           </button>
         </div>
-        <div id="conversationList" class="conversation-list"></div>
+        <div id="conversationListLegacy" class="conversation-list"></div>
       </aside>
     </div>
 
@@ -329,11 +499,43 @@
       </aside>
     </div>
 
+    <!-- BACKGROUND JOBS SLIDE-OVER -->
+    <div id="jobsOverlay" class="overlay-backdrop" hidden>
+      <aside class="slide-over jobs-panel">
+        <div class="slide-over-header">
+          <h3>Background jobs</h3>
+          <button id="closeJobs" class="icon-btn" aria-label="Close">
+            <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <form id="jobNew" class="job-new">
+          <textarea id="jobTask" rows="2" placeholder="Hand off longer work — e.g. “Research our top 3 competitors and make a one-page PDF”"></textarea>
+          <button type="submit" class="send-btn" title="Start job" aria-label="Start job">
+            <svg viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z"/></svg>
+          </button>
+        </form>
+        <p class="job-hint muted" id="jobHint">Or just ask Oculiz by voice — it hands longer work off here on its own.</p>
+        <div id="jobsList" class="jobs-list"></div>
+      </aside>
+    </div>
+
     <footer class="statusbar">
       <span id="connectedSummary">Checking connections…</span>
     </footer>
   </div>
 
-  <script src="app.js?v=24"></script>
+  <script src="dialogs.js?v=1"></script>
+  <script src="templates.js?v=3"></script>
+  <script src="ui-select.js?v=1"></script>
+  <script src="slide_decks.js?v=2"></script>
+  <script src="slide_view.js?v=2"></script>
+  <script src="models.js?v=3"></script>
+  <script src="hub.js?v=12"></script>
+  <script src="app.js?v=32"></script>
+  <script src="connect.js?v=3"></script>
+  <script src="apps.js?v=3"></script>
+  <script src="account.js?v=6"></script>
+  <script src="extras.js?v=11"></script>
+  <script src="onboarding.js?v=8"></script>
 </body>
 </html>

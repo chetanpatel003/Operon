@@ -13,6 +13,7 @@ Mirrors Engineering Spec Section 05 and PRD Section 13.1.
 
 from __future__ import annotations
 
+import asyncio
 from typing import TypedDict
 
 from . import config
@@ -103,6 +104,24 @@ TOOL_REGISTRY: dict[str, ToolProfile] = {
         "models": ["deepseek-chat", "deepseek-reasoner"],
         "requires_key": True,
     },
+    "groq": {
+        "label": "Groq",
+        "provider_key": "groq",
+        "strengths": "very fast open models (Llama, Qwen, GPT-OSS) — quick answers, drafting, simple coding",
+        "cheapest_model": "llama-3.1-8b-instant",
+        "best_model": "llama-3.3-70b-versatile",
+        "models": ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"],
+        "requires_key": True,
+    },
+    "grok": {
+        "label": "Grok (xAI)",
+        "provider_key": "xai",
+        "strengths": "current events and X/Twitter context, reasoning, visual interpretation",
+        "cheapest_model": "grok-4.6",
+        "best_model": "grok-4.7",
+        "models": ["grok-4.6", "grok-4.7"],
+        "requires_key": True,
+    },
     "ollama": {
         "label": "Ollama (local)",
         "provider_key": None,
@@ -110,6 +129,15 @@ TOOL_REGISTRY: dict[str, ToolProfile] = {
         "cheapest_model": "",
         "best_model": "",
         "models": [],  # populated live from the local server, see ollama_models()
+        "requires_key": False,
+    },
+    "oculiz_ai": {
+        "label": "Oculiz AI (built in)",
+        "provider_key": None,  # no key: works out of the box with a guest pass (see is_connected())
+        "strengths": "built in, no key needed, limited asks per day; can see your screen",
+        "cheapest_model": "oculiz-ai",
+        "best_model": "oculiz-ai",
+        "models": ["oculiz-ai"],
         "requires_key": False,
     },
     "oculiz_pro": {
@@ -136,14 +164,14 @@ TOOL_REGISTRY: dict[str, ToolProfile] = {
 # reasonably expects frontier-model quality over a small local model) but
 # still behind every direct/BYOK option, so Oculiz's own margin is only
 # ever spent when the user has no cheaper option connected.
-FALLBACK_ORDER: list[str] = ["claude", "gpt4o", "gemini", "perplexity", "mistral", "deepseek",
-                             "openrouter", "oculiz_pro", "ollama"]
+FALLBACK_ORDER: list[str] = ["claude", "gpt4o", "gemini", "grok", "perplexity", "mistral", "deepseek", "groq",
+                             "openrouter", "oculiz_pro", "ollama", "oculiz_ai"]
 
 # Tools whose client implementations know how to attach an image (see each
 # client's `supports_vision`). Perplexity/Mistral/DeepSeek's configured
 # models are text-only. Kept as a preference order for "this query needs to
 # see the screen" routing.
-VISION_CAPABLE_ORDER: list[str] = ["claude", "gpt4o", "gemini", "openrouter", "oculiz_pro", "ollama"]
+VISION_CAPABLE_ORDER: list[str] = ["claude", "gpt4o", "gemini", "grok", "openrouter", "oculiz_pro", "ollama", "oculiz_ai"]
 
 
 def next_fallback(tried: set[str], connected: list[str]) -> str | None:
@@ -213,6 +241,10 @@ async def is_connected(tool: str) -> bool:
     profile = TOOL_REGISTRY.get(tool)
     if not profile:
         return False
+    if tool == "oculiz_ai":
+        from . import oculiz_account
+
+        return await oculiz_account.ensure_guest()
     if tool == "oculiz_pro":
         active = await pro_account.is_pro_active()
         if active:
@@ -224,12 +256,52 @@ async def is_connected(tool: str) -> bool:
     return bool(config.get_key(profile["provider_key"]))
 
 
+_connected_cache: tuple[float, list[str]] | None = None
+_connected_gen = 0  # bumped when keys change, so an older background check can't overwrite a fresh one
+CONNECTED_TTL_S = 20.0
+
+
+def invalidate_connected() -> None:
+    """A key was added/removed or a sign-in changed: re-check next time."""
+    global _connected_cache, _connected_gen
+    _connected_cache = None
+    _connected_gen += 1
+
+
 async def connected_tools() -> list[str]:
-    out = []
-    for name in TOOL_REGISTRY:
-        if await is_connected(name):
-            out.append(name)
-    return out
+    """Connected AIs, cached briefly: checking every provider (and probing a
+    local Ollama) on every message cost over a second each time."""
+    import time as _time
+
+    global _connected_cache, _connected_refresh
+    if _connected_cache:
+        if _time.monotonic() - _connected_cache[0] >= CONNECTED_TTL_S and _connected_refresh is None:
+            # Stale: answer at once with the last result and re-check in the
+            # background (a cold check probes Ollama and takes ~1 s, which made
+            # menus and the first message wait). Key changes invalidate the
+            # cache outright, so those are always checked fresh.
+            _connected_refresh = asyncio.ensure_future(_check_connected())
+        return list(_connected_cache[1])
+    return list(await _check_connected())
+
+
+_connected_refresh: "asyncio.Future | None" = None
+
+
+async def _check_connected() -> list[str]:
+    import time as _time
+
+    global _connected_cache, _connected_refresh
+    gen = _connected_gen
+    try:
+        names = list(TOOL_REGISTRY)
+        results = await asyncio.gather(*(is_connected(n) for n in names), return_exceptions=True)
+        out = [n for n, ok in zip(names, results) if ok is True]
+        if gen == _connected_gen:
+            _connected_cache = (_time.monotonic(), out)
+        return out
+    finally:
+        _connected_refresh = None
 
 
 async def ollama_models() -> list[str]:

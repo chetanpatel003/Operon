@@ -6,13 +6,43 @@ through the OS credential store. Nothing sensitive lives here.
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 from .paths import data_dir
 
+# Two saves at once (e.g. a toggle and "Reset position") must not undo each
+# other: each read-modify-write of settings.json happens under this lock.
+_write_lock = threading.RLock()
+
 _DEFAULTS = {
     "voice_id": "",  # "" = OS default voice
     "voice_rate": 185,
+    # On-screen companion (backend/companion/).
+    "companion_enabled": True,
+    "companion_show_buddy": True,
+    "companion_voice_provider": "auto",  # auto (OpenAI if connected, else natural) | natural | system
+    "companion_voice": "marin",  # OpenAI voice
+    "natural_voice": "af_heart",  # Oculiz's natural voice (Kokoro), see voice/natural.py
+    "voice_engine": "natural",  # main window's spoken replies: natural | system
+    "mic_device": "auto",  # "auto" (never a Bluetooth mic for always-on listening) or a microphone's name
+    "companion_model": "",  # "" = automatic; "tool:model" pins one
+    "companion_language": "en",  # speech recognition; "auto" detects
+    "companion_speech_speed": 1.0,
+    # The O beside the cursor: "animated" (dreamy), "static", or "off"
+    # (it then only appears while Oculiz is answering).
+    "companion_cursor_style": "animated",
+    # After a spoken answer, keep listening for the next thing (like a phone
+    # assistant) until the user says they're done or goes quiet.
+    "companion_conversation": True,
+    # The floating Oculiz orb: shown or not, and whether it opens on hover or click.
+    "orb_enabled": True,
+    "orb_open_on": "hover",  # hover | click
+    # "Hey Oculiz" (local wake word; works while the window is closed).
+    "wake_word_enabled": True,
+    # Closing the window keeps Oculiz running in the tray; start with Windows.
+    "run_in_background": True,
+    "start_at_login": True,
 }
 
 
@@ -34,9 +64,26 @@ def load() -> dict:
 
 
 def save(partial: dict) -> dict:
-    current = load()
-    current.update({k: v for k, v in partial.items() if k in _DEFAULTS})
-    path = _settings_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(current, indent=2), encoding="utf-8")
-    return current
+    return _write({k: v for k, v in partial.items() if k in _DEFAULTS})
+
+
+def _write(partial: dict) -> dict:
+    with _write_lock:
+        current = load()
+        current.update(partial)
+        path = _settings_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(current, indent=2), encoding="utf-8")
+        tmp.replace(path)  # never leave a half-written file behind
+        return current
+
+
+def load_all() -> dict:
+    """Everything in settings.json, including keys other modules own."""
+    return load()
+
+
+def save_raw(partial: dict) -> dict:
+    """Write keys that aren't user-facing settings (ids, internal state)."""
+    return _write(partial)

@@ -166,3 +166,44 @@ subscription status, a Pro bearer token, and per-request **usage_events**
 (model id, token counts, computed cost) — never prompt or response
 content. Prompts/responses for Pro-routed requests pass through this
 service in memory during the request and are never written to disk here.
+
+## Waitlist and referral leaderboard
+
+`cloud/waitlist.py` powers the pre-launch signup on the marketing site
+(`site/`). Endpoints live under `/waitlist/*` (join, profile, leaderboard).
+
+- Queue order: each confirmed referral moves a member up 10 places; joining
+  through a friend's link gives 5 places. Ties go to more referrals, then
+  earlier signup.
+- Abuse controls: disposable-domain block, Gmail dot/plus normalisation,
+  per-IP rate limit, and a cap on referrals from one IP per referrer. With
+  SMTP configured, a referral only counts after the friend confirms their email.
+- Public leaderboard shows masked names only.
+- To go live: deploy this service, then set `waitlistApi` (and `siteUrl`) in
+  `site/js/config.js`. Env vars are listed in `.env.example`. Until then the
+  site uses a local preview simulation on localhost and a mailto fallback
+  on the live domain.
+
+Note: the marketing site currently uses a plain email waitlist (no referral
+links, ranks or leaderboard in the UI). It posts `{"email": ...}` to
+`/waitlist/join` and ignores the rank in the response. The referral
+endpoints stay available for when that is switched back on.
+
+## Connected apps (Composio)
+
+The desktop's **Settings → Connect Apps** talks to `/apps/v1/*` here (see
+`cloud/apps.py`). Set `COMPOSIO_API_KEY` to the project API key from
+https://platform.composio.dev — that's all: Composio's managed sign-in covers
+Gmail, Google Calendar/Drive/Docs/Sheets, Slack, Notion, GitHub, Outlook,
+Teams and ~1,000 more without registering an OAuth app per provider.
+
+* Each Oculiz account is its own Composio user (`oculiz-acct-<account id>`),
+  so connections never cross between people.
+* The browser returns to the desktop's own page
+  (`http://127.0.0.1:7842/apps/connected`) after signing in; any other
+  callback URL is dropped.
+* Disconnect only deletes a connection that belongs to the caller.
+
+Until this service is deployed, a developer copy of the desktop can use a
+Composio key directly (Connect Apps → Set up), stored in Windows Credential
+Manager.

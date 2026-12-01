@@ -9,7 +9,8 @@ from pydantic import BaseModel, Field, field_validator
 from . import config
 
 ToolName = Literal[
-    "claude", "gpt4o", "perplexity", "gemini", "mistral", "deepseek", "ollama", "openrouter", "oculiz_pro"
+    "claude", "gpt4o", "perplexity", "gemini", "mistral", "deepseek", "ollama", "openrouter", "oculiz_pro",
+    "oculiz_ai", "grok", "groq",
 ]
 
 
@@ -36,6 +37,10 @@ class QueryRequest(BaseModel):
     # (any non-empty list means "this needs a vision-capable model").
     attached_images_b64: Optional[list[str]] = None
     image_labels: Optional[list[str]] = None  # human labels for each image ("2s ago: Excel", "now: PowerPoint")
+    library_ids: Optional[list[str]] = None  # files sent with this message, kept in the Library (for the Activity log)
+    expert_id: Optional[str] = None  # answer as one of Oculiz's Experts (hub.EXPERTS)
+    project_id: Optional[str] = None  # a chat inside a Project: its instructions and files come along
+    app_slug: Optional[str] = None  # the user picked a connected app (+ menu): this is a task in that app
 
 
 class VoiceSessionRequest(BaseModel):
@@ -125,13 +130,15 @@ class AuthLoginRequest(BaseModel):
 
 class StatusResponse(BaseModel):
     connected_tools: dict[str, bool]
-    router_mode: Literal["llm", "rule_based"]
+    router_mode: Literal["llm", "rule_based", "instant", "smart"]
 
 
 class ConversationMessage(BaseModel):
     role: Literal["user", "assistant"]
     text: str
     decision: Optional[dict[str, Any]] = None
+    image_lib_id: Optional[str] = None  # a screenshot (Library item) shown with this message
+    locked: bool = False  # Present-mode questions: shown with their screenshot, can't be edited
 
 
 class ConversationSaveRequest(BaseModel):

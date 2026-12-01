@@ -13,3 +13,5 @@ Pillow>=10.0
 PyJWT[crypto]>=2.9
 # Windows TTS only — macOS uses the built-in `say` command (backend/voice/tts.py)
 pyttsx3>=2.90; sys_platform == "win32"
+kokoro-onnx>=0.6.1
+python-pptx>=1.0

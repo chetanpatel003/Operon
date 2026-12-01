@@ -1,0 +1,5 @@
+﻿AI provider logos in this folder come from LobeHub Icons
+(@lobehub/icons-static-svg 1.100.0, https://github.com/lobehub/lobe-icons), MIT License,
+Copyright (c) 2023 LobeHub. Single-colour marks were recoloured for the dark UI.
+The logos themselves are trademarks of their owners and are used only to name
+the service a user is connecting.

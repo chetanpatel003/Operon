@@ -1,0 +1,165 @@
+"""Does this question need the user's screen?
+
+Oculiz looks at the screen only when the question is about it: guidance
+("walk me through", "where is", "point at"), or an explicit reference to
+what's in front of the user ("this page", "my screen", "explain this").
+Everything else is answered without a screenshot; if the AI then finds it
+does need to see, it asks first (need_screen), and the user says yes or
+taps "Look at my screen".
+
+Decided locally with plain patterns: instant, private, no AI call.
+"""
+
+from __future__ import annotations
+
+import re
+
+_I = re.IGNORECASE
+
+_THINGS = (r"page|window|tab|screen|sheet|spreadsheet|cell|cells|column|row|table|chart|graph|error|message|popup|"
+           r"pop-up|dialog|email|mail|document|doc|file|pdf|slide|code|function|line|button|menu|icon|app|site|"
+           r"website|web ?page|form|field|box|image|picture|photo|video|text|paragraph|article|post|tweet|thread|"
+           r"list|report|dashboard|settings?|option|link|setting|warning|notification|data|numbers?|formula|graph")
+
+_SCREEN = [
+    # explicit
+    r"\b(my|the|this|your|on|at)\s+(screen|display|monitor|desktop)\b",
+    r"\bscreen\s*(shot|share|sharing)\b",
+    r"\b(look|see|check|read|scan|view)\s+(at\s+)?(my|the|this|what)\b",
+    r"\bcan you see\b", r"\bdo you see\b", r"\bwhat do you see\b",
+    r"\bin front of me\b", r"\bi'?m (looking at|seeing|on|in)\s+(this|the|a)\b",
+    # pointing and guidance
+    r"\bpoint\s+(at|to|out)\b", r"\bpoint it\b", r"\bshow me (where|how)\b",
+    r"\bwhere('?s| is| are| do i| can i| should i)\b",
+    r"\b(guide|walk|take) me\b", r"\bstep[- ]by[- ]step\b", r"\bwhat (do|should) i (click|press|tap|select|choose)\b",
+    r"\bwhich (button|option|menu|tab|icon|one)\b", r"\bhighlight\b", r"\bcircle\b",
+    r"\b(on|in) (this|here)\b",
+    # deictic references to something on screen
+    rf"\b(this|these|that|those)\s+({_THINGS})\b",
+    rf"\b(the|my)\s+({_THINGS})\s+(here|above|below|open|on screen)\b",
+    r"\b(explain|summari[sz]e|translate|read|proofread|fix|check|describe|rewrite|reply to|answer|solve)\s+(this|these|that|it|here)\b",
+    r"\bwhat('?s| is| are| does)\s+(this|these|that)\b(?!\s+(mean|called)\s+in\s+\w+)",
+    r"\bwhat am i looking at\b", r"\bhere\b\s*\??$",
+]
+_SCREEN_RE = [re.compile(p, _I) for p in _SCREEN]
+
+_YES_WORDS = (r"yes|yeah|yep|yup|ya|sure|ok|okay|alright|fine|please|go ahead|go on|do it|of course|absolutely|"
+              r"look|see|check|take a look|have a look|look at it|look at my screen|look at the screen|see it|"
+              r"see my screen|you can look|you can see|go look|now|then|it|that")
+_YES = re.compile(rf"^\s*(?:(?:{_YES_WORDS})[\s,.!]*)+$", _I)
+_YES_CORE = re.compile(r"\b(yes|yeah|yep|yup|ya|sure|ok|okay|alright|go ahead|do it|of course|absolutely|look|see|check)\b", _I)
+
+
+_RETRY = re.compile(r"^\s*(?:please\s+)?(?:try(?:\s+it)?\s+again|again|retry|one more time|do (?:it|that) again|"
+                    r"redo(?: that)?|repeat(?: that)?|say (?:it|that) again|come again)\s*(?:please)?[.!?]*\s*$", re.I)
+
+
+_GUIDE = re.compile(r"\b(guide me|walk me through|show me how|how do i|how to|help me (?:fill|do|set up|make)|"
+                    r"step by step|what do i click|where do i)\b", re.I)
+
+
+_TEACH = re.compile(r"\b(watch (?:me|how i|what i do)|learn (?:this|how i|from me)|let me (?:show|teach) you|"
+                    r"i(?:'ll| will) show you(?: how)?|teach (?:you|oculiz)|record (?:a |this |my )?(?:skill|task|steps)|"
+                    r"show you once|new skill)\b", re.I)
+_RUN_SKILL = re.compile(r"^\s*(?:please\s+|can you\s+|could you\s+)?(?:run|do|start|play|use|repeat)\s+"
+                        r"(?:my\s+|the\s+|that\s+)?(.{2,60}?)\s+skill\b(.*)$", re.I)
+_FOR_ME = re.compile(r"\b(for me|yourself|on your own|automatically|by yourself)\b", re.I)
+
+
+# The whole utterance is a sign-off ("okay thanks", "stop", "that's all, bye"):
+# the conversation is over. Anything more ("thanks, now open Excel") is a question.
+_DONE = re.compile(
+    r"^\s*(?:(?:ok(?:ay)?|alright|all right|cool|great|perfect|nice|awesome|got it|understood|fine|good|right|"
+    r"thanks?(?: you)?(?: so much| a lot| very much)?|thank you|cheers|ta|"
+    r"that'?s (?:it|all|enough|great|perfect|helpful|fine)|that will do|that'?ll do|that was (?:it|helpful)|"
+    r"(?:i'?m |we'?re )?(?:done|good|all set|sorted)|"
+    r"no(?:pe)?(?:,? that'?s (?:it|all))?|nothing(?: else)?|never ?mind|forget it|"
+    r"stop(?: (?:listening|talking))?|shut up|be quiet|quiet|enough|cancel|"
+    r"bye|goodbye|see you|later|good ?night)"
+    r"(?:\s*[,.!]*\s*(?:oculiz|buddy|mate|then|now|for now|for that|for the help|very much|so much))*"
+    r"[\s,.!?]*)+$", re.I)
+
+
+def is_done(text: str) -> bool:
+    """"Okay, thanks", "stop", "that's all, bye": the user's finished talking."""
+    t = (text or "").strip()
+    return bool(t) and len(t) <= 60 and bool(_DONE.match(t))
+
+
+def wants_teach(text: str) -> bool:
+    """"Watch me", "let me show you", "learn how I do this": start teaching a skill."""
+    return bool(_TEACH.search(text or ""))
+
+
+def skill_request(text: str) -> tuple[str, bool] | None:
+    """"Run my invoice skill" → ("invoice", False); "do my invoice skill for me" → (…, True)."""
+    m = _RUN_SKILL.search(text or "")
+    if not m:
+        return None
+    return m.group(1).strip(), bool(_FOR_ME.search(text or ""))
+
+
+def wants_guide(text: str) -> bool:
+    return bool(_GUIDE.search(text or ""))
+
+
+def is_retry(text: str) -> bool:
+    """'Try again', 'again', 'retry', 'repeat that': re-ask the last question."""
+    return bool(_RETRY.match(text or ""))
+
+
+def needs_screen(text: str) -> bool:
+    t = (text or "").strip()
+    if not t:
+        return False
+    return any(p.search(t) for p in _SCREEN_RE)
+
+
+def is_yes_look(text: str) -> bool:
+    """A short go-ahead after Oculiz asked to see the screen."""
+    t = (text or "").strip()
+    return bool(t) and len(t) <= 60 and bool(_YES.match(t)) and bool(_YES_CORE.search(t))
+
+
+# ------------------------------------------------------------------ "switch to Claude" / "route to the best model"
+_TOOL_WORDS = {
+    "claude": "claude", "anthropic": "claude",
+    "chatgpt": "gpt4o", "chat gpt": "gpt4o", "gpt": "gpt4o", "openai": "gpt4o", "open ai": "gpt4o",
+    "gemini": "gemini", "google": "gemini",
+    "grok": "grok", "openrouter": "openrouter", "open router": "openrouter",
+    "perplexity": "perplexity", "mistral": "mistral", "deepseek": "deepseek", "deep seek": "deepseek",
+    "llama": "ollama", "ollama": "ollama", "groq": "groq",
+}
+_VERB = r"(?:switch|change|swap|go|move|route|send|hand|use|try|ask)"
+_BEST_RE = re.compile(
+    rf"\b{_VERB}\b[^.?!]{{0,28}}?\b(?:the\s+)?(?:best|smartest|strongest|most capable|top|better|bigger|smarter)\s+"
+    r"(?:model|ai|one|brain)\b", _I)
+_AUTO_RE = re.compile(
+    rf"\b{_VERB}\b\s+(?:it\s+)?(?:back\s+)?(?:to\s+)?(?:the\s+)?(?:oculiz(?:\s+ai)?|auto(?:matic)?|default|fast(?:est)?\s+(?:model|ai|mode))\b", _I)
+_TOOL_RE = re.compile(
+    rf"\b{_VERB}\b\s+(?:it\s+)?(?:back\s+)?(?:to\s+|over\s+to\s+)?(?:using\s+)?(?:the\s+)?"
+    rf"({'|'.join(sorted((re.escape(k) for k in _TOOL_WORDS), key=len, reverse=True))})\b(?:\s+(?:model|ai))?", _I)
+
+
+def model_command(text: str) -> tuple[str, str] | None:
+    """A spoken or typed request to change which AI answers:
+    "route to the best model", "switch to Claude", "go back to Oculiz".
+    Returns (choice, rest): choice is "best", "auto" or a tool id; rest is
+    whatever else they asked in the same breath ("" when it was only the
+    switch)."""
+    t = (text or "").strip()
+    if not t:
+        return None
+    for rx, kind in ((_BEST_RE, "best"), (_AUTO_RE, "auto"), (_TOOL_RE, "tool")):
+        m = rx.search(t)
+        if not m:
+            continue
+        choice = kind if kind != "tool" else _TOOL_WORDS[m.group(1).lower()]
+        rest = (t[:m.start()] + " " + t[m.end():]).strip(" ,.;:-!?")
+        for _ in range(3):
+            rest = re.sub(r"^(?:and|then|now|please|so|to|for (?:this|that|it|me)|instead)\b[\s,]*", "", rest,
+                          flags=_I).strip()
+        if len(rest.split()) < 3:
+            rest = ""
+        return choice, rest
+    return None

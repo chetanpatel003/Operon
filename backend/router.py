@@ -285,6 +285,36 @@ def _parse_router_json(raw: str) -> dict | None:
     return None
 
 
+def _skip_dead(decision: RouteDecision, connected: list[str]) -> RouteDecision:
+    """Don't start with a model we already know is out of quota or hanging
+    (remembered across the app, see companion.brain): its fast sibling, or
+    the next connected AI."""
+    try:
+        from .companion import brain
+    except Exception:
+        return decision
+    if not decision.tool or brain._usable(decision.tool, decision.model or ""):
+        return decision
+    if decision.tool == "gemini":
+        # Flash busy: Flash-Lite is fast and usually has room.
+        for g in brain.GEMINI_LADDER:
+            if g != decision.model and brain._usable("gemini", g):
+                return decision.model_copy(update={"model": g})
+    profile = registry.TOOL_REGISTRY.get(decision.tool, {})
+    cheap = profile.get("cheapest_model")
+    if cheap and cheap != decision.model and brain._usable(decision.tool, cheap):
+        return decision.model_copy(update={"model": cheap})
+    for tool in registry.FALLBACK_ORDER:
+        if tool in connected and tool != decision.tool:
+            model = registry.TOOL_REGISTRY[tool]["best_model"]
+            if model and brain._usable(tool, model):
+                label = profile.get("label", decision.tool)
+                return decision.model_copy(update={
+                    "tool": tool, "model": model,
+                    "reason": f"{label} is out of capacity right now, so {registry.TOOL_REGISTRY[tool]['label']} answers."})
+    return decision
+
+
 async def route(request: QueryRequest, fast: bool = False) -> RouteDecision:
     connected = await registry.connected_tools()
     if "openrouter" in connected:
@@ -329,7 +359,13 @@ async def route(request: QueryRequest, fast: bool = False) -> RouteDecision:
         )
 
     decision = None
-    if len(connected) > 1 and not fast:
+    # The rule-based choice is instant; an extra AI call just to pick the AI
+    # cost 2-8 s before every answer. It only runs when the user asks for it
+    # (settings: router_mode = "smart").
+    from . import settings as _settings
+
+    smart = (_settings.load_all().get("router_mode") or "instant") == "smart"
+    if smart and len(connected) > 1 and not fast:
         # With only one connected tool there's nothing to actually choose
         # between — skip the extra LLM-router inference call entirely
         # (meaningful latency on a local Ollama-only setup, where the
@@ -342,6 +378,7 @@ async def route(request: QueryRequest, fast: bool = False) -> RouteDecision:
         decision = await llm_route(request.transcript, request.context, connected)
     if decision is None:
         decision = rule_based_route(request.transcript, request.context, connected)
+    decision = _skip_dead(decision, connected)
 
     if needs_image and decision.tool not in registry.VISION_CAPABLE_ORDER:
         vision_tool = _best_available(connected, registry.VISION_CAPABLE_ORDER)

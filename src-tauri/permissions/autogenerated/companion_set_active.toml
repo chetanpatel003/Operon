@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-companion-set-active"
+description = "Enables the companion_set_active command without any pre-configured scope."
+commands.allow = ["companion_set_active"]
+
+[[permission]]
+identifier = "deny-companion-set-active"
+description = "Denies the companion_set_active command without any pre-configured scope."
+commands.deny = ["companion_set_active"]

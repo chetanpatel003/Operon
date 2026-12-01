@@ -1,0 +1,78 @@
+"""Oculiz AI: the free built-in AI, served by the Oculiz server.
+
+Works out of the box (guest pass) or with an Oculiz account, no key needed.
+OpenAI-compatible: the server relays to a free vision model and enforces the
+daily allowance (an "ask" counts 1, dictation 0.25, background jobs 0.2).
+"""
+
+from __future__ import annotations
+
+from typing import AsyncIterator
+
+from .. import oculiz_account
+from .base import ModelClient, ModelClientError, normalize_images
+from .openai_client import _retry_after_seconds
+
+
+class OculizAIClient(ModelClient):
+    provider_name = "oculiz_ai"
+    supports_vision = True
+    kind = "ask"
+    answered_by = ""      # the model key the server reports (empty on older servers)
+    credits_used = 0.0
+
+    async def complete(
+        self, model: str, messages: list[dict], system: str | None = None,
+        image_b64: str | None = None, images_b64: list[str] | None = None,
+    ) -> AsyncIterator[str]:
+        token = oculiz_account.get_token() if oculiz_account.signed_in() else None
+        if not token:
+            raise ModelClientError(self.provider_name, "Sign in to Oculiz to use Oculiz AI.")
+        from openai import APIError, AsyncOpenAI, RateLimitError
+
+        client = AsyncOpenAI(api_key=token, base_url=oculiz_account.server_url() + "/ai/v1",
+                             default_headers={"x-oculiz-kind": self.kind})
+        full = ([{"role": "system", "content": system}] if system else []) + messages
+        images = normalize_images(image_b64, images_b64)
+        if images and full:
+            last = full[-1]
+            full = [*full[:-1], {**last, "content": [
+                {"type": "text", "text": last.get("content", "")},
+                *[{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{i}"}} for i in images],
+            ]}]
+        try:
+            # `model` is a model-picker key (see ai_models), or "oculiz-ai" for the server's own pick.
+            raw = await client.chat.completions.with_raw_response.create(model=model or "oculiz-ai", messages=full, stream=True)
+            # The server names the model that really answered (it may have had to fall back).
+            self.answered_by = raw.headers.get("x-oculiz-model-key") or ""
+            try:
+                self.credits_used = float(raw.headers.get("x-oculiz-credits") or 0)
+            except ValueError:
+                self.credits_used = 0.0
+            stream = raw.parse()
+            async for chunk in stream:
+                delta = chunk.choices[0].delta.content if chunk.choices else None
+                if delta:
+                    yield delta
+        except RateLimitError as e:
+            headers = getattr(getattr(e, "response", None), "headers", None)
+            raise ModelClientError(self.provider_name, _detail(e), is_quota_error=True,
+                                   retry_after_seconds=_retry_after_seconds(headers)) from e
+        except APIError as e:
+            if getattr(e, "status_code", None) == 401:
+                oculiz_account.sign_out_local()
+            if getattr(e, "status_code", None) == 503:
+                from .. import ai_models
+
+                ai_models._status["at"] = 0.0  # the server's line-up changed: re-check before the next pick
+            raise ModelClientError(self.provider_name, _detail(e)) from e
+
+
+def _detail(e: Exception) -> str:
+    body = getattr(e, "body", None)
+    if isinstance(body, dict):
+        err = body.get("error") if isinstance(body.get("error"), dict) else None
+        msg = (err or {}).get("message") or body.get("detail")
+        if msg:
+            return str(msg)
+    return str(e)

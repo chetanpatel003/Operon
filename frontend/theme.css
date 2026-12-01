@@ -1,0 +1,184 @@
+/* Oculiz appearance: shared theme tokens, the Light theme, and layout
+ * guarantees. Loaded last, so it wins. Dark is the default look. */
+
+:root {
+  --ink: 255, 255, 255;          /* overlays drawn on the page (hover tints, hairlines) */
+  --base: 5, 7, 10;              /* the page colour, for scrims and fades */
+  --gold-text: #f3d48a;
+  --warn-text: #ffc46b;
+  --danger-text: #ffb4b4;
+  --ok-text: #5fe0a5;
+  --shadow-strong: rgba(0, 0, 0, 0.9);
+  --modal-bg: #0c1111;
+  --menu-bg: #0f1414;
+  --code-bg: #070a0b;
+}
+
+
+/* A smooth, quick cross-fade when the theme changes (never on load). */
+:root.theme-switching, :root.theme-switching * {
+  transition: background-color 0.32s ease, border-color 0.32s ease, color 0.32s ease, fill 0.32s ease, box-shadow 0.32s ease !important;
+}
+
+/* Surfaces that had their own colour */
+.hub-modal { background: var(--modal-bg); }
+.hub-menu, .user-menu, .hub-pop { background: var(--menu-bg); }
+.msg-text pre.md-code { background: var(--code-bg); }
+.hub-toast { background: var(--menu-bg); }
+.sf { background: var(--panel); }
+
+
+/* ---------------------------------------------------------------- Layout guarantees */
+/* The app never scrolls as a whole: "scroll into view" can't push the
+   sidebar's logo or a page's title off the top. */
+html, body, #app { overflow: clip; }
+/* Sidebar: logo and search pinned on top, account pinned at the bottom,
+   only the chat history scrolls. */
+.hub-sidebar { overflow: hidden !important; }
+.hub-sidebar .side-head { flex: none; }
+.hub-sidebar .hub-nav { flex: 0 1 auto; min-height: 112px; overflow-y: auto; scrollbar-width: none; }
+.hub-sidebar .hub-nav::-webkit-scrollbar { display: none; }
+.hub-recent { flex: 1 1 0 !important; min-height: 64px !important; }
+.hub-recent .conversation-list { flex: 1 1 0 !important; min-height: 0; overflow-y: auto !important; scrollbar-width: thin; }
+.hub-foot { position: static !important; margin: 0 !important; padding: 8px 0 0 !important; flex: none; }
+
+/* Dialogs, tour tips, AI logo tiles */
+
+/* Settings → Appearance */
+.ap-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
+.ap-choice { appearance: none; border: 1px solid var(--border); background: var(--panel); border-radius: 16px; padding: 10px; cursor: pointer;
+  display: grid; gap: 10px; text-align: left; color: var(--text); font: inherit; transition: border-color 0.18s, box-shadow 0.18s, transform 0.18s; }
+.ap-choice:hover { border-color: rgba(var(--ink), 0.22); transform: translateY(-1px); }
+.ap-choice[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.ap-label { display: grid; gap: 1px; padding: 0 4px 2px; }
+.ap-label b { font-size: 13.5px; } .ap-label small { color: var(--muted); font-size: 12px; }
+.ap-mock { position: relative; display: flex; height: 92px; border-radius: 10px; overflow: hidden; }
+.ap-mock.dark { background: #05070a; } .ap-mock.light { background: #eef2f0; }
+.ap-mock.split { gap: 0; } .ap-mock.split > .ap-mock { flex: 1; border-radius: 0; height: 100%; }
+.ap-side { width: 28%; padding: 9px 6px; display: grid; align-content: start; gap: 5px; }
+.ap-mock.dark .ap-side { background: #0c0f10; } .ap-mock.light .ap-side { background: #f3f6f4; box-shadow: 1px 0 0 #d7dfdb; }
+.ap-side b { height: 5px; border-radius: 3px; } .ap-mock.dark .ap-side b { background: #212928; } .ap-mock.light .ap-side b { background: #dfe6e2; }
+.ap-side b:first-child { background: #1fe3a1 !important; width: 70%; }
+.ap-main { flex: 1; padding: 10px; display: grid; align-content: start; gap: 6px; }
+.ap-h { height: 7px; width: 55%; border-radius: 4px; } .ap-mock.dark .ap-h { background: #eef4f1; } .ap-mock.light .ap-h { background: #101a17; }
+.ap-box { height: 30px; border-radius: 6px; } .ap-mock.dark .ap-box { background: #131817; } .ap-mock.light .ap-box { background: #f7f9f8; box-shadow: 0 0 0 1px #d7dfdb; }
+.ap-btn { height: 9px; width: 34%; border-radius: 5px; background: linear-gradient(135deg, #8fffd6, #1fe3a1); justify-self: end; }
+@media (max-width: 720px) { .ap-choices { grid-template-columns: 1fr; } }
+
+/* ================================================================ The Oculiz mark
+   The logo stays perfectly still; only a soft fluid glow drifts around it
+   (two blurred blobs on independent, organic paths). Subtle, premium, never
+   distracting. Identical in Dark and Light. */
+.omark { position: relative; display: inline-grid; place-items: center; flex: none; isolation: isolate; width: 34px; height: 34px; }
+.omark.big { width: 112px; height: 112px; }
+.omark.sm { width: 26px; height: 26px; }
+.omark.ob { width: 92px; height: 92px; }
+.omark.ob.sm2 { width: 60px; height: 60px; }
+.omark .om-ring { position: relative; z-index: 1; width: 100%; height: 100%; object-fit: contain; display: block;
+  filter: drop-shadow(0 0 7px rgba(31, 227, 161, 0.55)); }
+.omark.big .om-ring, .omark.ob .om-ring { filter: drop-shadow(0 0 28px rgba(31, 227, 161, 0.42)); }
+.omark .om-glow, .omark .om-sheen { display: none; }
+.omark::before, .omark::after { content: ""; position: absolute; z-index: 0; inset: -22%; border-radius: 50%; pointer-events: none;
+  filter: blur(6px); mix-blend-mode: var(--om-blend, screen); }
+.omark::before { background: radial-gradient(circle at 50% 50%, rgba(31, 227, 161, 0.6), rgba(31, 227, 161, 0) 62%); animation: fluid-glow-a 7s ease-in-out infinite; }
+.omark::after { background: radial-gradient(circle at 50% 50%, rgba(124, 255, 206, 0.5), rgba(124, 255, 206, 0) 62%); animation: fluid-glow-b 9s ease-in-out infinite; }
+.omark.big::before, .omark.big::after, .omark.ob::before, .omark.ob::after { inset: -16%; filter: blur(14px); }
+.omark.sm::before, .omark.sm::after { display: none; }   /* the sidebar mark: a quiet static glow */
+#chatView.is-home .omark.big { width: 104px; height: 104px; margin-bottom: 4px; }
+.side-brand .omark.sm { margin-right: 1px; }
+@media (prefers-reduced-motion: reduce) { .omark::before, .omark::after { animation: none; } }
+
+/* ================================================================ Greens, refined
+   A deep emerald-to-mint gradient with a soft inner highlight instead of a
+   flat neon fill: richer, calmer, more expensive-looking. */
+:root { --grad-cta: linear-gradient(135deg, #9dffdd 0%, #2ef0b0 38%, #13c48f 100%); --cta-ink: #03130d;
+  --cta-shadow: 0 10px 28px -12px rgba(19, 196, 143, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(0, 60, 40, 0.25); }
+.hub-go, :root[data-theme="light"] .hub-go { background: var(--grad-cta); color: var(--cta-ink); box-shadow: var(--cta-shadow); }
+.hub-go:hover:not(:disabled) { filter: brightness(1.05) saturate(1.05); }
+.send-btn { background: var(--grad-cta); color: var(--cta-ink); box-shadow: var(--cta-shadow); }
+.send-btn:hover:not(:disabled) { background: var(--grad-cta); filter: brightness(1.06); box-shadow: var(--cta-shadow), 0 0 22px rgba(31, 227, 161, 0.4); }
+.hub-user .avatar { background: var(--grad-cta); color: var(--cta-ink); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+
+/* ================================================================ Light
+   The same Oculiz, in light materials: one design system, one brand green,
+   the same buttons, glows, logo and layout as Dark. Soft, slightly mint-tinted
+   whites (never a piercing pure white), graphite text, hairline borders and
+   quiet, layered shadows. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #eef2f0;                 /* the page: soft mint-grey white */
+  --panel: #f7f9f8;              /* surfaces: soft white */
+  --panel-2: #e9eeeb;
+  --panel-3: #e0e7e3;
+  --border: #d5ddd9;
+  --border-soft: #e1e7e4;
+  --text: #101a17;
+  --muted: #55635e;
+  --muted-2: #87948f;
+  --accent: #1fe3a1;             /* the Oculiz green, same as Dark */
+  --accent-2: #0b8a62;           /* Oculiz green, deep enough to read as text */
+  --accent-dim: #12b886;
+  --accent-soft: rgba(31, 227, 161, 0.16);
+  --success-soft: rgba(31, 227, 161, 0.16);
+  --ink: 16, 26, 23;
+  --base: 238, 242, 240;
+  --gold-text: #8f6100;
+  --warn-text: #9c5800;
+  --danger-text: #c4313a;
+  --ok-text: #0b8a5b;
+  --shadow-strong: rgba(20, 45, 36, 0.2);
+  --modal-bg: #f7f9f8;
+  --menu-bg: #f7f9f8;
+  --code-bg: #e9eeeb;
+}
+
+/* Page and glows: the same mint aurora as Dark, softer */
+:root[data-theme="light"] #app {
+  background:
+    radial-gradient(1200px 420px at 50% -10%, rgba(31, 227, 161, 0.14), transparent 60%),
+    radial-gradient(800px 300px at 100% 100%, rgba(31, 227, 161, 0.07), transparent 60%),
+    var(--bg);
+}
+:root[data-theme="light"] .hub-sidebar { background: linear-gradient(180deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.12) 40%); border-right-color: var(--border-soft); }
+:root[data-theme="light"] .statusbar { border-top-color: var(--border-soft); }
+
+/* Surfaces: same structure as Dark, with soft depth instead of glow */
+:root[data-theme="light"] .composer-main,
+:root[data-theme="light"] .hub-prompt { background: var(--panel); border-color: var(--border); box-shadow: 0 16px 44px -26px rgba(20, 45, 36, 0.28), 0 1px 2px rgba(20, 45, 36, 0.05); }
+:root[data-theme="light"] #chatView.is-home .composer-main { box-shadow: 0 20px 56px -28px rgba(20, 45, 36, 0.32), 0 0 0 1px rgba(31, 227, 161, 0.10); }
+:root[data-theme="light"] .hub-modal, :root[data-theme="light"] .search-box, :root[data-theme="light"] .odlg,
+:root[data-theme="light"] .hub-menu, :root[data-theme="light"] .usage-pop, :root[data-theme="light"] .tour-tip {
+  background: var(--panel); box-shadow: 0 30px 80px -30px rgba(20, 45, 36, 0.34), 0 0 0 1px var(--border); }
+:root[data-theme="light"] .hub-modal-back, :root[data-theme="light"] .odlg-backdrop { background: rgba(214, 224, 219, 0.6); }
+:root[data-theme="light"] #onboarding { background: var(--bg); }
+:root[data-theme="light"] .ob-card { background: rgba(247, 249, 248, 0.9); border-color: var(--border); box-shadow: 0 40px 100px -40px rgba(20, 45, 36, 0.3); }
+:root[data-theme="light"] .sf-stage { background: repeating-linear-gradient(45deg, #e9eeeb 0 10px, #e4eae7 10px 20px); }
+:root[data-theme="light"] .cx-logo.img { background: linear-gradient(160deg, #fbfcfb, #e9eeeb); box-shadow: inset 0 0 0 1px var(--border), 0 6px 16px -10px rgba(20, 45, 36, 0.3); }
+:root[data-theme="light"] .expert-card:hover { box-shadow: 0 22px 50px -26px color-mix(in srgb, var(--c2) 50%, transparent); }
+
+/* Text and brand */
+:root[data-theme="light"] .name-wordmark-img, :root[data-theme="light"] .side-word, :root[data-theme="light"] .empty-wordmark-img,
+:root[data-theme="light"] .ob-word { filter: invert(1) hue-rotate(180deg) brightness(0.3) contrast(1.1); }
+:root[data-theme="light"] .studio-hero .sh-fade { background: linear-gradient(180deg, rgba(238, 242, 240, 0.05) 0%, rgba(238, 242, 240, 0.5) 40%, var(--bg) 82%); }
+:root[data-theme="light"] .sh-text h1 { text-shadow: 0 2px 28px rgba(247, 249, 248, 0.85); }
+:root[data-theme="light"] .msg-user .msg-bubble { color: #0a3d2c; }
+:root[data-theme="light"] ::-webkit-scrollbar-thumb { background: rgba(16, 26, 23, 0.15); background-clip: padding-box; }
+
+/* The Oculiz mark in Light: the same logo as graphite metal with the
+   emerald tinge, the same flowing sheen and mint glow as Dark. */
+:root[data-theme="light"] .omark .om-ring, :root[data-theme="light"] .widget-ring img, :root[data-theme="light"] .brand-ring-img { content: url("assets/logo-ring-light.png"); }
+:root[data-theme="light"] .omark { --om-blend: normal; }
+:root[data-theme="light"] .omark::before { background: radial-gradient(circle at 50% 50%, rgba(31, 227, 161, 0.42), rgba(31, 227, 161, 0) 62%); }
+:root[data-theme="light"] .omark::after { background: radial-gradient(circle at 50% 50%, rgba(124, 255, 206, 0.4), rgba(124, 255, 206, 0) 62%); }
+
+/* The voice overlay's mark: the same fluid glow, visible on light too */
+:root[data-theme="light"] .brand-mark::before, :root[data-theme="light"] .brand-mark::after { mix-blend-mode: normal; }
+:root[data-theme="light"] .brand-mark::before { background: radial-gradient(circle at 50% 50%, rgba(31, 227, 161, 0.42), rgba(31, 227, 161, 0) 62%); }
+:root[data-theme="light"] .brand-mark::after { background: radial-gradient(circle at 50% 50%, rgba(124, 255, 206, 0.4), rgba(124, 255, 206, 0) 62%); }
+/* Settings → Companion: the cursor-style previews use the logo for the theme */
+:root[data-theme="light"] .seg-pre { background-image: url("assets/logo-ring-light.png") !important; }
+:root[data-theme="light"] .jobs-empty img, :root[data-theme="light"] .oa-mark img, :root[data-theme="light"] .tc-orb img { content: url("assets/logo-ring-light.png"); }
+
+/* Light mode: one-colour AI logos are drawn near-white for dark; ink them for light. The Auto ring uses the light logo. */
+:root[data-theme="light"] img[src*="ai/ai21.svg"], :root[data-theme="light"] img[src*="ai/anthropic.svg"], :root[data-theme="light"] img[src*="ai/grok.svg"], :root[data-theme="light"] img[src*="ai/groq.svg"], :root[data-theme="light"] img[src*="ai/inflection.svg"], :root[data-theme="light"] img[src*="ai/moonshot.svg"], :root[data-theme="light"] img[src*="ai/nousresearch.svg"], :root[data-theme="light"] img[src*="ai/ollama.svg"], :root[data-theme="light"] img[src*="ai/openai.svg"], :root[data-theme="light"] img[src*="ai/openrouter.svg"], :root[data-theme="light"] img[src*="ai/xai.svg"], :root[data-theme="light"] img[src*="ai/zai.svg"] { filter: brightness(0) saturate(0) opacity(0.82); }
+:root[data-theme="light"] img.oc-ring { content: url("assets/logo-ring-light.png"); }

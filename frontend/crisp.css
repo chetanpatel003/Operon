@@ -1,0 +1,86 @@
+/* Crisp, sharp, smooth: the final layer over the app's styles.
+ * - Windows 11's own optical fonts (Segoe UI Variable) for razor-sharp text
+ * - higher-contrast secondary text and hairline borders
+ * - screen changes fade and lift without scaling (scaling blurs text)
+ * - quicker, consistent motion; less haze around glows */
+
+:root {
+  --muted: #a1afaa;
+  --muted-2: #73817c;
+  --border: #25302f;
+  --border-soft: #1a2221;
+  --dur-fast: 110ms;
+  --dur-med: 190ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+html, body {
+  font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "kern", "liga", "calt";
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, h4,
+.hub-top h1, .hub-hero h1, .ob-card h1, .ob-card h2, .empty-state h1, .tour-tip h3, .hub-modal-head h3 {
+  font-family: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  letter-spacing: -0.015em;
+}
+button, input, textarea, select { font-family: inherit; }
+
+/* Logos and marks: sharp when scaled down. */
+.name-wordmark-img, .empty-wordmark-img, .brand-ring-img, .ob-word, .ob-ring { image-rendering: -webkit-optimize-contrast; }
+
+/* Screen changes: a quick fade and a 6px lift, never a scale. */
+.view {
+  transform: translateY(6px);
+  transition: opacity 170ms var(--ease-out), transform 210ms var(--ease-out);
+  will-change: opacity, transform;
+}
+.view.view-active { transform: none; }
+.view.view-leaving-back { transform: translateY(-6px); }
+
+/* Less haze around the logo glow. */
+.brand-mark::before, .brand-mark::after { filter: blur(3px); mix-blend-mode: normal; opacity: 0.75; }
+.brand-mark.big::before, .brand-mark.big::after { filter: blur(9px); }
+
+/* Chat: crisp bubbles with clean hairlines and calm, readable text. */
+.msg-bubble { -webkit-font-smoothing: antialiased; }
+.msg-assistant .msg-bubble { line-height: 1.62; font-size: 14.5px; }
+.msg-user .msg-bubble { box-shadow: none; }
+.composer-main { transition: border-color var(--dur-fast), box-shadow var(--dur-fast); }
+
+/* Snappier, steadier interactions (no bouncy lifts on small controls). */
+.hub-nav-item, .hub-icon, .starter-chip, .pill-icon-btn, .icon-btn, .ghost-btn, .hub-ideas button, .ob-goal {
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease !important;
+}
+.starter-chip:hover { transform: none; }
+.lib-card:hover, .expert-card:hover, .project-card:hover { transform: translateY(-1px); }
+.hub-go:hover, .ob-primary:hover, .ob-google:hover { transform: none; filter: brightness(1.07); }
+
+/* Thin, quiet scrollbars. */
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-thumb { background: rgba(var(--ink),  0.09); border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: rgba(var(--ink),  0.18); background-clip: padding-box; }
+
+/* Focus: one clear, sharp ring for keyboard users. */
+:focus-visible { outline: 2px solid rgba(31, 227, 161, 0.7); outline-offset: 2px; }
+textarea:focus-visible, input:focus-visible { outline: none; }
+
+/* Voice conversation: a compact bar docked above the message box, so the
+   conversation itself stays visible in the chat while you talk. */
+.overlay-backdrop.voice-overlay,
+.overlay-backdrop.voice-overlay.open {
+  inset: auto 0 104px 0; height: auto; display: flex; justify-content: center;
+  background: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+  pointer-events: none; z-index: 30;
+}
+.voice-overlay .voice-panel {
+  pointer-events: auto; flex-direction: row; align-items: center; gap: 12px;
+  padding: 7px 7px 7px 10px; border-radius: 999px;
+  background: rgba(var(--base),  0.94); border: 1px solid rgba(31, 227, 161, 0.34);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), 0 0 28px rgba(31, 227, 161, 0.12);
+}
+.voice-overlay .voice-ring-wrap { width: 34px; height: 34px; }
+.voice-overlay .voice-mark { width: 24px; height: 24px; filter: drop-shadow(0 0 12px rgba(31, 227, 161, 0.6)); }
+.voice-overlay .voice-status { font-size: 13.5px; font-weight: 600; min-width: 168px; white-space: nowrap; }
+.voice-overlay #voiceCancel { height: 32px; padding: 0 14px; border-radius: 999px; font-size: 12.5px; }

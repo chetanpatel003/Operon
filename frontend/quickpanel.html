@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <title>Oculiz Quick Panel</title>
+<script src="theme.js?v=2"></script>
 <style>
   * { box-sizing: border-box; }
   html, body {
@@ -143,14 +144,26 @@
     cursor: pointer; padding: 0;
   }
   #openFull:hover { text-decoration: underline; }
+
+  /* Light appearance */
+  :root[data-theme="light"] #card { background: rgba(247, 249, 248, 0.97); border-color: rgba(31, 227, 161, 0.32); box-shadow: 0 14px 34px rgba(20, 45, 36, 0.2); }
+  :root[data-theme="light"] #cardTitle, :root[data-theme="light"] #qpAnswerText { color: #101a17; }
+  :root[data-theme="light"] #closeBtn, :root[data-theme="light"] #qpStatus { color: #6b7a75; }
+  :root[data-theme="light"] #closeBtn:hover { background: rgba(13, 23, 20, 0.06); color: #0d1714; }
+  :root[data-theme="light"] #qpInput, :root[data-theme="light"] #qpTool, :root[data-theme="light"] #qpModel, :root[data-theme="light"] #qpMic {
+    background: #eef2f0; border-color: #d5ddd9; color: #101a17; }
+  :root[data-theme="light"] #answerArea { color: #2c3a35; }
+  :root[data-theme="light"] #openFull, :root[data-theme="light"] #qpMic.active { color: #0b8a62; }
+  :root[data-theme="light"] #orb img, :root[data-theme="light"] #cardHead .mark img { content: url("assets/logo-ring-light.png"); }
+  :root[data-theme="light"] #qpAnswerText.error { color: #c8323a; }
 </style>
 </head>
 <body class="expanded">
   <div id="panel">
-    <div id="orb"><img src="assets/logo-ring.png" alt="" /></div>
+    <div id="orb"><img src="assets/logo-ring-t.png" alt="" /></div>
     <div id="card">
       <div id="cardHead">
-        <span class="mark"><img src="assets/logo-ring.png" alt="" /></span>
+        <span class="mark"><img src="assets/logo-ring-t.png" alt="" /></span>
         <span id="cardTitle">Oculiz</span>
         <button id="closeBtn" title="Close (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
       </div>

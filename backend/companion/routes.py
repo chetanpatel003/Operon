@@ -1,0 +1,342 @@
+"""HTTP API for the companion overlay windows (and dictation)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from .. import settings as app_settings
+from . import brain, displays, session, speech, wake
+from .recorder import shared as shared_recorder
+
+router = APIRouter(prefix="/api/companion")
+
+
+class Where(BaseModel):
+    monitor: dict | None = None
+    cursor: list[float] | None = None
+
+
+class PrepareBody(Where):
+    shot: bool = False
+
+
+class TurnBody(Where):
+    text: str | None = None
+    voice: bool = False
+    continue_guide: bool = False
+    clicked: dict | None = None
+    look: bool = False  # the user said Oculiz may look at the screen for this question
+    scrolled: bool = False  # guiding: the page moved under the target, look again
+    mode: str = "companion"  # "companion" (points and guides) or "present" (Present mode)
+    skill: str = ""  # run a taught skill (its id)
+    auto: bool = False  # ...clicking through on its own ("Do it for me")
+
+
+class ModelBody(BaseModel):
+    mode: str = "companion"
+    choice: str = "auto"  # "auto" (Oculiz AI), "best", or a connected AI's id
+
+
+class StopBody(BaseModel):
+    end_guide: bool = False
+
+
+def _sse(ev: dict) -> str:
+    return "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
+
+
+@router.post("/listen/start")
+async def listen_start(body: Where) -> dict:
+    """Key down: stop talking (barge-in), remember the user's window, open the mic."""
+    session.STATE.stop()
+    await asyncio.to_thread(session.prepare, body.monitor, body.cursor)
+    rec = shared_recorder()
+    ok = await asyncio.to_thread(rec.start)
+    return {"ok": ok, "error": rec.error}
+
+
+@router.get("/level")
+def level() -> dict:
+    rec = shared_recorder()
+    return {"level": rec.level(), "active": rec.active, "speech": rec.speaking()}
+
+
+@router.post("/listen/cancel")
+async def listen_cancel() -> dict:
+    await asyncio.to_thread(shared_recorder().cancel)
+    return {"ok": True}
+
+
+@router.post("/prepare")
+async def prepare(body: PrepareBody) -> dict:
+    """Typed mode: remember the user's window *before* the type box takes
+    focus. The screen itself is only captured later, and only if the
+    question turns out to be about it."""
+    prep = await asyncio.to_thread(session.prepare, body.monitor, body.cursor, False)
+    return {"ok": True, "window": (prep.window or {}).get("process", "")}
+
+
+@router.post("/turn")
+async def turn(body: TurnBody):
+    async def gen():
+        async for ev in session.run_turn(
+            text=body.text, voice=body.voice, monitor=body.monitor, cursor=body.cursor,
+            continue_guide=body.continue_guide, look=body.look,
+            mode="present" if body.mode == "present" else "companion",
+            clicked=body.clicked or ({"scrolled": True} if body.scrolled else None),
+            skill=body.skill, auto=body.auto,
+        ):
+            yield _sse(ev)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@router.get("/cursor-monitor")
+def cursor_monitor() -> dict:
+    """Which display the mouse is on (a skill run from the app starts there)."""
+    try:
+        x, y = displays.cursor_pos()
+        ms = displays.monitors()
+    except Exception:
+        return {"monitor": 0}
+    for m in ms:
+        if m.contains(x, y):
+            return {"monitor": m.index}
+    return {"monitor": next((m.index for m in ms if m.primary), 0)}
+
+
+@router.get("/models")
+async def models(mode: str = "companion") -> dict:
+    """The model picker: Oculiz AI (fast default), Best connected AI, and each
+    connected AI, with which one is chosen and which one would answer now."""
+    mode = "present" if mode == "present" else "companion"
+    choice = session.STATE.choice.get(mode, "auto")
+    try:
+        tool, model = await brain.resolve(choice)
+    except brain.NoModel:
+        tool, model = "", ""
+    label = brain.label(tool, model) if tool else "No AI connected"
+    if tool == "oculiz_ai" and choice == "auto":
+        label = "Auto"
+    return {"choices": await brain.choices(), "choice": choice, "tool": tool, "model": model, "label": label}
+
+
+@router.post("/model")
+async def set_model(body: ModelBody) -> dict:
+    mode = "present" if body.mode == "present" else "companion"
+    session.STATE.choice[mode] = body.choice or "auto"
+    return await models(mode)
+
+
+@router.get("/focus")
+def focus() -> dict:
+    """The window the user is in right now. The overlay compares it with the
+    window an answer was about, and hides its marks while they're elsewhere."""
+    import os
+    import sys
+
+    from . import displays
+
+    w = displays.foreground_window()
+    proc = (w.get("process") or "").lower()
+    own = proc in ("oculiz.exe", "oculiz-backend.exe", os.path.basename(sys.executable).lower())
+    return {"hwnd": w.get("hwnd") or 0, "title": w.get("title") or "", "process": w.get("process") or "", "own": own}
+
+
+@router.post("/stop")
+def stop(body: StopBody) -> dict:
+    session.STATE.stop()
+    if body.end_guide:
+        session.STATE.guide = None
+    return {"ok": True}
+
+
+@router.get("/mics")
+def mics() -> dict:
+    """Microphones for Settings (Bluetooth ones flagged), and the current choice."""
+    from ..voice import devices
+
+    try:
+        items = devices.inputs()
+    except Exception:
+        items = []
+    talk, _ = devices.pick_input("talk")
+    wake_dev, why = devices.pick_input("wake")
+    name = lambda i: next((m.get("label") or m["name"] for m in items if m["index"] == i), "")
+    return {"items": [{"name": m["name"], "label": m.get("label") or m["name"], "bluetooth": m["bluetooth"],
+                       "default": m["default"]} for m in items],
+            "selected": app_settings.load().get("mic_device") or "auto",
+            "talk_uses": name(talk) or "Windows default microphone",
+            "wake_uses": name(wake_dev) if wake_dev is not None else "",
+            "reason": why}
+
+
+def _signed_in() -> bool:
+    from .. import oculiz_account
+
+    return oculiz_account.signed_in()
+
+
+@router.get("/config")
+async def config_info() -> dict:
+    try:
+        tool, model = await brain.pick()
+        ai = {"tool": tool, "model": model}
+    except brain.NoModel:
+        ai = None
+    s = app_settings.load()
+    style = s.get("companion_cursor_style") or "animated"
+    orb_pos = s.get("orb_position") or None
+    try:
+        if orb_pos and int(orb_pos.get("display", 0)) >= len(displays.monitors()):
+            orb_pos = None  # that display was unplugged: back to the default spot
+    except Exception:
+        orb_pos = None
+    if not s.get("companion_show_buddy", True):
+        style = "off"
+    return {
+        "ai": ai,
+        "voice": speech.describe(),
+        "show_buddy": style != "off",
+        "cursor_style": style,
+        # Nothing of the companion appears until setup is finished.
+        "enabled": bool(s.get("companion_enabled", True)) and bool(app_settings.load_all().get("onboarding_done"))
+        and _signed_in(),
+        "enabled_setting": bool(s.get("companion_enabled", True)),
+        "set_up": bool(app_settings.load_all().get("onboarding_done")),
+        "guiding": session.STATE.guide is not None,
+        "conversation": bool(s.get("companion_conversation", True)),
+        "orb": {
+            "enabled": bool(s.get("orb_enabled", True)),
+            "open_on": s.get("orb_open_on") or "hover",
+            "position": orb_pos,
+        },
+        "wake": wake.LISTENER.status(),
+    }
+
+
+_SETTING_KEYS = {
+    "companion_enabled", "companion_show_buddy", "companion_voice_provider", "companion_voice",
+    "natural_voice", "voice_engine", "mic_device",
+    "companion_model", "companion_language", "companion_speech_speed", "companion_cursor_style",
+    "orb_enabled", "orb_open_on", "wake_word_enabled", "run_in_background", "start_at_login",
+    "companion_conversation",
+}
+
+
+@router.post("/settings")
+def save_settings(body: dict) -> dict:
+    partial = {k: v for k, v in body.items() if k in _SETTING_KEYS}
+    if "companion_cursor_style" in partial:
+        if partial["companion_cursor_style"] not in ("animated", "static", "off"):
+            partial.pop("companion_cursor_style")
+        else:
+            # The older on/off switch follows the new setting.
+            partial["companion_show_buddy"] = partial["companion_cursor_style"] != "off"
+    if partial.get("orb_open_on") not in (None, "hover", "click"):
+        partial.pop("orb_open_on")
+    if partial.get("companion_voice_provider") not in (None, "auto", "natural", "system"):
+        partial.pop("companion_voice_provider")
+    if "companion_voice_provider" in partial:
+        # One voice choice for the whole app: the Windows voice everywhere, or natural.
+        partial["voice_engine"] = "system" if partial["companion_voice_provider"] == "system" else "natural"
+    saved = app_settings.save(partial)
+    if "mic_device" in partial:
+        wake.LISTENER.stop()  # reopen with the newly chosen microphone
+        import time as _t
+
+        _t.sleep(0.3)
+        wake.LISTENER.apply()
+    elif partial.keys() & {"wake_word_enabled", "companion_enabled"}:
+        wake.LISTENER.apply()
+    return saved
+
+
+class OrbPosition(BaseModel):
+    display: int = 0
+    fx: float  # 0..1 across that display
+    fy: float
+
+
+@router.post("/orb/position")
+def orb_position(body: OrbPosition) -> dict:
+    pos = {"display": body.display, "fx": min(1.0, max(0.0, body.fx)), "fy": min(1.0, max(0.0, body.fy))}
+    app_settings.save_raw({"orb_position": pos})
+    return {"ok": True, "position": pos}
+
+
+@router.post("/orb/reset")
+def orb_reset() -> dict:
+    app_settings.save_raw({"orb_position": None})
+    return {"ok": True}
+
+
+@router.get("/wake/stream")
+async def wake_stream():
+    """Server-sent events: {"type": "wake", "command", "x", "y"} when someone
+    says "Hey Oculiz"."""
+    q = wake.LISTENER.subscribe()
+
+    async def gen():
+        try:
+            yield ": hello\n\n"
+            while True:
+                try:
+                    ev = await asyncio.wait_for(q.get(), timeout=20)
+                    yield _sse(ev)
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            wake.LISTENER.unsubscribe(q)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@router.post("/log")
+def overlay_log(body: dict) -> dict:
+    """A line from an overlay window (they have no console in the app)."""
+    session.log(f"overlay {body.get('i', '?')}: {str(body.get('msg', ''))[:300]}")
+    return {"ok": True}
+
+
+@router.post("/wake/pause")
+def wake_pause(body: dict) -> dict:
+    """The overlay is busy with a hands-free turn: don't listen for the wake word."""
+    wake.LISTENER.pause(float(body.get("seconds") or 3))
+    return {"ok": True}
+
+
+# -- dictation: hold, speak, and the words are typed where you are ---------------
+dictation = APIRouter(prefix="/api/dictation")
+
+
+@dictation.post("/start")
+async def dictation_start() -> dict:
+    session.STATE.stop()
+    rec = shared_recorder()
+    ok = await asyncio.to_thread(rec.start)
+    return {"ok": ok, "error": rec.error}
+
+
+@dictation.post("/stop")
+async def dictation_stop() -> dict:
+    audio = await asyncio.to_thread(shared_recorder().stop)
+    text = await asyncio.to_thread(session.transcribe, audio)
+    return {"text": _tidy_dictation(text)}
+
+
+def _tidy_dictation(text: str) -> str:
+    """Whisper output -> what gets typed: trimmed, no leading space, a
+    sentence-final period kept only if the user spoke a full sentence."""
+    text = (text or "").strip()
+    if text.lower() in ("you", "thank you.", "thanks for watching!", "."):
+        # Classic Whisper hallucinations on near-silence.
+        return ""
+    return text

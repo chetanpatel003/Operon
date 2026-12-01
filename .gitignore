@@ -20,3 +20,12 @@ cloud/oculiz_cloud.db
 # Oculiz's own bundled OAuth client credentials (Google Desktop-app client) — never committed.
 backend/oculiz_credentials.json
 creds.env
+voice_models/
+
+# Build output and dependencies (rebuilt by the build scripts)
+src-tauri/backend-bin/
+node_modules/
+worker/node_modules/
+worker/.wrangler/
+.wrangler/
+*.log

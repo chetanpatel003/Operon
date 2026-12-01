@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Oculiz Companion</title>
+<link rel="stylesheet" href="companion.css?v=18" />
+<script src="theme.js?v=2"></script>
+</head>
+<body>
+  <!-- Everything Oculiz draws on this display. The window covers the whole
+       monitor, is transparent and click-through except over the few
+       controls registered as hit regions (pills, the type box, guide bar). -->
+  <svg id="ink" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+        <feGaussianBlur stdDeviation="3.2" result="b" />
+        <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+      </filter>
+      <marker id="head" viewBox="0 0 10 10" refX="7.2" refY="5" markerWidth="5.4" markerHeight="5.4" orient="auto-start-reverse">
+        <path d="M1 1.2 L8.6 5 L1 8.8 Q2.4 5 1 1.2 Z" fill="currentColor" />
+      </marker>
+    </defs>
+    <g id="marks"></g>
+  </svg>
+  <div id="labels"></div>
+  <div id="cards"></div>
+
+  <!-- The companion: a small Oculiz ring that lives next to the cursor. -->
+  <div id="buddy" class="hidden" data-state="idle">
+    <div class="halo"></div>
+    <div class="motes"><i></i><i></i><i></i></div>
+    <img class="ring" src="assets/buddy-ring.png" alt="" draggable="false" />
+    <div class="orbit"><i></i></div>
+    <div class="wave"><i></i><i></i><i></i><i></i><i></i><span class="wl">Listening</span></div>
+  </div>
+
+  <!-- The floating Oculiz orb: drag it anywhere; hover or click to open. -->
+  <div id="orb" class="hidden" data-open="0" data-side="left">
+    <div class="orb-menu" role="toolbar" aria-label="Oculiz">
+      <button type="button" data-act="talk" class="primary">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+        <span>Talk</span>
+      </button>
+      <button type="button" data-act="type">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M7.5 14h9"/></svg>
+        <span>Type</span>
+      </button>
+      <button type="button" data-act="teach" class="icon" title="Teach Oculiz a skill: do a task once and it learns it">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5 12 5l9 4.5-9 4.5z"/><path d="M7 11.6V16c0 1.2 2.2 2.5 5 2.5s5-1.3 5-2.5v-4.4M21 9.5V15"/></svg>
+      </button>
+      <button type="button" data-act="model" class="icon" title="Choose which AI answers">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/><path d="M19 15l.8 1.9 1.9.8-1.9.8L19 20.4l-.8-1.9-1.9-.8 1.9-.8z"/></svg>
+      </button>
+      <button type="button" data-act="app" class="icon" title="Open Oculiz">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></svg>
+      </button>
+      <span class="orb-tip">or say “Hey Oculiz”</span>
+    </div>
+    <div class="orb-core" title="Oculiz · drag to move">
+      <div class="orb-aura"></div>
+      <div class="orb-glass"></div>
+      <img src="assets/buddy-ring.png" alt="" draggable="false" />
+      <div class="orb-spark"><i></i></div>
+    </div>
+  </div>
+
+  <div id="bubble" class="hidden">
+    <button type="button" class="bx" title="Close (or double-click the answer)" aria-label="Close">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="you"></div>
+    <div class="say"></div>
+    <div class="pills"></div>
+    <div class="bbar">
+      <button type="button" class="bact" data-bact="reply"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/></svg>Reply</button>
+      <button type="button" class="bact" data-bact="talk"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>Talk</button>
+      <span class="bgrow"></span>
+      <button type="button" class="bact bstop hidden" data-bact="stop" title="End the conversation (or say “okay, thanks”)"><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg><span>Stop</span></button>
+      <button type="button" class="bact bmodel" data-bact="model" title="Choose which AI answers (or say &ldquo;switch to Claude&rdquo;)"><span class="mname">Oculiz AI</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    </div>
+  </div>
+
+  <div id="guidebar" class="hidden">
+    <span class="dot"></span>
+    <span class="text"></span>
+    <button type="button" class="doit hidden" title="Oculiz clicks the highlighted control for you">Do it for me</button>
+    <button type="button" class="done hidden">Done, next</button>
+    <button type="button" class="stop" title="Stop guiding (Esc)">Stop</button>
+  </div>
+
+  <div id="planbar" class="hidden">
+    <div class="ph"><b>Your steps</b><span class="pc"></span><button type="button" class="pmin" title="Minimise">–</button></div>
+    <ol></ol>
+  </div>
+
+  <form id="typebox" class="hidden" autocomplete="off">
+    <img src="assets/buddy-ring.png" alt="" />
+    <input id="typeinput" type="text" placeholder="Ask Oculiz anything…" spellcheck="false" />
+    <kbd>Enter</kbd>
+  </form>
+
+  <div id="presentChip" class="hidden" role="status" aria-live="polite" data-dock="top" title="Drag to move: top, bottom or either side">
+    <span class="pgrip" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    <span class="plive"><span class="pdot"></span>Presenting</span>
+    <span class="pwave"><i></i><i></i><i></i><i></i></span>
+    <span class="ptext">I'm listening</span>
+    <button type="button" class="pmodel" data-pact="model" title="Choose which AI answers (or say &ldquo;switch to Claude&rdquo;)"><span class="mname">Oculiz AI</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    <button type="button" class="ptype" data-pact="type">Type</button>
+    <button type="button" class="pstop" data-pact="stop">Stop</button>
+  </div>
+  <div id="modelMenu" class="hidden" role="menu"></div>
+  <div id="dockGhost" class="hidden"></div>
+  <div id="teachPill" class="hidden" role="status" aria-live="polite">
+    <span class="tp-dot" aria-hidden="true"></span>
+    <span class="tp-txt"><b>Teaching Oculiz</b><span class="tp-sub">Do the task once. Each click becomes a step.</span></span>
+    <span class="tp-count">0 steps</span>
+    <button type="button" class="tp-done" disabled>Done</button>
+    <button type="button" class="tp-cancel" title="Stop teaching (nothing is saved)" aria-label="Cancel">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <div id="toasts"></div>
+
+  <script src="companion.js?v=22"></script>
+</body>
+</html>

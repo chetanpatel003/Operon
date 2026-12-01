@@ -11,6 +11,12 @@ own API keys — or, for Ollama, no key at all.
 
 ## What's built
 
+- **On-screen companion** (Windows; `backend/companion/`, `src-tauri/src/companion.rs`,
+  `frontend/companion.*`) — hold Ctrl+O and talk: Oculiz looks at your
+  screen, answers out loud and draws on the exact controls it means, or
+  guides you click by click. Double-tap Ctrl to type instead; hold
+  Ctrl+Win to dictate into any app. Longer work goes to **background jobs**
+  (`backend/agents/`). Design notes: [docs/COMPANION.md](docs/COMPANION.md).
 - **Router engine** (`backend/router.py`) — given a request (+ optional
   screen/app context), decides which connected AI tool + model should
   handle it, and why. Two tiers:

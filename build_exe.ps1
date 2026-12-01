@@ -1,6 +1,7 @@
 # Builds Oculiz end-to-end into a Windows installer:
-#   1. Freeze the Python backend (backend/) into a standalone exe via PyInstaller.
-#   2. Stage it as the Tauri sidecar (with the target-triple suffix Tauri expects).
+#   1. Freeze the Python backend (backend/) into a folder via PyInstaller (--onedir:
+#      a single-file exe unpacked ~170 MB on every launch, ~18 s of a 20 s start).
+#   2. Stage that folder as the backend-bin resource the shell starts.
 #   3. Run `cargo tauri build` to produce the NSIS installer + raw .exe.
 #
 # Run this after ANY change to backend/ or frontend/ — the sidecar exe and
@@ -26,21 +27,28 @@ Remove-Item build, dist, "oculiz-backend.spec" -Recurse -Force -ErrorAction Sile
 # wrapper exe was found to exit 1 with zero output on this machine (even
 # --version fails silently) while the module invocation works fine — some
 # local issue with the generated entry-point exe, not a PyInstaller bug.
-& ".venv\Scripts\python.exe" -m PyInstaller --onefile --name oculiz-backend `
+& ".venv\Scripts\python.exe" -m PyInstaller --onedir --noconfirm --name oculiz-backend `
     --collect-all anthropic --collect-all openai --collect-all google.generativeai `
     --collect-all sounddevice --collect-all faster_whisper --collect-all pyttsx3 `
+    --collect-all comtypes --hidden-import comtypes.client `
+    --collect-all kokoro_onnx --collect-all espeakng_loader --collect-all onnxruntime --collect-all phonemizer `
+    --collect-all pptx --collect-all av --hidden-import backend.studio_video --hidden-import backend.slides_render --hidden-import backend.site_render --hidden-import backend.site_samples --hidden-import backend.art `
+    --collect-data language_tags --collect-data csvw --collect-data segments `
     --hidden-import keyring.backends.Windows `
     --hidden-import pyttsx3.drivers.sapi5 --hidden-import comtypes.stream `
     run_server.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed" }
 
-Write-Host "`n== 2/3  Staging sidecar binary for Tauri =="
-$triple = (& "$env:USERPROFILE\.cargo\bin\rustc.exe" --print host-tuple).Trim()
-New-Item -ItemType Directory -Force -Path "src-tauri\binaries" | Out-Null
-Copy-Item "dist\oculiz-backend.exe" "src-tauri\binaries\oculiz-backend-$triple.exe" -Force
-Write-Host "  -> src-tauri\binaries\oculiz-backend-$triple.exe"
+Write-Host "`n== 2/3  Staging the backend folder for Tauri =="
+Remove-Item -Recurse -Force "src-tauri\backend-bin" -ErrorAction SilentlyContinue
+Copy-Item "dist\oculiz-backend" "src-tauri\backend-bin" -Recurse -Force
+Write-Host "  -> src-tauri\backend-bin ($((Get-ChildItem src-tauri\backend-bin -Recurse -File).Count) files)"
 
 Write-Host "`n== 3/3  Building the desktop app (cargo tauri build) =="
+# Tauri copies resources into target\release but never deletes old ones:
+# start from a clean copy so removed assets don't ship in the installer.
+Remove-Item -Recurse -Force "$PSScriptRoot\src-tauri\target\release\frontend" -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force "$PSScriptRoot\src-tauri\target\release\backend-bin" -ErrorAction SilentlyContinue
 & "$env:USERPROFILE\.cargo\bin\cargo.exe" tauri build
 if ($LASTEXITCODE -ne 0) { throw "cargo tauri build failed" }
 

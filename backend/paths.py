@@ -16,7 +16,10 @@ from pathlib import Path
 
 def _frozen_or_source_root() -> Path:
     if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
+        here = Path(sys.executable).resolve().parent
+        # Installed app: the backend is a folder (backend-bin/) inside the
+        # install directory; frontend/, voice_models/ etc. sit beside it.
+        return here.parent if here.name.lower() == "backend-bin" else here
     return Path(__file__).resolve().parent.parent
 
 

@@ -1,0 +1,4 @@
+﻿App logos in this folder are served publicly by Composio's logo CDN
+(https://logos.composio.dev/api/<app>) and are bundled so the Connect Apps
+screen works offline. Each logo is a trademark of its owner, used only to name
+the app a user is connecting.

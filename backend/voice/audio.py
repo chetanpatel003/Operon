@@ -20,48 +20,64 @@ import sounddevice as sd
 SAMPLE_RATE = 16000
 CHANNELS = 1
 CHUNK_MS = 100
-SILENCE_RMS_THRESHOLD = 0.012
-SILENCE_MS_TO_STOP = 1100
-MAX_RECORD_SECONDS = 25
+SILENCE_RMS_THRESHOLD = 0.012  # kept for older callers; listening now adapts to the mic
+SILENCE_MS_TO_STOP = 900
+NO_SPEECH_GIVE_UP_S = 12
+MAX_RECORD_SECONDS = 30
 
 
 def record_until_silence(should_stop: Callable[[], bool] | None = None) -> np.ndarray:
-    """Blocking. Starts recording immediately, and stops automatically
-    once speech has been heard and then trails off into silence (or after
-    MAX_RECORD_SECONDS as a hard cap so a stuck mic can't hang forever).
-    Returns float32 mono audio at SAMPLE_RATE. Returns an empty array if
-    no speech was detected at all (e.g. the user never spoke, or there's
-    no working input device).
+    """Blocking. Records from the user's microphone and stops by itself once
+    they have spoken and then gone quiet for a moment.
 
-    `should_stop`, if given, is polled every chunk (~every CHUNK_MS): when
-    it returns True the recording ends immediately. Used by the live
-    screen-share loop so "Stop sharing" (or a page reload) ends an
-    in-progress listen right away instead of waiting out the silence timer.
+    Speech is judged against this microphone's own background level (learned
+    in the first moments and kept up to date), not a fixed number: a quiet,
+    noise-suppressed headset and a loud laptop mic in a noisy room both work.
+    Returns float32 mono audio at SAMPLE_RATE, or an empty array if nobody
+    spoke within NO_SPEECH_GIVE_UP_S (the caller just listens again).
+
+    `should_stop`, if given, is polled every chunk: when it returns True the
+    recording ends immediately.
     """
     chunk_samples = int(SAMPLE_RATE * CHUNK_MS / 1000)
     silence_chunks_needed = int(SILENCE_MS_TO_STOP / CHUNK_MS)
     max_chunks = int(MAX_RECORD_SECONDS * 1000 / CHUNK_MS)
+    give_up_chunks = int(NO_SPEECH_GIVE_UP_S * 1000 / CHUNK_MS)
 
     frames: list[np.ndarray] = []
     speech_started = False
+    loud_run = 0
     silence_chunks = 0
+    floor: float | None = None
 
-    with sd.InputStream(samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="float32") as stream:
-        for _ in range(max_chunks):
+    from .devices import pick_input
+
+    with sd.InputStream(samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="float32", device=pick_input("talk")[0]) as stream:
+        for i in range(max_chunks):
             if should_stop is not None and should_stop():
                 break
             chunk, _ = stream.read(chunk_samples)
             chunk = chunk[:, 0].copy()
             frames.append(chunk)
-
             rms = float(np.sqrt(np.mean(np.square(chunk))))
-            if rms > SILENCE_RMS_THRESHOLD:
-                speech_started = True
+            # Background level: follows quiet moments quickly, loud ones slowly.
+            floor = rms if floor is None else (0.85 * floor + 0.15 * rms if rms < floor else 0.995 * floor + 0.005 * rms)
+            threshold = max(0.0045, floor * 3.2)
+            if rms > threshold:
+                loud_run += 1
                 silence_chunks = 0
-            elif speech_started:
-                silence_chunks += 1
-                if silence_chunks >= silence_chunks_needed:
+                if loud_run >= 2:  # 200 ms of real sound, not a click or a cough
+                    speech_started = True
+            else:
+                loud_run = 0
+                if speech_started:
+                    silence_chunks += 1
+                    if silence_chunks >= silence_chunks_needed:
+                        break
+                elif i >= give_up_chunks:
                     break
+            if not speech_started and len(frames) > 8:
+                frames = frames[-8:]  # keep only a little lead-in before speech
 
     if not speech_started:
         return np.array([], dtype="float32")
@@ -86,7 +102,9 @@ def monitor_for_speech(should_stop: Callable[[], bool]) -> bool:
     chunk_samples = int(SAMPLE_RATE * CHUNK_MS / 1000)
     consecutive = 0
     try:
-        with sd.InputStream(samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="float32") as stream:
+        from .devices import pick_input
+
+        with sd.InputStream(samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="float32", device=pick_input("talk")[0]) as stream:
             while True:
                 if should_stop():
                     return False

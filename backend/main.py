@@ -10,12 +10,16 @@ picked (or the router picked for them) using their own API key.
 from __future__ import annotations
 
 import asyncio
+import re
+import os
+import sys
 import threading
 import time
 import webbrowser
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse
+from pydantic import BaseModel
 from fastapi.staticfiles import StaticFiles
 import json
 
@@ -51,7 +55,41 @@ from .models import (
 from .oauth_registry import APP_REGISTRY, AUTH_PROVIDERS
 from .paths import data_dir, frontend_dir
 
+from .agents import jobs as agent_jobs
+from .agents.routes import router as agent_routes
+from . import oculiz_account
+from .connected_apps import catalog as connected_apps_catalog
+from .connected_apps import service as connected_apps
+from .connected_apps.composio_api import ComposioError
+from .companion import displays as companion_displays
+from .companion.routes import dictation as dictation_routes
+from .companion.routes import router as companion_routes
+
+# Physical pixels everywhere (screenshots, monitor rects, the companion's
+# pointing) — must happen before anything touches GDI.
+companion_displays.enable_dpi_awareness()
+
 app = FastAPI(title="Oculiz Router")
+app.include_router(companion_routes)
+app.include_router(dictation_routes)
+app.include_router(agent_routes)
+
+
+@app.middleware("http")
+async def _connections_changed(request, call_next):
+    """Adding or removing an AI key, or signing in/out, changes which AIs are
+    connected: drop the short-lived cache so the next message sees it."""
+    response = await call_next(request)
+    p = request.url.path
+    if request.method in ("POST", "PUT", "DELETE") and p.startswith(("/api/keys", "/api/ai/", "/api/oculiz/", "/auth/oculiz", "/api/auth/")):
+        try:
+            registry.invalidate_connected()
+        except Exception:
+            pass
+    return response
+from . import hub  # noqa: E402
+
+app.include_router(hub.router)
 
 DEBUG_LOG_PATH = data_dir() / "click-debug.log"
 
@@ -85,6 +123,23 @@ async def _no_store_frontend(request, call_next):
     return response
 
 
+def _background_priority() -> None:
+    """Oculiz's backend works in the background: below-normal CPU priority, so
+    whatever the user is doing (the mouse, typing, a video) always comes first."""
+    if sys.platform != "win32" or "pytest" in sys.modules:
+        return
+    try:
+        import ctypes
+
+        k32 = ctypes.windll.kernel32
+        k32.SetPriorityClass(k32.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS
+    except Exception:
+        pass
+
+
+_background_priority()
+
+
 @app.on_event("startup")
 async def _preload_voice_pipeline() -> None:
     """Load the STT model and warm up a TTS engine in the background at
@@ -97,8 +152,71 @@ async def _preload_voice_pipeline() -> None:
 
         voice_stt._get_model()
         voice_tts._ensure_worker()
+        from .voice import natural as voice_natural
+
+        voice_natural.warm()
+
+    def _warm_companion():
+        from .companion import uia as companion_uia
+
+        companion_uia.warm_up()
 
     threading.Thread(target=_warm, daemon=True).start()
+    threading.Thread(target=_warm_companion, daemon=True).start()
+    # Know which apps are connected from the start (for the companion and jobs).
+    if "pytest" not in sys.modules and connected_apps.mode() != "none":
+        async def _warm_apps():
+            try:
+                await connected_apps.statuses(force=True)
+            except Exception:
+                pass
+
+        asyncio.get_running_loop().create_task(_warm_apps())
+    # Know which AIs are connected before the first message (that check
+    # otherwise adds a second to the very first answer).
+    if "pytest" not in sys.modules:
+        async def _warm_connected():
+            try:
+                await registry.connected_tools()
+            except Exception:
+                pass
+
+        asyncio.get_running_loop().create_task(_warm_connected())
+    # Install and go: get a guest pass so the built-in Oculiz AI works at once.
+    if "pytest" not in sys.modules:
+        async def _guest_pass():
+            try:
+                await oculiz_account.ensure_guest()
+            except Exception:
+                pass
+
+        asyncio.get_running_loop().create_task(_guest_pass())
+    # Automations: scheduled jobs (they run as background jobs).
+    if "pytest" not in sys.modules:
+        try:
+            from . import automations as automations_mod
+
+            automations_mod.start_scheduler()
+        except Exception:
+            pass
+    # "Learn from my work" (only when the user turned it on).
+    if "pytest" not in sys.modules:
+        try:
+            from . import skills as skills_mod
+
+            if skills_mod.journal_enabled():
+                skills_mod.start_journal()
+        except Exception:
+            pass
+    # "Hey Oculiz" — local wake word (off in tests and when switched off).
+    if "pytest" not in sys.modules and os.environ.get("OCULIZ_NO_WAKE") != "1":
+        from .companion import wake as companion_wake
+
+        companion_wake.LISTENER.apply()
+    try:
+        agent_jobs.recover_after_restart()
+    except OSError:
+        pass
 
 # Shared "what is Oculiz doing right now" state. The main window writes it as
 # the voice turn progresses (listening/thinking/speaking/idle); the separate
@@ -301,7 +419,7 @@ async def set_voice_voice(payload: dict) -> dict:
 async def get_status() -> StatusResponse:
     connected = config.connected_providers()
     connected["ollama"] = await registry.is_connected("ollama")
-    router_mode = "llm" if (connected.get("anthropic") or connected.get("openai") or connected.get("ollama")) else "rule_based"
+    router_mode = "smart" if (app_settings.load_all().get("router_mode") == "smart") else "instant"
     return StatusResponse(connected_tools=connected, router_mode=router_mode)
 
 
@@ -353,6 +471,13 @@ ALLOWED_EXTERNAL_URLS = {
     "https://platform.deepseek.com/api_keys",
     "https://ollama.com/download",
     "https://ollama.com/search",
+    "https://console.groq.com/keys",
+    "https://console.x.ai/",
+    "https://openrouter.ai/settings/keys",
+    "https://platform.composio.dev/",
+    "https://oculiz.com/terms",
+    "https://oculiz.com/privacy",
+    "mailto:hello@oculiz.com",
     # Connect Apps / sign-in provider developer-app registration pages —
     # same allowlist reasoning as the AI provider key pages above.
     "https://console.cloud.google.com/apis/credentials",
@@ -373,6 +498,59 @@ def open_external(body: OpenExternalRequest) -> dict:
         raise HTTPException(400, "URL not allowed")
     opened = webbrowser.open(body.url)
     return {"ok": opened}
+
+
+# --- Connect AI: catalog, key check + connect, model choice -------------------
+
+from . import ai_catalog  # noqa: E402
+
+ai_catalog.apply_preferences()
+
+
+@app.post("/api/open-link")
+def open_link(body: dict) -> dict:
+    """A link the user clicked in an answer: open it in their browser."""
+    url = str(body.get("url") or "")
+    if not url.startswith(("https://", "http://")) or len(url) > 4000:
+        raise HTTPException(400, "Only web links can be opened.")
+    webbrowser.open(url)
+    return {"ok": True}
+
+
+@app.get("/api/ai/catalog")
+def ai_catalog_list() -> dict:
+    return {"store": config.key_store_label(), "providers": ai_catalog.catalog()}
+
+
+@app.post("/api/ai/connect")
+async def ai_connect(body: dict) -> dict:
+    try:
+        return await ai_catalog.connect(str(body.get("provider", "")), str(body.get("api_key", "")),
+                                        str(body.get("model", "") or ""))
+    except ai_catalog.KeyCheckFailed as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/ai/models/{provider_id}")
+async def ai_models(provider_id: str) -> dict:
+    if provider_id not in ai_catalog.BY_ID:
+        raise HTTPException(404, "Unknown AI provider")
+    p = ai_catalog.BY_ID[provider_id]
+    if not config.get_key(provider_id):
+        return {"models": list(p.models), "live": False}
+    try:
+        return {"models": ai_catalog._sort_models(p, await ai_catalog.list_models(provider_id)), "live": True}
+    except ai_catalog.KeyCheckFailed as e:
+        return {"models": list(p.models), "live": False, "error": str(e)}
+
+
+@app.post("/api/ai/model")
+def ai_set_model(body: dict) -> dict:
+    provider_id = str(body.get("provider", ""))
+    if provider_id not in ai_catalog.BY_ID:
+        raise HTTPException(404, "Unknown AI provider")
+    ai_catalog.set_preferred_model(provider_id, str(body.get("model", "") or ""))
+    return {"ok": True}
 
 
 @app.get("/api/keys")
@@ -614,85 +792,189 @@ def pro_disconnect() -> dict:
 
 
 # ---------------------------------------------------------------------------
-# App connections ("Connect Apps") — Google Workspace, Microsoft 365, Slack,
-# Notion, Dropbox, Box, Asana, Canva, Power BI, Teams. See oauth_registry.py.
+# Connected apps (Gmail, Slack, Notion, ... through Composio) — see
+# backend/connected_apps/. One Connect button per app: Composio's hosted
+# sign-in opens in the browser and keeps the tokens; nothing to register.
 # ---------------------------------------------------------------------------
 
 
+def _apps_error(e: Exception) -> HTTPException:
+    status = getattr(e, "status", 502) or 502
+    return HTTPException(status if 400 <= status < 600 else 502, str(e))
+
+
 @app.get("/api/apps")
-async def list_apps() -> dict:
-    managed = await cloud_oauth.managed_providers()
-    out = {}
-    for pid, p in APP_REGISTRY.items():
-        connected = oauth_engine.is_connected("apps", pid)
-        out[pid] = {
-            "label": p.label,
-            "category": p.category,
-            "unlocks": p.unlocks,
-            "docs_url": p.docs_url,
-            "configured": app_credentials.has_credentials(pid),
-            "connected": connected,
-            "oculiz_managed": pid in managed,
-        }
-    return out
+async def apps_list(refresh: bool = False) -> dict:
+    return await connected_apps.list_apps(force=refresh)
 
 
-@app.post("/api/apps/{provider_id}/credentials")
-def apps_set_credentials(provider_id: str, body: AppCredentialsRequest) -> dict:
-    if provider_id not in APP_REGISTRY:
-        raise HTTPException(404, "unknown app")
-    if not body.client_id.strip():
-        raise HTTPException(400, "Client ID cannot be empty")
-    app_credentials.set_credentials(provider_id, body.client_id.strip(), body.client_secret)
-    return {"ok": True}
-
-
-@app.delete("/api/apps/{provider_id}/credentials")
-def apps_clear_credentials(provider_id: str) -> dict:
-    app_credentials.clear_credentials(provider_id)
-    oauth_engine.clear_tokens("apps", provider_id)
-    return {"ok": True}
-
-
-@app.get("/api/apps/{provider_id}/connect")
-async def apps_connect(provider_id: str) -> dict:
-    provider = APP_REGISTRY.get(provider_id)
-    if not provider:
-        raise HTTPException(404, "unknown app")
-    callback_url = f"{_LOCAL_BASE}/api/apps/{provider_id}/callback"
+@app.get("/api/apps/search")
+async def apps_search(q: str = "") -> dict:
     try:
-        if await cloud_oauth.is_managed(provider_id):
-            url = await cloud_oauth.start("apps", provider_id, callback_url)
-        else:
-            url = oauth_engine.build_authorize_url("apps", provider_id, provider)
-    except (ValueError, RuntimeError) as e:
-        raise HTTPException(400, str(e))
+        return {"apps": await connected_apps.search(q)}
+    except ComposioError as e:
+        raise _apps_error(e)
+
+
+@app.post("/api/apps/{slug}/connect")
+async def apps_connect(slug: str) -> dict:
+    try:
+        url = await connected_apps.connect(slug)
+    except ComposioError as e:
+        raise _apps_error(e)
+    if not url.startswith("https://"):
+        raise HTTPException(502, "The sign-in link didn't look right.")
     webbrowser.open(url)
     return {"opened": True}
 
 
-@app.get("/api/apps/{provider_id}/callback", response_class=HTMLResponse)
-async def apps_callback(provider_id: str, code: str = "", state: str = "", error: str = "", ref: str = "") -> str:
-    provider = APP_REGISTRY.get(provider_id)
-    if not provider:
-        return _oauth_landing_page("Unknown app.", ok=False)
-    if error:
-        return _oauth_landing_page(f"Connecting {provider.label} was cancelled.", ok=False)
+@app.post("/api/apps/{slug}/disconnect")
+async def apps_disconnect(slug: str) -> dict:
     try:
-        if ref:
-            result = await cloud_oauth.resolve("apps", provider_id, ref)
-            oauth_engine.save_managed_tokens("apps", provider_id, result["tokens"])
-        else:
-            await oauth_engine.exchange_code(provider, code, state)
-    except Exception as e:  # noqa: BLE001
-        return _oauth_landing_page(f"Couldn't connect {provider.label}: {e}", ok=False)
-    return _oauth_landing_page(f"{provider.label} connected.", ok=True)
-
-
-@app.post("/api/apps/{provider_id}/disconnect")
-def apps_disconnect(provider_id: str) -> dict:
-    oauth_engine.clear_tokens("apps", provider_id)
+        await connected_apps.disconnect(slug)
+    except ComposioError as e:
+        raise _apps_error(e)
     return {"ok": True}
+
+
+class AppsSetupRequest(BaseModel):
+    api_key: str
+
+
+@app.post("/api/apps/setup")
+async def apps_setup(body: AppsSetupRequest) -> dict:
+    """Developer setup: a Composio API key, kept in Windows Credential Manager."""
+    try:
+        await connected_apps.set_key(body.api_key)
+    except ComposioError as e:
+        raise _apps_error(e)
+    return {"ok": True}
+
+
+@app.delete("/api/apps/setup")
+def apps_setup_clear() -> dict:
+    connected_apps.clear_key()
+    return {"ok": True}
+
+
+# --- Oculiz account (Sign in with Google via the Oculiz server) -------------------
+@app.get("/api/oculiz/account")
+async def oculiz_account_status(refresh: bool = False) -> dict:
+    return await oculiz_account.status(force=refresh)
+
+
+@app.post("/api/oculiz/signin")
+def oculiz_account_signin() -> dict:
+    webbrowser.open(oculiz_account.signin_url())
+    return {"opened": True}
+
+
+@app.post("/api/oculiz/signout")
+async def oculiz_account_signout() -> dict:
+    await oculiz_account.sign_out()
+    return {"ok": True}
+
+
+class EmailAuthBody(BaseModel):
+    email: str
+    password: str
+    name: str = ""
+    recovery_code: str = ""
+
+
+def _account_http(e: Exception) -> HTTPException:
+    return HTTPException(getattr(e, "status", 400) or 400, str(e))
+
+
+@app.post("/api/oculiz/email/signup")
+async def oculiz_email_signup(body: EmailAuthBody) -> dict:
+    try:
+        return await oculiz_account.email_signup(body.email, body.password, body.name)
+    except oculiz_account.AccountError as e:
+        raise _account_http(e)
+
+
+@app.post("/api/oculiz/email/signin")
+async def oculiz_email_signin(body: EmailAuthBody) -> dict:
+    try:
+        return await oculiz_account.email_signin(body.email, body.password)
+    except oculiz_account.AccountError as e:
+        raise _account_http(e)
+
+
+@app.post("/api/oculiz/email/recover")
+async def oculiz_email_recover(body: EmailAuthBody) -> dict:
+    try:
+        return await oculiz_account.email_recover(body.email, body.recovery_code, body.password)
+    except oculiz_account.AccountError as e:
+        raise _account_http(e)
+
+
+@app.get("/api/oculiz/profile")
+async def oculiz_profile_get(refresh: bool = True) -> dict:
+    data = await oculiz_account.get_profile(refresh)
+    data["onboarded"] = bool(app_settings.load_all().get("onboarding_done"))
+    return data
+
+
+@app.put("/api/oculiz/profile")
+async def oculiz_profile_put(body: dict) -> dict:
+    try:
+        out = await oculiz_account.save_profile(body)
+    except oculiz_account.AccountError as e:
+        raise _account_http(e)
+    if body.get("onboarded"):
+        app_settings.save_raw({"onboarding_done": True})
+        _companion_follow_settings()
+    return out
+
+
+@app.post("/api/oculiz/onboarding")
+def oculiz_onboarding(body: dict) -> dict:
+    """Mark onboarding finished (or reset it to see it again)."""
+    app_settings.save_raw({"onboarding_done": bool(body.get("done", True))})
+    _companion_follow_settings()
+    return {"ok": True}
+
+
+def _companion_follow_settings() -> None:
+    """Setup finished (or reset): start or stop "Hey Oculiz" to match."""
+    try:
+        from .companion import wake as _wake
+
+        _wake.LISTENER.apply()
+    except Exception:
+        pass
+
+
+@app.delete("/api/oculiz/account")
+async def oculiz_account_delete() -> dict:
+    try:
+        await oculiz_account.delete_account()
+    except oculiz_account.AccountError as e:
+        raise _account_http(e)
+    return {"ok": True}
+
+
+@app.get("/auth/oculiz/callback", response_class=HTMLResponse)
+async def oculiz_account_callback(ref: str = "") -> str:
+    if not ref:
+        return _oauth_landing_page("Sign-in didn't finish. Try again from Oculiz.", ok=False)
+    try:
+        who = await oculiz_account.resolve(ref)
+    except oculiz_account.AccountError as e:
+        return _oauth_landing_page(str(e), ok=False)
+    return _oauth_landing_page(f"Signed in to Oculiz as {who.get('email') or 'you'}.", ok=True)
+
+
+@app.get("/apps/connected", response_class=HTMLResponse)
+def apps_connected_page(app: str = "", status: str = "") -> str:
+    """Where the browser lands after signing in to an app."""
+    entry = connected_apps_catalog.BY_SLUG.get(app)
+    name = entry[1] if entry else "Your app"
+    if status and status.lower() not in ("success", "active", "ok"):
+        return _oauth_landing_page(f"Connecting {name} didn't finish. You can try again from Oculiz.", ok=False)
+    return _oauth_landing_page(f"{name} is connected to Oculiz.", ok=True)
 
 
 @app.post("/api/route")
@@ -711,12 +993,129 @@ async def route_only(request: QueryRequest) -> dict:
     return {"decision": decision.model_dump(), "log_id": entry.id}
 
 
+_APP_ALIASES = {
+    "googledocs": ("google doc", "google docs", "gdoc", "docs document"),
+    "googlesheets": ("google sheet", "google sheets", "spreadsheet"),
+    "gmail": ("gmail", "my email", "my inbox", "my mail", "an email to", "email to"),
+    "googlecalendar": ("google calendar", "my calendar", "calendar event", "meeting invite"),
+    "googledrive": ("google drive", "my drive"),
+}
+_ACTION_WORDS = re.compile(
+    r"\b(write|send|create|add|draft|schedule|post|update|edit|append|put|save|make|reply|delete|remove|share|"
+    r"read|check|find|search|list|summari[sz]e|open|move|invite|book|set up|organi[sz]e)\b", re.I)
+
+
+async def _app_task(request: QueryRequest) -> tuple[str, str] | None:
+    """A chat message asking Oculiz to do something in one of the user's
+    connected apps -> (app name, slug). Those run as a background job with
+    the app's tools (anything that changes things asks first)."""
+    text = (request.transcript or "").lower()
+    from .connected_apps import catalog as app_catalog
+
+    if request.app_slug and not request.dry_run:
+        # Picked from the + menu: run it in that app, whatever the wording.
+        try:
+            rows = await connected_apps.statuses()
+        except Exception:
+            rows = []
+        for r in rows:
+            if r.get("slug") == request.app_slug and r.get("connected"):
+                name = app_catalog.BY_SLUG[r["slug"]][1] if r["slug"] in app_catalog.BY_SLUG else r.get("name") or r["slug"]
+                return name, r["slug"]
+    if request.dry_run or request.user_override_tool or not _ACTION_WORDS.search(text):
+        return None
+
+    wanted = []
+    for slug, name, *_ in app_catalog.APPS:
+        aliases = _APP_ALIASES.get(slug, ()) + (name.lower(),)
+        if any(a in text for a in aliases):
+            wanted.append((slug, name))
+    if not wanted:
+        return None
+    try:
+        rows = await connected_apps.statuses()
+    except Exception:
+        return None
+    live = {r["slug"] for r in rows if r.get("connected")}
+    for slug, name in wanted:
+        if slug in live:
+            return name, slug
+    return None
+
+
+async def _stream_app_handoff(request: QueryRequest, app_name: str):
+    from .agents import jobs as agent_jobs
+
+    started = time.perf_counter()
+    yield _sse("route", {"tool": "oculiz_ai", "model": "Oculiz agent", "source": "app_action",
+                         "reason": f"This is something to do in {app_name}, so an Oculiz agent does it with your "
+                                   f"connected {app_name} (it asks before changing anything).",
+                         "connected_tools": [], "chain": None})
+    try:
+        job = await agent_jobs.start(request.transcript, f"{app_name}: {request.transcript[:40]}", source="app")
+    except Exception as e:
+        yield _sse("error", {"message": f"Couldn't start that in {app_name}: {e}"})
+        return
+    msg = (f"On it. I'm working in **{app_name}** now as a background job. You can follow it (and approve anything "
+           f"that would change your {app_name}) in **Background jobs**, top right. I'll let you know when it's done.")
+    for part in re.split(r"(\s+)", msg):
+        yield _sse("token", {"text": part})
+    hub.log_activity("app", question=request.transcript, tool="oculiz_ai", model=f"Agent · {app_name}", kind="app",
+                     duration_ms=(time.perf_counter() - started) * 1000, extra={"job": job.get("id")})
+    yield _sse("job", {"id": job.get("id"), "title": job.get("title")})
+    yield _sse("done", {"full_text": msg})
+
+
 @app.post("/api/query")
 async def query(request: QueryRequest):
     """Route the query, then stream the chosen model's response back as SSE."""
+    app_task = await _app_task(request)
+    if app_task:
+        return StreamingResponse(_stream_app_handoff(request, app_task[0]), media_type="text/event-stream")
     decision = await router_engine.route(request)
     log_id = logs.new_id()
     return StreamingResponse(_stream_answer(request, decision, log_id), media_type="text/event-stream")
+
+
+async def _first_word_timeout(agen, tool: str, first_s: float = 10.0, gap_s: float = 30.0):
+    """Give up on a model that hasn't said a word in 10 s (or goes silent
+    mid-answer), so the chat moves on to the next AI instead of hanging."""
+    it = agen.__aiter__()
+    first = True
+    while True:
+        try:
+            chunk = await asyncio.wait_for(it.__anext__(), timeout=first_s if first else gap_s)
+        except StopAsyncIteration:
+            return
+        except asyncio.TimeoutError:
+            try:
+                await it.aclose()
+            except Exception:
+                pass
+            raise ModelClientError(tool, "took too long to answer", is_retryable=True) from None
+        first = False
+        yield chunk
+
+
+def _log_both(entry: RoutingLogEntry, request: QueryRequest, speaker=None) -> None:
+    """Routing log (as before) + the human Activity log: when, the question,
+    the files that came with it (kept in the Library) and the AI that answered."""
+    logs.append(entry)
+    try:
+        files = []
+        for fid in (getattr(request, "library_ids", None) or []):
+            item = hub.lib_get(fid)
+            if item:
+                files.append(item)
+        d = entry.decision
+        hub.log_activity(
+            "app", question=request.transcript, tool=d.tool if d else "", model=(d.model or "") if d else "",
+            status={"executed": "answered", "error": "error", "routed": "routed"}.get(entry.status, entry.status),
+            duration_ms=entry.latency_ms, files=files, kind="voice" if speaker else "chat", error=entry.error or "",
+            extra={"expert": request.expert_id} if getattr(request, "expert_id", None) else None,
+        )
+    except Exception:
+        pass
 
 
 async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id: str, speaker=None):
@@ -725,6 +1124,24 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
     is given, completed sentences are also spoken aloud as they stream.
     """
     started = time.perf_counter()
+    # Oculiz AI: the model picker's choice, or Auto's pick for this question.
+    if decision.tool == "oculiz_ai":
+        from . import ai_models
+
+        has_image = bool(request.attached_images_b64 or request.attached_image_b64 or decision.needs_image)
+        await asyncio.to_thread(ai_models.refresh_status)
+        if ai_models.is_model(decision.model):
+            chosen = decision.model
+            if has_image and not ai_models.MODELS[chosen]["vision"]:
+                chosen = ai_models.for_image(chosen)
+                decision = decision.model_copy(update={
+                    "model": chosen,
+                    "reason": f"{ai_models.label(decision.model)} can't see images, so {ai_models.label(chosen)} answered this one."})
+            else:
+                decision = decision.model_copy(update={"reason": f"You picked {ai_models.label(chosen)}."})
+        else:
+            key, why = ai_models.auto_pick(request.transcript, has_image)
+            decision = decision.model_copy(update={"model": key, "reason": "Auto: " + why})
     yield _sse("route", decision.model_dump())
 
     if request.dry_run:
@@ -733,7 +1150,7 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
             context_types=[k for k, v in request.context.model_dump().items() if v],
             decision=decision, status="routed",
         )
-        logs.append(entry)
+        _log_both(entry, request, speaker)
         yield _sse("done", {})
         return
 
@@ -748,7 +1165,7 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
             context_types=[k for k, v in request.context.model_dump().items() if v],
             decision=decision, status="error", error=message,
         )
-        logs.append(entry)
+        _log_both(entry, request, speaker)
         yield _sse("error", {"message": message})
         return
 
@@ -765,10 +1182,16 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
             context_types=[k for k, v in request.context.model_dump().items() if v],
             decision=decision, status="error", error=message,
         )
-        logs.append(entry)
+        _log_both(entry, request, speaker)
         yield _sse("error", {"message": message})
         return
 
+    try:
+        from . import memory
+
+        memory.learn_from(request.transcript)
+    except Exception:
+        pass
     messages = _history_messages(request.history) + [{"role": "user", "content": _compose_prompt(request)}]
     full_text = ""
     current_tool = decision.tool
@@ -776,6 +1199,7 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
     tried: set[str] = set()
     reset_estimates: dict[str, float] = {}  # tool -> retry_after_seconds
     vision_unsupported: set[str] = set()  # tools whose current model rejected an image this turn
+    gemini_tried: set[str] = set()  # Gemini models already tried for this message
     transient_retries = 0  # same-tool retries for a non-quota transient error (e.g. a 503), not a fallback
     screen_caption: str | None = None  # filled in lazily, at most once, if a fallback tool needs it
     screen_caption_tried = False
@@ -811,7 +1235,22 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
                 if current_tool in registry.VISION_CAPABLE_ORDER and current_tool not in vision_unsupported
                 else None
             )
-            async for chunk in client.complete(model=current_model, messages=messages, images_b64=tool_images):
+            first_chunk = True
+            async for chunk in _first_word_timeout(client.complete(model=current_model, messages=messages, images_b64=tool_images),
+                                                   current_tool):
+                if first_chunk:
+                    first_chunk = False
+                    if current_tool == "oculiz_ai":
+                        # Name the model that really answered (the server may have had to fall back).
+                        actual = getattr(client, "answered_by", "") or ""
+                        from . import ai_models
+
+                        if actual != current_model:
+                            note = (f"{ai_models.label(current_model)} was busy, so {ai_models.label(actual)} answered."
+                                    if ai_models.is_model(actual) else decision.reason)
+                            current_model = actual if ai_models.is_model(actual) else "oculiz-ai"
+                            yield _sse("route", {**decision.model_dump(), "tool": current_tool, "model": current_model,
+                                                 "reason": note})
                 full_text += chunk
                 if speaker:
                     speaker.push(chunk)
@@ -864,10 +1303,17 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
                 context_types=[k for k, v in request.context.model_dump().items() if v],
                 decision=final_decision, status="executed", latency_ms=latency_ms,
             )
-            logs.append(entry)
+            _log_both(entry, request, speaker)
             yield _sse("done", {"full_text": full_text})
             return
         except ModelClientError as e:
+            if e.is_retryable and not full_text:
+                try:  # remember it, so the next message doesn't wait on it again
+                    from .companion import brain as _brain
+
+                    _brain.note_busy(current_tool, current_model or "", e)
+                except Exception:
+                    pass
             if e.is_vision_unsupported and tool_images:
                 # Don't just drop the screenshot and answer blind — try to
                 # get a text description of it from another connected tool
@@ -913,13 +1359,29 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
                     context_types=[k for k, v in request.context.model_dump().items() if v],
                     decision=decision, status="error", error=str(e),
                 )
-                logs.append(entry)
+                _log_both(entry, request, speaker)
                 yield _sse("error", {"message": str(e)})
                 return
 
             if e.retry_after_seconds is not None:
                 reset_estimates[current_tool] = e.retry_after_seconds
 
+            if current_tool == "gemini":
+                # Same Google key, lighter model: Flash-Lite usually has room when Flash is busy.
+                try:
+                    from .companion import brain as _brain
+
+                    lighter = next((g for g in _brain.GEMINI_LADDER
+                                    if g != current_model and g not in gemini_tried and _brain._usable("gemini", g)), None)
+                except Exception:
+                    lighter = None
+                gemini_tried.add(current_model or "")
+                if lighter:
+                    current_model = lighter
+                    tried.discard("gemini")
+                    yield _sse("route", {**decision.model_dump(), "tool": "gemini", "model": lighter,
+                                          "source": "fallback", "reason": "Gemini Flash is busy, so Flash-Lite answers."})
+                    continue
             next_tool = registry.next_fallback(tried, decision.connected_tools)
             current_label = registry.TOOL_REGISTRY[current_tool]["label"]
             if next_tool is None:
@@ -941,13 +1403,13 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
                     context_types=[k for k, v in request.context.model_dump().items() if v],
                     decision=decision, status="error", error=message,
                 )
-                logs.append(entry)
+                _log_both(entry, request, speaker)
                 yield _sse("error", {"message": message})
                 return
 
             next_label = registry.TOOL_REGISTRY[next_tool]["label"]
             why = "hit its rate limit" if e.is_quota_error else "was temporarily unavailable"
-            yield _sse("notice", {"message": f"{current_label} {why} — rerouting to {next_label}."})
+            yield _sse("notice", {"message": f"{current_label} is busy right now, so {next_label} is answering."})
             current_tool = next_tool
             current_model = registry.TOOL_REGISTRY[next_tool]["best_model"]
             yield _sse("route", {**decision.model_dump(), "tool": current_tool, "model": current_model,
@@ -1008,6 +1470,11 @@ def list_conversations() -> list[dict]:
 @app.post("/api/conversations")
 def create_conversation() -> dict:
     return conversations.create()
+
+
+@app.get("/api/conversations/search")
+def search_conversations(q: str = "") -> list[dict]:
+    return conversations.search(q)
 
 
 @app.get("/api/conversations/{conversation_id}")
@@ -1094,6 +1561,24 @@ def _history_messages(history) -> list[dict]:
 
 def _compose_prompt(request: QueryRequest) -> str:
     parts = []
+    expert = hub.expert_prompt(getattr(request, "expert_id", None) or "")
+    if expert:
+        parts.append(expert + "\n")
+    # What the user let Oculiz remember, and (for writing) how they write.
+    try:
+        from . import memory
+
+        mem = memory.prompt_block()
+        if mem:
+            parts.append(mem + "\n")
+        style = memory.style_block(request.transcript, getattr(request, "expert_id", None) or "")
+        if style:
+            parts.append(style + "\n")
+    except Exception:
+        pass
+    project = hub.project_context(getattr(request, "project_id", None) or "")
+    if project:
+        parts.append(project + "\n\n[The user's message]")
     labels = request.image_labels or []
     if request.attached_images_b64 and labels:
         # Live screen-share: tell the model these are screenshots of the

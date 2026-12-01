@@ -1,0 +1,68 @@
+# Oculiz server on Cloudflare Workers (free plan) with a D1 database.
+# Deploy:   npx wrangler deploy        (from this folder)
+# Secrets:  npx wrangler secret put GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / OPENROUTER_API_KEY / COMPOSIO_API_KEY
+
+name = "oculiz-server"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[observability]
+enabled = true
+
+# Cloudflare Workers AI (free daily allowance; on the free plan it stops, never bills).
+[ai]
+binding = "AI"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "oculiz"
+database_id = "a311ede8-32c6-4be4-87dc-c26039140181"
+
+[vars]
+# --- Oculiz credits (one currency for everything; see src/index.js CREDIT_COSTS) ---
+# Every action costs credits priced at >= 5x its real cost (~80% gross margin at
+# full use). Free/guest: a daily allowance. Paid plans: monthly + daily fair use.
+FREE_DAILY_CREDITS = "20"
+PRO_MONTHLY_CREDITS = "2000"
+PRO_DAILY_CAP = "300"
+MAX_MONTHLY_CREDITS = "7000"
+MAX_DAILY_CAP = "800"
+
+# --- Oculiz AI models -----------------------------------------------------------
+# Free models on OpenRouter first ($0; 1,000/day for the service once $10 bought) ...
+AI_MODELS_FREE = "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free,google/gemma-4-26b-a4b-it:free"
+GLOBAL_DAILY_FREE_MODEL_ASKS = "1000"
+# ... then Cloudflare Workers AI, tried in order ($0 within the free allowance). Measured
+# 30 Nov 2026 on a real companion prompt: Llama 4 Scout starts answering about a screenshot in
+# ~1-1.7 s (Mistral Small 3.1 took 12-14 s); Llama 3.3 70B fast answers text in ~0.1-0.3 s.
+AI_MODELS_CF_VISION = "@cf/meta/llama-4-scout-17b-16e-instruct,@cf/qwen/qwen3.8-27b,@cf/mistralai/mistral-small-3.1-24b-instruct"
+AI_MODELS_CF_TEXT = "@cf/meta/llama-3.3-70b-instruct-fp8-fast,@cf/meta/llama-4-scout-17b-16e-instruct,@cf/openai/gpt-oss-20b,@cf/mistralai/mistral-small-3.1-24b-instruct"
+AI_MODELS_CF = "@cf/meta/llama-4-scout-17b-16e-instruct,@cf/mistralai/mistral-small-3.1-24b-instruct"
+# ... then very cheap paid models (~$0.0001-0.0002 an ask), capped per day for the service.
+AI_MODELS_FREE_PAID = "qwen/qwen3.7-flash,openai/gpt-5-nano"
+GLOBAL_DAILY_FREE_PAID_ASKS = "0"  # pre-launch: never spend OpenRouter credit (raise after revenue)
+# Screen questions (explain / point / guide) go to Google Gemini first when the
+# GEMINI_API_KEY secret is set: it understands screens far better. Daily cap
+# keeps spend bounded (~$0.0012/step Flash-Lite, ~$0.0038/step Flash).
+AI_MODELS_GEMINI = "gemini-flash-latest,gemini-flash-lite-latest"
+AI_MODELS_GEMINI_PRO = "gemini-flash-latest,gemini-flash-lite-latest"
+GLOBAL_DAILY_GEMINI_ASKS = "3000"
+# Paid plans use better models first.
+AI_MODELS_PRO = "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free"  # pre-launch: free models only
+
+# --- Image Studio (FLUX.1 schnell on Workers AI, ~$0.0006 an image) ---------------
+GLOBAL_DAILY_IMAGES = "2000"
+
+# --- Abuse limits ----------------------------------------------------------------
+GUESTS_PER_IP_PER_DAY = "20"
+# Website waitlist: sign-ups are kept in D1 and forwarded to the team's Google Sheet.
+WAITLIST_SHEET_URL = "https://script.google.com/macros/s/AKfycbwkM11nhWtvAfSk344z4cZqiwLek0VZiTy42yt9B2WCiUXu6BY_UFdyDSDem5Wf1W0D/exec"
+WAITLIST_PER_IP_PER_DAY = "12"
+SIGNUPS_PER_IP_PER_DAY = "10"
+
+# --- Connect Apps (Composio) - paid plans only ---------------------------------------
+PRO_MAX_APPS = "10"
+PRO_MONTHLY_APP_ACTIONS = "1000"
+# Whole-service monthly ceiling, kept under Composio's free plan (20,000/month).
+GLOBAL_MONTHLY_APP_ACTIONS = "19000"

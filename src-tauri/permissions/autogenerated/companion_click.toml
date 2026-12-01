@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-companion-click"
+description = "Enables the companion_click command without any pre-configured scope."
+commands.allow = ["companion_click"]
+
+[[permission]]
+identifier = "deny-companion-click"
+description = "Denies the companion_click command without any pre-configured scope."
+commands.deny = ["companion_click"]

@@ -387,16 +387,82 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the companion_busy command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-companion-busy",
+          "markdownDescription": "Enables the companion_busy command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the companion_capture_hidden command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-companion-capture-hidden",
+          "markdownDescription": "Enables the companion_capture_hidden command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the companion_click command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-companion-click",
+          "markdownDescription": "Enables the companion_click command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the companion_focus command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-companion-focus",
+          "markdownDescription": "Enables the companion_focus command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the companion_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-companion-ready",
+          "markdownDescription": "Enables the companion_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the companion_regions command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-companion-regions",
+          "markdownDescription": "Enables the companion_regions command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the companion_set_active command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-companion-set-active",
+          "markdownDescription": "Enables the companion_set_active command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the companion_teach command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-companion-teach",
+          "markdownDescription": "Enables the companion_teach command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_global_hotkey command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-global-hotkey",
           "markdownDescription": "Enables the get_global_hotkey command without any pre-configured scope."
         },
         {
+          "description": "Enables the hide_main_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-hide-main-window",
+          "markdownDescription": "Enables the hide_main_window command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the paste_text command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-paste-text",
+          "markdownDescription": "Enables the paste_text command without any pre-configured scope."
+        },
+        {
           "description": "Enables the resize_widget command without any pre-configured scope.",
           "type": "string",
           "const": "allow-resize-widget",
           "markdownDescription": "Enables the resize_widget command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_autostart command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-autostart",
+          "markdownDescription": "Enables the set_autostart command without any pre-configured scope."
         },
         {
           "description": "Enables the set_float_mode command without any pre-configured scope.",
@@ -423,10 +489,64 @@
           "markdownDescription": "Enables the set_quickpanel_visible command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_titlebar command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-titlebar",
+          "markdownDescription": "Enables the set_titlebar command without any pre-configured scope."
+        },
+        {
           "description": "Enables the show_main_window command without any pre-configured scope.",
           "type": "string",
           "const": "allow-show-main-window",
           "markdownDescription": "Enables the show_main_window command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the companion_busy command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-companion-busy",
+          "markdownDescription": "Denies the companion_busy command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the companion_capture_hidden command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-companion-capture-hidden",
+          "markdownDescription": "Denies the companion_capture_hidden command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the companion_click command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-companion-click",
+          "markdownDescription": "Denies the companion_click command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the companion_focus command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-companion-focus",
+          "markdownDescription": "Denies the companion_focus command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the companion_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-companion-ready",
+          "markdownDescription": "Denies the companion_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the companion_regions command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-companion-regions",
+          "markdownDescription": "Denies the companion_regions command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the companion_set_active command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-companion-set-active",
+          "markdownDescription": "Denies the companion_set_active command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the companion_teach command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-companion-teach",
+          "markdownDescription": "Denies the companion_teach command without any pre-configured scope."
         },
         {
           "description": "Denies the get_global_hotkey command without any pre-configured scope.",
@@ -435,10 +555,28 @@
           "markdownDescription": "Denies the get_global_hotkey command without any pre-configured scope."
         },
         {
+          "description": "Denies the hide_main_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-hide-main-window",
+          "markdownDescription": "Denies the hide_main_window command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the paste_text command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-paste-text",
+          "markdownDescription": "Denies the paste_text command without any pre-configured scope."
+        },
+        {
           "description": "Denies the resize_widget command without any pre-configured scope.",
           "type": "string",
           "const": "deny-resize-widget",
           "markdownDescription": "Denies the resize_widget command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_autostart command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-autostart",
+          "markdownDescription": "Denies the set_autostart command without any pre-configured scope."
         },
         {
           "description": "Denies the set_float_mode command without any pre-configured scope.",
@@ -463,6 +601,12 @@
           "type": "string",
           "const": "deny-set-quickpanel-visible",
           "markdownDescription": "Denies the set_quickpanel_visible command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_titlebar command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-titlebar",
+          "markdownDescription": "Denies the set_titlebar command without any pre-configured scope."
         },
         {
           "description": "Denies the show_main_window command without any pre-configured scope.",

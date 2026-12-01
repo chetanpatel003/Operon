@@ -106,8 +106,12 @@ const PROVIDER_LABELS = {
 /* ---------------- View routing ---------------- */
 
 function showView(name) {
-  els.chatView.classList.toggle("view-active", name === "chat");
-  els.settingsView.classList.toggle("view-active", name === "settings");
+  // Every screen is a .view section (chat, settings, and the hub's studios,
+  // library, projects, activity...): exactly one is active.
+  document.querySelectorAll(".views > .view").forEach((v) => {
+    v.classList.toggle("view-active", v.id === name + "View");
+  });
+  window.oculizHub?.onView?.(name);
 }
 
 els.settingsBtn.addEventListener("click", () => {
@@ -121,6 +125,7 @@ function setSettingsPanel(name) {
   document.querySelectorAll(".settings-nav-item").forEach((btn) => btn.classList.toggle("active", btn.dataset.panel === name));
   document.querySelectorAll(".settings-panel").forEach((panel) => panel.classList.toggle("active", panel.dataset.panel === name));
   if (name !== "shortcuts") stopRecordingHotkey();
+  if (name === "memory") window.oculizHub?.renderMemory?.();
 }
 document.querySelectorAll(".settings-nav-item").forEach((btn) => {
   btn.addEventListener("click", () => setSettingsPanel(btn.dataset.panel));
@@ -449,7 +454,60 @@ async function sendFromReview(text) {
   if (acc) { currentMessages.push({ role: "assistant", text: acc, decision }); persistConversation(); }
 }
 
-els.screenShareBtn.addEventListener("click", () => (liveActive ? stopLiveShare() : startLiveShare()));
+/* ---------------- Present your screen (through the companion) ----------------
+   The screen button hands over to the on-screen companion: this window steps
+   aside, the companion listens hands-free, looks at the screen for each
+   question and points at things as it answers. "Stop presenting" brings this
+   window back with the whole exchange added to the chat. */
+let presenting = false;
+async function startPresenting() {
+  if (presenting) return;
+  // Present mode is a free, everyday feature: it doesn't need the (Pro) companion.
+  if (!isTauri()) return;
+  presenting = true;
+  els.screenShareBtn.classList.add("sharing");
+  try {
+    await window.__TAURI__.event.emit("oc:present", { on: true });
+    await invokeTauri("hide_main_window");
+  } catch (e) {
+    presenting = false;
+    els.screenShareBtn.classList.remove("sharing");
+    debugLog("startPresenting failed", { message: String(e) });
+  }
+}
+async function presentingDone(log) {
+  presenting = false;
+  els.screenShareBtn.classList.remove("sharing");
+  await invokeTauri("show_main_window").catch(() => {});
+  if (!Array.isArray(log) || !log.length) return;
+  showView("chat");
+  await ensureConversation();
+  for (const ex of log) {
+    if (ex.you) {
+      const img = ex.shot ? `/api/library/${encodeURIComponent(ex.shot)}/file` : null;
+      addUserMessage(ex.you, img, currentMessages.length, { locked: true });
+      currentMessages.push({ role: "user", text: ex.you, image_lib_id: ex.shot || null, locked: true });
+    }
+    let text = (ex.say || []).join(" ").trim();
+    for (const c of ex.cards || []) {
+      text += "\n\n**" + c.title + "**\n" + (c.lines || []).map((l) => "- " + l).join("\n");
+    }
+    text = text.trim();
+    if (text) {
+      const a = addAssistantMessage();
+      a.appendToken(text);
+      a.finish(null);
+      currentMessages.push({ role: "assistant", text });
+    }
+  }
+  persistConversation();
+}
+if (isTauri()) {
+  window.__TAURI__.event.listen("oc:present-done", (e) => presentingDone((e.payload || {}).log));
+}
+els.screenShareBtn.addEventListener("click", () => (presenting
+  ? window.__TAURI__?.event.emit("oc:present", { on: false }).then(() => presentingDone([]))
+  : startPresenting()));
 els.widgetStop.addEventListener("click", () => { debugLog("widgetStop click handler fired", {}); stopLiveShare(); });
 els.widgetExit.addEventListener("click", () => { debugLog("widgetExit click handler fired", {}); exitFloat(); });
 els.widgetSend.addEventListener("click", () => {
@@ -467,6 +525,7 @@ els.widgetInput.addEventListener("keydown", (e) => {
 // window winds the session down too. Consumed-once trigger — never races our
 // own state (see the earlier pin-button flicker post-mortem).
 setInterval(async () => {
+  if (!liveActive) return; // only the old floating live-share needs this
   try {
     const res = await fetch("/api/float-mode/stop");
     const data = await res.json();
@@ -483,6 +542,7 @@ setInterval(async () => {
 
 let _sidebarHideTimer = null;
 els.sidebarBtn.addEventListener("click", async () => {
+  if (window.oculizHub) { window.oculizHub.toggleSidebar(); return; }
   clearTimeout(_sidebarHideTimer);
   await renderConversationList();
   els.sidebarOverlay.hidden = false;
@@ -502,12 +562,15 @@ function resetThread() {
   els.emptyState.style.animation = "";
 }
 
-function startNewChat() {
+function startNewChat(opts) {
   currentConversationId = null;
   currentMessages = [];
   resetThread();
   closeSidebar();
+  if (!(opts && opts.keepContext)) window.oculizHub?.clearChatContext?.();
+  window.oculizHub?.refreshHome?.();
   showView("chat");
+  renderConversationList().catch(() => {});
 }
 
 els.newChatBtn.addEventListener("click", startNewChat);
@@ -525,6 +588,7 @@ async function renderConversationList() {
   els.conversationList.querySelectorAll(".conversation-item").forEach((el) => {
     el.addEventListener("click", () => loadConversation(el.dataset.id));
   });
+  window.oculizHub?.onConversations?.(list);
 }
 
 async function loadConversation(id) {
@@ -533,10 +597,11 @@ async function loadConversation(id) {
   const doc = await res.json();
   currentConversationId = doc.id;
   currentMessages = doc.messages || [];
+  window.oculizHub?.onConversationOpened?.(doc.id);
   resetThread();
-  for (const m of currentMessages) {
+  for (const [i, m] of currentMessages.entries()) {
     if (m.role === "user") {
-      addUserMessage(m.text);
+      addUserMessage(m.text, m.image_lib_id ? `/api/library/${encodeURIComponent(m.image_lib_id)}/file` : null, i, { locked: m.locked });
     } else {
       const assistant = addAssistantMessage();
       if (m.decision) assistant.setRoute(m.decision);
@@ -553,6 +618,7 @@ async function ensureConversation() {
   const res = await fetch("/api/conversations", { method: "POST" });
   const doc = await res.json();
   currentConversationId = doc.id;
+  window.oculizHub?.onConversationCreated?.(doc.id);
 }
 
 async function persistConversation() {
@@ -563,6 +629,7 @@ async function persistConversation() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ messages: currentMessages }),
     });
+    renderConversationList().catch(() => {});
   } catch {
     // best-effort — losing local history persistence shouldn't break the chat
   }
@@ -570,6 +637,7 @@ async function persistConversation() {
 
 let _activityHideTimer = null;
 els.activityBtn.addEventListener("click", async () => {
+  if (window.oculizHub) { window.oculizHub.open("activity"); return; }
   clearTimeout(_activityHideTimer);
   await loadLogs();
   els.activityOverlay.hidden = false;
@@ -595,13 +663,170 @@ let attachments = []; // {id, name, kind: "image"|"text", dataUrl?, content?}
 let attachmentSeq = 0;
 const TEXT_ATTACHMENT_MAX_CHARS = 12000;
 
-els.contextToggle.addEventListener("click", () => {
-  els.fileInput.click();
-  // Also reveal the paste-text field / attachment chips underneath — the
-  // "+" button is now the only way to open this row, since its own job is
-  // opening the native file picker rather than toggling a menu.
-  els.composerChiprow.classList.add("open");
+/* ---------------- Home: the composer sits centred while a chat is empty ---------------- */
+function syncHome() {
+  els.chatView.classList.toggle("is-home", !els.emptyState.hidden);
+}
+new MutationObserver(syncHome).observe(els.emptyState, { attributes: true, attributeFilter: ["hidden"] });
+syncHome();
+
+/* ---------------- The + menu: files, Library, connected apps ---------------- */
+const plusMenu = $("#plusMenu");
+const plusPanel = $("#plusPanel");
+let chosenApp = null; // {slug, name, logo}: this message is a task in that connected app
+
+function closePlus() {
+  plusMenu.hidden = true;
+  plusPanel.hidden = true;
+  plusPanel.innerHTML = "";
+  els.contextToggle.classList.remove("active");
+}
+function openPlusMenu() {
+  plusPanel.hidden = true;
+  const pro = !!window.oculizHub?.isPro?.();
+  $("#plusAppsPro").hidden = pro;
+  $("#plusAppsSub").textContent = pro ? "Gmail, Calendar, Slack, Notion…" : "Do things in Gmail, Slack, Notion and more";
+  plusMenu.hidden = false;
+  els.contextToggle.classList.add("active");
+  plusMenu.querySelector("button")?.focus();
+}
+els.contextToggle.addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (!plusMenu.hidden || !plusPanel.hidden) closePlus(); else openPlusMenu();
 });
+document.addEventListener("mousedown", (e) => {
+  if (plusMenu.hidden && plusPanel.hidden) return;
+  if (e.target.closest("#plusMenu, #plusPanel, #contextToggle")) return;
+  closePlus();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && (!plusMenu.hidden || !plusPanel.hidden)) { e.preventDefault(); closePlus(); els.transcript.focus(); }
+});
+plusMenu.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-plus]");
+  if (!b) return;
+  const what = b.dataset.plus;
+  plusMenu.hidden = true;
+  if (what === "files") {
+    closePlus();
+    els.fileInput.click();
+  } else if (what === "library") {
+    openLibraryPicker();
+  } else if (what === "apps") {
+    openAppsPicker();
+  }
+});
+
+function panel(title, { search = false, list = false } = {}) {
+  plusPanel.innerHTML = `<div class="pp-head"><b></b>${search ? '<input type="search" placeholder="Search…" aria-label="Search" />' : '<span style="flex:1"></span>'}
+    <button type="button" class="pp-close" aria-label="Close">×</button></div><div class="pp-body${list ? " list" : ""}"></div>`;
+  plusPanel.querySelector(".pp-head b").textContent = title;
+  plusPanel.querySelector(".pp-close").addEventListener("click", closePlus);
+  plusPanel.hidden = false;
+  return plusPanel.querySelector(".pp-body");
+}
+
+async function openLibraryPicker() {
+  const body = panel("Add from Library", { search: true });
+  const search = plusPanel.querySelector(".pp-head input");
+  const picked = new Map();
+  const foot = document.createElement("div");
+  foot.className = "pp-foot";
+  foot.innerHTML = '<button type="button" class="pp-btn" data-x>Cancel</button><button type="button" class="pp-btn primary" data-add disabled>Add</button>';
+  plusPanel.appendChild(foot);
+  foot.querySelector("[data-x]").addEventListener("click", closePlus);
+  const addBtn = foot.querySelector("[data-add]");
+  let items = [];
+  try { items = (await (await fetch("/api/library")).json()).items || []; } catch { /* offline */ }
+  const draw = () => {
+    const q = (search.value || "").trim().toLowerCase();
+    const shown = items.filter((it) => !q || it.name.toLowerCase().includes(q)).slice(0, 60);
+    body.innerHTML = shown.length ? "" : `<div class="pp-empty">${items.length ? "Nothing matches." : "Your Library is empty. Files you send and things Oculiz makes for you show up here."}</div>`;
+    for (const it of shown) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pp-item" + (picked.has(it.id) ? " on" : "");
+      b.innerHTML = '<div class="pp-thumb"></div><div class="pp-name"></div>';
+      const th = b.querySelector(".pp-thumb");
+      if (it.kind === "image") th.style.backgroundImage = `url("/api/library/${it.id}/file")`;
+      else th.textContent = (it.name.split(".").pop() || "FILE").toUpperCase().slice(0, 5);
+      b.querySelector(".pp-name").textContent = it.name;
+      b.title = it.name;
+      b.addEventListener("click", () => {
+        if (picked.has(it.id)) picked.delete(it.id); else picked.set(it.id, it);
+        b.classList.toggle("on");
+        addBtn.disabled = !picked.size;
+        addBtn.textContent = picked.size > 1 ? `Add ${picked.size}` : "Add";
+      });
+      body.appendChild(b);
+    }
+  };
+  search.addEventListener("input", draw);
+  draw();
+  search.focus();
+  addBtn.addEventListener("click", async () => {
+    addBtn.disabled = true;
+    for (const it of picked.values()) await attachFromLibrary(it);
+    closePlus();
+    renderAttachments();
+    els.transcript.focus();
+  });
+}
+
+async function attachFromLibrary(it) {
+  try {
+    const r = await fetch(`/api/library/${it.id}/file`);
+    if (!r.ok) return;
+    const id = "att" + ++attachmentSeq;
+    if (it.kind === "image") {
+      const blob = await r.blob();
+      const dataUrl = await new Promise((resolve) => { const fr = new FileReader(); fr.onload = () => resolve(fr.result); fr.readAsDataURL(blob); });
+      attachments.push({ id, name: it.name, kind: "image", dataUrl, libId: it.id });
+    } else {
+      const text = await r.text();
+      attachments.push({ id, name: it.name, kind: "text", content: text.slice(0, TEXT_ATTACHMENT_MAX_CHARS), libId: it.id });
+    }
+  } catch { /* skip that one */ }
+}
+
+async function openAppsPicker() {
+  if (!window.oculizHub?.isPro?.()) {
+    const body = panel("Connected apps", { list: true });
+    body.innerHTML = `<div class="pp-nudge"><b>Get things done in your apps with Pro</b>
+      <p>With Oculiz Pro, ask in plain words and Oculiz works in Gmail, Google Calendar, Slack, Notion, GitHub and more: drafting, sending, scheduling and updating, always asking before it changes anything.</p>
+      <button type="button" class="pp-btn primary" data-plans>See Pro</button></div>`;
+    body.querySelector("[data-plans]").addEventListener("click", () => { closePlus(); window.oculizHub?.openPlans?.(); });
+    return;
+  }
+  const body = panel("Use a connected app", { list: true });
+  body.innerHTML = '<div class="pp-empty">Loading your apps…</div>';
+  let apps = [];
+  try { apps = ((await (await fetch("/api/apps")).json()).apps || []).filter((a) => a.connected); } catch { /* offline */ }
+  if (!apps.length) {
+    body.innerHTML = `<div class="pp-nudge"><b>No apps connected yet</b>
+      <p>Connect Gmail, Calendar, Slack, Notion and more, then pick one here and just say what you need done.</p>
+      <button type="button" class="pp-btn primary" data-connect>Connect apps</button></div>`;
+    body.querySelector("[data-connect]").addEventListener("click", () => {
+      closePlus();
+      renderSettings?.();
+      showView("settings");
+      document.querySelector('.settings-nav-item[data-panel="apps"]')?.click();
+    });
+    return;
+  }
+  body.innerHTML = "";
+  for (const a of apps) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "pp-row";
+    row.innerHTML = '<img alt="" /><span><b></b><small></small></span>';
+    row.querySelector("img").src = a.logo;
+    row.querySelector("b").textContent = a.name;
+    row.querySelector("small").textContent = a.description || "";
+    row.addEventListener("click", () => { chosenApp = { slug: a.slug, name: a.name, logo: a.logo }; closePlus(); renderAttachments(); els.transcript.focus(); });
+    body.appendChild(row);
+  }
+}
 els.ctxPasted.addEventListener("input", renderAttachments);
 
 els.fileInput.addEventListener("change", async () => {
@@ -616,6 +841,7 @@ els.fileInput.addEventListener("change", async () => {
         reader.readAsDataURL(file);
       });
       attachments.push({ id, name: file.name, kind: "image", dataUrl });
+      saveToLibrary(attachments[attachments.length - 1], { data_b64: dataUrl });
     } else {
       const content = await new Promise((resolve) => {
         const reader = new FileReader();
@@ -624,15 +850,30 @@ els.fileInput.addEventListener("change", async () => {
         reader.readAsText(file);
       });
       attachments.push({ id, name: file.name, kind: "text", content: content.slice(0, TEXT_ATTACHMENT_MAX_CHARS) });
+      saveToLibrary(attachments[attachments.length - 1], { text: content });
     }
   }
   renderAttachments();
 });
 
+/** Every file sent to Oculiz is also kept in the Library (like other AI
+ * apps), so it can be found and reused later. */
+async function saveToLibrary(att, payload) {
+  try {
+    const r = await fetch("/api/library", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: att.name, source: "upload", origin: "chat",
+        conversation_id: currentConversationId || "", ...payload }),
+    });
+    if (r.ok) att.libId = (await r.json()).id;
+  } catch { /* the chat still works without it */ }
+}
+
 function renderAttachments() {
-  const hasAny = attachments.length > 0;
+  const hasAny = attachments.length > 0 || !!chosenApp;
   els.composerChiprow.classList.toggle("open", hasAny || els.ctxPasted.value.trim() !== "");
-  els.attachmentChips.innerHTML = attachments.map((a) => `
+  els.attachmentChips.innerHTML = (chosenApp ? `<span class="app-chip"><img src="${escapeHtml(chosenApp.logo)}" alt="" />${escapeHtml(chosenApp.name)}<button type="button" class="app-chip-x" aria-label="Don't use ${escapeHtml(chosenApp.name)}">×</button></span>` : "")
+    + attachments.map((a) => `
     <div class="attachment-chip" data-id="${a.id}">
       ${a.kind === "image"
         ? `<img src="${a.dataUrl}" alt="" />`
@@ -642,6 +883,7 @@ function renderAttachments() {
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
       </button>
     </div>`).join("");
+  els.attachmentChips.querySelector(".app-chip-x")?.addEventListener("click", () => { chosenApp = null; renderAttachments(); });
   els.attachmentChips.querySelectorAll(".remove").forEach((btn) => {
     btn.addEventListener("click", () => {
       attachments = attachments.filter((a) => a.id !== btn.dataset.id);
@@ -669,13 +911,40 @@ function buildContext() {
 
 function clearAttachments() {
   attachments = [];
+  chosenApp = null;
   els.ctxPasted.value = "";
   renderAttachments();
 }
+/* ---------------- Model picker (Auto, the Oculiz models, your own AIs) ---------------- */
+const MODEL_PICK_KEY = "oculiz.model";
+let modelPick = (() => { try { return JSON.parse(localStorage.getItem(MODEL_PICK_KEY)) || { tool: "", model: "" }; } catch { return { tool: "", model: "" }; } })();
+function applyModelPick() {
+  const { tool, model } = modelPick;
+  if (tool && ![...els.toolOverride.options].some((o) => o.value === tool)) {
+    const o = document.createElement("option"); o.value = tool; o.textContent = tool; els.toolOverride.appendChild(o);
+  }
+  els.toolOverride.value = tool || "";
+  els.modelOverride.innerHTML = '<option value="">Auto</option>' + (model ? `<option value="${escapeHtml(model)}">${escapeHtml(model)}</option>` : "");
+  els.modelOverride.value = model || "";
+  els.modelOverride.disabled = !tool;
+  const label = tool ? (capabilities[tool]?.label || tool) : "";
+  els.tuneToggle.querySelector(".mp-in").innerHTML = tool
+    ? window.OculizModels.chip(tool, model, label)
+    : '<img class="ml-logo oc-ring" src="assets/logo-ring-t.png" alt="" /><span class="ml-name">Auto</span>';
+  els.tuneToggle.title = tool ? `Answering with ${els.tuneToggle.textContent.trim()}. Click to change.` : "Auto: Oculiz picks the best AI for each question. Click to choose.";
+}
 els.tuneToggle.addEventListener("click", () => {
-  const open = els.composerAdvanced.classList.toggle("open");
-  els.tuneToggle.classList.toggle("active", open);
+  const connected = Object.entries(capabilities).filter(([, c]) => c.connected).map(([tool, c]) => ({ tool, label: c.label }));
+  window.OculizModels.openPicker(els.tuneToggle, {
+    current: modelPick, connected,
+    onPick(tool, model) {
+      modelPick = { tool: tool || "", model: model || "" };
+      try { localStorage.setItem(MODEL_PICK_KEY, JSON.stringify(modelPick)); } catch { /* private mode */ }
+      applyModelPick();
+    },
+  });
 });
+window.OculizModels.load().then(() => applyModelPick());
 
 els.transcript.addEventListener("input", () => {
   els.transcript.style.height = "auto";
@@ -702,6 +971,7 @@ async function loadCapabilities() {
     opt.textContent = cap.label + (cap.connected ? "" : " (not connected)");
     els.toolOverride.appendChild(opt);
   }
+  applyModelPick();
 }
 
 function refreshModelOptions() {
@@ -743,7 +1013,7 @@ async function loadStatus() {
   const status = await res.json();
   const connected = Object.entries(status.connected_tools).filter(([, v]) => v).map(([k]) => PROVIDER_LABELS[k]);
   els.connectedSummary.textContent = connected.length
-    ? `Connected: ${connected.join(", ")} · Router: ${status.router_mode === "llm" ? "LLM-based" : "rule-based"}`
+    ? `Connected: ${connected.join(", ")} · Routing: ${status.router_mode === "smart" ? "smart" : "instant"}`
     : "No AI tools connected yet — open Settings, or route in demo mode.";
 }
 
@@ -766,14 +1036,68 @@ function ensureThreadStarted() {
   }
 }
 
-function scrollThreadToBottom() {
-  els.thread.scrollTo({ top: els.thread.scrollHeight, behavior: "smooth" });
+// Links in answers open in the user's browser.
+els.thread.addEventListener("click", (e) => {
+  const a = e.target.closest(".msg-text a[href]");
+  if (!a) return;
+  e.preventDefault();
+  fetch("/api/open-link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: a.href }) });
+});
+
+let _scrollQueued = false;
+let _stickToBottom = true;
+els.thread.addEventListener("scroll", () => {
+  // Reading further up? Don't yank them down while an answer streams in.
+  _stickToBottom = els.thread.scrollHeight - els.thread.scrollTop - els.thread.clientHeight < 80;
+}, { passive: true });
+function scrollThreadToBottom(force) {
+  if (force) _stickToBottom = true;
+  if (!_stickToBottom || _scrollQueued) return;
+  _scrollQueued = true;
+  requestAnimationFrame(() => {
+    _scrollQueued = false;
+    els.thread.scrollTop = els.thread.scrollHeight;
+  });
 }
 
-function addUserMessage(text, imageUrl) {
+/* Small, safe Markdown for answers: headings, bold/italic, code blocks,
+ * inline code, lists, quotes and links. Everything is escaped first. */
+function renderMarkdown(src) {
+  const blocks = [];
+  let text = String(src || "").replace(/```([\w+-]*)\n?([\s\S]*?)(```|$)/g, (_m, lang, code) => {
+    blocks.push(`<pre class="md-code"><div class="md-code-head"><span>${escapeHtml(lang || "code")}</span><button type="button" class="md-copy">Copy</button></div><code>${escapeHtml(code.replace(/\n$/, ""))}</code></pre>`);
+    return `\u0000${blocks.length - 1}\u0000`;
+  });
+  text = escapeHtml(text);
+  const inline = (t) => t
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  const out = [];
+  let list = null;
+  const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  for (const raw of text.split("\n")) {
+    const line = raw.trimEnd();
+    let m;
+    if (/^\u0000\d+\u0000$/.test(line.trim())) { closeList(); out.push(line.trim()); continue; }
+    if ((m = line.match(/^(#{1,4})\s+(.*)$/))) { closeList(); out.push(`<h${m[1].length + 2}>${inline(m[2])}</h${m[1].length + 2}>`); continue; }
+    if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) { if (list !== "ul") { closeList(); out.push("<ul>"); list = "ul"; } out.push(`<li>${inline(m[1])}</li>`); continue; }
+    if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { if (list !== "ol") { closeList(); out.push("<ol>"); list = "ol"; } out.push(`<li>${inline(m[1])}</li>`); continue; }
+    if ((m = line.match(/^&gt;\s?(.*)$/))) { closeList(); out.push(`<blockquote>${inline(m[1])}</blockquote>`); continue; }
+    closeList();
+    out.push(line.trim() ? `<p>${inline(line)}</p>` : "");
+  }
+  closeList();
+  return out.join("").replace(/\u0000(\d+)\u0000/g, (_m, i) => blocks[+i]);
+}
+
+function addUserMessage(text, imageUrl, idx, opts) {
+  const locked = !!(opts && opts.locked);
   ensureThreadStarted();
   const el = document.createElement("div");
   el.className = "msg msg-user";
+  el.dataset.idx = idx != null ? idx : currentMessages.length;
   if (imageUrl) {
     el.innerHTML = `<div class="msg-shot"><img alt="shared screen" /></div><div class="msg-bubble"></div>`;
     el.querySelector(".msg-shot img").src = imageUrl;
@@ -781,8 +1105,55 @@ function addUserMessage(text, imageUrl) {
     el.innerHTML = `<div class="msg-bubble"></div>`;
   }
   el.querySelector(".msg-bubble").textContent = text;
+  const acts = document.createElement("div");
+  acts.className = "msg-user-actions";
+  acts.innerHTML = `
+    ${locked ? "" : '<button class="act-edit" title="Edit and resend"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>'}
+    <button class="act-copy" title="Copy"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`;
+  el.appendChild(acts);
+  acts.querySelector(".act-copy").addEventListener("click", () => navigator.clipboard.writeText(text));
+  acts.querySelector(".act-edit")?.addEventListener("click", () => startEdit(el, text));
+  if (locked) el.classList.add("msg-presented");
   els.thread.appendChild(el);
-  scrollThreadToBottom();
+  scrollThreadToBottom(true);
+}
+
+/** Edit a sent message: everything after it is replaced by the new answer. */
+function startEdit(el, text) {
+  if (sending || el.classList.contains("editing")) return;
+  el.classList.add("editing");
+  const bubble = el.querySelector(".msg-bubble");
+  const box = document.createElement("div");
+  box.className = "msg-edit";
+  box.innerHTML = `<textarea rows="3"></textarea><div class="msg-edit-actions"><button type="button" class="ghost-btn" data-a="cancel">Cancel</button><button type="button" class="send-pill" data-a="send">Send</button></div>`;
+  const ta = box.querySelector("textarea");
+  ta.value = text;
+  bubble.hidden = true;
+  el.appendChild(box);
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  const done = () => { box.remove(); bubble.hidden = false; el.classList.remove("editing"); };
+  box.querySelector('[data-a="cancel"]').addEventListener("click", done);
+  const go = () => {
+    const t = ta.value.trim();
+    if (!t) return;
+    const idx = +el.dataset.idx;
+    truncateFrom(el, idx);
+    els.transcript.value = t;
+    send();
+  };
+  box.querySelector('[data-a="send"]').addEventListener("click", go);
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go(); }
+    if (e.key === "Escape") { e.preventDefault(); done(); }
+  });
+}
+
+/** Drop a message (and everything after it) from the screen and the history. */
+function truncateFrom(el, idx) {
+  let n = el;
+  while (n) { const next = n.nextElementSibling; n.remove(); n = next; }
+  if (Number.isFinite(idx)) currentMessages = currentMessages.slice(0, idx);
 }
 
 function addAssistantMessage() {
@@ -803,6 +1174,7 @@ function addAssistantMessage() {
     <div class="route-details"><div><div class="route-details-inner"></div></div></div>
     <div class="msg-actions" hidden>
       <button class="act-copy" title="Copy"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+      <button class="act-retry" title="Try again"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
       <button class="act-up" title="Helpful"><svg viewBox="0 0 24 24"><path d="M7 10v12M15 5.88 14 10h6.29a2 2 0 0 1 1.94 2.5l-2.36 9A2 2 0 0 1 17.93 23H4a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z"/></svg></button>
       <button class="act-down" title="Not helpful"><svg viewBox="0 0 24 24"><path d="M17 14V2M9 18.12 10 14H3.71a2 2 0 0 1-1.94-2.5l2.36-9A2 2 0 0 1 6.07 1H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L13 22h0a3.13 3.13 0 0 1-3-3.88Z"/></svg></button>
     </div>`;
@@ -824,27 +1196,62 @@ function addAssistantMessage() {
     detailsEl.classList.toggle("expanded", expanded);
   });
 
-  el.querySelector(".act-copy").addEventListener("click", () => navigator.clipboard.writeText(textEl.textContent));
+  let rawText = "";
+  let renderQueued = false;
+  const paint = () => {
+    renderQueued = false;
+    textEl.innerHTML = renderMarkdown(rawText);
+    textEl.querySelectorAll(".md-copy").forEach((b) => b.addEventListener("click", () => {
+      navigator.clipboard.writeText(b.closest("pre").querySelector("code").textContent);
+      b.textContent = "Copied";
+    }));
+    scrollThreadToBottom();
+  };
+  el.querySelector(".act-copy").addEventListener("click", () => navigator.clipboard.writeText(rawText || textEl.textContent));
+  el.querySelector(".act-retry").addEventListener("click", () => retryAnswer(el));
   el.querySelector(".act-up").addEventListener("click", (e) => sendFeedback("helpful", e.currentTarget));
   el.querySelector(".act-down").addEventListener("click", (e) => sendFeedback("not_helpful", e.currentTarget));
 
   return {
     appendToken(text) {
       if (bubbleEl.hidden) bubbleEl.hidden = false;
-      textEl.textContent += text;
-      scrollThreadToBottom();
+      thinkingEl.hidden = true;
+      rawText += text;
+      // Re-render at most once per frame: smooth even for fast streams.
+      if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); }
+    },
+    stopped() {
+      thinkingEl.hidden = true;
+      const note = document.createElement("div");
+      note.className = "notice-inline stopped";
+      note.textContent = "Stopped";
+      noticesEl.appendChild(note);
     },
     setRoute(decision) {
       thinkingEl.hidden = true;
       pillEl.hidden = false;
-      const label = (capabilities[decision.tool]?.label || decision.tool) + " · " + (decision.model || "auto");
-      pillEl.querySelector(".route-label").textContent = label;
-      const tier = modelTier(decision.tool, decision.model);
+      const M = window.OculizModels;
+      const i = M ? M.info(decision.tool, decision.model, capabilities[decision.tool]?.label) : null;
+      const labelEl = pillEl.querySelector(".route-label");
       const tierBadge = pillEl.querySelector(".tier-badge");
-      if (tier) { tierBadge.hidden = false; tierBadge.textContent = tier; } else { tierBadge.hidden = true; }
-      detailsInnerEl.innerHTML = `
-        <div><b>Why:</b> ${escapeHtml(decision.reason)}</div>
-        <div><b>Source:</b> ${decision.source.replace("_", " ")}</div>`;
+      if (i && i.model) {
+        // An Oculiz model: logo, name, maker, how strong, what it costs.
+        labelEl.innerHTML = `${M.chip(decision.tool, decision.model)}<span class="rl-maker">${escapeHtml(i.maker)}</span>${M.meter(i.level)}`;
+        tierBadge.hidden = false;
+        tierBadge.textContent = `${i.credits}× credits`;
+        detailsInnerEl.innerHTML = `
+          <div><b>Why this model:</b> ${escapeHtml(decision.reason)}</div>
+          <div><b>Best for:</b> ${escapeHtml(i.model.best)}</div>
+          <div class="rd-note">${escapeHtml(i.model.note)}</div>`;
+      } else {
+        const label = (capabilities[decision.tool]?.label || decision.tool) + (decision.model && decision.model !== "oculiz-ai" ? " · " + decision.model : "");
+        labelEl.innerHTML = i && i.logo ? `${M.logoImg(i.logo)}<span class="ml-name">${escapeHtml(label)}</span>` : escapeHtml(label);
+        const tier = modelTier(decision.tool, decision.model);
+        if (tier) { tierBadge.hidden = false; tierBadge.textContent = tier; } else { tierBadge.hidden = true; }
+        detailsInnerEl.innerHTML = `
+          <div><b>Why:</b> ${escapeHtml(decision.reason)}</div>
+          <div><b>Source:</b> ${escapeHtml((decision.source || "").replace("_", " "))}</div>`;
+      }
     },
     addNotice(message) {
       const div = document.createElement("div");
@@ -861,6 +1268,7 @@ function addAssistantMessage() {
       cursorEl.remove();
     },
     finish(logId) {
+      if (rawText) paint();
       cursorEl.remove();
       if (!textEl.textContent && !bubbleEl.classList.contains("is-error")) {
         bubbleEl.hidden = true;
@@ -876,6 +1284,18 @@ function escapeHtml(s) {
   return (s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+/** Ask again: the question before this answer, answered afresh. */
+function retryAnswer(assistantEl) {
+  if (sending) return;
+  let prev = assistantEl.previousElementSibling;
+  while (prev && !prev.classList.contains("msg-user")) prev = prev.previousElementSibling;
+  if (!prev) return;
+  const text = prev.querySelector(".msg-bubble").textContent;
+  truncateFrom(prev, +prev.dataset.idx);
+  els.transcript.value = text;
+  send();
+}
+
 /* ---------------- Sending ---------------- */
 
 // The whole current thread, oldest first, as the backend's ConversationMessage
@@ -886,23 +1306,49 @@ function historyForRequest() {
 }
 
 function buildRequestBody(transcript) {
+  const extra = window.oculizHub?.chatContext?.() || {};
   return {
     transcript,
     history: historyForRequest(),
     ...buildContext(),
+    library_ids: attachments.map((a) => a.libId).filter(Boolean),
+    expert_id: extra.expert_id || null,
+    project_id: extra.project_id || null,
+    app_slug: chosenApp ? chosenApp.slug : null,
     user_override_tool: els.toolOverride.value || null,
     user_override_model: els.modelOverride.value || null,
     dry_run: els.dryRun.checked,
   };
 }
 
+let sending = false;
+let sendAbort = null;
+const SEND_ICON = els.sendBtn.innerHTML;
+const STOP_ICON = '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>';
+function setSending(on) {
+  sending = on;
+  els.sendBtn.classList.toggle("is-stop", on);
+  els.sendBtn.innerHTML = on ? STOP_ICON : SEND_ICON;
+  els.sendBtn.title = on ? "Stop" : "Send";
+  els.sendBtn.disabled = false;
+}
+
 async function send() {
+  if (sending) { sendAbort?.abort("user"); return; }  // the send button is "Stop" while answering
   const transcript = els.transcript.value.trim();
   if (!transcript) return;
 
-  els.sendBtn.disabled = true;
+  setSending(true);
+  sendAbort = new AbortController();
+  const timeoutTimer = setTimeout(() => sendAbort?.abort("timeout"), RESPONSE_TIMEOUT_MS);
+  const pastedNow = els.ctxPasted.value.trim();
+  if (pastedNow) {
+    const att = { name: `Pasted text ${new Date().toLocaleString().replace(/[/:]/g, "-")}.txt` };
+    await saveToLibrary(att, { text: pastedNow, source: "pasted" });
+    if (att.libId) attachments.push({ id: "paste", name: att.name, kind: "pasted", libId: att.libId });
+  }
   const body = buildRequestBody(transcript);
-  addUserMessage(transcript);
+  addUserMessage(transcript, null, currentMessages.length);
   els.transcript.value = "";
   els.transcript.dispatchEvent(new Event("input"));
   clearAttachments();
@@ -916,6 +1362,7 @@ async function send() {
   if (!body.dry_run) {
     await ensureConversation();
     currentMessages.push({ role: "user", text: transcript });
+    persistConversation();  // titled and listed right away, even if the answer fails
   }
 
   try {
@@ -923,7 +1370,7 @@ async function send() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(RESPONSE_TIMEOUT_MS),
+      signal: sendAbort.signal,
     });
     if (!res.body) throw new Error("Streaming not supported by this browser.");
 
@@ -947,6 +1394,8 @@ async function send() {
           sawToken = true;
           assistantText += payload.text;
           assistant.appendToken(payload.text);
+        } else if (event === "job") {
+          window.oculizHub?.toast?.("Started in Background jobs");
         } else if (event === "notice") {
           assistant.addNotice(payload.message);
         } else if (event === "error") {
@@ -958,14 +1407,19 @@ async function send() {
       assistant.setError("(no response — an error may have occurred, or this was route-only)");
     }
   } catch (err) {
-    if (err.name === "TimeoutError") {
-      assistant.setError("⚠ Took too long to respond — try again, or check a connected local model isn't stuck.");
+    const why = sendAbort && sendAbort.signal.reason;
+    if (why === "user") {
+      assistant.stopped();
+    } else if (why === "timeout" || err.name === "TimeoutError") {
+      assistant.setError("⚠ Took too long to respond. Try again, or pick another AI with the sliders button.");
     } else {
       assistant.setError("Error: " + err.message);
     }
   } finally {
+    clearTimeout(timeoutTimer);
     assistant.finish(logId);
-    els.sendBtn.disabled = false;
+    setSending(false);
+    sendAbort = null;
     els.transcript.focus();
     if (!body.dry_run && sawToken) {
       currentMessages.push({ role: "assistant", text: assistantText, decision: assistantDecision });
@@ -1007,7 +1461,7 @@ function closeVoiceOverlay() {
   clearTimeout(_voiceHideTimer);
   els.voiceOverlay.classList.remove("open");
   els.micBtn.classList.remove("mic-live");
-  els.micBtn.title = "Start a conversation with Oculiz (Ctrl+Shift+O)";
+  els.micBtn.title = "Start a conversation with Oculiz (or hold Ctrl+O anywhere)";
   els.micBtn.setAttribute("aria-label", "Start conversation");
   _voiceHideTimer = setTimeout(() => (els.voiceOverlay.hidden = true), 320);
   postVoiceStatus("idle", "");
@@ -1177,7 +1631,7 @@ function parseSSE(raw) {
 
 els.sendBtn.addEventListener("click", send);
 els.transcript.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!sending) send(); }
 });
 
 /* ---------------- Feedback + activity log ---------------- */
@@ -1608,77 +2062,9 @@ els.authAppleBtn.addEventListener("click", async () => {
 
 /* ---------------- Connect Apps + sign-in provider credentials ---------------- */
 
-function renderAppRow(id, app) {
-  if (app.oculiz_managed) {
-    // Oculiz has its own registered app for this one — no credentials to
-    // paste, just connect. See cloud/README.md's "Registering each
-    // provider" for which ones this applies to.
-    return `<div class="provider-row" data-app="${id}">
-      <div class="provider-row-top">
-        <span class="status-dot ${app.connected ? "connected" : ""}"></span>
-        <span class="p-label">${escapeHtml(app.label)}</span>
-        <span class="managed-badge" style="margin-left:auto">via Oculiz</span>
-      </div>
-      <p class="provider-note">${escapeHtml(app.unlocks)}</p>
-      <div class="provider-row-connect">
-        <button class="ghost-btn app-connect">${app.connected ? "Reconnect" : "Connect"}</button>
-        ${app.connected ? '<button class="ghost-btn app-disconnect">Disconnect</button>' : ""}
-      </div>
-    </div>`;
-  }
-  return `<div class="provider-row" data-app="${id}">
-    <div class="provider-row-top">
-      <span class="status-dot ${app.connected ? "connected" : ""}"></span>
-      <span class="p-label">${escapeHtml(app.label)}</span>
-      <button class="ghost-btn get-key-link" data-url="${app.docs_url}" style="margin-left:auto">Get credentials ↗</button>
-    </div>
-    <p class="provider-note">${escapeHtml(app.unlocks)}</p>
-    <div class="provider-row-input stacked">
-      <input type="text" class="app-client-id" placeholder="Client ID" />
-      <input type="password" class="app-client-secret" placeholder="Client Secret (if it gave you one)" />
-    </div>
-    <div class="provider-row-connect">
-      <button class="ghost-btn app-save">Save credentials</button>
-      <button class="ghost-btn app-connect" ${app.configured ? "" : "disabled"}>${app.connected ? "Reconnect" : "Connect"}</button>
-      ${app.connected ? '<button class="ghost-btn app-disconnect">Disconnect</button>' : ""}
-    </div>
-  </div>`;
-}
-
-async function loadApps() {
-  try {
-    const res = await fetch("/api/apps");
-    return await res.json();
-  } catch { return {}; }
-}
-
+// Connect Apps lives in apps.js (window.OculizApps): one Connect button per app.
 async function renderAppList() {
-  const apps = await loadApps();
-  els.appList.innerHTML = Object.entries(apps).map(([id, app]) => renderAppRow(id, app)).join("");
-
-  els.appList.querySelectorAll(".get-key-link").forEach((btn) => btn.addEventListener("click", () => openExternal(btn.dataset.url)));
-  els.appList.querySelectorAll(".app-save").forEach((btn) => btn.addEventListener("click", async (e) => {
-    const row = e.target.closest(".provider-row");
-    const id = row.dataset.app;
-    const clientId = row.querySelector(".app-client-id").value.trim();
-    const clientSecret = row.querySelector(".app-client-secret").value.trim();
-    if (!clientId) return;
-    await fetch(`/api/apps/${id}/credentials`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_id: clientId, client_secret: clientSecret || null }),
-    });
-    await renderAppList();
-  }));
-  els.appList.querySelectorAll(".app-connect").forEach((btn) => btn.addEventListener("click", async (e) => {
-    const id = e.target.closest(".provider-row").dataset.app;
-    await fetch(`/api/apps/${id}/connect`);
-    setTimeout(renderAppList, 4000); // give the browser flow a moment before refreshing status
-  }));
-  els.appList.querySelectorAll(".app-disconnect").forEach((btn) => btn.addEventListener("click", async (e) => {
-    const id = e.target.closest(".provider-row").dataset.app;
-    await fetch(`/api/apps/${id}/disconnect`, { method: "POST" });
-    await renderAppList();
-  }));
+  if (window.OculizApps) await window.OculizApps.mount(els.appList);
 }
 
 function renderAuthProviderRow(id, provider) {
@@ -1849,79 +2235,41 @@ function renderSettings() {
     loadKeyMetadata().then(() => { keyMeta.loaded = true; renderSettings(); });
   }
 
-  const rows = SETUP_ORDER.filter((k) => capabilities[k]);
-  const connectedCount = rows.filter((k) => capabilities[k].connected).length;
-  els.providerList.innerHTML =
-    `<div class="keys-summary">
-       <span><strong>${connectedCount}</strong> of ${rows.length} connected</span>
-       <span class="muted">Keys are stored in ${keyMeta.store}, on this computer only.</span>
-     </div>` +
-    rows
-      .map((k) => (k === "ollama" ? renderOllamaRow(capabilities[k]) : renderKeyedRow(k, capabilities[k])))
-      .join("");
-
-  els.providerList.querySelectorAll(".get-key-link:not(.ollama-install-link)").forEach((btn) => {
-    btn.addEventListener("click", () => openExternal(btn.dataset.url));
-  });
-  els.providerList.querySelectorAll(".ollama-install-link").forEach((btn) => {
-    btn.addEventListener("click", () => openExternal(capabilities.ollama?.server_running ? "https://ollama.com/search" : "https://ollama.com/download"));
-  });
-  els.providerList.querySelectorAll(".refresh-ollama").forEach((btn) => {
-    btn.addEventListener("click", async () => { await loadCapabilities(); await loadStatus(); renderSettings(); });
-  });
-  els.providerList.querySelectorAll(".save-key").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      const row = e.target.closest(".provider-row");
-      const provider = row.dataset.provider;
-      const input = row.querySelector("input");
-      if (!input.value.trim()) return;
-      // A failed save used to be swallowed: the row just re-rendered as
-      // "not connected", which reads as the button doing nothing. Say what
-      // went wrong instead, and keep what was typed so it can be retried.
-      let res;
-      try {
-        res = await fetch("/api/keys", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ provider, api_key: input.value.trim() }),
-        });
-      } catch (err) {
-        showKeyError(row, `Couldn't reach Operon's backend: ${err?.message || err}`);
-        return;
-      }
-      if (!res.ok) {
-        const detail = await res.json().catch(() => null);
-        const msg = detail?.detail?.[0]?.msg || detail?.detail || `save failed (HTTP ${res.status})`;
-        showKeyError(row, msg);
-        return;
-      }
-      await loadKeyMetadata(); await loadCapabilities(); await loadStatus(); renderSettings();
-    });
-  });
-  els.providerList.querySelectorAll(".replace-key").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      const row = e.target.closest(".provider-row");
-      const field = row.querySelector(".provider-row-input");
-      field.hidden = false;
-      field.querySelector("input").focus();
-    });
-  });
-  els.providerList.querySelectorAll(".remove-key").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      const provider = e.target.closest(".provider-row").dataset.provider;
-      await fetch(`/api/keys/${provider}`, { method: "DELETE" });
-      await loadKeyMetadata(); await loadCapabilities(); await loadStatus(); renderSettings();
-    });
-  });
+  // Connect AI: the searchable provider picker, model choice, key check and
+  // connected list live in connect.js.
+  if (window.OculizConnect) window.OculizConnect.mount(els.providerList);
 }
+
+window.oculizRefreshCapabilities = async () => { await loadCapabilities(); await loadStatus(); };
+
+// For hub.js (sidebar, studios, library...) and onboarding.js.
+window.oculizApp = {
+  showView,
+  startNewChat,
+  loadConversation,
+  renderConversationList,
+  renderSettings,
+  openSettings(panel) { renderSettings(); showView("settings"); if (panel) setSettingsPanel(panel); },
+  get conversationId() { return currentConversationId; },
+  setComposer(text, send) {
+    showView("chat");
+    els.transcript.value = text;
+    els.transcript.dispatchEvent(new Event("input"));
+    els.transcript.focus();
+    if (send) els.sendBtn.click();
+  },
+};
 
 /* ---------------- Init ---------------- */
 
 (async function init() {
-  await loadCapabilities();
-  await loadStatus();
-  loadAccount();
+  // History first, and never blocked: a failing status check must not hide the user's chats.
+  renderConversationList().catch(() => {});
+  try { await loadCapabilities(); } catch (e) { debugLog("init: capabilities failed", { message: String(e) }); }
+  try { await loadStatus(); } catch (e) { debugLog("init: status failed", { message: String(e) }); }
+  try { loadAccount(); } catch (e) { /* account card retries on its own */ }
   const anyConnected = Object.values(capabilities).some((c) => c.connected);
-  if (!anyConnected) {
+  if (!anyConnected && !window.oculizHub) {
     renderSettings();
     showView("settings");
   }

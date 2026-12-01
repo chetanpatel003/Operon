@@ -22,6 +22,18 @@ fn main() {
             "set_global_hotkey",
             "get_global_hotkey",
             "show_main_window",
+            "hide_main_window",
+            "companion_regions",
+            "companion_busy",
+            "companion_focus",
+            "paste_text",
+            "companion_ready",
+            "set_autostart",
+            "companion_capture_hidden",
+            "companion_set_active",
+            "companion_click",
+            "companion_teach",
+            "set_titlebar",
         ]),
     );
     tauri_build::try_build(attributes).expect("failed to run tauri-build");

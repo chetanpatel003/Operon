@@ -2,116 +2,584 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Oculiz — One intelligence. Million possibilities.</title>
-<meta name="description" content="Oculiz routes what you ask to the right connected AI — Claude, GPT, Gemini, Perplexity and more — using your own keys. One desktop app, every model you already pay for.">
-<link rel="icon" href="assets/logo-ring.png">
-<link rel="stylesheet" href="style.css">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>document.documentElement.classList.add('js');</script>
+
+<title>Oculiz | Talk to any AI. Get it done.</title>
+<meta name="description" content="Oculiz lives on your desktop. Press Ctrl+O on Windows or ⌘+O on Mac, talk or type, share your screen, and the right AI guides you or gets it done. Join the early-access waitlist.">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://oculiz.com/">
+<meta name="author" content="Oculiz">
+<meta name="application-name" content="Oculiz">
+<meta name="theme-color" content="#05070a">
+<link rel="icon" type="image/png" href="/assets/favicon-64.png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Oculiz">
+<meta property="og:url" content="https://oculiz.com/">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Oculiz | Talk to any AI. Get it done.">
+<meta property="og:description" content="The desktop AI that sees your screen, guides you step by step, and works with every top model. Join the waitlist for early access.">
+<meta property="og:image" content="https://oculiz.com/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Oculiz, the desktop AI that sees your screen and guides you step by step">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Oculiz | Talk to any AI. Get it done.">
+<meta name="twitter:description" content="The desktop AI that sees your screen, guides you step by step, and works with every top model.">
+<meta name="twitter:image" content="https://oculiz.com/assets/og.jpg">
+<meta name="twitter:image:alt" content="Oculiz, the desktop AI that sees your screen and guides you step by step">
+
+<link rel="preload" as="image" href="assets/logo-ring-hero.webp">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Sora:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/sections.css?v=6">
+<link rel="stylesheet" href="css/scenes.css">
+<link rel="stylesheet" href="css/guide.css?v=2">
+
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://oculiz.com/#org", "name": "Oculiz", "url": "https://oculiz.com/", "logo": "https://oculiz.com/assets/apple-touch-icon.png", "email": "hello@oculiz.com", "contactPoint": {"@type": "ContactPoint", "contactType": "customer support", "email": "hello@oculiz.com"}}, {"@type": "WebSite", "@id": "https://oculiz.com/#site", "url": "https://oculiz.com/", "name": "Oculiz", "inLanguage": "en", "publisher": {"@id": "https://oculiz.com/#org"}}, {"@type": "SoftwareApplication", "name": "Oculiz", "url": "https://oculiz.com/", "applicationCategory": "BusinessApplication", "operatingSystem": "Windows, macOS", "description": "A desktop AI assistant that works with every top AI model, talks back, guides you step by step, and can see your screen when you ask.", "publisher": {"@id": "https://oculiz.com/#org"}}, {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is Oculiz free?", "acceptedAnswer": {"@type": "Answer", "text": "Joining the waitlist is free. We'll share simple pricing before launch, and early members hear first."}}, {"@type": "Question", "name": "Which AI models can I use?", "acceptedAnswer": {"@type": "Answer", "text": "All the major ones: Claude, GPT, Gemini, Llama, Mistral, DeepSeek, Perplexity, Grok and hundreds more. Oculiz picks the best model for each job, so you just say what you need and get it done."}}, {"@type": "Question", "name": "Can Oculiz actually do things for me?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. It's always one shortcut away, hears you, and sees your screen when you ask. Connect your apps and it can take a task from first click to finished, or guide you through it step by step."}}, {"@type": "Question", "name": "Is my data private?", "acceptedAnswer": {"@type": "Answer", "text": "Your account and conversations are stored on your own computer, and Oculiz only looks at your screen when you start a live session or ask it to, never in the background."}}, {"@type": "Question", "name": "Which computers does it run on?", "acceptedAnswer": {"@type": "Answer", "text": "Windows and Mac. Press Ctrl + O on Windows or ⌘ + O on Mac to summon it."}}, {"@type": "Question", "name": "How does the waitlist work?", "acceptedAnswer": {"@type": "Answer", "text": "Add your name and email, tell us whether you want Oculiz for Windows, Mac or both, and you're on the list. We open Oculiz in small waves and email you as soon as it's your turn. We keep your name, email, platform choice, when you joined and your approximate location (city and country), only to plan those waves."}}]}]}
+</script>
 </head>
-<body>
 
-<div class="wrap nav">
-  <div class="nav-brand">
-    <img class="logo" src="assets/logo-ring.png" alt="">
-    <img class="wordmark" src="assets/wordmark.png" alt="Oculiz">
+<body class="is-loading">
+
+<!-- Icon sprite -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-kbd" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+    <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-3 6z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  </defs>
+</svg>
+
+<!-- Intro: the ring ignites, the wordmark wipes in, the curtain lifts -->
+<div class="preloader" id="preloader" aria-hidden="true">
+  <div class="pre-inner">
+    <div class="pre-ring"><img src="assets/logo-ring.webp" alt="" width="256" height="247"></div>
+    <img class="pre-word" src="assets/wordmark.webp" alt="" width="1200" height="152">
   </div>
-  <a class="link" href="#how-it-works">How it works</a>
-  <a class="link" href="#features">Product</a>
-  <a class="link" href="#pricing">Pricing</a>
-  <a class="btn-primary" style="font-size:13.5px; padding:10px 18px;" href="#pricing">Get Oculiz</a>
 </div>
 
-<div class="hero">
-  <img class="ring" src="assets/logo-ring.png" alt="">
-  <div class="eyebrow">One intelligence. Million possibilities.</div>
-  <h1>Every AI you already pay for. One place to talk to them.</h1>
-  <p class="lead">Oculiz sits on your desktop and routes what you ask to the right connected AI — Claude, GPT, Gemini, Perplexity and more — using your own keys. No new AI subscription required.</p>
-  <div class="cta-row">
-    <a class="btn-primary" href="https://github.com/chetanpatel003/Operon/releases/download/v0.1.0/Oculiz_0.1.0_x64-setup.exe">Download for Windows</a>
-    <a class="btn-ghost" href="#how-it-works">See how it works</a>
-  </div>
-  <div class="fine-print">Free while in beta · Windows today, macOS coming</div>
-</div>
+<div class="scroll-bar" id="scrollBar" aria-hidden="true"></div>
+<div class="cursor-glow" id="cursorGlow" aria-hidden="true"></div>
+<canvas class="dust" id="dust" aria-hidden="true"></canvas>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<section class="block" id="features">
-  <div class="section-head">
-    <h2>Built for people who already use AI every day</h2>
-    <p>You don't need another subscription. You need one place that knows which tool to reach for.</p>
+<header class="site-header" id="siteHeader">
+  <div class="wrap nav">
+    <a class="brand" href="#top" aria-label="Oculiz, back to top">
+      <img class="brand-ring" src="assets/logo-ring.webp" alt="" width="30" height="29">
+      <img class="brand-word" src="assets/wordmark.webp" alt="Oculiz" width="110" height="14">
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="#experience">See it work</a>
+      <a href="#guide">Guided help</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <a class="btn btn-primary btn-sm magnetic" href="#waitlist"><span>Join the waitlist</span></a>
   </div>
-  <div class="feature-grid">
-    <div class="feature-card">
-      <div class="feature-icon">🔑</div>
-      <div class="title">Bring your own keys</div>
-      <div class="desc">Connect Claude, ChatGPT, Gemini, Perplexity, Mistral, DeepSeek or a free local model with Ollama — using API keys you already control. Stored only on your machine.</div>
-    </div>
-    <div class="feature-card">
-      <div class="feature-icon">🧭</div>
-      <div class="title">Routes to the right model</div>
-      <div class="desc">Describe what you want done — Oculiz picks the connected tool suited to it, instead of you juggling five tabs and remembering which one is good at what.</div>
-    </div>
-    <div class="feature-card">
-      <div class="feature-icon">🖥️</div>
-      <div class="title">Shares what you see</div>
-      <div class="desc">Share your screen and talk live — Oculiz can see what you're looking at and help in the moment, not just answer from a text box.</div>
-    </div>
-    <div class="feature-card">
-      <div class="feature-icon">🔗</div>
-      <div class="title">Connects your real apps</div>
-      <div class="desc">Link Gmail, Calendar, Slack, Notion and more so Oculiz can act on your actual accounts — not just talk about them.</div>
-    </div>
-  </div>
-</section>
+</header>
 
-<section class="block" id="how-it-works">
-  <div class="section-head">
-    <h2>Three minutes to your first answer</h2>
-  </div>
-  <div class="steps">
-    <div class="step">
-      <div class="num">STEP 1</div>
-      <div class="title">Download &amp; install</div>
-      <div class="desc">Windows today — a native desktop app, not a browser tab.</div>
-    </div>
-    <div class="step">
-      <div class="num">STEP 2</div>
-      <div class="title">Sign in, add your keys</div>
-      <div class="desc">Continue with Google, or email. Then paste in the API keys for the AI tools you already pay for.</div>
-    </div>
-    <div class="step">
-      <div class="num">STEP 3</div>
-      <div class="title">Just ask</div>
-      <div class="desc">Type, talk, or share your screen. Oculiz figures out which model should handle it.</div>
-    </div>
-  </div>
-</section>
+<main id="main">
 
-<section class="block" id="pricing">
-  <div class="section-head">
-    <h2>Simple, for now</h2>
-  </div>
-  <div class="pricing-row">
-    <div class="price-card free">
-      <div class="tier">Free — Bring your own keys</div>
-      <div class="price">$0</div>
-      <div class="desc">Full routing and screen-share, using your own AI provider keys. This is Oculiz today.</div>
-      <a class="btn-primary" id="download-link" href="https://github.com/chetanpatel003/Operon/releases/download/v0.1.0/Oculiz_0.1.0_x64-setup.exe" target="_blank" rel="noopener">Download for Windows</a>
+  <!-- ============ HERO ============ -->
+  <section class="hero" id="top">
+    <div class="hero-bg" aria-hidden="true">
+      <div class="hero-grid"></div>
+      <div class="hero-glow"></div>
     </div>
-    <div class="price-card pro">
-      <div class="tier">Oculiz Pro</div>
-      <div class="price">Coming soon</div>
-      <div class="desc">One subscription, every model, no keys to manage. In development.</div>
-      <div class="btn-disabled">Notify me</div>
-    </div>
-  </div>
-</section>
 
-<footer>
-  <div class="wrap">
-    <img src="assets/logo-ring.png" alt="">
-    <span class="copyright">© 2026 Oculiz. All rights reserved.</span>
-    <a class="contact" href="mailto:ahmad@oculiz.com">ahmad@oculiz.com</a>
+    <div class="wrap hero-inner">
+      <div class="hero-copy">
+        <div class="chip reveal" style="--d:0ms"><span class="live-dot"></span>Early access · opening in small waves</div>
+
+        <h1 class="hero-title" data-split aria-label="Talk to any AI. Get it done.">
+          <span class="line">Talk to any AI.</span>
+          <span class="line grad">Get it done.</span>
+        </h1>
+
+        <p class="hero-sub reveal" style="--d:380ms">
+          Oculiz lives on your desktop. Press
+          <span class="kset"><kbd class="inline">Ctrl</kbd><kbd class="inline">O</kbd></span><span class="kor">or</span><span class="kset"><kbd class="inline">⌘</kbd><kbd class="inline">O</kbd></span>,
+          just say what you need, and show it your screen. The right AI guides you through it or does it for you.
+          No tabs. No copy&#8209;paste. No lost train of thought.
+        </p>
+
+        <div class="wl-slot reveal" style="--d:520ms" data-slot="hero">
+          <form class="wl-form" data-wl novalidate>
+            <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" class="hp">
+            <div class="wl-row">
+              <label class="sr-only" for="name-hero">Your name</label>
+              <input id="name-hero" class="wl-name" type="text" name="name" placeholder="Your name" autocomplete="name" maxlength="80" required>
+              <span class="wl-sep" aria-hidden="true"></span>
+              <label class="sr-only" for="email-hero">Email address</label>
+              <input id="email-hero" class="wl-email" type="email" name="email" placeholder="you@email.com" autocomplete="email" inputmode="email" required>
+              <button class="btn btn-primary magnetic" type="submit"><span>Get early access</span><svg class="ico"><use href="#i-arrow"/></svg></button>
+            </div>
+            <div class="wl-os" role="radiogroup" aria-labelledby="os-hero">
+              <span class="wl-os-label" id="os-hero">I want Oculiz for</span>
+              <label><input type="radio" name="os" value="windows"><span>Windows</span></label>
+              <label><input type="radio" name="os" value="mac"><span>Mac</span></label>
+              <label><input type="radio" name="os" value="both"><span>Both</span></label>
+            </div>
+            <p class="wl-msg" role="status" aria-live="polite"></p>
+          </form>
+          <p class="micro">Free to join · No spam · For Windows and Mac</p>
+        </div>
+      </div>
+
+      <div class="hero-stage" id="heroStage" aria-hidden="true">
+        <div class="orbit o1"><i></i></div>
+        <div class="orbit o2"><i></i></div>
+        <div class="orbit o3"><i></i></div>
+        <div class="glow g1"></div>
+        <div class="glow g2"></div>
+        <div class="ring-wrap" id="ringWrap">
+          <img class="ring" src="assets/logo-ring-hero.webp" alt="" width="1100" height="1062" fetchpriority="high">
+        </div>
+
+        <div class="float-card fc-keys">
+          <div class="fc-label">Summon from anywhere</div>
+          <div class="keys">
+            <span class="kset"><kbd>Ctrl</kbd><kbd>O</kbd></span><span class="kor">or</span><span class="kset"><kbd>⌘</kbd><kbd>O</kbd></span>
+          </div>
+        </div>
+        <div class="float-card fc-route">
+          <div class="fc-label">Routing</div>
+          <div class="route-line"><span class="route-model" id="routeModel">Claude</span><span class="route-why" id="routeWhy">writing &amp; analysis</span></div>
+        </div>
+        <div class="float-card fc-live">
+          <span class="live-dot"></span><span class="fc-live-text">Listening</span>
+          <span class="mini-wave"><i></i><i></i><i></i><i></i><i></i></span>
+        </div>
+      </div>
+    </div>
+
+    <a class="scroll-cue" href="#experience" aria-label="Scroll to the demo"><span></span>Scroll</a>
+  </section>
+
+  <!-- ============ MODELS MARQUEE ============ -->
+  <section class="marquee-sec" aria-label="Works with every top AI model">
+    <p class="marquee-label">Every top AI model, one assistant</p>
+    <div class="marquee" aria-hidden="true">
+      <div class="marquee-track">
+        <span>Claude</span><span>GPT</span><span>Gemini</span><span>Llama</span><span>Mistral</span><span>DeepSeek</span><span>Perplexity</span><span>Grok</span><span>Qwen</span><span class="soft">+ hundreds more</span>
+        <span>Claude</span><span>GPT</span><span>Gemini</span><span>Llama</span><span>Mistral</span><span>DeepSeek</span><span>Perplexity</span><span>Grok</span><span>Qwen</span><span class="soft">+ hundreds more</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ LIVE DEMO ============ -->
+  <section class="section demo" id="experience">
+    <div class="wrap">
+      <header class="sec-head center">
+        <div class="eyebrow reveal">See it work</div>
+        <h2 class="reveal" data-split>Ask your screen anything.</h2>
+        <p class="lead reveal" style="--d:120ms">Summon it with a shortcut. Talk to it. Show it what you're looking at. Oculiz picks the right AI and answers, or walks you through it right where you are.</p>
+      </header>
+
+      <div class="demo-tabs reveal" role="tablist" aria-label="Demo scenes">
+        <button class="demo-tab is-active" role="tab" aria-selected="true" data-scene="ask">
+          <svg class="ico"><use href="#i-kbd"/></svg>
+          <span class="t"><b>Summon</b><small>One shortcut, anywhere</small></span>
+          <i class="bar"><u></u></i>
+        </button>
+        <button class="demo-tab" role="tab" aria-selected="false" data-scene="talk">
+          <svg class="ico"><use href="#i-mic"/></svg>
+          <span class="t"><b>Talk</b><small>It listens, then answers aloud</small></span>
+          <i class="bar"><u></u></i>
+        </button>
+        <button class="demo-tab" role="tab" aria-selected="false" data-scene="share">
+          <svg class="ico"><use href="#i-monitor"/></svg>
+          <span class="t"><b>Share</b><small>Live, on your terms</small></span>
+          <i class="bar"><u></u></i>
+        </button>
+        <button class="demo-tab" role="tab" aria-selected="false" data-scene="guide">
+          <svg class="ico"><use href="#i-cursor"/></svg>
+          <span class="t"><b>Guide</b><small>Step by step, hands-on</small></span>
+          <i class="bar"><u></u></i>
+        </button>
+      </div>
+
+      <div class="monitor-wrap reveal">
+        <div class="monitor">
+          <div class="screen" id="screen">
+            <div class="canvas" id="canvas" data-scene="ask">
+
+              <!-- The "work" the user is doing (an invented dashboard, not a real product) -->
+              <div class="work">
+                <aside class="work-side"><i class="wl"></i><i class="wi on"></i><i class="wi"></i><i class="wi"></i><i class="wi"></i></aside>
+                <div class="work-main">
+                  <div class="work-top"><b>Revenue overview</b><span class="wpill">FY 2026</span><span class="wbtn" id="exportBtn">Export</span><span class="wav"></span></div>
+                  <div class="kpis">
+                    <div class="kpi"><small>Revenue</small><strong>$412k</strong><em class="up">+6.2%</em></div>
+                    <div class="kpi"><small>Churn</small><strong>2.1%</strong><em class="dn">+0.7 pts</em></div>
+                    <div class="kpi"><small>Active users</small><strong>8,904</strong><em class="up">+3.4%</em></div>
+                  </div>
+                  <div class="chart-card">
+                    <div class="chart-head"><b>Monthly revenue</b><span>Jan to Dec</span></div>
+                    <div class="chart-box" id="chartBox">
+                      <svg id="chart" viewBox="0 0 700 230" preserveAspectRatio="none" aria-hidden="true">
+                        <defs>
+                          <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7aa2ff" stop-opacity=".30"/><stop offset="1" stop-color="#7aa2ff" stop-opacity="0"/></linearGradient>
+                        </defs>
+                        <g class="grid-lines"><line x1="0" y1="60" x2="700" y2="60"/><line x1="0" y1="115" x2="700" y2="115"/><line x1="0" y1="170" x2="700" y2="170"/></g>
+                        <path id="chartArea" fill="url(#areaGrad)"/>
+                        <path id="chartLine" fill="none" stroke="#7aa2ff" stroke-width="2.4" stroke-linecap="round"/>
+                      </svg>
+                      <div class="months"><i>Jan</i><i>Feb</i><i class="mar">Mar</i><i>Apr</i><i>May</i><i>Jun</i><i>Jul</i><i>Aug</i><i>Sep</i><i>Oct</i><i>Nov</i><i>Dec</i></div>
+                      <div class="spot" id="spot">
+                        <span class="spot-ring"></span><span class="spot-ring r2"></span>
+                        <span class="spot-chip"><img src="assets/logo-ring.webp" alt="" width="14" height="14">Mar · &minus;18% vs Feb</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="rows"><i></i><i></i><i></i></div>
+                </div>
+              </div>
+
+              <div class="wmenu" id="exportMenu"><i>Copy link</i><i id="pdfItem">PDF report</i><i>CSV</i></div>
+
+              <div class="dim" id="dim"></div>
+              <div class="flash" id="flash"></div>
+
+              <!-- Shortcut toast -->
+              <div class="keytoast" id="keyToast">
+                <span class="kset"><kbd>Ctrl</kbd><kbd>O</kbd></span><span class="kor">or</span><span class="kset"><kbd>⌘</kbd><kbd>O</kbd></span>
+              </div>
+
+              <!-- Real Oculiz "top bar" (overlay) -->
+              <div class="obar" id="obar" data-state="idle">
+                <div class="obar-glow"></div>
+                <div class="obar-content">
+                  <div class="obar-ring"></div>
+                  <div class="obar-text" id="obarText">Oculiz is listening and watching your screen</div>
+                  <div class="obar-wave"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+                  <div class="obar-live"><span class="dot"></span>Live</div>
+                  <div class="obar-stop">Stop sharing</div>
+                </div>
+              </div>
+
+              <!-- Real Oculiz quick-access widget -->
+              <div class="qp" id="qp">
+                <div class="qp-head"><img src="assets/logo-ring.webp" alt="" width="18" height="18"><span>Oculiz</span><svg class="x"><use href="#i-close"/></svg></div>
+                <div class="qp-row">
+                  <div class="qp-input" id="qpInput"><span class="ph">Ask Oculiz anything…</span><span class="txt" id="qpTxt"></span><i class="caret"></i></div>
+                  <div class="qp-send" id="qpSend"><svg><use href="#i-send"/></svg></div>
+                </div>
+                <div class="qp-row sm">
+                  <div class="qp-mic"><svg><use href="#i-mic"/></svg></div>
+                  <div class="qp-sel">Auto<svg><use href="#i-chev"/></svg></div>
+                  <div class="qp-sel off">Auto<svg><use href="#i-chev"/></svg></div>
+                </div>
+                <div class="qp-answer">
+                  <div class="qp-status" id="qpStatus"></div>
+                  <div class="qp-text" id="qpAnswer"></div>
+                </div>
+                <div class="qp-open">Open Oculiz &rarr;</div>
+              </div>
+
+              <!-- Real Oculiz voice conversation -->
+              <div class="voice" id="voice">
+                <div class="v-ringwrap"><span class="v-pulse"></span><span class="v-pulse p2"></span><span class="v-pulse p3"></span><img src="assets/logo-ring.webp" alt="" width="120" height="116"></div>
+                <div class="v-status" id="vStatus">Listening…</div>
+                <div class="v-lines">
+                  <p class="v-you" id="vYou"></p>
+                  <p class="v-ai" id="vAi"></p>
+                </div>
+                <div class="v-end">End conversation</div>
+              </div>
+
+              <!-- Compact live widget -->
+              <div class="live-card" id="liveCard">
+                <div class="lc-head"><img src="assets/logo-ring.webp" alt="" width="16" height="16"><span>Oculiz</span><em><i class="dot"></i>Live</em></div>
+                <div class="lc-you" id="lcYou"></div>
+                <div class="lc-ai" id="lcAi"></div>
+              </div>
+
+              <!-- Guided help -->
+              <div class="say" id="say"></div>
+              <div class="gring" id="gring"><i></i><i></i></div>
+              <div class="gcursor" id="gcursor"><svg><use href="#i-cursor"/></svg></div>
+              <div class="gcard" id="gcard">
+                <div class="gc-head"><img src="assets/logo-ring.webp" alt="" width="16" height="16"><span id="gcStep">Step 1 of 2</span></div>
+                <div class="gc-text" id="gcText"></div>
+              </div>
+              <div class="dtoast" id="dtoast"></div>
+
+              <div class="taskbar">
+                <span class="tb-start"></span><span class="tb-i"></span><span class="tb-i on"></span><span class="tb-i"></span>
+                <span class="tb-gap"></span>
+                <span class="tb-tray"><img src="assets/logo-ring.webp" alt="" width="16" height="16"></span><span class="tb-clock">9:41</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="monitor-neck"></div><div class="monitor-base"></div>
+      </div>
+      <p class="demo-note">Illustrative demo built from the Oculiz interface. Data shown is invented.</p>
+    </div>
+  </section>
+
+  <!-- ============ GUIDE -> BE THERE -> DO ============ -->
+  <section class="section guide" id="guide">
+    <div class="wrap">
+      <header class="sec-head center">
+        <div class="eyebrow reveal">From help to done</div>
+        <h2 class="reveal" data-split>Not just answers. Hands-on help.</h2>
+        <p class="lead reveal" style="--d:120ms">Oculiz doesn't stop at telling you what to do. It walks you through it, stays beside you while you work. Once your apps are connected, it can carry the whole task for you.</p>
+      </header>
+
+      <div class="gd-grid">
+        <article class="gd-card spot-card reveal">
+          <div class="gd-vis v1" aria-hidden="true">
+            <div class="mock-ui">
+              <i></i><i></i>
+              <span class="mock-btn">Export</span>
+              <span class="g-ring"><u></u></span>
+              <span class="g-cursor"><svg><use href="#i-cursor"/></svg></span>
+              <span class="g-bubble"><b>Step 1</b> Click Export</span>
+            </div>
+          </div>
+          <h3>It guides you.</h3>
+          <p>Ask how to do something and Oculiz shows you, click by click, right on your own screen, so you learn it once and never have to look it up again.</p>
+        </article>
+
+        <article class="gd-card spot-card reveal" style="--d:110ms">
+          <div class="gd-vis v2" aria-hidden="true">
+            <div class="mock-win"><i></i><i></i><i></i></div>
+            <div class="mock-widget"><div class="mw-head"><img src="assets/logo-ring.webp" alt="" width="14" height="14">Oculiz</div><div class="mw-input">Ask anything<em></em></div><div class="mw-wave"><i></i><i></i><i></i><i></i><i></i></div></div>
+          </div>
+          <h3>It stays beside you.</h3>
+          <p>One shortcut away from anything you're working on. Ask out loud, share your screen, and get help without ever leaving what you're doing.</p>
+        </article>
+
+        <article class="gd-card spot-card reveal" style="--d:220ms">
+          <div class="gd-vis v3" aria-hidden="true">
+            <ul class="do-list">
+              <li><span class="app">Gmail</span>Draft the weekly update<b><svg><use href="#i-check"/></svg></b></li>
+              <li><span class="app">Sheets</span>Update the tracker<b><svg><use href="#i-check"/></svg></b></li>
+              <li><span class="app">Slack</span>Post it to the team<b><svg><use href="#i-check"/></svg></b></li>
+            </ul>
+          </div>
+          <h3>It does it for you.</h3>
+          <p>Connect your apps and hand over the whole task. Oculiz works end to end across your email, files and tools, and tells you when it's done.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ REAL APP ============ -->
+  <section class="section product" id="product">
+    <div class="wrap">
+      <header class="sec-head center">
+        <div class="eyebrow reveal">After you install</div>
+        <h2 class="reveal" data-split>This is your new desktop.</h2>
+        <p class="lead reveal" style="--d:120ms">Pick a voice, connect your apps, and ask for anything. Here's a first look at what you'll see on Windows and Mac.</p>
+      </header>
+
+      <div class="fan reveal">
+        <figure class="win w-left">
+          <div class="win-bar"><img src="assets/logo-ring.webp" alt="" width="14" height="14"><span>Oculiz</span><i class="wc"></i></div>
+          <img class="shot" src="assets/screens/settings-voice-1280.webp" srcset="assets/screens/settings-voice-1280.webp 1280w, assets/screens/settings-voice.webp 2560w" sizes="(max-width: 720px) 100vw, 640px" alt="Oculiz voice settings: choose the voice Oculiz speaks with" width="2560" height="1440" loading="lazy" decoding="async">
+        </figure>
+        <figure class="win w-center">
+          <div class="win-bar"><img src="assets/logo-ring.webp" alt="" width="14" height="14"><span>Oculiz</span><i class="wc"></i></div>
+          <img class="shot" src="assets/screens/home-1280.webp" srcset="assets/screens/home-1280.webp 1280w, assets/screens/home.webp 2560w" sizes="(max-width: 720px) 215vw, 720px" alt="Oculiz's home screen: ask anything by typing, talking, or sharing your screen" width="2560" height="1440" loading="lazy" decoding="async">
+        </figure>
+        <figure class="win w-right">
+          <div class="win-bar"><img src="assets/logo-ring.webp" alt="" width="14" height="14"><span>Oculiz</span><i class="wc"></i></div>
+          <img class="shot" src="assets/screens/settings-apps-1280.webp" srcset="assets/screens/settings-apps-1280.webp 1280w, assets/screens/settings-apps.webp 2560w" sizes="(max-width: 720px) 100vw, 640px" alt="Oculiz's app connections: Google Workspace, Microsoft 365, Slack, Notion and more" width="2560" height="1440" loading="lazy" decoding="async">
+        </figure>
+      </div>
+      <ul class="fan-caps reveal">
+        <li><b>Talk to it</b>Pick your voice and go hands-free</li>
+        <li><b>Ask anything</b>Type, talk, or share your screen</li>
+        <li><b>Connect your apps</b>Gmail, Slack, Notion and more</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ============ OLD WAY vs NEW ============ -->
+  <section class="section oldnew" id="oldnew">
+    <div class="wrap">
+      <header class="sec-head center">
+        <div class="eyebrow reveal">The cost of switching</div>
+        <h2 class="reveal" data-split>Every tab you open costs you the thought you had.</h2>
+      </header>
+
+      <div class="on-grid">
+        <div class="on-card old reveal">
+          <div class="on-tag">The old way <b>8 steps</b></div>
+          <ol class="steps-old">
+            <li>Spot a problem</li><li>Open a new tab</li><li>Find your AI</li><li>Re-explain the context</li>
+            <li>Screenshot, copy, paste</li><li>Wait for an answer</li><li>Copy it back</li><li>Wonder what you were doing</li>
+          </ol>
+        </div>
+        <div class="on-card new reveal" style="--d:140ms">
+          <div class="on-tag">With Oculiz <b>1 shortcut</b></div>
+          <div class="on-keys">
+            <span class="kset"><kbd>Ctrl</kbd><kbd>O</kbd></span><span class="kor">or</span><span class="kset"><kbd>⌘</kbd><kbd>O</kbd></span>
+          </div>
+          <p class="on-done">Ask. Done.</p>
+          <a class="btn btn-primary magnetic" href="#waitlist"><span>Get early access</span><svg class="ico"><use href="#i-arrow"/></svg></a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ FEATURES (bento) ============ -->
+  <section class="section features" id="features">
+    <div class="wrap">
+      <header class="sec-head center">
+        <div class="eyebrow reveal">Why Oculiz</div>
+        <h2 class="reveal" data-split>Built to disappear into your work.</h2>
+      </header>
+
+      <div class="bento">
+        <article class="tile t1 spot-card reveal">
+          <div class="tile-vis route-vis" aria-hidden="true">
+            <div class="rv-prompt">“Draft my reply to this.”</div>
+            <div class="rv-core"><img src="assets/logo-ring.webp" alt="" width="46" height="44"></div>
+            <ul class="rv-models"><li>Claude</li><li>Gemini</li><li>GPT</li><li>Perplexity</li></ul>
+          </div>
+          <h3>The right model, automatically.</h3>
+          <p>Describe what you want done. Oculiz routes it to the best AI for the job (writing, research, code, long documents) so you never have to decide which tab to open.</p>
+        </article>
+
+        <article class="tile t2 spot-card reveal" style="--d:100ms">
+          <div class="tile-vis wave-vis" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <h3>Talk to it. It talks back.</h3>
+          <p>Hands-free conversation. Your voice is transcribed on your own computer, then answered out loud as it streams in.</p>
+        </article>
+
+        <article class="tile t3 spot-card reveal">
+          <div class="tile-vis scan-vis" aria-hidden="true"><div class="scan-screen"><i></i><i></i><i></i></div><span class="scan-chip">On request</span></div>
+          <h3>Sees what you see, when you say so.</h3>
+          <p>Share your screen for a live session. Never watching in the background.</p>
+        </article>
+
+        <article class="tile t4 spot-card reveal" style="--d:100ms">
+          <div class="tile-vis lock-vis" aria-hidden="true"><svg><use href="#i-lock"/></svg></div>
+          <h3>Private by design.</h3>
+          <p>Your account and conversations live on your own computer, not on someone else's server.</p>
+        </article>
+
+        <article class="tile t5 spot-card reveal" style="--d:200ms">
+          <div class="tile-vis keys-vis" aria-hidden="true">
+            <span class="kset"><kbd>Ctrl</kbd><kbd>O</kbd></span><span class="kor">or</span><span class="kset"><kbd>⌘</kbd><kbd>O</kbd></span>
+          </div>
+          <h3>One shortcut. Anywhere.</h3>
+          <p>Ctrl + O on Windows, ⌘ + O on Mac. A floating panel over whatever you're doing. Rebind it to anything you like.</p>
+        </article>
+
+        <article class="tile t6 spot-card reveal">
+          <div class="t6-copy">
+              <h3>Plugs into the apps you live in.</h3>
+            <p>Connect Gmail, Calendar, Slack, Notion and more, so Oculiz can act on your real accounts, not just talk about them.</p>
+          </div>
+          <div class="tile-vis apps-vis" aria-hidden="true"><span>Gmail</span><span>Calendar</span><span>Slack</span><span>Notion</span><span>Drive</span><span>Teams</span></div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ WAITLIST ============ -->
+  <section class="cta" id="waitlist">
+    <div class="cta-bg" aria-hidden="true">
+      <div class="cta-ring"><img src="assets/logo-ring-hero.webp" alt="" width="1100" height="1062" loading="lazy"></div>
+      <div class="cta-glow"></div>
+    </div>
+    <div class="wrap cta-inner">
+      <div class="eyebrow reveal">First wave</div>
+      <h2 class="cta-title reveal" data-split>Be first through the door.</h2>
+      <p class="lead reveal" style="--d:120ms">Oculiz is opening in small waves. Join the waitlist and we'll email you when it's your turn.</p>
+
+      <div class="wl-slot reveal" style="--d:200ms" data-slot="cta">
+        <form class="wl-form big" data-wl novalidate>
+            <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" class="hp">
+            <div class="wl-row">
+              <label class="sr-only" for="name-cta">Your name</label>
+              <input id="name-cta" class="wl-name" type="text" name="name" placeholder="Your name" autocomplete="name" maxlength="80" required>
+              <span class="wl-sep" aria-hidden="true"></span>
+              <label class="sr-only" for="email-cta">Email address</label>
+              <input id="email-cta" class="wl-email" type="email" name="email" placeholder="you@email.com" autocomplete="email" inputmode="email" required>
+              <button class="btn btn-primary magnetic" type="submit"><span>Join the waitlist</span><svg class="ico"><use href="#i-arrow"/></svg></button>
+            </div>
+            <div class="wl-os" role="radiogroup" aria-labelledby="os-cta">
+              <span class="wl-os-label" id="os-cta">I want Oculiz for</span>
+              <label><input type="radio" name="os" value="windows"><span>Windows</span></label>
+              <label><input type="radio" name="os" value="mac"><span>Mac</span></label>
+              <label><input type="radio" name="os" value="both"><span>Both</span></label>
+            </div>
+            <p class="wl-msg" role="status" aria-live="polite"></p>
+          </form>
+        <p class="micro">Free to join · No spam, ever</p>
+      </div>
+
+      <ul class="perks reveal" style="--d:300ms">
+        <li><svg><use href="#i-check"/></svg>Free to join</li>
+        <li><svg><use href="#i-check"/></svg>One email when your wave opens</li>
+        <li><svg><use href="#i-check"/></svg>For Windows and Mac</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ============ FAQ ============ -->
+  <section class="section faq" id="faq">
+    <div class="wrap narrow">
+      <header class="sec-head center">
+        <div class="eyebrow reveal">FAQ</div>
+        <h2 class="reveal" data-split>Questions, answered.</h2>
+      </header>
+      <div class="faq-list reveal">
+        <details><summary>Is Oculiz free?<svg><use href="#i-chev"/></svg></summary><div class="ans"><p>Joining the waitlist is free. We'll share simple pricing before launch, and early members hear first.</p></div></details>
+        <details><summary>Which AI models can I use?<svg><use href="#i-chev"/></svg></summary><div class="ans"><p>All the major ones: Claude, GPT, Gemini, Llama, Mistral, DeepSeek, Perplexity, Grok and hundreds more. Oculiz picks the best model for each job, so you just say what you need and get it done.</p></div></details>
+        <details><summary>Can Oculiz actually do things for me?<svg><use href="#i-chev"/></svg></summary><div class="ans"><p>Yes. It's always one shortcut away, hears you, and sees your screen when you ask. Connect your apps and it can take a task from first click to finished, or guide you through it step by step.</p></div></details>
+        <details><summary>Is my data private?<svg><use href="#i-chev"/></svg></summary><div class="ans"><p>Your account and conversations are stored on your own computer, and Oculiz only looks at your screen when you start a live session or ask it to, never in the background.</p></div></details>
+        <details><summary>Which computers does it run on?<svg><use href="#i-chev"/></svg></summary><div class="ans"><p>Windows and Mac. Press Ctrl + O on Windows or ⌘ + O on Mac to summon it.</p></div></details>
+        <details><summary>How does the waitlist work?<svg><use href="#i-chev"/></svg></summary><div class="ans"><p>Add your name and email, tell us whether you want Oculiz for Windows, Mac or both, and you're on the list. We open Oculiz in small waves and email you as soon as it's your turn. We keep your name, email, platform choice, when you joined and your approximate location (city and country), only to plan those waves.</p></div></details>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="wrap foot">
+    <a class="brand" href="#top" aria-label="Oculiz, back to top">
+      <img class="brand-ring" src="assets/logo-ring.webp" alt="" width="26" height="25" loading="lazy">
+      <img class="brand-word" src="assets/wordmark.webp" alt="Oculiz" width="96" height="12" loading="lazy">
+    </a>
+    <span class="foot-tag">One Intelligence. Million Possibilities.</span>
+    <span class="foot-meta"><a class="foot-legal" href="/about">About</a><a class="foot-legal" href="/privacy">Privacy Policy</a><a class="foot-legal" href="/terms">Terms of Service</a><a href="mailto:hello@oculiz.com">hello@oculiz.com</a><span>© 2026 Oculiz</span></span>
   </div>
 </footer>
 
+<a class="ring-top" id="ringTop" href="#top" aria-label="Back to top">
+  <svg viewBox="0 0 48 48"><circle class="track" cx="24" cy="24" r="21"/><circle class="prog" id="ringProg" cx="24" cy="24" r="21"/></svg>
+  <svg class="up"><use href="#i-arrow"/></svg>
+</a>
+
+<div class="sticky-cta" id="stickyCta">
+  <a class="btn btn-primary" href="#waitlist"><span>Join the waitlist</span><svg class="ico"><use href="#i-arrow"/></svg></a>
+</div>
+
+<script src="js/config.js?v=2"></script>
+<script src="js/fx.js" defer></script>
+<script src="js/demo.js" defer></script>
+<script src="js/waitlist.js?v=4" defer></script>
 </body>
 </html>

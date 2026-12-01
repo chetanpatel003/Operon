@@ -1,0 +1,397 @@
+"""Which connected model answers a companion turn, and the streamed call.
+
+The companion needs a model that can see a screenshot, reads small UI text
+well, gives reasonable pixel boxes, and starts talking fast. Through
+OpenRouter that's a short preference list, checked against the live
+catalogue (ids change as labs ship). With only a direct key it's that
+provider's vision model. Settings can pin one ("companion_model").
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import sys
+import time
+from typing import AsyncIterator
+
+from .. import capability_registry as registry
+from .. import settings as app_settings
+from ..clients import get_client
+
+# Fast, cheap vision models that are good at UI grounding, best first.
+OPENROUTER_PREFERENCE = (
+    "anthropic/claude-haiku-5.5",
+    "openai/gpt-6-luna",
+    "google/gemini-3.8-flash",
+    "anthropic/claude-sonnet-5.5",
+    "google/gemini-3.7-flash",
+)
+# Tools in the order the companion prefers them when several are connected.
+# The built-in Oculiz AI comes before local Ollama: small local models are
+# slow on most PCs and too weak to read a screen well.
+TOOL_PREFERENCE = ("oculiz_pro", "openrouter", "claude", "gemini", "gpt4o", "grok", "oculiz_ai", "ollama")
+
+# Gemini models in the order the companion tries them.
+GEMINI_LADDER = ("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-pro-latest")
+
+# Local vision models too small to follow the companion's instructions
+# (they answer with stray labels like "Google Chrome (app)"). Never used.
+WEAK_LOCAL_MODELS = ("moondream", "smolvlm", "tinyllava", "llava-phi", "bakllava", "llava:7b", "llava:latest")
+
+# (tool, model) -> time until which it's out of quota / overloaded, so later
+# turns skip it straight away instead of waiting on another refusal.
+_cooldown: dict[tuple[str, str], float] = {}
+_strikes: dict[tuple[str, str], int] = {}  # hangs in a row: each one waits longer
+_cooldown_loaded = False
+
+# A model that hasn't said a word after this long is treated as stuck.
+FIRST_TOKEN_TIMEOUT_S = 6  # a healthy model starts within 1-4 s; past this it is overloaded
+GAP_TIMEOUT_S = 20
+
+
+def _cooldown_file():
+    from .. import paths
+
+    return paths.data_dir() / "model_cooldown.json"
+
+
+def _load_cooldown() -> None:
+    """Skips survive restarts (a quota that resets in 11 h is still gone after a reboot)."""
+    global _cooldown_loaded
+    if _cooldown_loaded:
+        return
+    _cooldown_loaded = True
+    if "pytest" in sys.modules:
+        return
+    try:
+        rows = json.loads(_cooldown_file().read_text(encoding="utf-8"))
+        now = time.time()
+        for r in rows:
+            if r["until"] > now:
+                _cooldown[(r["tool"], r["model"])] = r["until"]
+            if r.get("strikes"):
+                _strikes[(r["tool"], r["model"])] = int(r["strikes"])
+    except Exception:
+        pass
+
+
+def _save_cooldown() -> None:
+    if "pytest" in sys.modules:
+        return
+    try:
+        now = time.time()
+        rows = [{"tool": t, "model": m, "until": u, "strikes": _strikes.get((t, m), 0)}
+                for (t, m), u in _cooldown.items() if u > now - 24 * 3600]
+        _cooldown_file().write_text(json.dumps(rows), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _usable(tool: str, model: str) -> bool:
+    _load_cooldown()
+    if tool == "ollama" and any(w in (model or "").lower() for w in WEAK_LOCAL_MODELS):
+        return False
+    return _cooldown.get((tool, model), 0) <= time.time()
+
+
+def note_busy(tool: str, model: str, e: Exception) -> None:
+    """Remember a refusal: out of today's quota -> until it resets; rate
+    limited -> a minute; overloaded -> 20 s."""
+    text = f"{getattr(e, 'detail', '') or ''} {e}"
+    low = text.lower()
+    wait = 20.0
+    if any(k in low for k in ("429", "quota", "rate limit", "rate-limit", "too many requests", "resource_exhausted")):
+        wait = 60.0
+    m = re.search(r"retry in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?", low)
+    if m and any(m.groups()):
+        h, mi, s = (float(g) if g else 0.0 for g in m.groups())
+        wait = max(wait, h * 3600 + mi * 60 + s)
+    m = re.search(r"retry_delay\s*\{\s*seconds:\s*(\d+)", low)
+    if m:
+        wait = max(wait, float(m.group(1)))
+    if "per day" in low or "perday" in low or "daily" in low:
+        wait = max(wait, 3600.0)
+    _load_cooldown()
+    if any(k in low for k in ("503", "overloaded", "unavailable", "high demand")) and "took too long" not in low:
+        # Overloaded: 2 minutes, then 10, then 30 if it keeps refusing.
+        n = _strikes.get((tool, model), 0) + 1
+        _strikes[(tool, model)] = n
+        wait = max(wait, (120.0, 600.0, 1800.0)[min(n, 3) - 1])
+    if "took too long" in low:
+        # Hung without a word. Once: skip it 10 minutes; again: 30 min,
+        # 90 min, then up to 6 hours, so one slow AI can't keep making
+        # every question wait.
+        n = _strikes.get((tool, model), 0) + 1
+        _strikes[(tool, model)] = n
+        wait = max(wait, min(600.0 * (3 ** (n - 1)), 6 * 3600.0))
+    _cooldown[(tool, model)] = time.time() + min(wait, 24 * 3600)
+    _save_cooldown()
+
+
+def note_ok(tool: str, model: str) -> None:
+    """It answered: forget past refusals, so a later blip starts at the short wait again."""
+    _load_cooldown()
+    if _strikes.pop((tool, model), None) is not None:
+        _save_cooldown()
+
+
+class NoModel(RuntimeError):
+    pass
+
+
+async def _model_for(tool: str) -> str | None:
+    """The model to use for one connected tool right now, or None if it's out
+    of capacity."""
+    if tool == "openrouter":
+        catalogue = await registry.openrouter_catalogue()
+        ids = {m["id"] for m in catalogue if m.get("vision")}
+        for model in OPENROUTER_PREFERENCE:
+            if model in ids and _usable(tool, model):
+                return model
+        model = await registry.openrouter_vision_model()
+        return model if model and _usable(tool, model) else None
+    if tool == "gemini":
+        # Flash: far faster than Pro, higher free-tier limits, and excellent
+        # at reading screens. When Flash is overloaded (Google's "high
+        # demand" 503s), Flash-Lite is fast and usually has room; Pro last.
+        return next((g for g in GEMINI_LADDER if _usable(tool, g)), None)
+    model = await registry.vision_model_for(tool)
+    if model and _usable(tool, model):
+        return model
+    # Its best model is out of quota: its fast model may still have room.
+    cheap = (registry.TOOL_REGISTRY.get(tool) or {}).get("cheapest_model")
+    if model and cheap and cheap != model and tool not in ("ollama", "oculiz_pro") and _usable(tool, cheap):
+        return cheap
+    return None
+
+
+async def pick() -> tuple[str, str]:
+    """(tool, model) for the next turn when nothing was chosen: Oculiz AI
+    first (fastest for everyday questions), then the user's own AIs.
+    Raises NoModel when nothing that can see the screen is connected."""
+    if os.environ.get("OCULIZ_FAKE_BRAIN") == "1":
+        return "fake", "scripted-test-model"
+    connected = await registry.connected_tools()
+    pinned = (app_settings.load().get("companion_model") or "").strip()
+    if pinned and ":" in pinned:
+        tool, model = pinned.split(":", 1)
+        if tool in connected and model and _usable(tool, model):
+            return tool, model
+    order = ["oculiz_ai", *TOOL_PREFERENCE]
+    try:
+        from .. import ai_models
+
+        await asyncio.to_thread(ai_models.refresh_status)
+        if ai_models._status["status"] and not any(ai_models.available(k) for k in ai_models.MODELS)                 and any(t in connected for t in TOOL_PREFERENCE):
+            # Every Oculiz model is resting (today's allowance): go straight to the user's own AI.
+            order = [*TOOL_PREFERENCE, "oculiz_ai"]
+    except Exception:
+        pass
+    for tool in order:
+        if tool not in connected:
+            continue
+        model = await _model_for(tool)
+        if model:
+            return tool, model
+    raise NoModel("No AI that can see your screen is connected yet.")
+
+
+# Tools the user can switch the companion and Present mode to, best first.
+# (Oculiz AI is the fast default; "best" means the strongest of these.)
+BEST_ORDER = ("claude", "gpt4o", "gemini", "openrouter", "oculiz_pro", "grok")
+
+
+# The model that really answered the last Oculiz AI request (the server
+# names it; it can differ from the pick when that one was busy).
+LAST_ANSWERED_BY = ""
+
+
+def label(tool: str, model: str = "") -> str:
+    if tool == "oculiz_ai":
+        from .. import ai_models
+
+        return ai_models.label(model) if ai_models.is_model(model) else "Oculiz AI"
+    return (registry.TOOL_REGISTRY.get(tool) or {}).get("label") or tool
+
+
+async def best() -> tuple[str, str]:
+    """The strongest connected AI with room right now (falls back to pick())."""
+    if os.environ.get("OCULIZ_FAKE_BRAIN") == "1":
+        return "fake", "scripted-test-model"
+    connected = await registry.connected_tools()
+    for tool in BEST_ORDER:
+        if tool in connected:
+            model = await _model_for(tool)
+            if model:
+                return tool, model
+    return await pick()
+
+
+async def resolve(choice: str) -> tuple[str, str]:
+    """(tool, model) for a choice: "auto" (Oculiz AI first), "best", or a tool id."""
+    choice = (choice or "auto").strip()
+    if choice == "best":
+        return await best()
+    if choice.startswith("oculiz_ai:"):
+        from .. import ai_models
+
+        key = choice.split(":", 1)[1]
+        if ai_models.is_model(key) and "oculiz_ai" in await registry.connected_tools():
+            return "oculiz_ai", key
+    if choice not in ("", "auto"):
+        connected = await registry.connected_tools()
+        if choice in connected:
+            model = await _model_for(choice)
+            if model:
+                return choice, model
+    return await pick()
+
+
+async def choices() -> list[dict]:
+    """What the model picker offers: Oculiz AI (the default), then each AI the
+    user has connected that can see the screen."""
+    from .. import ai_models
+
+    out = [{"id": "auto", "label": "Auto", "group": "oculiz", "logo": "", "tags": ["Recommended"],
+            "hint": "Oculiz picks the best model for each question"}]
+    try:
+        connected = await registry.connected_tools()
+    except Exception:
+        connected = []
+    if "oculiz_ai" in connected:
+        import asyncio as _aio
+
+        await _aio.to_thread(ai_models.refresh_status)
+        for m in ai_models.catalog():
+            out.append({"id": "oculiz_ai:" + m["key"], "label": m["name"], "group": "oculiz", "maker": m["maker"],
+                        "logo": m["logo"], "tags": m["tags"], "hint": m["best"], "note": m["note"],
+                        "credits": m["credits"], "vision": m["vision"], "level": m["level"],
+                        "available": m["available"], "why": m["why"]})
+    for tool in registry.VISION_CAPABLE_ORDER:
+        if tool in connected and tool not in ("oculiz_ai",):
+            out.append({"id": tool, "label": label(tool), "group": "yours", "hint": "Your connected AI · your key, no credits"})
+    return out
+
+
+async def is_connected(tool: str) -> bool:
+    try:
+        return tool in await registry.connected_tools()
+    except Exception:
+        return False
+
+
+async def alternatives(tool: str, model: str) -> list[tuple[str, str]]:
+    """What to try, in order, if (tool, model) is rate-limited or busy before
+    it says anything: the same AI's fast model first (e.g. Gemini Flash has far
+    higher free-tier limits than Gemini Pro), then any other connected AI that
+    can see the screen."""
+    if tool == "fake":
+        return []
+    out: list[tuple[str, str]] = []
+    if tool == "gemini":
+        out += [(tool, g) for g in GEMINI_LADDER if g != model and _usable(tool, g)]
+    profile = registry.TOOL_REGISTRY.get(tool) or {}
+    cheap = profile.get("cheapest_model")
+    if (tool != "gemini" and cheap and cheap != model and tool in registry.VISION_CAPABLE_ORDER
+            and tool not in ("openrouter", "oculiz_pro", "ollama") and _usable(tool, cheap)):
+        out.append((tool, cheap))
+    try:
+        connected = await registry.connected_tools()
+    except Exception:
+        return out
+    for other in TOOL_PREFERENCE:
+        if other == tool or other not in connected:
+            continue
+        if other == "gemini":
+            g = next((g for g in GEMINI_LADDER if _usable(other, g)), "")
+            if g:
+                out.append((other, g))
+            continue
+        try:
+            m = await registry.vision_model_for(other)
+        except Exception:
+            m = ""
+        if m and _usable(other, m):
+            out.append((other, m))
+    return out
+
+
+def is_busy_error(e: Exception) -> bool:
+    """Rate limits / overload: worth retrying on another model right away."""
+    text = f"{getattr(e, 'detail', '') or ''} {e}".lower()
+    return any(k in text for k in ("429", "rate limit", "rate-limit", "ratelimit", "resource_exhausted",
+                                   "quota", "overloaded", "503", "unavailable", "too many requests"))
+
+
+async def stream(tool: str, model: str, system: str, messages: list[dict], image_b64: str | None) -> AsyncIterator[str]:
+    if tool == "fake":
+        async for chunk in _fake_stream(messages):
+            yield chunk
+        return
+    client = get_client(tool)
+    # Never hang: give up if the model goes quiet (first words within 12 s,
+    # then no gap longer than 20 s) and move on to the next AI.
+    images = [image_b64] if image_b64 else None  # no screenshot unless the question needed one
+    agen = client.complete(model=model, messages=messages, system=system, images_b64=images).__aiter__()
+    first = True
+    while True:
+        try:
+            chunk = await asyncio.wait_for(agen.__anext__(), timeout=FIRST_TOKEN_TIMEOUT_S if first else GAP_TIMEOUT_S)
+        except StopAsyncIteration:
+            return
+        except asyncio.TimeoutError:
+            try:
+                await agen.aclose()
+            except Exception:
+                pass
+            raise ModelTimeout(f"{tool} took too long to answer (503 timeout).") from None
+        if first and tool == "oculiz_ai":
+            global LAST_ANSWERED_BY
+            LAST_ANSWERED_BY = getattr(client, "answered_by", "") or ""
+        first = False
+        yield chunk
+
+
+class ModelTimeout(RuntimeError):
+    pass
+
+
+async def _fake_stream(messages: list[dict]) -> AsyncIterator[str]:
+    """Dev testing only (OCULIZ_FAKE_BRAIN=1): a scripted answer that points
+    at the first real control from the CONTROLS list, so the whole pipeline
+    (capture, controls, parsing, snapping, voice, drawing) runs without an
+    API key. Guided when the question asks for it."""
+    content = messages[-1]["content"] if messages else ""
+    if "Screen: not shared" in content:
+        yield "say(\"I can't see your screen right now. Tell me, or let me take a look.\")\n"
+        yield "need_screen(\"your screen\")\n"
+        return
+    m = re.search(r'^\[\d+\] (\w+) "([^"]*)" (\d+) (\d+) (\d+) (\d+)', content, re.M)
+    size = re.search(r"Screenshot: (\d+)x(\d+)", content)
+    w, h = (int(size.group(1)), int(size.group(2))) if size else (1280, 720)
+    guided = bool(re.search(r"walk me|guide|how do i|step", content, re.I))
+    continuing = "GUIDING:" in content
+    if m:
+        kind, name = m.group(1), m.group(2) or m.group(1)
+        x, y, cw, ch = map(int, m.groups()[2:])
+    else:
+        kind, name, x, y, cw, ch = "button", "this", w // 2 - 40, h // 2 - 15, 80, 30
+    if continuing:
+        lines = ['say("Nice, that worked. That was the last step.")', "done()"]
+    elif guided:
+        lines = ["step(1, 2)", f'say("First, click {name} right here.")', f'target({x}, {y}, {cw}, {ch}, "{name}")']
+    else:
+        lines = [
+            f'say("That\'s the {name} {kind}, right here.")',
+            f'ring({x}, {y}, {cw}, {ch}, "{name}")',
+            'say("And this whole area is the window you\'re working in.")',
+            f"box({max(0, w // 6)}, {max(0, h // 5)}, {w // 2}, {h // 2}, \"Your window\")",
+            'card("Quick test", ["Capture and controls work", "Drawing is paced to the voice", "Follow-ups below"])',
+            'next(["Guide me through it", "What else is here?"])',
+        ]
+    for line in lines:
+        await asyncio.sleep(0.25)
+        yield line + "\n"

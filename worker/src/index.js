@@ -1,0 +1,1136 @@
+/**
+ * Oculiz server — Cloudflare Worker + D1.
+ *
+ * What the desktop app needs from a server, and nothing else:
+ *   - Sign in with Google -> an Oculiz account and a sign-in token
+ *   - Oculiz AI: a free, capped, OpenAI-compatible chat endpoint (OpenRouter behind it)
+ *   - Connect Apps: Gmail/Slack/Notion/... through Composio, per user, capped
+ *
+ * Secrets (wrangler secret put ...): GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
+ *   OPENROUTER_API_KEY, COMPOSIO_API_KEY
+ * Vars (wrangler.toml): limits and model list — see there.
+ *
+ * Paths match the Python service in cloud/ so the desktop talks to either.
+ */
+
+const COMPOSIO = "https://backend.composio.dev/api/v3.1";
+const OPENROUTER = "https://openrouter.ai/api/v1";
+const DESKTOP_RETURN = /^http:\/\/127\.0\.0\.1:7842\/[A-Za-z0-9_\/.-]*(\?[A-Za-z0-9_=&.%-]*)?$/;
+const SESSION_TTL_MS = 50 * 60 * 1000;
+
+// --------------------------------------------------------------------------- helpers
+class HttpError extends Error {
+  constructor(status, message, code = "", extra = null) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.extra = extra;
+  }
+}
+
+const json = (body, status = 200, headers = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+
+const now = () => Date.now();
+const day = (t = now()) => new Date(t).toISOString().slice(0, 10);
+const month = (t = now()) => new Date(t).toISOString().slice(0, 7);
+
+function randomToken(bytes = 32) {
+  const a = new Uint8Array(bytes);
+  crypto.getRandomValues(a);
+  return btoa(String.fromCharCode(...a)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function sha256(text) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function num(v, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+async function readJson(request) {
+  try {
+    return await request.json();
+  } catch {
+    throw new HttpError(400, "Expected a JSON body.");
+  }
+}
+
+// --------------------------------------------------------------------------- accounts
+async function identify(request, env) {
+  const auth = request.headers.get("authorization") || "";
+  if (!auth.startsWith("Bearer ")) throw new HttpError(401, "Sign in to Oculiz first.", "signed_out");
+  const hash = await sha256(auth.slice(7).trim());
+  const row = await env.DB.prepare(
+    "SELECT a.* FROM tokens t JOIN accounts a ON a.id = t.account_id WHERE t.token_hash = ?",
+  ).bind(hash).first();
+  if (!row) throw new HttpError(401, "Your Oculiz sign-in expired. Sign in again in Settings.", "signed_out");
+  // Don't write on every request: once an hour is plenty for "last used".
+  env.ctx?.waitUntil(
+    env.DB.prepare("UPDATE tokens SET last_used = ? WHERE token_hash = ? AND (last_used IS NULL OR last_used < ?)")
+      .bind(now(), hash, now() - 3600_000).run(),
+  );
+  return row;
+}
+
+async function bump(env, accountId, period, kind, by = 1) {
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO usage (account_id, period, kind, count) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT(account_id, period, kind) DO UPDATE SET count = count + excluded.count",
+    ).bind(accountId, period, kind, by),
+    env.DB.prepare(
+      "INSERT INTO global_usage (period, kind, count) VALUES (?, ?, ?) " +
+      "ON CONFLICT(period, kind) DO UPDATE SET count = count + excluded.count",
+    ).bind(period, kind, by),
+  ]);
+}
+
+async function used(env, accountId, period, kind) {
+  const r = await env.DB.prepare("SELECT count FROM usage WHERE account_id = ? AND period = ? AND kind = ?")
+    .bind(accountId, period, kind).first();
+  return r ? r.count : 0;
+}
+
+async function usedGlobal(env, period, kind) {
+  const r = await env.DB.prepare("SELECT count FROM global_usage WHERE period = ? AND kind = ?").bind(period, kind).first();
+  return r ? r.count : 0;
+}
+
+// --------------------------------------------------------------------------- Google sign-in
+async function signinStart(url, env) {
+  const ret = url.searchParams.get("return") || "";
+  if (!DESKTOP_RETURN.test(ret)) throw new HttpError(400, "Bad return address.");
+  if (!env.GOOGLE_CLIENT_ID) throw new HttpError(503, "Google sign-in isn't configured on the server yet.");
+  const state = randomToken(18);
+  await env.DB.prepare("INSERT INTO signin_states (state, return_url, created_at) VALUES (?, ?, ?)")
+    .bind(state, ret, now()).run();
+  const google = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  google.search = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID,
+    redirect_uri: `${url.origin}/auth/google/callback`,
+    response_type: "code",
+    scope: "openid email profile",
+    state,
+    prompt: "select_account",
+  }).toString();
+  return Response.redirect(google.toString(), 302);
+}
+
+function landing(message, ok) {
+  const color = ok ? "#1fe3a1" : "#f2545b";
+  return new Response(
+    `<!doctype html><meta charset="utf-8"><title>Oculiz</title><body style="margin:0;display:grid;place-items:center;height:100vh;background:#05070a;color:#eef4f1;font-family:Segoe UI,system-ui,sans-serif">` +
+    `<div style="text-align:center"><div style="font-size:40px;color:${color}">${ok ? "✓" : "!"}</div><h2 style="font-weight:600">${message}</h2>` +
+    `<p style="color:#869590">You can close this tab and go back to Oculiz.</p></div></body>`,
+    { status: ok ? 200 : 400, headers: { "content-type": "text/html; charset=utf-8" } },
+  );
+}
+
+async function signinCallback(url, env) {
+  const state = url.searchParams.get("state") || "";
+  const code = url.searchParams.get("code") || "";
+  if (url.searchParams.get("error")) return landing("Sign-in was cancelled.", false);
+  const st = await env.DB.prepare("SELECT * FROM signin_states WHERE state = ?").bind(state).first();
+  await env.DB.prepare("DELETE FROM signin_states WHERE state = ? OR created_at < ?").bind(state, now() - 15 * 60_000).run();
+  if (!st || now() - st.created_at > 15 * 60_000) return landing("That sign-in link expired. Try again from Oculiz.", false);
+
+  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET,
+      redirect_uri: `${url.origin}/auth/google/callback`, grant_type: "authorization_code",
+    }),
+  });
+  if (!tokenRes.ok) return landing("Google didn't accept the sign-in. Try again.", false);
+  const tok = await tokenRes.json();
+  // The id_token came straight from Google over TLS in exchange for our client
+  // secret, so its claims can be read without re-checking the signature.
+  let claims;
+  try {
+    let part = tok.id_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    part += "=".repeat((4 - (part.length % 4)) % 4);
+    const bytes = Uint8Array.from(atob(part), (c) => c.charCodeAt(0));
+    claims = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return landing("Couldn't read the Google sign-in.", false);
+  }
+  if (!claims.sub || claims.aud !== env.GOOGLE_CLIENT_ID) return landing("Couldn't verify the Google sign-in.", false);
+
+  let acct = await env.DB.prepare("SELECT * FROM accounts WHERE google_sub = ?").bind(claims.sub).first();
+  if (!acct) {
+    const id = randomToken(12);
+    await env.DB.prepare("INSERT INTO accounts (id, google_sub, email, name, created_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(id, claims.sub, claims.email || "", claims.name || "", now()).run();
+    acct = { id };
+  } else {
+    await env.DB.prepare("UPDATE accounts SET email = ?, name = ? WHERE id = ?")
+      .bind(claims.email || acct.email, claims.name || acct.name, acct.id).run();
+  }
+  // The Oculiz team (TEAM_EMAILS secret) gets Pro limits automatically.
+  const team = String(env.TEAM_EMAILS || "").toLowerCase().split(",").map((e) => e.trim()).filter(Boolean);
+  if (claims.email && claims.email_verified !== false && team.includes(String(claims.email).toLowerCase())) {
+    await env.DB.prepare("UPDATE accounts SET plan = ? WHERE id = ? AND plan != 'max'").bind(env.TEAM_PLAN || "pro", acct.id).run();
+  }
+  const token = "ocz_" + randomToken(32);
+  const ref = randomToken(18);
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO tokens (token_hash, account_id, created_at) VALUES (?, ?, ?)").bind(await sha256(token), acct.id, now()),
+    env.DB.prepare("INSERT INTO signin_refs (ref, token, created_at) VALUES (?, ?, ?)").bind(ref, token, now()),
+  ]);
+  const back = new URL(st.return_url);
+  back.searchParams.set("ref", ref);
+  return Response.redirect(back.toString(), 302);
+}
+
+async function signinResolve(request, env) {
+  const { ref } = await readJson(request);
+  const row = await env.DB.prepare("SELECT * FROM signin_refs WHERE ref = ?").bind(String(ref || "")).first();
+  await env.DB.prepare("DELETE FROM signin_refs WHERE ref = ? OR created_at < ?").bind(String(ref || ""), now() - 5 * 60_000).run();
+  if (!row || now() - row.created_at > 5 * 60_000) throw new HttpError(400, "That sign-in expired. Try again.");
+  const acct = await env.DB.prepare("SELECT a.email, a.name, a.plan FROM tokens t JOIN accounts a ON a.id = t.account_id WHERE t.token_hash = ?")
+    .bind(await sha256(row.token)).first();
+  return json({ token: row.token, email: acct?.email || "", name: acct?.name || "", plan: acct?.plan || "free" });
+}
+
+async function signout(request, env) {
+  const auth = request.headers.get("authorization") || "";
+  if (auth.startsWith("Bearer ")) {
+    await env.DB.prepare("DELETE FROM tokens WHERE token_hash = ?").bind(await sha256(auth.slice(7).trim())).run();
+  }
+  return json({ ok: true });
+}
+
+// --------------------------------------------------------------------------- guest passes (install and go)
+/**
+ * First launch: the desktop gets a guest account with no sign-in, so the
+ * built-in AI works straight away. Abuse limits: a few new guests per
+ * network per day, and the guest allowance itself.
+ */
+async function guestCreate(request, env) {
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  const ipKey = "ip:" + (await sha256("oculiz-guest-" + ip)).slice(0, 32);
+  if ((await used(env, ipKey, day(), "guest_created")) >= num(env.GUESTS_PER_IP_PER_DAY, 5)) {
+    throw new HttpError(429, "Too many new Oculiz installs from this network today. Try again tomorrow, or sign in with Google.", "guest_limit");
+  }
+  const id = "g_" + randomToken(12);
+  const token = "ocz_" + randomToken(32);
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO accounts (id, email, name, plan, created_at) VALUES (?, '', '', 'guest', ?)").bind(id, now()),
+    env.DB.prepare("INSERT INTO tokens (token_hash, account_id, created_at) VALUES (?, ?, ?)").bind(await sha256(token), id, now()),
+  ]);
+  await bump(env, ipKey, day(), "guest_created", 1);
+  return json({ token, plan: "guest" });
+}
+
+// --------------------------------------------------------------------------- Oculiz AI
+const listVar = (v) => String(v || "").split(",").map((s) => s.trim()).filter(Boolean);
+
+const GEMINI = "https://generativelanguage.googleapis.com/v1beta/openai";
+
+/** Google Gemini through its OpenAI-compatible endpoint (same streaming format). */
+async function callGemini(env, model, body) {
+  return fetch(`${GEMINI}/chat/completions`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.GEMINI_API_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify({ ...body, model }),
+  });
+}
+
+function hasImage(body) {
+  return (body.messages || []).some((m) => Array.isArray(m.content) && m.content.some((p) => p && p.type === "image_url"));
+}
+
+async function callModel(env, model, body) {
+  return fetch(`${OPENROUTER}/chat/completions`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${env.OPENROUTER_API_KEY}`, "content-type": "application/json",
+      "HTTP-Referer": "https://oculiz.com", "X-Title": "Oculiz",
+    },
+    body: JSON.stringify({ ...body, model }),
+  });
+}
+
+const RETRYABLE = [402, 404, 408, 429, 500, 502, 503];
+
+/**
+ * Oculiz AI's model line-up (the app's model picker). The key the app sends
+ * as `model` picks one; the response's x-oculiz-model-key always names the
+ * model that really answered (it may differ if the chosen one was busy).
+ * `mult` multiplies the credits a message costs.
+ */
+const MODEL_ROUTES = {
+  "llama-3.3-70b": { via: "cf", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", mult: 1 },
+  "llama-4-scout": { via: "cf", model: "@cf/meta/llama-4-scout-17b-16e-instruct", mult: 1, vision: true },
+  "gpt-oss-120b": { via: "cf", model: "@cf/openai/gpt-oss-120b", mult: 3 },
+  "gpt-oss-20b": { via: "cf", model: "@cf/openai/gpt-oss-20b", mult: 1 },
+  "qwen-3.8-27b": { via: "cf", model: "@cf/qwen/qwen3.8-27b", mult: 2, vision: true },
+  "qwen-coder-32b": { via: "cf", model: "@cf/qwen/qwen2.5-coder-32b-instruct", mult: 2 },
+  "mistral-small-3.1": { via: "cf", model: "@cf/mistralai/mistral-small-3.1-24b-instruct", mult: 1, vision: true },
+  "gemini-flash-lite": { via: "gemini", model: "gemini-flash-lite-latest", mult: 1, vision: true },
+  "gemini-flash": { via: "gemini", model: "gemini-flash-latest", mult: 2, vision: true },
+  "granite-micro": { via: "cf", model: "@cf/ibm-granite/granite-4.0-h-micro", mult: 1 },
+};
+/** Which picker models can answer right now, and why not when they can't. */
+async function modelStatus(env) {
+  const cfOut = env.AI ? (await usedGlobal(env, day(), "cf_exhausted").catch(() => 0)) > 0 : true;
+  const geminiOk = !!env.GEMINI_API_KEY
+    && (await usedGlobal(env, day(), "ai_gemini").catch(() => 0)) < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000);
+  const status = {};
+  for (const [key, r] of Object.entries(MODEL_ROUTES)) {
+    if (r.via === "cf") status[key] = !env.AI ? { ok: false, why: "off" } : cfOut ? { ok: false, why: "daily_limit" } : { ok: true };
+    else status[key] = !env.GEMINI_API_KEY ? { ok: false, why: "off" } : geminiOk ? { ok: true } : { ok: false, why: "daily_limit" };
+  }
+  const resets = new Date(day() + "T00:00:00Z").getTime() + 86400000;
+  return { object: "list", data: [{ id: "oculiz-ai", object: "model", owned_by: "oculiz" }], status, resets_at: resets };
+}
+const routeKey = (model) => Object.keys(MODEL_ROUTES).find((k) => MODEL_ROUTES[k].model === model) || model;
+
+async function aiChat(request, env) {
+  const acct = await identify(request, env);
+  const pro = acct.plan === "pro" || acct.plan === "max";
+  const kind = request.headers.get("x-oculiz-kind") || "ask";
+  const body = await readJson(request);
+  // The model the user picked (or Auto picked for them) in the app.
+  const wantedKey = MODEL_ROUTES[String(body.model || "")] ? String(body.model) : "";
+  const wanted = wantedKey ? MODEL_ROUTES[wantedKey] : null;
+  const baseCost = chatCost(kind, body);
+  await requireCredits(env, acct, baseCost * (wanted ? wanted.mult : 1));
+  delete body.model;
+  // Long-form studio work (a whole web page, a deck) gets a bigger output budget; it costs more credits too.
+  const outCap = kind === "website" ? 8000 : kind === "slides" ? 4000 : 2000;
+  body.max_tokens = Math.min(num(body.max_tokens, kind === "website" || kind === "slides" ? outCap : 1200), outCap);
+
+  // Which models, in order, and what each costs:
+  //   OpenRouter free models   $0   (needs OPENROUTER_API_KEY; 1,000/day for the service)
+  //   Cloudflare Workers AI    $0   (built into this Cloudflare account; free daily allowance,
+  //                                   on the free plan it simply stops when used up, never bills)
+  //   OpenRouter cheap paid    ~$0.0001/ask, capped per day for the whole service
+  // Pro: good paid models first, then the free layers as backup.
+  const or = !!env.OPENROUTER_API_KEY;
+  const cf = !!env.AI;
+  // Fastest Cloudflare models for what's being asked: a vision model only when
+  // there's a screenshot or image, otherwise a much quicker text model.
+  const cfList = hasImage(body) ? (env.AI_MODELS_CF_VISION || env.AI_MODELS_CF) : (env.AI_MODELS_CF_TEXT || env.AI_MODELS_CF);
+  const cfModels = cf ? listVar(cfList).map((m) => ({ model: m, via: "cf", paid: false })) : [];
+  let plan;
+  if (pro) {
+    plan = [...(or ? listVar(env.AI_MODELS_PRO).map((m) => ({ model: m, via: "or", paid: true })) : []), ...cfModels];
+  } else {
+    const freePool = or && (await usedGlobal(env, day(), "ai_free_model")) < num(env.GLOBAL_DAILY_FREE_MODEL_ASKS, 1000);
+    const paidLeft = or && (await usedGlobal(env, day(), "ai_free_paid")) < num(env.GLOBAL_DAILY_FREE_PAID_ASKS, 7000);
+    plan = [
+      ...(freePool ? listVar(env.AI_MODELS_FREE).map((m) => ({ model: m, via: "or", paid: false })) : []),
+      ...cfModels,
+      ...(paidLeft ? listVar(env.AI_MODELS_FREE_PAID).map((m) => ({ model: m, via: "or", paid: true })) : []),
+    ];
+  }
+  // Seeing the screen (explaining it, pointing, guiding) needs a model that
+  // really understands screens: Gemini first, while today's budget lasts.
+  if (env.GEMINI_API_KEY && hasImage(body)) {
+    const used = await usedGlobal(env, day(), "ai_gemini");
+    if (used < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000)) {
+      const models = listVar(pro ? (env.AI_MODELS_GEMINI_PRO || "gemini-flash-latest") : (env.AI_MODELS_GEMINI || "gemini-flash-lite-latest"));
+      plan = [...models.map((m) => ({ model: m, via: "gemini", paid: true })), ...plan];
+    }
+  }
+  // A model picked in the app goes first (when it can take this request);
+  // the usual line-up stays behind it as the fallback.
+  if (wanted && (!hasImage(body) || wanted.vision)) {
+    const geminiOk = wanted.via !== "gemini" || (env.GEMINI_API_KEY
+      && (await usedGlobal(env, day(), "ai_gemini")) < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000));
+    if ((wanted.via !== "cf" || cf) && geminiOk) {
+      plan = [{ model: wanted.model, via: wanted.via, paid: wanted.via === "gemini" }, ...plan.filter((p) => p.model !== wanted.model)];
+    }
+  }
+  if (!plan.length) {
+    throw new HttpError(503, "Oculiz's free AI is at capacity for today. Try again tomorrow, or use your own AI in Settings → Connect AI.", "global_limit");
+  }
+
+  let last = "";
+  const tried = [];
+  for (const { model, via, paid } of plan) {
+    let res;
+    if (via === "cf") {
+      try {
+        res = await callWorkersAI(env, model, body);
+      } catch (e) {
+        last = "cf: " + String(e && e.message || e).slice(0, 80);
+        tried.push(`${routeKey(model)}=${last.slice(0, 40)}`);
+        if (/4006|daily free allocation/i.test(last)) env.ctx?.waitUntil(bump(env, "_service", day(), "cf_exhausted", 1).catch(() => {}));
+        continue;  // out of today's allowance, model busy, or can't take this input: next one
+      }
+    } else {
+      const r = via === "gemini" ? await callGemini(env, model, body) : await callModel(env, model, body);
+      if (!r.ok) {
+        last = `${r.status}`;
+        tried.push(`${routeKey(model)}=${r.status}`);
+        if (!RETRYABLE.includes(r.status)) {
+          const text = await r.text();
+          throw new HttpError(502, `Oculiz AI's provider returned an error (${r.status}). ${text.slice(0, 160)}`);
+        }
+        continue;
+      }
+      res = new Response(r.body, { status: 200, headers: { "content-type": r.headers.get("content-type") || "application/json" } });
+    }
+    const counter = via === "cf" ? "ai_cf" : via === "gemini" ? "ai_gemini" : paid ? "ai_free_paid" : "ai_free_model";
+    const usedKey = routeKey(model);
+    const cost = Math.round(baseCost * (MODEL_ROUTES[usedKey]?.mult || 1) * 10) / 10;
+    env.ctx?.waitUntil(Promise.all([
+      bump(env, acct.id, day(), "ai_ask", 1),
+      spendCredits(env, acct, cost),
+      bump(env, "_service", day(), via === "gemini" ? "ai_gemini" : (pro ? "ai_pro_" + via : counter), 1),
+    ]));
+    res.headers.set("cache-control", "no-store");
+    res.headers.set("x-oculiz-model", model);
+    res.headers.set("x-oculiz-model-key", usedKey);
+    res.headers.set("x-oculiz-credits", String(cost));
+    return res;
+  }
+  console.log("aiChat: every model failed:", tried.join(" | "));
+  if (tried.length && tried.every((t) => /4006|daily free/i.test(t))) {
+    throw new HttpError(503, "Oculiz AI has used today's free allowance. It's back at midnight UTC; your own connected AIs keep working meanwhile.", "daily_limit", { tried: tried.slice(0, 8) });
+  }
+  throw new HttpError(503, `Oculiz AI is busy right now (${last}). Try again in a minute.`, "busy", { tried: tried.slice(0, 8) });
+}
+
+/**
+ * Cloudflare Workers AI through the `AI` binding, answered in OpenAI's chat
+ * format (streamed or not) so the desktop can't tell the difference.
+ * Throws when the model refuses (daily allowance used up, busy, bad input).
+ */
+async function callWorkersAI(env, model, body) {
+  let input;
+  if (/\/openai\/gpt-oss/.test(model)) {
+    // OpenAI's open models on Workers AI take the Responses format.
+    const textOf = (c) => typeof c === "string" ? c
+      : Array.isArray(c) ? c.filter((p) => p && p.type === "text").map((p) => p.text).join("\n") : String(c ?? "");
+    const sys = (body.messages || []).filter((m) => m.role === "system").map((m) => textOf(m.content)).join("\n\n");
+    input = { input: (body.messages || []).filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: textOf(m.content) })),
+      stream: !!body.stream, reasoning: { effort: "low" } };
+    if (sys) input.instructions = sys;
+    if (body.max_tokens) input.max_output_tokens = body.max_tokens;
+  } else {
+    input = { messages: body.messages, max_tokens: body.max_tokens, stream: !!body.stream };
+    if (body.temperature != null) input.temperature = body.temperature;
+  }
+  const id = "chatcmpl-cf" + randomToken(8);
+  const created = Math.floor(now() / 1000);
+  const chunk = (delta, finish = null) =>
+    `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model: "oculiz-ai",
+      choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+
+  const out = await env.AI.run(model, input);
+  if (!body.stream) {
+    const raw = typeof out === "string" ? out
+      : out?.response ?? out?.choices?.[0]?.message?.content ?? out?.output_text
+        ?? (Array.isArray(out?.output) ? out.output.flatMap((o) => o.content || []).filter((c) => c.type === "output_text").map((c) => c.text).join("") : "");
+    const text = typeof raw === "object" ? JSON.stringify(raw) : String(raw);
+    if (!text) throw new Error("empty answer");
+    return json({ id, object: "chat.completion", created, model: "oculiz-ai",
+      choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }] });
+  }
+
+  // Workers AI streams SSE lines like {"response":"..."} (or OpenAI-style
+  // chunks on newer models); re-emit them as OpenAI chunks.
+  const reader = out.getReader();
+  const dec = new TextDecoder();
+  const enc = new TextEncoder();
+  // Wait for the first piece of text before answering, so a model that
+  // fails straight away can still be skipped for the next one.
+  let buf = "";
+  const pending = [];
+  let finished = false;
+  const pull = async () => {
+    const { value, done } = await reader.read();
+    if (done) { finished = true; return; }
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (data === "[DONE]") { finished = true; continue; }
+      try {
+        const j = JSON.parse(data);
+        const t = j.response ?? j.choices?.[0]?.delta?.content ?? (j.type === "response.output_text.delta" ? j.delta : undefined);
+        if (t != null && t !== "" && typeof t !== "object") pending.push(String(t));
+      } catch { /* partial or keep-alive line */ }
+    }
+  };
+  while (!pending.length && !finished) await pull();
+  if (!pending.length) throw new Error("no answer");
+
+  const stream = new ReadableStream({
+    async start(controller) {
+      controller.enqueue(enc.encode(chunk({ role: "assistant", content: "" })));
+      try {
+        for (;;) {
+          while (pending.length) controller.enqueue(enc.encode(chunk({ content: pending.shift() })));
+          if (finished) break;
+          await pull();
+        }
+      } catch { /* upstream cut off: end cleanly with what we have */ }
+      controller.enqueue(enc.encode(chunk({}, "stop")));
+      controller.enqueue(enc.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  });
+  return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
+function requirePro(acct) {
+  if (acct.plan !== "pro" && acct.plan !== "max") {
+    throw new HttpError(402, "Connect Apps is part of Oculiz Pro. Upgrade to let Oculiz work in Gmail, Calendar, Slack, Notion and more.", "pro_required");
+  }
+}
+
+// --------------------------------------------------------------------------- Composio (connected apps)
+async function composio(env, method, path, { params, body } = {}) {
+  if (!env.COMPOSIO_API_KEY) throw new HttpError(503, "Connected apps aren't configured on the server yet.");
+  const u = new URL(COMPOSIO + path);
+  if (params) for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") u.searchParams.set(k, String(v));
+  const r = await fetch(u, {
+    method,
+    headers: { "x-api-key": env.COMPOSIO_API_KEY.trim(), "content-type": "application/json", "user-agent": "oculiz-server" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await r.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text.slice(0, 200) }; }
+  if (!r.ok) {
+    const msg = data?.error?.message;
+    if (r.status === 404 || r.status === 410) throw new HttpError(r.status, msg || "Not found", "gone");
+    if (r.status === 429) throw new HttpError(429, "The app service is busy. Try again in a moment.");
+    throw new HttpError(502, msg || `App service error (${r.status}).`);
+  }
+  return data;
+}
+
+const composioUser = (acct) => "oculiz-acct-" + acct.id;
+
+async function session(env, acct, fresh = false) {
+  if (!fresh && acct.composio_session && now() - (acct.composio_session_at || 0) < SESSION_TTL_MS) return acct.composio_session;
+  const d = await composio(env, "POST", "/tool_router/session", {
+    body: { user_id: composioUser(acct), manage_connections: { enable: false }, workbench: { enable: false } },
+  });
+  if (!d.session_id) throw new HttpError(502, "The app service didn't start a session.");
+  acct.composio_session = d.session_id;
+  acct.composio_session_at = now();
+  await env.DB.prepare("UPDATE accounts SET composio_session = ?, composio_session_at = ? WHERE id = ?")
+    .bind(d.session_id, acct.composio_session_at, acct.id).run();
+  return d.session_id;
+}
+
+async function withSession(env, acct, fn) {
+  try {
+    return await fn(await session(env, acct));
+  } catch (e) {
+    if (e.code === "gone") return await fn(await session(env, acct, true));
+    throw e;
+  }
+}
+
+function toolkitRow(item) {
+  const meta = item.meta || {};
+  const acct = item.connected_account || null;
+  const status = acct && acct.status ? String(acct.status).toUpperCase() : "";
+  return {
+    slug: item.slug || "", name: item.name || item.slug || "",
+    description: String(meta.description || "").slice(0, 240), logo: meta.logo || "",
+    no_auth: !!item.is_no_auth, managed: !!(item.composio_managed_auth_schemes || []).length,
+    connected: status === "ACTIVE" || (!!acct && !status),
+    needs_reconnect: ["EXPIRED", "FAILED", "INACTIVE"].includes(status),
+    pending: ["INITIATED", "INITIALIZING"].includes(status),
+    account_id: acct && acct.id ? acct.id : "",
+  };
+}
+
+async function listToolkits(env, acct, { slugs = [], search = "", connectedOnly = false, limit = 50 } = {}) {
+  return withSession(env, acct, async (sid) => {
+    const out = [];
+    const groups = slugs.length ? Array.from({ length: Math.ceil(slugs.length / 50) }, (_, i) => slugs.slice(i * 50, i * 50 + 50)) : [null];
+    for (const group of groups) {
+      let cursor = null;
+      do {
+        const d = await composio(env, "GET", `/tool_router/session/${sid}/toolkits`, {
+          params: { limit: 50, toolkits: group ? group.join(",") : "", search, is_connected: connectedOnly ? "true" : "", cursor },
+        });
+        for (const item of d.items || []) out.push(toolkitRow(item));
+        cursor = d.next_cursor;
+      } while (cursor && (group || out.length < limit));
+    }
+    return out;
+  });
+}
+
+async function appsList(request, url, env) {
+  const acct = await identify(request, env);
+  requirePro(acct);
+  const slugs = (url.searchParams.get("slugs") || "").split(",").filter((s) => /^[a-z0-9_]{1,40}$/.test(s)).slice(0, 120);
+  const search = (url.searchParams.get("search") || "").slice(0, 60);
+  const apps = search ? await listToolkits(env, acct, { search, limit: 24 }) : await listToolkits(env, acct, { slugs });
+  return json({ apps });
+}
+
+async function appsConnect(request, env) {
+  const acct = await identify(request, env);
+  const { toolkit, callback_url } = await readJson(request);
+  if (!/^[a-z0-9_]{1,40}$/.test(toolkit || "")) throw new HttpError(400, "Unknown app.");
+  requirePro(acct);
+  const connected = await listToolkits(env, acct, { connectedOnly: true, limit: 200 });
+  const maxApps = num(env.PRO_MAX_APPS, 10);
+  if (connected.filter((t) => t.connected && t.slug !== toolkit).length >= maxApps) {
+    throw new HttpError(429, `You can connect up to ${maxApps} apps. Disconnect one first.`, "app_limit");
+  }
+  const payload = { toolkit };
+  if (callback_url && DESKTOP_RETURN.test(callback_url)) payload.callback_url = callback_url;
+  const link = await withSession(env, acct, (sid) => composio(env, "POST", `/tool_router/session/${sid}/link`, { body: payload }));
+  if (!link.redirect_url) throw new HttpError(502, "Couldn't get a sign-in link for that app.");
+  env.ctx?.waitUntil(bump(env, acct.id, month(), "app_connect", 1));
+  return json({ redirect_url: link.redirect_url, connected_account_id: link.connected_account_id || "" });
+}
+
+async function appsDisconnect(request, env, connectedAccountId) {
+  const acct = await identify(request, env);
+  const mine = await listToolkits(env, acct, { connectedOnly: true, limit: 200 });
+  if (!mine.some((t) => t.account_id === connectedAccountId)) throw new HttpError(404, "That connection doesn't belong to you.");
+  await composio(env, "DELETE", `/connected_accounts/${encodeURIComponent(connectedAccountId)}`, { params: { revoke_on_delete: "true" } });
+  return json({ ok: true });
+}
+
+async function actionsSearch(request, env) {
+  const acct = await identify(request, env);
+  requirePro(acct);
+  const { use_case } = await readJson(request);
+  const d = await withSession(env, acct, (sid) =>
+    composio(env, "POST", `/tool_router/session/${sid}/search`, { body: { queries: [{ use_case: String(use_case || "").slice(0, 1000) }] } }));
+  const schemas = d.tool_schemas || {};
+  const res = (d.results || [{}])[0] || {};
+  const order = [...(res.primary_tool_slugs || []), ...(res.related_tool_slugs || [])];
+  const tools = order.slice(0, 8).map((slug) => {
+    const s = schemas[slug] || {};
+    return { slug, toolkit: s.toolkit || "", description: String(s.description || "").slice(0, 600), parameters: s.input_parameters || s.input_schema || {} };
+  });
+  const connections = (d.toolkit_connection_statuses || []).map((c) => ({ toolkit: c.toolkit || "", connected: !!c.has_active_connection, message: c.status_message || "" }));
+  return json({ tools, connections, guidance: res.execution_guidance || "" });
+}
+
+async function actionsRun(request, env) {
+  const acct = await identify(request, env);
+  const { tool_slug, arguments: args } = await readJson(request);
+  if (!/^[A-Z0-9_]{3,120}$/.test(tool_slug || "")) throw new HttpError(400, "Unknown action.");
+  requirePro(acct);
+  const limit = num(env.PRO_MONTHLY_APP_ACTIONS, 1000);
+  if ((await used(env, acct.id, month(), "app_action")) >= limit) {
+    throw new HttpError(429, `You've used this month's ${limit} app actions. They reset on the 1st.`, "app_action_limit");
+  }
+  if ((await usedGlobal(env, month(), "app_action")) >= num(env.GLOBAL_MONTHLY_APP_ACTIONS, 19000)) {
+    throw new HttpError(503, "App actions are paused for the rest of this month. They resume on the 1st.", "global_limit");
+  }
+  const d = await withSession(env, acct, (sid) =>
+    composio(env, "POST", `/tool_router/session/${sid}/execute`, { body: { tool_slug, arguments: args || {} } }));
+  const kind = d.result_type || (d.error ? "failed" : "completed");
+  const ok = kind === "completed" && !d.error;
+  if (ok) env.ctx?.waitUntil(bump(env, acct.id, month(), "app_action", 1));
+  return json({ ok, result_type: kind, data: d.data ?? null, error: d.error ?? null });
+}
+
+// --------------------------------------------------------------------------- credits
+/**
+ * One currency for everything: Oculiz credits. Every action costs credits
+ * priced at >= 5x its real cost, so even a member who uses every credit
+ * leaves ~80% gross margin. Free/guest: a daily allowance; paid plans: a
+ * monthly one (with a daily fair-use cap).
+ */
+const PLAN_CREDITS = {
+  guest: { period: "day", key: "FREE_DAILY_CREDITS", dflt: 20 },
+  free: { period: "day", key: "FREE_DAILY_CREDITS", dflt: 20 },
+  pro: { period: "month", key: "PRO_MONTHLY_CREDITS", dflt: 2000, capKey: "PRO_DAILY_CAP", capDflt: 300 },
+  max: { period: "month", key: "MAX_MONTHLY_CREDITS", dflt: 7000, capKey: "MAX_DAILY_CAP", capDflt: 800 },
+};
+const CREDIT_COSTS = { ask: 1, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
+
+function planOf(acct) {
+  return PLAN_CREDITS[acct.plan] ? acct.plan : "free";
+}
+
+function nextReset(period) {
+  const d = new Date();
+  if (period === "day") return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)).toISOString();
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString();
+}
+
+async function creditState(env, acct) {
+  const p = PLAN_CREDITS[planOf(acct)];
+  const limit = num(env[p.key], p.dflt);
+  const periodKey = p.period === "day" ? day() : month();
+  const usedNow = await used(env, acct.id, periodKey, "credits");
+  const out = {
+    plan: acct.plan, period: p.period, credits_limit: limit,
+    credits_used: Math.round(usedNow * 10) / 10, credits_left: Math.max(0, Math.round((limit - usedNow) * 10) / 10),
+    resets_at: nextReset(p.period),
+  };
+  if (p.capKey) {
+    const cap = num(env[p.capKey], p.capDflt);
+    const today = await used(env, acct.id, day(), "credits");
+    out.daily_cap = cap;
+    out.daily_left = Math.max(0, Math.round((cap - today) * 10) / 10);
+    out.daily_resets_at = nextReset("day");
+  }
+  return out;
+}
+
+/** Throws a friendly 429 if `cost` credits aren't available. */
+async function requireCredits(env, acct, cost) {
+  const s = await creditState(env, acct);
+  const when = (iso) => {
+    const h = Math.max(1, Math.round((new Date(iso) - now()) / 3600000));
+    return h < 24 ? `in about ${h} hour${h === 1 ? "" : "s"}` : `on the 1st`;
+  };
+  if (s.credits_left < cost) {
+    throw new HttpError(429, s.period === "day"
+      ? `You've used today's ${s.credits_limit} free Oculiz credits. They refill ${when(s.resets_at)}. Go Pro for much more, or use your own AI in Settings → Connect AI.`
+      : `You've used this month's ${s.credits_limit} Oculiz credits. They refill ${when(s.resets_at)}, or add a credit pack.`,
+    "credit_limit");
+  }
+  if (s.daily_cap != null && s.daily_left < cost) {
+    throw new HttpError(429, `You've reached today's fair-use limit of ${s.daily_cap} credits. It resets ${when(s.daily_resets_at)}.`, "daily_cap");
+  }
+  return s;
+}
+
+function spendCredits(env, acct, cost) {
+  const p = PLAN_CREDITS[planOf(acct)];
+  const tasks = [bump(env, acct.id, day(), "credits", cost)];
+  if (p.period === "month") tasks.push(bump(env, acct.id, month(), "credits", cost));
+  env.ctx?.waitUntil(Promise.all(tasks));
+}
+
+/** What a chat request costs: its kind, but never less than its size. */
+function chatCost(kind, body) {
+  const base = CREDIT_COSTS[kind] ?? 1;
+  let chars = 0, images = 0;
+  for (const m of body.messages || []) {
+    if (typeof m.content === "string") chars += m.content.length;
+    else if (Array.isArray(m.content)) {
+      for (const part of m.content) {
+        if (part?.type === "text") chars += String(part.text || "").length;
+        else if (part?.type === "image_url") images += 1;
+      }
+    }
+  }
+  return Math.round(Math.max(base, chars / 10000 + images) * 10) / 10;
+}
+
+async function creditsStatus(request, env) {
+  const acct = await identify(request, env);
+  const s = await creditState(env, acct);
+  // Old fields kept for older desktop versions.
+  return json({ ...s, email: acct.email, name: acct.name, daily_limit: s.credits_limit,
+    used_today: s.credits_used, left_today: Math.floor(s.credits_left), costs: CREDIT_COSTS });
+}
+
+// --------------------------------------------------------------------------- email + password accounts
+/**
+ * No email service needed: the desktop stretches the password with scrypt
+ * (salted with the email) before sending it, the server salts and hashes that
+ * again, and a one-time recovery code (shown once at sign-up) resets a
+ * forgotten password.
+ */
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,24}$/i;
+const SECRET_RE = /^[0-9a-f]{64}$/;
+const RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function recoveryCode() {
+  const a = new Uint8Array(16);
+  crypto.getRandomValues(a);
+  const chars = [...a].map((b) => RECOVERY_ALPHABET[b % RECOVERY_ALPHABET.length]).join("");
+  return chars.match(/.{4}/g).join("-");
+}
+const normRecovery = (c) => String(c || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+async function pwHash(salt, secret) {
+  return sha256(`oculiz-pw:${salt}:${secret}`);
+}
+
+async function ipKey(request, prefix) {
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  return prefix + (await sha256("oculiz-" + prefix + ip)).slice(0, 32);
+}
+
+async function newToken(env, accountId) {
+  const token = "ocz_" + randomToken(32);
+  await env.DB.prepare("INSERT INTO tokens (token_hash, account_id, created_at) VALUES (?, ?, ?)")
+    .bind(await sha256(token), accountId, now()).run();
+  return token;
+}
+
+/** The guest pass this PC already has (to keep its usage when it signs in). */
+async function callerGuest(request, env) {
+  const auth = request.headers.get("authorization") || "";
+  if (!auth.startsWith("Bearer ")) return null;
+  const row = await env.DB.prepare(
+    "SELECT a.*, t.token_hash AS th FROM tokens t JOIN accounts a ON a.id = t.account_id WHERE t.token_hash = ?",
+  ).bind(await sha256(auth.slice(7).trim())).first();
+  // An anonymous pass: no Google and no password yet (a guest, or a pass
+  // the team upgraded by hand).
+  return row && !row.google_sub && !row.pw_hash ? row : null;
+}
+
+/** Moves a guest's credit usage onto the account they signed in to, so
+ * signing in can't be used to refill the free allowance. */
+async function absorbGuest(env, guest, accountId) {
+  if (!guest || guest.id === accountId || guest.plan !== "guest") return;  // never drop a paid pass
+  const rows = await env.DB.prepare("SELECT period, kind, count FROM usage WHERE account_id = ?").bind(guest.id).all();
+  const ops = [];
+  for (const r of rows.results || []) {
+    ops.push(env.DB.prepare(
+      "INSERT INTO usage (account_id, period, kind, count) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT(account_id, period, kind) DO UPDATE SET count = count + excluded.count",
+    ).bind(accountId, r.period, r.kind, r.count));
+  }
+  ops.push(env.DB.prepare("DELETE FROM tokens WHERE account_id = ?").bind(guest.id));
+  ops.push(env.DB.prepare("DELETE FROM usage WHERE account_id = ?").bind(guest.id));
+  ops.push(env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(guest.id));
+  await env.DB.batch(ops);
+}
+
+function accountOut(acct, extra = {}) {
+  let profile = {};
+  try { profile = acct.profile ? JSON.parse(acct.profile) : {}; } catch { profile = {}; }
+  return { email: acct.email || "", name: acct.name || "", plan: acct.plan, profile,
+    auth: { google: !!acct.google_sub, email: !!acct.pw_hash }, ...extra };
+}
+
+async function emailSignup(request, env) {
+  const body = await readJson(request);
+  const email = String(body.email || "").trim().toLowerCase();
+  const name = String(body.name || "").trim().slice(0, 80);
+  const secret = String(body.secret || "");
+  if (!EMAIL_RE.test(email)) throw new HttpError(400, "That email doesn't look right.", "bad_email");
+  if (!SECRET_RE.test(secret)) throw new HttpError(400, "Choose a password of at least 8 characters.", "bad_password");
+  const ik = await ipKey(request, "su:");
+  if ((await used(env, ik, day(), "signup")) >= num(env.SIGNUPS_PER_IP_PER_DAY, 10)) {
+    throw new HttpError(429, "Too many new accounts from this network today. Try again tomorrow.", "signup_limit");
+  }
+  const existing = await env.DB.prepare("SELECT id, google_sub, pw_hash FROM accounts WHERE lower(email) = ? LIMIT 1").bind(email).first();
+  if (existing) {
+    throw new HttpError(409, existing.pw_hash
+      ? "There's already an Oculiz account with this email. Sign in instead."
+      : "This email already uses Continue with Google. Sign in with Google instead.", "exists");
+  }
+  const salt = randomToken(16);
+  const code = recoveryCode();
+  const guest = await callerGuest(request, env);
+  let id;
+  if (guest) {
+    // Upgrade the guest pass this PC already has: same account, same usage.
+    id = guest.id;
+    await env.DB.prepare("UPDATE accounts SET email = ?, name = ?, plan = CASE WHEN plan = 'guest' THEN 'free' ELSE plan END, pw_hash = ?, pw_salt = ?, recovery_hash = ? WHERE id = ?")
+      .bind(email, name, await pwHash(salt, secret), salt, await sha256(normRecovery(code)), id).run();
+    await env.DB.prepare("DELETE FROM tokens WHERE account_id = ?").bind(id).run();
+  } else {
+    id = randomToken(12);
+    await env.DB.prepare("INSERT INTO accounts (id, email, name, plan, created_at, pw_hash, pw_salt, recovery_hash) VALUES (?, ?, ?, 'free', ?, ?, ?, ?)")
+      .bind(id, email, name, now(), await pwHash(salt, secret), salt, await sha256(normRecovery(code))).run();
+  }
+  await bump(env, ik, day(), "signup", 1);
+  const token = await newToken(env, id);
+  const acct = await env.DB.prepare("SELECT * FROM accounts WHERE id = ?").bind(id).first();
+  return json(accountOut(acct, { token, recovery_code: code }));
+}
+
+async function emailSignin(request, env) {
+  const body = await readJson(request);
+  const email = String(body.email || "").trim().toLowerCase();
+  const secret = String(body.secret || "");
+  if (!EMAIL_RE.test(email) || !SECRET_RE.test(secret)) throw new HttpError(400, "Enter your email and password.", "bad_input");
+  const fk = "fail:" + (await sha256("oculiz-fail" + email)).slice(0, 32);
+  const ik = await ipKey(request, "fi:");
+  if ((await used(env, fk, day(), "signin_fail")) >= 10 || (await used(env, ik, day(), "signin_fail")) >= 50) {
+    throw new HttpError(429, "Too many wrong attempts. Try again tomorrow, or reset your password with your recovery code.", "locked");
+  }
+  const acct = await env.DB.prepare("SELECT * FROM accounts WHERE lower(email) = ? AND pw_hash IS NOT NULL LIMIT 1").bind(email).first();
+  if (!acct || (await pwHash(acct.pw_salt, secret)) !== acct.pw_hash) {
+    await Promise.all([bump(env, fk, day(), "signin_fail", 1), bump(env, ik, day(), "signin_fail", 1)]);
+    const google = !acct && (await env.DB.prepare("SELECT 1 FROM accounts WHERE lower(email) = ? AND google_sub IS NOT NULL").bind(email).first());
+    throw new HttpError(401, google ? "This email uses Continue with Google. Sign in with Google instead."
+      : "That email and password don't match.", "wrong_password");
+  }
+  await absorbGuest(env, await callerGuest(request, env), acct.id);
+  const token = await newToken(env, acct.id);
+  return json(accountOut(acct, { token }));
+}
+
+async function emailRecover(request, env) {
+  const body = await readJson(request);
+  const email = String(body.email || "").trim().toLowerCase();
+  const secret = String(body.secret || "");
+  const code = normRecovery(body.recovery_code);
+  if (!EMAIL_RE.test(email) || !SECRET_RE.test(secret) || code.length !== 16) {
+    throw new HttpError(400, "Enter your email, recovery code and a new password.", "bad_input");
+  }
+  const fk = "rfail:" + (await sha256("oculiz-rfail" + email)).slice(0, 32);
+  if ((await used(env, fk, day(), "recover_fail")) >= 5) throw new HttpError(429, "Too many wrong codes. Try again tomorrow.", "locked");
+  const acct = await env.DB.prepare("SELECT * FROM accounts WHERE lower(email) = ? AND pw_hash IS NOT NULL LIMIT 1").bind(email).first();
+  if (!acct || (await sha256(code)) !== acct.recovery_hash) {
+    await bump(env, fk, day(), "recover_fail", 1);
+    throw new HttpError(401, "That recovery code doesn't match this email.", "wrong_code");
+  }
+  const salt = randomToken(16);
+  const fresh = recoveryCode();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE accounts SET pw_hash = ?, pw_salt = ?, recovery_hash = ? WHERE id = ?")
+      .bind(await pwHash(salt, secret), salt, await sha256(normRecovery(fresh)), acct.id),
+    env.DB.prepare("DELETE FROM tokens WHERE account_id = ?").bind(acct.id),  // sign out everywhere else
+  ]);
+  const token = await newToken(env, acct.id);
+  return json(accountOut(acct, { token, recovery_code: fresh }));
+}
+
+// --------------------------------------------------------------------------- profile
+const USE_TYPES = ["personal", "work", "study"];
+
+function ageFrom(dob) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob || "");
+  if (!m) return null;
+  const b = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  if (isNaN(b)) return null;
+  const n = new Date();
+  let age = n.getUTCFullYear() - b.getUTCFullYear();
+  if (n.getUTCMonth() < b.getUTCMonth() || (n.getUTCMonth() === b.getUTCMonth() && n.getUTCDate() < b.getUTCDate())) age -= 1;
+  return age;
+}
+
+async function profileGet(request, env) {
+  const acct = await identify(request, env);
+  return json(accountOut(acct, { credits: await creditState(env, acct) }));
+}
+
+async function profilePut(request, env) {
+  const acct = await identify(request, env);
+  const body = await readJson(request);
+  let current = {};
+  try { current = acct.profile ? JSON.parse(acct.profile) : {}; } catch { current = {}; }
+  const p = { ...current };
+  const str = (v, n) => String(v ?? "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, n);
+  if ("name" in body) p.name = str(body.name, 80);
+  if ("nickname" in body) p.nickname = str(body.nickname, 40);
+  if ("dob" in body) {
+    const age = ageFrom(body.dob);
+    if (body.dob && (age == null || age > 120)) throw new HttpError(400, "That date of birth doesn't look right.", "bad_dob");
+    if (age != null && age < 13) throw new HttpError(403, "Oculiz is for people aged 13 and over.", "too_young");
+    p.dob = body.dob || "";
+  }
+  if ("use_type" in body) p.use_type = USE_TYPES.includes(body.use_type) ? body.use_type : "";
+  if ("goals" in body) p.goals = (Array.isArray(body.goals) ? body.goals : []).map((g) => str(g, 40)).filter(Boolean).slice(0, 12);
+  if ("role" in body) p.role = str(body.role, 80);
+  if ("onboarded" in body && body.onboarded) p.onboarded_at = p.onboarded_at || new Date().toISOString();
+  const name = p.name || acct.name || "";
+  await env.DB.prepare("UPDATE accounts SET profile = ?, name = ? WHERE id = ?").bind(JSON.stringify(p), name, acct.id).run();
+  return json(accountOut({ ...acct, profile: JSON.stringify(p), name }));
+}
+
+async function accountDelete(request, env) {
+  const acct = await identify(request, env);
+  // Revoke connected apps first (best effort), then forget everything.
+  try {
+    if (env.COMPOSIO_API_KEY && acct.composio_session) {
+      const conns = await listToolkits(env, acct, { connectedOnly: true, limit: 200 });
+      for (const t of conns) if (t.account_id) {
+        await composio(env, "DELETE", `/connected_accounts/${encodeURIComponent(t.account_id)}`, { params: { revoke_on_delete: "true" } }).catch(() => {});
+      }
+    }
+  } catch { /* nothing connected */ }
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM tokens WHERE account_id = ?").bind(acct.id),
+    env.DB.prepare("DELETE FROM usage WHERE account_id = ?").bind(acct.id),
+    env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(acct.id),
+  ]);
+  return json({ ok: true });
+}
+
+// --------------------------------------------------------------------------- images
+async function aiImage(request, env) {
+  const acct = await identify(request, env);
+  const body = await readJson(request);
+  const prompt = String(body.prompt || "").trim().slice(0, 2000);
+  if (prompt.length < 3) throw new HttpError(400, "Describe the image you want.", "bad_prompt");
+  if (!env.AI) throw new HttpError(503, "Image generation isn't set up on the server yet.");
+  const cost = CREDIT_COSTS.image;
+  await requireCredits(env, acct, cost);
+  if ((await usedGlobal(env, day(), "image")) >= num(env.GLOBAL_DAILY_IMAGES, 2000)) {
+    throw new HttpError(503, "Image Studio is at capacity for today. Try again tomorrow.", "global_limit");
+  }
+  const steps = Math.max(1, Math.min(8, Math.round(num(body.steps, 4))));
+  let out;
+  try {
+    out = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt, steps });
+  } catch (e) {
+    const msg = String(e && e.message || e);
+    if (/nsfw|safety|flagged/i.test(msg)) throw new HttpError(400, "That prompt was blocked by the safety filter. Try describing it differently.", "unsafe");
+    throw new HttpError(503, "Image Studio is busy right now. Try again in a minute.", "busy");
+  }
+  const image = out?.image;
+  if (!image) throw new HttpError(502, "The image didn't come back. Try again.", "empty");
+  spendCredits(env, acct, cost);
+  env.ctx?.waitUntil(bump(env, "_service", day(), "image", 1));
+  return json({ image, mime: "image/jpeg", model: "flux-1-schnell", credits: cost });
+}
+
+// --------------------------------------------------------------------------- router
+// --------------------------------------------------------------------------- website waitlist
+/**
+ * The website's waitlist form posts here (oculiz.com only). The visitor's
+ * approximate location comes from Cloudflare's own view of the connection,
+ * so the page never calls a third-party location service. Each sign-up is
+ * kept in D1 and also forwarded to the team's Google Sheet (server to
+ * server; the browser never talks to Google).
+ */
+const WAITLIST_ORIGINS = ["https://oculiz.com", "https://www.oculiz.com", "http://localhost:8080", "http://127.0.0.1:8080"];
+const DISPOSABLE_DOMAINS = new Set(["mailinator.com", "guerrillamail.com", "guerrillamail.net", "10minutemail.com", "tempmail.com",
+  "temp-mail.org", "yopmail.com", "trashmail.com", "sharklasers.com", "getnada.com", "throwawaymail.com", "maildrop.cc",
+  "dispostable.com", "fakeinbox.com"]);
+
+function waitlistCors(request) {
+  const origin = request.headers.get("origin") || "";
+  const allow = WAITLIST_ORIGINS.includes(origin) ? origin : "https://oculiz.com";
+  return {
+    "access-control-allow-origin": allow,
+    "access-control-allow-methods": "POST, OPTIONS",
+    "access-control-allow-headers": "content-type",
+    "access-control-max-age": "86400",
+    vary: "origin",
+  };
+}
+
+function countryName(code) {
+  if (!code) return "";
+  try { return new Intl.DisplayNames(["en"], { type: "region" }).of(code) || code; } catch { return code; }
+}
+
+function waitlistReply(request, body, status = 200) {
+  const r = json(body, status);
+  for (const [k, v] of Object.entries(waitlistCors(request))) r.headers.set(k, v);
+  return r;
+}
+
+async function waitlistJoin(request, env) {
+  let body = {};
+  try { body = JSON.parse(await request.text() || "{}"); } catch { body = {}; }
+  if (body.website) return waitlistReply(request, { ok: true, created: true }); // honeypot: bots fill hidden fields
+  const email = String(body.email || "").trim();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    return waitlistReply(request, { ok: false, detail: "Enter a valid email so we can send your invite." }, 400);
+  }
+  if (DISPOSABLE_DOMAINS.has(email.split("@").pop().toLowerCase())) {
+    return waitlistReply(request, { ok: false, detail: "Please use a permanent email address." }, 400);
+  }
+  const name = String(body.name || "").replace(/\s+/g, " ").trim();
+  if (!name || name.length > 80 || /https?:|www\.|@/i.test(name)) {
+    return waitlistReply(request, { ok: false, detail: "Tell us your name so we know who to invite." }, 400);
+  }
+  const OS = { windows: "Windows", mac: "Mac", both: "Both" };
+  const wants = OS[String(body.os || "").toLowerCase()];
+  if (!wants) return waitlistReply(request, { ok: false, detail: "Choose Windows, Mac or Both." }, 400);
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  const ipKey = "ip:" + (await sha256("oculiz-waitlist-" + ip)).slice(0, 32);
+  if ((await used(env, ipKey, day(), "waitlist")) >= num(env.WAITLIST_PER_IP_PER_DAY, 12)) {
+    return waitlistReply(request, { ok: false, detail: "Too many sign-ups from this network today. Please try again tomorrow." }, 429);
+  }
+  const cf = request.cf || {};
+  const clip = (v, n) => String(v == null ? "" : v).slice(0, n);
+  const row = {
+    email: email.toLowerCase(),
+    source: clip(body.source, 30), platform: clip(body.platform, 40), device: clip(body.device, 60),
+    referrer: clip(body.referrer, 200), campaign: clip(body.campaign, 100),
+    name: clip(name, 80), wants,
+    city: clip(cf.city, 80), region: clip(cf.region, 80), country: clip(countryName(cf.country), 60),
+    timezone: clip(cf.timezone || (body.location && body.location.timezone), 60),
+  };
+  const res = await env.DB.prepare(
+    "INSERT OR IGNORE INTO waitlist (email, created_at, name, wants, source, platform, device, referrer, campaign, city, region, country, timezone)"
+    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).bind(row.email, now(), row.name, row.wants, row.source, row.platform, row.device, row.referrer, row.campaign, row.city, row.region,
+    row.country, row.timezone).run();
+  const created = !!(res.meta && res.meta.changes);
+  if (!created) {
+    // Joined before: keep their latest name and platform choice.
+    await env.DB.prepare("UPDATE waitlist SET name = ?, wants = ? WHERE email = ?").bind(row.name, row.wants, row.email).run();
+  }
+  await bump(env, ipKey, day(), "waitlist", 1);
+  if (created && env.WAITLIST_SHEET_URL) {
+    // The team's Google Sheet: same payload the sheet's script already understands.
+    const payload = {
+      email, name: row.name, os: row.wants, source: row.source, platform: row.platform, device: row.device, referrer: row.referrer, campaign: row.campaign,
+      location: { city: row.city, region: row.region, country: row.country, timezone: row.timezone },
+    };
+    env.ctx?.waitUntil(fetch(env.WAITLIST_SHEET_URL, {
+      method: "POST", headers: { "content-type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload), redirect: "follow",
+    }).catch(() => {}));
+  }
+  return waitlistReply(request, { ok: true, created });
+}
+
+async function route(request, env) {
+  const url = new URL(request.url);
+  const p = url.pathname;
+  const m = request.method;
+  if (m === "GET" && (p === "/" || p === "/healthz")) return json({ ok: true, service: "oculiz", time: new Date().toISOString() });
+  if (p === "/waitlist") {
+    if (m === "OPTIONS") return new Response(null, { status: 204, headers: waitlistCors(request) });
+    if (m === "POST") return waitlistJoin(request, env);
+  }
+  if (m === "POST" && p === "/auth/guest") return guestCreate(request, env);
+  if (m === "GET" && p === "/auth/google/start") return signinStart(url, env);
+  if (m === "GET" && p === "/auth/google/callback") return signinCallback(url, env);
+  if (m === "POST" && p === "/auth/resolve") return signinResolve(request, env);
+  if (m === "POST" && p === "/auth/signout") return signout(request, env);
+  if (m === "GET" && p === "/ai/status") return creditsStatus(request, env);
+  if (m === "POST" && p === "/ai/image") return aiImage(request, env);
+  if (m === "POST" && p === "/auth/email/signup") return emailSignup(request, env);
+  if (m === "POST" && p === "/auth/email/signin") return emailSignin(request, env);
+  if (m === "POST" && p === "/auth/email/recover") return emailRecover(request, env);
+  if (m === "GET" && p === "/account/profile") return profileGet(request, env);
+  if (m === "PUT" && p === "/account/profile") return profilePut(request, env);
+  if (m === "DELETE" && p === "/account") return accountDelete(request, env);
+  if (m === "GET" && p === "/ai/v1/models") return json(await modelStatus(env));
+  if (m === "POST" && p === "/ai/v1/chat/completions") return aiChat(request, env);
+  if (m === "GET" && p === "/apps/v1/apps") return appsList(request, url, env);
+  if (m === "POST" && p === "/apps/v1/connect") return appsConnect(request, env);
+  if (m === "DELETE" && p.startsWith("/apps/v1/connections/")) return appsDisconnect(request, env, decodeURIComponent(p.split("/").pop()));
+  if (m === "POST" && p === "/apps/v1/actions/search") return actionsSearch(request, env);
+  if (m === "POST" && p === "/apps/v1/actions/run") return actionsRun(request, env);
+  throw new HttpError(404, "Not found.");
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    // A per-request view of env that also carries this request's ctx (for
+    // waitUntil). The shared env object itself is never modified.
+    const reqEnv = Object.create(env);
+    reqEnv.ctx = ctx;
+    try {
+      return await route(request, reqEnv);
+    } catch (e) {
+      if (e instanceof HttpError) {
+        // OpenAI-style body for the AI endpoint, {detail} everywhere else (what the desktop reads).
+        const body = new URL(request.url).pathname.startsWith("/ai/v1/")
+          ? { error: { message: e.message, code: e.code || "error", type: e.code || "error", ...(e.extra || {}) }, detail: e.message }
+          : { detail: e.message, code: e.code || undefined };
+        const r = json(body, e.status);
+        if (new URL(request.url).pathname === "/waitlist") for (const [k, v] of Object.entries(waitlistCors(request))) r.headers.set(k, v);
+        return r;
+      }
+      console.error("unhandled", e && e.stack ? e.stack : e);
+      return json({ detail: "Something went wrong on Oculiz's server." }, 500);
+    }
+  },
+};

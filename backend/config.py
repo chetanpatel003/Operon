@@ -37,6 +37,8 @@ PROVIDERS = {
     "azure_openai": "azure_openai_api_key",
     "mistral": "mistral_api_key",
     "deepseek": "deepseek_api_key",
+    "groq": "groq_api_key",
+    "xai": "xai_api_key",
 }
 
 # provider -> key (None = absent or access denied). A provider is looked up in

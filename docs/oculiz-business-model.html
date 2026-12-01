@@ -1,0 +1,557 @@
+<title>Oculiz Business Model</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: one reading column (≈880px); wide tables scroll inside their own frame; calculator controls in two columns that stack on phones. */
+:root {
+  --bg: #f4f7f6;
+  --surface: #ffffff;
+  --sunk: #eaf0ee;
+  --fg: #0f1b18;
+  --muted: #566a64;
+  --line: #d7e1de;
+  --accent: #0a7f5d;
+  --accent-ink: #ffffff;
+  --accent-soft: #dff2ea;
+  --lock: #8a7a62;
+  --good: #11744f;
+  --warn: #9a5b00;
+  --bad: #b02a22;
+  --good-bg: #e0f3ea;
+  --warn-bg: #fbefd9;
+  --bad-bg: #fbe3e0;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --step-0: 0.9375rem;
+  --step-1: 1.125rem;
+  --step-2: 1.5rem;
+  --step-3: 2.25rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b1110; --surface: #111a18; --sunk: #0e1614; --fg: #e4eeeb; --muted: #93a8a1; --line: #22322e;
+    --accent: #34d9a2; --accent-ink: #04140e; --accent-soft: #123329; --lock: #b7a68a;
+    --good: #4cd7a0; --warn: #f0b44c; --bad: #ff8a80; --good-bg: #123329; --warn-bg: #3a2b10; --bad-bg: #3d1915;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b1110; --surface: #111a18; --sunk: #0e1614; --fg: #e4eeeb; --muted: #93a8a1; --line: #22322e;
+  --accent: #34d9a2; --accent-ink: #04140e; --accent-soft: #123329; --lock: #b7a68a;
+  --good: #4cd7a0; --warn: #f0b44c; --bad: #ff8a80; --good-bg: #123329; --warn-bg: #3a2b10; --bad-bg: #3d1915;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: var(--step-0); line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 72px;
+}
+.wrap { max-width: 880px; margin: 0 auto; display: grid; gap: 56px; }
+h1, h2, h3 { font-family: var(--font-display); line-height: 1.15; text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: var(--step-3); }
+h2 { font-size: var(--step-2); }
+h3 { font-size: var(--step-1); }
+p { margin: 0; max-width: 70ch; }
+a { color: var(--accent); }
+a:focus-visible, input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.eyebrow { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+section { display: grid; gap: 16px; min-width: 0; }
+header { display: grid; gap: 14px; }
+.lede { font-size: var(--step-1); color: var(--muted); max-width: 64ch; }
+.muted { color: var(--muted); }
+.small { font-size: 0.85rem; }
+
+.answer { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 12px; padding: 22px 24px; display: grid; gap: 12px; }
+.answer ul { margin: 0; padding-left: 1.1em; display: grid; gap: 8px; }
+
+.tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 600px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; background: var(--sunk); }
+tr:last-child td { border-bottom: 0; }
+td.r, th.r { text-align: right; white-space: nowrap; }
+td.c, th.c { text-align: center; }
+tr.total td { font-weight: 600; background: var(--sunk); }
+tr.group td { background: var(--sunk); font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; padding-block: 6px; }
+.lock { color: var(--lock); font-size: 0.85rem; }
+.lock::before { content: "Locked"; }
+.yes { color: var(--good); font-weight: 600; }
+th .sub { display: block; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 0.8rem; color: var(--fg); }
+
+.pricecards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.pc { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; display: grid; gap: 6px; align-content: start; min-width: 0; }
+.pc.feature { border: 2px solid var(--accent); }
+.pc .name { font-family: var(--font-display); font-weight: 700; font-size: 1.1rem; }
+.pc .big { font-family: var(--font-display); font-size: 1.9rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.pc .big small { font-family: var(--font-body); font-size: 0.85rem; font-weight: 500; color: var(--muted); }
+.pc .alt { font-size: 0.85rem; color: var(--muted); }
+
+.callout { background: var(--accent-soft); border-radius: 12px; padding: 16px 18px; display: grid; gap: 8px; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.box { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+ul.plain { margin: 0; padding-left: 1.1em; display: grid; gap: 10px; }
+ol.tweaks { margin: 0; padding-left: 1.3em; display: grid; gap: 12px; }
+
+.calc { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px; display: grid; gap: 20px; }
+.sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 24px; }
+.sl { display: grid; gap: 4px; min-width: 0; }
+.sl label { display: flex; justify-content: space-between; gap: 8px; font-size: 0.85rem; color: var(--muted); }
+.sl label b { color: var(--fg); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seg button { font: inherit; font-size: 0.85rem; padding: 7px 12px; border: 0; background: var(--surface); color: var(--fg); cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.outs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.out { background: var(--sunk); border-radius: 10px; padding: 12px 14px; display: grid; gap: 2px; align-content: start; min-width: 0; }
+.out span { font-size: 0.75rem; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+.out b { font-family: var(--font-display); font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.chip { justify-self: start; font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.chip.good { background: var(--good-bg); color: var(--good); }
+.chip.warn { background: var(--warn-bg); color: var(--warn); }
+.chip.bad { background: var(--bad-bg); color: var(--bad); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between; }
+button.reset { font: inherit; font-size: 0.85rem; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); cursor: pointer; }
+button.reset:hover { border-color: var(--accent); }
+
+.sources { font-size: 0.85rem; columns: 2; column-gap: 28px; padding-left: 1.1em; margin: 0; }
+.sources li { break-inside: avoid; margin-bottom: 6px; }
+
+@media (max-width: 760px) {
+  .pricecards, .grid2, .sliders { grid-template-columns: 1fr; }
+  .outs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sources { columns: 1; }
+  :root { --step-3: 1.85rem; --step-2: 1.3rem; }
+}
+</style>
+
+<div class="wrap">
+
+<header>
+  <div class="eyebrow">Oculiz · Version 2 · One price in US dollars · Draft for the team · 30 Nov 2026</div>
+  <h1>Oculiz Business Model</h1>
+  <p class="lede">A gated Free plan, Pro and Max priced in dollars everywhere, and own-key upgrades. This page sets the exact limits, what each plan earns, and how many paying users we need at 5,000 and 10,000 users. It covers both cases: paying OpenRouter $10 once, or paying nothing.</p>
+</header>
+
+<div class="answer">
+  <h3>The short answer</h3>
+  <ul>
+    <li><b>Yes, the gated model is a good one.</b> Free gives a real taste of chat, voice, screen help, images and uploads for about 2 cents per free user a month. Everything that makes Oculiz special sits behind Pro.</li>
+    <li><b>Use one price in dollars everywhere.</b> Pro is $11.99 a month or $99 a year; Max is $29.99 a month or $249 a year. Lead with the yearly prices ($8.25 and $20.75 a month).</li>
+    <li><b>Each paying user earns about 84% gross margin.</b> Counting every free user too, the business passes 80% once about <b>3.5% of users pay</b>.</li>
+    <li><b>At 5,000 users:</b> 9–10 paying users cover every running cost, and 166–188 reach 80% margin. <b>At 10,000 users:</b> 18–19 cover costs, and 352–374 reach 80%.</li>
+    <li><b>$10 or $0 only matters before launch.</b> Before revenue, Oculiz AI can serve about 125 free users a day with the $10 and about 33 without it. After launch the gap is about $12 a month.</li>
+    <li><b>Four tweaks make it stronger:</b> let people try the companion once, keep video small, add a fair-use fuse, and show plain counts instead of credits.</li>
+  </ul>
+</div>
+
+<section id="pricing">
+  <div class="eyebrow">1 · Pricing</div>
+  <h2>One price, in dollars, everywhere</h2>
+  <div class="pricecards">
+    <div class="pc">
+      <div class="name">Free</div>
+      <div class="big">$0</div>
+      <div class="alt">Chat, voice, screen help, images, uploads, with daily limits</div>
+    </div>
+    <div class="pc feature">
+      <div class="name">Pro</div>
+      <div class="big">$8.25 <small>/ month, billed $99 yearly</small></div>
+      <div class="alt">or $11.99 month to month</div>
+    </div>
+    <div class="pc">
+      <div class="name">Max</div>
+      <div class="big">$20.75 <small>/ month, billed $249 yearly</small></div>
+      <div class="alt">or $29.99 month to month</div>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="box">
+      <h3>Why one dollar price works at launch</h3>
+      <ul class="plain">
+        <li>One price list and one checkout. Paddle shows the local currency and files sales tax, VAT and GST as merchant of record.</li>
+        <li>Nobody can buy a cheaper country's price through a VPN.</li>
+        <li>Marketing, the website and support all quote the same numbers.</li>
+      </ul>
+    </div>
+    <div class="box">
+      <h3>The cost of keeping it simple</h3>
+      <ul class="plain">
+        <li>In India, $8.25–11.99 is about ₹730–1,055 a month. ChatGPT Go is ₹399 there, and Google AI Plus is $4.99 with local prices. Expect fewer Indian buyers.</li>
+        <li>Check after 60–90 days. If India converts at less than half the US rate, add one regional price in Paddle. Don't build it now.</li>
+        <li>Indian buyers can pay with UPI Autopay through Paddle. Renewals take at least 24 hours, and UPI recurring checkouts must stay under ₹15,000, so Max yearly (about ₹21,900) needs a card.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout">
+    <p><b>Why $11.99 a month and not $9.99?</b> Paddle charges 5% plus 50¢ on every payment, which takes 10% of a $9.99 payment. At $9.99 and $24.99, the business would need 6–7% of users paying to reach 80% overall. At $11.99 and $29.99, with yearly plans at a real discount, about 3.5% is enough, and most buyers will pick yearly.</p>
+  </div>
+  <div class="tbl"><table>
+    <thead><tr><th>Plan</th><th class="r">Price per month (USD)</th><th>What it is</th></tr></thead>
+    <tbody>
+      <tr><td>Google AI Plus</td><td class="r">$4.99</td><td>Gemini app plus storage</td></tr>
+      <tr><td>ChatGPT Go</td><td class="r">$8</td><td>ChatGPT with higher limits</td></tr>
+      <tr><td><b>Oculiz Pro</b></td><td class="r"><b>$8.25 yearly · $11.99 monthly</b></td><td>Every model, the companion on your screen, apps, studios</td></tr>
+      <tr><td>ChatGPT Plus · Claude Pro · Google AI Pro · Perplexity Pro</td><td class="r">$20</td><td>One company's models</td></tr>
+      <tr><td><b>Oculiz Max</b></td><td class="r"><b>$20.75 yearly · $29.99 monthly</b></td><td>Premium models from several companies, much more companion</td></tr>
+      <tr><td>Claude Max · Perplexity Max</td><td class="r">$100–200</td><td>Power users</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="limits">
+  <div class="eyebrow">2 · Limits</div>
+  <h2>What each plan includes</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>Feature</th><th class="r">Free <span class="sub">per day</span></th><th class="r">Pro <span class="sub">per month (daily ceiling)</span></th><th class="r">Max <span class="sub">per month (daily ceiling)</span></th></tr></thead>
+    <tbody>
+      <tr class="group"><td colspan="4">Everyday AI</td></tr>
+      <tr><td>Chats (Fast, Smart; switch models and keep the context)</td><td class="r">10</td><td class="r">1,500 (100)</td><td class="r">3,000 (200)</td></tr>
+      <tr><td>Advanced models (Gemini Flash class), part of chats</td><td class="r"><span class="lock"></span></td><td class="r">up to 150</td><td class="r">up to 500</td></tr>
+      <tr><td>Premium models (Claude, GPT, Gemini Pro class)</td><td class="r"><span class="lock"></span></td><td class="r"><span class="lock"></span></td><td class="r">100</td></tr>
+      <tr><td>Voice talks</td><td class="r">5</td><td class="r">600 (40)</td><td class="r">1,500 (100)</td></tr>
+      <tr><td>Screen questions (Presentation)</td><td class="r">5</td><td class="r">300 (20)</td><td class="r">750 (50)</td></tr>
+      <tr><td>Images</td><td class="r">3</td><td class="r">300 (20)</td><td class="r">750 (50) + 25 HD</td></tr>
+      <tr><td>Uploads (images and files together)</td><td class="r">3</td><td class="r">300 (20)</td><td class="r">750 (50)</td></tr>
+      <tr class="group"><td colspan="4">Paid features</td></tr>
+      <tr><td>Companion turns (orb, Ctrl+O, “Hey Oculiz”, pointing, guidance)</td><td class="r"><span class="lock"></span></td><td class="r">600 (40)</td><td class="r">1,500 (100)</td></tr>
+      <tr><td>Connect Apps</td><td class="r"><span class="lock"></span></td><td class="r">10 apps · 300 actions</td><td class="r">25 apps · 750 actions</td></tr>
+      <tr><td>Slides · Websites</td><td class="r"><span class="lock"></span></td><td class="r">20 · 20</td><td class="r">50 · 50</td></tr>
+      <tr><td>Video (5 seconds, 720p)</td><td class="r"><span class="lock"></span></td><td class="r">5</td><td class="r">10</td></tr>
+      <tr><td>Experts</td><td class="r"><span class="lock"></span></td><td class="r yes">Included</td><td class="r yes">Included</td></tr>
+      <tr><td>Projects, Library, Activity (stored on the PC)</td><td class="r yes">Included</td><td class="r yes">Included</td><td class="r yes">Included</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted small">A chat is one message and its answer. A voice talk is one spoken question and its spoken answer. A screen question is one question about the shared screen, typed or spoken, with one fresh look. A companion turn is one answer from the companion: a look, a point or a guided step, so a 15-step guided tax filing uses 15. An app action is one thing done in a connected app.</p>
+
+  <h3>With the user's own keys</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>With an own key</th><th class="r">Free + key <span class="sub">per day</span></th><th class="r">Pro + key</th><th class="r">Max + key</th></tr></thead>
+    <tbody>
+      <tr><td>Chats · voice · screen · uploads</td><td class="r">50 · 20 · 20 · 10</td><td class="r">Unlimited*</td><td class="r">Unlimited*</td></tr>
+      <tr><td>Images</td><td class="r">10</td><td class="r">Unlimited*</td><td class="r">Unlimited*</td></tr>
+      <tr><td>Slides, websites, video, Experts, apps</td><td class="r"><span class="lock"></span></td><td class="r">Unlimited*</td><td class="r">Unlimited*</td></tr>
+      <tr><td>Companion</td><td class="r"><span class="lock"></span></td><td class="r">Stops at 600 turns</td><td class="r">Never stops: after 1,500 turns it switches to the user's models</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted small">*Fair use: up to 30 requests a minute, so scripts can't drive the app. A key covers only what its provider offers. A free Google key covers chat, voice, screen questions and uploads, but Google's free tier makes no images or video, so those need a paid key (OpenAI, OpenRouter with credit, or Google with billing). Own-key calls go straight from the PC to the provider, so they cost us nothing. The app enforces these limits; if someone bypasses them, it still costs us nothing.</p>
+</section>
+
+<section id="costs">
+  <div class="eyebrow">3 · Costs</div>
+  <h2>What one action costs us</h2>
+  <p class="muted">List prices on paid tiers, where providers don't train on the data. A chat is about 3,000 tokens in and 700 out. Speech recognition, the wake word and the voice run on the user's PC.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Action</th><th>Model or where it runs</th><th class="r">Our cost</th></tr></thead>
+    <tbody>
+      <tr><td>Chat, Fast (Free uses shorter answers)</td><td>Gemma 4 26B on Workers AI, Gemini 2.5 Flash-Lite</td><td class="r">$0.0004–0.0005</td></tr>
+      <tr><td>Chat, Smart · Advanced · Premium</td><td>Gemini 3.1 Flash-Lite · Gemini 3.8 Flash · Claude Sonnet 5.5 class</td><td class="r">$0.0018 · $0.0054 · $0.013</td></tr>
+      <tr><td>Voice talk</td><td>Speech on the PC, answer from a Fast or Smart model</td><td class="r">$0.0004–0.0007</td></tr>
+      <tr><td>Screen question · companion look</td><td>Cheapest vision model first, stronger ones only for hard screens</td><td class="r">$0.0006–0.0014</td></tr>
+      <tr><td>Companion turn (looks and voice answers mixed)</td><td>Same ladder</td><td class="r">$0.0012</td></tr>
+      <tr><td>Image · HD image</td><td>FLUX.1 schnell on Workers AI · a premium image model</td><td class="r">$0.0006 · ≈ $0.03</td></tr>
+      <tr><td>Upload</td><td>Read by the chat model</td><td class="r">≈ $0.0005–0.001</td></tr>
+      <tr><td>Slides · Website</td><td>Gemini 3.1 Flash-Lite</td><td class="r">$0.009 · $0.0125</td></tr>
+      <tr><td>Video, 5 seconds at 720p</td><td>Cheapest models list $0.02–0.05 a second; retries add more</td><td class="r">$0.10–0.25 (we budget $0.15)</td></tr>
+      <tr><td>App action</td><td>Smart model plus one connector call</td><td class="r">≈ $0.003</td></tr>
+      <tr><td>Servers</td><td>Workers Paid and D1</td><td class="r">$5 a month</td></tr>
+    </tbody>
+  </table></div>
+  <p>One 5-second video costs about as much as 300 Fast chats. That is why video stays small even on Max.</p>
+</section>
+
+<section id="paid">
+  <div class="eyebrow">4 · Paying users</div>
+  <h2>Margin on each paying user</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>A typical month</th><th class="r">Pro use</th><th class="r">Pro cost</th><th class="r">Max use</th><th class="r">Max cost</th></tr></thead>
+    <tbody>
+      <tr><td>Chats</td><td class="r">300</td><td class="r">$0.210</td><td class="r">600</td><td class="r">$0.420</td></tr>
+      <tr><td>Premium chats</td><td class="r">n/a</td><td class="r">n/a</td><td class="r">30</td><td class="r">$0.390</td></tr>
+      <tr><td>Voice talks</td><td class="r">60</td><td class="r">$0.042</td><td class="r">150</td><td class="r">$0.105</td></tr>
+      <tr><td>Screen questions</td><td class="r">30</td><td class="r">$0.042</td><td class="r">75</td><td class="r">$0.105</td></tr>
+      <tr><td>Companion turns</td><td class="r">150</td><td class="r">$0.180</td><td class="r">450</td><td class="r">$0.540</td></tr>
+      <tr><td>Images (HD)</td><td class="r">20</td><td class="r">$0.012</td><td class="r">75 (5)</td><td class="r">$0.195</td></tr>
+      <tr><td>Uploads</td><td class="r">20</td><td class="r">$0.020</td><td class="r">75</td><td class="r">$0.075</td></tr>
+      <tr><td>Slides · websites</td><td class="r">2 · 1</td><td class="r">$0.031</td><td class="r">5 · 3</td><td class="r">$0.083</td></tr>
+      <tr><td>Videos</td><td class="r">1</td><td class="r">$0.150</td><td class="r">3</td><td class="r">$0.450</td></tr>
+      <tr><td>App actions</td><td class="r">30</td><td class="r">$0.090</td><td class="r">75</td><td class="r">$0.225</td></tr>
+      <tr class="total"><td>AI cost</td><td class="r"></td><td class="r">$0.78</td><td class="r"></td><td class="r">$2.59</td></tr>
+    </tbody>
+  </table></div>
+  <div class="tbl"><table>
+    <thead><tr><th>Plan</th><th class="r">Revenue / month</th><th class="r">Paddle fee</th><th class="r">AI + servers</th><th class="r">Gross margin</th></tr></thead>
+    <tbody>
+      <tr><td>Pro monthly, $11.99</td><td class="r">$11.99</td><td class="r">$1.10</td><td class="r">$0.80</td><td class="r"><b>84.2%</b></td></tr>
+      <tr><td>Pro yearly, $99</td><td class="r">$8.25</td><td class="r">$0.45</td><td class="r">$0.80</td><td class="r"><b>84.8%</b></td></tr>
+      <tr><td>Max monthly, $29.99</td><td class="r">$29.99</td><td class="r">$2.00</td><td class="r">$2.62</td><td class="r"><b>84.6%</b></td></tr>
+      <tr><td>Max yearly, $249</td><td class="r">$20.75</td><td class="r">$1.08</td><td class="r">$2.62</td><td class="r"><b>82.2%</b></td></tr>
+    </tbody>
+  </table></div>
+  <p><b>The rare user who uses every limit</b> would cost $5.88 on Pro and $16.43 on Max. A fair-use fuse caps this. When an account's AI cost for the month passes $3 on Pro or $8 on Max, it moves to Fast models and pauses video until renewal. With the fuse, the worst user still leaves about a 65% margin. Users with their own keys never hit it.</p>
+  <p class="muted small">The typical month is our estimate. Check it against real usage every week after launch. If the average paying user's AI cost goes above $1.20 on Pro or $4 on Max, adjust the limits.</p>
+</section>
+
+<section id="free">
+  <div class="eyebrow">5 · Free users</div>
+  <h2>What free users cost, and what free AI covers</h2>
+  <div class="grid2">
+    <div class="box">
+      <h3>Cost of one free user</h3>
+      <p>On an active day, a typical free user sends 5 chats, has 1 voice talk, asks 1 screen question, uploads 1 file and makes 1 image. That is 8 AI answers and 1 image, about <b>$0.004</b>. Someone who uses every limit costs about $0.012.</p>
+      <p>About 20% of free users are active on a given day, so each registered free user costs about <b>2 cents a month</b>.</p>
+    </div>
+    <div class="box">
+      <h3>Free AI pools</h3>
+      <div class="tbl"><table style="min-width:0">
+        <thead><tr><th></th><th class="r">A · $10 once</th><th class="r">B · $0</th></tr></thead>
+        <tbody>
+          <tr><td>OpenRouter free models</td><td class="r">1,000 / day</td><td class="r">50 / day</td></tr>
+          <tr><td>Cloudflare Workers AI</td><td class="r">≈180 images</td><td class="r">≈180 images</td></tr>
+          <tr><td>One-time credit</td><td class="r">≈20,000 chats</td><td class="r">none</td></tr>
+          <tr class="total"><td>Free users a day before revenue</td><td class="r">≈125</td><td class="r">≈33</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+  </div>
+  <p>Before revenue, anyone beyond those numbers chats on their own free Google key. In case B, make adding that key the first step for every free user until the first payments arrive. After launch, the free tier draws on the free pools first, then the cheapest paid model up to a daily budget.</p>
+</section>
+
+<section id="scenarios">
+  <div class="eyebrow">6 · Scenarios</div>
+  <h2>5,000 and 10,000 users, with $10 or with $0</h2>
+  <div class="tbl"><table>
+    <thead><tr><th></th><th class="r">5,000 · A ($10)</th><th class="r">5,000 · B ($0)</th><th class="r">10,000 · A ($10)</th><th class="r">10,000 · B ($0)</th></tr></thead>
+    <tbody>
+      <tr><td>Free users active a day (20%)</td><td class="r">1,000</td><td class="r">1,000</td><td class="r">2,000</td><td class="r">2,000</td></tr>
+      <tr><td>Of those, on their own key (15%)</td><td class="r">150</td><td class="r">150</td><td class="r">300</td><td class="r">300</td></tr>
+      <tr><td>Oculiz AI answers + images a day</td><td class="r">6,800 + 850</td><td class="r">6,800 + 850</td><td class="r">13,600 + 1,700</td><td class="r">13,600 + 1,700</td></tr>
+      <tr><td>Covered by free pools</td><td class="r">1,000 + 180</td><td class="r">50 + 180</td><td class="r">1,000 + 180</td><td class="r">50 + 180</td></tr>
+      <tr><td>Free tier and servers a month</td><td class="r">$93</td><td class="r">$106</td><td class="r">$198</td><td class="r">$210</td></tr>
+      <tr class="group"><td colspan="5">Paying users we need</td></tr>
+      <tr><td>To cover every running cost</td><td class="r"><b>9</b></td><td class="r"><b>10</b></td><td class="r"><b>18</b></td><td class="r"><b>19</b></td></tr>
+      <tr><td>For 80% gross margin across all users</td><td class="r"><b>166</b> (3.3%)</td><td class="r"><b>188</b> (3.8%)</td><td class="r"><b>352</b> (3.5%)</td><td class="r"><b>374</b> (3.7%)</td></tr>
+      <tr class="group"><td colspan="5">If 3% pay</td></tr>
+      <tr><td>Paying users</td><td class="r">128 Pro · 22 Max</td><td class="r">128 Pro · 22 Max</td><td class="r">255 Pro · 45 Max</td><td class="r">255 Pro · 45 Max</td></tr>
+      <tr><td>Revenue a month</td><td class="r">$1,998</td><td class="r">$1,998</td><td class="r">$3,996</td><td class="r">$3,996</td></tr>
+      <tr><td>Gross profit after all costs</td><td class="r">$1,590</td><td class="r">$1,577</td><td class="r">$3,168</td><td class="r">$3,155</td></tr>
+      <tr><td>Gross margin, all users</td><td class="r">79.6%</td><td class="r">78.9%</td><td class="r">79.3%</td><td class="r">79.0%</td></tr>
+      <tr class="group"><td colspan="5">If 5% pay</td></tr>
+      <tr><td>Paying users</td><td class="r">213 Pro · 37 Max</td><td class="r">213 Pro · 37 Max</td><td class="r">425 Pro · 75 Max</td><td class="r">425 Pro · 75 Max</td></tr>
+      <tr><td>Revenue a month</td><td class="r">$3,330</td><td class="r">$3,330</td><td class="r">$6,660</td><td class="r">$6,660</td></tr>
+      <tr><td>Gross profit after all costs</td><td class="r">$2,712</td><td class="r">$2,699</td><td class="r">$5,412</td><td class="r">$5,399</td></tr>
+      <tr><td>Gross margin, all users</td><td class="r">81.4%</td><td class="r">81.1%</td><td class="r">81.3%</td><td class="r">81.1%</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted small">Assumptions: 85% of paying users on Pro and 15% on Max, 30% of them on yearly plans (counted as one-twelfth a month), the typical usage in section 4, and Paddle's 5% + 50¢ fee. Paying users never use the free pools. Benchmarks: freemium apps convert about 2% by day 35 (RevenueCat); ChartMogul calls 3–5% good for freemium and 6–8% good for AI-native products.</p>
+  <p>The margin on paying users alone is about 84% in every case. Many companies count free-tier cost as marketing, not cost of sales, and on that basis Oculiz clears 80% from the first paying user.</p>
+
+  <h3>Try other numbers</h3>
+  <div class="calc" id="calc">
+    <div class="row">
+      <div class="seg" role="group" aria-label="Free AI case">
+        <button type="button" id="scA" aria-pressed="true">A · $10 once</button>
+        <button type="button" id="scB" aria-pressed="false">B · $0</button>
+      </div>
+      <button type="button" class="reset" id="reset">Back to defaults</button>
+    </div>
+    <div class="sliders">
+      <div class="sl"><label for="users">Users <b id="v-users"></b></label><input type="range" id="users" min="1000" max="50000" step="1000" value="5000"></div>
+      <div class="sl"><label for="conv">Users who pay <b id="v-conv"></b></label><input type="range" id="conv" min="0.5" max="10" step="0.5" value="3"></div>
+      <div class="sl"><label for="maxShare">Paying users on Max <b id="v-maxShare"></b></label><input type="range" id="maxShare" min="0" max="50" step="5" value="15"></div>
+      <div class="sl"><label for="yearly">Paying users on yearly plans <b id="v-yearly"></b></label><input type="range" id="yearly" min="0" max="80" step="5" value="30"></div>
+      <div class="sl"><label for="dau">Free users active each day <b id="v-dau"></b></label><input type="range" id="dau" min="5" max="50" step="5" value="20"></div>
+      <div class="sl"><label for="byok">Active free users on their own key <b id="v-byok"></b></label><input type="range" id="byok" min="0" max="60" step="5" value="15"></div>
+    </div>
+    <div class="outs">
+      <div class="out"><span>Paying users</span><b id="o-paid"></b><small class="muted" id="o-split"></small></div>
+      <div class="out"><span>Revenue a month</span><b id="o-rev"></b></div>
+      <div class="out"><span>Free tier + servers</span><b id="o-free"></b><small class="muted" id="o-freeshare"></small></div>
+      <div class="out"><span>Margin, paying users</span><b id="o-paidgm"></b><span class="chip" id="c-paidgm"></span></div>
+      <div class="out"><span>Margin, all users</span><b id="o-blend"></b><span class="chip" id="c-blend"></span></div>
+      <div class="out"><span>Paying users needed</span><b id="o-need"></b><small class="muted" id="o-need2"></small></div>
+    </div>
+  </div>
+</section>
+
+<section id="verdict">
+  <div class="eyebrow">7 · Verdict</div>
+  <h2>Is it a good business model?</h2>
+  <p>Yes. Free is cheap and useful, the companion and apps are clear reasons to pay, and own keys let power users go further at no cost to us. These four changes would make it stronger.</p>
+  <ol class="tweaks">
+    <li><b>Let people try the companion once.</b> If it is fully locked, free users never see the main reason to pay. A one-time 3-day trial, or 15 companion turns, costs about $0.02 per new user ($100 for 5,000 sign-ups). ChartMogul rates 4–6% conversion as good for reverse trials, where new users get the paid plan first and drop to Free.</li>
+    <li><b>Keep video small.</b> One clip costs as much as 300 chats. Use 5 clips a month on Pro and 10 on Max, at 720p, on the cheapest model.</li>
+    <li><b>Add the fair-use fuse</b> ($3 a month on Pro, $8 on Max). Typical users never notice it, and it stops one heavy user from wiping out the profit from many others.</li>
+    <li><b>Show plain counts instead of credits.</b> For example: “7 of 10 chats left today” or “412 companion turns left this month”. The server keeps a cost meter per account for the fuse.</li>
+  </ol>
+</section>
+
+<section id="rollout">
+  <div class="eyebrow">8 · Rollout</div>
+  <h2>A or B, step by step</h2>
+  <div class="grid2">
+    <div class="box">
+      <h3>A · Pay OpenRouter $10 once</h3>
+      <ul class="plain">
+        <li>The account keeps 1,000 free-model requests a day for good.</li>
+        <li>Closed beta of about 125 daily free users on Oculiz AI. Anyone beyond that uses their own key.</li>
+        <li>The $10 credit also pays for about 20,000 chats on paid models to test their quality before launch.</li>
+      </ul>
+    </div>
+    <div class="box">
+      <h3>B · Pay nothing</h3>
+      <ul class="plain">
+        <li>Cloudflare's free allowance, plus OpenRouter's 50 free requests a day if an account can be made.</li>
+        <li>Closed beta of about 30 daily free users on Oculiz AI. Adding a free Google key is step one for everyone else.</li>
+        <li>Pay the first Gemini and Cloudflare bills out of the first subscription revenue.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="box">
+    <h3>At launch, in both cases</h3>
+    <ul class="plain">
+      <li>Paddle checkout with the dollar prices, including UPI Autopay for India.</li>
+      <li>Turn on billing for the Gemini API, so paying users run on the paid tier, where Google doesn't use prompts to improve its products.</li>
+      <li>Move to Workers Paid ($5 a month). Give the free tier a daily budget, starting at $5 a day and kept under about 8% of monthly revenue.</li>
+      <li>Ask a CA how payouts from Paddle and Indian GST should be handled.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="build">
+  <div class="eyebrow">9 · Product changes</div>
+  <h2>What changes in Oculiz</h2>
+  <div class="grid2">
+    <div class="box">
+      <h3>Server</h3>
+      <ul class="plain">
+        <li>Counters per feature: daily for Free, monthly with a daily ceiling for Pro and Max.</li>
+        <li>Locks for companion, apps, slides, websites, video and Experts on Free.</li>
+        <li>A cost meter per account, and the fair-use fuse.</li>
+        <li>Free tier: free pools first, then the cheapest paid model within the daily budget.</li>
+        <li>Paying users: paid models only.</li>
+      </ul>
+    </div>
+    <div class="box">
+      <h3>App</h3>
+      <ul class="plain">
+        <li>Counts left shown next to chat, voice, screen, images and uploads.</li>
+        <li>A short upgrade card on every locked feature.</li>
+        <li>Own-key mode: when a key is connected, raise the limits for the plan and route to the key.</li>
+        <li>On Max, the companion switches to the user's own models when its allowance runs out.</li>
+        <li>Plans screen with the dollar prices, plus the companion trial if we keep it.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="sources">
+  <div class="eyebrow">Sources</div>
+  <ul class="sources">
+    <li><a href="https://openai.com/index/introducing-chatgpt-go">ChatGPT Go at $8 in the US</a></li>
+    <li><a href="https://techcrunch.com/2026/01/27/googles-ai-plus-plan-rolls-out-to-all-markets-including-the-u-s">Google AI Plus in all markets</a> · <a href="https://9to5google.com/2026/06/08/google-ai-plus-price-drop/">price cut to $4.99</a></li>
+    <li><a href="https://www.eesel.ai/blog/claude-pro-pricing">Claude Pro and Max pricing</a> · <a href="https://techcrunch.com/2025/07/02/perplexity-launches-a-200-monthly-subscription-plan/">Perplexity Max</a></li>
+    <li><a href="https://developers.cloudflare.com/workers-ai/platform/pricing/">Cloudflare Workers AI pricing</a></li>
+    <li><a href="https://openrouter.ai/docs/api-reference/limits">OpenRouter rate limits</a> · <a href="https://openrouter.ai/docs/faq">FAQ</a> · <a href="https://openrouter.ai/api/v1/models">model prices</a></li>
+    <li><a href="https://ai.google.dev/gemini-api/docs/rate-limits">Gemini API rate limits</a> · <a href="https://ai.google.dev/gemini-api/terms-archive/terms_10_07_25">free vs paid data use</a></li>
+    <li><a href="https://discuss.ai.google.dev/t/free-tier-api-image-generation/177423">No image generation on Gemini's free tier</a></li>
+    <li><a href="https://www.eesel.ai/blog/claude-sonnet-5-5-pricing">Claude Sonnet 5.5 pricing</a></li>
+    <li><a href="https://invideo.io/blog/ai-video-model-pricing">AI video model pricing</a> · <a href="https://www.atlascloud.ai/blog/cheapest-ai-video-generation-api-2026">cheapest video APIs</a></li>
+    <li><a href="https://developer.paddle.com/concepts/payment-methods/upi">Paddle UPI</a> · <a href="https://developer.paddle.com/changelog/2026/upi-autopay/">UPI Autopay</a></li>
+    <li><a href="https://dodopayments.com/blogs/paddle-vs-lemon-squeezy/">Paddle and Lemon Squeezy fees</a> · <a href="https://dodopayments.com/blogs/cheapest-merchant-of-record">merchant of record fees</a></li>
+    <li><a href="https://www.cashfree.com/blog/why-your-international-payment-gateway-is-declining-indian-cards/">Indian card rules for recurring payments</a></li>
+    <li><a href="https://composio.dev/pricing">Composio pricing</a> · <a href="https://dailyaifixs.com/blog/composio-pricing-2026-the-75-tool-call-cut">2026 change</a></li>
+    <li><a href="https://www.revenuecat.com/state-of-subscription-apps-2026/">RevenueCat State of Subscription Apps 2026</a></li>
+    <li><a href="https://chartmogul.com/reports/saas-conversion-report/">ChartMogul conversion report</a> · <a href="https://amplitude.com/en-us/blog/reverse-trial">Amplitude on reverse trials</a></li>
+    <li><a href="https://www.saastr.com/have-ai-gross-margins-really-turned-the-corner-the-real-math-behind-openais-70-compute-margin-and-why-b2b-startups-are-still-running-on-a-treadmill">SaaStr on AI gross margins</a> · <a href="https://www.cloudzero.com/blog/ai-gross-margin">CloudZero</a></li>
+    <li><a href="https://blog.jetbrains.com/ai/2025/09/faq-new-ai-quota/">JetBrains AI quota FAQ</a> · <a href="https://kinde.com/learn/billing/billing-for-ai/taming-inference-whales-fair-use-limits-price-ramps-and-credits/">Kinde on fair-use limits</a></li>
+  </ul>
+</section>
+
+</div>
+
+<script>
+(function () {
+  var PRO = { m: { rev: 11.99, fee: 11.99 * 0.05 + 0.5 }, y: { rev: 99 / 12, fee: (99 * 0.05 + 0.5) / 12 }, ai: 0.78, inf: 0.02 };
+  var MAX = { m: { rev: 29.99, fee: 29.99 * 0.05 + 0.5 }, y: { rev: 249 / 12, fee: (249 * 0.05 + 0.5) / 12 }, ai: 2.59, inf: 0.03 };
+  var POOL = { A: 1000, B: 50 };
+  var TEXT_PER_USER = 0.0035, TEXT_EACH = 0.0004375, IMAGE = 0.0006, IMAGE_POOL = 180, SERVERS = 5;
+
+  function per(p, a) {
+    return { rev: (1 - a) * p.m.rev + a * p.y.rev, cogs: (1 - a) * p.m.fee + a * p.y.fee + p.ai + p.inf };
+  }
+  function model(i) {
+    var P = per(PRO, i.yearly), M = per(MAX, i.yearly);
+    var unitRev = (1 - i.maxShare) * P.rev + i.maxShare * M.rev;
+    var unitCogs = (1 - i.maxShare) * P.cogs + i.maxShare * M.cogs;
+    var paid = i.users * i.conv;
+    var active = i.users * i.dau * (1 - i.byok);
+    var text = Math.max(0, active * TEXT_PER_USER - POOL[i.sc] * TEXT_EACH);
+    var img = Math.max(0, active - IMAGE_POOL) * IMAGE;
+    var free = 30 * (text + img) + SERVERS;
+    var rev = paid * unitRev, cogs = paid * unitCogs;
+    var room = 0.2 * unitRev - unitCogs;
+    return {
+      paid: paid, pro: paid * (1 - i.maxShare), max: paid * i.maxShare, rev: rev, cogs: cogs, free: free,
+      paidGM: rev ? (rev - cogs) / rev : (unitRev - unitCogs) / unitRev,
+      blended: rev ? (rev - cogs - free) / rev : 0,
+      breakeven: Math.ceil(free / (unitRev - unitCogs)),
+      need80: room > 0 ? Math.ceil(free / room) : Infinity
+    };
+  }
+  window.oculizModel = model;
+
+  var ids = ["users", "conv", "maxShare", "yearly", "dau", "byok"];
+  var pct = { conv: 1, maxShare: 1, yearly: 1, dau: 1, byok: 1 };
+  var defaults = {};
+  var sc = "A";
+  ids.forEach(function (id) { defaults[id] = document.getElementById(id).value; });
+
+  function money(x) { return "$" + Math.round(x).toLocaleString("en-US"); }
+  function chip(el, v) {
+    el.className = "chip " + (v >= 0.8 ? "good" : v >= 0.7 ? "warn" : "bad");
+    el.textContent = v >= 0.8 ? "80% or more" : v >= 0.7 ? "below 80%" : "too low";
+  }
+  function read() {
+    var i = { sc: sc };
+    ids.forEach(function (id) {
+      var v = parseFloat(document.getElementById(id).value);
+      i[id] = pct[id] ? v / 100 : v;
+      document.getElementById("v-" + id).textContent = id === "users" ? v.toLocaleString("en-US") : v + "%";
+    });
+    return i;
+  }
+  function render() {
+    var i = read();
+    var r = model(i);
+    document.getElementById("o-paid").textContent = Math.round(r.paid).toLocaleString("en-US");
+    var maxN = Math.floor(r.max), proN = Math.round(r.paid) - maxN;
+    document.getElementById("o-split").textContent = proN.toLocaleString("en-US") + " Pro · " + maxN.toLocaleString("en-US") + " Max";
+    document.getElementById("o-rev").textContent = money(r.rev);
+    document.getElementById("o-free").textContent = money(r.free);
+    document.getElementById("o-freeshare").textContent = r.rev ? (r.free / r.rev * 100).toFixed(1) + "% of revenue" : "";
+    document.getElementById("o-paidgm").textContent = (r.paidGM * 100).toFixed(1) + "%";
+    document.getElementById("o-blend").textContent = (r.blended * 100).toFixed(1) + "%";
+    document.getElementById("o-need").textContent = r.need80 === Infinity ? "n/a" : r.need80.toLocaleString("en-US");
+    document.getElementById("o-need2").textContent = "for 80% overall · " + r.breakeven.toLocaleString("en-US") + " to cover costs";
+    chip(document.getElementById("c-paidgm"), r.paidGM);
+    chip(document.getElementById("c-blend"), r.blended);
+  }
+  function setSc(next) {
+    sc = next;
+    document.getElementById("scA").setAttribute("aria-pressed", String(sc === "A"));
+    document.getElementById("scB").setAttribute("aria-pressed", String(sc === "B"));
+    render();
+  }
+  ids.forEach(function (id) { document.getElementById(id).addEventListener("input", render); });
+  document.getElementById("scA").addEventListener("click", function () { setSc("A"); });
+  document.getElementById("scB").addEventListener("click", function () { setSc("B"); });
+  document.getElementById("reset").addEventListener("click", function () {
+    ids.forEach(function (id) { document.getElementById(id).value = defaults[id]; });
+    setSc("A");
+  });
+  render();
+})();
+</script>
