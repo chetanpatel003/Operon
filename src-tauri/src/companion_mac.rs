@@ -971,6 +971,93 @@ fn place_on(w: &tauri::WebviewWindow, d: &Display) {
     let _ = w.set_size(LogicalSize::new(d.w as f64, d.h as f64));
 }
 
+// Objective-C runtime pieces for turning the overlay into a panel.
+#[link(name = "objc")]
+extern "C" {
+    fn objc_allocateClassPair(superclass: *mut c_void, name: *const c_char, extra: usize) -> *mut c_void;
+    fn objc_registerClassPair(cls: *mut c_void);
+    fn class_addMethod(cls: *mut c_void, sel: *mut c_void, imp: *const c_void, types: *const c_char) -> i8;
+    fn object_setClass(obj: *mut c_void, cls: *mut c_void) -> *mut c_void;
+}
+
+extern "C" fn panel_can_become_key(_this: *mut c_void, _sel: *mut c_void) -> i8 {
+    1 // borderless panels refuse by default; the type box needs the keyboard
+}
+
+/// NSPanel subclass the overlays become (created once).
+static PANEL_CLASS: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+unsafe fn panel_class() -> *mut c_void {
+    let have = PANEL_CLASS.load(Ordering::Relaxed);
+    if !have.is_null() {
+        return have;
+    }
+    let name = b"OculizOverlayPanel\0".as_ptr() as *const c_char;
+    let mut cls = objc_getClass(name);
+    if cls.is_null() {
+        let base = objc_getClass(b"NSPanel\0".as_ptr() as *const c_char);
+        if base.is_null() {
+            return std::ptr::null_mut();
+        }
+        cls = objc_allocateClassPair(base, name, 0);
+        if cls.is_null() {
+            return std::ptr::null_mut();
+        }
+        class_addMethod(
+            cls,
+            sel_registerName(b"canBecomeKeyWindow\0".as_ptr() as *const c_char),
+            panel_can_become_key as *const c_void,
+            b"c@:\0".as_ptr() as *const c_char,
+        );
+        objc_registerClassPair(cls);
+    }
+    PANEL_CLASS.store(cls, Ordering::Relaxed);
+    cls
+}
+
+/// Keeps an overlay with the user everywhere: every desktop, and over other
+/// apps' full-screen Spaces (a full-screen browser, say).
+///
+/// macOS only shows a normal app's window over another app's full-screen
+/// Space if it's a non-activating panel, so the overlay window becomes one
+/// (an NSPanel subclass, the same trick as the tauri-nspanel plugin). A
+/// non-activating panel never makes Oculiz the active app, so it can't hold
+/// the keyboard or get in the way of Cmd+Tab. (Making Oculiz an accessory
+/// app instead did exactly that: the user couldn't switch tabs or windows.)
+fn follow_every_space(w: &tauri::WebviewWindow) {
+    const CAN_JOIN_ALL_SPACES: u64 = 1 << 0;
+    const IGNORES_CYCLE: u64 = 1 << 6;
+    const FULL_SCREEN_AUXILIARY: u64 = 1 << 8;
+    const NONACTIVATING_PANEL: u64 = 1 << 7;
+    let Ok(ptr) = w.ns_window() else { return };
+    let ptr = ptr as usize;
+    // AppKit must be touched on the main thread.
+    let _ = w.run_on_main_thread(move || unsafe {
+        let win = ptr as *mut c_void;
+        let get: extern "C" fn(*mut c_void, *mut c_void) -> u64 = std::mem::transmute(objc_msgSend as *const ());
+        let set: extern "C" fn(*mut c_void, *mut c_void, u64) = std::mem::transmute(objc_msgSend as *const ());
+        let set_bool: extern "C" fn(*mut c_void, *mut c_void, i8) = std::mem::transmute(objc_msgSend as *const ());
+        let sel = |s: &[u8]| sel_registerName(s.as_ptr() as *const c_char);
+
+        let cls = panel_class();
+        if !cls.is_null() {
+            object_setClass(win, cls);
+            let mask = get(win, sel(b"styleMask\0")) | NONACTIVATING_PANEL;
+            set(win, sel(b"setStyleMask:\0"), mask);
+            // Panels hide when their app deactivates unless told not to.
+            set_bool(win, sel(b"setHidesOnDeactivate:\0"), 0);
+            set_bool(win, sel(b"setFloatingPanel:\0"), 1);
+            set_bool(win, sel(b"setBecomesKeyOnlyIfNeeded:\0"), 1);
+        }
+        let behavior = get(win, sel(b"collectionBehavior\0"))
+            | CAN_JOIN_ALL_SPACES
+            | IGNORES_CYCLE
+            | FULL_SCREEN_AUXILIARY;
+        set(win, sel(b"setCollectionBehavior:\0"), behavior);
+        log_line(&format!("companion: overlay is a full-screen-capable panel: {}", !cls.is_null()));
+    });
+}
+
 fn build_window(app: &AppHandle, d: &Display) {
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1005,6 +1092,7 @@ fn build_window(app: &AppHandle, d: &Display) {
         }
     };
     let _ = w.set_ignore_cursor_events(true);
+    follow_every_space(&w);
     place_on(&w, d);
     let _ = w.show();
     log_line(&format!("companion: window {} on display {}x{} at ({},{}) (points)", d.index, d.w, d.h, d.x, d.y));
