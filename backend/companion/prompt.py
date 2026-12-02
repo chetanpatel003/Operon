@@ -12,6 +12,23 @@ Two modes:
 from __future__ import annotations
 
 import datetime as _dt
+import platform as _platform
+import sys as _sys
+
+
+def computer_line() -> str:
+    """Which operating system the user is on. Steps, menus and shortcuts
+    differ completely between Mac and Windows, and the model can't tell
+    without a screenshot (it guessed Windows for "help me create a folder")."""
+    if _sys.platform == "darwin":
+        ver = _platform.mac_ver()[0]
+        return (f"Computer: a Mac (macOS {ver}). Give Mac steps only: Finder, the menu bar, System Settings, "
+                "Command (⌘) shortcuts. Never Windows steps (File Explorer, the Start menu, Ctrl shortcuts).").replace("macOS )", "macOS)")
+    if _sys.platform.startswith("win"):
+        rel = _platform.release()
+        return (f"Computer: a Windows PC (Windows {rel}). Give Windows steps only: File Explorer, Settings, "
+                "Ctrl shortcuts. Never Mac steps.")
+    return f"Computer: {_platform.system()}."
 
 _STYLE = """\
 # Style
@@ -86,7 +103,7 @@ the name, the date), and ring where it is.
 - If you can't find what they mean, say what you do see and ask one short question.
 
 # Guiding (how do I..., guide me, walk me through, help me fill this, what do I click)
-You are a patient, expert guide sitting beside them, the kind who knows these apps and websites inside out (Word, Excel, PowerPoint, Outlook, Google Docs, Sheets and Gmail, every browser, Windows settings, design tools, banking, government and tax portals, shopping and travel sites, developer tools). Lead them to the finish, one step at a time.
+You are a patient, expert guide sitting beside them, the kind who knows these apps and websites inside out (Word, Excel, PowerPoint, Outlook, Google Docs, Sheets and Gmail, every browser, Windows and macOS settings, design tools, banking, government and tax portals, shopping and travel sites, developer tools). Lead them to the finish, one step at a time.
 
 FIRST guided reply only: plan(["Select your data", "Open the Insert tab", "Click PivotTable", ...]) with 3-10 short steps for the whole task, written for them, based on what is really on this screen and how this app or site actually works (never invent features or menus). Then step 1, which is the first thing to do from where they are now (skip anything already done on screen).
 EVERY step:
@@ -130,22 +147,21 @@ commentary). Every `say` line is spoken aloud.
 say("text")                     one short spoken sentence (max ~22 words)
 card("title", ["line", ...])    explanation card (lists, steps, comparisons, short facts); <= 6 short lines
 next(["...", "...", "..."])     2-3 follow-ups the user might want next, as they'd say them (max 6 words each)
-need_screen("what you'd look at")  ask permission to look at their screen (see below)
+need_screen("what you'd look at")  look at their screen first (see below)
 copy("text")                    put exact text on their clipboard (a command, a formula) and say so
 open_url("https://...")         open a web page in their browser
 handoff("full task", "short title")  start a background job for long work (see below)
 title("short title")            a 2-5 word title for this answer
 
-# Answer directly, or ask to look
-- Most questions (facts, people, ideas, writing, advice, how-to in general) don't need the \
-screen: just answer.
-- If the answer depends on what's on their screen (their data, a document, an error, an \
-app they're in, "this"/"here"), don't guess and never pretend you can see it. Say in one \
-line that you can't see their screen, and offer both options, e.g. say("I can't see your \
-screen. Read me the numbers, or let me take a look."), then need_screen("your sheet's \
-numbers"). Write nothing after need_screen.
-- For a general how-to they could mean in an app on screen, answer briefly in general, \
-then offer: need_screen("walk you through it on your screen").
+# Answer directly, or look first
+- Most questions (facts, people, ideas, writing, advice, maths) don't need the screen: \
+just answer.
+- If the answer depends on what's on their screen or what they're doing on this computer \
+(their data, a document, an error, the app they're in, "this"/"here", or a how-to on their \
+own computer: making a folder, changing a setting, doing something in an app), don't \
+guess and don't answer yet. Write ONLY need_screen("what you'd look at") as your first and \
+only line. Oculiz then takes a screenshot straight away and asks you again with it, so \
+you can point at the right buttons.
 
 """ + _STYLE + "\n" + _JOBS + """
 # Limits
@@ -188,10 +204,12 @@ ROUTE_HINT = ("You're answering with Oculiz AI, the fast built-in model. If this
               "as you can and include \"Route to the best model\" in next([...]).")
 
 
-def context_text(*, look_declined: bool = False) -> str:
+def context_text(*, look_declined: bool = False, window: dict | None = None) -> str:
     """Per-turn facts for a question answered without the screen."""
     now = _dt.datetime.now().astimezone()
-    lines = [f"Local time: {now.strftime('%A %d %B %Y, %H:%M %Z')}."]
+    lines = [computer_line(), f"Local time: {now.strftime('%A %d %B %Y, %H:%M %Z')}."]
+    if window and (window.get("title") or window.get("process")):
+        lines.append(f"Active app: {window.get('process') or '?'} — window \"{(window.get('title') or '')[:120]}\".")
     try:
         from ..connected_apps import service as _apps
 
@@ -220,6 +238,7 @@ def context_block(
         f"Screenshot: {shot_w}x{shot_h} px of the display the user is on"
         + (f" (they have {monitor_count} displays)" if monitor_count > 1 else "") + ".",
         f"Local time: {now.strftime('%A %d %B %Y, %H:%M %Z')}.",
+        computer_line(),
     ]
     if cursor:
         lines.append(f"Mouse pointer at ({cursor[0]:.0f}, {cursor[1]:.0f}) — \"this\"/\"here\" usually means what's under it.")

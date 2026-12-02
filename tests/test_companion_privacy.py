@@ -52,16 +52,23 @@ def _run(**kw):
 def test_ordinary_question_never_captures(turn_env):
     evs = _run(text="who is rohit sharma?")
     assert turn_env == []
-    assert any(e["type"] == "need_screen" for e in evs) or any(e["type"] == "line" for e in evs)
+    assert any(e["type"] in ("look_now", "line") for e in evs)
 
 
-def test_offer_then_yes_looks(turn_env):
+def test_ai_needing_the_screen_looks_straight_away(turn_env):
+    # The word patterns miss it; the AI says it needs the screen. Instead of
+    # asking "can I look?", the turn hands back the question to re-ask with a
+    # screenshot (the overlay does that at once), saying nothing blind.
     evs = _run(text="what's the total of column B?")
     assert turn_env == []
-    ask = [e for e in evs if e["type"] == "need_screen"]
-    assert ask and ask[0]["question"] == "what's the total of column B?"
-    _run(text="yes, take a look")
-    assert len(turn_env) == 1  # looked once, for the earlier question
+    look = [e for e in evs if e["type"] == "look_now"]
+    assert look and look[0]["question"] == "what's the total of column B?"
+    assert not any(e["type"] in ("need_screen", "line") for e in evs)
+    assert evs[-1]["type"] == "end"
+    assert session.STATE.history == []  # the blind try isn't remembered
+
+    _run(text="what's the total of column B?", look=True)
+    assert len(turn_env) == 1
 
 
 def test_screen_question_looks(turn_env):

@@ -738,7 +738,7 @@ async def run_turn(
                     clicked=clicked if guide else None,
                 )
             else:
-                context = prompt.context_text()
+                context = prompt.context_text(window=prep.under or prep.window)
             if tool == "oculiz_ai" and STATE.choice.get(mode, "auto") == "auto":
                 context += "\n" + prompt.ROUTE_HINT
             if skill_ctx:
@@ -766,6 +766,7 @@ async def run_turn(
             line_no = 0
             pending_marks: list[dict] = []
             got_target = False
+            look_now = False  # the model said it needs the screen: look and re-ask
 
             marked_lines: set[str] = set()
             line_texts: dict[str, str] = {}
@@ -805,7 +806,7 @@ async def run_turn(
                     emit({"type": "line_start", "id": line_id})
 
             async def handle(cmd: script.Command) -> None:
-                nonlocal title, got_target, guiding_after, marks_drawn
+                nonlocal title, got_target, guiding_after, marks_drawn, look_now
                 if cmd.cmd == "say":
                     if got_target:
                         return  # a guided step stops at its target
@@ -813,9 +814,12 @@ async def run_turn(
                     if line_no == 1:
                         mark_time("first_line")
                 elif cmd.cmd == "need_screen":
-                    if shot is None and not got_target:
-                        STATE.pending_look = user_text
-                        emit({"type": "need_screen", "question": user_text, "reason": cmd.args.get("reason", "")})
+                    if shot is None and not got_target and not present:
+                        # The word patterns (intent.needs_screen) missed it; the
+                        # model knows better. Holding the talk key is already the
+                        # user's go-ahead, so look straight away and ask again with
+                        # the screenshot instead of asking "can I look?".
+                        look_now = True
                 elif present and cmd.cmd in ("plan", "step", "wait_for_user", "done", "need_screen", "handoff"):
                     return  # Present mode answers; guiding is the companion's job
                 elif cmd.cmd in script.MARKS:
@@ -924,6 +928,10 @@ async def run_turn(
                                           "model": model, "label": brain.label(tool, model)})
                         for cmd in parser.feed(chunk):
                             await handle(cmd)
+                            if look_now:
+                                break
+                        if look_now:
+                            break
                     break
                 except Exception as e:
                     if not first_token or cancel.is_set() or not brain.is_busy_error(e):
@@ -938,6 +946,11 @@ async def run_turn(
                     tool, model = attempts[tried]
                     emit({"type": "model", "choice": STATE.choice.get(mode, "auto"), "tool": tool, "model": model,
                           "label": brain.label(tool, model)})
+            if look_now and not cancel.is_set():
+                speaker.stop()  # anything it began saying was said blind
+                log(f"turn {turn_id}: {tool}:{model} asked to see the screen; looking and asking again")
+                emit({"type": "look_now", "question": user_text})
+                return
             if not cancel.is_set():
                 for cmd in parser.close():
                     await handle(cmd)

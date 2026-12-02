@@ -819,6 +819,10 @@
       case "need_screen":
         t.needScreen = ev;
         break;
+      case "look_now":
+        // The AI needs the screen for this question: ask it again, with a screenshot.
+        t.lookNow = ev.question || "";
+        break;
       case "guide_done":
         t.guideDone = true;
         guide = null;
@@ -878,6 +882,11 @@
     t.ended = true;
     t.endSeen = true;
     t.speaking = false;
+    if (t.lookNow !== undefined && !present.on) {
+      const q = t.lookNow;
+      setTimeout(() => runTurn({ text: q, look: true }, { status: phrase("looking") }), 0);
+      return;
+    }
     if (present.cur) { present.log.push(present.cur); present.cur = null; }
     if (guide || t.drawn.length) startFocusWatch();
     if (present.on && !guide) setTimeout(() => presentListen(false), 450);

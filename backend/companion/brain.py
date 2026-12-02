@@ -366,8 +366,7 @@ async def _fake_stream(messages: list[dict]) -> AsyncIterator[str]:
     API key. Guided when the question asks for it."""
     content = messages[-1]["content"] if messages else ""
     if "Screen: not shared" in content:
-        yield "say(\"I can't see your screen right now. Tell me, or let me take a look.\")\n"
-        yield "need_screen(\"your screen\")\n"
+        yield "need_screen(\"your screen\")\n"  # as the blind prompt asks: look first, say nothing
         return
     m = re.search(r'^\[\d+\] (\w+) "([^"]*)" (\d+) (\d+) (\d+) (\d+)', content, re.M)
     size = re.search(r"Screenshot: (\d+)x(\d+)", content)
