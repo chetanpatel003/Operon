@@ -23,6 +23,12 @@ from pydantic import BaseModel
 from fastapi.staticfiles import StaticFiles
 import json
 
+from . import keychain_vault
+
+# macOS: all secrets in one keychain item (one permission dialog, not ~8).
+# Before anything below can read a key.
+keychain_vault.install()
+
 from . import account
 from . import app_credentials
 from . import auth_flow
