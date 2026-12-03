@@ -45,6 +45,8 @@ from .recorder import shared as shared_recorder
 
 HISTORY_TURNS = 6
 HISTORY_IDLE_RESET_S = 15 * 60
+# A question this soon after one that looked at the screen looks again.
+LOOK_FOLLOW_UP_S = 120
 SETTLE_AFTER_CLICK_S = 0.45
 MAX_MARKS = 4
 
@@ -84,6 +86,7 @@ class CompanionState:
     def __init__(self) -> None:
         self.history: list[dict] = []
         self.last_turn_at = 0.0
+        self.last_look_at = 0.0  # when a turn last took a screenshot
         self.guide: Guide | None = None
         self.prepared: Prepared | None = None
         self.speaker: speech.LineSpeaker | None = None
@@ -612,8 +615,11 @@ async def run_turn(
             pending, STATE.pending_look = STATE.pending_look, ""
             if pending and not allowed and intent.is_yes_look(user_text):
                 user_text, allowed = pending, True  # "yes, take a look" answers the earlier question
+            # A follow-up soon after a turn that looked ("do it for me", "what
+            # next") is still about the screen.
+            follow_up = bool(STATE.history) and time.time() - STATE.last_look_at < LOOK_FOLLOW_UP_S
             see = bool(allowed or continue_guide or skill_start is not None or STATE.guide is not None
-                       or intent.needs_screen(user_text))
+                       or intent.needs_screen(user_text) or follow_up)
             if sg is not None and skill_step is None:
                 see = False  # the skill is finished: nothing left to find
 
@@ -649,6 +655,8 @@ async def run_turn(
                             if not present else None)
                 shot = await asyncio.to_thread(capture.capture, prep.monitor)
                 mark_time("captured")
+                if shot is not None:
+                    STATE.last_look_at = time.time()
                 raw = await raw_task if raw_task is not None else []
                 if shot is None:
                     emit({"type": "error", "message": "I couldn't see your screen just now. Try again in a moment."})
@@ -710,8 +718,13 @@ async def run_turn(
                 if not ai_models.is_model(model):
                     # Auto: a strong screen reader for guidance, a quick one for questions, text models otherwise.
                     await asyncio.to_thread(ai_models.refresh_status)
-                    model = (ai_models.first_available(*(("gemini-flash", "gemini-flash-lite") if guiding else ("gemini-flash-lite", "gemini-flash")),
-                                                       "llama-4-scout", "qwen-3.8-27b", "mistral-small-3.1")
+                    # With a screenshot, Gemini when the server has it; otherwise let
+                    # the server choose ("oculiz-ai"): its free OpenRouter vision
+                    # models come first. Pinning Cloudflare's Llama 4 Scout made
+                    # every screen question wait 10 s and then time out.
+                    gem = ai_models.first_available(*(("gemini-flash", "gemini-flash-lite") if guiding
+                                                      else ("gemini-flash-lite", "gemini-flash")))
+                    model = ((gem if ai_models.available(gem) else "oculiz-ai")
                              if shot is not None else ai_models.auto_pick(user_text)[0])
                 elif shot is not None and not ai_models.MODELS[model]["vision"]:
                     picked = model
@@ -722,8 +735,13 @@ async def run_turn(
                 emit({"type": "model", "choice": STATE.choice.get(mode, "auto"), "tool": tool, "model": model,
                       "label": brain.label(tool, model)})
 
-            guide = STATE.guide if continue_guide else None
-            if not continue_guide:
+            # A question in the middle of a walkthrough ("suggest a developer
+            # name", "what does this field mean") is an aside: answer it and
+            # keep the walkthrough on the same step, instead of dropping it.
+            aside = (not continue_guide and sg is None and not present and STATE.guide is not None
+                     and not STATE.guide.skill and bool(user_text))
+            guide = STATE.guide if (continue_guide or aside) else None
+            if not continue_guide and not aside:
                 STATE.guide = None
             if sg is not None:
                 STATE.guide = guide = sg
@@ -736,9 +754,13 @@ async def run_turn(
                     monitor_count=len(displays.monitors()),
                     guide={"task": guide.task, "steps": guide.steps, "plan": guide.plan, "current": guide.current} if guide else None,
                     clicked=clicked if guide else None,
+                    asked=user_text if aside else "",
                 )
             else:
                 context = prompt.context_text(window=prep.under or prep.window)
+            if (shot is not None and not present and not continue_guide and STATE.guide is None
+                    and skill_script is None and intent.wants_guide(user_text)):
+                context += "\n" + prompt.GUIDE_HINT
             if tool == "oculiz_ai" and STATE.choice.get(mode, "auto") == "auto":
                 context += "\n" + prompt.ROUTE_HINT
             if skill_ctx:

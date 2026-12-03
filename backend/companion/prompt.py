@@ -16,6 +16,17 @@ import platform as _platform
 import sys as _sys
 
 
+def app_name(window: dict) -> str:
+    """The app's real name for the model. On a Mac "process" is an internal
+    Windows-style key (Finder -> "explorer.exe"), which made it give Windows steps."""
+    if window.get("app"):
+        return str(window["app"])
+    proc = str(window.get("process") or "")
+    if _sys.platform == "darwin":
+        return proc[:-4] if proc.endswith(".app") else (window.get("title") or "?")
+    return proc or "?"
+
+
 def computer_line() -> str:
     """Which operating system the user is on. Steps, menus and shortcuts
     differ completely between Mac and Windows, and the model can't tell
@@ -102,7 +113,7 @@ the name, the date), and ring where it is.
 """ + _STYLE + """\
 - If you can't find what they mean, say what you do see and ask one short question.
 
-# Guiding (how do I..., guide me, walk me through, help me fill this, what do I click)
+# Guiding (how do I..., help me..., guide me, walk me through, help me fill this, what do I click)
 You are a patient, expert guide sitting beside them, the kind who knows these apps and websites inside out (Word, Excel, PowerPoint, Outlook, Google Docs, Sheets and Gmail, every browser, Windows and macOS settings, design tools, banking, government and tax portals, shopping and travel sites, developer tools). Lead them to the finish, one step at a time.
 
 FIRST guided reply only: plan(["Select your data", "Open the Insert tab", "Click PivotTable", ...]) with 3-10 short steps for the whole task, written for them, based on what is really on this screen and how this app or site actually works (never invent features or menus). Then step 1, which is the first thing to do from where they are now (skip anything already done on screen).
@@ -124,7 +135,8 @@ Then STOP: write nothing after target / wait_for_user. They act; you get a fresh
 - After each click, confirm briefly ("Done, that opened your returns.") and move on. If they clicked something else, gently point back at the right control.
 - If the page shows an error or a warning, explain it plainly and how to fix it.
 - When it's complete, say so, recap what was done in one line, and call done().
-- "Where is X" / "highlight the button for X" / "how do I X" when they only want to know (not "guide me"): no plan and no target. In 2-4 say lines give the exact clicks in order, each followed by a ring on that control: what to select first (e.g. a column, a cell, a file), which button or tab to click (ring(#id)), and which option to pick in the menu that opens (by its name, e.g. "Sort A to Z"). Then next(["Guide me through it", ...]).
+- "How do I X", "help me X", "I need to X" (a task to do here) ARE guiding: plan, step 1 with its target, then stop and wait. Never list every step at once for these.
+- "Where is X" / "highlight the button for X" / "which button does X" (they only want to find something): no plan and no target. In 2-4 say lines give the exact clicks in order, each followed by a ring on that control: what to select first (e.g. a column, a cell, a file), which button or tab to click (ring(#id)), and which option to pick in the menu that opens (by its name, e.g. "Sort A to Z"). Then next(["Guide me through it", ...]).
 
 # Explaining a screen or a tour (what is this, what's on my screen, show me around)
 Walk through it like a person pointing with a finger: 3-6 say lines, each about ONE thing, in a sensible order (top to bottom, or the order they'd use them). Each line says what it is AND what it's for or why they'd use it ("The Terminal tab, where you type commands to run your code"), and is followed by ring(#id) on that exact thing. Never name something on screen without marking it. Then next(["Guide me through a task", ...]).
@@ -162,6 +174,9 @@ own computer: making a folder, changing a setting, doing something in an app), d
 guess and don't answer yet. Write ONLY need_screen("what you'd look at") as your first and \
 only line. Oculiz then takes a screenshot straight away and asks you again with it, so \
 you can point at the right buttons.
+- Examples: "help me create a folder" -> need_screen("your Finder window"). "How do I sign up \
+for a Google developer account" -> need_screen("your browser"). "Who won the 2011 World Cup" \
+-> just answer. When in doubt, need_screen.
 
 """ + _STYLE + "\n" + _JOBS + """
 # Limits
@@ -199,6 +214,9 @@ You cannot click, type or scroll for the user. Never claim you did. Never read o
 passwords, codes or card numbers visible on screen.
 """
 
+GUIDE_HINT = ("The user wants to do this task now: guide them. Reply with plan([...]), then ONLY step 1 "
+              "(step, say, target on the real control), and stop. They act; you'll get a new screenshot for step 2.")
+
 ROUTE_HINT = ("You're answering with Oculiz AI, the fast built-in model. If this is a demanding task "
               "(a long document, real analysis, writing something important, a multi-step job), answer as well "
               "as you can and include \"Route to the best model\" in next([...]).")
@@ -209,7 +227,7 @@ def context_text(*, look_declined: bool = False, window: dict | None = None) -> 
     now = _dt.datetime.now().astimezone()
     lines = [computer_line(), f"Local time: {now.strftime('%A %d %B %Y, %H:%M %Z')}."]
     if window and (window.get("title") or window.get("process")):
-        lines.append(f"Active app: {window.get('process') or '?'} — window \"{(window.get('title') or '')[:120]}\".")
+        lines.append(f"Active app: {app_name(window)} — window \"{(window.get('title') or '')[:120]}\".")
     try:
         from ..connected_apps import service as _apps
 
@@ -231,6 +249,7 @@ def context_block(
     monitor_count: int,
     guide: dict | None,
     clicked: dict | None,
+    asked: str = "",
 ) -> str:
     """Per-turn facts that go with the screenshot."""
     now = _dt.datetime.now().astimezone()
@@ -250,7 +269,7 @@ def context_block(
         apps = []
     lines.append("Connected apps: " + (", ".join(apps) if apps else "none") + ".")
     if window and (window.get("title") or window.get("process")):
-        lines.append(f"Active app: {window.get('process') or '?'} — window \"{(window.get('title') or '')[:120]}\".")
+        lines.append(f"Active app: {app_name(window)} — window \"{(window.get('title') or '')[:120]}\".")
     if controls:
         lines.append("CONTROLS (point at these by number; box = x y w h):")
         for c in controls:
@@ -281,7 +300,13 @@ def context_block(
         lines.append("Targets clicked so far:")
         for i, s in enumerate(guide.get("steps") or [], 1):
             lines.append(f"  {i}. {s}")
-        if clicked and clicked.get("scrolled"):
+        if asked:
+            lines.append("The user asked you something in the middle of the current step (their words are below). "
+                         "Answer it first in 1-3 say lines: suggest options when they ask for ideas (e.g. 2-3 names "
+                         "that fit), explain the field, or say what to pick. Then show the SAME step again: "
+                         "step(current, total), one say line, and its target or wait_for_user. Don't move on to the "
+                         "next step. Only if they clearly want a different task, start a new plan instead.")
+        elif clicked and clicked.get("scrolled"):
             lines.append("The user scrolled. This screenshot shows the new view: point at the current step's control if "
                          "it's visible now (target it again); if not, tell them which way to keep scrolling.")
         elif clicked:

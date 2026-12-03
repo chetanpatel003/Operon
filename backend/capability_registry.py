@@ -319,9 +319,9 @@ async def ollama_vision_model() -> str:
     """
     _, models = await ollama_status()
     vision_models = [m for m in models if _is_vision_model(m)]
-    if vision_models:
-        return vision_models[0]
-    return models[0] if models else ""
+    # Never a text-only model: it can't take the screenshot and the turn fails
+    # ("qwen2.5:1.5b doesn't support images"). No vision model = not an option.
+    return vision_models[0] if vision_models else ""
 
 
 _openrouter_models_cache: list[dict] | None = None

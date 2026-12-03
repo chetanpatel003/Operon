@@ -34,6 +34,17 @@ _SCREEN = [
     r"\b(guide|walk|take) me\b", r"\bstep[- ]by[- ]step\b", r"\bwhat (do|should) i (click|press|tap|select|choose)\b",
     r"\bwhich (button|option|menu|tab|icon|one)\b", r"\bhighlight\b", r"\bcircle\b",
     r"\b(on|in) (this|here)\b",
+    # a request to do something on screen, said as a command: "search for a
+    # romantic song", "play the next video", "open my downloads"
+    r"^\W*(?:(?:hey|hi|ok(?:ay)?|so|now|please|oculiz)\W+)*(?:(?:can|could|would|will) you\s+)?(?:please\s+)?"
+    r"(search|look up|play|pause|watch|open|close|go to|go back|click|tap|press|type|enter|fill|scroll|find|"
+    r"select|choose|pick|download|upload|subscribe|like|share|save|send|reply|sign in|log in|log out|"
+    r"sign out|skip|mute|unmute|zoom|copy|paste|delete|rename|move|search for)\b",
+    # how-tos and "help me ..." on their own computer: showing beats telling
+    # ("help me create a folder" got generic, wrong-OS steps without a look)
+    r"\bhow (do|can|should|would) (i|we|you)\b", r"\bhow to\b",
+    r"\bhelp me\b", r"\bcan you help\b", r"\bi (need|want) (help|to)\b",
+    r"\b(create|make|set ?up|sign up|open|install|find|change|delete|rename|move|add|remove|connect|turn (on|off)|enable|disable)\s+(a|an|the|my|new|this|that|it)\b",
     # deictic references to something on screen
     rf"\b(this|these|that|those)\s+({_THINGS})\b",
     rf"\b(the|my)\s+({_THINGS})\s+(here|above|below|open|on screen)\b",
@@ -54,8 +65,10 @@ _RETRY = re.compile(r"^\s*(?:please\s+)?(?:try(?:\s+it)?\s+again|again|retry|one
                     r"redo(?: that)?|repeat(?: that)?|say (?:it|that) again|come again)\s*(?:please)?[.!?]*\s*$", re.I)
 
 
-_GUIDE = re.compile(r"\b(guide me|walk me through|show me how|how do i|how to|help me (?:fill|do|set up|make)|"
-                    r"step by step|what do i click|where do i)\b", re.I)
+# A task to do on their own computer: walk them through it one step at a time
+# (step 1, point at it, wait for them, then the next) rather than list it all.
+_GUIDE = re.compile(r"\b(guide me|walk me through|show me how|how (?:do|can|should) i|how to|help me|can you help|"
+                    r"i (?:need|want) to|step by step|what do i click|where do i|take me through)\b", re.I)
 
 
 _TEACH = re.compile(r"\b(watch (?:me|how i|what i do)|learn (?:this|how i|from me)|let me (?:show|teach) you|"

@@ -40,6 +40,7 @@ def turn_env(monkeypatch):
     session.STATE.history.clear()
     session.STATE.guide = None
     session.STATE.pending_look = ""
+    session.STATE.last_look_at = 0.0
     return shots
 
 
@@ -71,6 +72,24 @@ def test_ai_needing_the_screen_looks_straight_away(turn_env):
     assert len(turn_env) == 1
 
 
+def test_commands_on_screen_look():
+    for q in ("Search for a song on YouTube.", "search for a romantic song", "can you play the next video",
+              "hey, open my downloads"):
+        assert intent.needs_screen(q), q
+    for q in ("stop", "who sang tum hi ho", "write a poem about rain"):
+        assert not intent.needs_screen(q), q
+
+
+def test_follow_up_after_a_look_looks_again(turn_env):
+    _run(text="where is the search box?")
+    assert len(turn_env) == 1
+    now = __import__("time").time()
+    session.STATE.last_look_at = session.STATE.last_turn_at = now  # capture is faked to fail; pretend it worked
+    session.STATE.history.append({"role": "user", "content": "x"})
+    _run(text="do it for me")
+    assert len(turn_env) == 2
+
+
 def test_screen_question_looks(turn_env):
     _run(text="where is the export button?")
     assert len(turn_env) == 1
@@ -81,6 +100,15 @@ def test_intent_examples():
     assert intent.needs_screen("guide me through this page")
     assert intent.is_yes_look("sure, go ahead")
     assert not intent.is_yes_look("no thanks")
+
+
+def test_how_tos_on_the_computer_look():
+    # Without a look these got generic steps, even Windows steps on a Mac.
+    for q in ("help me create a folder", "hey, help me create google developer account",
+              "how do i change my wallpaper", "how to turn on dark mode"):
+        assert intent.needs_screen(q), q
+    for q in ("what's 15% of 80", "tell me a joke", "what is the capital of france"):
+        assert not intent.needs_screen(q), q
 
 
 # --- precise pointing --------------------------------------------------------
@@ -111,3 +139,19 @@ def test_spot_inside_a_control_snaps_to_it():
 
 def test_unknown_number_draws_nothing():
     assert _marks("ring(#9)") == []
+
+
+def test_a_question_mid_walkthrough_keeps_the_step():
+    from backend.companion import prompt
+
+    ctx = prompt.context_block(
+        shot_w=1280, shot_h=720, cursor=None, window={"app": "Google Chrome", "title": "Play Console"},
+        controls=[], monitor_count=1,
+        guide={"task": "create a Google developer account", "steps": ["Developer name"], "plan": ["a", "b"],
+               "current": 2},
+        clicked=None, asked="suggest a developer name",
+    )
+    assert "asked you something in the middle of the current step" in ctx
+    assert "SAME step again" in ctx
+    assert "did the manual step" not in ctx
+    assert "Active app: Google Chrome" in ctx

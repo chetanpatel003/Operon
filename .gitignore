@@ -33,3 +33,6 @@ worker/.wrangler/
 # macOS build output
 Oculiz_MacOS/dist/
 .venv-mac/
+
+# Design docs (PDFs, kept locally, not committed)
+design/

@@ -118,7 +118,10 @@ def _list_windows() -> list[dict]:
 
 
 def _public(w: dict, **extra) -> dict:
-    return {"title": w["title"], "process": w["process"], "rect": w["rect"], "hwnd": w["hwnd"], "pid": w["pid"], **extra}
+    # "app" is the real Mac name ("Finder"); "process" is Oculiz's internal key
+    # ("explorer.exe"), which must never reach the model: it reads as Windows.
+    return {"title": w["title"], "process": w["process"], "app": w.get("owner", ""), "rect": w["rect"],
+            "hwnd": w["hwnd"], "pid": w["pid"], **extra}
 
 
 def _overlap(rect, area) -> int:
@@ -150,7 +153,7 @@ def foreground_window() -> dict:
         if w["pid"] == pid and w["layer"] == 0:
             return _public(w)
     if pid:
-        return {"title": name, "process": process_key(name), "rect": None, "hwnd": 0, "pid": pid}
+        return {"title": name, "process": process_key(name), "app": name, "rect": None, "hwnd": 0, "pid": pid}
     return {"title": "", "process": "", "rect": None, "hwnd": 0}
 
 
