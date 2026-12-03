@@ -1,0 +1,147 @@
+# Oculiz companion — architecture
+
+Status: **approved 4 December 2026**. This is the target design for the
+companion rebuild (hold a key, type, or say "Hey Oculiz"). How today's code
+lines up with it is in [companion-code-map.md](companion-code-map.md).
+The older design notes in [COMPANION.md](COMPANION.md) describe the current
+build and stay valid until each phase below replaces a part of it.
+
+## 1. Agents are profiles, not systems
+
+There is **one shared agent loop**: observe → decide → act → check. Every
+profile runs on that loop. A profile is not its own system; it is six
+settings:
+
+| Setting | What it decides |
+|---|---|
+| Instructions | The profile's prompt. |
+| Tools | Which tool calls it may make. |
+| Permissions | Which permission tiers (section 4) it may reach. |
+| Looks at the screen | Whether the loop's observe step captures the screen. |
+| Model | Light or premium. |
+| Data | What it sends, and to whom. |
+
+## 2. Profiles
+
+| Profile | What it does | Screen | Acts |
+|---|---|---|---|
+| **Guide** | Shows steps on screen one at a time; the user clicks, or says "Do it for me". *Built today.* | yes | only on "Do it for me" |
+| **Query** | Answers with a single LLM call. | no | no |
+| **Look** | Answers about what is on screen (screenshot plus accessibility tree). Read only. | yes | no |
+| **Files** | Edits files on the computer in the background, only in folders the user approved. | no | files |
+| **UI executor** | Does a task by itself in any app or website by clicking and typing. | yes | UI |
+| **Apps** | Acts through connected apps that have an API (mail, chat, calendar). | no | API |
+| **Buddy** | Internal. A lead profile calls another profile as a tool call (`ask_query(...)`), gets the answer back and carries on. The caller owns the screen; helpers never draw. | caller's | caller's |
+
+## 3. Router
+
+The router picks **one lead profile per request** and decides whether the
+screen is captured. If the request is unclear it asks the user one short
+question.
+
+## 4. Permission tiers
+
+| Tier | Rule |
+|---|---|
+| Read only | passes |
+| Reversible | passes, with undo |
+| Irreversible (send, submit, pay, delete) | always confirms, with a summary |
+
+## 5. Shared task context
+
+One record per task, holding:
+
+- the goal, in the user's words;
+- the lead profile;
+- the plan, with each step's status;
+- entries: findings as short text, never screenshots;
+- files touched;
+- approvals.
+
+Every entry records its **source**: user, screen, file, web or a profile.
+
+The record ends on done, cancel, or **15 minutes idle**. One-line summaries of
+the **last 3 finished tasks** are kept.
+
+Helpers (Buddy calls) get a **slice**: the goal plus the entries they need.
+
+## 6. Trust gate
+
+The trust gate is code in the loop's **Act** step, so every tool call goes
+through it.
+
+1. At task start the lead profile turns the user's words into a **scope**:
+   the kinds of action allowed, and on what.
+2. Inside the scope and reversible → passes.
+3. Outside the scope → stops for confirmation and says where the idea came
+   from. That covers a new recipient, or a new kind of action, that appeared
+   after reading a screen, page or file.
+4. Irreversible → always confirms.
+
+Text from screens and pages goes into prompts **marked as data**, never into
+the system prompt.
+
+## 7. Escalation
+
+1. **Retry** up to 2 times, each time a new way, finding the control again
+   first: accessibility press, then synthetic click, then keyboard. Allow
+   about 20 seconds per step.
+2. **Hand the step to Guide** ("you click here").
+3. **Ask the user**, with the choices *I did it* / *Skip* / *Stop*.
+
+Sign-in, two-factor codes, CAPTCHAs, payments and unexpected dialogs go
+**straight to the user**. After **2 user handovers in one task**, offer to
+switch the rest of the task to Guide mode.
+
+## 8. Platform layer
+
+Seven operations behind one interface, with a macOS and a Windows
+implementation:
+
+| Operation | Meaning |
+|---|---|
+| `windows` | List windows: which app, title, bounds, z-order, popups. |
+| `snapshot` | The accessibility tree of a window or area. |
+| `element_at` | The control at a point. |
+| `perform` | An accessibility action on a control (press, set value, …). |
+| `input` | Synthetic mouse or keyboard input. |
+| `watch` | User input and focus changes (key chords, clicks, scrolls, app switches). |
+| `capture` | A screenshot of a display, without Oculiz's own windows. |
+
+Rules:
+
+- The interface works in **logical screen points**.
+- Controls are found again by **fingerprint** (role, name, place in the tree),
+  never by a saved pixel position.
+- Synthetic input stays in the **Rust shell**, tagged `OCULIZ_INJECTED`.
+- One test suite runs against **both implementations** on recorded snapshots.
+- **Profiles never call OS code.**
+
+## 9. Traces
+
+Every turn records a trace: agent, model, tokens, cost, and each step's
+result.
+
+## 10. Build order
+
+0. Trace and test harness.
+1. One loop, profiles and router.
+2. Platform layer.
+3. Task context.
+4. Trust gate.
+5. Escalation.
+6. Harden Guide.
+7. Then Apps, Files, UI executor, and Buddy fully.
+
+## Glossary
+
+- **Lead profile**: the profile the router picked for a request. It owns the
+  task context and the screen.
+- **Helper**: a profile a lead calls through Buddy. It gets a slice of the
+  context and never draws.
+- **Scope**: the kinds of action, and their objects, that the user's own words
+  allow for this task.
+- **Fingerprint**: role + name + place in the accessibility tree; how a
+  control is found again on a later look.
+- **Handover**: a step given back to the user (escalation step 3, or one of
+  the straight-to-user cases).
