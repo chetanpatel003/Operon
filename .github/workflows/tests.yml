@@ -1,0 +1,86 @@
+name: Tests
+
+# Shared tests on Linux and Windows on every push; the same suite on macOS for
+# pull requests to main (and by hand); `cargo check` of the Rust shell on
+# Windows on every push. Each test job lists the tests it skipped, and why,
+# in its summary. Tests marked mac_only skip off macOS (tests/conftest.py).
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pushes: Linux and Windows. Pull requests to main: macOS. By hand: all three.
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","windows-latest"]' || github.event_name == 'pull_request' && '["macos-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: System libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libportaudio2
+
+      - name: Install
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt --quiet
+
+      - name: Tests
+        run: python -m pytest tests/ -q -rs --junitxml=pytest-results.xml
+
+      - name: Which tests skipped
+        if: always()
+        run: python .github/scripts/skip_report.py pytest-results.xml "${{ matrix.os }}"
+
+  cargo-check:
+    name: cargo check (windows-latest)
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # tauri.conf.json bundles these as resources; a fresh clone has neither
+      # (the build makes them), and tauri-build refuses missing resources.
+      - name: Placeholders for build-time resources
+        run: |
+          mkdir -p src-tauri/backend-bin voice_models
+          touch src-tauri/backend-bin/.placeholder voice_models/.placeholder
+
+      - name: cargo check
+        working-directory: src-tauri
+        run: cargo check --locked

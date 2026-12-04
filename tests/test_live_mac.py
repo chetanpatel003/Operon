@@ -1,6 +1,5 @@
 """macOS branch of backend/live.py's foreground-window label."""
 
-import sys
 
 import pytest
 
@@ -16,7 +15,7 @@ def test_parse_lsappinfo_name_returns_empty_for_unexpected_output():
     assert live._parse_lsappinfo_name("garbage without an equals sign") == ""
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS only — shells out to lsappinfo")
+@pytest.mark.mac_only  # shells out to lsappinfo
 def test_active_window_title_returns_frontmost_app_name_on_macos():
     # Real call, no mocks: whatever app is frontmost while the test runs, the
     # label must be a non-empty human-readable name rather than the "" that
