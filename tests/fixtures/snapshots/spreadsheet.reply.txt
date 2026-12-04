@@ -1,0 +1,4 @@
+plan(["Select the table data", "Go to the Insert tab", "Click Chart", "Choose a chart type"])
+step(1, 4)
+say("Select the table data, to create a chart from it.")
+target(#34, "Table")

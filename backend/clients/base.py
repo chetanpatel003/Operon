@@ -14,6 +14,11 @@ class ModelClient(ABC):
 
     supports_vision: bool = False
 
+    # Token counts the provider reported for the last complete() call:
+    # {"input": int, "output": int}, or None when it reported none (the
+    # companion's trace then estimates them). Set per instance, per call.
+    usage: dict | None = None
+
     @abstractmethod
     async def complete(
         self,
@@ -39,6 +44,17 @@ def normalize_images(image_b64: str | None, images_b64: list[str] | None) -> lis
     if images_b64:
         return [img for img in images_b64 if img]
     return [image_b64] if image_b64 else []
+
+
+def usage_from(u) -> dict | None:
+    """{"input", "output"} from an OpenAI-style usage object (or dict), or None."""
+    if u is None:
+        return None
+    get = (lambda k: u.get(k)) if isinstance(u, dict) else (lambda k: getattr(u, k, None))
+    inp, out = get("prompt_tokens"), get("completion_tokens")
+    if inp is None and out is None:
+        return None
+    return {"input": int(inp or 0), "output": int(out or 0)}
 
 
 class ModelClientError(RuntimeError):

@@ -326,7 +326,20 @@ def is_busy_error(e: Exception) -> bool:
                                    "quota", "overloaded", "503", "unavailable", "too many requests"))
 
 
-async def stream(tool: str, model: str, system: str, messages: list[dict], image_b64: str | None) -> AsyncIterator[str]:
+def _meter_from(client, meter: dict | None) -> None:
+    """Copy what the client learned about the call (the model that really
+    answered, credits charged, token usage) into the turn's meter."""
+    if meter is None:
+        return
+    meter["answered_by"] = getattr(client, "answered_by", "") or ""
+    meter["credits"] = getattr(client, "credits_used", None)
+    meter["usage"] = getattr(client, "usage", None)
+
+
+async def stream(tool: str, model: str, system: str, messages: list[dict], image_b64: str | None,
+                 meter: dict | None = None) -> AsyncIterator[str]:
+    """Stream one model call. `meter`, when given, is filled with the call's
+    answered_by / credits / usage (for the turn's trace) as they become known."""
     if tool == "fake":
         async for chunk in _fake_stream(messages):
             yield chunk
@@ -341,6 +354,7 @@ async def stream(tool: str, model: str, system: str, messages: list[dict], image
         try:
             chunk = await asyncio.wait_for(agen.__anext__(), timeout=FIRST_TOKEN_TIMEOUT_S if first else GAP_TIMEOUT_S)
         except StopAsyncIteration:
+            _meter_from(client, meter)
             return
         except asyncio.TimeoutError:
             try:
@@ -351,6 +365,8 @@ async def stream(tool: str, model: str, system: str, messages: list[dict], image
         if first and tool == "oculiz_ai":
             global LAST_ANSWERED_BY
             LAST_ANSWERED_BY = getattr(client, "answered_by", "") or ""
+        if first:
+            _meter_from(client, meter)  # headers are known once it starts; usage comes at the end
         first = False
         yield chunk
 

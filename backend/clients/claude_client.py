@@ -66,8 +66,14 @@ class ClaudeClient(ModelClient):
                 system=system or "You are a helpful assistant.",
                 messages=messages,
             ) as stream:
+                self.usage = None
                 async for text in stream.text_stream:
                     yield text
+                try:
+                    u = (await stream.get_final_message()).usage
+                    self.usage = {"input": int(u.input_tokens or 0), "output": int(u.output_tokens or 0)}
+                except Exception:
+                    self.usage = None
         except anthropic.RateLimitError as e:
             headers = getattr(getattr(e, "response", None), "headers", None)
             raise ModelClientError("claude", str(e), is_quota_error=True,

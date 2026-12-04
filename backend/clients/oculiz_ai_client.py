@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import AsyncIterator
 
 from .. import oculiz_account
-from .base import ModelClient, ModelClientError, normalize_images
+from .base import ModelClient, ModelClientError, normalize_images, usage_from
 from .openai_client import _retry_after_seconds
 
 
@@ -42,7 +42,9 @@ class OculizAIClient(ModelClient):
             ]}]
         try:
             # `model` is a model-picker key (see ai_models), or "oculiz-ai" for the server's own pick.
-            raw = await client.chat.completions.with_raw_response.create(model=model or "oculiz-ai", messages=full, stream=True)
+            # include_usage: the server relays OpenRouter's and Gemini's usage chunk (its Workers AI path sends none).
+            raw = await client.chat.completions.with_raw_response.create(model=model or "oculiz-ai", messages=full, stream=True,
+                                                                         stream_options={"include_usage": True})
             # The server names the model that really answered (it may have had to fall back).
             self.answered_by = raw.headers.get("x-oculiz-model-key") or ""
             try:
@@ -50,7 +52,10 @@ class OculizAIClient(ModelClient):
             except ValueError:
                 self.credits_used = 0.0
             stream = raw.parse()
+            self.usage = None
             async for chunk in stream:
+                if getattr(chunk, "usage", None):
+                    self.usage = usage_from(chunk.usage)
                 delta = chunk.choices[0].delta.content if chunk.choices else None
                 if delta:
                     yield delta

@@ -1,0 +1,20 @@
+<!doctype html>
+<!-- A made-up form for recording the "browser-form" companion fixture
+     (see CLAUDE.md, Companion replay tests). Nothing is sent anywhere. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Oculiz test form</title>
+<style>body{font:16px system-ui;margin:40px;max-width:420px}label{display:block;margin:14px 0 4px}
+input,select{width:100%;padding:6px;font:inherit}button{margin-top:18px;padding:8px 18px;font:inherit}</style></head>
+<body>
+<h1>Event sign-up</h1>
+<form onsubmit="return false">
+  <label for="name">Full name</label><input id="name" name="name" autocomplete="off">
+  <label for="email">Email</label><input id="email" name="email" type="email" autocomplete="off">
+  <label for="phone">Phone</label><input id="phone" name="phone" type="tel" autocomplete="off">
+  <label for="size">T-shirt size</label>
+  <select id="size" name="size"><option>Small</option><option>Medium</option><option>Large</option></select>
+  <label><input type="checkbox" id="news" style="width:auto"> Send me updates</label>
+  <button type="submit">Submit</button>
+</form>
+</body>
+</html>

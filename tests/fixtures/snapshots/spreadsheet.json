@@ -1,0 +1,907 @@
+{
+ "format": 1,
+ "recorded_at": "2026-12-04T22:10:00",
+ "platform": "darwin",
+ "path": "guide",
+ "monitor": {
+  "index": 0,
+  "x": 0,
+  "y": 0,
+  "w": 1470,
+  "h": 956,
+  "scale": 1.0,
+  "primary": true
+ },
+ "cursor": [
+  1225,
+  694
+ ],
+ "window": {
+  "title": "Other window",
+  "process": "oculiz.app",
+  "app": "Oculiz",
+  "rect": null,
+  "hwnd": 0,
+  "pid": 68861
+ },
+ "under": {
+  "title": "Untitled",
+  "process": "numbers.app",
+  "app": "Numbers",
+  "rect": [
+   0,
+   37,
+   1470,
+   857
+  ],
+  "hwnd": 10117,
+  "pid": 69026
+ },
+ "app_windows": [
+  {
+   "title": "Untitled",
+   "process": "numbers.app",
+   "app": "Numbers",
+   "rect": [
+    0,
+    37,
+    1470,
+    857
+   ],
+   "hwnd": 10117,
+   "pid": 69026
+  }
+ ],
+ "popup_windows": [],
+ "elements": {
+  "10117": [
+   [
+    {
+     "kind": "menuitem",
+     "name": "Apple",
+     "rect": [
+      10,
+      0,
+      41,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Numbers",
+     "rect": [
+      44,
+      0,
+      86,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "File",
+     "rect": [
+      127,
+      0,
+      49,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Edit",
+     "rect": [
+      176,
+      0,
+      51,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Insert",
+     "rect": [
+      227,
+      0,
+      62,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Table",
+     "rect": [
+      289,
+      0,
+      60,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Organise",
+     "rect": [
+      349,
+      0,
+      82,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Format",
+     "rect": [
+      431,
+      0,
+      70,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Arrange",
+     "rect": [
+      501,
+      0,
+      76,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "View",
+     "rect": [
+      577,
+      0,
+      57,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Window",
+     "rect": [
+      832,
+      0,
+      76,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Help",
+     "rect": [
+      908,
+      0,
+      55,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "button",
+     "name": "document actions",
+     "rect": [
+      771,
+      41,
+      12,
+      18
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "button",
+     "name": "this button also has an action to zoom the window",
+     "rect": [
+      46,
+      43,
+      16,
+      16
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "View",
+     "rect": [
+      2,
+      65,
+      52,
+      42
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Toggle sidebar",
+     "rect": [
+      5,
+      64,
+      46,
+      25
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Zoom",
+     "rect": [
+      54,
+      65,
+      70,
+      42
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "125%",
+     "rect": [
+      57,
+      64,
+      64,
+      24
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Add Category",
+     "rect": [
+      288,
+      65,
+      86,
+      42
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Pivot Table",
+     "rect": [
+      374,
+      65,
+      72,
+      42
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Insert",
+     "rect": [
+      609,
+      65,
+      52,
+      42
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "checkbox",
+     "name": "Table",
+     "rect": [
+      661,
+      65,
+      48,
+      42
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "checkbox",
+     "name": "Chart",
+     "rect": [
+      709,
+      65,
+      48,
+      42
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Text",
+     "rect": [
+      757,
+      65,
+      48,
+      42
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "checkbox",
+     "name": "Shape",
+     "rect": [
+      805,
+      65,
+      48,
+      42
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Media",
+     "rect": [
+      853,
+      65,
+      52,
+      42
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "photo",
+     "rect": [
+      856,
+      64,
+      46,
+      25
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Comment",
+     "rect": [
+      905,
+      65,
+      65,
+      42
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "button",
+     "name": "Share",
+     "rect": [
+      1134,
+      65,
+      52,
+      42
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "radio",
+     "name": "Format",
+     "rect": [
+      1352,
+      65,
+      57,
+      42
+     ],
+     "enabled": true,
+     "state": [
+      "selected"
+     ]
+    },
+    {
+     "kind": "radio",
+     "name": "Organise",
+     "rect": [
+      1409,
+      65,
+      56,
+      42
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "add",
+     "rect": [
+      -1,
+      106,
+      49,
+      29
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Back",
+     "rect": [
+      1198,
+      107,
+      25,
+      27
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "radio",
+     "name": "Table",
+     "rect": [
+      1199,
+      106,
+      70,
+      30
+     ],
+     "enabled": true,
+     "state": [
+      "selected"
+     ]
+    },
+    {
+     "kind": "button",
+     "name": "Forward",
+     "rect": [
+      1221,
+      107,
+      25,
+      27
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "radio",
+     "name": "Cell",
+     "rect": [
+      1269,
+      106,
+      67,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "radio",
+     "name": "Text",
+     "rect": [
+      1336,
+      106,
+      67,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "radio",
+     "name": "Arrange",
+     "rect": [
+      1403,
+      106,
+      71,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Back",
+     "rect": [
+      1199,
+      206,
+      25,
+      10
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Forward",
+     "rect": [
+      1446,
+      206,
+      25,
+      10
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "checkbox",
+     "name": "Title",
+     "rect": [
+      1219,
+      358,
+      51,
+      17
+     ],
+     "enabled": true,
+     "state": [
+      "checked"
+     ]
+    },
+    {
+     "kind": "checkbox",
+     "name": "Caption",
+     "rect": [
+      1219,
+      379,
+      70,
+      17
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "Choose the number of header columns, or freeze them.",
+     "rect": [
+      1215,
+      457,
+      68,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "Choose the number of header rows, or freeze them.",
+     "rect": [
+      1301,
+      457,
+      68,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "Choose the number of footer rows.",
+     "rect": [
+      1387,
+      457,
+      68,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "Set the number of rows.",
+     "rect": [
+      1373,
+      509,
+      66,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Number of rows",
+     "rect": [
+      1440,
+      509,
+      15,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "Set the number of columns.",
+     "rect": [
+      1373,
+      539,
+      66,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Number of columns",
+     "rect": [
+      1440,
+      539,
+      15,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Make all text in the table smaller.",
+     "rect": [
+      1386,
+      588,
+      36,
+      24
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Make all text in the table larger.",
+     "rect": [
+      1422,
+      588,
+      34,
+      24
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "Choose a line style.",
+     "rect": [
+      1215,
+      662,
+      86,
+      23
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "Set the line width.",
+     "rect": [
+      1387,
+      664,
+      52,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Set the line width.",
+     "rect": [
+      1440,
+      664,
+      15,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "checkbox",
+     "name": "Outline Table Title",
+     "rect": [
+      1215,
+      696,
+      129,
+      17
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "checkbox",
+     "name": "Show or hide horizontal gridlines in body columns.",
+     "rect": [
+      1215,
+      769,
+      48,
+      23
+     ],
+     "enabled": true,
+     "state": [
+      "checked"
+     ]
+    },
+    {
+     "kind": "checkbox",
+     "name": "Show or hide vertical gridlines in body rows.",
+     "rect": [
+      1263,
+      769,
+      47,
+      23
+     ],
+     "enabled": true,
+     "state": [
+      "checked"
+     ]
+    },
+    {
+     "kind": "checkbox",
+     "name": "Show or hide horizontal gridlines in header columns.",
+     "rect": [
+      1319,
+      770,
+      48,
+      22
+     ],
+     "enabled": true,
+     "state": [
+      "checked"
+     ]
+    },
+    {
+     "kind": "checkbox",
+     "name": "Show or hide vertical gridlines in header rows.",
+     "rect": [
+      1367,
+      770,
+      45,
+      22
+     ],
+     "enabled": true,
+     "state": [
+      "checked"
+     ]
+    },
+    {
+     "kind": "checkbox",
+     "name": "Show or hide vertical gridlines in footer rows.",
+     "rect": [
+      1412,
+      770,
+      47,
+      22
+     ],
+     "enabled": false,
+     "state": [
+      "checked"
+     ]
+    },
+    {
+     "kind": "checkbox",
+     "name": "Alternating Row Colour",
+     "rect": [
+      1215,
+      823,
+      157,
+      17
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Choose which functions to show.",
+     "rect": [
+      1149,
+      861,
+      45,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Back",
+     "rect": [
+      1152,
+      864,
+      25,
+      27
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "button",
+     "name": "Forward",
+     "rect": [
+      1175,
+      864,
+      25,
+      27
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "edit",
+     "name": "Set the height of the selected rows.",
+     "rect": [
+      1302,
+      897,
+      66,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Set the height of the selected rows.",
+     "rect": [
+      1369,
+      897,
+      15,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Fit",
+     "rect": [
+      1395,
+      897,
+      64,
+      22
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "edit",
+     "name": "Set the width of the selected columns.",
+     "rect": [
+      1302,
+      927,
+      66,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Set the width of the selected columns.",
+     "rect": [
+      1369,
+      927,
+      15,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Fit",
+     "rect": [
+      1395,
+      927,
+      64,
+      22
+     ],
+     "enabled": true
+    }
+   ]
+  ]
+ },
+ "shot": {
+  "w": 1280,
+  "h": 832
+ },
+ "monitors": [
+  {
+   "index": 0,
+   "x": 0,
+   "y": 0,
+   "w": 1470,
+   "h": 956,
+   "scale": 1.0,
+   "primary": true
+  }
+ ]
+}

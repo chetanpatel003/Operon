@@ -1,0 +1,1414 @@
+{
+ "format": 1,
+ "recorded_at": "2026-12-04T10:02:17",
+ "platform": "darwin",
+ "path": "guide_aside",
+ "monitor": {
+  "index": 0,
+  "x": 0,
+  "y": 0,
+  "w": 1470,
+  "h": 956,
+  "scale": 1.0,
+  "primary": true
+ },
+ "cursor": [
+  726,
+  465
+ ],
+ "window": {
+  "title": "Other window",
+  "process": "explorer.exe",
+  "app": "Finder",
+  "rect": [
+   275,
+   141,
+   920,
+   436
+  ],
+  "hwnd": 9829,
+  "pid": 775
+ },
+ "under": {
+  "title": "Appearance",
+  "process": "systemsettings.exe",
+  "app": "System Settings",
+  "rect": [
+   369,
+   46,
+   715,
+   839
+  ],
+  "hwnd": 8373,
+  "pid": 52864
+ },
+ "app_windows": [
+  {
+   "title": "Appearance",
+   "process": "systemsettings.exe",
+   "app": "System Settings",
+   "rect": [
+    369,
+    46,
+    715,
+    839
+   ],
+   "hwnd": 8373,
+   "pid": 52864
+  },
+  {
+   "title": "Other window",
+   "process": "explorer.exe",
+   "app": "Finder",
+   "rect": [
+    275,
+    141,
+    920,
+    436
+   ],
+   "hwnd": 9829,
+   "pid": 775
+  },
+  {
+   "title": "Other window",
+   "process": "explorer.exe",
+   "app": "Finder",
+   "rect": [
+    110,
+    73,
+    1004,
+    578
+   ],
+   "hwnd": 8632,
+   "pid": 775
+  }
+ ],
+ "popup_windows": [],
+ "elements": {
+  "8373": [
+   [
+    {
+     "kind": "menuitem",
+     "name": "Apple",
+     "rect": [
+      10,
+      0,
+      34,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "System Settings",
+     "rect": [
+      44,
+      0,
+      127,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Edit",
+     "rect": [
+      171,
+      0,
+      44,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "View",
+     "rect": [
+      215,
+      0,
+      50,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Window",
+     "rect": [
+      265,
+      0,
+      69,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Help",
+     "rect": [
+      334,
+      0,
+      48,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "button",
+     "name": "Back",
+     "rect": [
+      591,
+      52,
+      40,
+      40
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Forward",
+     "rect": [
+      631,
+      52,
+      40,
+      40
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      377,
+      98,
+      199,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Search",
+     "rect": [
+      379,
+      102,
+      25,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Light",
+     "rect": [
+      816,
+      108,
+      74,
+      70
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Dark",
+     "rect": [
+      898,
+      108,
+      74,
+      70
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Auto",
+     "rect": [
+      980,
+      108,
+      74,
+      70
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Multicolour",
+     "rect": [
+      828,
+      200,
+      18,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Blue",
+     "rect": [
+      854,
+      200,
+      18,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Purple",
+     "rect": [
+      880,
+      200,
+      18,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Pink",
+     "rect": [
+      906,
+      200,
+      18,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Red",
+     "rect": [
+      932,
+      200,
+      18,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Orange",
+     "rect": [
+      958,
+      200,
+      18,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Yellow",
+     "rect": [
+      984,
+      200,
+      18,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Green",
+     "rect": [
+      1010,
+      200,
+      18,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Graphite",
+     "rect": [
+      1036,
+      200,
+      18,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "",
+     "rect": [
+      908,
+      258,
+      146,
+      20
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "",
+     "rect": [
+      973,
+      295,
+      81,
+      20
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "radio",
+     "name": "Automatically based on mouse or trackpad",
+     "rect": [
+      615,
+      400,
+      278,
+      16
+     ],
+     "enabled": true,
+     "state": [
+      "selected",
+      "selected"
+     ]
+    },
+    {
+     "kind": "radio",
+     "name": "When scrolling",
+     "rect": [
+      615,
+      419,
+      109,
+      16
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "radio",
+     "name": "Always",
+     "rect": [
+      615,
+      438,
+      62,
+      16
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "radio",
+     "name": "Jump to the next page",
+     "rect": [
+      615,
+      495,
+      155,
+      16
+     ],
+     "enabled": true,
+     "state": [
+      "selected",
+      "selected"
+     ]
+    },
+    {
+     "kind": "radio",
+     "name": "Jump to the spot that’s clicked",
+     "rect": [
+      615,
+      514,
+      206,
+      16
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Help",
+     "rect": [
+      1044,
+      560,
+      20,
+      20
+     ],
+     "enabled": true
+    }
+   ]
+  ],
+  "9829": [
+   [
+    {
+     "kind": "menuitem",
+     "name": "Apple",
+     "rect": [
+      10,
+      0,
+      34,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Finder",
+     "rect": [
+      44,
+      0,
+      62,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "File",
+     "rect": [
+      106,
+      0,
+      42,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Edit",
+     "rect": [
+      148,
+      0,
+      44,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "View",
+     "rect": [
+      192,
+      0,
+      50,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Go",
+     "rect": [
+      242,
+      0,
+      38,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Window",
+     "rect": [
+      280,
+      0,
+      69,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Help",
+     "rect": [
+      349,
+      0,
+      48,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "button",
+     "name": "back",
+     "rect": [
+      433,
+      147,
+      40,
+      40
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "button",
+     "name": "forward",
+     "rect": [
+      473,
+      147,
+      40,
+      40
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "button",
+     "name": "Group",
+     "rect": [
+      928,
+      141,
+      60,
+      52
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Share",
+     "rect": [
+      988,
+      141,
+      37,
+      52
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "button",
+     "name": "Edit Tags",
+     "rect": [
+      1025,
+      141,
+      41,
+      52
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "button",
+     "name": "Action",
+     "rect": [
+      1066,
+      141,
+      58,
+      52
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "this button also has an action to zoom the window",
+     "rect": [
+      333,
+      159,
+      16,
+      16
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "icon view",
+     "rect": [
+      849,
+      152,
+      52,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Search",
+     "rect": [
+      1152,
+      152,
+      32,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Eject",
+     "rect": [
+      392,
+      509,
+      14,
+      11
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "button",
+     "name": "Eject",
+     "rect": [
+      392,
+      537,
+      14,
+      11
+     ],
+     "enabled": false
+    }
+   ]
+  ],
+  "8632": [
+   [
+    {
+     "kind": "menuitem",
+     "name": "Apple",
+     "rect": [
+      10,
+      0,
+      34,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Finder",
+     "rect": [
+      44,
+      0,
+      62,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "File",
+     "rect": [
+      106,
+      0,
+      42,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Edit",
+     "rect": [
+      148,
+      0,
+      44,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "View",
+     "rect": [
+      192,
+      0,
+      50,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Go",
+     "rect": [
+      242,
+      0,
+      38,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Window",
+     "rect": [
+      280,
+      0,
+      69,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Help",
+     "rect": [
+      349,
+      0,
+      48,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "button",
+     "name": "Group",
+     "rect": [
+      847,
+      73,
+      60,
+      52
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Share",
+     "rect": [
+      907,
+      73,
+      37,
+      52
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Add Tags",
+     "rect": [
+      944,
+      73,
+      41,
+      52
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Action",
+     "rect": [
+      985,
+      73,
+      58,
+      52
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "back",
+     "rect": [
+      268,
+      79,
+      40,
+      40
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "forward",
+     "rect": [
+      308,
+      79,
+      40,
+      40
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "radio",
+     "name": "icon view",
+     "rect": [
+      650,
+      79,
+      47,
+      40
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "radio",
+     "name": "list view",
+     "rect": [
+      697,
+      79,
+      41,
+      40
+     ],
+     "enabled": true,
+     "state": [
+      "selected"
+     ]
+    },
+    {
+     "kind": "radio",
+     "name": "column view",
+     "rect": [
+      738,
+      79,
+      41,
+      40
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "radio",
+     "name": "gallery view",
+     "rect": [
+      779,
+      79,
+      46,
+      40
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Search",
+     "rect": [
+      1070,
+      84,
+      32,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "this button also has an action to zoom the window",
+     "rect": [
+      168,
+      91,
+      16,
+      16
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      159,
+      354,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      179,
+      334,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      199,
+      323,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      219,
+      176,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      239,
+      282,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      259,
+      304,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      279,
+      284,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      299,
+      177,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      319,
+      182,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      339,
+      74,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      359,
+      199,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      379,
+      174,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      399,
+      154,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      419,
+      100,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Eject",
+     "rect": [
+      227,
+      441,
+      14,
+      11
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      439,
+      213,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      459,
+      316,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Eject",
+     "rect": [
+      227,
+      469,
+      14,
+      11
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      479,
+      114,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      499,
+      90,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      519,
+      285,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      539,
+      312,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      559,
+      416,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      579,
+      348,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      599,
+      90,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      619,
+      321,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      639,
+      266,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      659,
+      279,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      679,
+      279,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      699,
+      279,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      719,
+      279,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      739,
+      279,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      759,
+      279,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      779,
+      279,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      799,
+      279,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      819,
+      279,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      839,
+      279,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      859,
+      279,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      879,
+      279,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      899,
+      290,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      919,
+      290,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      308,
+      939,
+      290,
+      18
+     ],
+     "enabled": true
+    }
+   ]
+  ]
+ },
+ "shot": {
+  "w": 1280,
+  "h": 832
+ },
+ "monitors": [
+  {
+   "index": 0,
+   "x": 0,
+   "y": 0,
+   "w": 1470,
+   "h": 956,
+   "scale": 1.0,
+   "primary": true
+  }
+ ]
+}

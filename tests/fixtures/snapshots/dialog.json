@@ -1,0 +1,676 @@
+{
+ "format": 1,
+ "recorded_at": "2026-12-04T22:13:24",
+ "platform": "darwin",
+ "path": "look",
+ "monitor": {
+  "index": 0,
+  "x": 0,
+  "y": 0,
+  "w": 1470,
+  "h": 956,
+  "scale": 1.0,
+  "primary": true
+ },
+ "cursor": [
+  522,
+  459
+ ],
+ "window": {
+  "title": "Other window",
+  "process": "oculiz.app",
+  "app": "Oculiz",
+  "rect": null,
+  "hwnd": 0,
+  "pid": 68861
+ },
+ "under": {
+  "title": "Save",
+  "process": "textedit.app",
+  "app": "TextEdit",
+  "rect": [
+   224,
+   144,
+   430,
+   341
+  ],
+  "hwnd": 10148,
+  "pid": 60302
+ },
+ "app_windows": [
+  {
+   "title": "Save",
+   "process": "textedit.app",
+   "app": "TextEdit",
+   "rect": [
+    224,
+    144,
+    430,
+    341
+   ],
+   "hwnd": 10148,
+   "pid": 60302
+  },
+  {
+   "title": "Untitled",
+   "process": "textedit.app",
+   "app": "TextEdit",
+   "rect": [
+    146,
+    77,
+    586,
+    476
+   ],
+   "hwnd": 10142,
+   "pid": 60302
+  }
+ ],
+ "popup_windows": [],
+ "elements": {
+  "10148": [
+   [
+    {
+     "kind": "menuitem",
+     "name": "Apple",
+     "rect": [
+      10,
+      0,
+      34,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "TextEdit",
+     "rect": [
+      44,
+      0,
+      73,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "File",
+     "rect": [
+      117,
+      0,
+      42,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Edit",
+     "rect": [
+      159,
+      0,
+      44,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Format",
+     "rect": [
+      203,
+      0,
+      63,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "View",
+     "rect": [
+      266,
+      0,
+      50,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Window",
+     "rect": [
+      316,
+      0,
+      69,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Help",
+     "rect": [
+      385,
+      0,
+      48,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      347,
+      297,
+      237,
+      24
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "tag editor",
+     "rect": [
+      347,
+      329,
+      237,
+      24
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "",
+     "rect": [
+      347,
+      361,
+      237,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "Where:",
+     "rect": [
+      347,
+      402,
+      209,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "show more options",
+     "rect": [
+      562,
+      402,
+      22,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Delete",
+     "rect": [
+      243,
+      444,
+      74,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Cancel",
+     "rect": [
+      481,
+      444,
+      74,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Save",
+     "rect": [
+      561,
+      444,
+      74,
+      22
+     ],
+     "enabled": true
+    }
+   ]
+  ],
+  "10142": [
+   [
+    {
+     "kind": "menuitem",
+     "name": "Apple",
+     "rect": [
+      10,
+      0,
+      34,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "TextEdit",
+     "rect": [
+      44,
+      0,
+      73,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "File",
+     "rect": [
+      117,
+      0,
+      42,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Edit",
+     "rect": [
+      159,
+      0,
+      44,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Format",
+     "rect": [
+      203,
+      0,
+      63,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "View",
+     "rect": [
+      266,
+      0,
+      50,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Window",
+     "rect": [
+      316,
+      0,
+      69,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Help",
+     "rect": [
+      385,
+      0,
+      48,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "button",
+     "name": "Edited",
+     "rect": [
+      463,
+      81,
+      55,
+      18
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "combobox",
+     "name": "typeface",
+     "rect": [
+      153,
+      109,
+      100,
+      20
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "style",
+     "rect": [
+      258,
+      109,
+      100,
+      20
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "font size",
+     "rect": [
+      363,
+      109,
+      45,
+      20
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "button",
+     "name": "text colour",
+     "rect": [
+      415,
+      109,
+      22,
+      20
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "text background colour",
+     "rect": [
+      442,
+      109,
+      22,
+      20
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "checkbox",
+     "name": "bold",
+     "rect": [
+      471,
+      109,
+      22,
+      21
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "checkbox",
+     "name": "italic",
+     "rect": [
+      493,
+      109,
+      21,
+      21
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "checkbox",
+     "name": "underline",
+     "rect": [
+      514,
+      109,
+      21,
+      21
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "radio",
+     "name": "align left",
+     "rect": [
+      542,
+      109,
+      22,
+      21
+     ],
+     "enabled": true,
+     "state": [
+      "selected"
+     ]
+    },
+    {
+     "kind": "radio",
+     "name": "align centre",
+     "rect": [
+      564,
+      109,
+      21,
+      21
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "radio",
+     "name": "align right",
+     "rect": [
+      585,
+      109,
+      21,
+      21
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "radio",
+     "name": "fully justify",
+     "rect": [
+      606,
+      109,
+      21,
+      21
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "line spacing",
+     "rect": [
+      634,
+      109,
+      41,
+      20
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "list style",
+     "rect": [
+      680,
+      109,
+      41,
+      20
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      146,
+      165,
+      586,
+      388
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "",
+     "rect": [
+      347,
+      297,
+      237,
+      24
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "tag editor",
+     "rect": [
+      347,
+      329,
+      237,
+      24
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "",
+     "rect": [
+      347,
+      361,
+      237,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "Where:",
+     "rect": [
+      347,
+      402,
+      209,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "show more options",
+     "rect": [
+      562,
+      402,
+      22,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Delete",
+     "rect": [
+      243,
+      444,
+      74,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Cancel",
+     "rect": [
+      481,
+      444,
+      74,
+      22
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Save",
+     "rect": [
+      561,
+      444,
+      74,
+      22
+     ],
+     "enabled": true
+    }
+   ]
+  ]
+ },
+ "shot": {
+  "w": 1280,
+  "h": 832
+ },
+ "monitors": [
+  {
+   "index": 0,
+   "x": 0,
+   "y": 0,
+   "w": 1470,
+   "h": 956,
+   "scale": 1.0,
+   "primary": true
+  }
+ ]
+}

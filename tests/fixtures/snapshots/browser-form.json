@@ -1,0 +1,902 @@
+{
+ "format": 1,
+ "recorded_at": "2026-12-04T10:01:47",
+ "platform": "darwin",
+ "path": "guide_aside",
+ "monitor": {
+  "index": 0,
+  "x": 0,
+  "y": 0,
+  "w": 1470,
+  "h": 956,
+  "scale": 1.0,
+  "primary": true
+ },
+ "cursor": [
+  735,
+  496
+ ],
+ "window": {
+  "title": "Other window",
+  "process": "explorer.exe",
+  "app": "Finder",
+  "rect": null,
+  "hwnd": 0,
+  "pid": 775
+ },
+ "under": {
+  "title": "Oculiz test form",
+  "process": "safari.app",
+  "app": "Safari",
+  "rect": [
+   0,
+   36,
+   1470,
+   920
+  ],
+  "hwnd": 9851,
+  "pid": 59934
+ },
+ "app_windows": [
+  {
+   "title": "Safari",
+   "process": "safari.app",
+   "app": "Safari",
+   "rect": [
+    0,
+    36,
+    1470,
+    96
+   ],
+   "hwnd": 9852,
+   "pid": 59934
+  },
+  {
+   "title": "Oculiz test form",
+   "process": "safari.app",
+   "app": "Safari",
+   "rect": [
+    0,
+    36,
+    1470,
+    920
+   ],
+   "hwnd": 9851,
+   "pid": 59934
+  }
+ ],
+ "popup_windows": [],
+ "elements": {
+  "9852": [
+   [
+    {
+     "kind": "menuitem",
+     "name": "Apple",
+     "rect": [
+      10,
+      0,
+      34,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Safari",
+     "rect": [
+      44,
+      0,
+      59,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "File",
+     "rect": [
+      103,
+      0,
+      42,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Edit",
+     "rect": [
+      145,
+      0,
+      44,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "View",
+     "rect": [
+      189,
+      0,
+      50,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "History",
+     "rect": [
+      239,
+      0,
+      64,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Bookmarks",
+     "rect": [
+      303,
+      0,
+      88,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Window",
+     "rect": [
+      391,
+      0,
+      69,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Help",
+     "rect": [
+      460,
+      0,
+      48,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "button",
+     "name": "Share",
+     "rect": [
+      1349,
+      36,
+      37,
+      52
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "New Tab",
+     "rect": [
+      1386,
+      36,
+      36,
+      52
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Tab Overview",
+     "rect": [
+      1422,
+      36,
+      40,
+      52
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "show sidebar",
+     "rect": [
+      13,
+      47,
+      36,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Tab Group picker",
+     "rect": [
+      46,
+      47,
+      22,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Go back",
+     "rect": [
+      70,
+      42,
+      40,
+      40
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "button",
+     "name": "Go forward",
+     "rect": [
+      110,
+      42,
+      39,
+      40
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "button",
+     "name": "Page Menu",
+     "rect": [
+      436,
+      51,
+      30,
+      23
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Add page to Reading List",
+     "rect": [
+      458,
+      50,
+      24,
+      24
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "edit",
+     "name": "smart search field",
+     "rect": [
+      460,
+      54,
+      543,
+      28
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Reload this page",
+     "rect": [
+      1008,
+      52,
+      24,
+      23
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "new tab",
+     "rect": [
+      1389,
+      47,
+      30,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "add",
+     "rect": [
+      1389,
+      47,
+      30,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "tab",
+     "name": "Agent Chat",
+     "rect": [
+      -1,
+      88,
+      736,
+      28
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "tab",
+     "name": "Oculiz test form",
+     "rect": [
+      734,
+      88,
+      737,
+      28
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "close tab",
+     "rect": [
+      3,
+      94,
+      18,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "close tab",
+     "rect": [
+      738,
+      94,
+      18,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Close the \"make Safari your default browser\" banner",
+     "rect": [
+      17,
+      146,
+      20,
+      20
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Make Safari Default",
+     "rect": [
+      1315,
+      144,
+      141,
+      24
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "Full name",
+     "rect": [
+      40,
+      317,
+      436,
+      35
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "Email",
+     "rect": [
+      40,
+      387,
+      436,
+      35
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "Phone",
+     "rect": [
+      40,
+      457,
+      436,
+      35
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "T-shirt size",
+     "rect": [
+      37,
+      527,
+      426,
+      22
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "checkbox",
+     "name": "Send me updates",
+     "rect": [
+      40,
+      562,
+      420,
+      21
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Submit",
+     "rect": [
+      40,
+      604,
+      91,
+      35
+     ],
+     "enabled": true
+    }
+   ]
+  ],
+  "9851": [
+   [
+    {
+     "kind": "menuitem",
+     "name": "Apple",
+     "rect": [
+      10,
+      0,
+      34,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Safari",
+     "rect": [
+      44,
+      0,
+      59,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "File",
+     "rect": [
+      103,
+      0,
+      42,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Edit",
+     "rect": [
+      145,
+      0,
+      44,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "View",
+     "rect": [
+      189,
+      0,
+      50,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "History",
+     "rect": [
+      239,
+      0,
+      64,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Bookmarks",
+     "rect": [
+      303,
+      0,
+      88,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Window",
+     "rect": [
+      391,
+      0,
+      69,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "menuitem",
+     "name": "Help",
+     "rect": [
+      460,
+      0,
+      48,
+      36
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "button",
+     "name": "Share",
+     "rect": [
+      1349,
+      36,
+      37,
+      52
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "New Tab",
+     "rect": [
+      1386,
+      36,
+      36,
+      52
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Tab Overview",
+     "rect": [
+      1422,
+      36,
+      40,
+      52
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "show sidebar",
+     "rect": [
+      13,
+      47,
+      36,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Tab Group picker",
+     "rect": [
+      46,
+      47,
+      22,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Go back",
+     "rect": [
+      70,
+      42,
+      40,
+      40
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "button",
+     "name": "Go forward",
+     "rect": [
+      110,
+      42,
+      39,
+      40
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "button",
+     "name": "Page Menu",
+     "rect": [
+      436,
+      51,
+      30,
+      23
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Add page to Reading List",
+     "rect": [
+      458,
+      50,
+      24,
+      24
+     ],
+     "enabled": false
+    },
+    {
+     "kind": "edit",
+     "name": "smart search field",
+     "rect": [
+      460,
+      54,
+      543,
+      28
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Reload this page",
+     "rect": [
+      1008,
+      52,
+      24,
+      23
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "new tab",
+     "rect": [
+      1389,
+      47,
+      30,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "add",
+     "rect": [
+      1389,
+      47,
+      30,
+      30
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "tab",
+     "name": "Agent Chat",
+     "rect": [
+      -1,
+      88,
+      736,
+      28
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "tab",
+     "name": "Oculiz test form",
+     "rect": [
+      734,
+      88,
+      737,
+      28
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "close tab",
+     "rect": [
+      3,
+      94,
+      18,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "close tab",
+     "rect": [
+      738,
+      94,
+      18,
+      18
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Close the \"make Safari your default browser\" banner",
+     "rect": [
+      17,
+      146,
+      20,
+      20
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Make Safari Default",
+     "rect": [
+      1315,
+      144,
+      141,
+      24
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "Full name",
+     "rect": [
+      40,
+      317,
+      436,
+      35
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "Email",
+     "rect": [
+      40,
+      387,
+      436,
+      35
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "edit",
+     "name": "Phone",
+     "rect": [
+      40,
+      457,
+      436,
+      35
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "combobox",
+     "name": "T-shirt size",
+     "rect": [
+      37,
+      527,
+      426,
+      22
+     ],
+     "enabled": true,
+     "state": [
+      "closed"
+     ]
+    },
+    {
+     "kind": "checkbox",
+     "name": "Send me updates",
+     "rect": [
+      40,
+      562,
+      420,
+      21
+     ],
+     "enabled": true
+    },
+    {
+     "kind": "button",
+     "name": "Submit",
+     "rect": [
+      40,
+      604,
+      91,
+      35
+     ],
+     "enabled": true
+    }
+   ]
+  ]
+ },
+ "shot": {
+  "w": 1280,
+  "h": 832
+ },
+ "monitors": [
+  {
+   "index": 0,
+   "x": 0,
+   "y": 0,
+   "w": 1470,
+   "h": 956,
+   "scale": 1.0,
+   "primary": true
+  }
+ ]
+}

@@ -1,0 +1,8 @@
+To switch to dark mode, go to the Appearance settings. 
+The current appearance is set to Light. 
+You can choose Dark for a dark theme. 
+This changes the overall look of your Mac.
+
+step(1, 1)
+say("Click Dark to switch to dark mode.")
+target(#12, "Dark")
