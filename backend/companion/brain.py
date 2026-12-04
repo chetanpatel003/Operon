@@ -48,8 +48,14 @@ _strikes: dict[tuple[str, str], int] = {}  # hangs in a row: each one waits long
 _cooldown_loaded = False
 
 # A model that hasn't said a word after this long is treated as stuck.
-FIRST_TOKEN_TIMEOUT_S = 6  # a healthy model starts within 1-4 s; past this it is overloaded
+FIRST_TOKEN_TIMEOUT_S = 6  # no screenshot: a healthy model starts within 1-4 s
+# With a screenshot. TEMPORARY (F20): a measuring window, long enough to record
+# Gemini's real time to first token on screen turns (the trace's
+# first_token_ms). After about 20 Gemini screen turns, set it to their
+# 95th percentile x 1.5, rounded up to a whole second.
+SCREEN_FIRST_TOKEN_TIMEOUT_S = 20
 GAP_TIMEOUT_S = 20
+TIMEOUT_COOLDOWN_CAP_S = 30 * 60  # a model that hung is skipped at most this long (quota/daily skips aren't capped)
 
 
 def _cooldown_file():
@@ -97,9 +103,24 @@ def _usable(tool: str, model: str) -> bool:
     return _cooldown.get((tool, model), 0) <= time.time()
 
 
-def note_busy(tool: str, model: str, e: Exception) -> None:
+def _busy_reason(low: str) -> str:
+    if "took too long" in low:
+        return "timeout"
+    if "per day" in low or "perday" in low or "daily" in low:
+        return "daily"
+    if "quota" in low or "resource_exhausted" in low:
+        return "quota"
+    if any(k in low for k in ("429", "rate limit", "rate-limit", "too many requests")):
+        return "rate_limit"
+    if any(k in low for k in ("503", "overloaded", "unavailable", "high demand")):
+        return "overloaded"
+    return "busy"
+
+
+def note_busy(tool: str, model: str, e: Exception) -> dict:
     """Remember a refusal: out of today's quota -> until it resets; rate
-    limited -> a minute; overloaded -> 20 s."""
+    limited -> a minute; overloaded -> 20 s. Returns what was decided
+    ({tool, model, seconds, reason, strikes}) for the turn's trace."""
     text = f"{getattr(e, 'detail', '') or ''} {e}"
     low = text.lower()
     wait = 20.0
@@ -121,14 +142,16 @@ def note_busy(tool: str, model: str, e: Exception) -> None:
         _strikes[(tool, model)] = n
         wait = max(wait, (120.0, 600.0, 1800.0)[min(n, 3) - 1])
     if "took too long" in low:
-        # Hung without a word. Once: skip it 10 minutes; again: 30 min,
-        # 90 min, then up to 6 hours, so one slow AI can't keep making
-        # every question wait.
+        # Hung without a word. Once: skip it 10 minutes; again and after: 30
+        # minutes (F20: a slow morning mustn't lock a model out for hours).
         n = _strikes.get((tool, model), 0) + 1
         _strikes[(tool, model)] = n
-        wait = max(wait, min(600.0 * (3 ** (n - 1)), 6 * 3600.0))
-    _cooldown[(tool, model)] = time.time() + min(wait, 24 * 3600)
+        wait = max(wait, min(600.0 * (3 ** (n - 1)), float(TIMEOUT_COOLDOWN_CAP_S)))
+    wait = min(wait, 24 * 3600.0)
+    _cooldown[(tool, model)] = time.time() + wait
     _save_cooldown()
+    return {"tool": tool, "model": model, "seconds": round(wait), "reason": _busy_reason(low),
+            "strikes": _strikes.get((tool, model), 0)}
 
 
 def note_ok(tool: str, model: str) -> None:
@@ -140,6 +163,36 @@ def note_ok(tool: str, model: str) -> None:
 
 class NoModel(RuntimeError):
     pass
+
+
+NO_AI = "Connect an AI in Oculiz first — open Oculiz, then Settings → Connect AI."
+SIGNED_OUT = "You're signed out of Oculiz, so Oculiz AI can't answer. Sign in again in Oculiz, under Settings."
+
+
+def no_model_message() -> str:
+    """Why no AI can answer, in the user's words: signed out of Oculiz, or nothing connected."""
+    try:
+        from .. import oculiz_account
+
+        if not oculiz_account.signed_in():
+            return SIGNED_OUT
+    except Exception:
+        pass
+    return NO_AI
+
+
+class NoScreenModel(NoModel):
+    """The only connected AI is a local Ollama model, and the request needs the screen."""
+
+
+# Ollama answers Query turns only (no screen): Look and Guide never route to it.
+# Query asks it for this context window; Ollama's own default is 4,096 below
+# 24 GiB VRAM (docs.ollama.com/context-length), too small for a turn.
+LOCAL_ONLY = ("ollama",)
+OLLAMA_QUERY_NUM_CTX = 8192
+SCREEN_NEEDS_A_REAL_AI = ("Screen questions need Oculiz AI or your own AI key. Ollama on this computer answers "
+                          "questions that don't need the screen. You can connect one in Oculiz, under Settings, "
+                          "Connect AI.")
 
 
 async def _model_for(tool: str) -> str | None:
@@ -168,7 +221,7 @@ async def _model_for(tool: str) -> str | None:
     return None
 
 
-async def pick() -> tuple[str, str]:
+async def pick(skip: tuple[str, ...] = ()) -> tuple[str, str]:
     """(tool, model) for the next turn when nothing was chosen: Oculiz AI
     first (fastest for everyday questions), then the user's own AIs.
     Raises NoModel when nothing that can see the screen is connected."""
@@ -191,11 +244,13 @@ async def pick() -> tuple[str, str]:
     except Exception:
         pass
     for tool in order:
-        if tool not in connected:
+        if tool not in connected or tool in skip:
             continue
         model = await _model_for(tool)
         if model:
             return tool, model
+    if skip and any(t in connected for t in skip):
+        raise NoScreenModel(SCREEN_NEEDS_A_REAL_AI)
     raise NoModel("No AI that can see your screen is connected yet.")
 
 
@@ -248,6 +303,26 @@ async def resolve(choice: str) -> tuple[str, str]:
             if model:
                 return choice, model
     return await pick()
+
+
+async def resolve_screen(choice: str) -> tuple[str, str]:
+    """Like resolve(), for a request that sends the screen: never a local
+    Ollama model. Raises NoScreenModel when Ollama is all there is."""
+    if os.environ.get("OCULIZ_FAKE_BRAIN") == "1":
+        return "fake", "scripted-test-model"
+    choice = (choice or "auto").strip()
+    if choice not in ("", "auto", "best") and choice not in LOCAL_ONLY:
+        tool, model = await resolve(choice)
+        if tool not in LOCAL_ONLY:
+            return tool, model
+    if choice == "best":
+        connected = await registry.connected_tools()
+        for tool in BEST_ORDER:
+            if tool in connected and tool not in LOCAL_ONLY:
+                model = await _model_for(tool)
+                if model:
+                    return tool, model
+    return await pick(skip=LOCAL_ONLY)
 
 
 async def choices() -> list[dict]:
@@ -345,14 +420,20 @@ async def stream(tool: str, model: str, system: str, messages: list[dict], image
             yield chunk
         return
     client = get_client(tool)
-    # Never hang: give up if the model goes quiet (first words within 12 s,
-    # then no gap longer than 20 s) and move on to the next AI.
+    # Never hang: give up if the model goes quiet (first words within
+    # FIRST_TOKEN_TIMEOUT_S, or SCREEN_FIRST_TOKEN_TIMEOUT_S with a
+    # screenshot; then no gap longer than GAP_TIMEOUT_S) and move on to the next AI.
     images = [image_b64] if image_b64 else None  # no screenshot unless the question needed one
-    agen = client.complete(model=model, messages=messages, system=system, images_b64=images).__aiter__()
+    first_limit = SCREEN_FIRST_TOKEN_TIMEOUT_S if image_b64 else FIRST_TOKEN_TIMEOUT_S
+    if meter is not None:
+        meter["first_token_limit_s"] = first_limit
+    t0 = time.perf_counter()
+    extra = {"options": {"num_ctx": OLLAMA_QUERY_NUM_CTX}} if tool == "ollama" else {}  # Query only: see LOCAL_ONLY
+    agen = client.complete(model=model, messages=messages, system=system, images_b64=images, **extra).__aiter__()
     first = True
     while True:
         try:
-            chunk = await asyncio.wait_for(agen.__anext__(), timeout=FIRST_TOKEN_TIMEOUT_S if first else GAP_TIMEOUT_S)
+            chunk = await asyncio.wait_for(agen.__anext__(), timeout=first_limit if first else GAP_TIMEOUT_S)
         except StopAsyncIteration:
             _meter_from(client, meter)
             return
@@ -361,18 +442,25 @@ async def stream(tool: str, model: str, system: str, messages: list[dict], image
                 await agen.aclose()
             except Exception:
                 pass
-            raise ModelTimeout(f"{tool} took too long to answer (503 timeout).") from None
+            raise ModelTimeout(f"{tool} took too long to answer (503 timeout).",
+                               first_token=first, waited_s=first_limit if first else GAP_TIMEOUT_S) from None
         if first and tool == "oculiz_ai":
             global LAST_ANSWERED_BY
             LAST_ANSWERED_BY = getattr(client, "answered_by", "") or ""
         if first:
             _meter_from(client, meter)  # headers are known once it starts; usage comes at the end
+            if meter is not None:
+                meter["first_token_ms"] = round((time.perf_counter() - t0) * 1000)
         first = False
         yield chunk
 
 
 class ModelTimeout(RuntimeError):
-    pass
+    """No first token in time (first_token=True), or too long a gap after it."""
+
+    def __init__(self, msg: str, *, first_token: bool = True, waited_s: float = 0.0):
+        super().__init__(msg)
+        self.first_token, self.waited_s = first_token, waited_s
 
 
 async def _fake_stream(messages: list[dict]) -> AsyncIterator[str]:

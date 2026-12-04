@@ -43,6 +43,7 @@ PROFILE_OF = {
     "guide_continue": "guide",
     "guide_aside": "guide",
     "skill": "guide",
+    "do_it": "guide",
     "present": "look",
     "look_now": "query",
     "model_switch": "none",
@@ -154,8 +155,13 @@ class Trace:
             "speak_ms": None,    # first spoken line -> speech finished
             "timings": {},
             "attempts": [],
+            "cooldowns": [],  # each model put aside this turn: tool, model, seconds, reason, strikes
+            "first_token_ms": None,       # the answering call: request -> first token
+            "first_token_limit_s": None,  # the first-token timeout it had (screen turns get longer)
             "steps": [],
             "dropped_lines": 0,
+            "router": None,   # the router's choice: stage, profile, capture, rule (and stage2 on a need_screen re-look)
+            "context": None,  # tokens per prompt section (context.py), image, total, ceiling, what was trimmed
             "outcome": "",
         }
         self._line_steps: dict[str, dict] = {}
@@ -167,12 +173,42 @@ class Trace:
     def set_model(self, tool: str, model: str) -> None:
         self.rec["tool"], self.rec["model"] = tool or "", model or ""
 
-    def attempt_failed(self, tool: str, model: str, error: str) -> None:
-        self.rec["attempts"].append({"tool": tool, "model": model, "error": (error or "")[:120]})
+    def router(self, *, stage: int, profile: str, capture: bool, rule: str, capture_rule: str = "",
+               routed: str = "") -> None:
+        """The router's choice. Stage 1: word rules (and today's shortcuts).
+        Stage 2: the model asked to see the screen (need_screen), so the
+        request is asked again with a look."""
+        choice = {"profile": profile, "capture": bool(capture), "rule": rule}
+        if capture_rule:
+            choice["capture_rule"] = capture_rule
+        if routed:
+            choice["routed"] = routed  # ask:new_task answered yes: the rule that routed the new request
+        if stage == 1:
+            self.rec["router"] = {"stage": 1, **choice, **({"stage2": self.rec["router"]["stage2"]}
+                                                          if (self.rec.get("router") or {}).get("stage2") else {})}
+        else:
+            self.rec["router"] = {**(self.rec.get("router") or {}), "stage2": choice}
+
+    def context(self, sizes: dict) -> None:
+        """Each prompt section's size in tokens (estimated), as the context builder built it."""
+        self.rec["context"] = dict(sizes)
+
+    def attempt_failed(self, tool: str, model: str, error: str, waited_s: float | None = None) -> None:
+        a = {"tool": tool, "model": model, "error": (error or "")[:120]}
+        if waited_s:
+            a["waited_ms"] = round(waited_s * 1000)  # a timeout: no first token in this long
+        self.rec["attempts"].append(a)
+
+    def cooldown(self, info: dict | None) -> None:
+        """A model put aside after it was busy (brain.note_busy's decision)."""
+        if info:
+            self.rec["cooldowns"].append({k: info.get(k) for k in ("tool", "model", "seconds", "reason", "strikes")})
 
     def step(self, cmd: str, args: dict | None = None, result: str = "", control: dict | None = None,
-             line: str = "") -> dict:
+             line: str = "", tier: str = "") -> dict:
         s: dict = {"cmd": cmd, "args": redact_args(cmd, args or {}), "result": result}
+        if tier:
+            s["tier"] = tier  # an action's permission tier (act.py)
         if control is not None:
             s["control"] = {"id": control.get("id"), "role": control.get("kind") or control.get("role") or ""}
         self.rec["steps"].append(s)
@@ -207,6 +243,9 @@ class Trace:
         meter = meter or {}
         if meter.get("answered_by"):
             r["answered_by"] = meter["answered_by"]
+        if meter.get("first_token_ms") is not None:
+            r["first_token_ms"] = meter["first_token_ms"]
+            r["first_token_limit_s"] = meter.get("first_token_limit_s")
         usage = meter.get("usage")
         if usage:
             r["tokens"] = {"input": int(usage.get("input", 0)), "output": int(usage.get("output", 0))}

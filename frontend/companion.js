@@ -561,7 +561,9 @@
   function showGuide(text, manual) {
     els.guideText.textContent = text;
     els.guideDone.classList.toggle("hidden", !manual);
-    els.guideDoit.classList.toggle("hidden", !!manual || !(guide && guide.kind === "target" && guide.screen));
+    // A step handed to the user (F24) ends the walkthrough: Done just closes it.
+    els.guideDone.textContent = guide && guide.handoff ? "Done" : "Done, next";
+    els.guideDoit.classList.toggle("hidden", !!manual || !(guide && guide.kind === "target" && guide.screen && !guide.noDoit));
     els.guidebar.classList.remove("hidden");
     placeGuide();
     updateRegions();
@@ -810,7 +812,9 @@
         break;
       }
       case "wait_user":
-        guide = { kind: "manual", rect: null, label: ev.label, shot: t.shot };
+        // ev.handoff: the same step came back twice after a click; it's the user's now and the
+        // walkthrough is over (F24, F26): Done and Stop just close it.
+        guide = { kind: "manual", rect: null, label: ev.label, shot: t.shot, handoff: !!ev.handoff };
         lastStepText = `${t.step ? "Step " + t.step.n + " · " : ""}${ev.label || "Do this step"}`;
         break;
       case "next":
@@ -822,6 +826,22 @@
       case "look_now":
         // The AI needs the screen for this question: ask it again, with a screenshot.
         t.lookNow = ev.question || "";
+        break;
+      case "input":
+        runInput(t, ev);
+        break;
+      case "input_unsure":
+        // The click wasn't confirmed: the user decides; no automatic retry.
+        if (skillRun) skillRun.auto = false;
+        // The same step again. A target that isn't on a real control can't be
+        // clicked for them (F23): keep it for the user's own click, no Do it for me.
+        if (doitGuide) guide = ev.status === "not_snapped" ? { ...doitGuide, noDoit: true } : doitGuide;
+        break;
+      case "guide_end":
+        // The backend ended the walkthrough (F26): left idle, or replaced by a new request.
+        guide = null;
+        skillRun = null;
+        hidePlan();
         break;
       case "guide_done":
         t.guideDone = true;
@@ -988,17 +1008,46 @@
     runTurn({ continue_guide: true, clicked }, { status: phrase(clicked && clicked.on_target ? "next" : "retry") });
   }
 
-  els.guideDone.addEventListener("click", (e) => { e.stopPropagation(); continueGuide(null); });
-  els.guideDoit.addEventListener("click", async (e) => {
+  els.guideDone.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (guide && guide.handoff) { endGuideLocally(); return; } // the walkthrough already ended
+    continueGuide(null);
+  });
+  function endGuideLocally() {
+    guide = null;
+    skillRun = null;
+    clearInk();
+    hideGuide();
+    hidePlan();
+    recomputeBusy();
+  }
+  let doitGuide = null; // the step "Do it for me" was pressed on (restored if the click isn't confirmed)
+  els.guideDoit.addEventListener("click", (e) => {
     e.stopPropagation();
     if (!guide || !guide.screen) return;
-    const [x, y, w, h] = guide.screen;
-    const cx = Math.round(x + w / 2), cy = Math.round(y + h / 2);
+    doitGuide = guide;
+    // "Do it for me": the backend decides (act()) and asks for the click with an
+    // "input" event on this turn's stream; see runInput.
     els.guidebar.classList.add("hidden");
     clearInk(true);
-    await invoke("companion_click", { x: cx, y: cy });
-    continueGuide({ x: cx, y: cy });
+    hideGuide();
+    runTurn({ continue_guide: true, do_it: true }, { status: phrase("next") });
   });
+
+  /** The backend asked for input ("Do it for me"): do it once, then report.
+   * Never after Esc or Stop (the turn is gone), and never repeated here. */
+  async function runInput(t, ev) {
+    if (turn !== t || t.ended) return;
+    let status = "ok", error = "";
+    try {
+      if (ev.action === "click") await invoke("companion_click", { x: Math.round(ev.x), y: Math.round(ev.y) });
+      else status = "failed";
+    } catch (e) {
+      status = "failed";
+      error = String((e && e.message) || e).slice(0, 200);
+    }
+    postJSON("/api/companion/input_result", { id: ev.id, status, error });
+  }
   els.bubble.querySelector(".bx").addEventListener("click", (e) => { e.stopPropagation(); clearAnswer(); });
   els.bubble.addEventListener("dblclick", (e) => {
     if (e.target.closest("button")) return;

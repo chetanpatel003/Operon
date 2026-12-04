@@ -1,0 +1,109 @@
+"""The router: one lead profile per request, and whether the screen is
+captured (docs/companion-architecture.md, section 3).
+
+Pure functions over a Request: no OS calls, no disk, no model. The rules,
+in order, are in router_rules.py. Stage 2 (the Query model's need_screen)
+happens in the loop's check step.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, replace
+
+from . import router_rules as rules
+
+
+@dataclass(frozen=True)
+class Request:
+    text: str = ""
+    voice: bool = False
+    present: bool = False
+    look: bool = False             # the user pressed "Look at my screen"
+    continue_guide: bool = False   # the overlay's turn after the user's click
+    skill_start: bool = False      # a taught skill starts now
+    skill: bool = False            # a taught skill is being replayed
+    skill_finished: bool = False   # ... and has no steps left
+    guide_active: bool = False     # a walkthrough is under way
+    pending_look: str = ""         # the question asked before "Do you mean your screen?"
+    guide_goal: str = ""           # what the walkthrough under way is for
+    pending_new_task: str = ""     # the request asked about with "Stop that and ... instead?" (F26)
+    has_history: bool = False
+    since_look_s: float = math.inf
+
+
+@dataclass(frozen=True)
+class Shortcut:
+    name: str      # model_switch, bye, teach, skill
+    value: object  # what the rule's test returned (e.g. model_command's (choice, rest))
+
+
+@dataclass(frozen=True)
+class Route:
+    profile: str           # query, look, guide, or "none" when asking
+    capture: bool
+    rule: str              # why this profile
+    capture_rule: str      # why it captures (or "none")
+    text: str              # the request to answer (a "yes" becomes the question it answered)
+    ask: str = ""          # the one short question to ask instead, when unclear
+    ends_guide: bool = False  # the walkthrough under way ends first (a "yes" to a new task, F26)
+    routed: str = ""          # ask:new_task answered yes: the rule that routed the new request
+
+
+def shortcut(req: Request, after: str = "") -> Shortcut | None:
+    """The first shortcut that applies. `after`: only those after that one
+    (a model switch's remaining words are checked against the rest)."""
+    names = [n for n, _ in rules.SHORTCUTS]
+    start = names.index(after) + 1 if after in names else 0
+    for name, test in rules.SHORTCUTS[start:]:
+        v = test(req)
+        if v:
+            return Shortcut(name, v)
+    return None
+
+
+def route(req: Request) -> Route:
+    # F26: the answer to "Stop that and <new request> instead?"
+    if req.pending_new_task:
+        answer = rules.new_task_answer(req.text)
+        if answer == "yes":  # end the walkthrough; the new request is routed fresh
+            fresh = route(replace(req, text=req.pending_new_task, pending_new_task="", guide_active=False,
+                                  guide_goal=""))
+            if fresh.ask:
+                return replace(fresh, ends_guide=True)
+            return replace(fresh, rule="ask:new_task", routed=fresh.rule, ends_guide=True)
+        if answer == "no":  # carry on with the walkthrough: the same step again
+            return Route(profile="guide", capture=True, rule="ask:new_task:no", capture_rule="guide_active",
+                         text=rules.CARRY_ON)
+        req = replace(req, pending_new_task="")  # neither: these words are the request
+    # F26: during a walkthrough, an aside stays in it; a new task (or unclear words) asks first.
+    if req.guide_active and req.text and not req.continue_guide and not req.present and not req.skill_start:
+        kind, why = rules.walkthrough_request(req.text)
+        if kind != "aside":
+            return Route(profile="none", capture=False, rule="ask:new_task", capture_rule=why, text=req.text,
+                         ask=rules.new_task_question(req.guide_goal, req.text))
+    text = req.text
+    capture_rule = "none"
+    if not any(test(req) for _, test in rules.NO_CAPTURE):
+        for name, test in rules.CAPTURE:
+            if test(req):
+                capture_rule = name
+                break
+    else:
+        capture_rule = "none:" + next(n for n, t in rules.NO_CAPTURE if t(req))
+    capture = not capture_rule.startswith("none")
+    if capture_rule == "yes_to_look":
+        text = req.pending_look  # "yes, take a look" answers the earlier question
+    skill = req.skill or req.skill_start
+    if not capture and not skill:
+        for name, test, question in rules.ASK:
+            if test(req):
+                return Route(profile="none", capture=False, rule=name, capture_rule=capture_rule, text=text,
+                             ask=question)
+        return Route(profile="query", capture=False, rule="no_screen_rule", capture_rule=capture_rule, text=text)
+    never = next((n for n, t in rules.GUIDE_NEVER if t(req)), None)
+    guide = None if never else next((n for n, t in rules.GUIDE_RULES if t(replace(req, text=text))), None)
+    if guide:
+        return Route(profile="guide", capture=capture, rule=guide, capture_rule=capture_rule, text=text)
+    return Route(profile="look", capture=capture, rule=never or "screen_question", capture_rule=capture_rule,
+                 text=text)

@@ -8,6 +8,13 @@ phase moves a function, update its row here.
 Snapshot taken on branch `companion/p1-loop` at commit `4f5c9f2`; phase 0
 (branch `companion/p0-trace`) added `trace.py` and `snapshot.py`.
 
+**Updated for phase 1** (one agent loop, branch `companion/p1-loop`): the
+turn now runs through `loop.py` with profiles (`profiles.py`), a router
+(`router.py` + `router_rules.py`), one door for actions (`act.py`) and one
+context builder (`context.py`, ceilings in `context_windows.py`). Sections 1
+and 2 describe the code as it is after phase 1; section 6 lists what phase 1
+moved, and what is still to move.
+
 ## Contents
 
 1. [How a turn flows today](#1-how-a-turn-flows-today)
@@ -15,6 +22,7 @@ Snapshot taken on branch `companion/p1-loop` at commit `4f5c9f2`; phase 0
 3. [Where today's code already does what the design describes](#3-where-todays-code-already-does-what-the-design-describes)
 4. [Where it conflicts with the design](#4-where-it-conflicts-with-the-design)
 5. [OS calls made outside a platform module](#5-os-calls-made-outside-a-platform-module)
+6. [What phase 1 moved](#6-what-phase-1-moved)
 
 ---
 
@@ -26,22 +34,25 @@ Rust shell (companion.rs / companion_mac.rs)
                                               │
 frontend/companion.js  beginTalk / openTypeBox / onWake ─▶ runTurn()
                                               │  POST /api/companion/turn (SSE)
-backend/companion/routes.py  turn() ─▶ session.run_turn()
-  produce():
+backend/companion/routes.py  turn() ─▶ session.handle(TurnInput)
+  session._request():
     prepare()                window + monitor + cursor (displays.*)
-    transcribe()             faster-whisper, if voice
-    intent.*                 model switch / bye / teach / skill / retry
-    decide "see"             intent.needs_screen, follow-up, guide, look flag
-    capture.capture() + _raw_controls() (uia.* → ax.* on macOS)
-    brain.resolve()          which tool + model
-    prompt.context_block()   per-turn facts + CONTROLS list → user message
-    brain.stream()           model answers in the script protocol
-    script.ScriptParser      say / ring / target / plan / step / handoff …
-    handle()                 events to the overlay; Guide state; handoff to jobs
-    speech.LineSpeaker       voice, line_start/line_end timing
+    _hear()                  typed text, or transcribe() after the talk key; "try again"
+    _shortcuts()             router.shortcut(): model switch / bye / teach / "run my … skill"
+    loop.do_it_for_me()      "Do it for me": act(click) ─▶ "input" event ─▶ overlay clicks
+                             ─▶ POST /api/companion/input_result; unconfirmed ─▶ stop and ask
+    loop.advance_skill()     where a replayed skill stands
+    router.route()           lead profile (query / look / guide) + capture, or one short question
+    loop.run_loop(profile):
+      observe                capture.capture() + _raw_controls() via the host (Look, Guide only)
+      decide                 brain.resolve() ─▶ context.build() ─▶ brain.stream()
+                             ─▶ script.ScriptParser ─▶ loop.Output.handle():
+                                speech + marks stream to the overlay;
+                                copy / open_url / handoff ─▶ act.act() (at most one per decide)
+      check                  need_screen ─▶ look_now (router stage 2), or finish:
+                             speak, history, Activity log, snapshot
   ─▶ SSE events ─▶ companion.js onEvent() draws marks, speaks, waits for click
-  user clicks target ─▶ continueGuide() ─▶ next run_turn(continue_guide=True)
-  "Do it for me" ─▶ invoke("companion_click") (Rust click_at) ─▶ continueGuide()
+  user clicks target ─▶ continueGuide() ─▶ next turn (continue_guide=True)
 ```
 
 Model calls go to whichever AI the user connected (`backend/clients/`). The
@@ -55,18 +66,25 @@ when a screenshot is attached.
 Each entry lists: what it does, its main functions, what calls it, and
 **what it becomes** in the new design.
 
-### `backend/companion/session.py`: one companion turn
+### `backend/companion/session.py`: the request, the host and the state
 
-What it does: runs a turn end to end as an async stream of events for the
-overlay. It owns the module-level state `STATE` (`CompanionState`): chat
-history (last 6 turns, cleared after 15 minutes idle), the current `Guide`,
-the screenshot-permission flags and the model choice per mode.
+What it does: takes one request from the overlay and runs it, as an async
+stream of events. It owns the module-level state `STATE` (`CompanionState`):
+chat history (last 6 turns, cleared after 15 minutes idle), the current
+`Guide`, the pending "Do you mean your screen?" question, the model choice per
+mode. It is also the loop's **host** (`CompanionHost`, `HOST`): everything
+the loop needs that touches the OS or the companion's state goes through it.
 
 | Function / class | What it does |
 |---|---|
-| `run_turn` | The turn. Its inner `produce()` covers transcribe → intent shortcuts → skill step → decide whether to look → capture + controls → pick model → build prompt → stream → `handle()` each script command → speak → save history and activity. |
-| `run_turn.produce.handle` | Acts on each parsed command: `say` → line + voice; marks → `_snap` + `mark` event; `target` → Guide state + trail; `plan`/`step`/`wait_for_user`/`done`; `copy` → `_set_clipboard`; `open_url` → `webbrowser.open`; `handoff` → `agents.jobs.start`; `need_screen` → look and ask again. |
-| `run_turn.produce.auto_mark` | Rings a control that a spoken line names but the model didn't draw. |
+| `TurnInput` | One request (text, voice, monitor, cursor, continue_guide, clicked, look, mode, skill, auto, do_it). |
+| `handle` | The entry point (`routes.turn`): sets up the turn (`loop.Turn`), its trace and its event stream; on any error, the plain-words message; always the trace line and the `end` event. |
+| `run_turn` | Six lines: `handle(TurnInput(**kw))`, for callers that pass keywords (the replay tests). |
+| `_request` | One request in order: `prepare` → `_hear` → `_shortcuts` → `loop.do_it_for_me` → `loop.advance_skill` → `router.route` (logged as router stage 1) → the question, or `loop.run_loop` with the routed profile. `_screen_model_ok` stops a screen request before any capture when only Ollama is connected. |
+| `_hear` | The words: typed, or transcribed after the talk key; a skill started from the app; "try again". |
+| `_shortcuts`, `_switch_model` | The router's shortcuts, handled as before: model switch (says why when no AI can answer), bye, teach, "run my … skill". |
+| `_say_once` | A shortcut's or the router's question's one spoken line. |
+| `CompanionHost` | The loop's host: `skill_fast`, `window_under`, `raw_controls`, `capture`, `controls_for`, `focus_window`, `keep_present_shot`, `snap`, `control_named_in`, `screen_rect`, `set_clipboard`, `open_url`, `start_job`, `set_value_at`, `record_skill_run`, `log`, `activity`. Each looks its function up when called, so tests' stand-ins apply. |
 | `prepare` | Records the foreground window, the window under the cursor, the monitor and, optionally, a screenshot when the user starts. |
 | `transcribe` | Whisper speech-to-text with an "Oculiz" vocabulary hint. |
 | `_raw_controls` | Picks up to 3 windows plus popups (`displays.app_windows`, `popup_windows`), reads their accessibility trees (`uia.elements`), drops window-frame buttons and covered controls, then prioritises the rest by the question. |
@@ -81,22 +99,89 @@ the screenshot-permission flags and the model choice per mode.
 | `_friendly_error` | Turns provider errors into plain words. |
 | `Guide`, `Prepared`, `CompanionState` | Walkthrough state, start-of-turn context, session state. |
 
-Called by: `routes.turn` (`run_turn`), `routes.listen_start` and
+Called by: `routes.turn` (`handle`), `routes.listen_start` and
 `routes.prepare` (`prepare`), `routes.stop`/`models`/`set_model`/`config_info`
 (`STATE`).
 
-**Becomes:** split across the design:
+**Becomes (what's left):** `CompanionHost`'s OS calls move into the
+**platform layer** (phase 2): `_raw_controls`, `_controls_for` and `_snap`
+become `windows`, `snapshot`, `element_at` plus a coordinate helper;
+`_set_clipboard` and `open_url` become platform `input`. `STATE.history`,
+`Guide.plan`/`current` and `last_trail` become the **task context**.
 
-- The skeleton of `run_turn` (observe → decide → act → check) becomes the
-  **shared loop**.
-- The "should we look" logic becomes part of the **router**.
-- `Guide` and the plan/step/target handling become the **Guide profile**.
-- `STATE.history`, `Guide.plan`/`current` and `last_trail` become the **task
-  context**.
-- `_raw_controls`, `_controls_for` and `_snap` become platform-layer calls
-  (`windows`, `snapshot`, `element_at`) plus a coordinate helper.
-- `_set_clipboard` moves into the **platform layer**.
-- `timings` and `_activity` become the **trace**.
+### `backend/companion/loop.py`: the shared loop (phase 1)
+
+What it does: one request for one profile, as observe → decide → act → check
+(design section 1). It never calls OS code; the host does.
+
+| Function / class | What it does |
+|---|---|
+| `run_loop(profile, turn, host)` | Observe, (Guide) the skill's step, decide, check; repeats only when check says so. |
+| `observe` | Query: nothing. Look/Guide: capture + controls (a replayed skill first tries the taught app's controls alone); Present keeps its screenshot. Never keeps the screenshot past the turn. |
+| `decide` | Picks the model (Auto: Gemini for screens on Oculiz AI; never Ollama with a screenshot), builds the prompt with `context.build` for the profile the path maps to (`trace.PROFILE_OF`), streams the answer and hands each command to `Output`. Logs section sizes (`trace.context`). |
+| `_stream` | The model call with busy fallback (`brain.alternatives`, cooldowns), never to Ollama with a screenshot. |
+| `check` | `need_screen` → `look_now` (router stage 2 in the trace), or finish: auto-marks, fallback line, wait for speech, history, Activity log, snapshot. |
+| `Output.handle` | F24: when the same step comes back twice in a row after a click, the step is handed to the user (`wait_user` with `handoff`), the rest of that answer is dropped, and the walkthrough ends (F26). Each script command: speech and marks stream to the overlay (not actions); Guide state from `plan`/`step`/`target`/`wait_for_user`/`done`; `copy`/`open_url`/`handoff` go through `act.act()`, at most one per decide step. |
+| `do_it_for_me` | "Do it for me": the act step of the walkthrough's last decide. Clicks the step's target (the saved rectangle, for now) through `act()`, only when it is snapped to a real control (F23: a drawn target gets "click it yourself" and no click); confirmed → carries on as the user's click; failed, timed out or unknown → stops and asks (`input_unsure`); Esc → ends quietly. Never repeats a click. |
+| `advance_skill`, `skill_step_script` | A replayed skill: where it stands after the last step (auto-type through `act()`), and its next step from the real controls with no model (3 misses → the user does that step). |
+| `Turn`, `Observation` | One request's state and what observe saw. |
+
+### `backend/companion/profiles.py`: profiles (phase 1)
+
+What it does: `Profile` (instructions, tools, permission tiers,
+looks_at_screen, model light/premium, data policy, plus section caps and the
+ceiling) and the three profiles `QUERY`, `LOOK` and `GUIDE`, built from
+today's prompts. Command groups `SPEECH`, `MARKS`, `GUIDING`, `ACTIONS`.
+Present mode is `LOOK.with_instructions(SYSTEM_PRESENT)`.
+
+### `backend/companion/router.py` + `router_rules.py`: the router (phase 1)
+
+What it does: `route(Request)` picks one lead profile and whether to capture,
+or one short question when still unclear ("do it" with nothing to refer to);
+`shortcut(Request)` finds the shortcut that applies (model switch, bye,
+teach, skill). Pure functions: no OS, no disk, no model. Every rule, in
+order and by name, is in `router_rules.py` (the word patterns stay in
+`intent.py`). The trace's `router` field records stage 1 (profile, capture,
+rule, capture_rule); stage 2 is the Query model's `need_screen`, recorded by
+`loop.check`.
+
+During a walkthrough (F26), `router_rules.walkthrough_request` sorts a request
+into an aside (about the step or the screen: stays in the walkthrough) or a new
+task ("run youtube", "open my email", "what's the weather"); a new task, or words
+it can't place, asks "You're in the middle of <goal>. Stop that and <request>
+instead?" (rule `ask:new_task`). Yes ends the walkthrough (`guide_end`) and routes
+the request fresh (trace `rule: ask:new_task`, `routed`: the rule that routed it);
+no shows the current step again (`ask:new_task:no`). A walkthrough also ends on
+done, on Stop, at a hand-off (F24), and after `session.GUIDE_IDLE_END_S` (5 min)
+with no click, Done or "Do it for me".
+
+Note: the trace's `profile` follows the path, so a Look the model turns into
+a walkthrough (it starts a plan) shows `profile: guide` with
+`router.profile: look`. That's how the old code switched too.
+
+### `backend/companion/act.py`: act() (phase 1)
+
+What it does: the one door for actions: copy, open_url, handoff, set_value
+(skill auto-type) and click ("Do it for me"). Drawing and speech never come
+here. `tier_of` tags each action read_only / reversible / irreversible
+(irreversible: a control named like send, submit, pay, delete, don't save);
+`gate` is the trust gate's place and passes everything until phase 4. The
+trace records each action with its tier. A click is a round trip: an `input`
+event to the overlay, `companion_click`, the report on
+`POST /api/companion/input_result` (`INPUTS`), 10 s timeout; nothing but
+"ok" stops the turn and asks.
+
+### `backend/companion/context.py` + `context_windows.py`: the context builder (phase 1)
+
+What it does: `context.build(profile, task=, ask=, turns=, screen=, data=)`
+renders five sections in order (system, task, turns, screen, data) under
+per-profile caps and a ceiling, trims in order data → lowest-priority
+controls → oldest turns → task entries (the goal and the control under the
+pointer always stay), keeps screenshots out of history, and reports section
+sizes. `context_windows.py` holds each reachable model's context window and
+image token cost with sources; a profile's ceiling is half the smallest
+window it can reach (Query 4,096, set by Ollama's num_ctx 8192; Look and
+Guide 64,000).
 
 ### `backend/companion/trace.py`: the turn trace (phase 0)
 
@@ -107,12 +192,12 @@ than Oculiz AI are in `backend/companion/prices.json`.
 
 | Function / class | What it does |
 |---|---|
-| `Trace` | Built by `run_turn`: `set_path` (path → `PROFILE_OF` profile), `set_model`, `attempt_failed`, `step`, `line_control`, `finish`, `submit`. |
+| `Trace` | Built by `session.handle`: `set_path` (path → `PROFILE_OF` profile), `set_model`, `router` (stage 1 and 2), `context` (section sizes), `attempt_failed`, `step` (with an action's `tier`), `line_control`, `finish`, `submit`. |
 | `redact_args` | Script-command arguments without text: lengths, counts, numbers, control ids, URL host. |
 | `cost_of`, `price_for`, `prices` | Credits for Oculiz AI; USD from the price table otherwise; `None` when unknown. |
 | `write_line`, `flush`, `_Writer` | The writer thread (rotates at 10 MB). |
 
-Called by: `session.run_turn`. **Becomes:** the shared loop's trace (design section 9).
+Called by: `session.handle`, `loop.py`, `act.py`. **Becomes:** the shared loop's trace (design section 9).
 
 ### `backend/companion/snapshot.py`: recorded snapshots (phase 0)
 
@@ -144,7 +229,7 @@ Prose becomes `say`.
 | `prose_to_say` | Turns stray prose into speech. |
 | `Canvas` | Screenshot size plus the control list used for clamping and resolving. |
 
-Called by: `session.run_turn` (`ScriptParser`, `MARKS`); tested by
+Called by: `loop.decide` and `loop.Output` (`ScriptParser`, `MARKS`); tested by
 `tests/test_companion_script.py`.
 
 **Becomes:** the **Guide profile's** output format (its "tools" are the
@@ -193,7 +278,7 @@ on macOS, it swaps its public functions for `ax.py`'s, so callers import
 | `timed` | Small timing helper. |
 
 Called by: `session._raw_controls`, `session._skill_fast`, `session._snap`,
-`session.run_turn` (`set_value_at` for skill "type" steps), and backend
+`act.act` through `CompanionHost.set_value_at` (skill "type" steps), and backend
 start-up (`backend/main.py` calls `warm_up`).
 
 **Becomes:** the Windows implementation of **platform** `snapshot`,
@@ -220,7 +305,7 @@ keeps `WINDOW_PID`, `WINDOW_RECT` and `POPUP_HWNDS` for `ax.py`.
 | `Monitor` | shared data class |
 
 Called by: `session.prepare`, `session._raw_controls`, `session._skill_fast`,
-`session.run_turn`, `capture.capture` (DPI), `routes.focus`,
+`session.CompanionHost` and `session.prepare`, `capture.capture` (DPI), `routes.focus`,
 `routes.cursor_monitor`, `routes.permissions`, `routes.open_permission`,
 `prompt.app_name`.
 
@@ -235,7 +320,7 @@ edge is 1280 px, and JPEG-encodes it. `Shot` converts between screenshot and
 screen coordinates (`to_shot`, `to_screen`). The overlay hides itself from
 capture through the Rust shell (`set_capture_hidden`).
 
-Called by: `session.run_turn`, `session.prepare`, `session._skill_fast`
+Called by: `session.CompanionHost` (for `loop.observe`), `session.prepare`, `session._skill_fast`
 (`scaled_size`, `Shot`).
 
 **Becomes:** **platform** `capture` (the Rust `set_capture_hidden` half
@@ -248,11 +333,11 @@ What it does: regex classifiers on the user's words: `needs_screen`,
 `wants_guide`, `is_done`, `is_retry`, `is_yes_look`, `wants_teach`,
 `skill_request`, `model_command`.
 
-Called by: `session.run_turn`.
+Called by: `router_rules.py` (phase 1), `loop.decide` (`wants_guide` for the
+Auto model).
 
-**Becomes:** the cheap first stage of the **router** (lead profile + capture
-or not). `needs_screen`/`is_yes_look` map to the router's screen decision, and
-`wants_guide` to choosing Guide.
+**Became (phase 1):** the word patterns of the **router's** first stage; which
+pattern wins, and what it decides, is in `router_rules.py`.
 
 ### `backend/companion/prompt.py`: instructions and per-turn context
 
@@ -260,17 +345,18 @@ What it does:
 
 - System prompts: `SYSTEM` (with screen), `SYSTEM_BLIND` (no screen) and
   `SYSTEM_PRESENT`, plus `GUIDE_HINT` and `ROUTE_HINT`.
-- Per-turn context: `context_block` (screenshot size, cursor, active app,
-  connected apps, the numbered **CONTROLS** list, Guide state) and
-  `context_text` (no screen).
+- Section renderers used by `context.build` (phase 1): `facts_lines`,
+  `window_line`, `fence_data` (the DATA fence for text read from screens),
+  `control_line`, `control_under` (the control under the pointer, listed
+  first and labelled), `screen_lines`, `guide_lines`. `context_block` and
+  `context_text` remain as compositions of them.
 - Helpers: `computer_line` (tells the model the OS) and `app_name`.
 
-Called by: `session.run_turn`.
+Called by: `profiles.py`, `context.py`, `loop.py`.
 
-**Becomes:** each profile's **instructions** setting: `SYSTEM` → Guide/Look,
-`SYSTEM_BLIND` → Query. `context_block` becomes the code that renders the
-observation and the task-context slice into the user message, marked as
-data (see conflict C5).
+**Became (phase 1):** each profile's **instructions** (`SYSTEM` → Guide/Look,
+`SYSTEM_BLIND` → Query, trimmed for F5) and the renderers of the context
+builder's sections, with screen text fenced as data (C5).
 
 ### `backend/companion/brain.py`: model choice and streaming
 
@@ -280,10 +366,17 @@ What it does: picks the connected tool and model (`pick`, `best`, `resolve`,
 first-token and gap timeouts (`stream`, `ModelTimeout`). `_fake_stream` is
 for dev.
 
-Called by: `session.run_turn`, `routes.models`, `routes.set_model`.
+Phase 1 added `resolve_screen` and `NoScreenModel` (a request that sends the
+screen never goes to Ollama, `LOCAL_ONLY`), `num_ctx` 8192 for Ollama
+(Query only), and `no_model_message` (signed out of Oculiz, or nothing
+connected).
+
+Called by: `loop.decide`, `loop._stream`, `session`, `routes.models`,
+`routes.set_model`.
 
 **Becomes:** the profile **model** setting (light/premium → a concrete
-tool+model), used by the loop's decide step. Cooldown and fallback stay.
+tool+model). Today the profile's light/premium is recorded but the choice is
+still the old Auto logic in `loop.decide`. Cooldown and fallback stay (F20).
 
 ### `backend/companion/speech.py`, `recorder.py`, `wake.py`: voice in and out
 
@@ -294,7 +387,7 @@ tool+model), used by the loop's decide step. Cooldown and fallback stay.
 - `wake.WakeListener` listens for "Hey Oculiz" (`match_wake`, `_detect`,
   `_check`) and publishes to `routes.wake_stream`.
 
-Called by: `session.run_turn` (speech, recorder) and `routes` (recorder,
+Called by: `session` and `loop` (speech, recorder) and `routes` (recorder,
 wake, dictation).
 
 **Becomes:** the input/output channels around the loop, shared by all
@@ -303,16 +396,24 @@ profiles. They are not profiles themselves.
 ### `backend/companion/routes.py`: HTTP API for the overlay
 
 What it does: the `/api/companion/*` and `/api/dictation/*` endpoints:
-`turn` (SSE over `run_turn`), `listen_start`, `listen_cancel`, `level`,
+`turn` (SSE over `session.handle(TurnInput)`), `listen_start`, `listen_cancel`, `level`,
 `prepare`, `stop`, `focus`, `cursor_monitor`, `permissions`,
 `open_permission`, `models`, `set_model`, `config_info`, `save_settings`,
 `orb_position`, `wake_stream`, `wake_pause`, `overlay_log`,
-`dictation_start`, `dictation_stop`.
+`dictation_start`, `dictation_stop`, and (phase 1) `input_result`: the
+overlay's report for an `input` event ("Do it for me": `{id, status}`, where
+status is `ok` or `failed`; anything else counts as unknown). A report nothing
+is waiting for is ignored.
+
+`input_result` is **unauthenticated, like the rest of the local API**: any
+process on the machine can post to it. Phase 2's token check (T1) covers it
+along with the other routes. Until then the worst a forged report can do is
+confirm or fail a click the backend already asked for; it can't make one.
 
 Called by: `frontend/companion.js`.
 
-**Becomes:** the request entry point into the **router**. The routes stay;
-`turn` calls the router instead of `run_turn` directly.
+**Became (phase 1):** `turn` builds one `TurnInput` and hands it to
+`session.handle`, which runs the router's shortcuts and then the router.
 
 ### `backend/skills.py`: taught skills (watch me, replay)
 
@@ -322,7 +423,7 @@ replays a skill by matching each step's control by **name and kind**
 (`match_control`, `find`) and producing a script (`step_script`,
 `done_script`, `fallback_context`).
 
-Called by: `session.run_turn`, `session._skill_fast`, the overlay's teach
+Called by: `loop.advance_skill`, `loop.skill_step_script`, `session._shortcuts`, `session._skill_fast`, the overlay's teach
 flow through the skills routes in `backend/hub.py`.
 
 **Becomes:** a **Guide profile** feature (with replay "Do it for me" as a
@@ -347,7 +448,7 @@ folder (`output/`, `tmp/`, `job.json`, `events.jsonl`, `report.md`).
 Tools and their guards live in `backend/agents/tools.py` (`SCHEMAS`,
 `needs_approval`, `run_command`, `write_file`, `resolve`).
 
-Called by: `session.run_turn` (the `handoff` command), the agents routes
+Called by: `act.act` (the `handoff` command, through `CompanionHost.start_job`), the agents routes
 (`backend/agents/routes.py`), automations.
 
 **Becomes:** the closest thing today to the **shared loop** with tool calls.
@@ -355,6 +456,35 @@ It splits into the **Files** profile (file tools, folder-scoped) and the
 **Apps** profile (`app_find_action`/`app_run_action`). `update_plan` and
 `events.jsonl` are early forms of the **task context** and **trace**. `_ask`
 is the confirmation path the **trust gate** will use.
+
+**Moving jobs into the shared loop (not done in phase 1; what it would take):**
+
+1. **One model interface.** Jobs use OpenAI-style tool calls (`_client`,
+   `pick_model`); the companion streams the script protocol (`brain.stream`).
+   The loop's decide step would need a second mode that sends tool schemas
+   (`tools.SCHEMAS`) and returns tool calls, through `brain`'s model choice
+   and cooldowns instead of `jobs.pick_model`.
+2. **Profiles for jobs.** **Files** (`run_command`, `write_file`,
+   `read_file`, `list_dir`, scoped by `tools.resolve`) and **Apps**
+   (`app_find_action`, `app_run_action`), each a `Profile` with its tools,
+   tiers and data policy; `fetch_url` / `web_search` as read-only tools.
+3. **Every tool call through `act()`.** `_call_tool` becomes `act()` cases
+   with tiers: `run_command` and `app_run_action` take their tier from
+   `tools.needs_approval` / `connected_apps.service.needs_approval`;
+   `_ask` becomes the gate's confirmation, so a job pauses the same way a
+   phase-4 irreversible action will.
+4. **A long-running loop.** `run_loop` repeats until `check` says done; jobs
+   need its step and time budget (80 steps, 45 min), `stop`, resume after a
+   restart (`recover_after_restart`) and `_compact` for old tool output,
+   which belongs in the context builder's trim order.
+5. **Task context and trace.** `update_plan` and `events.jsonl` map onto the
+   task record and the turn trace (one line per step for a job); the job
+   folder stays as the files-touched record.
+6. **Tests.** Replay fixtures for jobs (a recorded tool transcript), like the
+   companion's snapshots.
+
+Risk: jobs run unattended for minutes, so (3) is the part to get right
+first; the rest can follow one profile at a time.
 
 ### `src-tauri/src/companion_mac.rs`: macOS shell (event tap and input injection)
 
@@ -407,16 +537,19 @@ Called by: `main.rs` (`#[cfg(windows)] mod companion;`).
 What it does: draws marks (`drawMark`, `revealMark`, `penDraw`), shows the
 bubble, plan bar and guide bar (`showGuide`, `showPlan`, `setPlanStep`), and
 runs turns (`runTurn`, `onEvent`, `endTurn`). It also covers Guide clicks
-(`continueGuide`, the `guideDoit` handler that calls
-`invoke("companion_click")`), talk/type/wake (`beginTalk`, `endTalk`,
+(`continueGuide`; "Do it for me" since phase 1: the `guideDoit` handler
+starts a `do_it` turn, `runInput` answers the backend's `input` event with
+`invoke("companion_click")` once and reports to `input_result`, never after
+Esc; `input_unsure` stops a skill's auto-run and restores the step),
+talk/type/wake (`beginTalk`, `endTalk`,
 `openTypeBox`, `onWake`), dictation (`beginDictation`, `endDictation` →
 `paste_text`), focus watching (`focusTick` → `/api/companion/focus`), teach
 mode (`startTeach`, `endTeach`, `teachClick`), Present mode and the model
 picker.
 
 **Becomes:** the overlay renderer for whichever profile owns the screen. In
-the design only the lead draws, and actions (the click) move out of the
-overlay into the loop's Act step (see conflict C2).
+the design only the lead draws. Since phase 1 the click is decided in the
+loop's act step; the overlay only carries it out (C2).
 
 ### `worker/src/index.js`: Cloudflare worker (Oculiz AI proxy, with Gemini)
 
@@ -435,7 +568,7 @@ For the companion, the relevant path is `POST /ai/v1/chat/completions` →
 
 Called by: `backend/clients/oculiz_ai_client.py` (`OculizAIClient.complete`,
 which reads `x-oculiz-model-key` into `answered_by`, used by
-`brain.stream`/`session.run_turn`) and the Pro client. `cloud/` is a Python
+`brain.stream`/`loop.decide`) and the Pro client. `cloud/` is a Python
 mirror of the same paths.
 
 **Becomes:** the **data** setting's "to whom" for the light model, and a
@@ -449,39 +582,39 @@ proxy itself doesn't change shape.
 
 | Design element | Today |
 |---|---|
-| Guide profile | `session.run_turn` + `script` (`plan`, `step`, `target`, `wait_for_user`, `done`) + `companion.js` `continueGuide`: one step at a time, waits for the click, re-looks after it. "Do it for me" exists. Questions mid-step are answered as an aside without losing the step (`aside` in `run_turn`, `asked` in `prompt.context_block`). |
-| Query profile (no screen, one call) | Turns where `see` is false use `prompt.SYSTEM_BLIND` and `context_text`, with no screenshot. |
-| Look profile | Turns with `see` true and no guiding: screenshot + CONTROLS list (accessibility tree). Present mode is a read-only look with no drawing. |
-| Router decides capture | `intent.needs_screen`, a follow-up within 120 s of a look, `look`/`is_yes_look`, plus the model's own `need_screen()` → `look_now` re-ask. |
-| Router asks a short question when unclear | Partly: `need_screen` / `pending_look` let Oculiz ask before looking. Nothing asks which profile is meant. |
+| Guide profile | `profiles.GUIDE` run by `loop.run_loop` + `script` (`plan`, `step`, `target`, `wait_for_user`, `done`) + `companion.js` `continueGuide`: one step at a time, waits for the click, re-looks after it. "Do it for me" goes through `act()` (phase 1). Questions mid-step are answered as an aside without losing the step (`aside` in `loop.decide`, `asked` in `prompt.guide_lines`). |
+| Query profile (no screen, one call) | `profiles.QUERY` (phase 1): `SYSTEM_BLIND`, never captures, ceiling 4,096. |
+| Look profile | `profiles.LOOK` (phase 1): screenshot + CONTROLS list. Present mode is Look with its own prompt and no drawing. |
+| Router decides capture | `router.route` (phase 1), rules in `router_rules.py`; stage 2 is the model's own `need_screen()` → `look_now`. Both stages are in the trace. |
+| Router asks a short question when unclear | `router_rules.ASK` (phase 1): "do it" with nothing to refer to asks "Do you mean something on your screen?"; "yes" looks. Nothing asks which profile is meant. |
 | Shared task context, 15 min idle | `HISTORY_IDLE_RESET_S = 15 * 60` in `CompanionState.reset_if_idle` clears history and Guide. `Guide.plan`/`current`/`steps` is a plan with step status. |
-| Findings as short text, never screenshots | `run_turn` sets `prep.shot = None` after the turn; history stores spoken text only. |
+| Findings as short text, never screenshots | `loop.observe` sets `prep.shot = None`; history stores spoken text only and `context.build` strips images from it. |
 | Profiles that edit files only in approved folders | `agents/tools.resolve(write=True)` refuses writes outside the job folder. |
 | Irreversible actions confirm | Jobs: `tools.needs_approval` (destructive shell commands), `connected_apps.service.needs_approval` (app actions), via `jobs._ask`. |
 | Find controls by fingerprint, not pixels | Partly: skill replay matches by name + kind (`skills.match_control`). The model can point by control number (`#n`) instead of pixels. `_snap` re-finds the real control under a model box. |
 | Synthetic input in Rust, tagged | `click_at`, `inject_key`/`press_cmd_v` and `paste` in both Rust files tag `OCULIZ_INJECTED`, and both hooks ignore their own events. |
 | Platform layer with Mac and Windows implementations | Partly: `uia`↔`ax` and `displays`↔`macos` share signatures and output shapes; the Rust shell has one public API selected by `cfg` in `main.rs`. |
-| Escalation: hand the step to the user | Skill replay: after 3 misses, `run_turn` emits `wait_for_user` ("do this one yourself and press Done"). |
+| Escalation: hand the step to the user | Skill replay: after 3 misses, `loop.skill_step_script` emits `wait_for_user` ("do this one yourself and press Done"). |
 | Model fallback | `brain.alternatives` + cooldown; the worker's own plan. |
 | Trace | `trace.Trace` (phase 0): one local JSON line per turn with path/profile, model, tokens, cost, latency and redacted steps. Also `session.log` (`companion.log`), `hub.log_activity` (the Activity log, separate); job `events.jsonl`. |
-| Light vs premium model | Partly: `run_turn` picks `gemini-flash` for guiding and `gemini-flash-lite` for questions on Oculiz AI; `ROUTE_HINT` lets the model suggest a stronger one. |
+| Light vs premium model | Partly: `loop.decide` picks `gemini-flash` for guiding and `gemini-flash-lite` for questions on Oculiz AI; `ROUTE_HINT` lets the model suggest a stronger one. |
 
 ## 4. Where it conflicts with the design
 
 | # | Conflict | Where |
 |---|---|---|
-| C1 | **No shared loop.** The companion turn (`session.run_turn`, a streamed script) and jobs (`agents.jobs._loop`, tool calls) are two separate loops with different prompts, model pickers (`brain` vs `jobs.pick_model`) and state. | `session.run_turn`, `jobs._loop` |
-| C2 | **"Do it for me" clicks a saved pixel position.** The overlay stores the target's screen rectangle from the last screenshot (`guide.screen`) and clicks its centre through `invoke("companion_click")`. It doesn't find the control again, doesn't pass through the backend, and has no gate. | `companion.js` `guideDoit` handler → `main.rs` `companion_click` → `companion*.rs` `click_at` |
+| C1 | **Partly resolved (phase 1).** Guide, Look and Query run through `loop.run_loop`. Jobs (`agents.jobs._loop`, tool calls) are still a separate loop; see "Moving jobs into the shared loop" under `jobs.py`. | `loop.py`, `jobs._loop` |
+| C2 | **Partly resolved (phase 1).** "Do it for me" now goes through the backend (`act()`, an `input` event, `input_result`) and is never repeated automatically, but still clicks the saved rectangle's centre: it doesn't find the control again by fingerprint yet. | `companion.js` `guideDoit` handler → `main.rs` `companion_click` → `companion*.rs` `click_at` |
 | C3 | **Coordinates are not logical points everywhere.** On Windows, `displays`, `uia` and `capture` use physical pixels (per-monitor DPI aware); on macOS they use points. The overlay converts with `MON.s` (`toPhys`/`toLocal`). | `displays.py`, `capture.Shot`, `companion.js` |
-| C4 | **No trust gate or scope.** Companion actions (`copy`, `open_url`, `handoff`, skill auto-type through `uia.set_value_at`, the click) run without a scope check. Jobs check only shell-command patterns and app-action flags, and don't track where an idea came from. | `session.run_turn.handle`, `jobs._call_tool` |
-| C5 | **Screen text isn't marked as data.** Control names/values and window titles go into the **user** message (good: never the system prompt), but as plain lines (`CONTROLS: [3] button "…"`) with no data fence. Job tool results (web pages, files) go straight back as tool content. | `prompt.context_block`, `jobs._call_tool` |
-| C6 | **Profiles call OS code directly.** `session.py` imports `uia`, `displays` and `capture` and calls them inline; it also has its own Win32 clipboard code. | see section 5 |
+| C4 | **No trust gate or scope.** Since phase 1 every companion action goes through `act()` with a tier tag, but `act.gate` passes everything until phase 4. Jobs check only shell-command patterns and app-action flags, and don't track where an idea came from. | `act.py`, `jobs._call_tool` |
+| C5 | **Resolved for the companion (phase 1):** window titles and other screen text go in a DATA fence (`prompt.fence_data`). Was: **screen text isn't marked as data.** Control names/values and window titles go into the **user** message (good: never the system prompt), but as plain lines (`CONTROLS: [3] button "…"`) with no data fence. Job tool results (web pages, files) go straight back as tool content. | `prompt.context_block`, `jobs._call_tool` |
+| C6 | **Partly resolved (phase 1).** The loop and profiles call no OS code; they go through `session.CompanionHost`. The host itself still calls `uia`, `displays`, `capture` and its own Win32 clipboard code directly; the platform layer is phase 2. | see section 5 |
 | C7 | **Mac/Windows dispatch is spread out.** Some by module rebinding at import (`uia` → `ax`), some by `if IS_MAC` in every function (`displays` → `macos`), some by `sys.platform` inline (`session._set_clipboard`, `speech._speak_sapi`, `prompt.computer_line`), and Rust by `cfg`. There is no single interface or shared test suite. | `uia.py` (bottom), `displays.py`, `session.py` |
 | C8 | **Task context is spread out and short-lived.** History is the last 6 chat turns. There's no task record with goal, lead profile, sourced entries, files touched or approvals, and no "last 3 tasks" summaries. Guide state is lost on `STATE.guide = None` in several branches. | `CompanionState`, `Guide` |
-| C9 | **Escalation is partial.** There are no retries with different methods (accessibility press doesn't exist; there's no keyboard route), no 20 s step budget, no *I did it / Skip / Stop* choice, no special handling for sign-in/2FA/CAPTCHA/payment dialogs, and no "switch to Guide after 2 handovers". | `run_turn` skill branch, `companion.js` |
-| C10 | **Routing is regex plus model self-report**, not one router that picks a lead profile. Present mode is a separate `mode`, not a profile; handoff to jobs is a script command the model chooses. | `intent.py`, `run_turn`, `script` `handoff` |
+| C9 | **Escalation is partial.** Phase 1: an unconfirmed "Do it for me" click stops and asks. There are no retries with different methods (accessibility press doesn't exist; there's no keyboard route), no 20 s step budget, no *I did it / Skip / Stop* choice, no special handling for sign-in/2FA/CAPTCHA/payment dialogs, and no "switch to Guide after 2 handovers". | `loop.skill_step_script`, `loop.do_it_for_me`, `companion.js` |
+| C10 | **Resolved (phase 1):** one router (`router.py`, rules in `router_rules.py`) picks the lead profile; Present mode is Look with its own prompt. Handoff to jobs is still a script command the model chooses. | `router.py`, `script` `handoff` |
 | C11 | **Traces lacked tokens and cost** (fixed in phase 0). `OculizAIClient` reads `x-oculiz-credits` into `credits_used`, but `brain.stream` only copied `answered_by` and dropped the credits; no client reported tokens; `_activity` has no per-step results. Phase 0 adds `brain.stream(meter=)`, client `usage`, and `trace.py`. | `clients/oculiz_ai_client.py`, `brain.stream`, `session._activity` |
-| C12 | **Helpers drawing.** Not a conflict yet (there are no helpers), but `handle()` lets any model stream draw marks. Once Buddy exists, only the lead may emit `mark`/`target`. | `run_turn.handle` |
+| C12 | **Helpers drawing.** Not a conflict yet (there are no helpers), but `loop.Output.handle` lets any model stream draw marks. `context.build(helper=True)` already gives a helper only its slice. Once Buddy exists, only the lead may emit `mark`/`target`. | `loop.Output.handle` |
 
 ## 5. OS calls made outside a platform module
 
@@ -495,15 +628,15 @@ API, a shell-out or a platform branch reached from somewhere else.
 | Where | What | Notes |
 |---|---|---|
 | `backend/companion/session.py` `_set_clipboard` | Win32 clipboard via `ctypes.windll.user32/kernel32`; macOS branch calls `macos.set_clipboard` | Move to platform `input`. |
-| `backend/companion/session.py` `run_turn.produce.handle` (`open_url`) | `webbrowser.open` | Opens the default browser. Platform or a tool, through the gate. |
-| `backend/companion/session.py` `run_turn`, `prepare`, `_raw_controls`, `_skill_fast`, `_snap` | Direct calls into `uia.*`, `displays.*`, `capture.capture` | Platform modules called straight from the turn (C6), not through one interface. |
+| `backend/companion/session.py` `CompanionHost.open_url` | `webbrowser.open` | Reached only through `act()` since phase 1. Platform or a tool, through the gate. |
+| `backend/companion/session.py` `CompanionHost`, `prepare`, `_raw_controls`, `_skill_fast`, `_snap` | Direct calls into `uia.*`, `displays.*`, `capture.capture` | Since phase 1 only the host makes them (the loop doesn't), but not through one platform interface yet (C6). |
 | `backend/companion/session.py` `_focus_window` | Compares with `sys.executable` / `oculiz.exe` process names | Windows-shaped names. |
 | `backend/companion/speech.py` `LineSpeaker._speak_sapi` | Windows SAPI via `pyttsx3`/`pythoncom`; macOS `subprocess.run(["say", …])` | Voice output, platform branch inline. |
 | `backend/companion/prompt.py` `computer_line`, `app_name` | `sys.platform` branches | Text only, no OS call; the OS name could come from the platform layer. |
 | `backend/companion/routes.py` `permissions`, `open_permission` | `sys.platform` checks, then `macos.permissions` / `macos.open_settings` | Goes through `macos.py`, but the branch is in the route. |
 | `backend/companion/routes.py` `focus` | `displays.foreground_window` + `sys.executable` | Polled by the overlay (`focusTick`). |
 | `backend/companion/recorder.py` `HoldRecorder`, `backend/companion/wake.py` `WakeListener` | `sounddevice` microphone streams | Audio device I/O; not one of the seven operations. |
-| `frontend/companion.js` `guideDoit` handler, `endDictation`, `captureHide`, `openTypeBox`/`closeTypeBox` | `invoke("companion_click")`, `invoke("paste_text")`, `invoke("companion_capture_hidden")`, `invoke("companion_focus")` | The overlay drives synthetic input and capture hiding directly (C2). |
+| `frontend/companion.js` `runInput` (the backend's `input` event), `endDictation`, `captureHide`, `openTypeBox`/`closeTypeBox` | `invoke("companion_click")`, `invoke("paste_text")`, `invoke("companion_capture_hidden")`, `invoke("companion_focus")` | The overlay carries out the click the backend asked for (C2), and drives dictation paste and capture hiding directly. |
 
 ### Elsewhere in the backend (outside this rebuild, listed for completeness)
 
@@ -518,3 +651,24 @@ API, a shell-out or a platform branch reached from somewhere else.
 | `backend/hub.py` `library_open`, `library_reveal` | `subprocess` `explorer` / `open` |
 | `backend/agents/routes.py` `open_path` | `os.startfile` on Windows, `subprocess` `open`/`xdg-open` elsewhere |
 | `backend/agents/tools.py` `run_command` | `subprocess` PowerShell on Windows, `/bin/bash -lc` elsewhere |
+
+## 6. What phase 1 moved
+
+| Before | After |
+|---|---|
+| `session.run_turn` (one ~400-line function) | `session.handle` (stream and trace) → `_request` → `_hear`, `_shortcuts`, `router.route`, `loop.run_loop`; `run_turn` is a six-line wrapper |
+| "Should we look" in `run_turn` | `router.route` + `router_rules.py`, stage 1 in the trace |
+| Capture and controls in `run_turn` | `loop.observe`, through the host |
+| Model choice, prompt, streaming in `run_turn` | `loop.decide`, `loop._stream`, `context.build` |
+| `run_turn.produce.handle` / `auto_mark` | `loop.Output` |
+| Finishing (history, activity, snapshot) in `run_turn` | `loop.check` |
+| Skill progress and step script in `run_turn` | `loop.advance_skill`, `loop.skill_step_script` |
+| copy / open_url / handoff / skill auto-type inline | `act.act()` with tier tags |
+| "Do it for me" click in the overlay | `loop.do_it_for_me` → `act()` → `input` event → overlay → `input_result` |
+| `prompt.context_block` | section renderers + `context.build` (caps, ceiling, trim order, sizes in the trace) |
+| `hub`, `logs`, `conversations`, `account`, `main` paths fixed at import | resolved when called (F6) |
+
+Still to move: the host's OS calls into the platform layer (phase 2), jobs
+into the loop (above), the trust gate behind `act.gate` (phase 4), finding
+"Do it for me"'s control again by fingerprint (C2).
+

@@ -1,0 +1,115 @@
+"""Profiles: the six settings that make one shared loop behave as Guide, Look
+or Query (docs/companion-architecture.md, sections 1-2).
+
+A profile is data. It never calls OS code: the loop's host does (loop.py).
+
+    instructions     the system prompt
+    tools            the script commands its answers may use (drawing and
+                     speech are output; copy/open_url/handoff/set_value/click
+                     are actions and go through act())
+    tiers            the permission tiers its actions may reach (the trust
+                     gate enforces them in phase 4; recorded now)
+    looks_at_screen  whether the observe step captures the screen
+    model            "light" or "premium"
+    data             what it sends, and to whom
+
+Each profile also carries its context budget: a token cap per section of
+the prompt (context.py), under a ceiling of half the smallest context window
+among the models it can reach (context_windows.py).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from . import context_windows, prompt
+
+# Script commands, grouped. Output streams to the overlay; actions are tool calls.
+SPEECH = frozenset({"say", "next", "title", "card"})
+MARKS = frozenset({"point", "ring", "box", "arrow", "num", "underline", "note", "target"})
+GUIDING = frozenset({"plan", "step", "wait_for_user", "done"})
+ACTIONS = frozenset({"copy", "open_url", "handoff", "set_value", "click"})
+
+
+@dataclass(frozen=True)
+class DataPolicy:
+    sends: tuple[str, ...]
+    to: str
+
+
+@dataclass(frozen=True)
+class Caps:
+    """Token cap per prompt section. `screen` covers the screenshot line,
+    the pointer line and the CONTROLS list; the screenshot's own image
+    tokens are counted separately, per model (context_windows.image_cost)."""
+    system: int
+    task: int
+    turns: int
+    screen: int
+    data: int
+
+
+@dataclass(frozen=True)
+class Profile:
+    name: str
+    instructions: str
+    tools: frozenset[str]
+    tiers: frozenset[str]
+    looks_at_screen: bool
+    model: str  # "light" | "premium"
+    data: DataPolicy
+    caps: Caps
+
+    @property
+    def ceiling(self) -> int:
+        return context_windows.ceiling(self.name)
+
+    def with_instructions(self, text: str) -> "Profile":
+        """The same profile with other instructions (Present mode is Look with
+        its own prompt and no drawing)."""
+        from dataclasses import replace
+
+        return replace(self, instructions=text)
+
+
+_TO = ("the AI that answers: Oculiz AI (through the Oculiz server to Cloudflare Workers AI, OpenRouter, "
+       "or Google Gemini) or the user's own connected AI with their key")
+_TO_SCREEN = _TO + "; on Oculiz AI a screenshot goes to Google Gemini first"
+
+QUERY = Profile(
+    name="query",
+    instructions=prompt.SYSTEM_BLIND,
+    tools=SPEECH | frozenset({"need_screen", "copy", "open_url", "handoff"}),
+    tiers=frozenset({"read_only", "reversible"}),
+    looks_at_screen=False,
+    model="light",
+    data=DataPolicy(sends=("question", "recent turns", "local time and OS", "connected app names",
+                           "active window title", "remembered facts"), to=_TO),
+    # Ceiling 4,096 (Ollama's num_ctx 8192 / 2): these add up to 3,400, leaving room for the user's words.
+    caps=Caps(system=600, task=700, turns=1800, screen=0, data=300),
+)
+
+LOOK = Profile(
+    name="look",
+    instructions=prompt.SYSTEM,
+    tools=SPEECH | MARKS | GUIDING | frozenset({"copy", "open_url", "handoff"}),
+    tiers=frozenset({"read_only", "reversible"}),
+    looks_at_screen=True,
+    model="light",
+    data=DataPolicy(sends=("question", "recent turns", "local time and OS", "connected app names",
+                           "active window title", "remembered facts", "screenshot", "controls"), to=_TO_SCREEN),
+    caps=Caps(system=3000, task=1500, turns=4000, screen=4000, data=1000),
+)
+
+GUIDE = Profile(
+    name="guide",
+    instructions=prompt.SYSTEM,
+    tools=SPEECH | MARKS | GUIDING | ACTIONS,
+    tiers=frozenset({"read_only", "reversible"}),
+    looks_at_screen=True,
+    model="premium",
+    data=LOOK.data,
+    caps=Caps(system=3000, task=3000, turns=4000, screen=4000, data=1000),
+)
+
+PROFILES: dict[str, Profile] = {p.name: p for p in (GUIDE, LOOK, QUERY)}

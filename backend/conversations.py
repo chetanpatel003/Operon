@@ -15,13 +15,16 @@ from pathlib import Path
 
 from .paths import data_dir
 
-CONVERSATIONS_DIR = data_dir() / "conversations"
-CONVERSATIONS_DIR.mkdir(parents=True, exist_ok=True)
+def conversations_dir() -> Path:
+    """Resolved when called (F6), so a data dir set after import is honoured."""
+    return data_dir() / "conversations"
 
 
 def _path(conversation_id: str) -> Path:
     safe_id = re.sub(r"[^a-zA-Z0-9_-]", "", conversation_id)
-    return CONVERSATIONS_DIR / f"{safe_id}.json"
+    folder = conversations_dir()
+    folder.mkdir(parents=True, exist_ok=True)  # was made at import before F6
+    return folder / f"{safe_id}.json"
 
 
 def new_id() -> str:
@@ -82,7 +85,7 @@ def delete(conversation_id: str) -> None:
 
 def list_all(limit: int = 100) -> list[dict]:
     items = []
-    for path in CONVERSATIONS_DIR.glob("*.json"):
+    for path in conversations_dir().glob("*.json"):
         try:
             doc = json.loads(path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
@@ -106,7 +109,7 @@ def search(query: str, limit: int = 40) -> list[dict]:
     if not words:
         return list_all(limit)
     hits = []
-    for path in CONVERSATIONS_DIR.glob("*.json"):
+    for path in conversations_dir().glob("*.json"):
         try:
             doc = json.loads(path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):

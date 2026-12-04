@@ -97,7 +97,8 @@ from . import hub  # noqa: E402
 
 app.include_router(hub.router)
 
-DEBUG_LOG_PATH = data_dir() / "click-debug.log"
+def debug_log_path():
+    return data_dir() / "click-debug.log"
 
 
 @app.post("/api/debug/log")
@@ -109,7 +110,7 @@ def debug_log(body: dict) -> dict:
     WebView2 filters differently from genuine input."""
     data_dir().mkdir(parents=True, exist_ok=True)
     line = f"{time.strftime('%H:%M:%S')} {json.dumps(body)}\n"
-    with open(DEBUG_LOG_PATH, "a", encoding="utf-8") as f:
+    with open(debug_log_path(), "a", encoding="utf-8") as f:
         f.write(line)
     return {"ok": True}
 
