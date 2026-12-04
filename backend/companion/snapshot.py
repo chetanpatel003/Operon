@@ -189,9 +189,13 @@ def save(snap: dict, reply: str = "", name: str = "") -> Path:
         win = snap.get("under") or snap.get("window") or {}
         name = f"{_slug(win.get('process') or win.get('title') or '')}-{time.strftime('%Y%m%d-%H%M%S')}"
     out = folder / f"{name}.json"
-    out.write_text(json.dumps(scrub(snap), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    # The reply first, then the .json in one step (written under another name,
+    # then renamed): once a .json is there, it and its reply are complete.
     if reply:
         (folder / f"{name}.reply.txt").write_text(scrub(reply), encoding="utf-8")
+    tmp = folder / f"{name}.json.part"
+    tmp.write_text(json.dumps(scrub(snap), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, out)
     return out
 
 

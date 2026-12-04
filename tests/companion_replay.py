@@ -20,6 +20,7 @@ See CLAUDE.md ("Companion replay tests") for recording fixtures.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import re
 from dataclasses import dataclass, field
@@ -240,12 +241,17 @@ def _prepared(snap: dict) -> session.Prepared:
                             under=dict(snap["under"]) if snap.get("under") else None)
 
 
+# The stand-in screenshot every replayed look "captures": distinctive bytes, so
+# a test can check the real data never reaches the trace or a saved file.
+SCREENSHOT_B64 = base64.b64encode(b"OCULIZ-REPLAY-SCREENSHOT-" + bytes(range(256))).decode("ascii")
+
+
 def _fake_capture(snap: dict):
     w, h = (snap.get("shot") or {}).get("w"), (snap.get("shot") or {}).get("h")
 
     def cap(mon):
         sw, sh = (w, h) if w and h else capture.scaled_size(mon.w, mon.h)
-        return capture.Shot(b64="", w=sw, h=sh, monitor=mon)
+        return capture.Shot(b64=SCREENSHOT_B64, w=sw, h=sh, monitor=mon)
 
     return cap
 

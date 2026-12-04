@@ -11,7 +11,7 @@ import time
 import pytest
 
 from backend.companion import brain, session, snapshot, trace
-from companion_replay import Replay
+from companion_replay import SCREENSHOT_B64, Replay
 
 
 # A made-up "Save changes?" dialog in front of a text editor.
@@ -58,10 +58,13 @@ def test_one_turn_writes_one_redacted_line(replay):
     assert say["control"] == {"id": 3, "role": "button"}  # the control its mark points at
     assert ring["control"] == {"id": 3, "role": "button"} and ring["result"] == "snapped"
     assert nxt["args"] == {"items_count": 1}
-    # Nothing the user or the model wrote, and no screenshot.
+    # Nothing the user or the model wrote, and no screenshot: the model got
+    # the stand-in screenshot, and none of its data reached the trace line.
     raw = lines[0].lower()
-    for secret in ("secret project", "throws away", "what about save", "cancel", "b64"):
+    for secret in ("secret project", "throws away", "what about save", "cancel"):
         assert secret not in raw, secret
+    assert r.calls[0]["image"] == SCREENSHOT_B64
+    assert SCREENSHOT_B64[:24] not in lines[0] and SCREENSHOT_B64[-24:] not in lines[0]
     assert r.first("end") is not None
 
 
