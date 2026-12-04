@@ -462,8 +462,8 @@ async def _stream(turn: Turn, host, system: str, messages: list[dict], parser, o
         except Exception as e:
             if not first_token or turn.cancel.is_set() or not brain.is_busy_error(e):
                 raise
-            brain.note_busy(tool, model, e)
-            tr.attempt_failed(tool, model, str(getattr(e, "detail", "") or e))
+            tr.cooldown(brain.note_busy(tool, model, e))
+            tr.attempt_failed(tool, model, str(getattr(e, "detail", "") or e), getattr(e, "waited_s", None))
             if tried == 0:
                 alts = await brain.alternatives(tool, model)
                 if turn.shot is not None:

@@ -83,6 +83,18 @@ that wasn't confirmed: the turn stopped and asked). Cancelled turns still write 
 - **Cost.** Oculiz AI is charged in credits (the worker's `x-oculiz-credits`).
   Other providers are priced in USD from `backend/companion/prices.json`. A
   model missing from that table gets `cost: null`.
+- **Cooldowns and time to first token.** `cooldowns` lists each model put
+  aside during the turn (tool, model, seconds, reason: timeout, overloaded,
+  rate_limit, quota, daily or busy; strikes). `first_token_ms` is the
+  answering call's time to first token and `first_token_limit_s` the
+  timeout it had; a timed-out attempt carries `waited_ms`.
+- **First-token timeout (F20).** 6 s without a screenshot; 20 s with one
+  (`brain.SCREEN_FIRST_TOKEN_TIMEOUT_S`). **The 20 s is temporary:** after
+  about 20 Gemini screen turns, set it to their 95th percentile of
+  `first_token_ms` × 1.5, rounded up to a whole second. A timeout puts the
+  model aside 10 minutes, then 30 at most (`TIMEOUT_COOLDOWN_CAP_S`); quota
+  and daily-limit cooldowns keep their own lengths. Cooldowns survive a
+  restart in `<data dir>/model_cooldown.json`.
 - **Off the hot path.** A background thread does the writing; the turn never
   waits on it.
 
