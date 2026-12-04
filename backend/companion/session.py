@@ -55,6 +55,7 @@ class Guide:
     target: dict | None = None  # last target, shot coords + "screen" rect
     plan: list[str] = field(default_factory=list)  # the whole walkthrough, as planned up front
     current: int = 0  # which plan step we're on (1-based)
+    repeats: int = 0  # times in a row the same step came back after a click (F24)
     # Replaying a taught skill: the skill, which step we're on, and whether
     # Oculiz clicks through on its own ("Do it for me").
     skill: dict | None = None

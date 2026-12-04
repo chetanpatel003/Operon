@@ -73,6 +73,7 @@ class Turn:
     title: str = ""
     guiding_after: bool = False
     look_now: bool = False
+    handed_off: bool = False  # F24: this answer handed the step to the user; the rest of it is dropped
 
 
 @dataclass
@@ -168,6 +169,10 @@ UNSURE_CLICK = ("I'm not sure that click went through. Have a look: press Done i
 FAILED_CLICK = "That click didn't go through. Click it yourself, then press Done."
 NOTHING_TO_CLICK = "There's nothing for me to click on this step. Do it yourself, then press Done."
 NOT_SNAPPED = "I can't find that exact button. Please click it yourself and I'll carry on."
+# F24: the same step came back twice in a row after a click: stop guessing.
+STEP_REPEATS_HANDOFF = 2
+HANDOFF_LINE = ("I keep landing on the same step, so I'll stop guessing. Do this one yourself and press Done, "
+                "or Skip it, or Stop.")
 
 
 async def do_it_for_me(turn: Turn, host) -> bool:
@@ -464,9 +469,9 @@ async def _stream(turn: Turn, host, system: str, messages: list[dict], parser, o
                                   "model": model, "label": brain.label(tool, model)})
                 for cmd in parser.feed(chunk):
                     await out.handle(cmd)
-                    if turn.look_now:
+                    if turn.look_now or turn.handed_off:
                         break
-                if turn.look_now:
+                if turn.look_now or turn.handed_off:
                     break
             break
         except Exception as e:
@@ -505,7 +510,9 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
         tr.router(stage=2, profile="look", capture=True, rule="model:need_screen")
         tinfo["outcome"] = "look_now"
         return True
-    if not turn.cancel.is_set():
+    if turn.handed_off and not turn.cancel.is_set():
+        out.new_line(HANDOFF_LINE)
+    elif not turn.cancel.is_set():
         for cmd in parser.close():
             await out.handle(cmd)
         out.auto_mark(out.line_id)
@@ -599,6 +606,18 @@ class Output:
             # Marks with nothing to say: show them right away.
             t.emit({"type": "line_start", "id": self.line_id})
 
+    def _hand_off(self, g, n: int) -> None:
+        """F24: give the step to the user (Done / Skip / Stop) instead of a third guess.
+        Nothing to click: "Do it for me" finds no target."""
+        t = self.turn
+        g.repeats = 0
+        g.target = None
+        label = g.plan[n - 1] if 0 < n <= len(g.plan) else "Do this step"
+        g.steps.append(label)
+        t.guiding_after = True
+        t.handed_off = True
+        t.emit({"type": "wait_user", "label": label, "handoff": True})
+
     def _guide(self):
         st, guide, t = self.host.state, self.guide, self.turn
         return st.guide or self.host.Guide(task=guide.task if guide else (t.user_text or "the task"))
@@ -677,10 +696,20 @@ class Output:
                 tr.set_path("guide")
         elif cmd.cmd == "step":
             g = self._guide()
-            g.current = cmd.args["n"]
+            n = cmd.args["n"]
+            if not g.skill:  # a taught skill's replay has its own rule (3 misses)
+                if t.continue_guide and n == g.current:
+                    g.repeats += 1  # the user acted, and the same step came back
+                elif n != g.current:
+                    g.repeats = 0
+            g.current = n
             st.guide = g
             total = cmd.args.get("total") or (len(g.plan) or None)
-            emit({"type": "step", "n": cmd.args["n"], "total": total})
+            emit({"type": "step", "n": n, "total": total})
+            if not g.skill and g.repeats >= STEP_REPEATS_HANDOFF:
+                self._hand_off(g, n)
+                tr.step("step", cmd.args, "handed_off")
+                return
             tr.step("step", cmd.args, "shown")
         elif cmd.cmd == "wait_for_user":
             t.guiding_after = True

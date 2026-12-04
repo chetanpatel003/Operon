@@ -35,7 +35,7 @@
   const els = {
     marks: $("#marks"), labels: $("#labels"), cards: $("#cards"),
     buddy: $("#buddy"), bubble: $("#bubble"), you: $("#bubble .you"), say: $("#bubble .say"), pills: $("#bubble .pills"),
-    guidebar: $("#guidebar"), guideText: $("#guidebar .text"), guideDone: $("#guidebar .done"), guideStop: $("#guidebar .stop"),
+    guidebar: $("#guidebar"), guideText: $("#guidebar .text"), guideDone: $("#guidebar .done"), guideSkip: $("#guidebar .skip"), guideStop: $("#guidebar .stop"),
     guideDoit: $("#guidebar .doit"), planbar: $("#planbar"), planList: $("#planbar ol"), planCount: $("#planbar .pc"), planMin: $("#planbar .pmin"),
     typebox: $("#typebox"), typeinput: $("#typeinput"), toasts: $("#toasts"),
     waveBars: Array.from(document.querySelectorAll("#buddy .wave i")),
@@ -561,6 +561,7 @@
   function showGuide(text, manual) {
     els.guideText.textContent = text;
     els.guideDone.classList.toggle("hidden", !manual);
+    els.guideSkip.classList.toggle("hidden", !(manual && guide && guide.handoff)); // F24: a step handed to the user
     els.guideDoit.classList.toggle("hidden", !!manual || !(guide && guide.kind === "target" && guide.screen && !guide.noDoit));
     els.guidebar.classList.remove("hidden");
     placeGuide();
@@ -810,7 +811,8 @@
         break;
       }
       case "wait_user":
-        guide = { kind: "manual", rect: null, label: ev.label, shot: t.shot };
+        // ev.handoff: the same step came back twice after a click; it's the user's now (Done / Skip / Stop).
+        guide = { kind: "manual", rect: null, label: ev.label, shot: t.shot, handoff: !!ev.handoff };
         lastStepText = `${t.step ? "Step " + t.step.n + " · " : ""}${ev.label || "Do this step"}`;
         break;
       case "next":
@@ -999,6 +1001,13 @@
   }
 
   els.guideDone.addEventListener("click", (e) => { e.stopPropagation(); continueGuide(null); });
+  els.guideSkip.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!guide) return;
+    clearInk();
+    hideGuide();
+    runTurn({ continue_guide: true, clicked: { skipped: true } }, { status: phrase("next") });
+  });
   let doitGuide = null; // the step "Do it for me" was pressed on (restored if the click isn't confirmed)
   els.guideDoit.addEventListener("click", (e) => {
     e.stopPropagation();
