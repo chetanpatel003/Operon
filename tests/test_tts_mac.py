@@ -1,6 +1,5 @@
 """macOS TTS backend (backend/voice/tts.py) — the `say`-command path."""
 
-import sys
 
 import pytest
 
@@ -35,7 +34,7 @@ def test_say_command_uses_the_chosen_voice():
     ]
 
 
-darwin_only = pytest.mark.skipif(sys.platform != "darwin", reason="macOS only — drives /usr/bin/say")
+darwin_only = pytest.mark.mac_only  # drives /usr/bin/say
 
 
 @darwin_only
