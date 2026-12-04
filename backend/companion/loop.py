@@ -167,13 +167,16 @@ UNSURE_CLICK = ("I'm not sure that click went through. Have a look: press Done i
                 "or Do it for me to try again.")
 FAILED_CLICK = "That click didn't go through. Click it yourself, then press Done."
 NOTHING_TO_CLICK = "There's nothing for me to click on this step. Do it yourself, then press Done."
+NOT_SNAPPED = "I can't find that exact button. Please click it yourself and I'll carry on."
 
 
 async def do_it_for_me(turn: Turn, host) -> bool:
     """The act step of the walkthrough's last decide: click the step's target
     (the saved rectangle, for now) through act(). True when the click is
     confirmed and the turn carries on as the user's click would; otherwise
-    the turn stops and asks the user. A click is never repeated here."""
+    the turn stops and asks the user. A click is never repeated here. Only a
+    target snapped to a real control is clicked (F23): one the model drew at
+    coordinates may be a guess, so the user clicks it themselves."""
     st, tr = host.state, turn.tr
     tr.set_path("do_it")
     g = st.guide
@@ -181,6 +184,13 @@ async def do_it_for_me(turn: Turn, host) -> bool:
     if not target or not target.get("screen"):
         await _say(turn, host, NOTHING_TO_CLICK)
         turn.guiding_after = g is not None
+        return False
+    if not target.get("snapped"):
+        tr.step("click", {}, "refused:not_snapped", tier=act_mod.tier_of(act_mod.Action(
+            "click", {}, label=str(target.get("label") or ""))))
+        turn.emit({"type": "input_unsure", "status": "not_snapped"})  # the overlay keeps the step for the user
+        turn.guiding_after = True
+        await _say(turn, host, NOT_SNAPPED)
         return False
     x, y, w, h = target["screen"]
     res = await act_mod.act(turn, host, act_mod.Action("click", {"x": round(x + w / 2), "y": round(y + h / 2)},

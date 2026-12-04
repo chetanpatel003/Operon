@@ -122,7 +122,7 @@ What it does: one request for one profile, as observe → decide → act → che
 | `_stream` | The model call with busy fallback (`brain.alternatives`, cooldowns), never to Ollama with a screenshot. |
 | `check` | `need_screen` → `look_now` (router stage 2 in the trace), or finish: auto-marks, fallback line, wait for speech, history, Activity log, snapshot. |
 | `Output.handle` | Each script command: speech and marks stream to the overlay (not actions); Guide state from `plan`/`step`/`target`/`wait_for_user`/`done`; `copy`/`open_url`/`handoff` go through `act.act()`, at most one per decide step. |
-| `do_it_for_me` | "Do it for me": the act step of the walkthrough's last decide. Clicks the step's target (the saved rectangle, for now) through `act()`; confirmed → carries on as the user's click; failed, timed out or unknown → stops and asks (`input_unsure`); Esc → ends quietly. Never repeats a click. |
+| `do_it_for_me` | "Do it for me": the act step of the walkthrough's last decide. Clicks the step's target (the saved rectangle, for now) through `act()`, only when it is snapped to a real control (F23: a drawn target gets "click it yourself" and no click); confirmed → carries on as the user's click; failed, timed out or unknown → stops and asks (`input_unsure`); Esc → ends quietly. Never repeats a click. |
 | `advance_skill`, `skill_step_script` | A replayed skill: where it stands after the last step (auto-type through `act()`), and its next step from the real controls with no model (3 misses → the user does that step). |
 | `Turn`, `Observation` | One request's state and what observe saw. |
 

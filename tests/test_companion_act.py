@@ -212,3 +212,35 @@ def test_a_skills_auto_type_goes_through_act(replay, monkeypatch):
     assert steps["click"]["result"] == "ok" and steps["set_value"]["result"] == "typed"
     assert steps["set_value"]["tier"] == "reversible" and steps["set_value"]["args"]["value_chars"] == 16
     assert "demo@example.com" not in str(r.trace)
+
+
+# -- F23: only a snapped target is clicked --------------------------------------------
+def test_do_it_for_me_never_clicks_a_drawn_target(replay, monkeypatch):
+    """A target the model drew at coordinates (not snapped to a real control)
+    isn't clicked: Oculiz says so and waits for the user's own click."""
+    snap = replay.fixture("browser-form")
+
+    def drawn(p):
+        return "\n".join(['plan(["Fill in your email", "Press Submit"])', "step(1, 2)",
+                          'say("Click the empty area.")', 'target(1200, 780, 30, 20, "Somewhere")'])
+
+    replay.run(snap, "walk me through filling in this form", drawn)
+    target = session.STATE.guide.target
+    assert target["screen"] and not target.get("snapped")  # drawn, not on a control
+    overlay = Overlay(monkeypatch, "ok")
+    r = replay.run(snap, None, NEXT, continue_guide=True, do_it=True)
+
+    assert not overlay.asked and not r.of("input") and not r.calls  # no click sent, no next step
+    assert r.first("line")["text"] == "I can't find that exact button. Please click it yourself and I'll carry on."
+    assert r.first("input_unsure") == {"type": "input_unsure", "status": "not_snapped"}
+    assert next(x for x in r.trace["steps"] if x["cmd"] == "click")["result"] == "refused:not_snapped"
+    assert session.STATE.guide.target is target and r.of("end")[-1]["guiding"] is True  # the step stays
+
+
+def test_do_it_for_me_still_clicks_a_snapped_target(replay, monkeypatch):
+    snap = replay.fixture("browser-form")
+    _start_walkthrough(replay, snap)
+    assert session.STATE.guide.target.get("snapped")
+    overlay = Overlay(monkeypatch, "ok")
+    replay.run(snap, None, NEXT, continue_guide=True, do_it=True)
+    assert len(overlay.asked) == 1

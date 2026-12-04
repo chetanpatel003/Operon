@@ -561,7 +561,7 @@
   function showGuide(text, manual) {
     els.guideText.textContent = text;
     els.guideDone.classList.toggle("hidden", !manual);
-    els.guideDoit.classList.toggle("hidden", !!manual || !(guide && guide.kind === "target" && guide.screen));
+    els.guideDoit.classList.toggle("hidden", !!manual || !(guide && guide.kind === "target" && guide.screen && !guide.noDoit));
     els.guidebar.classList.remove("hidden");
     placeGuide();
     updateRegions();
@@ -829,7 +829,9 @@
       case "input_unsure":
         // The click wasn't confirmed: the user decides; no automatic retry.
         if (skillRun) skillRun.auto = false;
-        if (doitGuide) guide = doitGuide; // the same step again, with Done and Do it for me
+        // The same step again. A target that isn't on a real control can't be
+        // clicked for them (F23): keep it for the user's own click, no Do it for me.
+        if (doitGuide) guide = ev.status === "not_snapped" ? { ...doitGuide, noDoit: true } : doitGuide;
         break;
       case "guide_done":
         t.guideDone = true;
