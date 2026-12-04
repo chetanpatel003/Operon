@@ -1,8 +1,10 @@
 name: Build macOS app
 
-# Builds Oculiz.app + .dmg on GitHub's Apple Silicon Macs, runs the tests
-# there, and attaches the .dmg to the release for this version (v<version>
-# from src-tauri/tauri.conf.json) so the team can download it.
+# Builds Oculiz.app + .dmg on GitHub's Macs and runs the tests there.
+# Pushes to main keep the .dmg as a workflow artifact only (14 days). The
+# .dmg is attached to a release only when a version tag (v*) is pushed, or
+# when the workflow is run by hand: the release for v<version> from
+# src-tauri/tauri.conf.json, and a pushed tag must match that version (T14).
 on:
   workflow_dispatch:
     inputs:
@@ -12,6 +14,7 @@ on:
         default: macos-15-intel
         options: [macos-15-intel, macos-latest, macos-15, macos-26]
   push:
+    tags: ["v*"]  # paths below don't apply to tag pushes: a version tag always builds
     branches: [main]
     paths:
       - "backend/**"
@@ -23,11 +26,13 @@ on:
       - ".github/workflows/build-macos.yml"
 
 permissions:
-  contents: write
+  contents: write  # only the release step uses it, and only on a tag or a run by hand
 
 concurrency:
-  group: build-macos
-  cancel-in-progress: true
+  # One build per ref; a newer push to main cancels the older main build, but
+  # a tag's release build is never cancelled.
+  group: build-macos-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   mac:
@@ -77,15 +82,21 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Oculiz-macOS
+          name: Oculiz-macOS-${{ github.sha }}
           path: Oculiz_MacOS/dist/*.dmg
           retention-days: 14
 
       - name: Attach the .dmg to the release
+        # Only for a version tag or a run by hand; pushes to main keep the artifact above.
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=$(python3 -c 'import json;print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match the app version v$VERSION (src-tauri/tauri.conf.json); not attaching."
+            exit 1
+          fi
           gh release view "v$VERSION" >/dev/null 2>&1 \
             || gh release create "v$VERSION" --prerelease --title "Oculiz $VERSION" --notes "Team test build."
           gh release upload "v$VERSION" Oculiz_MacOS/dist/*.dmg --clobber
