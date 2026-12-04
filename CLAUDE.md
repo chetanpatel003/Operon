@@ -26,6 +26,11 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
 ## Run and test
 
 - Tests: `.venv/bin/python -m pytest tests/` (asyncio auto mode, `pytest.ini`).
+  Tests that need macOS itself are marked `@pytest.mark.mac_only` and skip
+  elsewhere (`tests/conftest.py`).
+- CI (`.github/workflows/tests.yml`): the suite on Linux and Windows on every
+  push, on macOS for pull requests to main (and by hand), and `cargo check`
+  on Windows on every push. Each test job's summary lists what it skipped.
   Companion tests: `tests/test_companion_script.py`, `tests/test_companion_privacy.py`.
 - Backend from source (macOS/Linux): `./run.sh` → http://127.0.0.1:7842
   (creates `.venv`, installs `requirements.txt`). Windows: `run.ps1`.
