@@ -35,6 +35,7 @@ class TurnBody(Where):
     mode: str = "companion"  # "companion" (points and guides) or "present" (Present mode)
     skill: str = ""  # run a taught skill (its id)
     auto: bool = False  # ...clicking through on its own ("Do it for me")
+    do_it: bool = False  # "Do it for me" on a guided step: the backend asks the overlay to click (an "input" event)
 
 
 class ModelBody(BaseModel):
@@ -84,13 +85,15 @@ async def prepare(body: PrepareBody) -> dict:
 @router.post("/turn")
 async def turn(body: TurnBody):
     async def gen():
-        async for ev in session.run_turn(
+        # One request: session.handle hears it, runs the router's shortcuts,
+        # then the router picks the lead profile and the loop runs it.
+        async for ev in session.handle(session.TurnInput(
             text=body.text, voice=body.voice, monitor=body.monitor, cursor=body.cursor,
             continue_guide=body.continue_guide, look=body.look,
             mode="present" if body.mode == "present" else "companion",
             clicked=body.clicked or ({"scrolled": True} if body.scrolled else None),
-            skill=body.skill, auto=body.auto,
-        ):
+            skill=body.skill, auto=body.auto, do_it=body.do_it,
+        )):
             yield _sse(ev)
 
     return StreamingResponse(gen(), media_type="text/event-stream",
@@ -175,6 +178,23 @@ def focus() -> dict:
     proc = (w.get("process") or "").lower()
     own = proc in ("oculiz.exe", "oculiz-backend.exe", os.path.basename(sys.executable).lower())
     return {"hwnd": w.get("hwnd") or 0, "title": w.get("title") or "", "process": w.get("process") or "", "own": own}
+
+
+class InputResultBody(BaseModel):
+    id: str
+    status: str  # "ok" or "failed"; anything else counts as unknown
+    error: str = ""
+
+
+@router.post("/input_result")
+def input_result(body: InputResultBody) -> dict:
+    """The overlay's report for an "input" event (a "Do it for me" click).
+    Unauthenticated like the rest of the local API; phase 2's token check
+    (T1) covers it. A report nothing is waiting for is ignored."""
+    from . import act
+
+    took = act.INPUTS.report(body.id, body.status, {"error": body.error[:200]} if body.error else None)
+    return {"ok": took}
 
 
 @router.post("/stop")

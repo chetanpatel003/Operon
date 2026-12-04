@@ -14,8 +14,9 @@ from pathlib import Path
 from .models import RoutingLogEntry
 from .paths import data_dir
 
-LOG_PATH = data_dir() / "routing_log.jsonl"
-LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+def log_path() -> Path:
+    """Resolved when called (F6), so a data dir set after import is honoured."""
+    return data_dir() / "routing_log.jsonl"
 
 
 def new_id() -> str:
@@ -27,14 +28,17 @@ def now_iso() -> str:
 
 
 def append(entry: RoutingLogEntry) -> None:
-    with LOG_PATH.open("a", encoding="utf-8") as f:
+    path = log_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
         f.write(entry.model_dump_json() + "\n")
 
 
 def read_recent(limit: int = 50) -> list[dict]:
-    if not LOG_PATH.exists():
+    path = log_path()
+    if not path.exists():
         return []
-    lines = LOG_PATH.read_text(encoding="utf-8").strip().splitlines()
+    lines = path.read_text(encoding="utf-8").strip().splitlines()
     out = [json.loads(line) for line in lines[-limit:]]
     out.reverse()
     return out

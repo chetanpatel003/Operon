@@ -43,6 +43,7 @@ PROFILE_OF = {
     "guide_continue": "guide",
     "guide_aside": "guide",
     "skill": "guide",
+    "do_it": "guide",
     "present": "look",
     "look_now": "query",
     "model_switch": "none",
@@ -156,6 +157,8 @@ class Trace:
             "attempts": [],
             "steps": [],
             "dropped_lines": 0,
+            "router": None,   # the router's choice: stage, profile, capture, rule (and stage2 on a need_screen re-look)
+            "context": None,  # tokens per prompt section (context.py), image, total, ceiling, what was trimmed
             "outcome": "",
         }
         self._line_steps: dict[str, dict] = {}
@@ -167,12 +170,31 @@ class Trace:
     def set_model(self, tool: str, model: str) -> None:
         self.rec["tool"], self.rec["model"] = tool or "", model or ""
 
+    def router(self, *, stage: int, profile: str, capture: bool, rule: str, capture_rule: str = "") -> None:
+        """The router's choice. Stage 1: word rules (and today's shortcuts).
+        Stage 2: the model asked to see the screen (need_screen), so the
+        request is asked again with a look."""
+        choice = {"profile": profile, "capture": bool(capture), "rule": rule}
+        if capture_rule:
+            choice["capture_rule"] = capture_rule
+        if stage == 1:
+            self.rec["router"] = {"stage": 1, **choice, **({"stage2": self.rec["router"]["stage2"]}
+                                                          if (self.rec.get("router") or {}).get("stage2") else {})}
+        else:
+            self.rec["router"] = {**(self.rec.get("router") or {}), "stage2": choice}
+
+    def context(self, sizes: dict) -> None:
+        """Each prompt section's size in tokens (estimated), as the context builder built it."""
+        self.rec["context"] = dict(sizes)
+
     def attempt_failed(self, tool: str, model: str, error: str) -> None:
         self.rec["attempts"].append({"tool": tool, "model": model, "error": (error or "")[:120]})
 
     def step(self, cmd: str, args: dict | None = None, result: str = "", control: dict | None = None,
-             line: str = "") -> dict:
+             line: str = "", tier: str = "") -> dict:
         s: dict = {"cmd": cmd, "args": redact_args(cmd, args or {}), "result": result}
+        if tier:
+            s["tier"] = tier  # an action's permission tier (act.py)
         if control is not None:
             s["control"] = {"id": control.get("id"), "role": control.get("kind") or control.get("role") or ""}
         self.rec["steps"].append(s)

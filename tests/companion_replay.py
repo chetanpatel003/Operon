@@ -80,18 +80,12 @@ class Result:
 
 
 def isolate_data_dir(monkeypatch, tmp_path: Path) -> Path:
-    """Point everything that writes to the app's data folder at `tmp_path`:
-    the OCULIZ_DATA_DIR variable (read at call time) and the module-level
-    paths that were fixed at import (Activity log, routing log, Library,
-    conversations, projects). Without this, tests write into the repo's data/."""
-    from backend import conversations, hub, logs
-
+    """Point everything that writes to the app's data folder at `tmp_path`.
+    Every data path (Activity log, routing log, Library, conversations,
+    projects, the trace) is resolved from OCULIZ_DATA_DIR when it is used
+    (F6), so setting the variable is enough. Without this, tests write into
+    the repo's data/."""
     monkeypatch.setenv("OCULIZ_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(hub, "ACT_DIR", tmp_path / "activity")
-    monkeypatch.setattr(hub, "LIB_DIR", tmp_path / "library")
-    monkeypatch.setattr(hub, "PROJECTS", tmp_path / "projects.json")
-    monkeypatch.setattr(logs, "LOG_PATH", tmp_path / "routing_log.jsonl")
-    monkeypatch.setattr(conversations, "CONVERSATIONS_DIR", tmp_path / "conversations")
     return tmp_path
 
 
@@ -140,7 +134,7 @@ class Replay:
     # -- running a turn ------------------------------------------------------
     def run(self, snap: dict | None, text: str | None, reply, *, continue_guide: bool = False,
             clicked: dict | None = None, look: bool = False, mode: str = "companion",
-            usage: dict | None = None, stop_after: int | None = None) -> Result:
+            usage: dict | None = None, stop_after: int | None = None, do_it: bool = False) -> Result:
         """One turn. `reply`: the model's whole answer (one script command
         per line), a function of the prompt it gets (to point at controls by
         the numbers the turn really gave them), or a list of either for
@@ -177,7 +171,7 @@ class Replay:
         async def go():
             return [ev async for ev in session.run_turn(text=text, voice=False, monitor=None, cursor=None,
                                                         continue_guide=continue_guide, clicked=clicked,
-                                                        look=look, mode=mode)]
+                                                        look=look, mode=mode, do_it=do_it)]
 
         events = asyncio.run(go())
         assert trace.flush(), "trace writer didn't finish"

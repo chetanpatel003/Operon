@@ -51,8 +51,10 @@ class OllamaClient(ModelClient):
 
     async def complete(
         self, model: str, messages: list[dict], system: str | None = None,
-        image_b64: str | None = None, images_b64: list[str] | None = None,
+        image_b64: str | None = None, images_b64: list[str] | None = None, options: dict | None = None,
     ) -> AsyncIterator[str]:
+        """`options`: Ollama model options for this call (the companion's Query
+        turns ask for a larger num_ctx); the app's other callers send none."""
         import httpx
 
         images = normalize_images(image_b64, images_b64)
@@ -60,6 +62,8 @@ class OllamaClient(ModelClient):
         if images and full_messages:
             full_messages = [*full_messages[:-1], {**full_messages[-1], "images": images}]
         payload = {"model": model, "messages": full_messages, "stream": True}
+        if options:
+            payload["options"] = dict(options)
 
         try:
             async with httpx.AsyncClient(timeout=None) as client:

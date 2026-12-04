@@ -9,11 +9,7 @@ from backend import hub
 
 @pytest.fixture
 def tmp_hub(tmp_path, monkeypatch):
-    monkeypatch.setattr(hub, "LIB_DIR", tmp_path / "library")
-    monkeypatch.setattr(hub, "LIB_FILES", tmp_path / "library" / "files")
-    monkeypatch.setattr(hub, "LIB_INDEX", tmp_path / "library" / "index.json")
-    monkeypatch.setattr(hub, "ACT_DIR", tmp_path / "activity")
-    monkeypatch.setattr(hub, "PROJECTS", tmp_path / "projects.json")
+    monkeypatch.setenv("OCULIZ_DATA_DIR", str(tmp_path))  # every hub path follows it (F6)
     return tmp_path
 
 

@@ -57,9 +57,20 @@ def _write_json(path: Path, data) -> None:
 
 
 # =============================================================== Library
-LIB_DIR = data_dir() / "library"
-LIB_FILES = LIB_DIR / "files"
-LIB_INDEX = LIB_DIR / "index.json"
+# Resolved when called (F6): the data dir can change after import (tests,
+# OCULIZ_DATA_DIR); the files are the same as before.
+def lib_dir() -> Path:
+    return data_dir() / "library"
+
+
+def lib_files() -> Path:
+    return lib_dir() / "files"
+
+
+def lib_index() -> Path:
+    return lib_dir() / "index.json"
+
+
 MAX_FILE_BYTES = 40 * 1024 * 1024
 
 _KINDS = {
@@ -89,7 +100,7 @@ def _safe_name(name: str) -> str:
 
 def lib_all() -> list[dict]:
     with _lock:
-        return _read_json(LIB_INDEX, [])
+        return _read_json(lib_index(), [])
 
 
 def lib_get(item_id: str) -> dict | None:
@@ -97,7 +108,7 @@ def lib_get(item_id: str) -> dict | None:
 
 
 def lib_path(entry: dict) -> Path:
-    return LIB_FILES / entry["file"]
+    return lib_files() / entry["file"]
 
 
 def lib_save(name: str, data: bytes, *, source: str = "upload", origin: str = "chat", prompt: str = "",
@@ -108,8 +119,8 @@ def lib_save(name: str, data: bytes, *, source: str = "upload", origin: str = "c
     item_id = _new_id()
     name = _safe_name(name)
     fname = f"{item_id}__{name}"
-    LIB_FILES.mkdir(parents=True, exist_ok=True)
-    (LIB_FILES / fname).write_bytes(data)
+    lib_files().mkdir(parents=True, exist_ok=True)
+    (lib_files() / fname).write_bytes(data)
     entry = {
         "id": item_id, "name": name, "file": fname, "kind": _kind_of(name),
         "mime": mimetypes.guess_type(name)[0] or "application/octet-stream",
@@ -117,19 +128,19 @@ def lib_save(name: str, data: bytes, *, source: str = "upload", origin: str = "c
         "prompt": prompt[:500], "conversation_id": conversation_id, "project_id": project_id, "favorite": False,
     }
     with _lock:
-        items = _read_json(LIB_INDEX, [])
+        items = _read_json(lib_index(), [])
         items.append(entry)
-        _write_json(LIB_INDEX, items)
+        _write_json(lib_index(), items)
     return entry
 
 
 def _lib_update(item_id: str, **changes) -> dict:
     with _lock:
-        items = _read_json(LIB_INDEX, [])
+        items = _read_json(lib_index(), [])
         for e in items:
             if e["id"] == item_id:
                 e.update(changes)
-                _write_json(LIB_INDEX, items)
+                _write_json(lib_index(), items)
                 return e
     raise HTTPException(404, "Not in your Library.")
 
@@ -231,10 +242,10 @@ def library_reveal(item_id: str) -> dict:
 @router.delete("/library/{item_id}")
 def library_delete(item_id: str) -> dict:
     with _lock:
-        items = _read_json(LIB_INDEX, [])
+        items = _read_json(lib_index(), [])
         keep = [e for e in items if e["id"] != item_id]
         gone = [e for e in items if e["id"] == item_id]
-        _write_json(LIB_INDEX, keep)
+        _write_json(lib_index(), keep)
     for e in gone:
         try:
             lib_path(e).unlink()
@@ -244,7 +255,10 @@ def library_delete(item_id: str) -> dict:
 
 
 # =============================================================== Activity logs
-ACT_DIR = data_dir() / "activity"
+def act_dir() -> Path:
+    return data_dir() / "activity"
+
+
 _SOURCES = ("app", "companion")
 
 
@@ -273,15 +287,15 @@ def log_activity(source: str, *, question: str, tool: str = "", model: str = "",
     if extra:
         entry.update(extra)
     try:
-        ACT_DIR.mkdir(parents=True, exist_ok=True)
-        with _lock, (ACT_DIR / f"{source}.jsonl").open("a", encoding="utf-8") as f:
+        act_dir().mkdir(parents=True, exist_ok=True)
+        with _lock, (act_dir() / f"{source}.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError:
         pass
 
 
 def read_activity(source: str, limit: int = 300) -> list[dict]:
-    path = ACT_DIR / f"{source}.jsonl"
+    path = act_dir() / f"{source}.jsonl"
     if not path.exists():
         return []
     try:
@@ -306,19 +320,22 @@ def activity(source: str = "app", limit: int = 300) -> dict:
 def activity_clear(source: str) -> dict:
     if source in _SOURCES:
         try:
-            (ACT_DIR / f"{source}.jsonl").unlink()
+            (act_dir() / f"{source}.jsonl").unlink()
         except OSError:
             pass
     return {"ok": True}
 
 
 # =============================================================== Projects
-PROJECTS = data_dir() / "projects.json"
+def projects_path() -> Path:
+    return data_dir() / "projects.json"
+
+
 
 
 def projects_all() -> list[dict]:
     with _lock:
-        return _read_json(PROJECTS, [])
+        return _read_json(projects_path(), [])
 
 
 def project_get(pid: str) -> dict | None:
@@ -371,9 +388,9 @@ def projects_create(body: ProjectBody) -> dict:
          "use_memory": bool(body.use_memory), "files": [], "conversation_ids": [],
          "created": _now_iso(), "updated": _now_iso()}
     with _lock:
-        items = _read_json(PROJECTS, [])
+        items = _read_json(projects_path(), [])
         items.append(p)
-        _write_json(PROJECTS, items)
+        _write_json(projects_path(), items)
     return p
 
 
@@ -389,7 +406,7 @@ def projects_get(pid: str) -> dict:
 @router.put("/projects/{pid}")
 def projects_update(pid: str, body: ProjectBody) -> dict:
     with _lock:
-        items = _read_json(PROJECTS, [])
+        items = _read_json(projects_path(), [])
         for p in items:
             if p["id"] == pid:
                 if body.name is not None and body.name.strip():
@@ -403,7 +420,7 @@ def projects_update(pid: str, body: ProjectBody) -> dict:
                 if body.conversation_ids is not None:
                     p["conversation_ids"] = body.conversation_ids[:500]
                 p["updated"] = _now_iso()
-                _write_json(PROJECTS, items)
+                _write_json(projects_path(), items)
                 return p
     raise HTTPException(404, "Project not found.")
 
@@ -412,13 +429,13 @@ def projects_update(pid: str, body: ProjectBody) -> dict:
 def projects_add_chat(pid: str, body: dict) -> dict:
     cid = str(body.get("conversation_id") or "")
     with _lock:
-        items = _read_json(PROJECTS, [])
+        items = _read_json(projects_path(), [])
         for p in items:
             if p["id"] == pid:
                 if cid and cid not in p["conversation_ids"]:
                     p["conversation_ids"].insert(0, cid)
                 p["updated"] = _now_iso()
-                _write_json(PROJECTS, items)
+                _write_json(projects_path(), items)
                 return p
     raise HTTPException(404, "Project not found.")
 
@@ -426,7 +443,7 @@ def projects_add_chat(pid: str, body: dict) -> dict:
 @router.delete("/projects/{pid}")
 def projects_delete(pid: str) -> dict:
     with _lock:
-        _write_json(PROJECTS, [p for p in _read_json(PROJECTS, []) if p["id"] != pid])
+        _write_json(projects_path(), [p for p in _read_json(projects_path(), []) if p["id"] != pid])
     return {"ok": True}
 
 

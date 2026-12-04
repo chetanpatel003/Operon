@@ -26,17 +26,20 @@ import os
 import secrets
 import sqlite3
 import time
+from pathlib import Path
 
 from .paths import data_dir
 
-DB_PATH = data_dir() / "account.db"
+def db_path() -> Path:
+    """Resolved when called (F6), so a data dir set after import is honoured."""
+    return data_dir() / "account.db"
 
 SESSION_LIFETIME_S = 30 * 24 * 3600  # 30 days
 
 
 def _conn() -> sqlite3.Connection:
     data_dir().mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(db_path())
     conn.execute(
         """CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

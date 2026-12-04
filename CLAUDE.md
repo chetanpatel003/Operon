@@ -58,12 +58,19 @@ Every companion turn writes one JSON line to
 `<data dir>/logs/companion-trace.jsonl` (`backend/companion/trace.py`; in
 the macOS app the data dir is `~/Library/Application Support/com.oculiz.app`).
 It records: request id, `path` (today's branch: query, look, guide,
-guide_continue, guide_aside, skill, present, model_switch, bye, teach,
-look_now), `profile` (guide, query, look or none), tool, model, the model that
+guide_continue, guide_aside, skill, present, model_switch, bye, teach, ask,
+do_it, look_now), `profile` (guide, query, look or none), `router` (stage 1: the
+profile, capture and the rule from `backend/companion/router_rules.py` that
+chose them; `stage2` when the model's need_screen asked for a look),
+`context` (each prompt section's size in tokens, the image, the total and
+the ceiling), tool, model, the model that
 really answered, tokens, cost, `latency_ms` (turn start → first spoken line),
 `speak_ms` (first line → speech finished), the raw `timings`, and each step (script
-command, redacted arguments, result). The outcome is answered, error,
-cancelled, no_input or look_now. Cancelled turns still write their one line.
+command, redacted arguments, result). Each action step (copy, open_url,
+handoff, set_value, click) also carries its permission `tier` (read_only,
+reversible, irreversible; tags only until phase 4). The outcome is answered,
+error, cancelled, no_input, look_now or unconfirmed (a "Do it for me" click
+that wasn't confirmed: the turn stopped and asked). Cancelled turns still write their one line.
 
 - **Local only.** The trace is never uploaded or synced, and it is not the
   Activity log (`hub.log_activity`).

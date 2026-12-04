@@ -40,15 +40,12 @@ import webbrowser
 from dataclasses import dataclass, field
 
 from .. import paths
-from . import brain, capture, displays, intent, prompt, script, snapshot, speech, trace, uia
+from . import brain, capture, displays, intent, profiles, router, script, snapshot, speech, trace, uia
+from . import loop as agent_loop
 from .recorder import shared as shared_recorder
 
-HISTORY_TURNS = 6
 HISTORY_IDLE_RESET_S = 15 * 60
-# A question this soon after one that looked at the screen looks again.
-LOOK_FOLLOW_UP_S = 120
 SETTLE_AFTER_CLICK_S = 0.45
-MAX_MARKS = 4
 
 
 @dataclass
@@ -434,25 +431,31 @@ def _set_clipboard(text: str) -> bool:
 
 
 # -- the turn ----------------------------------------------------------------
-async def run_turn(
-    *,
-    text: str | None,
-    voice: bool,
-    monitor: dict | None,
-    cursor: list | None,
-    continue_guide: bool = False,
-    clicked: dict | None = None,
-    look: bool = False,
-    mode: str = "companion",
-    skill: str = "",
-    auto: bool = False,
-):
-    """Async generator of event dicts for one turn. `look` = the user has
-    said Oculiz may look at the screen for this question. `mode` is
-    "companion" (points and guides) or "present" (Present mode: looks every
-    time, answers out loud, never draws)."""
-    present = mode == "present"
-    run_auto = bool(auto)
+@dataclass
+class TurnInput:
+    """One request from the overlay (routes.TurnBody, or a test)."""
+    text: str | None = None
+    voice: bool = False
+    monitor: dict | None = None
+    cursor: list | None = None
+    continue_guide: bool = False   # the user clicked (or pressed Done on) a guided step
+    clicked: dict | None = None
+    look: bool = False             # the user said Oculiz may look at the screen for this question
+    mode: str = "companion"        # "companion" (points and guides) or "present" (looks, answers, never draws)
+    skill: str = ""                # run a taught skill (its id)
+    auto: bool = False             # ...clicking through on its own ("Do it for me")
+    do_it: bool = False            # "Do it for me" on a guided step
+
+
+async def run_turn(**kw):
+    """The same as handle(TurnInput(...)); kept for callers that pass keywords."""
+    async for ev in handle(TurnInput(**kw)):
+        yield ev
+
+
+async def handle(inp: TurnInput):
+    """Async generator of event dicts for one request: sets up the turn, its
+    trace and its stream; _request does the work."""
     loop = asyncio.get_running_loop()
     q: asyncio.Queue = asyncio.Queue()
     t0 = time.perf_counter()
@@ -468,12 +471,9 @@ async def run_turn(
     STATE.turn_id = turn_id = uuid.uuid4().hex[:10]
     STATE.reset_if_idle()
     # The turn's trace: one line, written off the hot path when the turn ends.
-    tr = trace.Trace(turn_id, mode, voice, t0=t0)
+    tr = trace.Trace(turn_id, inp.mode, inp.voice, t0=t0)
     tinfo: dict = {"outcome": "", "error": "", "called": False, "prompt_chars": 0, "output_chars": 0,
                    "dropped": 0, "saw": False}
-    meter: dict = {}
-    snap_rec = snapshot.Recorder() if snapshot.enabled() else None
-    reply_parts: list[str] = []
 
     def emit(ev: dict) -> None:
         loop.call_soon_threadsafe(q.put_nowait, ev)
@@ -482,602 +482,15 @@ async def run_turn(
         if kind in ("start", "end"):
             emit({"type": f"line_{kind}", "id": line_id})
 
+    turn = agent_loop.Turn(turn_id=turn_id, mode=inp.mode, voice=inp.voice, emit=emit, on_voice=on_voice,
+                           mark_time=mark_time, timings=timings, tr=tr, tinfo=tinfo, meter={}, cancel=cancel,
+                           snap_rec=snapshot.Recorder() if snapshot.enabled() else None, reply_parts=[],
+                           text=inp.text, continue_guide=inp.continue_guide, clicked=inp.clicked,
+                           present=inp.mode == "present", do_it=inp.do_it, skill_auto=bool(inp.auto))
+
     async def produce() -> None:
-        spoken: list[str] = []
-        title = ""
-        speaker: speech.LineSpeaker | None = None
-        guiding_after = False
-        nonlocal run_auto
         try:
-            # What was captured when the user started (key down / type box
-            # opened) belongs to this turn only; anything else (a follow-up
-            # pill, the next guided step) looks at the screen afresh.
-            prep, STATE.prepared = STATE.prepared, None
-            if prep is None or time.time() - prep.at > 120 or continue_guide:
-                prep = await asyncio.to_thread(prepare, monitor, cursor)
-                STATE.prepared = None
-
-            user_text = (text or "").strip()
-            skill_start = None
-            if skill and not continue_guide and not present:
-                from .. import skills as skills_mod
-
-                skill_start = skills_mod.get(skill)
-                if not skill_start or not skill_start.get("steps"):
-                    tr.set_path("skill")
-                    tinfo["outcome"] = "error"
-                    emit({"type": "error", "message": "That skill isn't there any more. Teach it again from the orb menu."})
-                    return
-                user_text = f"Run my skill: {skill_start['title']}"
-            audio = None
-            if voice:
-                emit({"type": "status", "state": "transcribing"})
-                audio = await asyncio.to_thread(shared_recorder().stop)
-                mark_time("mic_stopped")
-
-            if voice:
-                user_text = await asyncio.to_thread(transcribe, audio)
-                mark_time("transcribed")
-                if not user_text:
-                    tinfo["outcome"] = "no_input"
-                    emit({"type": "error", "message": "I didn't catch that — hold the key while you talk.", "soft": True})
-                    return
-            if user_text:
-                emit({"type": "heard", "text": user_text})
-            elif not continue_guide:
-                tinfo["outcome"] = "no_input"
-                return
-            if user_text and intent.is_retry(user_text) and STATE.last_question:
-                user_text = STATE.last_question  # "try again" → the same question, asked again
-            elif user_text and not continue_guide and skill_start is None:
-                STATE.last_question = user_text
-
-            # "Route to the best model", "switch to Claude", "go back to Oculiz".
-            cmd_switch = intent.model_command(user_text) if not continue_guide and skill_start is None else None
-            if cmd_switch:
-                choice, rest = cmd_switch
-                msg = ""
-                if choice not in ("auto", "best") and not await brain.is_connected(choice):
-                    # They asked for a specific AI that isn't connected: say so, keep the current one.
-                    msg = (f"{brain.label(choice)} isn't connected. You can add it in Oculiz, "
-                           f"under Settings, Connect AI.")
-                    rest = ""
-                else:
-                    STATE.choice[mode] = choice
-                    try:
-                        stool, smodel = await brain.resolve(choice)
-                    except brain.NoModel:
-                        stool, smodel = "", ""
-                    emit({"type": "model", "choice": choice, "tool": stool, "model": smodel,
-                          "label": brain.label(stool) if stool else "Oculiz AI"})
-                    if not rest:
-                        if choice == "best":
-                            msg = f"Okay, {brain.label(stool)} will handle this from here." if stool else "Okay."
-                        else:
-                            msg = f"Okay, switched to {brain.label(stool) if stool else 'Oculiz AI'}."
-                if msg:
-                    tr.set_path("model_switch")
-                    tr.step("say", {"text": msg}, "spoken")
-                    sp = speech.LineSpeaker(on_voice)
-                    STATE.speaker = sp
-                    lid = f"{turn_id}-1"
-                    emit({"type": "line", "id": lid, "text": msg})
-                    sp.say(lid, msg)
-                    sp.finish()
-                    await asyncio.to_thread(sp.wait, 30)
-                    return
-                user_text = rest
-
-            # "Okay thanks" / "stop" while talking back and forth: end the conversation.
-            if voice and user_text and not continue_guide and not present and intent.is_done(user_text):
-                emit({"type": "convo_end"})
-                tr.set_path("bye")
-                sp = speech.LineSpeaker(on_voice)
-                STATE.speaker = sp
-                lid = f"{turn_id}-1"
-                bye = "Anytime." if re.search(r"thank|cheers|\bta\b", user_text, re.I) else "Okay."
-                emit({"type": "line", "id": lid, "text": bye})
-                tr.step("say", {"text": bye}, "spoken")
-                sp.say(lid, bye)
-                sp.finish()
-                await asyncio.to_thread(sp.wait, 10)
-                return
-
-            # Skills by voice: "watch me" starts teaching; "run my invoice skill" replays one.
-            if user_text and not continue_guide and skill_start is None and not present:
-                if intent.wants_teach(user_text):
-                    emit({"type": "teach", "on": True})
-                    tr.set_path("teach")
-                    sp = speech.LineSpeaker(on_voice)
-                    STATE.speaker = sp
-                    lid = f"{turn_id}-1"
-                    msg = "Okay, I'm watching. Do the task once, then press Done."
-                    emit({"type": "line", "id": lid, "text": msg})
-                    tr.step("say", {"text": msg}, "spoken")
-                    sp.say(lid, msg)
-                    sp.finish()
-                    await asyncio.to_thread(sp.wait, 30)
-                    return
-                req = intent.skill_request(user_text)
-                if req:
-                    from .. import skills as skills_mod
-
-                    found = await asyncio.to_thread(skills_mod.find, req[0])
-                    if found and found.get("steps"):
-                        skill_start = found
-                        run_auto = run_auto or req[1]
-                        user_text = f"Run my skill: {found['title']}"
-
-            # Replaying a taught skill: which step comes next, now that the user
-            # (or "Do it for me") has done the last one?
-            skill_script, skill_ctx, sg, fast_hit = None, "", None, None
-            if skill_start is not None:
-                sg = Guide(task=skill_start["title"], plan=[x["say"] for x in skill_start["steps"]][:40], current=1,
-                           skill=skill_start, skill_auto=run_auto, skill_started=time.time())
-                emit({"type": "skill", "id": skill_start["id"], "title": skill_start["title"], "auto": run_auto,
-                      "steps": len(skill_start["steps"])})
-            elif continue_guide and STATE.guide is not None and STATE.guide.skill and not present:
-                sg = STATE.guide
-                cur = sg.skill["steps"][sg.skill_i] if sg.skill_i < len(sg.skill["steps"]) else None
-                did = (clicked is None or bool(clicked.get("on_target"))) and not (clicked and clicked.get("scrolled"))
-                if did and cur is not None and not sg.skill_on_step and sg.target:
-                    # The AI pointed somewhere: was it the step's own control after all?
-                    from .. import skills as skills_mod
-
-                    sg.skill_on_step = skills_mod.names_match(sg.target.get("label", ""), cur["target"].get("name", ""))
-                if did and cur is not None and sg.skill_on_step:
-                    if sg.skill_auto and cur["action"] == "type" and sg.target and sg.target.get("screen"):
-                        x, y, w, h = sg.target["screen"]
-                        await asyncio.to_thread(uia.set_value_at, x + w / 2, y + h / 2, cur.get("value", ""))
-                    sg.skill_i += 1
-                    sg.skill_misses = 0
-            skill_step = sg.skill["steps"][sg.skill_i] if sg is not None and sg.skill_i < len(sg.skill["steps"]) else None
-
-            # Look at the screen only when this question is about it.
-            allowed = look or present
-            pending, STATE.pending_look = STATE.pending_look, ""
-            if pending and not allowed and intent.is_yes_look(user_text):
-                user_text, allowed = pending, True  # "yes, take a look" answers the earlier question
-            # A follow-up soon after a turn that looked ("do it for me", "what
-            # next") is still about the screen.
-            follow_up = bool(STATE.history) and time.time() - STATE.last_look_at < LOOK_FOLLOW_UP_S
-            see = bool(allowed or continue_guide or skill_start is not None or STATE.guide is not None
-                       or intent.needs_screen(user_text) or follow_up)
-            if sg is not None and skill_step is None:
-                see = False  # the skill is finished: nothing left to find
-
-            shot, controls = None, []
-            if see:
-                if continue_guide:
-                    await asyncio.sleep(SETTLE_AFTER_CLICK_S)
-                emit({"type": "status", "state": "looking"})
-                if skill_step is not None:
-                    # Fast path: just the taught app's windows, no screenshot.
-                    fast = await asyncio.to_thread(_skill_fast, prep, skill_step)
-                    if fast is not None:
-                        shot, controls, fast_hit = fast
-                        mark_time("controls")
-                        emit({"type": "shot", **shot.meta(), "window": _focus_window(prep)})
-            if see and shot is None:
-                if continue_guide or prep.under is None:
-                    try:
-                        prep.under = await asyncio.to_thread(displays.window_at, *(prep.cursor or displays.cursor_pos()))
-                    except Exception:
-                        prep.under = None
-                query = user_text
-                if skill_start is not None:
-                    query = " ".join(x["target"].get("name", "") for x in skill_start["steps"][:2])
-                elif continue_guide and STATE.guide is not None and STATE.guide.skill:
-                    sk_steps = STATE.guide.skill["steps"]
-                    query = " ".join(x["target"].get("name", "") for x in sk_steps[STATE.guide.skill_i:STATE.guide.skill_i + 2])
-                elif continue_guide and STATE.guide is not None:
-                    g = STATE.guide
-                    near = g.plan[max(0, g.current - 1):g.current + 1] if g.plan else []
-                    query = " ".join([g.task, *near, *(g.steps[-1:] if g.steps else [])])
-                raw_task = (asyncio.create_task(asyncio.to_thread(_raw_controls, prep, query, snap_rec))
-                            if not present else None)
-                shot = await asyncio.to_thread(capture.capture, prep.monitor)
-                mark_time("captured")
-                if shot is not None:
-                    STATE.last_look_at = time.time()
-                raw = await raw_task if raw_task is not None else []
-                if shot is None:
-                    tinfo["outcome"] = "error"
-                    tinfo["error"] = "capture failed"
-                    emit({"type": "error", "message": "I couldn't see your screen just now. Try again in a moment."})
-                    return
-                controls = _controls_for(prep, shot, raw)
-                mark_time("controls")
-                emit({"type": "shot", **shot.meta(), "window": _focus_window(prep)})
-                if present:
-                    lib_id = await asyncio.to_thread(_keep_present_shot, shot, user_text)
-                    if lib_id:
-                        emit({"type": "screen", "lib_id": lib_id})
-            prep.shot = None  # never keep a screenshot longer than the turn that needed it
-            tinfo["saw"] = shot is not None
-
-            # Point at the replayed skill's step (from the screen's real
-            # controls, so no model and no wait); the AI only steps in when
-            # the control isn't there (a menu to open first, another window
-            # in front), and as a last resort the user does that one step.
-            if sg is not None:
-                from .. import skills as skills_mod
-
-                sk = sg.skill
-                steps_ = sk["steps"]
-                if sg.skill_i >= len(steps_):
-                    skill_script = skills_mod.done_script(sk)
-                    await asyncio.to_thread(skills_mod.record_run, sk["id"], sg.skill_auto, True,
-                                            time.time() - sg.skill_started)
-                else:
-                    c = fast_hit or (skills_mod.match_control(steps_[sg.skill_i], controls) if controls else None)
-                    if c is not None:
-                        skill_script = skills_mod.step_script(sk, sg.skill_i, c, first=skill_start is not None)
-                        sg.skill_on_step = True
-                    elif sg.skill_misses >= 3:
-                        # Still can't find it: the user does this one by hand, then presses Done.
-                        st = steps_[sg.skill_i]
-                        name = st["target"].get("name") or "this step"
-                        skill_script = (f"step({sg.skill_i + 1}, {len(steps_)})\n"
-                                        f"say({json.dumps(st['say'] + '. I can’t spot ' + name + ' right now, so do this one yourself and press Done.', ensure_ascii=False)})\n"
-                                        f"wait_for_user({json.dumps(st['say'][:40], ensure_ascii=False)})\n")
-                        sg.skill_on_step = True
-                    else:
-                        sg.skill_misses += 1
-                        sg.skill_on_step = False
-                        skill_ctx = skills_mod.fallback_context(sk, sg.skill_i)
-                sg.current = min(sg.skill_i + 1, len(steps_))
-
-            if skill_script is not None:
-                tool, model = "skill", ""
-            else:
-                try:
-                    tool, model = await brain.resolve(STATE.choice.get(mode, "auto"))
-                except brain.NoModel:
-                    tinfo["outcome"] = "error"
-                    tinfo["error"] = "no model"
-                    emit({"type": "error", "no_model": True, "message":
-                          "Connect an AI in Oculiz first — open Oculiz, then Settings → Connect AI."})
-                    return
-            if tool == "oculiz_ai":
-                from .. import ai_models
-
-                guiding = continue_guide or STATE.guide is not None or intent.wants_guide(user_text)
-                if not ai_models.is_model(model):
-                    # Auto: a strong screen reader for guidance, a quick one for questions, text models otherwise.
-                    await asyncio.to_thread(ai_models.refresh_status)
-                    # With a screenshot, Gemini when the server has it; otherwise let
-                    # the server choose ("oculiz-ai"): its free OpenRouter vision
-                    # models come first. Pinning Cloudflare's Llama 4 Scout made
-                    # every screen question wait 10 s and then time out.
-                    gem = ai_models.first_available(*(("gemini-flash", "gemini-flash-lite") if guiding
-                                                      else ("gemini-flash-lite", "gemini-flash")))
-                    model = ((gem if ai_models.available(gem) else "oculiz-ai")
-                             if shot is not None else ai_models.auto_pick(user_text)[0])
-                elif shot is not None and not ai_models.MODELS[model]["vision"]:
-                    picked = model
-                    model = ai_models.for_image(model)
-                    emit({"type": "notice", "message": f"{ai_models.label(picked)} can't see screens, so {ai_models.label(model)} looked for you."})
-            if tool != "skill":
-                emit({"type": "status", "state": "thinking", "model": model})
-                emit({"type": "model", "choice": STATE.choice.get(mode, "auto"), "tool": tool, "model": model,
-                      "label": brain.label(tool, model)})
-
-            # A question in the middle of a walkthrough ("suggest a developer
-            # name", "what does this field mean") is an aside: answer it and
-            # keep the walkthrough on the same step, instead of dropping it.
-            aside = (not continue_guide and sg is None and not present and STATE.guide is not None
-                     and not STATE.guide.skill and bool(user_text))
-            guide = STATE.guide if (continue_guide or aside) else None
-            if not continue_guide and not aside:
-                STATE.guide = None
-            if sg is not None:
-                STATE.guide = guide = sg
-            if present:
-                guide = None
-            # Which of today's branches this is (the trace's path/profile).
-            tr.set_path("present" if present else "skill" if sg is not None else "guide_continue" if continue_guide
-                        else "guide_aside" if aside else "query" if shot is None
-                        else "guide" if intent.wants_guide(user_text) else "look")
-            tr.set_model(tool, model)
-            if shot is not None:
-                cur_shot = shot.to_shot(*prep.cursor) if prep.cursor and shot.monitor.contains(*prep.cursor) else None
-                context = prompt.context_block(
-                    shot_w=shot.w, shot_h=shot.h, cursor=cur_shot, window=prep.under or prep.window, controls=controls,
-                    monitor_count=len(displays.monitors()),
-                    guide={"task": guide.task, "steps": guide.steps, "plan": guide.plan, "current": guide.current} if guide else None,
-                    clicked=clicked if guide else None,
-                    asked=user_text if aside else "",
-                )
-            else:
-                context = prompt.context_text(window=prep.under or prep.window)
-            if (shot is not None and not present and not continue_guide and STATE.guide is None
-                    and skill_script is None and intent.wants_guide(user_text)):
-                context += "\n" + prompt.GUIDE_HINT
-            if tool == "oculiz_ai" and STATE.choice.get(mode, "auto") == "auto":
-                context += "\n" + prompt.ROUTE_HINT
-            if skill_ctx:
-                context += "\n\n" + skill_ctx
-            try:
-                from .. import memory
-
-                if user_text and not continue_guide and skill_start is None:
-                    memory.learn_from(user_text)
-                mem = memory.prompt_block(limit=12)
-                if mem:
-                    context += "\n" + mem
-            except Exception:
-                pass
-            ask = user_text if user_text else "(continue)"
-            messages = [*STATE.history[-HISTORY_TURNS * 2:],
-                        {"role": "user", "content": f"{context}\n\nUser: {ask}"}]
-
-            speaker = speech.LineSpeaker(on_voice)
-            STATE.speaker = speaker
-            parser = script.ScriptParser(shot.w, shot.h, controls) if shot is not None else script.ScriptParser(1, 1)
-            system = prompt.SYSTEM_PRESENT if present else (prompt.SYSTEM if shot is not None else prompt.SYSTEM_BLIND)
-            marks_drawn = 0
-            line_id = ""
-            line_no = 0
-            pending_marks: list[dict] = []
-            got_target = False
-            look_now = False  # the model said it needs the screen: look and re-ask
-
-            marked_lines: set[str] = set()
-            line_texts: dict[str, str] = {}
-
-            def auto_mark(lid: str) -> None:
-                """A line that names something on screen but drew nothing: ring
-                that control, so what's said is always shown."""
-                nonlocal marks_drawn
-                if not lid or lid in marked_lines or shot is None or not controls or got_target:
-                    return
-                c = _control_named_in(line_texts.get(lid, ""), controls)
-                if c is None or marks_drawn >= MAX_MARKS + 2:
-                    return
-                x, y, w, h = c["rect"]
-                marks_drawn += 1
-                marked_lines.add(lid)
-                tr.line_control(lid, c)
-                emit({"type": "mark", "kind": "ring", "x": float(x), "y": float(y), "w": float(w), "h": float(h),
-                      "label": "", "control": c.get("id"), "snapped": True, "auto": True, "line": lid})
-
-            def new_line(say_text: str) -> None:
-                nonlocal line_id, line_no
-                auto_mark(line_id)
-                line_no += 1
-                line_id = f"{turn_id}-{line_no}"
-                line_texts[line_id] = say_text
-                emit({"type": "line", "id": line_id, "text": say_text})
-                if pending_marks:
-                    marked_lines.add(line_id)
-                for m in pending_marks:
-                    emit({**m, "line": line_id})
-                pending_marks.clear()
-                if say_text.strip():
-                    speaker.say(line_id, say_text)
-                    spoken.append(say_text)
-                else:
-                    # Marks with nothing to say: show them right away.
-                    emit({"type": "line_start", "id": line_id})
-
-            async def handle(cmd: script.Command) -> None:
-                nonlocal title, got_target, guiding_after, marks_drawn, look_now
-                if cmd.cmd == "say":
-                    if got_target:
-                        tr.step("say", cmd.args, "ignored:after_target")
-                        return  # a guided step stops at its target
-                    new_line(cmd.args["text"])
-                    tr.step("say", cmd.args, "spoken", line=line_id)
-                    if line_no == 1:
-                        mark_time("first_line")
-                elif cmd.cmd == "need_screen":
-                    if shot is None and not got_target and not present:
-                        # The word patterns (intent.needs_screen) missed it; the
-                        # model knows better. Holding the talk key is already the
-                        # user's go-ahead, so look straight away and ask again with
-                        # the screenshot instead of asking "can I look?".
-                        look_now = True
-                    tr.step("need_screen", cmd.args, "look_now" if look_now else "ignored")
-                elif present and cmd.cmd in ("plan", "step", "wait_for_user", "done", "need_screen", "handoff"):
-                    tr.step(cmd.cmd, cmd.args, "ignored:present")
-                    return  # Present mode answers; guiding is the companion's job
-                elif cmd.cmd in script.MARKS:
-                    if (shot is None or present) and cmd.cmd != "card":
-                        tr.step(cmd.cmd, cmd.args, "ignored:no_screen")
-                        return  # nothing to draw on (or Present mode, which never draws)
-                    if cmd.cmd == "target" and got_target:
-                        tr.step(cmd.cmd, cmd.args, "ignored:after_target")
-                        return
-                    if cmd.cmd != "target" and cmd.cmd != "card":
-                        if marks_drawn >= MAX_MARKS:
-                            tr.step(cmd.cmd, cmd.args, "ignored:max_marks")
-                            return  # keep the screen clean
-                        marks_drawn += 1
-                    args = await asyncio.to_thread(_snap, cmd, shot, controls)
-                    cid = args.get("control")
-                    ctl = next((x for x in controls if x.get("id") == cid), None) if cid else None
-                    tr.step(cmd.cmd, args, "snapped" if args.get("snapped") else "drawn", control=ctl)
-                    if ctl is not None and line_id:
-                        tr.line_control(line_id, ctl)  # the spoken line this mark belongs to
-                    if cmd.cmd in ("target",) and tr.rec["path"] == "look":
-                        tr.set_path("guide")  # the model started guiding on its own
-                    ev = {"type": "mark", "kind": cmd.cmd, **args}
-                    if cmd.cmd == "target":
-                        got_target = True
-                        guiding_after = True
-                        ev["screen"] = _screen_rect(args, shot)
-                        g = STATE.guide or Guide(task=guide.task if guide else (user_text or "the task"))
-                        g.steps.append(args.get("label") or "click")
-                        g.target = ev
-                        STATE.guide = g
-                        if not g.skill:
-                            cid = args.get("control")
-                            c = next((x for x in controls if x.get("id") == cid), None) if cid else None
-                            if c is not None and c.get("name"):
-                                win = prep.under or prep.window or {}
-                                g.trail.append({"action": "click", "target": {"name": c["name"], "kind": c.get("kind", "")},
-                                                "window": {"title": win.get("title", ""), "process": win.get("process", "")}})
-                        emit({"type": "target", **{k: v for k, v in ev.items() if k != "type"},
-                              "line": line_id})
-                    if line_id:
-                        marked_lines.add(line_id)
-                        emit({**ev, "line": line_id})
-                    else:
-                        pending_marks.append(ev)
-                elif cmd.cmd == "plan":
-                    g = STATE.guide or Guide(task=guide.task if guide else (user_text or "the task"))
-                    g.plan = cmd.args["steps"]
-                    STATE.guide = g
-                    guiding_after = True
-                    emit({"type": "plan", "steps": g.plan})
-                    tr.step("plan", cmd.args, "planned")
-                    if tr.rec["path"] == "look":
-                        tr.set_path("guide")
-                elif cmd.cmd == "step":
-                    g = STATE.guide or Guide(task=guide.task if guide else (user_text or "the task"))
-                    g.current = cmd.args["n"]
-                    STATE.guide = g
-                    total = cmd.args.get("total") or (len(g.plan) or None)
-                    emit({"type": "step", "n": cmd.args["n"], "total": total})
-                    tr.step("step", cmd.args, "shown")
-                elif cmd.cmd == "wait_for_user":
-                    guiding_after = True
-                    g = STATE.guide or Guide(task=guide.task if guide else (user_text or "the task"))
-                    g.steps.append(cmd.args.get("label") or "manual step")
-                    g.target = None
-                    STATE.guide = g
-                    emit({"type": "wait_user", **cmd.args})
-                    tr.step("wait_for_user", cmd.args, "waiting")
-                elif cmd.cmd == "next":
-                    if not got_target:
-                        emit({"type": "next", **cmd.args})
-                    tr.step("next", cmd.args, "ignored:after_target" if got_target else "shown")
-                elif cmd.cmd == "done":
-                    finished = STATE.guide
-                    STATE.guide = None
-                    guiding_after = False
-                    emit({"type": "guide_done"})
-                    tr.step("done", cmd.args, "guide_done")
-                    if finished is not None and not finished.skill and len(finished.trail) >= 2:
-                        # A walkthrough that worked: offer to keep it (replays instantly, no AI).
-                        STATE.last_trail = {"task": finished.task, "steps": list(finished.trail), "at": time.time()}
-                        emit({"type": "offer_skill", "task": finished.task, "steps": len(finished.trail)})
-                elif cmd.cmd == "title":
-                    title = cmd.args["text"]
-                    tr.step("title", cmd.args, "set")
-                elif cmd.cmd == "copy":
-                    ok = await asyncio.to_thread(_set_clipboard, cmd.args["text"])
-                    emit({"type": "notice", "message": "Copied to your clipboard" if ok else "Couldn't copy that"})
-                    tr.step("copy", cmd.args, "copied" if ok else "failed")
-                elif cmd.cmd == "open_url":
-                    await asyncio.to_thread(webbrowser.open, cmd.args["url"])
-                    emit({"type": "notice", "message": "Opened in your browser"})
-                    tr.step("open_url", cmd.args, "opened")
-                elif cmd.cmd == "handoff":
-                    try:
-                        from ..agents import jobs as agent_jobs
-
-                        job = await agent_jobs.start(cmd.args["task"], cmd.args.get("title") or "", source="companion")
-                        emit({"type": "handoff", "job": job["id"], "title": job["title"]})
-                        tr.step("handoff", cmd.args, f"job:{job['id']}")
-                    except Exception as e:  # agents unavailable (no key, etc.)
-                        emit({"type": "notice", "message": f"Couldn't start that job: {e}"})
-                        tr.step("handoff", cmd.args, "failed")
-
-            first_token = True
-            # If the chosen model is rate-limited before it says anything,
-            # quietly try the next one instead of failing the turn.
-            attempts = [(tool, model)]
-            tried = 0
-            if skill_script is None:
-                tinfo["called"] = True
-                tinfo["prompt_chars"] = len(system) + sum(len(str(m.get("content", ""))) for m in messages)
-            while True:
-                try:
-                    meter.clear()
-                    source = (_script_stream(skill_script) if skill_script is not None
-                              else brain.stream(tool, model, system, messages, shot.b64 if shot is not None else None,
-                                                meter=meter))
-                    async for chunk in source:
-                        if cancel.is_set():
-                            break
-                        tinfo["output_chars"] += len(chunk)
-                        if snap_rec is not None:
-                            reply_parts.append(chunk)
-                        if first_token:
-                            first_token = False
-                            mark_time("first_token")
-                            if tool == "oculiz_ai":
-                                from .. import ai_models
-
-                                actual = brain.LAST_ANSWERED_BY
-                                if actual != model:
-                                    model = actual if ai_models.is_model(actual) else "oculiz-ai"
-                                    tr.set_model(tool, model)
-                                    emit({"type": "model", "choice": STATE.choice.get(mode, "auto"), "tool": tool,
-                                          "model": model, "label": brain.label(tool, model)})
-                        for cmd in parser.feed(chunk):
-                            await handle(cmd)
-                            if look_now:
-                                break
-                        if look_now:
-                            break
-                    break
-                except Exception as e:
-                    if not first_token or cancel.is_set() or not brain.is_busy_error(e):
-                        raise
-                    brain.note_busy(tool, model, e)
-                    tr.attempt_failed(tool, model, str(getattr(e, "detail", "") or e))
-                    if tried == 0:
-                        attempts += await brain.alternatives(tool, model)
-                    tried += 1
-                    if tried >= len(attempts) or tried > 3:
-                        raise
-                    log(f"turn {turn_id}: {tool}:{model} busy ({str(e)[:80]}), trying {attempts[tried][0]}:{attempts[tried][1]}")
-                    tool, model = attempts[tried]
-                    tr.set_model(tool, model)
-                    tinfo["output_chars"] = 0
-                    emit({"type": "model", "choice": STATE.choice.get(mode, "auto"), "tool": tool, "model": model,
-                          "label": brain.label(tool, model)})
-            if look_now and not cancel.is_set():
-                speaker.stop()  # anything it began saying was said blind
-                log(f"turn {turn_id}: {tool}:{model} asked to see the screen; looking and asking again")
-                emit({"type": "look_now", "question": user_text})
-                tr.set_path("look_now")
-                tinfo["outcome"] = "look_now"
-                return
-            if not cancel.is_set():
-                for cmd in parser.close():
-                    await handle(cmd)
-                auto_mark(line_id)
-            tinfo["dropped"] = len(parser.dropped)
-            if parser.dropped:
-                log(f"turn {turn_id}: dropped {len(parser.dropped)} unparsable line(s)")
-            if not spoken and not cancel.is_set():
-                new_line("Sorry, I lost my train of thought there. Could you ask again?")
-            if pending_marks and not cancel.is_set():
-                new_line(" ")
-            speaker.finish()
-            emit({"type": "status", "state": "speaking"})
-            await asyncio.to_thread(speaker.wait, 180)
-            mark_time("spoken")
-
-            assistant_text = " ".join(spoken)
-            STATE.history.extend([
-                {"role": "user", "content": ask if not continue_guide else "(I did that step — continue)"},
-                {"role": "assistant", "content": assistant_text or "(no answer)"},
-            ])
-            STATE.history = STATE.history[-HISTORY_TURNS * 2:]
-            STATE.last_turn_at = time.time()
-            if tool != "skill":
-                brain.note_ok(tool, model)
-            log(f"turn {turn_id} via {tool}:{model} timings(ms)={json.dumps(timings)} lines={len(spoken)}")
-            _activity(user_text, tool, model, "answered", timings, shot is not None, voice, continue_guide, mode=mode)
-            tinfo["outcome"] = tinfo["outcome"] or "answered"
-            if snap_rec is not None and shot is not None and not present:
-                snapshot.save_in_background(snapshot.build(prep, snap_rec, shot, path=tr.rec["path"]),
-                                            "".join(reply_parts), log=log)
+            await _request(turn, inp)
         except asyncio.CancelledError:
             tinfo["outcome"] = "cancelled"
             raise
@@ -1086,24 +499,23 @@ async def run_turn(
             if hasattr(e, "detail"):
                 msg = getattr(e, "detail") or msg
             log(f"turn {turn_id} failed: {e!r}")
-            loc = locals()
-            _activity(loc.get("user_text") or (text or ""), loc.get("tool", ""), loc.get("model", ""), "error",
-                      timings, loc.get("shot") is not None, voice, continue_guide, error=_friendly_error(msg))
+            _activity(turn.user_text or (inp.text or ""), turn.tool, turn.model, "error",
+                      timings, turn.shot is not None, inp.voice, inp.continue_guide, error=_friendly_error(msg))
             emit({"type": "error", "message": _friendly_error(msg)})
             tinfo["outcome"] = "error"
             tinfo["error"] = _friendly_error(msg)
         finally:
-            if speaker is not None and cancel.is_set():
-                speaker.stop()
+            if turn.speaker is not None and cancel.is_set():
+                turn.speaker.stop()
             try:
                 outcome = "cancelled" if cancel.is_set() else (tinfo["outcome"] or "answered")
-                tr.finish(outcome, timings=timings, meter=meter, prompt_chars=tinfo["prompt_chars"],
+                tr.finish(outcome, timings=timings, meter=turn.meter, prompt_chars=tinfo["prompt_chars"],
                           output_chars=tinfo["output_chars"], called_model=tinfo["called"],
                           error=tinfo["error"], saw_screen=tinfo["saw"], dropped=tinfo["dropped"])
                 tr.submit()  # queued for the writer thread: never waits on the disk
             except Exception:
                 pass
-            emit({"type": "end", "guiding": bool(STATE.guide) and guiding_after, "title": title,
+            emit({"type": "end", "guiding": bool(STATE.guide) and turn.guiding_after, "title": turn.title,
                   "timings": timings})
 
     task = asyncio.create_task(produce())
@@ -1117,6 +529,274 @@ async def run_turn(
         if not task.done():
             STATE.stop()
             task.cancel()
+
+
+async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
+    """One request, in order: hear it, shortcuts, "Do it for me", the
+    router, then the lead profile through the loop."""
+    # What was captured when the user started (key down / type box opened)
+    # belongs to this turn only; anything else (a follow-up pill, the next
+    # guided step) looks at the screen afresh.
+    prep, STATE.prepared = STATE.prepared, None
+    if prep is None or time.time() - prep.at > 120 or inp.continue_guide:
+        prep = await asyncio.to_thread(prepare, inp.monitor, inp.cursor)
+        STATE.prepared = None
+    turn.prep = prep
+
+    heard = await _hear(turn, inp)
+    if heard is None:
+        return
+    user_text, skill_start = heard
+    shortcut = await _shortcuts(turn, inp, user_text, skill_start)
+    if shortcut is None:
+        return  # a shortcut answered
+    user_text, skill_start = shortcut
+
+    if inp.do_it and inp.continue_guide:
+        # "Do it for me": click the step's target (through act()) before
+        # anything else; unconfirmed, the turn stops and asks.
+        if not await agent_loop.do_it_for_me(turn, HOST):
+            return
+
+    # Replaying a taught skill: which step comes next, now that the user
+    # (or "Do it for me") has done the last one?
+    turn.skill_start = skill_start
+    sg, skill_step = await agent_loop.advance_skill(turn, HOST)
+
+    # The router (router.py): one lead profile, and whether to look.
+    pending, STATE.pending_look = STATE.pending_look, ""
+    route = router.route(_router_request(inp, user_text, skill_start, skill=sg is not None,
+                                         skill_finished=sg is not None and skill_step is None,
+                                         guide_active=STATE.guide is not None, pending_look=pending,
+                                         has_history=bool(STATE.history),
+                                         since_look_s=time.time() - STATE.last_look_at))
+    turn.tr.router(stage=1, profile=route.profile, capture=route.capture, rule=route.rule,
+                   capture_rule=route.capture_rule)
+    turn.user_text, turn.sg = route.text, sg
+    turn.see, turn.skill_step = route.capture, skill_step
+    if route.ask:
+        # Still unclear: one short question. A "yes" next turn looks (yes_to_look).
+        STATE.pending_look = route.text
+        await _say_once(turn, "ask", route.ask, 30)
+        return
+    if route.profile == "query":
+        await agent_loop.run_loop(profiles.QUERY, turn, HOST)  # one model call, no screen
+        return
+    if sg is None and not await _screen_model_ok(turn, route.profile == "guide"):
+        return  # only a local model is connected: it never gets the screen, and nothing was captured
+    # Look (and Present, a Look with its own prompt), or Guide (and a replayed
+    # skill, whose waits for clicks are the overlay's continue_guide turns).
+    await agent_loop.run_loop(profiles.LOOK if route.profile == "look" else profiles.GUIDE, turn, HOST)
+
+
+def _router_request(inp: TurnInput, text: str, skill_start: dict | None, **kw) -> router.Request:
+    return router.Request(text=text, voice=inp.voice, present=inp.mode == "present", look=inp.look,
+                          continue_guide=inp.continue_guide, skill_start=skill_start is not None, **kw)
+
+
+async def _hear(turn: "agent_loop.Turn", inp: TurnInput) -> tuple[str, dict | None] | None:
+    """The request's words (typed, or transcribed after the talk key) and a
+    skill started from the app. None when there is nothing to do (the user
+    was told, or the turn just ends)."""
+    emit, tinfo = turn.emit, turn.tinfo
+    user_text = (inp.text or "").strip()
+    skill_start = None
+    if inp.skill and not inp.continue_guide and not turn.present:
+        from .. import skills as skills_mod
+
+        skill_start = skills_mod.get(inp.skill)
+        if not skill_start or not skill_start.get("steps"):
+            turn.tr.set_path("skill")
+            tinfo["outcome"] = "error"
+            emit({"type": "error", "message": "That skill isn't there any more. Teach it again from the orb menu."})
+            return None
+        user_text = f"Run my skill: {skill_start['title']}"
+    if inp.voice:
+        emit({"type": "status", "state": "transcribing"})
+        audio = await asyncio.to_thread(shared_recorder().stop)
+        turn.mark_time("mic_stopped")
+        user_text = await asyncio.to_thread(transcribe, audio)
+        turn.mark_time("transcribed")
+        if not user_text:
+            tinfo["outcome"] = "no_input"
+            emit({"type": "error", "message": "I didn't catch that — hold the key while you talk.", "soft": True})
+            return None
+    if user_text:
+        emit({"type": "heard", "text": user_text})
+    elif not inp.continue_guide:
+        tinfo["outcome"] = "no_input"
+        return None
+    if user_text and intent.is_retry(user_text) and STATE.last_question:
+        user_text = STATE.last_question  # "try again" → the same question, asked again
+    elif user_text and not inp.continue_guide and skill_start is None:
+        STATE.last_question = user_text
+    return user_text, skill_start
+
+
+async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
+                     skill_start: dict | None) -> tuple[str, dict | None] | None:
+    """The router's shortcuts (router_rules.SHORTCUTS), handled as before:
+    model switch, bye, teach, and "run my ... skill". None when one answered;
+    otherwise the request to route (a model switch's remaining words, or the
+    skill it named)."""
+    tr = turn.tr
+    sc = router.shortcut(_router_request(inp, user_text, skill_start))
+    if sc is not None and sc.name == "model_switch":
+        tr.router(stage=1, profile="none", capture=False, rule="shortcut:model_switch")
+        msg, rest = await _switch_model(turn, inp.mode, *sc.value)
+        if msg:
+            await _say_once(turn, "model_switch", msg, 30)
+            return None
+        user_text = rest
+        sc = router.shortcut(_router_request(inp, user_text, skill_start), after="model_switch")
+    if sc is not None and sc.name == "bye":
+        # "Okay thanks" / "stop" while talking back and forth: end the conversation.
+        tr.router(stage=1, profile="none", capture=False, rule="shortcut:bye")
+        turn.emit({"type": "convo_end"})
+        await _say_once(turn, "bye", "Anytime." if re.search(r"thank|cheers|\bta\b", user_text, re.I)
+                        else "Okay.", 10)
+        return None
+    if sc is not None and sc.name == "teach":
+        tr.router(stage=1, profile="none", capture=False, rule="shortcut:teach")
+        turn.emit({"type": "teach", "on": True})
+        await _say_once(turn, "teach", "Okay, I'm watching. Do the task once, then press Done.", 30)
+        return None
+    if sc is not None and sc.name == "skill":
+        from .. import skills as skills_mod
+
+        name, for_me = sc.value
+        found = await asyncio.to_thread(skills_mod.find, name)
+        if found and found.get("steps"):
+            skill_start = found
+            turn.skill_auto = turn.skill_auto or for_me
+            user_text = f"Run my skill: {found['title']}"
+    return user_text, skill_start
+
+
+async def _switch_model(turn: "agent_loop.Turn", mode: str, choice: str, rest: str) -> tuple[str, str]:
+    """"Route to the best model", "switch to Claude", "go back to Oculiz":
+    (what to say, or "" to answer the rest of the request with the new AI)."""
+    if choice not in ("auto", "best") and not await brain.is_connected(choice):
+        # They asked for a specific AI that isn't connected: say so, keep the current one.
+        return f"{brain.label(choice)} isn't connected. You can add it in Oculiz, under Settings, Connect AI.", ""
+    STATE.choice[mode] = choice
+    try:
+        stool, smodel = await brain.resolve(choice)
+    except brain.NoModel:
+        stool, smodel = "", ""
+    turn.emit({"type": "model", "choice": choice, "tool": stool, "model": smodel,
+               "label": brain.label(stool) if stool else "Oculiz AI"})
+    if not stool:
+        return brain.no_model_message(), ""  # nothing can answer: say why, not "switched to Oculiz AI"
+    if rest:
+        return "", rest
+    if choice == "best":
+        return f"Okay, {brain.label(stool)} will handle this from here.", ""
+    return f"Okay, switched to {brain.label(stool)}.", ""
+
+
+async def _say_once(turn: "agent_loop.Turn", path: str, msg: str, wait_s: float) -> None:
+    """A shortcut's (or the router's question's) one spoken line."""
+    turn.tr.set_path(path)
+    await agent_loop._say(turn, HOST, msg, wait_s)
+
+
+async def _screen_model_ok(turn: "agent_loop.Turn", guiding: bool) -> bool:
+    """Before anything is captured: a request that needs the screen never
+    goes to a local-only model (Ollama). When that's all there is, say so
+    plainly and don't look."""
+    choice = STATE.choice.get(turn.mode, "auto")
+    try:
+        tool, _ = await brain.resolve(choice)
+    except brain.NoModel:
+        return True  # the decide step says "connect an AI"
+    if tool not in brain.LOCAL_ONLY:
+        return True
+    try:
+        await brain.resolve_screen(choice)
+        return True
+    except brain.NoModel as e:
+        turn.tr.set_path("guide" if guiding else "look")
+        turn.tinfo["outcome"], turn.tinfo["error"] = "error", "no screen model"
+        turn.emit({"type": "error", "no_model": True, "message": str(e) or brain.SCREEN_NEEDS_A_REAL_AI})
+        return False
+
+
+class CompanionHost:
+    """What the loop needs from the companion and the OS. Every call looks
+    the function up when it runs, so tests' stand-ins apply."""
+
+    Guide = Guide
+
+    @property
+    def state(self) -> CompanionState:
+        return STATE
+
+    SETTLE_AFTER_CLICK_S = SETTLE_AFTER_CLICK_S
+
+    def skill_fast(self, prep, step):
+        return _skill_fast(prep, step)
+
+    def window_under(self, prep):
+        return displays.window_at(*(prep.cursor or displays.cursor_pos()))
+
+    def raw_controls(self, prep, query, rec=None):
+        return _raw_controls(prep, query, rec)
+
+    def capture(self, monitor):
+        return capture.capture(monitor)
+
+    def controls_for(self, prep, shot, raw):
+        return _controls_for(prep, shot, raw)
+
+    def focus_window(self, prep) -> dict:
+        return _focus_window(prep)
+
+    def keep_present_shot(self, shot, question: str) -> str:
+        return _keep_present_shot(shot, question)
+
+    def set_value_at(self, x: float, y: float, value: str) -> bool:
+        return uia.set_value_at(x, y, value)
+
+    def record_skill_run(self, skill_id: str, auto: bool, ok: bool, seconds: float) -> None:
+        from .. import skills as skills_mod
+
+        skills_mod.record_run(skill_id, auto, ok, seconds)
+
+    def monitor_count(self) -> int:
+        return len(displays.monitors())
+
+    def snap(self, cmd, shot, controls):
+        return _snap(cmd, shot, controls)
+
+    def control_named_in(self, text, controls):
+        return _control_named_in(text, controls)
+
+    def screen_rect(self, a, shot):
+        return _screen_rect(a, shot)
+
+    def set_clipboard(self, text: str) -> bool:
+        return _set_clipboard(text)
+
+    def open_url(self, url: str) -> None:
+        webbrowser.open(url)
+
+    async def start_job(self, task: str, title: str) -> dict:
+        from ..agents import jobs as agent_jobs
+
+        return await agent_jobs.start(task, title, source="companion")
+
+    def script_stream(self, text: str):
+        return _script_stream(text)
+
+    def log(self, msg: str) -> None:
+        log(msg)
+
+    def activity(self, *a, **k) -> None:
+        _activity(*a, **k)
+
+
+HOST = CompanionHost()
 
 
 async def _script_stream(text: str):

@@ -142,6 +142,36 @@ class NoModel(RuntimeError):
     pass
 
 
+NO_AI = "Connect an AI in Oculiz first — open Oculiz, then Settings → Connect AI."
+SIGNED_OUT = "You're signed out of Oculiz, so Oculiz AI can't answer. Sign in again in Oculiz, under Settings."
+
+
+def no_model_message() -> str:
+    """Why no AI can answer, in the user's words: signed out of Oculiz, or nothing connected."""
+    try:
+        from .. import oculiz_account
+
+        if not oculiz_account.signed_in():
+            return SIGNED_OUT
+    except Exception:
+        pass
+    return NO_AI
+
+
+class NoScreenModel(NoModel):
+    """The only connected AI is a local Ollama model, and the request needs the screen."""
+
+
+# Ollama answers Query turns only (no screen): Look and Guide never route to it.
+# Query asks it for this context window; Ollama's own default is 4,096 below
+# 24 GiB VRAM (docs.ollama.com/context-length), too small for a turn.
+LOCAL_ONLY = ("ollama",)
+OLLAMA_QUERY_NUM_CTX = 8192
+SCREEN_NEEDS_A_REAL_AI = ("Screen questions need Oculiz AI or your own AI key. Ollama on this computer answers "
+                          "questions that don't need the screen. You can connect one in Oculiz, under Settings, "
+                          "Connect AI.")
+
+
 async def _model_for(tool: str) -> str | None:
     """The model to use for one connected tool right now, or None if it's out
     of capacity."""
@@ -168,7 +198,7 @@ async def _model_for(tool: str) -> str | None:
     return None
 
 
-async def pick() -> tuple[str, str]:
+async def pick(skip: tuple[str, ...] = ()) -> tuple[str, str]:
     """(tool, model) for the next turn when nothing was chosen: Oculiz AI
     first (fastest for everyday questions), then the user's own AIs.
     Raises NoModel when nothing that can see the screen is connected."""
@@ -191,11 +221,13 @@ async def pick() -> tuple[str, str]:
     except Exception:
         pass
     for tool in order:
-        if tool not in connected:
+        if tool not in connected or tool in skip:
             continue
         model = await _model_for(tool)
         if model:
             return tool, model
+    if skip and any(t in connected for t in skip):
+        raise NoScreenModel(SCREEN_NEEDS_A_REAL_AI)
     raise NoModel("No AI that can see your screen is connected yet.")
 
 
@@ -248,6 +280,26 @@ async def resolve(choice: str) -> tuple[str, str]:
             if model:
                 return choice, model
     return await pick()
+
+
+async def resolve_screen(choice: str) -> tuple[str, str]:
+    """Like resolve(), for a request that sends the screen: never a local
+    Ollama model. Raises NoScreenModel when Ollama is all there is."""
+    if os.environ.get("OCULIZ_FAKE_BRAIN") == "1":
+        return "fake", "scripted-test-model"
+    choice = (choice or "auto").strip()
+    if choice not in ("", "auto", "best") and choice not in LOCAL_ONLY:
+        tool, model = await resolve(choice)
+        if tool not in LOCAL_ONLY:
+            return tool, model
+    if choice == "best":
+        connected = await registry.connected_tools()
+        for tool in BEST_ORDER:
+            if tool in connected and tool not in LOCAL_ONLY:
+                model = await _model_for(tool)
+                if model:
+                    return tool, model
+    return await pick(skip=LOCAL_ONLY)
 
 
 async def choices() -> list[dict]:
@@ -348,7 +400,8 @@ async def stream(tool: str, model: str, system: str, messages: list[dict], image
     # Never hang: give up if the model goes quiet (first words within 12 s,
     # then no gap longer than 20 s) and move on to the next AI.
     images = [image_b64] if image_b64 else None  # no screenshot unless the question needed one
-    agen = client.complete(model=model, messages=messages, system=system, images_b64=images).__aiter__()
+    extra = {"options": {"num_ctx": OLLAMA_QUERY_NUM_CTX}} if tool == "ollama" else {}  # Query only: see LOCAL_ONLY
+    agen = client.complete(model=model, messages=messages, system=system, images_b64=images, **extra).__aiter__()
     first = True
     while True:
         try:
