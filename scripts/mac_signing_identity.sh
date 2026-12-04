@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Prints the code-signing identity macOS builds should use, or "-" (ad-hoc)
+# when this Mac has none. Sourced by build_mac.sh and Oculiz_MacOS/build_mac.sh.
+#
+# Order: $APPLE_SIGNING_IDENTITY if set, then the self-signed identities
+# scripts/make_dev_cert.sh creates ("Oculiz Dev", or "Operon Dev" from before
+# the rename). A stable identity keeps the app (and its backend, which is what
+# reads the keychain) the same program across rebuilds, so macOS remembers
+# "Always Allow" for the keychain and the Screen Recording / Microphone grants.
+# Ad-hoc signing makes every rebuild a new program: the prompts come back.
+mac_signing_identity() {
+    if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+        printf '%s\n' "$APPLE_SIGNING_IDENTITY"
+        return
+    fi
+    local ids name
+    ids="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+    for name in "Oculiz Dev" "Operon Dev"; do
+        if printf '%s\n' "$ids" | grep -q "\"$name\""; then
+            printf '%s\n' "$name"
+            return
+        fi
+    done
+    printf '%s\n' "-"
+}
