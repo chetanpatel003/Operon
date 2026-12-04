@@ -45,6 +45,9 @@ from . import loop as agent_loop
 from .recorder import shared as shared_recorder
 
 HISTORY_IDLE_RESET_S = 15 * 60
+# F26: a walkthrough nobody clicked, pressed Done on or "Do it for me"-ed for
+# this long ends; asides don't keep it alive.
+GUIDE_IDLE_END_S = 5 * 60
 SETTLE_AFTER_CLICK_S = 0.45
 
 
@@ -66,6 +69,7 @@ class Guide:
     skill_misses: int = 0
     # What an AI walkthrough pointed at, so a finished one can be kept as a skill.
     trail: list = field(default_factory=list)
+    touched_at: float = field(default_factory=time.time)  # last click / Done / Do it for me (F26)
 
 
 @dataclass
@@ -94,6 +98,8 @@ class CompanionState:
         # The question Oculiz asked to look at the screen for (need_screen);
         # a "yes" / "go ahead" next turn answers it with the screen.
         self.pending_look: str = ""
+        # F26: the new request asked about with "Stop that and ... instead?"
+        self.pending_new_task: str = ""
         # The last real question asked, so "try again" can re-ask it (even
         # when that turn failed and never made it into the history).
         self.last_question: str = ""
@@ -553,6 +559,14 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         return  # a shortcut answered
     user_text, skill_start = shortcut
 
+    # F26: a walkthrough doesn't linger. Acting on it keeps it open; one left
+    # alone for GUIDE_IDLE_END_S ends before this request is routed.
+    if STATE.guide is not None:
+        if inp.continue_guide:
+            STATE.guide.touched_at = time.time()
+        elif time.time() - STATE.guide.touched_at > GUIDE_IDLE_END_S:
+            _end_guide(turn, "idle")
+
     if inp.do_it and inp.continue_guide:
         # "Do it for me": click the step's target (through act()) before
         # anything else; unconfirmed, the turn stops and asks.
@@ -566,18 +580,28 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
 
     # The router (router.py): one lead profile, and whether to look.
     pending, STATE.pending_look = STATE.pending_look, ""
+    pending_task, STATE.pending_new_task = STATE.pending_new_task, ""
     route = router.route(_router_request(inp, user_text, skill_start, skill=sg is not None,
                                          skill_finished=sg is not None and skill_step is None,
                                          guide_active=STATE.guide is not None, pending_look=pending,
+                                         guide_goal=STATE.guide.task if STATE.guide is not None else "",
+                                         pending_new_task=pending_task,
                                          has_history=bool(STATE.history),
                                          since_look_s=time.time() - STATE.last_look_at))
     turn.tr.router(stage=1, profile=route.profile, capture=route.capture, rule=route.rule,
-                   capture_rule=route.capture_rule)
+                   capture_rule=route.capture_rule, routed=route.routed)
+    if route.ends_guide:
+        _end_guide(turn, "new_task")  # "yes": the new request replaces the walkthrough
     turn.user_text, turn.sg = route.text, sg
     turn.see, turn.skill_step = route.capture, skill_step
     if route.ask:
-        # Still unclear: one short question. A "yes" next turn looks (yes_to_look).
-        STATE.pending_look = route.text
+        # Still unclear: one short question. A "yes" next turn looks (yes_to_look),
+        # or, for "Stop that and ... instead?", starts the new request (F26).
+        if route.rule == "ask:new_task":
+            STATE.pending_new_task = route.text
+            turn.guiding_after = True  # the walkthrough stays on screen until they answer
+        else:
+            STATE.pending_look = route.text
         await _say_once(turn, "ask", route.ask, 30)
         return
     if route.profile == "query":
@@ -588,6 +612,13 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     # Look (and Present, a Look with its own prompt), or Guide (and a replayed
     # skill, whose waits for clicks are the overlay's continue_guide turns).
     await agent_loop.run_loop(profiles.LOOK if route.profile == "look" else profiles.GUIDE, turn, HOST)
+
+
+def _end_guide(turn: "agent_loop.Turn", why: str) -> None:
+    """End the walkthrough under way (F26): idle, or replaced by a new task."""
+    STATE.guide = None
+    turn.emit({"type": "guide_end", "reason": why})
+    log(f"turn {turn.turn_id}: walkthrough ended ({why})")
 
 
 def _router_request(inp: TurnInput, text: str, skill_start: dict | None, **kw) -> router.Request:

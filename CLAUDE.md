@@ -66,7 +66,8 @@ It records: request id, `path` (today's branch: query, look, guide,
 guide_continue, guide_aside, skill, present, model_switch, bye, teach, ask,
 do_it, look_now), `profile` (guide, query, look or none), `router` (stage 1: the
 profile, capture and the rule from `backend/companion/router_rules.py` that
-chose them; `stage2` when the model's need_screen asked for a look),
+chose them; `stage2` when the model's need_screen asked for a look; `routed`
+when a "yes" to "Stop that and … instead?" (`ask:new_task`) started a new request),
 `context` (each prompt section's size in tokens, the image, the total and
 the ceiling), tool, model, the model that
 really answered, tokens, cost, `latency_ms` (turn start → first spoken line),

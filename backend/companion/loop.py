@@ -171,8 +171,8 @@ NOTHING_TO_CLICK = "There's nothing for me to click on this step. Do it yourself
 NOT_SNAPPED = "I can't find that exact button. Please click it yourself and I'll carry on."
 # F24: the same step came back twice in a row after a click: stop guessing.
 STEP_REPEATS_HANDOFF = 2
-HANDOFF_LINE = ("I keep landing on the same step, so I'll stop guessing. Do this one yourself and press Done, "
-                "or Skip it, or Stop.")
+HANDOFF_LINE = ("I keep landing on the same step, so I'll stop guessing. Please do this one yourself; "
+                "the walkthrough ends here.")
 
 
 async def do_it_for_me(turn: Turn, host) -> bool:
@@ -607,14 +607,13 @@ class Output:
             t.emit({"type": "line_start", "id": self.line_id})
 
     def _hand_off(self, g, n: int) -> None:
-        """F24: give the step to the user (Done / Skip / Stop) instead of a third guess.
-        Nothing to click: "Do it for me" finds no target."""
+        """F24: give the step to the user instead of a third guess. The
+        walkthrough ends here (F26): the step stays on screen for the user to
+        finish, and its Done / Stop just close it. Nothing is left to click."""
         t = self.turn
-        g.repeats = 0
-        g.target = None
         label = g.plan[n - 1] if 0 < n <= len(g.plan) else "Do this step"
-        g.steps.append(label)
-        t.guiding_after = True
+        self.host.state.guide = None
+        t.guiding_after = False
         t.handed_off = True
         t.emit({"type": "wait_user", "label": label, "handoff": True})
 

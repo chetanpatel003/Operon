@@ -325,9 +325,6 @@ def guide_lines(guide: dict | None, clicked: dict | None, asked: str = "") -> li
                      "that fit), explain the field, or say what to pick. Then show the SAME step again: "
                      "step(current, total), one say line, and its target or wait_for_user. Don't move on to the "
                      "next step. Only if they clearly want a different task, start a new plan instead.")
-    elif clicked and clicked.get("skipped"):
-        lines.append(f"The user skipped step {guide.get('current') or ''} (it kept coming back). Don't show it "
-                     "again: give the next step, or done() if that was the last.")
     elif clicked and clicked.get("scrolled"):
         lines.append("The user scrolled. This screenshot shows the new view: point at the current step's control if "
                      "it's visible now (target it again); if not, tell them which way to keep scrolling.")

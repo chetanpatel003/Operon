@@ -173,13 +173,16 @@ class Trace:
     def set_model(self, tool: str, model: str) -> None:
         self.rec["tool"], self.rec["model"] = tool or "", model or ""
 
-    def router(self, *, stage: int, profile: str, capture: bool, rule: str, capture_rule: str = "") -> None:
+    def router(self, *, stage: int, profile: str, capture: bool, rule: str, capture_rule: str = "",
+               routed: str = "") -> None:
         """The router's choice. Stage 1: word rules (and today's shortcuts).
         Stage 2: the model asked to see the screen (need_screen), so the
         request is asked again with a look."""
         choice = {"profile": profile, "capture": bool(capture), "rule": rule}
         if capture_rule:
             choice["capture_rule"] = capture_rule
+        if routed:
+            choice["routed"] = routed  # ask:new_task answered yes: the rule that routed the new request
         if stage == 1:
             self.rec["router"] = {"stage": 1, **choice, **({"stage2": self.rec["router"]["stage2"]}
                                                           if (self.rec.get("router") or {}).get("stage2") else {})}

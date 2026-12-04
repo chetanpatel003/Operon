@@ -135,3 +135,88 @@ def test_the_turn_route_goes_through_handle(monkeypatch, tmp_path):
     assert r.status_code == 200 and '"end"' in r.text
     assert len(got) == 1 and isinstance(got[0], session.TurnInput)
     assert got[0].do_it and got[0].continue_guide and got[0].clicked == {"scrolled": True}
+
+
+# -- F26: during a walkthrough, an aside or a new task -----------------------------------
+GOAL = "walk me through switching to dark mode"
+
+
+@pytest.mark.parametrize("text", ["run youtube", "open my email", "what's the weather"])
+def test_a_new_task_during_a_walkthrough_asks_first(text):
+    r = router.route(R(text=text, guide_active=True, guide_goal=GOAL))
+    assert (r.profile, r.capture, r.rule) == ("none", False, "ask:new_task")
+    assert r.ask == f"You're in the middle of switching to dark mode. Stop that and {text} instead?"
+
+
+@pytest.mark.parametrize("text", ["what does this toggle do?", "where is that button?", "do it for me", "okay"])
+def test_an_aside_stays_in_the_walkthrough(text):
+    r = router.route(R(text=text, guide_active=True, guide_goal=GOAL))
+    assert (r.profile, r.rule) == ("guide", "guide_active") and not r.ask
+
+
+def test_yes_ends_the_walkthrough_and_routes_the_new_request_fresh():
+    r = router.route(R(text="yes", guide_active=True, guide_goal=GOAL, pending_new_task="run youtube"))
+    fresh = router.route(R(text="run youtube"))
+    assert r.ends_guide and r.rule == "ask:new_task" and r.routed == fresh.rule
+    assert (r.profile, r.capture, r.text) == (fresh.profile, fresh.capture, "run youtube")
+
+
+def test_no_carries_on_with_the_walkthrough():
+    r = router.route(R(text="no", guide_active=True, guide_goal=GOAL, pending_new_task="run youtube"))
+    assert (r.profile, r.rule, r.text) == ("guide", "ask:new_task:no", router.rules.CARRY_ON)
+    assert not r.ends_guide
+
+
+def test_other_words_after_the_question_are_routed_as_a_request():
+    r = router.route(R(text="where is that button?", guide_active=True, guide_goal=GOAL,
+                       pending_new_task="run youtube"))
+    assert (r.profile, r.rule) == ("guide", "guide_active") and not r.ends_guide
+
+
+# End to end: the question, then yes / no, and a walkthrough left alone ends.
+def _walkthrough(replay, snap):
+    def first(p):
+        return "\n".join(['plan(["Open Appearance", "Pick Dark"])', "step(1, 2)", 'say("Open Appearance.")'])
+    replay.run(snap, GOAL, first)
+    from backend.companion import session
+    assert session.STATE.guide is not None
+    return session
+
+
+def test_run_youtube_during_a_walkthrough_asks_then_yes_starts_it(monkeypatch, tmp_path):
+    replay = Replay(monkeypatch, tmp_path)
+    snap = replay.fixture("system-settings")
+    session = _walkthrough(replay, snap)
+
+    asked = replay.run(snap, "run youtube", 'say("never asked")')
+    assert not asked.calls and session.STATE.guide is not None  # nothing answered, the walkthrough waits
+    assert asked.first("line")["text"] == ("You're in the middle of switching to dark mode. "
+                                           "Stop that and run youtube instead?")
+    assert asked.trace["path"] == "ask" and asked.trace["router"]["rule"] == "ask:new_task"
+    assert asked.of("end")[-1]["guiding"] is True
+
+    yes = replay.run(snap, "yes", 'say("Opening YouTube.")')
+    assert session.STATE.guide is None and yes.first("guide_end") == {"type": "guide_end", "reason": "new_task"}
+    assert yes.calls and yes.calls[0]["messages"][-1]["content"].endswith("run youtube")
+    assert yes.trace["router"]["rule"] == "ask:new_task" and yes.trace["router"]["routed"]
+    assert yes.trace["path"] != "guide_aside"
+
+
+def test_no_keeps_the_walkthrough(monkeypatch, tmp_path):
+    replay = Replay(monkeypatch, tmp_path)
+    snap = replay.fixture("system-settings")
+    session = _walkthrough(replay, snap)
+    replay.run(snap, "open my email", 'say("never asked")')
+    no = replay.run(snap, "no", 'step(1, 2)\nsay("Open Appearance.")')
+    assert session.STATE.guide is not None and no.trace["router"]["rule"] == "ask:new_task:no"
+    assert no.calls and no.first("step")["n"] == 1
+
+
+def test_a_walkthrough_left_alone_for_five_minutes_ends(monkeypatch, tmp_path):
+    replay = Replay(monkeypatch, tmp_path)
+    snap = replay.fixture("system-settings")
+    session = _walkthrough(replay, snap)
+    session.STATE.guide.touched_at -= session.GUIDE_IDLE_END_S + 1
+    r = replay.run(snap, "what does this toggle do?", 'say("It switches the theme.")')
+    assert r.first("guide_end") == {"type": "guide_end", "reason": "idle"}
+    assert r.trace["router"]["rule"] != "guide_active" and r.trace["path"] != "guide_aside"

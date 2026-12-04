@@ -78,3 +78,68 @@ ASK: list[tuple[str, Test, str]] = [
     ("ask:vague", lambda r: not r.has_history and not r.guide_active and bool(_VAGUE.match(r.text or "")),
      "Do you mean something on your screen? Say yes and I'll take a look, or tell me a bit more."),
 ]
+
+# -- 5. during a walkthrough: an aside, or a new task? (F26) -------------------------------
+# An aside is about the current step or what's on screen ("what does this toggle
+# do?", "where is that button?", "I can't see it"): the walkthrough answers it and
+# shows the same step again. A new task ("run youtube", "open my email", "what's
+# the weather") would hijack the walkthrough, so it asks first. Anything the
+# words can't place also asks.
+_ASIDE = re.compile(
+    r"\b(?:this|that|these|those|here|there|it|its|it's|them|"
+    r"button|toggle|switch|field|box|menu|option|options|setting|settings|step|steps|link|tab|icon|"
+    r"checkbox|dropdown|list|page|window|screen|popup|dialog|bar|panel|"
+    r"click|tap|press|type|enter|select|pick|choose|scroll|"
+    r"where|which|why|"
+    r"next|back|done|wait|stuck|help|error|"
+    r"don't|do not|can't|cannot|didn't|did not|doesn't|isn't|won't|nothing)\b", re.I)
+_NEW_TASK = re.compile(
+    r"^\W*(?:(?:ok(?:ay)?|so|now|hey|please|oculiz|actually|instead)\W+)*(?:(?:can|could|would|will) you\s+)?"
+    r"(?:please\s+)?"
+    r"(?:run|open|launch|start|play|search|google|look up|go to|navigate to|send|email|call|text|message|"
+    r"book|order|buy|remind me|set (?:a|an) (?:timer|alarm|reminder)|write|draft|create|make|translate|"
+    r"summari[sz]e|tell me)\b"
+    r"|\b(?:weather|forecast|news|joke|stock price|score|what time is it)\b", re.I)
+
+
+_ACK = re.compile(r"^\W*(?:ok(?:ay)?|thanks?|thank you|got it|cool|great|nice|right|sure|yes|yeah|yep|hmm+|"
+                  r"uh+|um+|alright|all right)\W*$", re.I)
+
+
+def walkthrough_request(text: str) -> tuple[str, str]:
+    """("aside" | "new_task" | "unsure", the rule's name) for a request made
+    while a walkthrough is under way."""
+    t = text or ""
+    if _ASIDE.search(t) or _ACK.match(t):
+        return "aside", "words:aside"  # about the step or the screen ("open this menu" too)
+    if _NEW_TASK.search(t):
+        return "new_task", "words:new_task"  # checked before needs_screen, which counts "open ..." as a look
+    if intent.needs_screen(t):
+        return "aside", "words:needs_screen"
+    return "unsure", "unsure"
+
+
+_GOAL_LEAD = re.compile(r"^\W*(?:(?:please|can you|could you|help me|show me how to|walk me through|"
+                        r"guide me through|how do i|how can i|how to|i want to|i need to)\W+)+", re.I)
+
+
+def new_task_question(goal: str, request: str) -> str:
+    """"You're in the middle of <walkthrough goal>. Stop that and <new request> instead?" """
+    g = _GOAL_LEAD.sub("", (goal or "").strip()).rstrip(" ?.!") or "a walkthrough"
+    r = (request or "").strip().rstrip(" ?.!")
+    r = r[:1].lower() + r[1:]
+    return f"You're in the middle of {g}. Stop that and {r} instead?"
+
+
+_NO = re.compile(r"^\W*(?:no|nope|nah|not now|don't|do not|keep going|carry on|continue|go on|stay)\b", re.I)
+CARRY_ON = "Let's carry on. Show me the current step again."
+
+
+def new_task_answer(text: str) -> str:
+    """The answer to new_task_question: "yes", "no", or "" (neither: route the words as they are)."""
+    t = (text or "").strip()
+    if _NO.match(t) and len(t) <= 60:
+        return "no"
+    if intent.is_yes_look(t) or re.match(r"^\W*(?:stop (?:it|that)|switch|do that instead)\b", t, re.I):
+        return "yes"
+    return ""

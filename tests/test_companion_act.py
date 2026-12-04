@@ -262,27 +262,16 @@ def test_a_step_repeated_twice_is_handed_to_the_user_no_third_click(replay, monk
     twice = replay.run(snap, None, _same_step, continue_guide=True, do_it=True)  # click 2 -> step 1 again
     assert len(overlay.asked) == 2
 
-    # Handed off instead of guessing again: Done / Skip / Stop, nothing to click.
+    # Handed off instead of guessing again; the walkthrough ends there (F26).
     assert twice.first("wait_user") == {"type": "wait_user", "label": "Fill in your email", "handoff": True}
-    assert not twice.of("target") and session.STATE.guide.target is None
+    assert not twice.of("target") and session.STATE.guide is None
     assert twice.of("line")[-1]["text"] == loop.HANDOFF_LINE
     assert next(x for x in twice.trace["steps"] if x["cmd"] == "step")["result"] == "handed_off"
-    assert twice.of("end")[-1]["guiding"] is True
+    assert twice.of("end")[-1]["guiding"] is False
 
     third = replay.run(snap, None, _same_step, continue_guide=True, do_it=True)  # Do it for me again
     assert len(overlay.asked) == 2 and not third.calls  # no third click, no new guess
     assert third.first("line")["text"] == loop.NOTHING_TO_CLICK
-
-
-def test_skip_after_a_hand_off_moves_on(replay, monkeypatch):
-    snap = replay.fixture("browser-form")
-    _start_walkthrough(replay, snap)
-    Overlay(monkeypatch, "ok")
-    replay.run(snap, None, _same_step, continue_guide=True, do_it=True)
-    replay.run(snap, None, _same_step, continue_guide=True, do_it=True)
-    r = replay.run(snap, None, NEXT, continue_guide=True, clicked={"skipped": True})
-    assert "The user skipped step 1" in r.calls[0]["messages"][-1]["content"]
-    assert r.first("step")["n"] == 2
 
 
 def test_a_step_shown_again_once_is_not_handed_off(replay, monkeypatch):

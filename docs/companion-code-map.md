@@ -121,7 +121,7 @@ What it does: one request for one profile, as observe → decide → act → che
 | `decide` | Picks the model (Auto: Gemini for screens on Oculiz AI; never Ollama with a screenshot), builds the prompt with `context.build` for the profile the path maps to (`trace.PROFILE_OF`), streams the answer and hands each command to `Output`. Logs section sizes (`trace.context`). |
 | `_stream` | The model call with busy fallback (`brain.alternatives`, cooldowns), never to Ollama with a screenshot. |
 | `check` | `need_screen` → `look_now` (router stage 2 in the trace), or finish: auto-marks, fallback line, wait for speech, history, Activity log, snapshot. |
-| `Output.handle` | F24: when the same step comes back twice in a row after a click, the step is handed to the user (`wait_user` with `handoff`: Done / Skip / Stop) and the rest of that answer is dropped. Each script command: speech and marks stream to the overlay (not actions); Guide state from `plan`/`step`/`target`/`wait_for_user`/`done`; `copy`/`open_url`/`handoff` go through `act.act()`, at most one per decide step. |
+| `Output.handle` | F24: when the same step comes back twice in a row after a click, the step is handed to the user (`wait_user` with `handoff`), the rest of that answer is dropped, and the walkthrough ends (F26). Each script command: speech and marks stream to the overlay (not actions); Guide state from `plan`/`step`/`target`/`wait_for_user`/`done`; `copy`/`open_url`/`handoff` go through `act.act()`, at most one per decide step. |
 | `do_it_for_me` | "Do it for me": the act step of the walkthrough's last decide. Clicks the step's target (the saved rectangle, for now) through `act()`, only when it is snapped to a real control (F23: a drawn target gets "click it yourself" and no click); confirmed → carries on as the user's click; failed, timed out or unknown → stops and asks (`input_unsure`); Esc → ends quietly. Never repeats a click. |
 | `advance_skill`, `skill_step_script` | A replayed skill: where it stands after the last step (auto-type through `act()`), and its next step from the real controls with no model (3 misses → the user does that step). |
 | `Turn`, `Observation` | One request's state and what observe saw. |
@@ -144,6 +144,16 @@ order and by name, is in `router_rules.py` (the word patterns stay in
 `intent.py`). The trace's `router` field records stage 1 (profile, capture,
 rule, capture_rule); stage 2 is the Query model's `need_screen`, recorded by
 `loop.check`.
+
+During a walkthrough (F26), `router_rules.walkthrough_request` sorts a request
+into an aside (about the step or the screen: stays in the walkthrough) or a new
+task ("run youtube", "open my email", "what's the weather"); a new task, or words
+it can't place, asks "You're in the middle of <goal>. Stop that and <request>
+instead?" (rule `ask:new_task`). Yes ends the walkthrough (`guide_end`) and routes
+the request fresh (trace `rule: ask:new_task`, `routed`: the rule that routed it);
+no shows the current step again (`ask:new_task:no`). A walkthrough also ends on
+done, on Stop, at a hand-off (F24), and after `session.GUIDE_IDLE_END_S` (5 min)
+with no click, Done or "Do it for me".
 
 Note: the trace's `profile` follows the path, so a Look the model turns into
 a walkthrough (it starts a plan) shows `profile: guide` with

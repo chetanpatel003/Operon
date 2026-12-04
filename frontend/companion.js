@@ -35,7 +35,7 @@
   const els = {
     marks: $("#marks"), labels: $("#labels"), cards: $("#cards"),
     buddy: $("#buddy"), bubble: $("#bubble"), you: $("#bubble .you"), say: $("#bubble .say"), pills: $("#bubble .pills"),
-    guidebar: $("#guidebar"), guideText: $("#guidebar .text"), guideDone: $("#guidebar .done"), guideSkip: $("#guidebar .skip"), guideStop: $("#guidebar .stop"),
+    guidebar: $("#guidebar"), guideText: $("#guidebar .text"), guideDone: $("#guidebar .done"), guideStop: $("#guidebar .stop"),
     guideDoit: $("#guidebar .doit"), planbar: $("#planbar"), planList: $("#planbar ol"), planCount: $("#planbar .pc"), planMin: $("#planbar .pmin"),
     typebox: $("#typebox"), typeinput: $("#typeinput"), toasts: $("#toasts"),
     waveBars: Array.from(document.querySelectorAll("#buddy .wave i")),
@@ -561,7 +561,8 @@
   function showGuide(text, manual) {
     els.guideText.textContent = text;
     els.guideDone.classList.toggle("hidden", !manual);
-    els.guideSkip.classList.toggle("hidden", !(manual && guide && guide.handoff)); // F24: a step handed to the user
+    // A step handed to the user (F24) ends the walkthrough: Done just closes it.
+    els.guideDone.textContent = guide && guide.handoff ? "Done" : "Done, next";
     els.guideDoit.classList.toggle("hidden", !!manual || !(guide && guide.kind === "target" && guide.screen && !guide.noDoit));
     els.guidebar.classList.remove("hidden");
     placeGuide();
@@ -811,7 +812,8 @@
         break;
       }
       case "wait_user":
-        // ev.handoff: the same step came back twice after a click; it's the user's now (Done / Skip / Stop).
+        // ev.handoff: the same step came back twice after a click; it's the user's now and the
+        // walkthrough is over (F24, F26): Done and Stop just close it.
         guide = { kind: "manual", rect: null, label: ev.label, shot: t.shot, handoff: !!ev.handoff };
         lastStepText = `${t.step ? "Step " + t.step.n + " · " : ""}${ev.label || "Do this step"}`;
         break;
@@ -834,6 +836,12 @@
         // The same step again. A target that isn't on a real control can't be
         // clicked for them (F23): keep it for the user's own click, no Do it for me.
         if (doitGuide) guide = ev.status === "not_snapped" ? { ...doitGuide, noDoit: true } : doitGuide;
+        break;
+      case "guide_end":
+        // The backend ended the walkthrough (F26): left idle, or replaced by a new request.
+        guide = null;
+        skillRun = null;
+        hidePlan();
         break;
       case "guide_done":
         t.guideDone = true;
@@ -1000,14 +1008,19 @@
     runTurn({ continue_guide: true, clicked }, { status: phrase(clicked && clicked.on_target ? "next" : "retry") });
   }
 
-  els.guideDone.addEventListener("click", (e) => { e.stopPropagation(); continueGuide(null); });
-  els.guideSkip.addEventListener("click", (e) => {
+  els.guideDone.addEventListener("click", (e) => {
     e.stopPropagation();
-    if (!guide) return;
+    if (guide && guide.handoff) { endGuideLocally(); return; } // the walkthrough already ended
+    continueGuide(null);
+  });
+  function endGuideLocally() {
+    guide = null;
+    skillRun = null;
     clearInk();
     hideGuide();
-    runTurn({ continue_guide: true, clicked: { skipped: true } }, { status: phrase("next") });
-  });
+    hidePlan();
+    recomputeBusy();
+  }
   let doitGuide = null; // the step "Do it for me" was pressed on (restored if the click isn't confirmed)
   els.guideDoit.addEventListener("click", (e) => {
     e.stopPropagation();

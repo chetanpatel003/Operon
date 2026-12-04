@@ -26,6 +26,8 @@ class Request:
     skill_finished: bool = False   # ... and has no steps left
     guide_active: bool = False     # a walkthrough is under way
     pending_look: str = ""         # the question asked before "Do you mean your screen?"
+    guide_goal: str = ""           # what the walkthrough under way is for
+    pending_new_task: str = ""     # the request asked about with "Stop that and ... instead?" (F26)
     has_history: bool = False
     since_look_s: float = math.inf
 
@@ -44,6 +46,8 @@ class Route:
     capture_rule: str      # why it captures (or "none")
     text: str              # the request to answer (a "yes" becomes the question it answered)
     ask: str = ""          # the one short question to ask instead, when unclear
+    ends_guide: bool = False  # the walkthrough under way ends first (a "yes" to a new task, F26)
+    routed: str = ""          # ask:new_task answered yes: the rule that routed the new request
 
 
 def shortcut(req: Request, after: str = "") -> Shortcut | None:
@@ -59,6 +63,25 @@ def shortcut(req: Request, after: str = "") -> Shortcut | None:
 
 
 def route(req: Request) -> Route:
+    # F26: the answer to "Stop that and <new request> instead?"
+    if req.pending_new_task:
+        answer = rules.new_task_answer(req.text)
+        if answer == "yes":  # end the walkthrough; the new request is routed fresh
+            fresh = route(replace(req, text=req.pending_new_task, pending_new_task="", guide_active=False,
+                                  guide_goal=""))
+            if fresh.ask:
+                return replace(fresh, ends_guide=True)
+            return replace(fresh, rule="ask:new_task", routed=fresh.rule, ends_guide=True)
+        if answer == "no":  # carry on with the walkthrough: the same step again
+            return Route(profile="guide", capture=True, rule="ask:new_task:no", capture_rule="guide_active",
+                         text=rules.CARRY_ON)
+        req = replace(req, pending_new_task="")  # neither: these words are the request
+    # F26: during a walkthrough, an aside stays in it; a new task (or unclear words) asks first.
+    if req.guide_active and req.text and not req.continue_guide and not req.present and not req.skill_start:
+        kind, why = rules.walkthrough_request(req.text)
+        if kind != "aside":
+            return Route(profile="none", capture=False, rule="ask:new_task", capture_rule=why, text=req.text,
+                         ask=rules.new_task_question(req.guide_goal, req.text))
     text = req.text
     capture_rule = "none"
     if not any(test(req) for _, test in rules.NO_CAPTURE):
