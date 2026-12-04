@@ -1,4 +1,6 @@
 fastapi>=0.115
+# Pulled in by FastAPI; 1.46.0 makes every FastAPI request fail (get_logger() signature change).
+opentelemetry-api<1.46
 uvicorn[standard]>=0.30
 pydantic>=2.7
 keyring>=25.0
