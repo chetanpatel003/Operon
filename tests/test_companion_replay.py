@@ -77,35 +77,37 @@ def test_guide_start_plans_and_stops_at_the_first_target(replay):
 
 
 def test_guide_continue_after_the_click_moves_to_step_two(replay):
-    """System Settings: after the user clicks the target, the next turn looks
-    again, tells the model where the walkthrough is, and targets step 2."""
+    """System Settings (Appearance page): after the user clicks the target,
+    the next turn looks again, tells the model where the walkthrough is, and
+    targets step 2."""
     snap = replay.fixture("system-settings")
     picked = {}
 
     def first(p):
-        c = picked["a"] = _find(p, r"appearance", ("listitem", "treeitem", "button", "row", "cell", "statictext"))
+        c = picked["a"] = _find(p, r"\bdark\b", ("button", "radio", "checkbox"))
         return "\n".join([
-            'plan(["Open Appearance", "Choose Dark"])',
+            'plan(["Choose Dark", "Pick a purple accent"])',
             "step(1, 2)",
-            'say("Click Appearance in the sidebar.")',
-            f'target(#{c["id"]}, "Appearance")',
+            'say("Click Dark first.")',
+            f'target(#{c["id"]}, "Dark")',
         ])
 
     def second(p):
-        c = picked["b"] = _find(p, r"\bdark\b", (), exclude=(picked["a"]["id"],))
-        return "\n".join(["step(2, 2)", 'say("Now pick Dark.")', f'target(#{c["id"]}, "Dark")'])
+        c = picked["b"] = _find(p, r"purple|graphite|blue|pink", ("button", "radio", "checkbox"),
+                                exclude=(picked["a"]["id"],))
+        return "\n".join(["step(2, 2)", 'say("Now pick the accent colour.")', f'target(#{c["id"]}, "Accent")'])
 
-    replay.run(snap, "walk me through switching to dark mode", first)
+    replay.run(snap, "walk me through switching to dark mode with a purple accent", first)
     r = replay.run(snap, None, second, continue_guide=True, clicked={"on_target": True})
 
     assert r.captured
-    assert 'GUIDING: the task is "walk me through switching to dark mode"' in r.prompt
-    assert "1. Open Appearance  [now]" in r.prompt
-    assert "Targets clicked so far:" in r.prompt and "1. Appearance" in r.prompt
+    assert 'GUIDING: the task is "walk me through switching to dark mode with a purple accent"' in r.prompt
+    assert "1. Choose Dark  [now]" in r.prompt
+    assert "Targets clicked so far:" in r.prompt and "1. Dark" in r.prompt
     assert "clicked the target" in r.prompt
     assert r.first("step")["n"] == 2
     assert r.first("target")["control"] == picked["b"]["id"]
-    assert session.STATE.guide.steps == ["Appearance", "Dark"]
+    assert session.STATE.guide.steps == ["Dark", "Accent"]
     assert r.trace["path"] == "guide_continue" and r.trace["profile"] == "guide"
 
 

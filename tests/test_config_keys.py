@@ -35,6 +35,12 @@ class CountingBackend(keyring.backend.KeyringBackend):
         self.store.pop((service, username), None)
 
 
+@pytest.fixture(autouse=True)
+def own_data_dir(monkeypatch, tmp_path):
+    """set_key / clear_key write <data dir>/keys.json: keep it out of the repo's data/."""
+    monkeypatch.setenv("OCULIZ_DATA_DIR", str(tmp_path))
+
+
 @pytest.fixture
 def backend():
     previous = keyring.get_keyring()
@@ -60,6 +66,12 @@ def test_missing_keys_are_cached_too(backend):
     assert config.get_key("anthropic") is None
     assert config.get_key("anthropic") is None
     assert backend.reads == 1
+
+
+def test_keys_json_goes_to_the_test_data_dir(backend, tmp_path):
+    config.set_key("mistral", "m-1234")
+    assert (tmp_path / "keys.json").exists()
+    assert config.key_metadata()["mistral"]["masked"] == "\u20261234"
 
 
 def test_set_key_updates_cache_without_rereading(backend):

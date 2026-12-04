@@ -105,7 +105,8 @@ A fixture test skips until its snapshot exists in `tests/fixtures/snapshots/`.
    `finder.reply.txt`) and delete any extra pairs.
 6. Check the files. Recording already scrubs them: field values are dropped,
    and your home path and user name are replaced with `/Users/demo` and
-   `demo`. `python -m backend.companion.snapshot --scrub FILE...` re-scrubs a
+   `demo`; windows of other apps keep their bounds and
+   order but are titled "Other window". `python -m backend.companion.snapshot --scrub FILE...` re-scrubs a
    file. `test_recorded_fixtures_name_nobody` fails if a fixture still names
    you.
 
@@ -118,6 +119,7 @@ A fixture test skips until its snapshot exists in `tests/fixtures/snapshots/`.
 | `dialog` | TextEdit: a new document, type a line, press ⌘W so the "keep changes?" sheet shows; mouse over **Cancel**. | "what does this button do" |
 
 The tests find controls by name in the recorded tree: Finder's **File** menu,
-the form's **Email** field, **Appearance** and **Dark**, a toolbar button such
+the form's **Email** field, **Dark** and an accent colour (System Settings'
+sidebar isn't in the accessibility tree the companion reads), a toolbar button such
 as **Chart**, and a dialog button. A test that can't find its control skips and
 says which one is missing. If that happens, re-record.

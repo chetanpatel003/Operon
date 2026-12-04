@@ -11,7 +11,8 @@ when running from source, or `<data dir>/snapshots/` in the installed app.
 
 Every snapshot is scrubbed before it's written: field values are dropped,
 and this computer's home folder and user name are replaced everywhere
-(`/Users/demo`, `demo`). Re-scrub files by hand with
+(`/Users/demo`, `demo`), and windows of other apps keep their bounds and
+place in the stack but their title becomes "Other window". Re-scrub files by hand with
 `python -m backend.companion.snapshot --scrub FILE...`.
 
 `tests/companion_replay.py` loads them and feeds them back into a turn.
@@ -93,7 +94,43 @@ def scrub(obj, home: str | None = None, user: str | None = None):
             return {text(k) if isinstance(k, str) else k: walk(v) for k, v in o.items() if k != "value"}
         return o
 
-    return walk(obj)
+    out = walk(obj)
+    if isinstance(out, dict) and "app_windows" in out:
+        out = hide_other_windows(out)
+    return out
+
+
+OTHER_WINDOW = "Other window"
+
+
+def recorded_app(snap: dict) -> str:
+    """The app the turn was about: the window under the cursor, else the
+    foreground window."""
+    for key in ("under", "window"):
+        w = snap.get(key) or {}
+        if w.get("app") or w.get("process"):
+            return w.get("app") or w.get("process")
+    return ""
+
+
+def hide_other_windows(snap: dict) -> dict:
+    """Titles of windows that don't belong to the recorded app become
+    "Other window"; bounds, order and everything else stay."""
+    app = recorded_app(snap)
+
+    def fix(w):
+        if isinstance(w, dict) and "title" in w and (w.get("app") or w.get("process")) != app:
+            w = {**w, "title": OTHER_WINDOW}
+        return w
+
+    out = dict(snap)
+    for key in ("window", "under"):
+        if out.get(key):
+            out[key] = fix(out[key])
+    for key in ("app_windows", "popup_windows"):
+        if isinstance(out.get(key), list):
+            out[key] = [fix(w) for w in out[key]]
+    return out
 
 
 def is_clean(obj, home: str | None = None, user: str | None = None) -> bool:

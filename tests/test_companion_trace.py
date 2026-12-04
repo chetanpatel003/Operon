@@ -285,6 +285,23 @@ def test_scrub_replaces_home_and_user_and_drops_values():
     assert not snapshot.is_clean(snap, home="/Users/jdoe", user="jdoe")
 
 
+def test_scrub_hides_titles_of_other_apps_windows():
+    win = lambda app, title, rect, hwnd: {"title": title, "app": app, "process": app.lower(), "rect": rect, "hwnd": hwnd}
+    snap = {"window": win("Finder", "Downloads", [1, 1, 5, 5], 3),
+            "under": win("Safari", "Event sign-up", [0, 0, 9, 9], 1),
+            "app_windows": [win("Safari", "Event sign-up", [0, 0, 9, 9], 1),
+                            win("Mail", "Inbox — 3 unread", [2, 2, 4, 4], 2),
+                            win("Finder", "Downloads", [1, 1, 5, 5], 3)],
+            "popup_windows": [win("Slack", "Huddle", [7, 7, 1, 1], 4)],
+            "elements": {}}
+    out = snapshot.scrub(snap, home="/Users/jdoe", user="jdoe")
+    assert [w["title"] for w in out["app_windows"]] == ["Event sign-up", "Other window", "Other window"]
+    assert [w["rect"] for w in out["app_windows"]] == [[0, 0, 9, 9], [2, 2, 4, 4], [1, 1, 5, 5]]
+    assert [w["hwnd"] for w in out["app_windows"]] == [1, 2, 3]
+    assert out["popup_windows"][0]["title"] == "Other window"
+    assert out["window"]["title"] == "Other window" and out["under"]["title"] == "Event sign-up"
+
+
 def test_recording_then_replaying_a_turn(replay, monkeypatch, tmp_path):
     """OCULIZ_RECORD_SNAPSHOTS=1 saves what the turn read; replaying that
     snapshot gives the model the same CONTROLS list."""

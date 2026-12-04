@@ -1,0 +1,4 @@
+plan(["Open the File menu", "Click New Folder", "Name the new folder"])
+step(1, 3)
+say("Open the File menu at the top.")
+target(#3, "File")
