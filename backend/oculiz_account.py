@@ -104,6 +104,8 @@ async def resolve(ref: str) -> dict:
     if is_guest():
         await _server_signout(get_token())
     keyring.set_password(SERVICE, TOKEN_NAME, body["token"])
+    _account_log("signed in with Google")
+    _connections_changed()
     app_settings.save_raw({"oculiz_account": {"email": body.get("email", ""), "name": body.get("name", ""),
                                               "plan": body.get("plan", "free")}})
     _status_cache = None
@@ -125,10 +127,16 @@ async def status(force: bool = False) -> dict:
         async with httpx.AsyncClient(timeout=15) as c:
             r = await c.get(f"{server_url()}/ai/status", headers={"Authorization": f"Bearer {token}"})
         if r.status_code == 401:
-            # Pass no longer valid (e.g. removed on the server): start over quietly.
-            sign_out_local()
-            return {"signed_in": False, "guest": False, "ai_ready": False, "server": server_url(), "expired": True,
-                    "needs_sign_in": True}
+            # Pass no longer valid (e.g. removed on the server)? Only when a second look agrees.
+            detail = ""
+            try:
+                detail = str((r.json() or {}).get("detail") or "")
+            except Exception:
+                pass
+            if await on_unauthorized("/ai/status", detail):
+                return {"signed_in": False, "guest": False, "ai_ready": False, "server": server_url(),
+                        "expired": True, "needs_sign_in": True}
+            return {**out, "signed_in": True, "ai_ready": False, "offline": True}
         if r.status_code < 400:
             data = r.json()
             out.update({k: v for k, v in data.items() if k in (
@@ -144,6 +152,67 @@ async def status(force: bool = False) -> dict:
     out["ai_ready"] = True
     _status_cache = (time.time(), out)
     return out
+
+
+def _connections_changed() -> None:
+    """Oculiz AI just became usable (or not): drop the short-lived list of
+    connected AIs. The Google sign-in lands on a GET, which the app's
+    POST/PUT/DELETE hook in main.py doesn't see."""
+    try:
+        from . import capability_registry
+
+        capability_registry.invalidate_connected()
+    except Exception:
+        pass
+
+
+def _account_log(msg: str) -> None:
+    """data/account.log: why this PC's sign-in was dropped. Never the token."""
+    try:
+        from .paths import data_dir
+
+        with open(data_dir() / "account.log", "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except Exception:
+        pass
+
+
+async def _server_says_signed_out(token: str) -> tuple[bool, str]:
+    """Ask the server once whether this token is still good: (False, detail)
+    when it is, or can't be told (network trouble); (True, detail) on 401."""
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.get(f"{server_url()}/ai/status", headers={"Authorization": f"Bearer {token}"})
+    except httpx.HTTPError as e:
+        return False, f"check failed: {e.__class__.__name__}"
+    detail = ""
+    try:
+        detail = str((r.json() or {}).get("detail") or "")[:160]
+    except Exception:
+        pass
+    return r.status_code == 401, f"{r.status_code} {detail}".strip()
+
+
+async def on_unauthorized(source: str, detail: str = "") -> bool:
+    """The server answered 401 to `source`. A token the server has only just
+    issued can be refused for a moment, so look again after a second, and
+    sign out on this PC only when it still says 401. Logged either way.
+    True when signed out."""
+    token = get_token()
+    if not token:
+        return True
+    _account_log(f"401 from {source}: {detail[:160]}")
+    await asyncio.sleep(1.0)
+    if get_token() != token:
+        _account_log("  a new sign-in arrived meanwhile: kept")
+        return False
+    gone, why = await _server_says_signed_out(token)
+    if gone:
+        _account_log(f"  confirmed by /ai/status ({why}): signed out on this PC")
+        sign_out_local()
+        return True
+    _account_log(f"  /ai/status says {why}: kept the sign-in")
+    return False
 
 
 def sign_out_local() -> None:
@@ -169,6 +238,7 @@ async def _server_signout(token: str | None) -> None:
 async def sign_out() -> None:
     """Sign out of Oculiz on this PC. Nothing that needs the account works
     until someone signs in again (the app shows the sign-in screen)."""
+    _account_log("signed out by the user")
     await _server_signout(get_token())
     sign_out_local()
 
@@ -204,6 +274,7 @@ def _keep(data: dict) -> dict:
     global _status_cache
     if data.get("token"):
         keyring.set_password(SERVICE, TOKEN_NAME, data["token"])
+        _account_log("signed in with email")
     cached = {"email": data.get("email", ""), "name": data.get("name", ""), "plan": data.get("plan", "free"),
               "profile": data.get("profile") or {}, "auth": data.get("auth") or {}}
     app_settings.save_raw({"oculiz_account": cached})
@@ -267,7 +338,13 @@ async def save_profile(changes: dict) -> dict:
     except AccountError as e:
         if e.status in (400, 403):
             raise  # a real answer from the server (e.g. under 13)
-    app_settings.save_raw({"oculiz_account": {**cur, "profile": local}})
+    # Read again: a sign-out, or another account's sign-in, may have happened
+    # while we waited. Save only onto the same account (or when there was
+    # none): a different account must never get the old profile.
+    now_ = _profile()
+    same = bool(now_) and (now_.get("email") or "").lower() == (cur.get("email") or "").lower()
+    if same or not cur:
+        app_settings.save_raw({"oculiz_account": {**now_, "profile": local}})
     return {"profile": local}
 
 

@@ -65,7 +65,7 @@ class OculizAIClient(ModelClient):
                                    retry_after_seconds=_retry_after_seconds(headers)) from e
         except APIError as e:
             if getattr(e, "status_code", None) == 401:
-                oculiz_account.sign_out_local()
+                await oculiz_account.on_unauthorized("/ai/v1/chat/completions", _detail(e))
             if getattr(e, "status_code", None) == 503:
                 from .. import ai_models
 
