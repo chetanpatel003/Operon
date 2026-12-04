@@ -63,13 +63,26 @@ npx --yes @tauri-apps/cli@2 build --bundles app
 APP="src-tauri/target/release/bundle/macos/Oculiz.app"
 [ -d "$APP" ] || { echo "Oculiz.app wasn't built"; exit 1; }
 
-# Ad-hoc signature (inside out): Apple Silicon won't start an unsigned app.
-# Not notarised (that needs an Apple Developer account), so testers open it
-# once with right-click → Open (see Oculiz_MacOS/README.md).
+# Sign inside out: Apple Silicon won't start an unsigned app. With a stable
+# local identity (scripts/make_dev_cert.sh) the app and its backend stay the
+# same program across rebuilds, so macOS keeps "Always Allow" for the
+# keychain and the Screen Recording / Microphone grants. Without one (e.g.
+# CI) it's ad-hoc, as before. Not notarised either way (that needs an Apple
+# Developer account), so testers open it once with right-click → Open (see
+# Oculiz_MacOS/README.md).
+# shellcheck source=../scripts/mac_signing_identity.sh
+. "$ROOT/scripts/mac_signing_identity.sh"
+IDENT="$(mac_signing_identity)"
 find "$APP/Contents/Resources/backend-bin" -type f \( -name "*.so" -o -name "*.dylib" -o -perm -111 \) -print0 \
-  | xargs -0 -n 50 codesign --force --sign - --timestamp=none 2>/dev/null || true
-codesign --force --deep --sign - --timestamp=none "$APP"
-codesign --verify --deep --strict "$APP" && echo "  signed (ad-hoc)"
+  | xargs -0 -n 50 codesign --force --sign "$IDENT" --timestamp=none 2>/dev/null || true
+# The backend reads the keychain, so it must carry the stable identity too.
+codesign --force --sign "$IDENT" --timestamp=none "$APP/Contents/Resources/backend-bin/oculiz-backend"
+codesign --force --deep --sign "$IDENT" --timestamp=none "$APP"
+codesign --verify --deep --strict "$APP" && echo "  signed (${IDENT/#-/ad-hoc})"
+if [ "$IDENT" = "-" ]; then
+  echo "  NOTE: ad-hoc signed: macOS will re-ask for keychain, screen and mic access"
+  echo "        after every rebuild. Run scripts/make_dev_cert.sh once to fix that."
+fi
 
 mkdir -p "$OUT"
 DMG="$OUT/Oculiz_${VERSION}_${ARCH}.dmg"

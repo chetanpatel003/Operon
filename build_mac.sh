@@ -57,14 +57,15 @@ echo "== 3/3  Building the desktop app (cargo tauri build) =="
 # which makes macOS forget Screen Recording / Microphone grants each time.
 # APPLE_SIGNING_IDENTITY is what tauri-bundler reads; an explicit value in
 # the environment always wins.
-if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
-    if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Oculiz Dev"'; then
-        export APPLE_SIGNING_IDENTITY="Oculiz Dev"
-    else
-        echo "  NOTE: no \"Oculiz Dev\" signing identity — building ad-hoc signed."
-        echo "        macOS will re-ask for screen/mic permission after every rebuild;"
-        echo "        run scripts/make_dev_cert.sh once to fix that."
-    fi
+# shellcheck source=scripts/mac_signing_identity.sh
+. scripts/mac_signing_identity.sh
+IDENT="$(mac_signing_identity)"
+if [ "$IDENT" != "-" ]; then
+    export APPLE_SIGNING_IDENTITY="$IDENT"
+else
+    echo "  NOTE: no \"Oculiz Dev\" signing identity — building ad-hoc signed."
+    echo "        macOS will re-ask for keychain, screen and mic access after every"
+    echo "        rebuild; run scripts/make_dev_cert.sh once to fix that."
 fi
 [ -n "${APPLE_SIGNING_IDENTITY:-}" ] && echo "  signing identity: $APPLE_SIGNING_IDENTITY"
 # --bundles overrides tauri.conf.json's Windows-only "nsis" target list, so
