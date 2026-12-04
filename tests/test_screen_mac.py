@@ -7,13 +7,12 @@ must detect the missing grant up front and say so, instead of nagging and
 then sending a blank desktop to the model as "your screen".
 """
 
-import sys
 
 import pytest
 
 from backend import screen
 
-darwin_only = pytest.mark.skipif(sys.platform != "darwin", reason="macOS only — CoreGraphics preflight")
+darwin_only = pytest.mark.mac_only  # CoreGraphics preflight
 
 
 @darwin_only

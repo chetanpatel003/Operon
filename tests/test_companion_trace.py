@@ -285,6 +285,13 @@ def test_scrub_replaces_home_and_user_and_drops_values():
     assert not snapshot.is_clean(snap, home="/Users/jdoe", user="jdoe")
 
 
+@pytest.mark.parametrize("home,demo", [("/Users/jdoe", "/Users/demo"), ("/Users/jdoe/", "/Users/demo"),
+                                       ("C:\\Users\\jdoe", "C:\\Users\\demo")])
+def test_the_demo_home_keeps_the_home_paths_own_style(home, demo):
+    """Same answer on every system: CI scrubs Mac paths on Windows too."""
+    assert snapshot._demo_home(home) == demo
+
+
 def test_scrub_hides_titles_of_other_apps_windows():
     win = lambda app, title, rect, hwnd: {"title": title, "app": app, "process": app.lower(), "rect": rect, "hwnd": hwnd}
     snap = {"window": win("Finder", "Downloads", [1, 1, 5, 5], 3),

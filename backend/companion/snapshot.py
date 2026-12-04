@@ -70,13 +70,26 @@ def _identity() -> tuple[str, str]:
     return str(Path.home()), user
 
 
+def _demo_home(home: str) -> str:
+    """The home folder with its last part replaced by the demo user, in the
+    home path's own style (a Mac home recorded on Mac but scrubbed on
+    Windows stays /Users/demo)."""
+    if not home:
+        return ""
+    import ntpath
+    import posixpath
+
+    style = ntpath if "\\" in home else posixpath
+    return style.join(style.dirname(home.rstrip("/\\")), DEMO_USER)
+
+
 def scrub(obj, home: str | None = None, user: str | None = None):
     """A copy of `obj` with field values removed and the home folder and user
     name replaced in every string (keys included)."""
     h, u = _identity()
     home = h if home is None else home
     user = u if user is None else user
-    demo_home = str(Path(home).parent / DEMO_USER) if home else ""
+    demo_home = _demo_home(home)
 
     def text(s: str) -> str:
         if home:
