@@ -5,7 +5,8 @@ How today's companion code lines up with the approved design in
 **file and function** (no line numbers), so this map survives edits. When a
 phase moves a function, update its row here.
 
-Snapshot taken on branch `companion/p1-loop` at commit `4f5c9f2`.
+Snapshot taken on branch `companion/p1-loop` at commit `4f5c9f2`; phase 0
+(branch `companion/p0-trace`) added `trace.py` and `snapshot.py`.
 
 ## Contents
 
@@ -96,6 +97,33 @@ Called by: `routes.turn` (`run_turn`), `routes.listen_start` and
   (`windows`, `snapshot`, `element_at`) plus a coordinate helper.
 - `_set_clipboard` moves into the **platform layer**.
 - `timings` and `_activity` become the **trace**.
+
+### `backend/companion/trace.py`: the turn trace (phase 0)
+
+What it does: one JSON line per companion turn in
+`<data dir>/logs/companion-trace.jsonl`, written by a background thread.
+Local only (never uploaded, not the Activity log). Prices for providers other
+than Oculiz AI are in `backend/companion/prices.json`.
+
+| Function / class | What it does |
+|---|---|
+| `Trace` | Built by `run_turn`: `set_path` (path → `PROFILE_OF` profile), `set_model`, `attempt_failed`, `step`, `line_control`, `finish`, `submit`. |
+| `redact_args` | Script-command arguments without text: lengths, counts, numbers, control ids, URL host. |
+| `cost_of`, `price_for`, `prices` | Credits for Oculiz AI; USD from the price table otherwise; `None` when unknown. |
+| `write_line`, `flush`, `_Writer` | The writer thread (rotates at 10 MB). |
+
+Called by: `session.run_turn`. **Becomes:** the shared loop's trace (design section 9).
+
+### `backend/companion/snapshot.py`: recorded snapshots (phase 0)
+
+What it does: with `OCULIZ_RECORD_SNAPSHOTS=1`, saves what a looking turn
+read (windows, popups, `uia.elements` answers per window, monitor, cursor,
+screenshot size) and the model's reply, scrubbed (field values dropped; home
+path and user name replaced). `Recorder` is filled by
+`session._raw_controls(rec=)`. Used by `tests/companion_replay.py`.
+
+**Becomes:** the recorded snapshots the platform layer's shared test suite
+runs on (design section 8).
 
 ### `backend/companion/script.py`: the script protocol
 
@@ -435,7 +463,7 @@ proxy itself doesn't change shape.
 | Platform layer with Mac and Windows implementations | Partly: `uia`↔`ax` and `displays`↔`macos` share signatures and output shapes; the Rust shell has one public API selected by `cfg` in `main.rs`. |
 | Escalation: hand the step to the user | Skill replay: after 3 misses, `run_turn` emits `wait_for_user` ("do this one yourself and press Done"). |
 | Model fallback | `brain.alternatives` + cooldown; the worker's own plan. |
-| Trace | Partly: `run_turn` `timings`, `session.log` (`companion.log`), `hub.log_activity` (question, tool, model, status, duration, saw_screen); job `events.jsonl`. No tokens or cost. |
+| Trace | `trace.Trace` (phase 0): one local JSON line per turn with path/profile, model, tokens, cost, latency and redacted steps. Also `session.log` (`companion.log`), `hub.log_activity` (the Activity log, separate); job `events.jsonl`. |
 | Light vs premium model | Partly: `run_turn` picks `gemini-flash` for guiding and `gemini-flash-lite` for questions on Oculiz AI; `ROUTE_HINT` lets the model suggest a stronger one. |
 
 ## 4. Where it conflicts with the design
@@ -452,7 +480,7 @@ proxy itself doesn't change shape.
 | C8 | **Task context is spread out and short-lived.** History is the last 6 chat turns. There's no task record with goal, lead profile, sourced entries, files touched or approvals, and no "last 3 tasks" summaries. Guide state is lost on `STATE.guide = None` in several branches. | `CompanionState`, `Guide` |
 | C9 | **Escalation is partial.** There are no retries with different methods (accessibility press doesn't exist; there's no keyboard route), no 20 s step budget, no *I did it / Skip / Stop* choice, no special handling for sign-in/2FA/CAPTCHA/payment dialogs, and no "switch to Guide after 2 handovers". | `run_turn` skill branch, `companion.js` |
 | C10 | **Routing is regex plus model self-report**, not one router that picks a lead profile. Present mode is a separate `mode`, not a profile; handoff to jobs is a script command the model chooses. | `intent.py`, `run_turn`, `script` `handoff` |
-| C11 | **Traces lack tokens and cost.** The worker returns `x-oculiz-credits`, but `OculizAIClient` doesn't keep it, and `_activity` has no per-step results. | `clients/oculiz_ai_client.py`, `session._activity` |
+| C11 | **Traces lacked tokens and cost** (fixed in phase 0). `OculizAIClient` reads `x-oculiz-credits` into `credits_used`, but `brain.stream` only copied `answered_by` and dropped the credits; no client reported tokens; `_activity` has no per-step results. Phase 0 adds `brain.stream(meter=)`, client `usage`, and `trace.py`. | `clients/oculiz_ai_client.py`, `brain.stream`, `session._activity` |
 | C12 | **Helpers drawing.** Not a conflict yet (there are no helpers), but `handle()` lets any model stream draw marks. Once Buddy exists, only the lead may emit `mark`/`target`. | `run_turn.handle` |
 
 ## 5. OS calls made outside a platform module

@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from backend.companion import capture, intent, session
+from companion_replay import isolate_data_dir
 
 
 class _Speaker:
@@ -26,7 +27,8 @@ class _Speaker:
 
 
 @pytest.fixture
-def turn_env(monkeypatch):
+def turn_env(monkeypatch, tmp_path):
+    isolate_data_dir(monkeypatch, tmp_path)  # companion.log, Activity, trace: never the repo's data/
     monkeypatch.setenv("OCULIZ_FAKE_BRAIN", "1")
     monkeypatch.setattr(session.speech, "LineSpeaker", _Speaker)
     shots = []

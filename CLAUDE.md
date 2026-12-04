@@ -51,3 +51,73 @@ The companion is being rebuilt in phases.
 Rules from the design: profiles never call OS code (only the platform layer
 does); synthetic input stays in the Rust shell; controls are found again by
 fingerprint, never by saved pixel positions.
+
+### Turn trace (local only)
+
+Every companion turn writes one JSON line to
+`<data dir>/logs/companion-trace.jsonl` (`backend/companion/trace.py`; in
+the macOS app the data dir is `~/Library/Application Support/com.oculiz.app`).
+It records: request id, `path` (today's branch: query, look, guide,
+guide_continue, guide_aside, skill, present, model_switch, bye, teach,
+look_now), `profile` (guide, query, look or none), tool, model, the model that
+really answered, tokens, cost, `latency_ms` (turn start → first spoken line),
+`speak_ms` (first line → speech finished), the raw `timings`, and each step (script
+command, redacted arguments, result). The outcome is answered, error,
+cancelled, no_input or look_now. Cancelled turns still write their one line.
+
+- **Local only.** The trace is never uploaded or synced, and it is not the
+  Activity log (`hub.log_activity`).
+- **Redacted.** It holds no user text, no text the model wrote (spoken lines,
+  labels and copied text keep only their length, plus the control a line
+  points at), no screenshots, and only the host of a URL.
+- **Tokens.** These are reported by the provider for oculiz_ai, openrouter,
+  openai, claude and gemini. Other providers get an estimate (characters ÷ 4),
+  marked `"tokens_source": "estimated"`.
+- **Cost.** Oculiz AI is charged in credits (the worker's `x-oculiz-credits`).
+  Other providers are priced in USD from `backend/companion/prices.json`. A
+  model missing from that table gets `cost: null`.
+- **Off the hot path.** A background thread does the writing; the turn never
+  waits on it.
+
+### Companion replay tests
+
+`tests/companion_replay.py` runs a real turn against a recorded snapshot:
+windows, the accessibility tree and the screenshot size come from the snapshot,
+and the model is a scripted reply. Run them offline, with no API key:
+
+    .venv/bin/python -m pytest tests/test_companion_replay.py tests/test_companion_trace.py
+
+A fixture test skips until its snapshot exists in `tests/fixtures/snapshots/`.
+
+**Recording a fixture.** Use a clean setup with made-up content.
+
+1. Grant Terminal Accessibility and Screen Recording (System Settings →
+   Privacy & Security). The source backend runs under Terminal, so it needs
+   them.
+2. In one terminal, from the repo, start the backend with recording on:
+   `OCULIZ_RECORD_SNAPSHOTS=1 ./run.sh`.
+3. Quit Oculiz. In a second terminal, start the app on that backend:
+   `OCULIZ_EXTERNAL_BACKEND=1 /Applications/Oculiz.app/Contents/MacOS/oculiz`.
+4. For each fixture below, set up the screen, put the mouse over the window,
+   open the type box and ask the question **once**. A turn that looks at the
+   screen saves `tests/fixtures/snapshots/<app>-<time>.json` plus `.reply.txt`.
+5. Rename that pair to the fixture's name (e.g. `finder.json`,
+   `finder.reply.txt`) and delete any extra pairs.
+6. Check the files. Recording already scrubs them: field values are dropped,
+   and your home path and user name are replaced with `/Users/demo` and
+   `demo`. `python -m backend.companion.snapshot --scrub FILE...` re-scrubs a
+   file. `test_recorded_fixtures_name_nobody` fails if a fixture still names
+   you.
+
+| Fixture | Set up | Ask |
+|---|---|---|
+| `finder` | A Finder window on a demo folder (e.g. `~/Desktop/Oculiz Demo` with 3–4 made-up files), frontmost. | "how do I make a new folder here" |
+| `browser-form` | `tests/fixtures/test-form.html` open in Safari or Chrome, frontmost. | "walk me through filling in this form" |
+| `system-settings` | System Settings open on **Appearance**. | "walk me through switching to dark mode" |
+| `spreadsheet` | Numbers (or Excel) with a made-up table, toolbar visible. | "how do I add a chart to this spreadsheet" |
+| `dialog` | TextEdit: a new document, type a line, press ⌘W so the "keep changes?" sheet shows; mouse over **Cancel**. | "what does this button do" |
+
+The tests find controls by name in the recorded tree: Finder's **File** menu,
+the form's **Email** field, **Appearance** and **Dark**, a toolbar button such
+as **Chart**, and a dialog button. A test that can't find its control skips and
+says which one is missing. If that happens, re-record.

@@ -47,7 +47,11 @@ class GeminiClient(ModelClient):
 
         try:
             response = await gm.generate_content_async(contents, stream=True)
+            self.usage = None
             async for chunk in response:
+                um = getattr(chunk, "usage_metadata", None)
+                if um is not None and (getattr(um, "prompt_token_count", 0) or getattr(um, "candidates_token_count", 0)):
+                    self.usage = {"input": int(um.prompt_token_count or 0), "output": int(um.candidates_token_count or 0)}
                 if chunk.text:
                     yield chunk.text
         except (ResourceExhausted, TooManyRequests) as e:

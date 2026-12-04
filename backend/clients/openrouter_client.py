@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import AsyncIterator
 
 from .. import config
-from .base import ModelClient, ModelClientError, normalize_images
+from .base import ModelClient, ModelClientError, normalize_images, usage_from
 from .openai_client import _retry_after_seconds
 
 BASE_URL = "https://openrouter.ai/api/v1"
@@ -159,8 +159,12 @@ class OpenRouterClient(ModelClient):
             }]
 
         try:
-            stream = await client.chat.completions.create(model=model, messages=full_messages, stream=True)
+            stream = await client.chat.completions.create(model=model, messages=full_messages, stream=True,
+                                                          stream_options={"include_usage": True})
+            self.usage = None
             async for chunk in stream:
+                if getattr(chunk, "usage", None):
+                    self.usage = usage_from(chunk.usage)
                 delta = chunk.choices[0].delta.content if chunk.choices else None
                 if delta:
                     yield delta

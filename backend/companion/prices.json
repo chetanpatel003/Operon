@@ -1,0 +1,10 @@
+{
+  "_about": "Prices for the companion's turn trace (backend/companion/trace.py), in USD per million tokens. Keys are \"tool:model\"; glob patterns (* ? [..]) are allowed. Oculiz AI is not listed: its cost is the credits the server reports (x-oculiz-credits). A model missing here gets cost null in the trace, never a guess. Check prices against the provider before relying on them.",
+  "models": {
+    "ollama:*": {"input": 0, "output": 0},
+    "openrouter:*:free": {"input": 0, "output": 0},
+    "gpt4o:gpt-4o": {"input": 2.5, "output": 10},
+    "gpt4o:gpt-4o-mini": {"input": 0.15, "output": 0.6},
+    "claude:claude-haiku-4-5-20251001": {"input": 1, "output": 5}
+  }
+}
