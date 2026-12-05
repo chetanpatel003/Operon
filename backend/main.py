@@ -147,6 +147,15 @@ def _background_priority() -> None:
 _background_priority()
 
 
+@app.on_event("shutdown")
+def _flush_companion_task() -> None:
+    """The companion's task file: write the pending (debounced) save now.
+    Runs when uvicorn shuts down (SIGTERM, Ctrl-C); atexit covers the rest."""
+    from .companion import task_file
+
+    task_file.flush()
+
+
 @app.on_event("startup")
 async def _preload_voice_pipeline() -> None:
     """Load the STT model and warm up a TTS engine in the background at

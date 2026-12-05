@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 
 from .. import paths
 from .. import apps
-from . import brain, intent, platform, profiles, router, router_fallback, script, snapshot, speech, tasks, trace
+from . import brain, intent, platform, profiles, router, router_fallback, script, snapshot, speech, task_file, tasks, trace
 from . import loop as agent_loop
 from .platform import fingerprint, shared
 from .platform.base import Monitor, Shot, monitor_at, scaled_size
@@ -212,6 +212,11 @@ class CompanionState:
             self.tasks.end(old.rec, "cancelled", "replaced")
         if g is not None:
             self.tasks.adopt(g.rec)
+
+    def resume_guide(self, rec: tasks.TaskRecord) -> None:
+        """A walkthrough's task restored after a restart (task_file): its
+        plan and step come back; the target is found again on the next look."""
+        self._guide = Guide(rec=rec)
 
     def end_guide(self, state: str, reason: str) -> None:
         """End the walkthrough and its task: done, cancelled or expired, and why."""
@@ -605,6 +610,7 @@ async def handle(inp: TurnInput):
     STATE.cancel = threading.Event()
     cancel = STATE.cancel
     STATE.turn_id = turn_id = uuid.uuid4().hex[:10]
+    task_file.start(STATE)  # the saved task, once per process; every change saved from now on
     STATE.reset_if_idle()
     # The turn's trace: one line, written off the hot path when the turn ends.
     tr = trace.Trace(turn_id, inp.mode, inp.voice, t0=t0)
@@ -646,6 +652,7 @@ async def handle(inp: TurnInput):
             try:
                 outcome = "cancelled" if cancel.is_set() else (tinfo["outcome"] or "answered")
                 _settle_task(turn, outcome)
+                tr.task(turn.task, STATE.tasks)
                 tr.finish(outcome, timings=timings, meter=turn.meter, prompt_chars=tinfo["prompt_chars"],
                           output_chars=tinfo["output_chars"], called_model=tinfo["called"],
                           error=tinfo["error"], saw_screen=tinfo["saw"], dropped=tinfo["dropped"])

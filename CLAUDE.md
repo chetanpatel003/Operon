@@ -101,7 +101,10 @@ when a "yes" to "Stop that and … instead?" (`ask:new_task`) started a new requ
 labelled it: `label`, `latency_ms`, `outcome` (label, timeout, junk, error,
 no_model), with rule `model:fallback` when its label was used),
 `context` (each prompt section's size in tokens, the image, the total and
-the ceiling), tool, model, the model that
+the ceiling), `task_id` (the turn's task, phase 3; null for teach, bye, model
+switch, Present) and `task` (its lead and state, how many recent summaries
+there are, and the task events: started, step n/total, ended with state and
+reason, restored; ids and reasons only, never the goal), tool, model, the model that
 really answered, tokens, cost, `latency_ms` (turn start → first spoken line),
 `speak_ms` (first line → speech finished), the raw `timings`, and each step (script
 command, redacted arguments, result). Each "Do it for me" records a `find`
@@ -139,6 +142,16 @@ that wasn't confirmed: the turn stopped and asked). Cancelled turns still write 
   restart in `<data dir>/model_cooldown.json`.
 - **Off the hot path.** A background thread does the writing; the turn never
   waits on it.
+
+### Task context (phase 3)
+
+`backend/companion/tasks.py` holds one record per task (goal, lead, steps,
+entries with `source` and `by`, files, approvals, scope) and the last 3
+one-line summaries; `task_file.py` saves the active task and the summaries
+to `<data dir>/companion-task.json` (debounced, 0600, atomic, scrubbed of
+values and secrets) and restores a task younger than 15 minutes at the first
+turn. Tests never touch the real `data/`: `tests/conftest.py` gives every
+test its own data folder.
 
 ### Companion replay tests
 

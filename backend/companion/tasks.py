@@ -281,7 +281,9 @@ class TaskRecord:
 def step_entry(action: dict, by: str = "guide") -> Entry:
     """A walkthrough step the user did (a control Oculiz pointed at): the
     control came from the screen. ref keeps what "Keep as skill" needs."""
-    tgt = action.get("target") or {}
+    action = {k: v for k, v in action.items() if k != "value"}  # what was typed is never kept
+    tgt = {k: v for k, v in (action.get("target") or {}).items() if k != "value"}
+    action["target"] = tgt
     win = action.get("window") or {}
     text = f'{action.get("action", "click")} “{tgt.get("name", "")}” ({tgt.get("kind", "")})'
     if win.get("title"):
@@ -338,7 +340,8 @@ class Store:
         self.recent: list[str] = []
         self.pending: dict[str, Pending] = {}
         self.events: list[dict] = []
-        self.on_change = None  # called after every change (step e: the debounced save)
+        self.on_change = None  # called after every change (task_file.Saver: the debounced save)
+        self._saver = None
 
     def _changed(self) -> None:
         if self.on_change is not None:
