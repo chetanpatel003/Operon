@@ -288,6 +288,24 @@ def mark_roles(items: list[dict], default_rect, cancel_rect) -> None:
             it["role"] = "cancel"
 
 
+def _mark_dialogs(w, out: list[dict]) -> None:
+    """Phase 5: items in a sheet get dialog "sheet"; every item of a system
+    dialog (an alert) gets "alert"."""
+    if _attr(w, "AXSubrole") == "AXSystemDialog":
+        for it in out:
+            it["dialog"] = "alert"
+        return
+    for sh in [c for c in (_attr(w, "AXChildren") or []) if _attr(c, "AXRole") == "AXSheet"]:
+        r = (_read(sh) or {}).get("rect")
+        if not r:
+            continue
+        x, y, ww, hh = r
+        for it in out:
+            ix, iy, iw, ih = it["rect"]
+            if x <= ix + iw / 2 <= x + ww and y <= iy + ih / 2 <= y + hh:
+                it.setdefault("dialog", "sheet")
+
+
 def _mark_dialog_buttons(w, out: list[dict]) -> None:
     """The window's (and its sheets') AXDefaultButton and AXCancelButton."""
     roots = [w] + [c for c in (_attr(w, "AXChildren") or []) if _attr(c, "AXRole") == "AXSheet"]
@@ -318,6 +336,7 @@ def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]
     if w is not None:
         _walk([w], bounds, budget * 0.85, keep_unnamed, out)
         _mark_dialog_buttons(w, out)
+        _mark_dialogs(w, out)
     # The menu bar (File, Edit, View…) belongs to the app, not the window.
     bar = _attr(app, "AXMenuBar")
     if bar is not None:
@@ -426,3 +445,60 @@ def _set_value_at(px: float, py: float, text: str) -> bool:
 
 def set_value_at(px: float, py: float, text: str, timeout: float = 0.8) -> bool:
     return bool(_run(lambda: _set_value_at(px, py, text), timeout))
+
+
+# -- phase 5: focus, press, the focused element ------------------------------------
+def _describe(el) -> dict | None:
+    a = _read(el)
+    if not a or not a.get("rect"):
+        return None
+    role, sub = a.get("AXRole", ""), a.get("AXSubrole", "")
+    return {"kind": _KIND.get(role, "control"), "name": _name(a), "rect": a["rect"],
+            "password": role == "AXSecureTextField" or sub == "AXSecureTextField"}
+
+
+def _focused() -> dict | None:
+    from ApplicationServices import AXUIElementCreateSystemWide
+
+    el = _attr(AXUIElementCreateSystemWide(), "AXFocusedUIElement")
+    return _describe(el) if el is not None else None
+
+
+def focused(timeout: float = 0.4) -> dict | None:
+    """The element with keyboard focus (kind, name, rect, password), or None."""
+    return _run(_focused, timeout)
+
+
+# AXError codes that mean nothing was done (the element or action isn't there).
+_NOT_DONE = {-25205, -25206, -25201, -25202, -25207, -25208}  # attribute/action unsupported, invalid element, ...
+
+
+def _act_at(px: float, py: float, what: str) -> str:
+    """"ran", "unsupported" or "gone" for press or focus on the control at a point."""
+    from ApplicationServices import AXUIElementCopyActionNames, AXUIElementPerformAction, AXUIElementSetAttributeValue
+
+    el, pid = _element_at_point(px, py)
+    if el is None or pid in (os.getpid(), os.getppid()):
+        return "gone"
+    el, a = _clickable_ancestor(el)
+    if not a:
+        return "gone"
+    try:
+        if what == "press":
+            err, names = AXUIElementCopyActionNames(el, None)
+            if err or "AXPress" not in (names or ()):
+                return "unsupported"
+            err = AXUIElementPerformAction(el, "AXPress")
+        else:
+            err = AXUIElementSetAttributeValue(el, "AXFocused", True)
+    except Exception:
+        return "unsupported"
+    return "unsupported" if err in _NOT_DONE else "ran"
+
+
+def press_at(px: float, py: float, timeout: float = 0.8) -> str:
+    return _run(lambda: _act_at(px, py, "press"), timeout) or "unsupported"
+
+
+def focus_at(px: float, py: float, timeout: float = 0.6) -> str:
+    return _run(lambda: _act_at(px, py, "focus"), timeout) or "unsupported"

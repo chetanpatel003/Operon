@@ -10,7 +10,7 @@ conformance suite checks the conversion at 1x, 2x and 1.5x.
 from __future__ import annotations
 
 from .recorded import detail_of
-from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of, scaled_size, to_device, to_logical, NoShell
+from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of, scaled_size, to_device, to_logical, NoShell, NotAttempted
 
 
 class FakePlatform:
@@ -26,6 +26,8 @@ class FakePlatform:
         self.values: dict[tuple[int, int], str] = {}  # what set_value typed, by the field's centre (undo)
         self.clipboard_before = ""                     # the clipboard before any copy (a test sets it)
         self.accept_input = None       # None: no shell socket (NoShell); True/False: the shell's answer
+        self.supports: set[str] = set()  # perform() actions beyond set_value it carries out (phase 5)
+        self.on_action = None           # a test's world: on_action(kind, element_or_args, value) after each action
         self.watchers: list = []
         self._calls: dict[str, int] = {}
         mons = snap.get("monitors") or [snap.get("monitor") or {"x": 0, "y": 0, "w": 1920, "h": 1080}]
@@ -90,10 +92,23 @@ class FakePlatform:
         return {**out, **detail_of(c)} if full else out
 
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
+        """set_value always works; press and focus as `self.supports` says
+        (NotAttempted when not). `self.on_action(kind, element, value)`, a
+        test's world, may change what the next snapshot shows."""
+        if action != "set_value" and action not in self.supports:
+            raise NotAttempted(f"{action}: not supported")
         self.performed.append({"element": element, "action": action, "value": value})
         if action == "set_value":
             self.values[self._centre(element)] = value or ""
-        return action == "set_value"
+        if action == "focus":
+            self.snap["focused"] = {k: element.get(k) for k in ("kind", "name", "rect")}
+        if self.on_action is not None:
+            self.on_action(action, element, value)
+        return True
+
+    def focused(self) -> dict | None:
+        f = self.snap.get("focused")
+        return dict(f) if f else None
 
     @staticmethod
     def _centre(element: dict) -> tuple[int, int]:
@@ -128,6 +143,8 @@ class FakePlatform:
         if self.accept_input is None and kind != "clipboard":
             raise NoShell("fake: no shell")
         self.inputs.append({"kind": kind, **args})
+        if self.accept_input and kind != "clipboard" and self.on_action is not None:
+            self.on_action(kind, args, args.get("text"))
         return bool(self.accept_input)
 
     def watch(self, kinds, callback):

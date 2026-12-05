@@ -1029,7 +1029,28 @@ class CompanionHost:
         return _keep_present_shot(shot, question)
 
     def set_value_at(self, x: float, y: float, value: str) -> bool:
-        return platform.get().perform({"rect": [x, y, 0, 0]}, "set_value", value)
+        from .platform.base import NotAttempted
+
+        try:
+            return platform.get().perform({"rect": [x, y, 0, 0]}, "set_value", value)
+        except NotAttempted:
+            return False
+
+    def look(self, prep):
+        """One look at the screen for escalation's check (phase 5): the
+        controls of the step's windows, every window id there, the front
+        window and the focused element. ok=False when it can't be read."""
+        from .escalate import Look
+
+        P = platform.get()
+        try:
+            controls = _raw_controls(prep, "") if prep is not None else []
+            m = prep.monitor if prep is not None else None
+            wins = P.windows(area=(m.x, m.y, m.w, m.h) if m is not None else None)
+            ids = tuple(w.get("hwnd") or 0 for w in [*wins.popups, *wins.stack])
+            return Look(controls=controls, windows=ids, front=int(wins.front.get("hwnd") or 0), focused=P.focused())
+        except Exception:
+            return Look(ok=False)
 
     def record_skill_run(self, skill_id: str, auto: bool, ok: bool, seconds: float) -> None:
         from .. import skills as skills_mod

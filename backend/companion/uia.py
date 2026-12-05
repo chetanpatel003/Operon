@@ -441,3 +441,62 @@ if sys.platform == "darwin":
     element_at = _ax.element_at  # noqa: F811
     value_at = _ax.value_at  # noqa: F811
     set_value_at = _ax.set_value_at  # noqa: F811
+
+
+# -- phase 5: focus, press, the focused element ------------------------------------
+_INVOKE, _TOGGLE, _SELECTION_ITEM, _EXPAND = 10000, 10015, 10010, 10005
+
+
+def _focused() -> dict | None:
+    uia = _uia()
+    el = uia.GetFocusedElement()
+    if el is None:
+        return None
+    try:
+        x, y, w, h = _rect_tuple(el.CurrentBoundingRectangle)
+        pw = False
+        try:
+            pw = bool(el.CurrentIsPassword)
+        except Exception:
+            pass
+        return {"kind": _CT.get(el.CurrentControlType, "control"), "name": " ".join((el.CurrentName or "").split())[:80],
+                "rect": [x, y, w, h], "password": pw}
+    except Exception:
+        return None
+
+
+def focused(timeout: float = 0.4) -> dict | None:
+    """The element with keyboard focus (physical pixels), or None."""
+    return _run(_focused, timeout)
+
+
+def _act_at(px: int, py: int, what: str) -> str:
+    """"ran", "unsupported" or "gone" for press or focus on the control at a point."""
+    uia = _uia()
+    UIA = _state["mod"]
+    el = uia.ElementFromPoint(UIA.tagPOINT(px, py))
+    if el is None:
+        return "gone"
+    try:
+        if what == "focus":
+            el.SetFocus()
+            return "ran"
+        for pid, iface, call in ((_INVOKE, "IUIAutomationInvokePattern", "Invoke"),
+                                 (_TOGGLE, "IUIAutomationTogglePattern", "Toggle"),
+                                 (_SELECTION_ITEM, "IUIAutomationSelectionItemPattern", "Select"),
+                                 (_EXPAND, "IUIAutomationExpandCollapsePattern", "Expand")):
+            p = el.GetCurrentPattern(pid)
+            if p:
+                getattr(p.QueryInterface(getattr(UIA, iface)), call)()
+                return "ran"
+    except Exception:
+        return "unsupported"
+    return "unsupported"
+
+
+def press_at(px: float, py: float, timeout: float = 0.8) -> str:
+    return _run(lambda: _act_at(int(px), int(py), "press"), timeout) or "unsupported"
+
+
+def focus_at(px: float, py: float, timeout: float = 0.6) -> str:
+    return _run(lambda: _act_at(int(px), int(py), "focus"), timeout) or "unsupported"

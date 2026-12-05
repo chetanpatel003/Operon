@@ -4,7 +4,8 @@ screenshots, all in logical screen points. No OS code here.
 Window dicts: {title, app, bundle_id, process, rect: [x, y, w, h], hwnd, pid,
 display, popup?}. `app` is the real name ("Finder"); `process` is the key
 Oculiz's app tables use (see backend/apps.py). Element dicts: {kind, name,
-rect, enabled, state?, value?, password?, popup?, path?}.
+rect, enabled, state?, value?, password?, popup?, path?, dialog?}. `dialog`
+(phase 5): the element is in a "sheet", "dialog", "popover" or "alert".
 """
 
 from __future__ import annotations
@@ -134,6 +135,12 @@ class NoShell(Exception):
     was sent; the caller may use the overlay instead (T2)."""
 
 
+class NotAttempted(Exception):
+    """perform() or input() refused before acting: the action isn't
+    supported there, the element is gone, or focus isn't on it. Nothing
+    happened, so trying the next way is not a retry (phase 5)."""
+
+
 def _overlap(rect, area) -> float:
     x, y, w, h = rect
     ax, ay, aw, ah = area
@@ -219,8 +226,9 @@ def mark_menu_bar_hidden(elements: list[dict], monitor: Monitor) -> list[dict]:
 
 
 # -- the interface ---------------------------------------------------------------
-PERFORM_ACTIONS = ("press", "set_value", "expand", "select")
+PERFORM_ACTIONS = ("press", "set_value", "expand", "select", "focus")
 INPUT_KINDS = ("click", "type", "key", "clipboard")
+KEYS = ("space", "return", "tab")  # the only keys input("key") sends (phase 5's keyboard way)
 WATCH_KINDS = ("window_opened", "focus_changed", "value_changed", "user_input")
 
 
@@ -235,6 +243,7 @@ class Platform(Protocol):
     # full=True adds what teach mode records: aid, cls, editable, password (F34).
     def element_at(self, px: float, py: float, full: bool = False) -> dict | None: ...
     def value_of(self, element: dict) -> str | None: ...       # a field's value (undo, phase 4)
+    def focused(self) -> dict | None: ...                      # the element with keyboard focus (phase 5)
     def read_clipboard(self) -> str | None: ...                # the clipboard's text (undo, phase 4)
     def perform(self, element: dict, action: str, value: str | None = None) -> bool: ...
     def input(self, kind: str, **args) -> bool: ...
@@ -270,9 +279,12 @@ class NoPlatform:
         return None
 
     def perform(self, element, action, value=None) -> bool:
-        return False
+        raise NotAttempted("no platform")
 
     def value_of(self, element) -> str | None:
+        return None
+
+    def focused(self) -> dict | None:
         return None
 
     def read_clipboard(self) -> str | None:

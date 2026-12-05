@@ -13,7 +13,7 @@ that edge (routes.py), so companion.js is unchanged.
 from __future__ import annotations
 
 from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of, monitor_at
-from .base import NoShell
+from .base import NoShell, NotAttempted
 from .shell import ShellClient
 from .watch import Poller
 
@@ -61,6 +61,21 @@ class WinSource:
         from .. import uia
 
         return uia.clickable_at(px, py)
+
+    def focused(self) -> dict | None:
+        from .. import uia
+
+        return uia.focused()
+
+    def press_at(self, px: float, py: float) -> str:
+        from .. import uia
+
+        return uia.press_at(px, py)
+
+    def focus_at(self, px: float, py: float) -> str:
+        from .. import uia
+
+        return uia.focus_at(px, py)
 
     def element_detail(self, px: float, py: float) -> dict | None:
         from .. import uia
@@ -235,10 +250,29 @@ class WinPlatform:
         return self.src.get_clipboard()
 
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
-        if action == "set_value" and element.get("rect"):
-            x, y, w, h = element["rect"]
-            return bool(self.src.set_value_at(*self._map().to_phys(x + w / 2, y + h / 2), value or ""))
-        return False
+        """set_value, press or focus through UI Automation. NotAttempted when
+        it was refused before acting (unsupported, no element there)."""
+        if not element.get("rect"):
+            raise NotAttempted("no element")
+        x, y, w, h = element["rect"]
+        px, py = self._map().to_phys(x + w / 2, y + h / 2)
+        if action == "set_value":
+            return bool(self.src.set_value_at(px, py, value or ""))
+        if action in ("press", "focus"):
+            r = (self.src.press_at if action == "press" else self.src.focus_at)(px, py)
+            if r != "ran":
+                raise NotAttempted(r)
+            return True
+        raise NotAttempted(f"{action}: not supported")
+
+    def focused(self) -> dict | None:
+        try:
+            f = self.src.focused()
+        except Exception:
+            return None
+        if not f or not f.get("rect"):
+            return f
+        return dict(f, rect=self._map().rect_to_log(f["rect"]))
 
     def input(self, kind: str, **args) -> bool:
         if kind == "clipboard":
