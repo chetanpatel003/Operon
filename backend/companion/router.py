@@ -63,6 +63,36 @@ def shortcut(req: Request, after: str = "") -> Shortcut | None:
     return None
 
 
+FALLBACK = "model:fallback"
+
+
+def wants_fallback(req: Request, rt: Route) -> str:
+    """Whether to ask the light model (F31): "default" when no rule placed the
+    request (it fell to Query by default) and its words leave it open;
+    "walkthrough" when, during a walkthrough, the words couldn't tell an
+    aside from a new task. "" for every clear case."""
+    if rt.rule == "no_screen_rule" and not req.present and rules.unplaced(req.text):
+        return "default"
+    if rt.rule == "ask:new_task" and rt.capture_rule == "unsure":
+        return "walkthrough"
+    return ""
+
+
+def with_label(req: Request, rt: Route, label: str | None, kind: str) -> Route:
+    """The route after the fallback's label. No label (timeout, junk): today's default."""
+    if not label:
+        return rt
+    if kind == "default":
+        if label == "look":
+            return Route(profile="look", capture=True, rule=FALLBACK, capture_rule=FALLBACK, text=rt.text)
+        if label == "guide":
+            return Route(profile="guide", capture=True, rule=FALLBACK, capture_rule=FALLBACK, text=rt.text)
+        return replace(rt, rule=FALLBACK)  # query (new_task / aside mean nothing without a walkthrough)
+    if kind == "walkthrough" and label == "aside":  # it stays in the walkthrough, which answers it
+        return Route(profile="guide", capture=True, rule=FALLBACK, capture_rule="guide_active", text=rt.text)
+    return replace(rt, rule=FALLBACK)  # a new task (or anything else): ask first, as today
+
+
 def route(req: Request) -> Route:
     # F26: the answer to "Stop that and <new request> instead?"
     if req.pending_new_task:

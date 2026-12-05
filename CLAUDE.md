@@ -92,7 +92,10 @@ guide_continue, guide_aside, skill, present, model_switch, bye, shortcut:open_si
 do_it, look_now), `profile` (guide, query, look or none), `router` (stage 1: the
 profile, capture and the rule from `backend/companion/router_rules.py` that
 chose them; `stage2` when the model's need_screen asked for a look; `routed`
-when a "yes" to "Stop that and … instead?" (`ask:new_task`) started a new request),
+when a "yes" to "Stop that and … instead?" (`ask:new_task`) started a new request;
+`fallback` (F31) when no rule could place the request and one light-model call
+labelled it: `label`, `latency_ms`, `outcome` (label, timeout, junk, error,
+no_model), with rule `model:fallback` when its label was used),
 `context` (each prompt section's size in tokens, the image, the total and
 the ceiling), tool, model, the model that
 really answered, tokens, cost, `latency_ms` (turn start → first spoken line),

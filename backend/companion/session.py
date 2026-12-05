@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 
 from .. import paths
 from .. import apps
-from . import brain, intent, platform, profiles, router, script, snapshot, speech, trace
+from . import brain, intent, platform, profiles, router, router_fallback, script, snapshot, speech, trace
 from . import loop as agent_loop
 from .platform import fingerprint, shared
 from .platform.base import Monitor, Shot, monitor_at, scaled_size
@@ -606,15 +606,22 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     # F16: a "yes" soon after Look offered a walkthrough starts Guide; anything else clears the offer.
     pending_guide = STATE.pending_guide if time.time() - STATE.pending_guide_at < router.rules.LOOK_FOLLOW_UP_S else ""
     STATE.pending_guide = ""
-    route = router.route(_router_request(inp, user_text, skill_start, skill=sg is not None,
-                                         skill_finished=sg is not None and skill_step is None,
-                                         guide_active=STATE.guide is not None, pending_look=pending,
-                                         guide_goal=STATE.guide.task if STATE.guide is not None else "",
-                                         pending_new_task=pending_task, pending_guide=pending_guide,
-                                         has_history=bool(STATE.history),
-                                         since_look_s=time.time() - STATE.last_look_at))
+    req = _router_request(inp, user_text, skill_start, skill=sg is not None,
+                          skill_finished=sg is not None and skill_step is None,
+                          guide_active=STATE.guide is not None, pending_look=pending,
+                          guide_goal=STATE.guide.task if STATE.guide is not None else "",
+                          pending_new_task=pending_task, pending_guide=pending_guide,
+                          has_history=bool(STATE.history),
+                          since_look_s=time.time() - STATE.last_look_at)
+    route = router.route(req)
+    fallback = None
+    kind = router.wants_fallback(req, route)
+    if kind:
+        # F31: no rule could place it: one light-model label (2 s at most; never a cooldown).
+        fallback = await router_fallback.classify(route.text, req.guide_goal if kind == "walkthrough" else "")
+        route = router.with_label(req, route, fallback["label"], kind)
     turn.tr.router(stage=1, profile=route.profile, capture=route.capture, rule=route.rule,
-                   capture_rule=route.capture_rule, routed=route.routed)
+                   capture_rule=route.capture_rule, routed=route.routed, fallback=fallback)
     if route.ends_guide:
         _end_guide(turn, "new_task")  # "yes": the new request replaces the walkthrough
     turn.user_text, turn.sg = route.text, sg

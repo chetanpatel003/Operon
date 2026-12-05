@@ -23,7 +23,7 @@ class OculizAIClient(ModelClient):
 
     async def complete(
         self, model: str, messages: list[dict], system: str | None = None,
-        image_b64: str | None = None, images_b64: list[str] | None = None,
+        image_b64: str | None = None, images_b64: list[str] | None = None, max_tokens: int | None = None,
     ) -> AsyncIterator[str]:
         token = oculiz_account.get_token() if oculiz_account.signed_in() else None
         if not token:
@@ -44,7 +44,8 @@ class OculizAIClient(ModelClient):
             # `model` is a model-picker key (see ai_models), or "oculiz-ai" for the server's own pick.
             # include_usage: the server relays OpenRouter's and Gemini's usage chunk (its Workers AI path sends none).
             raw = await client.chat.completions.with_raw_response.create(model=model or "oculiz-ai", messages=full, stream=True,
-                                                                         stream_options={"include_usage": True})
+                                                                         stream_options={"include_usage": True},
+                                                                         **({"max_tokens": max_tokens} if max_tokens else {}))
             # The server names the model that really answered (it may have had to fall back).
             self.answered_by = raw.headers.get("x-oculiz-model-key") or ""
             try:

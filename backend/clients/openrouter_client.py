@@ -130,7 +130,7 @@ class OpenRouterClient(ModelClient):
 
     async def complete(
         self, model: str, messages: list[dict], system: str | None = None,
-        image_b64: str | None = None, images_b64: list[str] | None = None,
+        image_b64: str | None = None, images_b64: list[str] | None = None, max_tokens: int | None = None,
     ) -> AsyncIterator[str]:
         api_key = config.get_key("openrouter")
         if not api_key:
@@ -160,7 +160,8 @@ class OpenRouterClient(ModelClient):
 
         try:
             stream = await client.chat.completions.create(model=model, messages=full_messages, stream=True,
-                                                          stream_options={"include_usage": True})
+                                                          stream_options={"include_usage": True},
+                                                          **({"max_tokens": max_tokens} if max_tokens else {}))
             self.usage = None
             async for chunk in stream:
                 if getattr(chunk, "usage", None):

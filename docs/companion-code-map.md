@@ -156,6 +156,19 @@ no shows the current step again (`ask:new_task:no`). A walkthrough also ends on
 done, on Stop, at a hand-off (F24), and after `session.GUIDE_IDLE_END_S` (5 min)
 with no click, Done or "Do it for me".
 
+Model fallback (phase 2, F31): `router.wants_fallback` says when no rule can
+place a request: it fell to Query by default (`no_screen_rule`) and
+`router_rules.unplaced` finds words about doing something on the computer with
+nothing on screen named ("why won't it save"); or, during a walkthrough, the
+words can't tell an aside from a new task. Small talk and plain questions never
+ask. `router_fallback.classify` makes one light-model call (Oculiz AI's own pick,
+else a connected AI's cheapest model; 64 output tokens, 2 s) for one label;
+`router.with_label` applies it (look / guide capture; an aside stays in the
+walkthrough; a new task asks as before). A timeout, error or junk keeps today's
+default. It never calls `brain.note_busy` (no cooldown) and is separate from the
+turn's model call (F20 times only that call). Trace: rule `model:fallback`,
+`router.fallback` {label, latency_ms, outcome}.
+
 Note: the trace's `profile` follows the path, so a Look the model turns into
 a walkthrough (it starts a plan) shows `profile: guide` with
 `router.profile: look`. That's how the old code switched too.

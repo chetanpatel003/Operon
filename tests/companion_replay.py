@@ -105,6 +105,21 @@ class Replay:
         monkeypatch.delenv("OCULIZ_FAKE_BRAIN", raising=False)
         monkeypatch.delenv(snapshot.ENV_FLAG, raising=False)
         monkeypatch.setattr(session.speech, "LineSpeaker", _Speaker)
+        # F31: the router's fallback never reaches a real model here; a test sets fallback_label.
+        self.fallback_label: str | None = None
+        self.fallback_calls: list[str] = []
+
+        async def light_model():
+            return ("replay-light", "") if self.fallback_label is not None else None
+
+        async def ask(text, walkthrough):
+            self.fallback_calls.append(text)
+            return router_fallback.parse(self.fallback_label or "")
+
+        from backend.companion import router_fallback
+
+        monkeypatch.setattr(router_fallback, "_light_model", light_model)
+        monkeypatch.setattr(router_fallback, "_ask", ask)
         self.platform = None
         self._earlier_captures = 0
         reset_state()
