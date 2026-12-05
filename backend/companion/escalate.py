@@ -1,0 +1,311 @@
+"""Escalation (phase 5): what happens when a step gets stuck.
+
+Step (a), the check before any retry. After an action, a fresh look at the
+screen (within CHECK_WITHIN_S) says whether it took effect:
+
+    done     the expected change appeared: the target changed state, a new
+             window, sheet or popover appeared or the front window changed
+             (our own action's result, never "unexpected"), the field holds
+             the value, or focus moved onto the target (a field)
+    failed   nothing changed, and the target is still there and enabled
+    unsure   anything else: other things changed, the target is gone, an
+             alert appeared, or the screen couldn't be read
+
+Only failed may retry. Unsure goes straight to the user and is never
+retried, so a click that worked is never repeated.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass, field
+
+from .platform import fingerprint
+
+DONE, FAILED, UNSURE = "done", "failed", "unsure"
+CHECK_WITHIN_S = 1.5
+POLL_AT = (0.2, 0.5, 1.0, 1.5)  # seconds after the action
+# Focus landing on the target is the click's result only for a field (clicking
+# a box to type in it); a button or radio that got focus wasn't pressed.
+FOCUS_KINDS = ("edit", "combobox")
+
+
+@dataclass
+class Look:
+    """One look at the screen, for the check: the controls of the windows the
+    step is in, the ids of every window and popup there, the front window,
+    and the element with keyboard focus."""
+    controls: list[dict] = field(default_factory=list)
+    windows: tuple = ()
+    front: int = 0
+    focused: dict | None = None
+    ok: bool = True  # False: the screen couldn't be read
+
+
+@dataclass
+class Check:
+    result: str          # done, failed or unsure
+    reason: str          # a code: window, sheet, dialog_closed, state, value, focus, no_change, other_change, target_gone,
+                         # disabled, alert, unreadable
+    ms: int = 0
+    after: Look | None = None  # the last look (what our action opened, for sensitive.py)
+
+
+def _sig(c: dict) -> tuple:
+    r = c.get("rect") or [0, 0, 0, 0]
+    return (c.get("kind", ""), c.get("name", ""), tuple(sorted(c.get("state") or ())), bool(c.get("enabled", True)),
+            c.get("value"), tuple(round(v / 4) for v in r), c.get("dialog") or "")
+
+
+def _hit(fp: dict | None, controls: list[dict]) -> dict | None:
+    got = fingerprint.find(fp, controls) if fp else None
+    return got[0] if got else None
+
+
+def _same(a: dict | None, b: dict | None) -> bool:
+    if not a or not b:
+        return False
+    return (a.get("kind"), a.get("name"), [round(v) for v in a.get("rect") or []]) == \
+        (b.get("kind"), b.get("name"), [round(v) for v in b.get("rect") or []])
+
+
+def judge(before: Look, after: Look, fp: dict | None, kind: str, value: str | None = None,
+          value_now: str | None = None) -> Check:
+    """done, failed or unsure for one action (see the module's notes)."""
+    if not after.ok or (before.controls and not after.controls):
+        return Check(UNSURE, "unreadable")
+    sigs_before = {_sig(c) for c in before.controls}
+    new = [c for c in after.controls if _sig(c) not in sigs_before]
+    if any(c.get("dialog") == "alert" for c in new):
+        return Check(UNSURE, "alert")  # an alert is never our action's result (sensitive.py decides what it is)
+    if after.front != before.front or set(after.windows) - set(before.windows):
+        return Check(DONE, "window")  # our action opened it
+    if any(c.get("dialog") in ("sheet", "dialog", "popover") for c in new):
+        return Check(DONE, "sheet")
+    hb, ha = _hit(fp, before.controls), _hit(fp, after.controls)
+    if hb is not None and hb.get("dialog") in ("sheet", "dialog", "popover") and ha is None \
+            and not any(c.get("dialog") == hb.get("dialog") for c in after.controls):
+        return Check(DONE, "dialog_closed")  # a button in a sheet closed it: our action's result
+    if kind in ("set_value", "type") and value is not None and value_now is not None and value_now == value:
+        return Check(DONE, "value")
+    if ha is not None and hb is not None and (
+            tuple(sorted(ha.get("state") or ())) != tuple(sorted(hb.get("state") or ()))
+            or ha.get("value") != hb.get("value")):
+        return Check(DONE, "state")
+    if after.focused and not _same(after.focused, before.focused) and ha is not None and _same(after.focused, ha) \
+            and ha.get("kind") in FOCUS_KINDS:
+        return Check(DONE, "focus")
+    if ha is None:
+        return Check(UNSURE, "target_gone")
+    if not ha.get("enabled", True):
+        return Check(UNSURE, "disabled")
+    if {_sig(c) for c in after.controls} == sigs_before:
+        return Check(FAILED, "no_change")
+    return Check(UNSURE, "other_change")
+
+
+async def check(look, before: Look, fp: dict | None, kind: str, value: str | None = None, read_value=None,
+                within: float = CHECK_WITHIN_S, sleep=asyncio.sleep, clock=time.monotonic) -> Check:
+    """Look again at POLL_AT until `within` seconds: done as soon as it shows,
+    else the last verdict. `look()` returns a fresh Look (blocking: run in a
+    thread); `read_value()` the field's value now, for a typed step."""
+    t0 = clock()
+    last = Check(UNSURE, "unreadable")
+    for at in POLL_AT:
+        if at > within + 1e-9:
+            break
+        wait = at - (clock() - t0)
+        if wait > 0:
+            await sleep(wait)
+        try:
+            after = await asyncio.to_thread(look)
+        except Exception:
+            after = Look(ok=False)
+        now = None
+        if read_value is not None:
+            try:
+                now = await asyncio.to_thread(read_value)
+            except Exception:
+                now = None
+        last = judge(before, after, fp, kind, value, now)
+        last.after = after
+        if last.result == DONE:
+            break
+    last.ms = round((clock() - t0) * 1000)
+    return last
+
+
+# -- step (b): the ways ---------------------------------------------------------------
+# In order: the accessibility press (or set_value), a synthetic click at the
+# freshly found control's centre, then the keyboard (focus, then Space or
+# Return, or type for a field). At most 2 retries; about STEP_BUDGET_S a step.
+WAYS = ("press", "click", "keyboard")
+MAX_RETRIES = 2
+STEP_BUDGET_S = 20.0
+TRYING = "Trying another way…"
+
+
+@dataclass
+class Attempt:
+    way: str
+    result: str      # done, failed, unsure, not_attempted, declined, cancelled, refused
+    reason: str = ""
+    ms: int = 0
+
+    def public(self) -> dict:
+        return {"way": self.way, "result": self.result, "reason": self.reason, "ms": self.ms}
+
+
+@dataclass
+class Outcome:
+    """How a step ended. result: done; failed (every way that ran checked
+    failed, or none could run); unsure (never retried); declined, cancelled,
+    refused (the gate or the user); not_found (find() found no control)."""
+    result: str
+    reason: str = ""
+    status: str = ""          # for the overlay's input_unsure: failed, timeout, unknown, unsure, not_found
+    attempts: list[Attempt] = field(default_factory=list)
+    hit: dict | None = None   # the control last found
+    tier: str = ""
+    ours: frozenset = frozenset()  # done: the dialogs our action opened (sensitive.dialogs_of)
+
+
+def _not_sent(res) -> bool:
+    return res.status == "not_attempted" or (res.status == "failed" and res.detail.get("sent") is False)
+
+
+async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: str | None = None,
+                   user_asked: bool = True, source: str = "", profile: str = "guide",
+                   ours: frozenset = frozenset(), clock=time.monotonic) -> Outcome:
+    """Do one step (a click or a typed value) and make sure it took effect.
+    Before each way: a fresh look, find() by fingerprint, and the gate (act).
+    After each way that ran: check(). Only a failed check moves on to the
+    next way; unsure goes to the user. An irreversible action is never tried
+    again once a way actually ran (fix 2); a way refused before acting (not
+    attempted) was nothing, so moving on from it is not a retry. A screen
+    sensitive.py names (sign-in, codes, payment, CAPTCHA, an unexpected
+    dialog) goes straight to the user: result "sensitive", nothing run.
+    `ours`: what our last action opened (not unexpected)."""
+    from . import act as act_mod
+    from . import sensitive
+
+    tr = turn.tr
+    t0 = clock()
+    out = Outcome(FAILED, "not_attempted", "failed")
+    ran, confirmed = 0, False
+
+    def _attempt(a: Attempt) -> None:
+        out.attempts.append(a)
+        s = tr.step("attempt", {"n": len(out.attempts), "ms": a.ms}, a.result)
+        s["way"] = a.way
+        if a.reason:
+            s["reason"] = a.reason
+
+    for way in WAYS:
+        if kind == "set_value" and way == "click" and value is None:
+            continue
+        if clock() - t0 > STEP_BUDGET_S:
+            out.reason = "budget"
+            break
+        if ran > MAX_RETRIES:
+            break
+        before = await asyncio.to_thread(host.look, turn.prep)
+        hit, score = fingerprint.best(fp, before.controls) if before.ok else (None, 0.0)
+        found = hit is not None and score >= fingerprint.THRESHOLD
+        tr.step("find", {"score": score, "threshold": fingerprint.THRESHOLD}, "found" if found else "not_found",
+                control=hit if found else None)
+        s = sensitive.classify(before.controls, hit if found else None, ours) if before.ok else None
+        if s is not None:
+            st = tr.step("sensitive", {}, s.kind)
+            st["why"] = s.why
+            out.result, out.reason, out.status, out.hit = "sensitive", s.kind, "sensitive", hit if found else None
+            return out
+        if not found:
+            if not out.attempts:
+                return Outcome("not_found", "not_found", "not_found")
+            out.result, out.reason, out.status = UNSURE, "target_gone", "unsure"
+            break
+        out.hit = hit
+        if ran:
+            if out.tier == act_mod.IRREVERSIBLE:
+                out.reason = "irreversible"  # checked once, then handed over: never tried again
+                break
+            turn.emit({"type": "status", "state": "retrying", "text": TRYING})
+            record(turn, host, "retry", out.reason, "screen", way=way)
+        x, y, w, h = hit["rect"]
+        args = {"x": round(x + w / 2), "y": round(y + h / 2)}
+        if kind == "set_value":
+            args["value"] = value or ""
+        t1 = clock()
+        res = await act_mod.act(turn, host, act_mod.Action(kind, args, label=label, control=hit, user_asked=user_asked,
+                                                           source=source, way=way), profile=profile,
+                                confirmed=confirmed)
+        out.tier = res.detail.get("tier", out.tier)
+        confirmed = confirmed or bool(res.detail.get("confirmed"))
+        if res.status in ("declined", "cancelled", "refused"):
+            _attempt(Attempt(way, res.status, ms=round((clock() - t1) * 1000)))
+            out.result, out.reason, out.status = res.status, res.status, res.status
+            return out
+        if _not_sent(res):
+            _attempt(Attempt(way, "not_attempted", str(res.detail.get("reason") or "")[:40],
+                           round((clock() - t1) * 1000)))
+            continue
+        ran += 1
+        if res.status in ("timeout", "unknown"):
+            # The overlay never reported: the click may still land. Never retried.
+            _attempt(Attempt(way, UNSURE, res.status, round((clock() - t1) * 1000)))
+            out.result, out.reason, out.status = UNSURE, res.status, res.status
+            return out
+        read = None
+        if kind == "set_value" and hasattr(host, "value_at"):
+            read = (lambda: host.value_at(args["x"], args["y"]))
+        c = await check(lambda: host.look(turn.prep), before, fp, kind, value, read)
+        _attempt(Attempt(way, c.result, c.reason, round((clock() - t1) * 1000)))
+        if c.result == DONE:
+            out.result, out.reason, out.status = DONE, c.reason, "ok"
+            out.ours = sensitive.dialogs_of(c.after.controls) if c.after is not None else frozenset()
+            return out
+        if c.result == UNSURE and c.reason == "alert":
+            st = tr.step("sensitive", {}, "dialog")
+            st["why"] = "alert"
+            out.result, out.reason, out.status = "sensitive", "dialog", "sensitive"  # never retried
+            return out
+        if c.result == UNSURE:
+            out.result, out.reason, out.status = UNSURE, c.reason, "unsure"
+            return out
+        out.result, out.reason, out.status = FAILED, c.reason, "failed"
+    return out
+
+
+# -- step (g): records ------------------------------------------------------------------
+# Every escalation is a step entry on the task and an item in the turn
+# trace's "escalation" list: codes only, never screen text or user text.
+KINDS = ("retry", "handoff", "stuck", "sensitive", "offer")
+_CODES = ("way", "answer", "n", "result")
+_TEXT = {
+    "retry": "Escalation: tried another way",
+    "handoff": "Escalation: handed the step to the user",
+    "stuck": "Escalation: asked the user about a stuck step",
+    "sensitive": "Escalation: a screen only the user should handle",
+    "offer": "Escalation: offered to guide through the rest",
+}
+
+
+def record(turn, host, kind: str, reason: str, source: str, **codes) -> dict:
+    """One escalation: a step entry on the task (source screen when the
+    screen decided it, model when the step's target did) and a trace item."""
+    from .tasks import Entry
+
+    if kind not in KINDS:
+        raise ValueError(f"not an escalation: {kind}")
+    item = {"kind": kind, "reason": str(reason or "")[:40]}
+    item.update({k: v for k, v in codes.items() if k in _CODES and isinstance(v, (str, int)) and v != ""})
+    tr = getattr(turn, "tr", None)
+    if tr is not None:
+        tr.rec.setdefault("escalation", []).append(item)
+    g = getattr(getattr(host, "state", None), "guide", None)
+    rec = g.rec if g is not None else getattr(turn, "task", None)
+    if rec is not None:
+        rec.add(Entry("step", f"{_TEXT[kind]} ({item['reason']})", source, by=rec.lead or "guide", ref=item))
+    return item

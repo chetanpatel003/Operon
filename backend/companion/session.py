@@ -88,6 +88,13 @@ class Guide:
             self.current = current
         for a in trail or []:
             self.add_trail(a)
+        # Phase 5, escalation: steps handed to the user in this task (c, d, e
+        # and F23/F24's), the step handed over now, and the Guide-mode offer (f).
+        self.handovers = 0
+        self.handed_step: int | None = None
+        self.offered_guide_only = False
+        self.guide_only = False
+        self.ours_dialogs: frozenset = frozenset()  # dialogs our last action opened (sensitive.py)
 
     # -- on the task record --------------------------------------------------
     @property
@@ -724,6 +731,16 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         # anything else; unconfirmed, the turn stops and asks.
         if not await agent_loop.do_it_for_me(turn, HOST):
             return
+    elif inp.continue_guide and STATE.guide is not None:
+        STATE.guide.ours_dialogs = frozenset()  # the user did that step, not us
+    if not inp.do_it and inp.continue_guide and STATE.guide is not None and STATE.guide.handed_step is not None:
+        # Phase 5 (d): a step handed to the user. Their click off the ringed
+        # control means the hand-off failed: ask. On it (or Done): carry on.
+        if agent_loop.handoff_failed(turn.clicked):
+            if not await agent_loop.stuck(turn, HOST, "off_target"):
+                return
+        else:
+            STATE.guide.handed_step = None
 
     # Replaying a taught skill: which step comes next, now that the user
     # (or "Do it for me") has done the last one?
@@ -1029,7 +1046,46 @@ class CompanionHost:
         return _keep_present_shot(shot, question)
 
     def set_value_at(self, x: float, y: float, value: str) -> bool:
-        return platform.get().perform({"rect": [x, y, 0, 0]}, "set_value", value)
+        from .platform.base import NotAttempted
+
+        try:
+            return platform.get().perform({"rect": [x, y, 0, 0]}, "set_value", value)
+        except NotAttempted:
+            return False
+
+    def perform(self, element: dict, action: str, value: str | None = None) -> bool:
+        """The accessibility action (phase 5). Raises NotAttempted when refused before acting."""
+        return platform.get().perform(element, action, value)
+
+    def focused(self) -> dict | None:
+        try:
+            return platform.get().focused()
+        except Exception:
+            return None
+
+    def secure_at(self, x: float, y: float) -> bool:
+        """Phase 5 (e): the field at a point is a secure (password) field. When
+        it can't be read, False: the OS layer refuses secure fields again."""
+        try:
+            return bool((platform.get().element_at(x, y, full=True) or {}).get("password"))
+        except Exception:
+            return False
+
+    def look(self, prep):
+        """One look at the screen for escalation's check (phase 5): the
+        controls of the step's windows, every window id there, the front
+        window and the focused element. ok=False when it can't be read."""
+        from .escalate import Look
+
+        P = platform.get()
+        try:
+            controls = _raw_controls(prep, "") if prep is not None else []
+            m = prep.monitor if prep is not None else None
+            wins = P.windows(area=(m.x, m.y, m.w, m.h) if m is not None else None)
+            ids = tuple(w.get("hwnd") or 0 for w in [*wins.popups, *wins.stack])
+            return Look(controls=controls, windows=ids, front=int(wins.front.get("hwnd") or 0), focused=P.focused())
+        except Exception:
+            return Look(ok=False)
 
     def record_skill_run(self, skill_id: str, auto: bool, ok: bool, seconds: float) -> None:
         from .. import skills as skills_mod

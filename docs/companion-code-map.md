@@ -23,6 +23,8 @@ moved, and what is still to move.
 4. [Where it conflicts with the design](#4-where-it-conflicts-with-the-design)
 5. [OS calls made outside a platform module](#5-os-calls-made-outside-a-platform-module)
 6. [What phase 1 moved](#6-what-phase-1-moved)
+7. [What phase 4 added](#7-what-phase-4-added)
+8. [What phase 5 added](#8-what-phase-5-added)
 
 ---
 
@@ -188,7 +190,31 @@ then `check` asks the gate (`gate.decide`): refuse, pass (`run`), or ask
 (`tasks.Undo` on the Store, in memory only); `_run_undo` restores it. A
 click is a round trip: the shell socket, else an `input` event to the
 overlay, `companion_click`, the report on `POST /api/companion/input_result`
-(`INPUTS`), 10 s timeout; nothing but "ok" stops the turn and asks.
+(`INPUTS`), 10 s timeout. Phase 5: an `Action` carries a `way` (press,
+click, keyboard; escalate.py picks it); `_by_way` runs the accessibility
+press or set_value, or focus then a key (Space/Return) or typing, only when
+`focused()` is the target (fix 1), and returns `not_attempted` when it was
+refused before acting (fix 2). `act(confirmed=True)` doesn't ask twice for
+the same step. Typing into a secure field is refused (`refused:secure_field`).
+
+### `backend/companion/escalate.py`: when a step gets stuck (phase 5)
+
+`judge`/`check`: after an action, fresh looks (`host.look`: the step's
+controls, window ids, the front window, focus) at 0.2–1.5 s say done,
+failed (nothing changed, the target still there and enabled) or unsure.
+`run_step`: press → click → keyboard, at most 2 retries, about 20 s; before
+each way a fresh look, find() and the gate; `sensitive.classify` first. An
+irreversible action is never tried again once a way ran. `record`: every
+escalation as a task step entry and a trace `escalation` item (codes only).
+`loop.do_it_for_me` uses it; `loop.handed_over` (c), `loop.stuck` (d, the
+stuck card), `loop.maybe_offer_guide` (f).
+
+### `backend/companion/sensitive.py`: straight to the user (phase 5)
+
+Every rule in one file: sign-in, verification codes and payment fire only
+with a matching field (a secure field, a user/email, code or card field);
+a CAPTCHA frame or box; an alert, or a sheet/dialog that our last action
+didn't open and the step's control isn't in. `LINES`: one line per kind.
 
 ### `backend/companion/gate.py`: the trust gate (phase 4)
 
@@ -759,3 +785,18 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
 | One capability for every window, `http://127.0.0.1:7842/*` | one per window, each scoped to its page (`src-tauri/capabilities/`); input commands only for `companion-*` (T7) |
 | No CSP | `security.PAGE_CSP` on every page; `SANDBOX_CSP` on model- or page-written HTML (T7) |
 | `Guide.app` from the window under the mouse | from the guided control's window; other tasks take the front app (F38) |
+
+## 8. What phase 5 added
+
+| Before | After |
+|---|---|
+| "Do it for me" clicked once and trusted the report | `escalate.run_step`: press → click → keyboard, each checked against a fresh look (done / failed / unsure); only failed moves on, at most 2 retries |
+| `perform` did set_value only | press and focus too (AXPress/AXFocused; Invoke/Toggle/SelectionItem/ExpandCollapse, SetFocus); `NotAttempted` when refused before acting |
+| The shell socket clicked only | `key` (Space, Return, Tab only) and `type` ops (`shell_socket.rs` allow-list, `press_key`, `paste`) |
+| No focus read | `Platform.focused()` (AXFocusedUIElement, GetFocusedElement) |
+| Sheets weren't marked | items in a sheet carry `dialog: "sheet"`, a system dialog's `"alert"` (ax.py) |
+| A failed click: "Click it yourself" | the step is handed to Guide, ringed; auto-run pauses for that step only; a failed hand-off asks (the stuck card: I did it / Skip / Stop) |
+| Sign-in or payment screens were clicked like any other | `sensitive.py`: straight to the user, nothing run |
+| — | after 2 handovers, the Guide-mode offer (once per task) |
+| — | `escalation` in the trace, step entries on the task |
+

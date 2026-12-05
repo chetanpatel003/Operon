@@ -172,9 +172,23 @@ class ShellClient:
             return False
 
     def input(self, kind: str, **args) -> bool:
-        if kind != "click":
-            return False
-        return bool(self.request("click", x=float(args["x"]), y=float(args["y"])).get("ok"))
+        """click at a point; key (space, return or tab only); type text into
+        the focused field (phase 5). NotAttempted for anything else."""
+        from .base import KEYS, NotAttempted
+
+        if kind == "click":
+            return bool(self.request("click", x=float(args["x"]), y=float(args["y"])).get("ok"))
+        if kind == "key":
+            key = str(args.get("key") or "")
+            if key not in KEYS:
+                raise NotAttempted(f"key {key!r} not allowed")
+            return bool(self.request("key", key=key).get("ok"))
+        if kind == "type":
+            text = str(args.get("text") or "")
+            if not text or len(text) > 2000:
+                raise NotAttempted("type: empty or too long")
+            return bool(self.request("type", text=text).get("ok"))
+        raise NotAttempted(f"{kind}: not supported")
 
     def watch(self, callback: Callable[[dict], None]) -> Callable[[], None]:
         """Key pressed, clicks and focus changes, cleaned, until stopped. NoShell if not there."""

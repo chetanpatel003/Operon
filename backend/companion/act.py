@@ -70,11 +70,12 @@ class Action:
     user_asked: bool = False       # the user asked for exactly this (Do it for me, a skill step, a shortcut)
     source: str = ""               # where the target came from when known: a skill step's is "screen" (F36)
     undoing: bool = False          # this restores an earlier action ("undo that"): no new undo, nothing traced
+    way: str = ""                  # phase 5: how a click or set_value is carried out (escalate.WAYS); "" = as before
 
 
 @dataclass
 class Result:
-    status: str                    # ok, failed, timeout, unknown, cancelled
+    status: str                    # ok, failed, timeout, unknown, cancelled, declined, refused, not_attempted
     detail: dict = field(default_factory=dict)
 
     @property
@@ -166,6 +167,11 @@ INPUTS = Inputs()
 # How long a confirm card waits for the user; no answer counts as Cancel.
 CONFIRM_TIMEOUT_S = 60.0
 ANSWERS = ("confirm", "cancel")
+# Phase 5 (d): the stuck card. Enter = I did it; Esc (dismiss) and the timeout
+# leave the step with the user; Stop only by its button or by saying "stop".
+STUCK_ANSWERS = ("did_it", "skip", "stop", "dismiss")
+# Phase 5 (f): the Guide-mode offer. Enter = Yes; Esc, no answer or unclear = No.
+OFFER_ANSWERS = ("yes", "no", "dismiss")
 
 
 class Confirms:
@@ -177,31 +183,40 @@ class Confirms:
     def __init__(self) -> None:
         self._waiting: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Future]] = {}
         self._unclear: dict[str, int] = {}
+        self._answers: dict[str, tuple[str, ...]] = {}
 
-    def open(self) -> tuple[str, asyncio.Future]:
+    def open(self, answers: tuple[str, ...] = ANSWERS) -> tuple[str, asyncio.Future]:
         loop = asyncio.get_running_loop()
         fut = loop.create_future()
         cid = uuid.uuid4().hex[:12]
         self._waiting[cid] = (loop, fut)
+        self._answers[cid] = tuple(answers)
         return cid, fut
 
     def close(self, cid: str) -> None:
         self._waiting.pop(cid, None)
         self._unclear.pop(cid, None)
+        self._answers.pop(cid, None)
 
     def pending(self, cid: str) -> bool:
         return cid in self._waiting
 
+    def kind(self, cid: str) -> str:
+        """"stuck" or "offer" for phase 5's cards, else "confirm"."""
+        a = self._answers.get(cid)
+        return "stuck" if a == STUCK_ANSWERS else ("offer" if a == OFFER_ANSWERS else "confirm")
+
     def answer(self, cid: str, answer: str) -> bool:
         """The user's answer to one card. False (and ignored) for an id
         nothing is waiting for (stale, already answered, never asked) or an
-        answer that isn't confirm or cancel."""
-        if answer not in ANSWERS:
+        answer that card doesn't take (confirm/cancel; the stuck card's own)."""
+        if answer not in self._answers.get(cid, ANSWERS):
             return False
         entry = self._waiting.pop(cid, None)
         if entry is None:
             return False
         self._unclear.pop(cid, None)
+        self._answers.pop(cid, None)
         loop, fut = entry
 
         def settle() -> None:
@@ -225,6 +240,43 @@ class Confirms:
             return "again"
         return "cancel" if self.answer(cid, "cancel") else "stale"
 
+    def voice_stuck(self, cid: str, heard: str) -> str:
+        """A spoken answer to the stuck card (intent.stuck_answer): did_it,
+        skip or stop; unclear (a bare "no" too) asks once more, then leaves
+        the step with the user (dismiss). Never stop unless "stop" was said."""
+        if cid not in self._waiting:
+            return "stale"
+        if heard in ("did_it", "skip", "stop"):
+            return heard if self.answer(cid, heard) else "stale"
+        if self._unclear.get(cid, 0) == 0:
+            self._unclear[cid] = 1
+            return "again"
+        return "dismiss" if self.answer(cid, "dismiss") else "stale"
+
+    def voice_offer(self, cid: str, heard: str) -> str:
+        """A spoken yes or no (intent.yes_no) to the Guide-mode offer;
+        unclear asks once more, then counts as no (dismiss)."""
+        if cid not in self._waiting:
+            return "stale"
+        if heard in ("yes", "no"):
+            return heard if self.answer(cid, heard) else "stale"
+        if self._unclear.get(cid, 0) == 0:
+            self._unclear[cid] = 1
+            return "again"
+        return "dismiss" if self.answer(cid, "dismiss") else "stale"
+
+    async def wait(self, turn, cid: str, fut: asyncio.Future, timeout_s: float) -> str:
+        """The card's answer: what the user picked, "timeout", or "stopped" (Esc / Stop ended the turn)."""
+        deadline = time.monotonic() + timeout_s
+        while not fut.done():
+            if turn.cancel.is_set():
+                return "stopped"
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return "timeout"
+            await asyncio.wait({fut}, timeout=min(0.1, left))
+        return fut.result()
+
 
 CONFIRMS = Confirms()
 
@@ -233,23 +285,30 @@ NOT_HERE = "I can't do that from here."
 NOT_IN_LOOK = "I can only look and point here. Ask me to copy or open it and I'll do that."
 
 
-async def act(turn, host, action: Action, profile: str | None = None) -> Result:
+async def act(turn, host, action: Action, profile: str | None = None, confirmed: bool = False) -> Result:
     """Run one action for `profile` (the profile or shortcut acting). Records
     it in the trace with its tier. A tool not in that profile's list is
-    refused (F16): traced, and the user told in one line."""
+    refused (F16): traced, and the user told in one line. `confirmed`: the
+    user already confirmed this same step (escalation's next way, phase 5),
+    so a gate that asks doesn't ask twice; a refusal still refuses."""
     who = profile or getattr(turn, "profile", "") or ""
     decision, tier = await check(turn, action, who)
     if decision.verdict == "refuse":
         s = turn.tr.step(action.kind, action.args, "refused:not_in_profile", tier=tier)
         s["gate"] = {"row": decision.row, "verdict": decision.verdict}
         turn.emit({"type": "notice", "message": NOT_IN_LOOK if who == "look" else NOT_HERE})
-        return Result("refused", {"profile": who})
-    if decision.asks:
-        return await ask(turn, host, action, decision, tier)
+        return Result("refused", {"profile": who, "tier": tier})
+    if decision.asks and not confirmed:
+        res = await ask(turn, host, action, decision, tier)
+        res.detail.setdefault("tier", tier)
+        return res
     res = await run(turn, host, action, tier)
     s = turn.tr.rec["steps"][-1] if turn.tr.rec.get("steps") else None
     if s is not None and s.get("cmd") == action.kind:
         s["gate"] = {"row": decision.row, "verdict": decision.verdict}
+        if decision.asks:
+            s["gate"]["answer"] = "confirmed_earlier"
+    res.detail.setdefault("tier", tier)
     return res
 
 
@@ -286,7 +345,9 @@ async def ask(turn, host, action: Action, decision, tier: str) -> Result:
                        else "No answer, so I didn't do that."})
         return Result("declined", {"row": decision.row, "answer": answer})
     _approve(turn, action, decision)
-    return await run(turn, host, action, tier)
+    res = await run(turn, host, action, tier)
+    res.detail["confirmed"] = True
+    return res
 
 
 def _approve(turn, action: Action, decision) -> None:
@@ -329,8 +390,23 @@ def _keep_undo(turn, kind: str, args: dict, what: str, action: Action) -> None:
 async def run(turn, host, action: Action, tier: str) -> Result:
     """Run one action the gate passed. A reversible action with an undo
     (copy, set_value) first reads what's there, and keeps it to restore."""
+    if action.kind == "set_value" and await _secure(host, action):
+        # Phase 5 (e): Oculiz never types into a secure field.
+        turn.tr.step("set_value", {} if action.undoing else action.args, "refused:secure_field", tier=tier)
+        return Result("refused", {"reason": "secure_field"})
     if action.undoing:
         return await _run_undo(turn, host, action, tier)
+    if action.kind in ("click", "set_value") and (action.way in ("press", "keyboard")
+                                                  or (action.way == "click" and action.kind == "set_value")):
+        res = await _by_way(turn, host, action)
+        if res.status == "not_attempted":
+            return res  # nothing happened: only escalation's "attempt" step records it
+        a = {"x": action.args.get("x"), "y": action.args.get("y")}
+        if action.kind == "set_value":
+            a["value"] = action.args.get("value", "")
+        s = turn.tr.step(action.kind, a, res.status, tier=tier, path=res.detail.get("path", ""))
+        s["way"] = action.way
+        return res
     if action.kind == "copy":
         old = await asyncio.to_thread(host.read_clipboard) if hasattr(host, "read_clipboard") else None
         ok = await asyncio.to_thread(host.set_clipboard, action.args["text"])
@@ -367,11 +443,22 @@ async def run(turn, host, action: Action, tier: str) -> Result:
             _keep_undo(turn, "set_value", {"x": a["x"], "y": a["y"], "value": old}, what, action)
     elif action.kind == "click":
         res = await _click(turn, host, action)
-        turn.tr.step("click", {"x": action.args["x"], "y": action.args["y"]}, res.status, tier=tier,
-                     path=res.detail.get("path", ""))
+        s = turn.tr.step("click", {"x": action.args["x"], "y": action.args["y"]}, res.status, tier=tier,
+                         path=res.detail.get("path", ""))
+        if action.way:
+            s["way"] = action.way
     else:
         raise ValueError(action.kind)
     return res
+
+
+async def _secure(host, action: Action) -> bool:
+    if (action.control or {}).get("password"):
+        return True
+    a, probe = action.args, getattr(host, "secure_at", None)
+    if probe is None or "x" not in a or "y" not in a:
+        return False
+    return bool(await asyncio.to_thread(probe, a["x"], a["y"]))
 
 
 async def _run_undo(turn, host, action: Action, tier: str) -> Result:
@@ -395,12 +482,73 @@ async def _click(turn, host, action: Action) -> Result:
 
     try:
         ok = await asyncio.to_thread(host.input, "click", x=action.args["x"], y=action.args["y"])
-        return Result("ok" if ok else "failed", {"path": "socket"})
+        return Result("ok" if ok else "failed", {"path": "socket", "sent": bool(ok)})  # the shell refused: nothing sent
     except NoShell:
         pass  # nothing was sent: the overlay carries it
     res = await _click_by_overlay(turn, action)
     res.detail["path"] = "overlay"
+    if res.status == "failed":
+        res.detail["sent"] = False  # the overlay reported it couldn't click
     return res
+
+
+def _is_target(focused: dict | None, control: dict | None) -> bool:
+    """Fix 1: keyboard focus is on the step's control (same name and kind,
+    the same box give or take), so a key can only reach the target."""
+    from .platform.shared import iou
+
+    if not focused or not control or not focused.get("rect") or not control.get("rect"):
+        return False
+    if str(focused.get("name") or "") != str(control.get("name") or ""):
+        return False
+    if focused.get("kind") and control.get("kind") and focused["kind"] != control["kind"]:
+        return False
+    return iou(tuple(focused["rect"]), tuple(control["rect"])) >= 0.6
+
+
+SPACE_KINDS = ("button", "checkbox", "radio", "toggle", "switch", "tab")
+
+
+async def _by_way(turn, host, action: Action) -> Result:
+    """Escalation's other ways (phase 5). press: the accessibility press (or
+    set_value for a field). keyboard: focus the control, then Space or Return
+    (a click) or type (a field). click, for a field: click into it, then
+    type. Before any key or typing, focus must be on the target (fix 1), or
+    nothing is sent. not_attempted: refused before acting (fix 2)."""
+    from .platform.base import NoShell, NotAttempted
+
+    c = action.control or {}
+    value = str(action.args.get("value", ""))
+    try:
+        if action.way == "press":
+            if action.kind == "click":
+                ok = await asyncio.to_thread(host.perform, c, "press")
+            else:
+                ok = await asyncio.to_thread(host.perform, c, "set_value", value)
+            return Result("ok" if ok else "failed", {"path": "accessibility", "sent": True})
+        if action.way == "click":  # a field: click into it, then type
+            if not await asyncio.to_thread(host.input, "click", x=action.args["x"], y=action.args["y"]):
+                return Result("not_attempted", {"reason": "click", "path": "socket"})
+        else:
+            await asyncio.to_thread(host.perform, c, "focus")
+        await asyncio.sleep(0.05)
+        f = await asyncio.to_thread(host.focused)
+        if not _is_target(f, c):
+            return Result("not_attempted", {"reason": "focus", "path": "socket"})  # fix 1: nothing is sent
+        if action.kind == "set_value" and (f or {}).get("password"):
+            return Result("not_attempted", {"reason": "secure_field"})  # (e) never type into a secure field
+        if action.kind == "click":
+            key = "space" if c.get("kind") in SPACE_KINDS else "return"
+            ok = await asyncio.to_thread(host.input, "key", key=key)
+        else:
+            if not value or c.get("password"):
+                return Result("not_attempted", {"reason": "secure_field" if c.get("password") else "empty"})
+            ok = await asyncio.to_thread(host.input, "type", text=value)
+        return Result("ok" if ok else "not_attempted", {"path": "socket", "sent": bool(ok)})
+    except NotAttempted as e:
+        return Result("not_attempted", {"reason": str(e)[:40]})
+    except NoShell:
+        return Result("not_attempted", {"reason": "no_shell"})
 
 
 async def _click_by_overlay(turn, action: Action) -> Result:

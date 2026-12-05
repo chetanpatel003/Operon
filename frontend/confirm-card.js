@@ -2,13 +2,16 @@
  * if any, Confirm and Cancel. Overlay code: the summary and the source are
  * set as text (textContent), never as HTML, whoever wrote them.
  * Enter = Confirm, Esc = Cancel; the talk key answers by voice.
+ * Phase 5's stuck card (ev.kind "stuck"): its own choices (I did it, Skip,
+ * Stop); Enter = I did it, Esc closes it and leaves the step with the user.
+ * The Guide-mode offer (ev.kind "offer"): Yes / No; Enter = Yes, Esc = No.
  * Loaded by companion.html before companion.js; tests/test_gate_confirm.py
  * runs build() under node with a stand-in document. */
 (function (root) {
   "use strict";
 
-  /** Build the card. ev: the "confirm" event {id, summary, source, note}.
-   * on: {confirm(), cancel()}. Returns {el, setHint(text)}. */
+  /** Build the card. ev: the "confirm" event {id, summary, source, note,
+   * kind?, choices?}. on: {confirm(), cancel(), answer(a)?}. Returns {el, setHint(text)}. */
   function build(doc, ev, on) {
     const el = doc.createElement("div");
     el.className = "confirm-card";
@@ -31,6 +34,26 @@
     hint.className = "cc-hint";
     hint.textContent = "Enter to confirm, Esc to cancel, or say yes or no.";
     el.appendChild(hint);
+
+    if (ev && (ev.kind === "stuck" || ev.kind === "offer") && Array.isArray(ev.choices)) {
+      hint.textContent = ev.kind === "stuck" ? "Enter for I did it, Esc to close, or say done, skip or stop."
+                                             : "Enter for yes, Esc for no, or say yes or no.";
+      const row = doc.createElement("div");
+      row.className = "cc-actions";
+      let first = null;
+      ev.choices.slice(0, 3).forEach((ch) => {
+        const b = doc.createElement("button");
+        b.type = "button";
+        b.className = "cc-choice";
+        b.textContent = String((ch && ch.label) || "").slice(0, 24);
+        const a = String((ch && ch.answer) || "");
+        b.addEventListener("click", (e) => { if (e && e.stopPropagation) e.stopPropagation(); if (on.answer) on.answer(a); });
+        row.appendChild(b);
+        if (!first) first = b;
+      });
+      el.appendChild(row);
+      return { el, confirmButton: first, setHint(text) { hint.textContent = String(text || ""); } };
+    }
 
     const row = doc.createElement("div");
     row.className = "cc-actions";
@@ -55,8 +78,19 @@
     };
   }
 
-  /** A key on the card: "confirm", "cancel" or "" (not the card's). */
-  function keyAnswer(key) {
+  /** A key on the card: "confirm", "cancel" or "" (not the card's). The
+   * stuck card: Enter = "did_it", Esc = "dismiss" (never skip or stop). */
+  function keyAnswer(key, kind) {
+    if (kind === "stuck") {
+      if (key === "Enter") return "did_it";
+      if (key === "Escape") return "dismiss";
+      return "";
+    }
+    if (kind === "offer") {
+      if (key === "Enter") return "yes";
+      if (key === "Escape") return "no";
+      return "";
+    }
     if (key === "Enter") return "confirm";
     if (key === "Escape") return "cancel";
     return "";

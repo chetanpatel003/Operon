@@ -235,6 +235,22 @@ def yes_no(text: str) -> str:
     return "yes" if yes else "no"
 
 
+# Phase 5 (d): a spoken answer to the stuck card. "done"/"yes"/"I did it" = I
+# did it, "skip" = Skip, "stop" = Stop. A bare "no", or anything else, is unclear.
+_STUCK_DID = re.compile(r"\b(?:yes|yeah|yep|yup|done|did it|i did|i've done it|finished|it worked|got it)\b", re.I)
+_STUCK_SKIP = re.compile(r"\bskip(?: it| this| that)?\b", re.I)
+_STUCK_STOP = re.compile(r"\bstop\b", re.I)
+
+
+def stuck_answer(text: str) -> str:
+    """"did_it", "skip", "stop" or "unclear" for a spoken answer to the stuck card."""
+    t = (text or "").strip()
+    if not t or len(t) > 40 or re.search(r"\b(?:don'?t|do not|not)\b", t, re.I):
+        return "unclear"
+    hits = [a for a, rx in (("did_it", _STUCK_DID), ("skip", _STUCK_SKIP), ("stop", _STUCK_STOP)) if rx.search(t)]
+    return hits[0] if len(hits) == 1 else "unclear"
+
+
 # Phase 4: "undo that" takes back the last reversible action (the router's undo shortcut).
 _UNDO = re.compile(r"^\W*(?:(?:ok(?:ay)?|oops|please|oculiz|actually)\W+)*(?:(?:can|could|would) you\s+)?(?:please\s+)?"
                    r"(?:undo|take (?:that|it) back|revert|put (?:it|that) back)"

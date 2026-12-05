@@ -386,6 +386,20 @@ fn key_down(vk: u32) -> bool {
     unsafe { GetAsyncKeyState(vk as i32) < 0 }
 }
 
+/// Phase 5's keyboard way: one allowed key (shell_socket::KEYS), no modifiers.
+pub fn press_key(key: &str) -> bool {
+    let vk: u16 = match key {
+        "space" => 0x20,
+        "return" => 0x0D,
+        "tab" => 0x09,
+        _ => return false,
+    };
+    inject_key(vk, false);
+    std::thread::sleep(Duration::from_millis(20));
+    inject_key(vk, true);
+    true
+}
+
 fn inject_key(vk: u16, up: bool) {
     let input = Input {
         kind: INPUT_KEYBOARD,

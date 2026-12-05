@@ -9,6 +9,8 @@
 //!   {"id": 1, "op": "ping"}                 -> {"id": 1, "ok": true}
 //!   {"id": 2, "op": "click", "x": .., "y": ..} -> {"id": 2, "ok": true}
 //!   {"id": 3, "op": "watch"}                -> {"id": 3, "ok": true}, then events
+//!   {"id": 4, "op": "key", "key": "space"}  -> one key: space, return or tab only (phase 5)
+//!   {"id": 5, "op": "type", "text": ".."}   -> types text into the focused field (at most TYPE_MAX chars)
 //!
 //! Watch events are what the user did, never what they typed:
 //!   {"event": "key_pressed", "mods": ["cmd", ...]}   (no key code, no character)
@@ -81,8 +83,26 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// What the shell does for a request (`click`); returns ok.
+/// What the shell does for a request (`click`, `key`, `type`); returns ok.
 pub type Dispatch = fn(&str, &Value) -> bool;
+
+/// The only keys the backend may send (phase 5's keyboard way). Never a
+/// shortcut, never a modifier.
+pub const KEYS: [&str; 3] = ["space", "return", "tab"];
+/// The most characters one `type` request may carry.
+pub const TYPE_MAX: usize = 2000;
+
+/// The allowed key a request names, or None.
+pub fn allowed_key(req: &Value) -> Option<&'static str> {
+    let k = req.get("key").and_then(|v| v.as_str())?;
+    KEYS.iter().copied().find(|x| *x == k)
+}
+
+/// The text a `type` request carries, if it's non-empty and short enough.
+pub fn type_text(req: &Value) -> Option<String> {
+    let t = req.get("text").and_then(|v| v.as_str())?;
+    (!t.is_empty() && t.chars().count() <= TYPE_MAX).then(|| t.to_string())
+}
 
 fn write_line<W: Write>(w: &mut W, v: &Value) -> bool {
     let mut s = v.to_string();
@@ -382,6 +402,25 @@ mod tests {
         let mut out = Vec::new();
         serve(Cursor::new(input.as_bytes().to_vec()), &mut out, "right-token", no_op);
         String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn only_space_return_and_tab_are_allowed_keys() {
+        for k in ["space", "return", "tab"] {
+            assert_eq!(allowed_key(&json!({ "key": k })), Some(k));
+        }
+        for k in ["cmd", "delete", "escape", "a", "Return", "cmd+q", ""] {
+            assert_eq!(allowed_key(&json!({ "key": k })), None, "{k}");
+        }
+        assert_eq!(allowed_key(&json!({})), None);
+    }
+
+    #[test]
+    fn type_text_is_bounded() {
+        assert_eq!(type_text(&json!({ "text": "hello" })).as_deref(), Some("hello"));
+        assert_eq!(type_text(&json!({ "text": "" })), None);
+        assert_eq!(type_text(&json!({ "text": "x".repeat(TYPE_MAX + 1) })), None);
+        assert_eq!(type_text(&json!({})), None);
     }
 
     #[test]

@@ -623,6 +623,22 @@ pub fn click_at(x: i32, y: i32) {
     }
 }
 
+/// Phase 5's keyboard way: one allowed key (shell_socket::KEYS), no modifiers.
+pub fn press_key(key: &str) -> bool {
+    let code: u16 = match key {
+        "space" => 49,
+        "return" => 36,
+        "tab" => 48,
+        _ => return false,
+    };
+    unsafe {
+        post_tagged(CGEventCreateKeyboardEvent(std::ptr::null(), code, true));
+        std::thread::sleep(Duration::from_millis(20));
+        post_tagged(CGEventCreateKeyboardEvent(std::ptr::null(), code, false));
+    }
+    true
+}
+
 fn press_cmd_v() {
     unsafe {
         let down = CGEventCreateKeyboardEvent(std::ptr::null(), KC_V, true);

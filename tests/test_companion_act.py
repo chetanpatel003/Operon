@@ -14,7 +14,7 @@ import threading
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.companion import act, loop, session
+from backend.companion import act, loop, platform, session
 from companion_replay import Replay, controls_in_prompt
 
 
@@ -25,11 +25,25 @@ def replay(monkeypatch, tmp_path):
 
 class Overlay:
     """Stands in for the overlay: answers each "input" event the way the
-    test says (ok, failed, something unknown, or never), and counts them."""
+    test says (ok, failed, something unknown, or never), and counts them.
+    A click it reports ok lands: the control under it gets keyboard focus
+    (what escalation's check sees, phase 5)."""
 
     def __init__(self, monkeypatch, answer):
         self.answer, self.asked = answer, []
         real_open = act.INPUTS.open
+        real_by_overlay = act._click_by_overlay
+
+        async def by_overlay(turn, action):
+            res = await real_by_overlay(turn, action)
+            src = getattr(platform.get(), "src", None)
+            if res.ok and src is not None and hasattr(src, "snap"):
+                from backend.companion.platform.recorded import _smallest_at
+
+                src.snap["focused"] = _smallest_at(src.snap, action.args["x"], action.args["y"])
+            return res
+
+        monkeypatch.setattr(act, "_click_by_overlay", by_overlay)
 
         def open_():
             iid, fut = real_open()
@@ -124,7 +138,7 @@ def test_do_it_for_me_is_one_round_trip_then_the_next_step(replay, monkeypatch):
 @pytest.mark.parametrize("answer,status,line", [
     (None, "timeout", "I'm not sure that click went through"),        # no report in time
     ("garbage", "unknown", "I'm not sure that click went through"),   # a report we can't read
-    ("failed", "failed", "That click didn't go through"),
+    ("failed", "failed", "I couldn't do this one. Click here and I'll carry on."),  # every way failed (phase 5 c)
 ])
 def test_an_unconfirmed_click_stops_and_asks_never_repeats(replay, monkeypatch, answer, status, line):
     monkeypatch.setattr(act, "INPUT_TIMEOUT_S", 0.2)
@@ -136,7 +150,8 @@ def test_an_unconfirmed_click_stops_and_asks_never_repeats(replay, monkeypatch, 
 
     assert len(r.of("input")) == 1 and len(overlay.asked) == 1  # asked once, never again
     assert not r.calls and replay.captures == 1                 # no next step, no new look
-    assert r.first("input_unsure") == {"type": "input_unsure", "status": status}
+    assert r.first("input_unsure") == {"type": "input_unsure", "status": status, "handoff": "guide",
+                                       "resume_auto": False}
     assert r.first("line")["text"].startswith(line)
     assert r.trace["outcome"] == "unconfirmed"
     assert next(x for x in r.trace["steps"] if x["cmd"] == "click")["result"] == status
@@ -316,6 +331,7 @@ def test_a_step_repeated_twice_is_handed_to_the_user_no_third_click(replay, monk
 
     once = replay.run(snap, None, _same_step, continue_guide=True, do_it=True)  # click 1 -> step 1 again
     assert once.first("target") and not once.of("wait_user")
+    snap.pop("focused", None)  # focus moved away meanwhile, so the second click shows too
     twice = replay.run(snap, None, _same_step, continue_guide=True, do_it=True)  # click 2 -> step 1 again
     assert len(overlay.asked) == 2
 

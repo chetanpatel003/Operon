@@ -155,6 +155,17 @@ class RecordedMacSource:
     def set_value_at(self, px: float, py: float, value: str) -> bool:
         return _smallest_at(self.snap, px, py) is not None
 
+    def focused(self) -> dict | None:
+        """Recordings hold no focus; a test may set snap["focused"] (logical points)."""
+        f = self.snap.get("focused")
+        return dict(f) if f else None
+
+    def press_at(self, px: float, py: float) -> str:
+        return "unsupported"  # replay tests click (way 2); escalation tests use FakePlatform
+
+    def focus_at(self, px: float, py: float) -> str:
+        return "unsupported"
+
     def grab(self, monitor: Monitor) -> Shot | None:
         """A Retina capture: the image is monitor size x scale in pixels, then scaled for the model."""
         self.captures += 1
@@ -277,6 +288,17 @@ class RecordedWinSource:
 
     def set_value_at(self, px: float, py: float, value: str) -> bool:
         return _smallest_at(self.snap, *self._pt_log(px, py)) is not None
+
+    def focused(self) -> dict | None:
+        """Recordings hold no focus; a test may set snap["focused"] (logical points)."""
+        f = self.snap.get("focused")
+        return dict(f, rect=self._rect_phys(f["rect"])) if f and f.get("rect") else None
+
+    def press_at(self, px: float, py: float) -> str:
+        return "unsupported"  # replay tests click (way 2); escalation tests use FakePlatform
+
+    def focus_at(self, px: float, py: float) -> str:
+        return "unsupported"
 
     def grab(self, monitor: Monitor) -> Shot | None:
         """A capture of the physical display, scaled for the model."""

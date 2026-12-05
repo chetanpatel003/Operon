@@ -141,6 +141,31 @@ fn shell_dispatch(op: &str, req: &serde_json::Value) -> bool {
                 false
             }
         }
+        // Phase 5's keyboard way: the backend has checked focus is on the target first.
+        "key" => {
+            let Some(key) = shell_socket::allowed_key(req) else { return false };
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                companion::press_key(key)
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                let _ = key;
+                false
+            }
+        }
+        "type" => {
+            let Some(text) = shell_socket::type_text(req) else { return false };
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                companion::paste(text).is_ok()
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                let _ = text;
+                false
+            }
+        }
         _ => false,
     }
 }

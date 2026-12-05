@@ -100,8 +100,11 @@ def tier_of(name: str, args: dict, workspace: Path) -> str:
     if t != "per_call":
         return t
     args = args if isinstance(args, dict) else {}
-    if name == "fetch_url":
-        return "reversible" if urlsplit(str(args.get("url") or "")).query else "read_only"
+    if name == "fetch_url":  # no query string and an ordinary path: a plain read (F42)
+        from ..companion.gate import odd_path
+
+        url = str(args.get("url") or "")
+        return "reversible" if (urlsplit(url).query or odd_path(url)) else "read_only"
     if name == "run_command":
         return "irreversible" if needs_approval(str(args.get("command") or ""), workspace) else "reversible"
     if name == "app_run_action":

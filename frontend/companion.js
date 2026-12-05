@@ -60,6 +60,7 @@
   let bubbleAnchor = null;
   let guide = null; // {kind:"target"|"manual", rect:[x,y,w,h] local, screen, label, shot}
   let skillRun = null; // a taught skill being replayed: {id, title, auto}
+  let guideOnly = false; // phase 5 (f): the user chose to be guided through the rest (no Do it for me)
   // A spoken back-and-forth: after each spoken answer Oculiz listens again,
   // until "okay thanks", Stop, Esc, or silence.
   const convo = { on: false, quietRounds: 0 };
@@ -567,7 +568,7 @@
     els.guideDone.classList.toggle("hidden", !manual);
     // A step handed to the user (F24) ends the walkthrough: Done just closes it.
     els.guideDone.textContent = guide && guide.handoff ? "Done" : "Done, next";
-    els.guideDoit.classList.toggle("hidden", !!manual || !(guide && guide.kind === "target" && guide.screen && !guide.noDoit));
+    els.guideDoit.classList.toggle("hidden", !!manual || !(guide && guide.kind === "target" && guide.screen && !guide.noDoit && !guideOnly));
     els.guidebar.classList.remove("hidden");
     placeGuide();
     updateRegions();
@@ -740,7 +741,8 @@
     lastSaid[kind] = p;
     return p;
   }
-  const STATUS = { transcribing: () => phrase("transcribing"), looking: () => phrase("looking"), thinking: () => phrase("thinking") };
+  const STATUS = { transcribing: () => phrase("transcribing"), looking: () => phrase("looking"), thinking: () => phrase("thinking"),
+                   retrying: () => "Trying another way…" };  // phase 5: the only thing a retry shows
   const EYE = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 
   function onEvent(t, ev) {
@@ -841,22 +843,33 @@
         if (confirmCard && confirmCard.id === ev.id) hideConfirm();
         break;
       case "input_unsure":
-        // The click wasn't confirmed: the user decides; no automatic retry.
-        if (skillRun) skillRun.auto = false;
+        // The click wasn't confirmed: the user decides; no automatic retry. A
+        // step handed over (phase 5) pauses a skill's auto-run for this step
+        // only: once the user has done it, auto-run carries on.
+        if (skillRun) {
+          if (ev.resume_auto) skillRun.pauseOnce = true;
+          else skillRun.auto = false;
+        }
         // The same step again. A target that isn't on a real control can't be
         // clicked for them (F23): keep it for the user's own click, no Do it for me.
         if (doitGuide) guide = ev.status === "not_snapped" ? { ...doitGuide, noDoit: true } : doitGuide;
+        break;
+      case "guide_only":
+        guideOnly = true;
+        if (skillRun) skillRun.auto = false;
         break;
       case "guide_end":
         // The backend ended the walkthrough (F26): left idle, or replaced by a new request.
         guide = null;
         skillRun = null;
+        guideOnly = false;
         hidePlan();
         break;
       case "guide_done":
         t.guideDone = true;
         guide = null;
         skillRun = null;
+        guideOnly = false;
         if (plan.steps.length) { plan.current = plan.steps.length + 1; renderPlan(); hidePlan(5000); }
         break;
       case "handoff":
@@ -884,6 +897,7 @@
         break;
       case "skill":
         skillRun = { id: ev.id, title: ev.title || "", auto: !!ev.auto };
+        guideOnly = false;
         break;
       case "offer_skill":
         t.offerSkill = ev;
@@ -934,7 +948,9 @@
         pointBuddyAt(ax, ay);
       }
       // "Do it for me": a beat to see where it's going, then Oculiz clicks.
-      if (skillRun && skillRun.auto && guide.screen) {
+      if (skillRun && skillRun.auto && skillRun.pauseOnce) {
+        skillRun.pauseOnce = false; // this step is the user's; the next one is auto again
+      } else if (skillRun && skillRun.auto && guide.screen) {
         const g = guide;
         setTimeout(() => { if (guide === g && skillRun && skillRun.auto) els.guideDoit.click(); }, 650);
       }
@@ -1031,6 +1047,7 @@
   function endGuideLocally() {
     guide = null;
     skillRun = null;
+    guideOnly = false;
     clearInk();
     hideGuide();
     hidePlan();
@@ -1057,8 +1074,9 @@
     const card = window.OculizConfirm.build(document, ev, {
       confirm: () => answerConfirm("confirm"),
       cancel: () => answerConfirm("cancel"),
+      answer: (a) => answerConfirm(a), // the stuck card's own choices (phase 5)
     });
-    confirmCard = { id: ev.id, card, focus: !typeOpen, listening: false };
+    confirmCard = { id: ev.id, kind: ev.kind || "confirm", card, focus: !typeOpen, listening: false };
     els.confirmHost.appendChild(card.el);
     els.confirmHost.classList.remove("hidden");
     updateRegions();
@@ -1083,7 +1101,7 @@
   }
   document.addEventListener("keydown", (e) => {
     if (!confirmCard || !window.OculizConfirm) return;
-    const a = window.OculizConfirm.keyAnswer(e.key);
+    const a = window.OculizConfirm.keyAnswer(e.key, confirmCard.kind);
     if (!a) return;
     e.preventDefault();
     e.stopPropagation();
@@ -1094,7 +1112,7 @@
     if (!confirmCard || confirmCard.listening) return;
     confirmCard.listening = true;
     startLevel();
-    confirmCard.card.setHint("Listening… say yes or no.");
+    confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Listening… say done, skip or stop." : "Listening… say yes or no.");
     const r = await postJSON("/api/companion/confirm/listen", { id: confirmCard.id });
     if (!r.ok && confirmCard) { confirmCard.listening = false; stopLevel(); }
   }
@@ -1106,7 +1124,8 @@
     confirmCard.card.setHint("…");
     const r = await postJSON("/api/companion/confirm/voice", { id });
     if (!confirmCard || confirmCard.id !== id) return;
-    if (r.answer === "again") confirmCard.card.setHint("Sorry, was that a yes or a no?");
+    if (r.answer === "again") confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Sorry: done, skip or stop?"
+                                                                                     : "Sorry, was that a yes or a no?");
     else hideConfirm(); // confirm, cancel or stale: the backend already has it
   }
 

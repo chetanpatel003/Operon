@@ -549,7 +549,8 @@ async def _gate(job: dict, name: str, args: dict) -> str | None:
     tier = tools.tier_of(name, args, Path(job["folder"]))
     d = gate_mod.decide_job(name, args, tier=tier, tools=tools.JOB_TOOLS, scope=Scope.from_dict(job.get("scope")),
                             entries=job.get("entries") or [], task=job.get("task") or "",
-                            ai_summary=str(args.get("summary") or "") if name == "app_run_action" else "")
+                            ai_summary=str(args.get("summary") or "") if name == "app_run_action" else "",
+                            read_script=lambda p: _read_script(job, p))
     if d.row == "read_only":
         return None
     gate = {"row": d.row, "verdict": d.verdict, "tier": tier, "source": d.source}
@@ -571,6 +572,15 @@ async def _gate(job: dict, name: str, args: dict) -> str | None:
     if answer == "timeout":
         return "The user didn't answer within 24 hours, so this was not done. Don't try it another way."
     return "The user said no (Cancel). This was not done. Don't try to do it another way; carry on without it or finish."
+
+
+def _read_script(job: dict, path: str) -> str:
+    """A script a run_command would run, for the network check (F43); "" if unreadable."""
+    try:
+        p = tools.resolve(Path(job["folder"]), path)
+        return p.read_text(encoding="utf-8", errors="replace")[:200_000] if p.is_file() else ""
+    except (OSError, ValueError):
+        return ""
 
 
 async def _confirm(job: dict, name: str, d) -> str:

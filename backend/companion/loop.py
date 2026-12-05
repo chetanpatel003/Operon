@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import act as act_mod
-from . import brain, context, context_windows, intent, profiles, prompt, script, snapshot, speech, tasks
+from . import brain, context, context_windows, escalate, intent, profiles, prompt, script, snapshot, speech, tasks
 from .platform import fingerprint
 from .platform.shared import iou
 from .profiles import Profile
@@ -185,6 +185,8 @@ def _controls_query(turn: Turn, st) -> str:
 UNSURE_CLICK = ("I'm not sure that click went through. Have a look: press Done if it worked, "
                 "or Do it for me to try again.")
 FAILED_CLICK = "That click didn't go through. Click it yourself, then press Done."
+# Phase 5 (c): every way failed, so the step goes to the user, ringed.
+HANDOFF_STEP = "I couldn't do this one. Click here and I'll carry on."
 NOTHING_TO_CLICK = "There's nothing for me to click on this step. Do it yourself, then press Done."
 NOT_SNAPPED = "I can't find that exact button. Please click it yourself and I'll carry on."
 OTHER_SPACE = "It opened on another desktop. Switch to it, then press Done and I'll carry on."
@@ -232,43 +234,204 @@ async def do_it_for_me(turn: Turn, host) -> bool:
     tier = act_mod.tier_of(act_mod.Action("click", {}, label=label))
     if not target.get("snapped") or not g.target_fp:
         tr.step("click", {}, "refused:not_snapped", tier=tier)
+        handed_over(g, "not_snapped", turn, host, source="model")  # F23: the user does this one
         turn.emit({"type": "input_unsure", "status": "not_snapped"})  # the overlay keeps the step for the user
         turn.guiding_after = True
         await _say(turn, host, NOT_SNAPPED)
+        await maybe_offer_guide(turn, host)
         return False
-    fresh = await asyncio.to_thread(host.raw_controls, turn.prep, "") if turn.prep is not None else []
-    hit, score = fingerprint.best(g.target_fp, fresh or [])
-    found = hit is not None and score >= fingerprint.THRESHOLD
-    tr.step("find", {"score": score, "threshold": fingerprint.THRESHOLD}, "found" if found else "not_found",
-            control=hit if found else None)  # C2: every "Do it for me" records find()'s score
-    if not found:
+    # Phase 5: each way finds the control again on a fresh snapshot (C2: every
+    # find records its score), goes through the gate (an irreversible control
+    # still asks first: row 3, F19), runs, and is checked (escalate.py).
+    out = await escalate.run_step(turn, host, g.target_fp, "click", label=label, user_asked=True, profile="guide",
+                                  ours=g.ours_dialogs)
+    g.ours_dialogs = out.ours  # what this action opened: the next step's dialog is ours, not unexpected
+    if out.result == "sensitive":
+        # (e) sign-in, codes, payment, CAPTCHA, an unexpected dialog: straight to the user.
+        from . import sensitive
+
+        handed_over(g, out.reason, turn, host, kind="sensitive")
+        turn.tinfo["outcome"] = "unconfirmed"
+        turn.emit({"type": "input_unsure", "status": "sensitive", "handoff": "user", "kind": out.reason,
+                   "resume_auto": bool(g.skill and g.skill_auto)})
+        turn.guiding_after = True
+        await _say(turn, host, sensitive.LINES.get(out.reason, sensitive.LINES["dialog"]))
+        await maybe_offer_guide(turn, host)
+        return False
+    if out.result == "not_found":
         tr.step("click", {}, "refused:not_found", tier=tier)
+        handed_over(g, "not_found", turn, host, source="model")
         turn.emit({"type": "input_unsure", "status": "not_found"})
         turn.guiding_after = True
         await _say(turn, host, NOT_SNAPPED)
+        await maybe_offer_guide(turn, host)
         return False
-    x, y, w, h = hit["rect"]  # screen coordinates, from this fresh snapshot
-    # The user pressed "Do it for me" on this step: user-asked, but an irreversible
-    # control still asks first (the gate's row 3, F19: the fresh control's role).
-    res = await act_mod.act(turn, host, act_mod.Action("click", {"x": round(x + w / 2), "y": round(y + h / 2)},
-                                                       label=label, control=hit, user_asked=True), profile="guide")
-    if res.status == "declined":
+    if out.result in ("declined", "refused"):
         turn.guiding_after = True  # Cancel or no answer: the step stays for the user's own click
         return False
-    if res.ok:
+    if out.result == "done":
         clicked: dict = {"on_target": True}
         if all(k in target for k in ("x", "y", "w", "h")):
             clicked.update(x=target["x"] + target["w"] / 2, y=target["y"] + target["h"] / 2)
         turn.clicked = clicked
         tr.set_path("guide_continue")
         return True
-    if res.status == "cancelled":
+    if out.result == "cancelled":
         return False  # Esc: the user ended it; say nothing
+    if out.result == "unsure" and out.reason == "target_gone":
+        return await stuck(turn, host, "target_gone")  # (d) nothing left to ring: the hand-off can't work
     turn.tinfo["outcome"] = "unconfirmed"
-    turn.emit({"type": "input_unsure", "status": res.status})  # the overlay stops any auto-run
+    # (c) Hand the step to Guide: the step stays ringed on screen; the user's
+    # click is checked the usual way and the task carries on at the next step
+    # (a skill's auto-run too: the overlay pauses it for this step only).
+    handed_over(g, out.reason, turn, host)
+    turn.emit({"type": "input_unsure", "status": out.status, "handoff": "guide",
+               "resume_auto": bool(g.skill and g.skill_auto)})
     turn.guiding_after = True  # keep the step on screen with Done and Do it for me
-    await _say(turn, host, FAILED_CLICK if res.status == "failed" else UNSURE_CLICK)
+    await _say(turn, host, HANDOFF_STEP if out.status == "failed" else UNSURE_CLICK)
+    await maybe_offer_guide(turn, host)
     return False
+
+
+# -- (d) the stuck card --------------------------------------------------------------
+# Why a step is stuck, in words written here (never screen text).
+STUCK_REASONS = {
+    "target_gone": "I can't find that control any more",
+    "off_target": "that click didn't land on it",
+    "no_change": "nothing happened when I tried",
+    "irreversible": "I won't try that one twice",
+    "other_change": "something else changed on screen",
+    "unreadable": "I can't read the screen there",
+    "alert": "a message popped up",
+}
+STUCK_CHOICES = [{"answer": "did_it", "label": "I did it"}, {"answer": "skip", "label": "Skip"},
+                 {"answer": "stop", "label": "Stop"}]
+STOPPED_TASK = "Okay, I've stopped that task."
+
+
+def handoff_failed(clicked: dict | None) -> bool:
+    """After a handover, the user's click landed off the ringed control."""
+    return bool(clicked) and not clicked.get("on_target") and not clicked.get("scrolled")
+
+
+def _step_label(g) -> str:
+    if g is None:
+        return "this step"
+    if g.skill:
+        steps = g.skill.get("steps") or []
+        return str(steps[g.skill_i]["say"]) if g.skill_i < len(steps) else "this step"
+    plan = g.plan
+    return str(plan[g.current - 1]) if 0 < g.current <= len(plan) else "this step"
+
+
+async def ask_stuck(turn: Turn, host, reason: str) -> str:
+    """The stuck card: "I'm stuck on <step>: <reason>" with I did it, Skip and
+    Stop, over the confirm mechanism (card id, Enter/Esc, voice). The answer,
+    "timeout" (act.CONFIRM_TIMEOUT_S) or "stopped"."""
+    g = host.state.guide
+    cid, fut = act_mod.CONFIRMS.open(act_mod.STUCK_ANSWERS)
+    s = turn.tr.step("stuck", {}, f"asked:{reason}")
+    answer = "timeout"
+    try:
+        turn.emit({"type": "confirm", "id": cid, "kind": "stuck",
+                   "summary": f"I'm stuck on {_step_label(g)[:120]}: {STUCK_REASONS.get(reason, 'I could not do it')}",
+                   "choices": STUCK_CHOICES, "timeout_s": act_mod.CONFIRM_TIMEOUT_S})
+        answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
+    finally:
+        act_mod.CONFIRMS.close(cid)
+    s["answer"] = answer
+    turn.emit({"type": "confirm_end", "id": cid, "answer": answer})
+    return answer
+
+
+async def stuck(turn: Turn, host, reason: str) -> bool:
+    """Ask, then act on the answer. True: the step counts as done or skipped,
+    and the turn carries on to the next step; False: the turn ends here.
+    I did it: check once, then resume. Skip: the step is marked skipped.
+    Stop: the task ends as cancelled. Esc or no answer: the step stays with
+    the user, nothing skipped or stopped."""
+    st = host.state
+    g = st.guide
+    handed_over(g, reason, kind="")  # counted here, recorded with its answer below
+    answer = await ask_stuck(turn, host, reason)
+    escalate.record(turn, host, "stuck", reason, "screen", answer=answer)
+    tr = turn.tr
+    if answer == "did_it" and g is not None:
+        look = await asyncio.to_thread(host.look, turn.prep)
+        hit = fingerprint.find(g.target_fp, look.controls) if g.target_fp and look.ok else None
+        tr.step("check", {}, "target_there" if hit else "target_gone")  # checked once; the user's word stands
+        g.handed_step = None
+        turn.clicked = {"on_target": True}
+        tr.set_path("guide_continue")
+        return True
+    if answer == "skip" and g is not None:
+        n = g.skill_i + 1 if g.skill else g.current
+        if 0 < n <= len(g.rec.steps):
+            g.rec.set_status(n, "skipped", by=g.rec.lead)
+        if g.skill:
+            g.skill_i += 1
+            g.skill_on_step, g.skill_misses = False, 0
+        g.target, g.target_fp, g.handed_step = None, None, None
+        turn.clicked = None  # "the user did the manual step": on to the next one
+        tr.set_path("guide_continue")
+        return True
+    if answer == "stop":
+        st.end_guide("cancelled", "stopped")
+        turn.emit({"type": "guide_end"})
+        turn.emit({"type": "notice", "message": STOPPED_TASK})
+        turn.guiding_after = False
+        return False
+    if answer != "stopped":
+        turn.tinfo["outcome"] = "unconfirmed"
+        turn.guiding_after = True  # Esc or no answer: the step stays with the user
+        await maybe_offer_guide(turn, host)
+    return False
+
+
+# -- (f) the Guide-mode offer ---------------------------------------------------------
+OFFER_AFTER = 2  # handovers in one task
+OFFER_GUIDE = "Want me to just guide you through the rest?"
+OFFER_CHOICES = [{"answer": "yes", "label": "Yes"}, {"answer": "no", "label": "No"}]
+GUIDE_ONLY_LINE = "Okay, I'll point and you click from here."
+
+
+async def maybe_offer_guide(turn: Turn, host) -> None:
+    """After OFFER_AFTER handovers in one task, offer once to guide through
+    the rest. Yes: the rest are walkthrough steps (no "Do it for me", no
+    auto-run). No, Esc, no answer: carry on as before; never asked again."""
+    g = host.state.guide
+    if g is None or g.guide_only or g.offered_guide_only or g.handovers < OFFER_AFTER or turn.cancel.is_set():
+        return
+    g.offered_guide_only = True
+    cid, fut = act_mod.CONFIRMS.open(act_mod.OFFER_ANSWERS)
+    s = turn.tr.step("offer_guide", {"handovers": g.handovers}, "asked")
+    answer = "timeout"
+    try:
+        turn.emit({"type": "confirm", "id": cid, "kind": "offer", "summary": OFFER_GUIDE, "choices": OFFER_CHOICES,
+                   "timeout_s": act_mod.CONFIRM_TIMEOUT_S})
+        answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
+    finally:
+        act_mod.CONFIRMS.close(cid)
+    s["answer"] = answer
+    turn.emit({"type": "confirm_end", "id": cid, "answer": answer})
+    escalate.record(turn, host, "offer", "handovers", "model", answer=answer, n=g.handovers)
+    if answer == "yes" and host.state.guide is g:
+        g.guide_only = True
+        g.skill_auto = False
+        turn.emit({"type": "guide_only"})
+        turn.emit({"type": "notice", "message": GUIDE_ONLY_LINE})
+
+
+def handed_over(g, reason: str = "", turn: Turn | None = None, host=None, kind: str = "handoff",
+                source: str = "screen") -> None:
+    """One step handed to the user in this task (phase 5: counted for the
+    Guide-mode offer), and recorded (g) unless the caller records it itself."""
+    if g is None:
+        return
+    g.handovers = getattr(g, "handovers", 0) + 1
+    g.handed_step = g.skill_i if g.skill else g.current
+    if turn is not None and kind:
+        escalate.record(turn, host, kind, reason, source, n=g.handed_step + 1 if g.skill else g.handed_step)
 
 
 async def _say(turn: Turn, host, msg: str, wait_s: float = 30) -> None:
@@ -682,6 +845,7 @@ class Output:
         finish, and its Done / Stop just close it. Nothing is left to click."""
         t = self.turn
         label = g.plan[n - 1] if 0 < n <= len(g.plan) else "Do this step"
+        handed_over(g, "repeats", self.turn, self.host, source="model")  # F24
         self.host.state.end_guide("done", "handed_off")
         t.guiding_after = False
         t.handed_off = True

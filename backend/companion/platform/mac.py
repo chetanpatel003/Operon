@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 
-from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of, is_full_screen, mark_menu_bar_hidden
+from .base import EMPTY_WINDOW, Monitor, NotAttempted, Shot, Windows, display_of, is_full_screen, mark_menu_bar_hidden
 from .base import NoShell
 from .shell import ShellClient
 from .watch import Poller
@@ -62,6 +62,21 @@ class MacSource:
         from .. import ax
 
         return ax.clickable_at(px, py)
+
+    def focused(self) -> dict | None:
+        from .. import ax
+
+        return ax.focused()
+
+    def press_at(self, px: float, py: float) -> str:
+        from .. import ax
+
+        return ax.press_at(px, py)
+
+    def focus_at(self, px: float, py: float) -> str:
+        from .. import ax
+
+        return ax.focus_at(px, py)
 
     def element_detail(self, px: float, py: float) -> dict | None:
         from .. import ax
@@ -181,10 +196,26 @@ class MacPlatform:
         return self.src.get_clipboard()
 
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
-        if action == "set_value" and element.get("rect"):
-            x, y, w, h = element["rect"]
+        """set_value, press or focus through Accessibility. NotAttempted when
+        it was refused before acting (unsupported, no element there)."""
+        if not element.get("rect"):
+            raise NotAttempted("no element")
+        x, y, w, h = element["rect"]
+        if action == "set_value":
             return bool(self.src.set_value_at(x + w / 2, y + h / 2, value or ""))
-        return False  # press / expand / select: not yet (escalation, phase 5); input() is the fallback
+        if action in ("press", "focus"):
+            r = (self.src.press_at if action == "press" else self.src.focus_at)(x + w / 2, y + h / 2)
+            if r != "ran":
+                raise NotAttempted(r)
+            return True
+        raise NotAttempted(f"{action}: not supported")
+
+    def focused(self) -> dict | None:
+        """The element with keyboard focus (phase 5's check and keyboard way)."""
+        try:
+            return self.src.focused()
+        except Exception:
+            return None
 
     def from_overlay(self, monitor, cursor, clicked=None):
         return monitor, cursor, clicked  # the overlay already speaks logical points here
