@@ -12,7 +12,10 @@ import pytest
 BACKEND = Path(__file__).resolve().parent.parent / "backend"
 COMPANION = BACKEND / "companion"
 CHECKED = ["session.py", "loop.py", "router.py", "router_rules.py", "profiles.py", "act.py", "context.py",
+           "prompt.py",     # F35: the OS comes from the platform layer
            "../skills.py"]  # F34: teach mode and the journal go through the platform layer too
+# No checked file asks Python which OS it runs on: the platform layer says (F35).
+OS_CHECKS = ("sys.platform", "os.name", "platform.system(")
 # Companion modules that are OS code (behind backend/companion/platform/), and OS libraries.
 OS_MODULES = {"ax", "uia", "macos", "displays", "capture", "winclip"}
 OS_LIBRARIES = {"ctypes", "Quartz", "AppKit", "ApplicationServices", "Foundation", "objc", "comtypes", "webbrowser",
@@ -50,3 +53,11 @@ def test_the_check_catches_an_os_import(tmp_path):
     f.write_text("from . import capture, brain\nfrom .uia import elements\nimport ctypes\nfrom PIL import ImageGrab\n")
     imps = _imports(f)
     assert {"capture", "uia", "ctypes", "PIL.ImageGrab"} <= set(imps)
+
+
+@pytest.mark.parametrize("name", ["prompt.py"])
+def test_the_os_comes_from_the_platform_layer(name):
+    text = (COMPANION / name).read_text(encoding="utf-8")
+    code = "\n".join(line.split("#")[0] for line in text.splitlines())
+    found = [c for c in OS_CHECKS if c in code.replace("_platform.system()", "")]
+    assert not found, f"{name} checks the OS itself ({found}): ask platform.get().os_name()"

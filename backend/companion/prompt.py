@@ -12,10 +12,19 @@ Two modes:
 from __future__ import annotations
 
 import datetime as _dt
-import platform as _platform
-import sys as _sys
+import platform as _platform  # Python's version strings only (no OS calls)
 
 from .. import apps
+
+
+def _os() -> str:
+    """The OS, from the platform layer (F35): "macOS", "Windows" or ""."""
+    from . import platform
+
+    try:
+        return platform.get().os_name() or ""
+    except Exception:
+        return ""
 
 
 def app_name(window: dict) -> str:
@@ -26,18 +35,19 @@ def app_name(window: dict) -> str:
     proc = str(window.get("process") or "")
     if not proc:
         return window.get("title") or "?"
-    return proc if not _sys.platform == "darwin" else (apps.name(proc) or "?")
+    return proc if _os() != "macOS" else (apps.name(proc) or "?")
 
 
 def computer_line() -> str:
     """Which operating system the user is on. Steps, menus and shortcuts
     differ completely between Mac and Windows, and the model can't tell
     without a screenshot (it guessed Windows for "help me create a folder")."""
-    if _sys.platform == "darwin":
+    os_ = _os()
+    if os_ == "macOS":
         ver = _platform.mac_ver()[0]
         return (f"Computer: a Mac (macOS {ver}). Give Mac steps only: Finder, the menu bar, System Settings, "
                 "Command (⌘) shortcuts. Never Windows steps (File Explorer, the Start menu, Ctrl shortcuts).").replace("macOS )", "macOS)")
-    if _sys.platform.startswith("win"):
+    if os_ == "Windows":
         rel = _platform.release()
         return (f"Computer: a Windows PC (Windows {rel}). Give Windows steps only: File Explorer, Settings, "
                 "Ctrl shortcuts. Never Mac steps.")
