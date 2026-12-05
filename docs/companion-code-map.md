@@ -128,6 +128,17 @@ What it does: one request for one profile, as observe → decide → act → che
 | `advance_skill`, `skill_step_script` | A replayed skill: where it stands after the last step (auto-type through `act()`), and its next step from the real controls with no model (3 misses → the user does that step). |
 | `Turn`, `Observation` | One request's state and what observe saw. |
 
+### `backend/companion/guide_find.py`: steps found without a model (phase 6 b)
+- `local_step(guide, clicked, controls)`: on a walkthrough's continuation,
+  the script for a step found on the fresh look with no model call, or None.
+  - The same step again (the user clicked off the target, or scrolled): its
+    control by fingerprint (`fingerprint.find`).
+  - The next plan step, when its text names exactly one clickable control
+    on screen by its exact name (`plan_step_control`); the plan's text is
+    spoken. Switched by `PLAN_STEP_MATCH` (kept only if the live eval agrees).
+- Called by `loop.guide_step_script`, after `skill_step_script`; the turn's
+  tool is `local` and the trace's `find_path` is fingerprint, name or model.
+
 ### `backend/companion/profiles.py`: profiles (phase 1)
 
 What it does: `Profile` (instructions, tools, permission tiers,

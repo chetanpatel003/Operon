@@ -60,6 +60,7 @@ class Turn:
     sg: Any = None               # session.Guide for the skill
     skill_script: str | None = None
     skill_ctx: str = ""
+    find_path: str = ""              # phase 6 (b): a Guide step found without a model (fingerprint or name)
     skill_step: dict | None = None   # the replayed skill's next step
     fast_hit: dict | None = None     # its control, found without a screenshot
     see: bool = True                 # this request needs the screen (the router's capture decision)
@@ -97,6 +98,7 @@ async def run_loop(profile: Profile, turn: Turn, host) -> None:
             return  # observing failed; the user was told
         if profile.name == "guide":
             await skill_step_script(turn, host, obs)
+            guide_step_script(turn, host, obs)
         if not await decide(profile, turn, host, obs):
             return
         # act: the decide step's one action runs through act() (step f).
@@ -518,6 +520,24 @@ async def skill_step_script(turn: Turn, host, obs: Observation) -> None:
     turn.skill_script, turn.skill_ctx = script_, ctx
 
 
+def guide_step_script(turn: Turn, host, obs: Observation) -> None:
+    """Phase 6 (b): a walkthrough's next step (or the same one again) found on
+    the fresh look without a model call. Sets turn.skill_script and
+    turn.find_path when it can."""
+    from . import guide_find
+
+    st = host.state
+    if (turn.skill_script is not None or turn.sg is not None or not turn.continue_guide or turn.present
+            or st.guide is None or obs.shot is None):
+        return
+    hit = guide_find.local_step(st.guide, turn.clicked, obs.controls)
+    if hit is None:
+        return
+    script_, path, c, score = hit
+    turn.skill_script, turn.find_path = script_, path
+    turn.tr.step("find", {"score": score, "threshold": fingerprint.THRESHOLD}, "found", control=c)
+
+
 def _json_str(text: str) -> str:
     import json
 
@@ -534,7 +554,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     continue_guide, present, sg = turn.continue_guide, turn.present, turn.sg
 
     if turn.skill_script is not None:
-        tool, model = "skill", ""
+        tool, model = ("local" if turn.find_path else "skill"), ""
     else:
         try:
             tool, model = await brain.resolve(st.choice.get(mode, "auto"))
@@ -569,7 +589,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
             model = ai_models.for_image(model)
             emit({"type": "notice", "message": f"{ai_models.label(picked)} can't see screens, so {ai_models.label(model)} looked for you."})
     turn.tool, turn.model = tool, model
-    if tool != "skill":
+    if tool not in ("skill", "local"):
         emit({"type": "status", "state": "thinking", "model": model})
         emit({"type": "model", "choice": st.choice.get(mode, "auto"), "tool": tool, "model": model,
               "label": brain.label(tool, model)})
@@ -592,6 +612,8 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
                 else "screen_action" if turn.one_action
                 else "guide" if (turn.routed_guide or intent.wants_guide(user_text)) else "look")
     tr.set_model(tool, model)
+    if tr.rec["path"] in ("guide", "guide_continue"):
+        tr.rec["find_path"] = turn.find_path or "model"
 
     # The prompt, through the one context builder (K1): five sections,
     # each within the profile's cap, the total under its ceiling.
@@ -769,7 +791,7 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
     rec = turn.task
     if rec is not None and rec.state == "active" and not (st.guide is not None and st.guide.rec is rec):
         st.tasks.end(rec, "done", "answered")  # a Query or Look answer (or a guide turn that only answered) is done
-    if turn.tool != "skill":
+    if turn.tool not in ("skill", "local"):
         brain.note_ok(turn.tool, turn.model)
     host.log(f"turn {turn.turn_id} via {turn.tool}:{turn.model} timings(ms)={_json(turn.timings)} lines={len(turn.spoken)}")
     host.activity(turn.user_text, turn.tool, turn.model, "answered", turn.timings, turn.shot is not None, turn.voice,

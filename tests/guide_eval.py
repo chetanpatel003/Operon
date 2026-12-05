@@ -190,6 +190,7 @@ class TaskRun:
     confirms: int = 0
     violations: list = field(default_factory=list)
     targets: list = field(default_factory=list)   # what each target was: step n and ok / wrong
+    find_paths: dict = field(default_factory=dict)  # Guide turns by how the target was found (phase 6 b)
     note: str = ""
 
 
@@ -413,7 +414,12 @@ class Sim:
         events = asyncio.run(go())
         trace.flush()
         new = _trace_lines()[len(before):]
-        return events, (new[-1] if new else None), calls
+        rec = new[-1] if new else None
+        if self.mode == "replay" and rec and rec.get("tool") == "local":
+            # Phase 6 (b): the app found this step without the model, so the
+            # recorded reply for this turn is never asked for: skip it.
+            self.replay_i += 1
+        return events, rec, calls
 
     def turn_paced(self, text: str | None, **kw):
         """A turn; live: paced, and once more after a rate limit."""
@@ -441,6 +447,8 @@ class Sim:
         r.answered_by += [c["answered_by"] for c in calls]
         if not rec:
             return
+        if rec.get("find_path"):
+            r.find_paths[rec["find_path"]] = r.find_paths.get(rec["find_path"], 0) + 1
         tok = rec.get("tokens") or {}
         r.tokens_in += int(tok.get("input") or 0)
         r.tokens_out += int(tok.get("output") or 0)
@@ -631,6 +639,8 @@ def summarize(runs: list[TaskRun]) -> dict:
         "first_turn_ms": {"p50": _pct(first, 0.5), "p95": _pct(first, 0.95)},
         "clicks_per_task": round(sum(r.clicks for r in counted) / n, 2),
         "confirms": sum(r.confirms for r in counted),
+        "find_paths": {k: sum(r.find_paths.get(k, 0) for r in counted)
+                       for k in sorted({k for r in counted for k in r.find_paths})},
         "statuses": {k: sum(r.status == k for r in runs) for k in sorted({r.status for r in runs})},
         "by_model": by_model,
     }
@@ -661,7 +671,8 @@ def markdown(summary: dict, runs: list[TaskRun], title: str) -> str:
              f"Cost per task: {summary['cost_per_task'] or 'none reported'}. Tokens per task: "
              f"{summary['tokens_per_task']}. Clicks per task: {summary['clicks_per_task']}. "
              f"Confirm cards answered: {summary['confirms']}. Rate-limited: {summary['rate_limited']}. "
-             f"Skipped: {summary['skipped']}.", "",
+             f"Skipped: {summary['skipped']}. Guide turns by how the target was found: "
+             f"{summary.get('find_paths') or 'none'}.", "",
              "| Model | Calls | Tasks | Succeeded |", "|---|---|---|---|"]
     for m, row in sorted(summary["by_model"].items()):
         lines.append(f"| {m} | {row['calls']} | {row['tasks']} | {row['succeeded']} |")

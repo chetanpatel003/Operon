@@ -13,6 +13,7 @@ import json
 import pytest
 
 from backend.companion import prompt, session, uia
+from backend.companion import guide_find
 from companion_replay import Replay, controls_in_prompt
 
 
@@ -76,10 +77,12 @@ def test_guide_start_plans_and_stops_at_the_first_target(replay):
     assert t["steps"][4]["result"] == "ignored:after_target"
 
 
-def test_guide_continue_after_the_click_moves_to_step_two(replay):
+def test_guide_continue_after_the_click_moves_to_step_two(replay, monkeypatch):
     """System Settings (Appearance page): after the user clicks the target,
     the next turn looks again, tells the model where the walkthrough is, and
     targets step 2."""
+    # The model, not the plan-step name match (phase 6 b), answers the next turn here.
+    monkeypatch.setattr(guide_find, "PLAN_STEP_MATCH", False)
     snap = replay.fixture("system-settings")
     picked = {}
 

@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.companion import router, session, tasks
+from backend.companion import guide_find
 from companion_replay import Replay
 
 GOAL = "walk me through switching to dark mode"
@@ -124,7 +125,9 @@ def test_an_aside_is_an_entry_on_the_walkthroughs_task(replay):
     assert session.STATE.tasks.active is rec and rec.state == "active"
 
 
-def test_a_finished_walkthrough_leaves_its_summary(replay):
+def test_a_finished_walkthrough_leaves_its_summary(replay, monkeypatch):
+    # The model, not the plan-step name match (phase 6 b), answers the next turn here.
+    monkeypatch.setattr(guide_find, "PLAN_STEP_MATCH", False)
     snap = replay.fixture("system-settings")
     rec = _walkthrough(replay, snap)
     replay.run(snap, None, 'say("That was the last step.")\ndone()', continue_guide=True)

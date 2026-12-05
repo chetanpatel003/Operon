@@ -108,7 +108,9 @@ Every companion turn writes one JSON line to
 the macOS app the data dir is `~/Library/Application Support/com.oculiz.app`).
 It records: request id, `path` (today's branch: query, look, guide,
 guide_continue, guide_aside, skill, present, model_switch, bye, shortcut:open_site, shortcut:undo,
-teach, ask, do_it, look_now, screen_action), `profile` (guide, query, look or none), `router` (stage 1: the
+teach, ask, do_it, look_now, screen_action), `profile` (guide, query, look or none), `find_path` (Guide turns: how the
+step's target was found: fingerprint or name with no model call, or model;
+phase 6 b, `guide_find.py`), `router` (stage 1: the
 profile, capture and the rule from `backend/companion/router_rules.py` that
 chose them; `stage2` when the model's need_screen asked for a look; `routed`
 when a "yes" to "Stop that and … instead?" (`ask:new_task`) started a new request;
