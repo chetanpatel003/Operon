@@ -278,3 +278,146 @@ class TaskRecord:
         t.state = d.get("state", "active") if d.get("state") in STATES else "active"
         t.end_reason = d.get("end_reason", "")
         return t
+
+
+# =============================================================== lifetime
+IDLE_EXPIRE_S = 15 * 60   # a task nobody touched for this long expires
+RECENT_MAX = 3            # one-line summaries of the last finished tasks
+GOAL_IN_SUMMARY = 80
+_LEADS = {"guide": "Guide", "look": "Look", "query": "Query", "shortcut": "Shortcut"}
+
+
+def summary(t: TaskRecord) -> str:
+    """One line from the record, without a model call:
+    Guide: "switch to dark mode" in System Settings, 4/4 steps (done)"""
+    goal = " ".join(t.goal.split())
+    if len(goal) > GOAL_IN_SUMMARY:
+        goal = goal[:GOAL_IN_SUMMARY - 1].rstrip() + "…"
+    out = f'{_LEADS.get(t.lead, t.lead.title() or "Task")}: "{goal}"'
+    if t.app:
+        out += f" in {t.app}"
+    real = [s for s in t._steps if s.text]
+    if real:
+        out += f", {sum(1 for s in real if s.status == 'done')}/{len(real)} steps"
+    state = t.state if t.end_reason in ("", t.state) else f"{t.state}: {t.end_reason.replace('_', ' ')}"
+    return f"{out} ({state})"
+
+
+@dataclass(frozen=True)
+class Pending:
+    """A question Oculiz asked that the next turn may answer ("Do you mean
+    your screen?", "Stop that and … instead?", "Want me to walk you through
+    it?"): the words it was about, when, and the task it belongs to."""
+    text: str
+    at: float
+    task_id: str | None = None
+
+
+class Store:
+    """The one active task, the pending questions and the last 3 summaries.
+    `clock` is time.time (tests pass a fake one). `events` collects
+    started / step / ended for the next turn's trace (no user text)."""
+
+    def __init__(self, clock=None) -> None:
+        self.clock = clock or (lambda: time.time())
+        self.active: TaskRecord | None = None
+        self.recent: list[str] = []
+        self.pending: dict[str, Pending] = {}
+        self.events: list[dict] = []
+        self.on_change = None  # called after every change (step e: the debounced save)
+
+    def _changed(self) -> None:
+        if self.on_change is not None:
+            try:
+                self.on_change()
+            except Exception:
+                pass
+
+    def _event(self, event: str, t: TaskRecord, **kw) -> None:
+        self.events.append({"event": event, "task_id": t.id, "lead": t.lead, **kw})
+
+    # -- lifetime ----------------------------------------------------------
+    def start(self, goal: str, lead: str, app: str = "") -> TaskRecord:
+        """A new task; whatever was active is cancelled (replaced)."""
+        t = TaskRecord(goal, lead, app=app, now=self.clock())
+        self.adopt(t)
+        return t
+
+    def oneshot(self, goal: str, lead: str, app: str = "") -> TaskRecord:
+        """A task that is over as soon as it starts (open_site): it never
+        replaces the active task, and leaves its summary."""
+        t = TaskRecord(goal, lead, app=app, now=self.clock())
+        self._event("started", t)
+        self.end(t, "done")
+        return t
+
+    def adopt(self, t: TaskRecord) -> TaskRecord:
+        """Make `t` the active task (a walkthrough built with its own record)."""
+        if self.active is t:
+            return t
+        if self.active is not None:
+            self.end(self.active, "cancelled", "replaced")
+        self.active = t
+        t.touch(self.clock())
+        self._event("started", t)
+        self._changed()
+        return t
+
+    def end(self, t: TaskRecord, state: str, reason: str = "") -> str | None:
+        """End `t` (done, cancelled, expired) and keep its summary. A
+        cancelled or expired task's pending questions go with it."""
+        if t.state != "active":
+            return None
+        t.end(state, reason, now=self.clock())
+        line = summary(t)
+        self.recent = [*self.recent, line][-RECENT_MAX:]
+        if self.active is t:
+            self.active = None
+        if state != "done":
+            self.pending = {k: p for k, p in self.pending.items() if p.task_id != t.id}
+        self._event("ended", t, state=t.state, reason=t.end_reason)
+        self._changed()
+        return line
+
+    def touch(self, t: TaskRecord | None = None) -> None:
+        t = t or self.active
+        if t is not None:
+            t.touch(self.clock())
+            self._changed()
+
+    def step_changed(self, t: TaskRecord) -> None:
+        self._event("step", t, n=t.current, total=len(t._steps))
+        self._changed()
+
+    def tick(self) -> bool:
+        """At the start of a turn: the active task expires after 15 minutes
+        idle. True when it did."""
+        t = self.active
+        if t is not None and self.clock() - t.active_at > IDLE_EXPIRE_S:
+            self.end(t, "expired", "idle")
+            return True
+        return False
+
+    # -- pending questions -------------------------------------------------
+    def ask(self, kind: str, text: str) -> None:
+        self.pending[kind] = Pending(text, self.clock(), self.active.id if self.active else None)
+        self._changed()
+
+    def take(self, kind: str, max_age_s: float | None = None) -> str:
+        """The pending question's words, used up (one turn only); "" when
+        there is none, or it is older than max_age_s."""
+        p = self.pending.pop(kind, None)
+        if p is None:
+            return ""
+        self._changed()
+        if max_age_s is not None and self.clock() - p.at >= max_age_s:
+            return ""
+        return p.text
+
+    def peek(self, kind: str) -> Pending | None:
+        return self.pending.get(kind)
+
+    def drain_events(self) -> list[dict]:
+        out, self.events = self.events, []
+        return out
+

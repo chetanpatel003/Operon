@@ -51,6 +51,7 @@ class Task:
     facts: list[str] = field(default_factory=list)    # time, OS, connected apps
     hints: list[str] = field(default_factory=list)    # per-turn instructions (GUIDE_HINT, ROUTE_HINT)
     entries: list[tuple[str, str]] = field(default_factory=list)  # (source, text), most important first
+    recent: list[str] = field(default_factory=list)   # one-line summaries of the last finished tasks, oldest first
 
 
 @dataclass
@@ -110,6 +111,7 @@ class _Parts:
         self.facts = list(task.facts)
         self.hints = list(task.hints)
         self.entries = list(task.entries)
+        self.recent = list(task.recent)
         self.turns = [{"role": m.get("role", "user"), "content": _text_only(m.get("content"))} for m in turns]
         self.screen = screen
         self.controls = list(screen.controls) if screen else []
@@ -120,7 +122,8 @@ class _Parts:
 
     # -- rendering --------------------------------------------------------
     def task_text(self) -> str:
-        blocks = ["\n".join(self.facts), "\n".join(self.task.guide), "\n".join(self.hints),
+        recent = ("Recent tasks (oldest first):\n" + "\n".join(f"- {r}" for r in self.recent)) if self.recent else ""
+        blocks = ["\n".join(self.facts), recent, "\n".join(self.task.guide), "\n".join(self.hints),
                   "\n\n".join(t for _, t in self.entries)]
         return "\n\n".join(b for b in blocks if b)
 
@@ -193,7 +196,7 @@ class _Parts:
 
         if size() <= cap:
             return False
-        for pool in (self.entries, self.hints, self.facts):  # the goal and the walkthrough stay
+        for pool in (self.entries, self.recent, self.hints, self.facts):  # the goal and the walkthrough stay
             while pool and size() > cap:
                 pool.pop()
         self.trimmed.append("task")
@@ -213,7 +216,7 @@ def build(profile: Profile, *, task: Task, ask: str, turns: list[dict] | None = 
     """
     if helper:
         turns, screen = [], None
-        task = Task(goal=task.goal, entries=list(task.entries))
+        task = Task(goal=task.goal, entries=list(task.entries), recent=list(task.recent))
     if not profile.looks_at_screen:
         screen = None  # Query never gets a screenshot or controls
     p = _Parts(profile, system if system is not None else profile.instructions, task, turns or [], screen,

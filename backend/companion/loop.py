@@ -76,6 +76,7 @@ class Turn:
     guiding_after: bool = False
     look_now: bool = False
     handed_off: bool = False  # F24: this answer handed the step to the user; the rest of it is dropped
+    task: Any = None          # tasks.TaskRecord this turn belongs to (phase 3), or None
 
 
 @dataclass
@@ -444,7 +445,8 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         guide=prompt.guide_lines(
             {"task": guide.task, "steps": guide.steps, "plan": guide.plan, "current": guide.current} if guide else None,
             turn.clicked if guide else None, user_text if aside else "") if shot is not None else [],
-        facts=prompt.facts_lines(screen_shared=shot is not None), hints=hints, entries=entries)
+        facts=prompt.facts_lines(screen_shared=shot is not None), hints=hints, entries=entries,
+        recent=list(st.tasks.recent))
     screen_ctx = None
     prep = turn.prep
     if shot is not None:
@@ -579,6 +581,9 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
     ])
     st.history = st.history[-HISTORY_TURNS * 2:]
     st.last_turn_at = time.time()
+    rec = turn.task
+    if rec is not None and rec.state == "active" and not (st.guide is not None and st.guide.rec is rec):
+        st.tasks.end(rec, "done", "answered")  # a Query or Look answer (or a guide turn that only answered) is done
     if turn.tool != "skill":
         brain.note_ok(turn.tool, turn.model)
     host.log(f"turn {turn.turn_id} via {turn.tool}:{turn.model} timings(ms)={_json(turn.timings)} lines={len(turn.spoken)}")
@@ -655,14 +660,17 @@ class Output:
         finish, and its Done / Stop just close it. Nothing is left to click."""
         t = self.turn
         label = g.plan[n - 1] if 0 < n <= len(g.plan) else "Do this step"
-        self.host.state.guide = None
+        self.host.state.end_guide("done", "handed_off")
         t.guiding_after = False
         t.handed_off = True
         t.emit({"type": "wait_user", "label": label, "handoff": True})
 
     def _guide(self):
         st, guide, t = self.host.state, self.guide, self.turn
-        return st.guide or self.host.Guide(task=guide.task if guide else (t.user_text or "the task"))
+        if st.guide is not None:
+            return st.guide
+        rec = t.task if t.task is not None and t.task.state == "active" and t.task.lead == "guide" else None
+        return self.host.Guide(task=guide.task if guide else (t.user_text or "the task"), rec=rec)
 
     async def handle(self, cmd: script.Command) -> None:
         t, host, st = self.turn, self.host, self.host.state
@@ -777,7 +785,7 @@ class Output:
             tr.step("next", cmd.args, "ignored:after_target" if self.got_target else "shown")
         elif cmd.cmd == "done":
             finished = st.guide
-            st.guide = None
+            st.end_guide("done", "skill_done" if finished is not None and finished.skill else "guide_done")
             t.guiding_after = False
             emit({"type": "guide_done"})
             tr.step("done", cmd.args, "guide_done")

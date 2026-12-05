@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 
 from .. import paths
 from .. import apps
-from . import brain, intent, platform, profiles, router, router_fallback, script, snapshot, speech, trace
+from . import brain, intent, platform, profiles, router, router_fallback, script, snapshot, speech, tasks, trace
 from . import loop as agent_loop
 from .platform import fingerprint, shared
 from .platform.base import Monitor, Shot, monitor_at, scaled_size
@@ -74,6 +74,11 @@ class Guide:
     # What an AI walkthrough pointed at, so a finished one can be kept as a skill.
     trail: list = field(default_factory=list)
     touched_at: float = field(default_factory=time.time)  # last click / Done / Do it for me (F26)
+    rec: tasks.TaskRecord | None = None  # the walkthrough's task (phase 3); made here when not given
+
+    def __post_init__(self) -> None:
+        if self.rec is None:
+            self.rec = tasks.TaskRecord(self.task, "guide")
 
 
 @dataclass
@@ -93,7 +98,9 @@ class CompanionState:
         self.history: list[dict] = []
         self.last_turn_at = 0.0
         self.last_look_at = 0.0  # when a turn last took a screenshot
-        self.guide: Guide | None = None
+        # The shared task context (phase 3): the active task, pending questions, the last 3 summaries.
+        self.tasks = tasks.Store()
+        self._guide: Guide | None = None
         self.prepared: Prepared | None = None
         self.speaker: speech.LineSpeaker | None = None
         self.cancel = threading.Event()
@@ -120,10 +127,39 @@ class CompanionState:
         # The last finished AI walkthrough ({task, steps}), offered as a skill.
         self.last_trail: dict | None = None
 
+    # The walkthrough under way. Setting one makes its task the active task;
+    # replacing or clearing it without end_guide() cancels its task ("replaced").
+    @property
+    def guide(self) -> Guide | None:
+        return self._guide
+
+    @guide.setter
+    def guide(self, g: Guide | None) -> None:
+        old = self._guide
+        self._guide = g
+        if old is not None and old is not g and old.rec is not None and (g is None or g.rec is not old.rec):
+            self.tasks.end(old.rec, "cancelled", "replaced")
+        if g is not None:
+            self.tasks.adopt(g.rec)
+
+    def end_guide(self, state: str, reason: str) -> None:
+        """End the walkthrough and its task: done, cancelled or expired, and why."""
+        g, self._guide = self._guide, None
+        if g is not None and g.rec is not None:
+            if g.app and not g.rec.app:
+                g.rec.app = apps.name(g.app) or g.app
+            self.tasks.end(g.rec, state, reason)
+
     def reset_if_idle(self) -> None:
+        """At the start of a turn: a task left alone for 15 minutes expires
+        (tasks.IDLE_EXPIRE_S), and so do the recent turns (as before)."""
+        self.tasks.tick()
+        if self._guide is not None and self._guide.rec.state != "active":
+            self._guide = None  # its task just expired
         if time.time() - self.last_turn_at > HISTORY_IDLE_RESET_S:
             self.history.clear()
-            self.guide = None
+            if self._guide is not None:
+                self.end_guide("expired", "idle")
 
     def stop(self) -> None:
         self.cancel.set()
@@ -538,6 +574,7 @@ async def handle(inp: TurnInput):
                 turn.speaker.stop()
             try:
                 outcome = "cancelled" if cancel.is_set() else (tinfo["outcome"] or "answered")
+                _settle_task(turn, outcome)
                 tr.finish(outcome, timings=timings, meter=turn.meter, prompt_chars=tinfo["prompt_chars"],
                           output_chars=tinfo["output_chars"], called_model=tinfo["called"],
                           error=tinfo["error"], saw_screen=tinfo["saw"], dropped=tinfo["dropped"])
@@ -558,6 +595,18 @@ async def handle(inp: TurnInput):
         if not task.done():
             STATE.stop()
             task.cancel()
+
+
+def _settle_task(turn: "agent_loop.Turn", outcome: str) -> None:
+    """A turn that ended without an answer leaves no task hanging: an error
+    or Stop cancels it. A walkthrough's task lives on with the walkthrough;
+    one sent to look first (look_now) is picked up by the next turn."""
+    rec = turn.task
+    if rec is None or rec.state != "active" or outcome in ("answered", "look_now", "unconfirmed"):
+        return
+    if STATE.guide is not None and STATE.guide.rec is rec:
+        return
+    STATE.tasks.end(rec, "cancelled", "stopped" if outcome == "cancelled" else outcome)
 
 
 async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
@@ -612,7 +661,8 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
                           guide_goal=STATE.guide.task if STATE.guide is not None else "",
                           pending_new_task=pending_task, pending_guide=pending_guide,
                           has_history=bool(STATE.history),
-                          since_look_s=time.time() - STATE.last_look_at)
+                          since_look_s=time.time() - STATE.last_look_at,
+                          recent_tasks=tuple(STATE.tasks.recent))
     route = router.route(req)
     fallback = None
     kind = router.wants_fallback(req, route)
@@ -624,6 +674,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
                    capture_rule=route.capture_rule, routed=route.routed, fallback=fallback)
     if route.ends_guide:
         _end_guide(turn, "new_task")  # "yes": the new request replaces the walkthrough
+    turn.task = _bind_task(turn, inp, route, sg)
     turn.user_text, turn.sg = route.text, sg
     turn.see, turn.skill_step = route.capture, skill_step
     if route.ask:
@@ -648,9 +699,43 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
 
 def _end_guide(turn: "agent_loop.Turn", why: str) -> None:
     """End the walkthrough under way (F26): idle, or replaced by a new task."""
-    STATE.guide = None
+    STATE.end_guide("cancelled" if why == "new_task" else "expired", why if why == "new_task" else "guide_idle")
     turn.emit({"type": "guide_end", "reason": why})
     log(f"turn {turn.turn_id}: walkthrough ended ({why})")
+
+
+def _bind_task(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.TaskRecord | None:
+    """The task this turn belongs to (phase 3). A walkthrough's own turns
+    (clicks, Done, asides) join its task; a question Oculiz asks back joins
+    nothing new; anything else starts a task, with the router's lead."""
+    store = STATE.tasks
+    if turn.present:
+        return None  # Present mode keeps its own Library, outside the companion's tasks
+    if sg is not None:
+        store.adopt(sg.rec)
+        store.touch(sg.rec)
+        return sg.rec
+    g = STATE.guide
+    if inp.continue_guide:
+        if g is not None:
+            store.touch(g.rec)
+            return g.rec
+        return None
+    if route.ask:
+        return None  # the pending question remembers the task it belongs to
+    if g is not None and not g.skill and route.text:
+        # An aside during the walkthrough: answered, and kept as a note on its task
+        # ("no" to "Stop that and … instead?" is an answer, not an aside).
+        if route.rule != "ask:new_task:no":
+            g.rec.add(tasks.Entry("note", route.text, "user", "guide"))
+        store.touch(g.rec)
+        return g.rec
+    a = store.active
+    if a is not None and a.lead in ("query", "look") and a.goal == route.text:
+        a.lead = route.profile  # the same question again (asked to look first): the same task
+        store.touch(a)
+        return a
+    return store.start(route.text, route.profile)
 
 
 def _router_request(inp: TurnInput, text: str, skill_start: dict | None, **kw) -> router.Request:
@@ -742,6 +827,8 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
         name, url = sc.value
         tr.set_path("shortcut:open_site")
         tr.router(stage=1, profile="none", capture=False, rule="shortcut:open_site")
+        # A one-turn task, ended at once, so "open that again" has something to refer to.
+        turn.task = STATE.tasks.oneshot(user_text, "shortcut", app=name)
         await act_mod.act(turn, HOST, act_mod.Action("open_url", {"url": url}))
         await _say_once(turn, "shortcut:open_site", f"Opening {name}.", 30)
         return None
