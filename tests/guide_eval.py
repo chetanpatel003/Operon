@@ -377,6 +377,10 @@ class Sim:
                 yield chunk
             who = (meter or {}).get("answered_by") or model
             calls.append({"answered_by": f"{tool}:{who}"})
+            if self.model and who != self.model:
+                # The server answered with another model (e.g. Llama when its Gemini key isn't
+                # working): the run measures one model, so stop and report.
+                self.off_provider = f"{tool}:{who} answered (asked for {self.model})"
             if self.record and isinstance(prompt, str):
                 self.saved.append(to_refs(text, prompt))
 

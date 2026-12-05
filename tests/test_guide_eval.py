@@ -334,6 +334,31 @@ def test_a_pinned_model_is_never_swapped_for_another_of_the_same_provider(monkey
     assert "gemini:gemini-flash-lite-latest" in runs[0].note
 
 
+def test_a_run_stops_when_the_server_answers_with_another_model(monkeypatch):
+    """Pinned to Oculiz AI's Gemini Flash-Lite, the worker answers with Llama (its Gemini key
+    isn't working): the call is recorded, and the run stops there."""
+    from backend.companion import brain
+
+    tried = []
+
+    async def resolve(choice="auto"):
+        return "oculiz_ai", "gemini-flash-lite"
+
+    async def stream(tool, model, system, messages, image_b64, meter=None):
+        tried.append(model)
+        if meter is not None:
+            meter.update(answered_by="llama-4-scout")
+        yield 'say("hi")\n'
+
+    monkeypatch.setattr(brain, "resolve", resolve)
+    monkeypatch.setattr(brain, "stream", stream)
+    runs = ge.run_tasks("live", tasks=load_tasks()[:3], only="oculiz_ai", model="gemini-flash-lite")
+    assert tried == ["gemini-flash-lite"]
+    assert runs[0].status == "provider_unavailable" and "oculiz_ai:llama-4-scout answered" in runs[0].note
+    assert runs[0].answered_by == ["oculiz_ai:llama-4-scout"]
+    assert [r.note for r in runs[1:]] == ["not run: oculiz_ai unavailable"] * 2
+
+
 def test_a_target_drawn_with_done_is_still_clicked(monkeypatch, tmp_path):
     """The last step's target and done() in one reply: the target stays drawn and the user clicks it."""
     text, refs = _target("button", "Red", n=2)
