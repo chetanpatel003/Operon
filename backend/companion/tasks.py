@@ -435,3 +435,29 @@ class Store:
         out, self.events = self.events, []
         return out
 
+
+
+# =============================================================== slices
+@dataclass(frozen=True)
+class Needs:
+    """Which entries a profile is given (by kind and by source). Step
+    entries are left out by default: the walkthrough's plan already says
+    where it stands."""
+    kinds: frozenset = frozenset({"finding", "file", "note", "approval"})
+    sources: frozenset = frozenset(SOURCES)
+
+
+@dataclass(frozen=True)
+class Slice:
+    """What a profile (or a helper) is given of a task: never the whole record."""
+    goal: str
+    step: str                 # "Step 2 of 4: Click Appearance", or ""
+    entries: tuple[Entry, ...]
+
+
+def slice(t: TaskRecord, needs: Needs) -> Slice:  # noqa: A001 (the design's name for it)
+    """The goal, the current step and only the entries `needs` asks for."""
+    step = ""
+    if t._current and t._current <= len(t._steps):
+        step = f"Step {t._current} of {len(t._steps)}: {t._steps[t._current - 1].text}"
+    return Slice(t.goal, step, tuple(e for e in t._entries if e.kind in needs.kinds and e.source in needs.sources))

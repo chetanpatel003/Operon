@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import act as act_mod
-from . import brain, context, context_windows, intent, profiles, prompt, script, snapshot, speech
+from . import brain, context, context_windows, intent, profiles, prompt, script, snapshot, speech, tasks
 from .platform import fingerprint
 from .platform.shared import iou
 from .profiles import Profile
@@ -440,8 +440,12 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         pass
     ask = user_text if user_text else "(continue)"
     turn.tinfo["ask"] = ask
+    # The task's slice: the goal, its step, and only the entries this profile needs (phase 3).
+    sl = tasks.slice(turn.task, prof.needs) if turn.task is not None else None
+    if sl is not None:
+        entries += [(e.source, e.text) for e in sl.entries if e.text != user_text]  # not the words just said
     task_ctx = context.Task(
-        goal=guide.task if guide else ask,
+        goal=sl.goal if sl is not None else (guide.task if guide else ask), step=sl.step if sl is not None else "",
         guide=prompt.guide_lines(
             {"task": guide.task, "steps": guide.steps, "plan": guide.plan, "current": guide.current} if guide else None,
             turn.clicked if guide else None, user_text if aside else "") if shot is not None else [],

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import context_windows, prompt
+from . import context_windows, prompt, tasks
 
 # Script commands, grouped. Output streams to the overlay; actions are tool calls.
 SPEECH = frozenset({"say", "next", "title", "card"})
@@ -59,6 +59,7 @@ class Profile:
     model: str  # "light" | "premium"
     data: DataPolicy
     caps: Caps
+    needs: tasks.Needs = tasks.Needs()  # which task entries it is given (by kind and source), phase 3
 
     @property
     def ceiling(self) -> int:
@@ -87,6 +88,7 @@ QUERY = Profile(
                            "active window title", "remembered facts"), to=_TO),
     # Ceiling 4,096 (Ollama's num_ctx 8192 / 2): these add up to 3,400, leaving room for the user's words.
     caps=Caps(system=600, task=700, turns=1800, screen=0, data=300),
+    needs=tasks.Needs(sources=frozenset(tasks.SOURCES) - {"screen"}),  # Query never sees the screen, nor what was read off it
 )
 
 LOOK = Profile(

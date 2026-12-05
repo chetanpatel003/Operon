@@ -3,9 +3,12 @@
 It assembles five sections, in this order:
 
     1. system      the profile's instructions (the system message)
-    2. task        the task slice: the goal, the walkthrough's plan and step,
-                   per-turn facts (time, OS, connected apps), hints, entries
-                   (remembered facts, a skill's context)
+    2. task        the task slice (tasks.slice): the goal, the walkthrough's
+                   plan and step, per-turn facts (time, OS, connected apps),
+                   the last tasks' summaries, hints, entries. The user's own
+                   entries (and remembered facts, a skill's context) are
+                   plain text; entries read from a screen, page or file, or
+                   reasoned by a model, are fenced as data with their source
     3. turns       recent turns: spoken text only, never screenshots
     4. screen      the screenshot (its image tokens, per model) and the
                    numbered CONTROLS list, the control under the pointer first
@@ -44,6 +47,12 @@ def tokens(text: str) -> int:
     return estimate_tokens(len(text or ""))
 
 
+# Entries that go in as plain text: the user's own words (and remembered
+# facts), and "skill", Oculiz's own instructions about a taught skill. Every
+# other source (screen, web, file, model) is fenced as data, its source shown.
+PLAIN_SOURCES = frozenset({"user", "skill"})
+
+
 @dataclass
 class Task:
     goal: str = ""                                    # in the user's words; always kept
@@ -51,6 +60,7 @@ class Task:
     facts: list[str] = field(default_factory=list)    # time, OS, connected apps
     hints: list[str] = field(default_factory=list)    # per-turn instructions (GUIDE_HINT, ROUTE_HINT)
     entries: list[tuple[str, str]] = field(default_factory=list)  # (source, text), most important first
+    step: str = ""                                    # the task's current step, when no walkthrough lines say it
     recent: list[str] = field(default_factory=list)   # one-line summaries of the last finished tasks, oldest first
 
 
@@ -123,8 +133,14 @@ class _Parts:
     # -- rendering --------------------------------------------------------
     def task_text(self) -> str:
         recent = ("Recent tasks (oldest first):\n" + "\n".join(f"- {r}" for r in self.recent)) if self.recent else ""
-        blocks = ["\n".join(self.facts), recent, "\n".join(self.task.guide), "\n".join(self.hints),
-                  "\n\n".join(t for _, t in self.entries)]
+        t = self.task
+        # The goal, unless the user just said it or the walkthrough's lines already do.
+        goal = f"Task: {t.goal}" if t.goal and t.goal != self.ask and not t.guide else ""
+        step = t.step if not t.guide else ""
+        plain = [x for s, x in self.entries if s in PLAIN_SOURCES]
+        fenced = [f"[{s}] {x}" for s, x in self.entries if s not in PLAIN_SOURCES]
+        blocks = ["\n".join(self.facts), goal, step, recent, "\n".join(t.guide), "\n".join(self.hints),
+                  "\n\n".join(plain), prompt.fence_data(fenced)]
         return "\n\n".join(b for b in blocks if b)
 
     def screen_text(self) -> str:
@@ -216,7 +232,7 @@ def build(profile: Profile, *, task: Task, ask: str, turns: list[dict] | None = 
     """
     if helper:
         turns, screen = [], None
-        task = Task(goal=task.goal, entries=list(task.entries), recent=list(task.recent))
+        task = Task(goal=task.goal, entries=list(task.entries), recent=list(task.recent), step=task.step)
     if not profile.looks_at_screen:
         screen = None  # Query never gets a screenshot or controls
     p = _Parts(profile, system if system is not None else profile.instructions, task, turns or [], screen,
