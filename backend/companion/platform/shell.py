@@ -1,0 +1,212 @@
+"""The Rust shell's socket, from the backend side (T2).
+
+The shell listens on a Unix socket (macOS: `shell.sock` in the app data
+folder, user-only) or a named pipe (Windows: `\\\\.\\pipe\\oculiz-shell-<user>`,
+ACL: the current user). The packaged app passes the address in
+OCULIZ_SHELL_SOCKET; from source it is derived the same way the shell does.
+
+Protocol (src-tauri/src/shell_socket.rs): one JSON object per line; the first
+line is `{"token": ...}` and anything with a wrong token is refused. Then
+`click`, `ping` and `watch` requests.
+
+input() is the synthetic-input path: the shell clicks (tagged
+OCULIZ_INJECTED). If the socket isn't there, nothing was sent and NoShell is
+raised, so the caller can fall back to the overlay (act.py). A click that
+reached the shell is never retried.
+
+Watch events carry no typed characters: only "key pressed" with its
+modifiers, click positions and focus changes. clean_event() keeps exactly
+those fields, whatever the shell sends, so nothing typed can reach the
+trace.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import socket
+import sys
+import threading
+from pathlib import Path
+from typing import Callable
+
+from .base import NoShell
+
+CONNECT_TIMEOUT_S = 1.0
+REPLY_TIMEOUT_S = 5.0
+MODS = ("ctrl", "shift", "alt", "cmd")
+EVENTS = ("key_pressed", "click", "focus_changed")
+
+
+def endpoint() -> str:
+    env = os.environ.get("OCULIZ_SHELL_SOCKET", "").strip()
+    if env:
+        return env
+    if sys.platform == "win32":
+        user = re.sub(r"[^A-Za-z0-9_-]", "", os.environ.get("USERNAME", "")) or "user"
+        return rf"\\.\pipe\oculiz-shell-{user}"
+    from ... import security
+
+    return str(security.app_data_dir() / "shell.sock")
+
+
+def clean_event(ev) -> dict | None:
+    """A watch event with only the fields that may leave the shell: never a
+    key code, a character or any text."""
+    if not isinstance(ev, dict):
+        return None
+    kind = ev.get("event")
+    if kind not in EVENTS:
+        return None
+    mods = [m for m in MODS if m in (ev.get("mods") or [])] if isinstance(ev.get("mods"), list) else []
+    try:
+        if kind == "key_pressed":
+            return {"kind": "key_pressed", "mods": mods}
+        if kind == "click":
+            return {"kind": "click", "x": int(ev["x"]), "y": int(ev["y"]), "button": int(ev.get("button") or 0), "mods": mods}
+        return {"kind": "focus_changed", "pid": int(ev.get("pid") or 0)}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+class _Conn:
+    """A line-based connection to the shell (Unix socket or named pipe)."""
+
+    def __init__(self, address: str, timeout: float) -> None:
+        self._buf = b""
+        if address.startswith("\\\\.\\pipe\\"):
+            try:
+                self._f = open(address, "r+b", buffering=0)
+            except OSError as e:
+                raise NoShell(str(e)) from e
+            self._sock = None
+        else:
+            if not hasattr(socket, "AF_UNIX") or not Path(address).exists():
+                raise NoShell("no shell socket")
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(timeout)
+            try:
+                s.connect(address)
+            except OSError as e:
+                s.close()
+                raise NoShell(str(e)) from e
+            self._sock, self._f = s, None
+
+    def settimeout(self, t: float | None) -> None:
+        if self._sock is not None:
+            self._sock.settimeout(t)
+
+    def send(self, obj: dict) -> None:
+        data = (json.dumps(obj) + "\n").encode()
+        if self._sock is not None:
+            self._sock.sendall(data)
+        else:
+            self._f.write(data)
+
+    def recv(self) -> dict | None:
+        while b"\n" not in self._buf:
+            chunk = self._sock.recv(4096) if self._sock is not None else self._f.read(4096)
+            if not chunk:
+                return None
+            self._buf += chunk
+        line, self._buf = self._buf.split(b"\n", 1)
+        try:
+            return json.loads(line)
+        except ValueError:
+            return {}
+
+    def close(self) -> None:
+        try:
+            (self._sock or self._f).close()
+        except Exception:
+            pass
+
+
+class ShellClient:
+    def __init__(self, address: str | None = None, token: str | None = None) -> None:
+        from ... import security
+
+        self.address = address or endpoint()
+        self.token = token if token is not None else security.token()
+        self._ids = 0
+        self._lock = threading.Lock()
+
+    def _open(self) -> _Conn:
+        """Connected and past the hello; NoShell if the shell isn't there or refused us."""
+        c = _Conn(self.address, CONNECT_TIMEOUT_S)
+        try:
+            c.settimeout(REPLY_TIMEOUT_S)
+            c.send({"token": self.token})
+            hello = c.recv()
+        except OSError as e:
+            c.close()
+            raise NoShell(str(e)) from e
+        if not hello or not hello.get("ok"):
+            c.close()
+            raise NoShell("the shell refused the token")
+        return c
+
+    def request(self, op: str, **args) -> dict:
+        """One request on its own connection. NoShell if nothing was sent."""
+        c = self._open()
+        with self._lock:
+            self._ids += 1
+            rid = self._ids
+        try:
+            try:
+                c.send({"id": rid, "op": op, **args})
+            except OSError as e:
+                raise NoShell(str(e)) from e
+            try:
+                return c.recv() or {"ok": False, "error": "closed"}
+            except OSError:
+                return {"ok": False, "error": "no reply"}  # sent: never retried
+        finally:
+            c.close()
+
+    def available(self) -> bool:
+        try:
+            return bool(self.request("ping").get("ok"))
+        except NoShell:
+            return False
+
+    def input(self, kind: str, **args) -> bool:
+        if kind != "click":
+            return False
+        return bool(self.request("click", x=float(args["x"]), y=float(args["y"])).get("ok"))
+
+    def watch(self, callback: Callable[[dict], None]) -> Callable[[], None]:
+        """Key pressed, clicks and focus changes, cleaned, until stopped. NoShell if not there."""
+        c = self._open()
+        c.send({"id": 0, "op": "watch"})
+        c.settimeout(REPLY_TIMEOUT_S)
+        ack = c.recv()
+        if not ack or not ack.get("ok"):
+            c.close()
+            raise NoShell("watch refused")
+        c.settimeout(None)
+        stopped = threading.Event()
+
+        def run() -> None:
+            while not stopped.is_set():
+                try:
+                    ev = c.recv()
+                except OSError:
+                    break
+                if ev is None:
+                    break
+                clean = clean_event(ev)
+                if clean and not stopped.is_set():
+                    try:
+                        callback(clean)
+                    except Exception:
+                        pass
+
+        threading.Thread(target=run, name="oculiz-shell-watch", daemon=True).start()
+
+        def stop() -> None:
+            stopped.set()
+            c.close()
+
+        return stop

@@ -357,6 +357,30 @@ fn on_event(etype: u32, event: CGEventRef) -> bool {
             return false; // our own click or Cmd+V
         }
     }
+    if crate::shell_socket::watching() {
+        // T2: what the user did, for the backend's watch(): never which key.
+        let flags = unsafe { CGEventGetFlags(event) };
+        let (ctrl, shift, alt, cmd) =
+            (flags & FLAG_CONTROL != 0, flags & FLAG_SHIFT != 0, flags & FLAG_OPTION != 0, flags & FLAG_COMMAND != 0);
+        match etype {
+            kCGEventLeftMouseDown | kCGEventRightMouseDown | kCGEventOtherMouseDown => {
+                let p = unsafe { CGEventGetLocation(event) };
+                let b = match etype {
+                    kCGEventLeftMouseDown => 0,
+                    kCGEventRightMouseDown => 2,
+                    _ => 1,
+                };
+                crate::shell_socket::publish(crate::shell_socket::click_event(
+                    p.x.round() as i32, p.y.round() as i32, b, ctrl, shift, alt, cmd));
+            }
+            kCGEventKeyDown => {
+                if unsafe { CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat) } == 0 {
+                    crate::shell_socket::publish(crate::shell_socket::key_event(ctrl, shift, alt, cmd));
+                }
+            }
+            _ => {}
+        }
+    }
     match etype {
         kCGEventLeftMouseDown | kCGEventRightMouseDown | kCGEventOtherMouseDown => {
             if want_mouse() {
@@ -677,6 +701,11 @@ fn frontmost_pid() -> i32 {
             pid
         }
     }
+}
+
+/// The app in front, for the shell socket's focus_changed events (T2).
+pub fn front_pid() -> i64 {
+    frontmost_pid() as i64
 }
 
 fn activate_pid(pid: i32) {

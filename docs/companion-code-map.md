@@ -257,9 +257,11 @@ it (tests). Backends are imported lazily.
 | `watch.py` | `Poller`: window opened, focus changed, value changed, by polling. |
 | `diag.py` | Read-only accessibility dump of one app's window (F11). |
 
-Full screen and displays (step d): `base.is_full_screen` / `mark_menu_bar_hidden` mark menu-bar items `hidden` when the front window covers its whole display (F17; Guide's prompt says to reveal the menu bar or take a visible route). `MacPlatform.other_spaces` lists windows on other Spaces. `session._follow_guided` / `pick_display`: on a guide_continue turn the look moves to the display holding the guided app's window (`Guide.app`; trace step `follow` `moved`), or says it opened on another desktop (`other_space`) (F18). The recorder keeps every display and window (`all_windows`, `off_screen`).
 | `fake.py` | `FakePlatform`: serves a recorded snapshot, with a `scale` to simulate 2x / 1.5x displays. |
 | `fingerprint.py` | `tag_paths`, `fingerprint`, `score`, `best`, `find` (C2): a control found again by role, name and path, never by its box. `session._raw_controls` tags each control's path; `loop._target_fingerprint` keeps the target's on `Guide.target_fp`; `loop.do_it_for_me` finds it on a fresh snapshot. |
+| `shell.py` | `ShellClient` (step f, T2): the Rust shell's socket (`src-tauri/src/shell_socket.rs`): a Unix socket (`shell.sock` in the app data folder, 0600) or a named pipe (current user only). Token hello first; `input("click")` (the shell clicks, tagged `OCULIZ_INJECTED`; `NoShell` when the socket isn't there, and `act._click` falls back to the overlay; trace step `path` socket/overlay); `watch` (key pressed with modifiers only, clicks, focus); `clean_event` keeps only those fields. `MacPlatform`/`WinPlatform.watch` take input and focus from it and the rest from `Poller`. |
+
+Full screen and displays (step d): `base.is_full_screen` / `mark_menu_bar_hidden` mark menu-bar items `hidden` when the front window covers its whole display (F17; Guide's prompt says to reveal the menu bar or take a visible route). `MacPlatform.other_spaces` lists windows on other Spaces. `session._follow_guided` / `pick_display`: on a guide_continue turn the look moves to the display holding the guided app's window (`Guide.app`; trace step `follow` `moved`), or says it opened on another desktop (`other_space`) (F18). The recorder keeps every display and window (`all_windows`, `off_screen`).
 
 `displays.Monitor` and `capture.Shot` / `scaled_size` are re-exports of
 `base`'s. Conformance suite: `tests/test_platform_conformance.py`.

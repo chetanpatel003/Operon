@@ -206,10 +206,12 @@ class Trace:
             self.rec["cooldowns"].append({k: info.get(k) for k in ("tool", "model", "seconds", "reason", "strikes")})
 
     def step(self, cmd: str, args: dict | None = None, result: str = "", control: dict | None = None,
-             line: str = "", tier: str = "") -> dict:
+             line: str = "", tier: str = "", path: str = "") -> dict:
         s: dict = {"cmd": cmd, "args": redact_args(cmd, args or {}), "result": result}
         if tier:
             s["tier"] = tier  # an action's permission tier (act.py)
+        if path:
+            s["path"] = path  # how synthetic input went: "socket" (the shell) or "overlay" (T2)
         if control is not None:
             s["control"] = {"id": control.get("id"), "role": control.get("kind") or control.get("role") or ""}
         self.rec["steps"].append(s)

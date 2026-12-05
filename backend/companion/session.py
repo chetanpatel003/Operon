@@ -850,6 +850,10 @@ class CompanionHost:
     def set_clipboard(self, text: str) -> bool:
         return _set_clipboard(text)
 
+    def input(self, kind: str, **args) -> bool:
+        """Synthetic input through the shell socket; NoShell when it isn't there (T2)."""
+        return platform.get().input(kind, **args)
+
     def open_url(self, url: str) -> None:
         platform.get().open_url(url)
 

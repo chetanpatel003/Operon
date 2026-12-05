@@ -38,3 +38,6 @@ def _with_token(self, *args, headers=None, **kwargs):
 
 
 TestClient.__init__ = _with_token
+
+# T2: no test ever reaches the real app's shell socket.
+os.environ["OCULIZ_SHELL_SOCKET"] = os.path.join(os.path.dirname(__file__), ".no-shell-socket-in-tests")

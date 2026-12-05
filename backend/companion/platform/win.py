@@ -9,6 +9,8 @@ converts to logical points inside, with each monitor's DPI scale.
 from __future__ import annotations
 
 from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of
+from .base import NoShell
+from .shell import ShellClient
 from .watch import Poller
 
 
@@ -95,7 +97,7 @@ class WinPlatform:
 
     def __init__(self, src=None) -> None:
         self.src = src or WinSource()
-        self.shell = None
+        self.shell = ShellClient() if src is None else None  # the Rust shell's pipe (T2)
 
     def displays(self) -> list[Monitor]:
         return self.src.monitors() or [Monitor(0, 0, 0, 1920, 1080, 1.0, True)]
@@ -138,12 +140,30 @@ class WinPlatform:
     def input(self, kind: str, **args) -> bool:
         if kind == "clipboard":
             return bool(self.src.set_clipboard(str(args.get("text") or "")))
-        if self.shell is not None:
-            return self.shell.input(kind, **args)
-        return False
+        if self.shell is None:
+            raise NoShell("no shell socket")  # the overlay carries the click
+        return self.shell.input(kind, **args)  # NoShell if the socket isn't there
 
     def watch(self, kinds, callback, element: dict | None = None):
-        return Poller(self, kinds, callback, element).start()
+        """Key pressed, clicks and focus from the shell socket; window opened,
+        value changed (and focus, when there is no shell) by polling."""
+        kinds = set(kinds)
+        stops = []
+        from_shell = kinds & {"key_pressed", "click", "focus_changed"}
+        if from_shell and self.shell is not None:
+            try:
+                stops.append(self.shell.watch(lambda e: callback(e) if e["kind"] in from_shell else None))
+                kinds -= from_shell
+            except NoShell:
+                kinds -= {"key_pressed", "click"}  # only the shell sees input
+        if kinds:
+            stops.append(Poller(self, kinds, callback, element).start())
+
+        def stop() -> None:
+            for s in stops:
+                s()
+
+        return stop
 
     def capture(self, display: Monitor) -> Shot | None:
         return self.src.grab(display)

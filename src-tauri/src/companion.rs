@@ -590,6 +590,11 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: usize, lparam: isize)
         if !injected || (TEST_MODE.load(Ordering::Relaxed) && !ours) {
             let down = matches!(wparam, WM_KEYDOWN | WM_SYSKEYDOWN);
             let up = matches!(wparam, WM_KEYUP | WM_SYSKEYUP);
+            if down && !ours && ACTIVE.load(Ordering::Relaxed) && crate::shell_socket::watching() {
+                // T2: "a key was pressed" and the modifiers, never which key.
+                let (c, s, a, w) = held_mods();
+                crate::shell_socket::publish(crate::shell_socket::key_event(c, s, a, w));
+            }
             if (down || up) && on_key(info.vk_code, down) {
                 return 1;
             }
@@ -598,7 +603,40 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: usize, lparam: isize)
     CallNextHookEx(0, code, wparam, lparam)
 }
 
+/// Ctrl, Shift, Alt, Win held right now.
+fn held_mods() -> (bool, bool, bool, bool) {
+    let down = |vk: u32| unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 != 0;
+    (down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU), down(VK_LWIN) || down(0x5C))
+}
+
+/// The process of the window in front, for focus_changed events (T2).
+pub fn front_pid() -> i64 {
+    let mut pid = 0u32;
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd != 0 {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+        }
+    }
+    if pid == std::process::id() { 0 } else { pid as i64 }
+}
+
 unsafe extern "system" fn mouse_proc(code: i32, wparam: usize, lparam: isize) -> isize {
+    if code == 0 && ACTIVE.load(Ordering::Relaxed) && crate::shell_socket::watching() {
+        let info = &*(lparam as *const MsLlHookStruct);
+        if info.flags & LLMHF_INJECTED == 0 {
+            let b = match wparam {
+                WM_LBUTTONDOWN => Some(0),
+                WM_RBUTTONDOWN => Some(2),
+                WM_MBUTTONDOWN => Some(1),
+                _ => None,
+            };
+            if let Some(b) = b {
+                let (c, s, a, w) = held_mods();
+                crate::shell_socket::publish(crate::shell_socket::click_event(info.pt.x, info.pt.y, b, c, s, a, w));
+            }
+        }
+    }
     if code == 0 && want_mouse() {
         let info = &*(lparam as *const MsLlHookStruct);
         if info.flags & LLMHF_INJECTED == 0 || TEST_MODE.load(Ordering::Relaxed) {

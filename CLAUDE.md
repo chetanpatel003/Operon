@@ -45,6 +45,20 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
   with `#token=…`. A normal launch never writes the file. `token=` is
   scrubbed from every log. Tests use a fixed token (`tests/conftest.py`). A
   test server on another port needs `OCULIZ_PORT=<port>` and a token.
+- **Shell socket (T2).** The shell listens for the backend on a Unix socket
+  (macOS: `shell.sock` in the app's data folder, mode 0600) or a named pipe
+  (Windows: `\\.\pipe\oculiz-shell-<user>`, ACL: the current user only,
+  remote clients rejected), and needs the same token as the first line
+  (`src-tauri/src/shell_socket.rs`, `backend/companion/platform/shell.py`).
+  "Do it for me" clicks go over it; the overlay round trip is the fallback.
+  Watch events carry no typed characters: "key pressed" with its modifiers,
+  click positions and focus changes only. Rust tests: `cd src-tauri && cargo
+  test shell_socket`. **Windows check** (no test runs the shell on CI):
+  `oculiz-shell.log` in the app data folder logs the pipe's ACL at start
+  (`shell pipe … (ACL O:<your SID>D:P(A;;GA;;;<your SID>))`); Sysinternals
+  `accesschk -accepteula \\pipe\oculiz-shell-<user>` should list only your
+  account. Tests never reach the real socket (`OCULIZ_SHELL_SOCKET` in
+  `tests/conftest.py`).
 - Desktop app: `./build_mac.sh` (macOS `.app`/`.dmg` via `cargo tauri build`),
   `build_exe.ps1` (Windows installer).
 - Rust check only: `cd src-tauri && cargo check`.
@@ -87,7 +101,9 @@ command, redacted arguments, result). Each "Do it for me" records a `find`
 step with find()'s `score` and `threshold` (C2: the control is found again
 by fingerprint on a fresh snapshot). Each action step (copy, open_url,
 handoff, set_value, click) also carries its permission `tier` (read_only,
-reversible, irreversible; tags only until phase 4). The outcome is answered,
+reversible, irreversible; tags only until phase 4). A click step carries its
+`path`: `socket` (the shell clicked, over its socket) or `overlay` (the
+fallback round trip through `/api/companion/input_result`). The outcome is answered,
 error, cancelled, no_input, look_now or unconfirmed (a "Do it for me" click
 that wasn't confirmed: the turn stopped and asked). Cancelled turns still write their one line.
 

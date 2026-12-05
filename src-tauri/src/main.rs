@@ -22,6 +22,8 @@ mod companion;
 #[path = "companion_mac.rs"]
 mod companion;
 
+mod shell_socket;
+
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
 use std::sync::OnceLock;
@@ -105,6 +107,77 @@ fn read_token_file(data_dir: &std::path::Path) -> String {
     }
     log_line("  ERROR: OCULIZ_EXTERNAL_BACKEND=1 but no api-token file from the backend (start it with run.sh)");
     String::new()
+}
+
+/// Where the shell socket lives (T2): the backend gets it in OCULIZ_SHELL_SOCKET.
+fn shell_endpoint(data_dir: &std::path::Path) -> String {
+    #[cfg(windows)]
+    {
+        let _ = data_dir;
+        shell_socket::pipe_name()
+    }
+    #[cfg(not(windows))]
+    {
+        data_dir.join("shell.sock").to_string_lossy().to_string()
+    }
+}
+
+/// What the backend may ask the shell to do over the socket.
+fn shell_dispatch(op: &str, req: &serde_json::Value) -> bool {
+    match op {
+        "click" => {
+            let x = req.get("x").and_then(|v| v.as_f64());
+            let y = req.get("y").and_then(|v| v.as_f64());
+            let (Some(x), Some(y)) = (x, y) else { return false };
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                companion::click_at(x.round() as i32, y.round() as i32);
+                true
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                let _ = (x, y);
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Starts the shell socket, and the focus poll that feeds its watchers.
+fn start_shell_socket(endpoint: String, token: String) {
+    if token.is_empty() {
+        log_line("  shell socket not started: no token");
+        return;
+    }
+    #[cfg(windows)]
+    match shell_socket::listen(endpoint.clone(), token, shell_dispatch) {
+        Ok(sddl) => log_line(&format!("  shell pipe {} (ACL {})", endpoint, sddl)),
+        Err(e) => log_line(&format!("  ERROR: shell pipe {}: {}", endpoint, e)),
+    }
+    #[cfg(unix)]
+    match shell_socket::listen(std::path::PathBuf::from(&endpoint), token, shell_dispatch) {
+        Ok(()) => log_line(&format!("  shell socket {} (0600)", endpoint)),
+        Err(e) => log_line(&format!("  ERROR: shell socket {}: {}", endpoint, e)),
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    std::thread::spawn(|| {
+        let mut last = -1i64;
+        loop {
+            std::thread::sleep(Duration::from_millis(300));
+            if !shell_socket::watching() {
+                last = -1;
+                continue;
+            }
+            let pid = companion::front_pid();
+            if pid > 0 && pid != last {
+                if last >= 0 {
+                    shell_socket::publish(shell_socket::focus_event(pid));
+                }
+                last = pid;
+            }
+        }
+    });
 }
 
 /// The script every webview runs first: the token for token.js.
@@ -939,6 +1012,7 @@ fn main() {
                 let mut cmd = std::process::Command::new(&exe);
                 cmd.current_dir(exe.parent().unwrap_or(&resource_dir))
                     .env("OCULIZ_API_TOKEN", token)
+                    .env("OCULIZ_SHELL_SOCKET", shell_endpoint(&data_dir))
                     .env("OCULIZ_FRONTEND_DIR", frontend_dir.to_string_lossy().to_string())
                     .env("OCULIZ_DATA_DIR", data_dir.to_string_lossy().to_string())
                     .stdin(std::process::Stdio::null())
@@ -979,6 +1053,7 @@ fn main() {
                 let t = read_token_file(&data_dir);
                 let _ = API_TOKEN.set(t);
             }
+            start_shell_socket(shell_endpoint(&data_dir), API_TOKEN.get().cloned().unwrap_or_default());
 
             // Cache-busting nonce per launch. WebView2 aggressively caches
             // http responses (including the root index.html, which has no

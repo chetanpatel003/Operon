@@ -9,7 +9,7 @@ conformance suite checks the conversion at 1x, 2x and 1.5x.
 
 from __future__ import annotations
 
-from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of, scaled_size, to_device, to_logical
+from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of, scaled_size, to_device, to_logical, NoShell
 
 
 class FakePlatform:
@@ -22,7 +22,7 @@ class FakePlatform:
         self.captures = 0
         self.inputs: list[dict] = []
         self.performed: list[dict] = []
-        self.accept_input = False      # input() answers False (no shell) unless a test says so
+        self.accept_input = None       # None: no shell socket (NoShell); True/False: the shell's answer
         self.watchers: list = []
         self._calls: dict[str, int] = {}
         mons = snap.get("monitors") or [snap.get("monitor") or {"x": 0, "y": 0, "w": 1920, "h": 1080}]
@@ -90,8 +90,10 @@ class FakePlatform:
         return action == "set_value"
 
     def input(self, kind: str, **args) -> bool:
+        if self.accept_input is None and kind != "clipboard":
+            raise NoShell("fake: no shell")
         self.inputs.append({"kind": kind, **args})
-        return self.accept_input
+        return bool(self.accept_input)
 
     def watch(self, kinds, callback):
         entry = (set(kinds), callback)

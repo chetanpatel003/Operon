@@ -13,6 +13,8 @@ from __future__ import annotations
 import os
 
 from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of, is_full_screen, mark_menu_bar_hidden
+from .base import NoShell
+from .shell import ShellClient
 from .watch import Poller
 
 _POPUP_LAYERS = {3, 8, 19, 101, 102}
@@ -102,7 +104,8 @@ class MacPlatform:
 
     def __init__(self, src=None) -> None:
         self.src = src or MacSource()
-        self.shell = None  # the Rust shell's socket client (step f)
+        # The Rust shell's socket (T2); none for a recorded source (tests never reach a real socket).
+        self.shell = ShellClient() if src is None else None
 
     # -- displays -------------------------------------------------------------
     def displays(self) -> list[Monitor]:
@@ -172,12 +175,30 @@ class MacPlatform:
     def input(self, kind: str, **args) -> bool:
         if kind == "clipboard":
             return bool(self.src.set_clipboard(str(args.get("text") or "")))
-        if self.shell is not None:
-            return self.shell.input(kind, **args)
-        return False  # no shell socket: the overlay carries the click (step f)
+        if self.shell is None:
+            raise NoShell("no shell socket")  # the overlay carries the click
+        return self.shell.input(kind, **args)  # NoShell if the socket isn't there
 
     def watch(self, kinds, callback, element: dict | None = None):
-        return Poller(self, kinds, callback, element).start()
+        """Key pressed, clicks and focus from the shell socket; window opened,
+        value changed (and focus, when there is no shell) by polling."""
+        kinds = set(kinds)
+        stops = []
+        from_shell = kinds & {"key_pressed", "click", "focus_changed"}
+        if from_shell and self.shell is not None:
+            try:
+                stops.append(self.shell.watch(lambda e: callback(e) if e["kind"] in from_shell else None))
+                kinds -= from_shell
+            except NoShell:
+                kinds -= {"key_pressed", "click"}  # only the shell sees input
+        if kinds:
+            stops.append(Poller(self, kinds, callback, element).start())
+
+        def stop() -> None:
+            for s in stops:
+                s()
+
+        return stop
 
     def capture(self, display: Monitor) -> Shot | None:
         return self.src.grab(display)

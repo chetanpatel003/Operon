@@ -16,11 +16,13 @@ records its tier. The trust gate (phase 4) is where a tier will confirm or
 block; `gate()` is its place.
 
 A click is never done by the backend and never repeated automatically. act()
-asks the overlay for it with an "input" event on the turn's stream; the
+asks the Rust shell for it over the shell socket (T2, platform/shell.py),
+which clicks and answers. When the socket isn't there (nothing was sent), the
+overlay carries it instead: an "input" event on the turn's stream; the
 overlay runs the Tauri companion_click and reports the result to
-POST /api/companion/input_result. When that report says anything but "ok",
-or doesn't come in time, the result is not "ok" and the caller stops and
-asks the user.
+POST /api/companion/input_result. The trace records which path was used.
+When the answer is anything but "ok", or doesn't come in time, the result is
+not "ok" and the caller stops and asks the user.
 """
 
 from __future__ import annotations
@@ -146,14 +148,29 @@ async def act(turn, host, action: Action) -> Result:
         res = Result("ok" if ok else "failed")
         turn.tr.step("set_value", a, "typed" if ok else "failed", tier=tier)
     elif action.kind == "click":
-        res = await _click(turn, action)
-        turn.tr.step("click", {"x": action.args["x"], "y": action.args["y"]}, res.status, tier=tier)
+        res = await _click(turn, host, action)
+        turn.tr.step("click", {"x": action.args["x"], "y": action.args["y"]}, res.status, tier=tier,
+                     path=res.detail.get("path", ""))
     else:
         raise ValueError(action.kind)
     return res
 
 
-async def _click(turn, action: Action) -> Result:
+async def _click(turn, host, action: Action) -> Result:
+    """The shell clicks (socket); without the socket, the overlay. Once, never again."""
+    from .platform.base import NoShell
+
+    try:
+        ok = await asyncio.to_thread(host.input, "click", x=action.args["x"], y=action.args["y"])
+        return Result("ok" if ok else "failed", {"path": "socket"})
+    except NoShell:
+        pass  # nothing was sent: the overlay carries it
+    res = await _click_by_overlay(turn, action)
+    res.detail["path"] = "overlay"
+    return res
+
+
+async def _click_by_overlay(turn, action: Action) -> Result:
     """Ask the overlay to click, then wait for its report: once, never again."""
     iid, fut = INPUTS.open()
     try:

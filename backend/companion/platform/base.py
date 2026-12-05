@@ -129,6 +129,11 @@ def to_device(rect, scale: float, origin=(0, 0)) -> list[int]:
 EMPTY_WINDOW = {"title": "", "app": "", "process": "", "rect": None, "hwnd": 0}
 
 
+class NoShell(Exception):
+    """input(): the Rust shell's socket isn't there (or refused us), so nothing
+    was sent; the caller may use the overlay instead (T2)."""
+
+
 def _overlap(rect, area) -> float:
     x, y, w, h = rect
     ax, ay, aw, ah = area
@@ -262,7 +267,9 @@ class NoPlatform:
         return False
 
     def input(self, kind, **args) -> bool:
-        return False
+        if kind == "clipboard":
+            return False
+        raise NoShell("no platform")
 
     def watch(self, kinds, callback):
         return lambda: None
