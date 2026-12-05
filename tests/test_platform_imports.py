@@ -1,0 +1,50 @@
+"""The design's rule (docs/companion-architecture.md, section 8): profiles
+never call OS code; only the platform layer does. No profile, loop, router
+or session file imports an OS module, directly or as a name from one."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+COMPANION = Path(__file__).resolve().parent.parent / "backend" / "companion"
+CHECKED = ["session.py", "loop.py", "router.py", "router_rules.py", "profiles.py", "act.py", "context.py"]
+# Companion modules that are OS code (behind backend/companion/platform/), and OS libraries.
+OS_MODULES = {"ax", "uia", "macos", "displays", "capture", "winclip"}
+OS_LIBRARIES = {"ctypes", "Quartz", "AppKit", "ApplicationServices", "Foundation", "objc", "comtypes", "webbrowser",
+                "win32api", "win32gui", "pywinauto", "pyautogui", "mss"}
+
+
+def _imports(path: Path) -> list[str]:
+    found = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            if node.level and not mod:          # from . import a, b
+                found += [a.name for a in node.names]
+            elif node.level:                    # from .x import y
+                found.append(mod)
+            else:                               # from PIL import ImageGrab
+                found += [mod] + [f"{mod}.{a.name}" for a in node.names]
+    return found
+
+
+@pytest.mark.parametrize("name", CHECKED)
+def test_no_os_module_is_imported(name):
+    bad = []
+    for imp in _imports(COMPANION / name):
+        head = imp.split(".")[0]
+        if head in OS_MODULES or head in OS_LIBRARIES or imp == "PIL.ImageGrab":
+            bad.append(imp)
+    assert not bad, f"{name} imports OS code {bad}: go through backend.companion.platform"
+
+
+def test_the_check_catches_an_os_import(tmp_path):
+    f = tmp_path / "x.py"
+    f.write_text("from . import capture, brain\nfrom .uia import elements\nimport ctypes\nfrom PIL import ImageGrab\n")
+    imps = _imports(f)
+    assert {"capture", "uia", "ctypes", "PIL.ImageGrab"} <= set(imps)

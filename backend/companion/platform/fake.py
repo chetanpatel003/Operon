@@ -51,13 +51,14 @@ class FakePlatform:
         c = self.snap.get("cursor") or (0, 0)
         return int(c[0]), int(c[1])
 
-    def windows(self) -> Windows:
-        stack: list[dict] = []
-        for w in [*(self.snap.get("app_windows") or []), self.snap.get("under"), self.snap.get("window")]:
-            if w and w.get("hwnd") and w.get("rect") and w["hwnd"] not in [x["hwnd"] for x in stack]:
-                stack.append(self._win(w))
-        popups = [self._win(w) for w in self.snap.get("popup_windows") or []]
-        return Windows(front=self._win(self.snap.get("window")), stack=stack, popups=popups, displays=self.displays())
+    def windows(self, area=None, point=None) -> Windows:
+        """As recorded: `app_windows` and `popup_windows` were read for the
+        user's display, `under` at the cursor."""
+        stack = [self._win(w) for w in self.snap.get("app_windows") or []]
+        popups = [dict(self._win(w), popup=True) for w in self.snap.get("popup_windows") or []]
+        under = self.snap.get("under") if point is not None else None
+        return Windows(front=self._win(self.snap.get("window")), stack=stack, popups=popups, displays=self.displays(),
+                       under=self._win(under) if under else dict(EMPTY_WINDOW))
 
     def snapshot(self, window: dict, area, timeout: float = 0.9, keep_unnamed: bool = False) -> list[dict]:
         key = str((window or {}).get("hwnd") or 0)
@@ -102,6 +103,12 @@ class FakePlatform:
         for kinds, cb in list(self.watchers):
             if event.get("kind") in kinds:
                 cb(event)
+
+    def open_url(self, url: str) -> None:
+        self.inputs.append({"kind": "open_url", "url": url})
+
+    def warm_up(self) -> None:
+        pass
 
     def capture(self, display: Monitor) -> Shot | None:
         self.captures += 1

@@ -141,12 +141,15 @@ def _overlap(rect, area) -> float:
 class Windows:
     """What is open, front to back: `front` is the user's active window
     (never Oculiz's own type box or overlay), `stack` the app windows in
-    z-order, `popups` open menus, dropdowns and popovers. Each window carries
-    the index of the display it is on."""
+    z-order, `popups` open menus, dropdowns and popovers, `under` the window
+    under the point asked about. Asked for an area (a display), `stack` and
+    `popups` hold what is on it. Each window carries the index of the
+    display it is on."""
     front: dict
     stack: list[dict]
     popups: list[dict]
     displays: list[Monitor]
+    under: dict = field(default_factory=lambda: dict(EMPTY_WINDOW))  # the window under the point asked about
 
     def at(self, px: float, py: float) -> dict:
         """The app window under a point (big enough to be a real window)."""
@@ -193,7 +196,7 @@ class Platform(Protocol):
 
     def displays(self) -> list[Monitor]: ...
     def cursor(self) -> tuple[int, int]: ...
-    def windows(self) -> Windows: ...
+    def windows(self, area=None, point=None) -> Windows: ...
     def snapshot(self, window: dict, area, timeout: float = 0.9, keep_unnamed: bool = False) -> list[dict]: ...
     def element_at(self, px: float, py: float) -> dict | None: ...
     def perform(self, element: dict, action: str, value: str | None = None) -> bool: ...
@@ -202,6 +205,8 @@ class Platform(Protocol):
     def capture(self, display: Monitor) -> Shot | None: ...
     def health(self) -> dict: ...
     def os_name(self) -> str: ...
+    def open_url(self, url: str) -> None: ...
+    def warm_up(self) -> None: ...
 
 
 class NoPlatform:
@@ -215,7 +220,7 @@ class NoPlatform:
     def cursor(self) -> tuple[int, int]:
         return (0, 0)
 
-    def windows(self) -> Windows:
+    def windows(self, area=None, point=None) -> Windows:
         return Windows(dict(EMPTY_WINDOW), [], [], self.displays())
 
     def snapshot(self, window, area, timeout=0.9, keep_unnamed=False) -> list[dict]:
@@ -241,3 +246,11 @@ class NoPlatform:
 
     def os_name(self) -> str:
         return ""
+
+    def open_url(self, url: str) -> None:
+        import webbrowser
+
+        webbrowser.open(url)
+
+    def warm_up(self) -> None:
+        pass

@@ -10,7 +10,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from .. import settings as app_settings
-from . import brain, displays, session, speech, wake
+from .. import apps
+from . import brain, platform, session, speech, wake
 from .recorder import shared as shared_recorder
 
 router = APIRouter(prefix="/api/companion")
@@ -106,11 +107,10 @@ def permissions() -> dict:
     clicks, reading buttons) and Screen Recording (seeing the screen)."""
     import sys
 
-    if sys.platform != "darwin":
+    P = platform.get()
+    if P.name != "mac":
         return {"platform": sys.platform, "needed": False}
-    from . import macos
-
-    return {"platform": "darwin", "needed": True, **macos.permissions()}
+    return {"platform": "darwin", "needed": True, **P.health()}
 
 
 class PermissionPane(BaseModel):
@@ -119,21 +119,18 @@ class PermissionPane(BaseModel):
 
 @router.post("/permissions/open")
 def open_permission(body: PermissionPane) -> dict:
-    import sys
-
-    if sys.platform != "darwin":
-        return {"ok": False}
-    from . import macos
-
-    return {"ok": macos.open_settings(body.pane)}
+    P = platform.get()
+    opener = getattr(P, "open_settings", None)
+    return {"ok": bool(opener(body.pane))} if opener is not None else {"ok": False}
 
 
 @router.get("/cursor-monitor")
 def cursor_monitor() -> dict:
     """Which display the mouse is on (a skill run from the app starts there)."""
     try:
-        x, y = displays.cursor_pos()
-        ms = displays.monitors()
+        P = platform.get()
+        x, y = P.cursor()
+        ms = P.displays()
     except Exception:
         return {"monitor": 0}
     for m in ms:
@@ -172,11 +169,9 @@ def focus() -> dict:
     import os
     import sys
 
-    from . import displays
-
-    w = displays.foreground_window()
+    w = platform.get().windows().front
     proc = (w.get("process") or "").lower()
-    own = proc in ("oculiz.exe", "oculiz-backend.exe", os.path.basename(sys.executable).lower())
+    own = apps.canonical(proc or w.get("app") or "") in apps.OWN or proc == os.path.basename(sys.executable).lower()
     return {"hwnd": w.get("hwnd") or 0, "title": w.get("title") or "", "process": w.get("process") or "", "own": own}
 
 

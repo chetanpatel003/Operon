@@ -84,14 +84,12 @@ def test_present_mode_runs_as_look_with_its_own_prompt_and_never_draws(replay, l
 
 
 def test_a_failed_capture_ends_the_look_with_a_plain_error(replay, loops, monkeypatch):
-    from backend.companion import capture
-
     snap = replay.fixture("dialog")
     install = replay._install
 
     def install_then_fail_capture(snap_):
         install(snap_)
-        monkeypatch.setattr(capture, "capture", lambda mon: None)  # after the snapshot's own stand-in
+        monkeypatch.setattr(replay.platform, "capture", lambda mon: None)  # the screen can't be read
 
     monkeypatch.setattr(replay, "_install", install_then_fail_capture)
     r = replay.run(snap, "what does this button do", 'say("never said")')

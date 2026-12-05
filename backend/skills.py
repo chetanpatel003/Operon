@@ -26,7 +26,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import paths
+from . import apps, paths
 
 _lock = threading.RLock()
 
@@ -116,56 +116,43 @@ def public(skill: dict) -> dict:
 
 
 # =============================================================== Experts: auto-filing
-# (expert id, processes, words in window titles / step names). Process names
-# are lower-case .exe names. The first strong match wins; words add weight.
+# (expert id, app ids (backend/apps.py), words in window titles / step names).
+# The first strong match wins; words add weight.
 _RULES: list[tuple[str, set[str], re.Pattern]] = [
-    ("accountant", {"tally.exe", "tallyprime.exe", "busywin.exe", "qbw.exe", "qbw32.exe", "sage.exe", "zohobooks.exe"},
+    ("accountant", {"busy", "quickbooks", "sage", "tally", "tallyprime", "zoho-books"},
      re.compile(r"\b(gst|vat|invoice|ledger|tally|voucher|tax|itr|tds|e-?way|balance sheet|reconcil\w*|payroll|"
                 r"bookkeep\w*|receivable|payable|quickbooks|xero|sage|journal entr\w*|gstr|einvoice|e-invoice)\b", re.I)),
-    ("coder", {"code.exe", "devenv.exe", "pycharm64.exe", "idea64.exe", "webstorm64.exe", "windowsterminal.exe",
-               "wt.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "sublime_text.exe", "notepad++.exe", "githubdesktop.exe",
-               "cursor.exe", "rider64.exe", "android studio.exe", "studio64.exe"},
+    ("coder", {"android-studio", "cmd", "cursor", "github-desktop", "intellij", "iterm", "notepad-plus-plus", "powershell",
+               "pycharm", "rider", "sublime", "terminal", "visual-studio", "vscode", "webstorm", "windows-terminal"},
      re.compile(r"\b(git|commit|deploy|debug\w*|terminal|vs ?code|python|npm|compile|build|pull request|repo\w*|"
                 r"branch|merge|lint|github|gitlab|docker)\b", re.I)),
-    ("data", {"excel.exe", "pbidesktop.exe", "tableau.exe", "msaccess.exe", "ssms.exe", "dbeaver.exe"},
+    ("data", {"access", "dbeaver", "excel", "power-bi", "ssms", "tableau"},
      re.compile(r"\b(pivot\w*|vlookup|xlookup|chart|dashboard|power ?bi|spreadsheet|formula|sql|query|csv|"
                 r"workbook|sheet|conditional formatting|data validation|slicer)\b", re.I)),
-    ("writer", {"winword.exe", "wordpad.exe", "notion.exe", "obsidian.exe", "grammarly.exe"},
+    ("writer", {"grammarly", "notion", "obsidian", "word", "wordpad"},
      re.compile(r"\b(draft|essay|blog|article|letter|proofread|rewrite|newsletter|document|heading|"
                 r"track changes|word count)\b", re.I)),
-    ("designer", {"figma.exe", "photoshop.exe", "illustrator.exe", "canva.exe", "inkscape.exe", "gimp-2.10.exe", "affinity.exe"},
+    ("designer", {"affinity", "canva", "figma", "gimp", "illustrator", "inkscape", "photoshop"},
      re.compile(r"\b(figma|layer|artboard|frame|prototype|mockup|export png|canva|design)\b", re.I)),
     ("marketing", set(),
      re.compile(r"\b(campaign|seo|google ads|meta ads|ad set|audience|mailchimp|hubspot|newsletter|utm|"
                 r"social post|schedule post|analytics)\b", re.I)),
-    ("office", {"powerpnt.exe", "outlook.exe", "olk.exe", "onenote.exe", "teams.exe", "ms-teams.exe", "explorer.exe",
-                "systemsettings.exe", "control.exe", "mmc.exe", "zoom.exe"},
+    ("office", {"control-panel", "file-explorer", "finder", "mmc", "onenote", "outlook", "powerpoint", "system-settings",
+                "teams", "windows-settings", "zoom"},
      re.compile(r"\b(slide|presentation|meeting|calendar|settings|folder|file explorer|bluetooth|wi-?fi|printer|"
                 r"outlook|inbox|attachment|rename|shortcut|display|sound)\b", re.I)),
 ]
-_APP_NAMES = {
-    "excel.exe": "Excel", "winword.exe": "Word", "powerpnt.exe": "PowerPoint", "outlook.exe": "Outlook", "olk.exe": "Outlook",
-    "onenote.exe": "OneNote", "teams.exe": "Teams", "ms-teams.exe": "Teams", "code.exe": "VS Code", "devenv.exe": "Visual Studio",
-    "chrome.exe": "Chrome", "msedge.exe": "Edge", "firefox.exe": "Firefox", "brave.exe": "Brave", "opera.exe": "Opera",
-    "explorer.exe": "File Explorer", "systemsettings.exe": "Settings", "tally.exe": "Tally", "tallyprime.exe": "TallyPrime",
-    "pbidesktop.exe": "Power BI", "figma.exe": "Figma", "notion.exe": "Notion", "windowsterminal.exe": "Terminal",
-    "photoshop.exe": "Photoshop", "slack.exe": "Slack", "zoom.exe": "Zoom", "notepad.exe": "Notepad", "acrobat.exe": "Acrobat",
-}
-BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "arc.exe"}
+BROWSERS = apps.BROWSERS
 
 
 def app_name(process: str) -> str:
-    p = (process or "").lower()
-    if p in _APP_NAMES:
-        return _APP_NAMES[p]
-    if p.endswith(".exe") or p.endswith(".app"):
-        return p[:-4].replace("_", " ").title()
-    return p.title()
+    """What to call an app, from any key a window or saved skill carries (F12)."""
+    return apps.name(process)
 
 
 def categorise(process: str, text: str) -> str:
     """Which Expert a skill (or a stretch of work) belongs to."""
-    process = (process or "").lower()
+    process = apps.canonical(process)
     scores: dict[str, float] = {}
     for expert, procs, words in _RULES:
         s = 0.0
@@ -277,7 +264,7 @@ def record_click(x: float, y: float) -> dict:
     with _lock:
         _flush_typed(rec)
     win = displays.window_at(x, y)
-    if (win.get("process") or "") in ("oculiz.exe", "oculiz-backend.exe", "oculiz.app"):
+    if apps.canonical(win.get("process") or win.get("app") or "") in apps.OWN:
         return {"ok": True, "steps": len(rec.steps), "own": True}
     el = uia.element_at(x, y)
     target = {k: (el or {}).get(k, "") for k in ("name", "kind", "aid", "cls")}
@@ -621,9 +608,9 @@ def _journal_loop() -> None:
             w = displays.foreground_window()
         except Exception:
             continue
-        proc = (w.get("process") or "").lower()
+        proc = apps.canonical(w.get("process") or w.get("app") or "")
         title = w.get("title") or ""
-        if not proc or proc in ("oculiz.exe", "oculiz-backend.exe", "lockapp.exe", "oculiz.app", "loginwindow.app")             or _PRIVATE.search(title):
+        if not proc or proc in apps.OWN or proc == "lock-screen" or _PRIVATE.search(title):
             continue
         key = proc
         label = app_name(proc)

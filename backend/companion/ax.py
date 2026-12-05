@@ -214,29 +214,65 @@ def _window_for(app, rect):
     return best if best is not None and best_d < 80 else (_attr(app, "AXFocusedWindow") or (wins[0] if wins else None))
 
 
-def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict]) -> None:
+# F11: a row in a sidebar or outline (System Settings' sidebar, Finder's)
+# has no title of its own; its label is the text of a child AXStaticText,
+# which the walk never enters. Rows read that text, up to this many per walk.
+MAX_ROW_LABELS = 80
+
+
+def _child_label(children: list, depth: int = 3) -> str:
+    """The first text under a row: a child AXStaticText's value or a named
+    child, breadth-first, a few levels down."""
+    level = list(children)[:8]
+    for _ in range(depth):
+        nxt = []
+        for c in level:
+            a = _read(c)
+            if not a:
+                continue
+            if a.get("AXRole") == "AXStaticText":
+                v = a.get("AXValue")
+                text = v if isinstance(v, str) and v.strip() else a.get("AXTitle") or a.get("AXDescription")
+                if text and str(text).strip():
+                    return " ".join(str(text).split())[:60]
+            elif a.get("AXTitle") or a.get("AXDescription"):
+                return " ".join((a.get("AXTitle") or a.get("AXDescription")).split())[:60]
+            nxt.extend(a["children"][:8])
+        level = nxt
+    return ""
+
+
+def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict], root: str = "window") -> None:
     bx, by, bw, bh = bounds
     deadline = time.perf_counter() + budget
-    queue = deque((r, 0) for r in roots)
+    # Each entry carries its path from the window (C2 fingerprints): "n:<child index>" per level.
+    queue = deque((r, 0, [f"{root}:{i}"]) for i, r in enumerate(roots))
     visited = 0
+    labelled = 0
     while queue and visited < MAX_VISITED and time.perf_counter() < deadline:
-        el, depth = queue.popleft()
+        el, depth, path = queue.popleft()
         visited += 1
         a = _read(el)
         if not a:
             continue
         r = a["rect"]
+        role = a.get("AXRole", "")
+        if role == "AXRow" and not _name(a) and labelled < MAX_ROW_LABELS:
+            labelled += 1
+            label = _child_label(a["children"])
+            if label:
+                a["AXTitle"] = label
         if r and r[2] >= 4 and r[3] >= 4 and r[2] * r[3] <= 0.6 * bw * bh:
             cx, cy = r[0] + r[2] / 2, r[1] + r[3] / 2
             if bx <= cx < bx + bw and by <= cy < by + bh:
                 it = _item(a, keep_unnamed)
                 if it:
+                    it["path"] = path
                     out.append(it)
-        role = a.get("AXRole", "")
         inside = r is None or (r[2] > 0 and r[3] > 0 and r[0] < bx + bw and r[1] < by + bh and r[0] + r[2] > bx and r[1] + r[3] > by)
         if role not in _SKIP_SUBTREE and depth + 1 < MAX_DEPTH and inside:
-            for c in a["children"]:
-                queue.append((c, depth + 1))
+            for i, c in enumerate(a["children"]):
+                queue.append((c, depth + 1, path + [f"n:{i}"]))
 
 
 def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]:
@@ -252,7 +288,7 @@ def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]
         for item in (_attr(bar, "AXChildren") or []) if bar is not None else []:
             if _attr(item, "AXSelected"):
                 roots += [c for c in (_attr(item, "AXChildren") or [])]
-        _walk(roots, bounds, budget, True, out)
+        _walk(roots, bounds, budget, True, out, root="menu")
         return out
     w = _window_for(app, win.get("rect"))
     if w is not None:
@@ -260,7 +296,7 @@ def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]
     # The menu bar (File, Edit, View…) belongs to the app, not the window.
     bar = _attr(app, "AXMenuBar")
     if bar is not None:
-        _walk([bar], bounds, max(0.15, budget * 0.15), keep_unnamed, out)
+        _walk([bar], bounds, max(0.15, budget * 0.15), keep_unnamed, out, root="menubar")
     return out
 
 

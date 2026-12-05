@@ -164,9 +164,9 @@ async def _preload_voice_pipeline() -> None:
         voice_natural.warm()
 
     def _warm_companion():
-        from .companion import uia as companion_uia
+        from .companion import platform as companion_platform
 
-        companion_uia.warm_up()
+        companion_platform.get().warm_up()
 
     threading.Thread(target=_warm, daemon=True).start()
     threading.Thread(target=_warm_companion, daemon=True).start()

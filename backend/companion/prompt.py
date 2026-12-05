@@ -15,16 +15,18 @@ import datetime as _dt
 import platform as _platform
 import sys as _sys
 
+from .. import apps
+
 
 def app_name(window: dict) -> str:
-    """The app's real name for the model. On a Mac "process" is an internal
-    Windows-style key (Finder -> "explorer.exe"), which made it give Windows steps."""
+    """The app's real name for the model ("Finder", never a Windows process
+    name: that made it give Windows steps on a Mac, F12)."""
     if window.get("app"):
         return str(window["app"])
     proc = str(window.get("process") or "")
-    if _sys.platform == "darwin":
-        return proc[:-4] if proc.endswith(".app") else (window.get("title") or "?")
-    return proc or "?"
+    if not proc:
+        return window.get("title") or "?"
+    return proc if not _sys.platform == "darwin" else (apps.name(proc) or "?")
 
 
 def computer_line() -> str:

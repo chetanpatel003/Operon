@@ -2,8 +2,8 @@
 snapshots. All coordinates at the interface are logical points; each
 backend converts inside. Each case runs at 1x, 2x and 1.5x display scaling.
 
-Backends: the fake (serves the fixture directly); later steps add the macOS
-and Windows backends fed from the same fixtures."""
+Backends: the fake (serves the fixture directly) and the real MacPlatform
+fed from the recording (RecordedMacSource); step (g) adds Windows."""
 
 from __future__ import annotations
 
@@ -20,7 +20,14 @@ FIXTURES = Path(__file__).parent / "fixtures" / "snapshots"
 MAC_FIXTURES = ["finder", "browser-form", "system-settings", "spreadsheet", "dialog"]
 SCALES = [1.0, 2.0, 1.5]
 
-BACKENDS = {"fake": lambda snap, scale: FakePlatform(snap, scale=scale)}
+def _mac(snap, scale):
+    from backend.companion.platform.mac import MacPlatform
+    from backend.companion.platform.recorded import RecordedMacSource
+
+    return MacPlatform(RecordedMacSource(snap, scale=scale))
+
+
+BACKENDS = {"fake": lambda snap, scale: FakePlatform(snap, scale=scale), "mac": _mac}
 
 
 def _load(name: str) -> dict:
@@ -69,8 +76,11 @@ def test_snapshot_shape_and_logical_points(backend, fixture, scale):
 def test_windows_front_first_with_their_display(backend, fixture, scale):
     snap = _load(fixture)
     wins = BACKENDS[backend](snap, scale).windows()
-    if snap["window"].get("rect"):
-        assert _close(wins.front["rect"], snap["window"]["rect"])
+    # The front window is a real window (or none), on a known display; which
+    # one is backend logic (F10/F21, tests/test_platform_mac.py).
+    assert {"title", "app", "process", "rect", "hwnd"} <= set(wins.front)
+    if wins.front.get("rect"):
+        assert wins.front["display"] in [m.index for m in wins.displays]
     for w in wins.stack:
         assert w["display"] in [m.index for m in wins.displays]
     if snap.get("under") and snap["under"].get("rect"):
