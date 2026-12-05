@@ -69,6 +69,7 @@ class Action:
     control: dict | None = None    # the control acted on (kind, name, role, app), for F19's tier
     user_asked: bool = False       # the user asked for exactly this (Do it for me, a skill step, a shortcut)
     source: str = ""               # where the target came from when known: a skill step's is "screen" (F36)
+    undoing: bool = False          # this restores an earlier action ("undo that"): no new undo, nothing traced
 
 
 @dataclass
@@ -312,13 +313,32 @@ def _approve(turn, action: Action, decision) -> None:
         rec.approve(approval)
 
 
+def _keep_undo(turn, kind: str, args: dict, what: str, action: Action) -> None:
+    """Record how to take back an action that just ran (in memory only)."""
+    from . import session
+    from .tasks import Undo
+
+    if action.undoing:
+        return
+    rec = getattr(turn, "task", None)
+    session.STATE.tasks.push_undo(Undo(kind, args, what, task_id=getattr(rec, "id", "") or "",
+                                       label=action.label, control=action.control))
+    turn.emit({"type": "undo_ready", "what": what})  # the overlay's last-action line offers Undo
+
+
 async def run(turn, host, action: Action, tier: str) -> Result:
-    """Run one action the gate passed."""
+    """Run one action the gate passed. A reversible action with an undo
+    (copy, set_value) first reads what's there, and keeps it to restore."""
+    if action.undoing:
+        return await _run_undo(turn, host, action, tier)
     if action.kind == "copy":
+        old = await asyncio.to_thread(host.read_clipboard) if hasattr(host, "read_clipboard") else None
         ok = await asyncio.to_thread(host.set_clipboard, action.args["text"])
         turn.emit({"type": "notice", "message": "Copied to your clipboard" if ok else "Couldn't copy that"})
         res = Result("ok" if ok else "failed")
         turn.tr.step("copy", action.args, "copied" if ok else "failed", tier=tier)
+        if ok and old is not None:
+            _keep_undo(turn, "copy", {"text": old}, "the copy", action)
     elif action.kind == "open_url":
         await asyncio.to_thread(host.open_url, action.args["url"])
         turn.emit({"type": "notice", "message": "Opened in your browser"})
@@ -336,9 +356,15 @@ async def run(turn, host, action: Action, tier: str) -> Result:
             turn.tr.step("handoff", action.args, "failed", tier=tier)
     elif action.kind == "set_value":
         a = action.args
+        old = await asyncio.to_thread(host.value_at, a["x"], a["y"]) if hasattr(host, "value_at") else None
         ok = await asyncio.to_thread(host.set_value_at, a["x"], a["y"], a.get("value", ""))
         res = Result("ok" if ok else "failed")
         turn.tr.step("set_value", a, "typed" if ok else "failed", tier=tier)
+        if ok and old is not None:
+            from . import gate
+
+            what = f"typing in {gate.quoted(action.label, 40)}" if action.label else "the typing"
+            _keep_undo(turn, "set_value", {"x": a["x"], "y": a["y"], "value": old}, what, action)
     elif action.kind == "click":
         res = await _click(turn, host, action)
         turn.tr.step("click", {"x": action.args["x"], "y": action.args["y"]}, res.status, tier=tier,
@@ -346,6 +372,21 @@ async def run(turn, host, action: Action, tier: str) -> Result:
     else:
         raise ValueError(action.kind)
     return res
+
+
+async def _run_undo(turn, host, action: Action, tier: str) -> Result:
+    """"Undo that": restore the old clipboard or field value. Its arguments
+    (the old value) never reach the trace: the step has no arguments."""
+    a = action.args
+    if action.kind == "copy":
+        ok = await asyncio.to_thread(host.set_clipboard, a.get("text", ""))
+    elif action.kind == "set_value":
+        ok = await asyncio.to_thread(host.set_value_at, a["x"], a["y"], a.get("value", ""))
+    else:
+        raise ValueError(f"no undo for {action.kind}")
+    s = turn.tr.step(action.kind, {}, "undone" if ok else "failed", tier=tier)
+    s["undo"] = True
+    return Result("ok" if ok else "failed")
 
 
 async def _click(turn, host, action: Action) -> Result:

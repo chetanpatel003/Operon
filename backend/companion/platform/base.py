@@ -234,6 +234,8 @@ class Platform(Protocol):
     def snapshot(self, window: dict, area, timeout: float = 0.9, keep_unnamed: bool = False) -> list[dict]: ...
     # full=True adds what teach mode records: aid, cls, editable, password (F34).
     def element_at(self, px: float, py: float, full: bool = False) -> dict | None: ...
+    def value_of(self, element: dict) -> str | None: ...       # a field's value (undo, phase 4)
+    def read_clipboard(self) -> str | None: ...                # the clipboard's text (undo, phase 4)
     def perform(self, element: dict, action: str, value: str | None = None) -> bool: ...
     def input(self, kind: str, **args) -> bool: ...
     def watch(self, kinds, callback: Callable[[dict], None]) -> Callable[[], None]: ...
@@ -269,6 +271,12 @@ class NoPlatform:
 
     def perform(self, element, action, value=None) -> bool:
         return False
+
+    def value_of(self, element) -> str | None:
+        return None
+
+    def read_clipboard(self) -> str | None:
+        return None
 
     def from_overlay(self, monitor, cursor, clicked=None):
         return monitor, cursor, clicked  # the overlay already speaks logical points here

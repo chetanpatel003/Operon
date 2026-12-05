@@ -33,6 +33,10 @@ SHORTCUTS: list[tuple[str, Test]] = [
     # "Watch me": start teaching a skill.
     ("teach", lambda r: (r.text and not r.continue_guide and not r.skill_start and not r.present
                          and intent.wants_teach(r.text))),
+    # "Undo that" (phase 4): take back the last reversible action, when there is one;
+    # otherwise the words route as usual.
+    ("undo", lambda r: (r.text and not r.continue_guide and not r.present and r.can_undo
+                        and intent.is_undo(r.text))),
     # "Run my invoice skill" (the session looks the skill up; not found, the request routes as usual).
     ("skill", lambda r: (r.text and not r.continue_guide and not r.skill_start and not r.present
                          and intent.skill_request(r.text))),

@@ -233,3 +233,14 @@ def yes_no(text: str) -> str:
     if yes == no:
         return "unclear"
     return "yes" if yes else "no"
+
+
+# Phase 4: "undo that" takes back the last reversible action (the router's undo shortcut).
+_UNDO = re.compile(r"^\W*(?:(?:ok(?:ay)?|oops|please|oculiz|actually)\W+)*(?:(?:can|could|would) you\s+)?(?:please\s+)?"
+                   r"(?:undo|take (?:that|it) back|revert|put (?:it|that) back)"
+                   r"(?:\s+(?:that|it|this|the last (?:one|thing|action|change)|what you (?:just )?did))?"
+                   r"(?:\s+please)?\W*$", re.I)
+
+
+def is_undo(text: str) -> bool:
+    return bool(_UNDO.match(text or ""))

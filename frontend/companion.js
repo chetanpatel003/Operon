@@ -865,6 +865,11 @@
       case "notice":
         toast(ev.message, "", "");
         break;
+      case "undo_ready":
+        // The last action can be taken back: a line with Undo (the same as saying "undo that").
+        toast("Undo " + String(ev.what || "that"), "Click to undo", "",
+              () => runTurn({ text: "undo that" }, { you: "Undo that" }));
+        break;
       case "error":
         if (ev.soft) {
           t.failed = true;

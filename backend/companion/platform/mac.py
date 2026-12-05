@@ -88,6 +88,11 @@ class MacSource:
 
         return macos.set_clipboard(text)
 
+    def get_clipboard(self) -> str | None:
+        from .. import macos
+
+        return macos.get_clipboard()
+
     def permissions(self) -> dict:
         from .. import macos
 
@@ -170,6 +175,10 @@ class MacPlatform:
     def value_of(self, element: dict):
         x, y, w, h = element["rect"]
         return self.src.value_at(x + w / 2, y + h / 2)
+
+    def read_clipboard(self) -> str | None:
+        """The clipboard's text, for undo (phase 4); None when unreadable."""
+        return self.src.get_clipboard()
 
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
         if action == "set_value" and element.get("rect"):

@@ -32,6 +32,7 @@ class Request:
     has_history: bool = False
     since_look_s: float = math.inf
     recent_tasks: tuple = ()       # one-line summaries of the last 3 finished tasks (phase 3; carried, no rule yet)
+    can_undo: bool = False         # an action can be taken back ("undo that", phase 4)
 
 
 @dataclass(frozen=True)

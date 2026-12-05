@@ -51,6 +51,7 @@ PROFILE_OF = {
     "bye": "none",
     "teach": "none",
     "shortcut:open_site": "none",
+    "shortcut:undo": "none",
 }
 
 # Script-command arguments that are free text: only their length is kept.

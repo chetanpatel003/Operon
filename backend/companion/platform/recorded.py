@@ -75,6 +75,7 @@ class RecordedMacSource:
         self.front_infos = list(front_infos or [])
         self.captures = 0
         self.clipboard: list[str] = []
+        self.clipboard_before = ""    # what the clipboard held before any copy (a test sets it)
         self.opened: list[str] = []
         self._elements = _elements_by_call(snap)
 
@@ -168,6 +169,9 @@ class RecordedMacSource:
         self.clipboard.append(text)
         return True
 
+    def get_clipboard(self) -> str | None:
+        return self.clipboard[-1] if self.clipboard else self.clipboard_before
+
     def permissions(self) -> dict:
         return {"accessibility": True, "screen_recording": True}
 
@@ -191,6 +195,7 @@ class RecordedWinSource:
                      for i, m in enumerate(mons)]
         self.captures = 0
         self.clipboard: list[str] = []
+        self.clipboard_before = ""    # what the clipboard held before any copy (a test sets it)
         self.opened: list[str] = []
         self._elements = _elements_by_call(snap)
 
@@ -283,6 +288,9 @@ class RecordedWinSource:
     def set_clipboard(self, text: str) -> bool:
         self.clipboard.append(text)
         return True
+
+    def get_clipboard(self) -> str | None:
+        return self.clipboard[-1] if self.clipboard else self.clipboard_before
 
     def permissions(self) -> dict:
         return {"accessibility": True, "screen_recording": True}

@@ -354,6 +354,27 @@ class Pending:
     task_id: str | None = None
 
 
+@dataclass(frozen=True)
+class Undo:
+    """How to take back one reversible action (phase 4): the action that
+    restores what was there (an old field value, the old clipboard). Held
+    in memory only: never saved, traced or logged (it can hold a password
+    someone had copied)."""
+    kind: str                 # the restoring action: set_value or copy
+    args: dict                # its arguments (the old value lives here)
+    what: str                 # what it undoes, for the user: "the copy", "typing in “Email”"
+    task_id: str = ""
+    label: str = ""
+    control: dict | None = None
+    at: float = field(default_factory=time.time)
+
+    def __repr__(self) -> str:  # never print the old value
+        return f"Undo(kind={self.kind!r}, what={self.what!r}, task_id={self.task_id!r})"
+
+
+UNDO_MAX = 10
+
+
 class Store:
     """The one active task, the pending questions and the last 3 summaries.
     `clock` is time.time (tests pass a fake one). `events` collects
@@ -367,6 +388,18 @@ class Store:
         self.events: list[dict] = []
         self.on_change = None  # called after every change (task_file.Saver: the debounced save)
         self._saver = None
+        self._undos: list[Undo] = []  # the latest last; in memory only (never in the task file)
+
+    # -- undo (phase 4) ------------------------------------------------------
+    def push_undo(self, u: Undo) -> None:
+        self._undos = [*self._undos, u][-UNDO_MAX:]
+
+    def pop_undo(self) -> Undo | None:
+        return self._undos.pop() if self._undos else None
+
+    @property
+    def can_undo(self) -> bool:
+        return bool(self._undos)
 
     def _changed(self) -> None:
         if self.on_change is not None:
