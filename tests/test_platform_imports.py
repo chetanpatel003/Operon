@@ -14,6 +14,7 @@ COMPANION = BACKEND / "companion"
 CHECKED = ["session.py", "loop.py", "router.py", "router_rules.py", "profiles.py", "act.py", "context.py",
            "prompt.py",     # F35: the OS comes from the platform layer
            "tasks.py",      # phase 3: the task record makes no OS calls
+           "scope.py",      # phase 4: the scope is built from words (it only resolves paths)
            "../skills.py"]  # F34: teach mode and the journal go through the platform layer too
 # No checked file asks Python which OS it runs on: the platform layer says (F35).
 OS_CHECKS = ("sys.platform", "os.name", "platform.system(")

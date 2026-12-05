@@ -42,6 +42,7 @@ from .. import paths
 from .. import apps
 from . import brain, intent, platform, profiles, router, router_fallback, script, snapshot, speech, task_file, tasks, trace
 from . import loop as agent_loop
+from . import scope as scope_mod
 from .platform import fingerprint, shared
 from .platform.base import Monitor, Shot, monitor_at, scaled_size
 from .recorder import shared as shared_recorder
@@ -754,6 +755,8 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         _end_guide(turn, "new_task")  # "yes": the new request replaces the walkthrough
     turn.task = _bind_task(turn, inp, route, sg)
     turn.one_action = route.rule == "words:action_on_screen"  # F16: look, act once, done
+    if turn.task is not None:
+        scope_mod.begin(turn.task)  # phase 4: what the user's words allow, once per task
     turn.user_text, turn.sg = route.text, sg
     turn.see, turn.skill_step = route.capture, skill_step
     if route.ask:

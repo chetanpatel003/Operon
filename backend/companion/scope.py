@@ -1,0 +1,324 @@
+"""Scope at task start (phase 4, step b): what the user's own words allow.
+
+The lead turns the goal, in the user's words, into ScopeRules: a kind of
+action and what it may act on. "reply to Priya" → send "email to Priya";
+"clean up my Downloads" → move and delete "files in ~/Downloads".
+
+- Rules first, for obvious phrasings (RULES); otherwise one light-model call
+  with a strict JSON shape (at most MAX_TOKENS, TIMEOUT_S). A timeout, an
+  error or anything that isn't exactly that shape gives an empty scope.
+- Built from the goal alone: never from entries, screen, page or file text.
+  Every rule has source=user, and the scope is set once per task
+  (TaskRecord.set_scope). The model can add to it only by asking the user
+  (the gate's confirmation, TaskRecord.widen_scope with the Approval).
+- Matching is strict (covers):
+  - hosts by registrable domain: youtube.com covers www.youtube.com, never
+    youtube.com.evil.net or y0utube.com;
+  - recipients exactly: a name covers only that name or an address the user
+    gave, never a lookalike;
+  - paths normalised first (~, .., symlinks), then a whole-component prefix;
+  - an "on" of "" means the task's own app (a walkthrough's guided app).
+
+The light-model call is like the router's (router_fallback): it never sets
+a model cooldown and never touches the turn's meter.
+This module makes no OS calls beyond resolving paths.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import os
+import re
+import time
+from urllib.parse import unquote, urlsplit
+
+from .tasks import Scope, ScopeRule
+
+# The kinds of action a scope can allow.
+ACTIONS = ("open", "copy", "click", "type", "send", "move", "delete", "pay", "submit")
+MAX_RULES = 6
+ON_MAX = 120
+MAX_TOKENS = 160
+TIMEOUT_S = 2.0
+
+SYSTEM = (
+    "You read one request a user made to a desktop assistant and list what it allows the assistant to do. "
+    "Answer with JSON only, exactly this shape and nothing else:\n"
+    '{"rules": [{"action": "<one of: ' + ", ".join(ACTIONS) + '>", "on": "<what it acts on>"}]}\n'
+    "on: a site's domain (example.com), \"email to <name or address>\", \"files in <folder>\", "
+    "or \"\" for the app the user is in. Only what the request itself says; "
+    'if it allows no action, answer {"rules": []}.'
+)
+
+# Fake brain (OCULIZ_FAKE_BRAIN=1): the light model's reply for a goal, set by
+# a test or the smoke harness. Unknown goals answer {"rules": []}.
+FAKE_REPLIES: dict[str, str] = {}
+
+# -- rules for obvious phrasings ----------------------------------------------------------
+_NAME = r"([A-Z][\w'.-]*(?:\s+[A-Z][\w'.-]*)?|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)"
+_EMAIL_TO = re.compile(r"\b(?:reply to|respond to|write back to|answer|e-?mail|send (?:an? )?(?:e-?mail|message|note)"
+                       r"(?: to)?|message|send (?:it|this|that) to|forward (?:it|this|that) to)\s+" + _NAME)
+_FOLDER = re.compile(r"\b(?:clean(?:\s*up)?|tidy(?:\s*up)?|organi[sz]e|sort(?: out)?|empty|clear(?: out)?)\s+"
+                     r"(?:up\s+)?(?:my\s+|the\s+)?(downloads|desktop|documents|trash)(?:\s+folder)?\b", re.I)
+_PATH = re.compile(r"\b(?:delete|remove|move|clean(?:\s*up)?)\b.*?\b(?:in|from)\s+((?:~|/)[^\s,;]*)", re.I)
+_DOMAIN = r"((?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?)"
+_OPEN = re.compile(r"\b(?:open|go to|visit|navigate to|load)\s+" + _DOMAIN, re.I)
+_PAY = re.compile(r"\b(?:pay|buy|order|purchase)\b.*?\b(?:on|from|at)\s+" + _DOMAIN, re.I)
+_COPY = re.compile(r"^\W*(?:(?:please|can you|could you)\s+)*copy\b", re.I)
+_WALK = re.compile(r"\b(?:walk me through|guide me|show me how|how (?:do|can|should) i|help me)\b", re.I)
+_FOLDERS = {"downloads": "~/Downloads", "desktop": "~/Desktop", "documents": "~/Documents", "trash": "~/.Trash"}
+
+
+def from_rules(goal: str) -> tuple[ScopeRule, ...] | None:
+    """The scope for an obvious phrasing, or None when no rule applies."""
+    g = (goal or "").strip()
+    if not g:
+        return ()
+    out: list[ScopeRule] = []
+    m = _EMAIL_TO.search(g)
+    if m:
+        out.append(ScopeRule("send", f"email to {m.group(1).strip()}"))
+    m = _FOLDER.search(g)
+    if m:
+        where = f"files in {_FOLDERS[m.group(1).lower()]}"
+        out += [ScopeRule("move", where), ScopeRule("delete", where)]
+    m = _PATH.search(g)
+    if m and not _FOLDER.search(g):
+        where = f"files in {m.group(1).rstrip('.')}"
+        out += [ScopeRule("move", where), ScopeRule("delete", where)]
+    m = _PAY.search(g)
+    if m:
+        out.append(ScopeRule("pay", domain_of(m.group(1))))
+    m = _OPEN.search(g)
+    if m and not _PAY.search(g):
+        out.append(ScopeRule("open", domain_of(m.group(1))))
+    if _COPY.search(g):
+        out.append(ScopeRule("copy", ""))
+    if _WALK.search(g):
+        out += [ScopeRule("click", ""), ScopeRule("type", "")]
+    return tuple(out) if out else None
+
+
+# -- the light-model call -----------------------------------------------------------------
+def parse(text: str) -> tuple[ScopeRule, ...] | None:
+    """The rules in the model's answer, or None when it isn't exactly the
+    strict shape (junk gives an empty scope, never a partial one)."""
+    t = (text or "").strip()
+    if t.startswith("```"):
+        t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t)
+    try:
+        d = json.loads(t)
+    except Exception:
+        return None
+    if not isinstance(d, dict) or set(d) != {"rules"} or not isinstance(d["rules"], list):
+        return None
+    if len(d["rules"]) > MAX_RULES:
+        return None
+    out = []
+    for r in d["rules"]:
+        if not isinstance(r, dict) or set(r) != {"action", "on"}:
+            return None
+        a, on = r["action"], r["on"]
+        if a not in ACTIONS or not isinstance(on, str) or len(on) > ON_MAX or "\n" in on:
+            return None
+        out.append(ScopeRule(a, on.strip()))
+    return tuple(out)
+
+
+async def _ask(goal: str) -> tuple[ScopeRule, ...] | None:
+    if os.environ.get("OCULIZ_FAKE_BRAIN") == "1":
+        return parse(FAKE_REPLIES.get(goal, '{"rules": []}'))
+    from ..clients import get_client
+    from . import router_fallback
+
+    picked = await router_fallback._light_model()
+    if picked is None:
+        return None
+    tool, model = picked
+    client = get_client(tool)
+    extra = {"max_tokens": MAX_TOKENS} if "max_tokens" in inspect.signature(client.complete).parameters else {}
+    out = ""
+    agen = client.complete(model=model, messages=[{"role": "user", "content": f"Request: {goal.strip()[:400]}"}],
+                           system=SYSTEM, **extra).__aiter__()
+    try:
+        async for chunk in agen:
+            out += chunk
+            if len(out) >= MAX_TOKENS * 4:
+                break
+    finally:
+        try:
+            await agen.aclose()
+        except Exception:
+            pass
+    return parse(out)
+
+
+async def build(goal: str) -> tuple[Scope, dict]:
+    """The scope for a goal and how it was built ({"outcome": rules, model,
+    timeout, junk, error or no_model, "latency_ms"}). Never raises, never
+    takes longer than TIMEOUT_S."""
+    t0 = time.perf_counter()
+    rules = from_rules(goal)
+    outcome = "rules"
+    if rules is None:
+        try:
+            rules = await asyncio.wait_for(_ask(goal), timeout=TIMEOUT_S)
+            outcome = "model" if rules is not None else "junk"
+        except asyncio.TimeoutError:
+            rules, outcome = None, "timeout"
+        except Exception:
+            rules, outcome = None, "error"
+    info = {"outcome": outcome, "latency_ms": round((time.perf_counter() - t0) * 1000)}
+    return Scope(tuple(rules or ()), set_at=time.time()), info
+
+
+# -- at task start ---------------------------------------------------------------------------
+_pending: dict[str, asyncio.Task] = {}
+
+
+def begin(rec) -> None:
+    """Start building `rec`'s scope from its goal (once per task). Obvious
+    phrasings are set at once; otherwise the model call runs in the
+    background and the gate waits for it (ready) only when it needs it."""
+    if rec is None or rec.scope.set_at or rec.id in _pending:
+        return
+    rules = from_rules(rec.goal)
+    if rules is not None:
+        rec.set_scope(Scope(rules, set_at=time.time()))
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return  # no loop: ready() builds it when asked
+
+    async def run():
+        s, info = await build(rec.goal)
+        if not rec.scope.set_at:
+            rec.set_scope(s)
+        rec.scope_info = info
+
+    _pending[rec.id] = loop.create_task(run())
+
+
+async def ready(rec) -> Scope:
+    """`rec`'s scope, waiting for its build if it is still running (at most
+    TIMEOUT_S, since build never takes longer)."""
+    if rec is None:
+        return Scope()
+    task = _pending.pop(rec.id, None)
+    if task is not None:
+        try:
+            await task
+        except Exception:
+            pass
+    if not rec.scope.set_at:
+        s, info = await build(rec.goal)
+        rec.set_scope(s)
+        rec.scope_info = info
+    return rec.scope
+
+
+def _reset_for_tests() -> None:
+    for t in _pending.values():
+        t.cancel()
+    _pending.clear()
+
+
+# -- matching ------------------------------------------------------------------------------
+# Public suffixes with two labels (enough for a desktop assistant's sites;
+# a fuller list would come from the Public Suffix List).
+_TWO_LABEL = {"co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "co.nz", "co.jp", "co.in",
+              "co.kr", "com.br", "com.mx", "com.cn", "com.tw", "com.sg", "co.za", "com.tr", "github.io"}
+
+
+def domain_of(url_or_host: str) -> str:
+    """The registrable domain: "https://www.youtube.com/x" → youtube.com,
+    "news.bbc.co.uk" → bbc.co.uk. "" for something that isn't a host."""
+    s = (url_or_host or "").strip().lower()
+    if not s:
+        return ""
+    host = urlsplit(s if "://" in s else "//" + s).hostname or ""
+    host = host.rstrip(".")
+    if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", host):
+        return ""
+    labels = host.split(".")
+    n = 3 if ".".join(labels[-2:]) in _TWO_LABEL and len(labels) >= 3 else 2
+    return ".".join(labels[-n:])
+
+
+def recipient_of(on: str) -> str:
+    """"email to Priya" → "priya"; "" when `on` names no recipient."""
+    m = re.match(r"^\s*(?:e-?mail|message)\s+to\s+(.+?)\s*$", on or "", re.I)
+    return m.group(1).lower() if m else ""
+
+
+def folder_of(on: str) -> str:
+    """"files in ~/Downloads" → its normalised absolute path; "" otherwise."""
+    m = re.match(r"^\s*files\s+in\s+(.+?)\s*$", on or "", re.I)
+    return normalise_path(m.group(1)) if m else ""
+
+
+def normalise_path(p: str) -> str:
+    """~ expanded, .. resolved, symlinks followed."""
+    return os.path.realpath(os.path.expanduser((p or "").strip()))
+
+
+def within(path: str, folder: str) -> bool:
+    if not path or not folder:
+        return False
+    p, f = normalise_path(path), normalise_path(folder)
+    try:
+        return os.path.commonpath([p, f]) == f
+    except ValueError:
+        return False
+
+
+def covers(scope: Scope, action: str, target: str, app: str = "") -> bool:
+    """Does `scope` allow `action` on `target`? `target` is a URL or host for
+    open/pay, a recipient (name or address) for send, a path for move/delete,
+    a control's app for click/type/submit. `app` is the task's own app,
+    what an "on" of "" stands for."""
+    for r in scope.rules:
+        if r.action != action:
+            continue
+        on = r.on
+        if action in ("open", "pay"):
+            d = domain_of(target)
+            if d and d == domain_of(on):
+                return True
+        elif action == "send":
+            want = recipient_of(on)
+            if want and want == (target or "").strip().lower():
+                return True
+        elif action in ("move", "delete"):
+            if within(target, folder_of(on)):
+                return True
+        elif action == "copy":
+            return True
+        else:  # click, type, submit: in an app
+            where = (on or app or "").strip().lower()
+            if where and where == (target or "").strip().lower():
+                return True
+    return False
+
+
+def mail_recipients(url: str) -> list[str]:
+    """The recipients of a mailto: URL (to, cc, bcc), lower-cased."""
+    if not (url or "").lower().startswith("mailto:"):
+        return []
+    parts = urlsplit(url)
+    out = [x for x in unquote(parts.path).split(",") if x.strip()]
+    for k, v in re.findall(r"(?:^|&)(to|cc|bcc)=([^&]*)", parts.query, re.I):
+        out += unquote(v).split(",")
+    return [x.strip().lower() for x in out if x.strip()]
+
+
+LONG_QUERY = 100
+
+
+def carries_data(url: str) -> bool:
+    """An open_url whose query string is longer than LONG_QUERY characters:
+    it may carry data out, so it always asks."""
+    return len(urlsplit(url or "").query) > LONG_QUERY

@@ -114,17 +114,23 @@ class ScopeRule:
     "System Settings"), ("send", "mail to alex@example.com")."""
     action: str
     on: str = ""
+    source: str = "user"  # always the user: their words at task start, or their yes to the gate
+
+    def __post_init__(self) -> None:
+        if self.source != "user":
+            raise ValueError("a scope rule comes from the user, never from a screen, page, file or model")
 
 
 @dataclass(frozen=True)
 class Scope:
-    """What the user's own words allow for this task. Empty in phase 3;
-    phase 4's trust gate fills it at task start."""
+    """What the user's own words allow for this task (phase 4, scope.py):
+    set once at task start; widened only by the user's yes to the gate."""
     rules: tuple[ScopeRule, ...] = ()
     set_at: float = 0.0
 
     def to_dict(self) -> dict:
-        return {"rules": [{"action": r.action, "on": r.on} for r in self.rules], "set_at": self.set_at}
+        return {"rules": [{"action": r.action, "on": r.on, "source": r.source} for r in self.rules],
+                "set_at": self.set_at}
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Scope":
@@ -170,7 +176,8 @@ class TaskRecord:
         self._entries: list[Entry] = []
         self._files: list[str] = []
         self._approvals: list[Approval] = []
-        self.scope = Scope()
+        self._scope = Scope()
+        self.scope_info: dict = {}            # how the scope was built (scope.build), for the trace
         self.created_at = now
         self.active_at = now
         self.state = "active"
@@ -192,6 +199,24 @@ class TaskRecord:
     @property
     def approvals(self) -> tuple[Approval, ...]:
         return tuple(self._approvals)
+
+    @property
+    def scope(self) -> Scope:
+        return self._scope
+
+    def set_scope(self, scope: Scope) -> bool:
+        """Set the scope, once per task (at its start). False if already set."""
+        if self._scope.set_at:
+            return False
+        self._scope = Scope(scope.rules, scope.set_at or time.time())
+        return True
+
+    def widen_scope(self, rule: ScopeRule, approval: "Approval") -> None:
+        """Add one rule, only with the user's yes to it (the gate's confirmation)."""
+        if not isinstance(approval, Approval):
+            raise TypeError("the scope widens only with the user's approval")
+        self.approve(approval)
+        self._scope = Scope((*self._scope.rules, rule), self._scope.set_at or time.time())
 
     @property
     def current(self) -> int:
@@ -271,7 +296,7 @@ class TaskRecord:
         t._entries = [Entry.from_dict(e) for e in d.get("entries") or []]
         t._files = list(d.get("files") or [])
         t._approvals = [Approval.from_dict(a) for a in d.get("approvals") or []]
-        t.scope = Scope.from_dict(d.get("scope"))
+        t._scope = Scope.from_dict(d.get("scope"))
         t.active_at = float(d.get("active_at") or t.created_at)
         t.state = d.get("state", "active") if d.get("state") in STATES else "active"
         t.end_reason = d.get("end_reason", "")
