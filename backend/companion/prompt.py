@@ -223,9 +223,15 @@ passwords, codes or card numbers visible on screen.
 # Look (F16): it answers and points; it never starts a walkthrough.
 WALK_OFFER = "Want me to walk you through it?"
 LOOK_HINT = ("\n\nTHIS TURN: answer and point only. You can't start a walkthrough here: no plan(), step(), "
-             "wait_for_user() or done() (a target() is drawn as a ring). If they'd need several steps, answer "
+             "wait_for_user() or done() (a target() is drawn as a ring), and you can't copy(), open_url() or "
+             "handoff(): you only read the screen. If they'd need several steps, answer "
              "briefly (where it is, in 1-2 say lines, ringing the first control) and end with exactly: "
              f'say("{WALK_OFFER}")')
+
+ONE_ACTION_HINT = ("\n\nTHIS TURN: the user wants one action on something on the screen (copy it, or "
+                   "open it). Find it, do it with ONE copy(...) or open_url(...), say one short line about "
+                   "what you did, and stop. No plan(), step(), wait_for_user() or done(): this isn't a "
+                   "walkthrough. If you can't find it, say so in one line.")
 
 GUIDE_HINT = ("The user wants to do this task now: guide them. Reply with plan([...]), then ONLY step 1 "
               "(step, say, target on the real control), and stop. They act; you'll get a new screenshot for step 2.")

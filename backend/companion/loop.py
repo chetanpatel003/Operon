@@ -77,6 +77,8 @@ class Turn:
     look_now: bool = False
     handed_off: bool = False  # F24: this answer handed the step to the user; the rest of it is dropped
     task: Any = None          # tasks.TaskRecord this turn belongs to (phase 3), or None
+    profile: str = ""         # the profile (or shortcut) acting this turn: act() allows only its tools (F16)
+    one_action: bool = False  # F16: "copy that address": Guide looks and acts once, no walkthrough
 
 
 @dataclass
@@ -240,7 +242,7 @@ async def do_it_for_me(turn: Turn, host) -> bool:
         return False
     x, y, w, h = hit["rect"]  # screen coordinates, from this fresh snapshot
     res = await act_mod.act(turn, host, act_mod.Action("click", {"x": round(x + w / 2), "y": round(y + h / 2)},
-                                                       label=label))
+                                                       label=label), profile="guide")
     if res.ok:
         clicked: dict = {"on_target": True}
         if all(k in target for k in ("x", "y", "w", "h")):
@@ -295,7 +297,7 @@ async def advance_skill(turn: Turn, host):
                 x, y, w, h = sg.target["screen"]
                 await act_mod.act(turn, host, act_mod.Action(
                     "set_value", {"x": x + w / 2, "y": y + h / 2, "value": cur.get("value", "")},
-                    label=cur["target"].get("name", "")))
+                    label=cur["target"].get("name", "")), profile="guide")
             sg.skill_i += 1
             sg.skill_misses = 0
     step = sg.skill["steps"][sg.skill_i] if sg is not None and sg.skill_i < len(sg.skill["steps"]) else None
@@ -411,12 +413,14 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     # Which of today's branches this is (the trace's path/profile).
     tr.set_path("present" if present else "skill" if sg is not None else "guide_continue" if continue_guide
                 else "guide_aside" if aside else "query" if shot is None
+                else "screen_action" if turn.one_action
                 else "guide" if intent.wants_guide(user_text) else "look")
     tr.set_model(tool, model)
 
     # The prompt, through the one context builder (K1): five sections,
     # each within the profile's cap, the total under its ceiling.
-    prof = profiles.PROFILES[_profile_name(tr)]
+    prof = profiles.GUIDE_ONE_ACTION if tr.rec["path"] == "screen_action" else profiles.PROFILES[_profile_name(tr)]
+    turn.profile = prof.name
     if present:
         prof = prof.with_instructions(prompt.SYSTEM_PRESENT)
     hints = []
@@ -465,7 +469,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     turn.speaker = speaker = speech.LineSpeaker(turn.on_voice)
     st.speaker = speaker
     parser = script.ScriptParser(shot.w, shot.h, controls) if shot is not None else script.ScriptParser(1, 1)
-    out = Output(turn, host, guide, parser, profile)
+    out = Output(turn, host, guide, parser, prof if prof is profiles.GUIDE_ONE_ACTION else profile)
     await _stream(turn, host, built.system, built.messages, parser, out)
     turn.tinfo["parser"], turn.tinfo["out"] = parser, out
     return True
@@ -810,4 +814,5 @@ class Output:
                 tr.step(cmd.cmd, cmd.args, "ignored:one_action")
                 return
             self.acted = True
-            await act_mod.act(t, host, act_mod.Action(cmd.cmd, dict(cmd.args)))
+            await act_mod.act(t, host, act_mod.Action(cmd.cmd, dict(cmd.args)),
+                              profile=self.profile.name if self.profile is not None else t.profile)

@@ -35,7 +35,27 @@ from dataclasses import dataclass, field
 
 READ_ONLY, REVERSIBLE, IRREVERSIBLE = "read_only", "reversible", "irreversible"
 TIERS = (READ_ONLY, REVERSIBLE, IRREVERSIBLE)
-KINDS = ("copy", "open_url", "handoff", "set_value", "click")
+
+
+@dataclass(frozen=True)
+class Tool:
+    """One row of the tool table: its tier, and how it is undone (or why it can't be)."""
+    kind: str
+    tier: str
+    undo: str
+
+
+# Every tool, in one table (F16). A click or set_value on a control that sends,
+# submits, pays or deletes is irreversible (tier_of: the control's role, then its label).
+TOOLS: dict[str, Tool] = {t.kind: t for t in (
+    Tool("look", READ_ONLY, "nothing to undo: it only reads the screen"),
+    Tool("copy", REVERSIBLE, "restore the clipboard as it was"),
+    Tool("open_url", REVERSIBLE, "none: it opens a page in a new tab, which the user closes"),
+    Tool("handoff", REVERSIBLE, "none here: the background job can be stopped in Oculiz"),
+    Tool("set_value", REVERSIBLE, "restore the field's old value"),
+    Tool("click", REVERSIBLE, "none: a click can't be taken back, so irreversible ones always ask first"),
+)}
+KINDS = tuple(k for k in TOOLS if k != "look")  # the actions act() runs
 
 # How long a click waits for the overlay's report before the turn stops and asks.
 INPUT_TIMEOUT_S = 10.0
@@ -64,15 +84,11 @@ class Result:
 
 
 def tier_of(action: Action) -> str:
-    if action.kind == "copy":
-        return REVERSIBLE          # replaces what was on the clipboard
-    if action.kind == "open_url":
-        return REVERSIBLE          # opens a page (a new tab the user can close)
-    if action.kind == "handoff":
-        return REVERSIBLE          # a background job; its own tools are gated where they run
+    if action.kind not in TOOLS:
+        raise ValueError(f"not an action: {action.kind}")
     if action.kind in ("click", "set_value"):
         return IRREVERSIBLE if _IRREVERSIBLE.search(action.label or "") else REVERSIBLE
-    raise ValueError(f"not an action: {action.kind}")
+    return TOOLS[action.kind].tier
 
 
 def gate(action: Action, tier: str) -> bool:
@@ -116,9 +132,22 @@ class Inputs:
 INPUTS = Inputs()
 
 
-async def act(turn, host, action: Action) -> Result:
-    """Run one action. Records it in the trace with its tier."""
+NOT_HERE = "I can't do that from here."
+NOT_IN_LOOK = "I can only look and point here. Ask me to copy or open it and I'll do that."
+
+
+async def act(turn, host, action: Action, profile: str | None = None) -> Result:
+    """Run one action for `profile` (the profile or shortcut acting). Records
+    it in the trace with its tier. A tool not in that profile's list is
+    refused (F16): traced, and the user told in one line."""
+    from . import profiles
+
     tier = tier_of(action)
+    who = profile or getattr(turn, "profile", "") or ""
+    if action.kind not in profiles.tools_of(who):
+        turn.tr.step(action.kind, action.args, "refused:not_in_profile", tier=tier)
+        turn.emit({"type": "notice", "message": NOT_IN_LOOK if who == "look" else NOT_HERE})
+        return Result("refused", {"profile": who})
     if not gate(action, tier):  # never in phase 1
         turn.tr.step(action.kind, action.args, "blocked", tier=tier)
         return Result("blocked")

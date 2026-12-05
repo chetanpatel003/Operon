@@ -753,6 +753,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     if route.ends_guide:
         _end_guide(turn, "new_task")  # "yes": the new request replaces the walkthrough
     turn.task = _bind_task(turn, inp, route, sg)
+    turn.one_action = route.rule == "words:action_on_screen"  # F16: look, act once, done
     turn.user_text, turn.sg = route.text, sg
     turn.see, turn.skill_step = route.capture, skill_step
     if route.ask:
@@ -907,7 +908,7 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
         tr.router(stage=1, profile="none", capture=False, rule="shortcut:open_site")
         # A one-turn task, ended at once, so "open that again" has something to refer to.
         turn.task = STATE.tasks.oneshot(user_text, "shortcut", app=name)
-        await act_mod.act(turn, HOST, act_mod.Action("open_url", {"url": url}))
+        await act_mod.act(turn, HOST, act_mod.Action("open_url", {"url": url}), profile="shortcut:open_site")
         await _say_once(turn, "shortcut:open_site", f"Opening {name}.", 30)
         return None
     return user_text, skill_start

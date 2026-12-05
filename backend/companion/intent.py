@@ -176,3 +176,32 @@ def model_command(text: str) -> tuple[str, str] | None:
             rest = ""
         return choice, rest
     return None
+
+
+# -- F16: one action on something (copy, open). Look is read-only, so these go to Query
+# when the words carry the thing, and to Guide (which looks and may act) when it's on screen.
+_ACT_VERB = re.compile(r"^\W*(?:(?:ok(?:ay)?|so|now|please|oculiz)\W+)*(?:(?:can|could|would|will) you\s+)?"
+                       r"(?:please\s+)?(copy|open|follow|visit)\b", re.I)
+_ON_SCREEN_THING = re.compile(
+    r"\b(?:this|that|these|those|the)\s+(?:[\w'-]+\s+){0,2}"
+    r"(?:link|links|address|url|email|e-mail|number|code|text|phone|path|title|name|page|tab|message|reference)\b"
+    r"|\b(?:on|from) (?:my|the|this) (?:screen|page|window|email)\b|\b(?:it|this|that|here)\W*$", re.I)
+_IN_WORDS = re.compile(r"[\"“‘'][^\"”’']{1,}[\"”’']|https?://|\b[\w-]+\.(?:com|org|net|io|dev|co|uk|de|fr|app)\b"
+                       r"|^\W*(?:please\s+)?copy\s+(?!this\b|that\b|these\b|those\b|the\b|it\b|my\b)\S.*\bto (?:my|the) clipboard",
+                       re.I)
+
+
+def action_in_words(text: str) -> str:
+    """"copy 'hello' to my clipboard", "open https://…": the verb, when the
+    words themselves carry what to copy or open; "" otherwise."""
+    m = _ACT_VERB.search(text or "")
+    return m.group(1).lower() if m and _IN_WORDS.search(text or "") else ""
+
+
+def action_on_screen(text: str) -> str:
+    """"copy that address", "open this link": the verb, when what to copy
+    or open is on the screen; "" otherwise."""
+    m = _ACT_VERB.search(text or "")
+    if not m or action_in_words(text):
+        return ""
+    return m.group(1).lower() if _ON_SCREEN_THING.search(text or "") else ""

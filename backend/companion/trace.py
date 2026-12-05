@@ -44,6 +44,7 @@ PROFILE_OF = {
     "guide_aside": "guide",
     "skill": "guide",
     "do_it": "guide",
+    "screen_action": "guide",   # F16: one copy/open on something on screen (GUIDE_ONE_ACTION)
     "present": "look",
     "look_now": "query",
     "model_switch": "none",
