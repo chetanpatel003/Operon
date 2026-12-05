@@ -611,3 +611,17 @@ body.menu-open #bubble .pills { opacity: 0; pointer-events: none; }
 #bubble:has(.bstop:not(.hidden)) .bmodel .mname { max-width: 96px; }
 #bubble:has(.bstop:not(.hidden)) .bbar { gap: 4px; }
 #bubble.convo-listening .bgrow { padding-right: 2px; }
+
+
+/* The trust gate's confirm card (phase 4). */
+#confirmHost { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 60; pointer-events: auto; }
+.confirm-card { min-width: 300px; max-width: 460px; padding: 14px 16px 12px; border-radius: 14px;
+  background: rgba(24, 24, 28, 0.96); color: #fff; box-shadow: 0 10px 34px rgba(0, 0, 0, 0.35);
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+.confirm-card .cc-summary { font-weight: 600; word-break: break-word; }
+.confirm-card .cc-source { margin-top: 6px; color: #ffcf6b; font-size: 13px; }
+.confirm-card .cc-hint { margin-top: 6px; color: rgba(255, 255, 255, 0.6); font-size: 12px; }
+.confirm-card .cc-actions { margin-top: 10px; display: flex; gap: 8px; justify-content: flex-end; }
+.confirm-card button { border: 0; border-radius: 9px; padding: 6px 14px; font: inherit; cursor: pointer; }
+.confirm-card .cc-cancel { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.confirm-card .cc-confirm { background: #4f7cff; color: #fff; font-weight: 600; }

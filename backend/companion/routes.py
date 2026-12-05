@@ -195,8 +195,13 @@ def focus() -> dict:
 
 class InputResultBody(BaseModel):
     id: str
-    status: str  # "ok" or "failed"; anything else counts as unknown
+    status: str = ""  # an input's report: "ok" or "failed"; anything else counts as unknown
     error: str = ""
+    answer: str = ""  # a confirm card's answer (phase 4): "confirm" or "cancel"
+
+
+class ConfirmVoiceBody(BaseModel):
+    id: str
 
 
 @router.post("/input_result")
@@ -206,8 +211,38 @@ def input_result(body: InputResultBody) -> dict:
     (T1) covers it. A report nothing is waiting for is ignored."""
     from . import act
 
+    if body.answer:
+        # Phase 4: the user's answer to a confirm card. Only a pending card's id counts.
+        return {"ok": act.CONFIRMS.answer(body.id, body.answer)}
     took = act.INPUTS.report(body.id, body.status, {"error": body.error[:200]} if body.error else None)
     return {"ok": took}
+
+
+@router.post("/confirm/listen")
+async def confirm_listen(body: ConfirmVoiceBody) -> dict:
+    """The talk key while a confirm card is up: open the mic for a yes or no.
+    Unlike /listen/start it never stops the turn (that turn is waiting for
+    this answer)."""
+    from . import act
+
+    if not act.CONFIRMS.pending(body.id):
+        return {"ok": False, "error": "stale"}
+    rec = shared_recorder()
+    ok = await asyncio.to_thread(rec.start)
+    return {"ok": ok, "error": rec.error}
+
+
+@router.post("/confirm/voice")
+async def confirm_voice(body: ConfirmVoiceBody) -> dict:
+    """Key up: what was said, as the card's answer. "again" once when it
+    wasn't a clear yes or no; unclear never confirms."""
+    from . import act, intent
+
+    audio = await asyncio.to_thread(shared_recorder().stop)
+    if not act.CONFIRMS.pending(body.id):
+        return {"answer": "stale"}
+    text = await asyncio.to_thread(session.transcribe, audio) if audio else ""
+    return {"answer": act.CONFIRMS.voice(body.id, intent.yes_no(text or ""))}
 
 
 @router.post("/stop")

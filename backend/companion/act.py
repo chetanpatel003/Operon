@@ -162,6 +162,71 @@ class Inputs:
 
 INPUTS = Inputs()
 
+# How long a confirm card waits for the user; no answer counts as Cancel.
+CONFIRM_TIMEOUT_S = 60.0
+ANSWERS = ("confirm", "cancel")
+
+
+class Confirms:
+    """The gate's questions waiting for the user's answer (the confirm card).
+    Only an answer that names a pending id counts: it comes over
+    POST /api/companion/input_result (with the launch token) or the voice
+    route, never from anything a model wrote."""
+
+    def __init__(self) -> None:
+        self._waiting: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Future]] = {}
+        self._unclear: dict[str, int] = {}
+
+    def open(self) -> tuple[str, asyncio.Future]:
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+        cid = uuid.uuid4().hex[:12]
+        self._waiting[cid] = (loop, fut)
+        return cid, fut
+
+    def close(self, cid: str) -> None:
+        self._waiting.pop(cid, None)
+        self._unclear.pop(cid, None)
+
+    def pending(self, cid: str) -> bool:
+        return cid in self._waiting
+
+    def answer(self, cid: str, answer: str) -> bool:
+        """The user's answer to one card. False (and ignored) for an id
+        nothing is waiting for (stale, already answered, never asked) or an
+        answer that isn't confirm or cancel."""
+        if answer not in ANSWERS:
+            return False
+        entry = self._waiting.pop(cid, None)
+        if entry is None:
+            return False
+        self._unclear.pop(cid, None)
+        loop, fut = entry
+
+        def settle() -> None:
+            if not fut.done():
+                fut.set_result(answer)
+
+        loop.call_soon_threadsafe(settle)
+        return True
+
+    def voice(self, cid: str, heard: str) -> str:
+        """A spoken answer ("yes", "no" or "unclear", intent.yes_no): confirm,
+        cancel, or "again" the first time it's unclear. Unclear never
+        confirms: the second time it counts as Cancel. "stale" when nothing
+        is waiting for this id."""
+        if cid not in self._waiting:
+            return "stale"
+        if heard == "yes":
+            return "confirm" if self.answer(cid, "confirm") else "stale"
+        if heard == "unclear" and self._unclear.get(cid, 0) == 0:
+            self._unclear[cid] = 1
+            return "again"
+        return "cancel" if self.answer(cid, "cancel") else "stale"
+
+
+CONFIRMS = Confirms()
+
 
 NOT_HERE = "I can't do that from here."
 NOT_IN_LOOK = "I can only look and point here. Ask me to copy or open it and I'll do that."
@@ -179,7 +244,7 @@ async def act(turn, host, action: Action, profile: str | None = None) -> Result:
         turn.emit({"type": "notice", "message": NOT_IN_LOOK if who == "look" else NOT_HERE})
         return Result("refused", {"profile": who})
     if decision.asks:
-        return await ask(turn, action, decision, tier)
+        return await ask(turn, host, action, decision, tier)
     res = await run(turn, host, action, tier)
     s = turn.tr.rec["steps"][-1] if turn.tr.rec.get("steps") else None
     if s is not None and s.get("cmd") == action.kind:
@@ -187,15 +252,64 @@ async def act(turn, host, action: Action, profile: str | None = None) -> Result:
     return res
 
 
-async def ask(turn, action: Action, decision, tier: str) -> Result:
-    """The gate asks: a confirm card on the overlay (summary, source).
-    Nothing runs here."""
-    cid = uuid.uuid4().hex[:12]
-    turn.emit({"type": "confirm", "id": cid, "summary": decision.summary, "source": decision.source,
-               "note": decision.note})
+async def ask(turn, host, action: Action, decision, tier: str) -> Result:
+    """The gate asks: a confirm card on the overlay (the one-line summary,
+    the source if any, Confirm and Cancel). Confirm runs the action once and
+    records an Approval on the task; Cancel, Esc, Stop or CONFIRM_TIMEOUT_S
+    with no answer run nothing, and nothing retries it."""
+    cid, fut = CONFIRMS.open()
     s = turn.tr.step(action.kind, action.args, f"asked:{decision.row}", tier=tier)
     s["gate"] = {"row": decision.row, "verdict": decision.verdict, "source": decision.source or None}
-    return Result("asked", {"row": decision.row, "source": decision.source, "id": cid})
+    answer = "timeout"
+    try:
+        turn.emit({"type": "confirm", "id": cid, "summary": decision.summary, "source": decision.source,
+                   "note": decision.note, "timeout_s": CONFIRM_TIMEOUT_S})
+        deadline = time.monotonic() + CONFIRM_TIMEOUT_S
+        while not fut.done():
+            if turn.cancel.is_set():
+                answer = "stopped"  # Esc / Stop ended the turn
+                break
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            await asyncio.wait({fut}, timeout=min(0.1, left))
+        if fut.done():
+            answer = fut.result()
+    finally:
+        CONFIRMS.close(cid)
+    s["gate"]["answer"] = answer
+    turn.emit({"type": "confirm_end", "id": cid, "answer": answer})
+    if answer != "confirm":
+        if answer != "stopped":
+            turn.emit({"type": "notice", "message": "Okay, I didn't do that." if answer == "cancel"
+                       else "No answer, so I didn't do that."})
+        return Result("declined", {"row": decision.row, "answer": answer})
+    _approve(turn, action, decision)
+    return await run(turn, host, action, tier)
+
+
+def _approve(turn, action: Action, decision) -> None:
+    """The user's yes, as an Approval on the task; an out-of-scope yes also
+    widens the scope by that one rule (the only way the scope grows)."""
+    from . import gate
+    from .tasks import Approval, ScopeRule
+
+    rec = getattr(turn, "task", None)
+    if rec is None:
+        return
+    app = str((action.control or {}).get("app") or rec.app or "")
+    pairs = gate.targets(action.kind, action.args, app)
+    target = ", ".join(t for _, t in pairs if t)[:120] or decision.summary[:120]
+    source = decision.source or ("user" if action.user_asked else "model")
+    approval = Approval(pairs[0][0] if pairs else action.kind, target, source)
+    if decision.row in ("traced", "out_of_scope"):
+        for a, t in pairs:
+            on = f"email to {t}" if a == "send" else (gate.scope_mod.domain_of(t) if a == "open" else t)
+            rec.widen_scope(ScopeRule(a, on), approval)
+            approval = None
+            break
+    if approval is not None:
+        rec.approve(approval)
 
 
 async def run(turn, host, action: Action, tier: str) -> Result:

@@ -246,8 +246,8 @@ async def do_it_for_me(turn: Turn, host) -> bool:
     # control still asks first (the gate's row 3, F19: the fresh control's role).
     res = await act_mod.act(turn, host, act_mod.Action("click", {"x": round(x + w / 2), "y": round(y + h / 2)},
                                                        label=label, control=hit, user_asked=True), profile="guide")
-    if res.status == "asked":
-        turn.guiding_after = True  # the step stays; the confirm card is on screen
+    if res.status == "declined":
+        turn.guiding_after = True  # Cancel or no answer: the step stays for the user's own click
         return False
     if res.ok:
         clicked: dict = {"on_target": True}

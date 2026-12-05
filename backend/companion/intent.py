@@ -216,3 +216,20 @@ _SEND = re.compile(r"^\W*(?:(?:ok(?:ay)?|so|now|please|oculiz)\W+)*(?:(?:can|cou
 
 def wants_send(text: str) -> bool:
     return bool(_SEND.search(text or ""))
+
+
+# Phase 4: a spoken answer to the gate's confirm card. Short answers only;
+# anything else (or both) is unclear, and unclear never confirms.
+_ANSWER_YES = re.compile(r"\b(?:yes|yeah|yep|yup|sure|confirm|confirmed|go ahead|do it|ok(?:ay)?|please do|correct)\b", re.I)
+_ANSWER_NO = re.compile(r"\b(?:no|nope|nah|cancel|don'?t|do not|stop|never ?mind|wait|not now)\b", re.I)
+
+
+def yes_no(text: str) -> str:
+    """"yes", "no" or "unclear" for a spoken answer to a confirm card."""
+    t = (text or "").strip()
+    if not t or len(t) > 40:
+        return "unclear"
+    yes, no = bool(_ANSWER_YES.search(t)), bool(_ANSWER_NO.search(t))
+    if yes == no:
+        return "unclear"
+    return "yes" if yes else "no"

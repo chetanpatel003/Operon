@@ -24,6 +24,12 @@ def replay(monkeypatch, tmp_path):
     return Replay(monkeypatch, tmp_path)
 
 
+@pytest.fixture(autouse=True)
+def nobody_answers(monkeypatch):
+    """No overlay here: a confirm card goes unanswered (a timeout counts as Cancel)."""
+    monkeypatch.setattr(act, "CONFIRM_TIMEOUT_S", 0.1)
+
+
 def S(*pairs):
     return Scope(tuple(ScopeRule(a, on) for a, on in pairs), set_at=1.0)
 
