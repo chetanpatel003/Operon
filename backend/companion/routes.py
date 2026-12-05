@@ -244,6 +244,8 @@ async def confirm_voice(body: ConfirmVoiceBody) -> dict:
     text = await asyncio.to_thread(session.transcribe, audio) if audio else ""
     if act.CONFIRMS.kind(body.id) == "stuck":
         return {"answer": act.CONFIRMS.voice_stuck(body.id, intent.stuck_answer(text or ""))}
+    if act.CONFIRMS.kind(body.id) == "offer":
+        return {"answer": act.CONFIRMS.voice_offer(body.id, intent.yes_no(text or ""))}
     return {"answer": act.CONFIRMS.voice(body.id, intent.yes_no(text or ""))}
 
 

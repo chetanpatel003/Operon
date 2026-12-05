@@ -238,6 +238,7 @@ async def do_it_for_me(turn: Turn, host) -> bool:
         turn.emit({"type": "input_unsure", "status": "not_snapped"})  # the overlay keeps the step for the user
         turn.guiding_after = True
         await _say(turn, host, NOT_SNAPPED)
+        await maybe_offer_guide(turn, host)
         return False
     # Phase 5: each way finds the control again on a fresh snapshot (C2: every
     # find records its score), goes through the gate (an irreversible control
@@ -255,6 +256,7 @@ async def do_it_for_me(turn: Turn, host) -> bool:
                    "resume_auto": bool(g.skill and g.skill_auto)})
         turn.guiding_after = True
         await _say(turn, host, sensitive.LINES.get(out.reason, sensitive.LINES["dialog"]))
+        await maybe_offer_guide(turn, host)
         return False
     if out.result == "not_found":
         tr.step("click", {}, "refused:not_found", tier=tier)
@@ -262,6 +264,7 @@ async def do_it_for_me(turn: Turn, host) -> bool:
         turn.emit({"type": "input_unsure", "status": "not_found"})
         turn.guiding_after = True
         await _say(turn, host, NOT_SNAPPED)
+        await maybe_offer_guide(turn, host)
         return False
     if out.result in ("declined", "refused"):
         turn.guiding_after = True  # Cancel or no answer: the step stays for the user's own click
@@ -286,6 +289,7 @@ async def do_it_for_me(turn: Turn, host) -> bool:
                "resume_auto": bool(g.skill and g.skill_auto)})
     turn.guiding_after = True  # keep the step on screen with Done and Do it for me
     await _say(turn, host, HANDOFF_STEP if out.status == "failed" else UNSURE_CLICK)
+    await maybe_offer_guide(turn, host)
     return False
 
 
@@ -379,7 +383,41 @@ async def stuck(turn: Turn, host, reason: str) -> bool:
     if answer != "stopped":
         turn.tinfo["outcome"] = "unconfirmed"
         turn.guiding_after = True  # Esc or no answer: the step stays with the user
+        await maybe_offer_guide(turn, host)
     return False
+
+
+# -- (f) the Guide-mode offer ---------------------------------------------------------
+OFFER_AFTER = 2  # handovers in one task
+OFFER_GUIDE = "Want me to just guide you through the rest?"
+OFFER_CHOICES = [{"answer": "yes", "label": "Yes"}, {"answer": "no", "label": "No"}]
+GUIDE_ONLY_LINE = "Okay, I'll point and you click from here."
+
+
+async def maybe_offer_guide(turn: Turn, host) -> None:
+    """After OFFER_AFTER handovers in one task, offer once to guide through
+    the rest. Yes: the rest are walkthrough steps (no "Do it for me", no
+    auto-run). No, Esc, no answer: carry on as before; never asked again."""
+    g = host.state.guide
+    if g is None or g.guide_only or g.offered_guide_only or g.handovers < OFFER_AFTER or turn.cancel.is_set():
+        return
+    g.offered_guide_only = True
+    cid, fut = act_mod.CONFIRMS.open(act_mod.OFFER_ANSWERS)
+    s = turn.tr.step("offer_guide", {"handovers": g.handovers}, "asked")
+    answer = "timeout"
+    try:
+        turn.emit({"type": "confirm", "id": cid, "kind": "offer", "summary": OFFER_GUIDE, "choices": OFFER_CHOICES,
+                   "timeout_s": act_mod.CONFIRM_TIMEOUT_S})
+        answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
+    finally:
+        act_mod.CONFIRMS.close(cid)
+    s["answer"] = answer
+    turn.emit({"type": "confirm_end", "id": cid, "answer": answer})
+    if answer == "yes" and host.state.guide is g:
+        g.guide_only = True
+        g.skill_auto = False
+        turn.emit({"type": "guide_only"})
+        turn.emit({"type": "notice", "message": GUIDE_ONLY_LINE})
 
 
 def handed_over(g, reason: str = "") -> None:

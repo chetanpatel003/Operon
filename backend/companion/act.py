@@ -170,6 +170,8 @@ ANSWERS = ("confirm", "cancel")
 # Phase 5 (d): the stuck card. Enter = I did it; Esc (dismiss) and the timeout
 # leave the step with the user; Stop only by its button or by saying "stop".
 STUCK_ANSWERS = ("did_it", "skip", "stop", "dismiss")
+# Phase 5 (f): the Guide-mode offer. Enter = Yes; Esc, no answer or unclear = No.
+OFFER_ANSWERS = ("yes", "no", "dismiss")
 
 
 class Confirms:
@@ -200,8 +202,9 @@ class Confirms:
         return cid in self._waiting
 
     def kind(self, cid: str) -> str:
-        """"stuck" for phase 5's stuck card, else "confirm"."""
-        return "stuck" if self._answers.get(cid) == STUCK_ANSWERS else "confirm"
+        """"stuck" or "offer" for phase 5's cards, else "confirm"."""
+        a = self._answers.get(cid)
+        return "stuck" if a == STUCK_ANSWERS else ("offer" if a == OFFER_ANSWERS else "confirm")
 
     def answer(self, cid: str, answer: str) -> bool:
         """The user's answer to one card. False (and ignored) for an id
@@ -244,6 +247,18 @@ class Confirms:
         if cid not in self._waiting:
             return "stale"
         if heard in ("did_it", "skip", "stop"):
+            return heard if self.answer(cid, heard) else "stale"
+        if self._unclear.get(cid, 0) == 0:
+            self._unclear[cid] = 1
+            return "again"
+        return "dismiss" if self.answer(cid, "dismiss") else "stale"
+
+    def voice_offer(self, cid: str, heard: str) -> str:
+        """A spoken yes or no (intent.yes_no) to the Guide-mode offer;
+        unclear asks once more, then counts as no (dismiss)."""
+        if cid not in self._waiting:
+            return "stale"
+        if heard in ("yes", "no"):
             return heard if self.answer(cid, heard) else "stale"
         if self._unclear.get(cid, 0) == 0:
             self._unclear[cid] = 1

@@ -42,6 +42,8 @@ class Card:
                 self.shown.append(cid)
                 if self.answer is not None:
                     asyncio.get_running_loop().call_later(0.01, act.CONFIRMS.answer, cid, self.answer)
+            elif answers == act.OFFER_ANSWERS:  # the Guide-mode offer (step f): No
+                asyncio.get_running_loop().call_later(0.01, act.CONFIRMS.answer, cid, "no")
             return cid, fut
 
         monkeypatch.setattr(act.CONFIRMS, "open", open_)

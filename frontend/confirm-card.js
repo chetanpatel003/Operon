@@ -4,6 +4,7 @@
  * Enter = Confirm, Esc = Cancel; the talk key answers by voice.
  * Phase 5's stuck card (ev.kind "stuck"): its own choices (I did it, Skip,
  * Stop); Enter = I did it, Esc closes it and leaves the step with the user.
+ * The Guide-mode offer (ev.kind "offer"): Yes / No; Enter = Yes, Esc = No.
  * Loaded by companion.html before companion.js; tests/test_gate_confirm.py
  * runs build() under node with a stand-in document. */
 (function (root) {
@@ -34,8 +35,9 @@
     hint.textContent = "Enter to confirm, Esc to cancel, or say yes or no.";
     el.appendChild(hint);
 
-    if (ev && ev.kind === "stuck" && Array.isArray(ev.choices)) {
-      hint.textContent = "Enter for I did it, Esc to close, or say done, skip or stop.";
+    if (ev && (ev.kind === "stuck" || ev.kind === "offer") && Array.isArray(ev.choices)) {
+      hint.textContent = ev.kind === "stuck" ? "Enter for I did it, Esc to close, or say done, skip or stop."
+                                             : "Enter for yes, Esc for no, or say yes or no.";
       const row = doc.createElement("div");
       row.className = "cc-actions";
       let first = null;
@@ -82,6 +84,11 @@
     if (kind === "stuck") {
       if (key === "Enter") return "did_it";
       if (key === "Escape") return "dismiss";
+      return "";
+    }
+    if (kind === "offer") {
+      if (key === "Enter") return "yes";
+      if (key === "Escape") return "no";
       return "";
     }
     if (key === "Enter") return "confirm";

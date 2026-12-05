@@ -60,6 +60,7 @@
   let bubbleAnchor = null;
   let guide = null; // {kind:"target"|"manual", rect:[x,y,w,h] local, screen, label, shot}
   let skillRun = null; // a taught skill being replayed: {id, title, auto}
+  let guideOnly = false; // phase 5 (f): the user chose to be guided through the rest (no Do it for me)
   // A spoken back-and-forth: after each spoken answer Oculiz listens again,
   // until "okay thanks", Stop, Esc, or silence.
   const convo = { on: false, quietRounds: 0 };
@@ -567,7 +568,7 @@
     els.guideDone.classList.toggle("hidden", !manual);
     // A step handed to the user (F24) ends the walkthrough: Done just closes it.
     els.guideDone.textContent = guide && guide.handoff ? "Done" : "Done, next";
-    els.guideDoit.classList.toggle("hidden", !!manual || !(guide && guide.kind === "target" && guide.screen && !guide.noDoit));
+    els.guideDoit.classList.toggle("hidden", !!manual || !(guide && guide.kind === "target" && guide.screen && !guide.noDoit && !guideOnly));
     els.guidebar.classList.remove("hidden");
     placeGuide();
     updateRegions();
@@ -853,16 +854,22 @@
         // clicked for them (F23): keep it for the user's own click, no Do it for me.
         if (doitGuide) guide = ev.status === "not_snapped" ? { ...doitGuide, noDoit: true } : doitGuide;
         break;
+      case "guide_only":
+        guideOnly = true;
+        if (skillRun) skillRun.auto = false;
+        break;
       case "guide_end":
         // The backend ended the walkthrough (F26): left idle, or replaced by a new request.
         guide = null;
         skillRun = null;
+        guideOnly = false;
         hidePlan();
         break;
       case "guide_done":
         t.guideDone = true;
         guide = null;
         skillRun = null;
+        guideOnly = false;
         if (plan.steps.length) { plan.current = plan.steps.length + 1; renderPlan(); hidePlan(5000); }
         break;
       case "handoff":
@@ -890,6 +897,7 @@
         break;
       case "skill":
         skillRun = { id: ev.id, title: ev.title || "", auto: !!ev.auto };
+        guideOnly = false;
         break;
       case "offer_skill":
         t.offerSkill = ev;
@@ -1039,6 +1047,7 @@
   function endGuideLocally() {
     guide = null;
     skillRun = null;
+    guideOnly = false;
     clearInk();
     hideGuide();
     hidePlan();
