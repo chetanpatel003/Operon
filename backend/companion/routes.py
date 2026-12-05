@@ -197,7 +197,7 @@ class InputResultBody(BaseModel):
     id: str
     status: str = ""  # an input's report: "ok" or "failed"; anything else counts as unknown
     error: str = ""
-    answer: str = ""  # a confirm card's answer (phase 4): "confirm" or "cancel"
+    answer: str = ""  # a card's answer: "confirm" or "cancel" (phase 4); did_it, skip, stop, dismiss (phase 5)
 
 
 class ConfirmVoiceBody(BaseModel):
@@ -242,6 +242,8 @@ async def confirm_voice(body: ConfirmVoiceBody) -> dict:
     if not act.CONFIRMS.pending(body.id):
         return {"answer": "stale"}
     text = await asyncio.to_thread(session.transcribe, audio) if audio else ""
+    if act.CONFIRMS.kind(body.id) == "stuck":
+        return {"answer": act.CONFIRMS.voice_stuck(body.id, intent.stuck_answer(text or ""))}
     return {"answer": act.CONFIRMS.voice(body.id, intent.yes_no(text or ""))}
 
 

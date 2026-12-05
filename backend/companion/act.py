@@ -167,6 +167,9 @@ INPUTS = Inputs()
 # How long a confirm card waits for the user; no answer counts as Cancel.
 CONFIRM_TIMEOUT_S = 60.0
 ANSWERS = ("confirm", "cancel")
+# Phase 5 (d): the stuck card. Enter = I did it; Esc (dismiss) and the timeout
+# leave the step with the user; Stop only by its button or by saying "stop".
+STUCK_ANSWERS = ("did_it", "skip", "stop", "dismiss")
 
 
 class Confirms:
@@ -178,31 +181,39 @@ class Confirms:
     def __init__(self) -> None:
         self._waiting: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Future]] = {}
         self._unclear: dict[str, int] = {}
+        self._answers: dict[str, tuple[str, ...]] = {}
 
-    def open(self) -> tuple[str, asyncio.Future]:
+    def open(self, answers: tuple[str, ...] = ANSWERS) -> tuple[str, asyncio.Future]:
         loop = asyncio.get_running_loop()
         fut = loop.create_future()
         cid = uuid.uuid4().hex[:12]
         self._waiting[cid] = (loop, fut)
+        self._answers[cid] = tuple(answers)
         return cid, fut
 
     def close(self, cid: str) -> None:
         self._waiting.pop(cid, None)
         self._unclear.pop(cid, None)
+        self._answers.pop(cid, None)
 
     def pending(self, cid: str) -> bool:
         return cid in self._waiting
 
+    def kind(self, cid: str) -> str:
+        """"stuck" for phase 5's stuck card, else "confirm"."""
+        return "stuck" if self._answers.get(cid) == STUCK_ANSWERS else "confirm"
+
     def answer(self, cid: str, answer: str) -> bool:
         """The user's answer to one card. False (and ignored) for an id
         nothing is waiting for (stale, already answered, never asked) or an
-        answer that isn't confirm or cancel."""
-        if answer not in ANSWERS:
+        answer that card doesn't take (confirm/cancel; the stuck card's own)."""
+        if answer not in self._answers.get(cid, ANSWERS):
             return False
         entry = self._waiting.pop(cid, None)
         if entry is None:
             return False
         self._unclear.pop(cid, None)
+        self._answers.pop(cid, None)
         loop, fut = entry
 
         def settle() -> None:
@@ -225,6 +236,31 @@ class Confirms:
             self._unclear[cid] = 1
             return "again"
         return "cancel" if self.answer(cid, "cancel") else "stale"
+
+    def voice_stuck(self, cid: str, heard: str) -> str:
+        """A spoken answer to the stuck card (intent.stuck_answer): did_it,
+        skip or stop; unclear (a bare "no" too) asks once more, then leaves
+        the step with the user (dismiss). Never stop unless "stop" was said."""
+        if cid not in self._waiting:
+            return "stale"
+        if heard in ("did_it", "skip", "stop"):
+            return heard if self.answer(cid, heard) else "stale"
+        if self._unclear.get(cid, 0) == 0:
+            self._unclear[cid] = 1
+            return "again"
+        return "dismiss" if self.answer(cid, "dismiss") else "stale"
+
+    async def wait(self, turn, cid: str, fut: asyncio.Future, timeout_s: float) -> str:
+        """The card's answer: what the user picked, "timeout", or "stopped" (Esc / Stop ended the turn)."""
+        deadline = time.monotonic() + timeout_s
+        while not fut.done():
+            if turn.cancel.is_set():
+                return "stopped"
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return "timeout"
+            await asyncio.wait({fut}, timeout=min(0.1, left))
+        return fut.result()
 
 
 CONFIRMS = Confirms()

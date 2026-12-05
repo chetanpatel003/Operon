@@ -262,6 +262,8 @@ async def do_it_for_me(turn: Turn, host) -> bool:
         return True
     if out.result == "cancelled":
         return False  # Esc: the user ended it; say nothing
+    if out.result == "unsure" and out.reason == "target_gone":
+        return await stuck(turn, host, "target_gone")  # (d) nothing left to ring: the hand-off can't work
     turn.tinfo["outcome"] = "unconfirmed"
     # (c) Hand the step to Guide: the step stays ringed on screen; the user's
     # click is checked the usual way and the task carries on at the next step
@@ -271,6 +273,99 @@ async def do_it_for_me(turn: Turn, host) -> bool:
                "resume_auto": bool(g.skill and g.skill_auto)})
     turn.guiding_after = True  # keep the step on screen with Done and Do it for me
     await _say(turn, host, HANDOFF_STEP if out.status == "failed" else UNSURE_CLICK)
+    return False
+
+
+# -- (d) the stuck card --------------------------------------------------------------
+# Why a step is stuck, in words written here (never screen text).
+STUCK_REASONS = {
+    "target_gone": "I can't find that control any more",
+    "off_target": "that click didn't land on it",
+    "no_change": "nothing happened when I tried",
+    "irreversible": "I won't try that one twice",
+    "other_change": "something else changed on screen",
+    "unreadable": "I can't read the screen there",
+    "alert": "a message popped up",
+}
+STUCK_CHOICES = [{"answer": "did_it", "label": "I did it"}, {"answer": "skip", "label": "Skip"},
+                 {"answer": "stop", "label": "Stop"}]
+STOPPED_TASK = "Okay, I've stopped that task."
+
+
+def handoff_failed(clicked: dict | None) -> bool:
+    """After a handover, the user's click landed off the ringed control."""
+    return bool(clicked) and not clicked.get("on_target") and not clicked.get("scrolled")
+
+
+def _step_label(g) -> str:
+    if g is None:
+        return "this step"
+    if g.skill:
+        steps = g.skill.get("steps") or []
+        return str(steps[g.skill_i]["say"]) if g.skill_i < len(steps) else "this step"
+    plan = g.plan
+    return str(plan[g.current - 1]) if 0 < g.current <= len(plan) else "this step"
+
+
+async def ask_stuck(turn: Turn, host, reason: str) -> str:
+    """The stuck card: "I'm stuck on <step>: <reason>" with I did it, Skip and
+    Stop, over the confirm mechanism (card id, Enter/Esc, voice). The answer,
+    "timeout" (act.CONFIRM_TIMEOUT_S) or "stopped"."""
+    g = host.state.guide
+    cid, fut = act_mod.CONFIRMS.open(act_mod.STUCK_ANSWERS)
+    s = turn.tr.step("stuck", {}, f"asked:{reason}")
+    answer = "timeout"
+    try:
+        turn.emit({"type": "confirm", "id": cid, "kind": "stuck",
+                   "summary": f"I'm stuck on {_step_label(g)[:120]}: {STUCK_REASONS.get(reason, 'I could not do it')}",
+                   "choices": STUCK_CHOICES, "timeout_s": act_mod.CONFIRM_TIMEOUT_S})
+        answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
+    finally:
+        act_mod.CONFIRMS.close(cid)
+    s["answer"] = answer
+    turn.emit({"type": "confirm_end", "id": cid, "answer": answer})
+    return answer
+
+
+async def stuck(turn: Turn, host, reason: str) -> bool:
+    """Ask, then act on the answer. True: the step counts as done or skipped,
+    and the turn carries on to the next step; False: the turn ends here.
+    I did it: check once, then resume. Skip: the step is marked skipped.
+    Stop: the task ends as cancelled. Esc or no answer: the step stays with
+    the user, nothing skipped or stopped."""
+    st = host.state
+    g = st.guide
+    handed_over(g, reason)
+    answer = await ask_stuck(turn, host, reason)
+    tr = turn.tr
+    if answer == "did_it" and g is not None:
+        look = await asyncio.to_thread(host.look, turn.prep)
+        hit = fingerprint.find(g.target_fp, look.controls) if g.target_fp and look.ok else None
+        tr.step("check", {}, "target_there" if hit else "target_gone")  # checked once; the user's word stands
+        g.handed_step = None
+        turn.clicked = {"on_target": True}
+        tr.set_path("guide_continue")
+        return True
+    if answer == "skip" and g is not None:
+        n = g.skill_i + 1 if g.skill else g.current
+        if 0 < n <= len(g.rec.steps):
+            g.rec.set_status(n, "skipped", by=g.rec.lead)
+        if g.skill:
+            g.skill_i += 1
+            g.skill_on_step, g.skill_misses = False, 0
+        g.target, g.target_fp, g.handed_step = None, None, None
+        turn.clicked = None  # "the user did the manual step": on to the next one
+        tr.set_path("guide_continue")
+        return True
+    if answer == "stop":
+        st.end_guide("cancelled", "stopped")
+        turn.emit({"type": "guide_end"})
+        turn.emit({"type": "notice", "message": STOPPED_TASK})
+        turn.guiding_after = False
+        return False
+    if answer != "stopped":
+        turn.tinfo["outcome"] = "unconfirmed"
+        turn.guiding_after = True  # Esc or no answer: the step stays with the user
     return False
 
 

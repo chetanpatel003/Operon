@@ -1065,8 +1065,9 @@
     const card = window.OculizConfirm.build(document, ev, {
       confirm: () => answerConfirm("confirm"),
       cancel: () => answerConfirm("cancel"),
+      answer: (a) => answerConfirm(a), // the stuck card's own choices (phase 5)
     });
-    confirmCard = { id: ev.id, card, focus: !typeOpen, listening: false };
+    confirmCard = { id: ev.id, kind: ev.kind || "confirm", card, focus: !typeOpen, listening: false };
     els.confirmHost.appendChild(card.el);
     els.confirmHost.classList.remove("hidden");
     updateRegions();
@@ -1091,7 +1092,7 @@
   }
   document.addEventListener("keydown", (e) => {
     if (!confirmCard || !window.OculizConfirm) return;
-    const a = window.OculizConfirm.keyAnswer(e.key);
+    const a = window.OculizConfirm.keyAnswer(e.key, confirmCard.kind);
     if (!a) return;
     e.preventDefault();
     e.stopPropagation();
@@ -1102,7 +1103,7 @@
     if (!confirmCard || confirmCard.listening) return;
     confirmCard.listening = true;
     startLevel();
-    confirmCard.card.setHint("Listening… say yes or no.");
+    confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Listening… say done, skip or stop." : "Listening… say yes or no.");
     const r = await postJSON("/api/companion/confirm/listen", { id: confirmCard.id });
     if (!r.ok && confirmCard) { confirmCard.listening = false; stopLevel(); }
   }
@@ -1114,7 +1115,8 @@
     confirmCard.card.setHint("…");
     const r = await postJSON("/api/companion/confirm/voice", { id });
     if (!confirmCard || confirmCard.id !== id) return;
-    if (r.answer === "again") confirmCard.card.setHint("Sorry, was that a yes or a no?");
+    if (r.answer === "again") confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Sorry: done, skip or stop?"
+                                                                                     : "Sorry, was that a yes or a no?");
     else hideConfirm(); // confirm, cancel or stale: the backend already has it
   }
 

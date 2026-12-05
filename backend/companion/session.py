@@ -730,6 +730,14 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         # anything else; unconfirmed, the turn stops and asks.
         if not await agent_loop.do_it_for_me(turn, HOST):
             return
+    elif inp.continue_guide and STATE.guide is not None and STATE.guide.handed_step is not None:
+        # Phase 5 (d): a step handed to the user. Their click off the ringed
+        # control means the hand-off failed: ask. On it (or Done): carry on.
+        if agent_loop.handoff_failed(turn.clicked):
+            if not await agent_loop.stuck(turn, HOST, "off_target"):
+                return
+        else:
+            STATE.guide.handed_step = None
 
     # Replaying a taught skill: which step comes next, now that the user
     # (or "Do it for me") has done the last one?
