@@ -76,6 +76,7 @@ def test_list_voices_returns_installed_macos_voices():
 
 
 @darwin_only
+@pytest.mark.audible  # speaks "ok" out loud (F32)
 def test_speak_then_wait_until_done_blocks_until_spoken():
     import time
 
@@ -90,6 +91,7 @@ def test_speak_then_wait_until_done_blocks_until_spoken():
 
 
 @darwin_only
+@pytest.mark.audible  # starts speaking a long sentence, then interrupts it (F32)
 def test_interrupt_stops_utterance_in_progress():
     import time
 

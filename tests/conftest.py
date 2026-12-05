@@ -3,12 +3,19 @@ suite runs on the Linux, Windows and macOS CI runners."""
 
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
 
 
 def pytest_collection_modifyitems(config, items):
+    # F32: tests that make sound run only when asked (the macOS CI run by hand sets it).
+    if os.environ.get("OCULIZ_AUDIBLE_TESTS") != "1":
+        quiet = pytest.mark.skip(reason="audible: makes sound; set OCULIZ_AUDIBLE_TESTS=1 to run it")
+        for item in items:
+            if "audible" in item.keywords:
+                item.add_marker(quiet)
     if sys.platform == "darwin":
         return
     skip = pytest.mark.skip(reason=f"mac_only: needs macOS (this is {sys.platform})")
