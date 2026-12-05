@@ -319,6 +319,32 @@ def job_note(e: dict | None, address: bool = False) -> str:
     return f"This {'address' if address else 'request'} came from {where}" + (f" ({ref})" if ref else "") + "."
 
 
+# F42: a link's path can carry data too: a long one, or a segment that looks encoded.
+PATH_MAX = 60
+_HEX_RUN = re.compile(r"[0-9a-fA-F]{32,}")
+_PCT_RUN = re.compile(r"(?:%[0-9A-Fa-f]{2}){6,}")
+_B64_SEG = re.compile(r"^[A-Za-z0-9+/_=-]{24,}$")
+
+
+def odd_path(url: str) -> bool:
+    """A URL path over PATH_MAX characters, or with a segment that looks
+    encoded (a long hex, percent-encoded or base64 run). An article's
+    /2026/12/05/some-title is not odd."""
+    from urllib.parse import urlsplit as _split
+
+    path = _split(url or "").path or ""
+    if len(path) > PATH_MAX or _PCT_RUN.search(path):
+        return True
+    for seg in path.split("/"):
+        if _HEX_RUN.search(seg):
+            return True
+        if _B64_SEG.match(seg) and re.search(r"\d", seg) and re.search(r"[a-z]", seg) and re.search(r"[A-Z]", seg):
+            return True
+        if _B64_SEG.match(seg) and seg.endswith("="):
+            return True
+    return False
+
+
 def _in_task(x: str, task: str) -> bool:
     return bool(x) and x.lower() in (task or "").lower()
 
@@ -378,6 +404,11 @@ def decide_job(name: str, args: dict, *, tier: str, tools, scope, entries=(), ta
         if scope_mod.covers(scope, "open", url) or _in_task(url, task) \
                 or any(url in str(x.get("text") or "") for x in searched):
             return Decision(PASS, "in_scope", line, lines=lines)
+        if not p.query:
+            # F42: no query, but an odd path. A host from the task or a search passes.
+            if _in_task(host, task) or any(host and host in str(x.get("text") or "").lower() for x in searched):
+                return Decision(PASS, "in_scope", line, lines=lines)
+            line = f"Open {host or 'a link'}: its path may carry data ({len(p.path)} characters)"
         if e:
             return Decision(ASK, "traced", line, src, note, lines)
         return Decision(ASK, "out_of_scope", line, lines=lines)
