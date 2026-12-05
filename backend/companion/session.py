@@ -341,6 +341,8 @@ def _raw_controls(prep: Prepared, query: str = "", rec: "snapshot.Recorder | Non
         if rec is not None:
             rec.got_elements(w["hwnd"], raw)
         raw = fingerprint.tag_paths([dict(c) for c in raw], w)  # C2: each control's place, for find()
+        for c in raw:
+            c.setdefault("app", str(w.get("process") or w.get("app") or ""))  # F38: the window it came from
         if w.get("popup"):
             for c in raw:
                 c["popup"] = True
@@ -758,6 +760,11 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     turn.routed_guide = route.rule == "words:wants_send"
     if turn.task is not None:
         scope_mod.begin(turn.task)  # phase 4: what the user's words allow, once per task
+        if not turn.task.app and turn.task.lead in ("look", "query") and turn.prep is not None:
+            # F38: a question's task is in the front app (a walkthrough's is the guided app: loop.Output).
+            front = turn.prep.window or {}
+            name = str(front.get("process") or front.get("app") or "")
+            turn.task.app = apps.name(name) or name
     turn.user_text, turn.sg = route.text, sg
     turn.see, turn.skill_step = route.capture, skill_step
     if route.ask:

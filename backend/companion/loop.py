@@ -194,15 +194,21 @@ HANDOFF_LINE = ("I keep landing on the same step, so I'll stop guessing. Please 
                 "the walkthrough ends here.")
 
 
-def _target_fingerprint(args: dict, ctl: dict | None, controls: list[dict]) -> dict | None:
-    """The fingerprint of the control a target is on (C2): the numbered
-    control it names, else the listed control its snapped box matches. None
-    for a box the model drew that matches no listed control."""
+def _target_control(args: dict, ctl: dict | None, controls: list[dict]) -> dict | None:
+    """The control a target is on: the numbered control it names, else the
+    listed control its snapped box matches. None for a box the model drew
+    that matches no listed control."""
     if ctl is None and args.get("snapped") and all(k in args for k in ("x", "y", "w", "h")):
         box = (args["x"], args["y"], args["w"], args["h"])
         best = max(controls, key=lambda c: iou(box, tuple(c["rect"])), default=None)
         if best is not None and iou(box, tuple(best["rect"])) >= 0.8:
             ctl = best
+    return ctl
+
+
+def _target_fingerprint(args: dict, ctl: dict | None, controls: list[dict]) -> dict | None:
+    """The fingerprint of the control a target is on (C2)."""
+    ctl = _target_control(args, ctl, controls)
     return fingerprint.fingerprint(ctl) if ctl is not None else None
 
 
@@ -746,8 +752,15 @@ class Output:
                 g.steps.append(args.get("label") or "click")
                 g.target = ev
                 g.target_fp = _target_fingerprint(args, ctl, controls)
+                # F38: the walkthrough's app is the app of the control it guides to (the
+                # window that control was read from), not whatever window is under the mouse.
+                on = _target_control(args, ctl, controls) or {}
                 win_ = t.prep.under or t.prep.window or {}
-                g.app = g.app or str(win_.get("process") or win_.get("app") or "")
+                g.app = g.app or str(on.get("app") or win_.get("process") or win_.get("app") or "")
+                if g.app and not g.rec.app:
+                    from .. import apps as apps_mod
+
+                    g.rec.app = apps_mod.name(g.app) or g.app
                 st.guide = g
                 if not g.skill:
                     c = next((x for x in controls if x.get("id") == cid), None) if cid else None
