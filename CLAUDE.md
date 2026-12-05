@@ -46,16 +46,23 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
   `uv pip compile requirements-dev.txt --universal --python-version 3.12 --generate-hashes -o requirements.lock`
   (add `--upgrade` to move every package to its newest version). Update a dev
   venv with `.venv/bin/pip install -r requirements.lock`.
-- **Launch token (T1).** Every `/api/` request needs this launch's token
-  (`X-Oculiz-Token`, or `?token=` on a GET: streams, images), and the Host
+- **Launch token (T1, F39).** Every `/api/` request needs this launch's token
+  in the `X-Oculiz-Token` header (`?token=` only on the two EventSource
+  streams, `security.STREAM_PATHS`), and the Host
   must be `127.0.0.1:7842` / `localhost:7842` (`backend/security.py`). The
   shell makes the token and passes it to the sidecar (`OCULIZ_API_TOKEN`)
   and to every webview (`frontend/token.js`). From source, `run.sh` /
   `run.ps1` make one, run the backend with `OCULIZ_EXTERNAL_BACKEND=1` so it
   writes `api-token` (user-only) to the app's data folder, where the app
   started with `OCULIZ_EXTERNAL_BACKEND=1` reads it, and open the browser
-  with `#token=…`. A normal launch never writes the file. `token=` is
-  scrubbed from every log. Tests use a fixed token (`tests/conftest.py`). A
+  with `#token=…`. A normal launch never writes the file. `token=` and
+  `ticket=` are scrubbed from every log. The token never goes into a page's
+  URL: images and video are fetched with the header and shown as `blob:`
+  URLs (`oculizLoad`, `data-oculiz-src`); a frame (a saved Library page, a
+  site preview) opens with a one-time ticket (`POST /api/tickets`: 60 s,
+  once, that path only). `/api/studio/art` needs no token (GET only, 2 at a
+  time, 30 a minute). No GET route changes state: `tests/test_get_routes.py`
+  lists every GET route as a read or exempt with its reason. Tests use a fixed token (`tests/conftest.py`). A
   test server on another port needs `OCULIZ_PORT=<port>` and a token.
 - **Shell socket (T2).** The shell listens for the backend on a Unix socket
   (macOS: `shell.sock` in the app's data folder, mode 0600) or a named pipe
@@ -177,6 +184,20 @@ from the user's words at task start and grows only by their yes. The
 confirm card (`frontend/confirm-card.js`) answers over `input_result` with
 the card's id; 60 s without an answer is Cancel. "Undo that" restores the
 last copy or typed value; undos live in memory only.
+
+Background jobs (F40) go through the same rows (`gate.decide_job`): each
+job tool has a tier (`agents/tools.TIERS`, `tier_of`); the job's scope
+comes from its task text (`scope.build`, source user); what it reads
+(pages, search results, files, app reads) becomes web/file entries the
+gate traces. fetch_url: an exact URL from the task or a search result, or
+any URL without a query string, passes; any other query string asks.
+app_run_action that sends, creates, changes or deletes always asks, with a
+summary written by code from the real arguments (the model's text is a
+second line marked as the AI's). The job pauses on "needs you" until
+Confirm/Cancel with the card's id (`POST /api/agents/jobs/{id}/confirm`);
+a typed reply gets 409; 24 h without an answer is Cancel. A yes is for that
+call only. The launch token and tickets never reach `job.json` or
+`events.jsonl`.
 
 The webviews: each Tauri capability (`src-tauri/capabilities/`) is scoped
 to its own page; only `companion-*` may call input commands

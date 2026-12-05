@@ -1188,6 +1188,25 @@ async def set_theme(body: dict) -> dict:
     return {"theme": t}
 
 
+# studio/art needs no token (security.OPEN_PATHS, F39): it is made from the URL
+# alone (art.py reads no user data and no settings, only system fonts), so it
+# is limited instead: 2 renders at a time, 30 renders a minute (429 past that),
+# 2400 px a side. A picture already made (art.webp's cache) is not a render.
+ART_MAX_SIDE = 2400
+ART_AT_ONCE = 2
+ART_PER_MINUTE = 30
+_art_sem: asyncio.Semaphore | None = None
+_art_times: list[float] = []
+_art_made: set[tuple] = set()
+
+
+def _reset_art_for_tests() -> None:
+    global _art_sem
+    _art_sem = None
+    _art_times.clear()
+    _art_made.clear()
+
+
 @router.get("/studio/art")
 async def studio_art(style: str = "mesh", p: str = "", w: int = 1200, h: int = 800, seed: int = 1):
     """Oculiz's own art (no AI service): template pictures, slide covers, previews."""
@@ -1195,10 +1214,57 @@ async def studio_art(style: str = "mesh", p: str = "", w: int = 1200, h: int = 8
 
     from . import art
 
+    global _art_sem
     pal = tuple("#" + c for c in p.split("-") if re.fullmatch(r"[0-9a-fA-F]{6}", c))[:6] or ("#0B1216", "#1FE3A1", "#6E8CFF", "#F2F5F4")
-    w, h = max(64, min(w, 2400)), max(64, min(h, 2400))
-    data = await asyncio.to_thread(art.webp, style if style in art.STYLES else "mesh", pal, w, h, max(0, min(seed, 9999)))
+    w, h = max(64, min(w, ART_MAX_SIDE)), max(64, min(h, ART_MAX_SIDE))
+    key = (style if style in art.STYLES else "mesh", pal, w, h, max(0, min(seed, 9999)))
+    if key not in _art_made:
+        now = time.monotonic()
+        _art_times[:] = [t for t in _art_times if now - t < 60]
+        if len(_art_times) >= ART_PER_MINUTE:
+            raise HTTPException(429, "Too many pictures at once. Try again in a minute.")
+        _art_times.append(now)
+    if _art_sem is None:
+        _art_sem = asyncio.Semaphore(ART_AT_ONCE)
+    async with _art_sem:
+        data = await asyncio.to_thread(art.webp, *key)
+    _art_made.add(key)
+    if len(_art_made) > 48:  # art.webp's cache size: older keys may render again
+        _art_made.clear()
+        _art_made.add(key)
     return Response(data, media_type="image/webp", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+# -- F39: one-time tickets for what the app shows in a frame ------------------------------
+class TicketBody(BaseModel):
+    path: str
+
+
+@router.post("/tickets")
+def ticket(body: TicketBody) -> dict:
+    """A one-time URL for a saved Library file or a site preview, for an
+    iframe (which can't send the token header). Valid 60 s, once, for this
+    one path; never the launch token."""
+    from urllib.parse import quote, unquote
+
+    from . import security
+
+    path = unquote(body.path.split("?", 1)[0].split("#", 1)[0])  # as the server will see it
+    m = re.fullmatch(r"/api/library/([^/]+)/file", path)
+    if m:
+        e = lib_get(m.group(1))
+        if not e or not lib_path(e).exists():
+            raise HTTPException(404, "Not in your Library.")
+    else:
+        m = re.fullmatch(r"/api/studio/site-preview/([^/]+)", path)
+        if not m:
+            raise HTTPException(400, "No ticket for that.")
+        from . import site_render
+
+        if m.group(1) not in site_render.STYLES:
+            raise HTTPException(404, "No such template")
+    t = security.issue(path)
+    return {"url": f"{quote(path, safe='/')}?ticket={quote(t)}"}
 
 
 @router.get("/studio/site-preview/{style_id}")

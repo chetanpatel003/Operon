@@ -484,7 +484,7 @@ async function presentingDone(log) {
   await ensureConversation();
   for (const ex of log) {
     if (ex.you) {
-      const img = ex.shot ? oculizUrl(`/api/library/${encodeURIComponent(ex.shot)}/file`) : null;
+      const img = ex.shot ? `/api/library/${encodeURIComponent(ex.shot)}/file` : null;
       addUserMessage(ex.you, img, currentMessages.length, { locked: true });
       currentMessages.push({ role: "user", text: ex.you, image_lib_id: ex.shot || null, locked: true });
     }
@@ -527,7 +527,7 @@ els.widgetInput.addEventListener("keydown", (e) => {
 setInterval(async () => {
   if (!liveActive) return; // only the old floating live-share needs this
   try {
-    const res = await fetch("/api/float-mode/stop");
+    const res = await fetch("/api/float-mode/stop/take", { method: "POST" });
     const data = await res.json();
     if (data.stop_requested) {
       debugLog("float-mode/stop poll saw stop_requested", { liveActive });
@@ -601,7 +601,7 @@ async function loadConversation(id) {
   resetThread();
   for (const [i, m] of currentMessages.entries()) {
     if (m.role === "user") {
-      addUserMessage(m.text, m.image_lib_id ? oculizUrl(`/api/library/${encodeURIComponent(m.image_lib_id)}/file`) : null, i, { locked: m.locked });
+      addUserMessage(m.text, m.image_lib_id ? `/api/library/${encodeURIComponent(m.image_lib_id)}/file` : null, i, { locked: m.locked });
     } else {
       const assistant = addAssistantMessage();
       if (m.decision) assistant.setRoute(m.decision);
@@ -748,7 +748,7 @@ async function openLibraryPicker() {
       b.className = "pp-item" + (picked.has(it.id) ? " on" : "");
       b.innerHTML = '<div class="pp-thumb"></div><div class="pp-name"></div>';
       const th = b.querySelector(".pp-thumb");
-      if (it.kind === "image") th.style.backgroundImage = `url("${oculizUrl(`/api/library/${it.id}/file`)}")`;
+      if (it.kind === "image") oculizBlobUrl(`/api/library/${encodeURIComponent(it.id)}/file`).then((u) => { th.style.backgroundImage = `url("${u}")`; }).catch(() => {});
       else th.textContent = (it.name.split(".").pop() || "FILE").toUpperCase().slice(0, 5);
       b.querySelector(".pp-name").textContent = it.name;
       b.title = it.name;
@@ -1100,7 +1100,9 @@ function addUserMessage(text, imageUrl, idx, opts) {
   el.dataset.idx = idx != null ? idx : currentMessages.length;
   if (imageUrl) {
     el.innerHTML = `<div class="msg-shot"><img alt="shared screen" /></div><div class="msg-bubble"></div>`;
-    el.querySelector(".msg-shot img").src = imageUrl;
+    const shot = el.querySelector(".msg-shot img");
+    if (String(imageUrl).startsWith("/api/")) oculizLoad(shot, imageUrl);  // F39: fetched with the header, shown as a blob
+    else shot.src = imageUrl;
   } else {
     el.innerHTML = `<div class="msg-bubble"></div>`;
   }
@@ -2033,7 +2035,7 @@ async function pollAuthPending(tries = 30) {
   for (let i = 0; i < tries; i++) {
     await new Promise((r) => setTimeout(r, 1000));
     try {
-      const res = await fetch("/api/auth/pending");
+      const res = await fetch("/api/auth/pending", { method: "POST" });
       const data = await res.json();
       if (data.session) { await applySession(data.session); return; }
       if (data.error) { showAuthError(String(data.error)); return; }
@@ -2044,7 +2046,7 @@ async function pollAuthPending(tries = 30) {
 els.authGoogleBtn.addEventListener("click", async () => {
   els.authError.hidden = true;
   try {
-    const res = await fetch("/api/auth/oauth/google/start");
+    const res = await fetch("/api/auth/oauth/google/start", { method: "POST" });
     const data = await res.json();
     if (!res.ok) { showAuthError(data.detail || "Google sign-in isn't set up yet — add its credentials in Settings."); return; }
     pollAuthPending();
@@ -2053,7 +2055,7 @@ els.authGoogleBtn.addEventListener("click", async () => {
 els.authAppleBtn.addEventListener("click", async () => {
   els.authError.hidden = true;
   try {
-    const res = await fetch("/api/auth/oauth/apple/start");
+    const res = await fetch("/api/auth/oauth/apple/start", { method: "POST" });
     const data = await res.json();
     if (!res.ok) { showAuthError(data.detail || "Apple sign-in isn't set up yet — add its credentials in Settings."); return; }
     pollAuthPending();
@@ -2160,7 +2162,7 @@ async function renderProStatus() {
       btn.disabled = true;
       btn.textContent = "Opening checkout…";
       try {
-        const res = await fetch("/api/pro/checkout/start");
+        const res = await fetch("/api/pro/checkout/start", { method: "POST" });
         if (!res.ok) throw new Error((await res.json()).detail || "Couldn't start checkout");
         btn.textContent = "Complete payment in your browser…";
         pollProCheckout();

@@ -91,7 +91,18 @@
     const files = (j.files || []).map((f) => `<button class="job-file" data-open="${esc(f.path)}" title="${esc(f.path)}">
         <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
         <span>${esc(f.name)}</span><small>${size(f.size)}</small></button>`).join("");
-    const question = j.status === "needs_you" && j.question ? `
+    // F40: the trust gate's Confirm card. The summary and lines are written by code
+    // from the real arguments; the AI's own description is second and marked as such.
+    // Only these buttons answer it (with the card's id); a typed reply never does.
+    const c = j.status === "needs_you" && j.confirm ? j.confirm : null;
+    const confirmCard = c ? `
+      <div class="job-question job-confirm"><b>Oculiz needs your OK</b><p>${esc(c.summary || "")}</p>
+        ${(c.lines || []).length ? `<ul class="jc-lines">${c.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
+        ${c.note ? `<p class="jc-source">${esc(c.note)}</p>` : ""}
+        ${c.ai_line ? `<p class="jc-ai">The AI's description (may be wrong): ${esc(c.ai_line)}</p>` : ""}
+        <div class="job-actions"><button class="ghost-btn" data-cancel="${esc(c.id)}">Cancel</button>
+          <button class="ghost-btn primary" data-confirm="${esc(c.id)}">Confirm</button></div></div>` : "";
+    const question = c ? confirmCard : j.status === "needs_you" && j.question ? `
       <div class="job-question"><b>Oculiz needs you</b><p>${esc(j.question)}</p>
         <form class="job-reply" data-reply="${esc(j.id)}"><input placeholder="Your answer…" /><button class="ghost-btn">Send</button></form></div>` : "";
     const result = j.result ? `<div class="job-result">${esc(j.result).replace(/\n/g, "<br>")}</div>` : "";
@@ -123,6 +134,11 @@
       await fetch(`/api/agents/jobs/${id}/open`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: t.dataset.open }) });
     } else if (t.dataset.folder) {
       await fetch(`/api/agents/jobs/${id}/open`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    } else if (t.dataset.confirm || t.dataset.cancel) {
+      const answer = t.dataset.confirm ? "confirm" : "cancel";
+      await fetch(`/api/agents/jobs/${id}/confirm`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: t.dataset.confirm || t.dataset.cancel, answer }) });
+      refresh();
     } else if (t.dataset.stop) {
       await fetch(`/api/agents/jobs/${id}/stop`, { method: "POST" });
       refresh();

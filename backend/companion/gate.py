@@ -18,6 +18,11 @@ The gate table, tried in this order (the first row that applies decides):
 "Do it for me" or a skill step on an irreversible control still asks (row 3
 comes before row 5). Rows are code (ROWS); tests/test_gate.py has one test
 per row.
+
+Background jobs (F40) go through the same rows: decide_job, below. A job's
+scope comes from its task text (scope.build); what it read (pages, search
+results, files, app data) is in its entries, so a recipient, host or command
+can be traced back to them.
 """
 
 from __future__ import annotations
@@ -52,6 +57,8 @@ class Decision:
     summary: str = ""   # one line: what will happen (shown on the confirm card)
     source: str = ""    # where the idea came from when traced: screen, web or file
     note: str = ""      # the line naming that source, or ""
+    lines: tuple = ()   # jobs: the real arguments, written by code, shown in full
+    ai_line: str = ""   # jobs: the model's own description, shown second and marked as the AI's
 
     @property
     def asks(self) -> bool:
@@ -216,3 +223,174 @@ def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
     if LABEL_SIGNAL.search(label or "") or LABEL_SIGNAL.search(str(c.get("name") or "")):
         return IRREVERSIBLE
     return REVERSIBLE
+
+
+# -- background jobs (F40) -------------------------------------------------------------------
+# A job's entries are dicts: {"source": "web"|"file", "via": "page"|"search"|"file"|"app",
+# "ref": host, path or app, "text": what it read}.
+_JOB_FROM = {"page": "a web page the job read", "search": "a web search result",
+             "file": "a file the job read", "app": "data the job read from your apps"}
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_URL = re.compile(r"https?://[^\s'\"<>)]+", re.I)
+_HOST = re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", re.I)
+_PATH = re.compile(r"(?:[A-Za-z]:\\[^\s'\"|;&]+|(?<![\w.])(?:~|/)[^\s'\"|;&]{2,})")
+_RCPT_KEY = re.compile(r"(^|_)(to|cc|bcc|recipients?|emails?|attendees?|invitees?|participants?|"
+                       r"users?|channel|phone(_number)?|members?)($|_)", re.I)
+_SUBJECT_KEY = re.compile(r"^(subject|title|name|summary)$", re.I)
+_AMOUNT_KEY = re.compile(r"(^|_)(amount|price|total|value|sum|quantity)($|_)", re.I)
+_CURRENCY_KEY = re.compile(r"(^|_)currency($|_)", re.I)
+_BODY_KEY = re.compile(r"(^|_)(body|message|text|content|description|html)($|_)", re.I)
+
+
+def _flat(v) -> list[str]:
+    if isinstance(v, dict):
+        return [x for vv in v.values() for x in _flat(vv)]
+    if isinstance(v, (list, tuple)):
+        return [x for vv in v for x in _flat(vv)]
+    return [] if v is None else [str(v)]
+
+
+def action_name(slug: str) -> str:
+    """GMAIL_SEND_EMAIL -> "Gmail: send email"."""
+    words = [w for w in re.split(r"[_\-\s]+", str(slug or "")) if w]
+    if not words:
+        return "An app action"
+    return f"{words[0].capitalize()}: {' '.join(w.lower() for w in words[1:]) or 'action'}"
+
+
+def app_summary(action: str, arguments: dict) -> tuple[str, tuple[str, ...], list[str]]:
+    """What an app action will really do, written by code from its name and
+    its real arguments: (one line, the lines shown in full, the recipients).
+    Every address anywhere in the arguments is a recipient, whatever its key."""
+    args = arguments if isinstance(arguments, dict) else {}
+    name = action_name(action)
+    rcpts: list[str] = []
+    for k, v in args.items():
+        if _RCPT_KEY.search(str(k)):
+            rcpts += [x.strip() for x in _flat(v) for x in x.split(",") if x.strip()]
+    for x in _flat(args):
+        rcpts += _EMAIL.findall(x)
+    seen, recipients = set(), []
+    for r in rcpts:
+        if r.lower() not in seen:
+            seen.add(r.lower())
+            recipients.append(r)
+    lines = [f"Action: {name} ({action})"]
+    if recipients:
+        lines.append("To: " + ", ".join(recipients))
+    shown = set()
+    for k, v in args.items():
+        if _SUBJECT_KEY.match(str(k)) and _flat(v):
+            lines.append(f"{str(k).capitalize()}: " + " ".join(" ".join(_flat(v)).split()))
+            shown.add(k)
+    cur = next((" ".join(_flat(v)) for k, v in args.items() if _CURRENCY_KEY.search(str(k))), "")
+    for k, v in args.items():
+        if _AMOUNT_KEY.search(str(k)) and _flat(v):
+            lines.append(f"{str(k).replace('_', ' ').capitalize()}: {' '.join(_flat(v))}{(' ' + cur) if cur else ''}")
+            shown.add(k)
+    for k, v in args.items():
+        if _BODY_KEY.search(str(k)) and k not in shown and _flat(v):
+            text = " ".join(" ".join(_flat(v)).split())
+            lines.append(f"{str(k).capitalize()} ({len(text)} characters): {text[:300]}{'…' if len(text) > 300 else ''}")
+            shown.add(k)
+    other = [str(k) for k in args if k not in shown and not _RCPT_KEY.search(str(k)) and not _CURRENCY_KEY.search(str(k))]
+    if other:
+        lines.append("Also sets: " + ", ".join(other))
+    line = name + (" to " + ", ".join(recipients) if recipients else "")
+    return line, tuple(lines), recipients
+
+
+def _job_entry(needles, entries, *, skip=()):
+    """The first web or file entry a needle appears in, or None."""
+    want = [n.lower() for n in needles if n and len(n) >= 3 and n.lower() not in skip]
+    if not want:
+        return None
+    for e in entries or ():
+        if e.get("source") in ("web", "file") and any(n in str(e.get("text") or "").lower() for n in want):
+            return e
+    return None
+
+
+def job_note(e: dict | None, address: bool = False) -> str:
+    if not e:
+        return ""
+    where = _JOB_FROM.get(e.get("via") or "", "a web page the job read")
+    ref = str(e.get("ref") or "")[:120]
+    return f"This {'address' if address else 'request'} came from {where}" + (f" ({ref})" if ref else "") + "."
+
+
+def _in_task(x: str, task: str) -> bool:
+    return bool(x) and x.lower() in (task or "").lower()
+
+
+def decide_job(name: str, args: dict, *, tier: str, tools, scope, entries=(), task: str = "",
+               ai_summary: str = "") -> Decision:
+    """The gate's answer for one background-job tool call, by the same ROWS.
+    A job's own folder work (write_file there, a command that names nothing
+    it read) is in its scope; tools.resolve still refuses writes outside."""
+    from .act import IRREVERSIBLE, READ_ONLY
+
+    args = args if isinstance(args, dict) else {}
+    if name not in tools:
+        return Decision(REFUSE, "not_in_profile")
+    if tier == READ_ONLY:
+        return Decision(PASS, "read_only")
+    ai = " ".join(str(ai_summary or "").split())[:300]
+
+    if name == "app_run_action":
+        action = str(args.get("action") or "")
+        line, lines, rcpts = app_summary(action, args.get("arguments") or {})
+        e = _job_entry(rcpts or [action], entries)
+        note = job_note(e, address=bool(rcpts))
+        src = (e or {}).get("source", "")
+        if tier == IRREVERSIBLE:
+            return Decision(ASK, "irreversible", line, src, note, lines, ai)
+        return Decision(PASS, "in_scope", line, lines=lines)
+
+    if name == "run_command":
+        cmd = str(args.get("command") or "")
+        line, lines = "Run a command", (cmd,)
+        found = _EMAIL.findall(cmd) + [urlsplit(u).hostname or "" for u in _URL.findall(cmd)] \
+            + _HOST.findall(cmd) + _PATH.findall(cmd)
+        mine = {x.lower() for x in found if _in_task(x, task)
+                or scope_mod.covers(scope, "open", x) or scope_mod.covers(scope, "send", x)
+                or scope_mod.covers(scope, "move", x) or scope_mod.covers(scope, "delete", x)}
+        e = _job_entry(found, entries, skip=mine)
+        note, src = job_note(e), (e or {}).get("source", "")
+        if tier == IRREVERSIBLE:
+            return Decision(ASK, "irreversible", line, src, note, lines)
+        if e:
+            return Decision(ASK, "traced", line, src, note, lines)
+        return Decision(PASS, "in_scope", line, lines=lines)
+
+    if name == "fetch_url":
+        url = str(args.get("url") or "")
+        p = urlsplit(url)
+        host = (p.hostname or "").lower()
+        line = f"Open {host or 'a link'} with data in the link ({len(p.query)} characters)"
+        lines = (url,)
+        needles = [host, scope_mod.domain_of(url)] + [v for _, v in _query_pairs(p.query) if len(v) >= 4]
+        e = _job_entry(needles, entries)
+        note, src = job_note(e), (e or {}).get("source", "")
+        if scope_mod.carries_data(url):
+            return Decision(ASK, "carries_data", line, src, note, lines)
+        searched = [x for x in entries or () if x.get("via") == "search"]
+        if scope_mod.covers(scope, "open", url) or _in_task(url, task) \
+                or any(url in str(x.get("text") or "") for x in searched):
+            return Decision(PASS, "in_scope", line, lines=lines)
+        if e:
+            return Decision(ASK, "traced", line, src, note, lines)
+        return Decision(ASK, "out_of_scope", line, lines=lines)
+
+    if name == "write_file":
+        return Decision(PASS, "in_scope", f"Write {str(args.get('path') or '')[:120]} in the job's folder")
+    return Decision(ASK, "out_of_scope", name)
+
+
+def _query_pairs(query: str) -> list[tuple[str, str]]:
+    from urllib.parse import parse_qsl
+
+    try:
+        return parse_qsl(query, keep_blank_values=True)
+    except ValueError:
+        return []

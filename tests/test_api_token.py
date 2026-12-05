@@ -41,7 +41,8 @@ def test_a_wrong_token_is_refused(client):
 
 def test_the_right_token_is_let_through(client):
     assert client.get("/api/logs?limit=1", headers={"X-Oculiz-Token": TEST_TOKEN}).status_code == 200
-    assert client.get(f"/api/logs?limit=1&token={TEST_TOKEN}").status_code == 200  # GET: streams, images
+    # F39: ?token= counts on the two stream paths only (tests/test_tickets.py).
+    assert client.get(f"/api/logs?limit=1&token={TEST_TOKEN}").status_code == 401
 
 
 def test_the_query_token_only_counts_on_get(client):

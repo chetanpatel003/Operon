@@ -80,6 +80,37 @@ SCHEMAS = [
             "required": ["summary"]}}},
 ]
 
+# -- tiers (F40): every job tool through the trust gate (companion/gate.decide_job) --------
+JOB_TOOLS = frozenset(s["function"]["name"] for s in SCHEMAS)  # the job profile's tool list
+TIERS = {
+    "update_plan": "read_only", "ask_user": "read_only", "finish": "read_only",
+    "read_file": "read_only", "list_dir": "read_only", "web_search": "read_only", "app_find_action": "read_only",
+    "write_file": "reversible",   # inside the job's folder only (resolve refuses anything else)
+    "fetch_url": "per_call",      # no query string: a plain read; with one: by the gate's rules
+    "run_command": "per_call",    # needs_approval: irreversible; otherwise reversible
+    "app_run_action": "per_call",  # sends, creates, changes, deletes: irreversible; reads: read_only
+}
+
+
+def tier_of(name: str, args: dict, workspace: Path) -> str:
+    """read_only, reversible or irreversible for one call."""
+    from urllib.parse import urlsplit
+
+    t = TIERS.get(name, "irreversible")
+    if t != "per_call":
+        return t
+    args = args if isinstance(args, dict) else {}
+    if name == "fetch_url":
+        return "reversible" if urlsplit(str(args.get("url") or "")).query else "read_only"
+    if name == "run_command":
+        return "irreversible" if needs_approval(str(args.get("command") or ""), workspace) else "reversible"
+    if name == "app_run_action":
+        from ..connected_apps import service as apps
+
+        return "irreversible" if apps.needs_approval(str(args.get("action") or "")) else "read_only"
+    return "irreversible"
+
+
 # Commands that change or remove things; outside the job folder they need a yes.
 _DESTRUCTIVE = re.compile(
     r"\b(remove-item|rm|rmdir|rd|del|erase|move-item|mv|rename-item|ren|format(-volume)?|diskpart|"
@@ -238,8 +269,10 @@ def describe_call(name: str, args: dict) -> str:
         return "Asked you a question"
     if name == "app_find_action":
         return "Looked in your apps: " + (args.get("task") or "")[:140]
-    if name == "app_run_action":
-        return (args.get("summary") or ("Used " + (args.get("action") or "an app action")))[:160]
+    if name == "app_run_action":  # written by code, never the model's summary (F40)
+        from ..companion.gate import action_name
+
+        return ("Used " + action_name(str(args.get("action") or "")))[:160]
     if name == "finish":
         return "Finished"
     return name + " " + json.dumps(args)[:120]

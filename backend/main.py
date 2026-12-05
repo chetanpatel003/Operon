@@ -288,7 +288,7 @@ def request_float_stop() -> dict:
     return {"ok": True}
 
 
-@app.get("/api/float-mode/stop")
+@app.post("/api/float-mode/stop/take")  # F39: reading clears the flag, so not a GET
 def check_float_stop() -> dict:
     global _float_stop_pending
     with _float_stop_lock:
@@ -671,7 +671,7 @@ def auth_set_credentials(provider_id: str, body: AppCredentialsRequest) -> dict:
     return {"ok": True}
 
 
-@app.get("/api/auth/oauth/{provider_id}/start")
+@app.post("/api/auth/oauth/{provider_id}/start")  # F39: opens the browser, starts a sign-in
 async def auth_oauth_start(provider_id: str) -> dict:
     provider = AUTH_PROVIDERS.get(provider_id)
     if not provider:
@@ -731,7 +731,7 @@ async def auth_oauth_callback(
     return _oauth_landing_page(f"Signed in with {provider.label}.", ok=True)
 
 
-@app.get("/api/auth/pending")
+@app.post("/api/auth/pending")  # F39: one-shot, consumed on read
 def auth_pending() -> dict:
     """The desktop app polls this right after opening the system browser for
     a sign-in — one-shot, consumed on read, same pattern as the rest of
@@ -767,7 +767,7 @@ background:{color};display:inline-block;margin-right:8px}}</style></head>
 _LOCAL_BASE = "http://127.0.0.1:7842"
 
 
-@app.get("/api/pro/checkout/start")
+@app.post("/api/pro/checkout/start")  # F39: creates a checkout, opens the browser
 async def pro_checkout_start() -> dict:
     try:
         url = await pro_account.start_checkout(

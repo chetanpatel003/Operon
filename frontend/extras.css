@@ -199,3 +199,8 @@
 .cmp-macperm .mp-btn:hover { border-color: rgba(31, 227, 161, 0.5); }
 .cmp-macperm .mp-ok { font-size: 12px; font-weight: 700; color: var(--accent-2); }
 .cmp-macperm .mp-note { margin: 0; font-size: 12px; color: var(--muted-2); }
+/* F40: a job's Confirm card */
+.job-confirm .jc-lines { margin: 2px 0 8px; padding-left: 18px; font-size: 12.5px; line-height: 1.45; }
+.job-confirm .jc-lines li { word-break: break-word; }
+.job-confirm .jc-source { font-size: 12px; color: var(--warn-text); }
+.job-confirm .jc-ai { font-size: 12px; opacity: 0.7; font-style: italic; }
