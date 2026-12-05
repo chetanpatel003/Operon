@@ -5,8 +5,43 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
+from pathlib import Path
 
 import pytest
+
+# -- Data: nothing a test does reaches the real data folder --------------------------
+# Every test gets its own empty data folder (OCULIZ_DATA_DIR, read by paths.data_dir()
+# each time it is used). Anything resolved while modules are imported lands in one
+# temporary folder for the whole run. A test that sets its own (isolate_data_dir,
+# monkeypatch.setenv) still wins.
+REAL_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+os.environ["OCULIZ_DATA_DIR"] = tempfile.mkdtemp(prefix="oculiz-test-data-")
+
+
+@pytest.fixture(autouse=True)
+def _temporary_data_dir(monkeypatch, tmp_path_factory):
+    monkeypatch.setenv("OCULIZ_DATA_DIR", str(tmp_path_factory.mktemp("data")))
+
+
+def _data_listing() -> dict:
+    if not REAL_DATA_DIR.is_dir():
+        return {}
+    return {str(f): f.stat().st_mtime_ns for f in REAL_DATA_DIR.rglob("*") if f.is_file()}
+
+
+def pytest_sessionstart(session):
+    session.config._real_data_before = _data_listing()
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    before = getattr(config, "_real_data_before", None)
+    if before is None:
+        return
+    after = _data_listing()
+    changed = sorted(k for k in after if before.get(k) != after[k]) + sorted(set(before) - set(after))
+    if changed:  # something outside the tests (a running backend) may also write here: listed, not failed
+        terminalreporter.write_line(f"WARNING: the real data/ folder changed during the run: {changed[:10]}")
 
 
 def pytest_collection_modifyitems(config, items):
