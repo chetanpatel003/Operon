@@ -161,3 +161,34 @@ def test_teach_stays_task_free(replay):
     r = replay.run(None, "watch me do this", 'say("never asked")')
     assert r.trace["router"]["rule"] == "shortcut:teach" and not r.calls
     assert session.STATE.tasks.active is None and session.STATE.tasks.recent == before
+
+
+# -- step (c): the scattered state lives on the task -----------------------------------------
+def test_pending_expiry_rules_are_unchanged():
+    clock = Clock()
+    store = tasks.Store(clock)
+    store.ask("look", "what's this?")
+    clock.t += 3600
+    assert store.take("look") == "what's this?" and store.take("look") == ""  # next turn only, no time limit
+    store.ask("guide", "can I make folders here?")
+    clock.t += router.rules.LOOK_FOLLOW_UP_S
+    assert store.take("guide", max_age_s=router.rules.LOOK_FOLLOW_UP_S) == ""  # 120 s at most, as before
+    store.ask("guide", "again")
+    clock.t += router.rules.LOOK_FOLLOW_UP_S - 1
+    assert store.take("guide", max_age_s=router.rules.LOOK_FOLLOW_UP_S) == "again"
+
+
+def test_the_walkthroughs_plan_and_step_live_on_its_task(replay):
+    snap = replay.fixture("system-settings")
+    rec = _walkthrough(replay, snap)
+    g = session.STATE.guide
+    assert [s.text for s in rec.steps] == g.plan == ["Open Appearance", "Pick Dark"] and rec.current == g.current == 1
+    assert {"target", "target_fp", "app", "repeats", "skill", "touched_at"} <= set(vars(g)) and "plan" not in vars(g)
+    assert all(m.get("task") == rec.id for m in session.STATE.history[-2:])  # each turn carries its task id
+
+
+def test_pending_new_task_belongs_to_the_walkthroughs_task(replay):
+    snap = replay.fixture("system-settings")
+    old = _walkthrough(replay, snap)
+    replay.run(snap, "run youtube", 'say("never asked")')
+    assert session.STATE.tasks.peek("new_task").task_id == old.id

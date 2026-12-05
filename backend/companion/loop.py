@@ -573,11 +573,12 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
     assistant_text = " ".join(turn.spoken)
     if profile.name == "look" and not turn.present and prompt.WALK_OFFER.lower() in assistant_text.lower():
         # F16: Look offered a walkthrough; a "yes" next turn starts Guide on this question.
-        st.pending_guide, st.pending_guide_at = turn.user_text, time.time()
+        st.tasks.ask("guide", turn.user_text)
+    task_id = turn.task.id if turn.task is not None else None
     st.history.extend([
         {"role": "user", "content": tinfo.get("ask", "(continue)") if not turn.continue_guide
-         else "(I did that step — continue)"},
-        {"role": "assistant", "content": assistant_text or "(no answer)"},
+         else "(I did that step — continue)", "task": task_id},
+        {"role": "assistant", "content": assistant_text or "(no answer)", "task": task_id},
     ])
     st.history = st.history[-HISTORY_TURNS * 2:]
     st.last_turn_at = time.time()
@@ -737,8 +738,8 @@ class Output:
                     c = next((x for x in controls if x.get("id") == cid), None) if cid else None
                     if c is not None and c.get("name"):
                         win = t.prep.under or t.prep.window or {}
-                        g.trail.append({"action": "click", "target": {"name": c["name"], "kind": c.get("kind", "")},
-                                        "window": {"title": win.get("title", ""), "process": win.get("process", "")}})
+                        g.add_trail({"action": "click", "target": {"name": c["name"], "kind": c.get("kind", "")},
+                                     "window": {"title": win.get("title", ""), "process": win.get("process", "")}})
                 emit({"type": "target", **{k: v for k, v in ev.items() if k != "type"}, "line": self.line_id})
             if self.line_id:
                 self.marked_lines.add(self.line_id)
@@ -749,6 +750,7 @@ class Output:
             g = self._guide()
             g.plan = cmd.args["steps"]
             st.guide = g
+            st.tasks.step_changed(g.rec)
             t.guiding_after = True
             emit({"type": "plan", "steps": g.plan})
             tr.step("plan", cmd.args, "planned")
@@ -764,6 +766,7 @@ class Output:
                     g.repeats = 0
             g.current = n
             st.guide = g
+            st.tasks.step_changed(g.rec)
             total = cmd.args.get("total") or (len(g.plan) or None)
             emit({"type": "step", "n": n, "total": total})
             if not g.skill and g.repeats >= STEP_REPEATS_HANDOFF:
@@ -791,7 +794,8 @@ class Output:
             tr.step("done", cmd.args, "guide_done")
             if finished is not None and not finished.skill and len(finished.trail) >= 2:
                 # A walkthrough that worked: offer to keep it (replays instantly, no AI).
-                st.last_trail = {"task": finished.task, "steps": list(finished.trail), "at": time.time()}
+                # STATE.last_trail reads it from the finished task's step entries.
+                st.keep_trail(finished.rec)
                 emit({"type": "offer_skill", "task": finished.task, "steps": len(finished.trail)})
         elif cmd.cmd == "title":
             t.title = cmd.args["text"]

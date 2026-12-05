@@ -166,6 +166,7 @@ class TaskRecord:
         self.lead = lead                      # guide, look, query, shortcut
         self.app = app                        # the app the task is in (for its summary)
         self._steps: list[Step] = []
+        self._current = 0                     # the step under way, 1-based (may run past the plan)
         self._entries: list[Entry] = []
         self._files: list[str] = []
         self._approvals: list[Approval] = []
@@ -194,11 +195,8 @@ class TaskRecord:
 
     @property
     def current(self) -> int:
-        """The active step, 1-based (0: none)."""
-        for i, s in enumerate(self._steps, 1):
-            if s.status == "active":
-                return i
-        return 0
+        """The step under way, 1-based (0: none yet)."""
+        return self._current
 
     # -- changes -----------------------------------------------------------
     def touch(self, now: float | None = None) -> None:
@@ -228,10 +226,9 @@ class TaskRecord:
             self.set_current(cur, by)
 
     def set_current(self, n: int, by: str) -> None:
-        """Step n (1-based) is active: those before it are done, unless skipped."""
+        """Step n (1-based) is under way: those before it are done, unless skipped."""
         self._lead_only(by)
-        while len(self._steps) < n:
-            self._steps.append(Step(""))  # a step number past the plan: placeholders
+        self._current = int(n)
         for i, s in enumerate(self._steps, 1):
             if i < n:
                 s.status = "done" if s.status != "skipped" else "skipped"
@@ -259,7 +256,7 @@ class TaskRecord:
     # -- storage -----------------------------------------------------------
     def to_dict(self) -> dict:
         return {"id": self.id, "goal": self.goal, "lead": self.lead, "app": self.app,
-                "steps": [{"text": s.text, "status": s.status} for s in self._steps],
+                "steps": [{"text": s.text, "status": s.status} for s in self._steps], "current": self._current,
                 "entries": [e.to_dict() for e in self._entries], "files": list(self._files),
                 "approvals": [a.to_dict() for a in self._approvals], "scope": self.scope.to_dict(),
                 "created_at": self.created_at, "active_at": self.active_at, "state": self.state,
@@ -270,6 +267,7 @@ class TaskRecord:
         t = cls(d.get("goal", ""), d.get("lead", ""), id=d.get("id"), app=d.get("app", ""),
                 now=float(d.get("created_at") or 0))
         t._steps = [Step(s.get("text", ""), s.get("status", "pending")) for s in d.get("steps") or []]
+        t._current = int(d.get("current") or 0)
         t._entries = [Entry.from_dict(e) for e in d.get("entries") or []]
         t._files = list(d.get("files") or [])
         t._approvals = [Approval.from_dict(a) for a in d.get("approvals") or []]
@@ -278,6 +276,22 @@ class TaskRecord:
         t.state = d.get("state", "active") if d.get("state") in STATES else "active"
         t.end_reason = d.get("end_reason", "")
         return t
+
+
+def step_entry(action: dict, by: str = "guide") -> Entry:
+    """A walkthrough step the user did (a control Oculiz pointed at): the
+    control came from the screen. ref keeps what "Keep as skill" needs."""
+    tgt = action.get("target") or {}
+    win = action.get("window") or {}
+    text = f'{action.get("action", "click")} “{tgt.get("name", "")}” ({tgt.get("kind", "")})'
+    if win.get("title"):
+        text += f' in “{win["title"]}”'
+    return Entry("step", text, "screen", by, ref=action)
+
+
+def trail_of(t: TaskRecord) -> list[dict]:
+    """The steps a walkthrough pointed at, from its step entries."""
+    return [_thaw(e.ref) for e in t._entries if e.kind == "step" and e.ref.get("action")]
 
 
 # =============================================================== lifetime
@@ -296,7 +310,7 @@ def summary(t: TaskRecord) -> str:
     out = f'{_LEADS.get(t.lead, t.lead.title() or "Task")}: "{goal}"'
     if t.app:
         out += f" in {t.app}"
-    real = [s for s in t._steps if s.text]
+    real = t._steps
     if real:
         out += f", {sum(1 for s in real if s.status == 'done')}/{len(real)} steps"
     state = t.state if t.end_reason in ("", t.state) else f"{t.state}: {t.end_reason.replace('_', ' ')}"
