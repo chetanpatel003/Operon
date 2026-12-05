@@ -9,6 +9,7 @@ conformance suite checks the conversion at 1x, 2x and 1.5x.
 
 from __future__ import annotations
 
+from .recorded import detail_of
 from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of, scaled_size, to_device, to_logical, NoShell
 
 
@@ -72,7 +73,7 @@ class FakePlatform:
             out.append(e)
         return out
 
-    def element_at(self, px: float, py: float) -> dict | None:
+    def element_at(self, px: float, py: float, full: bool = False) -> dict | None:
         """The smallest recorded control containing the point (what the OS would hit-test)."""
         best = None
         for answers in (self.snap.get("elements") or {}).values():
@@ -83,7 +84,8 @@ class FakePlatform:
         if best is None:
             return None
         c, rect = best
-        return {"rect": rect, "kind": c.get("kind", ""), "name": c.get("name", "")}
+        out = {"rect": rect, "kind": c.get("kind", ""), "name": c.get("name", "")}
+        return {**out, **detail_of(c)} if full else out
 
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
         self.performed.append({"element": element, "action": action, "value": value})

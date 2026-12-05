@@ -611,7 +611,11 @@ def skills_record_start() -> dict:
 
 @router.post("/skills/record/click")
 async def skills_record_click(body: RecordClick) -> dict:
-    return await asyncio.to_thread(skills.record_click, body.x, body.y)
+    # The click comes from the overlay (physical pixels on Windows): logical points first (F34, W1).
+    from .companion import platform
+
+    _, point, _ = platform.get().from_overlay(None, [body.x, body.y])
+    return await asyncio.to_thread(skills.record_click, *(point or [body.x, body.y]))
 
 
 @router.post("/skills/record/cancel")

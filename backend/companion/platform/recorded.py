@@ -41,6 +41,23 @@ def _smallest_at(snap: dict, px: float, py: float) -> dict | None:
     return {"rect": list(best["rect"]), "kind": best.get("kind", ""), "name": best.get("name", "")} if best else None
 
 
+def detail_of(c: dict) -> dict:
+    """What teach mode records about a control, from a recording (F34)."""
+    return {"aid": c.get("aid", ""), "cls": c.get("cls", ""), "editable": c.get("kind") == "edit" or bool(c.get("editable")),
+            "password": bool(c.get("password"))}
+
+
+def _detail_at(snap: dict, px: float, py: float) -> dict | None:
+    hit = _smallest_at(snap, px, py)
+    if hit is None:
+        return None
+    for answers in (snap.get("elements") or {}).values():
+        for c in (answers[-1] if answers else []):
+            if list(c["rect"]) == hit["rect"] and c.get("name", "") == hit["name"]:
+                return {**hit, **detail_of(c)}
+    return hit
+
+
 def _bundle_for(app: str) -> str:
     entry = apps.APPS.get(apps.for_mac(app))
     return sorted(entry[2])[0] if entry and entry[2] else ""
@@ -127,6 +144,9 @@ class RecordedMacSource:
 
     def clickable_at(self, px: float, py: float) -> dict | None:
         return _smallest_at(self.snap, px, py)
+
+    def element_detail(self, px: float, py: float) -> dict | None:
+        return _detail_at(self.snap, px, py)
 
     def value_at(self, px: float, py: float):
         return None
@@ -241,6 +261,10 @@ class RecordedWinSource:
 
     def clickable_at(self, px: float, py: float) -> dict | None:
         hit = _smallest_at(self.snap, *self._pt_log(px, py))
+        return dict(hit, rect=self._rect_phys(hit["rect"])) if hit else None
+
+    def element_detail(self, px: float, py: float) -> dict | None:
+        hit = _detail_at(self.snap, *self._pt_log(px, py))
         return dict(hit, rect=self._rect_phys(hit["rect"])) if hit else None
 
     def value_at(self, px: float, py: float):

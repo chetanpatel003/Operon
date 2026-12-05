@@ -9,8 +9,10 @@ from pathlib import Path
 
 import pytest
 
-COMPANION = Path(__file__).resolve().parent.parent / "backend" / "companion"
-CHECKED = ["session.py", "loop.py", "router.py", "router_rules.py", "profiles.py", "act.py", "context.py"]
+BACKEND = Path(__file__).resolve().parent.parent / "backend"
+COMPANION = BACKEND / "companion"
+CHECKED = ["session.py", "loop.py", "router.py", "router_rules.py", "profiles.py", "act.py", "context.py",
+           "../skills.py"]  # F34: teach mode and the journal go through the platform layer too
 # Companion modules that are OS code (behind backend/companion/platform/), and OS libraries.
 OS_MODULES = {"ax", "uia", "macos", "displays", "capture", "winclip"}
 OS_LIBRARIES = {"ctypes", "Quartz", "AppKit", "ApplicationServices", "Foundation", "objc", "comtypes", "webbrowser",

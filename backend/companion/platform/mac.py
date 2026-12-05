@@ -63,6 +63,11 @@ class MacSource:
 
         return ax.clickable_at(px, py)
 
+    def element_detail(self, px: float, py: float) -> dict | None:
+        from .. import ax
+
+        return ax.element_at(px, py)
+
     def value_at(self, px: float, py: float):
         from .. import ax
 
@@ -159,8 +164,8 @@ class MacPlatform:
         wins = macos.parse_windows(self.src.window_infos(on_screen_only=False), self.src.own_pids(), self.src.bundle_id)
         return [macos._public(w, on_screen=False) for w in wins if w["layer"] == 0 and not w.get("on_screen", True)]
 
-    def element_at(self, px: float, py: float) -> dict | None:
-        return self.src.clickable_at(px, py)
+    def element_at(self, px: float, py: float, full: bool = False) -> dict | None:
+        return self.src.element_detail(px, py) if full else self.src.clickable_at(px, py)
 
     def value_of(self, element: dict):
         x, y, w, h = element["rect"]

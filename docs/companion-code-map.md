@@ -468,6 +468,17 @@ replays a skill by matching each step's control by **name and kind**
 Called by: `loop.advance_skill`, `loop.skill_step_script`, `session._shortcuts`, `session._skill_fast`, the overlay's teach
 flow through the skills routes in `backend/hub.py`.
 
+OS access (phase 2.1, F34): only through `platform.get()`. `record_click`
+takes logical points (`hub.py` converts the overlay's click with
+`from_overlay` first) and reads the window under the click
+(`windows(point=…).under`), the control (`element_at(…, full=True)`, which
+adds `aid`, `cls`, `editable`, `password`) and field values (`value_of`); the
+journal reads `windows().front`. `tests/test_platform_imports.py` checks it.
+Saved skills keep no screen coordinates: a step is its control's name, kind,
+`aid`, `cls`, its window's title and app, and `rel` (the click's place as a
+fraction of the window, scale-free and not used in replay), so skills saved
+before phase 2 load and replay unchanged.
+
 **Becomes:** a **Guide profile** feature (with replay "Do it for me" as a
 small **UI executor**). Its step matching is the first version of
 **fingerprints**.
@@ -651,7 +662,7 @@ proxy itself doesn't change shape.
 | C4 | **No trust gate or scope.** Since phase 1 every companion action goes through `act()` with a tier tag, but `act.gate` passes everything until phase 4. Jobs check only shell-command patterns and app-action flags, and don't track where an idea came from. | `act.py`, `jobs._call_tool` |
 | C5 | **Resolved for the companion (phase 1):** window titles and other screen text go in a DATA fence (`prompt.fence_data`). Was: **screen text isn't marked as data.** Control names/values and window titles go into the **user** message (good: never the system prompt), but as plain lines (`CONTROLS: [3] button "…"`) with no data fence. Job tool results (web pages, files) go straight back as tool content. | `prompt.context_block`, `jobs._call_tool` |
 | C6 | **Resolved (phase 2, step c).** The loop, profiles, router and session call no OS code: `session` (host, `prepare`, `_raw_controls`, `_skill_fast`, `_snap`, clipboard, `open_url`) goes through `platform.get()`; `tests/test_platform_imports.py` checks it. | `platform/`, `session.py` |
-| C7 | **Resolved for the companion (phase 2, step c).** One interface (`platform.Platform`) with `MacPlatform` and `WinPlatform`, picked once by `platform.get()`; one conformance suite runs on each. `uia.py`'s rebinding to `ax.py` remains for callers outside the companion (`skills.py`). Voice output (`speech.py`) still branches inline. | `platform/`, `speech.py` |
+| C7 | **Resolved for the companion (phase 2, step c).** One interface (`platform.Platform`) with `MacPlatform` and `WinPlatform`, picked once by `platform.get()`; one conformance suite runs on each. `skills.py` goes through the platform layer too (phase 2.1, F34). Voice output (`speech.py`) still branches inline. | `platform/`, `speech.py` |
 | C8 | **Task context is spread out and short-lived.** History is the last 6 chat turns. There's no task record with goal, lead profile, sourced entries, files touched or approvals, and no "last 3 tasks" summaries. Guide state is lost on `STATE.guide = None` in several branches. | `CompanionState`, `Guide` |
 | C9 | **Escalation is partial.** Phase 1: an unconfirmed "Do it for me" click stops and asks. There are no retries with different methods (accessibility press doesn't exist; there's no keyboard route), no 20 s step budget, no *I did it / Skip / Stop* choice, no special handling for sign-in/2FA/CAPTCHA/payment dialogs, and no "switch to Guide after 2 handovers". | `loop.skill_step_script`, `loop.do_it_for_me`, `companion.js` |
 | C10 | **Resolved (phase 1):** one router (`router.py`, rules in `router_rules.py`) picks the lead profile; Present mode is Look with its own prompt. Handoff to jobs is still a script command the model chooses. | `router.py`, `script` `handoff` |

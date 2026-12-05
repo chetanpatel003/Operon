@@ -231,16 +231,21 @@ def record_cancel() -> None:
         _rec = None
 
 
+def _value_of(rect) -> str | None:
+    """A field's text, through the platform layer (None when it can't be read)."""
+    from .companion import platform
+
+    reader = getattr(platform.get(), "value_of", None)
+    return reader({"rect": list(rect)}) if reader else None
+
+
 def _flush_typed(rec: Recording) -> None:
     """The user clicked into a field earlier: whatever they typed there is a step."""
-    from .companion import uia
-
     e = rec.pending_edit
     rec.pending_edit = None
     if not e:
         return
-    x, y, w, h = e["rect"]
-    val = uia.value_at(x + w / 2, y + h / 2)
+    val = _value_of(e["rect"])
     if val is None:
         return
     val = val.strip()
@@ -250,9 +255,14 @@ def _flush_typed(rec: Recording) -> None:
 
 
 def record_click(x: float, y: float) -> dict:
-    """One mouse-down while teaching (physical screen coordinates)."""
-    from .companion import displays, uia
+    """One mouse-down while teaching, in logical screen points: the platform
+    layer's space (F34; hub.py converts the overlay's click first). Saved
+    skills keep no screen coordinates: a step is its control's name, kind,
+    aid and class, its window's title and app, and `rel`, the click's place
+    as a fraction of that window, which is the same at any scale."""
+    from .companion import platform
 
+    P = platform.get()
     rec = _rec
     if rec is None:
         return {"ok": False, "steps": 0}
@@ -263,10 +273,10 @@ def record_click(x: float, y: float) -> dict:
     rec.last_down = (x, y, now)
     with _lock:
         _flush_typed(rec)
-    win = displays.window_at(x, y)
+    win = P.windows(point=(x, y)).under or {}
     if apps.canonical(win.get("process") or win.get("app") or "") in apps.OWN:
         return {"ok": True, "steps": len(rec.steps), "own": True}
-    el = uia.element_at(x, y)
+    el = P.element_at(x, y, full=True)
     target = {k: (el or {}).get(k, "") for k in ("name", "kind", "aid", "cls")}
     rel = None
     r = win.get("rect")
@@ -278,8 +288,7 @@ def record_click(x: float, y: float) -> dict:
     with _lock:
         rec.steps.append(step)
         if el and el.get("editable") and not el.get("password"):
-            ex, ey, ew, eh = el["rect"]
-            before = uia.value_at(ex + ew / 2, ey + eh / 2) or ""
+            before = _value_of(el["rect"]) or ""
             rec.pending_edit = {"rect": el["rect"], "target": target, "window": step["window"], "before": before.strip()}
     return {"ok": True, "steps": len(rec.steps), "say": say_for("click", target)}
 
@@ -599,13 +608,13 @@ def _site_from_title(title: str) -> str:
 
 
 def _journal_loop() -> None:
-    from .companion import displays
+    from .companion import platform
 
     pending: dict[str, dict] = {}
     last_flush = time.time()
     while not _journal_stop.wait(JOURNAL_TICK_S):
         try:
-            w = displays.foreground_window()
+            w = platform.get().windows().front
         except Exception:
             continue
         proc = apps.canonical(w.get("process") or w.get("app") or "")

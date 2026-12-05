@@ -62,6 +62,11 @@ class WinSource:
 
         return uia.clickable_at(px, py)
 
+    def element_detail(self, px: float, py: float) -> dict | None:
+        from .. import uia
+
+        return uia.element_at(px, py)
+
     def value_at(self, px: float, py: float):
         from .. import uia
 
@@ -209,9 +214,9 @@ class WinPlatform:
             out.append(e)
         return out
 
-    def element_at(self, px: float, py: float) -> dict | None:
+    def element_at(self, px: float, py: float, full: bool = False) -> dict | None:
         dm = self._map()
-        hit = self.src.clickable_at(*dm.to_phys(px, py))
+        hit = (self.src.element_detail if full else self.src.clickable_at)(*dm.to_phys(px, py))
         if not hit:
             return hit
         return dict(hit, rect=dm.rect_to_log(hit.get("rect")))

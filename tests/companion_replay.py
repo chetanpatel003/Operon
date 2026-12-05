@@ -168,7 +168,8 @@ class Replay:
     # -- running a turn ------------------------------------------------------
     def run(self, snap: dict | None, text: str | None, reply, *, continue_guide: bool = False,
             clicked: dict | None = None, look: bool = False, mode: str = "companion",
-            usage: dict | None = None, stop_after: int | None = None, do_it: bool = False) -> Result:
+            usage: dict | None = None, stop_after: int | None = None, do_it: bool = False,
+            skill: str = "", auto: bool = False) -> Result:
         """One turn. `reply`: the model's whole answer (one script command
         per line), a function of the prompt it gets (to point at controls by
         the numbers the turn really gave them), or a list of either for
@@ -205,7 +206,8 @@ class Replay:
         async def go():
             return [ev async for ev in session.run_turn(text=text, voice=False, monitor=None, cursor=None,
                                                         continue_guide=continue_guide, clicked=clicked,
-                                                        look=look, mode=mode, do_it=do_it)]
+                                                        look=look, mode=mode, do_it=do_it, skill=skill,
+                                                        auto=auto)]
 
         events = asyncio.run(go())
         assert trace.flush(), "trace writer didn't finish"
