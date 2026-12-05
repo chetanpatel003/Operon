@@ -19,7 +19,12 @@ if [ ! -d .venv ]; then
     "$PYTHON" -m venv .venv
 fi
 
-.venv/bin/pip install -r requirements.txt --quiet
+
+# requirements.lock is made for Python 3.12 (T5); other versions may not install it.
+if [ "$(.venv/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])')" != "3.12" ]; then
+    echo "Warning: .venv is not Python 3.12; requirements.lock is made for 3.12." >&2
+fi
+.venv/bin/pip install -r requirements.lock --quiet  # pinned, hash-checked (T5)
 
 # T1: the API needs a launch token. From source, the backend writes it to the
 # app's data folder (api-token, user-only) so the desktop app started with

@@ -26,7 +26,13 @@ if [ ! -d .venv ]; then
     echo "Creating Python virtual environment with $PYTHON..."
     "$PYTHON" -m venv .venv
 fi
-.venv/bin/pip install -r requirements-dev.txt --quiet
+
+# requirements.lock is made for Python 3.12 (T5); other versions may not install it.
+if [ "$(.venv/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])')" != "3.12" ]; then
+    echo "Warning: .venv is not Python 3.12; requirements.lock is made for 3.12." >&2
+fi
+# Pinned, hash-checked versions (T5); PyInstaller freezes from this venv.
+.venv/bin/pip install -r requirements.lock --quiet
 
 echo
 echo "== 1/3  Freezing Python backend with PyInstaller =="

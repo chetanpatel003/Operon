@@ -13,6 +13,7 @@ BACKEND = Path(__file__).resolve().parent.parent / "backend"
 COMPANION = BACKEND / "companion"
 CHECKED = ["session.py", "loop.py", "router.py", "router_rules.py", "profiles.py", "act.py", "context.py",
            "prompt.py",     # F35: the OS comes from the platform layer
+           "tasks.py",      # phase 3: the task record makes no OS calls
            "../skills.py"]  # F34: teach mode and the journal go through the platform layer too
 # No checked file asks Python which OS it runs on: the platform layer says (F35).
 OS_CHECKS = ("sys.platform", "os.name", "platform.system(")
@@ -55,7 +56,7 @@ def test_the_check_catches_an_os_import(tmp_path):
     assert {"capture", "uia", "ctypes", "PIL.ImageGrab"} <= set(imps)
 
 
-@pytest.mark.parametrize("name", ["prompt.py"])
+@pytest.mark.parametrize("name", ["prompt.py", "tasks.py"])
 def test_the_os_comes_from_the_platform_layer(name):
     text = (COMPANION / name).read_text(encoding="utf-8")
     code = "\n".join(line.split("#")[0] for line in text.splitlines())

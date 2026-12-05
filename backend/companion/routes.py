@@ -214,7 +214,7 @@ def input_result(body: InputResultBody) -> dict:
 def stop(body: StopBody) -> dict:
     session.STATE.stop()
     if body.end_guide:
-        session.STATE.guide = None
+        session.STATE.end_guide("cancelled", "stopped")  # Esc / Stop: the walkthrough and its task
     return {"ok": True}
 
 

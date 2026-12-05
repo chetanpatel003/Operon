@@ -37,7 +37,15 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
   for a `v*` tag or by hand. Each test job's summary lists what it skipped.
   Companion tests: `tests/test_companion_script.py`, `tests/test_companion_privacy.py`.
 - Backend from source (macOS/Linux): `./run.sh` → http://127.0.0.1:7842
-  (creates `.venv`, installs `requirements.txt`). Windows: `run.ps1`.
+  (creates `.venv`, installs `requirements.lock`). Windows: `run.ps1`.
+- **Python dependencies (T5).** Edit `requirements.txt` / `requirements-dev.txt`
+  by hand; every install (CI, `run.sh`, `run.ps1`, `build_mac.sh`,
+  `build_exe.ps1`, so PyInstaller too) uses `requirements.lock`: pinned, with
+  hashes, for Python 3.12 on macOS, Windows and Linux. After editing either
+  file, regenerate it and commit both:
+  `uv pip compile requirements-dev.txt --universal --python-version 3.12 --generate-hashes -o requirements.lock`
+  (add `--upgrade` to move every package to its newest version). Update a dev
+  venv with `.venv/bin/pip install -r requirements.lock`.
 - **Launch token (T1).** Every `/api/` request needs this launch's token
   (`X-Oculiz-Token`, or `?token=` on a GET: streams, images), and the Host
   must be `127.0.0.1:7842` / `localhost:7842` (`backend/security.py`). The
@@ -101,7 +109,10 @@ when a "yes" to "Stop that and … instead?" (`ask:new_task`) started a new requ
 labelled it: `label`, `latency_ms`, `outcome` (label, timeout, junk, error,
 no_model), with rule `model:fallback` when its label was used),
 `context` (each prompt section's size in tokens, the image, the total and
-the ceiling), tool, model, the model that
+the ceiling), `task_id` (the turn's task, phase 3; null for teach, bye, model
+switch, Present) and `task` (its lead and state, how many recent summaries
+there are, and the task events: started, step n/total, ended with state and
+reason, restored; ids and reasons only, never the goal), tool, model, the model that
 really answered, tokens, cost, `latency_ms` (turn start → first spoken line),
 `speak_ms` (first line → speech finished), the raw `timings`, and each step (script
 command, redacted arguments, result). Each "Do it for me" records a `find`
@@ -139,6 +150,16 @@ that wasn't confirmed: the turn stopped and asked). Cancelled turns still write 
   restart in `<data dir>/model_cooldown.json`.
 - **Off the hot path.** A background thread does the writing; the turn never
   waits on it.
+
+### Task context (phase 3)
+
+`backend/companion/tasks.py` holds one record per task (goal, lead, steps,
+entries with `source` and `by`, files, approvals, scope) and the last 3
+one-line summaries; `task_file.py` saves the active task and the summaries
+to `<data dir>/companion-task.json` (debounced, 0600, atomic, scrubbed of
+values and secrets) and restores a task younger than 15 minutes at the first
+turn. Tests never touch the real `data/`: `tests/conftest.py` gives every
+test its own data folder.
 
 ### Companion replay tests
 

@@ -162,6 +162,8 @@ class Trace:
             "steps": [],
             "dropped_lines": 0,
             "router": None,   # the router's choice: stage, profile, capture, rule (and stage2 on a need_screen re-look)
+            "task_id": None,  # the task this turn belongs to (phase 3); null for shortcuts, Present and errors before routing
+            "task": None,     # {lead, state, recent, events}: started / step / ended / restored, no user text
             "context": None,  # tokens per prompt section (context.py), image, total, ceiling, what was trimmed
             "outcome": "",
         }
@@ -192,6 +194,16 @@ class Trace:
                                                           if (self.rec.get("router") or {}).get("stage2") else {})}
         else:
             self.rec["router"] = {**(self.rec.get("router") or {}), "stage2": choice}
+
+    def task(self, rec, store) -> None:
+        """The turn's task (a tasks.TaskRecord, or None) and what happened to
+        tasks during it (no user text: ids, lead, step numbers, states and
+        reasons only)."""
+        self.rec["task_id"] = rec.id if rec is not None else None
+        events = [{k: e[k] for k in ("event", "task_id", "lead", "n", "total", "state", "reason") if k in e}
+                  for e in store.drain_events()]
+        info = {"lead": rec.lead, "state": rec.state} if rec is not None else {}
+        self.rec["task"] = {**info, "recent": len(store.recent), "events": events}
 
     def context(self, sizes: dict) -> None:
         """Each prompt section's size in tokens (estimated), as the context builder built it."""

@@ -262,6 +262,8 @@ def reset_state() -> None:
     st = session.STATE
     st.history.clear()
     st.guide = None
+    st.tasks = session.tasks.Store()  # phase 3: no task, pending question or summary carries over
+    session.task_file._reset_for_tests()
     st.pending_look = ""
     st.last_look_at = 0.0
     st.last_turn_at = 0.0

@@ -31,6 +31,7 @@ class Request:
     pending_guide: str = ""        # the question Look offered to walk through (F16)
     has_history: bool = False
     since_look_s: float = math.inf
+    recent_tasks: tuple = ()       # one-line summaries of the last 3 finished tasks (phase 3; carried, no rule yet)
 
 
 @dataclass(frozen=True)

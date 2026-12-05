@@ -1,0 +1,466 @@
+"""The shared task context (docs/companion-architecture.md, section 5).
+
+One record per task: the goal in the user's words, the lead profile, the
+plan's steps, entries (short findings, never screenshots), files touched,
+approvals, and the scope (empty until phase 4's trust gate fills it).
+
+Every entry says where its content came from (`source`: user, model,
+screen, web or file) and which profile wrote it (`by`). Phase 4's trust gate
+reads both: an idea that came from a screen, page or file is less trusted
+than one from the user's own words.
+
+This module makes no OS calls (tests/test_platform_imports.py).
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Mapping
+
+TEXT_MAX = 300
+
+KINDS = ("finding", "file", "step", "approval", "note")
+# Where content came from, most trusted first. screen, web and file are
+# equally untrusted (read from outside); model (a profile's own reasoning)
+# sits between them and the user's own words.
+SOURCES = ("user", "model", "screen", "web", "file")
+_TRUST_RANK = {"user": 0, "model": 1, "screen": 2, "web": 2, "file": 2}
+STEP_STATUSES = ("pending", "active", "done", "skipped")
+STATES = ("active", "done", "cancelled", "expired")
+
+
+def least_trusted(*sources: str) -> str:
+    """The least-trusted of these sources (an entry made from other entries
+    takes it): screen/web/file beat model, model beats user. Among equally
+    untrusted sources the first given wins."""
+    if not sources:
+        raise ValueError("least_trusted needs at least one source")
+    for s in sources:
+        _check_source(s)
+    return max(sources, key=lambda s: _TRUST_RANK[s])
+
+
+def _check_source(source: str) -> None:
+    if source not in SOURCES:
+        raise ValueError(f"source must be one of {SOURCES}, not {source!r}")
+
+
+def _freeze(obj):
+    if isinstance(obj, Mapping):
+        return MappingProxyType({str(k): _freeze(v) for k, v in obj.items()})
+    if isinstance(obj, (list, tuple)):
+        return tuple(_freeze(v) for v in obj)
+    return obj
+
+
+def _thaw(obj):
+    if isinstance(obj, Mapping):
+        return {k: _thaw(v) for k, v in obj.items()}
+    if isinstance(obj, tuple):
+        return [_thaw(v) for v in obj]
+    return obj
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One finding, file, step, approval or note. Never edited once added."""
+    kind: str
+    text: str
+    source: str   # where the content came from: user, model, screen, web, file
+    by: str       # the profile that wrote it: guide, look, query, shortcut, ...
+    at: float = field(default_factory=time.time)
+    ref: Mapping = field(default_factory=lambda: MappingProxyType({}))  # small structured detail (a step's control)
+
+    def __post_init__(self) -> None:
+        if self.kind not in KINDS:
+            raise ValueError(f"kind must be one of {KINDS}, not {self.kind!r}")
+        _check_source(self.source)
+        if not self.by or not isinstance(self.by, str):
+            raise ValueError("by (the profile that wrote the entry) is required")
+        text = " ".join(str(self.text or "").split())
+        object.__setattr__(self, "text", text[:TEXT_MAX])
+        object.__setattr__(self, "ref", _freeze(dict(self.ref or {})))
+
+    @classmethod
+    def combined(cls, kind: str, text: str, by: str, parts: list["Entry"], ref: dict | None = None) -> "Entry":
+        """An entry made from other entries: it takes their least-trusted source."""
+        return cls(kind, text, least_trusted(*(p.source for p in parts)), by, ref=ref or {})
+
+    def to_dict(self) -> dict:
+        return {"kind": self.kind, "text": self.text, "source": self.source, "by": self.by, "at": self.at,
+                "ref": _thaw(self.ref)}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Entry":
+        return cls(d["kind"], d.get("text", ""), d["source"], d["by"], float(d.get("at") or 0), d.get("ref") or {})
+
+
+@dataclass
+class Step:
+    text: str
+    status: str = "pending"
+
+    def __post_init__(self) -> None:
+        if self.status not in STEP_STATUSES:
+            raise ValueError(f"status must be one of {STEP_STATUSES}, not {self.status!r}")
+
+
+@dataclass(frozen=True)
+class ScopeRule:
+    """One kind of action and what it may act on (phase 4): e.g. ("click",
+    "System Settings"), ("send", "mail to alex@example.com")."""
+    action: str
+    on: str = ""
+
+
+@dataclass(frozen=True)
+class Scope:
+    """What the user's own words allow for this task. Empty in phase 3;
+    phase 4's trust gate fills it at task start."""
+    rules: tuple[ScopeRule, ...] = ()
+    set_at: float = 0.0
+
+    def to_dict(self) -> dict:
+        return {"rules": [{"action": r.action, "on": r.on} for r in self.rules], "set_at": self.set_at}
+
+    @classmethod
+    def from_dict(cls, d: dict | None) -> "Scope":
+        d = d or {}
+        return cls(tuple(ScopeRule(r["action"], r.get("on", "")) for r in d.get("rules") or []),
+                   float(d.get("set_at") or 0))
+
+
+@dataclass(frozen=True)
+class Approval:
+    """The user said yes to one action: what (kind and target), the source of
+    the request it answered, and when."""
+    action: str   # the action kind: click, set_value, copy, open_url, send, ...
+    target: str   # what it acted on (a control's label, a URL's host, a recipient)
+    source: str   # where the request it answered came from (user, model, screen, web, file)
+    at: float = field(default_factory=time.time)
+
+    def __post_init__(self) -> None:
+        _check_source(self.source)
+        object.__setattr__(self, "target", str(self.target or "")[:TEXT_MAX])
+
+    def to_dict(self) -> dict:
+        return {"action": self.action, "target": self.target, "source": self.source, "at": self.at}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Approval":
+        return cls(d["action"], d.get("target", ""), d["source"], float(d.get("at") or 0))
+
+
+class TaskRecord:
+    """One task. Entries, files and approvals are only ever added; only the
+    lead profile edits the steps."""
+
+    def __init__(self, goal: str, lead: str, *, id: str | None = None, app: str = "",
+                 now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        self.id = id or uuid.uuid4().hex[:12]
+        self.goal = goal                      # the user's words, unchanged
+        self.lead = lead                      # guide, look, query, shortcut
+        self.app = app                        # the app the task is in (for its summary)
+        self._steps: list[Step] = []
+        self._current = 0                     # the step under way, 1-based (may run past the plan)
+        self._entries: list[Entry] = []
+        self._files: list[str] = []
+        self._approvals: list[Approval] = []
+        self.scope = Scope()
+        self.created_at = now
+        self.active_at = now
+        self.state = "active"
+        self.end_reason = ""
+
+    # -- read-only views ---------------------------------------------------
+    @property
+    def entries(self) -> tuple[Entry, ...]:
+        return tuple(self._entries)
+
+    @property
+    def steps(self) -> tuple[Step, ...]:
+        return tuple(Step(s.text, s.status) for s in self._steps)
+
+    @property
+    def files(self) -> tuple[str, ...]:
+        return tuple(self._files)
+
+    @property
+    def approvals(self) -> tuple[Approval, ...]:
+        return tuple(self._approvals)
+
+    @property
+    def current(self) -> int:
+        """The step under way, 1-based (0: none yet)."""
+        return self._current
+
+    # -- changes -----------------------------------------------------------
+    def touch(self, now: float | None = None) -> None:
+        self.active_at = time.time() if now is None else now
+
+    def add(self, entry: Entry) -> Entry:
+        self._entries.append(entry)
+        return entry
+
+    def add_file(self, path: str) -> None:
+        if path and path not in self._files:
+            self._files.append(path)
+
+    def approve(self, approval: Approval) -> None:
+        self._approvals.append(approval)
+
+    def _lead_only(self, by: str) -> None:
+        if by != self.lead:
+            raise PermissionError(f"only the lead ({self.lead}) edits the steps, not {by}")
+
+    def set_steps(self, texts: list[str], by: str) -> None:
+        """The plan, as the lead planned it (all pending; the active one is kept by number)."""
+        self._lead_only(by)
+        cur = self.current
+        self._steps = [Step(str(t)) for t in texts]
+        if cur:
+            self.set_current(cur, by)
+
+    def set_current(self, n: int, by: str) -> None:
+        """Step n (1-based) is under way: those before it are done, unless skipped."""
+        self._lead_only(by)
+        self._current = int(n)
+        for i, s in enumerate(self._steps, 1):
+            if i < n:
+                s.status = "done" if s.status != "skipped" else "skipped"
+            elif i == n:
+                s.status = "active"
+            elif s.status == "active":
+                s.status = "pending"
+
+    def set_status(self, n: int, status: str, by: str) -> None:
+        self._lead_only(by)
+        self._steps[n - 1] = Step(self._steps[n - 1].text, status)
+
+    def end(self, state: str, reason: str = "", now: float | None = None) -> None:
+        if state not in STATES or state == "active":
+            raise ValueError(f"a task ends as done, cancelled or expired, not {state!r}")
+        if self.state != "active":
+            return
+        if state == "done":
+            for s in self._steps:
+                if s.status == "active":
+                    s.status = "done"
+        self.state, self.end_reason = state, reason or state
+        self.touch(now)
+
+    # -- storage -----------------------------------------------------------
+    def to_dict(self) -> dict:
+        return {"id": self.id, "goal": self.goal, "lead": self.lead, "app": self.app,
+                "steps": [{"text": s.text, "status": s.status} for s in self._steps], "current": self._current,
+                "entries": [e.to_dict() for e in self._entries], "files": list(self._files),
+                "approvals": [a.to_dict() for a in self._approvals], "scope": self.scope.to_dict(),
+                "created_at": self.created_at, "active_at": self.active_at, "state": self.state,
+                "end_reason": self.end_reason}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "TaskRecord":
+        t = cls(d.get("goal", ""), d.get("lead", ""), id=d.get("id"), app=d.get("app", ""),
+                now=float(d.get("created_at") or 0))
+        t._steps = [Step(s.get("text", ""), s.get("status", "pending")) for s in d.get("steps") or []]
+        t._current = int(d.get("current") or 0)
+        t._entries = [Entry.from_dict(e) for e in d.get("entries") or []]
+        t._files = list(d.get("files") or [])
+        t._approvals = [Approval.from_dict(a) for a in d.get("approvals") or []]
+        t.scope = Scope.from_dict(d.get("scope"))
+        t.active_at = float(d.get("active_at") or t.created_at)
+        t.state = d.get("state", "active") if d.get("state") in STATES else "active"
+        t.end_reason = d.get("end_reason", "")
+        return t
+
+
+def step_entry(action: dict, by: str = "guide") -> Entry:
+    """A walkthrough step the user did (a control Oculiz pointed at): the
+    control came from the screen. ref keeps what "Keep as skill" needs."""
+    action = {k: v for k, v in action.items() if k != "value"}  # what was typed is never kept
+    tgt = {k: v for k, v in (action.get("target") or {}).items() if k != "value"}
+    action["target"] = tgt
+    win = action.get("window") or {}
+    text = f'{action.get("action", "click")} “{tgt.get("name", "")}” ({tgt.get("kind", "")})'
+    if win.get("title"):
+        text += f' in “{win["title"]}”'
+    return Entry("step", text, "screen", by, ref=action)
+
+
+def trail_of(t: TaskRecord) -> list[dict]:
+    """The steps a walkthrough pointed at, from its step entries."""
+    return [_thaw(e.ref) for e in t._entries if e.kind == "step" and e.ref.get("action")]
+
+
+# =============================================================== lifetime
+IDLE_EXPIRE_S = 15 * 60   # a task nobody touched for this long expires
+RECENT_MAX = 3            # one-line summaries of the last finished tasks
+GOAL_IN_SUMMARY = 80
+_LEADS = {"guide": "Guide", "look": "Look", "query": "Query", "shortcut": "Shortcut"}
+
+
+def summary(t: TaskRecord) -> str:
+    """One line from the record, without a model call:
+    Guide: "switch to dark mode" in System Settings, 4/4 steps (done)"""
+    goal = " ".join(t.goal.split())
+    if len(goal) > GOAL_IN_SUMMARY:
+        goal = goal[:GOAL_IN_SUMMARY - 1].rstrip() + "…"
+    out = f'{_LEADS.get(t.lead, t.lead.title() or "Task")}: "{goal}"'
+    if t.app:
+        out += f" in {t.app}"
+    real = t._steps
+    if real:
+        out += f", {sum(1 for s in real if s.status == 'done')}/{len(real)} steps"
+    state = t.state if t.end_reason in ("", t.state) else f"{t.state}: {t.end_reason.replace('_', ' ')}"
+    return f"{out} ({state})"
+
+
+@dataclass(frozen=True)
+class Pending:
+    """A question Oculiz asked that the next turn may answer ("Do you mean
+    your screen?", "Stop that and … instead?", "Want me to walk you through
+    it?"): the words it was about, when, and the task it belongs to."""
+    text: str
+    at: float
+    task_id: str | None = None
+
+
+class Store:
+    """The one active task, the pending questions and the last 3 summaries.
+    `clock` is time.time (tests pass a fake one). `events` collects
+    started / step / ended for the next turn's trace (no user text)."""
+
+    def __init__(self, clock=None) -> None:
+        self.clock = clock or (lambda: time.time())
+        self.active: TaskRecord | None = None
+        self.recent: list[str] = []
+        self.pending: dict[str, Pending] = {}
+        self.events: list[dict] = []
+        self.on_change = None  # called after every change (task_file.Saver: the debounced save)
+        self._saver = None
+
+    def _changed(self) -> None:
+        if self.on_change is not None:
+            try:
+                self.on_change()
+            except Exception:
+                pass
+
+    def _event(self, event: str, t: TaskRecord, **kw) -> None:
+        self.events.append({"event": event, "task_id": t.id, "lead": t.lead, **kw})
+
+    # -- lifetime ----------------------------------------------------------
+    def start(self, goal: str, lead: str, app: str = "") -> TaskRecord:
+        """A new task; whatever was active is cancelled (replaced)."""
+        t = TaskRecord(goal, lead, app=app, now=self.clock())
+        self.adopt(t)
+        return t
+
+    def oneshot(self, goal: str, lead: str, app: str = "") -> TaskRecord:
+        """A task that is over as soon as it starts (open_site): it never
+        replaces the active task, and leaves its summary."""
+        t = TaskRecord(goal, lead, app=app, now=self.clock())
+        self._event("started", t)
+        self.end(t, "done")
+        return t
+
+    def adopt(self, t: TaskRecord) -> TaskRecord:
+        """Make `t` the active task (a walkthrough built with its own record)."""
+        if self.active is t:
+            return t
+        if self.active is not None:
+            self.end(self.active, "cancelled", "replaced")
+        self.active = t
+        t.touch(self.clock())
+        self._event("started", t)
+        self._changed()
+        return t
+
+    def end(self, t: TaskRecord, state: str, reason: str = "") -> str | None:
+        """End `t` (done, cancelled, expired) and keep its summary. A
+        cancelled or expired task's pending questions go with it."""
+        if t.state != "active":
+            return None
+        t.end(state, reason, now=self.clock())
+        line = summary(t)
+        self.recent = [*self.recent, line][-RECENT_MAX:]
+        if self.active is t:
+            self.active = None
+        if state != "done":
+            self.pending = {k: p for k, p in self.pending.items() if p.task_id != t.id}
+        self._event("ended", t, state=t.state, reason=t.end_reason)
+        self._changed()
+        return line
+
+    def touch(self, t: TaskRecord | None = None) -> None:
+        t = t or self.active
+        if t is not None:
+            t.touch(self.clock())
+            self._changed()
+
+    def step_changed(self, t: TaskRecord) -> None:
+        self._event("step", t, n=t.current, total=len(t._steps))
+        self._changed()
+
+    def tick(self) -> bool:
+        """At the start of a turn: the active task expires after 15 minutes
+        idle. True when it did."""
+        t = self.active
+        if t is not None and self.clock() - t.active_at > IDLE_EXPIRE_S:
+            self.end(t, "expired", "idle")
+            return True
+        return False
+
+    # -- pending questions -------------------------------------------------
+    def ask(self, kind: str, text: str) -> None:
+        self.pending[kind] = Pending(text, self.clock(), self.active.id if self.active else None)
+        self._changed()
+
+    def take(self, kind: str, max_age_s: float | None = None) -> str:
+        """The pending question's words, used up (one turn only); "" when
+        there is none, or it is older than max_age_s."""
+        p = self.pending.pop(kind, None)
+        if p is None:
+            return ""
+        self._changed()
+        if max_age_s is not None and self.clock() - p.at >= max_age_s:
+            return ""
+        return p.text
+
+    def peek(self, kind: str) -> Pending | None:
+        return self.pending.get(kind)
+
+    def drain_events(self) -> list[dict]:
+        out, self.events = self.events, []
+        return out
+
+
+
+# =============================================================== slices
+@dataclass(frozen=True)
+class Needs:
+    """Which entries a profile is given (by kind and by source). Step
+    entries are left out by default: the walkthrough's plan already says
+    where it stands."""
+    kinds: frozenset = frozenset({"finding", "file", "note", "approval"})
+    sources: frozenset = frozenset(SOURCES)
+
+
+@dataclass(frozen=True)
+class Slice:
+    """What a profile (or a helper) is given of a task: never the whole record."""
+    goal: str
+    step: str                 # "Step 2 of 4: Click Appearance", or ""
+    entries: tuple[Entry, ...]
+
+
+def slice(t: TaskRecord, needs: Needs) -> Slice:  # noqa: A001 (the design's name for it)
+    """The goal, the current step and only the entries `needs` asks for."""
+    step = ""
+    if t._current and t._current <= len(t._steps):
+        step = f"Step {t._current} of {len(t._steps)}: {t._steps[t._current - 1].text}"
+    return Slice(t.goal, step, tuple(e for e in t._entries if e.kind in needs.kinds and e.source in needs.sources))
