@@ -206,7 +206,8 @@ def test_input_result_route_ignores_reports_nothing_waits_for(monkeypatch, tmp_p
 
 def test_a_skills_auto_type_goes_through_act(replay, monkeypatch):
     """"Do it for me" on a replayed skill: the click, then the step's typing
-    (set_value), both through act(); the typed value never reaches the trace."""
+    (set_value), both through act() (the typing through the ladder since F45);
+    the typed value never reaches the trace."""
     from backend import skills as skills_mod
     from backend.companion import session as s
 
@@ -217,7 +218,9 @@ def test_a_skills_auto_type_goes_through_act(replay, monkeypatch):
          "target": {"name": "Submit", "kind": "button"}, "window": {"process": "Safari", "title": "Oculiz test form"}}]}
     monkeypatch.setattr(skills_mod, "find", lambda name: skill)
     typed = []
-    monkeypatch.setattr(s.CompanionHost, "set_value_at", lambda self, x, y, v: typed.append(v) or True)
+    monkeypatch.setattr(s.CompanionHost, "perform",
+                        lambda self, el, action, value=None: typed.append(value) or True if action == "set_value" else False)
+    monkeypatch.setattr(s.CompanionHost, "value_at", lambda self, x, y: typed[-1] if typed else "")
     snap = replay.fixture("browser-form")
     first = replay.run(snap, "do my fill my email skill for me", 'say("never asked")')
     assert first.first("skill")["auto"] is True and session.STATE.guide.target
@@ -225,7 +228,7 @@ def test_a_skills_auto_type_goes_through_act(replay, monkeypatch):
     r = replay.run(snap, None, 'say("never asked")', continue_guide=True, do_it=True)
     assert typed == ["demo@example.com"]
     steps = {x["cmd"]: x for x in r.trace["steps"]}
-    assert steps["click"]["result"] == "ok" and steps["set_value"]["result"] == "typed"
+    assert steps["click"]["result"] == "ok" and steps["set_value"]["result"] == "ok" and steps["type"]["result"] == "done"
     assert steps["set_value"]["tier"] == "reversible" and steps["set_value"]["args"]["value_chars"] == 16
     assert "demo@example.com" not in str(r.trace)
 

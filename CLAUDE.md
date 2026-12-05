@@ -179,7 +179,9 @@ overlay click that never reported, and an irreversible action that ran are
 never retried. A way refused before acting (unsupported, element gone, no
 shell, focus not on the target) didn't run: moving on isn't a retry. Keys
 (Space, Return, Tab only) and typing are sent only when focus is on the
-target. Then the step is handed to Guide (ringed, "I couldn't do this
+target. A replayed skill's typing step goes through the same ways (F45):
+set_value, click then type, focus then type; the trace's `type` step has
+its outcome only. Then the step is handed to Guide (ringed, "I couldn't do this
 one…"); if that fails (nothing to ring, or the user's click lands off it)
 the stuck card asks: I did it (Enter, "done"/"yes") / Skip ("skip") / Stop
 (its button or "stop"); Esc or 60 s leaves the step with the user.

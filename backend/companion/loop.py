@@ -480,11 +480,15 @@ async def advance_skill(turn: Turn, host):
             sg.skill_on_step = skills_mod.names_match(sg.target.get("label", ""), cur["target"].get("name", ""))
         if did and cur is not None and sg.skill_on_step:
             if sg.skill_auto and cur["action"] == "type" and sg.target and sg.target.get("screen"):
-                x, y, w, h = sg.target["screen"]
-                await act_mod.act(turn, host, act_mod.Action(
-                    "set_value", {"x": x + w / 2, "y": y + h / 2, "value": cur.get("value", "")},
-                    label=cur["target"].get("name", ""), control=dict(cur["target"]), user_asked=True, source="screen"),
-                    profile="guide")
+                # F45: typing goes through the same ladder as a click (escalate.run_step):
+                # set_value, then click and type, then focus and type; each checked, the
+                # gate before each, never into a secure field. The value never reaches the trace.
+                fp = sg.target_fp or fingerprint.fingerprint(cur["target"])
+                out = await escalate.run_step(turn, host, fp, "set_value", label=cur["target"].get("name", ""),
+                                              value=cur.get("value", ""), user_asked=True, source="screen",
+                                              profile="guide", ours=sg.ours_dialogs)
+                sg.ours_dialogs = out.ours
+                turn.tr.step("type", {}, out.result)  # the outcome only: no value, no text
             sg.skill_i += 1
             sg.skill_misses = 0
     step = sg.skill["steps"][sg.skill_i] if sg is not None and sg.skill_i < len(sg.skill["steps"]) else None
