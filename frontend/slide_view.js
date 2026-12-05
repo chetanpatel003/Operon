@@ -22,7 +22,7 @@
     const dark = cols.reduce((a, b) => (lum(b) < lum(a) ? b : a)), light = cols.reduce((a, b) => (lum(b) > lum(a) ? b : a));
     const same = (a, b) => a.every((v, i) => v === b[i]);
     const second = !same(T.surface, T.bg) && !same(T.surface, dark) && !same(T.surface, light) ? T.surface : mix(T.accent, dark, 0.45);
-    return oculizUrl(`/api/studio/art?style=${T.art}&p=${[dark, T.accent, second, light].map(hx).join("-")}&w=${w}&h=${h}&seed=${seed}`);
+    return (`/api/studio/art?style=${T.art}&p=${[dark, T.accent, second, light].map(hx).join("-")}&w=${w}&h=${h}&seed=${seed}`);
   }
 
   function theme(t) {

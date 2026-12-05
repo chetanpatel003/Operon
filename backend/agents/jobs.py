@@ -92,10 +92,17 @@ def broadcast(ev: dict) -> None:
 
 
 # ---------------------------------------------------------------------------- storage
-def jobs_dir() -> Path:
+def jobs_dir(create: bool = True) -> Path:
     d = paths.data_dir() / "jobs"
-    d.mkdir(parents=True, exist_ok=True)
+    if create:
+        d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def _job_folders() -> list[Path]:
+    """The job folders there are, without making the jobs folder (a read; F39)."""
+    d = jobs_dir(create=False)
+    return [p for p in d.iterdir() if p.is_dir()] if d.is_dir() else []
 
 
 def _slug(text: str) -> str:
@@ -104,8 +111,8 @@ def _slug(text: str) -> str:
 
 
 def _folder(job_id: str) -> Path | None:
-    for p in jobs_dir().iterdir():
-        if p.is_dir() and p.name.endswith("-" + job_id):
+    for p in _job_folders():
+        if p.name.endswith("-" + job_id):
             return p
     return None
 
@@ -155,7 +162,7 @@ def events(job_id: str, limit: int = 300) -> list[dict]:
 
 def list_jobs() -> list[dict]:
     out = []
-    for p in jobs_dir().iterdir():
+    for p in _job_folders():
         jf = p / "job.json"
         if p.is_dir() and jf.exists():
             try:
@@ -187,7 +194,7 @@ def _existing_files(job: dict) -> list[dict]:
 
 def recover_after_restart() -> None:
     """Jobs that were running when Oculiz closed can't resume mid-step."""
-    for p in jobs_dir().iterdir():
+    for p in _job_folders():
         jf = p / "job.json"
         if not jf.exists():
             continue

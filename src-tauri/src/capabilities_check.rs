@@ -94,8 +94,8 @@ mod tests {
             ("companion", "http://127.0.0.1:7842/companion.html?i=0&x=0&y=0&w=1440&h=900&s=1&p=1&_=1"),
         ];
         let saved = [
-            "http://127.0.0.1:7842/api/library/abc123/file?token=x",
-            "http://127.0.0.1:7842/api/studio/site-preview/tempo?token=x",
+            "http://127.0.0.1:7842/api/library/abc123/file?ticket=x",
+            "http://127.0.0.1:7842/api/studio/site-preview/tempo?ticket=x",
             "http://127.0.0.1:7842/assets/evil.html",
             "http://localhost:7842/companion.html",
             "http://127.0.0.1:7843/companion.html",

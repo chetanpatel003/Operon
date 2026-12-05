@@ -77,7 +77,9 @@
     if (h >= 48) return "in " + Math.round(h / 24) + " days";
     return h ? `in ${h}h ${m}m` : `in ${m} min`;
   };
-  const fileUrl = (id) => oculizUrl(`/api/library/${encodeURIComponent(id)}/file`);
+  // F39: a Library file's path. Images and video use data-oculiz-src (token.js
+  // fetches them with the header, shows a blob: URL); frames use a one-time ticket.
+  const fileUrl = (id) => `/api/library/${encodeURIComponent(id)}/file`;
   const toast = (msg, kind = "") => {
     let wrap = $("#hubToasts");
     if (!wrap) { wrap = document.createElement("div"); wrap.id = "hubToasts"; document.body.appendChild(wrap); }
@@ -383,7 +385,7 @@
       stop();
       const fmt = $("#vidFormat .on", el).dataset.v;
       out.innerHTML = `<div class="vid-result ${fmt}">
-        <video src="${fileUrl(d.item.id)}" controls autoplay playsinline></video>
+        <video data-oculiz-src="${fileUrl(d.item.id)}" controls autoplay playsinline></video>
         <div class="vid-side"><h3>${esc(d.script.title || "Your video")}</h3>
           <ol>${(d.script.scenes || []).map((sc) => `<li><b>${esc(sc.caption || "")}</b><span>${esc(sc.narration || "")}</span></li>`).join("")}</ol>
           <div class="deck-actions"><button type="button" class="hub-go" data-open="${d.item.id}">${svg("open")}<span>Open</span></button>
@@ -404,7 +406,7 @@
       const items = d.items.filter((e) => e.origin === "video_studio").slice(0, 12);
       const host = $("#vidHistory");
       host.innerHTML = items.length ? items.map((e) => `
-        <div class="tpl-vid mine" data-id="${e.id}"><div class="tv-frame"><video src="${fileUrl(e.id)}#t=1" preload="metadata" muted></video>
+        <div class="tpl-vid mine" data-id="${e.id}"><div class="tv-frame"><video data-oculiz-src="${fileUrl(e.id)}#t=1" preload="metadata" muted></video>
           <span class="tv-acts"><button type="button" class="tpl-use" data-open="${e.id}">Open</button></span></div>
           <div class="tpl-meta"><b>${esc(e.name.replace(/\.mp4$/, ""))}</b><span>${esc(fmtWhen(e.created))}</span></div></div>`).join("")
         : `<div class="hub-empty">Your videos will appear here.</div>`;
@@ -602,15 +604,19 @@
         <div class="sf-tabs">${SITE_PAGES(offer).map(([k, l], i) => `<button type="button" data-pg="${k}" class="${i ? "" : "on"}">${esc(l)}</button>`).join("")}</div>
         <div class="hub-seg sf-dev"><button type="button" data-dev="desk" class="on" title="Desktop">${svg("monitor")}</button><button type="button" data-dev="phone" title="Phone">${svg("phone")}</button></div>
         ${opts.actions || ""}</div>
-      <div class="sf-stage"><iframe src="${src}" sandbox="allow-scripts allow-forms" title="Website preview"></iframe></div></div>`;
+      <div class="sf-stage"><iframe sandbox="allow-scripts allow-forms" title="Website preview"></iframe></div></div>`;
   }
-  function wireSiteFrame(root, src) {
+  // F39: the frame opens with a one-time ticket (never the launch token); the
+  // page tabs only change the URL's #fragment, which doesn't load it again.
+  function wireSiteFrame(root, path) {
     const f = root.querySelector(".sf iframe");
+    let url = "";
+    oculizTicketUrl(path).then((u) => { url = u; f.src = u; }).catch(() => {});
     root.querySelector(".sf-tabs").addEventListener("click", (e) => {
       const b = e.target.closest("button[data-pg]");
-      if (!b) return;
+      if (!b || !url) return;
       root.querySelectorAll(".sf-tabs button").forEach((x) => x.classList.toggle("on", x === b));
-      f.src = `${src}#/${b.dataset.pg}`;
+      f.src = `${url}#/${b.dataset.pg}`;
     });
     root.querySelector(".sf-dev").addEventListener("click", (e) => {
       const b = e.target.closest("button[data-dev]");
@@ -682,7 +688,7 @@
   }
 
   function previewSite(t, onUse) {
-    const src = oculizUrl(`/api/studio/site-preview/${t.id}`);
+    const src = `/api/studio/site-preview/${encodeURIComponent(t.id)}`;
     modal(`<div class="hub-modal-head"><div><h3>${esc(t.name)} · ${esc(t.kind)}</h3><p>${esc(t.vibe)}. Four pages, scroll animations, photos and a mobile layout. Yours gets your words and your own AI photos.</p></div>
         <button type="button" class="hub-icon" data-close>${svg("x")}</button></div>
       ${siteFrame(src, OFFER[t.id], { actions: `<button type="button" class="hub-go" id="siteUse"><span>Use template</span></button>` })}`,
@@ -755,7 +761,7 @@
     accountant: ["#34D399", "#059669"], office: ["#5EA8FF", "#3B5BDB"],
   };
   const EXPERT_FALLBACK = [["#2DD4BF", "#0EA5E9"], ["#FF8A65", "#FF4F8B"], ["#C084FC", "#7C3AED"], ["#FFB547", "#FF6A3D"]];
-  const artUrl = (style, pal, w, h, seed) => oculizUrl(`/api/studio/art?style=${style}&p=${pal.map((c) => c.replace("#", "")).join("-")}&w=${w}&h=${h}&seed=${seed}`);
+  const artUrl = (style, pal, w, h, seed) => (`/api/studio/art?style=${style}&p=${pal.map((c) => c.replace("#", "")).join("-")}&w=${w}&h=${h}&seed=${seed}`);
 
   // Experts + the skills the user taught them. A skill is a task Oculiz
   // watched them do once (with the companion); it's filed under an Expert,
@@ -1322,7 +1328,7 @@
   }
   const KIND_ICON = { image: "eye", pdf: "file", slides: "grid", website: "globe", document: "file", sheet: "chart", code: "code", file: "file" };
   function libCard(e) {
-    const thumb = e.kind === "image" ? `<img src="${fileUrl(e.id)}" alt="" loading="lazy" />`
+    const thumb = e.kind === "image" ? `<img data-oculiz-src="${fileUrl(e.id)}" alt="" />`
       : `<span class="lib-ico k-${e.kind}">${svg(KIND_ICON[e.kind] || "file")}<em>${esc((e.name.split(".").pop() || "").toUpperCase())}</em></span>`;
     return `<div class="lib-card" data-id="${e.id}"><div class="lib-thumb" data-view-item="${e.id}">${thumb}</div>
       <div class="lib-meta"><b title="${esc(e.name)}">${esc(e.name)}</b><span>${e.source === "generated" ? "Made by Oculiz" : e.source === "pasted" ? "Pasted" : "Uploaded"} · ${fmtWhen(e.created)}</span></div>
@@ -1332,7 +1338,7 @@
       <button type="button" class="hub-icon" data-del="${e.id}" title="Delete">${svg("trash")}</button></div></div>`;
   }
   function libRow(e) {
-    return `<div class="hub-row" data-id="${e.id}">${e.kind === "image" ? `<img class="row-thumb" src="${fileUrl(e.id)}" alt="" loading="lazy" data-view-item="${e.id}" />` : svg(KIND_ICON[e.kind] || "file", "kind")}
+    return `<div class="hub-row" data-id="${e.id}">${e.kind === "image" ? `<img class="row-thumb" data-oculiz-src="${fileUrl(e.id)}" alt="" data-view-item="${e.id}" />` : svg(KIND_ICON[e.kind] || "file", "kind")}
       <div class="meta"><b>${esc(e.name)}</b><span>${esc(e.kind)} · ${fmtBytes(e.size)} · ${e.source === "generated" ? "made by Oculiz" : e.source}</span></div>
       <span class="when">${fmtWhen(e.created)}</span>
       <button type="button" class="hub-icon ${e.favorite ? "on" : ""}" data-fav="${e.id}" title="Favourite">${svg("star")}</button>
@@ -1373,7 +1379,7 @@
         <button type="button" class="hub-ghost" id="lbOpen">${svg("open")}<span>Open</span></button>
         <button type="button" class="hub-ghost" id="lbReveal">${svg("folder")}<span>Show in folder</span></button>
         <button type="button" class="hub-icon" data-close>${svg("x")}</button></div></div>`, (m) => {
-      const show = () => { const it = all[i]; $("#lbImg", m).src = fileUrl(it.id); $("#lbCap", m).textContent = it.prompt || it.name; };
+      const show = () => { const it = all[i]; oculizLoad($("#lbImg", m), fileUrl(it.id)); $("#lbCap", m).textContent = it.prompt || it.name; };
       show();
       $("#lbPrev", m).addEventListener("click", () => { i = (i - 1 + all.length) % all.length; show(); });
       $("#lbNext", m).addEventListener("click", () => { i = (i + 1) % all.length; show(); });
