@@ -127,6 +127,32 @@ def walkthrough_request(text: str) -> tuple[str, str]:
     return "unsure", "unsure"
 
 
+# -- 6. the model fallback (F31): only for requests no rule above can place ----------------
+# Small talk and plain questions are clear: Query, no fallback call ("hi",
+# "who wrote Hamlet?"). A request about doing something on the computer that
+# names nothing on screen ("why won't it save", "is my wifi on") is not:
+# whether it needs a look or a walkthrough is the fallback's call.
+_SMALL_TALK = re.compile(
+    r"^\W*(?:hi|hello|hey|hiya|yo|howdy|good (?:morning|afternoon|evening|night)|thanks?|thank you|cheers|"
+    r"bye|goodbye|see you|how are you|how's it going|who are you|what can you do|what's up|sup)\b[\w\s,'!?.]{0,24}$",
+    re.I)
+_UNPLACED = re.compile(
+    r"\b(?:it|its|it's|they|them|save|saving|saved|export|exporting|print|printing|install|installing|uninstall|"
+    r"update|updating|download|upload|sync|fix|broken|error|errors|crash|crashing|crashed|freez\w*|stuck|slow|"
+    r"won't|doesn't|can't|isn't|not working|setting|settings|turn (?:on|off)|enable|disable|set up|setup|"
+    r"change|find|delete|remove|move|copy|paste|undo|file|files|folder|app|apps|window|tab|password|"
+    r"wi-?fi|bluetooth|printer|display|monitor|format|formatting|font|account|login|log in|sign in|"
+    r"notification|notifications|sound|volume|keyboard|mouse|trackpad|battery|storage|disk)\b", re.I)
+
+
+def unplaced(text: str) -> bool:
+    """True when the word rules can't tell what this request needs (F31)."""
+    t = (text or "").strip()
+    if not t or _ACK.match(t) or _SMALL_TALK.match(t):
+        return False
+    return bool(_UNPLACED.search(t))
+
+
 _GOAL_LEAD = re.compile(r"^\W*(?:(?:please|can you|could you|help me|show me how to|walk me through|"
                         r"guide me through|how do i|how can i|how to|i want to|i need to)\W+)+", re.I)
 

@@ -12,30 +12,42 @@ Two modes:
 from __future__ import annotations
 
 import datetime as _dt
-import platform as _platform
-import sys as _sys
+import platform as _platform  # Python's version strings only (no OS calls)
+
+from .. import apps
+
+
+def _os() -> str:
+    """The OS, from the platform layer (F35): "macOS", "Windows" or ""."""
+    from . import platform
+
+    try:
+        return platform.get().os_name() or ""
+    except Exception:
+        return ""
 
 
 def app_name(window: dict) -> str:
-    """The app's real name for the model. On a Mac "process" is an internal
-    Windows-style key (Finder -> "explorer.exe"), which made it give Windows steps."""
+    """The app's real name for the model ("Finder", never a Windows process
+    name: that made it give Windows steps on a Mac, F12)."""
     if window.get("app"):
         return str(window["app"])
     proc = str(window.get("process") or "")
-    if _sys.platform == "darwin":
-        return proc[:-4] if proc.endswith(".app") else (window.get("title") or "?")
-    return proc or "?"
+    if not proc:
+        return window.get("title") or "?"
+    return proc if _os() != "macOS" else (apps.name(proc) or "?")
 
 
 def computer_line() -> str:
     """Which operating system the user is on. Steps, menus and shortcuts
     differ completely between Mac and Windows, and the model can't tell
     without a screenshot (it guessed Windows for "help me create a folder")."""
-    if _sys.platform == "darwin":
+    os_ = _os()
+    if os_ == "macOS":
         ver = _platform.mac_ver()[0]
         return (f"Computer: a Mac (macOS {ver}). Give Mac steps only: Finder, the menu bar, System Settings, "
                 "Command (⌘) shortcuts. Never Windows steps (File Explorer, the Start menu, Ctrl shortcuts).").replace("macOS )", "macOS)")
-    if _sys.platform.startswith("win"):
+    if os_ == "Windows":
         rel = _platform.release()
         return (f"Computer: a Windows PC (Windows {rel}). Give Windows steps only: File Explorer, Settings, "
                 "Ctrl shortcuts. Never Mac steps.")
@@ -128,6 +140,7 @@ Then STOP: write nothing after target / wait_for_user. They act; you get a fresh
 - Forms: for each field say what it means and what to enter, where they'll find it (e.g. "your tax ID, printed on your tax card", "the amount from your payslip") and any common mistake to avoid. One field (or one small group, like an address) per step. Skip fields that already show a value (unless it looks wrong) and required fields still (empty) come first.
 - Never tell them to type passwords, OTPs or card numbers to you: they type those themselves.
 - If the control isn't visible (in a menu, a collapsed section, further down), the step is to open or scroll to it: target what opens it, or say "scroll down a little".
+- Controls marked (hidden) are in the menu bar, which is hidden in full screen. Prefer a route that's on screen (a toolbar button, a keyboard shortcut). If the menu bar is the only way, the step is: say("Move the pointer to the top to show the menu bar.") then wait_for_user("Move the pointer to the top of the screen"); never target a hidden control.
 - Office ribbons: buttons live on tabs (Home, Insert, Draw, Design, Layout, Formulas, Data, Review, View). If the button you need isn't listed, the step is the tab that holds it; the current tab is marked (selected). Never target a button that isn't on screen.
 - When a menu or dropdown is open (controls marked "in open menu"), the next target is almost always one of its items.
 - Prefer the control's exact on-screen name in what you say ("click Sort A to Z"), so they can find it even without the pointer.

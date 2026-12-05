@@ -1,10 +1,12 @@
 """Replay harness: run a real companion turn against a recorded snapshot,
 with the model call replaced by a scripted (or recorded) reply.
 
-Nothing touches the OS or the network: windows, the accessibility tree, the
-screenshot and "what's under this point" all come from the snapshot
-(`backend/companion/snapshot.py` records them), and the model is a stub that
-yields the reply text. The turn itself (session.run_turn: deciding to look,
+Nothing touches the OS or the network: the platform layer is a recorded
+one (a macOS snapshot runs through the real MacPlatform, fed by
+RecordedMacSource; others through FakePlatform), so windows, the
+accessibility tree, the screenshot and "what's under this point" all come
+from the snapshot (`backend/companion/snapshot.py` records them), and the
+model is a stub that yields the reply text. The turn itself (session.run_turn: deciding to look,
 numbering controls, building the prompt, parsing, snapping, Guide state,
 the trace) is the real code.
 
@@ -28,7 +30,12 @@ from pathlib import Path
 
 import pytest
 
-from backend.companion import brain, capture, displays, session, snapshot, trace, uia
+from backend.companion import brain, session, snapshot, trace
+from backend.companion import platform as platform_mod
+from backend.companion.platform.base import NoPlatform
+from backend.companion.platform.fake import FakePlatform
+from backend.companion.platform.mac import MacPlatform
+from backend.companion.platform.recorded import RecordedMacSource
 
 FIXTURES = Path(__file__).parent / "fixtures" / "snapshots"
 _CONTROL_LINE = re.compile(r'^\[(\d+)\] (\w+) "([^"]*)"[^\n]*? (-?\d+) (-?\d+) (\d+) (\d+)', re.M)
@@ -98,8 +105,34 @@ class Replay:
         monkeypatch.delenv("OCULIZ_FAKE_BRAIN", raising=False)
         monkeypatch.delenv(snapshot.ENV_FLAG, raising=False)
         monkeypatch.setattr(session.speech, "LineSpeaker", _Speaker)
-        self.captures = 0
+        # F31: the router's fallback never reaches a real model here; a test sets fallback_label.
+        self.fallback_label: str | None = None
+        self.fallback_calls: list[str] = []
+
+        async def light_model():
+            return ("replay-light", "") if self.fallback_label is not None else None
+
+        async def ask(text, walkthrough):
+            self.fallback_calls.append(text)
+            return router_fallback.parse(self.fallback_label or "")
+
+        from backend.companion import router_fallback
+
+        monkeypatch.setattr(router_fallback, "_light_model", light_model)
+        monkeypatch.setattr(router_fallback, "_ask", ask)
+        self.platform = None
+        self._earlier_captures = 0
         reset_state()
+
+    @property
+    def captures(self) -> int:
+        """Screenshots taken so far, over every turn this Replay ran."""
+        return self._earlier_captures + _captures_of(self.platform)
+
+    def _use(self, plat) -> None:
+        self._earlier_captures += _captures_of(self.platform)
+        self.platform = plat
+        self.mp.setattr(platform_mod, "_current", plat)
 
     # -- fixtures ------------------------------------------------------------
     @staticmethod
@@ -128,14 +161,15 @@ class Replay:
     def controls(self, snap: dict, query: str = "") -> list[dict]:
         """The CONTROLS list a turn would build from this snapshot."""
         self._install(snap)
-        prep = _prepared(snap)
-        shot = _fake_capture(snap)(prep.monitor)
+        prep = session.prepare(snap["monitor"], snap.get("cursor"))
+        shot = self.platform.capture(prep.monitor)
         return session._controls_for(prep, shot, session._raw_controls(prep, query))
 
     # -- running a turn ------------------------------------------------------
     def run(self, snap: dict | None, text: str | None, reply, *, continue_guide: bool = False,
             clicked: dict | None = None, look: bool = False, mode: str = "companion",
-            usage: dict | None = None, stop_after: int | None = None, do_it: bool = False) -> Result:
+            usage: dict | None = None, stop_after: int | None = None, do_it: bool = False,
+            skill: str = "", auto: bool = False) -> Result:
         """One turn. `reply`: the model's whole answer (one script command
         per line), a function of the prompt it gets (to point at controls by
         the numbers the turn really gave them), or a list of either for
@@ -172,53 +206,56 @@ class Replay:
         async def go():
             return [ev async for ev in session.run_turn(text=text, voice=False, monitor=None, cursor=None,
                                                         continue_guide=continue_guide, clicked=clicked,
-                                                        look=look, mode=mode, do_it=do_it)]
+                                                        look=look, mode=mode, do_it=do_it, skill=skill,
+                                                        auto=auto)]
 
         events = asyncio.run(go())
         assert trace.flush(), "trace writer didn't finish"
         new = _trace_lines()[len(before):]
         return Result(events=events, trace=new[-1] if new else None, calls=calls)
 
-    # -- OS stand-ins --------------------------------------------------------
+    # -- OS stand-ins ----------------------------------------------------------
     def _install(self, snap: dict) -> None:
-        mp = self.mp
-        prep_fn = lambda *a, **k: _prepared(snap)  # noqa: E731
-        mp.setattr(session, "prepare", prep_fn)
-        mon = displays.Monitor.from_dict(snap["monitor"])
-        mp.setattr(displays, "monitors", lambda: [mon])
-        mp.setattr(displays, "cursor_pos", lambda: tuple(snap.get("cursor") or (0, 0)))
-        mp.setattr(displays, "window_at", lambda *a, **k: dict(snap.get("under") or {}))
-        mp.setattr(displays, "app_windows", lambda *a, **k: [dict(w) for w in snap.get("app_windows") or []])
-        mp.setattr(displays, "popup_windows", lambda *a, **k: [dict(w) for w in snap.get("popup_windows") or []])
-        calls: dict[str, int] = {}
-
-        def elements(hwnd, bounds, timeout=0.9, keep_unnamed=False, **kw):
-            answers = (snap.get("elements") or {}).get(str(hwnd)) or [[]]
-            i = calls.get(str(hwnd), 0)
-            calls[str(hwnd)] = i + 1
-            return [dict(c) for c in answers[min(i, len(answers) - 1)]]
-
-        mp.setattr(uia, "elements", elements)
-        mp.setattr(uia, "clickable_at", lambda px, py, timeout=0.35: _clickable_at(snap, px, py))
-        cap = _fake_capture(snap)
-
-        def counted(mon_):
-            self.captures += 1
-            return cap(mon_)
-
-        mp.setattr(capture, "capture", counted)
+        self._use(platform_for(snap))
 
     def _install_blind(self) -> None:
         """No snapshot: a question that shouldn't look. Capturing is an error."""
-        mon = displays.Monitor(index=0, x=0, y=0, w=1920, h=1080)
-        self.mp.setattr(session, "prepare", lambda *a, **k: session.Prepared(window={}, monitor=mon, cursor=(10, 10)))
-        self.mp.setattr(displays, "monitors", lambda: [mon])
+        self._use(_Blind())
 
-        def no_capture(m):
-            self.captures += 1
-            return None
 
-        self.mp.setattr(capture, "capture", no_capture)
+def _captures_of(p) -> int:
+    if p is None:
+        return 0
+    src = getattr(p, "src", None)
+    return src.captures if src is not None and hasattr(src, "captures") else getattr(p, "captures", 0)
+
+
+def platform_for(snap: dict, scale: float | None = None):
+    """The recorded platform for a snapshot: macOS snapshots go through the
+    real MacPlatform, Windows snapshots through the real WinPlatform (W1:
+    physical pixels in, logical points out); others through FakePlatform."""
+    s = float(scale or (snap.get("monitor") or {}).get("scale") or 1.0)
+    kind = str(snap.get("platform", ""))
+    if kind.startswith("darwin"):
+        return MacPlatform(RecordedMacSource(snap, scale=s, shot_b64=SCREENSHOT_B64))
+    if kind == "win32":
+        from backend.companion.platform.recorded import RecordedWinSource
+        from backend.companion.platform.win import WinPlatform
+
+        return WinPlatform(RecordedWinSource(snap, scale=scale, shot_b64=SCREENSHOT_B64))
+    return FakePlatform(snap, scale=s, shot_b64=SCREENSHOT_B64)
+
+
+class _Blind(NoPlatform):
+    def __init__(self) -> None:
+        self.captures = 0
+
+    def cursor(self):
+        return (10, 10)
+
+    def capture(self, display):
+        self.captures += 1
+        return None
 
 
 def reset_state() -> None:
@@ -234,37 +271,9 @@ def reset_state() -> None:
     st.choice = {"companion": "auto", "present": "auto"}
 
 
-def _prepared(snap: dict) -> session.Prepared:
-    mon = displays.Monitor.from_dict(snap["monitor"])
-    cur = tuple(snap.get("cursor") or (mon.x + 10, mon.y + 10))
-    return session.Prepared(window=dict(snap.get("window") or {}), monitor=mon, cursor=cur,
-                            under=dict(snap["under"]) if snap.get("under") else None)
-
-
 # The stand-in screenshot every replayed look "captures": distinctive bytes, so
 # a test can check the real data never reaches the trace or a saved file.
 SCREENSHOT_B64 = base64.b64encode(b"OCULIZ-REPLAY-SCREENSHOT-" + bytes(range(256))).decode("ascii")
-
-
-def _fake_capture(snap: dict):
-    w, h = (snap.get("shot") or {}).get("w"), (snap.get("shot") or {}).get("h")
-
-    def cap(mon):
-        sw, sh = (w, h) if w and h else capture.scaled_size(mon.w, mon.h)
-        return capture.Shot(b64=SCREENSHOT_B64, w=sw, h=sh, monitor=mon)
-
-    return cap
-
-
-def _clickable_at(snap: dict, px: float, py: float) -> dict | None:
-    """The smallest recorded control containing the point (what the OS would hit-test)."""
-    best = None
-    for answers in (snap.get("elements") or {}).values():
-        for c in (answers[-1] if answers else []):
-            x, y, w, h = c["rect"]
-            if x <= px < x + w and y <= py < y + h and (best is None or w * h < best["rect"][2] * best["rect"][3]):
-                best = c
-    return {"rect": best["rect"], "kind": best.get("kind", ""), "name": best.get("name", "")} if best else None
 
 
 def _trace_lines() -> list[dict]:

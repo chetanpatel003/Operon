@@ -1,0 +1,335 @@
+"""The Windows platform: displays.py (Win32 windows and monitors), uia.py
+(UI Automation) and capture.py behind the interface. Synthetic input stays
+in the Rust shell (SendInput, tagged OCULIZ_INJECTED).
+
+The OS speaks physical pixels (the process is per-monitor DPI aware). At the
+interface everything is logical points (W1): each display keeps its physical
+origin and its size is divided by its DPI scale, so a point converts with the
+scale of the display it is on, and mixed-DPI displays never overlap. The
+overlay still speaks physical pixels: from_overlay / to_overlay convert at
+that edge (routes.py), so companion.js is unchanged.
+"""
+
+from __future__ import annotations
+
+from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of, monitor_at
+from .base import NoShell
+from .shell import ShellClient
+from .watch import Poller
+
+
+class WinSource:
+    """The real OS calls."""
+
+    def monitors(self) -> list[Monitor]:
+        from .. import displays
+
+        displays.enable_dpi_awareness()
+        return displays.monitors()
+
+    def cursor(self) -> tuple[int, int]:
+        from .. import displays
+
+        return displays.cursor_pos()
+
+    def foreground(self) -> dict:
+        from .. import displays
+
+        return displays.foreground_window()
+
+    def window_at(self, px: float, py: float) -> dict:
+        from .. import displays
+
+        return displays.window_at(px, py)
+
+    def app_windows(self, area, limit: int) -> list[dict]:
+        from .. import displays
+
+        return displays.app_windows(area, limit=limit)
+
+    def popup_windows(self, area, limit: int) -> list[dict]:
+        from .. import displays
+
+        return displays.popup_windows(area, limit=limit)
+
+    def elements(self, window: dict, area, timeout: float, keep_unnamed: bool) -> list[dict]:
+        from .. import uia
+
+        return uia.elements(window.get("hwnd") or 0, area, timeout=timeout, keep_unnamed=keep_unnamed)
+
+    def clickable_at(self, px: float, py: float) -> dict | None:
+        from .. import uia
+
+        return uia.clickable_at(px, py)
+
+    def element_detail(self, px: float, py: float) -> dict | None:
+        from .. import uia
+
+        return uia.element_at(px, py)
+
+    def value_at(self, px: float, py: float):
+        from .. import uia
+
+        return uia.value_at(px, py)
+
+    def set_value_at(self, px: float, py: float, value: str) -> bool:
+        from .. import uia
+
+        return uia.set_value_at(px, py, value)
+
+    def grab(self, monitor: Monitor) -> Shot | None:
+        from .. import capture
+
+        return capture.capture(monitor)
+
+    def set_clipboard(self, text: str) -> bool:
+        from .. import winclip
+
+        return winclip.set_clipboard(text)
+
+    def permissions(self) -> dict:
+        return {"accessibility": True, "screen_recording": True}
+
+    def open_url(self, url: str) -> None:
+        import webbrowser
+
+        webbrowser.open(url)
+
+    def warm_up(self) -> None:
+        from .. import uia
+
+        uia.warm_up()
+
+
+class DpiMap:
+    """Physical pixels <-> logical points, display by display (W1)."""
+
+    def __init__(self, physical: list[Monitor]) -> None:
+        self.phys = physical
+        self.log = [Monitor(m.index, m.x, m.y, round(m.w / (m.scale or 1.0)), round(m.h / (m.scale or 1.0)),
+                            m.scale or 1.0, m.primary) for m in physical]
+        self._by_index = {m.index: m for m in physical}
+
+    def _phys_of(self, logical: Monitor | None) -> Monitor | None:
+        return self._by_index.get(logical.index) if logical is not None else None
+
+    # -- points ---------------------------------------------------------------
+    def to_log(self, px: float, py: float) -> tuple[float, float]:
+        m = monitor_at(px, py, self.phys)
+        if m is None:
+            return px, py
+        s = m.scale or 1.0
+        return m.x + (px - m.x) / s, m.y + (py - m.y) / s
+
+    def to_phys(self, x: float, y: float) -> tuple[float, float]:
+        m = self._phys_of(monitor_at(x, y, self.log))
+        if m is None:
+            return x, y
+        s = m.scale or 1.0
+        return m.x + (x - m.x) * s, m.y + (y - m.y) * s
+
+    # -- rectangles (converted with the display holding their centre) -----------
+    def rect_to_log(self, r):
+        if not r:
+            return r
+        x, y, w, h = r
+        m = monitor_at(x + w / 2, y + h / 2, self.phys)
+        s = (m.scale or 1.0) if m else 1.0
+        ox, oy = (m.x, m.y) if m else (0, 0)
+        return [round(ox + (x - ox) / s), round(oy + (y - oy) / s), round(w / s), round(h / s)]
+
+    def rect_to_phys(self, r):
+        if not r:
+            return r
+        x, y, w, h = r
+        m = self._phys_of(monitor_at(x + w / 2, y + h / 2, self.log))
+        s = (m.scale or 1.0) if m else 1.0
+        ox, oy = (m.x, m.y) if m else (0, 0)
+        return [round(ox + (x - ox) * s), round(oy + (y - oy) * s), round(w * s), round(h * s)]
+
+    def window(self, w: dict) -> dict:
+        out = dict(w)
+        if out.get("rect"):
+            out["rect"] = self.rect_to_log(out["rect"])
+        return out
+
+    def monitor_phys(self, logical: Monitor) -> Monitor:
+        return self._phys_of(logical) or logical
+
+    def monitor_log(self, index: int) -> Monitor | None:
+        return next((m for m in self.log if m.index == index), None)
+
+
+class WinPlatform:
+    name = "win"
+
+    def __init__(self, src=None) -> None:
+        self.src = src or WinSource()
+        self.shell = ShellClient() if src is None else None  # the Rust shell's pipe (T2)
+
+    def _map(self) -> DpiMap:
+        return DpiMap(self.src.monitors() or [Monitor(0, 0, 0, 1920, 1080, 1.0, True)])
+
+    def displays(self) -> list[Monitor]:
+        return self._map().log
+
+    def cursor(self) -> tuple[int, int]:
+        x, y = self._map().to_log(*self.src.cursor())
+        return round(x), round(y)
+
+    def windows(self, area=None, point=None) -> Windows:
+        """Win32's window lists are read for an area (a display): which
+        windows count as open menus depends on what's above them there."""
+        dm = self._map()
+        mons = dm.log
+        if area is None:
+            x0, y0 = min(m.x for m in mons), min(m.y for m in mons)
+            area = (x0, y0, max(m.x + m.w for m in mons) - x0, max(m.y + m.h for m in mons) - y0)
+            parea = tuple(self._union_phys(dm))
+        else:
+            parea = tuple(dm.rect_to_phys(list(area)))
+        stack = [dm.window(w) for w in self.src.app_windows(parea, 8)]
+        stack = [dict(w, display=display_of(w.get("rect"), mons)) for w in stack]
+        popups = [dict(dm.window(w), popup=True) for w in self.src.popup_windows(parea, 2)]
+        popups = [dict(w, display=display_of(w.get("rect"), mons)) for w in popups]
+        front = dm.window(self.src.foreground())
+        front["display"] = display_of(front.get("rect"), mons)
+        under = dm.window(self.src.window_at(*dm.to_phys(*point))) if point is not None else dict(EMPTY_WINDOW)
+        return Windows(front=front, stack=stack, popups=popups, displays=mons, under=under)
+
+    @staticmethod
+    def _union_phys(dm: DpiMap) -> list[int]:
+        x0, y0 = min(m.x for m in dm.phys), min(m.y for m in dm.phys)
+        return [x0, y0, max(m.x + m.w for m in dm.phys) - x0, max(m.y + m.h for m in dm.phys) - y0]
+
+    def snapshot(self, window: dict, area, timeout: float = 0.9, keep_unnamed: bool = False) -> list[dict]:
+        if not window or not window.get("hwnd"):
+            return []
+        dm = self._map()
+        parea = tuple(dm.rect_to_phys(list(area))) if area else area
+        out = []
+        for e in self.src.elements(window, parea, timeout, keep_unnamed) or []:
+            e = dict(e)
+            e["rect"] = dm.rect_to_log(e.get("rect"))
+            out.append(e)
+        return out
+
+    def element_at(self, px: float, py: float, full: bool = False) -> dict | None:
+        dm = self._map()
+        hit = (self.src.element_detail if full else self.src.clickable_at)(*dm.to_phys(px, py))
+        if not hit:
+            return hit
+        return dict(hit, rect=dm.rect_to_log(hit.get("rect")))
+
+    def value_of(self, element: dict):
+        x, y, w, h = element["rect"]
+        return self.src.value_at(*self._map().to_phys(x + w / 2, y + h / 2))
+
+    def perform(self, element: dict, action: str, value: str | None = None) -> bool:
+        if action == "set_value" and element.get("rect"):
+            x, y, w, h = element["rect"]
+            return bool(self.src.set_value_at(*self._map().to_phys(x + w / 2, y + h / 2), value or ""))
+        return False
+
+    def input(self, kind: str, **args) -> bool:
+        if kind == "clipboard":
+            return bool(self.src.set_clipboard(str(args.get("text") or "")))
+        if self.shell is None:
+            raise NoShell("no shell socket")  # the overlay carries the click
+        if kind == "click":
+            px, py = self._map().to_phys(float(args["x"]), float(args["y"]))  # SendInput takes physical pixels
+            args = {**args, "x": round(px), "y": round(py)}
+        return self.shell.input(kind, **args)  # NoShell if the socket isn't there
+
+    # -- the overlay's edge: it speaks physical pixels ----------------------------
+    def from_overlay(self, monitor: dict | None, cursor, clicked: dict | None = None):
+        dm = self._map()
+        mon = None
+        if monitor:
+            mon = dm.monitor_log(int(monitor.get("index", -1)))
+            if mon is None:
+                r = dm.rect_to_log([monitor.get("x", 0), monitor.get("y", 0), monitor.get("w", 0), monitor.get("h", 0)])
+                mon = Monitor(int(monitor.get("index", 0)), *r, float(monitor.get("scale") or 1.0), bool(monitor.get("primary")))
+            mon = mon.to_dict()
+        cur = None
+        if cursor:
+            cx, cy = dm.to_log(float(cursor[0]), float(cursor[1]))
+            cur = [round(cx, 1), round(cy, 1)]
+        if clicked and "x" in clicked and "y" in clicked:
+            cx, cy = dm.to_log(float(clicked["x"]), float(clicked["y"]))
+            clicked = {**clicked, "x": round(cx, 1), "y": round(cy, 1)}
+        return mon, cur, clicked
+
+    def to_overlay(self, ev: dict) -> dict:
+        t = ev.get("type")
+        if t not in ("mark", "shot", "input", "wake"):
+            return ev
+        dm = self._map()
+        out = dict(ev)
+        if t == "shot":
+            m = out.get("monitor")
+            if isinstance(m, dict):
+                logical = dm.monitor_log(int(m.get("index", -1)))
+                if logical is not None:
+                    out["monitor"] = dm.monitor_phys(logical).to_dict()
+            win = out.get("window")
+            if isinstance(win, dict) and win.get("rect"):
+                out["window"] = dict(win, rect=dm.rect_to_phys(win["rect"]))
+            return out
+        m = None
+        if "x" in out and "y" in out and out["x"] is not None and out["y"] is not None:
+            lx, ly = float(out["x"]), float(out["y"])
+            m = monitor_at(lx, ly, dm.log)
+            px, py = dm.to_phys(lx, ly)
+            out["x"], out["y"] = round(px, 1), round(py, 1)
+        s = (m.scale or 1.0) if m else 1.0
+        for k in ("w", "h"):
+            if isinstance(out.get(k), (int, float)) and t == "mark":
+                out[k] = round(out[k] * s, 1)
+        for a, b in (("x1", "y1"), ("x2", "y2")):
+            if isinstance(out.get(a), (int, float)) and isinstance(out.get(b), (int, float)):
+                px, py = dm.to_phys(float(out[a]), float(out[b]))
+                out[a], out[b] = round(px, 1), round(py, 1)
+        return out
+
+    def watch(self, kinds, callback, element: dict | None = None):
+        """Key pressed, clicks and focus from the shell socket; window opened,
+        value changed (and focus, when there is no shell) by polling."""
+        kinds = set(kinds)
+        stops = []
+        from_shell = kinds & {"key_pressed", "click", "focus_changed"}
+        if from_shell and self.shell is not None:
+            try:
+                stops.append(self.shell.watch(lambda e: callback(e) if e["kind"] in from_shell else None))
+                kinds -= from_shell
+            except NoShell:
+                kinds -= {"key_pressed", "click"}  # only the shell sees input
+        if kinds:
+            stops.append(Poller(self, kinds, callback, element).start())
+
+        def stop() -> None:
+            for s in stops:
+                s()
+
+        return stop
+
+    def capture(self, display: Monitor) -> Shot | None:
+        """The capture is of the physical display; the Shot maps its pixels to logical points."""
+        dm = self._map()
+        shot = self.src.grab(dm.monitor_phys(display))
+        if shot is None:
+            return None
+        logical = dm.monitor_log(display.index) or display
+        return Shot(b64=shot.b64, w=shot.w, h=shot.h, monitor=logical, taken_at=shot.taken_at)
+
+    def health(self) -> dict:
+        return self.src.permissions()
+
+    def os_name(self) -> str:
+        return "Windows"
+
+    def open_url(self, url: str) -> None:
+        self.src.open_url(url)
+
+    def warm_up(self) -> None:
+        self.src.warm_up()

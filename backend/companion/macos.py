@@ -6,9 +6,14 @@ the Mac companion overlays use (they run at scale 1). Window dicts have the
 same shape as on Windows ({title, process, rect:[x, y, w, h], hwnd}); here
 `hwnd` is the CGWindow number and `pid` is added, which ax.py needs.
 
-Process names are mapped to their Windows equivalents where Oculiz already
-knows the app ("Microsoft Excel" → "excel.exe"), so skills, Experts and
-everything keyed on the app work the same on both platforms.
+Windows carry the app's real name ("app"), its bundle id and its app id from
+backend/apps.py ("process": "finder"), never a Windows process name (F12).
+
+The front app is the owner of the frontmost normal window in CGWindowList's
+z-order (F10): NSWorkspace.frontmostApplication goes stale in a process with
+no AppKit run loop, which is what the backend is. Oculiz's own windows (its
+type box, overlays) are never the front window: the user's app behind them is
+(F21).
 """
 
 from __future__ import annotations
@@ -16,22 +21,8 @@ from __future__ import annotations
 import os
 import subprocess
 
-# App name on a Mac → the name Oculiz uses for that app everywhere else.
-_ALIASES = {
-    "microsoft excel": "excel.exe", "microsoft word": "winword.exe", "microsoft powerpoint": "powerpnt.exe",
-    "microsoft outlook": "outlook.exe", "microsoft onenote": "onenote.exe", "microsoft teams": "teams.exe",
-    "code": "code.exe", "visual studio code": "code.exe", "cursor": "cursor.exe",
-    "google chrome": "chrome.exe", "microsoft edge": "msedge.exe", "firefox": "firefox.exe", "brave browser": "brave.exe",
-    "opera": "opera.exe", "vivaldi": "vivaldi.exe", "arc": "arc.exe",
-    "finder": "explorer.exe", "system settings": "systemsettings.exe", "system preferences": "systemsettings.exe",
-    "terminal": "windowsterminal.exe", "iterm2": "windowsterminal.exe", "pycharm": "pycharm64.exe",
-    "intellij idea": "idea64.exe", "webstorm": "webstorm64.exe", "android studio": "studio64.exe", "xcode": "xcode.app",
-    "figma": "figma.exe", "notion": "notion.exe", "obsidian": "obsidian.exe", "slack": "slack.exe", "zoom.us": "zoom.exe",
-    "adobe photoshop 2025": "photoshop.exe", "adobe photoshop 2026": "photoshop.exe", "adobe illustrator": "illustrator.exe",
-    "tableau": "tableau.exe", "quickbooks": "qbw.exe", "tallyprime": "tallyprime.exe", "github desktop": "githubdesktop.exe",
-    "notes": "notes.app", "pages": "pages.app", "numbers": "numbers.app", "keynote": "keynote.app", "safari": "safari.app",
-    "mail": "mail.app", "calendar": "calendar.app",
-}
+from .. import apps
+
 # Never "the window the user means": Oculiz itself and macOS's own chrome.
 _SKIP_OWNERS = {"Oculiz", "oculiz", "oculiz-backend", "Window Server", "Dock", "Control Center", "Notification Center",
                 "SystemUIServer", "Spotlight", "WindowManager", "TextInputMenuAgent", "Wallpaper", "loginwindow",
@@ -46,9 +37,27 @@ WINDOW_RECT: dict[int, list[int]] = {}
 POPUP_HWNDS: set[int] = set()
 
 
-def process_key(owner: str) -> str:
-    n = (owner or "").strip()
-    return _ALIASES.get(n.lower(), (n.lower() + ".app") if n else "")
+_BUNDLES: dict[int, str] = {}
+
+
+def process_key(owner: str, bundle_id: str = "") -> str:
+    """The app id Oculiz keys things on (backend/apps.py)."""
+    return apps.for_mac(owner, bundle_id)
+
+
+def bundle_id(pid: int) -> str:
+    if pid in _BUNDLES:
+        return _BUNDLES[pid]
+    bid = ""
+    try:
+        from AppKit import NSRunningApplication
+
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        bid = str(app.bundleIdentifier() or "") if app else ""
+    except Exception:
+        pass
+    _BUNDLES[pid] = bid
+    return bid
 
 
 def monitors():
@@ -67,9 +76,20 @@ def monitors():
     for did in list(ids)[:count]:
         b = CGDisplayBounds(did)
         found.append((int(round(b.origin.x)), int(round(b.origin.y)), int(round(b.size.width)),
-                      int(round(b.size.height)), did == main))
+                      int(round(b.size.height)), did == main, _backing_scale(did, b.size.width)))
     found.sort(key=lambda m: (not m[4], m[0], m[1]))
-    return [Monitor(i, x, y, w, h, 1.0, p) for i, (x, y, w, h, p) in enumerate(found)]
+    return [Monitor(i, x, y, w, h, s, p) for i, (x, y, w, h, p, s) in enumerate(found)]
+
+
+def _backing_scale(did, width_pt: float) -> float:
+    """Device pixels per point (2.0 on a Retina display)."""
+    try:
+        from Quartz import CGDisplayCopyDisplayMode, CGDisplayModeGetPixelWidth
+
+        px = CGDisplayModeGetPixelWidth(CGDisplayCopyDisplayMode(did))
+        return round(px / width_pt, 2) if px and width_pt else 1.0
+    except Exception:
+        return 1.0
 
 
 def cursor_pos() -> tuple[int, int]:
@@ -82,17 +102,27 @@ def cursor_pos() -> tuple[int, int]:
         return (0, 0)
 
 
-def _list_windows() -> list[dict]:
-    """On-screen windows, front to back."""
+def window_infos(on_screen_only: bool = True) -> list:
+    """CGWindowList's window dicts, front to back (all Spaces when not on_screen_only)."""
     from Quartz import (CGWindowListCopyWindowInfo, kCGNullWindowID, kCGWindowListExcludeDesktopElements,
-                        kCGWindowListOptionOnScreenOnly)
+                        kCGWindowListOptionAll, kCGWindowListOptionOnScreenOnly)
 
+    opts = (kCGWindowListOptionOnScreenOnly if on_screen_only else kCGWindowListOptionAll) | kCGWindowListExcludeDesktopElements
     try:
-        infos = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
-                                           kCGNullWindowID) or []
+        return list(CGWindowListCopyWindowInfo(opts, kCGNullWindowID) or [])
     except Exception:
         return []
-    own = {os.getpid(), os.getppid()}
+
+
+def _list_windows() -> list[dict]:
+    """On-screen windows, front to back."""
+    return parse_windows(window_infos(), {os.getpid(), os.getppid()}, bundle_id)
+
+
+def parse_windows(infos, own_pids: set[int], bundle_of=lambda pid: "") -> list[dict]:
+    """Window dicts from CGWindowList's, front to back, without Oculiz's own
+    windows and macOS's chrome. Pure apart from `bundle_of`."""
+    own = set(own_pids)
     out = []
     for w in infos:
         try:
@@ -110,8 +140,12 @@ def _list_windows() -> list[dict]:
             num = int(w.get("kCGWindowNumber") or 0)
             WINDOW_PID[num] = pid
             WINDOW_RECT[num] = [x, y, ww, hh]
-            out.append({"title": title or owner, "process": process_key(owner), "rect": [x, y, ww, hh], "hwnd": num,
-                        "pid": pid, "layer": int(w.get("kCGWindowLayer") or 0), "owner": owner})
+            bid = bundle_of(pid) or ""
+            if apps.for_mac(owner, bid) in apps.OWN:
+                continue  # Oculiz itself, however it was started (F21)
+            out.append({"title": title or owner, "process": process_key(owner, bid), "rect": [x, y, ww, hh], "hwnd": num,
+                        "pid": pid, "layer": int(w.get("kCGWindowLayer") or 0), "owner": owner, "bundle_id": bid,
+                        "on_screen": bool(w.get("kCGWindowIsOnscreen", True))})
         except Exception:
             continue
     return out
@@ -120,8 +154,8 @@ def _list_windows() -> list[dict]:
 def _public(w: dict, **extra) -> dict:
     # "app" is the real Mac name ("Finder"); "process" is Oculiz's internal key
     # ("explorer.exe"), which must never reach the model: it reads as Windows.
-    return {"title": w["title"], "process": w["process"], "app": w.get("owner", ""), "rect": w["rect"],
-            "hwnd": w["hwnd"], "pid": w["pid"], **extra}
+    return {"title": w["title"], "process": w["process"], "app": w.get("owner", ""), "bundle_id": w.get("bundle_id", ""),
+            "rect": w["rect"], "hwnd": w["hwnd"], "pid": w["pid"], **extra}
 
 
 def _overlap(rect, area) -> int:
@@ -140,21 +174,33 @@ def window_at(px: float, py: float) -> dict:
     return {"title": "", "process": "", "rect": None, "hwnd": 0}
 
 
-def foreground_window() -> dict:
+def front_window(wins: list[dict], fallback: tuple[int, str] = (0, "")) -> dict:
+    """The user's active window: the frontmost normal window in z-order
+    (F10), never Oculiz's own (already left out, F21). `fallback` (pid, name)
+    is used only when no app window is on screen at all."""
+    for w in wins:
+        if w["layer"] == 0:
+            return _public(w)
+    pid, name = fallback
+    if pid and apps.for_mac(name) not in apps.OWN:
+        return {"title": name, "process": process_key(name, bundle_id(pid)), "app": name, "bundle_id": bundle_id(pid),
+                "rect": None, "hwnd": 0, "pid": pid}
+    return {"title": "", "process": "", "app": "", "rect": None, "hwnd": 0}
+
+
+def _workspace_front() -> tuple[int, str]:
     try:
         from AppKit import NSWorkspace
 
         app = NSWorkspace.sharedWorkspace().frontmostApplication()
-        pid = int(app.processIdentifier()) if app else 0
-        name = str(app.localizedName() or "") if app else ""
+        return (int(app.processIdentifier()), str(app.localizedName() or "")) if app else (0, "")
     except Exception:
-        pid, name = 0, ""
-    for w in _list_windows():
-        if w["pid"] == pid and w["layer"] == 0:
-            return _public(w)
-    if pid:
-        return {"title": name, "process": process_key(name), "app": name, "rect": None, "hwnd": 0, "pid": pid}
-    return {"title": "", "process": "", "rect": None, "hwnd": 0}
+        return (0, "")
+
+
+def foreground_window() -> dict:
+    wins = _list_windows()
+    return front_window(wins, _workspace_front() if not any(w["layer"] == 0 for w in wins) else (0, ""))
 
 
 def app_windows(area: tuple[int, int, int, int], limit: int = 3) -> list[dict]:

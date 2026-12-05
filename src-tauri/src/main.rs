@@ -22,6 +22,8 @@ mod companion;
 #[path = "companion_mac.rs"]
 mod companion;
 
+mod shell_socket;
+
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
 use std::sync::OnceLock;
@@ -77,6 +79,112 @@ fn external_backend() -> bool {
 
 static LOG_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 static DATA_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+/// T1: this launch's token for the local API. The sidecar gets it in
+/// OCULIZ_API_TOKEN, every webview as window.__OCULIZ_TOKEN__. Running from
+/// source (OCULIZ_EXTERNAL_BACKEND=1) it is read from the backend's
+/// `api-token` file in the app data folder instead.
+static API_TOKEN: OnceLock<String> = OnceLock::new();
+
+fn make_token() -> String {
+    let mut bytes = [0u8; 32];
+    if getrandom::getrandom(&mut bytes).is_err() {
+        log_line("  ERROR: no randomness for the API token");
+    }
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+/// The backend's token, when it runs from source (it writes the file at start).
+fn read_token_file(data_dir: &std::path::Path) -> String {
+    let path = data_dir.join("api-token");
+    for _ in 0..100 {
+        if let Ok(t) = std::fs::read_to_string(&path) {
+            let t = t.trim().to_string();
+            if !t.is_empty() {
+                return t;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    log_line("  ERROR: OCULIZ_EXTERNAL_BACKEND=1 but no api-token file from the backend (start it with run.sh)");
+    String::new()
+}
+
+/// Where the shell socket lives (T2): the backend gets it in OCULIZ_SHELL_SOCKET.
+fn shell_endpoint(data_dir: &std::path::Path) -> String {
+    #[cfg(windows)]
+    {
+        let _ = data_dir;
+        shell_socket::pipe_name()
+    }
+    #[cfg(not(windows))]
+    {
+        data_dir.join("shell.sock").to_string_lossy().to_string()
+    }
+}
+
+/// What the backend may ask the shell to do over the socket.
+fn shell_dispatch(op: &str, req: &serde_json::Value) -> bool {
+    match op {
+        "click" => {
+            let x = req.get("x").and_then(|v| v.as_f64());
+            let y = req.get("y").and_then(|v| v.as_f64());
+            let (Some(x), Some(y)) = (x, y) else { return false };
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                companion::click_at(x.round() as i32, y.round() as i32);
+                true
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                let _ = (x, y);
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Starts the shell socket, and the focus poll that feeds its watchers.
+fn start_shell_socket(endpoint: String, token: String) {
+    if token.is_empty() {
+        log_line("  shell socket not started: no token");
+        return;
+    }
+    #[cfg(windows)]
+    match shell_socket::listen(endpoint.clone(), token, shell_dispatch) {
+        Ok(sddl) => log_line(&format!("  shell pipe {} (ACL {})", endpoint, sddl)),
+        Err(e) => log_line(&format!("  ERROR: shell pipe {}: {}", endpoint, e)),
+    }
+    #[cfg(unix)]
+    match shell_socket::listen(std::path::PathBuf::from(&endpoint), token, shell_dispatch) {
+        Ok(()) => log_line(&format!("  shell socket {} (0600)", endpoint)),
+        Err(e) => log_line(&format!("  ERROR: shell socket {}: {}", endpoint, e)),
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    std::thread::spawn(|| {
+        let mut last = -1i64;
+        loop {
+            std::thread::sleep(Duration::from_millis(300));
+            if !shell_socket::watching() {
+                last = -1;
+                continue;
+            }
+            let pid = companion::front_pid();
+            if pid > 0 && pid != last {
+                if last >= 0 {
+                    shell_socket::publish(shell_socket::focus_event(pid));
+                }
+                last = pid;
+            }
+        }
+    });
+}
+
+/// The script every webview runs first: the token for token.js.
+pub fn token_script() -> String {
+    let t = API_TOKEN.get().cloned().unwrap_or_default();
+    format!("window.__OCULIZ_TOKEN__ = {};", serde_json::to_string(&t).unwrap_or_else(|_| "\"\"".into()))
+}
 // The currently-registered global hotkey, so set_global_hotkey can
 // unregister it before registering the user's new choice — the plugin has
 // no "replace" operation, only register/unregister of a specific Shortcut.
@@ -900,8 +1008,11 @@ fn main() {
                 let exe = resource_dir
                     .join("backend-bin")
                     .join(if cfg!(windows) { "oculiz-backend.exe" } else { "oculiz-backend" });
+                let token = API_TOKEN.get_or_init(make_token).clone();
                 let mut cmd = std::process::Command::new(&exe);
                 cmd.current_dir(exe.parent().unwrap_or(&resource_dir))
+                    .env("OCULIZ_API_TOKEN", token)
+                    .env("OCULIZ_SHELL_SOCKET", shell_endpoint(&data_dir))
                     .env("OCULIZ_FRONTEND_DIR", frontend_dir.to_string_lossy().to_string())
                     .env("OCULIZ_DATA_DIR", data_dir.to_string_lossy().to_string())
                     .stdin(std::process::Stdio::null())
@@ -938,6 +1049,11 @@ fn main() {
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
+            if external_backend() {
+                let t = read_token_file(&data_dir);
+                let _ = API_TOKEN.set(t);
+            }
+            start_shell_socket(shell_endpoint(&data_dir), API_TOKEN.get().cloned().unwrap_or_default());
 
             // Cache-busting nonce per launch. WebView2 aggressively caches
             // http responses (including the root index.html, which has no
@@ -960,6 +1076,7 @@ fn main() {
             let start_hidden = std::env::args().any(|a| a == "--background");
             let dark = starts_dark();
             let main_window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(main_url.parse().unwrap()))
+                .initialization_script(&token_script())
                 .title("Oculiz")
                 .inner_size(NORMAL_SIZE.0, NORMAL_SIZE.1)
                 .min_inner_size(WIDGET_SIZE.0, WIDGET_SIZE.1)
@@ -991,6 +1108,7 @@ fn main() {
             // occupies — not spanning past it into space the app underneath
             // still needs to be clickable.
             WebviewWindowBuilder::new(app, "overlay", WebviewUrl::External(overlay_url.parse().unwrap()))
+                .initialization_script(&token_script())
                 .title("Oculiz Overlay")
                 .decorations(false)
                 .transparent(true)
@@ -1024,6 +1142,7 @@ fn main() {
             // panel's own rounded card / the collapsed glowing-logo state).
             let quickpanel_url = format!("{}/quickpanel.html?_={}", BACKEND_URL, nonce);
             WebviewWindowBuilder::new(app, "quickpanel", WebviewUrl::External(quickpanel_url.parse().unwrap()))
+                .initialization_script(&token_script())
                 .title("Oculiz Quick Panel")
                 .decorations(false)
                 .transparent(true)

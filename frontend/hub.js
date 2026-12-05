@@ -77,7 +77,7 @@
     if (h >= 48) return "in " + Math.round(h / 24) + " days";
     return h ? `in ${h}h ${m}m` : `in ${m} min`;
   };
-  const fileUrl = (id) => `/api/library/${encodeURIComponent(id)}/file`;
+  const fileUrl = (id) => oculizUrl(`/api/library/${encodeURIComponent(id)}/file`);
   const toast = (msg, kind = "") => {
     let wrap = $("#hubToasts");
     if (!wrap) { wrap = document.createElement("div"); wrap.id = "hubToasts"; document.body.appendChild(wrap); }
@@ -674,7 +674,7 @@
   }
 
   function previewSite(t, onUse) {
-    const src = `/api/studio/site-preview/${t.id}`;
+    const src = oculizUrl(`/api/studio/site-preview/${t.id}`);
     modal(`<div class="hub-modal-head"><div><h3>${esc(t.name)} · ${esc(t.kind)}</h3><p>${esc(t.vibe)}. Four pages, scroll animations, photos and a mobile layout. Yours gets your words and your own AI photos.</p></div>
         <button type="button" class="hub-icon" data-close>${svg("x")}</button></div>
       ${siteFrame(src, OFFER[t.id], { actions: `<button type="button" class="hub-go" id="siteUse"><span>Use template</span></button>` })}`,
@@ -747,7 +747,7 @@
     accountant: ["#34D399", "#059669"], office: ["#5EA8FF", "#3B5BDB"],
   };
   const EXPERT_FALLBACK = [["#2DD4BF", "#0EA5E9"], ["#FF8A65", "#FF4F8B"], ["#C084FC", "#7C3AED"], ["#FFB547", "#FF6A3D"]];
-  const artUrl = (style, pal, w, h, seed) => `/api/studio/art?style=${style}&p=${pal.map((c) => c.replace("#", "")).join("-")}&w=${w}&h=${h}&seed=${seed}`;
+  const artUrl = (style, pal, w, h, seed) => oculizUrl(`/api/studio/art?style=${style}&p=${pal.map((c) => c.replace("#", "")).join("-")}&w=${w}&h=${h}&seed=${seed}`);
 
   // Experts + the skills the user taught them. A skill is a task Oculiz
   // watched them do once (with the companion); it's filed under an Expert,

@@ -36,12 +36,14 @@ import sys
 import threading
 import time
 import uuid
-import webbrowser
 from dataclasses import dataclass, field
 
 from .. import paths
-from . import brain, capture, displays, intent, profiles, router, script, snapshot, speech, trace, uia
+from .. import apps
+from . import brain, intent, platform, profiles, router, router_fallback, script, snapshot, speech, trace
 from . import loop as agent_loop
+from .platform import fingerprint, shared
+from .platform.base import Monitor, Shot, monitor_at, scaled_size
 from .recorder import shared as shared_recorder
 
 HISTORY_IDLE_RESET_S = 15 * 60
@@ -55,7 +57,9 @@ SETTLE_AFTER_CLICK_S = 0.45
 class Guide:
     task: str
     steps: list[str] = field(default_factory=list)
-    target: dict | None = None  # last target, shot coords + "screen" rect
+    target: dict | None = None  # last target, shot coords + "screen" rect (for drawing only)
+    target_fp: dict | None = None  # the target's fingerprint (C2): "Do it for me" finds it again by this
+    app: str = ""  # the app being guided (app id): Guide follows its window to whichever display it opens on (F18)
     plan: list[str] = field(default_factory=list)  # the whole walkthrough, as planned up front
     current: int = 0  # which plan step we're on (1-based)
     repeats: int = 0  # times in a row the same step came back after a click (F24)
@@ -77,9 +81,9 @@ class Prepared:
     """Context captured when the user started (key down / opened the type box),
     before Oculiz's own UI could take focus."""
     window: dict
-    monitor: displays.Monitor | None
+    monitor: Monitor | None
     cursor: tuple[int, int] | None
-    shot: capture.Shot | None = None
+    shot: Shot | None = None
     under: dict | None = None  # the app window under the mouse (often what "this" means)
     at: float = field(default_factory=time.time)
 
@@ -167,18 +171,18 @@ def transcribe(audio, hint_words: list[str] | None = None) -> str:
 # -- preparing ----------------------------------------------------------------
 def prepare(monitor: dict | None, cursor: list | None, with_shot: bool = False) -> Prepared:
     """Remember the user's window (and optionally take the screenshot now)."""
-    displays.enable_dpi_awareness()
-    mon = displays.Monitor.from_dict(monitor) if monitor else None
-    cur = (int(cursor[0]), int(cursor[1])) if cursor else displays.cursor_pos()
+    P = platform.get()
+    mon = Monitor.from_dict(monitor) if monitor else None
+    cur = (int(cursor[0]), int(cursor[1])) if cursor else P.cursor()
     if mon is None:
-        mon = displays.monitor_at(*cur)
-    prep = Prepared(window=displays.foreground_window(), monitor=mon, cursor=cur)
+        mon = monitor_at(*cur, P.displays())
     try:
-        prep.under = displays.window_at(*cur)
+        wins = P.windows(area=(mon.x, mon.y, mon.w, mon.h) if mon else None, point=cur)
+        prep = Prepared(window=wins.front, monitor=mon, cursor=cur, under=wins.under if wins.under.get("hwnd") else None)
     except Exception:
-        prep.under = None
+        prep = Prepared(window={}, monitor=mon, cursor=cur)
     if with_shot:
-        prep.shot = capture.capture(mon)
+        prep.shot = P.capture(mon)
     STATE.prepared = prep
     return prep
 
@@ -194,16 +198,21 @@ def _raw_controls(prep: Prepared, query: str = "", rec: "snapshot.Recorder | Non
     bounds = (m.x, m.y, m.w, m.h)
     # Topmost windows on this display (z-order), plus the one under the mouse
     # and the active one if they aren't among them.
+    P = platform.get()
     try:
-        stack = displays.app_windows(bounds, limit=3)
+        wins = P.windows(area=bounds)
+        stack, popups = wins.stack[:3], wins.popups[:2]  # popups: an open menu, dropdown or picker
     except Exception:
-        stack = []
-    try:
-        popups = displays.popup_windows(bounds, limit=2)  # an open menu, dropdown or picker
-    except Exception:
-        popups = []
+        stack, popups = [], []
     if rec is not None:
         rec.stack, rec.popups = [dict(w) for w in stack], [dict(w) for w in popups]
+        try:  # every display and window, for full-screen and two-display fixtures (F17/F18)
+            everything = P.windows()
+            rec.displays = [m.to_dict() for m in everything.displays]
+            rec.all_windows = [dict(w) for w in [*everything.popups, *everything.stack]]
+            rec.off_screen = [dict(w) for w in getattr(P, "other_spaces", lambda: [])()]
+        except Exception:
+            pass
     wins: list[dict] = []
     for w in [*popups, *stack, prep.under, prep.window]:
         h = (w or {}).get("hwnd") or 0
@@ -214,21 +223,22 @@ def _raw_controls(prep: Prepared, query: str = "", rec: "snapshot.Recorder | Non
     def read(i: int, w: dict) -> list[dict]:
         t = time.perf_counter()
         first = not w.get("popup") and not any(x.get("popup") for x in wins[:i])
-        raw = uia.elements(w["hwnd"], bounds, timeout=0.6 if w.get("popup") else 2.0 if first else 0.6,
-                           keep_unnamed=bool(w.get("popup")))
+        raw = P.snapshot(w, bounds, timeout=0.6 if w.get("popup") else 2.0 if first else 0.6,
+                         keep_unnamed=bool(w.get("popup")))
         if rec is not None:
             rec.got_elements(w["hwnd"], raw)
+        raw = fingerprint.tag_paths([dict(c) for c in raw], w)  # C2: each control's place, for find()
         if w.get("popup"):
             for c in raw:
                 c["popup"] = True
         if first and len(raw) < 6 and time.perf_counter() - t < 0.8:
             # Browsers and web-based apps build their accessibility tree on
             # the first request: ask once more and keep the better answer.
-            again = uia.elements(w["hwnd"], bounds, timeout=1.0)
+            again = P.snapshot(w, bounds, timeout=1.0)
             if rec is not None:
                 rec.got_elements(w["hwnd"], again)
             if len(again) > len(raw):
-                raw = again
+                raw = fingerprint.tag_paths([dict(c) for c in again], w)
         return raw
 
     results = [read(i, w) for i, w in enumerate(wins)]
@@ -250,7 +260,7 @@ def _raw_controls(prep: Prepared, query: str = "", rec: "snapshot.Recorder | Non
         if w.get("rect"):
             above.append(w["rect"])
     log(f"controls: {', '.join(names) or 'no window'} in {round((time.perf_counter() - t0) * 1000)} ms")
-    return uia.prioritise(out, query, uia.MAX_ELEMENTS)
+    return shared.prioritise(out, query, shared.MAX_ELEMENTS)
 
 
 def _skill_fast(prep: Prepared, step: dict):
@@ -264,10 +274,13 @@ def _skill_fast(prep: Prepared, step: dict):
     if m is None:
         return None
     bounds = (m.x, m.y, m.w, m.h)
-    proc = ((step.get("window") or {}).get("process") or "").lower()
+    proc = (step.get("window") or {}).get("process") or ""
+    P = platform.get()
     try:
-        popups = displays.popup_windows(bounds, limit=2)
-        wins = [w for w in displays.app_windows(bounds, limit=8) if (w.get("process") or "").lower() == proc][:2]
+        listed = P.windows(area=bounds)
+        popups = listed.popups[:2]
+        # F12: the same app whatever key the skill was saved with ("explorer.exe" on an old Mac skill is Finder).
+        wins = [w for w in listed.stack[:8] if apps.same(w.get("process") or w.get("app") or "", proc)][:2]
     except Exception:
         return None
     if not wins and not popups:
@@ -275,13 +288,14 @@ def _skill_fast(prep: Prepared, step: dict):
     raw: list[dict] = []
     for w in [*popups, *wins]:
         try:
-            raw += uia.elements(w["hwnd"], bounds, timeout=0.6 if w.get("popup") else 1.2, keep_unnamed=bool(w.get("popup")))
+            raw += fingerprint.tag_paths(P.snapshot(w, bounds, timeout=0.6 if w.get("popup") else 1.2,
+                                                    keep_unnamed=bool(w.get("popup"))), w)
         except Exception:
             continue
     if not raw:
         return None
-    sw, sh = capture.scaled_size(m.w, m.h)
-    shot = capture.Shot(b64="", w=sw, h=sh, monitor=m)
+    sw, sh = scaled_size(m.w, m.h)
+    shot = Shot(b64="", w=sw, h=sh, monitor=m)
     controls = _controls_for(prep, shot, raw)
     hit = skills_mod.match_control(step, controls)
     return (shot, controls, hit) if hit is not None else None
@@ -296,7 +310,7 @@ def _fingerprint(jpeg: bytes) -> bytes:
     return Image.open(io.BytesIO(jpeg)).convert("L").resize((32, 18)).tobytes()
 
 
-def _keep_present_shot(shot: capture.Shot, question: str) -> str:
+def _keep_present_shot(shot: Shot, question: str) -> str:
     """Save the screenshot a Present-mode question was asked about to the
     Library (shown with the question in the chat afterwards). If the screen
     hasn't changed since the last question, reuse that one instead of saving
@@ -322,19 +336,54 @@ def _keep_present_shot(shot: capture.Shot, question: str) -> str:
         return ""
 
 
+def pick_display(windows, app: str):
+    """The display holding the guided app's frontmost window (F18): its
+    Monitor, or None when the app has no window on screen."""
+    mine = [w for w in [windows.front, *windows.stack]
+            if w.get("rect") and apps.same(w.get("process") or w.get("app") or "", app)]
+    if not mine:
+        return None
+    idx = mine[0].get("display", 0)
+    return next((m for m in windows.displays if m.index == idx), None)
+
+
+def _follow_guided(prep: Prepared, guide) -> "Monitor | str | None":
+    """Where the walkthrough's app is now: a different display to look at,
+    "space" when its only windows are on another Space (macOS can't capture
+    those, and Oculiz never switches Spaces), or None to stay put."""
+    app = getattr(guide, "app", "") if guide is not None else ""
+    if not app:
+        return None
+    P = platform.get()
+    try:
+        wins = P.windows()
+    except Exception:
+        return None
+    mon = pick_display(wins, app)
+    if mon is None:
+        others = [w for w in getattr(P, "other_spaces", lambda: [])()
+                  if apps.same(w.get("process") or w.get("app") or "", app)]
+        return "space" if others else None
+    cur = prep.monitor
+    if cur is not None and (mon.x, mon.y, mon.w, mon.h) == (cur.x, cur.y, cur.w, cur.h):
+        return None
+    return mon
+
+
 def _focus_window(prep: Prepared) -> dict:
     """The app window this answer is about (not Oculiz's own windows): the
     overlay hides its marks while the user is in another window or tab."""
     import os
 
-    own = {"oculiz.exe", "oculiz-backend.exe", os.path.basename(sys.executable).lower()}
+    me = os.path.basename(sys.executable).lower()
     for w in (prep.window, prep.under):
-        if w and w.get("hwnd") and (w.get("process") or "").lower() not in own:
+        proc = (w or {}).get("process") or ""
+        if w and w.get("hwnd") and apps.canonical(proc or w.get("app") or "") not in apps.OWN and proc.lower() != me:
             return {"hwnd": w["hwnd"], "title": w.get("title") or "", "process": w.get("process") or ""}
     return {}
 
 
-def _controls_for(prep: Prepared, shot: capture.Shot, raw: list[dict] | None = None) -> list[dict]:
+def _controls_for(prep: Prepared, shot: Shot, raw: list[dict] | None = None) -> list[dict]:
     """The controls, numbered, in screenshot coordinates."""
     if raw is None:
         raw = _raw_controls(prep)
@@ -346,7 +395,7 @@ def _controls_for(prep: Prepared, shot: capture.Shot, raw: list[dict] | None = N
     return out
 
 
-def _snap(cmd: script.Command, shot: capture.Shot, controls: list[dict] | None = None) -> dict:
+def _snap(cmd: script.Command, shot: Shot, controls: list[dict] | None = None) -> dict:
     """ring/target boxes snapped onto the real control under them."""
     a = dict(cmd.args)
     if cmd.cmd not in ("ring", "target") or a.get("snapped"):
@@ -356,18 +405,18 @@ def _snap(cmd: script.Command, shot: capture.Shot, controls: list[dict] | None =
     # (Re-snapping could only make it worse, e.g. onto a popup from another
     # app that happens to cover that spot.)
     for c in controls or []:
-        if uia.iou(box, tuple(c["rect"])) >= 0.8:
+        if shared.iou(box, tuple(c["rect"])) >= 0.8:
             a["snapped"] = True
             return a
     cx, cy = a["x"] + a["w"] / 2, a["y"] + a["h"] / 2
     px, py = shot.to_screen(cx, cy)
-    real = uia.clickable_at(px, py)
+    real = platform.get().element_at(px, py)
     if not real:
         return a
     rx, ry, rw, rh = real["rect"]
     sx, sy = shot.to_shot(rx, ry)
     real_shot = (sx, sy, rw / shot.sx, rh / shot.sy)
-    if uia.should_snap((a["x"], a["y"], a["w"], a["h"]), real_shot):
+    if shared.should_snap((a["x"], a["y"], a["w"], a["h"]), real_shot):
         a.update(x=round(real_shot[0], 1), y=round(real_shot[1], 1),
                  w=round(real_shot[2], 1), h=round(real_shot[3], 1), snapped=True)
     return a
@@ -401,43 +450,13 @@ def _control_named_in(text: str, controls: list[dict]) -> dict | None:
     return best
 
 
-def _screen_rect(a: dict, shot: capture.Shot) -> list[float]:
+def _screen_rect(a: dict, shot: Shot) -> list[float]:
     x, y = shot.to_screen(a["x"], a["y"])
     return [round(x), round(y), round(a["w"] * shot.sx), round(a["h"] * shot.sy)]
 
 
 def _set_clipboard(text: str) -> bool:
-    if sys.platform == "darwin":
-        from . import macos
-
-        return macos.set_clipboard(text)
-    if sys.platform != "win32":
-        return False
-    import ctypes
-    from ctypes import wintypes
-
-    user32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
-    k32.GlobalAlloc.restype = wintypes.HGLOBAL
-    k32.GlobalLock.restype = ctypes.c_void_p
-    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
-    user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
-    data = (text + "\0").encode("utf-16-le")
-    for _ in range(10):
-        if user32.OpenClipboard(None):
-            break
-        time.sleep(0.03)
-    else:
-        return False
-    try:
-        user32.EmptyClipboard()
-        h = k32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
-        p = k32.GlobalLock(h)
-        ctypes.memmove(p, data, len(data))
-        k32.GlobalUnlock(h)
-        user32.SetClipboardData(13, h)  # CF_UNICODETEXT
-        return True
-    finally:
-        user32.CloseClipboard()
+    return platform.get().input("clipboard", text=text)
 
 
 # -- the turn ----------------------------------------------------------------
@@ -587,15 +606,22 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     # F16: a "yes" soon after Look offered a walkthrough starts Guide; anything else clears the offer.
     pending_guide = STATE.pending_guide if time.time() - STATE.pending_guide_at < router.rules.LOOK_FOLLOW_UP_S else ""
     STATE.pending_guide = ""
-    route = router.route(_router_request(inp, user_text, skill_start, skill=sg is not None,
-                                         skill_finished=sg is not None and skill_step is None,
-                                         guide_active=STATE.guide is not None, pending_look=pending,
-                                         guide_goal=STATE.guide.task if STATE.guide is not None else "",
-                                         pending_new_task=pending_task, pending_guide=pending_guide,
-                                         has_history=bool(STATE.history),
-                                         since_look_s=time.time() - STATE.last_look_at))
+    req = _router_request(inp, user_text, skill_start, skill=sg is not None,
+                          skill_finished=sg is not None and skill_step is None,
+                          guide_active=STATE.guide is not None, pending_look=pending,
+                          guide_goal=STATE.guide.task if STATE.guide is not None else "",
+                          pending_new_task=pending_task, pending_guide=pending_guide,
+                          has_history=bool(STATE.history),
+                          since_look_s=time.time() - STATE.last_look_at)
+    route = router.route(req)
+    fallback = None
+    kind = router.wants_fallback(req, route)
+    if kind:
+        # F31: no rule could place it: one light-model label (2 s at most; never a cooldown).
+        fallback = await router_fallback.classify(route.text, req.guide_goal if kind == "walkthrough" else "")
+        route = router.with_label(req, route, fallback["label"], kind)
     turn.tr.router(stage=1, profile=route.profile, capture=route.capture, rule=route.rule,
-                   capture_rule=route.capture_rule, routed=route.routed)
+                   capture_rule=route.capture_rule, routed=route.routed, fallback=fallback)
     if route.ends_guide:
         _end_guide(turn, "new_task")  # "yes": the new request replaces the walkthrough
     turn.user_text, turn.sg = route.text, sg
@@ -787,13 +813,17 @@ class CompanionHost:
         return _skill_fast(prep, step)
 
     def window_under(self, prep):
-        return displays.window_at(*(prep.cursor or displays.cursor_pos()))
+        P = platform.get()
+        return P.windows(point=prep.cursor or P.cursor()).under
 
     def raw_controls(self, prep, query, rec=None):
         return _raw_controls(prep, query, rec)
 
     def capture(self, monitor):
-        return capture.capture(monitor)
+        return platform.get().capture(monitor)
+
+    def follow_guided(self, prep, guide):
+        return _follow_guided(prep, guide)
 
     def controls_for(self, prep, shot, raw):
         return _controls_for(prep, shot, raw)
@@ -805,7 +835,7 @@ class CompanionHost:
         return _keep_present_shot(shot, question)
 
     def set_value_at(self, x: float, y: float, value: str) -> bool:
-        return uia.set_value_at(x, y, value)
+        return platform.get().perform({"rect": [x, y, 0, 0]}, "set_value", value)
 
     def record_skill_run(self, skill_id: str, auto: bool, ok: bool, seconds: float) -> None:
         from .. import skills as skills_mod
@@ -813,7 +843,7 @@ class CompanionHost:
         skills_mod.record_run(skill_id, auto, ok, seconds)
 
     def monitor_count(self) -> int:
-        return len(displays.monitors())
+        return len(platform.get().displays())
 
     def snap(self, cmd, shot, controls):
         return _snap(cmd, shot, controls)
@@ -827,8 +857,12 @@ class CompanionHost:
     def set_clipboard(self, text: str) -> bool:
         return _set_clipboard(text)
 
+    def input(self, kind: str, **args) -> bool:
+        """Synthetic input through the shell socket; NoShell when it isn't there (T2)."""
+        return platform.get().input(kind, **args)
+
     def open_url(self, url: str) -> None:
-        webbrowser.open(url)
+        platform.get().open_url(url)
 
     async def start_job(self, task: str, title: str) -> dict:
         from ..agents import jobs as agent_jobs

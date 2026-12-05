@@ -28,12 +28,41 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
 - Tests: `.venv/bin/python -m pytest tests/` (asyncio auto mode, `pytest.ini`).
   Tests that need macOS itself are marked `@pytest.mark.mac_only` and skip
   elsewhere (`tests/conftest.py`).
-- CI (`.github/workflows/tests.yml`): the suite on Linux and Windows on every
-  push, on macOS for pull requests to main (and by hand), and `cargo check`
-  on Windows on every push. Each test job's summary lists what it skipped.
+- CI, kept small (F33; the full suite runs locally on the Mac at every step):
+  `tests.yml` runs the suite on Linux on every push (not for docs/Markdown-only
+  pushes), on Linux and Windows for pull requests to main, and on all three
+  by hand (macOS then also runs the audible tests). `rust-windows.yml` runs
+  `cargo check` and the shell socket's tests on Windows for pull requests
+  touching `src-tauri/`, and by hand. `build-macos.yml` builds the app only
+  for a `v*` tag or by hand. Each test job's summary lists what it skipped.
   Companion tests: `tests/test_companion_script.py`, `tests/test_companion_privacy.py`.
 - Backend from source (macOS/Linux): `./run.sh` → http://127.0.0.1:7842
   (creates `.venv`, installs `requirements.txt`). Windows: `run.ps1`.
+- **Launch token (T1).** Every `/api/` request needs this launch's token
+  (`X-Oculiz-Token`, or `?token=` on a GET: streams, images), and the Host
+  must be `127.0.0.1:7842` / `localhost:7842` (`backend/security.py`). The
+  shell makes the token and passes it to the sidecar (`OCULIZ_API_TOKEN`)
+  and to every webview (`frontend/token.js`). From source, `run.sh` /
+  `run.ps1` make one, run the backend with `OCULIZ_EXTERNAL_BACKEND=1` so it
+  writes `api-token` (user-only) to the app's data folder, where the app
+  started with `OCULIZ_EXTERNAL_BACKEND=1` reads it, and open the browser
+  with `#token=…`. A normal launch never writes the file. `token=` is
+  scrubbed from every log. Tests use a fixed token (`tests/conftest.py`). A
+  test server on another port needs `OCULIZ_PORT=<port>` and a token.
+- **Shell socket (T2).** The shell listens for the backend on a Unix socket
+  (macOS: `shell.sock` in the app's data folder, mode 0600) or a named pipe
+  (Windows: `\\.\pipe\oculiz-shell-<user>`, ACL: the current user only,
+  remote clients rejected), and needs the same token as the first line
+  (`src-tauri/src/shell_socket.rs`, `backend/companion/platform/shell.py`).
+  "Do it for me" clicks go over it; the overlay round trip is the fallback.
+  Watch events carry no typed characters: "key pressed" with its modifiers,
+  click positions and focus changes only. Rust tests: `cd src-tauri && cargo
+  test shell_socket`. **Windows check** (no test runs the shell on CI):
+  `oculiz-shell.log` in the app data folder logs the pipe's ACL at start
+  (`shell pipe … (ACL O:<your SID>D:P(A;;GA;;;<your SID>))`); Sysinternals
+  `accesschk -accepteula \\pipe\oculiz-shell-<user>` should list only your
+  account. Tests never reach the real socket (`OCULIZ_SHELL_SOCKET` in
+  `tests/conftest.py`).
 - Desktop app: `./build_mac.sh` (macOS `.app`/`.dmg` via `cargo tauri build`),
   `build_exe.ps1` (Windows installer).
 - Rust check only: `cd src-tauri && cargo check`.
@@ -67,14 +96,21 @@ guide_continue, guide_aside, skill, present, model_switch, bye, shortcut:open_si
 do_it, look_now), `profile` (guide, query, look or none), `router` (stage 1: the
 profile, capture and the rule from `backend/companion/router_rules.py` that
 chose them; `stage2` when the model's need_screen asked for a look; `routed`
-when a "yes" to "Stop that and … instead?" (`ask:new_task`) started a new request),
+when a "yes" to "Stop that and … instead?" (`ask:new_task`) started a new request;
+`fallback` (F31) when no rule could place the request and one light-model call
+labelled it: `label`, `latency_ms`, `outcome` (label, timeout, junk, error,
+no_model), with rule `model:fallback` when its label was used),
 `context` (each prompt section's size in tokens, the image, the total and
 the ceiling), tool, model, the model that
 really answered, tokens, cost, `latency_ms` (turn start → first spoken line),
 `speak_ms` (first line → speech finished), the raw `timings`, and each step (script
-command, redacted arguments, result). Each action step (copy, open_url,
+command, redacted arguments, result). Each "Do it for me" records a `find`
+step with find()'s `score` and `threshold` (C2: the control is found again
+by fingerprint on a fresh snapshot). Each action step (copy, open_url,
 handoff, set_value, click) also carries its permission `tier` (read_only,
-reversible, irreversible; tags only until phase 4). The outcome is answered,
+reversible, irreversible; tags only until phase 4). A click step carries its
+`path`: `socket` (the shell clicked, over its socket) or `overlay` (the
+fallback round trip through `/api/companion/input_result`). The outcome is answered,
 error, cancelled, no_input, look_now or unconfirmed (a "Do it for me" click
 that wasn't confirmed: the turn stopped and asked). Cancelled turns still write their one line.
 
@@ -113,6 +149,9 @@ and the model is a scripted reply. Run them offline, with no API key:
     .venv/bin/python -m pytest tests/test_companion_replay.py tests/test_companion_trace.py
 
 A fixture test skips until its snapshot exists in `tests/fixtures/snapshots/`.
+Recordings hold logical points on every OS. Windows fixtures (`win-*`) are
+recorded on a Windows PC: [docs/windows-fixtures.md](docs/windows-fixtures.md);
+until then their conformance cases skip with "Windows fixtures not recorded yet".
 
 **Recording a fixture.** Use a clean setup with made-up content.
 
@@ -142,9 +181,15 @@ A fixture test skips until its snapshot exists in `tests/fixtures/snapshots/`.
 | `system-settings` | System Settings open on **Appearance**. | "walk me through switching to dark mode" |
 | `spreadsheet` | Numbers (or Excel) with a made-up table, toolbar visible. | "how do I add a chart to this spreadsheet" |
 | `dialog` | TextEdit: a new document, type a line, press ⌘W so the "keep changes?" sheet shows; mouse over **Cancel**. | "what does this button do" |
+| `fullscreen-safari` | `tests/fixtures/test-form.html` in Safari, full screen (⌃⌘F); keep the pointer away from the top edge so the menu bar stays hidden. | "how do I open a new tab" |
+| `two-displays-settings` | Two displays. Ask "walk me through turning on dark mode" on the first; when the first step opens System Settings, drag it to the second display, then press **Done**. Keep the pair from that Done turn. | (press Done) |
 
 The tests find controls by name in the recorded tree: Finder's **File** menu,
 the form's **Email** field, **Dark** and an accent colour (System Settings'
 sidebar isn't in the accessibility tree the companion reads), a toolbar button such
 as **Chart**, and a dialog button. A test that can't find its control skips and
-says which one is missing. If that happens, re-record.
+says which one is missing. If that happens, re-record. A recording also keeps
+every display, every window on them and windows on other Spaces (F17/F18).
+`system-settings` recorded before phase 2 has no sidebar (F11): re-record it.
+`python -m backend.companion.platform.diag "System Settings"` prints an app's
+accessibility tree, read-only.

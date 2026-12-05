@@ -23,6 +23,8 @@ from typing import Any, Callable
 
 from . import act as act_mod
 from . import brain, context, context_windows, intent, profiles, prompt, script, snapshot, speech
+from .platform import fingerprint
+from .platform.shared import iou
 from .profiles import Profile
 
 HISTORY_TURNS = 6
@@ -116,6 +118,18 @@ async def observe(profile: Profile, turn: Turn, host) -> Observation | None:
                 shot, controls, turn.fast_hit = fast
                 turn.mark_time("controls")
                 emit({"type": "shot", **shot.meta(), "window": host.focus_window(prep)})
+        if shot is None and turn.continue_guide and st.guide is not None and getattr(st.guide, "app", ""):
+            # F18: the walkthrough follows its app's window to whichever display it opened on.
+            where = await asyncio.to_thread(host.follow_guided, prep, st.guide)
+            if where == "space":
+                turn.tr.step("follow", {}, "other_space")
+                turn.guiding_after = True
+                await _say(turn, host, OTHER_SPACE)
+                return None
+            if where is not None:
+                turn.tr.step("follow", {"display": where.index}, "moved")
+                prep.monitor = where
+                prep.under = None
         if shot is None:
             if turn.continue_guide or prep.under is None:
                 try:
@@ -169,19 +183,33 @@ UNSURE_CLICK = ("I'm not sure that click went through. Have a look: press Done i
 FAILED_CLICK = "That click didn't go through. Click it yourself, then press Done."
 NOTHING_TO_CLICK = "There's nothing for me to click on this step. Do it yourself, then press Done."
 NOT_SNAPPED = "I can't find that exact button. Please click it yourself and I'll carry on."
+OTHER_SPACE = "It opened on another desktop. Switch to it, then press Done and I'll carry on."
 # F24: the same step came back twice in a row after a click: stop guessing.
 STEP_REPEATS_HANDOFF = 2
 HANDOFF_LINE = ("I keep landing on the same step, so I'll stop guessing. Please do this one yourself; "
                 "the walkthrough ends here.")
 
 
+def _target_fingerprint(args: dict, ctl: dict | None, controls: list[dict]) -> dict | None:
+    """The fingerprint of the control a target is on (C2): the numbered
+    control it names, else the listed control its snapped box matches. None
+    for a box the model drew that matches no listed control."""
+    if ctl is None and args.get("snapped") and all(k in args for k in ("x", "y", "w", "h")):
+        box = (args["x"], args["y"], args["w"], args["h"])
+        best = max(controls, key=lambda c: iou(box, tuple(c["rect"])), default=None)
+        if best is not None and iou(box, tuple(best["rect"])) >= 0.8:
+            ctl = best
+    return fingerprint.fingerprint(ctl) if ctl is not None else None
+
+
 async def do_it_for_me(turn: Turn, host) -> bool:
-    """The act step of the walkthrough's last decide: click the step's target
-    (the saved rectangle, for now) through act(). True when the click is
-    confirmed and the turn carries on as the user's click would; otherwise
-    the turn stops and asks the user. A click is never repeated here. Only a
-    target snapped to a real control is clicked (F23): one the model drew at
-    coordinates may be a guess, so the user clicks it themselves."""
+    """The act step of the walkthrough's last decide: find the step's target
+    again on a fresh snapshot, by fingerprint (C2), and click the box find()
+    returns, through act(). True when the click is confirmed and the turn
+    carries on as the user's click would; otherwise the turn stops and asks
+    the user. A click is never repeated here, and never aimed at a saved
+    rectangle. Only a target snapped to a real control is clicked (F23); when
+    find() returns nothing the step goes to the user the same way."""
     st, tr = host.state, turn.tr
     tr.set_path("do_it")
     g = st.guide
@@ -190,16 +218,28 @@ async def do_it_for_me(turn: Turn, host) -> bool:
         await _say(turn, host, NOTHING_TO_CLICK)
         turn.guiding_after = g is not None
         return False
-    if not target.get("snapped"):
-        tr.step("click", {}, "refused:not_snapped", tier=act_mod.tier_of(act_mod.Action(
-            "click", {}, label=str(target.get("label") or ""))))
+    label = str(target.get("label") or "")
+    tier = act_mod.tier_of(act_mod.Action("click", {}, label=label))
+    if not target.get("snapped") or not g.target_fp:
+        tr.step("click", {}, "refused:not_snapped", tier=tier)
         turn.emit({"type": "input_unsure", "status": "not_snapped"})  # the overlay keeps the step for the user
         turn.guiding_after = True
         await _say(turn, host, NOT_SNAPPED)
         return False
-    x, y, w, h = target["screen"]
+    fresh = await asyncio.to_thread(host.raw_controls, turn.prep, "") if turn.prep is not None else []
+    hit, score = fingerprint.best(g.target_fp, fresh or [])
+    found = hit is not None and score >= fingerprint.THRESHOLD
+    tr.step("find", {"score": score, "threshold": fingerprint.THRESHOLD}, "found" if found else "not_found",
+            control=hit if found else None)  # C2: every "Do it for me" records find()'s score
+    if not found:
+        tr.step("click", {}, "refused:not_found", tier=tier)
+        turn.emit({"type": "input_unsure", "status": "not_found"})
+        turn.guiding_after = True
+        await _say(turn, host, NOT_SNAPPED)
+        return False
+    x, y, w, h = hit["rect"]  # screen coordinates, from this fresh snapshot
     res = await act_mod.act(turn, host, act_mod.Action("click", {"x": round(x + w / 2), "y": round(y + h / 2)},
-                                                       label=str(target.get("label") or "")))
+                                                       label=label))
     if res.ok:
         clicked: dict = {"on_target": True}
         if all(k in target for k in ("x", "y", "w", "h")):
@@ -681,6 +721,9 @@ class Output:
                 g = self._guide()
                 g.steps.append(args.get("label") or "click")
                 g.target = ev
+                g.target_fp = _target_fingerprint(args, ctl, controls)
+                win_ = t.prep.under or t.prep.window or {}
+                g.app = g.app or str(win_.get("process") or win_.get("app") or "")
                 st.guide = g
                 if not g.skill:
                     c = next((x for x in controls if x.get("id") == cid), None) if cid else None
@@ -724,7 +767,7 @@ class Output:
             t.guiding_after = True
             g = self._guide()
             g.steps.append(cmd.args.get("label") or "manual step")
-            g.target = None
+            g.target, g.target_fp = None, None
             st.guide = g
             emit({"type": "wait_user", **cmd.args})
             tr.step("wait_for_user", cmd.args, "waiting")

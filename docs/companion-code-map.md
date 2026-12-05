@@ -156,6 +156,19 @@ no shows the current step again (`ask:new_task:no`). A walkthrough also ends on
 done, on Stop, at a hand-off (F24), and after `session.GUIDE_IDLE_END_S` (5 min)
 with no click, Done or "Do it for me".
 
+Model fallback (phase 2, F31): `router.wants_fallback` says when no rule can
+place a request: it fell to Query by default (`no_screen_rule`) and
+`router_rules.unplaced` finds words about doing something on the computer with
+nothing on screen named ("why won't it save"); or, during a walkthrough, the
+words can't tell an aside from a new task. Small talk and plain questions never
+ask. `router_fallback.classify` makes one light-model call (Oculiz AI's own pick,
+else a connected AI's cheapest model; 64 output tokens, 2 s) for one label;
+`router.with_label` applies it (look / guide capture; an aside stays in the
+walkthrough; a new task asks as before). A timeout, error or junk keeps today's
+default. It never calls `brain.note_busy` (no cooldown) and is separate from the
+turn's model call (F20 times only that call). Trace: rule `model:fallback`,
+`router.fallback` {label, latency_ms, outcome}.
+
 Note: the trace's `profile` follows the path, so a Look the model turns into
 a walkthrough (it starts a plan) shows `profile: guide` with
 `router.profile: look`. That's how the old code switched too.
@@ -238,6 +251,34 @@ drawing and step commands). `handoff`, `copy` and `open_url` become **tool
 calls** that go through the trust gate. The protocol idea (parse, never
 execute) carries over to every profile's tool-call parsing.
 
+### `backend/companion/platform/`: the platform layer (phase 2)
+
+One interface (`base.Platform`) with the seven operations of the design:
+`windows`, `snapshot`, `element_at`, `perform`, `input`, `watch`, `capture`
+(plus `displays`, `cursor`, `health`, `os_name`). Every coordinate at the
+interface is a logical screen point; each implementation converts inside.
+`platform.get()` returns the backend for this OS, `platform.install()` swaps
+it (tests). Backends are imported lazily.
+
+| Module | What it holds |
+|---|---|
+| `base.py` | The Protocol (`windows(area, point)` returns front, stack, popups, `under`); `Monitor`, `Shot`, `scaled_size`, `Windows` (front, stack, popups; `at`, `on`, `popups_on`), `to_logical`/`to_device`, `display_of`; `NoPlatform` (reads nothing). No OS code. |
+| `shared.py` | `prioritise`, `query_words`, `iou`, `should_snap`, `timed`, `MAX_ELEMENTS` (moved from `uia.py`, which re-exports them). |
+| `mac.py` | `MacPlatform` (step c): `macos.py`, `ax.py`, `capture.py` behind the interface, through a `MacSource` (the real calls). Front window from CGWindowList z-order (F10), Oculiz's own windows never count (F21), real app name + bundle id + app id (F12). |
+| `win.py` | `WinPlatform`: `displays.py`, `uia.py`, `capture.py`, `winclip.py` through a `WinSource` (physical pixels). `DpiMap` (step g, W1) converts at the interface: each display keeps its origin, its size divided by its DPI scale, so mixed-DPI displays never overlap; points and rectangles convert with the scale of the display they are on; clicks go to the shell in physical pixels. `from_overlay` / `to_overlay`: the overlay still speaks physical pixels, converted in `routes.py` (`_in`, `_out`: turn and wake streams), so `companion.js` is unchanged. |
+| `recorded.py` | `RecordedMacSource` / `RecordedWinSource`: a recorded snapshot fed through the real `MacPlatform` / `WinPlatform` (replay tests, conformance; the Windows one reports physical pixels at each display's scale). Windows fixtures: `docs/windows-fixtures.md`. |
+| `watch.py` | `Poller`: window opened, focus changed, value changed, by polling. |
+| `diag.py` | Read-only accessibility dump of one app's window (F11). |
+
+| `fake.py` | `FakePlatform`: serves a recorded snapshot, with a `scale` to simulate 2x / 1.5x displays. |
+| `fingerprint.py` | `tag_paths`, `fingerprint`, `score`, `best`, `find` (C2): a control found again by role, name and path, never by its box. `session._raw_controls` tags each control's path; `loop._target_fingerprint` keeps the target's on `Guide.target_fp`; `loop.do_it_for_me` finds it on a fresh snapshot. |
+| `shell.py` | `ShellClient` (step f, T2): the Rust shell's socket (`src-tauri/src/shell_socket.rs`): a Unix socket (`shell.sock` in the app data folder, 0600) or a named pipe (current user only). Token hello first; `input("click")` (the shell clicks, tagged `OCULIZ_INJECTED`; `NoShell` when the socket isn't there, and `act._click` falls back to the overlay; trace step `path` socket/overlay); `watch` (key pressed with modifiers only, clicks, focus); `clean_event` keeps only those fields. `MacPlatform`/`WinPlatform.watch` take input and focus from it and the rest from `Poller`. |
+
+Full screen and displays (step d): `base.is_full_screen` / `mark_menu_bar_hidden` mark menu-bar items `hidden` when the front window covers its whole display (F17; Guide's prompt says to reveal the menu bar or take a visible route). `MacPlatform.other_spaces` lists windows on other Spaces. `session._follow_guided` / `pick_display`: on a guide_continue turn the look moves to the display holding the guided app's window (`Guide.app`; trace step `follow` `moved`), or says it opened on another desktop (`other_space`) (F18). The recorder keeps every display and window (`all_windows`, `off_screen`).
+
+`displays.Monitor` and `capture.Shot` / `scaled_size` are re-exports of
+`base`'s. Conformance suite: `tests/test_platform_conformance.py`.
+
 ### `backend/companion/ax.py`: macOS accessibility walk
 
 What it does: the macOS counterpart of `uia.py`, with the same functions and
@@ -294,7 +335,7 @@ interface.
 foreground window, window at a point, top windows and popups on a display).
 Each public function delegates to `macos.py` when `IS_MAC`. `macos.py` is
 pyobjc/Quartz (CGWindowList, display bounds, cursor, Accessibility/Screen Recording checks), plus `pbcopy` and `open` subprocesses. It
-maps Mac app names to the Windows process names Oculiz keys things on, and
+gives each window its real app name, bundle id and app id (`backend/apps.py`; since phase 2, F12), and
 keeps `WINDOW_PID`, `WINDOW_RECT` and `POPUP_HWNDS` for `ax.py`.
 
 | Function | Platforms |
@@ -426,6 +467,17 @@ replays a skill by matching each step's control by **name and kind**
 
 Called by: `loop.advance_skill`, `loop.skill_step_script`, `session._shortcuts`, `session._skill_fast`, the overlay's teach
 flow through the skills routes in `backend/hub.py`.
+
+OS access (phase 2.1, F34): only through `platform.get()`. `record_click`
+takes logical points (`hub.py` converts the overlay's click with
+`from_overlay` first) and reads the window under the click
+(`windows(point=…).under`), the control (`element_at(…, full=True)`, which
+adds `aid`, `cls`, `editable`, `password`) and field values (`value_of`); the
+journal reads `windows().front`. `tests/test_platform_imports.py` checks it.
+Saved skills keep no screen coordinates: a step is its control's name, kind,
+`aid`, `cls`, its window's title and app, and `rel` (the click's place as a
+fraction of the window, scale-free and not used in replay), so skills saved
+before phase 2 load and replay unchanged.
 
 **Becomes:** a **Guide profile** feature (with replay "Do it for me" as a
 small **UI executor**). Its step matching is the first version of
@@ -605,12 +657,12 @@ proxy itself doesn't change shape.
 | # | Conflict | Where |
 |---|---|---|
 | C1 | **Partly resolved (phase 1).** Guide, Look and Query run through `loop.run_loop`. Jobs (`agents.jobs._loop`, tool calls) are still a separate loop; see "Moving jobs into the shared loop" under `jobs.py`. | `loop.py`, `jobs._loop` |
-| C2 | **Partly resolved (phase 1).** "Do it for me" now goes through the backend (`act()`, an `input` event, `input_result`) and is never repeated automatically, but still clicks the saved rectangle's centre: it doesn't find the control again by fingerprint yet. | `companion.js` `guideDoit` handler → `main.rs` `companion_click` → `companion*.rs` `click_at` |
+| C2 | **Resolved (phase 2, step b).** "Do it for me" goes through the backend (`act()`, an `input` event, `input_result`), is never repeated automatically, and clicks the box `platform.fingerprint.find()` returns on a fresh snapshot (role, name, path; threshold 0.6). The target's rectangle is only drawn. Nothing found: the step goes to the user (`input_unsure` `not_found`). Every attempt traces a `find` step with its score. | `companion.js` `guideDoit` handler → `main.rs` `companion_click` → `companion*.rs` `click_at` |
 | C3 | **Coordinates are not logical points everywhere.** On Windows, `displays`, `uia` and `capture` use physical pixels (per-monitor DPI aware); on macOS they use points. The overlay converts with `MON.s` (`toPhys`/`toLocal`). | `displays.py`, `capture.Shot`, `companion.js` |
 | C4 | **No trust gate or scope.** Since phase 1 every companion action goes through `act()` with a tier tag, but `act.gate` passes everything until phase 4. Jobs check only shell-command patterns and app-action flags, and don't track where an idea came from. | `act.py`, `jobs._call_tool` |
 | C5 | **Resolved for the companion (phase 1):** window titles and other screen text go in a DATA fence (`prompt.fence_data`). Was: **screen text isn't marked as data.** Control names/values and window titles go into the **user** message (good: never the system prompt), but as plain lines (`CONTROLS: [3] button "…"`) with no data fence. Job tool results (web pages, files) go straight back as tool content. | `prompt.context_block`, `jobs._call_tool` |
-| C6 | **Partly resolved (phase 1).** The loop and profiles call no OS code; they go through `session.CompanionHost`. The host itself still calls `uia`, `displays`, `capture` and its own Win32 clipboard code directly; the platform layer is phase 2. | see section 5 |
-| C7 | **Mac/Windows dispatch is spread out.** Some by module rebinding at import (`uia` → `ax`), some by `if IS_MAC` in every function (`displays` → `macos`), some by `sys.platform` inline (`session._set_clipboard`, `speech._speak_sapi`, `prompt.computer_line`), and Rust by `cfg`. There is no single interface or shared test suite. | `uia.py` (bottom), `displays.py`, `session.py` |
+| C6 | **Resolved (phase 2, step c).** The loop, profiles, router and session call no OS code: `session` (host, `prepare`, `_raw_controls`, `_skill_fast`, `_snap`, clipboard, `open_url`) goes through `platform.get()`; `tests/test_platform_imports.py` checks it. | `platform/`, `session.py` |
+| C7 | **Resolved for the companion (phase 2, step c).** One interface (`platform.Platform`) with `MacPlatform` and `WinPlatform`, picked once by `platform.get()`; one conformance suite runs on each. `skills.py` goes through the platform layer too (phase 2.1, F34), and `prompt.py` takes the OS from `platform.get().os_name()` (F35: `computer_line`, `app_name`). Voice output (`speech.py`) still branches by OS inline: **moved to phase 6** (Harden Guide), where voice is reworked. | `platform/`, `speech.py` |
 | C8 | **Task context is spread out and short-lived.** History is the last 6 chat turns. There's no task record with goal, lead profile, sourced entries, files touched or approvals, and no "last 3 tasks" summaries. Guide state is lost on `STATE.guide = None` in several branches. | `CompanionState`, `Guide` |
 | C9 | **Escalation is partial.** Phase 1: an unconfirmed "Do it for me" click stops and asks. There are no retries with different methods (accessibility press doesn't exist; there's no keyboard route), no 20 s step budget, no *I did it / Skip / Stop* choice, no special handling for sign-in/2FA/CAPTCHA/payment dialogs, and no "switch to Guide after 2 handovers". | `loop.skill_step_script`, `loop.do_it_for_me`, `companion.js` |
 | C10 | **Resolved (phase 1):** one router (`router.py`, rules in `router_rules.py`) picks the lead profile; Present mode is Look with its own prompt. Handoff to jobs is still a script command the model chooses. | `router.py`, `script` `handoff` |
@@ -628,14 +680,10 @@ API, a shell-out or a platform branch reached from somewhere else.
 
 | Where | What | Notes |
 |---|---|---|
-| `backend/companion/session.py` `_set_clipboard` | Win32 clipboard via `ctypes.windll.user32/kernel32`; macOS branch calls `macos.set_clipboard` | Move to platform `input`. |
-| `backend/companion/session.py` `CompanionHost.open_url` | `webbrowser.open` | Reached only through `act()` since phase 1. Platform or a tool, through the gate. |
-| `backend/companion/session.py` `CompanionHost`, `prepare`, `_raw_controls`, `_skill_fast`, `_snap` | Direct calls into `uia.*`, `displays.*`, `capture.capture` | Since phase 1 only the host makes them (the loop doesn't), but not through one platform interface yet (C6). |
-| `backend/companion/session.py` `_focus_window` | Compares with `sys.executable` / `oculiz.exe` process names | Windows-shaped names. |
 | `backend/companion/speech.py` `LineSpeaker._speak_sapi` | Windows SAPI via `pyttsx3`/`pythoncom`; macOS `subprocess.run(["say", …])` | Voice output, platform branch inline. |
 | `backend/companion/prompt.py` `computer_line`, `app_name` | `sys.platform` branches | Text only, no OS call; the OS name could come from the platform layer. |
-| `backend/companion/routes.py` `permissions`, `open_permission` | `sys.platform` checks, then `macos.permissions` / `macos.open_settings` | Goes through `macos.py`, but the branch is in the route. |
-| `backend/companion/routes.py` `focus` | `displays.foreground_window` + `sys.executable` | Polled by the overlay (`focusTick`). |
+| `backend/companion/routes.py` `permissions`, `open_permission` | Since phase 2: `platform.get().health()` and `MacPlatform.open_settings` | No OS call left in the route. |
+| `backend/companion/routes.py` `focus`, `cursor_monitor`; `wake.py` | Since phase 2: `platform.get().windows().front`, `.cursor()`, `.displays()` | Polled by the overlay (`focusTick`). |
 | `backend/companion/recorder.py` `HoldRecorder`, `backend/companion/wake.py` `WakeListener` | `sounddevice` microphone streams | Audio device I/O; not one of the seven operations. |
 | `frontend/companion.js` `runInput` (the backend's `input` event), `endDictation`, `captureHide`, `openTypeBox`/`closeTypeBox` | `invoke("companion_click")`, `invoke("paste_text")`, `invoke("companion_capture_hidden")`, `invoke("companion_focus")` | The overlay carries out the click the backend asked for (C2), and drives dictation paste and capture hiding directly. |
 

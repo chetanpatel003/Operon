@@ -1,0 +1,133 @@
+"""A platform that serves a recorded snapshot (tests/fixtures/snapshots/*.json,
+written by backend/companion/snapshot.py). Nothing touches the OS.
+
+`scale` simulates a display with that many device pixels per point: the
+snapshot's logical rectangles are stored as device pixels (x scale) and
+converted back at the interface, exactly as a real backend converts, so the
+conformance suite checks the conversion at 1x, 2x and 1.5x.
+"""
+
+from __future__ import annotations
+
+from .recorded import detail_of
+from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of, scaled_size, to_device, to_logical, NoShell
+
+
+class FakePlatform:
+    name = "fake"
+
+    def __init__(self, snap: dict, scale: float = 1.0, shot_b64: str = "") -> None:
+        self.snap = snap
+        self.scale = float(scale or 1.0)
+        self.shot_b64 = shot_b64
+        self.captures = 0
+        self.inputs: list[dict] = []
+        self.performed: list[dict] = []
+        self.accept_input = None       # None: no shell socket (NoShell); True/False: the shell's answer
+        self.watchers: list = []
+        self._calls: dict[str, int] = {}
+        mons = snap.get("monitors") or [snap.get("monitor") or {"x": 0, "y": 0, "w": 1920, "h": 1080}]
+        self._logical = [Monitor.from_dict({**m, "index": i}) for i, m in enumerate(mons)]
+        # Device-space copies of everything the snapshot holds (what an OS would report).
+        self._dev = lambda r: to_device(r, self.scale)
+
+    # -- conversion back to logical points (what a real backend does inside) --
+    def _log(self, r):
+        return to_logical(r, self.scale)
+
+    def _win(self, w: dict | None) -> dict:
+        if not w:
+            return dict(EMPTY_WINDOW)
+        out = dict(w)
+        if out.get("rect"):
+            out["rect"] = self._log(self._dev(out["rect"]))
+        out["display"] = display_of(out.get("rect"), self._logical)
+        return out
+
+    # -- the interface ------------------------------------------------------
+    def displays(self) -> list[Monitor]:
+        return [Monitor(m.index, m.x, m.y, m.w, m.h, self.scale, m.primary or m.index == 0) for m in self._logical]
+
+    def cursor(self) -> tuple[int, int]:
+        c = self.snap.get("cursor") or (0, 0)
+        return int(c[0]), int(c[1])
+
+    def windows(self, area=None, point=None) -> Windows:
+        """As recorded: `app_windows` and `popup_windows` were read for the
+        user's display, `under` at the cursor."""
+        stack = [self._win(w) for w in self.snap.get("app_windows") or []]
+        popups = [dict(self._win(w), popup=True) for w in self.snap.get("popup_windows") or []]
+        under = self.snap.get("under") if point is not None else None
+        return Windows(front=self._win(self.snap.get("window")), stack=stack, popups=popups, displays=self.displays(),
+                       under=self._win(under) if under else dict(EMPTY_WINDOW))
+
+    def snapshot(self, window: dict, area, timeout: float = 0.9, keep_unnamed: bool = False) -> list[dict]:
+        key = str((window or {}).get("hwnd") or 0)
+        answers = (self.snap.get("elements") or {}).get(key) or [[]]
+        i = self._calls.get(key, 0)
+        self._calls[key] = i + 1
+        out = []
+        for c in answers[min(i, len(answers) - 1)]:
+            e = dict(c)
+            e["rect"] = self._log(self._dev(c["rect"]))
+            out.append(e)
+        return out
+
+    def element_at(self, px: float, py: float, full: bool = False) -> dict | None:
+        """The smallest recorded control containing the point (what the OS would hit-test)."""
+        best = None
+        for answers in (self.snap.get("elements") or {}).values():
+            for c in (answers[-1] if answers else []):
+                x, y, w, h = self._log(self._dev(c["rect"]))
+                if x <= px < x + w and y <= py < y + h and (best is None or w * h < best[1][2] * best[1][3]):
+                    best = (c, [x, y, w, h])
+        if best is None:
+            return None
+        c, rect = best
+        out = {"rect": rect, "kind": c.get("kind", ""), "name": c.get("name", "")}
+        return {**out, **detail_of(c)} if full else out
+
+    def perform(self, element: dict, action: str, value: str | None = None) -> bool:
+        self.performed.append({"element": element, "action": action, "value": value})
+        return action == "set_value"
+
+    def from_overlay(self, monitor, cursor, clicked=None):
+        return monitor, cursor, clicked  # the overlay already speaks logical points here
+
+    def to_overlay(self, ev: dict) -> dict:
+        return ev
+
+    def input(self, kind: str, **args) -> bool:
+        if self.accept_input is None and kind != "clipboard":
+            raise NoShell("fake: no shell")
+        self.inputs.append({"kind": kind, **args})
+        return bool(self.accept_input)
+
+    def watch(self, kinds, callback):
+        entry = (set(kinds), callback)
+        self.watchers.append(entry)
+        return lambda: self.watchers.remove(entry) if entry in self.watchers else None
+
+    def emit(self, event: dict) -> None:
+        """Test helper: deliver a watch event."""
+        for kinds, cb in list(self.watchers):
+            if event.get("kind") in kinds:
+                cb(event)
+
+    def open_url(self, url: str) -> None:
+        self.inputs.append({"kind": "open_url", "url": url})
+
+    def warm_up(self) -> None:
+        pass
+
+    def capture(self, display: Monitor) -> Shot | None:
+        self.captures += 1
+        sh = self.snap.get("shot") or {}
+        w, h = (sh.get("w"), sh.get("h")) if sh.get("w") and sh.get("h") else scaled_size(display.w, display.h)
+        return Shot(b64=self.shot_b64, w=w, h=h, monitor=display)
+
+    def health(self) -> dict:
+        return {"accessibility": True, "screen_recording": True}
+
+    def os_name(self) -> str:
+        return "macOS" if str(self.snap.get("platform", "")).startswith("darwin") else "Windows"

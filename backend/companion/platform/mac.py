@@ -1,0 +1,233 @@
+"""The macOS platform: macos.py (windows, displays), ax.py (accessibility)
+and capture.py behind the interface. Accessibility and CGWindowList already
+work in points, which are the interface's logical units; a capture is taken
+in device pixels (2x on Retina) and scaled, and Shot maps it back to points.
+
+Synthetic input stays in the Rust shell (tagged OCULIZ_INJECTED). The OS
+calls are in a source object, so tests can feed recorded data through the
+same logic (platform/recorded.py).
+"""
+
+from __future__ import annotations
+
+import os
+
+from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of, is_full_screen, mark_menu_bar_hidden
+from .base import NoShell
+from .shell import ShellClient
+from .watch import Poller
+
+_POPUP_LAYERS = {3, 8, 19, 101, 102}
+
+
+class MacSource:
+    """The real OS calls."""
+
+    def window_infos(self, on_screen_only: bool = True) -> list:
+        from .. import macos
+
+        return macos.window_infos(on_screen_only)
+
+    def own_pids(self) -> set[int]:
+        return {os.getpid(), os.getppid()}
+
+    def bundle_id(self, pid: int) -> str:
+        from .. import macos
+
+        return macos.bundle_id(pid)
+
+    def workspace_front(self) -> tuple[int, str]:
+        from .. import macos
+
+        return macos._workspace_front()
+
+    def monitors(self) -> list[Monitor]:
+        from .. import macos
+
+        return macos.monitors()
+
+    def cursor(self) -> tuple[int, int]:
+        from .. import macos
+
+        return macos.cursor_pos()
+
+    def elements(self, window: dict, area, timeout: float, keep_unnamed: bool) -> list[dict]:
+        from .. import ax, macos
+
+        if window.get("pid"):
+            macos.WINDOW_PID[int(window.get("hwnd") or 0)] = int(window["pid"])
+        return ax.elements(window.get("hwnd") or 0, area, timeout=timeout, keep_unnamed=keep_unnamed)
+
+    def clickable_at(self, px: float, py: float) -> dict | None:
+        from .. import ax
+
+        return ax.clickable_at(px, py)
+
+    def element_detail(self, px: float, py: float) -> dict | None:
+        from .. import ax
+
+        return ax.element_at(px, py)
+
+    def value_at(self, px: float, py: float):
+        from .. import ax
+
+        return ax.value_at(px, py)
+
+    def set_value_at(self, px: float, py: float, value: str) -> bool:
+        from .. import ax
+
+        return ax.set_value_at(px, py, value)
+
+    def grab(self, monitor: Monitor) -> Shot | None:
+        from .. import capture
+
+        return capture.capture(monitor)
+
+    def set_clipboard(self, text: str) -> bool:
+        from .. import macos
+
+        return macos.set_clipboard(text)
+
+    def permissions(self) -> dict:
+        from .. import macos
+
+        return macos.permissions()
+
+    def open_url(self, url: str) -> None:
+        import webbrowser
+
+        webbrowser.open(url)
+
+    def warm_up(self) -> None:
+        from .. import ax
+
+        ax.warm_up()
+
+
+class MacPlatform:
+    name = "mac"
+
+    def __init__(self, src=None) -> None:
+        self.src = src or MacSource()
+        # The Rust shell's socket (T2); none for a recorded source (tests never reach a real socket).
+        self.shell = ShellClient() if src is None else None
+
+    # -- displays -------------------------------------------------------------
+    def displays(self) -> list[Monitor]:
+        return self.src.monitors() or [Monitor(0, 0, 0, 1440, 900, 1.0, True)]
+
+    def cursor(self) -> tuple[int, int]:
+        return self.src.cursor()
+
+    # -- windows --------------------------------------------------------------
+    def windows(self, area=None, point=None) -> Windows:
+        from .. import macos
+
+        mons = self.displays()
+        wins = macos.parse_windows(self.src.window_infos(), self.src.own_pids(), self.src.bundle_id)
+        for w in wins:
+            w["display"] = display_of(w["rect"], mons)
+        has_app_window = any(w["layer"] == 0 for w in wins)
+        front = macos.front_window(wins, (0, "") if has_app_window else self.src.workspace_front())
+        front["display"] = display_of(front.get("rect"), mons)
+        stack = [macos._public(w, display=w["display"]) for w in wins if w["layer"] == 0]
+        popups = [macos._public(w, display=w["display"], popup=True) for w in wins if w["layer"] in _POPUP_LAYERS]
+        everything = Windows(front=front, stack=stack, popups=popups, displays=mons)
+        under = everything.at(*point) if point is not None else dict(EMPTY_WINDOW)
+        if area is not None:
+            stack, popups = everything.on(area, limit=len(stack)), everything.popups_on(area, limit=len(popups))
+        return Windows(front=front, stack=stack, popups=popups, displays=mons, under=under)
+
+    # -- controls -------------------------------------------------------------
+    def snapshot(self, window: dict, area, timeout: float = 0.9, keep_unnamed: bool = False) -> list[dict]:
+        if not window or not window.get("hwnd"):
+            return []
+        if window.get("popup"):
+            from .. import macos
+
+            macos.POPUP_HWNDS.add(int(window["hwnd"]))
+        els = self.src.elements(window, area, timeout, keep_unnamed) or []
+        mons = self.displays()
+        mon = next((m for m in mons if m.index == window.get("display")), None)
+        if mon is None and window.get("rect"):
+            mon = next((m for m in mons if m.index == display_of(window["rect"], mons)), None)
+        if is_full_screen(window.get("rect"), mon):
+            mark_menu_bar_hidden(els, mon)  # F17: the menu bar is auto-hidden in full screen
+        return els
+
+    def other_spaces(self) -> list[dict]:
+        """App windows that exist but aren't on screen: on another Space (or
+        minimised). macOS can't capture them without switching to them, which
+        Oculiz never does (F18)."""
+        from .. import macos
+
+        wins = macos.parse_windows(self.src.window_infos(on_screen_only=False), self.src.own_pids(), self.src.bundle_id)
+        return [macos._public(w, on_screen=False) for w in wins if w["layer"] == 0 and not w.get("on_screen", True)]
+
+    def element_at(self, px: float, py: float, full: bool = False) -> dict | None:
+        return self.src.element_detail(px, py) if full else self.src.clickable_at(px, py)
+
+    def value_of(self, element: dict):
+        x, y, w, h = element["rect"]
+        return self.src.value_at(x + w / 2, y + h / 2)
+
+    def perform(self, element: dict, action: str, value: str | None = None) -> bool:
+        if action == "set_value" and element.get("rect"):
+            x, y, w, h = element["rect"]
+            return bool(self.src.set_value_at(x + w / 2, y + h / 2, value or ""))
+        return False  # press / expand / select: not yet (escalation, phase 5); input() is the fallback
+
+    def from_overlay(self, monitor, cursor, clicked=None):
+        return monitor, cursor, clicked  # the overlay already speaks logical points here
+
+    def to_overlay(self, ev: dict) -> dict:
+        return ev
+
+    def input(self, kind: str, **args) -> bool:
+        if kind == "clipboard":
+            return bool(self.src.set_clipboard(str(args.get("text") or "")))
+        if self.shell is None:
+            raise NoShell("no shell socket")  # the overlay carries the click
+        return self.shell.input(kind, **args)  # NoShell if the socket isn't there
+
+    def watch(self, kinds, callback, element: dict | None = None):
+        """Key pressed, clicks and focus from the shell socket; window opened,
+        value changed (and focus, when there is no shell) by polling."""
+        kinds = set(kinds)
+        stops = []
+        from_shell = kinds & {"key_pressed", "click", "focus_changed"}
+        if from_shell and self.shell is not None:
+            try:
+                stops.append(self.shell.watch(lambda e: callback(e) if e["kind"] in from_shell else None))
+                kinds -= from_shell
+            except NoShell:
+                kinds -= {"key_pressed", "click"}  # only the shell sees input
+        if kinds:
+            stops.append(Poller(self, kinds, callback, element).start())
+
+        def stop() -> None:
+            for s in stops:
+                s()
+
+        return stop
+
+    def capture(self, display: Monitor) -> Shot | None:
+        return self.src.grab(display)
+
+    def health(self) -> dict:
+        return self.src.permissions()
+
+    def os_name(self) -> str:
+        return "macOS"
+
+    def open_url(self, url: str) -> None:
+        self.src.open_url(url)
+
+    def warm_up(self) -> None:
+        self.src.warm_up()
+
+    def open_settings(self, pane: str) -> bool:
+        """System Settings on the Privacy pane the companion needs (the user grants it)."""
+        from .. import macos
+
+        return macos.open_settings(pane)

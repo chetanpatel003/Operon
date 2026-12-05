@@ -17,7 +17,7 @@ context window it can reach). When it is over, sections are trimmed in a
 fixed order:
 
     data text (cut to its cap, still fenced) -> the lowest-priority controls
-    (uia.prioritise keeps what the question names and what's under the
+    (shared.prioritise keeps what the question names and what's under the
     pointer) -> the oldest recent turns -> task entries.
 
 The goal always stays, as do the system instructions and the user's words.
@@ -33,7 +33,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from . import prompt, uia
+from . import prompt
+from .platform import shared
 from .profiles import Profile
 
 
@@ -59,7 +60,7 @@ class Screen:
     monitor_count: int
     cursor: tuple[float, float] | None
     controls: list[dict]
-    query: str = ""          # what the question is about (uia.prioritise)
+    query: str = ""          # what the question is about (shared.prioritise)
     image_tokens: int = 0    # the screenshot's cost for the model (context_windows)
 
 
@@ -169,7 +170,7 @@ class _Parts:
         keep = len(self.controls)
         while keep > 0 and tokens(self.screen_text()) > cap:
             keep = max(0, keep - max(1, keep // 8))
-            kept = uia.prioritise(self.controls, self.screen.query, keep) if keep else []
+            kept = shared.prioritise(self.controls, self.screen.query, keep) if keep else []
             if self.under is not None and self.under not in kept:
                 kept = [self.under, *kept[: max(0, keep - 1)]]  # what "this" means always stays
             self.controls = kept

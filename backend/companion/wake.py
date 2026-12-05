@@ -332,11 +332,11 @@ class WakeListener:
             rest = ""
         self.last_wake_at = time.monotonic()
         self.last_heard = text
-        from . import displays
+        from . import platform
         from .session import log
 
         log(f"wake: heard {text!r} -> command {rest!r}")
-        x, y = displays.cursor_pos()
+        x, y = platform.get().cursor()
         self.pause(COOLDOWN_S)
         self.publish({"type": "wake", "command": rest, "x": x, "y": y})
 

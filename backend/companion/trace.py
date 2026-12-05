@@ -175,7 +175,7 @@ class Trace:
         self.rec["tool"], self.rec["model"] = tool or "", model or ""
 
     def router(self, *, stage: int, profile: str, capture: bool, rule: str, capture_rule: str = "",
-               routed: str = "") -> None:
+               routed: str = "", fallback: dict | None = None) -> None:
         """The router's choice. Stage 1: word rules (and today's shortcuts).
         Stage 2: the model asked to see the screen (need_screen), so the
         request is asked again with a look."""
@@ -184,6 +184,9 @@ class Trace:
             choice["capture_rule"] = capture_rule
         if routed:
             choice["routed"] = routed  # ask:new_task answered yes: the rule that routed the new request
+        if fallback:
+            # F31: the light model's label, how long it took, and what came of it
+            choice["fallback"] = {k: fallback.get(k) for k in ("label", "latency_ms", "outcome")}
         if stage == 1:
             self.rec["router"] = {"stage": 1, **choice, **({"stage2": self.rec["router"]["stage2"]}
                                                           if (self.rec.get("router") or {}).get("stage2") else {})}
@@ -206,10 +209,12 @@ class Trace:
             self.rec["cooldowns"].append({k: info.get(k) for k in ("tool", "model", "seconds", "reason", "strikes")})
 
     def step(self, cmd: str, args: dict | None = None, result: str = "", control: dict | None = None,
-             line: str = "", tier: str = "") -> dict:
+             line: str = "", tier: str = "", path: str = "") -> dict:
         s: dict = {"cmd": cmd, "args": redact_args(cmd, args or {}), "result": result}
         if tier:
             s["tier"] = tier  # an action's permission tier (act.py)
+        if path:
+            s["path"] = path  # how synthetic input went: "socket" (the shell) or "overlay" (T2)
         if control is not None:
             s["control"] = {"id": control.get("id"), "role": control.get("kind") or control.get("role") or ""}
         self.rec["steps"].append(s)

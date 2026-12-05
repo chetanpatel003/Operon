@@ -16,6 +16,15 @@ installs `requirements.txt`, and opens http://127.0.0.1:7842. Everything
 works here except the Tauri-only pieces (native window, global hotkey,
 overlay + quick panel).
 
+The local API needs a launch token. `run.sh` makes one, opens the browser
+with it in the URL fragment (`#token=…`; a fragment never reaches the
+server), and has the backend write it to
+`~/Library/Application Support/com.oculiz.app/api-token` (user-only). To use
+the desktop app on this backend, start it with
+`OCULIZ_EXTERNAL_BACKEND=1 /Applications/Oculiz.app/Contents/MacOS/oculiz`:
+it reads the token from that file. A browser tab opened without the
+fragment gets "missing or wrong token": open the address `run.sh` printed.
+
 macOS will ask for **Microphone** (voice) and **Screen Recording** (screen
 capture / live share) permission for your terminal app the first time each
 is used. Grant them in System Settings → Privacy & Security if you dismissed
