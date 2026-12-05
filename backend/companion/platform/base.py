@@ -1,0 +1,243 @@
+"""The platform interface and its data: displays, windows, controls and
+screenshots, all in logical screen points. No OS code here.
+
+Window dicts: {title, app, bundle_id, process, rect: [x, y, w, h], hwnd, pid,
+display, popup?}. `app` is the real name ("Finder"); `process` is the key
+Oculiz's app tables use (see backend/apps.py). Element dicts: {kind, name,
+rect, enabled, state?, value?, password?, popup?, path?}.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import asdict, dataclass, field
+from typing import Callable, Protocol, runtime_checkable
+
+# -- displays ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Monitor:
+    """One display, in logical points (scale = device pixels per point)."""
+    index: int
+    x: int
+    y: int
+    w: int
+    h: int
+    scale: float = 1.0
+    primary: bool = False
+
+    def contains(self, px: float, py: float) -> bool:
+        return self.x <= px < self.x + self.w and self.y <= py < self.y + self.h
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Monitor":
+        return cls(
+            index=int(d.get("index", 0)),
+            x=int(round(float(d["x"]))),
+            y=int(round(float(d["y"]))),
+            w=max(1, int(round(float(d["w"])))),
+            h=max(1, int(round(float(d["h"])))),
+            scale=float(d.get("scale") or 1.0),
+            primary=bool(d.get("primary", False)),
+        )
+
+
+def monitor_at(px: float, py: float, mons: list[Monitor]) -> Monitor | None:
+    """The display holding the point, else the nearest one."""
+    if not mons:
+        return None
+    for m in mons:
+        if m.contains(px, py):
+            return m
+
+    def dist(m: Monitor) -> float:
+        cx = min(max(px, m.x), m.x + m.w)
+        cy = min(max(py, m.y), m.y + m.h)
+        return (cx - px) ** 2 + (cy - py) ** 2
+
+    return min(mons, key=dist)
+
+
+# -- screenshots ---------------------------------------------------------------
+MAX_EDGE = 1280  # long edge of the image the model sees
+
+
+def scaled_size(w: int, h: int, max_edge: int = MAX_EDGE) -> tuple[int, int]:
+    scale = min(1.0, max_edge / max(w, h))
+    return max(1, round(w * scale)), max(1, round(h * scale))
+
+
+@dataclass
+class Shot:
+    """A screenshot of one display, scaled for the model. The model answers
+    in the image's own pixels; to_screen/to_shot convert to and from screen
+    coordinates (the monitor's space)."""
+    b64: str
+    w: int  # scaled image size: the model's coordinate space
+    h: int
+    monitor: Monitor
+    taken_at: float = field(default_factory=time.time)
+
+    @property
+    def sx(self) -> float:
+        """Screen units per screenshot pixel, horizontally."""
+        return self.monitor.w / self.w
+
+    @property
+    def sy(self) -> float:
+        return self.monitor.h / self.h
+
+    def to_shot(self, px: float, py: float) -> tuple[float, float]:
+        """Screen point -> screenshot coordinates."""
+        return ((px - self.monitor.x) / self.sx, (py - self.monitor.y) / self.sy)
+
+    def to_screen(self, x: float, y: float) -> tuple[float, float]:
+        """Screenshot coordinates -> screen point."""
+        return (self.monitor.x + x * self.sx, self.monitor.y + y * self.sy)
+
+    def meta(self) -> dict:
+        return {"w": self.w, "h": self.h, "monitor": self.monitor.to_dict()}
+
+
+# -- coordinates ---------------------------------------------------------------
+def to_logical(rect, scale: float, origin=(0, 0)) -> list[int]:
+    """A device-pixel rectangle [x, y, w, h] -> logical points. `origin` is
+    the display's device origin, and its logical origin is origin / scale."""
+    if rect is None:
+        return None
+    s = scale or 1.0
+    x, y, w, h = rect
+    ox, oy = origin
+    return [round(ox / s + (x - ox) / s), round(oy / s + (y - oy) / s), round(w / s), round(h / s)]
+
+
+def to_device(rect, scale: float, origin=(0, 0)) -> list[int]:
+    """Logical points -> device pixels (the inverse of to_logical)."""
+    if rect is None:
+        return None
+    s = scale or 1.0
+    x, y, w, h = rect
+    ox, oy = origin
+    return [round(ox + (x - ox / s) * s), round(oy + (y - oy / s) * s), round(w * s), round(h * s)]
+
+
+# -- windows -------------------------------------------------------------------
+EMPTY_WINDOW = {"title": "", "app": "", "process": "", "rect": None, "hwnd": 0}
+
+
+def _overlap(rect, area) -> float:
+    x, y, w, h = rect
+    ax, ay, aw, ah = area
+    ix = max(0, min(x + w, ax + aw) - max(x, ax))
+    iy = max(0, min(y + h, ay + ah) - max(y, ay))
+    return ix * iy
+
+
+@dataclass
+class Windows:
+    """What is open, front to back: `front` is the user's active window
+    (never Oculiz's own type box or overlay), `stack` the app windows in
+    z-order, `popups` open menus, dropdowns and popovers. Each window carries
+    the index of the display it is on."""
+    front: dict
+    stack: list[dict]
+    popups: list[dict]
+    displays: list[Monitor]
+
+    def at(self, px: float, py: float) -> dict:
+        """The app window under a point (big enough to be a real window)."""
+        for w in self.stack:
+            r = w.get("rect")
+            if r and r[2] >= 120 and r[3] >= 80 and r[0] <= px < r[0] + r[2] and r[1] <= py < r[1] + r[3]:
+                return dict(w)
+        return dict(EMPTY_WINDOW)
+
+    def on(self, area, limit: int = 3) -> list[dict]:
+        """App windows covering a real part of an area (a display), front first."""
+        aw, ah = area[2], area[3]
+        return [dict(w) for w in self.stack if w.get("rect") and _overlap(w["rect"], area) >= 0.08 * aw * ah][:limit]
+
+    def popups_on(self, area, limit: int = 2) -> list[dict]:
+        aw, ah = area[2], area[3]
+        out = []
+        for w in self.popups:
+            r = w.get("rect")
+            if r and _overlap(r, area) >= 24 * 12 and r[2] * r[3] <= 0.6 * aw * ah:
+                out.append(dict(w, popup=True))
+        return out[:limit]
+
+
+def display_of(rect, mons: list[Monitor]) -> int:
+    """The index of the display holding most of a window."""
+    if not rect or not mons:
+        return 0
+    best = max(mons, key=lambda m: _overlap(rect, (m.x, m.y, m.w, m.h)))
+    if _overlap(rect, (best.x, best.y, best.w, best.h)) <= 0:
+        best = monitor_at(rect[0] + rect[2] / 2, rect[1] + rect[3] / 2, mons) or best
+    return best.index
+
+
+# -- the interface ---------------------------------------------------------------
+PERFORM_ACTIONS = ("press", "set_value", "expand", "select")
+INPUT_KINDS = ("click", "type", "key", "clipboard")
+WATCH_KINDS = ("window_opened", "focus_changed", "value_changed", "user_input")
+
+
+@runtime_checkable
+class Platform(Protocol):
+    name: str
+
+    def displays(self) -> list[Monitor]: ...
+    def cursor(self) -> tuple[int, int]: ...
+    def windows(self) -> Windows: ...
+    def snapshot(self, window: dict, area, timeout: float = 0.9, keep_unnamed: bool = False) -> list[dict]: ...
+    def element_at(self, px: float, py: float) -> dict | None: ...
+    def perform(self, element: dict, action: str, value: str | None = None) -> bool: ...
+    def input(self, kind: str, **args) -> bool: ...
+    def watch(self, kinds, callback: Callable[[dict], None]) -> Callable[[], None]: ...
+    def capture(self, display: Monitor) -> Shot | None: ...
+    def health(self) -> dict: ...
+    def os_name(self) -> str: ...
+
+
+class NoPlatform:
+    """No screen access (Linux CI, or a missing dependency): every read is
+    empty, every action refused. The companion still answers questions."""
+    name = "none"
+
+    def displays(self) -> list[Monitor]:
+        return [Monitor(0, 0, 0, 1920, 1080, 1.0, True)]
+
+    def cursor(self) -> tuple[int, int]:
+        return (0, 0)
+
+    def windows(self) -> Windows:
+        return Windows(dict(EMPTY_WINDOW), [], [], self.displays())
+
+    def snapshot(self, window, area, timeout=0.9, keep_unnamed=False) -> list[dict]:
+        return []
+
+    def element_at(self, px, py) -> dict | None:
+        return None
+
+    def perform(self, element, action, value=None) -> bool:
+        return False
+
+    def input(self, kind, **args) -> bool:
+        return False
+
+    def watch(self, kinds, callback):
+        return lambda: None
+
+    def capture(self, display) -> Shot | None:
+        return None
+
+    def health(self) -> dict:
+        return {}
+
+    def os_name(self) -> str:
+        return ""

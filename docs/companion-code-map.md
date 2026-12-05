@@ -238,6 +238,24 @@ drawing and step commands). `handoff`, `copy` and `open_url` become **tool
 calls** that go through the trust gate. The protocol idea (parse, never
 execute) carries over to every profile's tool-call parsing.
 
+### `backend/companion/platform/`: the platform layer (phase 2)
+
+One interface (`base.Platform`) with the seven operations of the design:
+`windows`, `snapshot`, `element_at`, `perform`, `input`, `watch`, `capture`
+(plus `displays`, `cursor`, `health`, `os_name`). Every coordinate at the
+interface is a logical screen point; each implementation converts inside.
+`platform.get()` returns the backend for this OS, `platform.install()` swaps
+it (tests). Backends are imported lazily.
+
+| Module | What it holds |
+|---|---|
+| `base.py` | The Protocol; `Monitor`, `Shot`, `scaled_size`, `Windows` (front, stack, popups; `at`, `on`, `popups_on`), `to_logical`/`to_device`, `display_of`; `NoPlatform` (reads nothing). No OS code. |
+| `shared.py` | `prioritise`, `query_words`, `iou`, `should_snap`, `timed`, `MAX_ELEMENTS` (moved from `uia.py`, which re-exports them). |
+| `fake.py` | `FakePlatform`: serves a recorded snapshot, with a `scale` to simulate 2x / 1.5x displays. |
+
+`displays.Monitor` and `capture.Shot` / `scaled_size` are re-exports of
+`base`'s. Conformance suite: `tests/test_platform_conformance.py`.
+
 ### `backend/companion/ax.py`: macOS accessibility walk
 
 What it does: the macOS counterpart of `uia.py`, with the same functions and

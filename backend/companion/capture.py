@@ -14,49 +14,12 @@ from __future__ import annotations
 
 import base64
 import io
-import time
-from dataclasses import dataclass, field
 
 from .displays import Monitor, enable_dpi_awareness
 
-# Long edge of the image the model sees. 1280 keeps a 1080p screen at
-# 1280x720: small text is still legible and the request stays fast.
-MAX_EDGE = 1280
+from .platform.base import MAX_EDGE, Shot, scaled_size  # noqa: F401  (kept importable from here)
+
 JPEG_QUALITY = 80
-
-
-@dataclass
-class Shot:
-    b64: str
-    w: int  # scaled image size — the model's coordinate space
-    h: int
-    monitor: Monitor
-    taken_at: float = field(default_factory=time.time)
-
-    @property
-    def sx(self) -> float:
-        """Physical pixels per screenshot pixel, horizontally."""
-        return self.monitor.w / self.w
-
-    @property
-    def sy(self) -> float:
-        return self.monitor.h / self.h
-
-    def to_shot(self, px: float, py: float) -> tuple[float, float]:
-        """Physical screen point -> screenshot coordinates."""
-        return ((px - self.monitor.x) / self.sx, (py - self.monitor.y) / self.sy)
-
-    def to_screen(self, x: float, y: float) -> tuple[float, float]:
-        """Screenshot coordinates -> physical screen point."""
-        return (self.monitor.x + x * self.sx, self.monitor.y + y * self.sy)
-
-    def meta(self) -> dict:
-        return {"w": self.w, "h": self.h, "monitor": self.monitor.to_dict()}
-
-
-def scaled_size(w: int, h: int, max_edge: int = MAX_EDGE) -> tuple[int, int]:
-    scale = min(1.0, max_edge / max(w, h))
-    return max(1, round(w * scale)), max(1, round(h * scale))
 
 
 def capture(monitor: Monitor, max_edge: int = MAX_EDGE, quality: int = JPEG_QUALITY) -> Shot | None:

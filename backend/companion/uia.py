@@ -28,6 +28,9 @@ import time
 from collections import deque
 
 from .displays import IS_WINDOWS
+# Shared with every platform (not OS code); kept importable from here.
+from .platform.shared import (MAX_ELEMENTS, _squash, _stem, iou, prioritise, query_words,  # noqa: F401
+                              should_snap, timed)
 
 # UIA control type ids worth pointing at.
 _CT = {
@@ -62,7 +65,6 @@ _P_CLASS = 30012
 MAX_DEPTH = 28
 MAX_VISITED = 2600
 
-MAX_ELEMENTS = 110
 
 _executor: concurrent.futures.ThreadPoolExecutor | None = None
 _executor_lock = threading.Lock()
@@ -257,52 +259,6 @@ def elements(hwnd: int, bounds: tuple[int, int, int, int], timeout: float = 0.9,
     return out
 
 
-_STOP = {"the", "and", "for", "how", "can", "where", "what", "this", "that", "with", "from", "into", "get", "want",
-         "need", "make", "show", "tell", "find", "button", "exactly", "please", "highlight", "click", "here", "there",
-         "does", "doing", "use", "using", "you", "your", "its", "which", "should", "would", "could", "about"}
-
-
-def _stem(w: str) -> str:
-    for suf in ("ing", "ers", "ies", "ed", "es", "er", "s"):
-        if len(w) > len(suf) + 2 and w.endswith(suf):
-            return w[: -len(suf)]
-    return w
-
-
-def query_words(text: str) -> set[str]:
-    # "PivotTable" -> "Pivot Table", "e-mail" -> "email": app names often join words.
-    text = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text or "").replace("-", "")
-    return {_stem(w) for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) >= 3 and w not in _STOP}
-
-
-def _squash(text: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
-
-
-def prioritise(controls: list[dict], query: str, limit: int) -> list[dict]:
-    """Keep the controls the question is about, then fill up in reading
-    order. The result stays in reading order (it's numbered for the model)."""
-    if len(controls) <= limit:
-        return controls
-    words = query_words(query)
-    squashed = _squash(query)
-    keep: set[int] = set()
-    if words:
-        def hit(c: dict) -> bool:
-            name = c.get("name") or ""
-            sq = _squash(name)
-            return bool(words & query_words(name)) or (len(sq) >= 4 and sq in squashed)
-        hits = [i for i, c in enumerate(controls) if hit(c)]
-        keep.update(hits[: limit // 2])
-    # Whatever is in an open menu or dropdown is always kept: it's what the user is looking at.
-    keep.update(i for i, c in enumerate(controls) if c.get("popup"))
-    for i in range(len(controls)):
-        if len(keep) >= limit:
-            break
-        keep.add(i)
-    return [c for i, c in enumerate(controls) if i in keep]
-
-
 def _clickable_at(px: int, py: int) -> tuple[list[int], str, str] | None:
     import ctypes
 
@@ -339,35 +295,6 @@ def clickable_at(px: float, py: float, timeout: float = 0.35) -> dict | None:
         return None
     rect, kind, name = r
     return {"rect": rect, "kind": kind, "name": name}
-
-
-def iou(a, b) -> float:
-    ax, ay, aw, ah = a
-    bx, by, bw, bh = b
-    ix = max(0.0, min(ax + aw, bx + bw) - max(ax, bx))
-    iy = max(0.0, min(ay + ah, by + bh) - max(ay, by))
-    inter = ix * iy
-    union = aw * ah + bw * bh - inter
-    return inter / union if union > 0 else 0.0
-
-
-def should_snap(model_box, real_box) -> bool:
-    """Whether a model's estimated box and a real control's box describe the
-    same thing: they overlap well, or the model's box sits inside a control
-    that isn't much bigger than it (a loose ring around a button's label)."""
-    if iou(model_box, real_box) >= 0.3:
-        return True
-    mx, my, mw, mh = model_box
-    rx, ry, rw, rh = real_box
-    inside = rx - 6 <= mx and ry - 6 <= my and mx + mw <= rx + rw + 6 and my + mh <= ry + rh + 6
-    return inside and rw * rh <= 6 * max(1.0, mw * mh)
-
-
-def timed(fn, *args, **kwargs):
-    """(result, milliseconds) — for the turn's latency log."""
-    t0 = time.perf_counter()
-    r = fn(*args, **kwargs)
-    return r, round((time.perf_counter() - t0) * 1000)
 
 
 # -- teaching skills -------------------------------------------------------------

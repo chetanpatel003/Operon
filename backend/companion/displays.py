@@ -11,39 +11,12 @@ runs once at backend startup.
 from __future__ import annotations
 
 import sys
-from dataclasses import asdict, dataclass
 
 IS_WINDOWS = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
 
-@dataclass(frozen=True)
-class Monitor:
-    index: int
-    x: int
-    y: int
-    w: int
-    h: int
-    scale: float = 1.0
-    primary: bool = False
-
-    def contains(self, px: float, py: float) -> bool:
-        return self.x <= px < self.x + self.w and self.y <= py < self.y + self.h
-
-    def to_dict(self) -> dict:
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, d: dict) -> "Monitor":
-        return cls(
-            index=int(d.get("index", 0)),
-            x=int(round(float(d["x"]))),
-            y=int(round(float(d["y"]))),
-            w=max(1, int(round(float(d["w"])))),
-            h=max(1, int(round(float(d["h"])))),
-            scale=float(d.get("scale") or 1.0),
-            primary=bool(d.get("primary", False)),
-        )
+from .platform.base import Monitor  # noqa: E402  (the interface's data class; kept importable from here)
 
 
 _dpi_done = False
