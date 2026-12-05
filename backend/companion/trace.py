@@ -49,6 +49,7 @@ PROFILE_OF = {
     "model_switch": "none",
     "bye": "none",
     "teach": "none",
+    "shortcut:open_site": "none",
 }
 
 # Script-command arguments that are free text: only their length is kept.

@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from typing import Callable
 
-from . import intent
+from . import intent, sites
 
 # A follow-up this soon after a turn that looked is still about the screen.
 LOOK_FOLLOW_UP_S = 120
@@ -36,6 +36,11 @@ SHORTCUTS: list[tuple[str, Test]] = [
     # "Run my invoice skill" (the session looks the skill up; not found, the request routes as usual).
     ("skill", lambda r: (r.text and not r.continue_guide and not r.skill_start and not r.present
                          and intent.skill_request(r.text))),
+    # "Open youtube", "go to example.com" (F27): a known site or a bare domain opens
+    # straight away, no model, no screenshot. During a walkthrough F26 asks first;
+    # apps and files ("open finder", "open my invoice") route as usual.
+    ("open_site", lambda r: (r.text and not r.continue_guide and not r.skill_start and not r.present
+                             and not r.guide_active and sites.open_command(r.text))),
 ]
 
 # -- 2. capture: the first rule that applies decides whether the screen is captured ---------
@@ -47,6 +52,7 @@ CAPTURE: list[tuple[str, Test]] = [
     ("present", lambda r: r.present),                    # Present mode looks every time
     ("look_button", lambda r: r.look),                   # "Look at my screen"
     ("yes_to_look", lambda r: r.pending_look and intent.is_yes_look(r.text)),
+    ("yes_to_guide", lambda r: r.pending_guide and intent.is_yes_look(r.text)),  # F16: Look offered a walkthrough
     ("continue_guide", lambda r: r.continue_guide),      # the user clicked; look at the result
     ("skill", lambda r: r.skill_start or r.skill),
     ("guide_active", lambda r: r.guide_active),
@@ -58,6 +64,8 @@ CAPTURE: list[tuple[str, Test]] = [
 # No capture and no skill: Query. Otherwise the first rule below picks Guide
 # and the rest is Look.
 GUIDE_RULES: list[tuple[str, Test]] = [
+    # F16: the text is already the question Look offered to walk through.
+    ("yes_to_guide", lambda r: bool(r.pending_guide) and r.text == r.pending_guide),
     ("skill", lambda r: r.skill_start or r.skill),
     ("continue_guide", lambda r: r.continue_guide),
     ("guide_active", lambda r: r.guide_active),

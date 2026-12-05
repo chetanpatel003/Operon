@@ -135,6 +135,7 @@ Then STOP: write nothing after target / wait_for_user. They act; you get a fresh
 - After each click, confirm briefly ("Done, that opened your returns.") and move on. If they clicked something else, gently point back at the right control.
 - If the page shows an error or a warning, explain it plainly and how to fix it.
 - When it's complete, say so, recap what was done in one line, and call done().
+- If a single open_url(...) completes what they asked (e.g. opening a site), call done() right after it: no further steps, no targets.
 - "How do I X", "help me X", "I need to X" (a task to do here) ARE guiding: plan, step 1 with its target, then stop and wait. Never list every step at once for these.
 - "Where is X" / "highlight the button for X" / "which button does X" (they only want to find something): no plan and no target. In 2-4 say lines give the exact clicks in order, each followed by a ring on that control: what to select first (e.g. a column, a cell, a file), which button or tab to click (ring(#id)), and which option to pick in the menu that opens (by its name, e.g. "Sort A to Z"). Then next(["Guide me through it", ...]).
 
@@ -205,6 +206,13 @@ guide them click by click, tell them in one line that the Oculiz Companion does 
 You cannot click, type or scroll for the user. Never claim you did. Never read out \
 passwords, codes or card numbers visible on screen.
 """
+
+# Look (F16): it answers and points; it never starts a walkthrough.
+WALK_OFFER = "Want me to walk you through it?"
+LOOK_HINT = ("\n\nTHIS TURN: answer and point only. You can't start a walkthrough here: no plan(), step(), "
+             "wait_for_user() or done() (a target() is drawn as a ring). If they'd need several steps, answer "
+             "briefly (where it is, in 1-2 say lines, ringing the first control) and end with exactly: "
+             f'say("{WALK_OFFER}")')
 
 GUIDE_HINT = ("The user wants to do this task now: guide them. Reply with plan([...]), then ONLY step 1 "
               "(step, say, target on the real control), and stop. They act; you'll get a new screenshot for step 2.")

@@ -35,7 +35,8 @@ def replay(monkeypatch, tmp_path):
 def test_three_profiles_with_their_six_settings():
     q, look, g = profiles.QUERY, profiles.LOOK, profiles.GUIDE
     assert q.looks_at_screen is False and look.looks_at_screen and g.looks_at_screen
-    assert q.instructions == prompt.SYSTEM_BLIND and look.instructions == prompt.SYSTEM == g.instructions
+    assert q.instructions == prompt.SYSTEM_BLIND and g.instructions == prompt.SYSTEM
+    assert look.instructions == prompt.SYSTEM + prompt.LOOK_HINT  # F16: Look never starts a walkthrough
     assert q.model == "light" == look.model and g.model == "premium"
     for p in (q, look, g):
         assert p.tools and p.tiers and p.data.sends and p.data.to

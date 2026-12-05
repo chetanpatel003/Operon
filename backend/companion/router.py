@@ -28,6 +28,7 @@ class Request:
     pending_look: str = ""         # the question asked before "Do you mean your screen?"
     guide_goal: str = ""           # what the walkthrough under way is for
     pending_new_task: str = ""     # the request asked about with "Stop that and ... instead?" (F26)
+    pending_guide: str = ""        # the question Look offered to walk through (F16)
     has_history: bool = False
     since_look_s: float = math.inf
 
@@ -94,6 +95,8 @@ def route(req: Request) -> Route:
     capture = not capture_rule.startswith("none")
     if capture_rule == "yes_to_look":
         text = req.pending_look  # "yes, take a look" answers the earlier question
+    elif capture_rule == "yes_to_guide":
+        text = req.pending_guide  # "yes, walk me through it": Guide on the question Look answered
     skill = req.skill or req.skill_start
     if not capture and not skill:
         for name, test, question in rules.ASK:
