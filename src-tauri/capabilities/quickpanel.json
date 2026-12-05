@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "quickpanel",
+  "description": "The quick panel (quickpanel.html). No input commands.",
+  "windows": ["quickpanel"],
+  "remote": {
+    "urls": ["http://127.0.0.1:7842/quickpanel.html"]
+  },
+  "permissions": [
+    "core:default",
+    "allow-set-quickpanel-visible",
+    "allow-show-main-window"
+  ]
+}

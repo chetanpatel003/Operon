@@ -68,6 +68,9 @@
     els.input.focus();
   });
 
+  // A model's name comes from a provider's list: text, never markup (T7).
+  const escQ = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
   function closePanel() {
     const invoke = window.__TAURI__?.core?.invoke;
     invoke?.("set_quickpanel_visible", { visible: false }).catch(() => {});
@@ -107,7 +110,7 @@
     }
     els.model.disabled = false;
     els.model.innerHTML =
-      '<option value="">Auto</option>' + capabilities[tool].models.map((m) => `<option value="${m}">${m}</option>`).join("");
+      '<option value="">Auto</option>' + capabilities[tool].models.map((m) => `<option value="${escQ(m)}">${escQ(m)}</option>`).join("");
   }
   els.tool.addEventListener("change", refreshModelOptions);
 

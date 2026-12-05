@@ -1,0 +1,113 @@
+//! T7 (phase 4): the capability files, checked with Tauri's own URL matcher.
+//! Only the companion overlay (companion-*) may call input commands; every
+//! capability is scoped to its own page's URL, so a page served from /api/
+//! (a saved Library file, a site preview) matches none and gets no command.
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+    use tauri::utils::acl::RemoteUrlPattern;
+
+    const FILES: [(&str, &str); 4] = [
+        ("default", include_str!("../capabilities/default.json")),
+        ("overlay", include_str!("../capabilities/overlay.json")),
+        ("quickpanel", include_str!("../capabilities/quickpanel.json")),
+        ("companion", include_str!("../capabilities/companion.json")),
+    ];
+
+    /// Commands that make or watch input, or steer the overlay's input path.
+    const INPUT: [&str; 9] = [
+        "allow-companion-click",
+        "allow-paste-text",
+        "allow-companion-teach",
+        "allow-companion-focus",
+        "allow-companion-regions",
+        "allow-companion-set-active",
+        "allow-companion-capture-hidden",
+        "allow-companion-busy",
+        "allow-companion-ready",
+    ];
+
+    fn caps() -> Vec<(String, Vec<String>, Vec<RemoteUrlPattern>, Vec<String>)> {
+        FILES
+            .iter()
+            .map(|(name, src)| {
+                let v: Value = serde_json::from_str(src).expect("capability JSON");
+                let windows = v["windows"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect();
+                let urls = v["remote"]["urls"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|u| u.as_str().unwrap().parse::<RemoteUrlPattern>().expect("url pattern"))
+                    .collect();
+                let perms = v["permissions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p.as_str().map(String::from).unwrap_or_else(|| p["identifier"].as_str().unwrap().to_string()))
+                    .collect();
+                (name.to_string(), windows, urls, perms)
+            })
+            .collect()
+    }
+
+    fn matches(urls: &[RemoteUrlPattern], url: &str) -> bool {
+        let u = url.parse().unwrap();
+        urls.iter().any(|p| p.test(&u))
+    }
+
+    #[test]
+    fn only_the_companion_overlay_has_input_commands() {
+        for (name, windows, _, perms) in caps() {
+            let has: Vec<&str> = INPUT.iter().copied().filter(|p| perms.iter().any(|q| q == p)).collect();
+            if name == "companion" {
+                assert_eq!(windows, vec!["companion-*".to_string()]);
+                assert_eq!(has.len(), INPUT.len(), "companion lacks {:?}", INPUT);
+            } else {
+                assert!(has.is_empty(), "{name} ({windows:?}) has input commands {has:?}");
+                assert!(!windows.iter().any(|w| w.starts_with("companion")), "{name} names a companion window");
+            }
+        }
+    }
+
+    #[test]
+    fn main_overlay_and_quickpanel_have_none_of_the_input_commands() {
+        let all = caps();
+        for w in ["main", "overlay", "quickpanel"] {
+            for (name, windows, _, perms) in &all {
+                if windows.iter().any(|x| x == w) {
+                    for p in INPUT {
+                        assert!(!perms.iter().any(|q| q == p), "{w} gets {p} from {name}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_capability_matches_its_own_page_only() {
+        let pages = [
+            ("default", "http://127.0.0.1:7842/?_=1767000000"),
+            ("default", "http://127.0.0.1:7842/index.html"),
+            ("overlay", "http://127.0.0.1:7842/overlay.html?_=1767000000"),
+            ("quickpanel", "http://127.0.0.1:7842/quickpanel.html?_=1767000000"),
+            ("companion", "http://127.0.0.1:7842/companion.html?i=0&x=0&y=0&w=1440&h=900&s=1&p=1&_=1"),
+        ];
+        let saved = [
+            "http://127.0.0.1:7842/api/library/abc123/file?token=x",
+            "http://127.0.0.1:7842/api/studio/site-preview/tempo?token=x",
+            "http://127.0.0.1:7842/assets/evil.html",
+            "http://localhost:7842/companion.html",
+            "http://127.0.0.1:7843/companion.html",
+            "https://example.com/companion.html",
+        ];
+        for (name, _, urls, _) in caps() {
+            for (owner, page) in pages {
+                assert_eq!(matches(&urls, page), name == owner, "{name} vs {page}");
+            }
+            for url in saved {
+                assert!(!matches(&urls, url), "{name} matches {url}");
+            }
+        }
+    }
+}

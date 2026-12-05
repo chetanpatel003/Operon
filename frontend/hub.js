@@ -585,7 +585,15 @@
   const OFFER = { tempo: "Services", voltage: "Services", ashford: "Practice areas", ember: "Menu", stillwell: "Treatments",
     northwind: "Features", folio: "Work", jubilee: "Celebrations", summit: "Programmes", haven: "Services" };
   /** A template's thumbnail: a real screenshot, or the drawn mock if it's missing. */
-  const siteThumb = (t) => `<img class="site-shot" src="assets/sites/thumb-${t.id}.webp" alt="" loading="lazy" onerror="this.replaceWith(document.createRange().createContextualFragment(this.dataset.mock))" data-mock="${esc(siteMock(t))}" />`;
+  const siteThumb = (t) => `<img class="site-shot" src="assets/sites/thumb-${t.id}.webp" alt="" loading="lazy" data-mock="${esc(siteMock(t))}" />`;
+
+  // A thumbnail that didn't load becomes its drawn mock (T7: a listener, not an inline onerror).
+  document.addEventListener("error", (e) => {
+    const t = e.target;
+    if (t && t.matches && t.matches("img.site-shot") && t.dataset.mock) {
+      t.replaceWith(document.createRange().createContextualFragment(t.dataset.mock));
+    }
+  }, true);
 
   /** A website in a browser frame with page tabs and desktop/phone views. */
   function siteFrame(src, offer, opts = {}) {

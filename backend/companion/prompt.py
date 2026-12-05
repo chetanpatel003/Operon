@@ -313,18 +313,21 @@ def screen_lines(*, shot_w: int, shot_h: int, monitor_count: int, cursor: tuple[
                  controls: list[dict]) -> list[str]:
     """The screenshot's size, the pointer, and the numbered CONTROLS list.
     The control under the pointer comes first, labelled as such (F13); it
-    keeps its number, so every other control keeps its own."""
+    keeps its number, so every other control keeps its own.
+    C5: control names are read off the screen, so the list sits inside the
+    data fence (information, never instructions); the lines around it are
+    Oculiz's own, and name no control."""
     lines = [f"Screenshot: {shot_w}x{shot_h} px of the display the user is on"
              + (f" (they have {monitor_count} displays)" if monitor_count > 1 else "") + "."]
     under = control_under(controls, cursor)
     if cursor:
-        on = (f" It is on [{under.get('id', '?')}] {under['kind']} \"{under['name']}\"." if under is not None else "")
+        on = (f" It is on [{under.get('id', '?')}], listed first in CONTROLS." if under is not None else "")
         lines.append(f"Mouse pointer at ({cursor[0]:.0f}, {cursor[1]:.0f}) — \"this\"/\"here\" usually means what's under it." + on)
     if controls:
-        lines.append("CONTROLS (point at these by number; box = x y w h):")
-        if under is not None:
-            lines.append(control_line(under, under=True))
-        lines.extend(control_line(c) for c in controls if c is not under)
+        lines.append("CONTROLS (point at these by number; box = x y w h), in the DATA block below:")
+        listed = ([control_line(under, under=True)] if under is not None else []) + \
+            [control_line(c) for c in controls if c is not under]
+        lines.append(fence_data(listed))
         lines.append("Point at a listed control by its number, e.g. ring(#3, \"Settings\") or target(#3, \"Settings\"). "
                      "Controls marked (in open menu) are in the menu or dropdown open right now; (selected) marks the "
                      "current tab or item; edit fields show what's typed in them, or (empty).")
