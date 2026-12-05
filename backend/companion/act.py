@@ -65,7 +65,7 @@ def tier_of(action: Action) -> str:
     if action.kind == "copy":
         return REVERSIBLE          # replaces what was on the clipboard
     if action.kind == "open_url":
-        return READ_ONLY           # opens a page; changes nothing by itself
+        return REVERSIBLE          # opens a page (a new tab the user can close)
     if action.kind == "handoff":
         return REVERSIBLE          # a background job; its own tools are gated where they run
     if action.kind in ("click", "set_value"):

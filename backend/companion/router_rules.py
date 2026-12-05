@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from typing import Callable
 
-from . import intent
+from . import intent, sites
 
 # A follow-up this soon after a turn that looked is still about the screen.
 LOOK_FOLLOW_UP_S = 120
@@ -36,6 +36,11 @@ SHORTCUTS: list[tuple[str, Test]] = [
     # "Run my invoice skill" (the session looks the skill up; not found, the request routes as usual).
     ("skill", lambda r: (r.text and not r.continue_guide and not r.skill_start and not r.present
                          and intent.skill_request(r.text))),
+    # "Open youtube", "go to example.com" (F27): a known site or a bare domain opens
+    # straight away, no model, no screenshot. During a walkthrough F26 asks first;
+    # apps and files ("open finder", "open my invoice") route as usual.
+    ("open_site", lambda r: (r.text and not r.continue_guide and not r.skill_start and not r.present
+                             and not r.guide_active and sites.open_command(r.text))),
 ]
 
 # -- 2. capture: the first rule that applies decides whether the screen is captured ---------

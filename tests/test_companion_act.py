@@ -62,7 +62,7 @@ NEXT = 'step(2, 2)\nsay("Now press Submit.")\nwait_for_user("Press Submit")'
 # -- tiers -----------------------------------------------------------------------------
 @pytest.mark.parametrize("action,tier", [
     (act.Action("copy", {"text": "x"}), act.REVERSIBLE),
-    (act.Action("open_url", {"url": "https://example.com"}), act.READ_ONLY),
+    (act.Action("open_url", {"url": "https://example.com"}), act.REVERSIBLE),
     (act.Action("handoff", {"task": "x"}), act.REVERSIBLE),
     (act.Action("set_value", {"x": 1, "y": 1, "value": "x"}, label="Email"), act.REVERSIBLE),
     (act.Action("click", {"x": 1, "y": 1}, label="Email"), act.REVERSIBLE),

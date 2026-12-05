@@ -139,7 +139,8 @@ Present mode is `LOOK.with_instructions(SYSTEM_PRESENT)`.
 What it does: `route(Request)` picks one lead profile and whether to capture,
 or one short question when still unclear ("do it" with nothing to refer to);
 `shortcut(Request)` finds the shortcut that applies (model switch, bye,
-teach, skill). Pure functions: no OS, no disk, no model. Every rule, in
+teach, skill, open_site: "open youtube" / a bare domain opens through `act()` with no
+model and no screenshot, sites in `sites.py`, F27). Pure functions: no OS, no disk, no model. Every rule, in
 order and by name, is in `router_rules.py` (the word patterns stay in
 `intent.py`). The trace's `router` field records stage 1 (profile, capture,
 rule, capture_rule); stage 2 is the Query model's `need_screen`, recorded by

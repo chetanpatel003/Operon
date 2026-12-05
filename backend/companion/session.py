@@ -672,7 +672,7 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
     otherwise the request to route (a model switch's remaining words, or the
     skill it named)."""
     tr = turn.tr
-    sc = router.shortcut(_router_request(inp, user_text, skill_start))
+    sc = router.shortcut(_router_request(inp, user_text, skill_start, guide_active=STATE.guide is not None))
     if sc is not None and sc.name == "model_switch":
         tr.router(stage=1, profile="none", capture=False, rule="shortcut:model_switch")
         msg, rest = await _switch_model(turn, inp.mode, *sc.value)
@@ -680,7 +680,8 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
             await _say_once(turn, "model_switch", msg, 30)
             return None
         user_text = rest
-        sc = router.shortcut(_router_request(inp, user_text, skill_start), after="model_switch")
+        sc = router.shortcut(_router_request(inp, user_text, skill_start, guide_active=STATE.guide is not None),
+                             after="model_switch")
     if sc is not None and sc.name == "bye":
         # "Okay thanks" / "stop" while talking back and forth: end the conversation.
         tr.router(stage=1, profile="none", capture=False, rule="shortcut:bye")
@@ -702,6 +703,16 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
             skill_start = found
             turn.skill_auto = turn.skill_auto or for_me
             user_text = f"Run my skill: {found['title']}"
+    if sc is not None and sc.name == "open_site":
+        # "Open youtube" (F27): one open_url through act(), no model, no screenshot.
+        from . import act as act_mod
+
+        name, url = sc.value
+        tr.set_path("shortcut:open_site")
+        tr.router(stage=1, profile="none", capture=False, rule="shortcut:open_site")
+        await act_mod.act(turn, HOST, act_mod.Action("open_url", {"url": url}))
+        await _say_once(turn, "shortcut:open_site", f"Opening {name}.", 30)
+        return None
     return user_text, skill_start
 
 
