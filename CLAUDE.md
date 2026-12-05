@@ -161,6 +161,30 @@ that wasn't confirmed: the turn stopped and asked). Cancelled turns still write 
 - **Off the hot path.** A background thread does the writing; the turn never
   waits on it.
 
+### Escalation (phase 5)
+
+When "Do it for me" can't finish a step (`backend/companion/escalate.py`):
+each way (the accessibility press or set_value, a click at the freshly
+found control's centre, then the keyboard) starts from a fresh look, find()
+by fingerprint and the gate, and is checked within 1.5 s: done, failed
+(nothing changed, the control still there and enabled) or unsure. Only
+failed tries the next way (at most 2 retries, about 20 s); unsure, an
+overlay click that never reported, and an irreversible action that ran are
+never retried. A way refused before acting (unsupported, element gone, no
+shell, focus not on the target) didn't run: moving on isn't a retry. Keys
+(Space, Return, Tab only) and typing are sent only when focus is on the
+target. Then the step is handed to Guide (ringed, "I couldn't do this
+one…"); if that fails (nothing to ring, or the user's click lands off it)
+the stuck card asks: I did it (Enter, "done"/"yes") / Skip ("skip") / Stop
+(its button or "stop"); Esc or 60 s leaves the step with the user.
+`backend/companion/sensitive.py` holds every straight-to-the-user rule
+(sign-in, codes, payment, CAPTCHAs, unexpected dialogs; a label alone never
+fires); Oculiz never types into a secure field. After 2 handovers in a task
+it offers once to guide through the rest. Each escalation is a task step
+entry and an `escalation` item in the trace (codes only); the trace also
+has `attempt` steps (way, result, ms), `sensitive`, `stuck` and
+`offer_guide` steps.
+
 ### Task context (phase 3)
 
 `backend/companion/tasks.py` holds one record per task (goal, lead, steps,

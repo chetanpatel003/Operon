@@ -232,6 +232,7 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
                 out.reason = "irreversible"  # checked once, then handed over: never tried again
                 break
             turn.emit({"type": "status", "state": "retrying", "text": TRYING})
+            record(turn, host, "retry", out.reason, "screen", way=way)
         x, y, w, h = hit["rect"]
         args = {"x": round(x + w / 2), "y": round(y + h / 2)}
         if kind == "set_value":
@@ -275,3 +276,36 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
             return out
         out.result, out.reason, out.status = FAILED, c.reason, "failed"
     return out
+
+
+# -- step (g): records ------------------------------------------------------------------
+# Every escalation is a step entry on the task and an item in the turn
+# trace's "escalation" list: codes only, never screen text or user text.
+KINDS = ("retry", "handoff", "stuck", "sensitive", "offer")
+_CODES = ("way", "answer", "n", "result")
+_TEXT = {
+    "retry": "Escalation: tried another way",
+    "handoff": "Escalation: handed the step to the user",
+    "stuck": "Escalation: asked the user about a stuck step",
+    "sensitive": "Escalation: a screen only the user should handle",
+    "offer": "Escalation: offered to guide through the rest",
+}
+
+
+def record(turn, host, kind: str, reason: str, source: str, **codes) -> dict:
+    """One escalation: a step entry on the task (source screen when the
+    screen decided it, model when the step's target did) and a trace item."""
+    from .tasks import Entry
+
+    if kind not in KINDS:
+        raise ValueError(f"not an escalation: {kind}")
+    item = {"kind": kind, "reason": str(reason or "")[:40]}
+    item.update({k: v for k, v in codes.items() if k in _CODES and isinstance(v, (str, int)) and v != ""})
+    tr = getattr(turn, "tr", None)
+    if tr is not None:
+        tr.rec.setdefault("escalation", []).append(item)
+    g = getattr(getattr(host, "state", None), "guide", None)
+    rec = g.rec if g is not None else getattr(turn, "task", None)
+    if rec is not None:
+        rec.add(Entry("step", f"{_TEXT[kind]} ({item['reason']})", source, by=rec.lead or "guide", ref=item))
+    return item

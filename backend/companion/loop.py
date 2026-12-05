@@ -234,7 +234,7 @@ async def do_it_for_me(turn: Turn, host) -> bool:
     tier = act_mod.tier_of(act_mod.Action("click", {}, label=label))
     if not target.get("snapped") or not g.target_fp:
         tr.step("click", {}, "refused:not_snapped", tier=tier)
-        handed_over(g, "not_snapped")  # F23: the user does this one
+        handed_over(g, "not_snapped", turn, host, source="model")  # F23: the user does this one
         turn.emit({"type": "input_unsure", "status": "not_snapped"})  # the overlay keeps the step for the user
         turn.guiding_after = True
         await _say(turn, host, NOT_SNAPPED)
@@ -250,7 +250,7 @@ async def do_it_for_me(turn: Turn, host) -> bool:
         # (e) sign-in, codes, payment, CAPTCHA, an unexpected dialog: straight to the user.
         from . import sensitive
 
-        handed_over(g, out.reason)
+        handed_over(g, out.reason, turn, host, kind="sensitive")
         turn.tinfo["outcome"] = "unconfirmed"
         turn.emit({"type": "input_unsure", "status": "sensitive", "handoff": "user", "kind": out.reason,
                    "resume_auto": bool(g.skill and g.skill_auto)})
@@ -260,7 +260,7 @@ async def do_it_for_me(turn: Turn, host) -> bool:
         return False
     if out.result == "not_found":
         tr.step("click", {}, "refused:not_found", tier=tier)
-        handed_over(g, "not_found")
+        handed_over(g, "not_found", turn, host, source="model")
         turn.emit({"type": "input_unsure", "status": "not_found"})
         turn.guiding_after = True
         await _say(turn, host, NOT_SNAPPED)
@@ -284,7 +284,7 @@ async def do_it_for_me(turn: Turn, host) -> bool:
     # (c) Hand the step to Guide: the step stays ringed on screen; the user's
     # click is checked the usual way and the task carries on at the next step
     # (a skill's auto-run too: the overlay pauses it for this step only).
-    handed_over(g, out.reason)
+    handed_over(g, out.reason, turn, host)
     turn.emit({"type": "input_unsure", "status": out.status, "handoff": "guide",
                "resume_auto": bool(g.skill and g.skill_auto)})
     turn.guiding_after = True  # keep the step on screen with Done and Do it for me
@@ -352,8 +352,9 @@ async def stuck(turn: Turn, host, reason: str) -> bool:
     the user, nothing skipped or stopped."""
     st = host.state
     g = st.guide
-    handed_over(g, reason)
+    handed_over(g, reason, kind="")  # counted here, recorded with its answer below
     answer = await ask_stuck(turn, host, reason)
+    escalate.record(turn, host, "stuck", reason, "screen", answer=answer)
     tr = turn.tr
     if answer == "did_it" and g is not None:
         look = await asyncio.to_thread(host.look, turn.prep)
@@ -413,6 +414,7 @@ async def maybe_offer_guide(turn: Turn, host) -> None:
         act_mod.CONFIRMS.close(cid)
     s["answer"] = answer
     turn.emit({"type": "confirm_end", "id": cid, "answer": answer})
+    escalate.record(turn, host, "offer", "handovers", "model", answer=answer, n=g.handovers)
     if answer == "yes" and host.state.guide is g:
         g.guide_only = True
         g.skill_auto = False
@@ -420,13 +422,16 @@ async def maybe_offer_guide(turn: Turn, host) -> None:
         turn.emit({"type": "notice", "message": GUIDE_ONLY_LINE})
 
 
-def handed_over(g, reason: str = "") -> None:
+def handed_over(g, reason: str = "", turn: Turn | None = None, host=None, kind: str = "handoff",
+                source: str = "screen") -> None:
     """One step handed to the user in this task (phase 5: counted for the
-    Guide-mode offer)."""
+    Guide-mode offer), and recorded (g) unless the caller records it itself."""
     if g is None:
         return
     g.handovers = getattr(g, "handovers", 0) + 1
     g.handed_step = g.skill_i if g.skill else g.current
+    if turn is not None and kind:
+        escalate.record(turn, host, kind, reason, source, n=g.handed_step + 1 if g.skill else g.handed_step)
 
 
 async def _say(turn: Turn, host, msg: str, wait_s: float = 30) -> None:
@@ -840,7 +845,7 @@ class Output:
         finish, and its Done / Stop just close it. Nothing is left to click."""
         t = self.turn
         label = g.plan[n - 1] if 0 < n <= len(g.plan) else "Do this step"
-        handed_over(g, "repeats")  # F24
+        handed_over(g, "repeats", self.turn, self.host, source="model")  # F24
         self.host.state.end_guide("done", "handed_off")
         t.guiding_after = False
         t.handed_off = True
