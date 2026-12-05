@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Open Cell Format Settings\")\nplan([\"Switch to the Cell tab in the sidebar\", \"Choose your formatting options\"])\nstep(1, 2)\nsay(\"Click the Cell tab on the right sidebar.\")\nsay(\"This opens the formatting options for whichever cell you select.\")\ntarget(#@0, \"Cell\")",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Cell",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Open Cell Settings\")\nstep(2, 2)\nsay(\"Click the Cell tab at the top of the sidebar.\")\nsay(\"This shows settings for whatever cell you currently have selected.\")\ntarget(#@0, \"Cell\")\ndone()",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Cell",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

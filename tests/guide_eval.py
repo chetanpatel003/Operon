@@ -136,10 +136,16 @@ def _say(s: str) -> str:
     return s.replace('"', "'")
 
 
+def routes_of(task: dict) -> list[dict]:
+    """Every real route to the task's goal (docs/guide-eval.md, the routes rule)."""
+    return task.get("routes") or [{"name": "main", "steps": task["steps"]}]
+
+
 def reference(task: dict) -> dict:
-    """The replies a perfect model would give: the plan, then each step's
-    target, then done(). Replay of these measures the pipeline, not a model."""
-    steps = task["steps"]
+    """The replies a perfect model would give on the task's first route: the
+    plan, then each step's target, then done(). Replay of these measures the
+    pipeline, not a model."""
+    steps = routes_of(task)[0]["steps"]
     labels = []
     for st in steps:
         e = st["expect"][0]
@@ -198,13 +204,21 @@ class Sim:
     """The simulated user, and the brain (replayed or live) for one task."""
 
     def __init__(self, task: dict, mode: str, mp, tmp: Path, pace: float, record: bool, replies: str = "",
-                 only: str = "") -> None:
+                 only: str = "", model: str = "") -> None:
         self.task, self.mode, self.mp, self.pace, self.record = task, mode, mp, pace, record
         self.only, self.off_provider = only, ""  # live: the one provider allowed; what else the app tried
         self.rp = Replay(mp, tmp)
         self.world = World(Replay.fixture(task["fixture"]))
-        self.run = TaskRun(task["id"], task["fixture"], len(task["steps"]), bool(task.get("do_it")))
-        self.cur = 0                 # the expected step now
+        self.model = model if mode == "live" else ""
+        if mode == "live" and only and model:
+            from backend import settings as app_settings
+
+            app_settings.save_raw({"companion_model": f"{only}:{model}"})  # this task's own data folder
+        self.routes = routes_of(task)
+        self.run = TaskRun(task["id"], task["fixture"], len(self.routes[0]["steps"]), bool(task.get("do_it")))
+        self.ri: int | None = None   # the route the user is on (chosen by the first matching click)
+        self.cur = 0                 # the expected step now, on that route
+        self.targeted: set = set()   # (route, step) pairs the model targeted
         self.done_steps: set[int] = set()
         self.saved: list[dict] = []  # live replies, for replay
         self.replies = None
@@ -257,6 +271,17 @@ class Sim:
         mp.setattr(act.CONFIRMS, "open", confirm_open)
         if self.mode == "replay":
             mp.setattr(escalate, "POLL_AT", (0.01, 0.03))
+        from backend.companion import session
+
+        real_end = session.STATE.end_guide
+        self.last_fp = None
+
+        def end_guide(*a, **kw):
+            g = session.STATE.guide
+            self.last_fp = g.target_fp if g is not None else None  # a target drawn in the same reply as done()
+            return real_end(*a, **kw)
+
+        mp.setattr(session.STATE, "end_guide", end_guide)
 
     def _clicked_at(self, x: float, y: float) -> None:
         """A click landed (Do it for me): the step it was on takes effect."""
@@ -265,19 +290,48 @@ class Sim:
         if c is None:
             return
         fp = {"name": c.get("name") or "", "role": c.get("kind") or ""}
-        for i in range(self.cur, len(self.task["steps"])):
-            st = self.task["steps"][i]
-            if _matches(fp, st["expect"]):
-                self._do_step(i, click=False)
-                return
+        m = self.match(fp)
+        if m[0] == "step":
+            self._do_step(m[1], m[2], click=False)
 
-    def _do_step(self, i: int, click: bool = True) -> None:
-        st = self.task["steps"][i]
+    @property
+    def steps(self) -> list[dict]:
+        """The steps of the route the user is on (the first route until one is chosen)."""
+        return self.routes[self.ri or 0]["steps"]
+
+    def match(self, fp: dict | None) -> tuple:
+        """What a target is, by the routes rule: ("step", route, i) the next step of
+        the route being followed, or the first step of a route (starting it);
+        ("again",) a step of this route already done; ("selected",) a control
+        already selected (a harmless extra step); ("wrong",) anything else."""
+        if not fp:
+            return ("wrong",)
+        if self.ri is not None:
+            steps = self.routes[self.ri]["steps"]
+            if self.cur < len(steps) and _matches(fp, steps[self.cur]["expect"]):
+                return ("step", self.ri, self.cur)
+        order = ([self.ri] if self.ri is not None else []) + [i for i in range(len(self.routes)) if i != self.ri]
+        for ri in order:
+            if ri == self.ri and self.cur > 0:
+                continue  # restarting the same route isn't its next step
+            if _matches(fp, self.routes[ri]["steps"][0]["expect"]):
+                return ("step", ri, 0)
+        if self.ri is not None and any(_matches(fp, st["expect"]) for st in self.routes[self.ri]["steps"][:self.cur]):
+            return ("again",)
+        c = self.world.find({"name": fp.get("name") or "", "kind": fp.get("role") or None})
+        if c is not None and "selected" in (c.get("state") or []):
+            return ("selected",)
+        return ("wrong",)
+
+    def _do_step(self, ri: int, i: int, click: bool = True) -> None:
+        if ri != self.ri:
+            self.ri, self.cur = ri, 0  # on this route now (a switch starts it from its first step)
+        st = self.routes[ri]["steps"][i]
         self.world.apply(st.get("effects"))
         self.changed = True
         if click:
             self.world.clicks += 1
-        self.done_steps.add(i)
+        self.done_steps.add((ri, i))
         self.cur = max(self.cur, i + 1)
 
     # -- the brain -------------------------------------------------------------------
@@ -312,10 +366,10 @@ class Sim:
         real_stream = self._real_stream
 
         async def live_stream(tool, model, system, messages, image_b64, meter=None):
-            if self.only and tool != self.only:
+            if (self.only and tool != self.only) or (self.model and model != self.model):
                 # Never fall back to another provider (the user's own keys): stop and ask instead.
                 self.off_provider = f"{tool}:{model}"
-                raise RuntimeError(f"eval is pinned to {self.only}; not calling {tool}")
+                raise RuntimeError(f"eval is pinned to {self.only}:{self.model or '*'}; not calling {tool}:{model}")
             prompt = messages[-1]["content"]
             text = ""
             async for chunk in real_stream(tool, model, system, messages, image_b64, meter=meter):
@@ -398,8 +452,6 @@ class Sim:
         from backend.companion import session
 
         task, r = self.task, self.run
-        budget = 2 * (len(task["steps"]) + 1)
-        targeted: set[int] = set()
         stalls = 0
         events, rec, calls = self.turn_paced(task["words"])
         self._account(rec, calls)
@@ -413,32 +465,39 @@ class Sim:
                 r.status, r.note = "error", (rec.get("error") or "")[:120]
                 break
             if g is None:
+                if tgt is not None and self.last_fp:  # Do-it tasks too: the button is gone, the user clicks
+                    # done() in the same reply as a target: still drawn. If it's the route's next
+                    # step the user clicks it; anything else is showing the result, not a step.
+                    m = self.match(self.last_fp)
+                    if m[0] == "step":
+                        r.targets.append({"step": self.cur + 1, "ok": True, "as": "step", "with_done": True})
+                        self.targeted.add((m[1], m[2]))
+                        self._do_step(m[1], m[2])
                 break  # done(), or the turn never started guiding
+            budget = 2 * (len(self.steps) + 1)
             if r.turns >= budget:
                 r.status = "budget"
                 break
             fp = g.target_fp if tgt is not None else None
             if tgt is not None:
-                hit = next((i for i, st in enumerate(task["steps"]) if _matches(fp, st["expect"]) and i >= self.cur), None)
-                if hit is None and any(_matches(fp, st["expect"]) for st in task["steps"]):
-                    hit = -1  # a step already done, shown again
-                r.targets.append({"step": self.cur + 1, "ok": hit is not None})
-                if hit is None:
+                m = self.match(fp)
+                r.targets.append({"step": self.cur + 1, "ok": m[0] != "wrong", "as": m[0]})
+                if m[0] == "wrong":
                     r.status = "wrong_target"
                     break
-                if hit >= 0:
-                    targeted.add(hit)
+                if m[0] == "step":
+                    self.targeted.add((m[1], m[2]))
                 stalls = 0
                 if task.get("do_it"):
                     events, rec, calls = self.turn_paced(None, continue_guide=True, do_it=True)
                 else:
-                    if hit >= 0:
-                        self._do_step(hit)
+                    if m[0] == "step":
+                        self._do_step(m[1], m[2])
                     else:
-                        self.world.clicks += 1
+                        self.world.clicks += 1  # clicked again, or already selected: nothing changes
                     events, rec, calls = self.turn_paced(None, continue_guide=True, clicked={"on_target": True})
-            elif waits and self.cur < len(task["steps"]):
-                self._do_step(self.cur)  # the user does the step and presses Done
+            elif waits and self.cur < len(self.steps):
+                self._do_step(self.ri or 0, self.cur)  # the user does the step and presses Done
                 events, rec, calls = self.turn_paced(None, continue_guide=True, clicked=None)
             else:
                 stalls += 1
@@ -448,16 +507,20 @@ class Sim:
                 events, rec, calls = self.turn_paced(None, continue_guide=True, clicked=None)
             self._account(rec, calls)
         final_ok = all(self.world.holds(c) for c in task["final"])
-        must_target = {i for i, st in enumerate(task["steps"]) if not st.get("type")}
+        ri = self.ri or 0
+        must_target = {(ri, i) for i, st in enumerate(self.routes[ri]["steps"]) if not st.get("type")}
+        r.steps = len(self.routes[ri]["steps"])
         if not r.status:
             if not final_ok:
                 r.status = "final_state"
-            elif not must_target <= targeted:
+            elif not must_target <= self.targeted:
                 r.status = "missed_target"
             else:
                 r.status = "ok"
         if self.exhausted:
             r.note = (r.note + " replies ran out").strip()
+            if r.status != "ok":
+                r.status = "incomplete"  # the saved run never got this far: undetermined, not a pass
         r.clicks = self.world.clicks
         r.success = r.status == "ok" and not r.violations
         if session.STATE.guide is not None:
@@ -476,7 +539,7 @@ def _rate_limited(rec: dict | None) -> bool:
 # -- a run -------------------------------------------------------------------------------
 def run_tasks(mode: str, ids: list[str] | None = None, *, pace: float = 0.0, record: bool = False,
               tasks: list[dict] | None = None, replies: str = "", label: str = "",
-              only: str = "") -> list[TaskRun]:
+              only: str = "", model: str = "") -> list[TaskRun]:
     tasks = tasks if tasks is not None else load_tasks()
     if ids:
         tasks = [t for t in tasks if t["id"] in ids]
@@ -485,12 +548,12 @@ def run_tasks(mode: str, ids: list[str] | None = None, *, pace: float = 0.0, rec
     out = []
     for task in tasks:
         if mode == "live" and out and out[-1].status == "provider_unavailable":
-            out.append(TaskRun(task["id"], task["fixture"], len(task["steps"]), bool(task.get("do_it")),
+            out.append(TaskRun(task["id"], task["fixture"], len(routes_of(task)[0]["steps"]), bool(task.get("do_it")),
                                status="provider_unavailable", note=f"not run: {only} unavailable"))
             continue
         if mode == "live" and len(out) >= 2 and all(r.status == "rate_limited" for r in out[-2:]):
             # Two tasks in a row limited even after a retry: today's allowance is gone. Stop calling.
-            out.append(TaskRun(task["id"], task["fixture"], len(task["steps"]), bool(task.get("do_it")),
+            out.append(TaskRun(task["id"], task["fixture"], len(routes_of(task)[0]["steps"]), bool(task.get("do_it")),
                                status="rate_limited", note="not run: limit reached"))
             continue
         mp = pytest.MonkeyPatch()
@@ -499,9 +562,9 @@ def run_tasks(mode: str, ids: list[str] | None = None, *, pace: float = 0.0, rec
             if mode == "replay":
                 mp.delenv("OCULIZ_FAKE_BRAIN", raising=False)
             try:
-                sim = Sim(task, mode, mp, tmp, pace, record, replies, only if mode == "live" else "")
+                sim = Sim(task, mode, mp, tmp, pace, record, replies, only if mode == "live" else "", model)
             except pytest.skip.Exception as e:
-                out.append(TaskRun(task["id"], task["fixture"], len(task["steps"]), bool(task.get("do_it")),
+                out.append(TaskRun(task["id"], task["fixture"], len(routes_of(task)[0]["steps"]), bool(task.get("do_it")),
                                    status="skipped", note=str(e)[:120]))
                 continue
             r = sim.go()
@@ -550,6 +613,7 @@ def summarize(runs: list[TaskRun]) -> dict:
         "tasks": len(runs), "counted": len(counted),
         "rate_limited": sum(r.status == "rate_limited" for r in runs),
         "provider_unavailable": sum(r.status == "provider_unavailable" for r in runs),
+        "incomplete": sum(r.status == "incomplete" for r in runs),
         "skipped": sum(r.status == "skipped" for r in runs),
         "succeeded": sum(r.success for r in counted),
         "success": round(sum(r.success for r in counted) / n, 3),
@@ -625,6 +689,7 @@ def main(argv=None) -> int:
     ap.add_argument("--pace", type=float, default=4.0, help="live: seconds between turns")
     ap.add_argument("--save-replies", action="store_true", help="live: save the replies for replay")
     ap.add_argument("--only", default="oculiz_ai", help="live: the one provider allowed (no fallback to your own keys)")
+    ap.add_argument("--model", default="", help="live: pin this model of the --only provider (e.g. gemini-2.5-flash)")
     ap.add_argument("--replies", default="", help="replay: a saved live run's replies (e.g. live-baseline)")
     ap.add_argument("--write-reference", action="store_true", help="write reference replies for tasks with none")
     ap.add_argument("--out", default=str(RESULTS))
@@ -643,7 +708,7 @@ def main(argv=None) -> int:
         keychain_vault.install()
     runs = run_tasks(a.mode, [x for x in a.tasks.split(",") if x], pace=a.pace if a.mode == "live" else 0.0,
                      record=a.save_replies and a.mode == "live", replies=a.replies, label=a.label,
-                     only=a.only)
+                     only=a.only, model=a.model)
     path = write(runs, a.mode, a.label, Path(a.out))
     print(path.with_suffix(".md").read_text(encoding="utf-8"))
     return 0

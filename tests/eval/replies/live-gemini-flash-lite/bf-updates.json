@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Check the Send me updates box\", \"Click the Submit button\"])\nstep(1, 2)\nsay(\"Click the checkbox to sign up for updates.\")\nsay(\"This opts you in to receive emails.\")\ntarget(#@0, \"Send me updates\")",
+   "refs": [
+    {
+     "kind": "checkbox",
+     "name": "Send me updates",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Sign up for updates\")\nstep(2, 2)\nsay(\"Now click the Submit button to send your form.\")\nsay(\"This finishes submitting your info.\")\ntarget(#@0, \"Submit\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Submit",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

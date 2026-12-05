@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the Light appearance option\", \"Confirm the switch\"])\nstep(1, 2)\nsay(\"Click the Light button at the top right of the Appearance window.\")\nsay(\"This immediately switches your Mac to light mode.\")\ntarget(#@0, \"Light\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Light",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Switch to light mode\")\nstep(2, 2)\nsay(\"Done, that switched your Mac to light mode.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

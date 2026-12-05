@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Change scroll bar click behavior\")\nplan([\"Select Jump to the spot that's clicked\"])\nstep(1, 1)\nsay(\"Click Jump to the spot that's clicked below.\")\nsay(\"This changes scroll bar behavior so clicking jumps directly.\")\ntarget(#@0, \"Jump to the spot that’s clicked\")",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Jump to the spot that’s clicked",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Scroll Bar Settings\")\nsay(\"You're all set, scrolling clicks will now jump straight to that spot.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

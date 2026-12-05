@@ -1,0 +1,38 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Open a new tab\")\nplan([\"Click the plus button in the toolbar\", \"Type your website address\"])\nstep(1, 2)\nsay(\"Click the plus button in the top right corner to open a blank tab.\")\nsay(\"You can also press Command and T as a quick shortcut.\")\ntarget(#@0, \"New Tab\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "New Tab",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Open new tab\")\nstep(2, 2)\nsay(\"Type the website address in the search field at the top.\")\ncopy(\"\")\ntarget(#@0, \"smart search field\") then wait_for_user(\"Type your website address and press Return\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "smart search field",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Open a new tab\")\nstep(2, 2)\nsay(\"Click the smart search field at the top to type your website address.\")\ntarget(#@0, \"smart search field\")\ndone()",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "smart search field",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

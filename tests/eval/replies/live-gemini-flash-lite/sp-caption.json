@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Show Table Caption\")\nplan([\"Select the table\", \"Open the Table format tab\", \"Check the Caption option\"])\nstep(1, 3)\nsay(\"First, click your table to make sure it is selected.\")\nsay(\"This brings up the table formatting options on the right.\")\ntarget(#@0, \"Table\")",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Table",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Show a table caption\")\nstep(3, 3)\nsay(\"Click Caption on the right sidebar.\")\nsay(\"This adds a title area below your table.\")\ntarget(#@0, \"Caption\")\ndone()",
+   "refs": [
+    {
+     "kind": "checkbox",
+     "name": "Caption",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

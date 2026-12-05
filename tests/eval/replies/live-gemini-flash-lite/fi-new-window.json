@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Open New Finder Window\")\nplan([\"Click the File menu in the top bar\", \"Select New Finder Window\"])\nstep(1, 2)\nsay(\"Click File in the menu bar at the top.\")\nsay(\"This opens the main menu for Finder actions.\")\ntarget(#@0, \"File\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "File",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"New Finder Window\")\nstep(2, 2)\nsay(\"Click New Finder Window at the top of the menu.\")\ntarget(#@0, \"New Finder Window\")\ndone()",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "New Finder Window",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

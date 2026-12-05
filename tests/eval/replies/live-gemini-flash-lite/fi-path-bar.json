@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Show Finder path bar\")\nplan([\"Open the View menu\", \"Click Show Path Bar\"])\nstep(1, 2)\nsay(\"Click View in the menu bar at the top.\")\nsay(\"This menu contains options for customizing what your Finder window displays.\")\ntarget(#@0, \"View\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "View",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Show Path Bar\")\nstep(2, 2)\nsay(\"Click Show Path Bar in the menu to display folder locations at the bottom.\")\ntarget(#@0, \"Show Path Bar\")\ndone()\nnext([\"Hide path bar\", \"Show status bar\", \"Show sidebar\"])",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "Show Path Bar",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

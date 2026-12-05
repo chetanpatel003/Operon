@@ -1,0 +1,52 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Save to Desktop\")\nplan([\"Choose Desktop as the save location\", \"Type a name for your file\", \"Click Save\"])\nstep(1, 3)\nsay(\"Click the Where dropdown to choose where to save your file.\")\nsay(\"This lets you pick Desktop so you can find it easily.\")\ntarget(#@0, \"Where\")",
+   "refs": [
+    {
+     "kind": "combobox",
+     "name": "Where:",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Save to Desktop\")\nstep(1, 3)\nsay(\"Click Desktop in the dropdown menu.\")\ntarget(#@0, \"Desktop\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "Desktop",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Name your file\")\nstep(2, 3)\nsay(\"Type a name for your file in the box at the top.\")\ntarget(#@0, \"File name\") then wait_for_user(\"Type a name for your file, like Notes\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Save to desktop\")\nstep(3, 3)\nsay(\"Click Save to finish storing your file on the desktop.\")\ntarget(#@0, \"Save\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Save",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Save to Desktop\")\nstep(4, 4)\nsay(\"Done, your file is now safely stored on your desktop.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

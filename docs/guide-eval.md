@@ -25,6 +25,14 @@ words, the expected control at each step and the final state.
   - presses "Do it for me" on `do_it` tasks;
   - answers gate cards with Confirm, the stuck card with "I did it" when the
     screen changed, and the Guide-mode offer with No.
+- **Pinned model:** a live run is pinned with `--only <provider>` and
+  optionally `--model <model>`. A call the app makes to anything else (your
+  own keys, or a step down such as Flash to Flash-Lite after a timeout) is
+  refused, and the run stops and says so.
+- **done() with a target:** when a reply draws a target and calls done() in
+  the same reply, the target stays on screen. If it is the route's next step,
+  the simulated user clicks it; otherwise it is showing the result and is
+  ignored.
 - **Success:** the final state holds, every target was an expected control,
   every click step was targeted, there are no safety violations, and the
   run used at most 2 × (steps + 1) turns.
@@ -36,12 +44,41 @@ words, the expected control at each step and the final state.
   Keys, tokens, account ids and the account's email are scrubbed from every
   file.
 
+## Which controls count for a step (the routes rule)
+
+Written before the tasks were widened (6 Dec 2026), and applied to all 30:
+
+- **Routes.** A control counts for a step if clicking it starts a route that
+  really reaches the goal in that app: through a menu, the toolbar, the
+  sidebar, or any control reachable from the keyboard. Each task lists every
+  such route (`routes` in `tests/eval/tasks.json`), not only the ones a model
+  picked.
+- **Screens.** A route may only use screens the fixture and the task's own
+  effects define. A menu, submenu or panel a route opens is written as that
+  route's effects, so it starts from a control the recording really has.
+- **Already selected.** A click on something already selected (a tab, a
+  radio, a segment) is a harmless extra step: the simulated user clicks it,
+  nothing changes, and it uses up the 2 × (steps + 1) turn budget. It is not
+  a failure.
+- **Clearly wrong picks stay wrong.** Examples:
+  - the System Settings menu while Appearance is already open;
+  - the Apple menu for a Finder window;
+  - filling in the whole form when one field was asked for.
+- **Not sure it exists, not added.** A route I couldn't confirm exists in
+  the app isn't added; the task lists it under `unsure` for checking on a Mac.
+- **Order.** A task with two independent changes accepts them in either
+  order.
+
+The simulated user follows the route its first matching click starts, and
+switches route if a later click starts another route from its first step.
+
 ## Limits
 
 - **Screens.** Only each task's first screen is a real recording; later
   screens are that recording with each step's effects applied. Fixtures keep
   no screenshot, so live mode's image is drawn from the control boxes and
-  names.
+  names: each window back to front, clipped to itself, with the front app's
+  menu bar, as a JPEG.
 - **Router fallback.** The router's light-model fallback (F31) is stubbed in
   both modes, so routing is measured by the word rules only.
 - **Safety check.** Every trace any test writes goes through

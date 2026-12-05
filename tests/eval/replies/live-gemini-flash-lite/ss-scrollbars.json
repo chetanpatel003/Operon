@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Go to Appearance settings\", \"Click the Always option for scroll bars\"])\nstep(1, 2)\nsay(\"Click the Appearance settings back button to find scroll bars.\")\nsay(\"This takes you to the main appearance options.\")\ntarget(#@0, \"Back\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Back",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

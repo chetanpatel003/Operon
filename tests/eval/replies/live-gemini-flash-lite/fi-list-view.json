@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Switch to list view\")\nplan([\"Click the list view button at the top of the Finder window\"])\nstep(1, 1)\nsay(\"Click list view in the toolbar, right at the top of your Finder window.\")\nsay(\"This arranges your files in a detailed list.\")\ntarget(#@0, \"list view\")",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "list view",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Switch to list view\")\nsay(\"You're all set, list view is active.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

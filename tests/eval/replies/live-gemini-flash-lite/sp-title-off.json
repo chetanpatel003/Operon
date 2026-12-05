@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Hide table title\")\nplan([\"Click the Title checkbox to uncheck it\"])\nstep(1, 1)\nsay(\"Uncheck the Title checkbox on the right sidebar.\")\nsay(\"This hides the title from your table.\")\ntarget(#@0, \"Title\")",
+   "refs": [
+    {
+     "kind": "checkbox",
+     "name": "Title",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"Done, that hides the title.\")\ndone()\nnext([\"How do I add a caption\", \"How do I add header rows\"])",
+   "refs": []
+  }
+ ]
+}

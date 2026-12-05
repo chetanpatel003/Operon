@@ -1,0 +1,32 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"New folder\")\nplan([\"Click the File menu\", \"Select New Folder\"])\nstep(1, 2)\nsay(\"Click File in the menu bar at the top.\")\nsay(\"This opens the main menu for creating items.\")\ntarget(#@0, \"File\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "File",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Make a New Folder\")\nstep(2, 2)\nsay(\"Click New Folder in the menu to create it.\")\nsay(\"Next time, Shift-Command-N does this instantly.\")\ntarget(#@0, \"New Folder\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "New Folder",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Create new folder\")\nstep(2, 2)\nsay(\"Click New Folder in the menu to create it.\")\nring(95, 68, 140, 20, \"New Folder\")\ndone()\nnext([\"Rename the folder\", \"Move files into it\"])",
+   "refs": []
+  }
+ ]
+}

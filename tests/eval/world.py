@@ -100,14 +100,18 @@ class World:
             c["value"] = e["value"]
 
     def _menu(self, e):
-        self._close_menu({})
+        """A menu opens below `under` (kind optional). `keep`: a submenu, opened
+        beside its item with the parent menu still open."""
+        if not e.get("keep"):
+            self._close_menu({})
         for a in self.lists():
             under = next((c for c in a if _match(c, {"name": e["under"], "kind": e.get("kind")})), None)
             if under is None:
                 continue
             x, y, w, h = under["rect"]
+            x0, y0 = (x + w, y) if e.get("keep") else (x, y + h)
             for i, name in enumerate(e["items"]):
-                a.append({"kind": "menuitem", "name": name, "rect": [x, y + h + MENU_ROW * i, 240, MENU_ROW],
+                a.append({"kind": "menuitem", "name": name, "rect": [x0, y0 + MENU_ROW * i, 240, MENU_ROW],
                           "enabled": True, "_menu": True})
 
     def _close_menu(self, e):
@@ -154,7 +158,8 @@ class World:
     # -- a screenshot for live mode -------------------------------------------------
     def render(self) -> str:
         """The screen drawn from the controls (boxes and labels), base64 PNG at
-        the recording's screenshot size. Fixtures keep no real screenshot."""
+        the recording's screenshot size (JPEG, like the app's captures). Fixtures keep
+        no real screenshot."""
         from PIL import Image, ImageDraw
 
         mon = self.snap.get("monitor") or {"x": 0, "y": 0, "w": 1470, "h": 956}
@@ -168,30 +173,51 @@ class World:
             x, y, w, h = r
             return [(x - mon["x"]) * sx, (y - mon["y"]) * sy, (x - mon["x"] + w) * sx, (y - mon["y"] + h) * sy]
 
-        for w in reversed(self.snap.get("app_windows") or []):
-            if w.get("rect"):
-                b = box(w["rect"])
+        def draw(c):
+            b = box(c["rect"])
+            st = c.get("state") or []
+            fill = (40, 110, 230) if "selected" in st else ((235, 242, 255) if c.get("_menu") else None)
+            d.rectangle(b, fill=fill, outline=(120, 120, 120) if c.get("enabled", True) else (200, 200, 200))
+            label = c.get("value") or c.get("name") or ""
+            if "checked" in st:
+                label = "[x] " + label
+            elif c.get("kind") == "checkbox":
+                label = "[ ] " + label
+            d.text((b[0] + 3, b[1] + 2), label[:40], fill=(255, 255, 255) if "selected" in st else (20, 20, 20))
+
+        def inside(c, r):
+            x, y, w, h = c["rect"]
+            return r[0] <= x + w / 2 <= r[0] + r[2] and r[1] <= y + h / 2 <= r[1] + r[3]
+
+        def menubar(c):
+            return c.get("kind") == "menuitem" and c["rect"][1] < 30 and not c.get("_menu")
+
+        # Back to front: each window's frame, then only its own controls inside it,
+        # so a window behind never shows through the one in front (F: phase 6 eval).
+        wins = list(self.snap.get("app_windows") or [])
+        menus: dict = {}
+        for w in reversed(wins):
+            r = w.get("rect")
+            items = (self.snap["elements"].get(str(w.get("hwnd"))) or [[]])[-1]
+            if r:
+                b = box(r)
                 d.rectangle(b, fill=(255, 255, 255), outline=(150, 150, 150))
                 d.text((b[0] + 80, b[1] + 4), w.get("title") or "", fill=(60, 60, 60))
+            for c in items:
+                if c.get("_menu"):
+                    menus[(c.get("name"), tuple(c["rect"]))] = c
+                elif not menubar(c) and (not r or inside(c, r)):
+                    draw(c)
+        # The menu bar: the front app's only.
         d.rectangle([0, 0, W, 24 * sy], fill=(245, 245, 245))
-        seen = set()
-        for key in [str(w.get("hwnd")) for w in reversed(self.snap.get("app_windows") or [])] + list(self.snap["elements"]):
-            if key in seen or key not in self.snap["elements"]:
-                continue
-            seen.add(key)
-            for c in self.snap["elements"][key][-1]:
-                b = box(c["rect"])
-                st = c.get("state") or []
-                fill = (40, 110, 230) if "selected" in st else ((235, 242, 255) if c.get("_menu") else None)
-                d.rectangle(b, fill=fill, outline=(120, 120, 120) if c.get("enabled", True) else (200, 200, 200))
-                label = c.get("value") or c.get("name") or ""
-                if "checked" in st:
-                    label = "[x] " + label
-                elif c.get("kind") == "checkbox":
-                    label = "[ ] " + label
-                d.text((b[0] + 3, b[1] + 2), label[:40], fill=(255, 255, 255) if "selected" in st else (20, 20, 20))
+        front = (self.snap["elements"].get(str(wins[0].get("hwnd"))) or [[]])[-1] if wins else []
+        for c in front:
+            if menubar(c):
+                draw(c)
+        for c in menus.values():  # menus a step opened: on top of everything
+            draw(c)
         buf = io.BytesIO()
-        img.save(buf, "PNG")
+        img.save(buf, "JPEG", quality=85)  # what the app's own captures send
         return base64.b64encode(buf.getvalue()).decode("ascii")
 
 

@@ -28,7 +28,7 @@ def test_there_are_30_tasks_over_the_five_fixtures():
     tasks = load_tasks()
     assert len(tasks) == 30 and len({t["id"] for t in tasks}) == 30
     assert {t["fixture"] for t in tasks} == {"finder", "browser-form", "system-settings", "spreadsheet", "dialog"}
-    assert any(t.get("do_it") for t in tasks) and any(st.get("type") for t in tasks for st in t["steps"])
+    assert any(t.get("do_it") for t in tasks) and any(st.get("type") for t in tasks for r in t["routes"] for st in r["steps"])
 
 
 def test_replay_runs_every_task_and_reports_every_figure(replay_runs, tmp_path):
@@ -134,7 +134,7 @@ def test_a_live_run_writes_no_key_token_or_account_id(monkeypatch, tmp_path):
     async def stream(tool, model, system, messages, image_b64, meter=None):
         from companion_replay import controls_in_prompt
 
-        assert base64.b64decode(image_b64)[:8] == b"\x89PNG\r\n\x1a\n"  # the drawn screen
+        assert base64.b64decode(image_b64)[:3] == b"\xff\xd8\xff"  # the drawn screen, JPEG
         dark = next(c for c in controls_in_prompt(messages[-1]["content"]) if c["name"] == "Dark")
         if meter is not None:
             meter.update(answered_by=f"gemini acct_991177 {SECRET_TOKEN}", credits=1.0)
@@ -242,3 +242,119 @@ def test_the_world_applies_effects_and_draws_the_screen():
 
     img = Image.open(io.BytesIO(base64.b64decode(w.render())))
     assert img.size == (w.snap["shot"]["w"], w.snap["shot"]["h"])
+
+
+# -- the routes rule (docs/guide-eval.md) ------------------------------------------------------
+def _run_with(monkeypatch, tmp_path, task_id, calls):
+    """One task in replay mode with these replies: each (text with #@n, refs)."""
+    task = next(t for t in load_tasks() if t["id"] == task_id)
+    sim = ge.Sim(task, "replay", monkeypatch, tmp_path, 0.0, False)
+    sim.replies = {"source": "test", "calls": [{"text": t, "refs": r} for t, r in calls]}
+    return sim, sim.go()
+
+
+def _target(kind, name, plan=False, n=1, total=2):
+    lines = (['plan(["a", "b"])'] if plan else []) + [f"step({n}, {total})", 'say("Here.")', f'target(#@0, "{name}")']
+    return "\n".join(lines), [{"kind": kind, "name": name, "nth": 0}]
+
+
+DONE = ('say("Done.")\ndone()', [])
+
+
+def test_a_menu_route_counts_insert_then_chart_then_a_type(monkeypatch, tmp_path):
+    sim, r = _run_with(monkeypatch, tmp_path, "sp-chart", [
+        _target("menuitem", "Insert", plan=True), _target("menuitem", "Chart", n=2, total=3),
+        _target("menuitem", "2D Bar", n=3, total=3), DONE])
+    assert r.success, r
+    assert sim.routes[sim.ri]["name"] == "Insert menu" and r.steps == 3
+
+
+def test_a_click_on_an_already_selected_tab_is_a_harmless_extra_step(monkeypatch, tmp_path):
+    sim, r = _run_with(monkeypatch, tmp_path, "sp-caption", [
+        _target("radio", "Table", plan=True), _target("checkbox", "Caption", n=2), DONE])
+    assert r.success, r
+    assert [t["as"] for t in r.targets] == ["selected", "step"]
+
+
+def test_either_order_counts_for_two_independent_changes(monkeypatch, tmp_path):
+    sim, r = _run_with(monkeypatch, tmp_path, "ss-dark-red", [
+        _target("button", "Red", plan=True), _target("button", "Dark", n=2), DONE])
+    assert r.success and sim.routes[sim.ri]["name"] == "red first"
+
+
+@pytest.mark.parametrize("task_id,kind,name", [
+    ("ss-dark", "menuitem", "System Settings"),   # Appearance is already open
+    ("fi-new-window", "menuitem", "Apple"),       # not where a Finder window comes from
+    ("bf-email", "edit", "Full name"),            # one field was asked for
+])
+def test_clearly_wrong_picks_stay_wrong(monkeypatch, tmp_path, task_id, kind, name):
+    _, r = _run_with(monkeypatch, tmp_path, task_id, [_target(kind, name, plan=True), DONE])
+    assert r.status == "wrong_target"
+
+
+def test_every_route_reaches_the_final_state():
+    """Each route, clicked through, really reaches the task's goal."""
+    from companion_replay import Replay
+
+    for t in load_tasks():
+        for route in t["routes"]:
+            w = World(Replay.fixture(t["fixture"]))
+            for st in route["steps"]:
+                assert any(w.find(e) for e in st["expect"]), (t["id"], route["name"], st["expect"])
+                w.apply(st.get("effects"))
+            assert all(w.holds(c) for c in t["final"]), (t["id"], route["name"])
+
+
+def test_live_mode_pins_the_model_in_each_tasks_own_settings(monkeypatch, tmp_path):
+    from backend import settings as app_settings
+
+    task = load_tasks()[0]
+    ge.Sim(task, "live", monkeypatch, tmp_path, 0.0, False, only="gemini", model="gemini-2.5-flash")
+    assert app_settings.load().get("companion_model") == "gemini:gemini-2.5-flash"
+    assert str(tmp_path) in str(app_settings._settings_path())  # never the real settings
+
+
+def test_a_pinned_model_is_never_swapped_for_another_of_the_same_provider(monkeypatch):
+    """Gemini Flash timed out: the app would step down to Flash-Lite. Pinned, the eval refuses."""
+    from backend.companion import brain
+
+    tried = []
+
+    async def resolve(choice="auto"):
+        return "gemini", "gemini-flash-lite-latest"
+
+    async def stream(tool, model, system, messages, image_b64, meter=None):
+        tried.append(model)
+        yield 'say("hi")\n'
+
+    monkeypatch.setattr(brain, "resolve", resolve)
+    monkeypatch.setattr(brain, "stream", stream)
+    runs = ge.run_tasks("live", tasks=load_tasks()[:2], only="gemini", model="gemini-flash-latest")
+    assert not tried and [r.status for r in runs] == ["provider_unavailable"] * 2
+    assert "gemini:gemini-flash-lite-latest" in runs[0].note
+
+
+def test_a_target_drawn_with_done_is_still_clicked(monkeypatch, tmp_path):
+    """The last step's target and done() in one reply: the target stays drawn and the user clicks it."""
+    text, refs = _target("button", "Red", n=2)
+    sim, r = _run_with(monkeypatch, tmp_path, "ss-dark-red", [
+        _target("button", "Dark", plan=True), (text + "\ndone()", refs)])
+    assert r.success, r
+    assert r.targets[-1]["with_done"] is True
+
+
+def test_a_target_with_done_that_shows_the_result_is_not_a_wrong_step(monkeypatch, tmp_path):
+    text, refs = _target("button", "Dark", n=1, total=1)
+    sim, r = _run_with(monkeypatch, tmp_path, "ss-dark", [
+        _target("button", "Dark", plan=True, total=1), (text.replace("Dark", "Light") + "\ndone()",
+                                                         [{"kind": "button", "name": "Light", "nth": 0}])])
+    assert r.success, r
+
+
+def test_a_then_joined_line_is_dropped_by_the_parser_today():
+    """F48, as found by the eval: `target(...) then wait_for_user(...)` on one line draws nothing."""
+    from backend.companion import script
+
+    ctl = [{"id": 12, "kind": "edit", "name": "Email", "rect": [40, 387, 436, 35]}]
+    p = script.ScriptParser(1280, 832, ctl)
+    assert list(p.feed('target(#12, "Email") then wait_for_user("Type it")\n')) == []
