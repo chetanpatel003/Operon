@@ -94,6 +94,7 @@ class Guide:
         self.handed_step: int | None = None
         self.offered_guide_only = False
         self.guide_only = False
+        self.ours_dialogs: frozenset = frozenset()  # dialogs our last action opened (sensitive.py)
 
     # -- on the task record --------------------------------------------------
     @property
@@ -730,7 +731,9 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         # anything else; unconfirmed, the turn stops and asks.
         if not await agent_loop.do_it_for_me(turn, HOST):
             return
-    elif inp.continue_guide and STATE.guide is not None and STATE.guide.handed_step is not None:
+    elif inp.continue_guide and STATE.guide is not None:
+        STATE.guide.ours_dialogs = frozenset()  # the user did that step, not us
+    if not inp.do_it and inp.continue_guide and STATE.guide is not None and STATE.guide.handed_step is not None:
         # Phase 5 (d): a step handed to the user. Their click off the ringed
         # control means the hand-off failed: ask. On it (or Done): carry on.
         if agent_loop.handoff_failed(turn.clicked):
@@ -1059,6 +1062,14 @@ class CompanionHost:
             return platform.get().focused()
         except Exception:
             return None
+
+    def secure_at(self, x: float, y: float) -> bool:
+        """Phase 5 (e): the field at a point is a secure (password) field. When
+        it can't be read, False: the OS layer refuses secure fields again."""
+        try:
+            return bool((platform.get().element_at(x, y, full=True) or {}).get("password"))
+        except Exception:
+            return False
 
     def look(self, prep):
         """One look at the screen for escalation's check (phase 5): the

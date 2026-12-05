@@ -375,6 +375,10 @@ def _keep_undo(turn, kind: str, args: dict, what: str, action: Action) -> None:
 async def run(turn, host, action: Action, tier: str) -> Result:
     """Run one action the gate passed. A reversible action with an undo
     (copy, set_value) first reads what's there, and keeps it to restore."""
+    if action.kind == "set_value" and await _secure(host, action):
+        # Phase 5 (e): Oculiz never types into a secure field.
+        turn.tr.step("set_value", {} if action.undoing else action.args, "refused:secure_field", tier=tier)
+        return Result("refused", {"reason": "secure_field"})
     if action.undoing:
         return await _run_undo(turn, host, action, tier)
     if action.kind in ("click", "set_value") and (action.way in ("press", "keyboard")
@@ -431,6 +435,15 @@ async def run(turn, host, action: Action, tier: str) -> Result:
     else:
         raise ValueError(action.kind)
     return res
+
+
+async def _secure(host, action: Action) -> bool:
+    if (action.control or {}).get("password"):
+        return True
+    a, probe = action.args, getattr(host, "secure_at", None)
+    if probe is None or "x" not in a or "y" not in a:
+        return False
+    return bool(await asyncio.to_thread(probe, a["x"], a["y"]))
 
 
 async def _run_undo(turn, host, action: Action, tier: str) -> Result:
@@ -504,8 +517,11 @@ async def _by_way(turn, host, action: Action) -> Result:
         else:
             await asyncio.to_thread(host.perform, c, "focus")
         await asyncio.sleep(0.05)
-        if not _is_target(await asyncio.to_thread(host.focused), c):
+        f = await asyncio.to_thread(host.focused)
+        if not _is_target(f, c):
             return Result("not_attempted", {"reason": "focus", "path": "socket"})  # fix 1: nothing is sent
+        if action.kind == "set_value" and (f or {}).get("password"):
+            return Result("not_attempted", {"reason": "secure_field"})  # (e) never type into a secure field
         if action.kind == "click":
             key = "space" if c.get("kind") in SPACE_KINDS else "return"
             ok = await asyncio.to_thread(host.input, "key", key=key)

@@ -28,7 +28,7 @@ CHECK_WITHIN_S = 1.5
 POLL_AT = (0.2, 0.5, 1.0, 1.5)  # seconds after the action
 # Focus landing on the target is the click's result only for a field (clicking
 # a box to type in it); a button or radio that got focus wasn't pressed.
-FOCUS_KINDS = ("edit", "combo", "search", "text")
+FOCUS_KINDS = ("edit", "combobox")
 
 
 @dataclass
@@ -46,9 +46,10 @@ class Look:
 @dataclass
 class Check:
     result: str          # done, failed or unsure
-    reason: str          # a code: window, sheet, state, value, focus, no_change, other_change, target_gone,
+    reason: str          # a code: window, sheet, dialog_closed, state, value, focus, no_change, other_change, target_gone,
                          # disabled, alert, unreadable
     ms: int = 0
+    after: Look | None = None  # the last look (what our action opened, for sensitive.py)
 
 
 def _sig(c: dict) -> tuple:
@@ -83,6 +84,9 @@ def judge(before: Look, after: Look, fp: dict | None, kind: str, value: str | No
     if any(c.get("dialog") in ("sheet", "dialog", "popover") for c in new):
         return Check(DONE, "sheet")
     hb, ha = _hit(fp, before.controls), _hit(fp, after.controls)
+    if hb is not None and hb.get("dialog") in ("sheet", "dialog", "popover") and ha is None \
+            and not any(c.get("dialog") == hb.get("dialog") for c in after.controls):
+        return Check(DONE, "dialog_closed")  # a button in a sheet closed it: our action's result
     if kind in ("set_value", "type") and value is not None and value_now is not None and value_now == value:
         return Check(DONE, "value")
     if ha is not None and hb is not None and (
@@ -125,6 +129,7 @@ async def check(look, before: Look, fp: dict | None, kind: str, value: str | Non
             except Exception:
                 now = None
         last = judge(before, after, fp, kind, value, now)
+        last.after = after
         if last.result == DONE:
             break
     last.ms = round((clock() - t0) * 1000)
@@ -163,6 +168,7 @@ class Outcome:
     attempts: list[Attempt] = field(default_factory=list)
     hit: dict | None = None   # the control last found
     tier: str = ""
+    ours: frozenset = frozenset()  # done: the dialogs our action opened (sensitive.dialogs_of)
 
 
 def _not_sent(res) -> bool:
@@ -171,14 +177,18 @@ def _not_sent(res) -> bool:
 
 async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: str | None = None,
                    user_asked: bool = True, source: str = "", profile: str = "guide",
-                   clock=time.monotonic) -> Outcome:
+                   ours: frozenset = frozenset(), clock=time.monotonic) -> Outcome:
     """Do one step (a click or a typed value) and make sure it took effect.
     Before each way: a fresh look, find() by fingerprint, and the gate (act).
     After each way that ran: check(). Only a failed check moves on to the
     next way; unsure goes to the user. An irreversible action is never tried
     again once a way actually ran (fix 2); a way refused before acting (not
-    attempted) was nothing, so moving on from it is not a retry."""
+    attempted) was nothing, so moving on from it is not a retry. A screen
+    sensitive.py names (sign-in, codes, payment, CAPTCHA, an unexpected
+    dialog) goes straight to the user: result "sensitive", nothing run.
+    `ours`: what our last action opened (not unexpected)."""
     from . import act as act_mod
+    from . import sensitive
 
     tr = turn.tr
     t0 = clock()
@@ -205,6 +215,12 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
         found = hit is not None and score >= fingerprint.THRESHOLD
         tr.step("find", {"score": score, "threshold": fingerprint.THRESHOLD}, "found" if found else "not_found",
                 control=hit if found else None)
+        s = sensitive.classify(before.controls, hit if found else None, ours) if before.ok else None
+        if s is not None:
+            st = tr.step("sensitive", {}, s.kind)
+            st["why"] = s.why
+            out.result, out.reason, out.status, out.hit = "sensitive", s.kind, "sensitive", hit if found else None
+            return out
         if not found:
             if not out.attempts:
                 return Outcome("not_found", "not_found", "not_found")
@@ -247,6 +263,12 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
         _attempt(Attempt(way, c.result, c.reason, round((clock() - t1) * 1000)))
         if c.result == DONE:
             out.result, out.reason, out.status = DONE, c.reason, "ok"
+            out.ours = sensitive.dialogs_of(c.after.controls) if c.after is not None else frozenset()
+            return out
+        if c.result == UNSURE and c.reason == "alert":
+            st = tr.step("sensitive", {}, "dialog")
+            st["why"] = "alert"
+            out.result, out.reason, out.status = "sensitive", "dialog", "sensitive"  # never retried
             return out
         if c.result == UNSURE:
             out.result, out.reason, out.status = UNSURE, c.reason, "unsure"

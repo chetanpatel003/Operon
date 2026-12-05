@@ -242,7 +242,20 @@ async def do_it_for_me(turn: Turn, host) -> bool:
     # Phase 5: each way finds the control again on a fresh snapshot (C2: every
     # find records its score), goes through the gate (an irreversible control
     # still asks first: row 3, F19), runs, and is checked (escalate.py).
-    out = await escalate.run_step(turn, host, g.target_fp, "click", label=label, user_asked=True, profile="guide")
+    out = await escalate.run_step(turn, host, g.target_fp, "click", label=label, user_asked=True, profile="guide",
+                                  ours=g.ours_dialogs)
+    g.ours_dialogs = out.ours  # what this action opened: the next step's dialog is ours, not unexpected
+    if out.result == "sensitive":
+        # (e) sign-in, codes, payment, CAPTCHA, an unexpected dialog: straight to the user.
+        from . import sensitive
+
+        handed_over(g, out.reason)
+        turn.tinfo["outcome"] = "unconfirmed"
+        turn.emit({"type": "input_unsure", "status": "sensitive", "handoff": "user", "kind": out.reason,
+                   "resume_auto": bool(g.skill and g.skill_auto)})
+        turn.guiding_after = True
+        await _say(turn, host, sensitive.LINES.get(out.reason, sensitive.LINES["dialog"]))
+        return False
     if out.result == "not_found":
         tr.step("click", {}, "refused:not_found", tier=tier)
         handed_over(g, "not_found")
