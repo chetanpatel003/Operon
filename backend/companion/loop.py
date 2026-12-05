@@ -79,6 +79,7 @@ class Turn:
     task: Any = None          # tasks.TaskRecord this turn belongs to (phase 3), or None
     profile: str = ""         # the profile (or shortcut) acting this turn: act() allows only its tools (F16)
     one_action: bool = False  # F16: "copy that address": Guide looks and acts once, no walkthrough
+    routed_guide: bool = False  # the router chose Guide by its words ("reply to Priya", F16)
 
 
 @dataclass
@@ -241,8 +242,13 @@ async def do_it_for_me(turn: Turn, host) -> bool:
         await _say(turn, host, NOT_SNAPPED)
         return False
     x, y, w, h = hit["rect"]  # screen coordinates, from this fresh snapshot
+    # The user pressed "Do it for me" on this step: user-asked, but an irreversible
+    # control still asks first (the gate's row 3, F19: the fresh control's role).
     res = await act_mod.act(turn, host, act_mod.Action("click", {"x": round(x + w / 2), "y": round(y + h / 2)},
-                                                       label=label), profile="guide")
+                                                       label=label, control=hit, user_asked=True), profile="guide")
+    if res.status == "asked":
+        turn.guiding_after = True  # the step stays; the confirm card is on screen
+        return False
     if res.ok:
         clicked: dict = {"on_target": True}
         if all(k in target for k in ("x", "y", "w", "h")):
@@ -297,7 +303,8 @@ async def advance_skill(turn: Turn, host):
                 x, y, w, h = sg.target["screen"]
                 await act_mod.act(turn, host, act_mod.Action(
                     "set_value", {"x": x + w / 2, "y": y + h / 2, "value": cur.get("value", "")},
-                    label=cur["target"].get("name", "")), profile="guide")
+                    label=cur["target"].get("name", ""), control=dict(cur["target"]), user_asked=True, source="screen"),
+                    profile="guide")
             sg.skill_i += 1
             sg.skill_misses = 0
     step = sg.skill["steps"][sg.skill_i] if sg is not None and sg.skill_i < len(sg.skill["steps"]) else None
@@ -376,7 +383,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     if tool == "oculiz_ai":
         from .. import ai_models
 
-        guiding = continue_guide or st.guide is not None or intent.wants_guide(user_text)
+        guiding = continue_guide or st.guide is not None or (turn.routed_guide or intent.wants_guide(user_text))
         if not ai_models.is_model(model):
             # Auto: a strong screen reader for guidance, a quick one for questions, text models otherwise.
             await asyncio.to_thread(ai_models.refresh_status)
@@ -414,7 +421,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     tr.set_path("present" if present else "skill" if sg is not None else "guide_continue" if continue_guide
                 else "guide_aside" if aside else "query" if shot is None
                 else "screen_action" if turn.one_action
-                else "guide" if intent.wants_guide(user_text) else "look")
+                else "guide" if (turn.routed_guide or intent.wants_guide(user_text)) else "look")
     tr.set_model(tool, model)
 
     # The prompt, through the one context builder (K1): five sections,
@@ -425,7 +432,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         prof = prof.with_instructions(prompt.SYSTEM_PRESENT)
     hints = []
     if (shot is not None and not present and not continue_guide and st.guide is None
-            and turn.skill_script is None and intent.wants_guide(user_text)):
+            and turn.skill_script is None and (turn.routed_guide or intent.wants_guide(user_text))):
         hints.append(prompt.GUIDE_HINT)
     if tool == "oculiz_ai" and st.choice.get(mode, "auto") == "auto":
         hints.append(prompt.ROUTE_HINT)

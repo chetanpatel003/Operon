@@ -11,9 +11,10 @@ Each action gets a permission tier tag:
     reversible    changes something the user can undo
     irreversible  send, submit, pay, delete: can't be taken back
 
-In phase 1 the tiers are tags only: every action passes, and the trace
-records its tier. The trust gate (phase 4) is where a tier will confirm or
-block; `gate()` is its place.
+Every action goes through the trust gate (gate.py) first: refused, passed
+or asked, by one table in code. The trace records the tier and the gate's
+row. Asking happens on the overlay (a confirm card); nothing runs until the
+user says yes.
 
 A click is never done by the backend and never repeated automatically. act()
 asks the Rust shell for it over the shell socket (T2, platform/shell.py),
@@ -60,17 +61,14 @@ KINDS = tuple(k for k in TOOLS if k != "look")  # the actions act() runs
 # How long a click waits for the overlay's report before the turn stops and asks.
 INPUT_TIMEOUT_S = 10.0
 
-# A control whose name says it sends, submits, pays or deletes.
-_IRREVERSIBLE = re.compile(
-    r"\b(send|submit|pay|purchase|buy|order|place order|checkout|check out|delete|remove|erase|discard|"
-    r"don'?t save|empty trash|confirm|transfer|post|publish|sign|unsubscribe|cancel subscription)\b", re.I)
-
-
 @dataclass
 class Action:
     kind: str                      # one of KINDS
     args: dict = field(default_factory=dict)
     label: str = ""                # the control's name, for a click or set_value (never logged as text)
+    control: dict | None = None    # the control acted on (kind, name, role, app), for F19's tier
+    user_asked: bool = False       # the user asked for exactly this (Do it for me, a skill step, a shortcut)
+    source: str = ""               # where the target came from when known: a skill step's is "screen" (F36)
 
 
 @dataclass
@@ -83,17 +81,50 @@ class Result:
         return self.status == "ok"
 
 
-def tier_of(action: Action) -> str:
+def tier_of(action: Action, scope=None) -> str:
+    """The action's tier. A click or set_value is irreversible by the
+    control's role and the task's scope first; its label is one more signal
+    (F19, gate.control_tier)."""
+    from . import gate
+
     if action.kind not in TOOLS:
         raise ValueError(f"not an action: {action.kind}")
     if action.kind in ("click", "set_value"):
-        return IRREVERSIBLE if _IRREVERSIBLE.search(action.label or "") else REVERSIBLE
+        return gate.control_tier(action.kind, action.control, action.label, scope)
     return TOOLS[action.kind].tier
 
 
-def gate(action: Action, tier: str) -> bool:
-    """The trust gate's place (phase 4). Phase 1: every action passes."""
-    return True
+def _screen_texts(turn) -> list[str]:
+    """What's on screen this turn, as text: control names and window titles."""
+    out = [str(c.get("name") or "") for c in (getattr(turn, "controls", None) or []) if c.get("name")]
+    sg = getattr(turn, "sg", None)  # a replayed skill: its steps' names were read off the screen (F36)
+    for st in ((getattr(sg, "skill", None) or {}).get("steps") or []) if sg is not None else []:
+        out += [str((st.get("target") or {}).get("name") or ""), str((st.get("window") or {}).get("title") or "")]
+    prep = getattr(turn, "prep", None)
+    for w in (getattr(prep, "window", None), getattr(prep, "under", None)):
+        if isinstance(w, dict) and w.get("title"):
+            out.append(str(w["title"]))
+    return out
+
+
+async def check(turn, action: Action, who: str):
+    """The gate's decision for one action (gate.py), and its tier."""
+    from . import gate, profiles
+    from . import scope as scope_mod
+
+    tools = profiles.tools_of(who)
+    rec = getattr(turn, "task", None)
+    if action.kind not in tools or TOOLS[action.kind].tier == READ_ONLY:
+        tier = tier_of(action)
+        return gate.decide(action.kind, action.args, tier=tier, tools=tools, scope=None), tier
+    sc = await scope_mod.ready(rec) if rec is not None else None
+    tier = tier_of(action, sc)
+    app = str((action.control or {}).get("app") or getattr(rec, "app", "") or "")
+    d = gate.decide(action.kind, action.args, tier=tier, tools=tools, scope=sc or scope_mod.Scope(), app=app,
+                    label=action.label or str((action.control or {}).get("name") or ""),
+                    entries=rec.entries if rec is not None else (), screen_texts=_screen_texts(turn),
+                    user_asked=action.user_asked, source=action.source)
+    return d, tier
 
 
 class Inputs:
@@ -140,17 +171,35 @@ async def act(turn, host, action: Action, profile: str | None = None) -> Result:
     """Run one action for `profile` (the profile or shortcut acting). Records
     it in the trace with its tier. A tool not in that profile's list is
     refused (F16): traced, and the user told in one line."""
-    from . import profiles
-
-    tier = tier_of(action)
     who = profile or getattr(turn, "profile", "") or ""
-    if action.kind not in profiles.tools_of(who):
-        turn.tr.step(action.kind, action.args, "refused:not_in_profile", tier=tier)
+    decision, tier = await check(turn, action, who)
+    if decision.verdict == "refuse":
+        s = turn.tr.step(action.kind, action.args, "refused:not_in_profile", tier=tier)
+        s["gate"] = {"row": decision.row, "verdict": decision.verdict}
         turn.emit({"type": "notice", "message": NOT_IN_LOOK if who == "look" else NOT_HERE})
         return Result("refused", {"profile": who})
-    if not gate(action, tier):  # never in phase 1
-        turn.tr.step(action.kind, action.args, "blocked", tier=tier)
-        return Result("blocked")
+    if decision.asks:
+        return await ask(turn, action, decision, tier)
+    res = await run(turn, host, action, tier)
+    s = turn.tr.rec["steps"][-1] if turn.tr.rec.get("steps") else None
+    if s is not None and s.get("cmd") == action.kind:
+        s["gate"] = {"row": decision.row, "verdict": decision.verdict}
+    return res
+
+
+async def ask(turn, action: Action, decision, tier: str) -> Result:
+    """The gate asks: a confirm card on the overlay (summary, source).
+    Nothing runs here."""
+    cid = uuid.uuid4().hex[:12]
+    turn.emit({"type": "confirm", "id": cid, "summary": decision.summary, "source": decision.source,
+               "note": decision.note})
+    s = turn.tr.step(action.kind, action.args, f"asked:{decision.row}", tier=tier)
+    s["gate"] = {"row": decision.row, "verdict": decision.verdict, "source": decision.source or None}
+    return Result("asked", {"row": decision.row, "source": decision.source, "id": cid})
+
+
+async def run(turn, host, action: Action, tier: str) -> Result:
+    """Run one action the gate passed."""
     if action.kind == "copy":
         ok = await asyncio.to_thread(host.set_clipboard, action.args["text"])
         turn.emit({"type": "notice", "message": "Copied to your clipboard" if ok else "Couldn't copy that"})

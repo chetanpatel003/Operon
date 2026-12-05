@@ -275,6 +275,30 @@ def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict
                 queue.append((c, depth + 1, path + [f"n:{i}"]))
 
 
+def mark_roles(items: list[dict], default_rect, cancel_rect) -> None:
+    """F19: a dialog's default button (Return presses it) is role "default",
+    its cancel button (Esc) "cancel", whatever their labels say or don't.
+    Matched by rectangle; changes the items in place."""
+    for it in items:
+        if it.get("kind") != "button":
+            continue
+        if default_rect and it["rect"] == list(default_rect):
+            it["role"] = "default"
+        elif cancel_rect and it["rect"] == list(cancel_rect):
+            it["role"] = "cancel"
+
+
+def _mark_dialog_buttons(w, out: list[dict]) -> None:
+    """The window's (and its sheets') AXDefaultButton and AXCancelButton."""
+    roots = [w] + [c for c in (_attr(w, "AXChildren") or []) if _attr(c, "AXRole") == "AXSheet"]
+    for r in roots:
+        d, c = _attr(r, "AXDefaultButton"), _attr(r, "AXCancelButton")
+        dr = (_read(d) or {}).get("rect") if d is not None else None
+        cr = (_read(c) or {}).get("rect") if c is not None else None
+        if dr or cr:
+            mark_roles(out, dr, cr)
+
+
 def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]:
     pid = win.get("pid") or macos.WINDOW_PID.get(win.get("hwnd") or 0)
     if not pid or pid in (os.getpid(), os.getppid()):
@@ -293,6 +317,7 @@ def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]
     w = _window_for(app, win.get("rect"))
     if w is not None:
         _walk([w], bounds, budget * 0.85, keep_unnamed, out)
+        _mark_dialog_buttons(w, out)
     # The menu bar (File, Edit, View…) belongs to the app, not the window.
     bar = _attr(app, "AXMenuBar")
     if bar is not None:

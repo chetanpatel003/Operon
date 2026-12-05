@@ -37,7 +37,7 @@ from urllib.parse import unquote, urlsplit
 from .tasks import Scope, ScopeRule
 
 # The kinds of action a scope can allow.
-ACTIONS = ("open", "copy", "click", "type", "send", "move", "delete", "pay", "submit")
+ACTIONS = ("open", "copy", "click", "type", "send", "move", "delete", "pay", "submit", "handoff")
 MAX_RULES = 6
 ON_MAX = 120
 MAX_TOKENS = 160
@@ -65,8 +65,11 @@ _FOLDER = re.compile(r"\b(?:clean(?:\s*up)?|tidy(?:\s*up)?|organi[sz]e|sort(?: o
 _PATH = re.compile(r"\b(?:delete|remove|move|clean(?:\s*up)?)\b.*?\b(?:in|from)\s+((?:~|/)[^\s,;]*)", re.I)
 _DOMAIN = r"((?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?)"
 _OPEN = re.compile(r"\b(?:open|go to|visit|navigate to|load)\s+" + _DOMAIN, re.I)
+_OPEN_VERB = re.compile(r"\b(?:open(?:ing)?|go(?:ing)? to|visit(?:ing)?|navigat(?:e|ing) to)\b", re.I)
 _PAY = re.compile(r"\b(?:pay|buy|order|purchase)\b.*?\b(?:on|from|at)\s+" + _DOMAIN, re.I)
-_COPY = re.compile(r"^\W*(?:(?:please|can you|could you)\s+)*copy\b", re.I)
+_COPY = re.compile(r"\bcopy\b", re.I)
+_BACKGROUND = re.compile(r"\b(?:in the background|background (?:job|task)|research|dig into|look into|"
+                         r"find out (?:about|more)|write (?:me )?a report)\b", re.I)
 _WALK = re.compile(r"\b(?:walk me through|guide me|show me how|how (?:do|can|should) i|help me)\b", re.I)
 _FOLDERS = {"downloads": "~/Downloads", "desktop": "~/Desktop", "documents": "~/Documents", "trash": "~/.Trash"}
 
@@ -94,10 +97,23 @@ def from_rules(goal: str) -> tuple[ScopeRule, ...] | None:
     m = _OPEN.search(g)
     if m and not _PAY.search(g):
         out.append(ScopeRule("open", domain_of(m.group(1))))
+    elif _OPEN_VERB.search(g):
+        # "walk me through opening the YouTube website": a site Oculiz knows by name.
+        from . import sites
+
+        low = g.lower()
+        for key in (*sites.SITES, *sites.ALIASES):
+            if re.search(rf"\b{re.escape(key)}\b", low):
+                url = sites.SITES[sites.ALIASES.get(key, key)][1]
+                rule = ScopeRule("open", domain_of(url))
+                if rule not in out:
+                    out.append(rule)
     if _COPY.search(g):
         out.append(ScopeRule("copy", ""))
     if _WALK.search(g):
         out += [ScopeRule("click", ""), ScopeRule("type", "")]
+    if _BACKGROUND.search(g):
+        out.append(ScopeRule("handoff", ""))
     return tuple(out) if out else None
 
 
@@ -295,7 +311,7 @@ def covers(scope: Scope, action: str, target: str, app: str = "") -> bool:
         elif action in ("move", "delete"):
             if within(target, folder_of(on)):
                 return True
-        elif action == "copy":
+        elif action in ("copy", "handoff"):
             return True
         else:  # click, type, submit: in an app
             where = (on or app or "").strip().lower()

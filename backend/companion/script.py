@@ -299,7 +299,8 @@ def build(name: str, args: list, kwargs: dict, canvas: Canvas) -> Command | None
             return Command("copy", {"text": text}) if text.strip() else None
         if name == "open_url":
             url = _text(values["url"], 2000)
-            return Command("open_url", {"url": url}) if re.match(r"^https?://", url, re.I) else None
+            # A web page, or a mailto: draft (it opens the mail app; never sends). The gate checks both.
+            return Command("open_url", {"url": url}) if re.match(r"^(?:https?://|mailto:)", url, re.I) else None
         if name == "title":
             t = _text(values["text"], 80)
             return Command("title", {"text": t}) if t else None

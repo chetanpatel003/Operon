@@ -205,3 +205,14 @@ def action_on_screen(text: str) -> str:
     if not m or action_in_words(text):
         return ""
     return m.group(1).lower() if _ON_SCREEN_THING.search(text or "") else ""
+
+
+# F16: sending something to someone ("reply to Priya", "email Sam the report"): an
+# action on the screen, so Guide (which looks and may act, through the gate), not Look.
+_SEND = re.compile(r"^\W*(?:(?:ok(?:ay)?|so|now|please|oculiz)\W+)*(?:(?:can|could|would|will) you\s+)?(?:please\s+)?"
+                   r"(?:help me\s+)?(?:reply to|respond to|write back to|e-?mail|send (?:an? )?(?:e-?mail|message|reply) to|"
+                   r"forward (?:this|it|that) to|message)\s+\S", re.I)
+
+
+def wants_send(text: str) -> bool:
+    return bool(_SEND.search(text or ""))

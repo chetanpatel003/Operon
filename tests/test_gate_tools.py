@@ -62,6 +62,8 @@ def R(**kw):
     ('copy "abc-123"', "query", False, "words:action_in_words"),
     ("open https://example.com/docs", "query", False, "words:action_in_words"),
     ("walk me through making a new folder", "guide", True, "words:wants_guide"),
+    ("reply to Priya", "guide", True, "words:wants_send"),
+    ("email Sam the report", "guide", True, "words:wants_send"),
     ("what does this button do", "look", True, ""),
 ])
 def test_each_request_goes_to_a_profile_that_can_do_it(text, profile, capture, rule):

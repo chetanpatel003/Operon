@@ -60,6 +60,7 @@ CAPTURE: list[tuple[str, Test]] = [
     ("skill", lambda r: r.skill_start or r.skill),
     ("guide_active", lambda r: r.guide_active),
     ("words:action_on_screen", lambda r: bool(intent.action_on_screen(r.text))),  # F16: "copy that address"
+    ("words:wants_send", lambda r: intent.wants_send(r.text)),  # F16: "reply to Priya" acts on the screen
     ("words:needs_screen", lambda r: intent.needs_screen(r.text)),
     ("follow_up", lambda r: r.has_history and r.since_look_s < LOOK_FOLLOW_UP_S),
 ]
@@ -75,6 +76,8 @@ GUIDE_RULES: list[tuple[str, Test]] = [
     ("guide_active", lambda r: r.guide_active),
     # F16: one action on something on screen: Guide looks and acts, once (profiles.GUIDE_ONE_ACTION).
     ("words:action_on_screen", lambda r: not r.present and bool(intent.action_on_screen(r.text))),
+    # F16: "reply to Priya": a task that acts (Look is read-only): Guide walks it, through the gate.
+    ("words:wants_send", lambda r: not r.present and intent.wants_send(r.text)),
     ("words:wants_guide", lambda r: intent.wants_guide(r.text)),
 ]
 GUIDE_NEVER: list[tuple[str, Test]] = [
