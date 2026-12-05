@@ -409,6 +409,70 @@ mod tests {
         assert_eq!(ev["mods"], json!(["shift", "cmd"]));
     }
 
+    /// T2 on Windows: the pipe Windows really made (read back from a client
+    /// handle) is owned by the current user, and its protected DACL has one
+    /// entry, which allows the current user and no one else.
+    #[cfg(windows)]
+    #[test]
+    fn the_pipe_grants_access_only_to_the_current_user() {
+        use std::ffi::c_void;
+        type H = *mut c_void;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn CreateFileW(name: *const u16, access: u32, share: u32, sa: *mut c_void, disposition: u32, flags: u32,
+                           template: H) -> H;
+            fn CloseHandle(h: H) -> i32;
+            fn LocalFree(p: *mut c_void) -> *mut c_void;
+        }
+        #[link(name = "advapi32")]
+        extern "system" {
+            fn GetSecurityInfo(h: H, object_type: u32, info: u32, owner: *mut *mut c_void, group: *mut *mut c_void,
+                               dacl: *mut *mut c_void, sacl: *mut *mut c_void, sd: *mut *mut c_void) -> u32;
+            fn GetSecurityDescriptorControl(sd: *mut c_void, control: *mut u16, revision: *mut u32) -> i32;
+            fn GetAclInformation(acl: *mut c_void, info: *mut c_void, len: u32, class: u32) -> i32;
+            fn GetAce(acl: *mut c_void, index: u32, ace: *mut *mut c_void) -> i32;
+            fn EqualSid(a: *mut c_void, b: *mut c_void) -> i32;
+            fn ConvertStringSidToSidW(s: *const u16, sid: *mut *mut c_void) -> i32;
+        }
+        const OPEN_EXISTING: u32 = 3;
+        const ACCESS: u32 = 0x8000_0000 | 0x4000_0000 | 0x0002_0000; // read, write, READ_CONTROL
+        const SE_KERNEL_OBJECT: u32 = 6;
+        const OWNER_AND_DACL: u32 = 0x1 | 0x4;
+        const SE_DACL_PROTECTED: u16 = 0x1000;
+        const ACL_SIZE_INFORMATION: u32 = 2;
+        const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+
+        let name = format!(r"\\.\pipe\oculiz-test-{}", std::process::id());
+        let sddl = listen(name.clone(), "right-token".into(), no_op).expect("pipe");
+        let sid_text = pipe::user_sid().expect("user SID");
+        assert_eq!(sddl, pipe::sddl_for(&sid_text));
+        unsafe {
+            let mut me: *mut c_void = std::ptr::null_mut();
+            assert!(ConvertStringSidToSidW(pipe::wide(&sid_text).as_ptr(), &mut me) != 0);
+            let h = CreateFileW(pipe::wide(&name).as_ptr(), ACCESS, 0, std::ptr::null_mut(), OPEN_EXISTING, 0,
+                                std::ptr::null_mut());
+            assert!(h as isize != -1, "couldn't open the pipe as its own user");
+            let (mut owner, mut dacl, mut sd) = (std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
+            assert_eq!(GetSecurityInfo(h, SE_KERNEL_OBJECT, OWNER_AND_DACL, &mut owner, std::ptr::null_mut(),
+                                       &mut dacl, std::ptr::null_mut(), &mut sd), 0);
+            assert!(EqualSid(owner, me) != 0, "the pipe's owner isn't the current user");
+            let (mut control, mut rev) = (0u16, 0u32);
+            assert!(GetSecurityDescriptorControl(sd, &mut control, &mut rev) != 0);
+            assert!(control & SE_DACL_PROTECTED != 0, "the DACL inherits entries");
+            let mut size = [0u32; 3]; // ACL_SIZE_INFORMATION: AceCount, AclBytesInUse, AclBytesFree
+            assert!(GetAclInformation(dacl, size.as_mut_ptr() as *mut c_void, 12, ACL_SIZE_INFORMATION) != 0);
+            assert_eq!(size[0], 1, "the DACL must hold exactly one entry");
+            let mut ace: *mut c_void = std::ptr::null_mut();
+            assert!(GetAce(dacl, 0, &mut ace) != 0);
+            assert_eq!(*(ace as *const u8), ACCESS_ALLOWED_ACE_TYPE);
+            // ACCESS_ALLOWED_ACE: header (4 bytes), mask (4 bytes), then the SID.
+            assert!(EqualSid((ace as *mut u8).add(8) as *mut c_void, me) != 0, "the entry is for someone else");
+            LocalFree(sd);
+            LocalFree(me);
+            CloseHandle(h);
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_socket_is_user_only_and_refuses_a_wrong_token() {
