@@ -14,7 +14,7 @@ import threading
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.companion import act, loop, session
+from backend.companion import act, loop, platform, session
 from companion_replay import Replay, controls_in_prompt
 
 
@@ -25,11 +25,25 @@ def replay(monkeypatch, tmp_path):
 
 class Overlay:
     """Stands in for the overlay: answers each "input" event the way the
-    test says (ok, failed, something unknown, or never), and counts them."""
+    test says (ok, failed, something unknown, or never), and counts them.
+    A click it reports ok lands: the control under it gets keyboard focus
+    (what escalation's check sees, phase 5)."""
 
     def __init__(self, monkeypatch, answer):
         self.answer, self.asked = answer, []
         real_open = act.INPUTS.open
+        real_by_overlay = act._click_by_overlay
+
+        async def by_overlay(turn, action):
+            res = await real_by_overlay(turn, action)
+            src = getattr(platform.get(), "src", None)
+            if res.ok and src is not None and hasattr(src, "snap"):
+                from backend.companion.platform.recorded import _smallest_at
+
+                src.snap["focused"] = _smallest_at(src.snap, action.args["x"], action.args["y"])
+            return res
+
+        monkeypatch.setattr(act, "_click_by_overlay", by_overlay)
 
         def open_():
             iid, fut = real_open()
@@ -316,6 +330,7 @@ def test_a_step_repeated_twice_is_handed_to_the_user_no_third_click(replay, monk
 
     once = replay.run(snap, None, _same_step, continue_guide=True, do_it=True)  # click 1 -> step 1 again
     assert once.first("target") and not once.of("wait_user")
+    snap.pop("focused", None)  # focus moved away meanwhile, so the second click shows too
     twice = replay.run(snap, None, _same_step, continue_guide=True, do_it=True)  # click 2 -> step 1 again
     assert len(overlay.asked) == 2
 

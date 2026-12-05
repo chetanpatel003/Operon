@@ -156,7 +156,9 @@ class RecordedMacSource:
         return _smallest_at(self.snap, px, py) is not None
 
     def focused(self) -> dict | None:
-        return None  # recordings hold no focus
+        """Recordings hold no focus; a test may set snap["focused"] (logical points)."""
+        f = self.snap.get("focused")
+        return dict(f) if f else None
 
     def press_at(self, px: float, py: float) -> str:
         return "unsupported"  # replay tests click (way 2); escalation tests use FakePlatform
@@ -288,7 +290,9 @@ class RecordedWinSource:
         return _smallest_at(self.snap, *self._pt_log(px, py)) is not None
 
     def focused(self) -> dict | None:
-        return None  # recordings hold no focus
+        """Recordings hold no focus; a test may set snap["focused"] (logical points)."""
+        f = self.snap.get("focused")
+        return dict(f, rect=self._rect_phys(f["rect"])) if f and f.get("rect") else None
 
     def press_at(self, px: float, py: float) -> str:
         return "unsupported"  # replay tests click (way 2); escalation tests use FakePlatform

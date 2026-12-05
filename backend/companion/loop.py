@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import act as act_mod
-from . import brain, context, context_windows, intent, profiles, prompt, script, snapshot, speech, tasks
+from . import brain, context, context_windows, escalate, intent, profiles, prompt, script, snapshot, speech, tasks
 from .platform import fingerprint
 from .platform.shared import iou
 from .profiles import Profile
@@ -236,38 +236,32 @@ async def do_it_for_me(turn: Turn, host) -> bool:
         turn.guiding_after = True
         await _say(turn, host, NOT_SNAPPED)
         return False
-    fresh = await asyncio.to_thread(host.raw_controls, turn.prep, "") if turn.prep is not None else []
-    hit, score = fingerprint.best(g.target_fp, fresh or [])
-    found = hit is not None and score >= fingerprint.THRESHOLD
-    tr.step("find", {"score": score, "threshold": fingerprint.THRESHOLD}, "found" if found else "not_found",
-            control=hit if found else None)  # C2: every "Do it for me" records find()'s score
-    if not found:
+    # Phase 5: each way finds the control again on a fresh snapshot (C2: every
+    # find records its score), goes through the gate (an irreversible control
+    # still asks first: row 3, F19), runs, and is checked (escalate.py).
+    out = await escalate.run_step(turn, host, g.target_fp, "click", label=label, user_asked=True, profile="guide")
+    if out.result == "not_found":
         tr.step("click", {}, "refused:not_found", tier=tier)
         turn.emit({"type": "input_unsure", "status": "not_found"})
         turn.guiding_after = True
         await _say(turn, host, NOT_SNAPPED)
         return False
-    x, y, w, h = hit["rect"]  # screen coordinates, from this fresh snapshot
-    # The user pressed "Do it for me" on this step: user-asked, but an irreversible
-    # control still asks first (the gate's row 3, F19: the fresh control's role).
-    res = await act_mod.act(turn, host, act_mod.Action("click", {"x": round(x + w / 2), "y": round(y + h / 2)},
-                                                       label=label, control=hit, user_asked=True), profile="guide")
-    if res.status == "declined":
+    if out.result in ("declined", "refused"):
         turn.guiding_after = True  # Cancel or no answer: the step stays for the user's own click
         return False
-    if res.ok:
+    if out.result == "done":
         clicked: dict = {"on_target": True}
         if all(k in target for k in ("x", "y", "w", "h")):
             clicked.update(x=target["x"] + target["w"] / 2, y=target["y"] + target["h"] / 2)
         turn.clicked = clicked
         tr.set_path("guide_continue")
         return True
-    if res.status == "cancelled":
+    if out.result == "cancelled":
         return False  # Esc: the user ended it; say nothing
     turn.tinfo["outcome"] = "unconfirmed"
-    turn.emit({"type": "input_unsure", "status": res.status})  # the overlay stops any auto-run
+    turn.emit({"type": "input_unsure", "status": out.status})  # the overlay stops any auto-run
     turn.guiding_after = True  # keep the step on screen with Done and Do it for me
-    await _say(turn, host, FAILED_CLICK if res.status == "failed" else UNSURE_CLICK)
+    await _say(turn, host, FAILED_CLICK if out.status == "failed" else UNSURE_CLICK)
     return False
 
 

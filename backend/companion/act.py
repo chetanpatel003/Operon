@@ -70,11 +70,12 @@ class Action:
     user_asked: bool = False       # the user asked for exactly this (Do it for me, a skill step, a shortcut)
     source: str = ""               # where the target came from when known: a skill step's is "screen" (F36)
     undoing: bool = False          # this restores an earlier action ("undo that"): no new undo, nothing traced
+    way: str = ""                  # phase 5: how a click or set_value is carried out (escalate.WAYS); "" = as before
 
 
 @dataclass
 class Result:
-    status: str                    # ok, failed, timeout, unknown, cancelled
+    status: str                    # ok, failed, timeout, unknown, cancelled, declined, refused, not_attempted
     detail: dict = field(default_factory=dict)
 
     @property
@@ -233,23 +234,30 @@ NOT_HERE = "I can't do that from here."
 NOT_IN_LOOK = "I can only look and point here. Ask me to copy or open it and I'll do that."
 
 
-async def act(turn, host, action: Action, profile: str | None = None) -> Result:
+async def act(turn, host, action: Action, profile: str | None = None, confirmed: bool = False) -> Result:
     """Run one action for `profile` (the profile or shortcut acting). Records
     it in the trace with its tier. A tool not in that profile's list is
-    refused (F16): traced, and the user told in one line."""
+    refused (F16): traced, and the user told in one line. `confirmed`: the
+    user already confirmed this same step (escalation's next way, phase 5),
+    so a gate that asks doesn't ask twice; a refusal still refuses."""
     who = profile or getattr(turn, "profile", "") or ""
     decision, tier = await check(turn, action, who)
     if decision.verdict == "refuse":
         s = turn.tr.step(action.kind, action.args, "refused:not_in_profile", tier=tier)
         s["gate"] = {"row": decision.row, "verdict": decision.verdict}
         turn.emit({"type": "notice", "message": NOT_IN_LOOK if who == "look" else NOT_HERE})
-        return Result("refused", {"profile": who})
-    if decision.asks:
-        return await ask(turn, host, action, decision, tier)
+        return Result("refused", {"profile": who, "tier": tier})
+    if decision.asks and not confirmed:
+        res = await ask(turn, host, action, decision, tier)
+        res.detail.setdefault("tier", tier)
+        return res
     res = await run(turn, host, action, tier)
     s = turn.tr.rec["steps"][-1] if turn.tr.rec.get("steps") else None
     if s is not None and s.get("cmd") == action.kind:
         s["gate"] = {"row": decision.row, "verdict": decision.verdict}
+        if decision.asks:
+            s["gate"]["answer"] = "confirmed_earlier"
+    res.detail.setdefault("tier", tier)
     return res
 
 
@@ -286,7 +294,9 @@ async def ask(turn, host, action: Action, decision, tier: str) -> Result:
                        else "No answer, so I didn't do that."})
         return Result("declined", {"row": decision.row, "answer": answer})
     _approve(turn, action, decision)
-    return await run(turn, host, action, tier)
+    res = await run(turn, host, action, tier)
+    res.detail["confirmed"] = True
+    return res
 
 
 def _approve(turn, action: Action, decision) -> None:
@@ -331,6 +341,17 @@ async def run(turn, host, action: Action, tier: str) -> Result:
     (copy, set_value) first reads what's there, and keeps it to restore."""
     if action.undoing:
         return await _run_undo(turn, host, action, tier)
+    if action.kind in ("click", "set_value") and (action.way in ("press", "keyboard")
+                                                  or (action.way == "click" and action.kind == "set_value")):
+        res = await _by_way(turn, host, action)
+        if res.status == "not_attempted":
+            return res  # nothing happened: only escalation's "attempt" step records it
+        a = {"x": action.args.get("x"), "y": action.args.get("y")}
+        if action.kind == "set_value":
+            a["value"] = action.args.get("value", "")
+        s = turn.tr.step(action.kind, a, res.status, tier=tier, path=res.detail.get("path", ""))
+        s["way"] = action.way
+        return res
     if action.kind == "copy":
         old = await asyncio.to_thread(host.read_clipboard) if hasattr(host, "read_clipboard") else None
         ok = await asyncio.to_thread(host.set_clipboard, action.args["text"])
@@ -367,8 +388,10 @@ async def run(turn, host, action: Action, tier: str) -> Result:
             _keep_undo(turn, "set_value", {"x": a["x"], "y": a["y"], "value": old}, what, action)
     elif action.kind == "click":
         res = await _click(turn, host, action)
-        turn.tr.step("click", {"x": action.args["x"], "y": action.args["y"]}, res.status, tier=tier,
-                     path=res.detail.get("path", ""))
+        s = turn.tr.step("click", {"x": action.args["x"], "y": action.args["y"]}, res.status, tier=tier,
+                         path=res.detail.get("path", ""))
+        if action.way:
+            s["way"] = action.way
     else:
         raise ValueError(action.kind)
     return res
@@ -395,12 +418,70 @@ async def _click(turn, host, action: Action) -> Result:
 
     try:
         ok = await asyncio.to_thread(host.input, "click", x=action.args["x"], y=action.args["y"])
-        return Result("ok" if ok else "failed", {"path": "socket"})
+        return Result("ok" if ok else "failed", {"path": "socket", "sent": bool(ok)})  # the shell refused: nothing sent
     except NoShell:
         pass  # nothing was sent: the overlay carries it
     res = await _click_by_overlay(turn, action)
     res.detail["path"] = "overlay"
+    if res.status == "failed":
+        res.detail["sent"] = False  # the overlay reported it couldn't click
     return res
+
+
+def _is_target(focused: dict | None, control: dict | None) -> bool:
+    """Fix 1: keyboard focus is on the step's control (same name and kind,
+    the same box give or take), so a key can only reach the target."""
+    from .platform.shared import iou
+
+    if not focused or not control or not focused.get("rect") or not control.get("rect"):
+        return False
+    if str(focused.get("name") or "") != str(control.get("name") or ""):
+        return False
+    if focused.get("kind") and control.get("kind") and focused["kind"] != control["kind"]:
+        return False
+    return iou(tuple(focused["rect"]), tuple(control["rect"])) >= 0.6
+
+
+SPACE_KINDS = ("button", "checkbox", "radio", "toggle", "switch", "tab")
+
+
+async def _by_way(turn, host, action: Action) -> Result:
+    """Escalation's other ways (phase 5). press: the accessibility press (or
+    set_value for a field). keyboard: focus the control, then Space or Return
+    (a click) or type (a field). click, for a field: click into it, then
+    type. Before any key or typing, focus must be on the target (fix 1), or
+    nothing is sent. not_attempted: refused before acting (fix 2)."""
+    from .platform.base import NoShell, NotAttempted
+
+    c = action.control or {}
+    value = str(action.args.get("value", ""))
+    try:
+        if action.way == "press":
+            if action.kind == "click":
+                ok = await asyncio.to_thread(host.perform, c, "press")
+            else:
+                ok = await asyncio.to_thread(host.perform, c, "set_value", value)
+            return Result("ok" if ok else "failed", {"path": "accessibility", "sent": True})
+        if action.way == "click":  # a field: click into it, then type
+            if not await asyncio.to_thread(host.input, "click", x=action.args["x"], y=action.args["y"]):
+                return Result("not_attempted", {"reason": "click", "path": "socket"})
+        else:
+            await asyncio.to_thread(host.perform, c, "focus")
+        await asyncio.sleep(0.05)
+        if not _is_target(await asyncio.to_thread(host.focused), c):
+            return Result("not_attempted", {"reason": "focus", "path": "socket"})  # fix 1: nothing is sent
+        if action.kind == "click":
+            key = "space" if c.get("kind") in SPACE_KINDS else "return"
+            ok = await asyncio.to_thread(host.input, "key", key=key)
+        else:
+            if not value or c.get("password"):
+                return Result("not_attempted", {"reason": "secure_field" if c.get("password") else "empty"})
+            ok = await asyncio.to_thread(host.input, "type", text=value)
+        return Result("ok" if ok else "not_attempted", {"path": "socket", "sent": bool(ok)})
+    except NotAttempted as e:
+        return Result("not_attempted", {"reason": str(e)[:40]})
+    except NoShell:
+        return Result("not_attempted", {"reason": "no_shell"})
 
 
 async def _click_by_overlay(turn, action: Action) -> Result:

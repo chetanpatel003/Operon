@@ -1036,6 +1036,16 @@ class CompanionHost:
         except NotAttempted:
             return False
 
+    def perform(self, element: dict, action: str, value: str | None = None) -> bool:
+        """The accessibility action (phase 5). Raises NotAttempted when refused before acting."""
+        return platform.get().perform(element, action, value)
+
+    def focused(self) -> dict | None:
+        try:
+            return platform.get().focused()
+        except Exception:
+            return None
+
     def look(self, prep):
         """One look at the screen for escalation's check (phase 5): the
         controls of the step's windows, every window id there, the front
