@@ -14,7 +14,7 @@ import pytest
 
 from backend.companion import prompt, session, uia
 from backend.companion import guide_find
-from companion_replay import Replay, controls_in_prompt
+from companion_replay import Replay, acted_on, controls_in_prompt
 
 
 @pytest.fixture
@@ -101,7 +101,7 @@ def test_guide_continue_after_the_click_moves_to_step_two(replay, monkeypatch):
         return "\n".join(["step(2, 2)", 'say("Now pick the accent colour.")', f'target(#{c["id"]}, "Accent")'])
 
     replay.run(snap, "walk me through switching to dark mode with a purple accent", first)
-    r = replay.run(snap, None, second, continue_guide=True, clicked={"on_target": True})
+    r = replay.run(acted_on(snap, picked["a"]["name"]), None, second, continue_guide=True, clicked={"on_target": True})
 
     assert r.captured
     assert 'GUIDING: the task is "walk me through switching to dark mode with a purple accent"' in r.prompt
@@ -130,7 +130,9 @@ def test_guide_finishes_and_offers_to_keep_it_as_a_skill(replay):
         return "\n".join(["step(2, 2)", 'say("Then this one.")', f'target(#{c["id"]}, "{c["name"]}")'])
 
     replay.run(snap, "how do I add a chart to this spreadsheet", one)
+    snap = acted_on(snap, picked["a"]["name"])  # each click shows on screen (F24's check)
     replay.run(snap, None, two, continue_guide=True, clicked={"on_target": True})
+    snap = acted_on(snap, picked["b"]["name"])
     r = replay.run(snap, None, 'say("That\'s it, all done.")\ndone()', continue_guide=True, clicked={"on_target": True})
 
     assert r.first("guide_done") is not None
@@ -140,7 +142,8 @@ def test_guide_finishes_and_offers_to_keep_it_as_a_skill(replay):
     assert r.of("end")[-1]["guiding"] is False
     names = [s["target"]["name"] for s in session.STATE.last_trail["steps"]]
     assert names == [picked["a"]["name"], picked["b"]["name"]]
-    assert [s["cmd"] for s in r.trace["steps"]] == ["say", "done"]
+    assert [s["cmd"] for s in r.trace["steps"]] == ["check", "say", "done"]  # F24: the last click was checked first
+    assert r.trace["steps"][0]["result"] == "done"
 
 
 # -- question paths -----------------------------------------------------------

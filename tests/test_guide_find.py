@@ -11,7 +11,7 @@ import copy
 import pytest
 
 from backend.companion import guide_find, session
-from companion_replay import Replay, isolate_data_dir, reset_state
+from companion_replay import Replay, acted_on, isolate_data_dir, reset_state
 
 GOAL = "walk me through switching to dark mode with a purple accent"
 OFF = {"on_target": False, "x": 5, "y": 5}
@@ -84,7 +84,7 @@ def test_a_step_that_is_gone_asks_the_model(replay):
 def test_the_next_plan_step_is_shown_by_name_without_a_model_call(replay):
     snap = replay.fixture("system-settings")
     _start(replay, snap)
-    r = replay.run(snap, None, NEVER, continue_guide=True, clicked={"on_target": True})
+    r = replay.run(acted_on(snap, "Dark"), None, NEVER, continue_guide=True, clicked={"on_target": True})
     assert r.calls == [] and r.trace["find_path"] == "name"
     assert r.first("target")["control"] == _ctl(replay, snap, "Purple")["id"]
     assert r.first("step") == {"type": "step", "n": 2, "total": 2}
@@ -95,8 +95,10 @@ def test_the_next_plan_step_is_shown_by_name_without_a_model_call(replay):
 def test_after_the_last_plan_step_the_model_says_whether_it_is_done(replay):
     snap = replay.fixture("system-settings")
     _start(replay, snap)
-    replay.run(snap, None, NEVER, continue_guide=True, clicked={"on_target": True})
-    r = replay.run(snap, None, 'say("All done.")\ndone()', continue_guide=True, clicked={"on_target": True})
+    dark = acted_on(snap, "Dark")
+    replay.run(dark, None, NEVER, continue_guide=True, clicked={"on_target": True})
+    r = replay.run(acted_on(dark, "Purple"), None, 'say("All done.")\ndone()', continue_guide=True,
+                   clicked={"on_target": True})
     assert len(r.calls) == 1 and r.trace["find_path"] == "model" and r.first("guide_done")
 
 
@@ -109,7 +111,7 @@ def test_after_the_last_plan_step_the_model_says_whether_it_is_done(replay):
 def test_an_ambiguous_or_unnamed_plan_step_asks_the_model(replay, step):
     snap = replay.fixture("system-settings")
     _start(replay, snap, plan=("Click Dark", step))
-    r = replay.run(snap, None, 'say("Next.")', continue_guide=True, clicked={"on_target": True})
+    r = replay.run(acted_on(snap, "Dark"), None, 'say("Next.")', continue_guide=True, clicked={"on_target": True})
     assert len(r.calls) == 1 and r.trace["find_path"] == "model"
 
 
@@ -117,7 +119,7 @@ def test_the_plan_step_match_can_be_switched_off(replay, monkeypatch):
     monkeypatch.setattr(guide_find, "PLAN_STEP_MATCH", False)
     snap = replay.fixture("system-settings")
     _start(replay, snap)
-    r = replay.run(snap, None, 'say("Next.")', continue_guide=True, clicked={"on_target": True})
+    r = replay.run(acted_on(snap, "Dark"), None, 'say("Next.")', continue_guide=True, clicked={"on_target": True})
     assert len(r.calls) == 1 and r.trace["find_path"] == "model"
 
 

@@ -95,6 +95,7 @@ class Guide:
         self.offered_guide_only = False
         self.guide_only = False
         self.ours_dialogs: frozenset = frozenset()  # dialogs our last action opened (sensitive.py)
+        self.step_check = None  # phase 6 (c): the shown step's before-look and watch (guide_check.py)
 
     # -- on the task record --------------------------------------------------
     @property
@@ -229,6 +230,10 @@ class CompanionState:
     def end_guide(self, state: str, reason: str) -> None:
         """End the walkthrough and its task: done, cancelled or expired, and why."""
         g, self._guide = self._guide, None
+        if g is not None:
+            from . import guide_check
+
+            guide_check.stop(g)
         if g is not None and g.rec is not None:
             if g.app and not g.rec.app:
                 g.rec.app = apps.name(g.app) or g.app
@@ -1019,6 +1024,14 @@ class CompanionHost:
         return STATE
 
     SETTLE_AFTER_CLICK_S = SETTLE_AFTER_CLICK_S
+
+    def watch(self, kinds, callback, element: dict | None = None):
+        """Watch events (window opened, focus, value) until the returned stop() is called."""
+        P = platform.get()
+        try:
+            return P.watch(kinds, callback, element)
+        except TypeError:
+            return P.watch(kinds, callback)
 
     def skill_fast(self, prep, step):
         return _skill_fast(prep, step)

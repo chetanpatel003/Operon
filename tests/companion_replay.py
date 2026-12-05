@@ -279,6 +279,19 @@ def reset_state() -> None:
 SCREENSHOT_B64 = base64.b64encode(b"OCULIZ-REPLAY-SCREENSHOT-" + bytes(range(256))).decode("ascii")
 
 
+def acted_on(snap: dict, name: str, state: str = "selected") -> dict:
+    """The snapshot after a click on the control named `name`: a copy with
+    that state on it, so a step's check (phase 6 c, F24) sees it took."""
+    import copy
+
+    out = copy.deepcopy(snap)
+    for answers in (out.get("elements") or {}).values():
+        for c in answers[-1]:
+            if c.get("name") == name:
+                c["state"] = sorted(set(c.get("state") or []) | {state})
+    return out
+
+
 def _trace_lines() -> list[dict]:
     p = trace.log_path()
     if not p.exists():

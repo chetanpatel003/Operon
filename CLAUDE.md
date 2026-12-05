@@ -124,7 +124,8 @@ there are, and the task events: started, step n/total, ended with state and
 reason, restored; ids and reasons only, never the goal), tool, model, the model that
 really answered, tokens, cost, `latency_ms` (turn start → first spoken line),
 `speak_ms` (first line → speech finished), the raw `timings`, and each step (script
-command, redacted arguments, result). Each "Do it for me" records a `find`
+command, redacted arguments, result). A Guide continuation records a `check` step (F24: done, failed or unsure
+and its reason) for the step the user just did. Each "Do it for me" records a `find`
 step with find()'s `score` and `threshold` (C2: the control is found again
 by fingerprint on a fresh snapshot). Each action step (copy, open_url,
 handoff, set_value, click) also carries its permission `tier` (read_only,

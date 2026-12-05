@@ -139,6 +139,17 @@ What it does: one request for one profile, as observe → decide → act → che
 - Called by `loop.guide_step_script`, after `skill_step_script`; the turn's
   tool is `local` and the trace's `find_path` is fingerprint, name or model.
 
+### `backend/companion/guide_check.py`: every step checked (phase 6 c, F24)
+- `start(g, host, prep, ctl)`: when a target is shown, keep a look (in a
+  thread) and watch window opened, focus and value changes.
+- `verdict(g, host, prep, clicked)`: on the user's click or Done, phase 5's
+  `escalate.judge` on a fresh look, plus what the watch saw. Failed (nothing
+  changed) brings the same step back by fingerprint with no model call; a
+  control already selected when shown is never failed. Do it for me and a
+  handed step keep escalation's own check.
+- Called by `loop.guide_step_script` (verdict), `Output.handle` (start),
+  `check()` (the look is in before the turn ends), `end_guide` (stop).
+
 ### `backend/companion/profiles.py`: profiles (phase 1)
 
 What it does: `Profile` (instructions, tools, permission tiers,

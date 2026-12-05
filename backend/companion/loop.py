@@ -98,7 +98,7 @@ async def run_loop(profile: Profile, turn: Turn, host) -> None:
             return  # observing failed; the user was told
         if profile.name == "guide":
             await skill_step_script(turn, host, obs)
-            guide_step_script(turn, host, obs)
+            await guide_step_script(turn, host, obs)
         if not await decide(profile, turn, host, obs):
             return
         # act: the decide step's one action runs through act() (step f).
@@ -227,6 +227,11 @@ async def do_it_for_me(turn: Turn, host) -> bool:
     st, tr = host.state, turn.tr
     tr.set_path("do_it")
     g = st.guide
+    if g is not None:
+        from . import guide_check
+
+        guide_check.stop(g)
+        g.step_check = None  # escalation checks this step itself (phase 5)
     target = g.target if g is not None else None
     if not target or not target.get("screen"):
         await _say(turn, host, NOTHING_TO_CLICK)
@@ -520,17 +525,32 @@ async def skill_step_script(turn: Turn, host, obs: Observation) -> None:
     turn.skill_script, turn.skill_ctx = script_, ctx
 
 
-def guide_step_script(turn: Turn, host, obs: Observation) -> None:
-    """Phase 6 (b): a walkthrough's next step (or the same one again) found on
-    the fresh look without a model call. Sets turn.skill_script and
-    turn.find_path when it can."""
-    from . import guide_find
+async def guide_step_script(turn: Turn, host, obs: Observation) -> None:
+    """Phase 6 (b, c): check the step the user just did (F24), then find the
+    next step (or the same one again) on the fresh look without a model call
+    when it can. Sets turn.skill_script and turn.find_path."""
+    from . import guide_check, guide_find
 
     st = host.state
     if (turn.skill_script is not None or turn.sg is not None or not turn.continue_guide or turn.present
-            or st.guide is None or obs.shot is None):
+            or st.guide is None or obs.shot is None or turn.do_it):
         return
-    hit = guide_find.local_step(st.guide, turn.clicked, obs.controls)
+    g = st.guide
+    v = await asyncio.to_thread(guide_check.verdict, g, host, turn.prep, turn.clicked)
+    if v is not None:
+        s = turn.tr.step("check", {"ms": v.ms}, v.result)
+        s["reason"] = v.reason
+        if v.result == escalate.FAILED:
+            hit = guide_find.same_step(g.target_fp, obs.controls)
+            if hit is not None:
+                c, score = hit
+                n = max(1, g.current)
+                say = f"{guide_check.NOT_TAKEN} {guide_find._step_text(g, n) or 'Click ' + guide_find._label(c) + '.'}"
+                turn.skill_script = guide_find.step_script(n, len(g.plan or []) or n, say, c)
+                turn.find_path = "fingerprint"
+                turn.tr.step("find", {"score": score, "threshold": fingerprint.THRESHOLD}, "found", control=c)
+                return
+    hit = guide_find.local_step(g, turn.clicked, obs.controls)
     if hit is None:
         return
     script_, path, c, score = hit
@@ -771,6 +791,10 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
         out.new_line("Sorry, I lost my train of thought there. Could you ask again?")
     if out.pending_marks and not turn.cancel.is_set():
         out.new_line(" ")
+    if st.guide is not None and getattr(st.guide, "step_check", None) is not None:
+        from . import guide_check
+
+        await asyncio.to_thread(guide_check.ready, st.guide)  # the shown step's before-look is in
     speaker.finish()
     emit({"type": "status", "state": "speaking"})
     await asyncio.to_thread(speaker.wait, 180)
@@ -938,6 +962,10 @@ class Output:
                 g.steps.append(args.get("label") or "click")
                 g.target = ev
                 g.target_fp = _target_fingerprint(args, ctl, controls)
+                if not g.skill and not t.do_it and g.target_fp is not None:
+                    from . import guide_check
+
+                    guide_check.start(g, host, t.prep, ctl)  # F24: checked when the user acts
                 # F38: the walkthrough's app is the app of the control it guides to (the
                 # window that control was read from), not whatever window is under the mouse.
                 on = _target_control(args, ctl, controls) or {}
