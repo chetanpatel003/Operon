@@ -55,6 +55,11 @@ class Recorder:
     def __init__(self) -> None:
         self.stack: list[dict] = []
         self.popups: list[dict] = []
+        # Every display and every window on them, front to back (F17/F18), and
+        # windows of the user's apps on other Spaces (not on screen).
+        self.displays: list[dict] = []
+        self.all_windows: list[dict] = []
+        self.off_screen: list[dict] = []
         self.elements: dict[str, list[list[dict]]] = {}  # hwnd -> each call's answer, in order
 
     def got_elements(self, hwnd, result: list[dict]) -> None:
@@ -140,7 +145,7 @@ def hide_other_windows(snap: dict) -> dict:
     for key in ("window", "under"):
         if out.get(key):
             out[key] = fix(out[key])
-    for key in ("app_windows", "popup_windows"):
+    for key in ("app_windows", "popup_windows", "all_windows", "off_screen"):
         if isinstance(out.get(key), list):
             out[key] = [fix(w) for w in out[key]]
     return out
@@ -173,7 +178,9 @@ def build(prep, rec: Recorder, shot, *, path: str, reply: str = "") -> dict:
         "popup_windows": rec.popups,
         "elements": rec.elements,
         "shot": {"w": shot.w, "h": shot.h} if shot is not None else None,
-        "monitors": [mon] if mon else [],
+        "monitors": rec.displays or ([mon] if mon else []),
+        "all_windows": rec.all_windows,
+        "off_screen": rec.off_screen,
     }
 
 

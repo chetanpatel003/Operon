@@ -184,6 +184,35 @@ def display_of(rect, mons: list[Monitor]) -> int:
     return best.index
 
 
+# -- full screen (F17) -------------------------------------------------------------
+MENU_BAR_H = 40  # points: the macOS menu bar strip, generously
+
+
+def is_full_screen(rect, monitor: Monitor | None) -> bool:
+    """A window covering its whole display, menu bar strip included: macOS
+    hides the menu bar then, until the pointer goes to the top."""
+    if not rect or monitor is None:
+        return False
+    x, y, w, h = rect
+    return (abs(x - monitor.x) <= 2 and abs(y - monitor.y) <= 2
+            and w >= monitor.w - 4 and h >= monitor.h - 4)
+
+
+def mark_menu_bar_hidden(elements: list[dict], monitor: Monitor) -> list[dict]:
+    """Menu-bar items (File, Edit, ...) get state "hidden": they are in the
+    tree but not on screen until the user reveals the menu bar."""
+    for e in elements:
+        path = e.get("path") or []
+        in_bar = bool(path) and str(path[0]).startswith("menubar")
+        if not path:
+            r = e.get("rect") or [0, 0, 0, 0]
+            in_bar = e.get("kind") == "menuitem" and monitor.y <= r[1] < monitor.y + MENU_BAR_H and r[3] <= MENU_BAR_H
+        if in_bar:
+            state = [s for s in (e.get("state") or []) if s != "hidden"]
+            e["state"] = [*state, "hidden"]
+    return elements
+
+
 # -- the interface ---------------------------------------------------------------
 PERFORM_ACTIONS = ("press", "set_value", "expand", "select")
 INPUT_KINDS = ("click", "type", "key", "clipboard")

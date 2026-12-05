@@ -144,9 +144,15 @@ A fixture test skips until its snapshot exists in `tests/fixtures/snapshots/`.
 | `system-settings` | System Settings open on **Appearance**. | "walk me through switching to dark mode" |
 | `spreadsheet` | Numbers (or Excel) with a made-up table, toolbar visible. | "how do I add a chart to this spreadsheet" |
 | `dialog` | TextEdit: a new document, type a line, press ⌘W so the "keep changes?" sheet shows; mouse over **Cancel**. | "what does this button do" |
+| `fullscreen-safari` | `tests/fixtures/test-form.html` in Safari, full screen (⌃⌘F); keep the pointer away from the top edge so the menu bar stays hidden. | "how do I open a new tab" |
+| `two-displays-settings` | Two displays. Ask "walk me through turning on dark mode" on the first; when the first step opens System Settings, drag it to the second display, then press **Done**. Keep the pair from that Done turn. | (press Done) |
 
 The tests find controls by name in the recorded tree: Finder's **File** menu,
 the form's **Email** field, **Dark** and an accent colour (System Settings'
 sidebar isn't in the accessibility tree the companion reads), a toolbar button such
 as **Chart**, and a dialog button. A test that can't find its control skips and
-says which one is missing. If that happens, re-record.
+says which one is missing. If that happens, re-record. A recording also keeps
+every display, every window on them and windows on other Spaces (F17/F18).
+`system-settings` recorded before phase 2 has no sidebar (F11): re-record it.
+`python -m backend.companion.platform.diag "System Settings"` prints an app's
+accessibility tree, read-only.

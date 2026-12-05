@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 
-from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of
+from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of, is_full_screen, mark_menu_bar_hidden
 from .watch import Poller
 
 _POPUP_LAYERS = {3, 8, 19, 101, 102}
@@ -138,7 +138,23 @@ class MacPlatform:
             from .. import macos
 
             macos.POPUP_HWNDS.add(int(window["hwnd"]))
-        return self.src.elements(window, area, timeout, keep_unnamed) or []
+        els = self.src.elements(window, area, timeout, keep_unnamed) or []
+        mons = self.displays()
+        mon = next((m for m in mons if m.index == window.get("display")), None)
+        if mon is None and window.get("rect"):
+            mon = next((m for m in mons if m.index == display_of(window["rect"], mons)), None)
+        if is_full_screen(window.get("rect"), mon):
+            mark_menu_bar_hidden(els, mon)  # F17: the menu bar is auto-hidden in full screen
+        return els
+
+    def other_spaces(self) -> list[dict]:
+        """App windows that exist but aren't on screen: on another Space (or
+        minimised). macOS can't capture them without switching to them, which
+        Oculiz never does (F18)."""
+        from .. import macos
+
+        wins = macos.parse_windows(self.src.window_infos(on_screen_only=False), self.src.own_pids(), self.src.bundle_id)
+        return [macos._public(w, on_screen=False) for w in wins if w["layer"] == 0 and not w.get("on_screen", True)]
 
     def element_at(self, px: float, py: float) -> dict | None:
         return self.src.clickable_at(px, py)

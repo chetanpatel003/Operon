@@ -256,6 +256,8 @@ it (tests). Backends are imported lazily.
 | `recorded.py` | `RecordedMacSource`: a recorded snapshot fed through the real `MacPlatform` (replay tests, conformance). |
 | `watch.py` | `Poller`: window opened, focus changed, value changed, by polling. |
 | `diag.py` | Read-only accessibility dump of one app's window (F11). |
+
+Full screen and displays (step d): `base.is_full_screen` / `mark_menu_bar_hidden` mark menu-bar items `hidden` when the front window covers its whole display (F17; Guide's prompt says to reveal the menu bar or take a visible route). `MacPlatform.other_spaces` lists windows on other Spaces. `session._follow_guided` / `pick_display`: on a guide_continue turn the look moves to the display holding the guided app's window (`Guide.app`; trace step `follow` `moved`), or says it opened on another desktop (`other_space`) (F18). The recorder keeps every display and window (`all_windows`, `off_screen`).
 | `fake.py` | `FakePlatform`: serves a recorded snapshot, with a `scale` to simulate 2x / 1.5x displays. |
 | `fingerprint.py` | `tag_paths`, `fingerprint`, `score`, `best`, `find` (C2): a control found again by role, name and path, never by its box. `session._raw_controls` tags each control's path; `loop._target_fingerprint` keeps the target's on `Guide.target_fp`; `loop.do_it_for_me` finds it on a fresh snapshot. |
 

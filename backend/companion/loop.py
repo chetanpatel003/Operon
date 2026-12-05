@@ -118,6 +118,18 @@ async def observe(profile: Profile, turn: Turn, host) -> Observation | None:
                 shot, controls, turn.fast_hit = fast
                 turn.mark_time("controls")
                 emit({"type": "shot", **shot.meta(), "window": host.focus_window(prep)})
+        if shot is None and turn.continue_guide and st.guide is not None and getattr(st.guide, "app", ""):
+            # F18: the walkthrough follows its app's window to whichever display it opened on.
+            where = await asyncio.to_thread(host.follow_guided, prep, st.guide)
+            if where == "space":
+                turn.tr.step("follow", {}, "other_space")
+                turn.guiding_after = True
+                await _say(turn, host, OTHER_SPACE)
+                return None
+            if where is not None:
+                turn.tr.step("follow", {"display": where.index}, "moved")
+                prep.monitor = where
+                prep.under = None
         if shot is None:
             if turn.continue_guide or prep.under is None:
                 try:
@@ -171,6 +183,7 @@ UNSURE_CLICK = ("I'm not sure that click went through. Have a look: press Done i
 FAILED_CLICK = "That click didn't go through. Click it yourself, then press Done."
 NOTHING_TO_CLICK = "There's nothing for me to click on this step. Do it yourself, then press Done."
 NOT_SNAPPED = "I can't find that exact button. Please click it yourself and I'll carry on."
+OTHER_SPACE = "It opened on another desktop. Switch to it, then press Done and I'll carry on."
 # F24: the same step came back twice in a row after a click: stop guessing.
 STEP_REPEATS_HANDOFF = 2
 HANDOFF_LINE = ("I keep landing on the same step, so I'll stop guessing. Please do this one yourself; "
@@ -709,6 +722,8 @@ class Output:
                 g.steps.append(args.get("label") or "click")
                 g.target = ev
                 g.target_fp = _target_fingerprint(args, ctl, controls)
+                win_ = t.prep.under or t.prep.window or {}
+                g.app = g.app or str(win_.get("process") or win_.get("app") or "")
                 st.guide = g
                 if not g.skill:
                     c = next((x for x in controls if x.get("id") == cid), None) if cid else None

@@ -59,6 +59,7 @@ class Guide:
     steps: list[str] = field(default_factory=list)
     target: dict | None = None  # last target, shot coords + "screen" rect (for drawing only)
     target_fp: dict | None = None  # the target's fingerprint (C2): "Do it for me" finds it again by this
+    app: str = ""  # the app being guided (app id): Guide follows its window to whichever display it opens on (F18)
     plan: list[str] = field(default_factory=list)  # the whole walkthrough, as planned up front
     current: int = 0  # which plan step we're on (1-based)
     repeats: int = 0  # times in a row the same step came back after a click (F24)
@@ -205,6 +206,13 @@ def _raw_controls(prep: Prepared, query: str = "", rec: "snapshot.Recorder | Non
         stack, popups = [], []
     if rec is not None:
         rec.stack, rec.popups = [dict(w) for w in stack], [dict(w) for w in popups]
+        try:  # every display and window, for full-screen and two-display fixtures (F17/F18)
+            everything = P.windows()
+            rec.displays = [m.to_dict() for m in everything.displays]
+            rec.all_windows = [dict(w) for w in [*everything.popups, *everything.stack]]
+            rec.off_screen = [dict(w) for w in getattr(P, "other_spaces", lambda: [])()]
+        except Exception:
+            pass
     wins: list[dict] = []
     for w in [*popups, *stack, prep.under, prep.window]:
         h = (w or {}).get("hwnd") or 0
@@ -326,6 +334,40 @@ def _keep_present_shot(shot: Shot, question: str) -> str:
     except Exception as e:
         log(f"present screenshot not kept: {e!r}")
         return ""
+
+
+def pick_display(windows, app: str):
+    """The display holding the guided app's frontmost window (F18): its
+    Monitor, or None when the app has no window on screen."""
+    mine = [w for w in [windows.front, *windows.stack]
+            if w.get("rect") and apps.same(w.get("process") or w.get("app") or "", app)]
+    if not mine:
+        return None
+    idx = mine[0].get("display", 0)
+    return next((m for m in windows.displays if m.index == idx), None)
+
+
+def _follow_guided(prep: Prepared, guide) -> "Monitor | str | None":
+    """Where the walkthrough's app is now: a different display to look at,
+    "space" when its only windows are on another Space (macOS can't capture
+    those, and Oculiz never switches Spaces), or None to stay put."""
+    app = getattr(guide, "app", "") if guide is not None else ""
+    if not app:
+        return None
+    P = platform.get()
+    try:
+        wins = P.windows()
+    except Exception:
+        return None
+    mon = pick_display(wins, app)
+    if mon is None:
+        others = [w for w in getattr(P, "other_spaces", lambda: [])()
+                  if apps.same(w.get("process") or w.get("app") or "", app)]
+        return "space" if others else None
+    cur = prep.monitor
+    if cur is not None and (mon.x, mon.y, mon.w, mon.h) == (cur.x, cur.y, cur.w, cur.h):
+        return None
+    return mon
 
 
 def _focus_window(prep: Prepared) -> dict:
@@ -772,6 +814,9 @@ class CompanionHost:
 
     def capture(self, monitor):
         return platform.get().capture(monitor)
+
+    def follow_guided(self, prep, guide):
+        return _follow_guided(prep, guide)
 
     def controls_for(self, prep, shot, raw):
         return _controls_for(prep, shot, raw)

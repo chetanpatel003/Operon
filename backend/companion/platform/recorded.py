@@ -75,7 +75,15 @@ class RecordedMacSource:
             cx, cy = s.get("cursor") or (100, 100)
             out.append(self.info("Oculiz", int(front.get("pid") or 99999), 1, [cx, cy, *TYPE_BOX], "Oculiz"))
         seen: set = set()
+        if s.get("all_windows"):  # recorded with every display (F17/F18): z-order as it was
+            for w in s["all_windows"]:
+                if w.get("hwnd") and w.get("rect") and w["hwnd"] not in seen:
+                    seen.add(w["hwnd"])
+                    out.append(self.info(w.get("app") or "", int(w.get("pid") or 0), int(w["hwnd"]), w["rect"],
+                                         w.get("title", ""), layer=101 if w.get("popup") else 0))
         for w in s.get("popup_windows") or []:
+            if w["hwnd"] in seen:
+                continue
             out.append(self.info(w.get("app") or "", int(w.get("pid") or 0), int(w["hwnd"]), w["rect"],
                                  w.get("title", ""), layer=101))
             seen.add(w["hwnd"])
@@ -84,6 +92,12 @@ class RecordedMacSource:
                 seen.add(w["hwnd"])
                 out.append(self.info(w.get("app") or "", int(w.get("pid") or 0), int(w["hwnd"]), w["rect"],
                                      w.get("title", "")))
+        if not on_screen_only:
+            for w in s.get("off_screen") or []:
+                if w.get("hwnd") and w.get("rect"):
+                    i = self.info(w.get("app") or "", int(w.get("pid") or 0), int(w["hwnd"]), w["rect"], w.get("title", ""))
+                    i["kCGWindowIsOnscreen"] = False
+                    out.append(i)
         return out
 
     def own_pids(self) -> set[int]:
