@@ -16,10 +16,21 @@ $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";
             [System.Environment]::GetEnvironmentVariable("Path", "User")
 
 if (-not (Test-Path ".venv")) {
-    Write-Host "Creating Python virtual environment..."
-    python -m venv .venv
+    # requirements.lock is made for Python 3.12 (T5): use it when the py launcher has it.
+    $hasPy312 = $false
+    try { & py -3.12 -c "import sys" 2>$null; $hasPy312 = ($LASTEXITCODE -eq 0) } catch { }  # no py launcher: fine
+    if ($hasPy312) {
+        Write-Host "Creating Python virtual environment with Python 3.12..."
+        & py -3.12 -m venv .venv
+    } else {
+        Write-Host "Creating Python virtual environment..."
+        python -m venv .venv
+    }
 }
-& ".venv\Scripts\python.exe" -m pip install -r requirements.txt pyinstaller --quiet
+$pyVer = & ".venv\Scripts\python.exe" -c "import sys; print('%d.%d' % sys.version_info[:2])"
+if ($pyVer -ne "3.12") { Write-Warning ".venv is Python $pyVer; requirements.lock is made for 3.12." }
+# Pinned, hash-checked versions, PyInstaller included (T5); PyInstaller freezes from this venv.
+& ".venv\Scripts\python.exe" -m pip install -r requirements.lock --quiet
 
 Write-Host "`n== 1/3  Freezing Python backend with PyInstaller =="
 Remove-Item build, dist, "oculiz-backend.spec" -Recurse -Force -ErrorAction SilentlyContinue

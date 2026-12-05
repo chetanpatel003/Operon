@@ -37,7 +37,15 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
   for a `v*` tag or by hand. Each test job's summary lists what it skipped.
   Companion tests: `tests/test_companion_script.py`, `tests/test_companion_privacy.py`.
 - Backend from source (macOS/Linux): `./run.sh` → http://127.0.0.1:7842
-  (creates `.venv`, installs `requirements.txt`). Windows: `run.ps1`.
+  (creates `.venv`, installs `requirements.lock`). Windows: `run.ps1`.
+- **Python dependencies (T5).** Edit `requirements.txt` / `requirements-dev.txt`
+  by hand; every install (CI, `run.sh`, `run.ps1`, `build_mac.sh`,
+  `build_exe.ps1`, so PyInstaller too) uses `requirements.lock`: pinned, with
+  hashes, for Python 3.12 on macOS, Windows and Linux. After editing either
+  file, regenerate it and commit both:
+  `uv pip compile requirements-dev.txt --universal --python-version 3.12 --generate-hashes -o requirements.lock`
+  (add `--upgrade` to move every package to its newest version). Update a dev
+  venv with `.venv/bin/pip install -r requirements.lock`.
 - **Launch token (T1).** Every `/api/` request needs this launch's token
   (`X-Oculiz-Token`, or `?token=` on a GET: streams, images), and the Host
   must be `127.0.0.1:7842` / `localhost:7842` (`backend/security.py`). The

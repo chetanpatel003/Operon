@@ -1,6 +1,11 @@
+# Edited by hand; every install uses requirements.lock, made from this file and
+# requirements-dev.txt (T5). After a change, regenerate it (see CLAUDE.md):
+#   uv pip compile requirements-dev.txt --universal --python-version 3.12 --generate-hashes -o requirements.lock
 fastapi>=0.115
-# Pulled in by FastAPI; 1.46.0 makes every FastAPI request fail (get_logger() signature change).
-opentelemetry-api<1.46
+# Pulled in by FastAPI and anthropic. 1.46.0 made every FastAPI request fail
+# (get_logger() signature change); requirements.lock pins 1.46.1, which works
+# (T5: the full suite and a smoke run). Kept out for unlocked installs.
+opentelemetry-api!=1.46.0
 uvicorn[standard]>=0.30
 pydantic>=2.7
 keyring>=25.0
