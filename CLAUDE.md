@@ -164,6 +164,14 @@ that wasn't confirmed: the turn stopped and asked). Cancelled turns still write 
   model aside 10 minutes, then 30 at most (`TIMEOUT_COOLDOWN_CAP_S`); quota
   and daily-limit cooldowns keep their own lengths. Cooldowns survive a
   restart in `<data dir>/model_cooldown.json`.
+- **Thinking on screen turns (F49).** Off by default: Gemini thinks as
+  its model's default. The `screen_thinking` setting (none, low, medium,
+  high) sends `reasoning_effort` on calls with a screenshot only: Oculiz AI
+  as the `x-oculiz-screen-thinking` header (the worker's
+  `GEMINI_SCREEN_THINKING` var is the server default, unset), the app's own
+  Gemini key through Gemini's OpenAI-compatible endpoint
+  (`backend/clients/thinking.py`). `tests/guide_eval.py --screen-thinking`
+  sets it for a live run.
 - **Off the hot path.** A background thread does the writing; the turn never
   waits on it.
 

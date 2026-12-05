@@ -205,7 +205,7 @@ class Sim:
     """The simulated user, and the brain (replayed or live) for one task."""
 
     def __init__(self, task: dict, mode: str, mp, tmp: Path, pace: float, record: bool, replies: str = "",
-                 only: str = "", model: str = "") -> None:
+                 only: str = "", model: str = "", screen_thinking: str = "") -> None:
         self.task, self.mode, self.mp, self.pace, self.record = task, mode, mp, pace, record
         self.only, self.off_provider = only, ""  # live: the one provider allowed; what else the app tried
         self.rp = Replay(mp, tmp)
@@ -215,6 +215,10 @@ class Sim:
             from backend import settings as app_settings
 
             app_settings.save_raw({"companion_model": f"{only}:{model}"})  # this task's own data folder
+        if mode == "live" and screen_thinking:
+            from backend import settings as app_settings
+
+            app_settings.save_raw({"screen_thinking": screen_thinking})  # F49: compared by a later live run
         self.routes = routes_of(task)
         self.run = TaskRun(task["id"], task["fixture"], len(self.routes[0]["steps"]), bool(task.get("do_it")))
         self.ri: int | None = None   # the route the user is on (chosen by the first matching click)
@@ -551,7 +555,7 @@ def _rate_limited(rec: dict | None) -> bool:
 # -- a run -------------------------------------------------------------------------------
 def run_tasks(mode: str, ids: list[str] | None = None, *, pace: float = 0.0, record: bool = False,
               tasks: list[dict] | None = None, replies: str = "", label: str = "",
-              only: str = "", model: str = "") -> list[TaskRun]:
+              only: str = "", model: str = "", screen_thinking: str = "") -> list[TaskRun]:
     tasks = tasks if tasks is not None else load_tasks()
     if ids:
         tasks = [t for t in tasks if t["id"] in ids]
@@ -574,7 +578,8 @@ def run_tasks(mode: str, ids: list[str] | None = None, *, pace: float = 0.0, rec
             if mode == "replay":
                 mp.delenv("OCULIZ_FAKE_BRAIN", raising=False)
             try:
-                sim = Sim(task, mode, mp, tmp, pace, record, replies, only if mode == "live" else "", model)
+                sim = Sim(task, mode, mp, tmp, pace, record, replies, only if mode == "live" else "", model,
+                          screen_thinking)
             except pytest.skip.Exception as e:
                 out.append(TaskRun(task["id"], task["fixture"], len(routes_of(task)[0]["steps"]), bool(task.get("do_it")),
                                    status="skipped", note=str(e)[:120]))
@@ -704,6 +709,8 @@ def main(argv=None) -> int:
     ap.add_argument("--pace", type=float, default=4.0, help="live: seconds between turns")
     ap.add_argument("--save-replies", action="store_true", help="live: save the replies for replay")
     ap.add_argument("--only", default="oculiz_ai", help="live: the one provider allowed (no fallback to your own keys)")
+    ap.add_argument("--screen-thinking", default="", choices=("", "none", "low", "medium", "high"),
+                    help="live: Gemini's thinking on screen turns (F49; default: the model's own)")
     ap.add_argument("--model", default="", help="live: pin this model of the --only provider (e.g. gemini-2.5-flash)")
     ap.add_argument("--replies", default="", help="replay: a saved live run's replies (e.g. live-baseline)")
     ap.add_argument("--write-reference", action="store_true", help="write reference replies for tasks with none")
@@ -723,7 +730,7 @@ def main(argv=None) -> int:
         keychain_vault.install()
     runs = run_tasks(a.mode, [x for x in a.tasks.split(",") if x], pace=a.pace if a.mode == "live" else 0.0,
                      record=a.save_replies and a.mode == "live", replies=a.replies, label=a.label,
-                     only=a.only, model=a.model)
+                     only=a.only, model=a.model, screen_thinking=a.screen_thinking)
     path = write(runs, a.mode, a.label, Path(a.out))
     print(path.with_suffix(".md").read_text(encoding="utf-8"))
     return 0

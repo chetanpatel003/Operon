@@ -232,12 +232,23 @@ const listVar = (v) => String(v || "").split(",").map((s) => s.trim()).filter(Bo
 
 const GEMINI = "https://generativelanguage.googleapis.com/v1beta/openai";
 
+/** F49: how much Gemini may think on a screen turn: "" (off: the model's own
+ * default, as before) or none/low/medium/high. The app asks with the
+ * x-oculiz-screen-thinking header (its screen_thinking setting); otherwise the
+ * GEMINI_SCREEN_THINKING var, unset by default. Only calls with an image. */
+const THINKING_LEVELS = ["none", "low", "medium", "high"];
+function screenThinking(env, request, body) {
+  if (!hasImage(body)) return "";
+  const asked = String(request.headers.get("x-oculiz-screen-thinking") || env.GEMINI_SCREEN_THINKING || "").trim().toLowerCase();
+  return THINKING_LEVELS.includes(asked) ? asked : "";
+}
+
 /** Google Gemini through its OpenAI-compatible endpoint (same streaming format). */
-async function callGemini(env, model, body) {
+async function callGemini(env, model, body, thinking = "") {
   return fetch(`${GEMINI}/chat/completions`, {
     method: "POST",
     headers: { authorization: `Bearer ${env.GEMINI_API_KEY}`, "content-type": "application/json" },
-    body: JSON.stringify({ ...body, model }),
+    body: JSON.stringify({ ...body, model, ...(thinking ? { reasoning_effort: thinking } : {}) }),
   });
 }
 
@@ -366,7 +377,8 @@ async function aiChat(request, env) {
         continue;  // out of today's allowance, model busy, or can't take this input: next one
       }
     } else {
-      const r = via === "gemini" ? await callGemini(env, model, body) : await callModel(env, model, body);
+      const r = via === "gemini" ? await callGemini(env, model, body, screenThinking(env, request, body))
+        : await callModel(env, model, body);
       if (!r.ok) {
         last = `${r.status}`;
         tried.push(`${routeKey(model)}=${r.status}`);
