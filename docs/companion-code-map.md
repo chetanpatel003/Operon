@@ -150,6 +150,18 @@ What it does: one request for one profile, as observe → decide → act → che
 - Called by `loop.guide_step_script` (verdict), `Output.handle` (start),
   `check()` (the look is in before the turn ends), `end_guide` (stop).
 
+### Users who do something else (phase 6 d): `loop.away`
+- The overlay (`companion.js`, `setAway`) starts a turn with `away: true`
+  after 3 s in another window, once per step. `loop.away` checks the front
+  app really changed (`host.front_window`), then asks on the confirm card
+  (kind `away`, `act.AWAY_ANSWERS`; voice: `intent.away_answer`).
+- Carry on from here: the walkthrough's app becomes the new one and the
+  model is told where they are (`AWAY_NOTE`). Go back, closed or no answer:
+  the step is shown again by fingerprint, with "Switch back to <app>." for
+  go back. Oculiz never switches apps itself.
+- A click off the target when the step's own control shows it was done
+  (`guide_check.ANOTHER_WAY`) moves on with no card.
+
 ### `backend/companion/profiles.py`: profiles (phase 1)
 
 What it does: `Profile` (instructions, tools, permission tiers,

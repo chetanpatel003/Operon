@@ -1112,7 +1112,8 @@
     if (!confirmCard || confirmCard.listening) return;
     confirmCard.listening = true;
     startLevel();
-    confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Listening… say done, skip or stop." : "Listening… say yes or no.");
+    confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Listening… say done, skip or stop."
+      : confirmCard.kind === "away" ? "Listening… say carry on or go back." : "Listening… say yes or no.");
     const r = await postJSON("/api/companion/confirm/listen", { id: confirmCard.id });
     if (!r.ok && confirmCard) { confirmCard.listening = false; stopLevel(); }
   }
@@ -1125,7 +1126,7 @@
     const r = await postJSON("/api/companion/confirm/voice", { id });
     if (!confirmCard || confirmCard.id !== id) return;
     if (r.answer === "again") confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Sorry: done, skip or stop?"
-                                                                                     : "Sorry, was that a yes or a no?");
+      : confirmCard.kind === "away" ? "Sorry: carry on, or go back?" : "Sorry, was that a yes or a no?");
     else hideConfirm(); // confirm, cancel or stale: the backend already has it
   }
 
@@ -1601,9 +1602,24 @@
   const cleanTitle = (s) => String(s || "").replace(/^\(\d+\+?\)\s*/, "").trim();
   let focusTimer = 0;
   function watchedWindow() { return turn && turn.win ? turn.win : null; }
+  // Phase 6 (d): 3 s in another window mid-walkthrough: ask once per step
+  // whether to carry on from there or go back (the backend checks it's
+  // really another app). Oculiz never switches apps itself.
+  const AWAY_ASK_MS = 3000;
+  let awayTimer = 0;
+  let awayAskedFor = "";
+  function awayStepKey() { return guide ? `${guide.n || plan.current || 0}:${(guide.screen || []).join(",")}` : ""; }
   function setAway(on) {
     if (on === away) return;
     away = on;
+    clearTimeout(awayTimer);
+    if (on && guide && awayAskedFor !== awayStepKey()) {
+      awayTimer = setTimeout(() => {
+        if (!away || !guide || turn && !turn.ended) return;
+        awayAskedFor = awayStepKey();
+        runTurn({ continue_guide: true, away: true }, { status: phrase("looking") });
+      }, AWAY_ASK_MS);
+    }
     document.body.classList.toggle("away", on);
     if (on) {
       if (buddy.goal) releaseBuddy();

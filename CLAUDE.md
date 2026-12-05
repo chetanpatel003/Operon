@@ -124,7 +124,9 @@ there are, and the task events: started, step n/total, ended with state and
 reason, restored; ids and reasons only, never the goal), tool, model, the model that
 really answered, tokens, cost, `latency_ms` (turn start → first spoken line),
 `speak_ms` (first line → speech finished), the raw `timings`, and each step (script
-command, redacted arguments, result). A Guide continuation records a `check` step (F24: done, failed or unsure
+command, redacted arguments, result). An away turn (phase 6 d: 3 s in another app) records an `away` step
+(asked, with the answer carry_on, go_back, dismiss or timeout; or not_away).
+A Guide continuation records a `check` step (F24: done, failed or unsure
 and its reason) for the step the user just did. Each "Do it for me" records a `find`
 step with find()'s `score` and `threshold` (C2: the control is found again
 by fingerprint on a fresh snapshot). Each action step (copy, open_url,
@@ -135,7 +137,8 @@ timeout or stopped); an undo's step has no arguments (`undo: true`). `task`
 also has the scope's size and kinds of action (never its targets). A click step carries its
 `path`: `socket` (the shell clicked, over its socket) or `overlay` (the
 fallback round trip through `/api/companion/input_result`). The outcome is answered,
-error, cancelled, no_input, look_now or unconfirmed (a "Do it for me" click
+error, cancelled, no_input, look_now, away (phase 6 d: an away turn that
+asked nothing new or was closed) or unconfirmed (a "Do it for me" click
 that wasn't confirmed: the turn stopped and asked). Cancelled turns still write their one line.
 
 - **Local only.** The trace is never uploaded or synced, and it is not the

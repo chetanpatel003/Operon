@@ -1025,6 +1025,12 @@ class CompanionHost:
 
     SETTLE_AFTER_CLICK_S = SETTLE_AFTER_CLICK_S
 
+    def front_window(self) -> dict:
+        try:
+            return dict(platform.get().windows().front or {})
+        except Exception:
+            return {}
+
     def watch(self, kinds, callback, element: dict | None = None):
         """Watch events (window opened, focus, value) until the returned stop() is called."""
         P = platform.get()

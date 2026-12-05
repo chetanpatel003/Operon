@@ -23,6 +23,9 @@ from concurrent.futures import ThreadPoolExecutor
 from . import escalate
 
 WATCH_KINDS = ("window_opened", "focus_changed", "value_changed")
+# Phase 6 (d): a click off the target, but the step's own control shows the
+# result anyway (done another way, e.g. from the keyboard): only these count.
+ANOTHER_WAY = ("state", "value", "focus", "dialog_closed")
 NOT_TAKEN = "That didn't seem to take."
 _POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="oculiz-step-check")
 BEFORE_WAIT_S = 3.0
@@ -70,14 +73,19 @@ def ready(g) -> None:
 
 def verdict(g, host, prep, clicked: dict | None) -> escalate.Check | None:
     """Blocking: done, failed or unsure for the step just acted on, or None
-    when there's nothing to check (no target, a scroll, a click off it)."""
+    when there's nothing to check (no target, a scroll, the user away). For
+    a click off the target: done only when the step's own control shows it
+    was done another way (ANOTHER_WAY), else None."""
     c = getattr(g, "step_check", None)
+    if clicked is not None and clicked.get("away"):
+        return None  # still on this step: keep the look and the watch
     stop(g)
     g.step_check = None
     if c is None or g.target_fp is None or g.handed_step is not None:
         return None
-    if clicked is not None and (not clicked.get("on_target") or clicked.get("scrolled")):
+    if clicked is not None and clicked.get("scrolled"):
         return None
+    off = clicked is not None and not clicked.get("on_target")
     try:
         before = c.before.result(timeout=BEFORE_WAIT_S)
     except Exception:
@@ -85,10 +93,12 @@ def verdict(g, host, prep, clicked: dict | None) -> escalate.Check | None:
     if before is None or not before.ok:
         return None
     for kind in ("window_opened", "value_changed"):
-        if kind in c.seen:
+        if kind in c.seen and not off:
             return escalate.Check(escalate.DONE, f"watch:{kind}")
     after = host.look(prep)
     res = escalate.judge(before, after, g.target_fp, "click")
+    if off:
+        return res if res.result == escalate.DONE and res.reason in ANOTHER_WAY else None
     if res.result == escalate.FAILED and c.was_done:
         return escalate.Check(escalate.UNSURE, "already_selected")
     return res

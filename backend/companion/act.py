@@ -172,6 +172,8 @@ ANSWERS = ("confirm", "cancel")
 STUCK_ANSWERS = ("did_it", "skip", "stop", "dismiss")
 # Phase 5 (f): the Guide-mode offer. Enter = Yes; Esc, no answer or unclear = No.
 OFFER_ANSWERS = ("yes", "no", "dismiss")
+# Phase 6 (d): the user went to another app mid-walkthrough. Enter = Carry on; Esc = close.
+AWAY_ANSWERS = ("carry_on", "go_back", "dismiss")
 
 
 class Confirms:
@@ -204,7 +206,8 @@ class Confirms:
     def kind(self, cid: str) -> str:
         """"stuck" or "offer" for phase 5's cards, else "confirm"."""
         a = self._answers.get(cid)
-        return "stuck" if a == STUCK_ANSWERS else ("offer" if a == OFFER_ANSWERS else "confirm")
+        return ("stuck" if a == STUCK_ANSWERS else "offer" if a == OFFER_ANSWERS
+                else "away" if a == AWAY_ANSWERS else "confirm")
 
     def answer(self, cid: str, answer: str) -> bool:
         """The user's answer to one card. False (and ignored) for an id
@@ -247,6 +250,18 @@ class Confirms:
         if cid not in self._waiting:
             return "stale"
         if heard in ("did_it", "skip", "stop"):
+            return heard if self.answer(cid, heard) else "stale"
+        if self._unclear.get(cid, 0) == 0:
+            self._unclear[cid] = 1
+            return "again"
+        return "dismiss" if self.answer(cid, "dismiss") else "stale"
+
+    def voice_away(self, cid: str, heard: str) -> str:
+        """A spoken "carry on" or "go back" (intent.away_answer) to the away
+        card; unclear asks once more, then closes it (dismiss)."""
+        if cid not in self._waiting:
+            return "stale"
+        if heard in ("carry_on", "go_back"):
             return heard if self.answer(cid, heard) else "stale"
         if self._unclear.get(cid, 0) == 0:
             self._unclear[cid] = 1

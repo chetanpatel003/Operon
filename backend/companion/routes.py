@@ -37,6 +37,7 @@ class TurnBody(Where):
     skill: str = ""  # run a taught skill (its id)
     auto: bool = False  # ...clicking through on its own ("Do it for me")
     do_it: bool = False  # "Do it for me" on a guided step: the backend asks the overlay to click (an "input" event)
+    away: bool = False  # guiding: the user has been in another app or window for 3 s (phase 6 d)
 
 
 class ModelBody(BaseModel):
@@ -110,7 +111,7 @@ async def turn(body: TurnBody):
             text=body.text, voice=body.voice, monitor=monitor, cursor=cursor,
             continue_guide=body.continue_guide, look=body.look,
             mode="present" if body.mode == "present" else "companion",
-            clicked=clicked or ({"scrolled": True} if body.scrolled else None),
+            clicked=clicked or ({"scrolled": True} if body.scrolled else {"away": True} if body.away else None),
             skill=body.skill, auto=body.auto, do_it=body.do_it,
         )):
             yield _sse(_out(ev))
@@ -246,6 +247,8 @@ async def confirm_voice(body: ConfirmVoiceBody) -> dict:
         return {"answer": act.CONFIRMS.voice_stuck(body.id, intent.stuck_answer(text or ""))}
     if act.CONFIRMS.kind(body.id) == "offer":
         return {"answer": act.CONFIRMS.voice_offer(body.id, intent.yes_no(text or ""))}
+    if act.CONFIRMS.kind(body.id) == "away":
+        return {"answer": act.CONFIRMS.voice_away(body.id, intent.away_answer(text or ""))}
     return {"answer": act.CONFIRMS.voice(body.id, intent.yes_no(text or ""))}
 
 
