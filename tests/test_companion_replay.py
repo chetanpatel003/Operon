@@ -167,7 +167,7 @@ def test_look_rings_the_button_it_is_asked_about(replay):
 
     r = replay.run(snap, "what does this button do", reply)
 
-    assert r.captured and r.calls[0]["system"] == prompt.SYSTEM
+    assert r.captured and r.calls[0]["system"] == prompt.SYSTEM + prompt.LOOK_HINT
     assert any(c["id"] == picked["c"]["id"] for c in controls_in_prompt(r.prompt))
     ring = r.marks("ring")
     assert len(ring) == 1 and ring[0]["snapped"] is True

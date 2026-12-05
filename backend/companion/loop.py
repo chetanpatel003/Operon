@@ -419,7 +419,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     turn.speaker = speaker = speech.LineSpeaker(turn.on_voice)
     st.speaker = speaker
     parser = script.ScriptParser(shot.w, shot.h, controls) if shot is not None else script.ScriptParser(1, 1)
-    out = Output(turn, host, guide, parser)
+    out = Output(turn, host, guide, parser, profile)
     await _stream(turn, host, built.system, built.messages, parser, out)
     turn.tinfo["parser"], turn.tinfo["out"] = parser, out
     return True
@@ -529,6 +529,9 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
     turn.mark_time("spoken")
 
     assistant_text = " ".join(turn.spoken)
+    if profile.name == "look" and not turn.present and prompt.WALK_OFFER.lower() in assistant_text.lower():
+        # F16: Look offered a walkthrough; a "yes" next turn starts Guide on this question.
+        st.pending_guide, st.pending_guide_at = turn.user_text, time.time()
     st.history.extend([
         {"role": "user", "content": tinfo.get("ask", "(continue)") if not turn.continue_guide
          else "(I did that step — continue)"},
@@ -560,8 +563,8 @@ class Output:
     overlay; Guide state follows plan/step/target; copy, open_url and
     handoff are actions (through act() from step f)."""
 
-    def __init__(self, turn: Turn, host, guide, parser) -> None:
-        self.turn, self.host, self.guide = turn, host, guide
+    def __init__(self, turn: Turn, host, guide, parser, profile: Profile | None = None) -> None:
+        self.turn, self.host, self.guide, self.profile = turn, host, guide, profile
         self.marks_drawn = 0
         self.line_id = ""
         self.line_no = 0
@@ -640,10 +643,17 @@ class Output:
                 # the screenshot instead of asking "can I look?".
                 t.look_now = True
             tr.step("need_screen", cmd.args, "look_now" if t.look_now else "ignored")
+        elif (cmd.cmd in profiles.GUIDING and self.profile is not None
+              and cmd.cmd not in self.profile.tools and not present):
+            # F16: only Guide walks through steps; Look (and Query) never start a walkthrough.
+            tr.step(cmd.cmd, cmd.args, "dropped:guiding")
+            return
         elif present and cmd.cmd in ("plan", "step", "wait_for_user", "done", "need_screen", "handoff"):
             tr.step(cmd.cmd, cmd.args, "ignored:present")
             return  # Present mode answers; guiding is the companion's job
         elif cmd.cmd in script.MARKS:
+            if cmd.cmd == "target" and self.profile is not None and "plan" not in self.profile.tools:
+                cmd = script.Command("ring", dict(cmd.args))  # F16: Look points; a target would start a walkthrough
             if (shot is None or present) and cmd.cmd != "card":
                 tr.step(cmd.cmd, cmd.args, "ignored:no_screen")
                 return  # nothing to draw on (or Present mode, which never draws)

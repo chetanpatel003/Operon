@@ -207,6 +207,13 @@ You cannot click, type or scroll for the user. Never claim you did. Never read o
 passwords, codes or card numbers visible on screen.
 """
 
+# Look (F16): it answers and points; it never starts a walkthrough.
+WALK_OFFER = "Want me to walk you through it?"
+LOOK_HINT = ("\n\nTHIS TURN: answer and point only. You can't start a walkthrough here: no plan(), step(), "
+             "wait_for_user() or done() (a target() is drawn as a ring). If they'd need several steps, answer "
+             "briefly (where it is, in 1-2 say lines, ringing the first control) and end with exactly: "
+             f'say("{WALK_OFFER}")')
+
 GUIDE_HINT = ("The user wants to do this task now: guide them. Reply with plan([...]), then ONLY step 1 "
               "(step, say, target on the real control), and stop. They act; you'll get a new screenshot for step 2.")
 

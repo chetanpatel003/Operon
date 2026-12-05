@@ -100,6 +100,9 @@ class CompanionState:
         self.pending_look: str = ""
         # F26: the new request asked about with "Stop that and ... instead?"
         self.pending_new_task: str = ""
+        # F16: the question Look answered with "Want me to walk you through it?", and when.
+        self.pending_guide: str = ""
+        self.pending_guide_at: float = 0.0
         # The last real question asked, so "try again" can re-ask it (even
         # when that turn failed and never made it into the history).
         self.last_question: str = ""
@@ -581,11 +584,14 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     # The router (router.py): one lead profile, and whether to look.
     pending, STATE.pending_look = STATE.pending_look, ""
     pending_task, STATE.pending_new_task = STATE.pending_new_task, ""
+    # F16: a "yes" soon after Look offered a walkthrough starts Guide; anything else clears the offer.
+    pending_guide = STATE.pending_guide if time.time() - STATE.pending_guide_at < router.rules.LOOK_FOLLOW_UP_S else ""
+    STATE.pending_guide = ""
     route = router.route(_router_request(inp, user_text, skill_start, skill=sg is not None,
                                          skill_finished=sg is not None and skill_step is None,
                                          guide_active=STATE.guide is not None, pending_look=pending,
                                          guide_goal=STATE.guide.task if STATE.guide is not None else "",
-                                         pending_new_task=pending_task,
+                                         pending_new_task=pending_task, pending_guide=pending_guide,
                                          has_history=bool(STATE.history),
                                          since_look_s=time.time() - STATE.last_look_at))
     turn.tr.router(stage=1, profile=route.profile, capture=route.capture, rule=route.rule,

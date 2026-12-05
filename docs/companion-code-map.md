@@ -132,7 +132,7 @@ What it does: `Profile` (instructions, tools, permission tiers,
 looks_at_screen, model light/premium, data policy, plus section caps and the
 ceiling) and the three profiles `QUERY`, `LOOK` and `GUIDE`, built from
 today's prompts. Command groups `SPEECH`, `MARKS`, `GUIDING`, `ACTIONS`.
-Present mode is `LOOK.with_instructions(SYSTEM_PRESENT)`.
+Present mode is `LOOK.with_instructions(SYSTEM_PRESENT)`. F16: Look has no GUIDING tools and its instructions add `prompt.LOOK_HINT`: it answers and points, and when several steps are needed ends with "Want me to walk you through it?" (sets `STATE.pending_guide`; a "yes" within `LOOK_FOLLOW_UP_S` is router rule `yes_to_guide`, Guide on the original question). `loop.Output` drops plan/step/wait_for_user/done outside Guide (trace `dropped:guiding`) and draws a Look `target` as a ring.
 
 ### `backend/companion/router.py` + `router_rules.py`: the router (phase 1)
 

@@ -91,8 +91,8 @@ QUERY = Profile(
 
 LOOK = Profile(
     name="look",
-    instructions=prompt.SYSTEM,
-    tools=SPEECH | MARKS | GUIDING | frozenset({"copy", "open_url", "handoff"}),
+    instructions=prompt.SYSTEM + prompt.LOOK_HINT,  # F16: answers and points; never starts a walkthrough
+    tools=SPEECH | MARKS | frozenset({"copy", "open_url", "handoff"}),
     tiers=frozenset({"read_only", "reversible"}),
     looks_at_screen=True,
     model="light",

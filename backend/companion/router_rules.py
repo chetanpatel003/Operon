@@ -52,6 +52,7 @@ CAPTURE: list[tuple[str, Test]] = [
     ("present", lambda r: r.present),                    # Present mode looks every time
     ("look_button", lambda r: r.look),                   # "Look at my screen"
     ("yes_to_look", lambda r: r.pending_look and intent.is_yes_look(r.text)),
+    ("yes_to_guide", lambda r: r.pending_guide and intent.is_yes_look(r.text)),  # F16: Look offered a walkthrough
     ("continue_guide", lambda r: r.continue_guide),      # the user clicked; look at the result
     ("skill", lambda r: r.skill_start or r.skill),
     ("guide_active", lambda r: r.guide_active),
@@ -63,6 +64,8 @@ CAPTURE: list[tuple[str, Test]] = [
 # No capture and no skill: Query. Otherwise the first rule below picks Guide
 # and the rest is Look.
 GUIDE_RULES: list[tuple[str, Test]] = [
+    # F16: the text is already the question Look offered to walk through.
+    ("yes_to_guide", lambda r: bool(r.pending_guide) and r.text == r.pending_guide),
     ("skill", lambda r: r.skill_start or r.skill),
     ("continue_guide", lambda r: r.continue_guide),
     ("guide_active", lambda r: r.guide_active),
