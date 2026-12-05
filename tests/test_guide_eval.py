@@ -349,12 +349,3 @@ def test_a_target_with_done_that_shows_the_result_is_not_a_wrong_step(monkeypatc
         _target("button", "Dark", plan=True, total=1), (text.replace("Dark", "Light") + "\ndone()",
                                                          [{"kind": "button", "name": "Light", "nth": 0}])])
     assert r.success, r
-
-
-def test_a_then_joined_line_is_dropped_by_the_parser_today():
-    """F48, as found by the eval: `target(...) then wait_for_user(...)` on one line draws nothing."""
-    from backend.companion import script
-
-    ctl = [{"id": 12, "kind": "edit", "name": "Email", "rect": [40, 387, 436, 35]}]
-    p = script.ScriptParser(1280, 832, ctl)
-    assert list(p.feed('target(#12, "Email") then wait_for_user("Type it")\n')) == []
