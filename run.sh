@@ -21,8 +21,16 @@ fi
 
 .venv/bin/pip install -r requirements.txt --quiet
 
+# T1: the API needs a launch token. From source, the backend writes it to the
+# app's data folder (api-token, user-only) so the desktop app started with
+# OCULIZ_EXTERNAL_BACKEND=1 can read it; the browser gets it in the URL
+# fragment, which never reaches the server or its logs.
+OCULIZ_API_TOKEN="$(.venv/bin/python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export OCULIZ_API_TOKEN
+export OCULIZ_EXTERNAL_BACKEND=1
+
 echo
-echo "Starting Oculiz on http://127.0.0.1:7842 ..."
+echo "Starting Oculiz on http://127.0.0.1:7842/#token=$OCULIZ_API_TOKEN ..."
 echo "Press Ctrl+C to stop."
 echo
 
@@ -33,7 +41,7 @@ echo
         if nc -z 127.0.0.1 7842 2>/dev/null; then break; fi
         sleep 0.1
     done
-    if command -v open >/dev/null 2>&1; then open "http://127.0.0.1:7842"; fi
+    if command -v open >/dev/null 2>&1; then open "http://127.0.0.1:7842/#token=$OCULIZ_API_TOKEN"; fi
 ) &
 
 exec .venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 7842

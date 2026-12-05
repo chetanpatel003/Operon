@@ -34,6 +34,17 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
   Companion tests: `tests/test_companion_script.py`, `tests/test_companion_privacy.py`.
 - Backend from source (macOS/Linux): `./run.sh` → http://127.0.0.1:7842
   (creates `.venv`, installs `requirements.txt`). Windows: `run.ps1`.
+- **Launch token (T1).** Every `/api/` request needs this launch's token
+  (`X-Oculiz-Token`, or `?token=` on a GET: streams, images), and the Host
+  must be `127.0.0.1:7842` / `localhost:7842` (`backend/security.py`). The
+  shell makes the token and passes it to the sidecar (`OCULIZ_API_TOKEN`)
+  and to every webview (`frontend/token.js`). From source, `run.sh` /
+  `run.ps1` make one, run the backend with `OCULIZ_EXTERNAL_BACKEND=1` so it
+  writes `api-token` (user-only) to the app's data folder, where the app
+  started with `OCULIZ_EXTERNAL_BACKEND=1` reads it, and open the browser
+  with `#token=…`. A normal launch never writes the file. `token=` is
+  scrubbed from every log. Tests use a fixed token (`tests/conftest.py`). A
+  test server on another port needs `OCULIZ_PORT=<port>` and a token.
 - Desktop app: `./build_mac.sh` (macOS `.app`/`.dmg` via `cargo tauri build`),
   `build_exe.ps1` (Windows installer).
 - Rust check only: `cd src-tauri && cargo check`.

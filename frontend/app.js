@@ -484,7 +484,7 @@ async function presentingDone(log) {
   await ensureConversation();
   for (const ex of log) {
     if (ex.you) {
-      const img = ex.shot ? `/api/library/${encodeURIComponent(ex.shot)}/file` : null;
+      const img = ex.shot ? oculizUrl(`/api/library/${encodeURIComponent(ex.shot)}/file`) : null;
       addUserMessage(ex.you, img, currentMessages.length, { locked: true });
       currentMessages.push({ role: "user", text: ex.you, image_lib_id: ex.shot || null, locked: true });
     }
@@ -601,7 +601,7 @@ async function loadConversation(id) {
   resetThread();
   for (const [i, m] of currentMessages.entries()) {
     if (m.role === "user") {
-      addUserMessage(m.text, m.image_lib_id ? `/api/library/${encodeURIComponent(m.image_lib_id)}/file` : null, i, { locked: m.locked });
+      addUserMessage(m.text, m.image_lib_id ? oculizUrl(`/api/library/${encodeURIComponent(m.image_lib_id)}/file`) : null, i, { locked: m.locked });
     } else {
       const assistant = addAssistantMessage();
       if (m.decision) assistant.setRoute(m.decision);
@@ -748,7 +748,7 @@ async function openLibraryPicker() {
       b.className = "pp-item" + (picked.has(it.id) ? " on" : "");
       b.innerHTML = '<div class="pp-thumb"></div><div class="pp-name"></div>';
       const th = b.querySelector(".pp-thumb");
-      if (it.kind === "image") th.style.backgroundImage = `url("/api/library/${it.id}/file")`;
+      if (it.kind === "image") th.style.backgroundImage = `url("${oculizUrl(`/api/library/${it.id}/file`)}")`;
       else th.textContent = (it.name.split(".").pop() || "FILE").toUpperCase().slice(0, 5);
       b.querySelector(".pp-name").textContent = it.name;
       b.title = it.name;

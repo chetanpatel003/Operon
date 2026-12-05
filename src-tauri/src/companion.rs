@@ -1156,6 +1156,7 @@ fn build_window(app: &AppHandle, d: &Display) {
     );
     let Ok(parsed) = url.parse() else { return };
     let built = WebviewWindowBuilder::new(app, label(d.index), WebviewUrl::External(parsed))
+        .initialization_script(&crate::token_script())
         .title("Oculiz Companion")
         .decorations(false)
         .transparent(true)

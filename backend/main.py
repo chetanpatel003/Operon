@@ -1650,3 +1650,11 @@ def set_feedback(log_id: str, feedback: str) -> dict:
 
 
 app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
+
+# T1: the launch token on /api/ and the Host check, outermost (added last), so
+# nothing else sees a request first; `token=` never reaches a log.
+from . import security  # noqa: E402
+
+app.add_middleware(security.ApiGuard)
+security.install_log_scrub()  # and again on the first request, once uvicorn has set up its handlers
+security.write_token_file()  # source mode only (OCULIZ_EXTERNAL_BACKEND=1)
