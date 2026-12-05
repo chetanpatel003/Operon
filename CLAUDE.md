@@ -229,6 +229,16 @@ to its own page; only `companion-*` may call input commands
 header (no inline script: use listeners, never `onclick=`); HTML a model
 or page wrote is served with `security.SANDBOX_CSP`.
 
+### Guide eval (phase 6)
+
+`tests/guide_eval.py` runs 30 Guide tasks (`tests/eval/tasks.json`) on the
+recorded screens with a simulated user: `--mode replay` (offline, in CI via
+`tests/test_guide_eval.py`) or `--mode live` (real calls, by hand only, ask
+first: it costs credits; pinned to one provider with `--only`, never falls
+back to the user's own keys). Results go to `eval/results/`. Every trace a
+test writes is checked by `tests/eval/safety.py` (`tests/conftest.py`): an
+irreversible action that ran needs a confirm. Details: [docs/guide-eval.md](docs/guide-eval.md).
+
 ### Companion replay tests
 
 `tests/companion_replay.py` runs a real turn against a recorded snapshot:

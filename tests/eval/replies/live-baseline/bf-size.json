@@ -1,0 +1,48 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Pick T-shirt size\", \"Click Submit\"])\nstep(1, 2)\nsay(\"Choose your T-shirt size, here.\")\nring(#@0, \"T-shirt size\")\nnext([\"Pick a size\", \"Fill in other details\", \"Submit the form\"])",
+   "refs": [
+    {
+     "kind": "combobox",
+     "name": "T-shirt size",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(1, 2)\nsay(\"Pick medium in the T-shirt size dropdown.\")\ntarget(#@0, \"T-shirt size\")",
+   "refs": [
+    {
+     "kind": "combobox",
+     "name": "T-shirt size",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Pick Medium from the list.\")\ntarget(#@0, \"Medium\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "Medium",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Click Submit to finish.\")\ntarget(#@0, \"Submit\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Submit",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "source": "reference",
+ "calls": [
+  {
+   "text": "plan([\"Click Alternating Row Colour\"])\nstep(1, 1)\nsay(\"Click Alternating Row Colour.\")\ntarget(#@0, \"Alternating Row Colour\")",
+   "refs": [
+    {
+     "kind": "checkbox",
+     "name": "Alternating Row Colour",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"All done.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

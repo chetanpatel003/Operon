@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Select the table\", \"Click Format\", \"Click Table\", \"Click Caption\"])\nstep(1, 4)\nsay(\"Select the table first.\")\ntarget(#@0, \"Table\")",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Table",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

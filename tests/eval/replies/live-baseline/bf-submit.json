@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Fill in your full name\", \"Enter your email address\", \"Add your phone number\", \"Choose your T-shirt size\", \"Select updates\", \"Submit the form\"])\nstep(1, 6)\nsay(\"Start with your full name, in the top field.\")\ntarget(#@0, \"Full name\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Full name",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

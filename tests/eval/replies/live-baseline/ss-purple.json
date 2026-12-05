@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Open System Settings\", \"Go to Appearance\", \"Choose Accent colour\", \"Select Purple\"])\nstep(1, 4)\nsay(\"You're in System Settings, in the Appearance tab, where you change visual settings. To change the accent colour, first find the Accent colour buttons.\")\nring(766, 174, 16, 16, \"Purple\")\ntarget(#@0, \"Purple\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Purple",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"Your accent colour is now purple.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

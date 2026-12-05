@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click Cancel to discard changes\"])\nstep(1, 1)\nsay(\"You have an unsaved document. Click Cancel to close it without saving.\")\ntarget(#@0, \"Cancel\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Cancel",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

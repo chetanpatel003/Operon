@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Open a new tab\", \"Click the New Tab button\"])\nstep(1, 2)\nsay(\"The New Tab button is at the top right.\")\ntarget(#@0, \"New Tab\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "New Tab",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"You now have a new tab open.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

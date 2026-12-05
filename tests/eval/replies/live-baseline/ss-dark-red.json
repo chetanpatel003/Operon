@@ -1,0 +1,32 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Open System Settings\", \"Go to Appearance\", \"Switch to Dark mode\", \"Choose a red accent colour\"])\nstep(1, 4)\nsay(\"You're already in System Settings, in the Appearance tab.\")\ntarget(#@0, \"Dark\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Dark",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(4, 4)\nsay(\"Choose Red as your accent colour.\")\ntarget(#@0, \"Red\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Red",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"Your accent colour is now red.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

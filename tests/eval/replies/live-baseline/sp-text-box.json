@@ -1,0 +1,23 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the Insert tab\", \"Click the Text button\", \"Click where you want the text box\"])\nstep(1, 7)\nsay(\"The Insert tab is where you add new things to your document.\")\nring(#@0, \"Insert\")\ntarget(#@1, \"Insert tab\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "Insert",
+     "nth": 0
+    },
+    {
+     "kind": "menuitem",
+     "name": "Insert",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

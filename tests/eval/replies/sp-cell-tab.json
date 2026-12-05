@@ -1,0 +1,19 @@
+{
+ "source": "reference",
+ "calls": [
+  {
+   "text": "plan([\"Click Cell\"])\nstep(1, 1)\nsay(\"Click Cell.\")\ntarget(#@0, \"Cell\")",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Cell",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"All done.\")\ndone()",
+   "refs": []
+  }
+ ]
+}
