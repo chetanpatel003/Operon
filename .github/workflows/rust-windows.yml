@@ -1,0 +1,51 @@
+name: Rust shell (Windows)
+
+# The Rust shell on Windows (F33): only for pull requests to main that touch
+# src-tauri/, and by hand. cargo check, then the shell socket's tests, which
+# include the named pipe's user-only ACL test (cfg(windows), T2).
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src-tauri/**"
+      - ".github/workflows/rust-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-windows-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: cargo check + shell socket tests (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # tauri.conf.json bundles these as resources; a fresh clone has neither
+      # (the build makes them), and tauri-build refuses missing resources.
+      - name: Placeholders for build-time resources
+        run: |
+          mkdir -p src-tauri/backend-bin voice_models
+          touch src-tauri/backend-bin/.placeholder voice_models/.placeholder
+
+      - name: cargo check
+        working-directory: src-tauri
+        run: cargo check --locked
+
+      - name: Shell socket tests (the named pipe is user-only)
+        working-directory: src-tauri
+        run: cargo test --locked shell_socket

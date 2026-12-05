@@ -1,10 +1,10 @@
 name: Build macOS app
 
-# Builds Oculiz.app + .dmg on GitHub's Macs and runs the tests there.
-# Pushes to main keep the .dmg as a workflow artifact only (14 days). The
-# .dmg is attached to a release only when a version tag (v*) is pushed, or
-# when the workflow is run by hand: the release for v<version> from
-# src-tauri/tauri.conf.json, and a pushed tag must match that version (T14).
+# Builds Oculiz.app + .dmg on GitHub's Macs and runs the tests there. Only
+# for a version tag (v*) or by hand (F33: a macOS build costs about 150
+# billed minutes). The .dmg is kept as a workflow artifact (14 days) and
+# attached to the release for v<version> from src-tauri/tauri.conf.json; a
+# pushed tag must match that version (T14).
 on:
   workflow_dispatch:
     inputs:
@@ -14,23 +14,14 @@ on:
         default: macos-15-intel
         options: [macos-15-intel, macos-latest, macos-15, macos-26]
   push:
-    tags: ["v*"]  # paths below don't apply to tag pushes: a version tag always builds
-    branches: [main]
-    paths:
-      - "backend/**"
-      - "frontend/**"
-      - "src-tauri/**"
-      - "requirements.txt"
-      - "run_server.py"
-      - "Oculiz_MacOS/**"
-      - ".github/workflows/build-macos.yml"
+    tags: ["v*"]
 
 permissions:
   contents: write  # only the release step uses it, and only on a tag or a run by hand
 
 concurrency:
-  # One build per ref; a newer push to main cancels the older main build, but
-  # a tag's release build is never cancelled.
+  # One build per ref; a newer run by hand cancels the older one, but a tag's
+  # release build is never cancelled.
   group: build-macos-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
@@ -46,6 +37,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
       - uses: actions/setup-node@v4
         with:
@@ -73,12 +68,17 @@ jobs:
       - name: Smoke test (the bundled backend starts and answers)
         run: |
           APP="src-tauri/target/release/bundle/macos/Oculiz.app"
+          # The API needs a launch token (T1); the shell would pass one, here we make it.
+          export OCULIZ_API_TOKEN="ci-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
           export OCULIZ_DATA_DIR="$RUNNER_TEMP/oculiz-data" OCULIZ_NO_WAKE=1 OCULIZ_NO_JOURNAL=1
+          export OCULIZ_SHELL_SOCKET="$RUNNER_TEMP/no-shell.sock"
+          H="X-Oculiz-Token: $OCULIZ_API_TOKEN"
           "$APP/Contents/Resources/backend-bin/oculiz-backend" &
-          for i in $(seq 1 60); do curl -sf http://127.0.0.1:7842/api/companion/permissions && break; sleep 1; done
+          for i in $(seq 1 60); do curl -sf -H "$H" http://127.0.0.1:7842/api/companion/permissions && break; sleep 1; done
           echo
-          curl -sf http://127.0.0.1:7842/api/models/catalog | head -c 200; echo
-          curl -sf "http://127.0.0.1:7842/api/companion/config" | head -c 300; echo
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7842/api/companion/permissions)" = 401  # no token: refused
+          curl -sf -H "$H" http://127.0.0.1:7842/api/models/catalog | head -c 200; echo
+          curl -sf -H "$H" "http://127.0.0.1:7842/api/companion/config" | head -c 300; echo
 
       - uses: actions/upload-artifact@v4
         with:
@@ -87,7 +87,7 @@ jobs:
           retention-days: 14
 
       - name: Attach the .dmg to the release
-        # Only for a version tag or a run by hand; pushes to main keep the artifact above.
+        # A version tag or a run by hand (the only ways this workflow runs).
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}

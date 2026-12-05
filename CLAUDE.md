@@ -28,9 +28,13 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
 - Tests: `.venv/bin/python -m pytest tests/` (asyncio auto mode, `pytest.ini`).
   Tests that need macOS itself are marked `@pytest.mark.mac_only` and skip
   elsewhere (`tests/conftest.py`).
-- CI (`.github/workflows/tests.yml`): the suite on Linux and Windows on every
-  push, on macOS for pull requests to main (and by hand), and `cargo check`
-  on Windows on every push. Each test job's summary lists what it skipped.
+- CI, kept small (F33; the full suite runs locally on the Mac at every step):
+  `tests.yml` runs the suite on Linux on every push (not for docs/Markdown-only
+  pushes), on Linux and Windows for pull requests to main, and on all three
+  by hand (macOS then also runs the audible tests). `rust-windows.yml` runs
+  `cargo check` and the shell socket's tests on Windows for pull requests
+  touching `src-tauri/`, and by hand. `build-macos.yml` builds the app only
+  for a `v*` tag or by hand. Each test job's summary lists what it skipped.
   Companion tests: `tests/test_companion_script.py`, `tests/test_companion_privacy.py`.
 - Backend from source (macOS/Linux): `./run.sh` → http://127.0.0.1:7842
   (creates `.venv`, installs `requirements.txt`). Windows: `run.ps1`.
