@@ -60,6 +60,8 @@ FAKE_REPLIES: dict[str, str] = {}
 _NAME = r"([A-Z][\w'.-]*(?:\s+[A-Z][\w'.-]*)?|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)"
 _EMAIL_TO = re.compile(r"\b(?:reply to|respond to|write back to|answer|e-?mail|send (?:an? )?(?:e-?mail|message|note)"
                        r"(?: to)?|message|send (?:it|this|that) to|forward (?:it|this|that) to)\s+" + _NAME)
+# "Email the summary to sam@example.com" (a job's task, F40): an explicit address only.
+_SEND_THING_TO = re.compile(r"\b(?:e-?mail|send|forward|mail)\b[^.?!\n]{0,80}?\bto\s+([\w.+-]+@[\w-]+(?:\.[\w-]+)+)", re.I)
 _FOLDER = re.compile(r"\b(?:clean(?:\s*up)?|tidy(?:\s*up)?|organi[sz]e|sort(?: out)?|empty|clear(?: out)?)\s+"
                      r"(?:up\s+)?(?:my\s+|the\s+)?(downloads|desktop|documents|trash)(?:\s+folder)?\b", re.I)
 _PATH = re.compile(r"\b(?:delete|remove|move|clean(?:\s*up)?)\b.*?\b(?:in|from)\s+((?:~|/)[^\s,;]*)", re.I)
@@ -83,6 +85,10 @@ def from_rules(goal: str) -> tuple[ScopeRule, ...] | None:
     m = _EMAIL_TO.search(g)
     if m:
         out.append(ScopeRule("send", f"email to {m.group(1).strip()}"))
+    for a in _SEND_THING_TO.findall(g):
+        rule = ScopeRule("send", f"email to {a.strip().rstrip('.')}")
+        if rule not in out:
+            out.append(rule)
     m = _FOLDER.search(g)
     if m:
         where = f"files in {_FOLDERS[m.group(1).lower()]}"

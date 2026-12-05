@@ -185,6 +185,20 @@ confirm card (`frontend/confirm-card.js`) answers over `input_result` with
 the card's id; 60 s without an answer is Cancel. "Undo that" restores the
 last copy or typed value; undos live in memory only.
 
+Background jobs (F40) go through the same rows (`gate.decide_job`): each
+job tool has a tier (`agents/tools.TIERS`, `tier_of`); the job's scope
+comes from its task text (`scope.build`, source user); what it reads
+(pages, search results, files, app reads) becomes web/file entries the
+gate traces. fetch_url: an exact URL from the task or a search result, or
+any URL without a query string, passes; any other query string asks.
+app_run_action that sends, creates, changes or deletes always asks, with a
+summary written by code from the real arguments (the model's text is a
+second line marked as the AI's). The job pauses on "needs you" until
+Confirm/Cancel with the card's id (`POST /api/agents/jobs/{id}/confirm`);
+a typed reply gets 409; 24 h without an answer is Cancel. A yes is for that
+call only. The launch token and tickets never reach `job.json` or
+`events.jsonl`.
+
 The webviews: each Tauri capability (`src-tauri/capabilities/`) is scoped
 to its own page; only `companion-*` may call input commands
 (`cargo test capabilities_check`). Pages get `security.PAGE_CSP` as a

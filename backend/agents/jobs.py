@@ -6,14 +6,26 @@ Every job lives in data_dir/jobs/<slug>-<id>/:
     output/        what it made for the user
     tmp/           its working files
     report.md      the ask and the final result, for later jobs to look up
+
+Every tool call goes through the trust gate (F40, companion/gate.decide_job):
+the job's scope comes from its task text (companion/scope.build, source
+user); what it reads (pages, search results, files, app data) becomes its
+entries, so the gate can trace a recipient, host or command back to them.
+When the gate asks, the job pauses on "needs you" with a Confirm card whose
+summary is written by code from the real arguments; only a Confirm/Cancel
+with the card's id answers it (answer_confirm), never a typed reply or the
+model. No answer in 24 hours counts as Cancel. The launch token and tickets
+never reach job.json or events.jsonl (_redact).
 """
 
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import os
 import re
+import secrets
 import sys
 import time
 import uuid
@@ -24,6 +36,10 @@ from .. import config
 from .. import paths
 from .. import settings as app_settings
 from . import tools
+
+JOB_CONFIRM_TIMEOUT_S = 24 * 3600  # a paused job waits this long for Confirm/Cancel, then cancels
+ENTRY_MAX = 30          # what the job read, kept for the gate's tracing
+ENTRY_TEXT_MAX = 20000  # as much as one tool result holds
 
 MAX_STEPS = 80
 MAX_WALL_S = 45 * 60
@@ -127,16 +143,32 @@ def load(job_id: str) -> dict | None:
         return None
 
 
+def _redact(text: str) -> str:
+    """The launch token and any live ticket never reach a job's files."""
+    from .. import security
+
+    if not text:
+        return text
+    out = security.scrub(text)
+    tok = security.token()
+    if tok and tok in out:
+        out = out.replace(tok, "<redacted>")
+    for t in list(security._tickets):
+        if t in out:
+            out = out.replace(t, "<redacted>")
+    return out
+
+
 def save(job: dict) -> None:
     f = Path(job["folder"])
     job["updated"] = time.time()
     tmp = f / "job.json.tmp"
-    tmp.write_text(json.dumps(job, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.write_text(_redact(json.dumps(job, indent=2, ensure_ascii=False)), encoding="utf-8")
     tmp.replace(f / "job.json")
 
 
 def log_event(job: dict, kind: str, text: str, **extra) -> dict:
-    ev = {"t": time.time(), "kind": kind, "text": text, **extra}
+    ev = json.loads(_redact(json.dumps({"t": time.time(), "kind": kind, "text": text, **extra}, ensure_ascii=False)))
     try:
         with open(Path(job["folder"]) / "events.jsonl", "a", encoding="utf-8") as fh:
             fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
@@ -179,6 +211,9 @@ def public(job: dict) -> dict:
             "question", "model", "steps", "error", "folder", "source")
     out = {k: job.get(k) for k in keys}
     out["files"] = _existing_files(job)
+    c = job.get("confirm")
+    out["confirm"] = {k: c.get(k) for k in ("id", "summary", "lines", "ai_line", "source", "note", "asked_at",
+                                            "timeout_s")} if c else None
     return out
 
 
@@ -202,7 +237,13 @@ def recover_after_restart() -> None:
             job = json.loads(jf.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if job.get("status") in ("running", "queued"):
+        if job.get("confirm"):  # its Confirm card can't be answered any more: nothing was done
+            job.pop("confirm", None)
+            job["question"] = ""
+            job["status"] = "stopped"
+            job["error"] = "Oculiz was closed while this was waiting for your OK, so it wasn't done. Ask it to carry on to try again."
+            save(job)
+        elif job.get("status") in ("running", "queued"):
             job["status"] = "stopped"
             job["error"] = "Oculiz was closed while this was running. Ask it to carry on to resume."
             save(job)
@@ -307,10 +348,16 @@ def _launch(job: dict) -> None:
     _tasks[job["id"]] = asyncio.create_task(_run(job["id"]))
 
 
+class ConfirmPending(Exception):
+    """A typed reply while the job waits for Confirm/Cancel: it never answers the card."""
+
+
 async def reply(job_id: str, text: str) -> dict:
     job = load(job_id)
     if not job:
         raise KeyError(job_id)
+    if job_id in _confirms or job.get("confirm"):
+        raise ConfirmPending(job_id)
     text = text.strip()
     if job["status"] == "needs_you" and job_id in _replies:
         await _replies[job_id].put(text)
@@ -379,6 +426,7 @@ async def _loop(job: dict) -> None:
                            apps_line=await _apps_line())
     if not job["messages"]:
         job["messages"] = [{"role": "user", "content": job["task"]}]
+    await _ensure_scope(job)
     started = time.time()
 
     while True:
@@ -426,46 +474,173 @@ async def _loop(job: dict) -> None:
 
 async def _call_tool(job: dict, provider: str, name: str, args: dict) -> str:
     workspace = Path(job["folder"])
+    args = args if isinstance(args, dict) else {}
     log_event(job, "tool", tools.describe_call(name, args), tool=name)
     try:
-        if name == "update_plan":
-            job["plan"] = [{"text": str(s.get("text", ""))[:120], "status": s.get("status", "pending")}
-                           for s in (args.get("steps") or [])][:12]
-            save(job)
-            broadcast({"type": "job_plan", "id": job["id"], "plan": job["plan"]})
-            return "plan updated"
-        if name == "run_command":
-            command = args.get("command") or ""
-            why = tools.needs_approval(command, workspace)
-            if why:
-                answer = await _ask(job, f"May I run this?\n\n{command}\n\n{why}")
-                if not re.match(r"^\s*(y|yes|ok|okay|sure|go|do it|allow|approve)", answer, re.I):
-                    return f"The user did not approve this command. Their answer: {answer}"
-            return await asyncio.to_thread(tools.run_command, workspace, command, args.get("timeout_s") or 120)
-        if name == "write_file":
-            return await asyncio.to_thread(tools.write_file, workspace, args["path"], args.get("content", ""))
-        if name == "read_file":
-            return await asyncio.to_thread(tools.read_file, workspace, args["path"], args.get("offset") or 0, args.get("limit") or 400)
-        if name == "list_dir":
-            return await asyncio.to_thread(tools.list_dir, workspace, args.get("path") or ".")
-        if name == "fetch_url":
-            return await asyncio.to_thread(tools.fetch_url, args.get("url") or "")
-        if name == "web_search":
-            return await _web_search(provider, args.get("query") or "")
-        if name == "ask_user":
-            answer = await _ask(job, args.get("question") or "")
-            return f"The user replied: {answer}"
-        if name == "app_find_action":
-            return await _app_find(args.get("task") or "")
-        if name == "app_run_action":
-            return await _app_run(job, args.get("action") or "", args.get("arguments") or {}, args.get("summary") or "")
-        return f"unknown tool {name}"
+        stopped = await _gate(job, name, args)  # F40: every tool call, before it runs
+        if stopped is not None:
+            return stopped
+        result = await _dispatch(job, provider, name, args, workspace)
+        _remember(job, name, args, result)
+        return result
     except PermissionError as e:
         return f"not allowed: {e}"
     except KeyError as e:
         return f"missing argument {e}"
     except Exception as e:
         return f"error: {e}"
+
+
+async def _dispatch(job: dict, provider: str, name: str, args: dict, workspace: Path) -> str:
+    if name == "update_plan":
+        job["plan"] = [{"text": str(s.get("text", ""))[:120], "status": s.get("status", "pending")}
+                       for s in (args.get("steps") or [])][:12]
+        save(job)
+        broadcast({"type": "job_plan", "id": job["id"], "plan": job["plan"]})
+        return "plan updated"
+    if name == "run_command":  # the gate asked first if it needed to (needs_approval, traced)
+        command = args.get("command") or ""
+        return await asyncio.to_thread(tools.run_command, workspace, command, args.get("timeout_s") or 120)
+    if name == "write_file":
+        return await asyncio.to_thread(tools.write_file, workspace, args["path"], args.get("content", ""))
+    if name == "read_file":
+        return await asyncio.to_thread(tools.read_file, workspace, args["path"], args.get("offset") or 0, args.get("limit") or 400)
+    if name == "list_dir":
+        return await asyncio.to_thread(tools.list_dir, workspace, args.get("path") or ".")
+    if name == "fetch_url":
+        return await asyncio.to_thread(tools.fetch_url, args.get("url") or "")
+    if name == "web_search":
+        return await _web_search(provider, args.get("query") or "")
+    if name == "ask_user":
+        answer = await _ask(job, args.get("question") or "")
+        return f"The user replied: {answer}"
+    if name == "app_find_action":
+        return await _app_find(args.get("task") or "")
+    if name == "app_run_action":
+        return await _app_run(job, args.get("action") or "", args.get("arguments") or {})
+    return f"unknown tool {name}"
+
+
+# ---------------------------------------------------------------------------- the trust gate (F40)
+_confirms: dict[str, tuple[str, asyncio.Future]] = {}
+
+
+async def _ensure_scope(job: dict) -> None:
+    """The job's scope, from its task text (once; source user)."""
+    if job.get("scope") is not None:
+        return
+    from ..companion import scope as scope_mod
+
+    sc, info = await scope_mod.build(job["task"])
+    job["scope"] = sc.to_dict()
+    job["scope_info"] = info
+    job.setdefault("entries", [])
+    job.setdefault("approvals", [])
+    save(job)
+    log_event(job, "scope", f"What your request allows: {len(sc.rules)} rule(s)",
+              actions=sorted({r.action for r in sc.rules}), outcome=info.get("outcome"))
+
+
+async def _gate(job: dict, name: str, args: dict) -> str | None:
+    """None: go ahead. Otherwise what the model is told instead of the result."""
+    from ..companion import gate as gate_mod
+    from ..companion.tasks import Scope
+
+    tier = tools.tier_of(name, args, Path(job["folder"]))
+    d = gate_mod.decide_job(name, args, tier=tier, tools=tools.JOB_TOOLS, scope=Scope.from_dict(job.get("scope")),
+                            entries=job.get("entries") or [], task=job.get("task") or "",
+                            ai_summary=str(args.get("summary") or "") if name == "app_run_action" else "")
+    if d.row == "read_only":
+        return None
+    gate = {"row": d.row, "verdict": d.verdict, "tier": tier, "source": d.source}
+    if d.verdict == gate_mod.PASS:
+        log_event(job, "gate", f"Allowed: {d.summary or name}", tool=name, **gate)
+        return None
+    if d.verdict == gate_mod.REFUSE:
+        log_event(job, "gate", f"Refused: {name} isn't a job tool", tool=name, **gate)
+        return f"not allowed: {name} isn't one of your tools"
+    answer = await _confirm(job, name, d)
+    log_event(job, "gate", {"confirm": "You confirmed: ", "cancel": "You cancelled: ",
+                            "timeout": "No answer in 24 hours, so I didn't do it: "}[answer] + (d.summary or name),
+              tool=name, answer=answer, **gate)
+    if answer == "confirm":
+        job.setdefault("approvals", []).append({"action": name, "target": d.summary[:200], "source": d.source or "model",
+                                                "at": time.time()})  # this call only: the scope never widens
+        save(job)
+        return None
+    if answer == "timeout":
+        return "The user didn't answer within 24 hours, so this was not done. Don't try it another way."
+    return "The user said no (Cancel). This was not done. Don't try to do it another way; carry on without it or finish."
+
+
+async def _confirm(job: dict, name: str, d) -> str:
+    """Pause on "needs you" with a Confirm card until the user answers it
+    (answer_confirm, with the card's id): confirm, cancel, or timeout."""
+    cid = secrets.token_urlsafe(12)
+    job["confirm"] = {"id": cid, "tool": name, "row": d.row, "summary": d.summary, "lines": list(d.lines),
+                      "ai_line": d.ai_line, "source": d.source, "note": d.note, "asked_at": time.time(),
+                      "timeout_s": JOB_CONFIRM_TIMEOUT_S}
+    job["status"] = "needs_you"
+    job["question"] = d.summary
+    save(job)
+    log_event(job, "question", "Asked you first: " + d.summary, tool=name)
+    broadcast({"type": "job_needs_you", "id": job["id"], "title": job["title"], "message": d.summary[:140],
+               "confirm": True})
+    fut = asyncio.get_running_loop().create_future()
+    _confirms[job["id"]] = (cid, fut)
+    try:
+        answer = await asyncio.wait_for(fut, JOB_CONFIRM_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        answer = "timeout"
+    finally:
+        _confirms.pop(job["id"], None)
+        job.pop("confirm", None)
+        job["status"] = "running"
+        job["question"] = ""
+        save(job)
+        broadcast({"type": "job_status", "id": job["id"], "status": "running"})
+    return answer
+
+
+def answer_confirm(job_id: str, card_id: str, answer: str) -> bool:
+    """The user's Confirm or Cancel for the card with this id. A stale or
+    wrong id, or any other answer, is refused (False)."""
+    got = _confirms.get(job_id)
+    if not got or answer not in ("confirm", "cancel"):
+        return False
+    want, fut = got
+    if fut.done() or not hmac.compare_digest(str(card_id).encode(), want.encode()):
+        return False
+    loop = fut.get_loop()
+    try:
+        here = asyncio.get_running_loop()
+    except RuntimeError:
+        here = None
+    if here is loop:
+        fut.set_result(answer)
+    else:  # called from another thread: hand it to the job's own loop
+        loop.call_soon_threadsafe(lambda: fut.done() or fut.set_result(answer))
+    return True
+
+
+def _remember(job: dict, name: str, args: dict, result: str) -> None:
+    """What the job read becomes an entry (source web or file) the gate can trace."""
+    from urllib.parse import urlsplit
+
+    if name == "fetch_url":
+        e = ("web", "page", urlsplit(str(args.get("url") or "")).hostname or "")
+    elif name == "web_search":
+        e = ("web", "search", "")
+    elif name == "read_file":
+        e = ("file", "file", str(args.get("path") or ""))
+    elif name == "app_run_action" and tools.tier_of(name, args, Path(job["folder"])) == "read_only":
+        e = ("web", "app", str(args.get("action") or ""))
+    else:
+        return
+    ents = job.setdefault("entries", [])
+    ents.append({"source": e[0], "via": e[1], "ref": e[2][:200], "text": _redact(str(result or ""))[:ENTRY_TEXT_MAX],
+                 "t": time.time()})
+    del ents[:-ENTRY_MAX]
 
 
 async def _apps_line() -> str:
@@ -483,9 +658,6 @@ async def _apps_line() -> str:
     if not names:
         return "Right now no apps are connected; if the task needs one, ask the user to connect it in Settings → Connect Apps."
     return "Connected right now: " + ", ".join(names) + "."
-
-
-_YES = re.compile(r"^\s*(y|yes|yeah|yep|ok|okay|sure|go|go ahead|do it|send it|allow|approve|confirm)\b", re.I)
 
 
 async def _app_find(task: str) -> str:
@@ -510,17 +682,13 @@ async def _app_find(task: str) -> str:
     return "\n".join(lines) or "No matching actions found."
 
 
-async def _app_run(job: dict, action: str, arguments: dict, summary: str) -> str:
+async def _app_run(job: dict, action: str, arguments: dict) -> str:
+    """The gate has already asked for an action that sends, creates, changes or deletes."""
     from ..connected_apps import service as apps
     from ..connected_apps.composio_api import ComposioError
 
     if not action:
         return "missing action"
-    if apps.needs_approval(action):
-        what = summary.strip() or f"Run {action} with {json.dumps(arguments, ensure_ascii=False)[:400]}"
-        answer = await _ask(job, f"May I do this in your connected app?\n\n{what}\n\nReply yes to go ahead.")
-        if not _YES.match(answer):
-            return f"The user did not approve this action. Their answer: {answer}"
     try:
         result = await apps.run_action(action, arguments)
     except ComposioError as e:

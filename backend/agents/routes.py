@@ -26,6 +26,11 @@ class ReplyBody(BaseModel):
     text: str
 
 
+class ConfirmBody(BaseModel):
+    id: str      # the Confirm card's id (job.confirm.id)
+    answer: str  # confirm or cancel
+
+
 class OpenBody(BaseModel):
     path: str = ""  # a file inside the job's folder; "" opens the output folder
 
@@ -61,6 +66,15 @@ async def reply(job_id: str, body: ReplyBody) -> dict:
         return await jobs.reply(job_id, body.text)
     except KeyError as e:
         raise HTTPException(404, "No such job") from e
+    except jobs.ConfirmPending as e:  # F40: typed text never answers a Confirm card
+        raise HTTPException(409, "This job is waiting for Confirm or Cancel.") from e
+
+
+@router.post("/jobs/{job_id}/confirm")
+async def confirm(job_id: str, body: ConfirmBody) -> dict:
+    """The user's Confirm or Cancel on a job's Confirm card (F40). Needs the
+    card's id; a stale or wrong id is refused ({"ok": false})."""
+    return {"ok": jobs.answer_confirm(job_id, body.id, body.answer)}
 
 
 @router.post("/jobs/{job_id}/stop")
