@@ -162,7 +162,7 @@ function refreshWidgetModelOptions() {
   if (!tool) { els.widgetModel.innerHTML = '<option value="">Auto</option>'; return; }
   const cap = capabilities[tool];
   els.widgetModel.innerHTML =
-    '<option value="">Auto</option>' + (cap?.models || []).map((m) => `<option value="${m}">${m}</option>`).join("");
+    '<option value="">Auto</option>' + (cap?.models || []).map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
   els.widgetModel.value = els.modelOverride.value && els.toolOverride.value === tool ? els.modelOverride.value : "";
 }
 els.widgetTool.addEventListener("change", () => {
@@ -1004,7 +1004,7 @@ function refreshModelOptions() {
     return;
   }
   els.modelOverride.innerHTML =
-    '<option value="">Auto</option>' + cap.models.map((m) => `<option value="${m}">${m}</option>`).join("");
+    '<option value="">Auto</option>' + cap.models.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
 }
 els.toolOverride.addEventListener("change", refreshModelOptions);
 

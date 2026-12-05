@@ -23,6 +23,7 @@ mod companion;
 mod companion;
 
 mod shell_socket;
+mod capabilities_check; // T7: tests only
 
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};

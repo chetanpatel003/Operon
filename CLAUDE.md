@@ -100,8 +100,8 @@ Every companion turn writes one JSON line to
 `<data dir>/logs/companion-trace.jsonl` (`backend/companion/trace.py`; in
 the macOS app the data dir is `~/Library/Application Support/com.oculiz.app`).
 It records: request id, `path` (today's branch: query, look, guide,
-guide_continue, guide_aside, skill, present, model_switch, bye, shortcut:open_site, teach, ask,
-do_it, look_now), `profile` (guide, query, look or none), `router` (stage 1: the
+guide_continue, guide_aside, skill, present, model_switch, bye, shortcut:open_site, shortcut:undo,
+teach, ask, do_it, look_now, screen_action), `profile` (guide, query, look or none), `router` (stage 1: the
 profile, capture and the rule from `backend/companion/router_rules.py` that
 chose them; `stage2` when the model's need_screen asked for a look; `routed`
 when a "yes" to "Stop that and … instead?" (`ask:new_task`) started a new request;
@@ -119,7 +119,10 @@ command, redacted arguments, result). Each "Do it for me" records a `find`
 step with find()'s `score` and `threshold` (C2: the control is found again
 by fingerprint on a fresh snapshot). Each action step (copy, open_url,
 handoff, set_value, click) also carries its permission `tier` (read_only,
-reversible, irreversible; tags only until phase 4). A click step carries its
+reversible, irreversible) and the trust gate's `gate` (its row, verdict,
+the source it named, and the user's answer when it asked: confirm, cancel,
+timeout or stopped); an undo's step has no arguments (`undo: true`). `task`
+also has the scope's size and kinds of action (never its targets). A click step carries its
 `path`: `socket` (the shell clicked, over its socket) or `overlay` (the
 fallback round trip through `/api/companion/input_result`). The outcome is answered,
 error, cancelled, no_input, look_now or unconfirmed (a "Do it for me" click
@@ -160,6 +163,26 @@ to `<data dir>/companion-task.json` (debounced, 0600, atomic, scrubbed of
 values and secrets) and restores a task younger than 15 minutes at the first
 turn. Tests never touch the real `data/`: `tests/conftest.py` gives every
 test its own data folder.
+
+### Trust gate (phase 4)
+
+Every action goes through `act()`, which checks it against one table in
+code (`backend/companion/gate.py`, `ROWS`, in this order): a tool not in the
+acting profile's list is refused; read-only passes; irreversible always
+asks; an open_url carrying more than 100 characters of query asks; in the
+task's scope (or asked for by the user: Do it for me, a skill step, a
+shortcut) passes with an undo; out of scope asks, naming the source when the
+target came from a screen, page or file. The scope (`scope.py`) is built
+from the user's words at task start and grows only by their yes. The
+confirm card (`frontend/confirm-card.js`) answers over `input_result` with
+the card's id; 60 s without an answer is Cancel. "Undo that" restores the
+last copy or typed value; undos live in memory only.
+
+The webviews: each Tauri capability (`src-tauri/capabilities/`) is scoped
+to its own page; only `companion-*` may call input commands
+(`cargo test capabilities_check`). Pages get `security.PAGE_CSP` as a
+header (no inline script: use listeners, never `onclick=`); HTML a model
+or page wrote is served with `security.SANDBOX_CSP`.
 
 ### Companion replay tests
 

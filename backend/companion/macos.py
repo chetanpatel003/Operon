@@ -232,6 +232,15 @@ def popup_windows(area: tuple[int, int, int, int], limit: int = 2) -> list[dict]
     return out
 
 
+def get_clipboard() -> str | None:
+    """The clipboard's text (for undo), or None when it can't be read."""
+    try:
+        r = subprocess.run(["/usr/bin/pbpaste"], capture_output=True, timeout=3)
+        return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+    except Exception:
+        return None
+
+
 def set_clipboard(text: str) -> bool:
     try:
         return subprocess.run(["/usr/bin/pbcopy"], input=text.encode("utf-8"), timeout=3).returncode == 0

@@ -23,6 +23,8 @@ class FakePlatform:
         self.captures = 0
         self.inputs: list[dict] = []
         self.performed: list[dict] = []
+        self.values: dict[tuple[int, int], str] = {}  # what set_value typed, by the field's centre (undo)
+        self.clipboard_before = ""                     # the clipboard before any copy (a test sets it)
         self.accept_input = None       # None: no shell socket (NoShell); True/False: the shell's answer
         self.watchers: list = []
         self._calls: dict[str, int] = {}
@@ -89,7 +91,32 @@ class FakePlatform:
 
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
         self.performed.append({"element": element, "action": action, "value": value})
+        if action == "set_value":
+            self.values[self._centre(element)] = value or ""
         return action == "set_value"
+
+    @staticmethod
+    def _centre(element: dict) -> tuple[int, int]:
+        x, y, w, h = element["rect"]
+        return round(x + w / 2), round(y + h / 2)
+
+    def value_of(self, element: dict) -> str | None:
+        """What the field holds: what set_value last typed there, else its recorded value."""
+        key = self._centre(element)
+        if key in self.values:
+            return self.values[key]
+        px, py = key
+        best = None
+        for answers in (self.snap.get("elements") or {}).values():
+            for c in (answers[-1] if answers else []):
+                x, y, w, h = self._log(self._dev(c["rect"]))
+                if x <= px < x + w and y <= py < y + h and (best is None or w * h < best[1]):
+                    best = (c, w * h)
+        return None if best is None else str(best[0].get("value") or "")
+
+    def read_clipboard(self) -> str | None:
+        copied = [i["text"] for i in self.inputs if i.get("kind") == "clipboard"]
+        return copied[-1] if copied else self.clipboard_before
 
     def from_overlay(self, monitor, cursor, clicked=None):
         return monitor, cursor, clicked  # the overlay already speaks logical points here

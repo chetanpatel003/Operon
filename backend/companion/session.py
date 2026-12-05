@@ -42,6 +42,7 @@ from .. import paths
 from .. import apps
 from . import brain, intent, platform, profiles, router, router_fallback, script, snapshot, speech, task_file, tasks, trace
 from . import loop as agent_loop
+from . import scope as scope_mod
 from .platform import fingerprint, shared
 from .platform.base import Monitor, Shot, monitor_at, scaled_size
 from .recorder import shared as shared_recorder
@@ -340,6 +341,8 @@ def _raw_controls(prep: Prepared, query: str = "", rec: "snapshot.Recorder | Non
         if rec is not None:
             rec.got_elements(w["hwnd"], raw)
         raw = fingerprint.tag_paths([dict(c) for c in raw], w)  # C2: each control's place, for find()
+        for c in raw:
+            c.setdefault("app", str(w.get("process") or w.get("app") or ""))  # F38: the window it came from
         if w.get("popup"):
             for c in raw:
                 c["popup"] = True
@@ -753,6 +756,15 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     if route.ends_guide:
         _end_guide(turn, "new_task")  # "yes": the new request replaces the walkthrough
     turn.task = _bind_task(turn, inp, route, sg)
+    turn.one_action = route.rule == "words:action_on_screen"  # F16: look, act once, done
+    turn.routed_guide = route.rule == "words:wants_send"
+    if turn.task is not None:
+        scope_mod.begin(turn.task)  # phase 4: what the user's words allow, once per task
+        if not turn.task.app and turn.task.lead in ("look", "query") and turn.prep is not None:
+            # F38: a question's task is in the front app (a walkthrough's is the guided app: loop.Output).
+            front = turn.prep.window or {}
+            name = str(front.get("process") or front.get("app") or "")
+            turn.task.app = apps.name(name) or name
     turn.user_text, turn.sg = route.text, sg
     turn.see, turn.skill_step = route.capture, skill_step
     if route.ask:
@@ -867,7 +879,8 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
     otherwise the request to route (a model switch's remaining words, or the
     skill it named)."""
     tr = turn.tr
-    sc = router.shortcut(_router_request(inp, user_text, skill_start, guide_active=STATE.guide is not None))
+    sc = router.shortcut(_router_request(inp, user_text, skill_start, guide_active=STATE.guide is not None,
+                                         can_undo=STATE.tasks.can_undo))
     if sc is not None and sc.name == "model_switch":
         tr.router(stage=1, profile="none", capture=False, rule="shortcut:model_switch")
         msg, rest = await _switch_model(turn, inp.mode, *sc.value)
@@ -875,7 +888,8 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
             await _say_once(turn, "model_switch", msg, 30)
             return None
         user_text = rest
-        sc = router.shortcut(_router_request(inp, user_text, skill_start, guide_active=STATE.guide is not None),
+        sc = router.shortcut(_router_request(inp, user_text, skill_start, guide_active=STATE.guide is not None,
+                                         can_undo=STATE.tasks.can_undo),
                              after="model_switch")
     if sc is not None and sc.name == "bye":
         # "Okay thanks" / "stop" while talking back and forth: end the conversation.
@@ -898,6 +912,20 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
             skill_start = found
             turn.skill_auto = turn.skill_auto or for_me
             user_text = f"Run my skill: {found['title']}"
+    if sc is not None and sc.name == "undo":
+        # "Undo that" (phase 4): the latest undo, through act() as a reversible action.
+        from . import act as act_mod
+
+        tr.set_path("shortcut:undo")
+        tr.router(stage=1, profile="none", capture=False, rule="shortcut:undo")
+        u = STATE.tasks.pop_undo()
+        res = await act_mod.act(turn, HOST, act_mod.Action(u.kind, dict(u.args), label=u.label, control=u.control,
+                                                           user_asked=True, undoing=True),
+                                profile="shortcut:undo")
+        msg = (f"Undone: {u.what}." if res.ok else "Okay, I left it as it is." if res.status == "declined"
+               else "I couldn't undo that.")
+        await _say_once(turn, "shortcut:undo", msg, 30)
+        return None
     if sc is not None and sc.name == "open_site":
         # "Open youtube" (F27): one open_url through act(), no model, no screenshot.
         from . import act as act_mod
@@ -907,7 +935,8 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
         tr.router(stage=1, profile="none", capture=False, rule="shortcut:open_site")
         # A one-turn task, ended at once, so "open that again" has something to refer to.
         turn.task = STATE.tasks.oneshot(user_text, "shortcut", app=name)
-        await act_mod.act(turn, HOST, act_mod.Action("open_url", {"url": url}))
+        await act_mod.act(turn, HOST, act_mod.Action("open_url", {"url": url}, user_asked=True),
+                          profile="shortcut:open_site")
         await _say_once(turn, "shortcut:open_site", f"Opening {name}.", 30)
         return None
     return user_text, skill_start
@@ -1021,6 +1050,20 @@ class CompanionHost:
 
     def set_clipboard(self, text: str) -> bool:
         return _set_clipboard(text)
+
+    def read_clipboard(self) -> str | None:
+        """The clipboard's text before a copy, for its undo (phase 4)."""
+        try:
+            return platform.get().read_clipboard()
+        except Exception:
+            return None
+
+    def value_at(self, x: float, y: float) -> str | None:
+        """A field's value before set_value, for its undo (phase 4)."""
+        try:
+            return platform.get().value_of({"rect": [x, y, 0, 0]})
+        except Exception:
+            return None
 
     def input(self, kind: str, **args) -> bool:
         """Synthetic input through the shell socket; NoShell when it isn't there (T2)."""

@@ -72,8 +72,7 @@ NEXT = 'step(2, 2)\nsay("Now press Submit.")\nwait_for_user("Press Submit")'
     (act.Action("click", {"x": 1, "y": 1}, label="Don't Save"), act.IRREVERSIBLE),
 ])
 def test_every_action_has_a_tier(action, tier):
-    assert act.tier_of(action) == tier
-    assert act.gate(action, tier) is True  # phase 1: tags only, nothing is blocked
+    assert act.tier_of(action) == tier  # the gate itself: tests/test_gate.py
 
 
 # -- the model's actions ------------------------------------------------------------------
@@ -82,7 +81,7 @@ def test_model_actions_go_through_act_with_their_tier(replay, monkeypatch):
 
     copied = []
     monkeypatch.setattr(s, "_set_clipboard", lambda text: copied.append(text) or True)
-    r = replay.run(None, "give me a two-line birthday message", 'say("Here you go.")\ncopy("Happy birthday!")')
+    r = replay.run(None, "write a two-line birthday message and copy it", 'say("Here you go.")\ncopy("Happy birthday!")')
     step = next(x for x in r.trace["steps"] if x["cmd"] == "copy")
     assert copied == ["Happy birthday!"] and step["tier"] == "reversible" and step["result"] == "copied"
     assert step["args"] == {"text_chars": 15}  # the trace keeps only the length
@@ -94,7 +93,7 @@ def test_a_decide_step_ends_with_at_most_one_action(replay, monkeypatch):
     copied, opened = [], []
     monkeypatch.setattr(s, "_set_clipboard", lambda text: copied.append(text) or True)
     monkeypatch.setattr(s.CompanionHost, "open_url", lambda self, url: opened.append(url))
-    r = replay.run(None, "what is the example domain address?", 'say("Done.")\ncopy("https://example.com")\n'
+    r = replay.run(None, "give me the example domain address and copy it", 'say("Done.")\ncopy("https://example.com")\n'
                                                      'open_url("https://example.com")')
     assert copied and not opened
     results = {x["cmd"]: x["result"] for x in r.trace["steps"]}

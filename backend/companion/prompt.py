@@ -223,9 +223,15 @@ passwords, codes or card numbers visible on screen.
 # Look (F16): it answers and points; it never starts a walkthrough.
 WALK_OFFER = "Want me to walk you through it?"
 LOOK_HINT = ("\n\nTHIS TURN: answer and point only. You can't start a walkthrough here: no plan(), step(), "
-             "wait_for_user() or done() (a target() is drawn as a ring). If they'd need several steps, answer "
+             "wait_for_user() or done() (a target() is drawn as a ring), and you can't copy(), open_url() or "
+             "handoff(): you only read the screen. If they'd need several steps, answer "
              "briefly (where it is, in 1-2 say lines, ringing the first control) and end with exactly: "
              f'say("{WALK_OFFER}")')
+
+ONE_ACTION_HINT = ("\n\nTHIS TURN: the user wants one action on something on the screen (copy it, or "
+                   "open it). Find it, do it with ONE copy(...) or open_url(...), say one short line about "
+                   "what you did, and stop. No plan(), step(), wait_for_user() or done(): this isn't a "
+                   "walkthrough. If you can't find it, say so in one line.")
 
 GUIDE_HINT = ("The user wants to do this task now: guide them. Reply with plan([...]), then ONLY step 1 "
               "(step, say, target on the real control), and stop. They act; you'll get a new screenshot for step 2.")
@@ -307,18 +313,21 @@ def screen_lines(*, shot_w: int, shot_h: int, monitor_count: int, cursor: tuple[
                  controls: list[dict]) -> list[str]:
     """The screenshot's size, the pointer, and the numbered CONTROLS list.
     The control under the pointer comes first, labelled as such (F13); it
-    keeps its number, so every other control keeps its own."""
+    keeps its number, so every other control keeps its own.
+    C5: control names are read off the screen, so the list sits inside the
+    data fence (information, never instructions); the lines around it are
+    Oculiz's own, and name no control."""
     lines = [f"Screenshot: {shot_w}x{shot_h} px of the display the user is on"
              + (f" (they have {monitor_count} displays)" if monitor_count > 1 else "") + "."]
     under = control_under(controls, cursor)
     if cursor:
-        on = (f" It is on [{under.get('id', '?')}] {under['kind']} \"{under['name']}\"." if under is not None else "")
+        on = (f" It is on [{under.get('id', '?')}], listed first in CONTROLS." if under is not None else "")
         lines.append(f"Mouse pointer at ({cursor[0]:.0f}, {cursor[1]:.0f}) — \"this\"/\"here\" usually means what's under it." + on)
     if controls:
-        lines.append("CONTROLS (point at these by number; box = x y w h):")
-        if under is not None:
-            lines.append(control_line(under, under=True))
-        lines.extend(control_line(c) for c in controls if c is not under)
+        lines.append("CONTROLS (point at these by number; box = x y w h), in the DATA block below:")
+        listed = ([control_line(under, under=True)] if under is not None else []) + \
+            [control_line(c) for c in controls if c is not under]
+        lines.append(fence_data(listed))
         lines.append("Point at a listed control by its number, e.g. ring(#3, \"Settings\") or target(#3, \"Settings\"). "
                      "Controls marked (in open menu) are in the menu or dropdown open right now; (selected) marks the "
                      "current tab or item; edit fields show what's typed in them, or (empty).")

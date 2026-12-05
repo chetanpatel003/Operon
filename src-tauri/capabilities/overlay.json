@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "overlay",
+  "description": "The floating pill (overlay.html). No input commands.",
+  "windows": ["overlay"],
+  "remote": {
+    "urls": ["http://127.0.0.1:7842/overlay.html"]
+  },
+  "permissions": [
+    "core:default",
+    "allow-set-overlay-visible"
+  ]
+}

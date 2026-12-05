@@ -11,9 +11,10 @@ Each action gets a permission tier tag:
     reversible    changes something the user can undo
     irreversible  send, submit, pay, delete: can't be taken back
 
-In phase 1 the tiers are tags only: every action passes, and the trace
-records its tier. The trust gate (phase 4) is where a tier will confirm or
-block; `gate()` is its place.
+Every action goes through the trust gate (gate.py) first: refused, passed
+or asked, by one table in code. The trace records the tier and the gate's
+row. Asking happens on the overlay (a confirm card); nothing runs until the
+user says yes.
 
 A click is never done by the backend and never repeated automatically. act()
 asks the Rust shell for it over the shell socket (T2, platform/shell.py),
@@ -35,22 +36,40 @@ from dataclasses import dataclass, field
 
 READ_ONLY, REVERSIBLE, IRREVERSIBLE = "read_only", "reversible", "irreversible"
 TIERS = (READ_ONLY, REVERSIBLE, IRREVERSIBLE)
-KINDS = ("copy", "open_url", "handoff", "set_value", "click")
+
+
+@dataclass(frozen=True)
+class Tool:
+    """One row of the tool table: its tier, and how it is undone (or why it can't be)."""
+    kind: str
+    tier: str
+    undo: str
+
+
+# Every tool, in one table (F16). A click or set_value on a control that sends,
+# submits, pays or deletes is irreversible (tier_of: the control's role, then its label).
+TOOLS: dict[str, Tool] = {t.kind: t for t in (
+    Tool("look", READ_ONLY, "nothing to undo: it only reads the screen"),
+    Tool("copy", REVERSIBLE, "restore the clipboard as it was"),
+    Tool("open_url", REVERSIBLE, "none: it opens a page in a new tab, which the user closes"),
+    Tool("handoff", REVERSIBLE, "none here: the background job can be stopped in Oculiz"),
+    Tool("set_value", REVERSIBLE, "restore the field's old value"),
+    Tool("click", REVERSIBLE, "none: a click can't be taken back, so irreversible ones always ask first"),
+)}
+KINDS = tuple(k for k in TOOLS if k != "look")  # the actions act() runs
 
 # How long a click waits for the overlay's report before the turn stops and asks.
 INPUT_TIMEOUT_S = 10.0
-
-# A control whose name says it sends, submits, pays or deletes.
-_IRREVERSIBLE = re.compile(
-    r"\b(send|submit|pay|purchase|buy|order|place order|checkout|check out|delete|remove|erase|discard|"
-    r"don'?t save|empty trash|confirm|transfer|post|publish|sign|unsubscribe|cancel subscription)\b", re.I)
-
 
 @dataclass
 class Action:
     kind: str                      # one of KINDS
     args: dict = field(default_factory=dict)
     label: str = ""                # the control's name, for a click or set_value (never logged as text)
+    control: dict | None = None    # the control acted on (kind, name, role, app), for F19's tier
+    user_asked: bool = False       # the user asked for exactly this (Do it for me, a skill step, a shortcut)
+    source: str = ""               # where the target came from when known: a skill step's is "screen" (F36)
+    undoing: bool = False          # this restores an earlier action ("undo that"): no new undo, nothing traced
 
 
 @dataclass
@@ -63,21 +82,50 @@ class Result:
         return self.status == "ok"
 
 
-def tier_of(action: Action) -> str:
-    if action.kind == "copy":
-        return REVERSIBLE          # replaces what was on the clipboard
-    if action.kind == "open_url":
-        return REVERSIBLE          # opens a page (a new tab the user can close)
-    if action.kind == "handoff":
-        return REVERSIBLE          # a background job; its own tools are gated where they run
+def tier_of(action: Action, scope=None) -> str:
+    """The action's tier. A click or set_value is irreversible by the
+    control's role and the task's scope first; its label is one more signal
+    (F19, gate.control_tier)."""
+    from . import gate
+
+    if action.kind not in TOOLS:
+        raise ValueError(f"not an action: {action.kind}")
     if action.kind in ("click", "set_value"):
-        return IRREVERSIBLE if _IRREVERSIBLE.search(action.label or "") else REVERSIBLE
-    raise ValueError(f"not an action: {action.kind}")
+        return gate.control_tier(action.kind, action.control, action.label, scope)
+    return TOOLS[action.kind].tier
 
 
-def gate(action: Action, tier: str) -> bool:
-    """The trust gate's place (phase 4). Phase 1: every action passes."""
-    return True
+def _screen_texts(turn) -> list[str]:
+    """What's on screen this turn, as text: control names and window titles."""
+    out = [str(c.get("name") or "") for c in (getattr(turn, "controls", None) or []) if c.get("name")]
+    sg = getattr(turn, "sg", None)  # a replayed skill: its steps' names were read off the screen (F36)
+    for st in ((getattr(sg, "skill", None) or {}).get("steps") or []) if sg is not None else []:
+        out += [str((st.get("target") or {}).get("name") or ""), str((st.get("window") or {}).get("title") or "")]
+    prep = getattr(turn, "prep", None)
+    for w in (getattr(prep, "window", None), getattr(prep, "under", None)):
+        if isinstance(w, dict) and w.get("title"):
+            out.append(str(w["title"]))
+    return out
+
+
+async def check(turn, action: Action, who: str):
+    """The gate's decision for one action (gate.py), and its tier."""
+    from . import gate, profiles
+    from . import scope as scope_mod
+
+    tools = profiles.tools_of(who)
+    rec = getattr(turn, "task", None)
+    if action.kind not in tools or TOOLS[action.kind].tier == READ_ONLY:
+        tier = tier_of(action)
+        return gate.decide(action.kind, action.args, tier=tier, tools=tools, scope=None), tier
+    sc = await scope_mod.ready(rec) if rec is not None else None
+    tier = tier_of(action, sc)
+    app = str((action.control or {}).get("app") or getattr(rec, "app", "") or "")
+    d = gate.decide(action.kind, action.args, tier=tier, tools=tools, scope=sc or scope_mod.Scope(), app=app,
+                    label=action.label or str((action.control or {}).get("name") or ""),
+                    entries=rec.entries if rec is not None else (), screen_texts=_screen_texts(turn),
+                    user_asked=action.user_asked, source=action.source)
+    return d, tier
 
 
 class Inputs:
@@ -115,18 +163,182 @@ class Inputs:
 
 INPUTS = Inputs()
 
+# How long a confirm card waits for the user; no answer counts as Cancel.
+CONFIRM_TIMEOUT_S = 60.0
+ANSWERS = ("confirm", "cancel")
 
-async def act(turn, host, action: Action) -> Result:
-    """Run one action. Records it in the trace with its tier."""
-    tier = tier_of(action)
-    if not gate(action, tier):  # never in phase 1
-        turn.tr.step(action.kind, action.args, "blocked", tier=tier)
-        return Result("blocked")
+
+class Confirms:
+    """The gate's questions waiting for the user's answer (the confirm card).
+    Only an answer that names a pending id counts: it comes over
+    POST /api/companion/input_result (with the launch token) or the voice
+    route, never from anything a model wrote."""
+
+    def __init__(self) -> None:
+        self._waiting: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Future]] = {}
+        self._unclear: dict[str, int] = {}
+
+    def open(self) -> tuple[str, asyncio.Future]:
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+        cid = uuid.uuid4().hex[:12]
+        self._waiting[cid] = (loop, fut)
+        return cid, fut
+
+    def close(self, cid: str) -> None:
+        self._waiting.pop(cid, None)
+        self._unclear.pop(cid, None)
+
+    def pending(self, cid: str) -> bool:
+        return cid in self._waiting
+
+    def answer(self, cid: str, answer: str) -> bool:
+        """The user's answer to one card. False (and ignored) for an id
+        nothing is waiting for (stale, already answered, never asked) or an
+        answer that isn't confirm or cancel."""
+        if answer not in ANSWERS:
+            return False
+        entry = self._waiting.pop(cid, None)
+        if entry is None:
+            return False
+        self._unclear.pop(cid, None)
+        loop, fut = entry
+
+        def settle() -> None:
+            if not fut.done():
+                fut.set_result(answer)
+
+        loop.call_soon_threadsafe(settle)
+        return True
+
+    def voice(self, cid: str, heard: str) -> str:
+        """A spoken answer ("yes", "no" or "unclear", intent.yes_no): confirm,
+        cancel, or "again" the first time it's unclear. Unclear never
+        confirms: the second time it counts as Cancel. "stale" when nothing
+        is waiting for this id."""
+        if cid not in self._waiting:
+            return "stale"
+        if heard == "yes":
+            return "confirm" if self.answer(cid, "confirm") else "stale"
+        if heard == "unclear" and self._unclear.get(cid, 0) == 0:
+            self._unclear[cid] = 1
+            return "again"
+        return "cancel" if self.answer(cid, "cancel") else "stale"
+
+
+CONFIRMS = Confirms()
+
+
+NOT_HERE = "I can't do that from here."
+NOT_IN_LOOK = "I can only look and point here. Ask me to copy or open it and I'll do that."
+
+
+async def act(turn, host, action: Action, profile: str | None = None) -> Result:
+    """Run one action for `profile` (the profile or shortcut acting). Records
+    it in the trace with its tier. A tool not in that profile's list is
+    refused (F16): traced, and the user told in one line."""
+    who = profile or getattr(turn, "profile", "") or ""
+    decision, tier = await check(turn, action, who)
+    if decision.verdict == "refuse":
+        s = turn.tr.step(action.kind, action.args, "refused:not_in_profile", tier=tier)
+        s["gate"] = {"row": decision.row, "verdict": decision.verdict}
+        turn.emit({"type": "notice", "message": NOT_IN_LOOK if who == "look" else NOT_HERE})
+        return Result("refused", {"profile": who})
+    if decision.asks:
+        return await ask(turn, host, action, decision, tier)
+    res = await run(turn, host, action, tier)
+    s = turn.tr.rec["steps"][-1] if turn.tr.rec.get("steps") else None
+    if s is not None and s.get("cmd") == action.kind:
+        s["gate"] = {"row": decision.row, "verdict": decision.verdict}
+    return res
+
+
+async def ask(turn, host, action: Action, decision, tier: str) -> Result:
+    """The gate asks: a confirm card on the overlay (the one-line summary,
+    the source if any, Confirm and Cancel). Confirm runs the action once and
+    records an Approval on the task; Cancel, Esc, Stop or CONFIRM_TIMEOUT_S
+    with no answer run nothing, and nothing retries it."""
+    cid, fut = CONFIRMS.open()
+    s = turn.tr.step(action.kind, action.args, f"asked:{decision.row}", tier=tier)
+    s["gate"] = {"row": decision.row, "verdict": decision.verdict, "source": decision.source or None}
+    answer = "timeout"
+    try:
+        turn.emit({"type": "confirm", "id": cid, "summary": decision.summary, "source": decision.source,
+                   "note": decision.note, "timeout_s": CONFIRM_TIMEOUT_S})
+        deadline = time.monotonic() + CONFIRM_TIMEOUT_S
+        while not fut.done():
+            if turn.cancel.is_set():
+                answer = "stopped"  # Esc / Stop ended the turn
+                break
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            await asyncio.wait({fut}, timeout=min(0.1, left))
+        if fut.done():
+            answer = fut.result()
+    finally:
+        CONFIRMS.close(cid)
+    s["gate"]["answer"] = answer
+    turn.emit({"type": "confirm_end", "id": cid, "answer": answer})
+    if answer != "confirm":
+        if answer != "stopped":
+            turn.emit({"type": "notice", "message": "Okay, I didn't do that." if answer == "cancel"
+                       else "No answer, so I didn't do that."})
+        return Result("declined", {"row": decision.row, "answer": answer})
+    _approve(turn, action, decision)
+    return await run(turn, host, action, tier)
+
+
+def _approve(turn, action: Action, decision) -> None:
+    """The user's yes, as an Approval on the task; an out-of-scope yes also
+    widens the scope by that one rule (the only way the scope grows)."""
+    from . import gate
+    from .tasks import Approval, ScopeRule
+
+    rec = getattr(turn, "task", None)
+    if rec is None:
+        return
+    app = str((action.control or {}).get("app") or rec.app or "")
+    pairs = gate.targets(action.kind, action.args, app)
+    target = ", ".join(t for _, t in pairs if t)[:120] or decision.summary[:120]
+    source = decision.source or ("user" if action.user_asked else "model")
+    approval = Approval(pairs[0][0] if pairs else action.kind, target, source)
+    if decision.row in ("traced", "out_of_scope"):
+        for a, t in pairs:
+            on = f"email to {t}" if a == "send" else (gate.scope_mod.domain_of(t) if a == "open" else t)
+            rec.widen_scope(ScopeRule(a, on), approval)
+            approval = None
+            break
+    if approval is not None:
+        rec.approve(approval)
+
+
+def _keep_undo(turn, kind: str, args: dict, what: str, action: Action) -> None:
+    """Record how to take back an action that just ran (in memory only)."""
+    from . import session
+    from .tasks import Undo
+
+    if action.undoing:
+        return
+    rec = getattr(turn, "task", None)
+    session.STATE.tasks.push_undo(Undo(kind, args, what, task_id=getattr(rec, "id", "") or "",
+                                       label=action.label, control=action.control))
+    turn.emit({"type": "undo_ready", "what": what})  # the overlay's last-action line offers Undo
+
+
+async def run(turn, host, action: Action, tier: str) -> Result:
+    """Run one action the gate passed. A reversible action with an undo
+    (copy, set_value) first reads what's there, and keeps it to restore."""
+    if action.undoing:
+        return await _run_undo(turn, host, action, tier)
     if action.kind == "copy":
+        old = await asyncio.to_thread(host.read_clipboard) if hasattr(host, "read_clipboard") else None
         ok = await asyncio.to_thread(host.set_clipboard, action.args["text"])
         turn.emit({"type": "notice", "message": "Copied to your clipboard" if ok else "Couldn't copy that"})
         res = Result("ok" if ok else "failed")
         turn.tr.step("copy", action.args, "copied" if ok else "failed", tier=tier)
+        if ok and old is not None:
+            _keep_undo(turn, "copy", {"text": old}, "the copy", action)
     elif action.kind == "open_url":
         await asyncio.to_thread(host.open_url, action.args["url"])
         turn.emit({"type": "notice", "message": "Opened in your browser"})
@@ -144,9 +356,15 @@ async def act(turn, host, action: Action) -> Result:
             turn.tr.step("handoff", action.args, "failed", tier=tier)
     elif action.kind == "set_value":
         a = action.args
+        old = await asyncio.to_thread(host.value_at, a["x"], a["y"]) if hasattr(host, "value_at") else None
         ok = await asyncio.to_thread(host.set_value_at, a["x"], a["y"], a.get("value", ""))
         res = Result("ok" if ok else "failed")
         turn.tr.step("set_value", a, "typed" if ok else "failed", tier=tier)
+        if ok and old is not None:
+            from . import gate
+
+            what = f"typing in {gate.quoted(action.label, 40)}" if action.label else "the typing"
+            _keep_undo(turn, "set_value", {"x": a["x"], "y": a["y"], "value": old}, what, action)
     elif action.kind == "click":
         res = await _click(turn, host, action)
         turn.tr.step("click", {"x": action.args["x"], "y": action.args["y"]}, res.status, tier=tier,
@@ -154,6 +372,21 @@ async def act(turn, host, action: Action) -> Result:
     else:
         raise ValueError(action.kind)
     return res
+
+
+async def _run_undo(turn, host, action: Action, tier: str) -> Result:
+    """"Undo that": restore the old clipboard or field value. Its arguments
+    (the old value) never reach the trace: the step has no arguments."""
+    a = action.args
+    if action.kind == "copy":
+        ok = await asyncio.to_thread(host.set_clipboard, a.get("text", ""))
+    elif action.kind == "set_value":
+        ok = await asyncio.to_thread(host.set_value_at, a["x"], a["y"], a.get("value", ""))
+    else:
+        raise ValueError(f"no undo for {action.kind}")
+    s = turn.tr.step(action.kind, {}, "undone" if ok else "failed", tier=tier)
+    s["undo"] = True
+    return Result("ok" if ok else "failed")
 
 
 async def _click(turn, host, action: Action) -> Result:

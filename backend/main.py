@@ -127,6 +127,12 @@ async def _no_store_frontend(request, call_next):
     if path == "/" or path.endswith((".html", ".js", ".css", ".png", ".jpg", ".jpeg", ".svg", ".ttf", ".woff", ".woff2")):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
+    # T7: the app's pages are loaded from here (WebviewUrl::External), so their
+    # CSP is this header; tauri.conf.json's csp only covers Tauri's own assets.
+    from . import security as _security
+
+    for k, v in _security.page_headers(path).items():
+        response.headers[k] = v
     return response
 
 

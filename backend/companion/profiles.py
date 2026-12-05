@@ -94,7 +94,7 @@ QUERY = Profile(
 LOOK = Profile(
     name="look",
     instructions=prompt.SYSTEM + prompt.LOOK_HINT,  # F16: answers and points; never starts a walkthrough
-    tools=SPEECH | MARKS | frozenset({"copy", "open_url", "handoff"}),
+    tools=SPEECH | MARKS,  # F16: read-only; copy, open_url and handoff go to Query or Guide (router_rules)
     tiers=frozenset({"read_only", "reversible"}),
     looks_at_screen=True,
     model="light",
@@ -114,4 +114,30 @@ GUIDE = Profile(
     caps=Caps(system=3000, task=3000, turns=4000, screen=4000, data=1000),
 )
 
+# F16: "copy that address", "open this link": Guide looks once and does the one
+# action through act(); no plan, no steps, no walkthrough (a target is a ring).
+GUIDE_ONE_ACTION = Profile(
+    name="guide",
+    instructions=prompt.SYSTEM + prompt.ONE_ACTION_HINT,
+    tools=SPEECH | MARKS | frozenset({"copy", "open_url"}),
+    tiers=GUIDE.tiers,
+    looks_at_screen=True,
+    model="premium",
+    data=LOOK.data,
+    caps=LOOK.caps,
+)
+
 PROFILES: dict[str, Profile] = {p.name: p for p in (GUIDE, LOOK, QUERY)}
+
+# Turns that act without a profile's model: each shortcut's own tools.
+SHORTCUT_TOOLS: dict[str, frozenset[str]] = {
+    "shortcut:open_site": frozenset({"open_url"}),
+    "shortcut:undo": frozenset({"set_value", "copy"}),
+}
+
+
+def tools_of(name: str) -> frozenset[str]:
+    """The tools a profile (or a shortcut) may call; none for anything else."""
+    if name in PROFILES:
+        return PROFILES[name].tools
+    return SHORTCUT_TOOLS.get(name, frozenset())

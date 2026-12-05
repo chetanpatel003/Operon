@@ -204,8 +204,18 @@ def library_file(item_id: str):
     e = lib_get(item_id)
     if not e or not lib_path(e).exists():
         raise HTTPException(404, "Not in your Library.")
-    return FileResponse(lib_path(e), media_type=e["mime"], filename=None,
-                        headers={"Content-Disposition": f'inline; filename="{e["name"]}"', "Cache-Control": "no-store"})
+    headers = {"Content-Disposition": f'inline; filename="{e["name"]}"', "Cache-Control": "no-store",
+               "X-Content-Type-Options": "nosniff"}
+    if _is_markup(e["mime"]):
+        from .security import sandbox_headers
+
+        headers.update(sandbox_headers())  # T7: model-written HTML never runs as the app
+    return FileResponse(lib_path(e), media_type=e["mime"], filename=None, headers=headers)
+
+
+def _is_markup(mime: str) -> bool:
+    m = (mime or "").split(";")[0].strip().lower()
+    return m in ("text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml")
 
 
 @router.post("/library/{item_id}/favorite")
@@ -1209,7 +1219,9 @@ async def site_preview(style_id: str):
     images = site_render.fill_art({"hero": pic("hero"), "about": pic("about"), "showcase": [pic(f"show{i}") for i in (1, 2, 3)]},
                                   style_id, embed=False)
     html = site_render.render(site_samples.SAMPLES.get(style_id, {}), style_id, images)
-    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+    from .security import sandbox_headers
+
+    return HTMLResponse(html, headers={"Cache-Control": "no-store", **sandbox_headers()})
 
 
 async def _site_pictures(content: dict, style_id: str) -> tuple[dict, str]:

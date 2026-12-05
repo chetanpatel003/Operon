@@ -32,3 +32,33 @@ def set_clipboard(text: str) -> bool:
         return True
     finally:
         user32.CloseClipboard()
+
+
+def get_clipboard() -> str | None:
+    """The clipboard's text (for undo), or None when it can't be read."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    user32.GetClipboardData.restype = wintypes.HANDLE
+    k32.GlobalLock.restype = ctypes.c_void_p
+    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    for _ in range(10):
+        if user32.OpenClipboard(None):
+            break
+        time.sleep(0.03)
+    else:
+        return None
+    try:
+        h = user32.GetClipboardData(13)  # CF_UNICODETEXT
+        if not h:
+            return ""
+        p = k32.GlobalLock(h)
+        if not p:
+            return None
+        try:
+            return ctypes.wstring_at(p)
+        finally:
+            k32.GlobalUnlock(h)
+    finally:
+        user32.CloseClipboard()

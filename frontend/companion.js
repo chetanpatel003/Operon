@@ -34,6 +34,7 @@
   // ------------------------------------------------------------ elements
   const els = {
     marks: $("#marks"), labels: $("#labels"), cards: $("#cards"),
+    confirmHost: $("#confirmHost"),
     buddy: $("#buddy"), bubble: $("#bubble"), you: $("#bubble .you"), say: $("#bubble .say"), pills: $("#bubble .pills"),
     guidebar: $("#guidebar"), guideText: $("#guidebar .text"), guideDone: $("#guidebar .done"), guideStop: $("#guidebar .stop"),
     guideDoit: $("#guidebar .doit"), planbar: $("#planbar"), planList: $("#planbar ol"), planCount: $("#planbar .pc"), planMin: $("#planbar .pmin"),
@@ -67,6 +68,8 @@
   let clearTimer = 0;
   let busy = false;
   let typeOpen = false;
+  // The trust gate's confirm card (phase 4): {id, card, focus, listening}, or null.
+  let confirmCard = null;
   let lastStepText = "";
   // The floating orb (centre, in this window's CSS px).
   const orb = { x: 0, y: 0, shown: false, open: false, drag: null, closeTimer: 0 };
@@ -147,6 +150,7 @@
       add(els.presentChip);
       add(els.modelMenu);
       add(els.teachPill);
+      if (confirmCard) add(confirmCard.card.el);
       els.toasts.querySelectorAll(".toast").forEach(add);
       if (orb.shown) {
         add(els.orbCore);
@@ -830,6 +834,12 @@
       case "input":
         runInput(t, ev);
         break;
+      case "confirm":
+        if (turn === t && !t.ended) showConfirm(ev);
+        break;
+      case "confirm_end":
+        if (confirmCard && confirmCard.id === ev.id) hideConfirm();
+        break;
       case "input_unsure":
         // The click wasn't confirmed: the user decides; no automatic retry.
         if (skillRun) skillRun.auto = false;
@@ -854,6 +864,11 @@
         break;
       case "notice":
         toast(ev.message, "", "");
+        break;
+      case "undo_ready":
+        // The last action can be taken back: a line with Undo (the same as saying "undo that").
+        toast("Undo " + String(ev.what || "that"), "Click to undo", "",
+              () => runTurn({ text: "undo that" }, { you: "Undo that" }));
         break;
       case "error":
         if (ev.soft) {
@@ -1033,6 +1048,67 @@
     hideGuide();
     runTurn({ continue_guide: true, do_it: true }, { status: phrase("next") });
   });
+
+  /** The gate asks (phase 4): show the card. Its text is set as text only
+   * (confirm-card.js); the answer goes back with this card's id. */
+  async function showConfirm(ev) {
+    if (!window.OculizConfirm) return; // no card: the backend's timeout counts as Cancel
+    hideConfirm();
+    const card = window.OculizConfirm.build(document, ev, {
+      confirm: () => answerConfirm("confirm"),
+      cancel: () => answerConfirm("cancel"),
+    });
+    confirmCard = { id: ev.id, card, focus: !typeOpen, listening: false };
+    els.confirmHost.appendChild(card.el);
+    els.confirmHost.classList.remove("hidden");
+    updateRegions();
+    if (confirmCard.focus) await invoke("companion_focus", { focus: true });
+    setTimeout(() => confirmCard && confirmCard.card.confirmButton.focus(), 30);
+  }
+  function hideConfirm() {
+    if (!confirmCard) return;
+    const c = confirmCard;
+    confirmCard = null;
+    c.card.el.remove();
+    els.confirmHost.classList.add("hidden");
+    if (c.listening) { stopLevel(); postJSON("/api/companion/listen/cancel", {}); }
+    if (c.focus && !typeOpen && !menuFocus) invoke("companion_focus", { focus: false });
+    updateRegions();
+  }
+  function answerConfirm(answer) {
+    if (!confirmCard) return;
+    const id = confirmCard.id;
+    hideConfirm();
+    postJSON("/api/companion/input_result", { id, answer });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (!confirmCard || !window.OculizConfirm) return;
+    const a = window.OculizConfirm.keyAnswer(e.key);
+    if (!a) return;
+    e.preventDefault();
+    e.stopPropagation();
+    answerConfirm(a);
+  }, true);
+  /** The talk key while the card is up: a spoken yes or no for this card. */
+  async function confirmListen() {
+    if (!confirmCard || confirmCard.listening) return;
+    confirmCard.listening = true;
+    startLevel();
+    confirmCard.card.setHint("Listening… say yes or no.");
+    const r = await postJSON("/api/companion/confirm/listen", { id: confirmCard.id });
+    if (!r.ok && confirmCard) { confirmCard.listening = false; stopLevel(); }
+  }
+  async function confirmHeard() {
+    if (!confirmCard || !confirmCard.listening) return;
+    confirmCard.listening = false;
+    stopLevel();
+    const id = confirmCard.id;
+    confirmCard.card.setHint("…");
+    const r = await postJSON("/api/companion/confirm/voice", { id });
+    if (!confirmCard || confirmCard.id !== id) return;
+    if (r.answer === "again") confirmCard.card.setHint("Sorry, was that a yes or a no?");
+    else hideConfirm(); // confirm, cancel or stale: the backend already has it
+  }
 
   /** The backend asked for input ("Do it for me"): do it once, then report.
    * Never after Esc or Stop (the turn is gone), and never repeated here. */
@@ -1939,8 +2015,11 @@
       kick();
     }
   }
-  listen("oc:talk-start", (p) => { if (forMe(p)) { syncCursor(p); beginTalk(); } else if (turn) clearAnswer(true); });
-  listen("oc:talk-end", () => endTalk());
+  listen("oc:talk-start", (p) => {
+    if (confirmCard) { confirmListen(); return; } // a yes or no for the card, never a new turn
+    if (forMe(p)) { syncCursor(p); beginTalk(); } else if (turn) clearAnswer(true);
+  });
+  listen("oc:talk-end", () => { if (confirmCard && confirmCard.listening) confirmHeard(); else endTalk(); });
   listen("oc:talk-cancel", () => cancelTalk());
   listen("oc:dictate-start", (p) => { if (forMe(p)) { syncCursor(p); beginDictation(); } });
   listen("oc:dictate-end", () => endDictation(false));
@@ -2035,6 +2114,7 @@
   });
 
   listen("oc:escape", () => {
+    if (confirmCard) { answerConfirm("cancel"); return; } // Esc on the card: Cancel
     if (orb.open) setOrbOpen(false);
     if (busy || turn) stopEverything();
   });

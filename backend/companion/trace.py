@@ -44,12 +44,14 @@ PROFILE_OF = {
     "guide_aside": "guide",
     "skill": "guide",
     "do_it": "guide",
+    "screen_action": "guide",   # F16: one copy/open on something on screen (GUIDE_ONE_ACTION)
     "present": "look",
     "look_now": "query",
     "model_switch": "none",
     "bye": "none",
     "teach": "none",
     "shortcut:open_site": "none",
+    "shortcut:undo": "none",
 }
 
 # Script-command arguments that are free text: only their length is kept.
@@ -70,6 +72,8 @@ def redact_args(cmd: str, args: dict) -> dict:
             continue
         if k == "url" and isinstance(v, str):
             out["host"] = urlparse(v).hostname or ""
+            if v.lower().startswith("mailto:"):
+                out["scheme"] = "mailto"  # never the address
         elif k in _TEXT_ARGS or isinstance(v, str):
             out[f"{k}_chars"] = len(v) if isinstance(v, str) else 0
         elif k in _LIST_ARGS and isinstance(v, (list, tuple)):
@@ -203,6 +207,10 @@ class Trace:
         events = [{k: e[k] for k in ("event", "task_id", "lead", "n", "total", "state", "reason") if k in e}
                   for e in store.drain_events()]
         info = {"lead": rec.lead, "state": rec.state} if rec is not None else {}
+        if rec is not None and rec.scope.set_at:
+            # phase 4: how many scope rules and their kinds (never their targets), and how it was built
+            info["scope"] = {"rules": len(rec.scope.rules), "actions": sorted({r.action for r in rec.scope.rules}),
+                             "outcome": (getattr(rec, "scope_info", None) or {}).get("outcome", "rules")}
         self.rec["task"] = {**info, "recent": len(store.recent), "events": events}
 
     def context(self, sizes: dict) -> None:

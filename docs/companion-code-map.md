@@ -173,17 +173,41 @@ Note: the trace's `profile` follows the path, so a Look the model turns into
 a walkthrough (it starts a plan) shows `profile: guide` with
 `router.profile: look`. That's how the old code switched too.
 
-### `backend/companion/act.py`: act() (phase 1)
+### `backend/companion/act.py`: act() (phase 1; the gate since phase 4)
 
-What it does: the one door for actions: copy, open_url, handoff, set_value
-(skill auto-type) and click ("Do it for me"). Drawing and speech never come
-here. `tier_of` tags each action read_only / reversible / irreversible
-(irreversible: a control named like send, submit, pay, delete, don't save);
-`gate` is the trust gate's place and passes everything until phase 4. The
-trace records each action with its tier. A click is a round trip: an `input`
-event to the overlay, `companion_click`, the report on
-`POST /api/companion/input_result` (`INPUTS`), 10 s timeout; nothing but
-"ok" stops the turn and asks.
+What it does: the one door for actions: copy, open_url (a page, or a
+mailto: draft), handoff, set_value (skill auto-type) and click ("Do it for
+me"). Drawing and speech never come here. `TOOLS` is the one tool table
+(tier, and how it's undone or why not). `act(turn, host, action, profile=)`
+refuses a tool outside the acting profile's list (`profiles.tools_of`),
+then `check` asks the gate (`gate.decide`): refuse, pass (`run`), or ask
+(`ask`: a `confirm` event, an answer on `input_result` with the card's id,
+`CONFIRMS`, 60 s, then an `Approval` on the task and the action once).
+`tier_of` takes the control's role and the task's scope first (F19,
+`gate.control_tier`). `run` keeps an undo for copy and set_value
+(`tasks.Undo` on the Store, in memory only); `_run_undo` restores it. A
+click is a round trip: the shell socket, else an `input` event to the
+overlay, `companion_click`, the report on `POST /api/companion/input_result`
+(`INPUTS`), 10 s timeout; nothing but "ok" stops the turn and asks.
+
+### `backend/companion/gate.py`: the trust gate (phase 4)
+
+`ROWS`, tried in order: not_in_profile (refuse), read_only (pass),
+irreversible (ask), carries_data (ask), in_scope or user-asked (pass),
+traced (ask, naming the source), out_of_scope (ask). `decide` is pure:
+tools, scope, entries and on-screen text in, a `Decision` out.
+`traced_source` finds the target in a screen, web or file entry or on screen
+this turn; `summary` and `source_note` are the card's two lines; `quoted`
+(F36) makes a screen name safe for a prompt; `control_tier` (F19).
+
+### `backend/companion/scope.py`: scope at task start (phase 4)
+
+`from_rules` for obvious phrasings, else one light-model call with a strict
+JSON shape (`build`, 2 s; junk or a timeout: empty). `begin` at task start,
+`ready` for the gate. Built from the goal only; rules are source=user, set
+once (`TaskRecord.set_scope`), widened only by the user's yes
+(`widen_scope`). `covers`: hosts by registrable domain, recipients exactly,
+paths normalised, "" = the task's app.
 
 ### `backend/companion/context.py` + `context_windows.py`: the context builder (phase 1)
 
@@ -659,8 +683,8 @@ proxy itself doesn't change shape.
 | C1 | **Partly resolved (phase 1).** Guide, Look and Query run through `loop.run_loop`. Jobs (`agents.jobs._loop`, tool calls) are still a separate loop; see "Moving jobs into the shared loop" under `jobs.py`. | `loop.py`, `jobs._loop` |
 | C2 | **Resolved (phase 2, step b).** "Do it for me" goes through the backend (`act()`, an `input` event, `input_result`), is never repeated automatically, and clicks the box `platform.fingerprint.find()` returns on a fresh snapshot (role, name, path; threshold 0.6). The target's rectangle is only drawn. Nothing found: the step goes to the user (`input_unsure` `not_found`). Every attempt traces a `find` step with its score. | `companion.js` `guideDoit` handler → `main.rs` `companion_click` → `companion*.rs` `click_at` |
 | C3 | **Coordinates are not logical points everywhere.** On Windows, `displays`, `uia` and `capture` use physical pixels (per-monitor DPI aware); on macOS they use points. The overlay converts with `MON.s` (`toPhys`/`toLocal`). | `displays.py`, `capture.Shot`, `companion.js` |
-| C4 | **No trust gate or scope.** Since phase 1 every companion action goes through `act()` with a tier tag, but `act.gate` passes everything until phase 4. Jobs check only shell-command patterns and app-action flags, and don't track where an idea came from. | `act.py`, `jobs._call_tool` |
-| C5 | **Resolved for the companion (phase 1):** window titles and other screen text go in a DATA fence (`prompt.fence_data`). Was: **screen text isn't marked as data.** Control names/values and window titles go into the **user** message (good: never the system prompt), but as plain lines (`CONTROLS: [3] button "…"`) with no data fence. Job tool results (web pages, files) go straight back as tool content. | `prompt.context_block`, `jobs._call_tool` |
+| C4 | **Resolved for the companion (phase 4):** `act()` checks every action against the gate table (`gate.py`) and the task's scope (`scope.py`); out of scope or irreversible asks on the overlay, naming where the idea came from. Jobs still check only shell-command patterns and app-action flags, and don't track where an idea came from. | `act.py`, `gate.py`, `jobs._call_tool` |
+| C5 | **Resolved for the companion (phases 1 and 4):** window titles, screen/web/file entries and (phase 4) the CONTROLS list go in a DATA fence (`prompt.fence_data`); a skill's screen names are quoted and capped (F36); `tests/test_webview_lockdown.py` checks no such text reaches a system prompt or the user message outside the fence. Was: **screen text isn't marked as data.** Control names/values and window titles go into the **user** message (good: never the system prompt), but as plain lines (`CONTROLS: [3] button "…"`) with no data fence. Job tool results (web pages, files) go straight back as tool content. | `prompt.context_block`, `jobs._call_tool` |
 | C6 | **Resolved (phase 2, step c).** The loop, profiles, router and session call no OS code: `session` (host, `prepare`, `_raw_controls`, `_skill_fast`, `_snap`, clipboard, `open_url`) goes through `platform.get()`; `tests/test_platform_imports.py` checks it. | `platform/`, `session.py` |
 | C7 | **Resolved for the companion (phase 2, step c).** One interface (`platform.Platform`) with `MacPlatform` and `WinPlatform`, picked once by `platform.get()`; one conformance suite runs on each. `skills.py` goes through the platform layer too (phase 2.1, F34), and `prompt.py` takes the OS from `platform.get().os_name()` (F35: `computer_line`, `app_name`). Voice output (`speech.py`) still branches by OS inline: **moved to phase 6** (Harden Guide), where voice is reworked. | `platform/`, `speech.py` |
 | C8 | **Task context is spread out and short-lived.** History is the last 6 chat turns. There's no task record with goal, lead profile, sourced entries, files touched or approvals, and no "last 3 tasks" summaries. Guide state is lost on `STATE.guide = None` in several branches. | `CompanionState`, `Guide` |
@@ -721,3 +745,17 @@ Still to move: the host's OS calls into the platform layer (phase 2), jobs
 into the loop (above), the trust gate behind `act.gate` (phase 4), finding
 "Do it for me"'s control again by fingerprint (C2).
 
+
+## 7. What phase 4 added
+
+| Before | After |
+|---|---|
+| `act.gate` passed everything | `gate.decide` (one table, `ROWS`) before every action; `act.ask` + `CONFIRMS` for the confirm card |
+| Tiers from English labels | `gate.control_tier`: the control's role (`ax.mark_roles`, `uia.role_of`), the task's scope, then labels in several languages (F19) |
+| `TaskRecord.scope` empty | `scope.py` at task start; `set_scope` once, `widen_scope` on the user's yes |
+| Look could copy, open and hand off | Look is read-only; "copy that address" is Guide's one action (`profiles.GUIDE_ONE_ACTION`), "reply to Priya" is Guide (F16) |
+| No undo | `tasks.Undo` on the Store (memory only), the `undo` shortcut, the overlay's Undo line |
+| CONTROLS outside the data fence | inside it (C5) |
+| One capability for every window, `http://127.0.0.1:7842/*` | one per window, each scoped to its page (`src-tauri/capabilities/`); input commands only for `companion-*` (T7) |
+| No CSP | `security.PAGE_CSP` on every page; `SANDBOX_CSP` on model- or page-written HTML (T7) |
+| `Guide.app` from the window under the mouse | from the guided control's window; other tasks take the front app (F38) |

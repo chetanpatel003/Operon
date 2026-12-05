@@ -110,7 +110,8 @@ def test_yes_to_stop_that_cancels_the_task_and_starts_a_new_one(replay):
     assert old.state == "cancelled" and old.end_reason == "new_task"
     new = [s for s in session.STATE.tasks.recent if s.startswith(f'{old.lead.title()}: "{GOAL}"')]
     assert new and new[0].endswith("(cancelled: new task)")
-    assert session.STATE.tasks.recent[-1].endswith('"run youtube" (done: answered)')  # X was its own task
+    # X was its own task, in the front app (F38)
+    assert session.STATE.tasks.recent[-1].endswith('"run youtube" in System Settings (done: answered)')
 
 
 def test_an_aside_is_an_entry_on_the_walkthroughs_task(replay):

@@ -171,3 +171,65 @@ async def _refuse(scope, send, status: int, reason: str) -> None:
     await send({"type": "http.response.start", "status": status,
                 "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
     await send({"type": "http.response.body", "body": body})
+
+
+# -- T7: content security --------------------------------------------------------------
+# The app's own pages (index, companion, overlay, quick panel), served from the
+# frontend folder. Scripts only from these files: no inline script, no eval, no
+# inline event handlers, no plugins, no <base>, never framed. style-src keeps
+# 'unsafe-inline' (the UI sets style="" throughout); that is styles only, never
+# scripts. connect-src: this backend and Tauri's IPC (ipc: on macOS,
+# http://ipc.localhost on Windows).
+PAGE_CSP = "; ".join([
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self' ipc: http://ipc.localhost",
+    "frame-src 'self'",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+])
+
+# HTML a model or a page wrote (a saved Library file, a site preview): a
+# sandbox with an opaque origin (no allow-same-origin), so it can't call a Tauri
+# command (the capabilities match the app's page URLs only), read the app's
+# storage or reach the API as the app; no fetch, no form posts, no plugins; its
+# own inline script and style, Google Fonts, and images from here only.
+SANDBOX_CSP = "; ".join([
+    "sandbox allow-scripts allow-forms",
+    "default-src 'none'",
+    "script-src 'unsafe-inline'",
+    "style-src 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src https://fonts.gstatic.com data:",
+    "img-src 'self' data: blob:",
+    "media-src 'self' data: blob:",
+    "connect-src 'none'",
+    "form-action 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'self'",
+])
+
+
+def is_page(path: str) -> bool:
+    """One of the app's own pages (not the API)."""
+    return not path.startswith("/api/") and (path == "/" or path.endswith(".html"))
+
+
+def page_headers(path: str) -> dict[str, str]:
+    if not is_page(path):
+        return {}
+    return {"Content-Security-Policy": PAGE_CSP, "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer"}
+
+
+def sandbox_headers() -> dict[str, str]:
+    """For model- or page-written HTML served by the API."""
+    return {"Content-Security-Policy": SANDBOX_CSP, "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer"}

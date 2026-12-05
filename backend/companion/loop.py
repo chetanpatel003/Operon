@@ -77,6 +77,9 @@ class Turn:
     look_now: bool = False
     handed_off: bool = False  # F24: this answer handed the step to the user; the rest of it is dropped
     task: Any = None          # tasks.TaskRecord this turn belongs to (phase 3), or None
+    profile: str = ""         # the profile (or shortcut) acting this turn: act() allows only its tools (F16)
+    one_action: bool = False  # F16: "copy that address": Guide looks and acts once, no walkthrough
+    routed_guide: bool = False  # the router chose Guide by its words ("reply to Priya", F16)
 
 
 @dataclass
@@ -191,15 +194,21 @@ HANDOFF_LINE = ("I keep landing on the same step, so I'll stop guessing. Please 
                 "the walkthrough ends here.")
 
 
-def _target_fingerprint(args: dict, ctl: dict | None, controls: list[dict]) -> dict | None:
-    """The fingerprint of the control a target is on (C2): the numbered
-    control it names, else the listed control its snapped box matches. None
-    for a box the model drew that matches no listed control."""
+def _target_control(args: dict, ctl: dict | None, controls: list[dict]) -> dict | None:
+    """The control a target is on: the numbered control it names, else the
+    listed control its snapped box matches. None for a box the model drew
+    that matches no listed control."""
     if ctl is None and args.get("snapped") and all(k in args for k in ("x", "y", "w", "h")):
         box = (args["x"], args["y"], args["w"], args["h"])
         best = max(controls, key=lambda c: iou(box, tuple(c["rect"])), default=None)
         if best is not None and iou(box, tuple(best["rect"])) >= 0.8:
             ctl = best
+    return ctl
+
+
+def _target_fingerprint(args: dict, ctl: dict | None, controls: list[dict]) -> dict | None:
+    """The fingerprint of the control a target is on (C2)."""
+    ctl = _target_control(args, ctl, controls)
     return fingerprint.fingerprint(ctl) if ctl is not None else None
 
 
@@ -239,8 +248,13 @@ async def do_it_for_me(turn: Turn, host) -> bool:
         await _say(turn, host, NOT_SNAPPED)
         return False
     x, y, w, h = hit["rect"]  # screen coordinates, from this fresh snapshot
+    # The user pressed "Do it for me" on this step: user-asked, but an irreversible
+    # control still asks first (the gate's row 3, F19: the fresh control's role).
     res = await act_mod.act(turn, host, act_mod.Action("click", {"x": round(x + w / 2), "y": round(y + h / 2)},
-                                                       label=label))
+                                                       label=label, control=hit, user_asked=True), profile="guide")
+    if res.status == "declined":
+        turn.guiding_after = True  # Cancel or no answer: the step stays for the user's own click
+        return False
     if res.ok:
         clicked: dict = {"on_target": True}
         if all(k in target for k in ("x", "y", "w", "h")):
@@ -295,7 +309,8 @@ async def advance_skill(turn: Turn, host):
                 x, y, w, h = sg.target["screen"]
                 await act_mod.act(turn, host, act_mod.Action(
                     "set_value", {"x": x + w / 2, "y": y + h / 2, "value": cur.get("value", "")},
-                    label=cur["target"].get("name", "")))
+                    label=cur["target"].get("name", ""), control=dict(cur["target"]), user_asked=True, source="screen"),
+                    profile="guide")
             sg.skill_i += 1
             sg.skill_misses = 0
     step = sg.skill["steps"][sg.skill_i] if sg is not None and sg.skill_i < len(sg.skill["steps"]) else None
@@ -374,7 +389,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     if tool == "oculiz_ai":
         from .. import ai_models
 
-        guiding = continue_guide or st.guide is not None or intent.wants_guide(user_text)
+        guiding = continue_guide or st.guide is not None or (turn.routed_guide or intent.wants_guide(user_text))
         if not ai_models.is_model(model):
             # Auto: a strong screen reader for guidance, a quick one for questions, text models otherwise.
             await asyncio.to_thread(ai_models.refresh_status)
@@ -411,17 +426,19 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     # Which of today's branches this is (the trace's path/profile).
     tr.set_path("present" if present else "skill" if sg is not None else "guide_continue" if continue_guide
                 else "guide_aside" if aside else "query" if shot is None
-                else "guide" if intent.wants_guide(user_text) else "look")
+                else "screen_action" if turn.one_action
+                else "guide" if (turn.routed_guide or intent.wants_guide(user_text)) else "look")
     tr.set_model(tool, model)
 
     # The prompt, through the one context builder (K1): five sections,
     # each within the profile's cap, the total under its ceiling.
-    prof = profiles.PROFILES[_profile_name(tr)]
+    prof = profiles.GUIDE_ONE_ACTION if tr.rec["path"] == "screen_action" else profiles.PROFILES[_profile_name(tr)]
+    turn.profile = prof.name
     if present:
         prof = prof.with_instructions(prompt.SYSTEM_PRESENT)
     hints = []
     if (shot is not None and not present and not continue_guide and st.guide is None
-            and turn.skill_script is None and intent.wants_guide(user_text)):
+            and turn.skill_script is None and (turn.routed_guide or intent.wants_guide(user_text))):
         hints.append(prompt.GUIDE_HINT)
     if tool == "oculiz_ai" and st.choice.get(mode, "auto") == "auto":
         hints.append(prompt.ROUTE_HINT)
@@ -465,7 +482,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     turn.speaker = speaker = speech.LineSpeaker(turn.on_voice)
     st.speaker = speaker
     parser = script.ScriptParser(shot.w, shot.h, controls) if shot is not None else script.ScriptParser(1, 1)
-    out = Output(turn, host, guide, parser, profile)
+    out = Output(turn, host, guide, parser, prof if prof is profiles.GUIDE_ONE_ACTION else profile)
     await _stream(turn, host, built.system, built.messages, parser, out)
     turn.tinfo["parser"], turn.tinfo["out"] = parser, out
     return True
@@ -735,8 +752,15 @@ class Output:
                 g.steps.append(args.get("label") or "click")
                 g.target = ev
                 g.target_fp = _target_fingerprint(args, ctl, controls)
+                # F38: the walkthrough's app is the app of the control it guides to (the
+                # window that control was read from), not whatever window is under the mouse.
+                on = _target_control(args, ctl, controls) or {}
                 win_ = t.prep.under or t.prep.window or {}
-                g.app = g.app or str(win_.get("process") or win_.get("app") or "")
+                g.app = g.app or str(on.get("app") or win_.get("process") or win_.get("app") or "")
+                if g.app and not g.rec.app:
+                    from .. import apps as apps_mod
+
+                    g.rec.app = apps_mod.name(g.app) or g.app
                 st.guide = g
                 if not g.skill:
                     c = next((x for x in controls if x.get("id") == cid), None) if cid else None
@@ -810,4 +834,5 @@ class Output:
                 tr.step(cmd.cmd, cmd.args, "ignored:one_action")
                 return
             self.acted = True
-            await act_mod.act(t, host, act_mod.Action(cmd.cmd, dict(cmd.args)))
+            await act_mod.act(t, host, act_mod.Action(cmd.cmd, dict(cmd.args)),
+                              profile=self.profile.name if self.profile is not None else t.profile)

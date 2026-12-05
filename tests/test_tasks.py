@@ -74,7 +74,7 @@ def test_look_adding_a_web_finding_keeps_by_and_source_through_the_dict():
 def test_scope_is_empty_and_typed_and_round_trips():
     t = TaskRecord("send the report to Alex", "guide")
     assert t.scope == Scope() and t.scope.rules == ()
-    t.scope = Scope((ScopeRule("send", "mail to Alex"),), set_at=5.0)
+    assert t.set_scope(Scope((ScopeRule("send", "mail to Alex"),), set_at=5.0))
     back = TaskRecord.from_dict(json.loads(json.dumps(t.to_dict())))
     assert back.scope == t.scope
 

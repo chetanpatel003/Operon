@@ -44,7 +44,17 @@ _P_RECT, _P_PID, _P_CTYPE, _P_NAME, _P_ENABLED, _P_OFFSCREEN = 30001, 30002, 300
 # Extra facts that make guidance exact: a field's placeholder/help text when it
 # has no name, what's typed in it (never for passwords), and on/off/open state.
 _P_HELP, _P_PASSWORD, _P_VALUE, _P_EXPAND, _P_SELECTED, _P_TOGGLE = 30013, 30019, 30045, 30070, 30079, 30086
-_EXTRA = (_P_HELP, _P_PASSWORD, _P_VALUE, _P_EXPAND, _P_SELECTED, _P_TOGGLE)
+# F19: LegacyIAccessible's state; STATE_SYSTEM_DEFAULT marks a dialog's default button.
+_P_LEGACY_STATE, STATE_SYSTEM_DEFAULT = 30096, 0x100
+_EXTRA = (_P_HELP, _P_PASSWORD, _P_VALUE, _P_EXPAND, _P_SELECTED, _P_TOGGLE, _P_LEGACY_STATE)
+
+
+def role_of(ct: int, legacy_state) -> str:
+    """F19: "default" for a button Windows marks as the dialog's default."""
+    try:
+        return "default" if ct == 50000 and int(legacy_state or 0) & STATE_SYSTEM_DEFAULT else ""
+    except (TypeError, ValueError):
+        return ""
 
 
 def _cached(el, pid):
@@ -228,6 +238,9 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
                             state.append("open" if exp == 1 else "closed")
                         if state:
                             item["state"] = state
+                        role = role_of(ct, _cached(child, _P_LEGACY_STATE))
+                        if role:
+                            item["role"] = role
                         if ct in (50004, 50003) and _cached(child, _P_PASSWORD) is not True:
                             val = str(_cached(child, _P_VALUE) or "").strip()
                             if val and val != name:

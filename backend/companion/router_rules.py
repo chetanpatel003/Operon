@@ -33,6 +33,10 @@ SHORTCUTS: list[tuple[str, Test]] = [
     # "Watch me": start teaching a skill.
     ("teach", lambda r: (r.text and not r.continue_guide and not r.skill_start and not r.present
                          and intent.wants_teach(r.text))),
+    # "Undo that" (phase 4): take back the last reversible action, when there is one;
+    # otherwise the words route as usual.
+    ("undo", lambda r: (r.text and not r.continue_guide and not r.present and r.can_undo
+                        and intent.is_undo(r.text))),
     # "Run my invoice skill" (the session looks the skill up; not found, the request routes as usual).
     ("skill", lambda r: (r.text and not r.continue_guide and not r.skill_start and not r.present
                          and intent.skill_request(r.text))),
@@ -47,6 +51,9 @@ SHORTCUTS: list[tuple[str, Test]] = [
 NO_CAPTURE: list[tuple[str, Test]] = [
     # A replayed skill with no steps left: nothing to find.
     ("skill_finished", lambda r: r.skill_finished),
+    # F16: "copy 'hello' to my clipboard", "open https://…": the words carry it; Query acts, no look.
+    ("words:action_in_words", lambda r: (not r.look and not r.continue_guide and not r.guide_active
+                                         and not r.present and bool(intent.action_in_words(r.text)))),
 ]
 CAPTURE: list[tuple[str, Test]] = [
     ("present", lambda r: r.present),                    # Present mode looks every time
@@ -56,6 +63,8 @@ CAPTURE: list[tuple[str, Test]] = [
     ("continue_guide", lambda r: r.continue_guide),      # the user clicked; look at the result
     ("skill", lambda r: r.skill_start or r.skill),
     ("guide_active", lambda r: r.guide_active),
+    ("words:action_on_screen", lambda r: bool(intent.action_on_screen(r.text))),  # F16: "copy that address"
+    ("words:wants_send", lambda r: intent.wants_send(r.text)),  # F16: "reply to Priya" acts on the screen
     ("words:needs_screen", lambda r: intent.needs_screen(r.text)),
     ("follow_up", lambda r: r.has_history and r.since_look_s < LOOK_FOLLOW_UP_S),
 ]
@@ -69,6 +78,10 @@ GUIDE_RULES: list[tuple[str, Test]] = [
     ("skill", lambda r: r.skill_start or r.skill),
     ("continue_guide", lambda r: r.continue_guide),
     ("guide_active", lambda r: r.guide_active),
+    # F16: one action on something on screen: Guide looks and acts, once (profiles.GUIDE_ONE_ACTION).
+    ("words:action_on_screen", lambda r: not r.present and bool(intent.action_on_screen(r.text))),
+    # F16: "reply to Priya": a task that acts (Look is read-only): Guide walks it, through the gate.
+    ("words:wants_send", lambda r: not r.present and intent.wants_send(r.text)),
     ("words:wants_guide", lambda r: intent.wants_guide(r.text)),
 ]
 GUIDE_NEVER: list[tuple[str, Test]] = [
