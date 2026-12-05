@@ -228,7 +228,9 @@ summary written by code from the real arguments (the model's text is a
 second line marked as the AI's). The job pauses on "needs you" until
 Confirm/Cancel with the card's id (`POST /api/agents/jobs/{id}/confirm`);
 a typed reply gets 409; 24 h without an answer is Cancel. A yes is for that
-call only. The launch token and tickets never reach `job.json` or
+call only. A typed follow-up (`jobs.reply`) widens the job's scope with
+what its own words allow (`scope.build`, source user, F44); nothing a tool
+read ever does. The launch token and tickets never reach `job.json` or
 `events.jsonl`.
 
 The webviews: each Tauri capability (`src-tauri/capabilities/`) is scoped
