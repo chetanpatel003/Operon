@@ -2,8 +2,12 @@
 snapshots. All coordinates at the interface are logical points; each
 backend converts inside. Each case runs at 1x, 2x and 1.5x display scaling.
 
-Backends: the fake (serves the fixture directly) and the real MacPlatform
-fed from the recording (RecordedMacSource); step (g) adds Windows."""
+Backends: the fake (serves the fixture directly), the real MacPlatform fed
+from the recording (RecordedMacSource) and the real WinPlatform fed from it
+as physical pixels (RecordedWinSource, W1). WinPlatform runs on the Mac
+recordings too (as if Windows had reported them), so its conversion is
+checked before the Windows fixtures exist; those skip until recorded
+(docs/windows-fixtures.md)."""
 
 from __future__ import annotations
 
@@ -18,6 +22,7 @@ from backend.companion.platform.fake import FakePlatform
 
 FIXTURES = Path(__file__).parent / "fixtures" / "snapshots"
 MAC_FIXTURES = ["finder", "browser-form", "system-settings", "spreadsheet", "dialog"]
+WIN_FIXTURES = ["win-explorer", "win-browser-form", "win-settings", "win-spreadsheet", "win-dialog", "win-scaled-150"]
 SCALES = [1.0, 2.0, 1.5]
 
 def _mac(snap, scale):
@@ -27,18 +32,29 @@ def _mac(snap, scale):
     return MacPlatform(RecordedMacSource(snap, scale=scale))
 
 
-BACKENDS = {"fake": lambda snap, scale: FakePlatform(snap, scale=scale), "mac": _mac}
+def _win(snap, scale):
+    from backend.companion.platform.recorded import RecordedWinSource
+    from backend.companion.platform.win import WinPlatform
+
+    return WinPlatform(RecordedWinSource(snap, scale=scale))
+
+
+BACKENDS = {"fake": lambda snap, scale: FakePlatform(snap, scale=scale), "mac": _mac, "win": _win}
 
 
 def _load(name: str) -> dict:
     p = FIXTURES / f"{name}.json"
     if not p.exists():
+        if name in WIN_FIXTURES:
+            pytest.skip("Windows fixtures not recorded yet (docs/windows-fixtures.md)")
         pytest.skip(f"fixture {name!r} not recorded yet")
     return json.loads(p.read_text(encoding="utf-8"))
 
 
 def _cases():
-    return [pytest.param(b, f, s, id=f"{b}-{f}-{s}x") for b in BACKENDS for f in MAC_FIXTURES for s in SCALES]
+    mac = [pytest.param(b, f, s, id=f"{b}-{f}-{s}x") for b in BACKENDS for f in MAC_FIXTURES for s in SCALES]
+    win = [pytest.param("win", f, s, id=f"win-{f}-{s}x") for f in WIN_FIXTURES for s in SCALES]
+    return mac + win
 
 
 def _recorded(snap: dict) -> list[dict]:

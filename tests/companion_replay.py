@@ -215,10 +215,17 @@ def _captures_of(p) -> int:
 
 def platform_for(snap: dict, scale: float | None = None):
     """The recorded platform for a snapshot: macOS snapshots go through the
-    real MacPlatform; others through FakePlatform."""
+    real MacPlatform, Windows snapshots through the real WinPlatform (W1:
+    physical pixels in, logical points out); others through FakePlatform."""
     s = float(scale or (snap.get("monitor") or {}).get("scale") or 1.0)
-    if str(snap.get("platform", "")).startswith("darwin"):
+    kind = str(snap.get("platform", ""))
+    if kind.startswith("darwin"):
         return MacPlatform(RecordedMacSource(snap, scale=s, shot_b64=SCREENSHOT_B64))
+    if kind == "win32":
+        from backend.companion.platform.recorded import RecordedWinSource
+        from backend.companion.platform.win import WinPlatform
+
+        return WinPlatform(RecordedWinSource(snap, scale=scale, shot_b64=SCREENSHOT_B64))
     return FakePlatform(snap, scale=s, shot_b64=SCREENSHOT_B64)
 
 

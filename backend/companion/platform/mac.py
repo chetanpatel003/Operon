@@ -172,6 +172,12 @@ class MacPlatform:
             return bool(self.src.set_value_at(x + w / 2, y + h / 2, value or ""))
         return False  # press / expand / select: not yet (escalation, phase 5); input() is the fallback
 
+    def from_overlay(self, monitor, cursor, clicked=None):
+        return monitor, cursor, clicked  # the overlay already speaks logical points here
+
+    def to_overlay(self, ev: dict) -> dict:
+        return ev
+
     def input(self, kind: str, **args) -> bool:
         if kind == "clipboard":
             return bool(self.src.set_clipboard(str(args.get("text") or "")))

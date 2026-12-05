@@ -157,7 +157,8 @@ def is_clean(obj, home: str | None = None, user: str | None = None) -> bool:
     home = h if home is None else home
     user = u if user is None else user
     blob = json.dumps(obj, ensure_ascii=False)
-    if home and home in blob:
+    # A Windows home (C:\Users\name) is escaped in JSON text: look for both forms.
+    if home and (home in blob or json.dumps(home, ensure_ascii=False)[1:-1] in blob):
         return False
     return not (user and len(user) >= 3 and re.search(re.escape(user), blob, re.I))
 

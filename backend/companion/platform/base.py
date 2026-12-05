@@ -241,6 +241,9 @@ class Platform(Protocol):
     def os_name(self) -> str: ...
     def open_url(self, url: str) -> None: ...
     def warm_up(self) -> None: ...
+    # The overlay's edge (W1): what the overlay sends -> logical; events -> the overlay's space.
+    def from_overlay(self, monitor: dict | None, cursor, clicked: dict | None = None): ...
+    def to_overlay(self, ev: dict) -> dict: ...
 
 
 class NoPlatform:
@@ -265,6 +268,12 @@ class NoPlatform:
 
     def perform(self, element, action, value=None) -> bool:
         return False
+
+    def from_overlay(self, monitor, cursor, clicked=None):
+        return monitor, cursor, clicked  # the overlay already speaks logical points here
+
+    def to_overlay(self, ev: dict) -> dict:
+        return ev
 
     def input(self, kind, **args) -> bool:
         if kind == "clipboard":

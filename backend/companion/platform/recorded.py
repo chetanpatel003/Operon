@@ -1,10 +1,11 @@
 """Recorded OS sources: feed a recorded snapshot through a real backend's
-own logic (MacPlatform's window parsing, front-window choice, conversion),
-with no OS calls. Used by the conformance suite and the F10/F12/F21 tests.
+own logic (MacPlatform's window parsing, front-window choice, conversion;
+WinPlatform's DPI conversion), with no OS calls. Used by the conformance
+suite, the replay tests and the F10/F12/F21 tests.
 
-A snapshot holds processed windows; this turns them back into what the OS
-reports (CGWindowList dicts on macOS), front to back, so the real parsing
-runs on them.
+A snapshot holds processed windows in logical points; this turns them back
+into what the OS reports (CGWindowList dicts on macOS; physical pixels from
+Win32 and UI Automation on Windows), so the real code runs on them.
 """
 
 from __future__ import annotations
@@ -141,6 +142,118 @@ class RecordedMacSource:
             w, h = sh["w"], sh["h"]
         else:
             w, h = scaled_size(round(monitor.w * monitor.scale), round(monitor.h * monitor.scale))
+        return Shot(b64=self.shot_b64, w=w, h=h, monitor=monitor)
+
+    def set_clipboard(self, text: str) -> bool:
+        self.clipboard.append(text)
+        return True
+
+    def permissions(self) -> dict:
+        return {"accessibility": True, "screen_recording": True}
+
+    def open_url(self, url: str) -> None:
+        self.opened.append(url)
+
+    def warm_up(self) -> None:
+        pass
+
+
+class RecordedWinSource:
+    """What Windows would report for a recorded snapshot: physical pixels at
+    each display's DPI scale (`scale` overrides every display's, for the
+    conformance suite's 1x / 1.5x / 2x runs). Each display keeps its origin;
+    sizes and offsets inside it are multiplied by its scale (W1)."""
+
+    def __init__(self, snap: dict, scale: float | None = None, shot_b64: str = "") -> None:
+        self.snap, self.shot_b64 = snap, shot_b64
+        mons = snap.get("monitors") or [snap["monitor"]]
+        self._log = [Monitor.from_dict({**m, "index": i, "scale": scale or m.get("scale") or 1.0})
+                     for i, m in enumerate(mons)]
+        self.captures = 0
+        self.clipboard: list[str] = []
+        self.opened: list[str] = []
+        self._elements = _elements_by_call(snap)
+
+    # logical (recorded) <-> physical (what Win32 says)
+    def _mon_log(self, x: float, y: float) -> Monitor:
+        from .base import monitor_at
+
+        return monitor_at(x, y, self._log) or self._log[0]
+
+    def _mon_phys(self, px: float, py: float) -> Monitor:
+        from .base import monitor_at
+
+        phys = self.monitors()
+        m = monitor_at(px, py, phys) or phys[0]
+        return self._log[m.index]
+
+    def _pt_phys(self, x, y):
+        m = self._mon_log(x, y)
+        return m.x + (x - m.x) * m.scale, m.y + (y - m.y) * m.scale
+
+    def _pt_log(self, px, py):
+        m = self._mon_phys(px, py)
+        return m.x + (px - m.x) / m.scale, m.y + (py - m.y) / m.scale
+
+    def _rect_phys(self, r):
+        if not r:
+            return r
+        x, y, w, h = r
+        m = self._mon_log(x + w / 2, y + h / 2)
+        s = m.scale
+        return [round(m.x + (x - m.x) * s), round(m.y + (y - m.y) * s), round(w * s), round(h * s)]
+
+    def _win(self, w: dict | None) -> dict:
+        if not w:
+            return {"title": "", "process": "", "rect": None, "hwnd": 0}
+        out = dict(w)
+        out["rect"] = self._rect_phys(out.get("rect"))
+        return out
+
+    def monitors(self) -> list[Monitor]:
+        return [Monitor(m.index, m.x, m.y, round(m.w * m.scale), round(m.h * m.scale), m.scale, m.primary)
+                for m in self._log]
+
+    def cursor(self) -> tuple[int, int]:
+        c = self.snap.get("cursor") or (0, 0)
+        px, py = self._pt_phys(float(c[0]), float(c[1]))
+        return round(px), round(py)
+
+    def foreground(self) -> dict:
+        return self._win(self.snap.get("window"))
+
+    def window_at(self, px: float, py: float) -> dict:
+        x, y = self._pt_log(px, py)
+        for w in [self.snap.get("under"), *(self.snap.get("app_windows") or [])]:
+            r = (w or {}).get("rect")
+            if r and r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]:
+                return self._win(w)
+        return self._win(None)
+
+    def app_windows(self, area, limit: int) -> list[dict]:
+        return [self._win(w) for w in (self.snap.get("app_windows") or [])][:limit]
+
+    def popup_windows(self, area, limit: int) -> list[dict]:
+        return [self._win(w) for w in (self.snap.get("popup_windows") or [])][:limit]
+
+    def elements(self, window: dict, area, timeout: float, keep_unnamed: bool) -> list[dict]:
+        return [dict(c, rect=self._rect_phys(c["rect"])) for c in self._elements(window.get("hwnd"))]
+
+    def clickable_at(self, px: float, py: float) -> dict | None:
+        hit = _smallest_at(self.snap, *self._pt_log(px, py))
+        return dict(hit, rect=self._rect_phys(hit["rect"])) if hit else None
+
+    def value_at(self, px: float, py: float):
+        return None
+
+    def set_value_at(self, px: float, py: float, value: str) -> bool:
+        return _smallest_at(self.snap, *self._pt_log(px, py)) is not None
+
+    def grab(self, monitor: Monitor) -> Shot | None:
+        """A capture of the physical display, scaled for the model."""
+        self.captures += 1
+        sh = self.snap.get("shot") or {}
+        w, h = (sh["w"], sh["h"]) if sh.get("w") and sh.get("h") else scaled_size(monitor.w, monitor.h)
         return Shot(b64=self.shot_b64, w=w, h=h, monitor=monitor)
 
     def set_clipboard(self, text: str) -> bool:

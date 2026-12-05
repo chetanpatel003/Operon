@@ -89,6 +89,12 @@ class FakePlatform:
         self.performed.append({"element": element, "action": action, "value": value})
         return action == "set_value"
 
+    def from_overlay(self, monitor, cursor, clicked=None):
+        return monitor, cursor, clicked  # the overlay already speaks logical points here
+
+    def to_overlay(self, ev: dict) -> dict:
+        return ev
+
     def input(self, kind: str, **args) -> bool:
         if self.accept_input is None and kind != "clipboard":
             raise NoShell("fake: no shell")

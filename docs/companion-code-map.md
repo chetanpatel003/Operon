@@ -252,8 +252,8 @@ it (tests). Backends are imported lazily.
 | `base.py` | The Protocol (`windows(area, point)` returns front, stack, popups, `under`); `Monitor`, `Shot`, `scaled_size`, `Windows` (front, stack, popups; `at`, `on`, `popups_on`), `to_logical`/`to_device`, `display_of`; `NoPlatform` (reads nothing). No OS code. |
 | `shared.py` | `prioritise`, `query_words`, `iou`, `should_snap`, `timed`, `MAX_ELEMENTS` (moved from `uia.py`, which re-exports them). |
 | `mac.py` | `MacPlatform` (step c): `macos.py`, `ax.py`, `capture.py` behind the interface, through a `MacSource` (the real calls). Front window from CGWindowList z-order (F10), Oculiz's own windows never count (F21), real app name + bundle id + app id (F12). |
-| `win.py` | `WinPlatform`: `displays.py`, `uia.py`, `capture.py`, `winclip.py` through a `WinSource`. Physical pixels until step (g). |
-| `recorded.py` | `RecordedMacSource`: a recorded snapshot fed through the real `MacPlatform` (replay tests, conformance). |
+| `win.py` | `WinPlatform`: `displays.py`, `uia.py`, `capture.py`, `winclip.py` through a `WinSource` (physical pixels). `DpiMap` (step g, W1) converts at the interface: each display keeps its origin, its size divided by its DPI scale, so mixed-DPI displays never overlap; points and rectangles convert with the scale of the display they are on; clicks go to the shell in physical pixels. `from_overlay` / `to_overlay`: the overlay still speaks physical pixels, converted in `routes.py` (`_in`, `_out`: turn and wake streams), so `companion.js` is unchanged. |
+| `recorded.py` | `RecordedMacSource` / `RecordedWinSource`: a recorded snapshot fed through the real `MacPlatform` / `WinPlatform` (replay tests, conformance; the Windows one reports physical pixels at each display's scale). Windows fixtures: `docs/windows-fixtures.md`. |
 | `watch.py` | `Poller`: window opened, focus changed, value changed, by polling. |
 | `diag.py` | Read-only accessibility dump of one app's window (F11). |
 

@@ -52,11 +52,26 @@ def _sse(ev: dict) -> str:
     return "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
 
 
+def _in(body: Where, clicked: dict | None = None):
+    """The overlay's monitor, cursor and click in logical points (W1: on
+    Windows the overlay speaks physical pixels)."""
+    return platform.get().from_overlay(body.monitor, body.cursor, clicked)
+
+
+def _out(ev: dict) -> dict:
+    """An event in the overlay's own coordinates (W1)."""
+    try:
+        return platform.get().to_overlay(ev)
+    except Exception:
+        return ev
+
+
 @router.post("/listen/start")
 async def listen_start(body: Where) -> dict:
     """Key down: stop talking (barge-in), remember the user's window, open the mic."""
     session.STATE.stop()
-    await asyncio.to_thread(session.prepare, body.monitor, body.cursor)
+    monitor, cursor, _ = _in(body)
+    await asyncio.to_thread(session.prepare, monitor, cursor)
     rec = shared_recorder()
     ok = await asyncio.to_thread(rec.start)
     return {"ok": ok, "error": rec.error}
@@ -79,23 +94,26 @@ async def prepare(body: PrepareBody) -> dict:
     """Typed mode: remember the user's window *before* the type box takes
     focus. The screen itself is only captured later, and only if the
     question turns out to be about it."""
-    prep = await asyncio.to_thread(session.prepare, body.monitor, body.cursor, False)
+    monitor, cursor, _ = _in(body)
+    prep = await asyncio.to_thread(session.prepare, monitor, cursor, False)
     return {"ok": True, "window": (prep.window or {}).get("process", "")}
 
 
 @router.post("/turn")
 async def turn(body: TurnBody):
+    monitor, cursor, clicked = _in(body, body.clicked)
+
     async def gen():
         # One request: session.handle hears it, runs the router's shortcuts,
         # then the router picks the lead profile and the loop runs it.
         async for ev in session.handle(session.TurnInput(
-            text=body.text, voice=body.voice, monitor=body.monitor, cursor=body.cursor,
+            text=body.text, voice=body.voice, monitor=monitor, cursor=cursor,
             continue_guide=body.continue_guide, look=body.look,
             mode="present" if body.mode == "present" else "companion",
-            clicked=body.clicked or ({"scrolled": True} if body.scrolled else None),
+            clicked=clicked or ({"scrolled": True} if body.scrolled else None),
             skill=body.skill, auto=body.auto, do_it=body.do_it,
         )):
-            yield _sse(ev)
+            yield _sse(_out(ev))
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
@@ -332,7 +350,7 @@ async def wake_stream():
             while True:
                 try:
                     ev = await asyncio.wait_for(q.get(), timeout=20)
-                    yield _sse(ev)
+                    yield _sse(_out(ev))
                 except asyncio.TimeoutError:
                     yield ": ping\n\n"
         finally:

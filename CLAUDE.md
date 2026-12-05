@@ -142,6 +142,9 @@ and the model is a scripted reply. Run them offline, with no API key:
     .venv/bin/python -m pytest tests/test_companion_replay.py tests/test_companion_trace.py
 
 A fixture test skips until its snapshot exists in `tests/fixtures/snapshots/`.
+Recordings hold logical points on every OS. Windows fixtures (`win-*`) are
+recorded on a Windows PC: [docs/windows-fixtures.md](docs/windows-fixtures.md);
+until then their conformance cases skip with "Windows fixtures not recorded yet".
 
 **Recording a fixture.** Use a clean setup with made-up content.
 
