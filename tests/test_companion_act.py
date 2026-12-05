@@ -138,7 +138,7 @@ def test_do_it_for_me_is_one_round_trip_then_the_next_step(replay, monkeypatch):
 @pytest.mark.parametrize("answer,status,line", [
     (None, "timeout", "I'm not sure that click went through"),        # no report in time
     ("garbage", "unknown", "I'm not sure that click went through"),   # a report we can't read
-    ("failed", "failed", "That click didn't go through"),
+    ("failed", "failed", "I couldn't do this one. Click here and I'll carry on."),  # every way failed (phase 5 c)
 ])
 def test_an_unconfirmed_click_stops_and_asks_never_repeats(replay, monkeypatch, answer, status, line):
     monkeypatch.setattr(act, "INPUT_TIMEOUT_S", 0.2)
@@ -150,7 +150,8 @@ def test_an_unconfirmed_click_stops_and_asks_never_repeats(replay, monkeypatch, 
 
     assert len(r.of("input")) == 1 and len(overlay.asked) == 1  # asked once, never again
     assert not r.calls and replay.captures == 1                 # no next step, no new look
-    assert r.first("input_unsure") == {"type": "input_unsure", "status": status}
+    assert r.first("input_unsure") == {"type": "input_unsure", "status": status, "handoff": "guide",
+                                       "resume_auto": False}
     assert r.first("line")["text"].startswith(line)
     assert r.trace["outcome"] == "unconfirmed"
     assert next(x for x in r.trace["steps"] if x["cmd"] == "click")["result"] == status

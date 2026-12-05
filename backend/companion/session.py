@@ -88,6 +88,12 @@ class Guide:
             self.current = current
         for a in trail or []:
             self.add_trail(a)
+        # Phase 5, escalation: steps handed to the user in this task (c, d, e
+        # and F23/F24's), the step handed over now, and the Guide-mode offer (f).
+        self.handovers = 0
+        self.handed_step: int | None = None
+        self.offered_guide_only = False
+        self.guide_only = False
 
     # -- on the task record --------------------------------------------------
     @property

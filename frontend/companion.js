@@ -842,8 +842,13 @@
         if (confirmCard && confirmCard.id === ev.id) hideConfirm();
         break;
       case "input_unsure":
-        // The click wasn't confirmed: the user decides; no automatic retry.
-        if (skillRun) skillRun.auto = false;
+        // The click wasn't confirmed: the user decides; no automatic retry. A
+        // step handed over (phase 5) pauses a skill's auto-run for this step
+        // only: once the user has done it, auto-run carries on.
+        if (skillRun) {
+          if (ev.resume_auto) skillRun.pauseOnce = true;
+          else skillRun.auto = false;
+        }
         // The same step again. A target that isn't on a real control can't be
         // clicked for them (F23): keep it for the user's own click, no Do it for me.
         if (doitGuide) guide = ev.status === "not_snapped" ? { ...doitGuide, noDoit: true } : doitGuide;
@@ -935,7 +940,9 @@
         pointBuddyAt(ax, ay);
       }
       // "Do it for me": a beat to see where it's going, then Oculiz clicks.
-      if (skillRun && skillRun.auto && guide.screen) {
+      if (skillRun && skillRun.auto && skillRun.pauseOnce) {
+        skillRun.pauseOnce = false; // this step is the user's; the next one is auto again
+      } else if (skillRun && skillRun.auto && guide.screen) {
         const g = guide;
         setTimeout(() => { if (guide === g && skillRun && skillRun.auto) els.guideDoit.click(); }, 650);
       }

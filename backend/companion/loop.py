@@ -185,6 +185,8 @@ def _controls_query(turn: Turn, st) -> str:
 UNSURE_CLICK = ("I'm not sure that click went through. Have a look: press Done if it worked, "
                 "or Do it for me to try again.")
 FAILED_CLICK = "That click didn't go through. Click it yourself, then press Done."
+# Phase 5 (c): every way failed, so the step goes to the user, ringed.
+HANDOFF_STEP = "I couldn't do this one. Click here and I'll carry on."
 NOTHING_TO_CLICK = "There's nothing for me to click on this step. Do it yourself, then press Done."
 NOT_SNAPPED = "I can't find that exact button. Please click it yourself and I'll carry on."
 OTHER_SPACE = "It opened on another desktop. Switch to it, then press Done and I'll carry on."
@@ -232,6 +234,7 @@ async def do_it_for_me(turn: Turn, host) -> bool:
     tier = act_mod.tier_of(act_mod.Action("click", {}, label=label))
     if not target.get("snapped") or not g.target_fp:
         tr.step("click", {}, "refused:not_snapped", tier=tier)
+        handed_over(g, "not_snapped")  # F23: the user does this one
         turn.emit({"type": "input_unsure", "status": "not_snapped"})  # the overlay keeps the step for the user
         turn.guiding_after = True
         await _say(turn, host, NOT_SNAPPED)
@@ -242,6 +245,7 @@ async def do_it_for_me(turn: Turn, host) -> bool:
     out = await escalate.run_step(turn, host, g.target_fp, "click", label=label, user_asked=True, profile="guide")
     if out.result == "not_found":
         tr.step("click", {}, "refused:not_found", tier=tier)
+        handed_over(g, "not_found")
         turn.emit({"type": "input_unsure", "status": "not_found"})
         turn.guiding_after = True
         await _say(turn, host, NOT_SNAPPED)
@@ -259,10 +263,24 @@ async def do_it_for_me(turn: Turn, host) -> bool:
     if out.result == "cancelled":
         return False  # Esc: the user ended it; say nothing
     turn.tinfo["outcome"] = "unconfirmed"
-    turn.emit({"type": "input_unsure", "status": out.status})  # the overlay stops any auto-run
+    # (c) Hand the step to Guide: the step stays ringed on screen; the user's
+    # click is checked the usual way and the task carries on at the next step
+    # (a skill's auto-run too: the overlay pauses it for this step only).
+    handed_over(g, out.reason)
+    turn.emit({"type": "input_unsure", "status": out.status, "handoff": "guide",
+               "resume_auto": bool(g.skill and g.skill_auto)})
     turn.guiding_after = True  # keep the step on screen with Done and Do it for me
-    await _say(turn, host, FAILED_CLICK if out.status == "failed" else UNSURE_CLICK)
+    await _say(turn, host, HANDOFF_STEP if out.status == "failed" else UNSURE_CLICK)
     return False
+
+
+def handed_over(g, reason: str = "") -> None:
+    """One step handed to the user in this task (phase 5: counted for the
+    Guide-mode offer)."""
+    if g is None:
+        return
+    g.handovers = getattr(g, "handovers", 0) + 1
+    g.handed_step = g.skill_i if g.skill else g.current
 
 
 async def _say(turn: Turn, host, msg: str, wait_s: float = 30) -> None:
@@ -676,6 +694,7 @@ class Output:
         finish, and its Done / Stop just close it. Nothing is left to click."""
         t = self.turn
         label = g.plan[n - 1] if 0 < n <= len(g.plan) else "Do this step"
+        handed_over(g, "repeats")  # F24
         self.host.state.end_guide("done", "handed_off")
         t.guiding_after = False
         t.handed_off = True
