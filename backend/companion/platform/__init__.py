@@ -20,6 +20,7 @@ imported lazily, so importing `platform.base` never pulls in OS code.
 
 from __future__ import annotations
 
+import os
 import sys
 
 from .base import Platform
@@ -44,6 +45,10 @@ def install(p: Platform | None) -> Platform | None:
 
 
 def _default() -> Platform:
+    if os.environ.get("OCULIZ_PLATFORM") == "none":  # no screen access (as on Linux); for tests
+        from .base import NoPlatform
+
+        return NoPlatform()
     if sys.platform == "darwin":
         try:
             from .mac import MacPlatform

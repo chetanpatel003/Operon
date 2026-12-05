@@ -4,7 +4,9 @@ import asyncio
 
 import pytest
 
-from backend.companion import capture, intent, session
+from backend.companion import intent, session
+from backend.companion import platform as platform_mod
+from backend.companion.platform.base import NoPlatform
 from companion_replay import isolate_data_dir
 
 
@@ -33,11 +35,12 @@ def turn_env(monkeypatch, tmp_path):
     monkeypatch.setattr(session.speech, "LineSpeaker", _Speaker)
     shots = []
 
-    def fake_capture(mon):
-        shots.append(mon)
-        return None  # pretend capture failed: we only care whether it was attempted
+    class Counting(NoPlatform):
+        def capture(self, mon):
+            shots.append(mon)
+            return None  # pretend capture failed: we only care whether it was attempted
 
-    monkeypatch.setattr(capture, "capture", fake_capture)
+    monkeypatch.setattr(platform_mod, "_current", Counting())
     monkeypatch.setattr(session, "prepare", lambda *a, **k: session.Prepared(window={}, monitor=None, cursor=(0, 0)))
     session.STATE.history.clear()
     session.STATE.guide = None
