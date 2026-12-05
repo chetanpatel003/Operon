@@ -72,7 +72,9 @@ when a "yes" to "Stop that and … instead?" (`ask:new_task`) started a new requ
 the ceiling), tool, model, the model that
 really answered, tokens, cost, `latency_ms` (turn start → first spoken line),
 `speak_ms` (first line → speech finished), the raw `timings`, and each step (script
-command, redacted arguments, result). Each action step (copy, open_url,
+command, redacted arguments, result). Each "Do it for me" records a `find`
+step with find()'s `score` and `threshold` (C2: the control is found again
+by fingerprint on a fresh snapshot). Each action step (copy, open_url,
 handoff, set_value, click) also carries its permission `tier` (read_only,
 reversible, irreversible; tags only until phase 4). The outcome is answered,
 error, cancelled, no_input, look_now or unconfirmed (a "Do it for me" click

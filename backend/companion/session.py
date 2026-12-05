@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from .. import paths
 from . import brain, capture, displays, intent, profiles, router, script, snapshot, speech, trace, uia
 from . import loop as agent_loop
+from .platform import fingerprint
 from .recorder import shared as shared_recorder
 
 HISTORY_IDLE_RESET_S = 15 * 60
@@ -55,7 +56,8 @@ SETTLE_AFTER_CLICK_S = 0.45
 class Guide:
     task: str
     steps: list[str] = field(default_factory=list)
-    target: dict | None = None  # last target, shot coords + "screen" rect
+    target: dict | None = None  # last target, shot coords + "screen" rect (for drawing only)
+    target_fp: dict | None = None  # the target's fingerprint (C2): "Do it for me" finds it again by this
     plan: list[str] = field(default_factory=list)  # the whole walkthrough, as planned up front
     current: int = 0  # which plan step we're on (1-based)
     repeats: int = 0  # times in a row the same step came back after a click (F24)
@@ -218,6 +220,7 @@ def _raw_controls(prep: Prepared, query: str = "", rec: "snapshot.Recorder | Non
                            keep_unnamed=bool(w.get("popup")))
         if rec is not None:
             rec.got_elements(w["hwnd"], raw)
+        raw = fingerprint.tag_paths([dict(c) for c in raw], w)  # C2: each control's place, for find()
         if w.get("popup"):
             for c in raw:
                 c["popup"] = True
@@ -228,7 +231,7 @@ def _raw_controls(prep: Prepared, query: str = "", rec: "snapshot.Recorder | Non
             if rec is not None:
                 rec.got_elements(w["hwnd"], again)
             if len(again) > len(raw):
-                raw = again
+                raw = fingerprint.tag_paths([dict(c) for c in again], w)
         return raw
 
     results = [read(i, w) for i, w in enumerate(wins)]
@@ -275,7 +278,8 @@ def _skill_fast(prep: Prepared, step: dict):
     raw: list[dict] = []
     for w in [*popups, *wins]:
         try:
-            raw += uia.elements(w["hwnd"], bounds, timeout=0.6 if w.get("popup") else 1.2, keep_unnamed=bool(w.get("popup")))
+            raw += fingerprint.tag_paths(uia.elements(w["hwnd"], bounds, timeout=0.6 if w.get("popup") else 1.2,
+                                                      keep_unnamed=bool(w.get("popup"))), w)
         except Exception:
             continue
     if not raw:

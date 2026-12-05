@@ -7,6 +7,7 @@ automatically. Offline; the Replay fixture isolates the data dir first."""
 from __future__ import annotations
 
 import asyncio
+import copy
 import re
 import threading
 
@@ -110,8 +111,9 @@ def test_do_it_for_me_is_one_round_trip_then_the_next_step(replay, monkeypatch):
 
     inputs = r.of("input")
     assert len(inputs) == 1 and len(overlay.asked) == 1
-    x, y, w, h = target["screen"]  # the saved rectangle's centre
+    x, y, w, h = _email_on_screen(snap)  # the control find() returned, on the fresh snapshot (C2)
     assert (inputs[0]["action"], inputs[0]["x"], inputs[0]["y"]) == ("click", round(x + w / 2), round(y + h / 2))
+    assert target["screen"]  # still drawn from its rectangle, never clicked by it
     # Confirmed: the turn carries on as the user's click would (look again, next step).
     assert replay.captures == 2 and len(r.calls) == 1
     assert "The user just clicked the target" in r.calls[0]["messages"][-1]["content"]
@@ -244,6 +246,62 @@ def test_do_it_for_me_still_clicks_a_snapped_target(replay, monkeypatch):
     overlay = Overlay(monkeypatch, "ok")
     replay.run(snap, None, NEXT, continue_guide=True, do_it=True)
     assert len(overlay.asked) == 1
+
+
+# -- C2: "Do it for me" finds the control again by fingerprint ---------------------------
+def _email_on_screen(snap) -> list[int]:
+    for answers in snap["elements"].values():
+        for c in answers[-1]:
+            if c.get("kind") == "edit" and re.search(r"e-?mail", c.get("name") or "", re.I):
+                return c["rect"]
+    pytest.skip("browser-form has no Email field: re-record it")
+
+
+def _moved(snap, dx, dy, rename=None):
+    out = copy.deepcopy(snap)
+    for answers in out["elements"].values():
+        for ans in answers:
+            for c in ans:
+                if c.get("kind") == "edit" and re.search(r"e-?mail", c.get("name") or "", re.I):
+                    c["rect"] = [c["rect"][0] + dx, c["rect"][1] + dy, c["rect"][2], c["rect"][3]]
+                    if rename is not None:
+                        c["name"] = rename
+    return out
+
+
+def test_do_it_for_me_clicks_the_control_where_it_is_now(replay, monkeypatch):
+    """The page scrolled after the step was shown: the click goes where the
+    control is now, found by fingerprint, not where it was."""
+    snap = replay.fixture("browser-form")
+    _start_walkthrough(replay, snap)
+    old = list(session.STATE.guide.target["screen"])
+    Overlay(monkeypatch, "ok")
+    moved = _moved(snap, 0, -120)
+    r = replay.run(moved, None, NEXT, continue_guide=True, do_it=True)
+    x, y, w, h = _email_on_screen(moved)
+    click = r.first("input")
+    assert (click["x"], click["y"]) == (round(x + w / 2), round(y + h / 2))
+    assert abs(click["y"] - (old[1] + old[3] / 2)) >= 100  # not the saved rectangle
+    find = next(s for s in r.trace["steps"] if s["cmd"] == "find")
+    assert find["result"] == "found" and find["args"]["score"] >= 0.6 and find["args"]["threshold"] == 0.6
+
+
+def test_do_it_for_me_hands_the_step_over_when_find_returns_nothing(replay, monkeypatch):
+    snap = replay.fixture("browser-form")
+    _start_walkthrough(replay, snap)
+    overlay = Overlay(monkeypatch, "ok")
+    gone = copy.deepcopy(snap)
+    for answers in gone["elements"].values():
+        for ans in answers:
+            ans[:] = [c for c in ans if not (c.get("kind") == "edit" and re.search(r"e-?mail", c.get("name") or "", re.I))]
+    r = replay.run(gone, None, NEXT, continue_guide=True, do_it=True)
+    assert not overlay.asked and not r.of("input") and not r.calls
+    assert r.first("input_unsure") == {"type": "input_unsure", "status": "not_found"}
+    assert r.first("line")["text"] == loop.NOT_SNAPPED
+    steps = {s["cmd"]: s for s in r.trace["steps"]}
+    assert steps["find"]["result"] == "not_found" and steps["find"]["args"]["score"] < 0.6
+    assert steps["click"]["result"] == "refused:not_found"
+    assert session.STATE.guide is not None and r.of("end")[-1]["guiding"] is True
 
 
 # -- F24: the same step twice after a click -> hand it to the user -------------------

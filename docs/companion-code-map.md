@@ -252,6 +252,7 @@ it (tests). Backends are imported lazily.
 | `base.py` | The Protocol; `Monitor`, `Shot`, `scaled_size`, `Windows` (front, stack, popups; `at`, `on`, `popups_on`), `to_logical`/`to_device`, `display_of`; `NoPlatform` (reads nothing). No OS code. |
 | `shared.py` | `prioritise`, `query_words`, `iou`, `should_snap`, `timed`, `MAX_ELEMENTS` (moved from `uia.py`, which re-exports them). |
 | `fake.py` | `FakePlatform`: serves a recorded snapshot, with a `scale` to simulate 2x / 1.5x displays. |
+| `fingerprint.py` | `tag_paths`, `fingerprint`, `score`, `best`, `find` (C2): a control found again by role, name and path, never by its box. `session._raw_controls` tags each control's path; `loop._target_fingerprint` keeps the target's on `Guide.target_fp`; `loop.do_it_for_me` finds it on a fresh snapshot. |
 
 `displays.Monitor` and `capture.Shot` / `scaled_size` are re-exports of
 `base`'s. Conformance suite: `tests/test_platform_conformance.py`.
@@ -623,7 +624,7 @@ proxy itself doesn't change shape.
 | # | Conflict | Where |
 |---|---|---|
 | C1 | **Partly resolved (phase 1).** Guide, Look and Query run through `loop.run_loop`. Jobs (`agents.jobs._loop`, tool calls) are still a separate loop; see "Moving jobs into the shared loop" under `jobs.py`. | `loop.py`, `jobs._loop` |
-| C2 | **Partly resolved (phase 1).** "Do it for me" now goes through the backend (`act()`, an `input` event, `input_result`) and is never repeated automatically, but still clicks the saved rectangle's centre: it doesn't find the control again by fingerprint yet. | `companion.js` `guideDoit` handler → `main.rs` `companion_click` → `companion*.rs` `click_at` |
+| C2 | **Resolved (phase 2, step b).** "Do it for me" goes through the backend (`act()`, an `input` event, `input_result`), is never repeated automatically, and clicks the box `platform.fingerprint.find()` returns on a fresh snapshot (role, name, path; threshold 0.6). The target's rectangle is only drawn. Nothing found: the step goes to the user (`input_unsure` `not_found`). Every attempt traces a `find` step with its score. | `companion.js` `guideDoit` handler → `main.rs` `companion_click` → `companion*.rs` `click_at` |
 | C3 | **Coordinates are not logical points everywhere.** On Windows, `displays`, `uia` and `capture` use physical pixels (per-monitor DPI aware); on macOS they use points. The overlay converts with `MON.s` (`toPhys`/`toLocal`). | `displays.py`, `capture.Shot`, `companion.js` |
 | C4 | **No trust gate or scope.** Since phase 1 every companion action goes through `act()` with a tier tag, but `act.gate` passes everything until phase 4. Jobs check only shell-command patterns and app-action flags, and don't track where an idea came from. | `act.py`, `jobs._call_tool` |
 | C5 | **Resolved for the companion (phase 1):** window titles and other screen text go in a DATA fence (`prompt.fence_data`). Was: **screen text isn't marked as data.** Control names/values and window titles go into the **user** message (good: never the system prompt), but as plain lines (`CONTROLS: [3] button "…"`) with no data fence. Job tool results (web pages, files) go straight back as tool content. | `prompt.context_block`, `jobs._call_tool` |
