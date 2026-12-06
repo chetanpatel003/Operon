@@ -133,6 +133,10 @@ class Sim:
         self.home.mkdir(parents=True)
         mp.setenv("HOME", str(self.home))
         mp.setenv("USERPROFILE", str(self.home))  # Windows: Path.home() reads this, not HOME
+        # Windows' shell knows the REAL Downloads/Desktop (and OneDrive's): in an eval they are the temp home's.
+        from backend.companion import folders as _folders
+
+        mp.setattr(_folders, "known_folder", lambda n: str(self.home / ("Downloads" if n.lower() == "download" else n.capitalize())))
         self.replay = companion_replay.Replay(mp, tmp / "data")
         folders._ONCE.clear()
         build(self.home, load()["tree"])
@@ -231,6 +235,13 @@ class Sim:
         t = self.task
         run = Run(t["id"])
         folder = self.home / t["folder"]
+        # Safety: the folder this request resolves to must be inside the temp home. Never run
+        # a task that would reach the user's real files.
+        from backend.companion import session as _session
+
+        resolved = asyncio.run(_session._files_folder(t["request"].replace("{home}", str(self.home))))
+        if resolved and not os.path.realpath(resolved).startswith(os.path.realpath(self.home)):
+            raise SystemExit(f"REFUSING to run {t['id']}: it resolves to {resolved}, outside the temp home")
         before_home = tree(self.home)
         before = tree(folder)
         lines_before = _trace_lines()
