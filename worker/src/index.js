@@ -13,6 +13,8 @@
  * Paths match the Python service in cloud/ so the desktop talks to either.
  */
 
+import { sendWelcome, sendPendingWelcomes } from "./mail.js";
+
 const COMPOSIO = "https://backend.composio.dev/api/v3.1";
 const OPENROUTER = "https://openrouter.ai/api/v1";
 const DESKTOP_RETURN = /^http:\/\/127\.0\.0\.1:7842\/[A-Za-z0-9_\/.-]*(\?[A-Za-z0-9_=&.%-]*)?$/;
@@ -1158,31 +1160,39 @@ function waitlistReply(request, body, status = 200) {
 async function waitlistJoin(request, env) {
   let body = {};
   try { body = JSON.parse(await request.text() || "{}"); } catch { body = {}; }
-  if (body.website) return waitlistReply(request, { ok: true, created: true }); // honeypot: bots fill hidden fields
+  // The form has a hidden bot-trap field. Browser autofill can fill it too (a
+  // real person was once told "You're on the list" and then dropped), so a
+  // filled trap no longer discards anything: a sign-up that passes every other
+  // check is kept and marked "hidden-field-filled" so the team can tell; one
+  // that fails a check is ignored quietly, as a bot expects.
+  const flagged = !!(body.hp || body.website);
+  const fail = (detail, status = 400) => (flagged
+    ? waitlistReply(request, { ok: true, created: true })
+    : waitlistReply(request, { ok: false, detail }, status));
   const email = String(body.email || "").trim();
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-    return waitlistReply(request, { ok: false, detail: "Enter a valid email so we can send your invite." }, 400);
+    return fail("Enter a valid email so we can send your invite.");
   }
   if (DISPOSABLE_DOMAINS.has(email.split("@").pop().toLowerCase())) {
-    return waitlistReply(request, { ok: false, detail: "Please use a permanent email address." }, 400);
+    return fail("Please use a permanent email address.");
   }
   const name = String(body.name || "").replace(/\s+/g, " ").trim();
   if (!name || name.length > 80 || /https?:|www\.|@/i.test(name)) {
-    return waitlistReply(request, { ok: false, detail: "Tell us your name so we know who to invite." }, 400);
+    return fail("Tell us your name so we know who to invite.");
   }
   const OS = { windows: "Windows", mac: "Mac", both: "Both" };
   const wants = OS[String(body.os || "").toLowerCase()];
-  if (!wants) return waitlistReply(request, { ok: false, detail: "Choose Windows, Mac or Both." }, 400);
+  if (!wants) return fail("Choose Windows, Mac or Both.");
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
   const ipKey = "ip:" + (await sha256("oculiz-waitlist-" + ip)).slice(0, 32);
   if ((await used(env, ipKey, day(), "waitlist")) >= num(env.WAITLIST_PER_IP_PER_DAY, 12)) {
-    return waitlistReply(request, { ok: false, detail: "Too many sign-ups from this network today. Please try again tomorrow." }, 429);
+    return fail("Too many sign-ups from this network today. Please try again tomorrow.", 429);
   }
   const cf = request.cf || {};
   const clip = (v, n) => String(v == null ? "" : v).slice(0, n);
   const row = {
     email: email.toLowerCase(),
-    source: clip(body.source, 30), platform: clip(body.platform, 40), device: clip(body.device, 60),
+    source: flagged ? "hidden-field-filled" : clip(body.source, 30), platform: clip(body.platform, 40), device: clip(body.device, 60),
     referrer: clip(body.referrer, 200), campaign: clip(body.campaign, 100),
     name: clip(name, 80), wants,
     city: clip(cf.city, 80), region: clip(cf.region, 80), country: clip(countryName(cf.country), 60),
@@ -1199,6 +1209,9 @@ async function waitlistJoin(request, env) {
     await env.DB.prepare("UPDATE waitlist SET name = ?, wants = ? WHERE email = ?").bind(row.name, row.wants, row.email).run();
   }
   await bump(env, ipKey, day(), "waitlist", 1);
+  if (flagged) await bump(env, "_service", day(), "waitlist_flagged", 1);
+  // The "you're on the list" email. If it can't go now, the scheduled sweep retries it.
+  if (created) env.ctx?.waitUntil(sendWelcome(env, { email: row.email, name: row.name, wants: row.wants }).catch(() => {}));
   if (created && env.WAITLIST_SHEET_URL) {
     // The team's Google Sheet: same payload the sheet's script already understands.
     const payload = {
@@ -1207,7 +1220,8 @@ async function waitlistJoin(request, env) {
     };
     env.ctx?.waitUntil(fetch(env.WAITLIST_SHEET_URL, {
       method: "POST", headers: { "content-type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload), redirect: "follow",
-    }).catch(() => {}));
+    }).then((r) => { if (!r.ok) console.log("waitlist: the sheet answered", r.status); })
+      .catch((e) => console.log("waitlist: the sheet could not be reached:", String((e && e.message) || e).slice(0, 80))));
   }
   return waitlistReply(request, { ok: true, created });
 }
@@ -1265,5 +1279,10 @@ export default {
       console.error("unhandled", e && e.stack ? e.stack : e);
       return json({ detail: "Something went wrong on Oculiz's server." }, 500);
     }
+  },
+  // Every 10 minutes (wrangler.toml): send the waitlist welcome to anyone who
+  // hasn't had it yet: sign-ups whose email failed, and the backlog.
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(sendPendingWelcomes(env).catch((e) => console.log("welcome sweep failed:", String((e && e.message) || e).slice(0, 120))));
   },
 };

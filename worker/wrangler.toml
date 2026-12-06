@@ -78,6 +78,10 @@ GUESTS_PER_IP_PER_DAY = "20"
 # Website waitlist: sign-ups are kept in D1 and forwarded to the team's Google Sheet.
 WAITLIST_SHEET_URL = "https://script.google.com/macros/s/AKfycbwkM11nhWtvAfSk344z4cZqiwLek0VZiTy42yt9B2WCiUXu6BY_UFdyDSDem5Wf1W0D/exec"
 WAITLIST_PER_IP_PER_DAY = "12"
+# The "you're on the list" email goes out from this Zoho mailbox. The mailbox's app password is the secret ZOHO_SMTP_PASSWORD (not stored here).
+MAIL_FROM = "hello@oculiz.com"
+ZOHO_SMTP_USER = "hello@oculiz.com"
+ZOHO_SMTP_HOST = "smtppro.zoho.in"
 SIGNUPS_PER_IP_PER_DAY = "10"
 
 # --- Connect Apps (Composio) - paid plans only ---------------------------------------
@@ -85,3 +89,7 @@ PRO_MAX_APPS = "10"
 PRO_MONTHLY_APP_ACTIONS = "1000"
 # Whole-service monthly ceiling, kept under Composio's free plan (20,000/month).
 GLOBAL_MONTHLY_APP_ACTIONS = "19000"
+
+# Every 10 minutes: send the waitlist welcome to anyone who has not had it yet.
+[triggers]
+crons = ["*/10 * * * *"]
