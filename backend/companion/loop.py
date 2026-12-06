@@ -70,6 +70,8 @@ class Turn:
     files_folder: str = ""           # phase 7: the folder a Files task works in
     files_journal: list | None = None  # phase 7: what this Files task changed (its undo, step e)
     files_texts: dict = field(default_factory=dict)  # phase 7: file text read this task (name -> text)
+    files_plan: Any = None           # phase 7 (d): the plan the user confirmed (files_loop.Plan)
+    files_cancelled: bool = False    # phase 7 (d): the plan card's Cancel (or no answer)
     # Filled in as the loop runs.
     tool: str = ""
     model: str = ""

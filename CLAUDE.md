@@ -302,6 +302,14 @@ find and "what's in" allow no change. A change whose target appears in
 text read from a file asks, naming the file (`gate.FileText`; that text is
 kept for the turn only, never in the task or on disk).
 
+More than 3 changes show one plan card first (`files_loop.apply`, kind
+`plan`): lines grouped by destination, written by code ("20 images →
+Downloads/Images", "4 installers → Trash"), Confirm / Cancel; 60 s is
+Cancel. Confirm runs exactly the listed actions (`Plan.covers`), each
+through `act()`; anything irreversible or traced to a file isn't on the
+card and asks on its own; an action not on a confirmed plan asks as new
+(row `not_on_plan`). The trace's `plan` step has the answer and counts.
+
 ### Guide eval (phase 6)
 
 `tests/guide_eval.py` runs 30 Guide tasks (`tests/eval/tasks.json`) on the

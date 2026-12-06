@@ -17,8 +17,9 @@ platform/files.py, which checks the paths again right before it runs.
 
 from __future__ import annotations
 
+import json
 import os
-from pathlib import Path
+from dataclasses import dataclass, replace
 
 from . import act as act_mod
 from . import files_script, folders, prompt
@@ -183,18 +184,165 @@ async def run(profile, turn, host) -> None:
         if turn.cancel.is_set():
             return
     results = await apply(turn, host, changes)
+    if getattr(turn, "files_cancelled", False):
+        await loop._say(turn, host, "Okay, I left everything as it was.")
+        turn.tinfo["outcome"] = "answered"
+        return
     await loop._say(turn, host, outcome_line(said, results))
     turn.tinfo["outcome"] = "answered"
 
 
-async def apply(turn, host, actions: list[act_mod.Action]) -> list[act_mod.Result]:
-    """Run the changes, each through act() and the gate (step d: the plan card first)."""
+# -- the plan card (step d) ------------------------------------------------------------------------
+PLAN_OVER = 3            # more than this many changes: one plan card first
+PLAN_LINES_MAX = 8
+
+
+def key(a: act_mod.Action) -> tuple[str, str]:
+    """An action exactly: its kind and every argument."""
+    return a.kind, json.dumps(a.args, sort_keys=True, default=str)
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What the user confirmed on the plan card: exactly these actions, nothing else."""
+    keys: frozenset
+
+    def covers(self, a: act_mod.Action) -> bool:
+        return key(a) in self.keys
+
+
+def _clean(s: str, cap: int = 40) -> str:
+    """A name for the card: one line, capped (the card sets it as text, never HTML)."""
+    t = " ".join(str(s or "").split())
+    return t if len(t) <= cap else t[: cap - 1] + "…"
+
+
+def _place(folder: str, p: str) -> str:
+    """ "Downloads/Images" for a folder inside the task's folder; "~/x" elsewhere."""
+    try:
+        r = os.path.relpath(p, folder)
+    except ValueError:
+        r = ".."
+    if r.startswith(".."):
+        return _clean(folders.tilde(p), 50)
+    base = os.path.basename(folder.rstrip(os.sep)) or folder
+    return _clean(base if r == "." else os.path.join(base, r), 50)
+
+
+def _counted(kinds: list[str]) -> str:
+    from .platform import files as files_mod
+
+    counts: dict[str, int] = {}
+    for k in kinds:
+        counts[k] = counts.get(k, 0) + 1
+    return files_mod.summary_line(counts)
+
+
+def plan_lines(actions: list[act_mod.Action], folder: str) -> list[str]:
+    """The card's lines, grouped by destination: "23 images → Downloads/Images",
+    "4 installers → Trash", "5 screenshots renamed". Written by code from the
+    real arguments."""
+    from .platform import files as files_mod
+
+    def kind(p: str) -> str:
+        return files_mod.kind_of(os.path.basename(p.rstrip(os.sep)), os.path.isdir(p))
+
+    groups: dict[tuple[str, str], list[str]] = {}
+    new_folders: list[str] = []
+    writes: list[str] = []
+    for a in actions:
+        g = a.args
+        if a.kind == "make_folder":
+            new_folders.append(_place(folder, g["path"]))
+        elif a.kind == "move":
+            groups.setdefault(("→", _place(folder, g["dst"])), []).append(kind(g["src"]))
+        elif a.kind == "copy_file":
+            groups.setdefault(("copied →", _place(folder, g["dst"])), []).append(kind(g["src"]))
+        elif a.kind == "trash":
+            groups.setdefault(("→", "Trash"), []).append(kind(g["path"]))
+        elif a.kind == "rename":
+            groups.setdefault(("renamed", ""), []).append(kind(g["src"]))
+        elif a.kind == "write_text":
+            writes.append(_clean(os.path.basename(g["path"])))
+    lines = [f"{_counted(ks)} {verb} {where}".rstrip() for (verb, where), ks in groups.items()]
+    if new_folders:
+        lines.append(f"New folder{'s' if len(new_folders) > 1 else ''}: " + ", ".join(new_folders))
+    if writes:
+        lines.append("Write to " + ", ".join(writes))
+    if len(lines) > PLAN_LINES_MAX:
+        lines = lines[: PLAN_LINES_MAX - 1] + [f"… and {len(lines) - PLAN_LINES_MAX + 1} more groups"]
+    return lines
+
+
+async def show_plan(turn, on_card: list[act_mod.Action], separate: list[act_mod.Action], folder: str) -> str:
+    """One card for the batch: Confirm or Cancel (60 s without an answer is Cancel)."""
+    from . import gate
+
+    cid, fut = act_mod.CONFIRMS.open(act_mod.ANSWERS)
+    n = len(on_card)
+    note = ""
+    if separate:
+        note = "Asks on its own: " + "; ".join(gate.summary(a.kind, a.args) for a in separate[:2])
+        if len(separate) > 2:
+            note += f"; and {len(separate) - 2} more"
+    try:
+        turn.emit({"type": "confirm", "id": cid, "kind": "plan",
+                   "summary": f"{n} changes in {_clean(folders.label(folder))}",
+                   "lines": plan_lines(on_card, folder), "note": note, "timeout_s": act_mod.CONFIRM_TIMEOUT_S})
+        answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
+    finally:
+        act_mod.CONFIRMS.close(cid)
+        turn.emit({"type": "confirm_end", "id": cid})
+    s = turn.tr.step("plan", {}, answer)
+    s["files"] = {"count": n, "separate": len(separate)}
+    return answer
+
+
+async def apply(turn, host, actions: list[act_mod.Action], plan: Plan | None = None) -> list[act_mod.Result]:
+    """Run the changes. More than PLAN_OVER: one plan card first; Confirm runs
+    exactly the actions on it (each still through act() and the gate), Cancel
+    runs nothing. Anything the gate would ask about on its own (irreversible,
+    or traced to a file's text) isn't on the card and still asks on its own.
+    With a confirmed plan, an action that wasn't on it asks as new."""
+    if plan is None and len(actions) > PLAN_OVER:
+        on_card, separate = [], []
+        for a in actions:
+            decision, _tier = await act_mod.check(turn, a, "files")
+            (separate if decision.asks and decision.row in ("irreversible", "traced") else on_card).append(a)
+        if len(on_card) > PLAN_OVER or (on_card and separate):
+            answer = await show_plan(turn, on_card, separate, turn.files_folder)
+            if answer != "confirm":
+                if answer != "stopped":
+                    turn.emit({"type": "notice", "message": "Okay, I didn't change anything."
+                               if answer == "cancel" else "No answer, so I didn't change anything."})
+                turn.files_cancelled = True
+                return []
+            plan = Plan(frozenset(key(a) for a in on_card))
+            turn.files_plan = plan
     out = []
     for a in actions:
         if turn.cancel.is_set():
             break
-        out.append(await _act(turn, host, a))
+        if plan is not None and plan.covers(a):
+            out.append(await _act(turn, host, replace(a, user_asked=True)))  # the user confirmed exactly this
+        elif plan is not None:
+            out.append(await _new(turn, host, a))
+        else:
+            out.append(await _act(turn, host, a))
     return out
+
+
+async def _new(turn, host, a: act_mod.Action) -> act_mod.Result:
+    """An action that wasn't on the confirmed plan: through the gate as new, and it asks."""
+    from . import gate
+
+    decision, tier = await act_mod.check(turn, a, "files")
+    if decision.verdict == gate.REFUSE:
+        return await act_mod.act(turn, host, a, profile="files")
+    if not decision.asks:
+        decision = gate.Decision(gate.ASK, "not_on_plan", decision.summary or gate.summary(a.kind, a.args),
+                                 note="This wasn't on the plan you confirmed.")
+    return await act_mod.ask(turn, host, a, decision, tier)
 
 
 async def _act(turn, host, a: act_mod.Action, confirmed: bool = False) -> act_mod.Result:

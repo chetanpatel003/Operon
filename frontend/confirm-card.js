@@ -23,6 +23,19 @@
     title.textContent = String((ev && ev.summary) || "Do this?").slice(0, 200);
     el.appendChild(title);
 
+    if (ev && ev.kind === "plan" && Array.isArray(ev.lines)) {
+      // Phase 7 (d): the batch, grouped by destination (lines written by code; set as text).
+      const list = doc.createElement("div");
+      list.className = "cc-plan";
+      ev.lines.slice(0, 8).forEach((line) => {
+        const row = doc.createElement("div");
+        row.className = "cc-plan-line";
+        row.textContent = String(line || "").slice(0, 120);
+        list.appendChild(row);
+      });
+      el.appendChild(list);
+    }
+
     if (ev && ev.note) {
       const src = doc.createElement("div");
       src.className = "cc-source";
@@ -32,7 +45,8 @@
 
     const hint = doc.createElement("div");
     hint.className = "cc-hint";
-    hint.textContent = "Enter to confirm, Esc to cancel, or say yes or no.";
+    hint.textContent = ev && ev.kind === "plan" ? "Enter to do all of this, Esc to cancel, or say yes or no."
+      : "Enter to confirm, Esc to cancel, or say yes or no.";
     el.appendChild(hint);
 
     if (ev && (ev.kind === "stuck" || ev.kind === "offer" || ev.kind === "away" || ev.kind === "folder")

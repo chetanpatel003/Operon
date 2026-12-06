@@ -275,8 +275,10 @@ def test_a_files_turn_reads_then_changes(root, monkeypatch, said):
         'say("Let me look.")\nlist(".")',
         'make_folder("Images")\nmove("a.png", "Images")\nmove("b.png", "Images")\ntrash("setup.dmg")\ndone()',
     ])
+    cards = Cards(monkeypatch, answers=["confirm"])  # 4 changes: the plan card (step d)
     t = Turn("tidy this folder", str(root))
     run_files(t)
+    assert len(cards.shown) == 1 and t.of("confirm")[0]["kind"] == "plan"
     assert tree_of(root) == {"Images/a.png": "1", "Images/b.png": "2"}
     assert len(calls) == 2 and all(c["kind"] == "files" and c["image"] is None for c in calls)
     second = calls[1]["user"]
@@ -285,7 +287,7 @@ def test_a_files_turn_reads_then_changes(root, monkeypatch, said):
     assert said[-1] == "Done: 4 changes."
     rec = t.done()
     assert rec["profile"] == "files" and rec["path"] == "files"
-    assert [s["cmd"] for s in rec["steps"] if s["cmd"] != "say"] == ["list", "make_folder", "move", "move", "trash"]
+    assert [s["cmd"] for s in rec["steps"] if s["cmd"] != "say"] == ["list", "plan", "make_folder", "move", "move", "trash"]
     assert len(t.files_journal) == 4
 
 

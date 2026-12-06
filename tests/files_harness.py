@@ -74,6 +74,7 @@ class Turn:
         self.files_folder = folder
         self.files_journal = None
         self.files_texts = {}
+        self.files_plan, self.files_cancelled = None, False
         self.tool = self.model = ""
         self.task = session.STATE.tasks.start(goal if goal is not None else text, "files")
         from backend.companion.tasks import Scope, ScopeRule

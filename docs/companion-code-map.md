@@ -876,3 +876,8 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
   `scope.files_rules` set the task's folder and scope before
   `scope.begin`. `gate.FileText` carries text Files read this turn to the
   gate (`act.check`), so a traced change's note names the file.
+- Step d: `files_loop.apply` shows the plan card (`show_plan`,
+  `plan_lines`, kind `plan` in `frontend/confirm-card.js`, lines as text)
+  for more than `PLAN_OVER` (3) changes; `Plan.covers` holds the exact
+  actions confirmed; `_new` sends any other action to the gate as new, and
+  it asks (`not_on_plan`).
