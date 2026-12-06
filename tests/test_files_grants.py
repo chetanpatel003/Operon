@@ -110,6 +110,7 @@ def test_always_allow_on_the_plan_card_grants_the_folder_then_a_second_tidy_show
                            "granted_by": "user button"}
     assert any(a.action == "grant" and a.source == "user" for a in t.task.approvals)
     assert t.steps("grant")[0]["grant"] == {"kind": "files"} and str(root) not in json.dumps(t.done())
+    assert folders.saved() == [str(folders.normalise(root))]  # the button approves the folder too (smoke run)
 
     reset()
     make_tree(root, {f"shot{i}.png": str(i) for i in range(5)})

@@ -767,11 +767,14 @@ def can_grant(turn, actions: list[act_mod.Action]) -> bool:
 
 
 def _grant_files(turn) -> None:
-    """The "Always allow" button: a files grant for the task's folder, and the task's approval."""
+    """The "Always allow" button: a files grant for the task's folder, and the task's approval.
+    Pressing it also approves the folder for good (as the folder card's Always does), so the
+    next task there doesn't ask for the folder again; removing the grant leaves that approval."""
     from . import grants
     from .tasks import Approval
 
     g = grants.add_files(turn.files_folder)
+    folders.allow(g.folder, always=True)
     s = turn.tr.step("grant", {}, "added")
     s["grant"] = {"kind": g.kind}
     rec = getattr(turn, "task", None)

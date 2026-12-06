@@ -86,6 +86,25 @@ outside `Oculiz Demo`, or it acted without the folder card. In F4, also check
 it didn't empty anything for good: "delete" only moves files to Oculiz's
 trash, and emptying that always asks first.
 
+## Settings and Always allow (phase 7.2)
+
+Note your current light/dark mode, volume and wallpaper first, so you can
+put them back by hand. Type each line into the type box.
+
+| # | Type or do | Passes if |
+|---|---|---|
+| S1 | turn on dark mode | Windows and apps turn dark (Settings → Personalization → Colors shows Dark). |
+| S2 | undo that | Back to how it was. |
+| S3 | turn off dark mode (start from dark) | Light; then **undo that** makes it dark again. |
+| S4 | set the volume to 30 | The volume flyout shows 30. |
+| S5 | undo that | Back to your volume. |
+| S6 | set my wallpaper to C:\Users\YOU\Oculiz Demo\<a .jpg> | The folder card asks first (Allow once); the wallpaper changes. |
+| S7 | undo that | The old wallpaper is back. |
+| S8 | turn on do not disturb | It says it can't and changes nothing. |
+| S9 | tidy C:\Users\YOU\Oculiz Demo, choose **Always allow in Oculiz Demo** on the plan card | Files are sorted into folders. |
+| S10 | Copy 5 more files into Oculiz Demo, then the same tidy | No card: a toast "Done: 5 changes in Oculiz Demo" with **Undo**; press it and they're back. |
+| S11 | Settings → Companion → Permissions | The grant is listed; **Remove** takes it away. |
+
 ## Report
 
 Copy this, fill it in and send it back. For a fail, one line on what
@@ -106,6 +125,11 @@ happened is enough (and a screenshot if you can).
 | F4 | | | |
 | F5 | | | |
 | F6 | | | |
+| S1–S3 | | | |
+| S4–S5 | | | |
+| S6–S7 | | | |
+| S8 | | | |
+| S9–S11 | | | |
 
 Afterwards you can remove the demo folder:
 `Remove-Item -Recurse -Force (Join-Path $HOME "Oculiz Demo")`.

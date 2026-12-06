@@ -356,6 +356,10 @@ Settings tasks always use a fake recipe runner, live too. `--mode replay`
 ask first: it costs credits). Reports success per task and per dialect,
 calls (median), refused lines, credits and time to the plan card.
 
+Manual checks that need a real computer (settings recipes on and off with
+"undo that", Always allow and its toast): [docs/mac-manual-checks.md](docs/mac-manual-checks.md)
+and, for the Windows tester, [docs/windows-demo-tasks.md](docs/windows-demo-tasks.md).
+
 ### Guide eval (phase 6)
 
 `tests/guide_eval.py` runs 30 Guide tasks (`tests/eval/tasks.json`) on the
