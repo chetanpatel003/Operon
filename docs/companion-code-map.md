@@ -89,7 +89,7 @@ the loop needs that touches the OS or the companion's state goes through it.
 | `CompanionHost` | The loop's host: `skill_fast`, `window_under`, `raw_controls`, `capture`, `controls_for`, `focus_window`, `keep_present_shot`, `snap`, `control_named_in`, `screen_rect`, `set_clipboard`, `open_url`, `start_job`, `set_value_at`, `record_skill_run`, `log`, `activity`. Each looks its function up when called, so tests' stand-ins apply. |
 | `prepare` | Records the foreground window, the window under the cursor, the monitor and, optionally, a screenshot when the user starts. |
 | `transcribe` | Whisper speech-to-text with an "Oculiz" vocabulary hint. |
-| `_raw_controls` | Picks up to 3 windows plus popups (`displays.app_windows`, `popup_windows`), reads their accessibility trees (`uia.elements`), drops window-frame buttons and covered controls, then prioritises the rest by the question. |
+| `_raw_controls` | Picks up to 3 windows plus popups (`displays.app_windows`, `popup_windows`), keeps only the user's windows (`_front_group`, F61: the one under the mouse and the active one, each with its sheets and strips, plus popups; never a separate window behind them), reads their accessibility trees (`uia.elements`), drops window-frame buttons and covered controls, then prioritises the rest by the question. |
 | `_controls_for` | Numbers the controls and converts them into screenshot coordinates. |
 | `_snap` | Snaps a model's ring/target box onto the real control there (`uia.clickable_at`, `uia.should_snap`). |
 | `_control_named_in` | Finds the control a spoken line names. |

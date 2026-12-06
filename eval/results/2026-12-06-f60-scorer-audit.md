@@ -66,3 +66,16 @@ The own-key Gemini run's saved 17/30 doesn't reproduce on today's code with
 either scorer (13/30 both): ss-dark-red, bf-new-tab, sp-text-box and
 dl-save-desktop change from ok. Not caused by this fix; listed as an open
 finding. Files: `2026-12-06-replay-*-f60.{json,md}`.
+
+## F61 (next commit): controls of the window behind are no longer sent
+
+`session._front_group` keeps the window under the mouse and the active
+window, each with its sheets and strips, plus open menus and popups. In the
+Finder fixture, the "Downloads" window behind (its "list view" radio and
+zoom button, which fi-list-view and fi-new-folder rang) is no longer in the
+prompt (`tests/test_front_window_controls.py`). The reference replay stays
+30/30. Replaying the saved Oculiz AI run under F61 gives 16/30: fi-path-bar
+now finds its second step ("Show Path Bar") from the plan with no model
+call, so its saved replies fall one turn out of step and run out
+(incomplete, not a fail). Whether fi-list-view and fi-new-folder now pass
+needs a live run (not done: it costs credits).
