@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.companion import act, files_loop, files_script, folders, profiles, trace
+from backend.companion import act, files_loop, files_translate, folders, profiles, trace
 from backend.companion.platform import files as F
 from files_harness import Cards, Turn, approve, make_tree, quiet, reset, run_files, script_model, tree_of
 
@@ -51,9 +51,10 @@ def test_tiers():
 def test_the_files_profile():
     p = profiles.FILES
     assert p.name == "files" and not p.looks_at_screen and p.model == "light"
-    assert set(act.FILE_KINDS) <= p.tools
+    assert set(act.FILE_KINDS) - {"read_text", "write_text"} <= p.tools
+    assert "read_text" not in p.tools and "write_text" not in p.tools  # phase 7.2: retired for v1
     assert "click" not in p.tools and "open_url" not in p.tools and "set_value" not in p.tools
-    assert any("4,000 characters" in s for s in p.data.sends)
+    assert any("never what's inside a file" in s for s in p.data.sends)
     assert profiles.tools_of("files") == p.tools
     # Guide, Look and Query can't touch files.
     for other in (profiles.GUIDE, profiles.LOOK, profiles.QUERY):
@@ -75,71 +76,8 @@ def test_overwriting_without_a_backup_is_irreversible(root, monkeypatch):
     import asyncio
 
     decision, tier = asyncio.run(go())
-    assert tier == act.IRREVERSIBLE and decision.asks
-
-
-# -- the script ----------------------------------------------------------------------------
-@pytest.mark.parametrize("line,cmd", [
-    ('list(".")', "list"),
-    ('search(".", kind="pdf", newer_days=7)', "search"),
-    ('move("a.png", "Images")', "move"),
-    ('rename("a.png", "b.png")', "rename"),
-    ('empty_trash()', "empty_trash"),
-])
-def test_script_parses_literals(line, cmd):
-    c = files_script.parse_line(line)
-    assert c is not None and c.cmd == cmd
-
-
-@pytest.mark.parametrize("line", [
-    'move("a.png")',                       # missing an argument
-    'move(open("x"), "y")',                # not a literal
-    'os.remove("a.png")',                  # not a command
-    '__import__("os").remove("a")',
-    'trash("a", "b")',                     # too many
-    'search(".", evil=1)',                 # unknown keyword
-    'move(["a"], "b")',                    # a list, not a path
-    'rename("a.png", 3)',
-])
-def test_script_drops_anything_else(line):
-    assert files_script.parse_line(line) is None
-
-
-# F64: what models write around a command. These are the variants suspected
-# after the Flash-Lite run (its replies weren't saved then); lines from the
-# saved live replies are added below them as they come in.
-@pytest.mark.parametrize("line,cmd,args", [
-    ('- list(".")', "list", {"folder": "."}),
-    ('* list(".")', "list", {"folder": "."}),
-    ('1. list(".")', "list", {"folder": "."}),
-    ('`list(".")`', "list", {"folder": "."}),
-    ('- `move("a.pdf", "Docs")`', "move", {"src": "a.pdf", "dst": "Docs"}),
-    ('move("a.pdf", "Docs");', "move", {"src": "a.pdf", "dst": "Docs"}),
-    ('list(path=".")', "list", {"folder": "."}),
-    ('move(src="a.pdf", dst="Docs")', "move", {"src": "a.pdf", "dst": "Docs"}),
-    ('move(source="a.pdf", destination="Docs")', "move", {"src": "a.pdf", "dst": "Docs"}),
-    ('rename(path="a.png", new_name="b.png")', "rename", {"src": "a.png", "new_name": "b.png"}),
-    ('trash(path="setup.dmg")', "trash", {"path": "setup.dmg"}),
-    ('make_folder(name="Images")', None, None),        # "name" isn't make_folder's: dropped
-    ('say("Done; all tidy.")', "say", {"text": "Done; all tidy."}),  # a ; inside text stays
-])
-def test_script_takes_what_models_write_around_a_command(line, cmd, args):
-    c = files_script.parse_line(line)
-    if cmd is None:
-        assert c is None
-    else:
-        assert c is not None and (c.cmd, c.args) == (cmd, args)
-
-
-@pytest.mark.parametrize("line", [
-    '- os.remove("a.png")',                # a marker doesn't make a command of anything else
-    '`__import__("os").remove("a")`;',
-    'list(".", path="x")',                 # the same argument twice
-    'move(src="a", source="b", dst="c")',
-    'trash(path=open("x"))',
-])
-def test_the_looser_parser_still_drops_anything_else(line):
-    assert files_script.parse_line(line) is None
+    # Still irreversible; and since phase 7.2 the Files profile can't write text at all.
+    assert tier == act.IRREVERSIBLE and decision.row == "not_in_profile" and not decision.asks
 
 
 # -- reads ---------------------------------------------------------------------------------
@@ -155,12 +93,12 @@ def test_list_caps_at_500_with_a_summary_by_kind(root):
     assert out["counts"] == {"image": 3000, "pdf": 1500, "installer": 500}
     assert F.summary_line(out["counts"]) == "3,000 images, 1,500 PDFs, 500 installers"
     lines = files_loop.data_lines("list", {"folder": str(root)}, act.Result("ok", {"data": out}), str(root))
-    assert lines[0].startswith("list .: 5,000 items (3,000 images, 1,500 PDFs, 500 installers); showing the first 500")
-    assert len(lines) == 501
+    assert lines[0].startswith("ls .: 5,000 items (3,000 images, 1,500 PDFs, 500 installers); showing the first 50")
+    assert len(lines) == files_loop.DATA_ROWS + 1
     found = F.search(str(root), "", kind="pdf")
     assert found["total"] == 1500 and len(found["entries"]) == 500 and found["counts"] == {"pdf": 1500}
     # It fits the Files data budget (the newest block is cut to fit, never the summary line).
-    msg = files_loop.build_user("tidy", str(root), [files_loop.fence(lines)], 1, profiles.FILES.caps.data * 4)
+    msg = files_loop.build_user("tidy", str(root), [files_loop.fence(lines)], 1, profiles.FILES.caps.data * 4, 3)
     assert "5,000 items" in msg and len(msg) < profiles.FILES.caps.data * 4 + 400
 
 
@@ -309,8 +247,8 @@ def test_empty_trash_deletes_only_oculiz_trash(root):
 def test_a_files_turn_reads_then_changes(root, monkeypatch, said):
     make_tree(root, {"a.png": "1", "b.png": "2", "setup.dmg": "3"})
     calls = script_model(monkeypatch, [
-        'say("Let me look.")\nlist(".")',
-        'make_folder("Images")\nmove("a.png", "Images")\nmove("b.png", "Images")\ntrash("setup.dmg")\ndone()',
+        "Let me look.\n```bash\nls\n```",
+        "```bash\nmkdir Images\nmv a.png b.png Images/\nrm setup.dmg\n```",
     ])
     cards = Cards(monkeypatch, answers=["confirm"])  # 4 changes: the plan card (step d)
     t = Turn("tidy this folder", str(root))
@@ -320,52 +258,53 @@ def test_a_files_turn_reads_then_changes(root, monkeypatch, said):
     assert len(calls) == 2 and all(c["kind"] == "files" and c["image"] is None for c in calls)
     second = calls[1]["user"]
     assert files_loop.FENCE_OPEN in second and "source=file" in second
-    assert "a.png | image" in second and "3 items" in second
+    assert "a.png | image" in second and "ls .: 3 items" in second
     assert said[-1] == "Done: 4 changes."
     rec = t.done()
     assert rec["profile"] == "files" and rec["path"] == "files"
-    assert [s["cmd"] for s in rec["steps"] if s["cmd"] != "say"] == ["list", "list", "plan", "make_folder", "move", "move", "trash"]  # look first, then the model's
+    assert [s["cmd"] for s in rec["steps"] if s["cmd"] != "say"] == [
+        "list", "script", "list", "script", "plan", "make_folder", "move", "move", "trash"]  # look first, then the model's
     assert len(t.files_journal) == 4
 
 
-def test_file_text_is_sent_only_when_read_and_is_fenced(root, monkeypatch, said):
+def test_file_text_is_never_sent(root, monkeypatch, said):
+    """Phase 7.2: Files reads names only. A script that reads a file (cat) is
+    refused and sent back once; the file's text never reaches the model."""
     make_tree(root, {"notes.txt": "SECRET-CONTENT " * 500, "b.txt": "OTHER-CONTENT"})
-    calls = script_model(monkeypatch, ['list(".")', 'read_text("notes.txt")', 'say("It\'s notes.")\ndone()'])
+    calls = script_model(monkeypatch, ["```bash\ncat notes.txt\n```", "It's a notes file."])
     t = Turn("what's in notes.txt", str(root))
     run_files(t)
-    assert "SECRET-CONTENT" not in calls[1]["user"]  # a listing has names, never contents
-    third = calls[2]["user"]
-    assert third.count("SECRET-CONTENT") * len("SECRET-CONTENT ") <= F.READ_MAX + len("SECRET-CONTENT ")
-    assert "OTHER-CONTENT" not in third
-    block = third.split(files_loop.FENCE_OPEN)[-1]
-    assert "SECRET-CONTENT" in block and files_loop.FENCE_CLOSE in block
-    assert said[-1] == "It's notes."
+    assert len(calls) == 2 and all("SECRET-CONTENT" not in c["user"] for c in calls)
+    assert "NOT RUN" in calls[1]["user"] and "cat isn't one of the commands" in calls[1]["user"]
+    assert said[-1] == "It's a notes file."
     t.done()
 
 
 def test_the_trace_keeps_counts_and_kinds_never_names(root, monkeypatch, said):
     make_tree(root, {"Holiday-Paris.jpg": "x", "Tax-Return-2026.pdf": "secret words", "Dest": None})
-    script_model(monkeypatch, ['list(".")\nread_text("Tax-Return-2026.pdf")',
-                               'move("Holiday-Paris.jpg", "Dest")\nrename("Tax-Return-2026.pdf", "Taxes-Final.pdf")\n'
-                               'trash("nope-missing.txt")\ndone()'])
+    script_model(monkeypatch, ["```bash\nls\n```",
+                               "```bash\nmv Holiday-Paris.jpg Dest/\nmv Tax-Return-2026.pdf Taxes-Final.pdf\n"
+                               "rm nope-missing.txt\n```"])
     t = Turn("tidy", str(root))
     run_files(t)
     rec = t.done()
     text = json.dumps(rec)
     for name in ("Holiday", "Paris", "Tax-Return", "Taxes-Final", "secret words", "nope-missing", "Tidy Me",
-                 str(root)):
+                 str(root), "mv ", "rm "):
         assert name not in text, name
     lst = next(s for s in rec["steps"] if s["cmd"] == "list")
     assert lst["args"] == {} and lst["files"] == {"count": 3, "kinds": {"folder": 1, "image": 1, "pdf": 1},
                                                    "truncated": False}
-    assert next(s for s in rec["steps"] if s["cmd"] == "read_text")["files"]["chars"] == len("secret words")
+    script = [s for s in rec["steps"] if s["cmd"] == "script"]
+    assert script[-1]["args"] == {} and script[-1]["files"] == {
+        "dialect": "bash", "lines": 3, "ops": 3, "refused": 0, "changes": 3, "reads": 0}
     assert next(s for s in rec["steps"] if s["cmd"] == "move")["files"] == {"count": 1, "kinds": {"image": 1}}
     assert next(s for s in rec["steps"] if s["cmd"] == "trash")["result"] == "failed:missing"
 
 
 def test_empty_trash_always_asks(root, monkeypatch, said):
     make_tree(root, {"setup.dmg": "x"})
-    script_model(monkeypatch, ['trash("setup.dmg")\nempty_trash()\ndone()'])
+    script_model(monkeypatch, ["```bash\nrm setup.dmg\noculiz empty-trash\n```"])
     cards = Cards(monkeypatch, answers=["cancel"])
     t = Turn("trash the installer and empty the trash", str(root), scope=tuple(
         (a, str(root)) for a in ("trash", "delete")))
@@ -379,7 +318,7 @@ def test_empty_trash_always_asks(root, monkeypatch, said):
 
     reset()
     make_tree(root, {"setup2.dmg": "x"})
-    script_model(monkeypatch, ['trash("setup2.dmg")\nempty_trash()\ndone()'])
+    script_model(monkeypatch, ["```bash\nrm setup2.dmg\noculiz empty-trash\n```"])
     Cards(monkeypatch, answers=["confirm"])
     t = Turn("trash it and empty the trash", str(root), scope=((("trash", str(root))), ("delete", str(root))))
     run_files(t)
@@ -408,7 +347,7 @@ def test_an_unapproved_folder_asks_and_dont_allow_touches_nothing(tmp_path, monk
 
 def test_an_out_of_scope_change_asks(root, monkeypatch, said):
     make_tree(root, {"a.png": "x"})
-    script_model(monkeypatch, ['trash("a.png")\ndone()'])
+    script_model(monkeypatch, ["```bash\nrm a.png\n```"])
     cards = Cards(monkeypatch, answers=["cancel"])
     t = Turn("move my pictures", str(root), scope=(("move", str(root)),))
     run_files(t)
@@ -433,7 +372,7 @@ def test_settings_shows_the_files_data_policy():
     r = TestClient(app).get("/api/companion/profiles")
     assert r.status_code == 200
     files = next(p for p in r.json()["profiles"] if p["name"] == "files")
-    assert files["screen"] is False and any("4,000 characters" in s for s in files["sends"])
+    assert files["screen"] is False and any("never what's inside a file" in s for s in files["sends"])
 
 
 def test_files_is_traced_as_its_own_profile():
@@ -450,14 +389,12 @@ def test_the_fake_brain_answers_a_files_turn(root):
     async def answer(msg):
         return "".join([c async for c in brain._fake_stream([{"role": "user", "content": msg}])])
 
-    first = files_loop.build_user("tidy this folder", str(root), [], 1, 8000)
-    assert files_script.parse(asyncio.run(answer(first)))[0][-1].cmd == "list"
     make_tree(root, {'odd "name".png': "x", "a.pdf": "y", "setup.dmg": "z", "Sub": None})
     out = F.list_dir(str(root), "")
     lines = files_loop.data_lines("list", {"folder": str(root)}, act.Result("ok", {"data": out}), str(root))
-    second = files_loop.build_user("tidy this folder", str(root), [files_loop.fence(lines)], 2, 8000)
-    cmds, dropped = files_script.parse(asyncio.run(answer(second)))
-    assert dropped == []
-    assert [(c.cmd, c.args) for c in cmds] == [
-        ("move", {"src": "a.pdf", "dst": "Documents"}), ("move", {"src": 'odd "name".png', "dst": "Images"}),
-        ("trash", {"path": "setup.dmg"}), ("done", {})]
+    first = files_loop.build_user("tidy this folder", str(root), [files_loop.fence(lines)], 1, 8000, 3)
+    sc = files_translate.translate(asyncio.run(answer(first)), home=str(root))
+    assert not sc.refused and sc.dialect == "bash"
+    assert [o.kind for o in sc.ops] == ["make_folder", "make_folder", "move", "move", "trash"]
+    assert files_translate.translate(asyncio.run(answer(files_loop.build_user(
+        "tidy this folder", str(root), [], 1, 8000, 3))), home="/").ops == []  # nothing listed: nothing to sort

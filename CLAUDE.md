@@ -295,7 +295,9 @@ roots, the whole home, ~/Library, AppData, system folders) are refused.
 Tests and smoke checks use temp folder trees only.
 
 The Files profile (`profiles.FILES`: light model, no screen) answers in
-`files_script` commands; `files_loop.py` runs them through `act()` and the
+words or one fenced script (bash on macOS, PowerShell on Windows, phase
+7.2), which `files_translate.py` turns into Oculiz's own actions without
+ever running it; `files_loop.py` runs them through `act()` and the
 gate; only `platform/files.py` touches files. Tiers: list, stat, search,
 read_text read-only; move, rename, copy, make_folder, trash (to
 `<data dir>/Trash/<task id>/`, original path kept), write_text (old version

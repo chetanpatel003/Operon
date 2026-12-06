@@ -37,8 +37,7 @@ def said(monkeypatch):
 def thirty(root: Path) -> tuple[dict, str]:
     spec = {**{f"IMG_{i:04}.jpg": f"img{i}" for i in range(20)}, **{f"doc{i:02}.pdf": f"pdf{i}" for i in range(10)}}
     make_tree(root, spec)
-    reply = "\n".join([*(f'move("IMG_{i:04}.jpg", "Images")' for i in range(20)),
-                       *(f'move("doc{i:02}.pdf", "Documents")' for i in range(10)), "done()"])
+    reply = "```bash\nmv IMG_*.jpg Images/\nmv doc*.pdf Documents/\n```"
     return spec, reply
 
 
@@ -108,7 +107,7 @@ def test_a_name_clash_gets_2(tmp_path, monkeypatch, said):
 def test_empty_trash_in_a_plan_asks_on_its_own(tmp_path, monkeypatch, said):
     root = make_tree(tmp_path / "Downloads", {f"setup{i}.dmg": str(i) for i in range(5)})
     approve(root)
-    script_model(monkeypatch, ["\n".join([*(f'trash("setup{i}.dmg")' for i in range(5)), "empty_trash()", "done()"])])
+    script_model(monkeypatch, ["```bash\nrm setup*.dmg\noculiz empty-trash\n```"])
     cards = Cards(monkeypatch, answers=["confirm", "cancel"])
     t = Turn("trash the installers and empty the trash", str(root),
              scope=(("trash", str(root)), ("delete", str(root))))
@@ -128,7 +127,7 @@ def test_empty_trash_in_a_plan_asks_on_its_own(tmp_path, monkeypatch, said):
 def test_three_or_fewer_changes_have_no_card(tmp_path, monkeypatch, said):
     root = make_tree(tmp_path / "Downloads", {"a.jpg": "a", "b.jpg": "b", "c.jpg": "c"})
     approve(root)
-    script_model(monkeypatch, ['move("a.jpg", "Images")\nmove("b.jpg", "Images")\nmove("c.jpg", "Images")'])
+    script_model(monkeypatch, ["```bash\nmv a.jpg b.jpg c.jpg Images/\n```"])
     cards = Cards(monkeypatch)
     t = tidy_turn(root)
     run_files(t)
@@ -149,8 +148,8 @@ def test_a_confirmed_plan_covers_exactly_its_actions(tmp_path, monkeypatch, said
     run_files(t)
     assert t.files_plan is not None
     host = Host()
-    extra = files_loop.action_for(files_loop.files_script.parse_line('move("extra.jpg", "Images")'), str(root))
-    changed = files_loop.action_for(files_loop.files_script.parse_line('move("late.pdf", "Images")'), str(root))
+    extra = act.Action("move", {"src": str(root / "extra.jpg"), "dst": str(root / "Images")})
+    changed = act.Action("move", {"src": str(root / "late.pdf"), "dst": str(root / "Images")})
     res = asyncio.run(files_loop.apply(t, host, [extra, changed], plan=t.files_plan))
     assert [r.status for r in res] == ["declined", "declined"]
     asked = [s for s in t.steps("move") if s["result"].startswith("asked:")]

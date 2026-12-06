@@ -167,6 +167,46 @@ def stat(path: str, task_id: str) -> dict:
         raise _os(e, p) from e
 
 
+def match_name(name: str, pattern: str) -> bool:
+    """A glob (fnmatch: * ? [..]), case-insensitively as macOS and Windows
+    file names are; * never matches a leading dot unless the pattern has one."""
+    if name.startswith(".") and not pattern.startswith((".", "[.]")):
+        return False
+    return fnmatch.fnmatchcase(name.lower(), pattern.lower())
+
+
+def glob(folder: str, pattern: str, task_id: str) -> list[str]:
+    """The paths in `folder` (one level) whose names match `pattern`, sorted;
+    the never-touch list left out. Phase 7.2: how a script's * becomes names,
+    against the real folder, never a shell."""
+    f = _guard(folder, task_id)
+    try:
+        names = sorted(e.name for e in os.scandir(f))
+    except OSError as e:
+        raise _os(e, f) from e
+    return [str(f / n) for n in names if match_name(n, pattern) and not folders.never(str(f / n))]
+
+
+def is_folder(path: str, task_id: str) -> bool:
+    """Whether path is a folder (not a link to one); False if it isn't there."""
+    p = _guard(path, task_id)
+    return os.path.isdir(p) and not os.path.islink(p)
+
+
+def count_files(path: str, task_id: str, cap: int = 10_000) -> int:
+    """How many files a change to path affects: 1 for a file, the files
+    inside for a folder (counted up to cap)."""
+    p = _guard(path, task_id)
+    if not os.path.isdir(p) or os.path.islink(p):
+        return 1
+    n = 0
+    for _dirpath, _dirnames, filenames in os.walk(p, followlinks=False):
+        n += len(filenames)
+        if n >= cap:
+            return cap
+    return max(n, 1)
+
+
 SORT_MAX = 50_000  # a sorted search (10 biggest files) sorts at most this many matches
 
 
@@ -235,6 +275,8 @@ def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_d
     if sort in ("size", "modified"):
         key = "size" if sort == "size" else "mtime"
         rows.sort(key=lambda r: (r[key], r["name"].lower()), reverse=not reverse)
+    else:
+        rows.sort(key=lambda r: r["name"].lower())  # the same order every time, whatever the disk's
     rows = rows[:min(LIST_MAX, limit) if limit else LIST_MAX]
     return {"folder": str(f), "entries": rows, "total": total, "counts": counts, "truncated": total > len(rows)}
 

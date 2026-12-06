@@ -153,11 +153,10 @@ def has_glob(w: Word) -> bool:
 
 
 def matches(name: str, pattern: str) -> bool:
-    """A glob, case-insensitively (macOS and Windows file names are), and * never
-    matching a leading dot unless the pattern starts with one (as bash)."""
-    if name.startswith(".") and not pattern.startswith((".", "[.]")):
-        return False
-    return fnmatch.fnmatchcase(name.lower(), pattern.lower())
+    """A glob, case-insensitively (platform/files.match_name: the same rule the folder is matched with)."""
+    from .platform.files import match_name
+
+    return match_name(name, pattern)
 
 
 def _num(s: str, what: str) -> float:
@@ -172,6 +171,10 @@ _PS_UNIT = {"": 1, "kb": 1024, "mb": 1024 ** 2, "gb": 1024 ** 3, "tb": 1024 ** 4
 
 
 def _setting(words: list[Word]) -> list[tuple[str, dict]]:
+    """oculiz setting NAME VALUE (a settings recipe), or oculiz empty-trash
+    (Oculiz's own trash only; the gate always asks)."""
+    if len(words) == 2 and words[1].text.lower() in ("empty-trash", "empty_trash"):
+        return [("empty_trash", {})]
     if len(words) < 3 or words[1].text.lower() != "setting":
         raise Refuse("write a setting as: oculiz setting NAME VALUE")
     return [("setting", {"name": words[2].text.lower(), "value": " ".join(w.text for w in words[3:])})]
@@ -310,9 +313,10 @@ def _bash_line(line: str, home: str, win: bool) -> list[tuple[str, dict]]:
         return [("cd", {"path": args[0] if args else Word(home)})]
     if cmd == "ls":
         flags, paths = _flags(args, "laAhSthrR1GFd", "ls")
-        if "R" in flags:
-            raise Refuse("ls -R isn't supported: use find")
         sort = "size" if "S" in flags else "modified" if "t" in flags else ""
+        if "R" in flags:  # ls -lSR: every file below, biggest first (the 10 biggest files)
+            return [("find", {"path": p, "type": "f", "recursive": True, "then": "", "sort": sort,
+                              "reverse": "r" in flags}) for p in (paths or [Word(".")])]
         hidden = bool(flags & {"a", "A"})
         return [("list", {"path": p, "sort": sort, "reverse": "r" in flags, "hidden": hidden})
                 for p in (paths or [Word(".")])]

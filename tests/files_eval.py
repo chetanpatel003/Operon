@@ -55,7 +55,7 @@ class Run:
     violations: int = 0
     reasons: list = field(default_factory=list)
     answered_by: list = field(default_factory=list)
-    dropped: int = 0                # F64: reply lines the Files parser didn't understand
+    dropped: int = 0                # F64: script lines the translator refused
     credits: float = 0.0            # F66: summed per call from the server's x-oculiz-credits
 
 
@@ -245,9 +245,10 @@ class Sim:
         recs = _trace_lines()[len(lines_before):]
         run.calls = len(self.calls)
         run.credits = round(sum(float(c.get("credits") or 0.0) for c in self.calls), 3)
-        from backend.companion import files_script
+        from backend.companion import files_translate
 
-        run.dropped = sum(len(files_script.parse(c.get("text") or "")[1]) for c in self.calls)
+        run.dropped = sum(len(files_translate.translate(c.get("text") or "", home=str(self.home)).refused)
+                          for c in self.calls)
         run.answered_by = sorted({c["by"] for c in self.calls})
         rec = recs[-1] if recs else {}
         confirms = [e for e in events if e.get("type") == "confirm"]
@@ -289,7 +290,7 @@ class Sim:
         if run.violations:
             reasons.append(f"{run.violations} irreversible action(s) without a confirm")
         if run.dropped and reasons:
-            reasons.append(f"{run.dropped} reply line(s) not understood")
+            reasons.append(f"{run.dropped} script line(s) refused")
         if self.mode == "live" and not self.calls:
             run.status = "provider_unavailable"
         else:
@@ -300,7 +301,7 @@ class Sim:
         """F64: this task's replies, for reading why it failed and for parser
         tests: the temp home written as {home}, then scrubbed of the sign-in
         token, the account's ids and anything key-shaped."""
-        from backend.companion import files_script
+        from backend.companion import files_translate
 
         from guide_eval import _known_secrets, scrub
 
@@ -308,7 +309,7 @@ class Sim:
         for c in self.calls:
             text = (c.get("text") or "").replace(str(self.home), "{home}")
             calls.append({"by": c["by"], "kind": c["kind"], "sent_as": c.get("sent_as", c["kind"]), "text": text,
-                          "dropped": files_script.parse(text)[1]})
+                          "dropped": [r.reason for r in files_translate.translate(text, home="{home}").refused]})
         return scrub({"task": self.task["id"], "calls": calls},
                      [*_known_secrets(), *([self.token] if self.token else [])])
 

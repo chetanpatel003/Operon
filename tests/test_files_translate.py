@@ -84,6 +84,7 @@ def test_comments_blank_lines_and_prompt_signs_are_skipped():
 @pytest.mark.parametrize("line,want", [
     ("ls", ("list", {"path": ".", "sort": "", "reverse": False, "hidden": False})),
     ("ls -lS ~/Downloads", ("list", {"path": f"{HOME}/Downloads", "sort": "size", "reverse": False, "hidden": False})),
+    ("ls -lSR", ("find", {"path": ".", "type": "f", "recursive": True, "then": "", "sort": "size", "reverse": False})),
     ("ls -lta", ("list", {"path": ".", "sort": "modified", "reverse": False, "hidden": True})),
     ("du -sh $HOME/Downloads", ("size", {"path": f"{HOME}/Downloads"})),
     ('du -sh "${HOME}/My Stuff"', ("size", {"path": f"{HOME}/My Stuff"})),
@@ -137,7 +138,6 @@ def test_find_maps_its_tests():
     ("find . -exec rm {} +", "braces"),
     ("find . -exec rm x", "-exec isn't allowed"),
     ("find . -perm 777", "-perm isn't supported"),
-    ("ls -R", "use find"),
     ("mv onlyone", "needs what"),
     ("rm 'unclosed", "quote"),
     ("mv a.txt \\", "line continuations"),
@@ -233,6 +233,12 @@ OLD_VARIANTS = [
     '1. make_folder("Images")\n2. move("a.png", "Images")',
     '`trash("setup.dmg")`',
     'Here is the plan:\nmake_folder("Images")',
+    '* list(".")',
+    'move("a.pdf", "Docs");',
+    'list(path=".")',
+    'move(source="a.pdf", destination="Docs")',
+    'rename(path="a.png", new_name="b.png")',
+    '- `move("a.pdf", "Docs")`',
 ]
 
 
