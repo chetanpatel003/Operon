@@ -25,6 +25,17 @@ def _temporary_data_dir(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _own_ai_keys_for_the_suite(monkeypatch):
+    """F51: v1 builds are Oculiz AI only (backend/edition.py, OWN_AI_KEYS =
+    False). The own-key code stays, and most of the suite tests it, so tests
+    run with own keys on; tests/test_v1_oculiz_only.py turns them off and
+    checks the shipped default is off."""
+    from backend import edition
+
+    monkeypatch.setattr(edition, "OWN_AI_KEYS", True)
+
+
+@pytest.fixture(autouse=True)
 def _no_irreversible_without_confirm(monkeypatch):
     """Release target "Safe" (phase 6): no trace a test writes may hold an
     irreversible action that ran without the user's confirmation

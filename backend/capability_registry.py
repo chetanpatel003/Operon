@@ -241,6 +241,10 @@ async def is_connected(tool: str) -> bool:
     profile = TOOL_REGISTRY.get(tool)
     if not profile:
         return False
+    from . import edition
+
+    if not edition.tool_allowed(tool):
+        return False  # F51: v1 is Oculiz AI only (no own keys, Ollama or Pro)
     if tool == "oculiz_ai":
         from . import oculiz_account
 

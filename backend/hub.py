@@ -996,6 +996,10 @@ async def _ask_ai(prompt: str, system: str, kind: str = "ask", max_tokens: int =
             if "credit" in last.lower() or "oculiz ai" in last.lower():
                 raise HTTPException(429, re.sub(r"^.*?error code:\s*\d+\s*-\s*", "", last, flags=re.I | re.S))
             continue
+    from . import edition
+
+    if not edition.own_keys():
+        raise HTTPException(503, edition.busy_message(last))  # F51: Oculiz AI only
     raise HTTPException(503, "No AI could take this right now. " + (last[:200] if last else "Connect an AI in Settings → Connect AI."))
 
 

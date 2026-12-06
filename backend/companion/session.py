@@ -967,6 +967,11 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
 async def _switch_model(turn: "agent_loop.Turn", mode: str, choice: str, rest: str) -> tuple[str, str]:
     """"Route to the best model", "switch to Claude", "go back to Oculiz":
     (what to say, or "" to answer the rest of the request with the new AI)."""
+    from .. import edition
+
+    if not edition.own_keys() and choice != "auto":
+        # F51: v1 runs on Oculiz AI only: nothing else to switch or route to.
+        return edition.V1_SWITCH, ""
     if choice not in ("auto", "best") and not await brain.is_connected(choice):
         # They asked for a specific AI that isn't connected: say so, keep the current one.
         return f"{brain.label(choice)} isn't connected. You can add it in Oculiz, under Settings, Connect AI.", ""
@@ -1187,6 +1192,10 @@ def _activity(question: str, tool: str, model: str, status: str, timings: dict, 
 
 
 def _friendly_error(msg: str) -> str:
+    from .. import edition
+
+    if not edition.own_keys():
+        return edition.busy_message(msg)  # F51: Oculiz AI only; its limits, else "busy"
     low = msg.lower()
     # The Oculiz server already words its own limits for people (daily
     # allowance used, service at capacity): show that, not a generic line.

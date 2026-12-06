@@ -23,6 +23,14 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
   `cloud/` is a Python mirror of the same API.
 - `tests/` — pytest suite.
 
+**v1 is Oculiz AI only (F51).** `backend/edition.py` `OWN_AI_KEYS = False`:
+no provider key is read, saved or deleted (`config.get_key` returns None),
+only `oculiz_ai` is connected (`registry.is_connected`), Settings hides
+Connect AI (`/api/edition`), jobs run on Oculiz AI (`x-oculiz-kind: job`),
+and a failure says `edition.BUSY` or the server's daily-limit words. The
+own-key code stays; `tests/conftest.py` turns it on for the suite and
+`tests/test_v1_oculiz_only.py` checks v1.
+
 ## Run and test
 
 - Tests: `.venv/bin/python -m pytest tests/` (asyncio auto mode, `pytest.ini`).

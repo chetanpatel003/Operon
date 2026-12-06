@@ -178,6 +178,10 @@ def no_model_message() -> str:
             return SIGNED_OUT
     except Exception:
         pass
+    from .. import edition
+
+    if not edition.own_keys():
+        return edition.BUSY  # F51: signed in, but Oculiz AI can't be reached
     return NO_AI
 
 

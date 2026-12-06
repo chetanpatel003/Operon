@@ -4,6 +4,15 @@ The on-screen companion has been rebuilt from the inside, since 0.10.8, so
 that it guides more safely and more reliably. Most of the change is under
 the hood; these are the parts you'll notice.
 
+## Runs on Oculiz AI
+
+Oculiz 0.11.0 runs on Oculiz AI only: sign in and everything works, with no
+API keys to manage. "Connect AI" (your own OpenAI, Claude, Gemini,
+OpenRouter or Ollama) is hidden in this version, and Oculiz never falls back
+to a key of your own. If you saved keys in an earlier version, they stay
+where they are, unused and untouched. When Oculiz AI is busy or you've
+used today's allowance, Oculiz says so. Background jobs run on Oculiz AI too.
+
 ## What's new
 
 - **It checks every step.** After you click what Oculiz pointed at (or
@@ -49,9 +58,8 @@ the hood; these are the parts you'll notice.
   the best live run so far finished 17 of 30 tasks correctly (Gemini
   Flash-Lite). The target is 85%. The test set's screens after the first
   step are drawn, not recorded, so they're simpler than real apps.
-- **Oculiz AI's screen model.** Screen questions on the free Oculiz AI
-  service use Llama 4 Scout until Gemini is switched on for the service.
-  With Gemini, guidance is noticeably better.
+- **Web search in background jobs** needs an OpenRouter key, so on Oculiz
+  AI a job reads pages it's given (or finds) directly instead.
 - **Optional thinking setting.** A setting for how much Gemini thinks on
   screen questions exists but is off and not yet in the Settings window.
 
