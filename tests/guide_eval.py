@@ -212,6 +212,7 @@ class Sim:
         self.only, self.off_provider = only, ""  # live: the one provider allowed; what else the app tried
         self.rp = Replay(mp, tmp)
         self.world = World(Replay.fixture(task["fixture"]))
+        self.optional_taken = 0  # optional steps the user took (they add to the turn budget)
         self.model = model if mode == "live" else ""
         if mode == "live" and only and model:
             from backend import settings as app_settings
@@ -352,18 +353,22 @@ class Sim:
 
     def _optional(self, fp: dict) -> int | None:
         """A task's optional step this target is on, when it's its time:
-        "before" the route's first step, or "after" its last one (bf-updates'
-        Submit, bf-submit's fields). Not required, never wrong."""
+        "before" the route's first step, "after" its last one (bf-updates'
+        Submit, bf-submit's fields), or "anywhere" before its last one
+        (dl-save-desktop's name, in either order with Where:). Not required,
+        never wrong."""
         done = self.ri is not None and self.cur >= len(self.routes[self.ri]["steps"])
         for k, st in enumerate(self.task.get("optional") or []):
             when = st.get("when", "before")
-            if ((when == "before" and self.cur == 0) or (when == "after" and done)) and _matches(fp, st["expect"]):
+            if ((when == "before" and self.cur == 0) or (when == "after" and done)
+                    or (when == "anywhere" and not done)) and _matches(fp, st["expect"]):
                 return k
         return None
 
     def _do_optional(self, k: int, click: bool = True) -> None:
         self.world.apply(self.task["optional"][k].get("effects"))
         self.changed = True
+        self.optional_taken += 1  # the turn budget allows for it
         if click:
             self.world.clicks += 1
 
@@ -535,7 +540,7 @@ class Sim:
                         r.targets.append({"step": self.cur + 1, "ok": True, "as": "optional", "with_done": True})
                         self._do_optional(m[1])
                 break  # done(), or the turn never started guiding
-            budget = 2 * (len(self.steps) + 1)
+            budget = 2 * (len(self.steps) + 1 + self.optional_taken)
             if r.turns >= budget:
                 r.status = "budget"
                 break
