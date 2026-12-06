@@ -179,6 +179,8 @@ class LineSpeaker:
     def _run_streamed(self) -> None:
         import sounddevice as sd
 
+        from ..voice import pa
+
         if self.provider == "natural":
             fetch = self._fetch_natural
         else:
@@ -222,8 +224,8 @@ class LineSpeaker:
         boost.__enter__()
         try:
             # A slightly bigger output buffer: no clicks or gaps when the PC is busy.
-            stream = sd.RawOutputStream(samplerate=PCM_RATE, channels=1, dtype="int16", latency="high")
-            stream.start()
+            stream = pa.open_stream(
+                lambda: sd.RawOutputStream(samplerate=PCM_RATE, channels=1, dtype="int16", latency="high"))
             while True:
                 line = ready.get()
                 if line is None or self._stopped.is_set():
@@ -263,12 +265,7 @@ class LineSpeaker:
             # Couldn't open the audio device: drain with the system voice.
             self._drain_with_sapi(ready)
         finally:
-            if stream is not None:
-                try:
-                    stream.abort() if self._stopped.is_set() else stream.stop()
-                    stream.close()
-                except Exception:
-                    pass
+            pa.close_stream(stream, abort=self._stopped.is_set())
             boost.__exit__(None, None, None)
             self._done.set()
 

@@ -356,7 +356,7 @@ async def config_info() -> dict:
     style = s.get("companion_cursor_style") or "animated"
     orb_pos = s.get("orb_position") or None
     try:
-        if orb_pos and int(orb_pos.get("display", 0)) >= len(displays.monitors()):
+        if orb_pos and int(orb_pos.get("display", 0)) >= len(platform.get().displays()):
             orb_pos = None  # that display was unplugged: back to the default spot
     except Exception:
         orb_pos = None

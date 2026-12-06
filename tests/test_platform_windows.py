@@ -91,12 +91,15 @@ def test_the_overlay_edge_converts_both_ways():
     mon, cur, clicked = p.from_overlay({"index": 0, "x": 0, "y": 0, "w": 1920, "h": 1080, "scale": 1.5, "primary": True},
                                        [165, 90], {"x": 300, "y": 150, "on_target": False})
     assert (mon["w"], mon["h"], mon["scale"]) == (1280, 720, 1.5) and cur == [110.0, 60.0]
-    assert (clicked["x"], clicked["y"], clicked["on_target"]) == (200.0, 100.0, False)
-    # Out: marks, the click request and the shot go back to physical pixels.
-    ring = p.to_overlay({"type": "mark", "kind": "ring", "x": 120.0, "y": 50.0, "w": 60.0, "h": 20.0, "line": "a"})
-    assert (ring["x"], ring["y"], ring["w"], ring["h"], ring["line"]) == (180.0, 75.0, 90.0, 30.0, "a")
-    arrow = p.to_overlay({"type": "mark", "kind": "arrow", "x1": 100, "y1": 100, "x2": 2000, "y2": 50})
-    assert (arrow["x1"], arrow["y1"], arrow["x2"], arrow["y2"]) == (150.0, 150.0, 2000.0, 50.0)
+    assert (clicked["x"], clicked["y"], clicked["on_target"]) == (300, 150, False)  # screenshot pixels
+    # Out: the click request, the shot and desktop rectangles go back to physical
+    # pixels. Marks are screenshot pixels and pass through.
+    ring = {"type": "mark", "kind": "ring", "x": 120.0, "y": 50.0, "w": 60.0, "h": 20.0, "line": "a"}
+    assert p.to_overlay(ring) == ring
+    arrow = {"type": "mark", "kind": "arrow", "x1": 100, "y1": 100, "x2": 1000, "y2": 50}
+    assert p.to_overlay(arrow) == arrow
+    target = p.to_overlay({"type": "target", "x": 120.0, "y": 50.0, "w": 60.0, "h": 20.0, "screen": [120, 50, 60, 20]})
+    assert (target["x"], target["screen"]) == (120.0, [180, 75, 90, 30])
     assert p.to_overlay({"type": "input", "id": "i", "action": "click", "x": 150, "y": 60})["x"] == 225.0
     shot = p.to_overlay({"type": "shot", "w": 1280, "h": 720, "monitor": p.displays()[0].to_dict(),
                          "window": {"hwnd": 11, "rect": [100, 40, 600, 400]}})

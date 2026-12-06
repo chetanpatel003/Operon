@@ -129,13 +129,24 @@ def test_main_overlay_and_quickpanel_have_none_of_the_input_permissions(window):
 
 def test_every_capability_is_scoped_to_its_own_page():
     urls = {name: cap["remote"]["urls"] for name, cap in _caps().items()}
+    # On Windows (WebView2) Tauri's IPC arrives over a custom protocol that tells it only the
+    # page's ORIGIN (http://127.0.0.1:7842), never its path, so a pattern naming the page
+    # (/companion.html) can never match there and every command was refused ("not allowed by
+    # ACL"): no orb, no hotkey, no events. The three windows that are always their own page
+    # therefore also accept the bare origin (Tauri reads "/" as any path). They stay scoped by
+    # window label. Main keeps page-level scoping: its pattern already matches the origin.
+    origin = "http://127.0.0.1:7842/"
     assert urls == {"default": ["http://127.0.0.1:7842/{index.html}?"],
-                    "overlay": ["http://127.0.0.1:7842/overlay.html"],
-                    "quickpanel": ["http://127.0.0.1:7842/quickpanel.html"],
-                    "companion": ["http://127.0.0.1:7842/companion.html"]}
-    # Tauri treats an empty or "/" path as "*": none is (the Rust test checks the matching itself).
-    for u in sum(urls.values(), []):
-        assert not u.endswith(("/", "/*")) and "/api" not in u
+                    "overlay": ["http://127.0.0.1:7842/overlay.html", origin],
+                    "quickpanel": ["http://127.0.0.1:7842/quickpanel.html", origin],
+                    "companion": ["http://127.0.0.1:7842/companion.html", origin]}
+    # Nothing else is wildcarded, and nothing names /api (where saved pages live).
+    for name, us in urls.items():
+        for u in us:
+            assert "/api" not in u
+            assert u == origin or not u.endswith(("/", "/*")), (name, u)
+    # The main window's capability does not get the bare origin: saved pages show inside it.
+    assert origin not in urls["default"]
 
 
 # -- model- or page-written HTML ------------------------------------------------------------------

@@ -4,7 +4,7 @@
   "description": "The on-screen companion overlay, one window per display (companion.html). The only windows that may call input commands: clicking (companion_click), pasting (paste_text), watching input while teaching (companion_teach), taking focus, click-through regions, and the overlay's state. Scoped to the companion page's URL (any query string).",
   "windows": ["companion-*"],
   "remote": {
-    "urls": ["http://127.0.0.1:7842/companion.html"]
+    "urls": ["http://127.0.0.1:7842/companion.html", "http://127.0.0.1:7842/"]
   },
   "permissions": [
     "core:default",

@@ -1488,6 +1488,7 @@
       els.orb.style.visibility = "";
       cfg.orb.position = { display: MON.index, fx: orb.x / vw(), fy: orb.y / vh() };
       postJSON("/api/companion/orb/position", cfg.orb.position);
+      emitAll("oc:orb-moved", cfg.orb.position);
       placeOrb();
     } else if (!cancelled) {
       // A click: stop listening if we are; otherwise talk (hover mode) or open the menu (click mode).
@@ -1537,7 +1538,14 @@
     }
     cfg.orb.position = { display: MON.index, fx: clamp(lx, 28, vw() - 28) / vw(), fy: clamp(ly, 28, vh() - 28) / vh() };
     placeOrb();
+    // Tell the other overlays directly: they must let go of the orb even if the
+    // position can't be saved right now, or two orbs stay on screen.
+    emitAll("oc:orb-moved", cfg.orb.position);
     postJSON("/api/companion/orb/position", cfg.orb.position).then(() => emitAll("oc:settings", {}));
+  });
+  listen("oc:orb-moved", (p) => {
+    cfg.orb.position = { display: +p.display, fx: +p.fx, fy: +p.fy };
+    if (!orb.drag) placeOrb();
   });
 
   // ------------------------------------------------------------ "Hey Oculiz"

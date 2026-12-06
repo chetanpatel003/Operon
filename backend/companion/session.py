@@ -864,6 +864,12 @@ async def _files_folder(text: str) -> str:
     named = intent.files_folder(text)
     if named == "front":
         named = await asyncio.to_thread(platform.get().front_folder) or ""
+    else:
+        from . import folders as folders_mod
+
+        m = re.fullmatch(r"~[\\/](Downloads|Desktop|Documents|Pictures|Movies|Music)", named or "")
+        if m:  # where this computer really keeps it (Windows: OneDrive moves Desktop and Documents)
+            named = folders_mod.known_folder(m.group(1)) or named
     return os.path.expanduser(named) if named else ""
 
 

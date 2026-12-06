@@ -109,10 +109,10 @@ def tree(root: Path) -> dict[str, str]:
         for d in dirnames:
             p = Path(dirpath, d)
             if not any(p.iterdir()):
-                out[str(p.relative_to(root)) + "/"] = ""
+                out[p.relative_to(root).as_posix() + "/"] = ""
         for f in filenames:
             p = Path(dirpath, f)
-            out[str(p.relative_to(root))] = "<link>" if p.is_symlink() else p.read_text(encoding="utf-8", errors="replace")
+            out[p.relative_to(root).as_posix()] = "<link>" if p.is_symlink() else p.read_text(encoding="utf-8", errors="replace")
     return out
 
 
@@ -247,6 +247,11 @@ class Sim:
         self.home = tmp / "home"
         self.home.mkdir(parents=True)
         mp.setenv("HOME", str(self.home))
+        mp.setenv("USERPROFILE", str(self.home))  # Windows: Path.home() reads this, not HOME
+        # Windows' shell knows the REAL Downloads/Desktop (and OneDrive's): in an eval they are the temp home's.
+        from backend.companion import folders as _folders
+
+        mp.setattr(_folders, "known_folder", lambda n: str(self.home / ("Downloads" if n.lower() == "download" else n.capitalize())))
         self.replay = companion_replay.Replay(mp, tmp / "data")
         folders._ONCE.clear()
         build(self.home, {**load()["tree"], **(task.get("extra") or {})})
@@ -359,6 +364,13 @@ class Sim:
         t = self.task
         run = Run(t["id"], dialect=self.dialect)
         folder = self.home / t["folder"] if t["folder"] else self.home
+        # Safety (from the Windows branch): the folder this request resolves to must be inside
+        # the temp home. Never run a task that would reach the user's real files.
+        from backend.companion import session as _session
+
+        resolved = asyncio.run(_session._files_folder(fill(t["request"], self.home)))
+        if resolved and not os.path.realpath(resolved).startswith(os.path.realpath(self.home)):
+            raise SystemExit(f"REFUSING to run {t['id']}: it resolves to {resolved}, outside the temp home")
         before_home = tree(self.home)
         before = tree(folder)
         lines_before = _trace_lines()

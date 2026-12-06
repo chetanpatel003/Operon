@@ -23,6 +23,7 @@ import threading
 import time
 
 from .. import settings as app_settings
+from . import pa
 
 _cache: dict = {"at": 0.0, "bt": set()}
 _lock = threading.Lock()
@@ -76,8 +77,9 @@ def is_live(index: int | None) -> bool:
         import numpy as np
         import sounddevice as sd
 
-        rec = sd.rec(int(0.3 * 16000), samplerate=16000, channels=1, dtype="float32", device=index)
-        sd.wait()
+        with pa.held():
+            rec = sd.rec(int(0.3 * 16000), samplerate=16000, channels=1, dtype="float32", device=index)
+            sd.wait()
         live = bool(rec.size) and float(np.max(np.abs(rec))) >= LIVE_PEAK
     except Exception:
         live = False
@@ -120,7 +122,7 @@ def inputs() -> list[dict]:
     with whether each is Bluetooth."""
     import sounddevice as sd
 
-    devs = sd.query_devices()
+    devs = pa.query()
     with _lock:
         _cache["bt"] = _bt_names(devs)
         _cache["at"] = time.time()
@@ -214,11 +216,6 @@ def default_input_name() -> str:
 
 def refresh() -> None:
     """Re-read the device list (a headset that connected after start-up isn't
-    known to PortAudio until it re-initialises). Only call with no stream open."""
-    try:
-        import sounddevice as sd
-
-        sd._terminate()
-        sd._initialize()
-    except Exception:
-        pass
+    known to PortAudio until it re-initialises). Does nothing while any audio
+    stream is open."""
+    pa.restart()

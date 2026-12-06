@@ -169,7 +169,7 @@ class WakeListener:
             except queue.Full:
                 pass
 
-        from ..voice import devices
+        from ..voice import devices, pa
 
         failures = 0
         while not self._stop.is_set():
@@ -189,14 +189,15 @@ class WakeListener:
                 continue
             self.note = ""
             self._dev_index = dev
+            stream = None
             try:
-                stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32",
-                                        blocksize=BLOCK, callback=callback, device=dev)
-                stream.start()
+                stream = pa.open_stream(lambda: sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32",
+                                                               blocksize=BLOCK, callback=callback, device=dev))
                 self.device = (next((m.get("label") or m["name"] for m in devices.inputs() if m["index"] == dev), None)
-                               or sd.query_devices(dev)["name"]) if dev is not None else "Windows default microphone"
+                               or pa.query(dev)["name"]) if dev is not None else "Windows default microphone"
                 self._opened_default = devices.default_input_name()
-            except Exception as e:  # no mic, mic busy, or mic access off in Windows privacy settings
+            except Exception as e:
+                pa.close_stream(stream)  # no mic, mic busy, or mic access off in Windows privacy settings
                 from .recorder import _mic_error
 
                 failures += 1
@@ -219,11 +220,7 @@ class WakeListener:
                 self._detect(blocks)
             finally:
                 self.running = False
-                try:
-                    stream.stop()
-                    stream.close()
-                except Exception:
-                    pass
+                pa.close_stream(stream)
             devices.stop_watching(getattr(self, "_dev_index", None))
             if getattr(self, "_reopen", False):
                 devices.refresh()  # see the newly connected/disconnected device
@@ -345,18 +342,10 @@ def _refresh_devices() -> None:
     """PortAudio reads the list of microphones once, when it starts. A headset
     that (re)connects later (Bluetooth buds, a USB mic) then shows up as
     "Device unavailable" until the list is re-read — so re-read it, but never
-    while the hold-to-talk recorder has a stream open."""
-    from .recorder import shared
+    while anything (the recorder, Oculiz's voice) has a stream open."""
+    from ..voice import devices
 
-    if shared().active:
-        return
-    try:
-        import sounddevice as sd
-
-        sd._terminate()
-        sd._initialize()
-    except Exception:
-        pass
+    devices.refresh()
 
 
 def loudness_fix(audio: np.ndarray) -> np.ndarray:
