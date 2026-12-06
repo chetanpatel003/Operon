@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the Purple accent colour button\"])\nstep(1, 1)\nsay(\"Click the Purple button to update your system accent colour.\")\ntarget(#@0, \"Purple\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Purple",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Accent colour set to purple\")\nsay(\"Done, the system accent colour is now set to purple.\")\nring(#@0, \"Purple\")\ndone()",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Purple",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}
