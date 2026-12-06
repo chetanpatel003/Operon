@@ -636,6 +636,7 @@
     turn = {
       id: Math.random().toString(36).slice(2), mine: !!mine, shot: null, lines: new Map(), drawn: [],
       next: [], step: null, ended: false, pillsShown: false, abort: new AbortController(), speaking: false,
+      said: window.OculizAnswerText.create(),  // the card's whole answer so far (answer-text.js)
     };
     return turn;
   }
@@ -791,7 +792,8 @@
         if (!line) break;
         line.started = true;
         t.speaking = true;
-        if (line.text && line.text.trim()) showBubble({ say: line.text });
+        // The card holds the whole answer so far: each spoken line is added, never swapped in.
+        if (line.text && line.text.trim()) showBubble({ say: window.OculizAnswerText.add(t.said, ev.id, line.text) });
         if (buddy.state !== "pointing") setState("speaking");
         if (line.marks.length) {
           t.drawn.forEach((d) => {
