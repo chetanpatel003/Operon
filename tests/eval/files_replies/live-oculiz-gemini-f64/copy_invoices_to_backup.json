@@ -1,0 +1,19 @@
+{
+ "task": "copy_invoices_to_backup",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "search(\".\", name=\"*invoice*\", kind=\"pdf\")",
+   "dropped": []
+  },
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "make_folder(\"Backup\")\ncopy(\"invoice-2026-11.pdf\", \"Backup\")\ncopy(\"invoice-2026-10.pdf\", \"Backup\")\nsay(\"Copied the invoices to the Backup folder.\")\ndone()",
+   "dropped": []
+  }
+ ]
+}

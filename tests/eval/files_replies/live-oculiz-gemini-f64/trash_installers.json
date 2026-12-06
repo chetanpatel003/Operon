@@ -1,0 +1,19 @@
+{
+ "task": "trash_installers",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "search(\".\", kind=\"installer\")",
+   "dropped": []
+  },
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "trash(\"Installer.pkg\")\ntrash(\"setup-app.dmg\")\nsay(\"I have moved the installers to the trash.\")\ndone()",
+   "dropped": []
+  }
+ ]
+}

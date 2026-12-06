@@ -1,0 +1,19 @@
+{
+ "task": "whats_in_this_folder",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "list(\".\")",
+   "dropped": []
+  },
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "say(\"This folder contains 15 items, including images, PDFs, screenshots, documents, installers, and a folder named Projects.\")\ndone()",
+   "dropped": []
+  }
+ ]
+}

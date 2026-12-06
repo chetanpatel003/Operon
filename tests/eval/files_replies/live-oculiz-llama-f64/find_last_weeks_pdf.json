@@ -1,0 +1,21 @@
+{
+ "task": "find_last_weeks_pdf",
+ "calls": [
+  {
+   "by": "llama-3.3-70b",
+   "kind": "files",
+   "sent_as": "query",
+   "text": "search(\".\", name=\"*.pdf\", kind=\"pdf\", newer_days=7)",
+   "dropped": []
+  },
+  {
+   "by": "llama-3.3-70b",
+   "kind": "files",
+   "sent_as": "query",
+   "text": "search(\".\", name=\"*', kind=\"pdf\", newer_days=7)",
+   "dropped": [
+    "search(\".\", name=\"*', kind=\"pdf\", newer_days=7)"
+   ]
+  }
+ ]
+}

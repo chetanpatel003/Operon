@@ -1,0 +1,19 @@
+{
+ "task": "cancel_the_plan",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "list(\".\")\n",
+   "dropped": []
+  },
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "say(\"Please specify how you would like your Downloads folder cleaned up.\")\ndone()",
+   "dropped": []
+  }
+ ]
+}

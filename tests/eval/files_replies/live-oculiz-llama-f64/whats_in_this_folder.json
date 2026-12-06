@@ -1,0 +1,19 @@
+{
+ "task": "whats_in_this_folder",
+ "calls": [
+  {
+   "by": "llama-3.3-70b",
+   "kind": "files",
+   "sent_as": "query",
+   "text": "list(\".\")",
+   "dropped": []
+  },
+  {
+   "by": "llama-3.3-70b",
+   "kind": "files",
+   "sent_as": "query",
+   "text": "say(\"There are 15 items in this folder, including images, PDFs, screenshots, documents, and installers.\") \ndone()",
+   "dropped": []
+  }
+ ]
+}
