@@ -319,6 +319,27 @@ _FILES_NOT = re.compile(r"\b(?:button|tab|tabs|menu|link|page|website|site|email
                         re.I)
 
 
+# Phase 7.2 (f): a settings request the Files profile does with a recipe
+# ("turn on dark mode", "set the volume to 30", "change my wallpaper to …").
+# "How do I…" and "walk me through…" stay with Guide (_FILES_NOT).
+_SETTING_VERB = r"(?:turn|switch|set|put|change|make|use|enable|disable|go|lower|raise|mute|unmute)"
+_SETTINGS = {
+    "dark_mode": re.compile(r"\b(?:dark|light)\s+(?:mode|theme|appearance)\b", re.I),
+    "volume": re.compile(r"\b(?:the\s+|my\s+)?(?:volume|sound)\b", re.I),
+    "wallpaper": re.compile(r"\b(?:wallpaper|desktop\s+(?:background|picture)|background\s+(?:picture|image))\b",
+                            re.I),
+}
+_SETTING_ACT = re.compile(r"\b" + _SETTING_VERB + r"\b|\b(?:on|off|up|down)\b|\d+\s*%?", re.I)
+
+
+def settings_named(text: str) -> list[str]:
+    """The recipes a request names and asks to change ("dark mode on": dark_mode)."""
+    t = text or ""
+    if not _SETTING_ACT.search(t) or _FILES_NOT.search(t):
+        return []
+    return [name for name, rx in _SETTINGS.items() if rx.search(t)]
+
+
 def files_request(text: str) -> bool:
     """ "Tidy my Downloads", "rename these screenshots by date", "find the PDF
     from last week", "move my invoices into a folder", "what's in this folder".
@@ -327,6 +348,8 @@ def files_request(text: str) -> bool:
     t = text or ""
     words = _strip_paths(t, " ")  # a folder's own name ("~/Work/Inbox") is no sign of the screen
     named = _strip_paths(t, " the folder ")
+    if settings_named(t):
+        return True  # phase 7.2 (f): settings recipes run in the Files profile
     return bool(_FILES_REQUEST.search(t) or _FILES_REQUEST.search(named)) and not _FILES_NOT.search(words)
 
 

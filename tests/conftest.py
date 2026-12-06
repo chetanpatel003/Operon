@@ -35,6 +35,17 @@ def _no_connection_warming(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fake_settings_recipes():
+    """Phase 7.2 (f): no test ever changes this computer's settings (dark
+    mode, volume, wallpaper): every test gets a FakeRunner."""
+    from backend.companion.platform import recipes
+
+    prev = recipes.install(recipes.FakeRunner())
+    yield
+    recipes.install(prev)
+
+
+@pytest.fixture(autouse=True)
 def _own_ai_keys_for_the_suite(monkeypatch):
     """F51: v1 builds are Oculiz AI only (backend/edition.py, OWN_AI_KEYS =
     False). The own-key code stays, and most of the suite tests it, so tests

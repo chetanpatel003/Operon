@@ -83,7 +83,8 @@ class Turn:
 
         if scope is None:
             scope = tuple((a, folder) for a in ("move", "rename", "copy", "trash", "write")) if folder else ()
-        self.task.set_scope(Scope(tuple(ScopeRule(a, f"files in {f}") for a, f in scope), set_at=time.time()))
+        self.task.set_scope(Scope(tuple(ScopeRule(a, f if a == "setting" else f"files in {f}") for a, f in scope),
+                                  set_at=time.time()))
 
     def emit(self, ev: dict) -> None:
         self.events.append(ev)

@@ -482,6 +482,18 @@ async def _fake_stream(messages: list[dict]) -> AsyncIterator[str]:
     if content.startswith("FOLDER: ") and "TASK (the user's words): " in content:
         # Phase 7.2, Files: the listing comes with the request; sort what's there by kind
         # (the smoke check's tidy), as a bash script.
+        task = content.split("TASK (the user's words): ", 1)[1].split("\n", 1)[0]
+        from . import intent
+
+        named = intent.settings_named(task)
+        if named:  # phase 7.2 (f): a settings recipe
+            num = re.search(r"\d+", task)
+            value = {"dark_mode": "off" if re.search(r"\b(?:off|light)\b", task, re.I) else "on",
+                     "volume": num.group(0) if num else "50", "wallpaper": "~/Pictures/wallpaper.jpg"}[named[0]]
+            for line in ["```bash", f"oculiz setting {named[0]} {value}", "```"]:
+                await asyncio.sleep(0.05)
+                yield line + "\n"
+            return
         rows = re.findall(r"^(.+?) \| (\w+) \| [\d,]+ bytes \| ", content, re.M)
         where = {"image": "Images", "screenshot": "Images", "pdf": "Documents", "document": "Documents"}
 

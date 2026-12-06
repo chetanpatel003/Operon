@@ -91,6 +91,8 @@ def targets(kind: str, args: dict, app: str = "") -> list[tuple[str, str]]:
         return [("type", app)]
     if kind == "handoff":
         return [("handoff", "")]
+    if kind == "setting":
+        return [("setting", str(args.get("name") or ""))]
     if kind in FILE_SCOPE:  # phase 7: a file action needs its kind of action on every path it touches
         paths = [str(args.get(k) or "") for k in ("src", "dst", "path") if args.get(k)]
         if kind == "rename" and args.get("src"):
@@ -210,7 +212,20 @@ def summary(kind: str, args: dict, label: str = "", app: str = "") -> str:
         return f"Start a background job: {quoted(args.get('title') or args.get('task') or '', 60)}"
     if kind in FILE_SCOPE:
         return file_summary(kind, args)
+    if kind == "setting":
+        return setting_summary(args)
     return kind
+
+
+def setting_summary(args: dict) -> str:
+    name, value = str(args.get("name") or ""), str(args.get("value") or "")
+    if name == "dark_mode":
+        return "Turn dark mode " + ("on" if value == "on" else "off")
+    if name == "volume":
+        return f"Set the volume to {value}%"
+    if name == "wallpaper":
+        return f"Set the wallpaper to {quoted(_base(value), 50)}"
+    return f"Change {name}"
 
 
 def _base(p) -> str:
