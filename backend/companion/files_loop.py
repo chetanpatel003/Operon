@@ -531,6 +531,7 @@ async def run_settings(turn, host, settings: list[dict]) -> list:
 # -- the plan card (step d) ------------------------------------------------------------------------
 PLAN_OVER = 3            # more than this many changes: one plan card first
 PLAN_LINES_MAX = 8
+SCRIPT_MAX = 4000        # the plan card's "Show script": the script as written, capped
 
 
 def key(a: act_mod.Action) -> tuple[str, str]:
@@ -624,7 +625,8 @@ async def show_plan(turn, on_card: list[act_mod.Action], separate: list[act_mod.
     try:
         turn.emit({"type": "confirm", "id": cid, "kind": "plan",
                    "summary": f"{n} changes in {_clean(folders.label(folder))}",
-                   "lines": plan_lines(on_card, folder), "note": note, "timeout_s": act_mod.CONFIRM_TIMEOUT_S})
+                   "lines": plan_lines(on_card, folder), "note": note, "timeout_s": act_mod.CONFIRM_TIMEOUT_S,
+                   "script": (getattr(turn, "files_script", "") or "")[:SCRIPT_MAX]})  # "Show script" (text only)
         answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
     finally:
         act_mod.CONFIRMS.close(cid)

@@ -622,6 +622,12 @@ body.menu-open #bubble .pills { opacity: 0; pointer-events: none; }
 .confirm-card .cc-source { margin-top: 6px; color: #ffcf6b; font-size: 13px; }
 .confirm-card .cc-plan { margin-top: 6px; font-size: 13px; line-height: 1.4; }
 .confirm-card .cc-plan-line::before { content: "• "; opacity: .7; }
+.confirm-card .cc-script-toggle { margin-top: 6px; background: none; border: 0; padding: 0; color: inherit;
+  opacity: .75; font-size: 12px; text-decoration: underline; cursor: pointer; }
+.confirm-card .cc-script { margin: 4px 0 0; max-height: 160px; overflow: auto; white-space: pre-wrap;
+  word-break: break-all; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: rgba(0, 0, 0, .25); border-radius: 6px; padding: 6px 8px; }
+.confirm-card .cc-script[hidden] { display: none; }
 .confirm-card .cc-hint { margin-top: 6px; color: rgba(255, 255, 255, 0.6); font-size: 12px; }
 .confirm-card .cc-actions { margin-top: 10px; display: flex; gap: 8px; justify-content: flex-end; }
 .confirm-card button { border: 0; border-radius: 9px; padding: 6px 14px; font: inherit; cursor: pointer; }
