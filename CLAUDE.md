@@ -28,6 +28,10 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
   OpenRouter's web plugin, paid, zero data retention, `GLOBAL_DAILY_SEARCH_ASKS`
   a day (0 for now: off), marked `x-oculiz-search: web` (only that route searches). OpenRouter
   free models never see a screen (`tests/test_worker_routing.py`).
+  Before any model call the worker checks sign-in, credits and the budget
+  counters in one D1 batch (`preflight`, F59; `tests/test_worker_preflight.py`);
+  the app keeps one connection to the server across turns, opened when the
+  talk key goes down (`backend/clients/oculiz_conn.py`).
   `cloud/` is a Python mirror of the same API.
 - `tests/` — pytest suite.
 

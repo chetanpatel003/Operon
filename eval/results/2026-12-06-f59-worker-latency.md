@@ -59,3 +59,24 @@ Rough budget for a 2.4 s screen turn: connection 0.4–1.3 s, edge 0.2 s, D1
 
 Expected: 1 + 3 bring a Guide turn's first token from ~2.4 s to ~1.2–1.5 s
 from here, close to the 1.7 s first line measured with a direct Gemini key.
+
+## Done (6 Dec 2026, later): fixes 2 and 3
+
+- **Worker: one D1 round trip.** `preflight()` reads the account by token,
+  its day and month credit counts and the budget counters in one
+  `env.DB.batch`; `aiChat` and `/ai/status` use it. Every check still
+  happens before any model call (no token, an unknown token or no credits
+  never reach a model: `tests/test_worker_preflight.py`). The body uploads
+  while that round trip runs. In the D1 stub, the reads before the model
+  went from 7 (Pro; 6 on Free), four round trips in a row, to 1.
+  Expected: about 480 ms off every Oculiz AI call from here. The free check
+  after the deploy: `GET /ai/status` (it was 677 ms p50; it should be
+  about 360 ms).
+- **App: one kept-alive connection** (`backend/clients/oculiz_conn.py`),
+  opened when the talk key goes down or the type box opens. Measured free
+  (`GET /ai/status` at turn start, 12 interleaved rounds, the deployed
+  worker): new connection per turn p50 1359 ms (921–4954); warmed shared
+  connection p50 922 ms (810–2106). About 440 ms off at the median, and the
+  slow tail mostly gone.
+- Not done: fix 1 (checks alongside the model call), by your rule that no
+  unauthenticated caller may reach Gemini.
