@@ -107,7 +107,7 @@ def test_always_allow_on_the_plan_card_grants_the_folder_then_a_second_tidy_show
     assert tree_of(root) == {f"Images/IMG_{i:03}.jpg": str(i) for i in range(6)}
     [g] = grants.all_grants()
     assert g.to_dict() == {"kind": "files", "folder": str(folders.normalise(root)), "granted_at": g.granted_at,
-                           "granted_by": "user button"}
+                           "granted_by": "user button", "approved_folder": False}  # root was approved already
     assert any(a.action == "grant" and a.source == "user" for a in t.task.approvals)
     assert t.steps("grant")[0]["grant"] == {"kind": "files"} and str(root) not in json.dumps(t.done())
     assert folders.saved() == [str(folders.normalise(root))]  # the button approves the folder too (smoke run)
@@ -325,3 +325,42 @@ def test_f68_the_gate_asks_for_another_kind_even_when_granted(root):
     d = gate.decide("trash", {"path": str(root / "y.dmg")}, tier=act.REVERSIBLE, tools=frozenset({"trash"}),
                     scope=sc, grants=[G(root)])
     assert (d.verdict, d.row) == ("pass", "in_scope")
+
+
+# -- removing a grant ------------------------------------------------------------------------------------
+def test_removing_a_grant_removes_the_folder_approval_it_added(tmp_path, monkeypatch, said):
+    fresh = tmp_path / "Fresh"
+    fresh.mkdir()
+    grants.add_files(str(fresh))  # the button: grant and folder approval
+    assert folders.saved() == [str(folders.normalise(fresh))]
+    assert grants.all_grants()[0].approved_folder is True
+    assert grants.remove("files", str(folders.normalise(fresh)))
+    assert folders.saved() == []
+    # the next tidy there asks for the folder again
+    script_model(monkeypatch, [tidy(fresh, 5)])
+    cards = Cards(monkeypatch, answers=["deny"])
+    run_files(Turn("tidy this folder", str(fresh)))
+    assert [k for k, _ in cards.shown][:1] == ["folder"]
+    assert sorted(p.name for p in fresh.iterdir()) == [f"IMG_{i:03}.jpg" for i in range(5)]
+
+
+def test_a_folder_approved_before_the_grant_stays_approved(tmp_path):
+    kept = tmp_path / "Kept"
+    kept.mkdir()
+    approve(kept)  # the folder card's Always, before any grant
+    g = grants.add_files(str(kept))
+    assert g.approved_folder is False
+    grants.remove("files", g.folder)
+    assert folders.saved() == [str(folders.normalise(kept))]
+
+
+def test_an_old_grant_without_the_flag_never_removes_a_folder(tmp_path):
+    from backend import settings
+
+    old = tmp_path / "Old"
+    old.mkdir()
+    approve(old)
+    f = str(folders.normalise(old))
+    settings.save_raw({grants.SETTING: [{"kind": "files", "folder": f, "granted_at": 1, "granted_by": "user button"}]})
+    grants.remove("files", f)
+    assert folders.saved() == [f]

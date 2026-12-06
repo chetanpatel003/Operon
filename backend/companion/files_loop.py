@@ -773,8 +773,7 @@ def _grant_files(turn) -> None:
     from . import grants
     from .tasks import Approval
 
-    g = grants.add_files(turn.files_folder)
-    folders.allow(g.folder, always=True)
+    g = grants.add_files(turn.files_folder)  # approves the folder too (removed with the grant)
     s = turn.tr.step("grant", {}, "added")
     s["grant"] = {"kind": g.kind}
     rec = getattr(turn, "task", None)

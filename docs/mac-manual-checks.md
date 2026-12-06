@@ -48,7 +48,7 @@ the old value back.
 | M13 | Put five more made-up files in the demo folder. Type the same tidy again. | No folder card and no plan card: a toast "Done: 5 changes in Oculiz Demo" with **Undo**. |
 | M14 | Press **Undo** on the toast. | The five files are back where they were. |
 | M15 | Settings → Companion → Permissions | The grant is listed for Oculiz Demo. Press **Remove**; it's gone. |
-| M16 | Tidy again with more than 3 changes. | The plan card asks again (the grant is gone; the folder stays approved). |
+| M16 | Tidy again with more than 3 changes. | The folder card asks again, then the plan card (removing the grant also removed the folder approval it added). |
 
 ## Report
 

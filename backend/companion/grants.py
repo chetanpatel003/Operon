@@ -2,7 +2,11 @@
 a card, the same kind of change the user already allowed:
 
     {kind: "files" | "setting:<name>", folder: <normalised folder> | "",
-     granted_at: <unix time>, granted_by: "user button"}
+     granted_at: <unix time>, granted_by: "user button", approved_folder: bool}
+
+A files grant also approves its folder for good (no folder card next
+time); `approved_folder` says it did, so removing the grant removes that
+approval too, while a folder the user approved before the grant stays.
 
 A files grant covers move, rename, copy, make_folder and trash inside its
 folder (destinations included), at most GRANT_FILES_MAX files affected by
@@ -38,9 +42,11 @@ class Grant:
     folder: str
     granted_at: float
     granted_by: str = GRANTED_BY
+    approved_folder: bool = False  # the grant approved its folder (it wasn't before)
 
     def to_dict(self) -> dict:
-        return {"kind": self.kind, "folder": self.folder, "granted_at": self.granted_at, "granted_by": self.granted_by}
+        return {"kind": self.kind, "folder": self.folder, "granted_at": self.granted_at, "granted_by": self.granted_by,
+                "approved_folder": self.approved_folder}
 
 
 def _valid(d) -> Grant | None:
@@ -48,7 +54,7 @@ def _valid(d) -> Grant | None:
         return None
     kind, folder = str(d.get("kind") or ""), str(d.get("folder") or "")
     if kind == FILES and folder:
-        return Grant(kind, folder, float(d.get("granted_at") or 0))
+        return Grant(kind, folder, float(d.get("granted_at") or 0), approved_folder=d.get("approved_folder") is True)
     if kind.startswith("setting:") and len(kind) > 8 and not folder:
         return Grant(kind, "", float(d.get("granted_at") or 0))
     return None
@@ -67,13 +73,17 @@ def _save(gs: list[Grant]) -> None:
 
 
 def add_files(folder: str) -> Grant:
-    """A files grant for `folder` (normalised; refused for folders Files can't approve)."""
+    """A files grant for `folder` (normalised; refused for folders Files can't approve).
+    It approves the folder for good too, noting whether it was approved already."""
     from . import folders
 
     f = folders.normalise(folder)
     if folders.unapprovable(f) or folders.never(f):
         raise ValueError("that folder can't be allowed")
-    return _add(Grant(FILES, str(f), time.time()))
+    had = str(f) in folders.saved()
+    g = _add(Grant(FILES, str(f), time.time(), approved_folder=not had))
+    folders.allow(f, always=True)
+    return g
 
 
 def add_setting(name: str) -> Grant:
@@ -94,10 +104,14 @@ def _add(g: Grant) -> Grant:
 
 def remove(kind: str, folder: str = "") -> bool:
     cur = all_grants()
-    keep = [g for g in cur if not (g.kind == kind and g.folder == (folder or ""))]
-    if len(keep) == len(cur):
+    gone = [g for g in cur if g.kind == kind and g.folder == (folder or "")]
+    if not gone:
         return False
-    _save(keep)
+    _save([g for g in cur if g not in gone])
+    if any(g.approved_folder for g in gone):
+        from . import folders
+
+        folders.disallow(gone[0].folder)  # the approval this grant added goes with it
     return True
 
 
