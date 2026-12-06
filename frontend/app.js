@@ -990,6 +990,7 @@ async function loadPolicies() {
 let ownKeys = false;
 async function loadEdition() {
   try { ownKeys = !!(await (await fetch("/api/edition")).json()).own_keys; } catch (e) { ownKeys = false; }
+  window.oculizOwnKeys = ownKeys;  // F57: other scripts word own-key hints only when this is on
   document.querySelectorAll('.settings-nav-item[data-panel="ai"], .settings-panel[data-panel="ai"]')
     .forEach((el) => { el.hidden = !ownKeys; });
 }
@@ -2180,7 +2181,7 @@ async function renderProStatus() {
 
   if (!status.configured) {
     els.proStatus.innerHTML = `<p class="muted">Oculiz Pro isn't available in this build yet — no cloud
-      service is configured. Your own connected keys under "Connect AI" work as normal.</p>`;
+      service is configured.${ownKeys ? ' Your own connected keys under "Connect AI" work as normal.' : ""}</p>`;
     return;
   }
 
@@ -2188,8 +2189,8 @@ async function renderProStatus() {
     els.proStatus.innerHTML = `
       <div class="pro-card">
         <div class="pro-card-title">Free plan</div>
-        <p class="muted">Bring your own key under "Connect AI" for any tool, or upgrade for Claude, GPT, Gemini,
-          Grok, Llama and more included, with no key of your own to manage.</p>
+        <p class="muted">${ownKeys ? 'Bring your own key under "Connect AI" for any tool, or upgrade' : "Upgrade"} for Claude, GPT, Gemini,
+          Grok, Llama and more included${ownKeys ? ", with no key of your own to manage" : ""}.</p>
         <button id="proUpgradeBtn" class="ghost-btn pro-upgrade-btn">Upgrade to Oculiz Pro</button>
       </div>`;
     $("#proUpgradeBtn").addEventListener("click", async () => {

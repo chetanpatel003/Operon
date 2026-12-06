@@ -22,8 +22,10 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
   apps. Routes by the app's `x-oculiz-kind` (`routePlan`, F46/F47): guide
   screens Gemini → OpenRouter paid with zero data retention → busy; look
   the same then Workers AI vision; query Workers AI Llama 3.3 70B → Gemini;
-  job Gemini → OpenRouter (tools). OpenRouter free models never see a
-  screen (`tests/test_worker_routing.py`).
+  job Gemini → OpenRouter (tools); search (a job's web_search, F57)
+  OpenRouter's web plugin, paid, zero data retention, `GLOBAL_DAILY_SEARCH_ASKS`
+  a day, marked `x-oculiz-search: web` (only that route searches). OpenRouter
+  free models never see a screen (`tests/test_worker_routing.py`).
   `cloud/` is a Python mirror of the same API.
 - `tests/` — pytest suite.
 
@@ -31,7 +33,12 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
 no provider key is read, saved or deleted (`config.get_key` returns None),
 only `oculiz_ai` is connected (`registry.is_connected`), Settings hides
 Connect AI (`/api/edition`), jobs run on Oculiz AI (`x-oculiz-kind: job`),
-and a failure says `edition.BUSY` or the server's daily-limit words. The
+and a failure says `edition.BUSY` or the server's daily-limit words. No
+user-facing string offers connecting your own AI or key (F57): the frontend
+words such hints only when `window.oculizOwnKeys` (set by `loadEdition`),
+and `tests/test_v1_wording.py` lists every remaining one with its gate. A
+job's web_search goes through Oculiz AI (`jobs._oculiz_search`, kind
+`search`) and uses only an answer the worker marks as searched. The
 own-key code stays; `tests/conftest.py` turns it on for the suite and
 `tests/test_v1_oculiz_only.py` checks v1.
 

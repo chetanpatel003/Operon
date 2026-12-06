@@ -136,7 +136,7 @@ def rule_based_route(transcript: str, context: AppContext, connected: list[str])
             return RouteDecision(
                 tool=desired_tool,
                 model=_pick_model(desired_tool, tier),
-                reason="No AI tools are connected yet. Add an API key in Setup to run this for real.",
+                reason=_none_connected(),
                 source="rule_based",
                 connected_tools=connected,
                 requested_tool_unavailable=requested_unavailable,
@@ -156,6 +156,27 @@ def rule_based_route(transcript: str, context: AppContext, connected: list[str])
     )
 
 
+def _own_keys() -> bool:
+    from . import edition
+
+    return edition.own_keys()
+
+
+def edition_v1_switch() -> str:
+    from . import edition
+
+    return edition.V1_SWITCH
+
+
+def _none_connected() -> str:
+    """F57: nothing can answer. v1 (Oculiz AI only): sign in, or it's busy."""
+    if _own_keys():
+        return "No AI tools are connected yet. Add an API key in Setup to run this for real."
+    from . import edition, oculiz_account
+
+    return "Sign in to Oculiz to use Oculiz AI." if not oculiz_account.signed_in() else edition.BUSY
+
+
 def _explain(text: str, tool: ToolName, has_visual_context: bool, unavailable: str | None) -> str:
     base = {
         "perplexity": "This looks like a research / current-information question — routed to Perplexity for cited, up-to-date results.",
@@ -168,7 +189,7 @@ def _explain(text: str, tool: ToolName, has_visual_context: bool, unavailable: s
     }.get(tool, f"Routed to {registry.TOOL_REGISTRY[tool]['label']}.")
     if has_visual_context:
         base += " Screen/app context will be included."
-    if unavailable:
+    if unavailable and _own_keys():  # F57: v1 has nothing else to connect
         base = f"Would normally route to {unavailable}, but it isn't connected yet. " + base
     return base
 
@@ -340,7 +361,7 @@ async def route(request: QueryRequest, fast: bool = False) -> RouteDecision:
                 f"You selected {profile['label']} manually, but Ollama isn't running — start it and pull a model."
                 if not profile["requires_key"]
                 else f"You selected {profile['label']} manually, but it isn't connected yet — add its API key in Setup."
-            )
+            ) if _own_keys() else edition_v1_switch()
             return RouteDecision(
                 tool=tool,
                 model=request.user_override_model or profile["best_model"] or "",

@@ -1831,7 +1831,7 @@
     });
     const none = document.createElement("div");
     none.className = "mnone hidden";
-    none.textContent = "No model matches. Connect your own AIs in Oculiz → Settings → Connect AI.";
+    none.textContent = "No model matches.";
     list.appendChild(none);
     search.addEventListener("input", () => {
       const q = search.value.trim().toLowerCase();
@@ -2282,7 +2282,7 @@
       if (ai) {
         toast("Hold Ctrl+O and ask me anything", "I'll look at your screen, answer out loud and point at things.", "ok");
       } else {
-        toast("Hi, I'm Oculiz", "Connect an AI to wake me up — click here.", "",
+        toast("Hi, I'm Oculiz", "Open Oculiz to set me up — click here.", "",
           () => invoke("show_main_window", {}));
       }
     }, 3500);

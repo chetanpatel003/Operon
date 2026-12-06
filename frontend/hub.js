@@ -1583,11 +1583,11 @@
       <div class="up-bar ${st.tone}"><i style="width:${(st.pct * 100).toFixed(1)}%"></i></div>
       <div class="up-meta"><span>${Math.round(st.used).toLocaleString()} used ${u.period === "month" ? "this month" : "today"}</span><span>Refills ${until(u.resets_at)}</span></div>
       ${u.daily_cap ? `<div class="up-meta"><span>Today: ${Math.floor(u.daily_left || 0)} of ${u.daily_cap} left</span><span>resets ${until(u.daily_resets_at)}</span></div>` : ""}
-      <p class="up-note">Your own AI keys never use credits.</p>
+      ${window.oculizOwnKeys ? `<p class="up-note">Your own AI keys never use credits.</p>` : ""}
       <div class="up-saved" id="upSaved" hidden></div>
       <div class="up-acts"><button type="button" class="hub-ghost" data-a="usage">Usage details</button>
         ${pro ? `<button type="button" class="hub-ghost" data-a="plans">Plans</button>` : `<button type="button" class="hub-go" data-a="plans">${svg("crown")}<span>Upgrade</span></button>`}</div>`
-      : `<div class="up-head"><span class="up-plan">${svg("sparkle")} Oculiz AI</span></div><p class="up-note">${u.offline ? "Oculiz can't reach its server right now. Your own AI keys still work." : "Checking your credits…"}</p>`;
+      : `<div class="up-head"><span class="up-plan">${svg("sparkle")} Oculiz AI</span></div><p class="up-note">${u.offline ? "Oculiz can't reach its server right now." + (window.oculizOwnKeys ? " Your own AI keys still work." : "") : "Checking your credits…"}</p>`;
     pop.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", () => {
       pop._close();
       if (b.dataset.a === "usage") openUsage(); else openPlans();
@@ -1605,24 +1605,24 @@
   }
   function openUsage() {
     const u = S.usage || {};
-    modal(`<div class="hub-modal-head"><div><h3>Your usage</h3><p>Oculiz credits pay for the built-in AI and the studios. Your own AI keys never use credits.</p></div><button type="button" class="hub-icon" data-close>${svg("x")}</button></div>
+    modal(`<div class="hub-modal-head"><div><h3>Your usage</h3><p>Oculiz credits pay for the built-in AI and the studios.${window.oculizOwnKeys ? " Your own AI keys never use credits." : ""}</p></div><button type="button" class="hub-icon" data-close>${svg("x")}</button></div>
       <div class="usage-big"><div><b>${Math.floor(u.credits_left || 0)}</b><span>credits left</span></div><div><b>${u.credits_limit || 0}</b><span>${u.period === "month" ? "per month" : "per day"}</span></div><div><b>${until(u.resets_at)}</b><span>full refill</span></div></div>
       ${u.daily_cap ? `<p class="hub-note">Daily fair use: ${Math.floor(u.daily_left || 0)} of ${u.daily_cap} left today, resets ${until(u.daily_resets_at)}.</p>` : ""}
       <table class="cost-table"><tr><th>What it costs</th><th>Credits</th></tr>
         <tr><td>A question to Oculiz AI</td><td>1</td></tr><tr><td>A question about your screen</td><td>~2</td></tr>
         <tr><td>An image (Image Studio)</td><td>3</td></tr><tr><td>A slide deck</td><td>15</td></tr><tr><td>A website</td><td>20</td></tr>
-        <tr><td>Anything using your own AI key</td><td>0</td></tr></table>
+        ${window.oculizOwnKeys ? "<tr><td>Anything using your own AI key</td><td>0</td></tr>" : ""}</table>
       <div class="hub-modal-actions"><button type="button" class="hub-ghost" data-close>Close</button>${u.plan === "pro" || u.plan === "max" ? "" : `<button type="button" class="hub-go" id="usPlans">${svg("crown")}<span>See plans</span></button>`}</div>`,
     (m, close) => $("#usPlans", m)?.addEventListener("click", () => { close(); openPlans(); }));
   }
   function openPlans() {
     const cur = (S.usage && S.usage.plan) || "free";
     const plans = [
-      { id: "free", name: "Free", price: "₹0", sub: "forever", feats: ["20 credits every day", "Companion, voice and screen help", "Image Studio, Slides, Websites", "Use your own AI keys, unlimited"] },
+      { id: "free", name: "Free", price: "₹0", sub: "forever", feats: ["20 credits every day", "Companion, voice and screen help", "Image Studio, Slides, Websites", ...(window.oculizOwnKeys ? ["Use your own AI keys, unlimited"] : [])] },
       { id: "pro", name: "Pro", price: "₹499", sub: "/month · $8 outside India", hot: true, feats: ["2,000 credits a month", "Connect Apps: Gmail, Calendar, Slack, Notion and 80+", "Stronger AI models", "HD images, everything in Free"] },
       { id: "max", name: "Max", price: "₹1,499", sub: "/month · $24 outside India", feats: ["7,000 credits a month", "Video Studio", "Premium models (Claude, GPT)", "Priority speed, everything in Pro"] },
     ];
-    modal(`<div class="hub-modal-head"><div><h3>Choose your Oculiz</h3><p>Every plan includes the companion, voice and all your own AI keys at no extra cost.</p></div><button type="button" class="hub-icon" data-close>${svg("x")}</button></div>
+    modal(`<div class="hub-modal-head"><div><h3>Choose your Oculiz</h3><p>Every plan includes the companion and voice${window.oculizOwnKeys ? " and all your own AI keys" : ""} at no extra cost.</p></div><button type="button" class="hub-icon" data-close>${svg("x")}</button></div>
       <div class="plans">${plans.map((p) => `<div class="plan ${p.hot ? "hot" : ""} ${p.id === cur || (cur === "guest" && p.id === "free") ? "current" : ""}">
         ${p.hot ? '<span class="plan-badge">Most popular</span>' : ""}<h4>${p.name}</h4><div class="price"><b>${p.price}</b><span>${p.sub}</span></div>
         <ul>${p.feats.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>

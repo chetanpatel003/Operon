@@ -32,7 +32,7 @@
         <div class="oa-usage-top"><span>Oculiz credits ${d.period === "month" ? "this month" : "today"}</span>
           <b>${left != null ? `${Math.floor(left)} of ${esc(limit)} left` : d.offline ? "Can't reach Oculiz's server" : "—"}</b></div>
         <div class="oa-bar"><i style="width:${pct}%"></i></div>
-        <small>${d.resets_at ? `Refills ${until(d.resets_at)}. ` : ""}Your own AI keys (Connect AI) are always used first and never use credits.
+        <small>${d.resets_at ? `Refills ${until(d.resets_at)}. ` : ""}${window.oculizOwnKeys ? "Your own AI keys (Connect AI) are always used first and never use credits." : ""}
           <a href="#" data-act="usage">See what things cost</a></small>
       </div>`;
   }
@@ -60,7 +60,7 @@
       root.innerHTML = `
         <div class="oa-card">
           <div class="oa-head"><span class="oa-mark"><img src="assets/buddy-ring.png" alt="" /></span>
-            <div><b>${d.error ? "Sign in to use Oculiz AI" : "Oculiz AI is offline"}</b><span>${d.error ? esc(d.error) : "Oculiz couldn't reach its server. Check your internet connection, or use your own AI in Connect AI."}</span></div></div>
+            <div><b>${d.error ? "Sign in to use Oculiz AI" : "Oculiz AI is offline"}</b><span>${d.error ? esc(d.error) : "Oculiz couldn't reach its server. Check your internet connection" + (window.oculizOwnKeys ? ", or use your own AI in Connect AI." : ".")}</span></div></div>
           <div class="oa-actions">${d.error ? `<button type="button" class="ghost-btn" data-act="signin">Sign in</button>` : `<button type="button" class="ghost-btn" data-act="retry">Try again</button>`}</div>
         </div>`;
     } else if (d.guest) {

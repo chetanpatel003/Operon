@@ -319,8 +319,10 @@
     renderWake(c, s);
     cmp.status.innerHTML = c.ai
       ? `<span class="dot on"></span>Seeing your screen with <b>${esc(c.ai.tool === "oculiz_ai" ? "Oculiz AI (built in)" : c.ai.model)}</b>`
-        + (c.ai.tool === "oculiz_ai" ? ` · <a href="#" id="cmpBoost">Smarter screen help, free: add a Google key</a>` : "")
-      : `<span class="dot"></span>Connect an AI that can see images (OpenRouter is easiest) in <a href="#" data-goto="ai">Connect AI</a> to turn the companion on.`;
+        + (c.ai.tool === "oculiz_ai" && window.oculizOwnKeys ? ` · <a href="#" id="cmpBoost">Smarter screen help, free: add a Google key</a>` : "")
+      : window.oculizOwnKeys
+        ? `<span class="dot"></span>Connect an AI that can see images (OpenRouter is easiest) in <a href="#" data-goto="ai">Connect AI</a> to turn the companion on.`
+        : `<span class="dot"></span>Sign in to Oculiz to turn the companion on: it runs on Oculiz AI.`;
     document.getElementById("cmpBoost")?.addEventListener("click", (e) => { e.preventDefault(); window.OculizOnboarding?.boost(); });
     cmp.note.textContent = vp === "openai"
       ? "Speaking with OpenAI's voice (uses your OpenAI key)."

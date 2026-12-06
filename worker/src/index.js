@@ -277,6 +277,10 @@ async function callModel(env, model, body, zdr = false) {
  *   query (text)    Workers AI Llama 3.3 70B -> Gemini
  *   job (tools)     Gemini -> OpenRouter paid (zero data retention) -> busy;
  *                   never Workers AI, which can't call tools
+ *   search (F57)    a background job's web search: OpenRouter's web plugin on a
+ *                   paid model with zero data retention -> busy. Only this
+ *                   route searches (an app's own `plugins` are dropped), and its
+ *                   answer carries x-oculiz-search: web.
  *   other text      (main chat, studios) as before: free models, Workers AI, cheap paid
  * OpenRouter's free models never see a screen. Budgets are checked by the caller. */
 const SCREEN_KINDS = ["guide", "look"];
@@ -287,7 +291,7 @@ function isFreeModel(model) {
   return /:free$/i.test(String(model)) || /^openrouter\/free/i.test(String(model));
 }
 
-function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, freeLeft, paidLeft }) {
+function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, freeLeft, paidLeft, searchLeft }) {
   const gem = (list) => (env.GEMINI_API_KEY && geminiLeft ? listVar(list).map((m) => ({ model: m, via: "gemini", paid: true })) : []);
   const orZdr = (list) => (env.OPENROUTER_API_KEY && orScreenLeft
     ? listVar(list).filter((m) => !isFreeModel(m)).map((m) => ({ model: m, via: "or", paid: true, zdr: true })) : []);
@@ -304,6 +308,12 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
     if (wanted.via === "gemini" && !(env.GEMINI_API_KEY && geminiLeft)) return plan;
     return [{ model: wanted.model, via: wanted.via, paid: wanted.via === "gemini" }, ...plan.filter((p) => p.model !== wanted.model)];
   };
+  if (kind === "search") {
+    return env.OPENROUTER_API_KEY && searchLeft
+      ? listVar(env.AI_MODELS_OR_SEARCH || "google/gemini-3.5-flash-lite").filter((m) => !isFreeModel(m))
+        .map((m) => ({ model: m, via: "or", paid: true, zdr: true, web: true }))
+      : [];
+  }
   if (kind === "job") {
     return [...gem(env.AI_MODELS_GEMINI_JOB || geminiScreen), ...orZdr(env.AI_MODELS_OR_JOB || orScreen)];
   }
@@ -369,6 +379,8 @@ async function aiChat(request, env) {
   // The model the user picked (or Auto picked for them) in the app.
   const wantedKey = MODEL_ROUTES[String(body.model || "")] ? String(body.model) : "";
   const wanted = wantedKey ? MODEL_ROUTES[wantedKey] : null;
+  delete body.plugins;  // F57: only the search route searches the web (it adds the plugin itself)
+  if (kind === "search") delete body.tools;
   const baseCost = chatCost(kind, body);
   await requireCredits(env, acct, baseCost * (wanted ? wanted.mult : 1));
   delete body.model;
@@ -379,9 +391,10 @@ async function aiChat(request, env) {
   const image = hasImage(body);
   const or = !!env.OPENROUTER_API_KEY;
   const today = day();
-  const [geminiUsed, orScreenUsed, freeUsed, paidUsed] = await Promise.all([
+  const [geminiUsed, orScreenUsed, freeUsed, paidUsed, searchUsed] = await Promise.all([
     usedGlobal(env, today, "ai_gemini"), usedGlobal(env, today, "ai_or_screen"),
     or ? usedGlobal(env, today, "ai_free_model") : 0, or ? usedGlobal(env, today, "ai_free_paid") : 0,
+    kind === "search" ? usedGlobal(env, today, "ai_search") : 0,
   ]);
   let plan = routePlan(env, {
     kind, image, pro, wanted,
@@ -389,6 +402,7 @@ async function aiChat(request, env) {
     orScreenLeft: orScreenUsed < num(env.GLOBAL_DAILY_OR_SCREEN_ASKS, 0),
     freeLeft: freeUsed < num(env.GLOBAL_DAILY_FREE_MODEL_ASKS, 1000),
     paidLeft: paidUsed < num(env.GLOBAL_DAILY_FREE_PAID_ASKS, 7000),
+    searchLeft: searchUsed < num(env.GLOBAL_DAILY_SEARCH_ASKS, 0),
   });
   if (!plan.length) {
     throw new HttpError(503, BUSY_MESSAGE, "busy");
@@ -396,7 +410,8 @@ async function aiChat(request, env) {
 
   const hit = await runPlan(env, plan, body, { kind, image, thinking: screenThinking(env, request, body) });
   const { res, model, via, paid, zdr } = hit;
-  const counter = via === "cf" ? "ai_cf" : via === "gemini" ? "ai_gemini" : zdr ? "ai_or_screen" : paid ? "ai_free_paid" : "ai_free_model";
+  const counter = via === "cf" ? "ai_cf" : via === "gemini" ? "ai_gemini" : hit.web ? "ai_search"
+    : zdr ? "ai_or_screen" : paid ? "ai_free_paid" : "ai_free_model";
   const usedKey = routeKey(model);
   const cost = Math.round(baseCost * (MODEL_ROUTES[usedKey]?.mult || 1) * 10) / 10;
   env.ctx?.waitUntil(Promise.all([
@@ -404,6 +419,7 @@ async function aiChat(request, env) {
     spendCredits(env, acct, cost),
     bump(env, "_service", day(), via === "gemini" || zdr ? counter : (pro ? "ai_pro_" + via : counter), 1),
   ]));
+  if (hit.web) res.headers.set("x-oculiz-search", "web");
   res.headers.set("cache-control", "no-store");
   res.headers.set("x-oculiz-model", model);
   res.headers.set("x-oculiz-model-key", usedKey);
@@ -417,10 +433,10 @@ async function aiChat(request, env) {
  * retryable statuses move on). Nothing left: 503 busy, or daily_limit when
  * every try was a used-up allowance. */
 async function runPlan(env, plan, body, { kind, image, thinking = "" }) {
-  const routed = image || SCREEN_KINDS.includes(kind) || kind === "query" || kind === "files" || kind === "job";
+  const routed = image || SCREEN_KINDS.includes(kind) || ["query", "files", "job", "search"].includes(kind);
   let last = "";
   const tried = [];
-  for (const { model, via, paid, zdr } of plan) {
+  for (const { model, via, paid, zdr, web } of plan) {
     let res;
     if (via === "or" && (image || SCREEN_KINDS.includes(kind)) && isFreeModel(model)) {
       tried.push(`${model}=free_refused`);  // F46: OpenRouter's free models never see a screen
@@ -438,7 +454,8 @@ async function runPlan(env, plan, body, { kind, image, thinking = "" }) {
     } else {
       let r;
       try {
-        r = via === "gemini" ? await callGemini(env, model, body, thinking) : await callModel(env, model, body, zdr);
+        r = via === "gemini" ? await callGemini(env, model, body, thinking)
+          : await callModel(env, model, web ? { ...body, plugins: [{ id: "web", max_results: 6 }] } : body, zdr);
       } catch (e) {
         last = String(e && e.message || e).slice(0, 80);
         tried.push(`${routeKey(model)}=network`);
@@ -455,7 +472,7 @@ async function runPlan(env, plan, body, { kind, image, thinking = "" }) {
       }
       res = new Response(r.body, { status: 200, headers: { "content-type": r.headers.get("content-type") || "application/json" } });
     }
-    return { res, model, via, paid, zdr: !!zdr };
+    return { res, model, via, paid, zdr: !!zdr, web: !!web };
   }
   console.log("aiChat: every model failed:", tried.join(" | "), last);
   if (tried.length && tried.every((t) => /4006|daily free/i.test(t))) {
@@ -720,7 +737,7 @@ const PLAN_CREDITS = {
   pro: { period: "month", key: "PRO_MONTHLY_CREDITS", dflt: 2000, capKey: "PRO_DAILY_CAP", capDflt: 300 },
   max: { period: "month", key: "MAX_MONTHLY_CREDITS", dflt: 7000, capKey: "MAX_DAILY_CAP", capDflt: 800 },
 };
-const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, files: 1, job: 1, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
+const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, files: 1, job: 1, search: 3, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
 
 function planOf(acct) {
   return PLAN_CREDITS[acct.plan] ? acct.plan : "free";
@@ -761,7 +778,7 @@ async function requireCredits(env, acct, cost) {
   };
   if (s.credits_left < cost) {
     throw new HttpError(429, s.period === "day"
-      ? `You've used today's ${s.credits_limit} free Oculiz credits. They refill ${when(s.resets_at)}. Go Pro for much more, or use your own AI in Settings → Connect AI.`
+      ? `You've used today's ${s.credits_limit} free Oculiz credits. They refill ${when(s.resets_at)}. Go Pro for much more.`
       : `You've used this month's ${s.credits_limit} Oculiz credits. They refill ${when(s.resets_at)}, or add a credit pack.`,
     "credit_limit");
   }

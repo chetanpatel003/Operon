@@ -190,14 +190,13 @@ def check_allowance(identity: Identity, kind: str) -> None:
     weight = WEIGHTS.get(kind, 1.0)
     if used["asks"] + weight > FREE_DAILY_ASKS + 1e-9:
         raise AIError(
-            f"You've used today's {int(FREE_DAILY_ASKS)} free Oculiz AI asks. They come back at midnight UTC — "
-            "or connect your own AI (ChatGPT, Claude, Gemini…) in Settings → Connect AI.",
+            f"You've used today's {int(FREE_DAILY_ASKS)} free Oculiz AI asks. They come back at midnight UTC.",
             429, "quota_exceeded")
     if used["cost_usd"] >= FREE_DAILY_USD_CAP:
         raise AIError("You've reached today's free Oculiz AI limit. It resets at midnight UTC.", 429, "quota_exceeded")
     if global_free_spend_today() >= FREE_GLOBAL_DAILY_USD:
-        raise AIError("Oculiz AI's free tier is resting for the rest of today. Connect your own AI in "
-                      "Settings → Connect AI to keep going.", 503, "free_tier_paused")
+        raise AIError("Oculiz AI's free tier is resting for the rest of today. It's back at midnight UTC.",
+                      503, "free_tier_paused")
 
 
 def record(identity: Identity, kind: str, model: str, tokens_in: int, tokens_out: int, cost: float) -> None:
