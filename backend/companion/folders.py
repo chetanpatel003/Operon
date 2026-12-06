@@ -74,6 +74,46 @@ class Verdict:
     path: str = ""        # the normalised path
 
 
+# Windows' own answer to "where is the Desktop": OneDrive often moves Desktop, Documents and
+# Pictures out of the profile (C:\Users\me\OneDrive\Desktop), so ~/Desktop may not exist.
+_WIN_KNOWN = {
+    "desktop": "{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}", "documents": "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}",
+    "downloads": "{374DE290-123F-4565-9164-39C4925E467B}", "pictures": "{33E28130-4E1E-4676-835A-98395C3BC3BB}",
+    "music": "{4BD8D571-6D19-48D3-BE97-422220080E43}", "movies": "{18989B1D-99B5-455B-841C-AB7C74E4DDFC}",
+}
+
+
+def known_folder(name: str) -> str:
+    """A named user folder ("Desktop", "Downloads"...) where this computer really keeps it: on
+    Windows asked of the shell (follows OneDrive), elsewhere ~/Name. "" for any other name."""
+    key = (name or "").strip().lower()
+    if key == "download":
+        key = "downloads"
+    if key not in _WIN_KNOWN:
+        return ""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            g =(ctypes.c_ubyte * 16)()
+            import uuid
+
+            g[:] = uuid.UUID(_WIN_KNOWN[key]).bytes_le
+            out = ctypes.c_wchar_p()
+            fn = ctypes.windll.shell32.SHGetKnownFolderPath
+            fn.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_wchar_p)]
+            if fn(ctypes.byref(g), 0, None, ctypes.byref(out)) == 0 and out.value:
+                path = out.value
+                ctypes.windll.ole32.CoTaskMemFree(out)
+                return path
+        except Exception:
+            pass
+        if key == "movies":
+            return str(Path.home() / "Videos")
+    return str(Path.home() / key.capitalize())
+
+
 def normalise(p: str | os.PathLike) -> Path:
     """~ expanded, made absolute, .. and symlinks resolved (the real location)."""
     return Path(os.path.realpath(os.path.expanduser(os.fspath(p))))
