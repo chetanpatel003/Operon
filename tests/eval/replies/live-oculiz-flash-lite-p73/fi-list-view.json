@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the View menu\", \"Click as List\"])\nstep(1, 2)\nsay(\"Click the View menu at the top of the screen.\")\nsay(\"This opens the options for how your files are displayed.\")\ntarget(#@0, \"View\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "View",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Switch to list view\")\nstep(2, 2)\nsay(\"Done, this window is now in list view.\")\ndone()\nnext([\"Switch to column view\", \"Switch to icon view\"])",
+   "refs": []
+  }
+ ]
+}

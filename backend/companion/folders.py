@@ -215,6 +215,17 @@ def allow(folder: str | os.PathLike, *, always: bool, task_id: str = "") -> bool
     return True
 
 
+def disallow(folder: str | os.PathLike) -> bool:
+    """Take a folder off the always-approved list (removing the grant that added it)."""
+    from .. import settings
+
+    f, cur = str(normalise(folder)), saved()
+    if f not in cur:
+        return False
+    settings.save_raw({SETTING: [x for x in cur if x != f]})
+    return True
+
+
 def forget_task(task_id: str) -> None:
     _ONCE.pop(task_id, None)
 

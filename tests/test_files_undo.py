@@ -40,15 +40,15 @@ def tidy(tmp_path, monkeypatch, extra_reply: str = ""):
     reply = "\n".join([
         "```bash", "mkdir Documents", "mv IMG_*.jpg Images/", "mv a.pdf Documents/", "rm setup.dmg",
         'mv "Screenshot 1.png" "2026-12-06 Screenshot.png"', "cp Documents/a.pdf Backup/", extra_reply, "```"])
-    # The plan card, then the copy: a tidy doesn't ask for copies, so it asks on its own (phase 7.2).
-    cards = Cards(monkeypatch, answers=["confirm", "confirm"])
+    # One plan card: the copy isn't in a tidy's scope, but it stays in the folder, so it's on the card.
+    cards = Cards(monkeypatch, answers=["confirm"])
     r = replay.run(None, f"tidy up and organise the files in {root}", [reply])
     return root, spec, replay, cards, r
 
 
 def test_undo_after_a_tidy_puts_every_file_back(tmp_path, monkeypatch):
     root, spec, replay, cards, r = tidy(tmp_path, monkeypatch)
-    assert r.trace["profile"] == "files" and len(cards.shown) == 2
+    assert r.trace["profile"] == "files" and len(cards.shown) == 1
     after = tree_of(root)
     assert after["Images/IMG_03 (2).jpg"] == "img3" and after["notes.txt"] == "old notes"
     assert after["Backup/a.pdf"] == "pdf"  # copy made its folder

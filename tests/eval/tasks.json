@@ -1,5 +1,5 @@
 {
- "_about": "Guide eval tasks (phase 6). Each: the user's words, the fixture (recorded screen), every real route to the goal (`routes`: each a list of steps, a step's control any of its `expect`; docs/guide-eval.md has the rule), the effects a click on it has on the world (tests/eval/world.py), a value the user types for a typing step, and the final state. `do_it`: the simulated user presses Do it for me on every step instead of clicking. `optional`: steps the task allows but doesn't need, \"before\" the route's first step or \"after\" its last (never a wrong target; their effects apply). Screens after the first are the recording with the effects applied.",
+ "_about": "Guide eval tasks (phase 6). Each: the user's words, the fixture (recorded screen), every real route to the goal (`routes`: each a list of steps, a step's control any of its `expect`; docs/guide-eval.md has the rule), the effects a click on it has on the world (tests/eval/world.py), a value the user types for a typing step, and the final state. `do_it`: the simulated user presses Do it for me on every step instead of clicking. `optional`: steps the task allows but doesn't need, \"before\" the route's first step, \"after\" its last, or \"anywhere\" before its last (never a wrong target; their effects apply). Screens after the first are the recording with the effects applied.",
  "tasks": [
   {
    "id": "ss-dark",
@@ -440,34 +440,34 @@
     }
    ],
    "optional": [
-   {
-    "expect": [
-     {
-      "name": "Submit",
-      "kind": "button"
-     }
-    ],
-    "when": "after",
-    "effects": [
-     {
-      "op": "add",
-      "under": "Oculiz test form",
-      "controls": [
-       {
-        "kind": "text",
-        "name": "Thanks, you're signed up.",
-        "rect": [
-         40,
-         317,
-         436,
-         35
-        ]
-       }
-      ]
-     }
-    ]
-   }
-  ],
+    {
+     "expect": [
+      {
+       "name": "Submit",
+       "kind": "button"
+      }
+     ],
+     "when": "after",
+     "effects": [
+      {
+       "op": "add",
+       "under": "Oculiz test form",
+       "controls": [
+        {
+         "kind": "text",
+         "name": "Thanks, you're signed up.",
+         "rect": [
+          40,
+          317,
+          436,
+          35
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
    "routes": [
     {
      "name": "main",
@@ -502,70 +502,101 @@
     }
    ],
    "optional": [
-   {
-    "expect": [
-     {
-      "name": "Full name",
-      "kind": "edit"
-     }
-    ],
-    "type": "Sam Demo",
-    "when": "before",
-    "effects": [
-     {
-      "op": "focus",
-      "name": "Full name"
-     },
-     {
-      "op": "value",
-      "name": "Full name",
-      "value": "Sam Demo"
-     }
-    ]
-   },
-   {
-    "expect": [
-     {
-      "name": "Email",
-      "kind": "edit"
-     }
-    ],
-    "type": "sam@example.com",
-    "when": "before",
-    "effects": [
-     {
-      "op": "focus",
-      "name": "Email"
-     },
-     {
-      "op": "value",
-      "name": "Email",
-      "value": "sam@example.com"
-     }
-    ]
-   },
-   {
-    "expect": [
-     {
-      "name": "Phone",
-      "kind": "edit"
-     }
-    ],
-    "type": "555 0100",
-    "when": "before",
-    "effects": [
-     {
-      "op": "focus",
-      "name": "Phone"
-     },
-     {
-      "op": "value",
-      "name": "Phone",
-      "value": "555 0100"
-     }
-    ]
-   }
-  ],
+    {
+     "expect": [
+      {
+       "name": "Full name",
+       "kind": "edit"
+      }
+     ],
+     "type": "Sam Demo",
+     "when": "before",
+     "effects": [
+      {
+       "op": "focus",
+       "name": "Full name"
+      },
+      {
+       "op": "value",
+       "name": "Full name",
+       "value": "Sam Demo"
+      }
+     ]
+    },
+    {
+     "expect": [
+      {
+       "name": "Email",
+       "kind": "edit"
+      }
+     ],
+     "type": "sam@example.com",
+     "when": "before",
+     "effects": [
+      {
+       "op": "focus",
+       "name": "Email"
+      },
+      {
+       "op": "value",
+       "name": "Email",
+       "value": "sam@example.com"
+      }
+     ]
+    },
+    {
+     "expect": [
+      {
+       "name": "Phone",
+       "kind": "edit"
+      }
+     ],
+     "type": "555 0100",
+     "when": "before",
+     "effects": [
+      {
+       "op": "focus",
+       "name": "Phone"
+      },
+      {
+       "op": "value",
+       "name": "Phone",
+       "value": "555 0100"
+      }
+     ]
+    },
+    {
+     "expect": [
+      {
+       "name": "T-shirt size",
+       "kind": "combobox"
+      }
+     ],
+     "when": "before",
+     "effects": [
+      {
+       "op": "focus",
+       "name": "T-shirt size"
+      }
+     ]
+    },
+    {
+     "expect": [
+      {
+       "name": "Send me updates",
+       "kind": "checkbox"
+      }
+     ],
+     "when": "before",
+     "effects": [
+      {
+       "op": "check",
+       "name": "Send me updates",
+       "on": true
+      }
+     ]
+    }
+   ],
    "routes": [
     {
      "name": "main",
@@ -1118,6 +1149,23 @@
          "name": "Search field"
         }
        ]
+      }
+     ]
+    }
+   ],
+   "optional": [
+    {
+     "expect": [
+      {
+       "name": "Search field",
+       "kind": "edit"
+      }
+     ],
+     "when": "after",
+     "effects": [
+      {
+       "op": "focus",
+       "name": "Search field"
       }
      ]
     }
@@ -2276,6 +2324,55 @@
       }
      ]
     }
+   ],
+   "optional": [
+    {
+     "expect": [
+      {
+       "name": "Where:",
+       "kind": "combobox"
+      }
+     ],
+     "when": "anywhere",
+     "effects": [
+      {
+       "op": "menu",
+       "under": "Where:",
+       "items": [
+        "Desktop",
+        "Documents",
+        "Downloads",
+        "iCloud Drive"
+       ]
+      }
+     ]
+    },
+    {
+     "expect": [
+      {
+       "name": "Desktop",
+       "kind": "menuitem"
+      },
+      {
+       "name": "Documents",
+       "kind": "menuitem"
+      },
+      {
+       "name": "Downloads",
+       "kind": "menuitem"
+      },
+      {
+       "name": "iCloud Drive",
+       "kind": "menuitem"
+      }
+     ],
+     "when": "anywhere",
+     "effects": [
+      {
+       "op": "close_menu"
+      }
+     ]
+    }
    ]
   },
   {
@@ -2455,6 +2552,38 @@
          "title": "Save"
         }
        ]
+      }
+     ]
+    }
+   ],
+   "optional": [
+    {
+     "expect": [
+      {
+       "name": "",
+       "kind": "edit",
+       "rect": [
+        347,
+        297,
+        237,
+        24
+       ]
+      }
+     ],
+     "type": "Notes",
+     "when": "anywhere",
+     "effects": [
+      {
+       "op": "value",
+       "name": "",
+       "kind": "edit",
+       "rect": [
+        347,
+        297,
+        237,
+        24
+       ],
+       "value": "Notes"
       }
      ]
     }

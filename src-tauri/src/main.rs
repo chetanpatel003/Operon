@@ -23,6 +23,7 @@ mod companion;
 mod companion;
 
 mod shell_socket;
+mod nav_guard; // F75: each window shows only its own page
 mod capabilities_check; // T7: tests only
 
 use std::io::Write;
@@ -1084,6 +1085,7 @@ fn main() {
             let start_hidden = std::env::args().any(|a| a == "--background");
             let dark = starts_dark();
             let main_window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(main_url.parse().unwrap()))
+                .on_navigation(nav_guard::handler("main".into()))
                 .initialization_script(&token_script())
                 .title("Oculiz")
                 .inner_size(NORMAL_SIZE.0, NORMAL_SIZE.1)
@@ -1116,6 +1118,7 @@ fn main() {
             // occupies — not spanning past it into space the app underneath
             // still needs to be clickable.
             WebviewWindowBuilder::new(app, "overlay", WebviewUrl::External(overlay_url.parse().unwrap()))
+                .on_navigation(nav_guard::handler("overlay".into()))
                 .initialization_script(&token_script())
                 .title("Oculiz Overlay")
                 .decorations(false)
@@ -1150,6 +1153,7 @@ fn main() {
             // panel's own rounded card / the collapsed glowing-logo state).
             let quickpanel_url = format!("{}/quickpanel.html?_={}", BACKEND_URL, nonce);
             WebviewWindowBuilder::new(app, "quickpanel", WebviewUrl::External(quickpanel_url.parse().unwrap()))
+                .on_navigation(nav_guard::handler("quickpanel".into()))
                 .initialization_script(&token_script())
                 .title("Oculiz Quick Panel")
                 .decorations(false)

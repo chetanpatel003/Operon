@@ -94,6 +94,36 @@
       return { el, confirmButton: first, setHint(text) { hint.textContent = String(text || ""); } };
     }
 
+    if (ev && ev.always) {
+      // Phase 7.2 (h): Allow once / Always allow in <folder> (or <setting>) / Cancel. Only this
+      // button makes a grant: voice and typed answers are yes or no.
+      const row3 = doc.createElement("div");
+      row3.className = "cc-actions cc-actions-3";
+      const once = doc.createElement("button");
+      once.type = "button";
+      once.className = "cc-confirm";
+      once.textContent = "Allow once";
+      const always = doc.createElement("button");
+      always.type = "button";
+      always.className = "cc-always";
+      always.textContent = String(ev.always).slice(0, 48);
+      const no = doc.createElement("button");
+      no.type = "button";
+      no.className = "cc-cancel";
+      no.textContent = "Cancel";
+      once.addEventListener("click", (e) => { if (e && e.stopPropagation) e.stopPropagation(); on.confirm(); });
+      always.addEventListener("click", (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
+        if (on.answer) on.answer("always_allow");
+      });
+      no.addEventListener("click", (e) => { if (e && e.stopPropagation) e.stopPropagation(); on.cancel(); });
+      row3.appendChild(once);
+      row3.appendChild(always);
+      row3.appendChild(no);
+      el.appendChild(row3);
+      return { el, confirmButton: once, setHint(text) { hint.textContent = String(text || ""); } };
+    }
+
     const row = doc.createElement("div");
     row.className = "cc-actions";
     const cancel = doc.createElement("button");

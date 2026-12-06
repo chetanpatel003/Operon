@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the File menu\", \"Select New Folder\"])\nstep(1, 2)\nsay(\"Click the File menu at the top left to see your folder options.\")\nsay(\"This opens the menu where new folders are created.\")\ntarget(#@0, \"File\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "File",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"New folder\")\nstep(2, 2)\nsay(\"Type your new folder name and press Return.\")\ncopy(\"untitled folder\")\ntarget(522, 261, 104, 17, \"folder name\") then wait_for_user(\"Type a name for the folder and press Return\")\ndone()",
+   "refs": []
+  }
+ ]
+}

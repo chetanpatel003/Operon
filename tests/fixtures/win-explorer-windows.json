@@ -1,0 +1,20 @@
+{
+  "about": "HAND-WRITTEN fixture (not recorded on a PC): what Shell.Application.Windows() and EnumWindows give, shaped as win_explorer.read_windows() and z_order() return them. F54. The Windows tester checks the real thing (docs/windows-demo-tasks.md).",
+  "hand_written": true,
+  "cases": [
+    {"id": "foreground", "windows": [{"hwnd": 101, "path": "C:\\Users\\demo\\Downloads"}, {"hwnd": 202, "path": "C:\\Users\\demo\\Documents"}],
+     "z_order": [202, 101, 303], "foreground": 101, "want": "C:\\Users\\demo\\Downloads"},
+    {"id": "topmost_when_another_app_is_in_front", "windows": [{"hwnd": 101, "path": "C:\\Users\\demo\\Downloads"}, {"hwnd": 202, "path": "C:\\Users\\demo\\Documents"}],
+     "z_order": [303, 202, 101], "foreground": 303, "want": "C:\\Users\\demo\\Documents"},
+    {"id": "this_pc_is_virtual", "windows": [{"hwnd": 101, "path": "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"}],
+     "z_order": [101], "foreground": 101, "want": null},
+    {"id": "unc_share", "windows": [{"hwnd": 101, "path": "\\\\nas\\photos\\2026 Trip"}],
+     "z_order": [101], "foreground": 101, "want": "\\\\nas\\photos\\2026 Trip"},
+    {"id": "tabs_on_different_folders", "windows": [{"hwnd": 101, "path": "C:\\Users\\demo\\Downloads"}, {"hwnd": 101, "path": "C:\\Users\\demo\\Desktop"}],
+     "z_order": [101], "foreground": 101, "want": null},
+    {"id": "tabs_on_the_same_folder", "windows": [{"hwnd": 101, "path": "C:\\Users\\demo\\Desktop"}, {"hwnd": 101, "path": "C:\\Users\\demo\\Desktop"}],
+     "z_order": [101], "foreground": 101, "want": "C:\\Users\\demo\\Desktop"},
+    {"id": "no_explorer", "windows": [], "z_order": [303], "foreground": 303, "want": null},
+    {"id": "trailing_slash", "windows": [{"hwnd": 101, "path": "D:\\Work\\Old Stuff\\"}], "z_order": [101], "foreground": 101, "want": "D:\\Work\\Old Stuff"}
+  ]
+}

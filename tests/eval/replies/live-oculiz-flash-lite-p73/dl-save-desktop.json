@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Type a file name\", \"Choose Desktop from the Where menu\", \"Click Save\"])\nstep(1, 3)\nsay(\"Type your file name in the top box.\")\nsay(\"This names your document so you can find it later.\")\ntarget(#@0, \"File name\") then wait_for_user(\"Type a name for your document in the top box\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

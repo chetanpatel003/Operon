@@ -877,7 +877,8 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
 - Step c: `router_rules.FILES` (rule `words:files`, before capture) with
   `intent.files_request` / `intent.files_folder`; `session._files_folder`
   (a named folder, a path, or `platform.front_folder()`: Finder's front
-  window's AXDocument on macOS, None on Windows until F54) and
+  window's AXDocument on macOS; on Windows, F54, `win_explorer.py`: Shell.Application's
+  windows, the foreground or topmost Explorer window's folder, read only) and
   `scope.files_rules` set the task's folder and scope before
   `scope.begin`. `gate.FileText` carries text Files read this turn to the
   gate (`act.check`), so a traced change's note names the file.
@@ -896,3 +897,10 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
   folder, a NoPlatform whose `front_folder` is the task's, a simulated
   user on `CONFIRMS.open`, reference or pinned Oculiz AI replies) and
   `tests/eval/files_tasks.json`; `tests/test_files_eval.py` runs replay.
+  Phase 7.2 (j): 26 tasks, each run per dialect (`files_loop.dialect_of`
+  pinned), scored by `outcome()` rules (tidy, group, by_month, names,
+  renamed_with, names_with_dates, stays_inside) or expected changes; a
+  FakeRunner is installed for every task. Routing gained sizes, duplicates,
+  "make a … folder", "add … to the names" and a named folder's subfolder
+  ("in Pictures/Goa", `intent.files_folder`); scope gained `make`
+  (`gate.FILE_SCOPE` make_folder → make; tidy and move include it).

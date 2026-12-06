@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Turn on alternating row colours\")\nplan([\"Click the Table tab in the Format sidebar\", \"Check the Alternating Row Colour box\"])\nstep(1, 2)\nsay(\"Click the Table tab on the right sidebar to see table formatting options.\")\nsay(\"This ensures you are looking at table-wide settings.\")\ntarget(#@0, \"Table\")",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Table",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Alternating Row Colours\")\nstep(2, 2)\nsay(\"Alternating row colours are now turned on.\")\ndone()\nnext([\"Change row colour\", \"Format table borders\", \"Add header row\"])",
+   "refs": []
+  }
+ ]
+}

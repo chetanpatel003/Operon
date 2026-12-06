@@ -72,6 +72,7 @@ READS: dict[str, str] = {
     "/api/companion/focus": "/api/companion/focus",
     "/api/companion/mics": "/api/companion/mics",
     "/api/companion/config": "/api/companion/config",
+    "/api/companion/grants": "/api/companion/grants",
 }
 
 EXEMPT: dict[str, str] = {

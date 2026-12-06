@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Type the document name in the save field\", \"Click the Save button\"])\nstep(1, 2)\nsay(\"Type the name Notes in the file name field at the top of the save sheet.\")\nwait_for_user(\"Type Notes\")\ntarget(#@0, \"file name\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Save document as Notes\")\nstep(2, 2)\nsay(\"Click the Save button.\")\ntarget(450, 360, 50, 30, \"Save\")\ndone()",
+   "refs": []
+  }
+ ]
+}

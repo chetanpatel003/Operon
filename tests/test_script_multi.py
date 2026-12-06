@@ -44,7 +44,10 @@ def test_the_eval_runs_wrote_such_lines():
 def test_each_real_line_draws_its_target_and_waits(line):
     cmds = _parse(re.sub(r"#@\d+", "#12", line))
     assert [c.cmd for c in cmds] == ["target", "wait_for_user"], line
-    assert cmds[0].args.get("control") == 12
+    if re.search(r"#@?\d+", line):  # a control by number: drawn on that control
+        assert cmds[0].args.get("control") == 12
+    else:  # by coordinates (live p73): drawn at those points
+        assert {"x", "y", "w", "h"} <= set(cmds[0].args), line
 
 
 @pytest.mark.parametrize("line,want", [

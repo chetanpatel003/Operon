@@ -986,6 +986,50 @@ async function loadPolicies() {
   box.appendChild(f);
 }
 
+// Phase 7.2 (h): Settings → Permissions: what "Always allow" lets the companion do, each with Remove.
+async function loadGrants() {
+  const box = document.getElementById("cmpGrants");
+  if (!box) return;
+  let d;
+  try { d = await (await fetch("/api/companion/grants")).json(); } catch (e) { return; }
+  box.textContent = "";
+  const h = document.createElement("h4");
+  h.textContent = "Permissions";
+  box.appendChild(h);
+  const grants = d.grants || [];
+  if (!grants.length) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "Nothing is always allowed. Files and settings ask each time.";
+    box.appendChild(p);
+    return;
+  }
+  for (const g of grants) {
+    const row = document.createElement("p");
+    row.className = "muted cmp-grant";
+    row.appendChild(document.createTextNode(String(g.what || g.kind) + " "));
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "btn-link";
+    rm.textContent = "Remove";
+    rm.addEventListener("click", async () => {
+      rm.disabled = true;
+      await fetch("/api/companion/grants/remove", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: g.kind, folder: g.folder || "" }),
+      }).catch(() => {});
+      loadGrants();
+    });
+    row.appendChild(rm);
+    box.appendChild(row);
+  }
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = "Even when allowed, Oculiz still asks before anything it can't undo, anything outside the "
+    + "folder, or more than " + (d.files_max || 50) + " files at once.";
+  box.appendChild(note);
+}
+
 // F51: v1 builds offer Oculiz AI only: no "Connect AI" (own keys) in Settings.
 let ownKeys = false;
 async function loadEdition() {
@@ -2275,6 +2319,7 @@ function renderSettings() {
 
   // Phase 7: what each companion profile sends (Files: names, sizes, dates; text only when needed).
   loadPolicies();
+  loadGrants();
 
   // Connect AI: the searchable provider picker, model choice, key check and
   // connected list live in connect.js.

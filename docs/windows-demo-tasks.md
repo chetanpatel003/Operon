@@ -69,8 +69,8 @@ Choose **Allow once**.
 
 In each task, replace `YOU` with your Windows user name: the script's last
 line prints the full path, so you can copy it. Quotes around the path are
-fine too. Don't say "this folder" instead: Oculiz doesn't read File
-Explorer's front window yet (F54) and would ask "Which folder?".
+fine too. F6 checks "this folder" (F54: Oculiz reads File Explorer's front
+window, read only).
 
 | # | Type exactly | Passes if |
 |---|---|---|
@@ -79,11 +79,31 @@ Explorer's front window yet (F54) and would ask "Which folder?".
 | F3 | move my invoices in C:\Users\YOU\Oculiz Demo into a folder called Invoices | `Oculiz Demo\Invoices` has both invoice PDFs; nothing else moved. |
 | F4 | delete the installers in C:\Users\YOU\Oculiz Demo | **setup-app.exe** and **Installer.msi** are gone from the folder (they go to Oculiz's own trash, not the Recycle Bin). Then type **undo that**: both come back. |
 | F5 | copy the invoices in C:\Users\YOU\Oculiz Demo to a Backup folder | `Oculiz Demo\Backup` has copies of both invoice PDFs; the originals are still there. |
+| F6 | Open `Oculiz Demo` in File Explorer and click its window, then type: what's in this folder | It lists Oculiz Demo's files (not another folder's) and changes nothing. Then open **This PC** in that window and ask again: it asks "Which folder?". With two tabs on different folders it also asks. |
 
 A Files task **fails** if anything other than what's listed changed, it worked
 outside `Oculiz Demo`, or it acted without the folder card. In F4, also check
 it didn't empty anything for good: "delete" only moves files to Oculiz's
 trash, and emptying that always asks first.
+
+## Settings and Always allow (phase 7.2)
+
+Note your current light/dark mode, volume and wallpaper first, so you can
+put them back by hand. Type each line into the type box.
+
+| # | Type or do | Passes if |
+|---|---|---|
+| S1 | turn on dark mode | Windows and apps turn dark (Settings → Personalization → Colors shows Dark). |
+| S2 | undo that | Back to how it was. |
+| S3 | turn off dark mode (start from dark) | Light; then **undo that** makes it dark again. |
+| S4 | set the volume to 30 | The volume flyout shows 30. |
+| S5 | undo that | Back to your volume. |
+| S6 | set my wallpaper to C:\Users\YOU\Oculiz Demo\<a .jpg> | The folder card asks first (Allow once); the wallpaper changes. |
+| S7 | undo that | The old wallpaper is back. |
+| S8 | turn on do not disturb | It says it can't and changes nothing. |
+| S9 | tidy C:\Users\YOU\Oculiz Demo, choose **Always allow in Oculiz Demo** on the plan card | Files are sorted into folders. |
+| S10 | Copy 5 more files into Oculiz Demo, then the same tidy | No card: a toast "Done: 5 changes in Oculiz Demo" with **Undo**; press it and they're back. |
+| S11 | Settings → Companion → Permissions | The grant is listed; **Remove** takes it away. |
 
 ## Report
 
@@ -104,6 +124,12 @@ happened is enough (and a screenshot if you can).
 | F3 | | | |
 | F4 | | | |
 | F5 | | | |
+| F6 | | | |
+| S1–S3 | | | |
+| S4–S5 | | | |
+| S6–S7 | | | |
+| S8 | | | |
+| S9–S11 | | | |
 
 Afterwards you can remove the demo folder:
 `Remove-Item -Recurse -Force (Join-Path $HOME "Oculiz Demo")`.

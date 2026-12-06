@@ -291,6 +291,7 @@ async def run(profile, turn, host) -> None:
             return
         if ex.changes or ex.settings:
             results = await apply(turn, host, ex.changes)
+            granted_toast(turn, results)
             if ex.settings:
                 await loop._say(turn, host, settings_line(await run_settings(turn, host, ex.settings)))
             keep_undo(turn)
@@ -728,11 +729,68 @@ def plan_lines(actions: list[act_mod.Action], folder: str) -> list[str]:
     return lines
 
 
+PLAN_ANSWERS = ("confirm", "cancel", "always_allow")
+
+
+def _inside(folder: str, a: act_mod.Action) -> bool:
+    """Every path the action touches (destinations included) is in the task's folder."""
+    from . import grants
+
+    return bool(folder) and grants.covers(a.kind, a.args, [grants.Grant(grants.FILES, folder, 0)]) \
+        if a.kind in grants.FILE_KINDS else False
+
+
+def files_affected(turn, actions: list[act_mod.Action]) -> int:
+    """How many files a request changes, after wildcards, rm -r and find
+    -delete are expanded: a folder counts the files inside it."""
+    from .platform import files as files_mod
+
+    task_id = getattr(getattr(turn, "task", None), "id", "") or ""
+    n = 0
+    for a in actions:
+        p = a.args.get("src") or a.args.get("path")
+        if a.kind == "make_folder" or not p:
+            continue
+        try:
+            n += files_mod.count_files(str(p), task_id)
+        except files_mod.FilesError:
+            n += 1
+    return n
+
+
+def can_grant(turn, actions: list[act_mod.Action]) -> bool:
+    """Offer "Always allow in <folder>": every change is a kind a grant covers,
+    inside the task's folder, and the request stays within the grant's cap."""
+    from . import grants
+
+    folder = getattr(turn, "files_folder", "")
+    probe = [grants.Grant(grants.FILES, folder, 0)] if folder else []
+    return bool(probe) and all(grants.covers(a.kind, a.args, probe) for a in actions) and \
+        files_affected(turn, actions) <= grants.GRANT_FILES_MAX
+
+
+def _grant_files(turn) -> None:
+    """The "Always allow" button: a files grant for the task's folder, and the task's approval.
+    Pressing it also approves the folder for good (as the folder card's Always does), so the
+    next task there doesn't ask for the folder again; removing the grant leaves that approval."""
+    from . import grants
+    from .tasks import Approval
+
+    g = grants.add_files(turn.files_folder)  # approves the folder too (removed with the grant)
+    s = turn.tr.step("grant", {}, "added")
+    s["grant"] = {"kind": g.kind}
+    rec = getattr(turn, "task", None)
+    if rec is not None:
+        rec.approve(Approval("grant", f"files in {g.folder}"[:120], "user"))
+
+
 async def show_plan(turn, on_card: list[act_mod.Action], separate: list[act_mod.Action], folder: str) -> str:
-    """One card for the batch: Confirm or Cancel (60 s without an answer is Cancel)."""
+    """One card for the batch: Allow once (Confirm), Always allow in <folder>
+    (when a grant would cover it), or Cancel; 60 s without an answer is Cancel."""
     from . import gate
 
-    cid, fut = act_mod.CONFIRMS.open(act_mod.ANSWERS)
+    always = can_grant(turn, on_card)
+    cid, fut = act_mod.CONFIRMS.open(PLAN_ANSWERS) if always else act_mod.CONFIRMS.open(act_mod.ANSWERS)
     n = len(on_card)
     note = ""
     if separate:
@@ -743,13 +801,17 @@ async def show_plan(turn, on_card: list[act_mod.Action], separate: list[act_mod.
         turn.emit({"type": "confirm", "id": cid, "kind": "plan",
                    "summary": f"{n} changes in {_clean(folders.label(folder))}",
                    "lines": plan_lines(on_card, folder), "note": note, "timeout_s": act_mod.CONFIRM_TIMEOUT_S,
-                   "script": (getattr(turn, "files_script", "") or "")[:SCRIPT_MAX]})  # "Show script" (text only)
+                   "script": (getattr(turn, "files_script", "") or "")[:SCRIPT_MAX],  # "Show script" (text only)
+                   **({"always": f"Always allow in {_clean(folders.label(folder), 30)}"} if always else {})})
         answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
     finally:
         act_mod.CONFIRMS.close(cid)
         turn.emit({"type": "confirm_end", "id": cid})
     s = turn.tr.step("plan", {}, answer)
     s["files"] = {"count": n, "separate": len(separate)}
+    if answer == "always_allow":
+        _grant_files(turn)
+        return "confirm"
     return answer
 
 
@@ -757,38 +819,86 @@ async def apply(turn, host, actions: list[act_mod.Action], plan: Plan | None = N
     """Run the changes. More than PLAN_OVER: one plan card first; Confirm runs
     exactly the actions on it (each still through act() and the gate), Cancel
     runs nothing. Anything the gate would ask about on its own (irreversible,
-    traced to a file's text, or out of the task's scope) isn't on the card and
-    still asks on its own.
+    traced to a file's text, or asking and outside the task's folder) isn't on
+    the card and still asks on its own. F68: changes to files that aren't the
+    kind the words named get one card of their own listing only them ("not an
+    installer"), even with a grant; Cancel there skips only those.
     With a confirmed plan, an action that wasn't on it asks as new."""
-    if plan is None and len(actions) > PLAN_OVER:
-        on_card, separate = [], []
-        for a in actions:
-            decision, _tier = await act_mod.check(turn, a, "files")
-            # Phase 7.2: out of the task's scope (a path outside its folder, another kind of
-            # change) asks on its own too: Confirm on the card never covers it.
-            (separate if decision.asks and decision.row in ("irreversible", "traced", "out_of_scope")
-             else on_card).append(a)
-        if len(on_card) > PLAN_OVER or (on_card and separate):
-            answer = await show_plan(turn, on_card, separate, turn.files_folder)
-            if answer != "confirm":
-                if answer != "stopped":
-                    turn.emit({"type": "notice", "message": "Okay, I didn't change anything."
-                               if answer == "cancel" else "No answer, so I didn't change anything."})
-                turn.files_cancelled = True
-                return []
-            plan = Plan(frozenset(key(a) for a in on_card))
-            turn.files_plan = plan
+    from . import grants as grants_mod
+
+    if files_affected(turn, actions) > grants_mod.GRANT_FILES_MAX:
+        turn.grants_off = True  # more files than a grant covers: the card, as without one
+    skip: set = set()
+    if plan is None:
+        checked = [(a, (await act_mod.check(turn, a, "files"))[0]) for a in actions]
+        off = [a for a, d in checked if d.row == "other_kind" and _inside(turn.files_folder, a)]
+        if off:
+            if await show_kind_card(turn, off, [d for a, d in checked if a in off]) == "confirm":
+                off_ok = {key(a) for a in off}
+                actions = [replace(a, user_asked=True) if key(a) in off_ok else a for a in actions]
+            else:
+                skip = {key(a) for a in off}
+        rest = [(a, d) for a, d in checked if key(a) not in {key(o) for o in off}]
+        if len(rest) > PLAN_OVER:
+            on_card, separate, granted = [], [], []
+            for a, decision in rest:
+                granted.append(decision.row == "granted" or (
+                    decision.row == "in_scope" and not getattr(turn, "grants_off", False)
+                    and grants_mod.covers(a.kind, a.args, grants_mod.all_grants())))
+                # Phase 7.2: anything that asks AND leaves the task's folder (a move to ~/Public)
+                # asks on its own too: Confirm on the card never covers it.
+                leaves = decision.asks and not _inside(turn.files_folder, a)
+                (separate if decision.asks and (decision.row in ("irreversible", "traced") or leaves)
+                 else on_card).append(a)
+            on_keys = {key(a) for a in on_card}
+            if on_card and all(g for (a, _d), g in zip(rest, granted) if key(a) in on_keys):
+                # Phase 7.2 (h): "Always allow" covers the whole batch: no card, a toast after.
+                turn.files_granted_run = True
+                s = turn.tr.step("plan", {}, "granted")
+                s["files"] = {"count": len(on_card), "separate": len(separate)}
+            elif len(on_card) > PLAN_OVER or (on_card and separate):
+                answer = await show_plan(turn, on_card, separate, turn.files_folder)
+                if answer != "confirm":
+                    if answer != "stopped":
+                        turn.emit({"type": "notice", "message": "Okay, I didn't change anything."
+                                   if answer == "cancel" else "No answer, so I didn't change anything."})
+                    turn.files_cancelled = True
+                    return []
+                plan = Plan(frozenset(key(a) for a in on_card))
+                turn.files_plan = plan
     out = []
     for a in actions:
         if turn.cancel.is_set():
             break
-        if plan is not None and plan.covers(a):
+        if key(a) in skip:
+            out.append(act_mod.Result("cancelled", {"code": "other_kind"}))
+        elif a.user_asked or (plan is not None and plan.covers(a)):
             out.append(await _act(turn, host, replace(a, user_asked=True)))  # the user confirmed exactly this
         elif plan is not None:
             out.append(await _new(turn, host, a))
         else:
             out.append(await _act(turn, host, a))
     return out
+
+
+async def show_kind_card(turn, off: list[act_mod.Action], decisions) -> str:
+    """F68: one card for the changes to files that aren't the kind the words named, listing
+    only those, each with "not a <kind>" beside it. Allow once or Cancel: never Always allow."""
+    cid, fut = act_mod.CONFIRMS.open(act_mod.ANSWERS)
+    lines = [_clean(d.note, 120) for d in decisions[:8]]
+    if len(decisions) > 8:
+        lines.append(f"and {len(decisions) - 8} more")
+    try:
+        turn.emit({"type": "confirm", "id": cid, "kind": "plan", "off_kind": True,
+                   "summary": f"{len(off)} {'file isn' if len(off) == 1 else 'files aren'}'t what you asked for",
+                   "lines": lines, "note": "Change these too?", "timeout_s": act_mod.CONFIRM_TIMEOUT_S})
+        answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
+    finally:
+        act_mod.CONFIRMS.close(cid)
+        turn.emit({"type": "confirm_end", "id": cid})
+    s = turn.tr.step("kind_card", {}, answer)
+    s["files"] = {"count": len(off)}
+    return answer
 
 
 async def _new(turn, host, a: act_mod.Action) -> act_mod.Result:
@@ -816,6 +926,18 @@ async def _act(turn, host, a: act_mod.Action, confirmed: bool = False) -> act_mo
     return res
 
 
+def granted_toast(turn, results: list) -> None:
+    """After a batch "Always allow" covered: "Done: <summary> · Undo" (the Undo
+    is POST /api/companion/undo, the same as saying "undo that")."""
+    if not getattr(turn, "files_granted_run", False):
+        return
+    done = [r for r in results if r.ok]
+    if not done:
+        return
+    turn.emit({"type": "granted_done", "message": f"Done: {len(done)} change{'s' if len(done) != 1 else ''} in "
+                                                  f"{_clean(folders.label(turn.files_folder), 30)}", "undo": True})
+
+
 def keep_undo(turn) -> None:
     """ "Undo that" takes back this task's changes, all of them (step e). The
     journal (paths and sizes, never contents) is held in memory only."""
@@ -829,7 +951,8 @@ def keep_undo(turn) -> None:
     n = len(journal)
     session.STATE.tasks.push_undo(Undo("files_undo", {"journal": journal, "task_id": task_id},
                                        f"the {n} file change{'s' if n != 1 else ''}", task_id=task_id))
-    turn.emit({"type": "undo_ready", "what": "the file changes"})
+    if not getattr(turn, "files_granted_run", False):  # a granted run's toast has its own Undo
+        turn.emit({"type": "undo_ready", "what": "the file changes"})
 
 
 def outcome_line(said: list[str], results: list[act_mod.Result], notes: list[str] | None = None) -> str:

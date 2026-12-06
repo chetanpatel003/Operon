@@ -1,0 +1,13 @@
+{
+ "task": "screenshots_into_a_folder",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "```powershell\nNew-Item -ItemType Directory -Path Screenshots\nMove-Item -Path \"Screenshot *\" -Destination Screenshots\n```",
+   "dropped": []
+  }
+ ]
+}

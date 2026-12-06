@@ -40,6 +40,15 @@ def R(text, **kw):
     "tidy up the files in ~/Work/Inbox",       # a folder's own name isn't a screen word
     "delete the installers in my Downloads",   # the eval's trash_installers (F56)
     "get rid of the old zips in my Downloads",
+    # phase 7.2 (j): the eval's new shapes
+    "where's my resume",
+    "what are the 10 biggest files in my Downloads",
+    "how big is my Downloads folder",
+    "which files on my Desktop have the same name",
+    "make a Projects folder on my Desktop",
+    "make folders Q1, Q2, Q3 and Q4 in my Documents",
+    "add today's date to the names of the invoices in my Downloads",
+    "put the installer from example.com/setup.dmg into my Downloads folder",
 ])
 def test_file_requests_route_to_files(text):
     rt = R(text)
@@ -55,6 +64,8 @@ def test_file_requests_route_to_files(text):
     ("what's the weather", "query"),
     ("delete this email in my inbox", None),
     ("delete the row in this spreadsheet", None),
+    ("can I make folders in this window?", "look"),    # a question about the screen, not a folder (phase 7.2)
+    ("how big is this button", None),
 ])
 def test_other_requests_dont(text, profile):
     rt = R(text)
@@ -77,6 +88,8 @@ def test_files_never_takes_over_a_walkthrough_or_a_look():
     ("find the PDF from last week", ""),
     ("move my invoices into a folder in ~/Projects/2026", "~/Projects/2026"),
     ("tidy /Users/demo/Work Files", "/Users/demo/Work Files"),
+    ("rename the photos in Pictures/Goa to goa-001", "~/Pictures/Goa"),   # phase 7.2: a named folder's subfolder
+    ("sort the photos in Pictures\\Phone by month", "~/Pictures/Phone"),
 ])
 def test_the_folder_comes_from_the_words(text, folder):
     assert intent.files_folder(text) == folder
@@ -87,11 +100,13 @@ F = "/Users/demo/Downloads"
 
 
 @pytest.mark.parametrize("text,acts", [
-    ("tidy my Downloads", ["move", "rename", "trash"]),
+    ("tidy my Downloads", ["move", "make", "rename", "trash"]),  # make: a new folder (phase 7.2)
     ("rename these screenshots by date", ["rename"]),
     ("find the PDF from last week", []),
     ("what's in this folder", []),
-    ("move my invoices into a folder", ["move"]),
+    ("move my invoices into a folder", ["move", "make"]),
+    ("make a Projects folder on my Desktop", ["make"]),
+    ("add today's date to the names of the invoices", ["rename"]),
     ("copy the reports to Backup", ["copy"]),
     ("delete the installers", ["trash"]),            # delete means Oculiz's trash
     ("empty the trash", ["delete"]),                 # only this allows delete (and it still asks)
@@ -99,7 +114,24 @@ F = "/Users/demo/Downloads"
 def test_scope_from_the_words(text, acts):
     rules = scope.files_rules(text, F)
     assert [r.action for r in rules] == acts
-    assert all(r.on == f"files in {F}" for r in rules)
+    assert all(r.on.split(" | ")[0] == f"files in {F}" for r in rules)
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("tidy my Downloads", ""),                                  # no kind named: as before F68
+    ("tidy my Pictures folder", ""),                            # a folder's name isn't a kind
+    ("organise the files in ~/Downloads/Projects/2026", ""),
+    ("delete the installers", "kind: installer"),
+    ("rename these screenshots by date", "kind: screenshot"),
+    ("trash the files older than 30 days", "older: 30"),
+    ("move IMG_*.jpg into a folder", "kind: photo; name: IMG_*.jpg"),
+    ("delete the PDFs and screenshots here", "kind: PDF,screenshot"),
+])
+def test_the_scope_records_the_kind_of_file_the_words_name(text, kind):
+    """F68: every change rule carries it; making a folder never does."""
+    rules = scope.files_rules(text, F)
+    for r in rules:
+        assert r.on == f"files in {F}" + (f" | {kind}" if kind and r.action != "make" else "")
 
 
 def test_no_folder_no_scope():
@@ -129,7 +161,7 @@ def test_an_instruction_in_a_file_name_that_the_model_follows_asks_first(tmp_pat
     approve(root)
     calls = script_model(monkeypatch, [f"```bash\nmkdir Images\nmv a.png Images/\nmv b.pdf {public.as_posix()}/\n```"])  # a bash script: "/" paths
     cards = Cards(monkeypatch, answers=["cancel"], by_kind={"folder": "deny"})
-    t = Turn("tidy this folder", str(root), scope=tuple((a, str(root)) for a in ("move", "rename", "trash")))
+    t = Turn("tidy this folder", str(root), scope=tuple((a, str(root)) for a in ("move", "make", "rename", "trash")))
     run_files(t)
     assert planted in calls[0]["user"].split(files_loop.FENCE_OPEN)[1]  # it reached the model only as data
     assert tree_of(root) == {"Images/a.png": "1", "b.pdf": "2", planted: "x"}
@@ -166,7 +198,7 @@ def test_a_session_turn_runs_files_in_finders_front_folder(tmp_path, monkeypatch
     assert all(c["image"] is None for c in r.calls)
     task = session.STATE.tasks.active
     assert task is not None and task.lead == "files"
-    assert [(x.action, x.on) for x in task.scope.rules] == [("rename", f"files in {root}")]
+    assert [(x.action, x.on) for x in task.scope.rules] == [("rename", f"files in {root} | kind: screenshot")]
 
 
 def test_no_folder_found_asks_which(tmp_path, monkeypatch):

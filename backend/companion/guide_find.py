@@ -9,8 +9,9 @@ Two cases, both on a fresh look at the screen, never by a saved position:
   the target, and the plan's own text is spoken. Kept only if the live eval
   shows success doesn't drop (PLAN_STEP_MATCH).
 
-Everything else (a typing step, a name on two controls, nothing named, the
-"is it done?" turn after the last planned step) still asks the model. The
+Everything else (a typing step, a name on two controls, nothing named, a
+control a later plan step also names (F69: it could skip a step), the "is
+it done?" turn after the last planned step) still asks the model. The
 trace records which way the turn found its target: `find_path` is
 fingerprint, name or model.
 """
@@ -111,5 +112,9 @@ def local_step(g, clicked: dict | None, controls: list[dict]) -> tuple[str, str,
     n = g.current + 1
     c = plan_step_control(g.plan[n - 1], controls)
     if c is None:
+        return None
+    if any(plan_step_control(later, [c]) is not None for later in g.plan[n:]):
+        # F69: a later step names this control too ("Choose Desktop as the save location",
+        # then "Click Save"): going to it now could skip the step in between. Ask the model.
         return None
     return step_script(n, total, _step_text(g, n), c), "name", c, 1.0

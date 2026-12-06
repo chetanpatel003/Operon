@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Open a new tab\")\nplan([\"Click the plus button in the tab bar\"])\nstep(1, 1)\nsay(\"Click the plus button in the top right, or press Command-T.\")\ntarget(#@0, \"New Tab\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "New Tab",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Open a new tab\")\nstep(1, 1)\nsay(\"Done, that opens a new tab.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

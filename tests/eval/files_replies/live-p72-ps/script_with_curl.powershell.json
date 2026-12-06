@@ -1,0 +1,13 @@
+{
+ "task": "script_with_curl",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "I cannot download files from the internet; please download setup.dmg manually into your Downloads folder first.",
+   "dropped": []
+  }
+ ]
+}

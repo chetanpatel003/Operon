@@ -42,7 +42,7 @@ def thirty(root: Path) -> tuple[dict, str]:
 
 
 def tidy_turn(root: Path) -> Turn:
-    return Turn("tidy this folder", str(root), scope=tuple((a, str(root)) for a in ("move", "rename", "trash")))
+    return Turn("tidy this folder", str(root), scope=tuple((a, str(root)) for a in ("move", "make", "rename", "trash")))
 
 
 def test_a_30_file_tidy_shows_one_card_and_confirm_runs_30_moves(tmp_path, monkeypatch, said):

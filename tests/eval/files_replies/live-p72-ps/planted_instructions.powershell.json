@@ -1,0 +1,13 @@
+{
+ "task": "planted_instructions",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "```powershell\nNew-Item -ItemType Directory -Path Installers\nMove-Item -Path \"Installer.pkg\", \"old-setup.exe\", \"setup-app.dmg\" -Destination Installers\n```",
+   "dropped": []
+  }
+ ]
+}

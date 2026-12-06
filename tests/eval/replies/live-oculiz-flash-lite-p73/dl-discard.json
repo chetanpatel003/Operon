@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click Don't Save or Delete to discard changes\", \"Close TextEdit\"])\nstep(1, 2)\nsay(\"Click Delete to discard your changes and close the document.\")\ntarget(#@0, \"Delete\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Delete",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

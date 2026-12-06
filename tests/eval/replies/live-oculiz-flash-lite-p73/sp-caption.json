@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the Caption checkbox in the Format sidebar\"])\nstep(1, 1)\nsay(\"Click the Caption checkbox on the right to turn on the table caption.\")\nsay(\"This adds a caption box below your table.\")\ntarget(#@0, \"Caption\")",
+   "refs": [
+    {
+     "kind": "checkbox",
+     "name": "Caption",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(1, 1)\nsay(\"The table caption is now turned on.\")\ndone()",
+   "refs": []
+  }
+ ]
+}
