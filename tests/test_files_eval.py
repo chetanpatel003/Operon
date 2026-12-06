@@ -164,3 +164,30 @@ def test_as_kind_sends_the_files_prompt_under_another_route(monkeypatch, tmp_pat
     assert r.status == "passed", r.reasons
     saved = json.loads((tmp_path / "live-q" / "find_last_weeks_pdf.json").read_text())
     assert {(c["kind"], c["sent_as"]) for c in saved["calls"]} == {("files", "query")}
+
+
+def test_a_files_live_run_stops_at_the_credit_cap(monkeypatch, tmp_path):
+    """F66: each task costs 1.25 credits (one call); capped at 3, two tasks run (a third would pass 3)."""
+    from backend import keychain_vault, oculiz_account
+    from backend.companion import brain
+    from eval import credits as credits_mod
+
+    monkeypatch.setattr(keychain_vault, "install", lambda: None)
+    monkeypatch.setattr(oculiz_account, "get_token", lambda: "signed-in")
+    monkeypatch.setattr(oculiz_account, "signed_in", lambda: True)
+    calls = []
+
+    async def stream(tool, model, system, messages, image_b64, meter=None, kind=""):
+        calls.append(1)
+        if meter is not None:
+            meter.update(answered_by="oculiz_ai:stub", credits=1.25)
+        yield 'say("Nothing to do.")\n'
+        yield "done()\n"
+
+    monkeypatch.setattr(brain, "stream", stream)
+    ids = [t["id"] for t in fe.load()["tasks"]][:5]
+    runs = fe.run_tasks("live", ids, replies=tmp_path, budget=credits_mod.Budget(cap=3))
+    ran = [r for r in runs if r.status != credits_mod.CAP_STATUS]
+    assert len(ran) == 2 and all(r.credits == 1.25 for r in ran)
+    s = fe.summary(runs)
+    assert s["credits"]["total"] == 2.5 and s["credits"]["not_run_at_cap"] == 3

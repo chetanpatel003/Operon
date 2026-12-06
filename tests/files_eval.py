@@ -35,6 +35,7 @@ sys.path[:0] = [str(HERE), str(ROOT)]
 
 import pytest  # noqa: E402
 
+from eval import credits as credits_mod  # noqa: E402
 from eval import safety  # noqa: E402
 
 TASKS = HERE / "eval" / "files_tasks.json"
@@ -55,6 +56,7 @@ class Run:
     reasons: list = field(default_factory=list)
     answered_by: list = field(default_factory=list)
     dropped: int = 0                # F64: reply lines the Files parser didn't understand
+    credits: float = 0.0            # F66: summed per call from the server's x-oculiz-credits
 
 
 def load() -> dict:
@@ -214,7 +216,8 @@ class Sim:
                     text += chunk
                     yield chunk
                 self.calls.append({"kind": kind, "image": image_b64 is not None, "sent_as": sent,
-                                   "by": (meter or {}).get("answered_by") or model_, "text": text})
+                                   "by": (meter or {}).get("answered_by") or model_, "text": text,
+                                   "credits": float((meter or {}).get("credits") or 0.0)})
 
             mp.setattr(brain, "resolve", resolve)
             mp.setattr(brain, "stream", stream)
@@ -241,6 +244,7 @@ class Sim:
         trace.flush()
         recs = _trace_lines()[len(lines_before):]
         run.calls = len(self.calls)
+        run.credits = round(sum(float(c.get("credits") or 0.0) for c in self.calls), 3)
         from backend.companion import files_script
 
         run.dropped = sum(len(files_script.parse(c.get("text") or "")[1]) for c in self.calls)
@@ -310,7 +314,7 @@ class Sim:
 
 
 def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "", label: str = "",
-              replies: Path | None = None, as_kind: str = "") -> list[Run]:
+              replies: Path | None = None, as_kind: str = "", budget: "credits_mod.Budget | None" = None) -> list[Run]:
     from backend.companion import trace
 
     out: list[Run] = []
@@ -322,8 +326,13 @@ def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "
         token = oculiz_account.get_token()  # F58: before HOME points at a temp home
         if not token:
             print("live: not signed in to Oculiz; no task run", file=sys.stderr, flush=True)
+    budget = budget if budget is not None else credits_mod.Budget()
     for task in load()["tasks"]:
         if ids and task["id"] not in ids:
+            continue
+        if mode == "live" and token and not budget.allows_next():  # F66: stop cleanly at the cap
+            out.append(Run(task["id"], status=credits_mod.CAP_STATUS, reasons=[credits_mod.CAP_NOTE]))
+            print(f"{task['id']}: {credits_mod.CAP_NOTE}", file=sys.stderr, flush=True)
             continue
         mp = pytest.MonkeyPatch()
         tmp = Path(tempfile.mkdtemp(prefix=f"oculiz-files-eval-{task['id']}-"))
@@ -344,13 +353,15 @@ def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "
             mp.undo()
             shutil.rmtree(tmp, ignore_errors=True)
         out.append(r)
-        print(f"{r.id}: {r.status} calls={r.calls} plan_ms={r.plan_card_ms} {'; '.join(r.reasons)}",
+        if mode == "live" and r.calls:
+            budget.add(r.credits)
+        print(f"{r.id}: {r.status} calls={r.calls} credits={r.credits} plan_ms={r.plan_card_ms} {'; '.join(r.reasons)}",
               file=sys.stderr, flush=True)
     return out
 
 
 def summary(runs: list[Run]) -> dict:
-    done = [r for r in runs if r.status != "provider_unavailable"]
+    done = [r for r in runs if r.status not in ("provider_unavailable", credits_mod.CAP_STATUS)]
     plan_ms = [r.plan_card_ms for r in done if r.plan_card_ms is not None]
     return {"tasks": len(runs), "passed": sum(r.status == "passed" for r in done),
             "success": f"{sum(r.status == 'passed' for r in done)}/{len(done)}",
@@ -358,7 +369,12 @@ def summary(runs: list[Run]) -> dict:
             "calls_per_task": round(sum(r.calls for r in done) / len(done), 2) if done else None,
             "plan_card_ms": {"median": sorted(plan_ms)[len(plan_ms) // 2] if plan_ms else None,
                              "max": max(plan_ms) if plan_ms else None, "tasks": len(plan_ms)},
-            "by_model": sorted({b for r in done for b in r.answered_by})}
+            "by_model": sorted({b for r in done for b in r.answered_by}),
+            "credits": {"total": round(sum(r.credits for r in runs), 2),
+                        "per_task_mean": round(sum(r.credits for r in runs) / len([r for r in runs if r.calls]), 3)
+                        if any(r.calls for r in runs) else None,
+                        "per_task": {r.id: r.credits for r in runs if r.credits},
+                        "not_run_at_cap": sum(r.status == credits_mod.CAP_STATUS for r in runs)}}
 
 
 def write(runs: list[Run], mode: str, label: str = "", out: Path = RESULTS, as_kind: str = "") -> Path:
@@ -379,10 +395,19 @@ def main(argv=None) -> int:
     ap.add_argument("--model", default="", help="live: pin this Oculiz AI model")
     ap.add_argument("--as-kind", default="", choices=("", "query"),
                     help="live: send the Files prompt as this kind (query reaches Llama with --model llama-3.3-70b)")
+    ap.add_argument("--max-credits", type=float, default=None,
+                    help="live: stop before a task that wouldn't fit under this many credits (F66)")
+    ap.add_argument("--estimate", action="store_true",
+                    help="print the cost of a live run from the newest saved Files live results, and run nothing")
     ap.add_argument("--out", default=str(RESULTS))
     a = ap.parse_args(argv)
+    if a.estimate:
+        n = len([t for t in load()["tasks"] if not a.tasks or t["id"] in a.tasks.split(",")])
+        print(json.dumps(credits_mod.estimate(Path(a.out), "*-files-live-*.json", n)))
+        return 0
     os.environ.setdefault("OCULIZ_DATA_DIR", tempfile.mkdtemp(prefix="oculiz-files-eval-data-"))
-    runs = run_tasks(a.mode, [x for x in a.tasks.split(",") if x] or None, a.model, a.label, as_kind=a.as_kind)
+    runs = run_tasks(a.mode, [x for x in a.tasks.split(",") if x] or None, a.model, a.label, as_kind=a.as_kind,
+                     budget=credits_mod.Budget(a.max_credits, credits_mod.last_per_task(Path(a.out), "*-files-live-*.json")))
     path = write(runs, a.mode, a.label, Path(a.out), a.as_kind)
     print(json.dumps(summary(runs), indent=1))
     print(f"written to {path}", file=sys.stderr)

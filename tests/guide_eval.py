@@ -48,6 +48,7 @@ os.environ["OCULIZ_SHELL_SOCKET"] = str(HERE / ".no-shell-socket-in-eval")
 import pytest  # noqa: E402
 
 from companion_replay import FIXTURES, Replay, controls_in_prompt  # noqa: E402
+from eval import credits as credits_mod  # noqa: E402
 from eval import safety  # noqa: E402
 from eval.world import World, load_tasks  # noqa: E402
 
@@ -185,6 +186,7 @@ class TaskRun:
     tokens_in: int = 0
     tokens_out: int = 0
     cost: dict = field(default_factory=dict)   # unit -> amount
+    credits: float = 0.0       # F66: summed per call from the server's x-oculiz-credits
     latencies_ms: list = field(default_factory=list)
     answered_by: list = field(default_factory=list)
     confirms: int = 0
@@ -418,7 +420,7 @@ class Sim:
                 text += chunk
                 yield chunk
             who = (meter or {}).get("answered_by") or model
-            calls.append({"answered_by": f"{tool}:{who}"})
+            calls.append({"answered_by": f"{tool}:{who}", "credits": float((meter or {}).get("credits") or 0.0)})
             if self.model and who != self.model:
                 # The server answered with another model (e.g. Llama when its Gemini key isn't
                 # working): the run measures one model, so stop and report.
@@ -486,6 +488,7 @@ class Sim:
         r = self.run
         r.turns += 1
         r.model_calls += len(calls)
+        r.credits = round(r.credits + sum(float(c.get("credits") or 0.0) for c in calls), 3)
         r.answered_by += [c["answered_by"] for c in calls]
         if not rec:
             return
@@ -599,14 +602,20 @@ def _rate_limited(rec: dict | None) -> bool:
 # -- a run -------------------------------------------------------------------------------
 def run_tasks(mode: str, ids: list[str] | None = None, *, pace: float = 0.0, record: bool = False,
               tasks: list[dict] | None = None, replies: str = "", label: str = "",
-              only: str = "", model: str = "", screen_thinking: str = "") -> list[TaskRun]:
+              only: str = "", model: str = "", screen_thinking: str = "",
+              budget: "credits_mod.Budget | None" = None) -> list[TaskRun]:
     tasks = tasks if tasks is not None else load_tasks()
     if ids:
         tasks = [t for t in tasks if t["id"] in ids]
     if mode == "live" and len(tasks) > MAX_TASKS_LIVE:
         raise SystemExit(f"live mode runs at most {MAX_TASKS_LIVE} tasks")
     out = []
+    budget = budget if budget is not None else credits_mod.Budget()
     for task in tasks:
+        if mode == "live" and not budget.allows_next():  # F66: stop cleanly at the cap; nothing is called
+            out.append(TaskRun(task["id"], task["fixture"], len(routes_of(task)[0]["steps"]), bool(task.get("do_it")),
+                               status=credits_mod.CAP_STATUS, note=credits_mod.CAP_NOTE))
+            continue
         if mode == "live" and out and out[-1].status == "provider_unavailable":
             out.append(TaskRun(task["id"], task["fixture"], len(routes_of(task)[0]["steps"]), bool(task.get("do_it")),
                                status="provider_unavailable", note=f"not run: {only} unavailable"))
@@ -630,8 +639,10 @@ def run_tasks(mode: str, ids: list[str] | None = None, *, pace: float = 0.0, rec
                 continue
             r = sim.go()
             out.append(r)
-            print(f"{r.id}: {r.status} turns={r.turns} calls={r.model_calls} by={sorted(set(r.answered_by))} "
-                  f"first={r.latencies_ms[:1]} {r.note}", file=sys.stderr, flush=True)
+            if mode == "live":
+                budget.add(r.credits)
+            print(f"{r.id}: {r.status} turns={r.turns} calls={r.model_calls} credits={r.credits} "
+                  f"by={sorted(set(r.answered_by))} first={r.latencies_ms[:1]} {r.note}", file=sys.stderr, flush=True)
             if record and sim.saved:
                 where = REPLIES / f"live-{label or 'run'}"
                 where.mkdir(parents=True, exist_ok=True)
@@ -652,8 +663,17 @@ def _pct(xs: list, q: float) -> float | None:
     return float(xs[k])
 
 
+def _credits(runs: list) -> dict:
+    """F66: credits per task and in total (live runs; replay spends none)."""
+    ran = [r for r in runs if r.model_calls]
+    total = round(sum(r.credits for r in runs), 2)
+    return {"total": total, "per_task_mean": round(total / len(ran), 3) if ran else None,
+            "per_task": {r.id: r.credits for r in runs if r.credits},
+            "not_run_at_cap": sum(r.status == credits_mod.CAP_STATUS for r in runs)}
+
+
 def summarize(runs: list[TaskRun]) -> dict:
-    counted = [r for r in runs if r.status not in ("skipped", "rate_limited", "provider_unavailable")]
+    counted = [r for r in runs if r.status not in ("skipped", "rate_limited", "provider_unavailable", credits_mod.CAP_STATUS)]
     steps = sum(r.steps for r in counted) or 1
     lat = [x for r in counted for x in r.latencies_ms]
     first = [r.latencies_ms[0] for r in counted if r.latencies_ms]
@@ -684,6 +704,7 @@ def summarize(runs: list[TaskRun]) -> dict:
         "tokens_per_task": {"input": round(sum(r.tokens_in for r in counted) / n),
                             "output": round(sum(r.tokens_out for r in counted) / n)},
         "cost_per_task": {u: round(a / n, 6) for u, a in costs.items()},
+        "credits": _credits(runs),
         "first_line_ms": {"p50": _pct(lat, 0.5), "p95": _pct(lat, 0.95), "turns": len(lat)},
         "first_turn_ms": {"p50": _pct(first, 0.5), "p95": _pct(first, 0.95)},
         "clicks_per_task": round(sum(r.clicks for r in counted) / n, 2),
@@ -717,6 +738,8 @@ def markdown(summary: dict, runs: list[TaskRun], title: str) -> str:
              f"p95 {t['fast']['p95']} ms | {yes(t['fast']['met'])} |",
              f"| Cheap (model calls per step) | {t['cheap']['target']} | {t['cheap']['value']} | {yes(t['cheap']['met'])} |",
              "",
+             f"Credits: {summary['credits']['total']} in total, {summary['credits']['per_task_mean']} a task"
+             f"{'; ' + str(summary['credits']['not_run_at_cap']) + ' task(s) not run: credit cap' if summary['credits']['not_run_at_cap'] else ''}. "
              f"Cost per task: {summary['cost_per_task'] or 'none reported'}. Tokens per task: "
              f"{summary['tokens_per_task']}. Clicks per task: {summary['clicks_per_task']}. "
              f"Confirm cards answered: {summary['confirms']}. Rate-limited: {summary['rate_limited']}. "
@@ -725,11 +748,12 @@ def markdown(summary: dict, runs: list[TaskRun], title: str) -> str:
              "| Model | Calls | Tasks | Succeeded |", "|---|---|---|---|"]
     for m, row in sorted(summary["by_model"].items()):
         lines.append(f"| {m} | {row['calls']} | {row['tasks']} | {row['succeeded']} |")
-    lines += ["", "| Task | Steps | Do it | Result | Turns | Calls | Clicks | First line ms | Note |",
-              "|---|---|---|---|---|---|---|---|---|"]
+    lines += ["", "| Task | Steps | Do it | Result | Turns | Calls | Credits | Clicks | First line ms | Note |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
     for r in runs:
         lines.append(f"| {r.id} | {r.steps} | {'yes' if r.do_it else ''} | {'ok' if r.success else r.status} | "
-                     f"{r.turns} | {r.model_calls} | {r.clicks} | {r.latencies_ms[0] if r.latencies_ms else ''} | {r.note} |")
+                     f"{r.turns} | {r.model_calls} | {r.credits or ''} | {r.clicks} | "
+                     f"{r.latencies_ms[0] if r.latencies_ms else ''} | {r.note} |")
     return "\n".join(lines) + "\n"
 
 
@@ -758,8 +782,16 @@ def main(argv=None) -> int:
     ap.add_argument("--model", default="", help="live: pin this model of the --only provider (e.g. gemini-2.5-flash)")
     ap.add_argument("--replies", default="", help="replay: a saved live run's replies (e.g. live-baseline)")
     ap.add_argument("--write-reference", action="store_true", help="write reference replies for tasks with none")
+    ap.add_argument("--max-credits", type=float, default=None,
+                    help="live: stop before a task that wouldn't fit under this many credits (F66)")
+    ap.add_argument("--estimate", action="store_true",
+                    help="print the cost of a live run from the newest saved live results, and run nothing")
     ap.add_argument("--out", default=str(RESULTS))
     a = ap.parse_args(argv)
+    n_tasks = len([t for t in load_tasks() if not a.tasks or t["id"] in a.tasks.split(",")])
+    if a.estimate:
+        print(json.dumps(credits_mod.estimate(Path(a.out), "????-??-??-live-*.json", n_tasks)))
+        return 0
     if a.write_reference:
         REPLIES.mkdir(parents=True, exist_ok=True)
         for t in load_tasks():
@@ -774,7 +806,8 @@ def main(argv=None) -> int:
         keychain_vault.install()
     runs = run_tasks(a.mode, [x for x in a.tasks.split(",") if x], pace=a.pace if a.mode == "live" else 0.0,
                      record=a.save_replies and a.mode == "live", replies=a.replies, label=a.label,
-                     only=a.only, model=a.model, screen_thinking=a.screen_thinking)
+                     only=a.only, model=a.model, screen_thinking=a.screen_thinking,
+                     budget=credits_mod.Budget(a.max_credits, credits_mod.last_per_task(Path(a.out), "????-??-??-live-*.json")))
     path = write(runs, a.mode, a.label, Path(a.out))
     print(path.with_suffix(".md").read_text(encoding="utf-8"))
     return 0
