@@ -270,3 +270,10 @@ def test_a_files_live_run_stops_at_the_credit_cap(monkeypatch, tmp_path):
     assert len(ran) == 2 and all(r.credits == 1.25 for r in ran)
     s = fe.summary(runs)
     assert s["credits"]["total"] == 2.5 and s["credits"]["not_run_at_cap"] == 3
+
+
+def test_a_live_run_can_be_rescored_from_its_saved_replies():
+    """No model call: the saved live replies, through today's translator and scorer.
+    live-p72-ps's dark mode reply had no fence (F70): it now runs the recipe (on the fake runner)."""
+    [r] = fe.run_tasks("replay", ["dark_mode_on"], dialects=("powershell",), saved="live-p72-ps")
+    assert r.status == "passed" and r.answered_by == ["reference"] and r.credits == 0

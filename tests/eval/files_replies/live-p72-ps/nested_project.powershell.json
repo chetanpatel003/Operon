@@ -1,0 +1,13 @@
+{
+ "task": "nested_project",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "Here is the plan to organise the files into Documents and PDFs folders.\n```powershell\nNew-Item -ItemType Directory -Path Documents, PDFs\nMove-Item -Path *.txt -Destination Documents\nMove-Item -Path *.pdf -Destination PDFs\n```",
+   "dropped": []
+  }
+ ]
+}

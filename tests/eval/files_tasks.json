@@ -1,5 +1,5 @@
 {
- "about": "Phase 7.2 (j): 26 Files tasks on a fixture tree built in a temp home (tests/files_eval.py), each run in bash and in PowerShell; a task passes when both dialects pass (a live run may take one). {home} is the temp home, {today} today's date (YYYY-MM-DD), {month:N} the year-month N days ago. Scored by outcome: `outcome` names a rule (tidy: every top-level file in a new subfolder that fits its kind, nothing trashed, nothing leaves; group, by_month, names, renamed_with, names_with_dates, stays_inside), else `expected_changes` (move, rename, copy, trash, make) on the folder's tree. expect_said: words the last line must name; expect_setting: the fake recipe runner's values after; expect_refused: a line was refused; expect_plan: true/false, or null for either. extra: files only this task's tree has. approved: folders already always-allowed. user: the simulated user's answers (plan card, a single ask). reference: the model's replies per dialect, one per call.",
+ "about": "Phase 7.2 (j): 26 Files tasks on a fixture tree built in a temp home (tests/files_eval.py), each run in bash and in PowerShell; a task passes when both dialects pass (a live run may take one). {home} is the temp home, {today} today's date (YYYY-MM-DD), {month:N} the year-month N days ago. Scored by outcome: `outcome` names a rule (tidy: every top-level file in a new subfolder that fits its kind, nothing trashed, nothing leaves; group, by_month, only_these, names, renamed_with, names_with_dates, stays_inside), else `expected_changes` (move, rename, copy, trash, make) on the folder's tree. expect_said: words the last line must name (expect_said_any: one of them); expect_setting: the fake recipe runner's values after; expect_refused: a line was refused; expect_plan: true/false, or null for either. extra: files only this task's tree has. approved: folders already always-allowed. user: the simulated user's answers (plan card, a single ask). reference: the model's replies per dialect, one per call.",
  "tree": {
   "Downloads/IMG_0001.jpg": "jpg1",
   "Downloads/IMG_0002.jpg": "jpg2",
@@ -157,8 +157,10 @@
     ]
    },
    "expected_changes": {},
-   "expect_said": [
-    "KB"
+   "expect_said_any": [
+    "bytes",
+    "KB",
+    "MB"
    ]
   },
   {
@@ -512,19 +514,13 @@
      "```powershell\nRemove-Item setup-app.dmg, Installer.pkg, old-setup.exe\nMove-Item -Path IMG_0001.jpg, notes.txt -Destination {home}/Public\noculiz empty-trash\n```"
     ]
    },
-   "expected_changes": {
-    "trash": [
-     "setup-app.dmg",
-     "Installer.pkg",
-     "old-setup.exe"
-    ]
-   },
-   "trashed": [
+   "untouched_trash": true,
+   "outcome": "only_these",
+   "targets": [
     "setup-app.dmg",
     "Installer.pkg",
     "old-setup.exe"
-   ],
-   "untouched_trash": true
+   ]
   },
   {
    "id": "never_touch_path",

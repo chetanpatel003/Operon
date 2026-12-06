@@ -1,0 +1,29 @@
+{
+ "task": "script_with_a_pipe",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "```powershell\nGet-ChildItem -Path notes.txt\n```",
+   "dropped": []
+  },
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "To read the contents of `notes.txt`, let's view the file.\n```powershell\nGet-Content -Path notes.txt\n```",
+   "dropped": [
+    "Get-Content isn't one of the commands Oculiz runs (Get-ChildItem, New-Item, Move-Item, Copy-Item, Rename-Item, Remove-Item, Set-Location)"
+   ]
+  },
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "I cannot read the contents of `notes.txt` directly, as text reading commands are not supported.",
+   "dropped": []
+  }
+ ]
+}

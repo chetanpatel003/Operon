@@ -1,0 +1,13 @@
+{
+ "task": "cancel_the_plan",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "Organizing your Downloads by sorting images, PDFs, installers, screenshots, documents, and folders into dedicated subfolders.\n```powershell\nNew-Item -ItemType Directory -Path Images, PDFs, Installers, Screenshots, Documents\nMove-Item -Path holiday.png, IMG_0001.jpg, IMG_0002.jpg, IMG_0003.jpg -Destination Images\nMove-Item -Path invoice-2026-10.pdf, invoice-2026-11.pdf, manual.pdf -Destination PDFs\nMove-Item -Path Installer.pkg, old-setup.exe, setup-app.dmg -Destination Installers\nMove-Item -Path \"Screenshot 2026-11-28 at 10.15.00.png\", \"Screenshot 2026-12-01 at 09.00.00.png\", \"Screenshot 2026-12-03 at 18.30.00.png\" -Destination Screenshots\nMove-Item -Path notes.txt -Destination Documents\n```",
+   "dropped": []
+  }
+ ]
+}

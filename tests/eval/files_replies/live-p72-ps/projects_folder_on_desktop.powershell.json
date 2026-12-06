@@ -1,0 +1,13 @@
+{
+ "task": "projects_folder_on_desktop",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "```powershell\nNew-Item -ItemType Directory -Path Projects\n```",
+   "dropped": []
+  }
+ ]
+}

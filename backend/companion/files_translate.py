@@ -101,12 +101,20 @@ _OLD_CALL = re.compile(r"^\s*(?:[-*]\s+|\d+[.)]\s+)?`?\s*(say|done|list|stat|sea
                        r"make_folder|write_text|trash|empty_trash)\s*\(", re.M)
 
 
+_BARE_SETTING = re.compile(r"^[ \t]*`?(oculiz[ \t]+setting[ \t]+[A-Za-z_]+[ \t]+[^`\n]+?)`?[ \t]*$", re.M)
+
+
 def split_reply(reply: str, default: str = BASH) -> tuple[str, str, str]:
     """(answer, script, dialect): the words, the fenced script(s), and the
     dialect the fence names (else the platform's)."""
     text = reply or ""
     fences = list(_FENCE.finditer(text))
     if not fences:
+        # F70: a bare `oculiz setting NAME VALUE` line (the live model often leaves the fence
+        # off a one-line answer) is that setting; nothing else unfenced is ever a script.
+        bare = [m.group(1) for m in _BARE_SETTING.finditer(text)]
+        if bare:
+            return _BARE_SETTING.sub("", text).strip(), "\n".join(bare), default
         return text.strip(), "", default
     dialect = next((_TAGS[m.group(1).lower()] for m in fences if m.group(1).lower() in _TAGS), default)
     script = "\n".join(m.group(2).rstrip("\n") for m in fences)

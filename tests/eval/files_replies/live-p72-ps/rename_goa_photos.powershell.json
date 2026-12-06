@@ -1,0 +1,13 @@
+{
+ "task": "rename_goa_photos",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "```powershell\nRename-Item -Path IMG_2001.jpg -NewName goa-001.jpg\nRename-Item -Path IMG_2002.jpg -NewName goa-002.jpg\nRename-Item -Path IMG_2003.jpg -NewName goa-003.jpg\n```",
+   "dropped": []
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+{
+ "task": "trash_older_than_30_days",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "```powershell\nGet-ChildItem -File | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item\n```",
+   "dropped": []
+  }
+ ]
+}

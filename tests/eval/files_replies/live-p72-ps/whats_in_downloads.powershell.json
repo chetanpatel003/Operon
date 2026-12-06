@@ -1,0 +1,13 @@
+{
+ "task": "whats_in_downloads",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "Your Downloads folder contains 4 images, 3 installers, 3 PDFs, 3 screenshots, 1 text document, and a Projects folder.",
+   "dropped": []
+  }
+ ]
+}

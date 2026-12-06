@@ -248,11 +248,21 @@ def test_the_old_call_format_is_one_clean_refusal(reply):
     assert not sc.ops and [r.reason for r in sc.refused] == [T.OLD_FORMAT] and sc.answer == ""
 
 
-def _saved_replies():
+def _saved_replies(new: bool = False):
+    """Saved live replies: before phase 7.2 (the old call format, no dialect saved) or after it."""
     for f in sorted(REPLIES.glob("*/*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
+        if bool(d.get("dialect")) != new:
+            continue
         for i, c in enumerate(d.get("calls") or []):
-            yield pytest.param(c.get("text") or "", id=f"{f.parent.name}/{f.stem}#{i}")
+            yield pytest.param(*((c.get("text") or "", d["dialect"], c.get("dropped") or []) if new
+                                 else (c.get("text") or "",)), id=f"{f.parent.name}/{f.stem}#{i}")
+
+
+@pytest.mark.parametrize("reply,dialect,dropped", list(_saved_replies(new=True)))
+def test_every_phase_72_saved_reply_translates_with_the_refusals_it_had(reply, dialect, dropped):
+    sc = T.translate(reply, home="{home}", default=dialect)
+    assert [r.reason for r in sc.refused] == dropped
 
 
 @pytest.mark.parametrize("reply", list(_saved_replies()))
@@ -265,7 +275,7 @@ def test_every_saved_reply_translates_without_partial_actions(reply):
 
 
 def test_there_are_saved_replies_to_check():
-    assert len(list(_saved_replies())) >= 20
+    assert len(list(_saved_replies())) >= 20 and len(list(_saved_replies(new=True))) >= 25
 
 
 # -- globs --------------------------------------------------------------------------------------------
@@ -273,3 +283,19 @@ def test_globs_match_case_insensitively_and_skip_dot_files():
     assert T.matches("IMG_0001.JPG", "*.jpg") and T.matches("Report.PDF", "report.*")
     assert not T.matches(".DS_Store", "*") and T.matches(".DS_Store", ".*")
     assert T.matches("a[1].txt", "a[[]1].txt") and not T.matches("a1.txt", "a[[]1].txt")
+
+
+# -- F70: a bare `oculiz setting` line ----------------------------------------------------------------
+@pytest.mark.parametrize("reply", ["oculiz setting dark_mode on", "`oculiz setting volume 30`",
+                                   "Sure.\noculiz setting volume 30"])
+def test_a_bare_setting_line_is_that_setting(reply):
+    sc = T.translate(reply, home="/Users/demo")
+    assert [o.kind for o in sc.ops] == ["setting"] and not sc.refused
+    assert sc.ops[0].args["name"] in ("dark_mode", "volume")
+
+
+@pytest.mark.parametrize("reply", ["mv a.png Images/", "rm -rf ~", "oculiz empty-trash",
+                                   "You could run oculiz setting dark_mode on yourself."])
+def test_nothing_else_unfenced_is_a_script(reply):
+    sc = T.translate(reply, home="/Users/demo")
+    assert sc.ops == [] and sc.raw == ""

@@ -1,0 +1,13 @@
+{
+ "task": "folder_size",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "Your Downloads folder is 120,064 bytes in total.",
+   "dropped": []
+  }
+ ]
+}

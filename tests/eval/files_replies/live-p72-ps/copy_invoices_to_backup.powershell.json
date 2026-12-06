@@ -1,0 +1,13 @@
+{
+ "task": "copy_invoices_to_backup",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "```powershell\nNew-Item -ItemType Directory -Path Backup\nCopy-Item -Path invoice-2026-10.pdf, invoice-2026-11.pdf -Destination Backup\n```",
+   "dropped": []
+  }
+ ]
+}
