@@ -887,3 +887,7 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
   `platform/files.undo`, which re-checks every path and compares each
   file's `sig` (size, mtime) with the journal; the session says the count
   skipped.
+- Step f: `tests/files_eval.py` (Sim: temp HOME, `Replay` for the data
+  folder, a NoPlatform whose `front_folder` is the task's, a simulated
+  user on `CONFIRMS.open`, reference or pinned Oculiz AI replies) and
+  `tests/eval/files_tasks.json`; `tests/test_files_eval.py` runs replay.

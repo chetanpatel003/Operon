@@ -304,6 +304,8 @@ _FILES_REQUEST = re.compile(
     r"|\b(?:find|locate|look\s+for|search\s+(?:for|my)|where(?:'s|\s+is|\s+are))\b.{0,40}?\b"
     r"(?:pdfs?|invoices?|receipts?|screenshots?|installers?|spreadsheets?|files?|documents?|downloads?|"
     r"photos?|statements?)\b"
+    r"|\b(?:delete|trash|remove|get\s+rid\s+of|throw\s+away|bin)\b.{0,30}?\b(?:the|my|these|those|all|old)\s+"
+    r"(?:\w+\s+)?" + _FILE_NOUN + r"\b.{0,20}?\b(?:in|from|on)\s+(?:my|the|this)\b"
     r"|\b(?:move|copy|trash|put|file)\b.{0,40}?\b" + _FILE_NOUN + r"\b.{0,40}?\b(?:into|in|to)\b.{0,30}?"
     r"\b(?:folders?|downloads|desktop|documents|pictures|trash)\b"
     r"|\b(?:what(?:'s|\s+is|\s+are)\s+in|list|what\s+files)\b.{0,20}?\b(?:this|that|the|my)\s+"

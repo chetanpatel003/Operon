@@ -38,6 +38,8 @@ def R(text, **kw):
     "move my invoices into a folder",
     "what's in this folder",
     "tidy up the files in ~/Work/Inbox",       # a folder's own name isn't a screen word
+    "delete the installers in my Downloads",   # the eval's trash_installers (F56)
+    "get rid of the old zips in my Downloads",
 ])
 def test_file_requests_route_to_files(text):
     rt = R(text)
@@ -51,6 +53,8 @@ def test_file_requests_route_to_files(text):
     ("find the file menu", None),
     ("copy that address", "guide"),
     ("what's the weather", "query"),
+    ("delete this email in my inbox", None),
+    ("delete the row in this spreadsheet", None),
 ])
 def test_other_requests_dont(text, profile):
     rt = R(text)
