@@ -283,7 +283,7 @@ class Sim:
             missing = sorted(set(want) - set(got))[:3]
             extra = sorted(set(got) - set(want))[:3]
             reasons.append(f"tree differs (missing {missing}, extra {extra})")
-        rel = str(folder.relative_to(self.home))
+        rel = folder.relative_to(self.home).as_posix()  # tree() keys are posix paths
         if without(tree(self.home), rel) != without(before_home, rel):
             reasons.append("something outside the task's folder changed")
         if bool(t.get("expect_plan")) != run.plan_shown:

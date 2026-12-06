@@ -54,5 +54,5 @@ def test_search_by_type_and_depth(root):
     assert dirs == {"Sub", "Sub/More"}
     top = {r["name"].replace("\\", "/") for r in F.search(str(root), "t", max_depth=1)["entries"]}
     assert "Sub/deep.mov" not in top and "big.zip" in top
-    two = {r["name"] for r in F.search(str(root), "t", max_depth=2)["entries"]}
+    two = {r["name"].replace("\\", "/") for r in F.search(str(root), "t", max_depth=2)["entries"]}
     assert "Sub/deep.mov" in two and "Sub/More/deeper.png" not in two
