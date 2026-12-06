@@ -105,6 +105,123 @@ put them back by hand. Type each line into the type box.
 | S10 | Copy 5 more files into Oculiz Demo, then the same tidy | No card: a toast "Done: 5 changes in Oculiz Demo" with **Undo**; press it and they're back. |
 | S11 | Settings → Companion → Permissions | The grant is listed; **Remove** takes it away. |
 
+## Video script (phase 7.4)
+
+Record on a **separate local Windows account made only for the video** (for
+example "Demo"), never on your own: these requests name Downloads and Pictures,
+the real ones of whoever is signed in. Sign that account in to Oculiz, use
+made-up files only, and do every step in this order. Ask by typing (double-tap
+**Ctrl**) so the words on screen are exact; say them as you type if you narrate.
+
+### Set up (once, in the Demo account, PowerShell, not as administrator)
+
+The script finds Downloads and Pictures where Windows really keeps them
+(OneDrive too), and refuses to run if either already holds anything it didn't
+make.
+
+```powershell
+$dl  = (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path
+$pic = [Environment]::GetFolderPath('MyPictures')
+$goa = Join-Path $pic "Goa"
+foreach ($f in @($dl, $goa)) {
+  if ((Test-Path $f) -and (Get-ChildItem -Force $f | Where-Object Name -ne ".oculiz-demo")) {
+    if (-not (Test-Path (Join-Path $f ".oculiz-demo"))) { throw "$f isn't empty: use the Demo account" }
+  }
+}
+function Fresh($dir, $files) {
+  if (Test-Path $dir) { Get-ChildItem -Force $dir | Remove-Item -Recurse -Force }
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  New-Item -ItemType File -Force -Path (Join-Path $dir ".oculiz-demo") | Out-Null
+  foreach ($n in $files.Keys) {
+    $p = Join-Path $dir $n; Set-Content -Path $p -Value "made-up $n"
+    (Get-Item $p).LastWriteTime = (Get-Date).AddDays(-$files[$n])
+  }
+}
+Fresh $dl @{ "invoice-2026-11.pdf" = 5; "invoice-2026-10.pdf" = 40; "manual.pdf" = 100;
+             "IMG_0001.jpg" = 3; "IMG_0002.jpg" = 3; "holiday.png" = 20;
+             "Screenshot 2026-12-01 093000.png" = 5; "setup-app.exe" = 12;
+             "Installer.msi" = 30; "notes.txt" = 2 }
+Fresh $goa @{ "IMG_2001.jpg" = 30; "IMG_2002.jpg" = 29; "IMG_2003.jpg" = 28 }
+"Downloads: $dl"; "Goa: $goa"
+```
+
+Run it again to reset everything before a retake. Before step 5, note the
+light/dark mode so you can put it back by hand. Keep `tests/fixtures/test-form.html`
+from the repo on the Demo account's desktop for step 6.
+
+### The script
+
+**1. What's in my Downloads**
+- Setup: Downloads as the script left it; File Explorer open on Downloads beside Oculiz.
+- Type: `what's in my Downloads`
+- Should appear: the folder card the first time; choose **Allow once**. Then one
+  short answer grouped by kind (3 PDFs, images, a screenshot, 2 installers, a
+  note) within a few seconds. Nothing changes in Explorer.
+- Fallback: no answer in about 20 s, or a different folder named: stop, re-run
+  the setup and retake once. If it fails twice, cut this step and start the video at step 2.
+
+**2. Tidy my Downloads by type → plan card → Always allow**
+- Setup: right after step 1, Explorer still showing Downloads.
+- Type: `tidy my Downloads by type`
+- Should appear: one plan card within about 3 s, with lines written by Oculiz
+  such as "3 images → Downloads\Images" and "2 installers → Downloads\Installers",
+  and the buttons **Confirm**, **Cancel** and **Always allow in Downloads**. Press
+  **Always allow in Downloads**. The files move into the folders in Explorer.
+- Fallback: no plan card (it acted on 3 changes or fewer): re-run the setup and
+  retake. Wrong folders, or anything moved out of Downloads: say **undo that**,
+  check everything is back, re-run the setup and retake.
+
+**3. Five new files → tidy again → only the toast → undo that**
+- Setup: copy 5 new files into Downloads, e.g. in PowerShell:
+  `1..3 | % { Set-Content "$dl\IMG_10$_.jpg" "made-up" }; Set-Content "$dl\invoice-2026-12.pdf" "made-up"; Set-Content "$dl\readme.txt" "made-up"`
+  (`$dl` from the setup; open a new window: run the first line of the setup again).
+- Type: `tidy my Downloads by type`
+- Should appear: **no card**. The 5 files move, and a toast says "Done: 5
+  changes in Downloads" with **Undo**. Then type: `undo that`. The 5 files go
+  back to the top of Downloads; the step 2 folders stay.
+- Note: use 5 files, not 3. A tidy of 3 changes or fewer shows no card and is in
+  the task's scope anyway, so the grant (and its toast) never comes into it.
+- Fallback: a plan card appears (the grant wasn't saved): press **Confirm**, then
+  check Settings → Companion → Permissions; retake from step 2 after a reset.
+  Undo leaves a file behind: the toast's **Undo** button does the same.
+
+**4. Rename the Goa photos**
+- Setup: Explorer open on Pictures\Goa (3 photos).
+- Type: `rename the photos in Pictures/Goa to goa-001, goa-002 and so on`
+- Should appear: the folder card (**Allow once**), then the three files renamed
+  goa-001.jpg, goa-002.jpg, goa-003.jpg in Explorer. No plan card
+  (3 changes).
+- Fallback: it asks "Which folder?" (Pictures is in OneDrive and wasn't found):
+  type the full path the setup printed instead, e.g. `rename the photos in
+  C:\Users\Demo\OneDrive\Pictures\Goa to goa-001, goa-002 and so on`.
+
+**5. Dark mode → undo (only if S1–S11 passed on this PC)**
+- Setup: light mode on; Settings closed.
+- Type: `turn on dark mode`, wait for Windows to turn dark, then `undo that`.
+- Should appear: Windows and apps go dark within a couple of seconds, a spoken
+  "done"; after **undo that**, light again.
+- Fallback: nothing changes, or it explains how instead of doing it: skip this
+  step in the video (it failed live once without the F77 fix); put the mode back by hand.
+
+**6. Guide: fill in a form in Edge**
+- Setup: open `test-form.html` in **Microsoft Edge**, in front, the form fully
+  visible, fields empty.
+- Type: `walk me through putting my name Sam Demo and my email sam@example.com in this form`
+- Should appear: a plan, then a ring on **Full name** with a short line; type
+  `Sam Demo` yourself; then a ring on **Email**; type `sam@example.com`; then it
+  says it's done. It never rings Submit.
+- Fallback: a ring in the wrong place (not on the field it names): press **Esc**,
+  reload the page and retake once. If it rings wrong again, drop this step and
+  note it in the report (ring placement on Windows is still being checked).
+
+**7. Query: explain what a PDF is (only after F73 is fixed)**
+- Setup: any app in front.
+- Type: `explain what a PDF is`
+- Should appear: an answer card that streams in line by line, a short spoken
+  answer, the label "Oculiz AI" and no model names or "Route to…" chips (F74).
+- Fallback: the card fills in all at once or stays empty until the end (F73 not
+  fixed yet): leave this step out of the video.
+
 ## Report
 
 Copy this, fill it in and send it back. For a fail, one line on what
