@@ -37,6 +37,7 @@ def R(text, **kw):
     "find the PDF from last week",
     "move my invoices into a folder",
     "what's in this folder",
+    "tidy up the files in ~/Work/Inbox",       # a folder's own name isn't a screen word
 ])
 def test_file_requests_route_to_files(text):
     rt = R(text)

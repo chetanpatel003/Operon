@@ -150,7 +150,7 @@ PROFILES: dict[str, Profile] = {p.name: p for p in (GUIDE, LOOK, QUERY, FILES)}
 # Turns that act without a profile's model: each shortcut's own tools.
 SHORTCUT_TOOLS: dict[str, frozenset[str]] = {
     "shortcut:open_site": frozenset({"open_url"}),
-    "shortcut:undo": frozenset({"set_value", "copy"}),
+    "shortcut:undo": frozenset({"set_value", "copy", "files_undo"}),  # files_undo: phase 7 (e)
 }
 
 

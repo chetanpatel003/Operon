@@ -881,3 +881,9 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
   for more than `PLAN_OVER` (3) changes; `Plan.covers` holds the exact
   actions confirmed; `_new` sends any other action to the gate as new, and
   it asks (`not_on_plan`).
+- Step e: `files_loop.keep_undo` pushes one `files_undo` Undo (the turn's
+  journal, memory only) per Files turn; the undo shortcut (tools
+  `shortcut:undo` now include `files_undo`) runs `act._run_undo` →
+  `platform/files.undo`, which re-checks every path and compares each
+  file's `sig` (size, mtime) with the journal; the session says the count
+  skipped.

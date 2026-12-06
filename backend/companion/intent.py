@@ -321,7 +321,8 @@ def files_request(text: str) -> bool:
     """ "Tidy my Downloads", "rename these screenshots by date", "find the PDF
     from last week", "move my invoices into a folder", "what's in this folder"."""
     t = text or ""
-    return bool(_FILES_REQUEST.search(t)) and not _FILES_NOT.search(t)
+    words = _A_PATH.sub(" ", t)  # a folder's own name ("~/Work/Inbox") is no sign of the screen
+    return bool(_FILES_REQUEST.search(t)) and not _FILES_NOT.search(words)
 
 
 _NAMED_FOLDERS = {"downloads": "~/Downloads", "download": "~/Downloads", "desktop": "~/Desktop",

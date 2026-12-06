@@ -966,6 +966,12 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
                                 profile="shortcut:undo")
         msg = (f"Undone: {u.what}." if res.ok else "Okay, I left it as it is." if res.status == "declined"
                else "I couldn't undo that.")
+        if u.kind == "files_undo" and res.detail.get("skipped"):
+            # Phase 7 (e): the count only, never the names.
+            n, k = res.detail.get("restored", 0), res.detail["skipped"]
+            msg = (f"Undone: {n} file change{'s' if n != 1 else ''}. {k} file{'s' if k != 1 else ''} changed since, "
+                   f"so I left {'them' if k != 1 else 'it'}." if n else
+                   f"I couldn't undo those: {k} file{'s' if k != 1 else ''} changed since.")
         await _say_once(turn, "shortcut:undo", msg, 30)
         return None
     if sc is not None and sc.name == "open_site":

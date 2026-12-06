@@ -310,6 +310,13 @@ through `act()`; anything irreversible or traced to a file isn't on the
 card and asks on its own; an action not on a confirmed plan asks as new
 (row `not_on_plan`). The trace's `plan` step has the answer and counts.
 
+"Undo that" after a Files task takes back all its changes, newest first
+(`files_undo`, `platform/files.undo`): moves and renames back, trashed files
+to their original paths, old text restored, copies and new empty folders
+removed. Each file is checked against its size and modification time from
+the journal; one changed since (or whose old place is taken, or that became
+a link) is skipped, and only the count is said and traced.
+
 ### Guide eval (phase 6)
 
 `tests/guide_eval.py` runs 30 Guide tasks (`tests/eval/tasks.json`) on the

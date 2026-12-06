@@ -184,6 +184,7 @@ async def run(profile, turn, host) -> None:
         if turn.cancel.is_set():
             return
     results = await apply(turn, host, changes)
+    keep_undo(turn)
     if getattr(turn, "files_cancelled", False):
         await loop._say(turn, host, "Okay, I left everything as it was.")
         turn.tinfo["outcome"] = "answered"
@@ -355,6 +356,22 @@ async def _act(turn, host, a: act_mod.Action, confirmed: bool = False) -> act_mo
         if v.ok:
             res = await act_mod.act(turn, host, a, profile="files", confirmed=True)
     return res
+
+
+def keep_undo(turn) -> None:
+    """ "Undo that" takes back this task's changes, all of them (step e). The
+    journal (paths and sizes, never contents) is held in memory only."""
+    journal = list(getattr(turn, "files_journal", None) or [])
+    if not journal:
+        return
+    from . import session
+    from .tasks import Undo
+
+    task_id = getattr(getattr(turn, "task", None), "id", "") or ""
+    n = len(journal)
+    session.STATE.tasks.push_undo(Undo("files_undo", {"journal": journal, "task_id": task_id},
+                                       f"the {n} file change{'s' if n != 1 else ''}", task_id=task_id))
+    turn.emit({"type": "undo_ready", "what": "the file changes"})
 
 
 def outcome_line(said: list[str], results: list[act_mod.Result]) -> str:

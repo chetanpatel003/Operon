@@ -225,17 +225,8 @@ def move(src: str, dst: str, task_id: str) -> dict:
     if not os.path.lexists(s):
         raise FilesError("missing", "That file isn't there any more.")
     d = _dest(s, dst, task_id)
-    made = []
     try:
-        parent = d.parent
-        missing = []
-        while not parent.exists():
-            missing.append(parent)
-            parent = parent.parent
-        for m in reversed(missing):
-            _guard(m, task_id)
-            os.mkdir(m)
-            made.append(str(m))
+        made = _make_parents(d, task_id)
         d = free_name(d)
         _guard(s, task_id)  # once more, right before
         _guard(d.parent, task_id)
@@ -243,6 +234,20 @@ def move(src: str, dst: str, task_id: str) -> dict:
     except OSError as e:
         raise _os(e, s) from e
     return {"op": "move", "from": str(s), "to": str(d), "made": made, "after": sig(d)}
+
+
+def _make_parents(d: Path, task_id: str) -> list[str]:
+    """Make d's missing parent folders, each checked first; the ones made (for undo)."""
+    parent, missing = d.parent, []
+    while not parent.exists():
+        missing.append(parent)
+        parent = parent.parent
+    made = []
+    for m in reversed(missing):
+        _guard(m, task_id)
+        os.mkdir(m)
+        made.append(str(m))
+    return made
 
 
 def _same_device(a: Path, b: Path) -> bool:
@@ -268,8 +273,10 @@ def rename(src: str, new_name: str, task_id: str) -> dict:
 
 def copy(src: str, dst: str, task_id: str) -> dict:
     s = _guard(src, task_id)
-    d = free_name(_dest(s, dst, task_id))
+    d = _dest(s, dst, task_id)
     try:
+        made = _make_parents(d, task_id)
+        d = free_name(d)
         _guard(s, task_id)
         if os.path.isdir(s) and not os.path.islink(s):
             shutil.copytree(s, d, symlinks=True)
@@ -277,7 +284,7 @@ def copy(src: str, dst: str, task_id: str) -> dict:
             shutil.copy2(s, d, follow_symlinks=False)
     except OSError as e:
         raise _os(e, s) from e
-    return {"op": "copy", "to": str(d), "after": sig(d)}
+    return {"op": "copy", "to": str(d), "made": made, "after": sig(d)}
 
 
 def make_folder(path: str, task_id: str) -> dict:
@@ -357,3 +364,109 @@ def empty_trash(task_id: str = "") -> dict:
     count = sum(len(fs) for _, _, fs in os.walk(root)) if root.exists() else 0
     shutil.rmtree(root, ignore_errors=True)
     return {"op": "empty_trash", "count": count}
+
+
+# -- undo (step e) -------------------------------------------------------------------------------
+def _from_trash(p: str, task_id: str) -> Path | None:
+    """A path inside this task's trash, and not a link; None otherwise."""
+    root = os.path.realpath(trash_root(task_id or "no-task"))
+    q = Path(p)
+    if os.path.islink(q) or not os.path.lexists(q):
+        return None
+    real = os.path.realpath(q)
+    try:
+        return q if os.path.commonpath([real, root]) == root else None
+    except ValueError:
+        return None
+
+
+def _put_back(src: Path, dest: str, task_id: str, made: list[str] | None = None) -> bool:
+    """Move src back to dest (its original path), checked right before. False if dest is taken."""
+    d = _guard(dest, task_id)
+    if os.path.lexists(d):
+        return False
+    parent = d.parent
+    missing = []
+    while not parent.exists():
+        missing.append(parent)
+        parent = parent.parent
+    for m in reversed(missing):
+        _guard(m, task_id)
+        os.mkdir(m)
+    _guard(d.parent, task_id)
+    shutil.move(str(src), str(d))
+    return True
+
+
+def _rm_empty(paths, task_id: str) -> None:
+    for m in reversed(list(paths or [])):
+        try:
+            _guard(m, task_id)
+            os.rmdir(m)  # only when empty
+        except (OSError, FilesError):
+            pass
+
+
+def undo(journal: list[dict], task_id: str) -> dict:
+    """Take back a Files task's changes, newest first. A file changed since
+    (its size or modification time differ from the journal) is skipped, and
+    so is one whose original place is taken. Returns the counts only."""
+    restored = skipped = 0
+    for j in reversed(journal or []):
+        op = j.get("op")
+        try:
+            if op in ("move", "rename"):
+                src = _guard(j["to"], task_id)
+                if sig(src) != j.get("after") or not _put_back(src, j["from"], task_id):
+                    skipped += 1
+                    continue
+                _rm_empty(j.get("made"), task_id)
+            elif op == "trash":
+                src = _from_trash(j["to"], task_id)
+                if src is None or sig(src) != j.get("after") or not _put_back(src, j["from"], task_id):
+                    skipped += 1
+                    continue
+            elif op == "copy":
+                p = _guard(j["to"], task_id)
+                if sig(p) != j.get("after"):
+                    skipped += 1
+                    continue
+                if os.path.isdir(p) and not os.path.islink(p):
+                    shutil.rmtree(p)
+                else:
+                    os.unlink(p)
+                _rm_empty(j.get("made"), task_id)
+            elif op == "make_folder":
+                if j.get("existed"):
+                    continue
+                p = _guard(j["path"], task_id)
+                try:
+                    os.rmdir(p)
+                except OSError:
+                    continue  # something's still in it (a file skipped above, or one added since): left
+            elif op == "write":
+                p = _guard(j["path"], task_id)
+                if os.path.islink(p) or sig(p) != j.get("after"):
+                    skipped += 1
+                    continue
+                b = j.get("backup")
+                if b:
+                    bk = _from_trash(b, task_id)
+                    if bk is None:
+                        skipped += 1
+                        continue
+                    with open(bk, "rb") as fh:
+                        old = fh.read()
+                    _guard(p, task_id)
+                    fd = os.open(p, os.O_WRONLY | os.O_TRUNC | _NOFOLLOW)
+                    with os.fdopen(fd, "wb") as out:
+                        out.write(old)
+                    os.unlink(bk)
+                else:
+                    os.unlink(p)  # it was a new file
+            else:
+                continue
+            restored += 1
+        except (OSError, FilesError, KeyError):
+            skipped += 1
+    return {"restored": restored, "skipped": skipped}

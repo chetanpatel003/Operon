@@ -69,6 +69,8 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
     Tool("trash", REVERSIBLE, "put it back where it was (Oculiz's trash keeps the original path)"),
     Tool("write_text", REVERSIBLE, "restore the old version, kept before writing"),
     Tool("empty_trash", IRREVERSIBLE, "none: the files are deleted, so it always asks"),
+    # Step e: "undo that" after a Files task (the shortcut only): its changes taken back, newest first.
+    Tool("files_undo", REVERSIBLE, "none: it is the undo of a Files task"),
 )}
 KINDS = tuple(k for k in TOOLS if k != "look")  # the actions act() runs
 FILE_READS = ("list", "stat", "search", "read_text")
@@ -584,6 +586,15 @@ async def _run_undo(turn, host, action: Action, tier: str) -> Result:
         ok = await asyncio.to_thread(host.set_clipboard, a.get("text", ""))
     elif action.kind == "set_value":
         ok = await asyncio.to_thread(host.set_value_at, a["x"], a["y"], a.get("value", ""))
+    elif action.kind == "files_undo":
+        from .platform import files as files_mod
+
+        out = await asyncio.to_thread(files_mod.undo, a.get("journal") or [], a.get("task_id", ""))
+        ok = out["restored"] > 0 or out["skipped"] == 0
+        s = turn.tr.step(action.kind, {}, "undone" if ok else "failed", tier=tier)
+        s["undo"] = True
+        s["files"] = {"count": out["restored"], "skipped": out["skipped"]}
+        return Result("ok" if ok else "failed", dict(out))
     else:
         raise ValueError(f"no undo for {action.kind}")
     s = turn.tr.step(action.kind, {}, "undone" if ok else "failed", tier=tier)
