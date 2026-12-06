@@ -90,10 +90,10 @@ own-key code stays; `tests/conftest.py` turns it on for the suite and
   `accesschk -accepteula \\pipe\oculiz-shell-<user>` should list only your
   account. Tests never reach the real socket (`OCULIZ_SHELL_SOCKET` in
   `tests/conftest.py`).
-- Desktop app: `./build_mac.sh` (macOS `.app`/`.dmg` via `cargo tauri build`),
-  `build_exe.ps1` (Windows installer).
-  The app bundles `src-tauri/backend-bin/`, which only
-  `Oculiz_MacOS/build_mac.sh` (the release and CI script) fills.
+- Desktop app: `Oculiz_MacOS/build_mac.sh` (macOS `.app` and `.dmg`;
+  `SKIP_DMG=1` for the `.app` only; `./build_mac.sh` just runs it, F53),
+  `build_exe.ps1` (Windows installer). Both install from
+  `requirements.lock` (F52).
   Bundled-backend smoke check: run `backend-bin/oculiz-backend` with
   `OCULIZ_PORT=<free port>`, a temp `OCULIZ_DATA_DIR`, a token,
   `OCULIZ_FAKE_BRAIN=1` and `OCULIZ_TEST_NO_KEYCHAIN=1` (secrets in memory,
