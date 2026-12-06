@@ -62,6 +62,7 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
     Tool("stat", READ_ONLY, "nothing to undo: it only reads a file's details"),
     Tool("search", READ_ONLY, "nothing to undo: it only reads folders"),
     Tool("read_text", READ_ONLY, "nothing to undo: it only reads a file's text"),
+    Tool("size", READ_ONLY, "nothing to undo: it only adds up sizes"),
     Tool("move", REVERSIBLE, "move it back"),
     Tool("rename", REVERSIBLE, "rename it back"),
     Tool("copy_file", REVERSIBLE, "remove the copy"),
@@ -73,7 +74,7 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
     Tool("files_undo", REVERSIBLE, "none: it is the undo of a Files task"),
 )}
 KINDS = tuple(k for k in TOOLS if k != "look")  # the actions act() runs
-FILE_READS = ("list", "stat", "search", "read_text")
+FILE_READS = ("list", "stat", "search", "read_text", "size")
 FILE_CHANGES = ("move", "rename", "copy_file", "make_folder", "trash", "write_text", "empty_trash")
 FILE_KINDS = FILE_READS + FILE_CHANGES
 
@@ -518,6 +519,8 @@ def _file_counts(kind: str, out) -> dict:
         return {"count": out.get("total", 0), "kinds": dict(out.get("counts") or {}), "truncated": out.get("truncated")}
     if kind == "stat":
         return {"count": 1, "kinds": {out.get("kind", "other"): 1}}
+    if kind == "size":
+        return {"count": out.get("files", 0)}
     if kind == "read_text":
         return {"count": 1, "chars": len(out)}
     if kind == "empty_trash":
@@ -536,7 +539,8 @@ async def _files(turn, action: Action, tier: str) -> Result:
     a, kind = action.args, action.kind
     task_id = getattr(getattr(turn, "task", None), "id", "") or ""
     calls = {
-        "list": lambda: files_mod.list_dir(a["folder"], task_id),
+        "list": lambda: files_mod.list_dir(a["folder"], task_id, **{k: v for k, v in a.items() if k != "folder"}),
+        "size": lambda: files_mod.size(a["path"], task_id),
         "stat": lambda: files_mod.stat(a["path"], task_id),
         "search": lambda: files_mod.search(a["folder"], task_id, **{k: v for k, v in a.items() if k != "folder"}),
         "read_text": lambda: files_mod.read_text(a["path"], task_id),

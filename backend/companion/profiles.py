@@ -128,7 +128,7 @@ GUIDE_ONE_ACTION = Profile(
 )
 
 # Phase 7: Files edits files in folders the user approved (folders.py), through the gate.
-FILE_READS = frozenset({"list", "stat", "search", "read_text"})
+FILE_READS = frozenset({"list", "stat", "search", "read_text", "size"})
 FILE_CHANGES = frozenset({"move", "rename", "copy_file", "make_folder", "write_text", "trash", "empty_trash"})
 FILES_DATA = ("file and folder names, kinds, sizes and dates in the folder you allowed",
               "a file's text only when the task needs it (summarise, find text), at most 4,000 characters a file",
