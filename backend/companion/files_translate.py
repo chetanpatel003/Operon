@@ -110,7 +110,7 @@ def split_reply(reply: str, default: str = BASH) -> tuple[str, str, str]:
     text = reply or ""
     fences = list(_FENCE.finditer(text))
     if not fences:
-        # F70: a bare `oculiz setting NAME VALUE` line (the live model often leaves the fence
+        # F77: a bare `oculiz setting NAME VALUE` line (the live model often leaves the fence
         # off a one-line answer) is that setting; nothing else unfenced is ever a script.
         bare = [m.group(1) for m in _BARE_SETTING.finditer(text)]
         if bare:

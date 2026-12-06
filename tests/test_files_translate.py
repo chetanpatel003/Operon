@@ -285,7 +285,7 @@ def test_globs_match_case_insensitively_and_skip_dot_files():
     assert T.matches("a[1].txt", "a[[]1].txt") and not T.matches("a1.txt", "a[[]1].txt")
 
 
-# -- F70: a bare `oculiz setting` line ----------------------------------------------------------------
+# -- F77: a bare `oculiz setting` line ----------------------------------------------------------------
 @pytest.mark.parametrize("reply", ["oculiz setting dark_mode on", "`oculiz setting volume 30`",
                                    "Sure.\noculiz setting volume 30"])
 def test_a_bare_setting_line_is_that_setting(reply):
