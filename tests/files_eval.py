@@ -116,7 +116,7 @@ def without(t: dict[str, str], prefix: str) -> dict[str, str]:
 
 # -- one task ----------------------------------------------------------------------------------------
 class Sim:
-    def __init__(self, task: dict, mode: str, mp, tmp: Path, model: str = "") -> None:
+    def __init__(self, task: dict, mode: str, mp, tmp: Path, model: str = "", token: str | None = None) -> None:
         from backend.companion import act, brain, files_loop, folders
         from backend.companion.platform import base as pbase
 
@@ -188,6 +188,11 @@ class Sim:
             mp.setattr(brain, "resolve", resolve)
             mp.setattr(brain, "stream", stream)
         else:
+            from backend import oculiz_account
+
+            # F58: the sign-in was read before HOME moved (macOS finds the
+            # keychain through the home folder); kept in memory for the run.
+            mp.setattr(oculiz_account, "get_token", lambda: token)
             real_stream = brain.stream
             pin = model or "oculiz-ai"
 
@@ -278,6 +283,13 @@ def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "
     from backend.companion import trace
 
     out: list[Run] = []
+    token = None
+    if mode == "live":
+        from backend import oculiz_account
+
+        token = oculiz_account.get_token()  # F58: before HOME points at a temp home
+        if not token:
+            print("live: not signed in to Oculiz; no task run", file=sys.stderr, flush=True)
     for task in load()["tasks"]:
         if ids and task["id"] not in ids:
             continue
@@ -285,7 +297,10 @@ def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "
         tmp = Path(tempfile.mkdtemp(prefix=f"oculiz-files-eval-{task['id']}-"))
         try:
             mp.delenv("OCULIZ_FAKE_BRAIN", raising=False)
-            r = Sim(task, mode, mp, tmp, model).go()
+            if mode == "live" and not token:
+                r = Run(task["id"], status="provider_unavailable", reasons=["not signed in to Oculiz"])
+            else:
+                r = Sim(task, mode, mp, tmp, model, token).go()
         finally:
             trace.flush()
             mp.undo()

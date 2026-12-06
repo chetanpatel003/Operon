@@ -62,3 +62,37 @@ def test_a_wrong_reply_fails_its_task(monkeypatch):
 
 def test_the_real_home_is_never_used(runs):
     assert os.environ.get("HOME") and "oculiz-files-eval" not in os.environ["HOME"]  # restored after the run
+
+
+def test_a_live_run_reads_the_sign_in_before_home_moves(monkeypatch):
+    """F58: macOS finds the keychain through HOME, which the run points at a
+    temp home; the sign-in is read first and kept in memory. Offline: the
+    model is a stub that answers only for the real sign-in."""
+    from backend import oculiz_account
+    from backend.companion import brain
+
+    real_home = os.environ["HOME"]
+    monkeypatch.setattr(oculiz_account, "get_token",
+                        lambda: "signed-in" if os.environ["HOME"] == real_home else None)
+    monkeypatch.setattr(oculiz_account, "signed_in", lambda: bool(oculiz_account.get_token()))
+    task = next(t for t in fe.load()["tasks"] if t["id"] == "find_last_weeks_pdf")
+    seen = []
+
+    async def stream(tool, model, system, messages, image_b64, meter=None, kind=""):
+        seen.append(oculiz_account.get_token())
+        if meter is not None:
+            meter["answered_by"] = "oculiz_ai:stub"
+        for line in task["reference"][min(len(seen) - 1, 1)].splitlines():
+            yield line + "\n"
+
+    monkeypatch.setattr(brain, "stream", stream)
+    [r] = fe.run_tasks("live", ["find_last_weeks_pdf"])
+    assert seen == ["signed-in", "signed-in"] and r.status == "passed" and r.answered_by == ["oculiz_ai:stub"]
+
+
+def test_a_live_run_signed_out_runs_nothing(monkeypatch):
+    from backend import oculiz_account
+
+    monkeypatch.setattr(oculiz_account, "get_token", lambda: None)
+    runs = fe.run_tasks("live", ["find_last_weeks_pdf", "move_invoices"])
+    assert [(r.status, r.reasons) for r in runs] == [("provider_unavailable", ["not signed in to Oculiz"])] * 2
