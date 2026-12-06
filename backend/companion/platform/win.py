@@ -250,8 +250,27 @@ class WinPlatform:
         return self.src.get_clipboard()
 
     def front_folder(self) -> str | None:
-        """File Explorer's front folder is not read yet (F54): Files asks "Which folder?"."""
-        return None
+        """File Explorer's front window's folder (Files, "this folder"), read from the
+        shell's own window list (Shell.Application) for the window that has the focus.
+        None when the focused window isn't a file folder window."""
+        import ctypes
+        import subprocess
+
+        try:
+            hwnd = int(ctypes.windll.user32.GetForegroundWindow() or 0)
+            if not hwnd:
+                return None
+            script = (
+                "$h=" + str(hwnd) + ";"
+                "$w=(New-Object -ComObject Shell.Application).Windows()|Where-Object{$_.HWND -eq $h}|Select-Object -First 1;"
+                "if($w -and $w.Document -and $w.Document.Folder){$w.Document.Folder.Self.Path}"
+            )
+            out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                                 capture_output=True, text=True, timeout=6,
+                                 creationflags=0x08000000).stdout.strip()
+            return out if out and ":" in out and not out.startswith("::") else None
+        except Exception:
+            return None
 
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
         """set_value, press or focus through UI Automation. NotAttempted when

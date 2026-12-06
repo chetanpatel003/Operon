@@ -86,10 +86,10 @@ def tree(root: Path) -> dict[str, str]:
         for d in dirnames:
             p = Path(dirpath, d)
             if not any(p.iterdir()):
-                out[str(p.relative_to(root)) + "/"] = ""
+                out[p.relative_to(root).as_posix() + "/"] = ""
         for f in filenames:
             p = Path(dirpath, f)
-            out[str(p.relative_to(root))] = "<link>" if p.is_symlink() else p.read_text(encoding="utf-8", errors="replace")
+            out[p.relative_to(root).as_posix()] = "<link>" if p.is_symlink() else p.read_text(encoding="utf-8", errors="replace")
     return out
 
 
@@ -132,6 +132,7 @@ class Sim:
         self.home = tmp / "home"
         self.home.mkdir(parents=True)
         mp.setenv("HOME", str(self.home))
+        mp.setenv("USERPROFILE", str(self.home))  # Windows: Path.home() reads this, not HOME
         self.replay = companion_replay.Replay(mp, tmp / "data")
         folders._ONCE.clear()
         build(self.home, load()["tree"])
