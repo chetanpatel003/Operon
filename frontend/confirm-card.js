@@ -35,9 +35,11 @@
     hint.textContent = "Enter to confirm, Esc to cancel, or say yes or no.";
     el.appendChild(hint);
 
-    if (ev && (ev.kind === "stuck" || ev.kind === "offer" || ev.kind === "away") && Array.isArray(ev.choices)) {
+    if (ev && (ev.kind === "stuck" || ev.kind === "offer" || ev.kind === "away" || ev.kind === "folder")
+        && Array.isArray(ev.choices)) {
       hint.textContent = ev.kind === "stuck" ? "Enter for I did it, Esc to close, or say done, skip or stop."
         : ev.kind === "away" ? "Enter to carry on from here, Esc to close, or say carry on or go back."
+        : ev.kind === "folder" ? "Enter to allow once, Esc for don't allow, or say allow, always or no."
         : "Enter for yes, Esc for no, or say yes or no.";
       const row = doc.createElement("div");
       row.className = "cc-actions";
@@ -90,6 +92,11 @@
     if (kind === "offer") {
       if (key === "Enter") return "yes";
       if (key === "Escape") return "no";
+      return "";
+    }
+    if (kind === "folder") {
+      if (key === "Enter") return "allow_once";
+      if (key === "Escape") return "deny";
       return "";
     }
     if (kind === "away") {

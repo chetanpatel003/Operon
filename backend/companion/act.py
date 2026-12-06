@@ -174,6 +174,8 @@ STUCK_ANSWERS = ("did_it", "skip", "stop", "dismiss")
 OFFER_ANSWERS = ("yes", "no", "dismiss")
 # Phase 6 (d): the user went to another app mid-walkthrough. Enter = Carry on; Esc = close.
 AWAY_ANSWERS = ("carry_on", "go_back", "dismiss")
+# Phase 7 (a): may Files work in this folder? Enter = Allow once; Esc, no answer or unclear = Don't allow.
+FOLDER_ANSWERS = ("allow_once", "always", "deny")
 
 
 class Confirms:
@@ -207,7 +209,7 @@ class Confirms:
         """"stuck" or "offer" for phase 5's cards, else "confirm"."""
         a = self._answers.get(cid)
         return ("stuck" if a == STUCK_ANSWERS else "offer" if a == OFFER_ANSWERS
-                else "away" if a == AWAY_ANSWERS else "confirm")
+                else "away" if a == AWAY_ANSWERS else "folder" if a == FOLDER_ANSWERS else "confirm")
 
     def answer(self, cid: str, answer: str) -> bool:
         """The user's answer to one card. False (and ignored) for an id
@@ -267,6 +269,18 @@ class Confirms:
             self._unclear[cid] = 1
             return "again"
         return "dismiss" if self.answer(cid, "dismiss") else "stale"
+
+    def voice_folder(self, cid: str, heard: str) -> str:
+        """A spoken answer to the folder card (intent.folder_answer): allow_once,
+        always or deny; unclear asks once more, then counts as Don't allow."""
+        if cid not in self._waiting:
+            return "stale"
+        if heard in FOLDER_ANSWERS:
+            return heard if self.answer(cid, heard) else "stale"
+        if self._unclear.get(cid, 0) == 0:
+            self._unclear[cid] = 1
+            return "again"
+        return "deny" if self.answer(cid, "deny") else "stale"
 
     def voice_offer(self, cid: str, heard: str) -> str:
         """A spoken yes or no (intent.yes_no) to the Guide-mode offer;

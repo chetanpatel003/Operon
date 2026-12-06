@@ -266,6 +266,18 @@ to its own page; only `companion-*` may call input commands
 header (no inline script: use listeners, never `onclick=`); HTML a model
 or page wrote is served with `security.SANDBOX_CSP`.
 
+### Files (phase 7)
+
+Files edits files only in folders the user approved
+(`backend/companion/folders.py`): nothing by default; the folder card asks
+Allow once / Always (`files_approved_folders`) / Don't allow. Paths are
+normalised (~, .., symlinks) and checked again right before every
+operation; a symlink out of an approved folder, the never-touch list (keys,
+keychains, .env, *.pem, *.key, password managers, browser profiles, Windows
+credential folders, Oculiz's data folder) and unapprovable folders (disk
+roots, the whole home, ~/Library, AppData, system folders) are refused.
+Tests and smoke checks use temp folder trees only.
+
 ### Guide eval (phase 6)
 
 `tests/guide_eval.py` runs 30 Guide tasks (`tests/eval/tasks.json`) on the

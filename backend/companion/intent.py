@@ -265,6 +265,22 @@ def away_answer(text: str) -> str:
     return "carry_on" if on and not back else "go_back" if back and not on else "unclear"
 
 
+# Phase 7 (a): the folder card. "Always" must be said; a bare yes is Allow once.
+_FOLDER_ALWAYS = re.compile(r"\b(?:always|every ?time|for good|from now on)\b", re.I)
+
+
+def folder_answer(text: str) -> str:
+    """"allow_once", "always", "deny" or "unclear" for a spoken answer to the folder card."""
+    t = (text or "").strip()
+    if not t or len(t) > 40:
+        return "unclear"
+    if re.search(r"\b(?:don'?t|do not|never|no|nope|deny)\b", t, re.I):
+        return "deny"
+    if _FOLDER_ALWAYS.search(t):
+        return "always"
+    return "allow_once" if yes_no(t) == "yes" or re.search(r"\b(?:once|allow|this time)\b", t, re.I) else "unclear"
+
+
 # Phase 4: "undo that" takes back the last reversible action (the router's undo shortcut).
 _UNDO = re.compile(r"^\W*(?:(?:ok(?:ay)?|oops|please|oculiz|actually)\W+)*(?:(?:can|could|would) you\s+)?(?:please\s+)?"
                    r"(?:undo|take (?:that|it) back|revert|put (?:it|that) back)"

@@ -249,6 +249,8 @@ async def confirm_voice(body: ConfirmVoiceBody) -> dict:
         return {"answer": act.CONFIRMS.voice_offer(body.id, intent.yes_no(text or ""))}
     if act.CONFIRMS.kind(body.id) == "away":
         return {"answer": act.CONFIRMS.voice_away(body.id, intent.away_answer(text or ""))}
+    if act.CONFIRMS.kind(body.id) == "folder":
+        return {"answer": act.CONFIRMS.voice_folder(body.id, intent.folder_answer(text or ""))}
     return {"answer": act.CONFIRMS.voice(body.id, intent.yes_no(text or ""))}
 
 

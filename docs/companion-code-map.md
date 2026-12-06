@@ -834,3 +834,15 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
 | — | after 2 handovers, the Guide-mode offer (once per task) |
 | — | `escalation` in the trace, step entries on the task |
 
+## 9. What phase 7 adds (Files)
+
+- `backend/companion/folders.py` (step a): the folders Files may work in.
+  `check()` normalises a path (~, .., symlinks) and refuses a symlink out of
+  an approved folder, the never-touch list (`NEVER_NAMES`, `NEVER_FILES`,
+  `NEVER_RUNS`, Oculiz's data folder) and folders that can't be approved
+  (`unapprovable`: disk roots, the whole home or user profile, ~/Library,
+  AppData, system folders). `ensure()` shows the folder card (kind
+  `folder`, `act.FOLDER_ANSWERS`): Allow once (this task, memory only),
+  Always (`files_approved_folders` in settings), Don't allow.
+  `denied_line()` is the plain message for a macOS privacy refusal.
+
