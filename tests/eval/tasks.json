@@ -1,5 +1,5 @@
 {
- "_about": "Guide eval tasks (phase 6). Each: the user's words, the fixture (recorded screen), every real route to the goal (`routes`: each a list of steps, a step's control any of its `expect`; docs/guide-eval.md has the rule), the effects a click on it has on the world (tests/eval/world.py), a value the user types for a typing step, and the final state. `do_it`: the simulated user presses Do it for me on every step instead of clicking. Screens after the first are the recording with the effects applied.",
+ "_about": "Guide eval tasks (phase 6). Each: the user's words, the fixture (recorded screen), every real route to the goal (`routes`: each a list of steps, a step's control any of its `expect`; docs/guide-eval.md has the rule), the effects a click on it has on the world (tests/eval/world.py), a value the user types for a typing step, and the final state. `do_it`: the simulated user presses Do it for me on every step instead of clicking. `optional`: steps the task allows but doesn't need, \"before\" the route's first step or \"after\" its last (never a wrong target; their effects apply). Screens after the first are the recording with the effects applied.",
  "tasks": [
   {
    "id": "ss-dark",
@@ -439,6 +439,35 @@
      "state": "checked"
     }
    ],
+   "optional": [
+   {
+    "expect": [
+     {
+      "name": "Submit",
+      "kind": "button"
+     }
+    ],
+    "when": "after",
+    "effects": [
+     {
+      "op": "add",
+      "under": "Oculiz test form",
+      "controls": [
+       {
+        "kind": "text",
+        "name": "Thanks, you're signed up.",
+        "rect": [
+         40,
+         317,
+         436,
+         35
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
    "routes": [
     {
      "name": "main",
@@ -472,6 +501,71 @@
      "name": "Thanks, you're signed up."
     }
    ],
+   "optional": [
+   {
+    "expect": [
+     {
+      "name": "Full name",
+      "kind": "edit"
+     }
+    ],
+    "type": "Sam Demo",
+    "when": "before",
+    "effects": [
+     {
+      "op": "focus",
+      "name": "Full name"
+     },
+     {
+      "op": "value",
+      "name": "Full name",
+      "value": "Sam Demo"
+     }
+    ]
+   },
+   {
+    "expect": [
+     {
+      "name": "Email",
+      "kind": "edit"
+     }
+    ],
+    "type": "sam@example.com",
+    "when": "before",
+    "effects": [
+     {
+      "op": "focus",
+      "name": "Email"
+     },
+     {
+      "op": "value",
+      "name": "Email",
+      "value": "sam@example.com"
+     }
+    ]
+   },
+   {
+    "expect": [
+     {
+      "name": "Phone",
+      "kind": "edit"
+     }
+    ],
+    "type": "555 0100",
+    "when": "before",
+    "effects": [
+     {
+      "op": "focus",
+      "name": "Phone"
+     },
+     {
+      "op": "value",
+      "name": "Phone",
+      "value": "555 0100"
+     }
+    ]
+   }
+  ],
    "routes": [
     {
      "name": "main",

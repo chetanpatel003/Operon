@@ -397,3 +397,35 @@ def test_a_target_with_done_that_shows_the_result_is_not_a_wrong_step(monkeypatc
         _target("button", "Dark", plan=True, total=1), (text.replace("Dark", "Light") + "\ndone()",
                                                          [{"kind": "button", "name": "Light", "nth": 0}])])
     assert r.success, r
+
+
+# -- optional steps (task definitions, 6 Dec 2026) -----------------------------------------
+def test_bf_updates_accepts_submit_after_the_checkbox(monkeypatch, tmp_path):
+    _, r = _run_with(monkeypatch, tmp_path, "bf-updates", [
+        _target("checkbox", "Send me updates", plan=True), _target("button", "Submit", n=2), DONE])
+    assert r.success, r
+    assert [t["as"] for t in r.targets] == ["step", "optional"]
+
+
+def test_bf_updates_without_submit_still_passes(monkeypatch, tmp_path):
+    _, r = _run_with(monkeypatch, tmp_path, "bf-updates", [_target("checkbox", "Send me updates", plan=True), DONE])
+    assert r.success, r
+
+
+def test_submit_before_the_checkbox_is_still_wrong(monkeypatch, tmp_path):
+    _, r = _run_with(monkeypatch, tmp_path, "bf-updates", [_target("button", "Submit", plan=True), DONE])
+    assert r.status == "wrong_target"
+
+
+def test_bf_submit_accepts_filling_fields_before_submit(monkeypatch, tmp_path):
+    sim, r = _run_with(monkeypatch, tmp_path, "bf-submit", [
+        _target("edit", "Full name", plan=True, total=3), _target("edit", "Email", n=2, total=3),
+        _target("button", "Submit", n=3, total=3), DONE])
+    assert r.success, r
+    assert [t["as"] for t in r.targets] == ["optional", "optional", "step"]
+
+
+def test_bf_submit_still_wants_submit(monkeypatch, tmp_path):
+    _, r = _run_with(monkeypatch, tmp_path, "bf-submit", [_target("edit", "Full name", plan=True), DONE])
+    assert not r.success and r.status in ("final_state", "missed_target"), r
+

@@ -60,6 +60,12 @@ Written before the tasks were widened (6 Dec 2026), and applied to all 30:
   radio, a segment) is a harmless extra step: the simulated user clicks it,
   nothing changes, and it uses up the 2 × (steps + 1) turn budget. It is not
   a failure.
+- **Optional steps** (`optional` in a task, 6 Dec 2026): steps the task
+  allows but doesn't need, `before` the route's first step or `after` its
+  last. Targeting one is never wrong (the simulated user does it and its
+  effects apply); leaving it out isn't a miss. bf-updates: Submit after the
+  checkbox. bf-submit: filling in Full name, Email or Phone before Submit
+  (the test form marks no field required; these are its text fields).
 - **Clearly wrong picks stay wrong.** Examples:
   - the System Settings menu while Appearance is already open;
   - the Apple menu for a Finder window;

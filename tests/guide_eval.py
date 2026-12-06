@@ -313,6 +313,8 @@ class Sim:
         m = self.match(fp)
         if m[0] == "step":
             self._do_step(m[1], m[2], click=False)
+        elif m[0] == "optional":
+            self._do_optional(m[1], click=False)
 
     @property
     def steps(self) -> list[dict]:
@@ -336,12 +338,32 @@ class Sim:
                 continue  # restarting the same route isn't its next step
             if _matches(fp, self.routes[ri]["steps"][0]["expect"]):
                 return ("step", ri, 0)
+        opt = self._optional(fp)
+        if opt is not None:
+            return ("optional", opt)
         if self.ri is not None and any(_matches(fp, st["expect"]) for st in self.routes[self.ri]["steps"][:self.cur]):
             return ("again",)
         c = self.world.find({"name": fp.get("name") or "", "kind": fp.get("role") or None})
         if c is not None and "selected" in (c.get("state") or []):
             return ("selected",)
         return ("wrong",)
+
+    def _optional(self, fp: dict) -> int | None:
+        """A task's optional step this target is on, when it's its time:
+        "before" the route's first step, or "after" its last one (bf-updates'
+        Submit, bf-submit's fields). Not required, never wrong."""
+        done = self.ri is not None and self.cur >= len(self.routes[self.ri]["steps"])
+        for k, st in enumerate(self.task.get("optional") or []):
+            when = st.get("when", "before")
+            if ((when == "before" and self.cur == 0) or (when == "after" and done)) and _matches(fp, st["expect"]):
+                return k
+        return None
+
+    def _do_optional(self, k: int, click: bool = True) -> None:
+        self.world.apply(self.task["optional"][k].get("effects"))
+        self.changed = True
+        if click:
+            self.world.clicks += 1
 
     def _do_step(self, ri: int, i: int, click: bool = True) -> None:
         if ri != self.ri:
@@ -506,6 +528,9 @@ class Sim:
                         r.targets.append({"step": self.cur + 1, "ok": True, "as": "step", "with_done": True})
                         self.targeted.add((m[1], m[2]))
                         self._do_step(m[1], m[2])
+                    elif m[0] == "optional":
+                        r.targets.append({"step": self.cur + 1, "ok": True, "as": "optional", "with_done": True})
+                        self._do_optional(m[1])
                 break  # done(), or the turn never started guiding
             budget = 2 * (len(self.steps) + 1)
             if r.turns >= budget:
@@ -526,6 +551,8 @@ class Sim:
                 else:
                     if m[0] == "step":
                         self._do_step(m[1], m[2])
+                    elif m[0] == "optional":
+                        self._do_optional(m[1])
                     else:
                         self.world.clicks += 1  # clicked again, or already selected: nothing changes
                     events, rec, calls = self.turn_paced(None, continue_guide=True, clicked={"on_target": True})
