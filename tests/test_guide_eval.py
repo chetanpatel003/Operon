@@ -292,6 +292,29 @@ def test_clearly_wrong_picks_stay_wrong(monkeypatch, tmp_path, task_id, kind, na
     assert r.status == "wrong_target"
 
 
+def _target_then_type(kind, name, typed):
+    text, refs = _target(kind, name, plan=True, total=1)
+    return text + f'\nwait_for_user("{typed}")', refs
+
+
+@pytest.mark.parametrize("task_id,kind,name,typed", [
+    ("bf-name", "edit", "Full name", "Sam Demo"),
+    ("bf-email", "edit", "Email", "sam@example.com"),
+])
+def test_a_target_then_wait_for_user_is_scored_on_the_ringed_control(monkeypatch, tmp_path, task_id, kind, name, typed):
+    """F60: "click Full name, then type" (target then wait_for_user in one reply).
+    wait_for_user clears the walkthrough's target, so the scorer used to read
+    no fingerprint and call it wrong_target with 0 clicks."""
+    sim, r = _run_with(monkeypatch, tmp_path, task_id, [_target_then_type(kind, name, typed), DONE])
+    assert r.targets and r.targets[0]["as"] == "step", r
+    assert r.success and r.clicks == 1, r
+
+
+def test_a_wrong_field_then_wait_for_user_stays_wrong(monkeypatch, tmp_path):
+    _, r = _run_with(monkeypatch, tmp_path, "bf-email", [_target_then_type("edit", "Full name", "x"), DONE])
+    assert r.status == "wrong_target"
+
+
 def test_every_route_reaches_the_final_state():
     """Each route, clicked through, really reaches the task's goal."""
     from companion_replay import Replay

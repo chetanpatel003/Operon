@@ -63,9 +63,10 @@ AI_MODELS_OR_SCREEN = "google/gemini-3.5-flash-lite,google/gemini-3.8-flash"
 GLOBAL_DAILY_OR_SCREEN_ASKS = "500"
 # F57: a background job's web search (kind=search): OpenRouter's web plugin on a paid
 # model with zero data retention. Each search costs OpenRouter credit (~$0.02 for
-# 6 results plus the model). 0 turns web search off for the whole service.
+# 6 results plus the model). 0 turns web search off for the whole service:
+# off for now (not in the demo).
 AI_MODELS_OR_SEARCH = "google/gemini-3.5-flash-lite"
-GLOBAL_DAILY_SEARCH_ASKS = "200"
+GLOBAL_DAILY_SEARCH_ASKS = "0"
 # Paid plans use better models first.
 AI_MODELS_PRO = "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free"  # pre-launch: free models only
 

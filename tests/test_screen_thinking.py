@@ -55,7 +55,7 @@ def _oculiz_headers(monkeypatch, image) -> dict:
     seen = {}
 
     class FakeOpenAI:
-        def __init__(self, api_key, base_url, default_headers):
+        def __init__(self, api_key, base_url, default_headers, http_client=None):
             seen.update(default_headers)
             self.chat = NS(completions=NS(with_raw_response=NS(create=self._create)))
 

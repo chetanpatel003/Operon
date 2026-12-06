@@ -25,6 +25,16 @@ def _temporary_data_dir(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_connection_warming(monkeypatch):
+    """F59: the companion opens a connection to Oculiz's server when the talk
+    key goes down (oculiz_conn.warm). Tests never reach the real server;
+    tests/test_oculiz_conn.py turns it back on against a stub."""
+    from backend.clients import oculiz_conn
+
+    monkeypatch.setattr(oculiz_conn, "warm", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _own_ai_keys_for_the_suite(monkeypatch):
     """F51: v1 builds are Oculiz AI only (backend/edition.py, OWN_AI_KEYS =
     False). The own-key code stays, and most of the suite tests it, so tests

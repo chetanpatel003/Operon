@@ -22,10 +22,16 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
   apps. Routes by the app's `x-oculiz-kind` (`routePlan`, F46/F47): guide
   screens Gemini → OpenRouter paid with zero data retention → busy; look
   the same then Workers AI vision; query Workers AI Llama 3.3 70B → Gemini;
+  files Gemini Flash-Lite → OpenRouter paid with zero data retention → busy
+  (never Workers AI);
   job Gemini → OpenRouter (tools); search (a job's web_search, F57)
   OpenRouter's web plugin, paid, zero data retention, `GLOBAL_DAILY_SEARCH_ASKS`
-  a day, marked `x-oculiz-search: web` (only that route searches). OpenRouter
+  a day (0 for now: off), marked `x-oculiz-search: web` (only that route searches). OpenRouter
   free models never see a screen (`tests/test_worker_routing.py`).
+  Before any model call the worker checks sign-in, credits and the budget
+  counters in one D1 batch (`preflight`, F59; `tests/test_worker_preflight.py`);
+  the app keeps one connection to the server across turns, opened when the
+  talk key goes down (`backend/clients/oculiz_conn.py`).
   `cloud/` is a Python mirror of the same API.
 - `tests/` — pytest suite.
 
@@ -304,7 +310,9 @@ Routing (`router_rules.FILES`, `intent.files_request`): "tidy my
 Downloads", "rename these screenshots by date", "find the PDF from last
 week", "move my invoices into a folder", "what's in this folder" go to
 Files with no capture; how-to questions stay with Guide. The folder is the
-one the words name, a path, or Finder's front window for "this folder"
+one the words name, a path (`~/…`, `/…`, `C:\…`, `C:/…`, `\\server\share`,
+quoted or not, F62; a path counts as "the folder", so "what's in ~/x" routes,
+F63), or Finder's front window for "this folder"
 (`platform.front_folder`: AXDocument, read only; Windows not yet, F54);
 none found asks "Which folder?". The scope (`scope.files_rules`): tidy =
 move, rename, trash; otherwise the kinds the words name, in that folder;

@@ -131,9 +131,19 @@ def test_query_goes_workers_ai_llama_then_gemini(tmp_path):
     assert r["answered"] == LITE
 
 
-def test_files_turns_route_like_query(tmp_path):
+def test_files_turns_go_gemini_flash_lite_then_openrouter_then_busy(tmp_path):
     r = run(tmp_path, kind="files")
-    assert r["plan"] == ["cf:@cf/meta/llama-3.3-70b-instruct-fp8-fast", LITE]
+    assert r["plan"] == [LITE, OR_LITE, OR_FLASH] and r["answered"] == LITE  # never Workers AI
+    r = run(tmp_path, kind="files", fail=["gemini"])
+    assert r["answered"] == OR_LITE and r["calls"][-1]["provider"] == {"zdr": True, "data_collection": "deny"}
+    r = run(tmp_path, kind="files", fail=["gemini", "or"])
+    assert r["error"]["code"] == "busy" and not any(c["via"] == "cf" for c in r["calls"])
+    assert run(tmp_path, kind="files", geminiLeft=False, orScreenLeft=False)["plan"] == []
+
+
+def test_a_picked_model_never_jumps_the_files_route(tmp_path):
+    llama = {"via": "cf", "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "mult": 1}
+    assert run(tmp_path, kind="files", wanted=llama)["plan"] == [LITE, OR_LITE, OR_FLASH]
 
 
 # -- job ----------------------------------------------------------------------------------------
@@ -169,7 +179,7 @@ def test_the_worker_drops_an_apps_own_plugins_and_marks_a_search():
     assert 'if (hit.web) res.headers.set("x-oculiz-search", "web");' in chat
     assert "search: 3," in src  # credits: a search costs more than a question
     toml = (ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
-    assert 'GLOBAL_DAILY_SEARCH_ASKS = "200"' in toml
+    assert 'GLOBAL_DAILY_SEARCH_ASKS = "0"' in toml  # off for now: the search route is busy
 
 
 # -- free models -----------------------------------------------------------------------------

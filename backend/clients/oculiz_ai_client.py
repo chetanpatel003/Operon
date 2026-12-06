@@ -38,8 +38,11 @@ class OculizAIClient(ModelClient):
             level = screen_level()
             if level:
                 headers["x-oculiz-screen-thinking"] = level  # F49: the worker passes it to Gemini, screen turns only
+        from .oculiz_conn import http_client
+
+        # F59: one kept-alive connection across turns (opened early by warm()).
         client = AsyncOpenAI(api_key=token, base_url=oculiz_account.server_url() + "/ai/v1",
-                             default_headers=headers)
+                             default_headers=headers, http_client=http_client())
         full = ([{"role": "system", "content": system}] if system else []) + messages
         if images and full:
             last = full[-1]

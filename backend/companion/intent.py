@@ -321,17 +321,33 @@ _FILES_NOT = re.compile(r"\b(?:button|tab|tabs|menu|link|page|website|site|email
 
 def files_request(text: str) -> bool:
     """ "Tidy my Downloads", "rename these screenshots by date", "find the PDF
-    from last week", "move my invoices into a folder", "what's in this folder"."""
+    from last week", "move my invoices into a folder", "what's in this folder".
+    A folder path counts as "the folder" (F63: "what's in ~/Oculiz Demo",
+    "delete the installers in C:\\Users\\sam\\Demo")."""
     t = text or ""
-    words = _A_PATH.sub(" ", t)  # a folder's own name ("~/Work/Inbox") is no sign of the screen
-    return bool(_FILES_REQUEST.search(t)) and not _FILES_NOT.search(words)
+    words = _strip_paths(t, " ")  # a folder's own name ("~/Work/Inbox") is no sign of the screen
+    named = _strip_paths(t, " the folder ")
+    return bool(_FILES_REQUEST.search(t) or _FILES_REQUEST.search(named)) and not _FILES_NOT.search(words)
 
 
 _NAMED_FOLDERS = {"downloads": "~/Downloads", "download": "~/Downloads", "desktop": "~/Desktop",
                   "documents": "~/Documents", "pictures": "~/Pictures", "movies": "~/Movies", "music": "~/Music"}
 _NAMED = re.compile(r"\b(?:my|the|in|from|of)\s+(downloads?|desktop|documents|pictures|movies|music)\b", re.I)
-_A_PATH = re.compile(r"(?:^|\s)((?:~|/)[^\s\"'“”]*(?:\s(?!(?:by|and|into|to|from|for|with)\b)[^\s/\"'“”]+)*)",
-                     re.I)
+# A folder path: ~/x, /x, and on Windows (F62) a drive letter (C:\\x, C:/x),
+# a UNC share (\\\\server\\share) or ~\\x. Quoted, it ends at the quote;
+# unquoted, it may run on over spaces ("~/Oculiz Demo") until a joining word.
+_PATH_START = r"(?:~(?=[\\/]|\s|$)|/|[A-Za-z]:[\\/]|\\\\[^\s\\/\"'“”]+[\\/])"
+_QUOTED_PATH = re.compile(r"[\"“'‘](" + _PATH_START + r"[^\"“”'‘’]*)[\"”'’]")
+_A_PATH = re.compile(r"(?:^|\s)(" + _PATH_START + r"[^\s\"'“”]*"
+                     r"(?:\s(?!(?:by|and|into|to|from|for|with|on|please)\b)[^\s\"'“”]+)*)", re.I)
+
+
+def _a_path(text: str) -> re.Match | None:
+    return _QUOTED_PATH.search(text) or _A_PATH.search(text)
+
+
+def _strip_paths(text: str, repl: str) -> str:
+    return _A_PATH.sub(repl, _QUOTED_PATH.sub(repl, text))
 _THIS = re.compile(r"\b(?:this|that|the\s+open|the\s+current)\s+folder\b|\bhere\b|\bthese\b", re.I)
 
 
@@ -340,9 +356,9 @@ def files_folder(text: str) -> str:
     ("~/Projects/2026", "/Users/me/x"), "front" ("this folder", "these",
     "here": Finder's front window), or "" (none: Files asks which)."""
     t = text or ""
-    m = _A_PATH.search(t)
+    m = _a_path(t)
     if m:
-        return m.group(1).rstrip(".,;:!?")
+        return m.group(1).rstrip(".,;:!?").strip()
     m = _NAMED.search(t)
     if m:
         return _NAMED_FOLDERS[m.group(1).lower()]

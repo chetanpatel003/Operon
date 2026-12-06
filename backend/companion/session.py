@@ -313,11 +313,41 @@ def prepare(monitor: dict | None, cursor: list | None, with_shot: bool = False) 
     return prep
 
 
+def _contains(a: list | None, b: list | None) -> bool:
+    return bool(a and b) and a[0] <= b[0] and a[1] <= b[1] and b[0] + b[2] <= a[0] + a[2] and b[1] + b[3] <= a[1] + a[3]
+
+
+def _front_group(wins: list[dict], prep: Prepared) -> list[dict]:
+    """F61: the user's windows only: the one under the mouse and the active
+    one (what "this"/"here" can mean; F38 guides in the active app when the
+    mouse rests on another), each with the parts of it that are windows of
+    their own (a browser's toolbar strip, a sheet and the document it belongs
+    to: same app, one inside the other), plus any open menu or popup. Any
+    other window in the stack, even one of the same app behind the front
+    one, is left out: its controls are never the target."""
+    ids = [w.get("hwnd") for w in wins]
+    anchors = [w for w in (prep.under, prep.window) if (w or {}).get("hwnd") and w.get("hwnd") in ids]
+    if not anchors:
+        anchors = [w for w in wins if not w.get("popup")][:1]
+    if not anchors or not all(a.get("rect") for a in anchors):
+        return wins
+
+    def part_of(w: dict, a: dict) -> bool:
+        if w.get("hwnd") == a.get("hwnd"):
+            return True
+        same = str(w.get("process") or w.get("app") or "") == str(a.get("process") or a.get("app") or "")
+        return same and (_contains(a["rect"], w.get("rect")) or _contains(w.get("rect"), a["rect"]))
+
+    return [w for w in wins if w.get("popup") or any(part_of(w, a) for a in anchors)]
+
+
 def _raw_controls(prep: Prepared, query: str = "", rec: "snapshot.Recorder | None" = None) -> list[dict]:
     """Controls (physical pixels) of the window under the mouse and the active
-    window, on the user's display. The window under the mouse comes first: it's
-    what "this"/"here" usually means, and the active window may be another app.
-    Controls the question names are kept first when there are too many."""
+    window, on the user's display, with their menu bar, sheets and strips and
+    any open menu (F61: never a separate window behind them). The window under
+    the mouse comes first: it's what "this"/"here" usually means, and the
+    active window may be another app. Controls the question names are kept
+    first when there are too many."""
     m = prep.monitor
     if m is None:
         return []
@@ -344,6 +374,7 @@ def _raw_controls(prep: Prepared, query: str = "", rec: "snapshot.Recorder | Non
         h = (w or {}).get("hwnd") or 0
         if h and h not in [x["hwnd"] for x in wins] and len(wins) < 3 + len(popups):
             wins.append(w)
+    wins = _front_group(wins, prep)
     t0 = time.perf_counter()
 
     def read(i: int, w: dict) -> list[dict]:

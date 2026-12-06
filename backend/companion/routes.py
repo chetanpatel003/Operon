@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from .. import settings as app_settings
 from .. import apps
+from ..clients import oculiz_conn
 from . import brain, platform, session, speech, wake
 from .recorder import shared as shared_recorder
 
@@ -69,8 +70,10 @@ def _out(ev: dict) -> dict:
 
 @router.post("/listen/start")
 async def listen_start(body: Where) -> dict:
-    """Key down: stop talking (barge-in), remember the user's window, open the mic."""
+    """Key down: stop talking (barge-in), remember the user's window, open the
+    mic, and open the connection to Oculiz AI now (F59) so the turn finds it ready."""
     session.STATE.stop()
+    oculiz_conn.warm()
     monitor, cursor, _ = _in(body)
     await asyncio.to_thread(session.prepare, monitor, cursor)
     rec = shared_recorder()
@@ -95,6 +98,7 @@ async def prepare(body: PrepareBody) -> dict:
     """Typed mode: remember the user's window *before* the type box takes
     focus. The screen itself is only captured later, and only if the
     question turns out to be about it."""
+    oculiz_conn.warm()  # F59
     monitor, cursor, _ = _in(body)
     prep = await asyncio.to_thread(session.prepare, monitor, cursor, False)
     return {"ok": True, "window": (prep.window or {}).get("process", "")}

@@ -68,12 +68,45 @@ async function identify(request, env) {
     "SELECT a.* FROM tokens t JOIN accounts a ON a.id = t.account_id WHERE t.token_hash = ?",
   ).bind(hash).first();
   if (!row) throw new HttpError(401, "Your Oculiz sign-in expired. Sign in again in Settings.", "signed_out");
+  touchToken(env, hash);
+  return row;
+}
+
+function touchToken(env, hash) {
   // Don't write on every request: once an hour is plenty for "last used".
   env.ctx?.waitUntil(
     env.DB.prepare("UPDATE tokens SET last_used = ? WHERE token_hash = ? AND (last_used IS NULL OR last_used < ?)")
       .bind(now(), hash, now() - 3600_000).run(),
   );
-  return row;
+}
+
+/** F59: sign-in, the account's credits and the service's budget counters in
+ * ONE D1 round trip (a batch) instead of four in a row. Every check still
+ * happens before any model is called: no token, an unknown token or no
+ * credits never reach a model. Returns { acct, credits, global(kind) }. */
+async function preflight(request, env, globalKinds = []) {
+  const auth = request.headers.get("authorization") || "";
+  if (!auth.startsWith("Bearer ")) throw new HttpError(401, "Sign in to Oculiz first.", "signed_out");
+  const hash = await sha256(auth.slice(7).trim());
+  const d = day(), m = month();
+  const stmts = [
+    env.DB.prepare("SELECT a.* FROM tokens t JOIN accounts a ON a.id = t.account_id WHERE t.token_hash = ?").bind(hash),
+    env.DB.prepare("SELECT period, count FROM usage WHERE account_id = (SELECT account_id FROM tokens WHERE token_hash = ?) "
+      + "AND kind = 'credits' AND period IN (?, ?)").bind(hash, d, m),
+  ];
+  if (globalKinds.length) {
+    stmts.push(env.DB.prepare(`SELECT kind, count FROM global_usage WHERE period = ? AND kind IN (${globalKinds.map(() => "?").join(", ")})`)
+      .bind(d, ...globalKinds));
+  }
+  const [accts, credits, globals] = await env.DB.batch(stmts);
+  const acct = (accts && accts.results || [])[0];
+  if (!acct) throw new HttpError(401, "Your Oculiz sign-in expired. Sign in again in Settings.", "signed_out");
+  touchToken(env, hash);
+  const usedBy = {};
+  for (const r of credits && credits.results || []) usedBy[r.period] = r.count;
+  const g = {};
+  for (const r of globals && globals.results || []) g[r.kind] = r.count;
+  return { acct, credits: creditFrom(env, acct, usedBy), global: (k) => g[k] || 0 };
 }
 
 async function bump(env, accountId, period, kind, by = 1) {
@@ -275,6 +308,8 @@ async function callModel(env, model, body, zdr = false) {
  *   look (screen)   the same, then Workers AI vision
  *   any other call with an image: as look
  *   query (text)    Workers AI Llama 3.3 70B -> Gemini
+ *   files (text)    Gemini Flash-Lite -> OpenRouter paid (zero data retention)
+ *                   -> busy; never Workers AI, never a picked model first
  *   job (tools)     Gemini -> OpenRouter paid (zero data retention) -> busy;
  *                   never Workers AI, which can't call tools
  *   search (F57)    a background job's web search: OpenRouter's web plugin on a
@@ -319,7 +354,10 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
   }
   if (image && kind === "guide") return first([...gem(geminiScreen), ...orZdr(orScreen)]);
   if (image) return first([...gem(geminiScreen), ...orZdr(orScreen), ...cf(env.AI_MODELS_CF_VISION || env.AI_MODELS_CF)]);
-  if (SCREEN_KINDS.includes(kind) || kind === "query" || kind === "files") {  // files: names, sizes, dates
+  if (kind === "files") {  // names, sizes, dates; file text only when read
+    return [...gem(env.AI_MODELS_GEMINI_FILES || "gemini-flash-lite-latest"), ...orZdr(env.AI_MODELS_OR_FILES || orScreen)];
+  }
+  if (SCREEN_KINDS.includes(kind) || kind === "query") {
     return first([...cf(env.AI_MODELS_CF_QUERY || "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
       ...gem(env.AI_MODELS_GEMINI_TEXT || "gemini-flash-lite-latest")]);
   }
@@ -372,30 +410,32 @@ async function modelStatus(env) {
 const routeKey = (model) => Object.keys(MODEL_ROUTES).find((k) => MODEL_ROUTES[k].model === model) || model;
 
 async function aiChat(request, env) {
-  const acct = await identify(request, env);
-  const pro = acct.plan === "pro" || acct.plan === "max";
   const kind = request.headers.get("x-oculiz-kind") || "ask";
-  const body = await readJson(request);
+  const or = !!env.OPENROUTER_API_KEY;
+  // F59: the body uploads while the one D1 round trip runs; nothing below
+  // calls a model until sign-in, credits and budgets have all been checked.
+  const bodyRead = readJson(request);
+  bodyRead.catch(() => {});
+  const pre = await preflight(request, env, ["ai_gemini", "ai_or_screen",
+    ...(or ? ["ai_free_model", "ai_free_paid"] : []), ...(kind === "search" ? ["ai_search"] : [])]);
+  const acct = pre.acct;
+  const pro = acct.plan === "pro" || acct.plan === "max";
+  const body = await bodyRead;
   // The model the user picked (or Auto picked for them) in the app.
   const wantedKey = MODEL_ROUTES[String(body.model || "")] ? String(body.model) : "";
   const wanted = wantedKey ? MODEL_ROUTES[wantedKey] : null;
   delete body.plugins;  // F57: only the search route searches the web (it adds the plugin itself)
   if (kind === "search") delete body.tools;
   const baseCost = chatCost(kind, body);
-  await requireCredits(env, acct, baseCost * (wanted ? wanted.mult : 1));
+  checkCredits(pre.credits, baseCost * (wanted ? wanted.mult : 1));
   delete body.model;
   // Long-form studio work (a whole web page, a deck) gets a bigger output budget; it costs more credits too.
   const outCap = kind === "website" ? 8000 : kind === "slides" ? 4000 : 2000;
   body.max_tokens = Math.min(num(body.max_tokens, kind === "website" || kind === "slides" ? outCap : 1200), outCap);
 
   const image = hasImage(body);
-  const or = !!env.OPENROUTER_API_KEY;
-  const today = day();
-  const [geminiUsed, orScreenUsed, freeUsed, paidUsed, searchUsed] = await Promise.all([
-    usedGlobal(env, today, "ai_gemini"), usedGlobal(env, today, "ai_or_screen"),
-    or ? usedGlobal(env, today, "ai_free_model") : 0, or ? usedGlobal(env, today, "ai_free_paid") : 0,
-    kind === "search" ? usedGlobal(env, today, "ai_search") : 0,
-  ]);
+  const [geminiUsed, orScreenUsed, freeUsed, paidUsed, searchUsed] = ["ai_gemini", "ai_or_screen", "ai_free_model",
+    "ai_free_paid", "ai_search"].map(pre.global);
   let plan = routePlan(env, {
     kind, image, pro, wanted,
     geminiLeft: geminiUsed < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000),
@@ -750,10 +790,19 @@ function nextReset(period) {
 }
 
 async function creditState(env, acct) {
+  const r = await env.DB.prepare("SELECT period, count FROM usage WHERE account_id = ? AND kind = 'credits' AND period IN (?, ?)")
+    .bind(acct.id, day(), month()).all();
+  const usedBy = {};
+  for (const x of r.results || []) usedBy[x.period] = x.count;
+  return creditFrom(env, acct, usedBy);
+}
+
+/** The credit state from this account's credit counts by period ({ "2026-12-06": n, "2026-12": n }). */
+function creditFrom(env, acct, usedBy) {
   const p = PLAN_CREDITS[planOf(acct)];
   const limit = num(env[p.key], p.dflt);
   const periodKey = p.period === "day" ? day() : month();
-  const usedNow = await used(env, acct.id, periodKey, "credits");
+  const usedNow = usedBy[periodKey] || 0;
   const out = {
     plan: acct.plan, period: p.period, credits_limit: limit,
     credits_used: Math.round(usedNow * 10) / 10, credits_left: Math.max(0, Math.round((limit - usedNow) * 10) / 10),
@@ -761,7 +810,7 @@ async function creditState(env, acct) {
   };
   if (p.capKey) {
     const cap = num(env[p.capKey], p.capDflt);
-    const today = await used(env, acct.id, day(), "credits");
+    const today = usedBy[day()] || 0;
     out.daily_cap = cap;
     out.daily_left = Math.max(0, Math.round((cap - today) * 10) / 10);
     out.daily_resets_at = nextReset("day");
@@ -771,7 +820,10 @@ async function creditState(env, acct) {
 
 /** Throws a friendly 429 if `cost` credits aren't available. */
 async function requireCredits(env, acct, cost) {
-  const s = await creditState(env, acct);
+  return checkCredits(await creditState(env, acct), cost);
+}
+
+function checkCredits(s, cost) {
   const when = (iso) => {
     const h = Math.max(1, Math.round((new Date(iso) - now()) / 3600000));
     return h < 24 ? `in about ${h} hour${h === 1 ? "" : "s"}` : `on the 1st`;
@@ -812,8 +864,7 @@ function chatCost(kind, body) {
 }
 
 async function creditsStatus(request, env) {
-  const acct = await identify(request, env);
-  const s = await creditState(env, acct);
+  const { acct, credits: s } = await preflight(request, env);  // F59: one round trip
   // Old fields kept for older desktop versions.
   return json({ ...s, email: acct.email, name: acct.name, daily_limit: s.credits_limit,
     used_today: s.credits_used, left_today: Math.floor(s.credits_left), costs: CREDIT_COSTS });

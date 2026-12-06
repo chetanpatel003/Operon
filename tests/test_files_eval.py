@@ -64,7 +64,7 @@ def test_the_real_home_is_never_used(runs):
     assert os.environ.get("HOME") and "oculiz-files-eval" not in os.environ["HOME"]  # restored after the run
 
 
-def test_a_live_run_reads_the_sign_in_before_home_moves(monkeypatch):
+def test_a_live_run_reads_the_sign_in_before_home_moves(monkeypatch, tmp_path):
     """F58: macOS finds the keychain through HOME, which the run points at a
     temp home; the sign-in is read first and kept in memory. Offline: the
     model is a stub that answers only for the real sign-in."""
@@ -88,7 +88,7 @@ def test_a_live_run_reads_the_sign_in_before_home_moves(monkeypatch):
             yield line + "\n"
 
     monkeypatch.setattr(brain, "stream", stream)
-    [r] = fe.run_tasks("live", ["find_last_weeks_pdf"])
+    [r] = fe.run_tasks("live", ["find_last_weeks_pdf"], replies=tmp_path)
     assert seen == ["signed-in", "signed-in"] and r.status == "passed" and r.answered_by == ["oculiz_ai:stub"]
     assert installed == [real_home]  # the vault, as the app reads it, before HOME moved
 
@@ -100,3 +100,38 @@ def test_a_live_run_signed_out_runs_nothing(monkeypatch):
     monkeypatch.setattr(oculiz_account, "get_token", lambda: None)
     runs = fe.run_tasks("live", ["find_last_weeks_pdf", "move_invoices"])
     assert [(r.status, r.reasons) for r in runs] == [("provider_unavailable", ["not signed in to Oculiz"])] * 2
+
+
+def test_a_live_run_saves_every_reply_scrubbed(monkeypatch, tmp_path):
+    """F64: each live reply is saved (per task, per run label) with the temp
+    home as {home}, the sign-in token scrubbed, and the lines the parser
+    dropped; a failed task names how many lines weren't understood."""
+    from backend import keychain_vault, oculiz_account
+    from backend.companion import brain
+
+    token = "sk-or-v1-" + "a" * 40
+    monkeypatch.setattr(keychain_vault, "install", lambda: None)
+    monkeypatch.setattr(oculiz_account, "get_token", lambda: token)
+    monkeypatch.setattr(oculiz_account, "signed_in", lambda: True)
+    homes = []
+
+    async def stream(tool, model, system, messages, image_b64, meter=None, kind=""):
+        homes.append(os.environ["HOME"])
+        if meter is not None:
+            meter["answered_by"] = "oculiz_ai:stub"
+        yield f'say("Looking in {os.environ["HOME"]} with {token}")\n'
+        yield "Here is the plan:\n"
+        yield "done()\n"
+
+    monkeypatch.setattr(brain, "stream", stream)
+    [r] = fe.run_tasks("live", ["move_invoices"], label="t", replies=tmp_path)
+    saved = json.loads((tmp_path / "live-t" / "move_invoices.json").read_text())
+    text = saved["calls"][0]["text"]
+    assert "{home}" in text and homes[0] not in text and token not in text
+    assert saved["calls"][0]["dropped"] == ["Here is the plan:"] and saved["calls"][0]["by"] == "oculiz_ai:stub"
+    assert r.status == "failed" and r.dropped == 1 and "1 reply line(s) not understood" in r.reasons
+
+
+def test_a_replay_run_saves_nothing(tmp_path):
+    fe.run_tasks("replay", ["move_invoices"], replies=tmp_path)
+    assert not list(tmp_path.iterdir())
