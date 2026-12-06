@@ -1080,6 +1080,9 @@ class Output:
                 g.steps.append(args.get("label") or "click")
                 g.target = ev
                 g.target_fp = _target_fingerprint(args, ctl, controls)
+                from . import guide_find
+
+                g.items_at_target = guide_find.menu_item_names(controls)  # what a click on it opens is new
                 if not g.skill and not t.do_it and g.target_fp is not None:
                     from . import guide_check
 
@@ -1108,7 +1111,10 @@ class Output:
                 self.pending_marks.append(ev)
         elif cmd.cmd == "plan":
             g = self._guide()
-            g.plan = cmd.args["steps"]
+            from . import guide_find
+
+            # F76: no closing/quitting step after the goal unless the request asked for it.
+            g.plan = guide_find.drop_closing_step(cmd.args["steps"], t.user_text or g.task or "")
             st.guide = g
             st.tasks.step_changed(g.rec)
             t.guiding_after = True
@@ -1128,6 +1134,8 @@ class Output:
             st.guide = g
             st.tasks.step_changed(g.rec)
             total = cmd.args.get("total") or (len(g.plan) or None)
+            if g.plan and total and total > len(g.plan):
+                total = max(n, len(g.plan))  # F76: the plan lost its closing step
             emit({"type": "step", "n": n, "total": total})
             if not g.skill and g.repeats >= STEP_REPEATS_HANDOFF:
                 self._hand_off(g, n)

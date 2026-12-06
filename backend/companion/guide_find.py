@@ -78,6 +78,54 @@ def plan_step_control(text: str, controls: list[dict]) -> dict | None:
     return c
 
 
+# F76: a plan's last step that closes or quits the app or window ("Close System Settings",
+# "Quit TextEdit", "Press ⌘W", "Click the red button") when the request didn't ask for it:
+# the goal was reached a step earlier. Dropped after parsing; the prompt says so too.
+_CLOSING_STEP = re.compile(
+    r"^\W*(?:(?:then|finally|now)\s+)?(?:(?:click|press|choose|select|use|hit|tap)\s+(?:on\s+)?(?:the\s+)?)?"
+    r"(?:close|quit|exit)\b"
+    r"|[⌘]\s*[wq]\b|\b(?:cmd|command|ctrl|control)\s*[-+]?\s*[wq]\b|\balt\s*[-+]?\s*f4\b"
+    r"|\bred\s+(?:close\s+)?(?:button|dot|circle)\b", re.I)
+_ASKS_TO_CLOSE = re.compile(r"\b(?:close|closing|closed|shut)\b|[⌘]\s*w\b", re.I)
+_ASKS_TO_QUIT = re.compile(r"\b(?:quit|quitting|exit|exiting)\b|[⌘]\s*q\b", re.I)
+_QUITS = re.compile(r"\b(?:quit|exit)\b|[⌘]\s*q\b|\b(?:cmd|command|ctrl|control)\s*[-+]?\s*q\b|\balt\s*[-+]?\s*f4\b", re.I)
+_CLOSES_A_WINDOW = re.compile(
+    r"\bclose\s+(?:the\s+|this\s+|that\s+|your\s+)?(?:\w+\s+)?(?:window|document|doc|file|tab|sheet|dialog|prompt|panel|pane)s?\b"
+    r"|[⌘]\s*w\b|\b(?:cmd|command|ctrl|control)\s*[-+]?\s*w\b|\bred\s+(?:close\s+)?(?:button|dot|circle)\b", re.I)
+_CLOSE_WHAT = re.compile(r"\b(?:close|quit|exit)\s+(?:the\s+)?(.+?)(?:\s+(?:app|application|window))?\W*$", re.I)
+
+
+def is_closing_step(text: str) -> bool:
+    return bool(_CLOSING_STEP.search(str(text or "")))
+
+
+def _asked_for(step: str, request: str) -> bool:
+    """Did the request ask for what this closing step does? Quitting or closing an app
+    ("Quit TextEdit", "Close System Settings"): only if they said quit/exit, or named the app
+    or "app". Closing a window or document (⌘W, "Close the window"): if they said close."""
+    req = request or ""
+    if _ASKS_TO_QUIT.search(req):
+        return True
+    if not _ASKS_TO_CLOSE.search(req):
+        return False
+    if _CLOSES_A_WINDOW.search(step) and not _QUITS.search(step):
+        return True
+    m = _CLOSE_WHAT.search(step)
+    name = _norm(m.group(1)) if m else ""
+    low = _norm(req)
+    return bool(re.search(r"\b(?:app|application|program)\b", low)) or (
+        len(name) >= 3 and re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", low) is not None)
+
+
+def drop_closing_step(plan: list[str], request: str) -> list[str]:
+    """The plan without a final close/quit step the request didn't ask for (F76).
+    A one-step plan is kept as it is."""
+    plan = list(plan or [])
+    if len(plan) > 1 and is_closing_step(plan[-1]) and not _asked_for(str(plan[-1]), request):
+        return plan[:-1]
+    return plan
+
+
 def step_script(n: int, total: int, say: str, c: dict) -> str:
     return (f"step({n}, {total})\n"
             f"say({_q(say)})\n"
@@ -88,6 +136,38 @@ def _step_text(g, n: int) -> str:
     text = g.plan[n - 1] if 0 < n <= len(g.plan or []) else ""
     text = " ".join(str(text).split())
     return text if not text or text[-1] in ".!?" else text + "."
+
+
+MENU_OPENERS = frozenset({"combobox", "popupbutton", "menubutton", "menu", "menuitem", "button"})
+MENU_ITEMS = frozenset({"menuitem", "option"})
+
+
+def menu_item_names(controls) -> frozenset[str]:
+    """The menu items showing (menu bar items included), by name: kept when a target is drawn."""
+    return frozenset(_norm(str(c.get("name") or "")) for c in controls or ()
+                     if str(c.get("kind") or "") in MENU_ITEMS)
+
+
+def _opened_item(g, controls: list[dict]) -> dict | None:
+    """A menu item the current step names that appeared once its step's control (a pop-up,
+    a menu) was clicked; None when there's none."""
+    if not g.current or g.current > len(g.plan or []):
+        return None
+    fp = g.target_fp or {}
+    role = str(fp.get("role") or fp.get("kind") or "")
+    if role not in MENU_OPENERS:
+        return None
+    # Names already ringed at this step (a menu that stays open must not send us back).
+    step, seen = getattr(g, "opened_seen", (0, set()))
+    if step != g.current:
+        seen = set()
+    # Only items that weren't showing when the step's control was ringed: the menu its click
+    # opened (the menu bar's "View" is always there).
+    seen = seen | {_norm(str(fp.get("name") or ""))} | set(getattr(g, "items_at_target", ()) or ())
+    g.opened_seen = (g.current, seen)
+    items = [c for c in controls if str(c.get("kind") or "") in MENU_ITEMS
+             and _norm(str(c.get("name") or "")) not in seen]
+    return plan_step_control(g.plan[g.current - 1], items) if items else None
 
 
 def local_step(g, clicked: dict | None, controls: list[dict]) -> tuple[str, str, dict, float] | None:
@@ -107,7 +187,15 @@ def local_step(g, clicked: dict | None, controls: list[dict]) -> tuple[str, str,
         if off and not clicked.get("scrolled"):
             say = f"{OFF_TARGET_LINE} {say}"
         return step_script(n, total, say, c), "fingerprint", c, score
-    if not PLAN_STEP_MATCH or not g.plan or g.current >= len(g.plan):
+    if not PLAN_STEP_MATCH or not g.plan:
+        return None
+    opened = _opened_item(g, controls)
+    if opened is not None:
+        # The click opened a menu and the current step names one of its items ("Choose Desktop
+        # from the Where menu"): that item is the rest of this step, not the next step.
+        n = max(1, g.current)
+        return step_script(n, total, _step_text(g, n), opened), "name", opened, 1.0
+    if g.current >= len(g.plan):
         return None  # after the last planned step the model says whether it's done
     n = g.current + 1
     c = plan_step_control(g.plan[n - 1], controls)
