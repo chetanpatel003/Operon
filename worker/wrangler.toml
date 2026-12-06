@@ -81,7 +81,7 @@ WAITLIST_PER_IP_PER_DAY = "12"
 # The "you're on the list" email goes out from this Zoho mailbox. The mailbox's app password is the secret ZOHO_SMTP_PASSWORD (not stored here).
 MAIL_FROM = "hello@oculiz.com"
 ZOHO_SMTP_USER = "hello@oculiz.com"
-ZOHO_SMTP_HOST = "smtppro.zoho.in"
+ZOHO_SMTP_HOST = "smtp.zoho.in"
 SIGNUPS_PER_IP_PER_DAY = "10"
 
 # --- Connect Apps (Composio) - paid plans only ---------------------------------------
