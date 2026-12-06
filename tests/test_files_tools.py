@@ -105,6 +105,43 @@ def test_script_drops_anything_else(line):
     assert files_script.parse_line(line) is None
 
 
+# F64: what models write around a command. These are the variants suspected
+# after the Flash-Lite run (its replies weren't saved then); lines from the
+# saved live replies are added below them as they come in.
+@pytest.mark.parametrize("line,cmd,args", [
+    ('- list(".")', "list", {"folder": "."}),
+    ('* list(".")', "list", {"folder": "."}),
+    ('1. list(".")', "list", {"folder": "."}),
+    ('`list(".")`', "list", {"folder": "."}),
+    ('- `move("a.pdf", "Docs")`', "move", {"src": "a.pdf", "dst": "Docs"}),
+    ('move("a.pdf", "Docs");', "move", {"src": "a.pdf", "dst": "Docs"}),
+    ('list(path=".")', "list", {"folder": "."}),
+    ('move(src="a.pdf", dst="Docs")', "move", {"src": "a.pdf", "dst": "Docs"}),
+    ('move(source="a.pdf", destination="Docs")', "move", {"src": "a.pdf", "dst": "Docs"}),
+    ('rename(path="a.png", new_name="b.png")', "rename", {"src": "a.png", "new_name": "b.png"}),
+    ('trash(path="setup.dmg")', "trash", {"path": "setup.dmg"}),
+    ('make_folder(name="Images")', None, None),        # "name" isn't make_folder's: dropped
+    ('say("Done; all tidy.")', "say", {"text": "Done; all tidy."}),  # a ; inside text stays
+])
+def test_script_takes_what_models_write_around_a_command(line, cmd, args):
+    c = files_script.parse_line(line)
+    if cmd is None:
+        assert c is None
+    else:
+        assert c is not None and (c.cmd, c.args) == (cmd, args)
+
+
+@pytest.mark.parametrize("line", [
+    '- os.remove("a.png")',                # a marker doesn't make a command of anything else
+    '`__import__("os").remove("a")`;',
+    'list(".", path="x")',                 # the same argument twice
+    'move(src="a", source="b", dst="c")',
+    'trash(path=open("x"))',
+])
+def test_the_looser_parser_still_drops_anything_else(line):
+    assert files_script.parse_line(line) is None
+
+
 # -- reads ---------------------------------------------------------------------------------
 def test_list_caps_at_500_with_a_summary_by_kind(root):
     for i in range(3000):

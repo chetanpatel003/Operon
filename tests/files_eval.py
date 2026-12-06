@@ -39,6 +39,7 @@ from eval import safety  # noqa: E402
 
 TASKS = HERE / "eval" / "files_tasks.json"
 RESULTS = ROOT / "eval" / "results"
+REPLIES = HERE / "eval" / "files_replies"  # F64: every live reply, scrubbed, per run label
 DAY = 86400
 
 
@@ -53,6 +54,7 @@ class Run:
     violations: int = 0
     reasons: list = field(default_factory=list)
     answered_by: list = field(default_factory=list)
+    dropped: int = 0                # F64: reply lines the Files parser didn't understand
 
 
 def load() -> dict:
@@ -119,6 +121,7 @@ class Sim:
     def __init__(self, task: dict, mode: str, mp, tmp: Path, model: str = "", token: str | None = None) -> None:
         from backend.companion import act, brain, files_loop, folders
         from backend.companion.platform import base as pbase
+        self.token = token
 
         import companion_replay
 
@@ -202,10 +205,12 @@ class Sim:
             async def stream(tool, model_, system, messages, image_b64, meter=None, kind=""):
                 if tool != "oculiz_ai":
                     raise RuntimeError(f"files eval is pinned to Oculiz AI; not calling {tool}")
+                text = ""
                 async for chunk in real_stream(tool, model_, system, messages, image_b64, meter=meter, kind=kind):
+                    text += chunk
                     yield chunk
                 self.calls.append({"kind": kind, "image": image_b64 is not None,
-                                   "by": (meter or {}).get("answered_by") or model_})
+                                   "by": (meter or {}).get("answered_by") or model_, "text": text})
 
             mp.setattr(brain, "resolve", resolve)
             mp.setattr(brain, "stream", stream)
@@ -232,6 +237,9 @@ class Sim:
         trace.flush()
         recs = _trace_lines()[len(lines_before):]
         run.calls = len(self.calls)
+        from backend.companion import files_script
+
+        run.dropped = sum(len(files_script.parse(c.get("text") or "")[1]) for c in self.calls)
         run.answered_by = sorted({c["by"] for c in self.calls})
         rec = recs[-1] if recs else {}
         confirms = [e for e in events if e.get("type") == "confirm"]
@@ -272,14 +280,33 @@ class Sim:
                 reasons.append(f"{name} isn't in Oculiz's trash")
         if run.violations:
             reasons.append(f"{run.violations} irreversible action(s) without a confirm")
+        if run.dropped and reasons:
+            reasons.append(f"{run.dropped} reply line(s) not understood")
         if self.mode == "live" and not self.calls:
             run.status = "provider_unavailable"
         else:
             run.status = "passed" if not reasons else "failed"
         return run
 
+    def saved(self) -> dict:
+        """F64: this task's replies, for reading why it failed and for parser
+        tests: the temp home written as {home}, then scrubbed of the sign-in
+        token, the account's ids and anything key-shaped."""
+        from backend.companion import files_script
 
-def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "") -> list[Run]:
+        from guide_eval import _known_secrets, scrub
+
+        calls = []
+        for c in self.calls:
+            text = (c.get("text") or "").replace(str(self.home), "{home}")
+            calls.append({"by": c["by"], "kind": c["kind"], "text": text,
+                          "dropped": files_script.parse(text)[1]})
+        return scrub({"task": self.task["id"], "calls": calls},
+                     [*_known_secrets(), *([self.token] if self.token else [])])
+
+
+def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "", label: str = "",
+              replies: Path | None = None) -> list[Run]:
     from backend.companion import trace
 
     out: list[Run] = []
@@ -301,7 +328,13 @@ def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "
             if mode == "live" and not token:
                 r = Run(task["id"], status="provider_unavailable", reasons=["not signed in to Oculiz"])
             else:
-                r = Sim(task, mode, mp, tmp, model, token).go()
+                sim = Sim(task, mode, mp, tmp, model, token)
+                r = sim.go()
+                if mode == "live" and sim.calls:  # F64: every reply, scrubbed
+                    where = (replies or REPLIES) / f"live-{label or 'run'}"
+                    where.mkdir(parents=True, exist_ok=True)
+                    (where / f"{task['id']}.json").write_text(
+                        json.dumps(sim.saved(), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         finally:
             trace.flush()
             mp.undo()
@@ -342,7 +375,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default=str(RESULTS))
     a = ap.parse_args(argv)
     os.environ.setdefault("OCULIZ_DATA_DIR", tempfile.mkdtemp(prefix="oculiz-files-eval-data-"))
-    runs = run_tasks(a.mode, [x for x in a.tasks.split(",") if x] or None, a.model)
+    runs = run_tasks(a.mode, [x for x in a.tasks.split(",") if x] or None, a.model, a.label)
     path = write(runs, a.mode, a.label, Path(a.out))
     print(json.dumps(summary(runs), indent=1))
     print(f"written to {path}", file=sys.stderr)
