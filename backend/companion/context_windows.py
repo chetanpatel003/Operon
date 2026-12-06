@@ -75,6 +75,9 @@ MODELS: dict[str, Model] = {
     "oculiz_ai:@cf/openai/gpt-oss-20b": Model(128000, CLOUDFLARE.format("gpt-oss-20b"), "none"),
     "oculiz_ai:gemini-flash-latest": Model(1048576, OPENROUTER + ": ~google/gemini-flash-latest", "gemini"),
     "oculiz_ai:gemini-flash-lite-latest": Model(None, "unpublished (see oculiz_ai:gemini-flash-lite)", "gemini"),
+    # F46: the screen fallback through OpenRouter (AI_MODELS_OR_SCREEN), paid, zero data retention.
+    "oculiz_ai:google/gemini-3.5-flash-lite": Model(1048576, OPENROUTER + " (6 Dec 2026)", "gemini"),
+    "oculiz_ai:google/gemini-3.8-flash": Model(1048576, OPENROUTER + " (6 Dec 2026)", "gemini"),
     # --- the user's own AIs (brain._model_for / brain.alternatives) ----------------------------------
     "claude:claude-opus-5": Model(1000000, OPENROUTER + ": anthropic/claude-opus-5", "anthropic_hires"),
     "claude:claude-haiku-4-5-20251001": Model(200000, OPENROUTER + ": anthropic/claude-haiku-4.5", "anthropic"),

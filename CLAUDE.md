@@ -18,8 +18,12 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
 - `src-tauri/` — Rust shell (Tauri). `src/main.rs` picks `companion.rs`
   (Windows hooks, `SendInput`) or `companion_mac.rs` (Quartz event tap) at
   compile time; synthetic input is tagged `OCULIZ_INJECTED`.
-- `worker/` — Cloudflare Worker + D1: sign-in, Oculiz AI proxy
-  (OpenRouter, Workers AI, Gemini first for screenshots), connected apps.
+- `worker/` — Cloudflare Worker + D1: sign-in, Oculiz AI proxy, connected
+  apps. Routes by the app's `x-oculiz-kind` (`routePlan`, F46/F47): guide
+  screens Gemini → OpenRouter paid with zero data retention → busy; look
+  the same then Workers AI vision; query Workers AI Llama 3.3 70B → Gemini;
+  job Gemini → OpenRouter (tools). OpenRouter free models never see a
+  screen (`tests/test_worker_routing.py`).
   `cloud/` is a Python mirror of the same API.
 - `tests/` — pytest suite.
 

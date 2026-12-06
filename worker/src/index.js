@@ -256,15 +256,74 @@ function hasImage(body) {
   return (body.messages || []).some((m) => Array.isArray(m.content) && m.content.some((p) => p && p.type === "image_url"));
 }
 
-async function callModel(env, model, body) {
+async function callModel(env, model, body, zdr = false) {
+  // zdr (F46): only endpoints with zero data retention, and none that collect data.
+  const provider = zdr ? { provider: { ...(body.provider || {}), zdr: true, data_collection: "deny" } } : {};
   return fetch(`${OPENROUTER}/chat/completions`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${env.OPENROUTER_API_KEY}`, "content-type": "application/json",
       "HTTP-Referer": "https://oculiz.com", "X-Title": "Oculiz",
     },
-    body: JSON.stringify({ ...body, model }),
+    body: JSON.stringify({ ...body, model, ...provider }),
   });
+}
+
+/* F46/F47: Oculiz AI's routes. The app names the turn in x-oculiz-kind:
+ *   guide (screen)  Gemini direct (Flash-Lite, then Flash) -> OpenRouter, paid
+ *                   vision models, zero data retention -> busy
+ *   look (screen)   the same, then Workers AI vision
+ *   any other call with an image: as look
+ *   query (text)    Workers AI Llama 3.3 70B -> Gemini
+ *   job (tools)     Gemini -> OpenRouter paid (zero data retention) -> busy;
+ *                   never Workers AI, which can't call tools
+ *   other text      (main chat, studios) as before: free models, Workers AI, cheap paid
+ * OpenRouter's free models never see a screen. Budgets are checked by the caller. */
+const SCREEN_KINDS = ["guide", "look"];
+const BUSY_MESSAGE = "Oculiz AI is busy; try again in a bit.";
+const DAILY_LIMIT_MESSAGE = "Oculiz AI has used today's allowance. It's back at midnight UTC.";
+
+function isFreeModel(model) {
+  return /:free$/i.test(String(model)) || /^openrouter\/free/i.test(String(model));
+}
+
+function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, freeLeft, paidLeft }) {
+  const gem = (list) => (env.GEMINI_API_KEY && geminiLeft ? listVar(list).map((m) => ({ model: m, via: "gemini", paid: true })) : []);
+  const orZdr = (list) => (env.OPENROUTER_API_KEY && orScreenLeft
+    ? listVar(list).filter((m) => !isFreeModel(m)).map((m) => ({ model: m, via: "or", paid: true, zdr: true })) : []);
+  const cf = (list) => (env.AI ? listVar(list).map((m) => ({ model: m, via: "cf", paid: false })) : []);
+  const geminiScreen = env.AI_MODELS_GEMINI_SCREEN || "gemini-flash-lite-latest,gemini-flash-latest";
+  const orScreen = env.AI_MODELS_OR_SCREEN || "google/gemini-3.5-flash-lite,google/gemini-3.8-flash";
+  // A model picked in the app goes first, but only one this route allows.
+  const first = (plan) => {
+    if (!wanted) return plan;
+    // With a screen, only a Gemini pick may jump the line (the route's order is the point).
+    if (image && wanted.via !== "gemini") return plan;
+    const ok = plan.some((p) => p.via === wanted.via) || (wanted.via === "cf" && !image && env.AI);
+    if (!ok) return plan;
+    if (wanted.via === "gemini" && !(env.GEMINI_API_KEY && geminiLeft)) return plan;
+    return [{ model: wanted.model, via: wanted.via, paid: wanted.via === "gemini" }, ...plan.filter((p) => p.model !== wanted.model)];
+  };
+  if (kind === "job") {
+    return [...gem(env.AI_MODELS_GEMINI_JOB || geminiScreen), ...orZdr(env.AI_MODELS_OR_JOB || orScreen)];
+  }
+  if (image && kind === "guide") return first([...gem(geminiScreen), ...orZdr(orScreen)]);
+  if (image) return first([...gem(geminiScreen), ...orZdr(orScreen), ...cf(env.AI_MODELS_CF_VISION || env.AI_MODELS_CF)]);
+  if (SCREEN_KINDS.includes(kind) || kind === "query") {
+    return first([...cf(env.AI_MODELS_CF_QUERY || "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
+      ...gem(env.AI_MODELS_GEMINI_TEXT || "gemini-flash-lite-latest")]);
+  }
+  // Other text (main chat, studios): as before.
+  const or = !!env.OPENROUTER_API_KEY;
+  const cfText = cf(env.AI_MODELS_CF_TEXT || env.AI_MODELS_CF);
+  const plan = pro
+    ? [...(or ? listVar(env.AI_MODELS_PRO).map((m) => ({ model: m, via: "or", paid: true })) : []), ...cfText]
+    : [
+      ...(or && freeLeft ? listVar(env.AI_MODELS_FREE).map((m) => ({ model: m, via: "or", paid: false })) : []),
+      ...cfText,
+      ...(or && paidLeft ? listVar(env.AI_MODELS_FREE_PAID).map((m) => ({ model: m, via: "or", paid: true })) : []),
+    ];
+  return first(plan);
 }
 
 const RETRYABLE = [402, 404, 408, 429, 500, 502, 503];
@@ -317,56 +376,56 @@ async function aiChat(request, env) {
   const outCap = kind === "website" ? 8000 : kind === "slides" ? 4000 : 2000;
   body.max_tokens = Math.min(num(body.max_tokens, kind === "website" || kind === "slides" ? outCap : 1200), outCap);
 
-  // Which models, in order, and what each costs:
-  //   OpenRouter free models   $0   (needs OPENROUTER_API_KEY; 1,000/day for the service)
-  //   Cloudflare Workers AI    $0   (built into this Cloudflare account; free daily allowance,
-  //                                   on the free plan it simply stops when used up, never bills)
-  //   OpenRouter cheap paid    ~$0.0001/ask, capped per day for the whole service
-  // Pro: good paid models first, then the free layers as backup.
+  const image = hasImage(body);
   const or = !!env.OPENROUTER_API_KEY;
-  const cf = !!env.AI;
-  // Fastest Cloudflare models for what's being asked: a vision model only when
-  // there's a screenshot or image, otherwise a much quicker text model.
-  const cfList = hasImage(body) ? (env.AI_MODELS_CF_VISION || env.AI_MODELS_CF) : (env.AI_MODELS_CF_TEXT || env.AI_MODELS_CF);
-  const cfModels = cf ? listVar(cfList).map((m) => ({ model: m, via: "cf", paid: false })) : [];
-  let plan;
-  if (pro) {
-    plan = [...(or ? listVar(env.AI_MODELS_PRO).map((m) => ({ model: m, via: "or", paid: true })) : []), ...cfModels];
-  } else {
-    const freePool = or && (await usedGlobal(env, day(), "ai_free_model")) < num(env.GLOBAL_DAILY_FREE_MODEL_ASKS, 1000);
-    const paidLeft = or && (await usedGlobal(env, day(), "ai_free_paid")) < num(env.GLOBAL_DAILY_FREE_PAID_ASKS, 7000);
-    plan = [
-      ...(freePool ? listVar(env.AI_MODELS_FREE).map((m) => ({ model: m, via: "or", paid: false })) : []),
-      ...cfModels,
-      ...(paidLeft ? listVar(env.AI_MODELS_FREE_PAID).map((m) => ({ model: m, via: "or", paid: true })) : []),
-    ];
-  }
-  // Seeing the screen (explaining it, pointing, guiding) needs a model that
-  // really understands screens: Gemini first, while today's budget lasts.
-  if (env.GEMINI_API_KEY && hasImage(body)) {
-    const used = await usedGlobal(env, day(), "ai_gemini");
-    if (used < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000)) {
-      const models = listVar(pro ? (env.AI_MODELS_GEMINI_PRO || "gemini-flash-latest") : (env.AI_MODELS_GEMINI || "gemini-flash-lite-latest"));
-      plan = [...models.map((m) => ({ model: m, via: "gemini", paid: true })), ...plan];
-    }
-  }
-  // A model picked in the app goes first (when it can take this request);
-  // the usual line-up stays behind it as the fallback.
-  if (wanted && (!hasImage(body) || wanted.vision)) {
-    const geminiOk = wanted.via !== "gemini" || (env.GEMINI_API_KEY
-      && (await usedGlobal(env, day(), "ai_gemini")) < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000));
-    if ((wanted.via !== "cf" || cf) && geminiOk) {
-      plan = [{ model: wanted.model, via: wanted.via, paid: wanted.via === "gemini" }, ...plan.filter((p) => p.model !== wanted.model)];
-    }
-  }
+  const today = day();
+  const [geminiUsed, orScreenUsed, freeUsed, paidUsed] = await Promise.all([
+    usedGlobal(env, today, "ai_gemini"), usedGlobal(env, today, "ai_or_screen"),
+    or ? usedGlobal(env, today, "ai_free_model") : 0, or ? usedGlobal(env, today, "ai_free_paid") : 0,
+  ]);
+  let plan = routePlan(env, {
+    kind, image, pro, wanted,
+    geminiLeft: geminiUsed < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000),
+    orScreenLeft: orScreenUsed < num(env.GLOBAL_DAILY_OR_SCREEN_ASKS, 0),
+    freeLeft: freeUsed < num(env.GLOBAL_DAILY_FREE_MODEL_ASKS, 1000),
+    paidLeft: paidUsed < num(env.GLOBAL_DAILY_FREE_PAID_ASKS, 7000),
+  });
   if (!plan.length) {
-    throw new HttpError(503, "Oculiz's free AI is at capacity for today. Try again tomorrow, or use your own AI in Settings → Connect AI.", "global_limit");
+    throw new HttpError(503, BUSY_MESSAGE, "busy");
   }
 
+  const hit = await runPlan(env, plan, body, { kind, image, thinking: screenThinking(env, request, body) });
+  const { res, model, via, paid, zdr } = hit;
+  const counter = via === "cf" ? "ai_cf" : via === "gemini" ? "ai_gemini" : zdr ? "ai_or_screen" : paid ? "ai_free_paid" : "ai_free_model";
+  const usedKey = routeKey(model);
+  const cost = Math.round(baseCost * (MODEL_ROUTES[usedKey]?.mult || 1) * 10) / 10;
+  env.ctx?.waitUntil(Promise.all([
+    bump(env, acct.id, day(), "ai_ask", 1),
+    spendCredits(env, acct, cost),
+    bump(env, "_service", day(), via === "gemini" || zdr ? counter : (pro ? "ai_pro_" + via : counter), 1),
+  ]));
+  res.headers.set("cache-control", "no-store");
+  res.headers.set("x-oculiz-model", model);
+  res.headers.set("x-oculiz-model-key", usedKey);
+  res.headers.set("x-oculiz-credits", String(cost));
+  return res;
+}
+
+/** Try each model of the plan in order; the first that answers wins
+ * ({ res, model, via, paid, zdr }). On the routed kinds (screens, query, job)
+ * any error moves on to the next model; other text keeps the old rule (only
+ * retryable statuses move on). Nothing left: 503 busy, or daily_limit when
+ * every try was a used-up allowance. */
+async function runPlan(env, plan, body, { kind, image, thinking = "" }) {
+  const routed = image || SCREEN_KINDS.includes(kind) || kind === "query" || kind === "job";
   let last = "";
   const tried = [];
-  for (const { model, via, paid } of plan) {
+  for (const { model, via, paid, zdr } of plan) {
     let res;
+    if (via === "or" && (image || SCREEN_KINDS.includes(kind)) && isFreeModel(model)) {
+      tried.push(`${model}=free_refused`);  // F46: OpenRouter's free models never see a screen
+      continue;
+    }
     if (via === "cf") {
       try {
         res = await callWorkersAI(env, model, body);
@@ -377,12 +436,18 @@ async function aiChat(request, env) {
         continue;  // out of today's allowance, model busy, or can't take this input: next one
       }
     } else {
-      const r = via === "gemini" ? await callGemini(env, model, body, screenThinking(env, request, body))
-        : await callModel(env, model, body);
+      let r;
+      try {
+        r = via === "gemini" ? await callGemini(env, model, body, thinking) : await callModel(env, model, body, zdr);
+      } catch (e) {
+        last = String(e && e.message || e).slice(0, 80);
+        tried.push(`${routeKey(model)}=network`);
+        continue;
+      }
       if (!r.ok) {
         last = `${r.status}`;
         tried.push(`${routeKey(model)}=${r.status}`);
-        if (!RETRYABLE.includes(r.status)) {
+        if (!routed && !RETRYABLE.includes(r.status)) {
           const text = await r.text();
           throw new HttpError(502, `Oculiz AI's provider returned an error (${r.status}). ${text.slice(0, 160)}`);
         }
@@ -390,25 +455,13 @@ async function aiChat(request, env) {
       }
       res = new Response(r.body, { status: 200, headers: { "content-type": r.headers.get("content-type") || "application/json" } });
     }
-    const counter = via === "cf" ? "ai_cf" : via === "gemini" ? "ai_gemini" : paid ? "ai_free_paid" : "ai_free_model";
-    const usedKey = routeKey(model);
-    const cost = Math.round(baseCost * (MODEL_ROUTES[usedKey]?.mult || 1) * 10) / 10;
-    env.ctx?.waitUntil(Promise.all([
-      bump(env, acct.id, day(), "ai_ask", 1),
-      spendCredits(env, acct, cost),
-      bump(env, "_service", day(), via === "gemini" ? "ai_gemini" : (pro ? "ai_pro_" + via : counter), 1),
-    ]));
-    res.headers.set("cache-control", "no-store");
-    res.headers.set("x-oculiz-model", model);
-    res.headers.set("x-oculiz-model-key", usedKey);
-    res.headers.set("x-oculiz-credits", String(cost));
-    return res;
+    return { res, model, via, paid, zdr: !!zdr };
   }
-  console.log("aiChat: every model failed:", tried.join(" | "));
+  console.log("aiChat: every model failed:", tried.join(" | "), last);
   if (tried.length && tried.every((t) => /4006|daily free/i.test(t))) {
-    throw new HttpError(503, "Oculiz AI has used today's free allowance. It's back at midnight UTC; your own connected AIs keep working meanwhile.", "daily_limit", { tried: tried.slice(0, 8) });
+    throw new HttpError(503, DAILY_LIMIT_MESSAGE, "daily_limit", { tried: tried.slice(0, 8) });
   }
-  throw new HttpError(503, `Oculiz AI is busy right now (${last}). Try again in a minute.`, "busy", { tried: tried.slice(0, 8) });
+  throw new HttpError(503, BUSY_MESSAGE, "busy", { tried: tried.slice(0, 8) });
 }
 
 /**
@@ -667,7 +720,7 @@ const PLAN_CREDITS = {
   pro: { period: "month", key: "PRO_MONTHLY_CREDITS", dflt: 2000, capKey: "PRO_DAILY_CAP", capDflt: 300 },
   max: { period: "month", key: "MAX_MONTHLY_CREDITS", dflt: 7000, capKey: "MAX_DAILY_CAP", capDflt: 800 },
 };
-const CREDIT_COSTS = { ask: 1, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
+const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, job: 1, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
 
 function planOf(acct) {
   return PLAN_CREDITS[acct.plan] ? acct.plan : "free";

@@ -39,7 +39,7 @@ def _companion_model(monkeypatch, tmp_path, gemini_on) -> str:
     async def resolve(choice="auto"):
         return "oculiz_ai", "oculiz-ai"
 
-    async def stream(tool, model, system, messages, image_b64, meter=None):
+    async def stream(tool, model, system, messages, image_b64, meter=None, kind=""):
         sent.append(model)
         yield 'say("Here.")\n'
 

@@ -131,7 +131,7 @@ def test_a_live_run_writes_no_key_token_or_account_id(monkeypatch, tmp_path):
     async def resolve(choice="auto"):
         return "oculiz_ai", "gemini-flash"
 
-    async def stream(tool, model, system, messages, image_b64, meter=None):
+    async def stream(tool, model, system, messages, image_b64, meter=None, kind=""):
         from companion_replay import controls_in_prompt
 
         assert base64.b64decode(image_b64)[:3] == b"\xff\xd8\xff"  # the drawn screen, JPEG
@@ -201,7 +201,7 @@ def test_live_mode_never_falls_back_to_another_provider(monkeypatch, tmp_path):
     async def resolve(choice="auto"):
         return "gemini", "gemini-flash-latest"
 
-    async def stream(tool, model, system, messages, image_b64, meter=None):
+    async def stream(tool, model, system, messages, image_b64, meter=None, kind=""):
         tried.append(tool)
         yield 'say("hi")\n'
 
@@ -323,7 +323,7 @@ def test_a_pinned_model_is_never_swapped_for_another_of_the_same_provider(monkey
     async def resolve(choice="auto"):
         return "gemini", "gemini-flash-lite-latest"
 
-    async def stream(tool, model, system, messages, image_b64, meter=None):
+    async def stream(tool, model, system, messages, image_b64, meter=None, kind=""):
         tried.append(model)
         yield 'say("hi")\n'
 
@@ -344,7 +344,7 @@ def test_a_run_stops_when_the_server_answers_with_another_model(monkeypatch):
     async def resolve(choice="auto"):
         return "oculiz_ai", "gemini-flash-lite"
 
-    async def stream(tool, model, system, messages, image_b64, meter=None):
+    async def stream(tool, model, system, messages, image_b64, meter=None, kind=""):
         tried.append(model)
         if meter is not None:
             meter.update(answered_by="llama-4-scout")

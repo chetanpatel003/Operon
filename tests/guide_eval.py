@@ -347,7 +347,7 @@ class Sim:
             async def fake_resolve(choice="auto"):
                 return "scripted", "replay-model"
 
-            async def fake_stream(tool, model, system, messages, image_b64, meter=None):
+            async def fake_stream(tool, model, system, messages, image_b64, meter=None, kind=""):
                 prompt = messages[-1]["content"]
                 calls.append({"answered_by": "replay"})
                 rs = self.replies["calls"]
@@ -370,14 +370,14 @@ class Sim:
             self._real_stream = brain.stream  # the real call, once: never this task's own wrapper
         real_stream = self._real_stream
 
-        async def live_stream(tool, model, system, messages, image_b64, meter=None):
+        async def live_stream(tool, model, system, messages, image_b64, meter=None, kind=""):
             if (self.only and tool != self.only) or (self.model and model != self.model):
                 # Never fall back to another provider (the user's own keys): stop and ask instead.
                 self.off_provider = f"{tool}:{model}"
                 raise RuntimeError(f"eval is pinned to {self.only}:{self.model or '*'}; not calling {tool}:{model}")
             prompt = messages[-1]["content"]
             text = ""
-            async for chunk in real_stream(tool, model, system, messages, image_b64, meter=meter):
+            async for chunk in real_stream(tool, model, system, messages, image_b64, meter=meter, kind=kind):
                 text += chunk
                 yield chunk
             who = (meter or {}).get("answered_by") or model

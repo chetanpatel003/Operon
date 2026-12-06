@@ -193,6 +193,8 @@ class NoScreenModel(NoModel):
 # Query asks it for this context window; Ollama's own default is 4,096 below
 # 24 GiB VRAM (docs.ollama.com/context-length), too small for a turn.
 LOCAL_ONLY = ("ollama",)
+# What Oculiz AI's server routes on (worker aiChat, F46/F47): the turn's profile.
+TURN_KINDS = ("guide", "look", "query")
 OLLAMA_QUERY_NUM_CTX = 8192
 SCREEN_NEEDS_A_REAL_AI = ("Screen questions need Oculiz AI or your own AI key. Ollama on this computer answers "
                           "questions that don't need the screen. You can connect one in Oculiz, under Settings, "
@@ -416,14 +418,18 @@ def _meter_from(client, meter: dict | None) -> None:
 
 
 async def stream(tool: str, model: str, system: str, messages: list[dict], image_b64: str | None,
-                 meter: dict | None = None) -> AsyncIterator[str]:
+                 meter: dict | None = None, kind: str = "") -> AsyncIterator[str]:
     """Stream one model call. `meter`, when given, is filled with the call's
-    answered_by / credits / usage (for the turn's trace) as they become known."""
+    answered_by / credits / usage (for the turn's trace) as they become known.
+    `kind` (guide, look, query) tells Oculiz AI's server which route to take
+    (F46/F47: x-oculiz-kind)."""
     if tool == "fake":
         async for chunk in _fake_stream(messages):
             yield chunk
         return
     client = get_client(tool)
+    if kind in TURN_KINDS and hasattr(client, "kind"):
+        client.kind = kind
     # Never hang: give up if the model goes quiet (first words within
     # FIRST_TOKEN_TIMEOUT_S, or SCREEN_FIRST_TOKEN_TIMEOUT_S with a
     # screenshot; then no gap longer than GAP_TIMEOUT_S) and move on to the next AI.

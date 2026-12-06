@@ -96,7 +96,7 @@ def test_the_trace_records_each_cooldown_and_the_time_to_first_token(monkeypatch
         if target is brain and name == "stream":
             scripted = value
 
-            async def first_hangs(tool, model, system, messages, image_b64, meter=None):
+            async def first_hangs(tool, model, system, messages, image_b64, meter=None, kind=""):
                 calls.append(model)
                 if len(calls) == 1:
                     raise brain.ModelTimeout("scripted took too long to answer (503 timeout).", waited_s=6)

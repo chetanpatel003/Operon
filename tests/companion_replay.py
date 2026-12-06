@@ -185,7 +185,7 @@ class Replay:
         async def fake_resolve(choice="auto"):
             return "scripted", "replay-model"
 
-        async def fake_stream(tool, model, system, messages, image_b64, meter=None):
+        async def fake_stream(tool, model, system, messages, image_b64, meter=None, kind=""):
             calls.append({"system": system, "messages": messages, "image": image_b64})
             text_ = replies[min(len(calls) - 1, len(replies) - 1)]
             if callable(text_):

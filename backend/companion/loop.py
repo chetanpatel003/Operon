@@ -819,7 +819,7 @@ async def _stream(turn: Turn, host, system: str, messages: list[dict], parser, o
             meter.clear()
             source = (host.script_stream(turn.skill_script) if turn.skill_script is not None
                       else brain.stream(tool, model, system, messages, turn.shot.b64 if turn.shot is not None else None,
-                                        meter=meter))
+                                        meter=meter, kind=_profile_name(tr)))
             async for chunk in source:
                 if turn.cancel.is_set():
                     break
