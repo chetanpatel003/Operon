@@ -50,9 +50,11 @@ def record_until_silence(should_stop: Callable[[], bool] | None = None) -> np.nd
     silence_chunks = 0
     floor: float | None = None
 
+    from . import pa
     from .devices import pick_input
 
-    with sd.InputStream(samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="float32", device=pick_input("talk")[0]) as stream:
+    with pa.stream(lambda: sd.InputStream(samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="float32",
+                                          device=pick_input("talk")[0])) as stream:
         for i in range(max_chunks):
             if should_stop is not None and should_stop():
                 break
@@ -102,9 +104,11 @@ def monitor_for_speech(should_stop: Callable[[], bool]) -> bool:
     chunk_samples = int(SAMPLE_RATE * CHUNK_MS / 1000)
     consecutive = 0
     try:
+        from . import pa
         from .devices import pick_input
 
-        with sd.InputStream(samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="float32", device=pick_input("talk")[0]) as stream:
+        with pa.stream(lambda: sd.InputStream(samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="float32",
+                                              device=pick_input("talk")[0])) as stream:
             while True:
                 if should_stop():
                     return False
@@ -123,7 +127,9 @@ def monitor_for_speech(should_stop: Callable[[], bool]) -> bool:
 
 def list_input_devices() -> list[str]:
     try:
-        devices = sd.query_devices()
+        from . import pa
+
+        devices = pa.query()
         return [d["name"] for d in devices if d.get("max_input_channels", 0) > 0]
     except Exception:
         return []

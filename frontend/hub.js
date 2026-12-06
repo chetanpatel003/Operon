@@ -1512,7 +1512,8 @@
 
   // ----------------------------------------------------------- usage card + user menu
   async function refreshUsage() {
-    try { S.usage = await api("/api/usage"); } catch { S.usage = null; }
+    // A failed check keeps what we last knew; it doesn't mean the plan changed.
+    try { S.usage = await api("/api/usage"); } catch { /* try again next time */ }
     drawUsage();
     drawPlanLine();
   }
@@ -1542,7 +1543,7 @@
     if (!btn) return;
     const pro = u && (u.plan === "pro" || u.plan === "max");
     btn.innerHTML = `<span class="avatar">${esc((name || "?").slice(0, 1).toUpperCase())}</span><span class="who"><b>${esc(name)}</b>
-      <span class="plan-line ${pro ? "pro" : ""}">${u && u.guest ? "Not signed in" : `${pro ? svg("crown") : ""}${planLabel(u && u.plan)} plan`}</span></span>`;
+      <span class="plan-line ${pro ? "pro" : ""}">${!u ? "Connecting\u2026" : u.guest ? "Not signed in" : `${pro ? svg("crown") : ""}${planLabel(u.plan)} plan`}</span></span>`;
     let ring = $("#hubRing");
     if (!ring) {
       ring = document.createElement("button");
