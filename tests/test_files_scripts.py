@@ -158,7 +158,7 @@ def test_out_of_scope_stays_off_the_plan_card_and_asks_on_its_own(tmp_path, root
     elsewhere = tmp_path / "Public"
     elsewhere.mkdir()
     approve(elsewhere)
-    script_model(monkeypatch, [B("rm *.dmg", f"mv keep.txt {elsewhere}/")])
+    script_model(monkeypatch, [B("rm *.dmg", f"mv keep.txt {elsewhere.as_posix()}/")])  # a bash script: "/" paths
     cards = Cards(monkeypatch, answers=["confirm", "cancel"])
     t = Turn("delete the installers", str(root), scope=(("trash", str(root)),))
     run_files(t)
