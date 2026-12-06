@@ -116,6 +116,9 @@ def route(req: Request) -> Route:
             return Route(profile="none", capture=False, rule="ask:new_task", capture_rule=why, text=req.text,
                          ask=rules.new_task_question(req.guide_goal, req.text))
     text = req.text
+    files = next((n for n, t in rules.FILES if t(req)), None)
+    if files:
+        return Route(profile="files", capture=False, rule=files, capture_rule="none:files", text=text)
     capture_rule = "none"
     if not any(test(req) for _, test in rules.NO_CAPTURE):
         for name, test in rules.CAPTURE:

@@ -30,6 +30,7 @@ Events (dicts with a "type"):
 from __future__ import annotations
 
 import asyncio
+import os
 import json
 import re
 import sys
@@ -780,6 +781,12 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     turn.task = _bind_task(turn, inp, route, sg)
     turn.one_action = route.rule == "words:action_on_screen"  # F16: look, act once, done
     turn.routed_guide = route.rule == "words:wants_send"
+    if route.profile == "files":
+        # Phase 7: the folder the words name (or Finder's front window), and what they allow there.
+        turn.files_folder = await _files_folder(route.text)
+        if turn.task is not None and not turn.task.scope.set_at:
+            turn.task.set_scope(tasks.Scope(scope_mod.files_rules(route.text, turn.files_folder),
+                                            set_at=time.time()))
     if turn.task is not None:
         scope_mod.begin(turn.task)  # phase 4: what the user's words allow, once per task
         if not turn.task.app and turn.task.lead in ("look", "query") and turn.prep is not None:
@@ -802,6 +809,9 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     if route.profile == "query":
         await agent_loop.run_loop(profiles.QUERY, turn, HOST)  # one model call, no screen
         return
+    if route.profile == "files":
+        await agent_loop.run_loop(profiles.FILES, turn, HOST)  # phase 7: no screen; folder card, reads, changes
+        return
     if sg is None and not await _screen_model_ok(turn, route.profile == "guide"):
         return  # only a local model is connected: it never gets the screen, and nothing was captured
     # Look (and Present, a Look with its own prompt), or Guide (and a replayed
@@ -814,6 +824,16 @@ def _end_guide(turn: "agent_loop.Turn", why: str) -> None:
     STATE.end_guide("cancelled" if why == "new_task" else "expired", why if why == "new_task" else "guide_idle")
     turn.emit({"type": "guide_end", "reason": why})
     log(f"turn {turn.turn_id}: walkthrough ended ({why})")
+
+
+async def _files_folder(text: str) -> str:
+    """The folder a Files request is about: one it names, or Finder's front
+    window for "this folder" (read only, through Accessibility); "" when
+    neither (Files then asks which)."""
+    named = intent.files_folder(text)
+    if named == "front":
+        named = await asyncio.to_thread(platform.get().front_folder) or ""
+    return os.path.expanduser(named) if named else ""
 
 
 def _bind_task(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.TaskRecord | None:

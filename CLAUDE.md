@@ -127,7 +127,7 @@ Every companion turn writes one JSON line to
 the macOS app the data dir is `~/Library/Application Support/com.oculiz.app`).
 It records: request id, `path` (today's branch: query, look, guide,
 guide_continue, guide_aside, skill, present, model_switch, bye, shortcut:open_site, shortcut:undo,
-teach, ask, do_it, look_now, screen_action), `profile` (guide, query, look or none), `find_path` (Guide turns: how the
+teach, ask, do_it, look_now, screen_action, files), `profile` (guide, query, look, files or none), `find_path` (Guide turns: how the
 step's target was found: fingerprint or name with no model call, or model;
 phase 6 b, `guide_find.py`), `router` (stage 1: the
 profile, capture and the rule from `backend/companion/router_rules.py` that
@@ -289,6 +289,18 @@ before it runs (a symlink swapped in after planning is refused); list and
 search give at most 500 entries plus counts by kind; file text only when
 read, at most 4,000 characters, fenced as data (source=file). The trace
 keeps counts and kinds, never names or contents.
+
+Routing (`router_rules.FILES`, `intent.files_request`): "tidy my
+Downloads", "rename these screenshots by date", "find the PDF from last
+week", "move my invoices into a folder", "what's in this folder" go to
+Files with no capture; how-to questions stay with Guide. The folder is the
+one the words name, a path, or Finder's front window for "this folder"
+(`platform.front_folder`: AXDocument, read only; Windows not yet, F54);
+none found asks "Which folder?". The scope (`scope.files_rules`): tidy =
+move, rename, trash; otherwise the kinds the words name, in that folder;
+find and "what's in" allow no change. A change whose target appears in
+text read from a file asks, naming the file (`gate.FileText`; that text is
+kept for the turn only, never in the task or on disk).
 
 ### Guide eval (phase 6)
 

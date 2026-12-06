@@ -47,6 +47,13 @@ SHORTCUTS: list[tuple[str, Test]] = [
                              and not r.guide_active and sites.open_command(r.text))),
 ]
 
+# -- 1b. Files (phase 7): a request about files and folders, done without the screen ------------
+FILES: list[tuple[str, Test]] = [
+    ("words:files", lambda r: (r.text and not r.look and not r.present and not r.continue_guide
+                               and not r.guide_active and not r.skill_start and not r.skill
+                               and intent.files_request(r.text))),
+]
+
 # -- 2. capture: the first rule that applies decides whether the screen is captured ---------
 NO_CAPTURE: list[tuple[str, Test]] = [
     # A replayed skill with no steps left: nothing to find.

@@ -869,3 +869,10 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
   `trace.FILE_CMDS` drop every argument). `gate.FILE_SCOPE` maps each
   change to its scope action (move, rename, copy, trash, write, delete);
   `GET /api/companion/profiles` feeds Settings → Companion's data policy.
+- Step c: `router_rules.FILES` (rule `words:files`, before capture) with
+  `intent.files_request` / `intent.files_folder`; `session._files_folder`
+  (a named folder, a path, or `platform.front_folder()`: Finder's front
+  window's AXDocument on macOS, None on Windows until F54) and
+  `scope.files_rules` set the task's folder and scope before
+  `scope.begin`. `gate.FileText` carries text Files read this turn to the
+  gate (`act.check`), so a traced change's note names the file.

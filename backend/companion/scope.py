@@ -124,6 +124,44 @@ def from_rules(goal: str) -> tuple[ScopeRule, ...] | None:
     return tuple(out) if out else None
 
 
+# -- phase 7: a Files task's scope, from the user's words --------------------------------------
+_F_TIDY = re.compile(r"\b(?:tidy|organi[sz]e|clean\s+up|declutter|sort|clear\s+out)\b", re.I)
+_F_RENAME = re.compile(r"\brename\b", re.I)
+_F_MOVE = re.compile(r"\b(?:move|put|file)\b", re.I)
+_F_COPY = re.compile(r"\b(?:copy|duplicate|back\s*up)\b", re.I)
+_F_TRASH = re.compile(r"\b(?:trash|delete|remove|get\s+rid\s+of|throw\s+away|bin)\b", re.I)
+_F_WRITE = re.compile(r"\b(?:write|save\s+(?:a|the)\s+(?:list|note|summary)|make\s+a\s+(?:list|note|text\s+file))\b",
+                      re.I)
+_F_EMPTY = re.compile(r"\bempty\s+(?:the\s+|oculiz'?s\s+)?(?:trash|bin)\b", re.I)
+
+
+def files_rules(goal: str, folder: str) -> tuple[ScopeRule, ...]:
+    """What a Files request allows, in its folder: tidy = move, rename and
+    trash; otherwise only the kinds of action its words name. "Find" and
+    "what's in" allow no change (every change asks). Only "empty the trash"
+    allows delete (and empty_trash still always asks)."""
+    g = goal or ""
+    if not folder:
+        return ()
+    acts: list[str] = []
+    if _F_TIDY.search(g):
+        acts += ["move", "rename", "trash"]
+    if _F_RENAME.search(g):
+        acts.append("rename")
+    if _F_MOVE.search(g):
+        acts.append("move")
+    if _F_COPY.search(g):
+        acts.append("copy")
+    if _F_EMPTY.search(g):
+        acts.append("delete")
+    elif _F_TRASH.search(g):
+        acts.append("trash")
+    if _F_WRITE.search(g):
+        acts.append("write")
+    on = f"files in {folder}"
+    return tuple(ScopeRule(a, on) for a in dict.fromkeys(acts))
+
+
 # -- the light-model call -----------------------------------------------------------------
 def parse(text: str) -> tuple[ScopeRule, ...] | None:
     """The rules in the model's answer, or None when it isn't exactly the

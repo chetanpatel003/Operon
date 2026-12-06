@@ -144,9 +144,12 @@ async def check(turn, action: Action, who: str):
     sc = await scope_mod.ready(rec) if rec is not None else None
     tier = tier_of(action, sc)
     app = str((action.control or {}).get("app") or getattr(rec, "app", "") or "")
+    entries = tuple(rec.entries) if rec is not None else ()
+    # Phase 7: text Files read this turn (memory only), so a change whose idea came from a file names it.
+    entries += tuple(gate.FileText(n, t) for n, t in (getattr(turn, "files_texts", None) or {}).items())
     d = gate.decide(action.kind, action.args, tier=tier, tools=tools, scope=sc or scope_mod.Scope(), app=app,
                     label=action.label or str((action.control or {}).get("name") or ""),
-                    entries=rec.entries if rec is not None else (), screen_texts=_screen_texts(turn),
+                    entries=entries, screen_texts=_screen_texts(turn),
                     user_asked=action.user_asked, source=action.source)
     return d, tier
 

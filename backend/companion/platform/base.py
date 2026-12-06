@@ -245,6 +245,7 @@ class Platform(Protocol):
     def value_of(self, element: dict) -> str | None: ...       # a field's value (undo, phase 4)
     def focused(self) -> dict | None: ...                      # the element with keyboard focus (phase 5)
     def read_clipboard(self) -> str | None: ...                # the clipboard's text (undo, phase 4)
+    def front_folder(self) -> str | None: ...                  # the file manager's front folder (Files, phase 7)
     def perform(self, element: dict, action: str, value: str | None = None) -> bool: ...
     def input(self, kind: str, **args) -> bool: ...
     def watch(self, kinds, callback: Callable[[dict], None]) -> Callable[[], None]: ...
@@ -288,6 +289,9 @@ class NoPlatform:
         return None
 
     def read_clipboard(self) -> str | None:
+        return None
+
+    def front_folder(self) -> str | None:
         return None
 
     def from_overlay(self, monitor, cursor, clicked=None):

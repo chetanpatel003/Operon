@@ -177,6 +177,8 @@ async def run(profile, turn, host) -> None:
             lines += data_lines(a.kind, a.args, res, folder)
             if a.kind == "read_text" and res.ok:
                 turn.files_texts[_rel(folder, a.args["path"])] = res.detail["data"]
+                if getattr(turn, "task", None) is not None:
+                    turn.task.add_file(a.args["path"])  # the task read it (its path only; never its text)
         blocks.append(fence(lines))
         if turn.cancel.is_set():
             return
