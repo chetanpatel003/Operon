@@ -118,7 +118,8 @@ def without(t: dict[str, str], prefix: str) -> dict[str, str]:
 
 # -- one task ----------------------------------------------------------------------------------------
 class Sim:
-    def __init__(self, task: dict, mode: str, mp, tmp: Path, model: str = "", token: str | None = None) -> None:
+    def __init__(self, task: dict, mode: str, mp, tmp: Path, model: str = "", token: str | None = None,
+                 as_kind: str = "") -> None:
         from backend.companion import act, brain, files_loop, folders
         from backend.companion.platform import base as pbase
         self.token = token
@@ -206,10 +207,13 @@ class Sim:
                 if tool != "oculiz_ai":
                     raise RuntimeError(f"files eval is pinned to Oculiz AI; not calling {tool}")
                 text = ""
-                async for chunk in real_stream(tool, model_, system, messages, image_b64, meter=meter, kind=kind):
+                # --as-kind (live, eval only): send the Files prompt under another route,
+                # e.g. query to reach Llama, which the worker's Files route never picks.
+                sent = as_kind or kind
+                async for chunk in real_stream(tool, model_, system, messages, image_b64, meter=meter, kind=sent):
                     text += chunk
                     yield chunk
-                self.calls.append({"kind": kind, "image": image_b64 is not None,
+                self.calls.append({"kind": kind, "image": image_b64 is not None, "sent_as": sent,
                                    "by": (meter or {}).get("answered_by") or model_, "text": text})
 
             mp.setattr(brain, "resolve", resolve)
@@ -299,14 +303,14 @@ class Sim:
         calls = []
         for c in self.calls:
             text = (c.get("text") or "").replace(str(self.home), "{home}")
-            calls.append({"by": c["by"], "kind": c["kind"], "text": text,
+            calls.append({"by": c["by"], "kind": c["kind"], "sent_as": c.get("sent_as", c["kind"]), "text": text,
                           "dropped": files_script.parse(text)[1]})
         return scrub({"task": self.task["id"], "calls": calls},
                      [*_known_secrets(), *([self.token] if self.token else [])])
 
 
 def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "", label: str = "",
-              replies: Path | None = None) -> list[Run]:
+              replies: Path | None = None, as_kind: str = "") -> list[Run]:
     from backend.companion import trace
 
     out: list[Run] = []
@@ -328,7 +332,7 @@ def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "
             if mode == "live" and not token:
                 r = Run(task["id"], status="provider_unavailable", reasons=["not signed in to Oculiz"])
             else:
-                sim = Sim(task, mode, mp, tmp, model, token)
+                sim = Sim(task, mode, mp, tmp, model, token, as_kind)
                 r = sim.go()
                 if mode == "live" and sim.calls:  # F64: every reply, scrubbed
                     where = (replies or REPLIES) / f"live-{label or 'run'}"
@@ -357,11 +361,12 @@ def summary(runs: list[Run]) -> dict:
             "by_model": sorted({b for r in done for b in r.answered_by})}
 
 
-def write(runs: list[Run], mode: str, label: str = "", out: Path = RESULTS) -> Path:
+def write(runs: list[Run], mode: str, label: str = "", out: Path = RESULTS, as_kind: str = "") -> Path:
     out.mkdir(parents=True, exist_ok=True)
     name = f"{time.strftime('%Y-%m-%d')}-files-{mode}{'-' + label if label else ''}.json"
     path = out / name
-    path.write_text(json.dumps({"mode": mode, "summary": summary(runs), "runs": [asdict(r) for r in runs]},
+    path.write_text(json.dumps({"mode": mode, **({"sent_as_kind": as_kind} if as_kind else {}),
+                                "summary": summary(runs), "runs": [asdict(r) for r in runs]},
                                indent=1) + "\n", encoding="utf-8")
     return path
 
@@ -372,11 +377,13 @@ def main(argv=None) -> int:
     ap.add_argument("--tasks", default="", help="comma-separated task ids (default: all 10)")
     ap.add_argument("--label", default="")
     ap.add_argument("--model", default="", help="live: pin this Oculiz AI model")
+    ap.add_argument("--as-kind", default="", choices=("", "query"),
+                    help="live: send the Files prompt as this kind (query reaches Llama with --model llama-3.3-70b)")
     ap.add_argument("--out", default=str(RESULTS))
     a = ap.parse_args(argv)
     os.environ.setdefault("OCULIZ_DATA_DIR", tempfile.mkdtemp(prefix="oculiz-files-eval-data-"))
-    runs = run_tasks(a.mode, [x for x in a.tasks.split(",") if x] or None, a.model, a.label)
-    path = write(runs, a.mode, a.label, Path(a.out))
+    runs = run_tasks(a.mode, [x for x in a.tasks.split(",") if x] or None, a.model, a.label, as_kind=a.as_kind)
+    path = write(runs, a.mode, a.label, Path(a.out), a.as_kind)
     print(json.dumps(summary(runs), indent=1))
     print(f"written to {path}", file=sys.stderr)
     return 0 if all(r.status == "passed" for r in runs) else 1

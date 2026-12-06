@@ -135,3 +135,32 @@ def test_a_live_run_saves_every_reply_scrubbed(monkeypatch, tmp_path):
 def test_a_replay_run_saves_nothing(tmp_path):
     fe.run_tasks("replay", ["move_invoices"], replies=tmp_path)
     assert not list(tmp_path.iterdir())
+
+
+def test_as_kind_sends_the_files_prompt_under_another_route(monkeypatch, tmp_path):
+    """--as-kind query (live, eval only): the worker's Files route never picks
+    Llama, so the Llama arm sends the same prompt as kind=query. The app's own
+    kind is still checked; the route sent is saved with each reply."""
+    from backend import keychain_vault, oculiz_account
+    from backend.companion import brain
+
+    monkeypatch.setattr(keychain_vault, "install", lambda: None)
+    monkeypatch.setattr(oculiz_account, "get_token", lambda: "signed-in")
+    monkeypatch.setattr(oculiz_account, "signed_in", lambda: True)
+    task = next(t for t in fe.load()["tasks"] if t["id"] == "find_last_weeks_pdf")
+    kinds = []
+
+    async def stream(tool, model, system, messages, image_b64, meter=None, kind=""):
+        kinds.append((kind, model))
+        if meter is not None:
+            meter["answered_by"] = "oculiz_ai:llama-3.3-70b"
+        for line in task["reference"][min(len(kinds) - 1, 1)].splitlines():
+            yield line + "\n"
+
+    monkeypatch.setattr(brain, "stream", stream)
+    [r] = fe.run_tasks("live", ["find_last_weeks_pdf"], model="llama-3.3-70b", label="q", replies=tmp_path,
+                       as_kind="query")
+    assert kinds and all(k == ("query", "llama-3.3-70b") for k in kinds)
+    assert r.status == "passed", r.reasons
+    saved = json.loads((tmp_path / "live-q" / "find_last_weeks_pdf.json").read_text())
+    assert {(c["kind"], c["sent_as"]) for c in saved["calls"]} == {("files", "query")}
