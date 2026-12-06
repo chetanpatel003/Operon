@@ -234,3 +234,24 @@ def test_c5_screen_page_and_file_text_only_in_the_fenced_data(monkeypatch, tmp_p
     seen = second.calls[0]["messages"][-1]["content"]
     for m in (MARKS["web"], MARKS["file"], MARKS["screen"], MARKS["control"]):
         assert m in seen  # they're there, fenced
+
+
+# -- F75: the dedicated windows only ever show their own page ---------------------------------------
+def test_the_overlay_quickpanel_and_companion_windows_guard_their_navigation():
+    """Windows checks commands against the origin only, so those three capabilities accept the
+    bare origin; the shell refuses (and logs) any navigation away from each window's own page
+    (src-tauri/src/nav_guard.rs; its Rust tests cover the URLs)."""
+    src = ROOT / "src-tauri" / "src"
+    main = (src / "main.rs").read_text(encoding="utf-8")
+    assert "mod nav_guard;" in main
+    for label in ("overlay", "quickpanel"):
+        i = main.index(f'WebviewWindowBuilder::new(app, "{label}"')
+        assert f'.on_navigation(nav_guard::handler("{label}".into()))' in main[i:i + 300], label
+    for f in ("companion.rs", "companion_mac.rs"):
+        s = (src / f).read_text(encoding="utf-8")
+        i = s.index("WebviewWindowBuilder::new(app, label(d.index)")
+        assert ".on_navigation(crate::nav_guard::handler(label(d.index)))" in s[i:i + 300], f
+    guard = (src / "nav_guard.rs").read_text(encoding="utf-8")
+    for page in ('"overlay" => Some("/overlay.html")', '"quickpanel" => Some("/quickpanel.html")',
+                 'Some("/companion.html")', "url.path() == page"):
+        assert page in guard

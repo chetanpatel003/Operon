@@ -131,4 +131,29 @@ mod tests {
             }
         }
     }
+
+    /// F75: each dedicated window's own page passes the navigation guard and still
+    /// matches its capability (so it keeps its commands); a saved page in that window
+    /// is refused by the guard before it could use the origin-wide match. And what the
+    /// main window's page-level pattern does with Windows' origin-only IPC: it matches.
+    #[test]
+    fn the_guard_keeps_each_window_on_its_own_page() {
+        let b = "http://127.0.0.1:7842";
+        for (name, _, urls, _) in caps() {
+            let (label, page) = match name.as_str() {
+                "overlay" => ("overlay", "http://127.0.0.1:7842/overlay.html?_=1"),
+                "quickpanel" => ("quickpanel", "http://127.0.0.1:7842/quickpanel.html?_=1"),
+                "companion" => ("companion-0", "http://127.0.0.1:7842/companion.html?i=0&_=1"),
+                _ => {
+                    // main: "/{index.html}?" also matches Windows' bare origin (path "/").
+                    assert!(matches(&urls, "http://127.0.0.1:7842"), "main vs origin");
+                    continue;
+                }
+            };
+            assert!(crate::nav_guard::allowed(label, &page.parse().unwrap(), b), "{label} guard refused its page");
+            assert!(matches(&urls, page), "{name} lost its page's commands");
+            let saved = "http://127.0.0.1:7842/library/x.html";
+            assert!(!crate::nav_guard::allowed(label, &saved.parse().unwrap(), b), "{label} may load {saved}");
+        }
+    }
 }
