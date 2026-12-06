@@ -878,6 +878,13 @@
       case "notice":
         toast(ev.message, "", "");
         break;
+      case "granted_done":
+        // Phase 7.2 (h): "Always allow" covered it, so no card: "Done: … · Undo".
+        toast(String(ev.message || "Done"), "Undo", "ok", async () => {
+          const r = await postJSON("/api/companion/undo", {});
+          if (r && r.message) toast(String(r.message), "", "");
+        });
+        break;
       case "undo_ready":
         // The last action can be taken back: a line with Undo (the same as saying "undo that").
         toast("Undo " + String(ev.what || "that"), "Click to undo", "",

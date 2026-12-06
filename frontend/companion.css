@@ -628,10 +628,12 @@ body.menu-open #bubble .pills { opacity: 0; pointer-events: none; }
   word-break: break-all; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   background: rgba(0, 0, 0, .25); border-radius: 6px; padding: 6px 8px; }
 .confirm-card .cc-script[hidden] { display: none; }
+.confirm-card .cc-actions-3 { flex-wrap: wrap; }
 .confirm-card .cc-hint { margin-top: 6px; color: rgba(255, 255, 255, 0.6); font-size: 12px; }
 .confirm-card .cc-actions { margin-top: 10px; display: flex; gap: 8px; justify-content: flex-end; }
 .confirm-card button { border: 0; border-radius: 9px; padding: 6px 14px; font: inherit; cursor: pointer; }
 .confirm-card .cc-cancel { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.confirm-card .cc-always { background: rgba(79, 124, 255, 0.25); color: #fff; } /* phase 7.2: Always allow */
 .confirm-card .cc-confirm { background: #4f7cff; color: #fff; font-weight: 600; }
 .confirm-card .cc-choice { background: rgba(255, 255, 255, 0.12); color: #fff; }
 .confirm-card .cc-choice:first-child { background: #4f7cff; font-weight: 600; } /* I did it (Enter) */

@@ -155,8 +155,19 @@ async def check(turn, action: Action, who: str):
     d = gate.decide(action.kind, action.args, tier=tier, tools=tools, scope=sc or scope_mod.Scope(), app=app,
                     label=action.label or str((action.control or {}).get("name") or ""),
                     entries=entries, screen_texts=_screen_texts(turn),
-                    user_asked=action.user_asked, source=action.source)
+                    user_asked=action.user_asked, source=action.source, grants=_grants_for(turn, who))
     return d, tier
+
+
+def _grants_for(turn, who: str) -> tuple:
+    """Phase 7.2 (h): the user's "Always allow" grants, for the Files profile
+    only, and not for a request that affects more files than a grant covers
+    (files_loop sets turn.grants_off)."""
+    if who != "files" or getattr(turn, "grants_off", False):
+        return ()
+    from . import grants
+
+    return tuple(grants.all_grants())
 
 
 class Inputs:
@@ -206,6 +217,8 @@ OFFER_ANSWERS = ("yes", "no", "dismiss")
 AWAY_ANSWERS = ("carry_on", "go_back", "dismiss")
 # Phase 7 (a): may Files work in this folder? Enter = Allow once; Esc, no answer or unclear = Don't allow.
 FOLDER_ANSWERS = ("allow_once", "always", "deny")
+# Phase 7.2 (h): a card that also offers "Always allow" (its button only: never voice or typed text).
+GRANT_ANSWERS = ("confirm", "cancel", "always_allow")
 
 
 class Confirms:
@@ -376,13 +389,14 @@ async def ask(turn, host, action: Action, decision, tier: str) -> Result:
     the source if any, Confirm and Cancel). Confirm runs the action once and
     records an Approval on the task; Cancel, Esc, Stop or CONFIRM_TIMEOUT_S
     with no answer run nothing, and nothing retries it."""
-    cid, fut = CONFIRMS.open()
+    always = _always_label(action, decision, tier)
+    cid, fut = CONFIRMS.open(GRANT_ANSWERS) if always else CONFIRMS.open()
     s = turn.tr.step(action.kind, action.args, f"asked:{decision.row}", tier=tier)
     s["gate"] = {"row": decision.row, "verdict": decision.verdict, "source": decision.source or None}
     answer = "timeout"
     try:
         turn.emit({"type": "confirm", "id": cid, "summary": decision.summary, "source": decision.source,
-                   "note": decision.note, "timeout_s": CONFIRM_TIMEOUT_S})
+                   "note": decision.note, "timeout_s": CONFIRM_TIMEOUT_S, **({"always": always} if always else {})})
         deadline = time.monotonic() + CONFIRM_TIMEOUT_S
         while not fut.done():
             if turn.cancel.is_set():
@@ -398,6 +412,9 @@ async def ask(turn, host, action: Action, decision, tier: str) -> Result:
         CONFIRMS.close(cid)
     s["gate"]["answer"] = answer
     turn.emit({"type": "confirm_end", "id": cid, "answer": answer})
+    if answer == "always_allow":
+        _grant_setting(turn, action)
+        answer = "confirm"
     if answer != "confirm":
         if answer != "stopped":
             turn.emit({"type": "notice", "message": "Okay, I didn't do that." if answer == "cancel"
@@ -407,6 +424,29 @@ async def ask(turn, host, action: Action, decision, tier: str) -> Result:
     res = await run(turn, host, action, tier)
     res.detail["confirmed"] = True
     return res
+
+
+def _always_label(action: Action, decision, tier: str) -> str:
+    """Phase 7.2 (h): a setting the user's words didn't name may be allowed
+    for good ("Always allow dark mode"); never anything traced or irreversible."""
+    if action.kind != "setting" or decision.row != "out_of_scope" or tier == IRREVERSIBLE:
+        return ""
+    from .platform import recipes
+
+    r = recipes.RECIPES.get(str(action.args.get("name") or ""))
+    return f"Always allow {r.label}" if r else ""
+
+
+def _grant_setting(turn, action: Action) -> None:
+    from . import grants
+    from .tasks import Approval
+
+    g = grants.add_setting(str(action.args.get("name") or ""))
+    s = turn.tr.step("grant", {}, "added")
+    s["grant"] = {"kind": g.kind}
+    rec = getattr(turn, "task", None)
+    if rec is not None:
+        rec.approve(Approval("grant", g.kind, "user"))
 
 
 def _approve(turn, action: Action, decision) -> None:

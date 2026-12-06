@@ -253,8 +253,11 @@ code (`backend/companion/gate.py`, `ROWS`, in this order): a tool not in the
 acting profile's list is refused; read-only passes; irreversible always
 asks; an open_url carrying more than 100 characters of query asks; in the
 task's scope (or asked for by the user: Do it for me, a skill step, a
-shortcut) passes with an undo; out of scope asks, naming the source when the
-target came from a screen, page or file. The scope (`scope.py`) is built
+shortcut) passes with an undo; traced to a screen, page or file asks, naming
+the source; a grant ("Always allow", phase 7.2: `grants.py`, from a card's
+button only; a Files folder's move, rename, copy, make_folder and trash, at
+most 50 files a request, or one settings recipe) passes with a toast and
+Undo; anything else out of scope asks. The scope (`scope.py`) is built
 from the user's words at task start and grows only by their yes. The
 confirm card (`frontend/confirm-card.js`) answers over `input_result` with
 the card's id; 60 s without an answer is Cancel. "Undo that" restores the

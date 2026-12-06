@@ -42,6 +42,7 @@ ROWS: tuple[tuple[str, str], ...] = (
     ("carries_data", ASK),
     ("in_scope", PASS),
     ("traced", ASK),
+    ("granted", PASS),        # phase 7.2 (h): the user's "Always allow" (grants.py); never covers traced
     ("out_of_scope", ASK),
 )
 VERDICT = dict(ROWS)
@@ -260,7 +261,7 @@ def file_summary(kind: str, args: dict) -> str:
 
 
 def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", label: str = "",
-           entries=(), screen_texts=(), user_asked: bool = False, source: str = "") -> Decision:
+           entries=(), screen_texts=(), user_asked: bool = False, source: str = "", grants=()) -> Decision:
     """The gate's answer for one action, by the table above. `source`: where
     the target is known to come from (a skill step's target: screen, F36)."""
     from .act import IRREVERSIBLE, READ_ONLY
@@ -285,6 +286,11 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
         return Decision(PASS, "in_scope", line)
     if src:
         return Decision(ASK, "traced", line, src, note)
+    if grants:
+        from . import grants as grants_mod
+
+        if grants_mod.covers(kind, args, grants):
+            return Decision(PASS, "granted", line)
     return Decision(ASK, "out_of_scope", line)
 
 

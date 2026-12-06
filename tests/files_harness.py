@@ -77,6 +77,7 @@ class Turn:
         self.files_script = ""
         self.files_dialect = ""
         self.files_plan, self.files_cancelled = None, False
+        self.grants_off = self.files_granted_run = False
         self.tool = self.model = ""
         self.task = session.STATE.tasks.start(goal if goal is not None else text, "files")
         from backend.companion.tasks import Scope, ScopeRule

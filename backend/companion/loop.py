@@ -72,6 +72,8 @@ class Turn:
     files_texts: dict = field(default_factory=dict)  # phase 7: file text read this task (name -> text)
     files_script: str = ""           # phase 7.2: the model's script as written (the plan card's "Show script")
     files_dialect: str = ""          # phase 7.2: bash or powershell; empty: the platform's
+    grants_off: bool = False         # phase 7.2 (h): this request affects more files than a grant covers
+    files_granted_run: bool = False  # phase 7.2 (h): "Always allow" covered the batch: no card, a toast
     files_plan: Any = None           # phase 7 (d): the plan the user confirmed (files_loop.Plan)
     files_cancelled: bool = False    # phase 7 (d): the plan card's Cancel (or no answer)
     # Filled in as the loop runs.

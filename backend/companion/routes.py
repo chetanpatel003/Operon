@@ -235,6 +235,44 @@ def input_result(body: InputResultBody) -> dict:
     return {"ok": took}
 
 
+@router.get("/grants")
+def grants_list() -> dict:
+    """Settings → Permissions (phase 7.2 h): the user's "Always allow" grants. Read only."""
+    from . import folders, grants
+    from .platform import recipes
+
+    out = []
+    for g in grants.all_grants():
+        if g.kind == grants.FILES:
+            what = f"Move, rename, copy, make folders and send to Oculiz's trash in {folders.tilde(g.folder)}"
+        else:
+            name = g.kind.split(":", 1)[1]
+            what = f"Change {recipes.RECIPES[name].label}" if name in recipes.RECIPES else f"Change {name}"
+        out.append({**g.to_dict(), "what": what})
+    return {"grants": out, "files_max": grants.GRANT_FILES_MAX}
+
+
+class GrantRemoveBody(BaseModel):
+    kind: str
+    folder: str = ""
+
+
+@router.post("/grants/remove")
+def grants_remove(body: GrantRemoveBody) -> dict:
+    from . import grants
+
+    return {"ok": grants.remove(body.kind, body.folder)}
+
+
+@router.post("/undo")
+async def undo_last() -> dict:
+    """The "Done: … · Undo" toast (phase 7.2 h): the same as saying "undo that"."""
+    events = [ev async for ev in session.handle(session.TurnInput(text="undo that", voice=False, monitor=None,
+                                                                    cursor=None, mode="companion"))]
+    said = [str(e.get("text") or "") for e in events if e.get("type") in ("say", "line") and e.get("text")]
+    return {"ok": True, "message": said[-1] if said else ""}
+
+
 @router.post("/confirm/listen")
 async def confirm_listen(body: ConfirmVoiceBody) -> dict:
     """The talk key while a confirm card is up: open the mic for a yes or no.
