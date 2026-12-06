@@ -1,3 +1,5 @@
+> NOT TRUSTWORTHY: made with the replay bug fixed in 3e2195c (a reply skipped after every step found without the model), which undercounts success. Rescore again before using it.
+
 # Guide eval: replay rescore-live-oculiz-flash-lite
 
 | Target | Goal | Result | |
