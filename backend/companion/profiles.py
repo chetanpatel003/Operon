@@ -127,12 +127,30 @@ GUIDE_ONE_ACTION = Profile(
     caps=LOOK.caps,
 )
 
-PROFILES: dict[str, Profile] = {p.name: p for p in (GUIDE, LOOK, QUERY)}
+# Phase 7: Files edits files in folders the user approved (folders.py), through the gate.
+FILE_READS = frozenset({"list", "stat", "search", "read_text"})
+FILE_CHANGES = frozenset({"move", "rename", "copy_file", "make_folder", "write_text", "trash", "empty_trash"})
+FILES_DATA = ("file and folder names, kinds, sizes and dates in the folder you allowed",
+              "a file's text only when the task needs it (summarise, find text), at most 4,000 characters a file",
+              "your request")
+FILES = Profile(
+    name="files",
+    instructions=prompt.FILES_SYSTEM,
+    tools=frozenset({"say", "done"}) | FILE_READS | FILE_CHANGES,
+    tiers=frozenset({"read_only", "reversible", "irreversible"}),  # irreversible (empty_trash) always asks
+    looks_at_screen=False,
+    model="light",
+    data=DataPolicy(sends=FILES_DATA, to=_TO),
+    caps=Caps(system=900, task=600, turns=0, screen=0, data=8000),
+    needs=tasks.Needs(sources=frozenset(tasks.SOURCES) - {"screen"}),
+)
+
+PROFILES: dict[str, Profile] = {p.name: p for p in (GUIDE, LOOK, QUERY, FILES)}
 
 # Turns that act without a profile's model: each shortcut's own tools.
 SHORTCUT_TOOLS: dict[str, frozenset[str]] = {
     "shortcut:open_site": frozenset({"open_url"}),
-    "shortcut:undo": frozenset({"set_value", "copy"}),
+    "shortcut:undo": frozenset({"set_value", "copy", "files_undo"}),  # files_undo: phase 7 (e)
 }
 
 

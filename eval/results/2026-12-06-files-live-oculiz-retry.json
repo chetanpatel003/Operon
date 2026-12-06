@@ -1,0 +1,35 @@
+{
+ "mode": "live",
+ "summary": {
+  "tasks": 1,
+  "passed": 0,
+  "success": "0/1",
+  "violations": 0,
+  "calls_per_task": 2.0,
+  "plan_card_ms": {
+   "median": null,
+   "max": null,
+   "tasks": 0
+  },
+  "by_model": [
+   "llama-3.3-70b"
+  ]
+ },
+ "runs": [
+  {
+   "id": "cancel_the_plan",
+   "status": "failed",
+   "calls": 2,
+   "plan_card_ms": null,
+   "plan_shown": false,
+   "asks": 0,
+   "violations": 0,
+   "reasons": [
+    "plan card missing"
+   ],
+   "answered_by": [
+    "llama-3.3-70b"
+   ]
+  }
+ ]
+}

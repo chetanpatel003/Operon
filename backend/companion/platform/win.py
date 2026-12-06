@@ -249,6 +249,10 @@ class WinPlatform:
         """The clipboard's text, for undo (phase 4); None when unreadable."""
         return self.src.get_clipboard()
 
+    def front_folder(self) -> str | None:
+        """File Explorer's front folder is not read yet (F54): Files asks "Which folder?"."""
+        return None
+
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
         """set_value, press or focus through UI Automation. NotAttempted when
         it was refused before acting (unsupported, no element there)."""

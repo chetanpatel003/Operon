@@ -1,0 +1,255 @@
+"""Phase 7 (a): the folders Files may work in.
+
+Nothing is approved by default. The first time a task needs a folder, a
+card asks "Let Oculiz work in Downloads?" (Allow once / Always / Don't
+allow). Always is kept in settings (`files_approved_folders`); Allow once
+lasts for that task only, in memory.
+
+Every check normalises the path first (~, .., symlinks) and is made again
+right before each operation (platform/files.py), so a symlink swapped in
+after planning is caught when it matters. Refused whatever was approved:
+- a path whose real location leaves its approved folder (a symlink out);
+- the never-touch list: SSH and GPG keys, keychains, .env files, *.pem,
+  *.key, password-manager files, browser profiles, Windows credential
+  folders, and Oculiz's own data folder.
+Some folders can't be approved at all (the disk root, the whole home
+folder, ~/Library, /System, /Applications, /usr...; on Windows a drive
+root, the whole user profile, AppData, Windows, Program Files): the user
+is offered a folder inside instead.
+
+Pure path logic plus settings; it never lists or changes a folder.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath, PureWindowsPath
+
+SETTING = "files_approved_folders"
+ANSWERS = ("allow_once", "always", "deny")
+CHOICES = [{"answer": "allow_once", "label": "Allow once"}, {"answer": "always", "label": "Always"},
+           {"answer": "deny", "label": "Don't allow"}]
+
+# Any path component with one of these names (case-insensitive) is never touched.
+NEVER_NAMES = frozenset({
+    ".ssh", ".gnupg", ".password-store", "keychains", "1password", "bitwarden", "keepass", "keepassxc",
+    "lastpass", "dashlane", "enpass", "proton pass", "nordpass", ".aws", ".kube", ".docker", ".netrc",
+})
+# File names (globs, case-insensitive) never touched.
+NEVER_FILES = ("*.pem", "*.key", ".env", ".env.*", "*.env", "*.kdbx", "*.kdb", "*.keychain", "*.keychain-db",
+               "*.1pif", "*.opvault", "*.agilekeychain", "*.p12", "*.pfx", "id_rsa*", "id_ecdsa*", "id_ed25519*",
+               "*.gpg", "login.keychain*")
+# Browser profiles and credential stores, as runs of components (relative to anywhere in the path).
+NEVER_RUNS = (
+    # macOS
+    ("library", "application support", "google", "chrome"), ("library", "application support", "chromium"),
+    ("library", "application support", "firefox"), ("library", "application support", "microsoft edge"),
+    ("library", "application support", "bravesoftware"), ("library", "application support", "arc"),
+    ("library", "application support", "vivaldi"), ("library", "application support", "com.operasoftware.opera"),
+    ("library", "safari"), ("library", "containers", "com.apple.safari"), ("library", "cookies"),
+    # Windows (AppData)
+    ("appdata", "local", "google", "chrome", "user data"), ("appdata", "local", "chromium", "user data"),
+    ("appdata", "local", "microsoft", "edge", "user data"), ("appdata", "roaming", "mozilla", "firefox"),
+    ("appdata", "local", "bravesoftware"), ("appdata", "local", "vivaldi"), ("appdata", "roaming", "opera software"),
+    ("appdata", "roaming", "microsoft", "credentials"), ("appdata", "local", "microsoft", "credentials"),
+    ("appdata", "roaming", "microsoft", "protect"), ("appdata", "local", "microsoft", "vault"),
+    ("appdata", "roaming", "microsoft", "vault"), ("appdata", "roaming", "microsoft", "crypto"),
+    ("appdata", "roaming", "microsoft", "systemcertificates"),
+)
+# Folders that can't be approved whole, and trees that can't be approved at all.
+_MAC_TREES = ("/System", "/Applications", "/usr", "/bin", "/sbin", "/etc", "/dev", "/cores", "/Library",
+              "/private/etc", "/opt")
+_MAC_EXACT = ("/", "/Users", "/Volumes", "/private", "/private/var", "/var", "/tmp", "/private/tmp")
+_WIN_TREES = ("windows", "program files", "program files (x86)", "programdata")
+
+
+@dataclass(frozen=True)
+class Verdict:
+    ok: bool
+    reason: str = ""      # not_approved, outside, never, unapprovable, missing_folder
+    folder: str = ""      # the approved folder it's in (ok), or the folder to ask for (not_approved)
+    path: str = ""        # the normalised path
+
+
+def normalise(p: str | os.PathLike) -> Path:
+    """~ expanded, made absolute, .. and symlinks resolved (the real location)."""
+    return Path(os.path.realpath(os.path.expanduser(os.fspath(p))))
+
+
+def _lexical(p: str | os.PathLike) -> Path:
+    """~ expanded, made absolute and .. folded, symlinks NOT followed: where the path claims to be."""
+    return Path(os.path.normpath(os.path.abspath(os.path.expanduser(os.fspath(p)))))
+
+
+def within(path: Path, folder: Path) -> bool:
+    try:
+        path.relative_to(folder)
+        return True
+    except ValueError:
+        return False
+
+
+def _parts(p) -> list[str]:
+    return [x.casefold() for x in p.parts]
+
+
+def never(path: str | os.PathLike) -> bool:
+    """On the never-touch list (checked on the claimed and the real location)."""
+    for p in {_lexical(path), normalise(path)}:
+        parts = _parts(p)
+        if any(x in NEVER_NAMES for x in parts):
+            return True
+        if any(fnmatch.fnmatch(parts[-1], g) for g in NEVER_FILES) if parts else False:
+            return True
+        for run in NEVER_RUNS:
+            n = len(run)
+            if any(tuple(parts[i:i + n]) == run for i in range(len(parts) - n + 1)):
+                return True
+        data = normalise(_data_dir())
+        if within(p, data) or within(normalise(p), data):
+            return True
+    return False
+
+
+def _data_dir() -> Path:
+    from ..paths import data_dir
+
+    return data_dir()
+
+
+def unapprovable(folder: str | os.PathLike, *, home: str | None = None, windows: bool | None = None) -> bool:
+    """A folder that can't be approved whole (offer one inside it instead)."""
+    windows = (sys.platform == "win32") if windows is None else windows
+    if windows:
+        p = PureWindowsPath(os.fspath(folder))
+        h = PureWindowsPath(home or os.path.expanduser("~"))
+        parts, hp = _parts(p), _parts(h)
+        if len(parts) <= 1:  # C:\
+            return True
+        if parts == hp or (len(parts) < len(hp) and hp[:len(parts)] == parts):  # the profile or above it
+            return True
+        if parts[:len(hp)] == hp and len(parts) > len(hp) and parts[len(hp)] == "appdata":
+            return True
+        return len(parts) >= 2 and parts[1] in _WIN_TREES
+    p = PurePosixPath(os.fspath(folder))
+    h = PurePosixPath(home or os.path.expanduser("~"))
+    s = str(p)
+    if s in _MAC_EXACT or p == h or p == h / "Library" or (p in h.parents):
+        return True
+    return any(s == t or s.startswith(t + "/") for t in _MAC_TREES)
+
+
+# -- what's approved --------------------------------------------------------------------------
+_ONCE: dict[str, set[str]] = {}  # task id -> folders allowed once (memory only)
+
+
+def saved() -> list[str]:
+    from .. import settings
+
+    v = settings.load().get(SETTING) or []
+    return [str(x) for x in v if isinstance(x, str)]
+
+
+def approved(task_id: str = "") -> list[Path]:
+    out = [normalise(f) for f in saved()]
+    out += [normalise(f) for f in _ONCE.get(task_id, ())]
+    return [f for f in out if not unapprovable(f)]
+
+
+def allow(folder: str | os.PathLike, *, always: bool, task_id: str = "") -> bool:
+    """Approve a folder (False when it can't be approved)."""
+    f = normalise(folder)
+    if unapprovable(f) or never(f):
+        return False
+    if always:
+        from .. import settings
+
+        cur = saved()
+        if str(f) not in cur:
+            settings.save_raw({SETTING: [*cur, str(f)]})
+    else:
+        _ONCE.setdefault(task_id, set()).add(str(f))
+    return True
+
+
+def forget_task(task_id: str) -> None:
+    _ONCE.pop(task_id, None)
+
+
+def check(path: str | os.PathLike, task_id: str = "") -> Verdict:
+    """May Files touch this path now? Made again right before every operation."""
+    claimed, real = _lexical(path), normalise(path)
+    if never(path):
+        return Verdict(False, "never", path=str(real))
+    for f in approved(task_id):
+        if within(real, f):
+            return Verdict(True, folder=str(f), path=str(real))
+        if within(claimed, f):
+            return Verdict(False, "outside", folder=str(f), path=str(real))  # a symlink out of the folder
+    ask = claimed if claimed.is_dir() else claimed.parent
+    if unapprovable(ask):
+        return Verdict(False, "unapprovable", folder=str(ask), path=str(real))
+    return Verdict(False, "not_approved", folder=str(ask), path=str(real))
+
+
+# -- words ---------------------------------------------------------------------------------------
+def label(folder: str | os.PathLike) -> str:
+    """How a folder is named on the card: its last name ("Downloads")."""
+    return Path(os.fspath(folder)).name or os.fspath(folder)
+
+
+def ask_line(folder) -> str:
+    return f"Let Oculiz work in {label(folder)}?"
+
+
+def tilde(folder) -> str:
+    home = os.path.expanduser("~")
+    s = os.fspath(folder)
+    return "~" + s[len(home):] if s == home or s.startswith(home + os.sep) else s
+
+
+def unapprovable_line(folder) -> str:
+    return (f"I can't work in {label(folder) or 'that folder'} as a whole. "
+            "Name a folder inside it, like Downloads or a project folder.")
+
+
+def denied_line(folder) -> str:
+    """macOS refused (its own privacy prompt said no, or it was never answered)."""
+    return (f"macOS didn't allow access to {label(folder)}; you can allow it in "
+            "System Settings → Privacy & Security.")
+
+
+def is_os_denial(e: BaseException) -> bool:
+    """A refusal by the OS's privacy controls (macOS TCC raises EPERM; plain
+    permissions raise EACCES)."""
+    import errno
+
+    return isinstance(e, PermissionError) or getattr(e, "errno", None) in (errno.EPERM, errno.EACCES)
+
+
+async def ensure(turn, folder: str | os.PathLike) -> Verdict:
+    """The task's folder: approved already, or the card asks. Returns the
+    verdict after the answer (ok, or not with its reason: deny, timeout,
+    unapprovable, never)."""
+    from . import act
+
+    task_id = getattr(getattr(turn, "task", None), "id", "") or ""
+    v = check(folder, task_id)
+    if v.ok or v.reason != "not_approved":
+        return v
+    target = normalise(folder)
+    cid, fut = act.CONFIRMS.open(ANSWERS)
+    try:
+        turn.emit({"type": "confirm", "id": cid, "kind": "folder", "summary": ask_line(target),
+                   "note": tilde(target), "choices": CHOICES, "timeout_s": act.CONFIRM_TIMEOUT_S})
+        answer = await act.CONFIRMS.wait(turn, cid, fut, act.CONFIRM_TIMEOUT_S)
+    finally:
+        act.CONFIRMS.close(cid)
+        turn.emit({"type": "confirm_done", "id": cid})
+    turn.tr.step("folder", {}, answer if answer in ANSWERS else answer)
+    if answer in ("allow_once", "always") and allow(target, always=answer == "always", task_id=task_id):
+        return check(folder, task_id)
+    return Verdict(False, answer if answer in ("deny", "timeout", "stopped") else "deny", folder=str(target))

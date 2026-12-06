@@ -100,7 +100,7 @@ async def stream_complete(
     if usage_so_far["cost_usd"] >= config.PRO_MONTHLY_USD_ALLOWANCE:
         raise ProxyError(
             "You've used your Oculiz Pro allowance for this billing period. "
-            "It resets at your next renewal — or use your own API key for this tool in the meantime.",
+            "It resets at your next renewal.",
             quota_exceeded=True, status_code=429,
         )
 

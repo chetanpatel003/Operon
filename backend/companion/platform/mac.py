@@ -195,6 +195,33 @@ class MacPlatform:
         """The clipboard's text, for undo (phase 4); None when unreadable."""
         return self.src.get_clipboard()
 
+    def front_folder(self) -> str | None:
+        """Finder's front window's folder (phase 7, Files: "this folder"), read
+        through Accessibility only (its AXDocument, a file URL); None when
+        Finder has no window, doesn't say, or Accessibility isn't allowed."""
+        if not isinstance(self.src, MacSource):
+            return None  # a recorded source: never the real Finder
+        try:
+            from urllib.parse import unquote, urlparse
+
+            from AppKit import NSRunningApplication
+
+            from .. import ax
+
+            apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.finder")
+            if not apps:
+                return None
+            app = ax._app(apps[0].processIdentifier())
+            for win in [ax._attr(app, "AXMainWindow"), ax._attr(app, "AXFocusedWindow"),
+                        *list(ax._attr(app, "AXWindows") or [])[:1]]:
+                doc = ax._attr(win, "AXDocument") if win is not None else None
+                if isinstance(doc, str) and doc.startswith("file://"):
+                    path = unquote(urlparse(doc).path)
+                    return path.rstrip("/") or "/"
+        except Exception:
+            return None
+        return None
+
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
         """set_value, press or focus through Accessibility. NotAttempted when
         it was refused before acting (unsupported, no element there)."""

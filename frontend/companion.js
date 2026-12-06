@@ -1113,7 +1113,8 @@
     confirmCard.listening = true;
     startLevel();
     confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Listening… say done, skip or stop."
-      : confirmCard.kind === "away" ? "Listening… say carry on or go back." : "Listening… say yes or no.");
+      : confirmCard.kind === "away" ? "Listening… say carry on or go back."
+      : confirmCard.kind === "folder" ? "Listening… say allow, always or no." : "Listening… say yes or no.");
     const r = await postJSON("/api/companion/confirm/listen", { id: confirmCard.id });
     if (!r.ok && confirmCard) { confirmCard.listening = false; stopLevel(); }
   }
@@ -1126,7 +1127,8 @@
     const r = await postJSON("/api/companion/confirm/voice", { id });
     if (!confirmCard || confirmCard.id !== id) return;
     if (r.answer === "again") confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Sorry: done, skip or stop?"
-      : confirmCard.kind === "away" ? "Sorry: carry on, or go back?" : "Sorry, was that a yes or a no?");
+      : confirmCard.kind === "away" ? "Sorry: carry on, or go back?"
+      : confirmCard.kind === "folder" ? "Sorry: allow once, always, or no?" : "Sorry, was that a yes or a no?");
     else hideConfirm(); // confirm, cancel or stale: the backend already has it
   }
 
@@ -1829,7 +1831,7 @@
     });
     const none = document.createElement("div");
     none.className = "mnone hidden";
-    none.textContent = "No model matches. Connect your own AIs in Oculiz → Settings → Connect AI.";
+    none.textContent = "No model matches.";
     list.appendChild(none);
     search.addEventListener("input", () => {
       const q = search.value.trim().toLowerCase();
@@ -2280,7 +2282,7 @@
       if (ai) {
         toast("Hold Ctrl+O and ask me anything", "I'll look at your screen, answer out loud and point at things.", "ok");
       } else {
-        toast("Hi, I'm Oculiz", "Connect an AI to wake me up — click here.", "",
+        toast("Hi, I'm Oculiz", "Open Oculiz to set me up — click here.", "",
           () => invoke("show_main_window", {}));
       }
     }, 3500);

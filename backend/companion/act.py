@@ -29,6 +29,7 @@ not "ok" and the caller stops and asks the user.
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import time
 import uuid
@@ -55,8 +56,26 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
     Tool("handoff", REVERSIBLE, "none here: the background job can be stopped in Oculiz"),
     Tool("set_value", REVERSIBLE, "restore the field's old value"),
     Tool("click", REVERSIBLE, "none: a click can't be taken back, so irreversible ones always ask first"),
+    # Phase 7: Files (platform/files.py). Reads pass; every change has an undo
+    # (step e) except empty_trash, which always asks.
+    Tool("list", READ_ONLY, "nothing to undo: it only reads a folder"),
+    Tool("stat", READ_ONLY, "nothing to undo: it only reads a file's details"),
+    Tool("search", READ_ONLY, "nothing to undo: it only reads folders"),
+    Tool("read_text", READ_ONLY, "nothing to undo: it only reads a file's text"),
+    Tool("move", REVERSIBLE, "move it back"),
+    Tool("rename", REVERSIBLE, "rename it back"),
+    Tool("copy_file", REVERSIBLE, "remove the copy"),
+    Tool("make_folder", REVERSIBLE, "remove the folder while it's empty"),
+    Tool("trash", REVERSIBLE, "put it back where it was (Oculiz's trash keeps the original path)"),
+    Tool("write_text", REVERSIBLE, "restore the old version, kept before writing"),
+    Tool("empty_trash", IRREVERSIBLE, "none: the files are deleted, so it always asks"),
+    # Step e: "undo that" after a Files task (the shortcut only): its changes taken back, newest first.
+    Tool("files_undo", REVERSIBLE, "none: it is the undo of a Files task"),
 )}
 KINDS = tuple(k for k in TOOLS if k != "look")  # the actions act() runs
+FILE_READS = ("list", "stat", "search", "read_text")
+FILE_CHANGES = ("move", "rename", "copy_file", "make_folder", "trash", "write_text", "empty_trash")
+FILE_KINDS = FILE_READS + FILE_CHANGES
 
 # How long a click waits for the overlay's report before the turn stops and asks.
 INPUT_TIMEOUT_S = 10.0
@@ -93,6 +112,11 @@ def tier_of(action: Action, scope=None) -> str:
         raise ValueError(f"not an action: {action.kind}")
     if action.kind in ("click", "set_value"):
         return gate.control_tier(action.kind, action.control, action.label, scope)
+    if action.kind == "write_text":
+        from .platform import files as files_mod
+
+        # Overwriting a file too big to keep a copy of can't be undone: it asks.
+        return IRREVERSIBLE if files_mod.needs_backup_skip(str(action.args.get("path") or "")) else REVERSIBLE
     return TOOLS[action.kind].tier
 
 
@@ -122,9 +146,12 @@ async def check(turn, action: Action, who: str):
     sc = await scope_mod.ready(rec) if rec is not None else None
     tier = tier_of(action, sc)
     app = str((action.control or {}).get("app") or getattr(rec, "app", "") or "")
+    entries = tuple(rec.entries) if rec is not None else ()
+    # Phase 7: text Files read this turn (memory only), so a change whose idea came from a file names it.
+    entries += tuple(gate.FileText(n, t) for n, t in (getattr(turn, "files_texts", None) or {}).items())
     d = gate.decide(action.kind, action.args, tier=tier, tools=tools, scope=sc or scope_mod.Scope(), app=app,
                     label=action.label or str((action.control or {}).get("name") or ""),
-                    entries=rec.entries if rec is not None else (), screen_texts=_screen_texts(turn),
+                    entries=entries, screen_texts=_screen_texts(turn),
                     user_asked=action.user_asked, source=action.source)
     return d, tier
 
@@ -174,6 +201,8 @@ STUCK_ANSWERS = ("did_it", "skip", "stop", "dismiss")
 OFFER_ANSWERS = ("yes", "no", "dismiss")
 # Phase 6 (d): the user went to another app mid-walkthrough. Enter = Carry on; Esc = close.
 AWAY_ANSWERS = ("carry_on", "go_back", "dismiss")
+# Phase 7 (a): may Files work in this folder? Enter = Allow once; Esc, no answer or unclear = Don't allow.
+FOLDER_ANSWERS = ("allow_once", "always", "deny")
 
 
 class Confirms:
@@ -207,7 +236,7 @@ class Confirms:
         """"stuck" or "offer" for phase 5's cards, else "confirm"."""
         a = self._answers.get(cid)
         return ("stuck" if a == STUCK_ANSWERS else "offer" if a == OFFER_ANSWERS
-                else "away" if a == AWAY_ANSWERS else "confirm")
+                else "away" if a == AWAY_ANSWERS else "folder" if a == FOLDER_ANSWERS else "confirm")
 
     def answer(self, cid: str, answer: str) -> bool:
         """The user's answer to one card. False (and ignored) for an id
@@ -267,6 +296,18 @@ class Confirms:
             self._unclear[cid] = 1
             return "again"
         return "dismiss" if self.answer(cid, "dismiss") else "stale"
+
+    def voice_folder(self, cid: str, heard: str) -> str:
+        """A spoken answer to the folder card (intent.folder_answer): allow_once,
+        always or deny; unclear asks once more, then counts as Don't allow."""
+        if cid not in self._waiting:
+            return "stale"
+        if heard in FOLDER_ANSWERS:
+            return heard if self.answer(cid, heard) else "stale"
+        if self._unclear.get(cid, 0) == 0:
+            self._unclear[cid] = 1
+            return "again"
+        return "deny" if self.answer(cid, "deny") else "stale"
 
     def voice_offer(self, cid: str, heard: str) -> str:
         """A spoken yes or no (intent.yes_no) to the Guide-mode offer;
@@ -456,6 +497,8 @@ async def run(turn, host, action: Action, tier: str) -> Result:
 
             what = f"typing in {gate.quoted(action.label, 40)}" if action.label else "the typing"
             _keep_undo(turn, "set_value", {"x": a["x"], "y": a["y"], "value": old}, what, action)
+    elif action.kind in FILE_KINDS:
+        res = await _files(turn, action, tier)
     elif action.kind == "click":
         res = await _click(turn, host, action)
         s = turn.tr.step("click", {"x": action.args["x"], "y": action.args["y"]}, res.status, tier=tier,
@@ -465,6 +508,65 @@ async def run(turn, host, action: Action, tier: str) -> Result:
     else:
         raise ValueError(action.kind)
     return res
+
+
+def _file_counts(kind: str, out) -> dict:
+    """What a Files step's trace keeps: counts and kinds, never names or contents."""
+    from .platform import files as files_mod
+
+    if kind in ("list", "search"):
+        return {"count": out.get("total", 0), "kinds": dict(out.get("counts") or {}), "truncated": out.get("truncated")}
+    if kind == "stat":
+        return {"count": 1, "kinds": {out.get("kind", "other"): 1}}
+    if kind == "read_text":
+        return {"count": 1, "chars": len(out)}
+    if kind == "empty_trash":
+        return {"count": out.get("count", 0)}
+    if kind == "write_text":
+        return {"count": 1, "backup": bool(out.get("backup"))}
+    path = out.get("to") or out.get("path") or ""
+    return {"count": 1, "kinds": {files_mod.kind_of(os.path.basename(path), os.path.isdir(path)): 1}}
+
+
+async def _files(turn, action: Action, tier: str) -> Result:
+    """One Files operation (platform/files.py), checked again right before it
+    runs. A change adds its journal record (the undo, step e) to the turn."""
+    from .platform import files as files_mod
+
+    a, kind = action.args, action.kind
+    task_id = getattr(getattr(turn, "task", None), "id", "") or ""
+    calls = {
+        "list": lambda: files_mod.list_dir(a["folder"], task_id),
+        "stat": lambda: files_mod.stat(a["path"], task_id),
+        "search": lambda: files_mod.search(a["folder"], task_id, **{k: v for k, v in a.items() if k != "folder"}),
+        "read_text": lambda: files_mod.read_text(a["path"], task_id),
+        "move": lambda: files_mod.move(a["src"], a["dst"], task_id),
+        "rename": lambda: files_mod.rename(a["src"], a["new_name"], task_id),
+        "copy_file": lambda: files_mod.copy(a["src"], a["dst"], task_id),
+        "make_folder": lambda: files_mod.make_folder(a["path"], task_id),
+        "trash": lambda: files_mod.trash(a["path"], task_id),
+        "write_text": lambda: files_mod.write_text(a["path"], a.get("text", ""), task_id),
+        "empty_trash": lambda: files_mod.empty_trash(a.get("task_id", "")),
+    }
+    try:
+        out = await asyncio.to_thread(calls[kind])
+    except files_mod.FilesError as e:
+        s = turn.tr.step(kind, {}, f"{'refused' if e.code == 'refused' else 'failed'}:{e.code}", tier=tier)
+        s["files"] = {"count": 0}
+        return Result("refused" if e.code == "refused" else "failed",
+                      {"code": e.code, "message": e.message, "folder": e.folder})
+    except (KeyError, TypeError) as e:
+        turn.tr.step(kind, {}, "failed:invalid", tier=tier)
+        return Result("failed", {"code": "invalid", "message": f"That command was missing something ({e})."})
+    s = turn.tr.step(kind, {}, "ok", tier=tier)
+    s["files"] = _file_counts(kind, out)
+    if kind in FILE_CHANGES and kind != "empty_trash":
+        journal = getattr(turn, "files_journal", None)
+        if journal is None:
+            journal = []
+            turn.files_journal = journal
+        journal.append(out)
+    return Result("ok", {"data": out})
 
 
 async def _secure(host, action: Action) -> bool:
@@ -484,6 +586,15 @@ async def _run_undo(turn, host, action: Action, tier: str) -> Result:
         ok = await asyncio.to_thread(host.set_clipboard, a.get("text", ""))
     elif action.kind == "set_value":
         ok = await asyncio.to_thread(host.set_value_at, a["x"], a["y"], a.get("value", ""))
+    elif action.kind == "files_undo":
+        from .platform import files as files_mod
+
+        out = await asyncio.to_thread(files_mod.undo, a.get("journal") or [], a.get("task_id", ""))
+        ok = out["restored"] > 0 or out["skipped"] == 0
+        s = turn.tr.step(action.kind, {}, "undone" if ok else "failed", tier=tier)
+        s["undo"] = True
+        s["files"] = {"count": out["restored"], "skipped": out["skipped"]}
+        return Result("ok" if ok else "failed", dict(out))
     else:
         raise ValueError(f"no undo for {action.kind}")
     s = turn.tr.step(action.kind, {}, "undone" if ok else "failed", tier=tier)

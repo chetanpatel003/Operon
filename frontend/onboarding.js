@@ -46,9 +46,12 @@
   function go(step) { S.step = step; S.error = ""; draw(); }
 
   const ORDER = ["welcome", "account", "about", "type", "goals", "boost", "ready"];
+  // F57: the Gemini key step is for builds with own AI keys only (v1 has none).
+  const ownKeys = () => !!window.oculizOwnKeys;
   function dots() {
-    const i = ORDER.indexOf(S.step === "recovery" || S.step === "signin" || S.step === "recover" ? "account" : S.step);
-    return `<div class="ob-dots">${ORDER.map((_, k) => `<i class="${k <= i ? "on" : ""}"></i>`).join("")}</div>`;
+    const order = ORDER.filter((s) => s !== "boost" || ownKeys());
+    const i = order.indexOf(S.step === "recovery" || S.step === "signin" || S.step === "recover" ? "account" : S.step);
+    return `<div class="ob-dots">${order.map((_, k) => `<i class="${k <= i ? "on" : ""}"></i>`).join("")}</div>`;
   }
   const errBox = () => (S.error ? `<p class="ob-err">${esc(S.error)}</p>` : "");
 
@@ -221,7 +224,7 @@
       }));
       c.querySelector("[data-submit]").addEventListener("click", () => {
         S.profile.role = $("#obRole", c).value.trim();
-        save({ goals: S.profile.goals || [], role: S.profile.role, onboarded: true }, "boost");
+        save({ goals: S.profile.goals || [], role: S.profile.role, onboarded: true }, ownKeys() ? "boost" : "ready");
       });
     },
     boost(c) {
@@ -346,7 +349,7 @@
   const TOUR = [
     { sel: "#transcript", title: "Ask anything", text: "Type a question, paste text or drop in a file, then press Enter. Oculiz picks the best AI for each question on its own." },
     { sel: "#contextToggle", title: "Attach files and images", text: "Add documents, code or photos. Everything you share is kept in your Library so you can find it again." },
-    { sel: "#tuneToggle", title: "Choose the AI yourself", text: "Leave it on Auto, or pick a specific AI and model. Your own keys (Settings → Connect AI) are always used first and never cost credits." },
+    { sel: "#tuneToggle", title: "Choose the AI yourself", text: "Leave it on Auto, or pick a specific model. Every reply shows which model answered." },
     { sel: "#micBtn", title: "Talk instead of typing", text: "Start a voice conversation. Just speak; Oculiz knows when you've finished, answers out loud in a natural voice, and keeps listening until you end it." },
     { sel: "#screenShareBtn", title: "Present your screen", text: "Oculiz steps aside and watches with you. Talk or type, and it answers out loud and points at things on your screen. It only looks while you're presenting." },
     { sel: ['[data-go="image"]', '[data-go="video"]', '[data-go="slides"]', '[data-go="websites"]'], title: "Studios", text: "Create images, slides and complete websites from a sentence. Video Studio arrives with the Max plan." },
@@ -355,7 +358,7 @@
     { sel: "#sideSearch", title: "Find any chat", text: "Search every conversation by title or by anything that was said in it. Press Ctrl+K from anywhere in Oculiz." },
     { sel: '[data-go="activity"]', title: "Activity and background jobs", text: "Every question with when you asked, the files you sent and which AI answered, plus the longer jobs Oculiz is working on for you in the background." },
     { sel: "#hubUsage", title: "Your credits", text: "The built-in Oculiz AI and the studios use credits. This shows how many you have left and exactly when they refill. Click it for details." },
-    { sel: "#hubUser", title: "You and your settings", text: "Your profile, usage, plans, sign-in and Settings (connect your own AIs and apps, tune the companion, voice and shortcuts). You can replay this tour from here too." },
+    { sel: "#hubUser", title: "You and your settings", text: "Your profile, usage, plans, sign-in and Settings (connect your apps, tune the companion, voice and shortcuts). You can replay this tour from here too." },
     { sel: null, title: "Meet your companion", companion: true, text: "" },
     { sel: null, title: "That's everything", final: true, text: "" },
   ];
@@ -530,6 +533,7 @@
   }
 
   function boost() {
+    if (!ownKeys()) return;
     S.onlyAuth = true;
     mount();
     go("boost");

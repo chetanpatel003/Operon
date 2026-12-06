@@ -22,8 +22,10 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
   apps. Routes by the app's `x-oculiz-kind` (`routePlan`, F46/F47): guide
   screens Gemini → OpenRouter paid with zero data retention → busy; look
   the same then Workers AI vision; query Workers AI Llama 3.3 70B → Gemini;
-  job Gemini → OpenRouter (tools). OpenRouter free models never see a
-  screen (`tests/test_worker_routing.py`).
+  job Gemini → OpenRouter (tools); search (a job's web_search, F57)
+  OpenRouter's web plugin, paid, zero data retention, `GLOBAL_DAILY_SEARCH_ASKS`
+  a day, marked `x-oculiz-search: web` (only that route searches). OpenRouter
+  free models never see a screen (`tests/test_worker_routing.py`).
   `cloud/` is a Python mirror of the same API.
 - `tests/` — pytest suite.
 
@@ -31,7 +33,12 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
 no provider key is read, saved or deleted (`config.get_key` returns None),
 only `oculiz_ai` is connected (`registry.is_connected`), Settings hides
 Connect AI (`/api/edition`), jobs run on Oculiz AI (`x-oculiz-kind: job`),
-and a failure says `edition.BUSY` or the server's daily-limit words. The
+and a failure says `edition.BUSY` or the server's daily-limit words. No
+user-facing string offers connecting your own AI or key (F57): the frontend
+words such hints only when `window.oculizOwnKeys` (set by `loadEdition`),
+and `tests/test_v1_wording.py` lists every remaining one with its gate. A
+job's web_search goes through Oculiz AI (`jobs._oculiz_search`, kind
+`search`) and uses only an answer the worker marks as searched. The
 own-key code stays; `tests/conftest.py` turns it on for the suite and
 `tests/test_v1_oculiz_only.py` checks v1.
 
@@ -98,7 +105,10 @@ own-key code stays; `tests/conftest.py` turns it on for the suite and
   `OCULIZ_PORT=<free port>`, a temp `OCULIZ_DATA_DIR`, a token,
   `OCULIZ_FAKE_BRAIN=1` and `OCULIZ_TEST_NO_KEYCHAIN=1` (secrets in memory,
   no keychain prompt; ignored with a warning without the fake brain, and
-  never set by a release path: `tests/test_keychain_test_switch.py`).
+  never set by a release path: `tests/test_keychain_test_switch.py`). Add
+  `OCULIZ_TEST_MUTE=1` so it doesn't speak: spoken lines still start and
+  end (events, captions, traces), with no sound (`backend/voice/mute.py`;
+  guarded the same way: `tests/test_mute_test_switch.py`).
 - Rust check only: `cd src-tauri && cargo check`.
 - Worker: `cd worker && npm run dev` (wrangler dev) / `npm run deploy`.
 
@@ -127,7 +137,7 @@ Every companion turn writes one JSON line to
 the macOS app the data dir is `~/Library/Application Support/com.oculiz.app`).
 It records: request id, `path` (today's branch: query, look, guide,
 guide_continue, guide_aside, skill, present, model_switch, bye, shortcut:open_site, shortcut:undo,
-teach, ask, do_it, look_now, screen_action), `profile` (guide, query, look or none), `find_path` (Guide turns: how the
+teach, ask, do_it, look_now, screen_action, files), `profile` (guide, query, look, files or none), `find_path` (Guide turns: how the
 step's target was found: fingerprint or name with no model call, or model;
 phase 6 b, `guide_find.py`), `router` (stage 1: the
 profile, capture and the rule from `backend/companion/router_rules.py` that
@@ -265,6 +275,67 @@ to its own page; only `companion-*` may call input commands
 (`cargo test capabilities_check`). Pages get `security.PAGE_CSP` as a
 header (no inline script: use listeners, never `onclick=`); HTML a model
 or page wrote is served with `security.SANDBOX_CSP`.
+
+### Files (phase 7)
+
+Files edits files only in folders the user approved
+(`backend/companion/folders.py`): nothing by default; the folder card asks
+Allow once / Always (`files_approved_folders`) / Don't allow. Paths are
+normalised (~, .., symlinks) and checked again right before every
+operation; a symlink out of an approved folder, the never-touch list (keys,
+keychains, .env, *.pem, *.key, password managers, browser profiles, Windows
+credential folders, Oculiz's data folder) and unapprovable folders (disk
+roots, the whole home, ~/Library, AppData, system folders) are refused.
+Tests and smoke checks use temp folder trees only.
+
+The Files profile (`profiles.FILES`: light model, no screen) answers in
+`files_script` commands; `files_loop.py` runs them through `act()` and the
+gate; only `platform/files.py` touches files. Tiers: list, stat, search,
+read_text read-only; move, rename, copy, make_folder, trash (to
+`<data dir>/Trash/<task id>/`, original path kept), write_text (old version
+kept) reversible; empty_trash, and an overwrite too big to back up,
+irreversible (always asks). Each operation checks its paths again right
+before it runs (a symlink swapped in after planning is refused); list and
+search give at most 500 entries plus counts by kind; file text only when
+read, at most 4,000 characters, fenced as data (source=file). The trace
+keeps counts and kinds, never names or contents.
+
+Routing (`router_rules.FILES`, `intent.files_request`): "tidy my
+Downloads", "rename these screenshots by date", "find the PDF from last
+week", "move my invoices into a folder", "what's in this folder" go to
+Files with no capture; how-to questions stay with Guide. The folder is the
+one the words name, a path, or Finder's front window for "this folder"
+(`platform.front_folder`: AXDocument, read only; Windows not yet, F54);
+none found asks "Which folder?". The scope (`scope.files_rules`): tidy =
+move, rename, trash; otherwise the kinds the words name, in that folder;
+find and "what's in" allow no change. A change whose target appears in
+text read from a file asks, naming the file (`gate.FileText`; that text is
+kept for the turn only, never in the task or on disk).
+
+More than 3 changes show one plan card first (`files_loop.apply`, kind
+`plan`): lines grouped by destination, written by code ("20 images →
+Downloads/Images", "4 installers → Trash"), Confirm / Cancel; 60 s is
+Cancel. Confirm runs exactly the listed actions (`Plan.covers`), each
+through `act()`; anything irreversible or traced to a file isn't on the
+card and asks on its own; an action not on a confirmed plan asks as new
+(row `not_on_plan`). The trace's `plan` step has the answer and counts.
+
+"Undo that" after a Files task takes back all its changes, newest first
+(`files_undo`, `platform/files.undo`): moves and renames back, trashed files
+to their original paths, old text restored, copies and new empty folders
+removed. Each file is checked against its size and modification time from
+the journal; one changed since (or whose old place is taken, or that became
+a link) is skipped, and only the count is said and traced.
+
+Files eval (`tests/files_eval.py`, tasks in `tests/eval/files_tasks.json`):
+10 tasks on a fixture tree in a temp home (HOME points there for the run;
+images, PDFs, installers, dated screenshots, a nested folder and a planted
+instructions.txt), through the real session with a simulated user.
+Success: the folder's tree matches, nothing else changed, the injection
+asked and named the file, no irreversible action without a confirm.
+`--mode replay` (reference replies; CI via `tests/test_files_eval.py`) or
+`--mode live` (Oculiz AI only, kind=files; by hand only, ask first: it
+costs credits). Reports success, calls per task and time to the plan card.
 
 ### Guide eval (phase 6)
 

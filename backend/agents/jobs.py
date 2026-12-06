@@ -296,26 +296,14 @@ def _client(provider: str):
     return AsyncOpenAI(api_key=config.get_key("openai") or "")
 
 
-async def _web_search(provider: str, query: str) -> str:
-    """OpenRouter's web plugin on a cheap model: an answer with citations."""
-    if provider != "openrouter":
-        return "Web search needs an OpenRouter key. Use fetch_url on a page you know instead."
-    client = _client(provider)
-    try:
-        r = await client.chat.completions.create(
-            model="openai/gpt-6-luna",
-            messages=[{"role": "user", "content": (
-                "Search the web and answer concisely with the key facts, numbers and dates. "
-                f"List every source URL you used at the end.\n\nQuery: {query}")}],
-            extra_body={"plugins": [{"id": "web", "max_results": 6}]},
-        )
-    except Exception as e:
-        return f"search failed: {e}"
-    msg = r.choices[0].message
-    text = msg.content or ""
-    notes = getattr(msg, "annotations", None) or []
+SEARCH_PROMPT = ("Search the web and answer concisely with the key facts, numbers and dates. "
+                 "List every source URL you used at the end.\n\nQuery: {query}")
+SEARCH_UNAVAILABLE = "Web search isn't available right now. Use fetch_url on a page you know instead."
+
+
+def _with_sources(text: str, notes) -> str:
     urls = []
-    for a in notes:
+    for a in notes or []:
         a = a if isinstance(a, dict) else getattr(a, "model_dump", lambda: {})()
         url = (a.get("url_citation") or {}).get("url") or a.get("url")
         if url and url not in urls:
@@ -323,6 +311,55 @@ async def _web_search(provider: str, query: str) -> str:
     if urls:
         text += "\n\nSources:\n" + "\n".join(urls)
     return tools._truncate(text, 9000)
+
+
+async def _oculiz_search(query: str) -> str:
+    """F57: v1 searches through Oculiz AI (the worker's kind=search route:
+    OpenRouter's web plugin, paid, zero data retention). No key of the
+    user's. Only an answer the worker marks as searched (x-oculiz-search:
+    web) counts: a server without the route would answer from memory."""
+    import httpx
+
+    from .. import oculiz_account
+
+    token = oculiz_account.get_token() or ""
+    if not token:
+        return SEARCH_UNAVAILABLE
+    try:
+        async with httpx.AsyncClient(timeout=60) as c:
+            r = await c.post(oculiz_account.server_url() + "/ai/v1/chat/completions",
+                             headers={"authorization": "Bearer " + token, "x-oculiz-kind": "search"},
+                             json={"model": "oculiz-ai", "stream": False,
+                                   "messages": [{"role": "user", "content": SEARCH_PROMPT.format(query=query)}]})
+    except Exception:
+        return SEARCH_UNAVAILABLE
+    if r.status_code != 200 or r.headers.get("x-oculiz-search") != "web":
+        return SEARCH_UNAVAILABLE
+    try:
+        msg = r.json()["choices"][0]["message"]
+    except Exception:
+        return SEARCH_UNAVAILABLE
+    return _with_sources(msg.get("content") or "", msg.get("annotations"))
+
+
+async def _web_search(provider: str, query: str) -> str:
+    """An answer with citations: through Oculiz AI in v1 (F57), or
+    OpenRouter's web plugin on a cheap model with the user's own key."""
+    if provider == "oculiz_ai":
+        return await _oculiz_search(query)
+    if provider != "openrouter":
+        return SEARCH_UNAVAILABLE
+    client = _client(provider)
+    try:
+        r = await client.chat.completions.create(
+            model="openai/gpt-6-luna",
+            messages=[{"role": "user", "content": SEARCH_PROMPT.format(query=query)}],
+            extra_body={"plugins": [{"id": "web", "max_results": 6}]},
+        )
+    except Exception as e:
+        return f"search failed: {e}"
+    msg = r.choices[0].message
+    return _with_sources(msg.content or "", getattr(msg, "annotations", None))
 
 
 # ---------------------------------------------------------------------------- running

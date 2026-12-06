@@ -91,7 +91,19 @@ def targets(kind: str, args: dict, app: str = "") -> list[tuple[str, str]]:
         return [("type", app)]
     if kind == "handoff":
         return [("handoff", "")]
+    if kind in FILE_SCOPE:  # phase 7: a file action needs its kind of action on every path it touches
+        paths = [str(args.get(k) or "") for k in ("src", "dst", "path") if args.get(k)]
+        if kind == "rename" and args.get("src"):
+            import os
+
+            paths.append(os.path.join(os.path.dirname(str(args["src"])), str(args.get("new_name") or "")))
+        return [(FILE_SCOPE[kind], p) for p in paths] or [(FILE_SCOPE[kind], "")]
     return [(kind, "")]
+
+
+# Phase 7: the scope action each Files change needs (scope.covers on its paths).
+FILE_SCOPE = {"move": "move", "make_folder": "move", "rename": "rename", "copy_file": "copy",
+              "trash": "trash", "write_text": "write", "empty_trash": "delete"}
 
 
 def _needles(kind: str, args: dict, label: str) -> list[str]:
@@ -110,7 +122,42 @@ def _needles(kind: str, args: dict, label: str) -> list[str]:
     if kind == "handoff":
         t = " ".join(str(args.get("task") or "").split())
         return [t[:80]] if len(t) >= 8 else []
+    if kind in FILE_SCOPE:
+        # A destination (or a new name) that appears in a file's text: the idea came from that file.
+        import os
+
+        out = []
+        for k in ("dst", "new_name", "path"):
+            v = str(args.get(k) or "")
+            if v:
+                out += [v, os.path.basename(v.rstrip("/\\")), _tilde(v)]
+        return [x for x in dict.fromkeys(out) if len(x) >= 3]
     return [label] if len(label or "") >= 3 else []
+
+
+def _tilde(p: str) -> str:
+    import os
+
+    home = os.path.expanduser("~")
+    return "~" + p[len(home):] if p.startswith(home + os.sep) else p
+
+
+class FileText:
+    """Text read from a file this turn (Files, phase 7): kept in memory for the
+    gate only, never in the task's entries or on disk. `name` is the file."""
+    source = "file"
+
+    def __init__(self, name: str, text: str) -> None:
+        self.name, self.text = name, text
+
+
+def _file_named(kind: str, args: dict, label: str, entries) -> str:
+    """The file whose text holds this action's target (a FileText), or ""."""
+    needles = [n.lower() for n in _needles(kind, args, label) if n]
+    for e in entries or ():
+        if isinstance(e, FileText) and any(n in str(e.text).lower() for n in needles):
+            return e.name
+    return ""
 
 
 def traced_source(kind: str, args: dict, label: str, entries, screen_texts) -> str:
@@ -161,6 +208,39 @@ def summary(kind: str, args: dict, label: str = "", app: str = "") -> str:
         return f"Type into {quoted(label) if label else 'the field'}{where}"
     if kind == "handoff":
         return f"Start a background job: {quoted(args.get('title') or args.get('task') or '', 60)}"
+    if kind in FILE_SCOPE:
+        return file_summary(kind, args)
+    return kind
+
+
+def _base(p) -> str:
+    import os
+
+    return os.path.basename(str(p or "").rstrip("/\\")) or str(p or "")
+
+
+def _where(p, cap: int = 60) -> str:
+    """A destination for a card: ~ for home, and its end kept when it's long (the part that matters)."""
+    s = _tilde(str(p or ""))
+    return quoted("…" + s[-(cap - 2):] if len(s) > cap else s, cap)
+
+
+def file_summary(kind: str, args: dict) -> str:
+    """One Files change, in words, for its confirm card (names quoted and capped)."""
+    if kind == "move":
+        return f"Move {quoted(_base(args.get('src')), 50)} to {_where(args.get('dst'))}"
+    if kind == "rename":
+        return f"Rename {quoted(_base(args.get('src')), 50)} to {quoted(str(args.get('new_name') or ''), 50)}"
+    if kind == "copy_file":
+        return f"Copy {quoted(_base(args.get('src')), 50)} to {_where(args.get('dst'))}"
+    if kind == "make_folder":
+        return f"Make a folder {quoted(_base(args.get('path')), 50)}"
+    if kind == "trash":
+        return f"Move {quoted(_base(args.get('path')), 50)} to Oculiz's trash"
+    if kind == "write_text":
+        return f"Write to {quoted(_base(args.get('path')), 50)}"
+    if kind == "empty_trash":
+        return "Delete everything in Oculiz's trash for good"
     return kind
 
 
@@ -177,6 +257,10 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
     line = summary(kind, args, label, app)
     src = traced_source(kind, args, label, entries, screen_texts) or (source if source in UNTRUSTED else "")
     note = source_note(kind, args, src)
+    if src == "file" and kind in FILE_SCOPE:
+        named = _file_named(kind, args, label, entries)
+        if named:
+            note = f"This came from the file {quoted(named, 60)}, not from you."
     if tier == IRREVERSIBLE:
         return Decision(ASK, "irreversible", line, src, note)
     if kind == "open_url" and scope_mod.carries_data(str(args.get("url") or "")):

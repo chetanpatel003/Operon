@@ -23,6 +23,19 @@
     title.textContent = String((ev && ev.summary) || "Do this?").slice(0, 200);
     el.appendChild(title);
 
+    if (ev && ev.kind === "plan" && Array.isArray(ev.lines)) {
+      // Phase 7 (d): the batch, grouped by destination (lines written by code; set as text).
+      const list = doc.createElement("div");
+      list.className = "cc-plan";
+      ev.lines.slice(0, 8).forEach((line) => {
+        const row = doc.createElement("div");
+        row.className = "cc-plan-line";
+        row.textContent = String(line || "").slice(0, 120);
+        list.appendChild(row);
+      });
+      el.appendChild(list);
+    }
+
     if (ev && ev.note) {
       const src = doc.createElement("div");
       src.className = "cc-source";
@@ -32,12 +45,15 @@
 
     const hint = doc.createElement("div");
     hint.className = "cc-hint";
-    hint.textContent = "Enter to confirm, Esc to cancel, or say yes or no.";
+    hint.textContent = ev && ev.kind === "plan" ? "Enter to do all of this, Esc to cancel, or say yes or no."
+      : "Enter to confirm, Esc to cancel, or say yes or no.";
     el.appendChild(hint);
 
-    if (ev && (ev.kind === "stuck" || ev.kind === "offer" || ev.kind === "away") && Array.isArray(ev.choices)) {
+    if (ev && (ev.kind === "stuck" || ev.kind === "offer" || ev.kind === "away" || ev.kind === "folder")
+        && Array.isArray(ev.choices)) {
       hint.textContent = ev.kind === "stuck" ? "Enter for I did it, Esc to close, or say done, skip or stop."
         : ev.kind === "away" ? "Enter to carry on from here, Esc to close, or say carry on or go back."
+        : ev.kind === "folder" ? "Enter to allow once, Esc for don't allow, or say allow, always or no."
         : "Enter for yes, Esc for no, or say yes or no.";
       const row = doc.createElement("div");
       row.className = "cc-actions";
@@ -90,6 +106,11 @@
     if (kind === "offer") {
       if (key === "Enter") return "yes";
       if (key === "Escape") return "no";
+      return "";
+    }
+    if (kind === "folder") {
+      if (key === "Enter") return "allow_once";
+      if (key === "Escape") return "deny";
       return "";
     }
     if (kind === "away") {

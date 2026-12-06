@@ -25,6 +25,7 @@ class FakePlatform:
         self.performed: list[dict] = []
         self.values: dict[tuple[int, int], str] = {}  # what set_value typed, by the field's centre (undo)
         self.clipboard_before = ""                     # the clipboard before any copy (a test sets it)
+        self.front_folder_path: str | None = None       # Finder's front folder (Files, phase 7; a test sets it)
         self.accept_input = None       # None: no shell socket (NoShell); True/False: the shell's answer
         self.supports: set[str] = set()  # perform() actions beyond set_value it carries out (phase 5)
         self.on_action = None           # a test's world: on_action(kind, element_or_args, value) after each action
@@ -132,6 +133,9 @@ class FakePlatform:
     def read_clipboard(self) -> str | None:
         copied = [i["text"] for i in self.inputs if i.get("kind") == "clipboard"]
         return copied[-1] if copied else self.clipboard_before
+
+    def front_folder(self) -> str | None:
+        return self.front_folder_path
 
     def from_overlay(self, monitor, cursor, clicked=None):
         return monitor, cursor, clicked  # the overlay already speaks logical points here

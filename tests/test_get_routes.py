@@ -29,6 +29,7 @@ READS: dict[str, str] = {
     "/api/status": "/api/status",
     "/api/capabilities": "/api/capabilities",
     "/api/edition": "/api/edition",
+    "/api/companion/profiles": "/api/companion/profiles",
     "/api/ai/catalog": "/api/ai/catalog",
     "/api/ai/models/{provider_id}": "/api/ai/models/openai",
     "/api/keys": "/api/keys",

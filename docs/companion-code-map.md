@@ -834,3 +834,60 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
 | — | after 2 handovers, the Guide-mode offer (once per task) |
 | — | `escalation` in the trace, step entries on the task |
 
+## 9. What phase 7 adds (Files)
+
+- `backend/companion/folders.py` (step a): the folders Files may work in.
+  `check()` normalises a path (~, .., symlinks) and refuses a symlink out of
+  an approved folder, the never-touch list (`NEVER_NAMES`, `NEVER_FILES`,
+  `NEVER_RUNS`, Oculiz's data folder) and folders that can't be approved
+  (`unapprovable`: disk roots, the whole home or user profile, ~/Library,
+  AppData, system folders). `ensure()` shows the folder card (kind
+  `folder`, `act.FOLDER_ANSWERS`): Allow once (this task, memory only),
+  Always (`files_approved_folders` in settings), Don't allow.
+  `denied_line()` is the plain message for a macOS privacy refusal.
+
+- `backend/companion/platform/files.py` (step b): the only module that
+  lists, reads or changes files. Every operation calls `folders.check`
+  again right before it runs (`_guard`), on the source and the
+  destination, so a symlink swapped in after planning is refused; reads
+  and writes open with `O_NOFOLLOW`. `list_dir` and `search` return at
+  most `LIST_MAX` (500) entries plus counts by kind (`summary_line`);
+  `read_text` at most `READ_MAX` (4,000) characters. Nothing overwrites
+  (`free_name`: " (2)"). `trash` moves to `<data dir>/Trash/<task
+  id>/<original path>`; `write_text` keeps the old version there first.
+  Each change returns a journal record (undo, step e).
+- `backend/companion/files_script.py`: the Files line protocol, parsed with
+  `ast` (literal arguments only).
+- `backend/companion/files_loop.py`: the Files run (`run_loop` hands over
+  when the profile is `files`): the folder card, up to `ROUNDS` (4) model
+  calls with `kind=files` and no image, read results fenced as data
+  (source=file), then each change through `act()`.
+- `profiles.FILES` (light model, no screen, its data policy); `act.TOOLS`
+  rows for the Files tools (`FILE_READS`, `FILE_CHANGES`; empty_trash
+  irreversible, an overwrite too big to back up irreversible);
+  `act._files` runs them and traces counts and kinds only (`files`;
+  `trace.FILE_CMDS` drop every argument). `gate.FILE_SCOPE` maps each
+  change to its scope action (move, rename, copy, trash, write, delete);
+  `GET /api/companion/profiles` feeds Settings → Companion's data policy.
+- Step c: `router_rules.FILES` (rule `words:files`, before capture) with
+  `intent.files_request` / `intent.files_folder`; `session._files_folder`
+  (a named folder, a path, or `platform.front_folder()`: Finder's front
+  window's AXDocument on macOS, None on Windows until F54) and
+  `scope.files_rules` set the task's folder and scope before
+  `scope.begin`. `gate.FileText` carries text Files read this turn to the
+  gate (`act.check`), so a traced change's note names the file.
+- Step d: `files_loop.apply` shows the plan card (`show_plan`,
+  `plan_lines`, kind `plan` in `frontend/confirm-card.js`, lines as text)
+  for more than `PLAN_OVER` (3) changes; `Plan.covers` holds the exact
+  actions confirmed; `_new` sends any other action to the gate as new, and
+  it asks (`not_on_plan`).
+- Step e: `files_loop.keep_undo` pushes one `files_undo` Undo (the turn's
+  journal, memory only) per Files turn; the undo shortcut (tools
+  `shortcut:undo` now include `files_undo`) runs `act._run_undo` →
+  `platform/files.undo`, which re-checks every path and compares each
+  file's `sig` (size, mtime) with the journal; the session says the count
+  skipped.
+- Step f: `tests/files_eval.py` (Sim: temp HOME, `Replay` for the data
+  folder, a NoPlatform whose `front_folder` is the task's, a simulated
+  user on `CONFIRMS.open`, reference or pinned Oculiz AI replies) and
+  `tests/eval/files_tasks.json`; `tests/test_files_eval.py` runs replay.

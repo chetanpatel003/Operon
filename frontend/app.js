@@ -960,10 +960,37 @@ els.starterChips.addEventListener("click", (e) => {
 
 /* ---------------- Capabilities / status ---------------- */
 
+async function loadPolicies() {
+  const box = document.getElementById("cmpPolicies");
+  if (!box) return;
+  let d;
+  try { d = await (await fetch("/api/companion/profiles")).json(); } catch (e) { return; }
+  box.textContent = "";
+  const h = document.createElement("h4");
+  h.textContent = "What each part of the companion sends";
+  box.appendChild(h);
+  for (const p of d.profiles || []) {
+    const row = document.createElement("p");
+    row.className = "muted";
+    const b = document.createElement("b");
+    b.textContent = p.label + ": ";
+    row.appendChild(b);
+    row.appendChild(document.createTextNode((p.sends || []).join("; ") + "."));
+    box.appendChild(row);
+  }
+  const f = document.createElement("p");
+  f.className = "muted";
+  f.textContent = (d.files_folders || []).length
+    ? "Folders Files may always work in: " + d.files_folders.join(", ") + "."
+    : "Files asks before working in any folder; none is allowed yet.";
+  box.appendChild(f);
+}
+
 // F51: v1 builds offer Oculiz AI only: no "Connect AI" (own keys) in Settings.
 let ownKeys = false;
 async function loadEdition() {
   try { ownKeys = !!(await (await fetch("/api/edition")).json()).own_keys; } catch (e) { ownKeys = false; }
+  window.oculizOwnKeys = ownKeys;  // F57: other scripts word own-key hints only when this is on
   document.querySelectorAll('.settings-nav-item[data-panel="ai"], .settings-panel[data-panel="ai"]')
     .forEach((el) => { el.hidden = !ownKeys; });
 }
@@ -2154,7 +2181,7 @@ async function renderProStatus() {
 
   if (!status.configured) {
     els.proStatus.innerHTML = `<p class="muted">Oculiz Pro isn't available in this build yet — no cloud
-      service is configured. Your own connected keys under "Connect AI" work as normal.</p>`;
+      service is configured.${ownKeys ? ' Your own connected keys under "Connect AI" work as normal.' : ""}</p>`;
     return;
   }
 
@@ -2162,8 +2189,8 @@ async function renderProStatus() {
     els.proStatus.innerHTML = `
       <div class="pro-card">
         <div class="pro-card-title">Free plan</div>
-        <p class="muted">Bring your own key under "Connect AI" for any tool, or upgrade for Claude, GPT, Gemini,
-          Grok, Llama and more included, with no key of your own to manage.</p>
+        <p class="muted">${ownKeys ? 'Bring your own key under "Connect AI" for any tool, or upgrade' : "Upgrade"} for Claude, GPT, Gemini,
+          Grok, Llama and more included${ownKeys ? ", with no key of your own to manage" : ""}.</p>
         <button id="proUpgradeBtn" class="ghost-btn pro-upgrade-btn">Upgrade to Oculiz Pro</button>
       </div>`;
     $("#proUpgradeBtn").addEventListener("click", async () => {
@@ -2245,6 +2272,9 @@ function renderSettings() {
   if (!keyMeta.loaded) {
     loadKeyMetadata().then(() => { keyMeta.loaded = true; renderSettings(); });
   }
+
+  // Phase 7: what each companion profile sends (Files: names, sizes, dates; text only when needed).
+  loadPolicies();
 
   // Connect AI: the searchable provider picker, model choice, key check and
   // connected list live in connect.js.

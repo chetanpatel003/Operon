@@ -265,6 +265,22 @@ def away_answer(text: str) -> str:
     return "carry_on" if on and not back else "go_back" if back and not on else "unclear"
 
 
+# Phase 7 (a): the folder card. "Always" must be said; a bare yes is Allow once.
+_FOLDER_ALWAYS = re.compile(r"\b(?:always|every ?time|for good|from now on)\b", re.I)
+
+
+def folder_answer(text: str) -> str:
+    """"allow_once", "always", "deny" or "unclear" for a spoken answer to the folder card."""
+    t = (text or "").strip()
+    if not t or len(t) > 40:
+        return "unclear"
+    if re.search(r"\b(?:don'?t|do not|never|no|nope|deny)\b", t, re.I):
+        return "deny"
+    if _FOLDER_ALWAYS.search(t):
+        return "always"
+    return "allow_once" if yes_no(t) == "yes" or re.search(r"\b(?:once|allow|this time)\b", t, re.I) else "unclear"
+
+
 # Phase 4: "undo that" takes back the last reversible action (the router's undo shortcut).
 _UNDO = re.compile(r"^\W*(?:(?:ok(?:ay)?|oops|please|oculiz|actually)\W+)*(?:(?:can|could|would) you\s+)?(?:please\s+)?"
                    r"(?:undo|take (?:that|it) back|revert|put (?:it|that) back)"
@@ -274,3 +290,62 @@ _UNDO = re.compile(r"^\W*(?:(?:ok(?:ay)?|oops|please|oculiz|actually)\W+)*(?:(?:
 
 def is_undo(text: str) -> bool:
     return bool(_UNDO.match(text or ""))
+
+
+# -- phase 7: Files ------------------------------------------------------------------------
+# A request about files and folders, which the Files profile does without the screen.
+_FILE_NOUN = (r"(?:files?|folders?|downloads|desktop|documents|pictures|photos?|images?|screenshots?|screen shots?|"
+              r"pdfs?|invoices?|receipts?|installers?|dmgs?|zips?|archives?|spreadsheets?|videos?|movies?|"
+              r"music|songs?|docs?|attachments?|statements?)")
+_FILES_REQUEST = re.compile(
+    r"\b(?:tidy(?:\s+up)?|organi[sz]e|clean\s+up|declutter|sort(?:\s+out)?|clear\s+out)\b.{0,40}?\b"
+    + _FILE_NOUN + r"\b"
+    r"|\brename\b.{0,40}?\b" + _FILE_NOUN + r"\b"
+    r"|\b(?:find|locate|look\s+for|search\s+(?:for|my)|where(?:'s|\s+is|\s+are))\b.{0,40}?\b"
+    r"(?:pdfs?|invoices?|receipts?|screenshots?|installers?|spreadsheets?|files?|documents?|downloads?|"
+    r"photos?|statements?)\b"
+    r"|\b(?:delete|trash|remove|get\s+rid\s+of|throw\s+away|bin)\b.{0,30}?\b(?:the|my|these|those|all|old)\s+"
+    r"(?:\w+\s+)?" + _FILE_NOUN + r"\b.{0,20}?\b(?:in|from|on)\s+(?:my|the|this)\b"
+    r"|\b(?:move|copy|trash|put|file)\b.{0,40}?\b" + _FILE_NOUN + r"\b.{0,40}?\b(?:into|in|to)\b.{0,30}?"
+    r"\b(?:folders?|downloads|desktop|documents|pictures|trash)\b"
+    r"|\b(?:what(?:'s|\s+is|\s+are)\s+in|list|what\s+files)\b.{0,20}?\b(?:this|that|the|my)\s+"
+    r"(?:folder|downloads|desktop|documents|pictures)\b",
+    re.I)
+# Words that are about something on screen, not a folder: never Files.
+_FILES_NOT = re.compile(r"\b(?:button|tab|tabs|menu|link|page|website|site|email|inbox|cell|column|row|"
+                        r"slide|spreadsheet\s+cell|toolbar|screen)\b"
+                        # learning how, not having it done: Guide walks it
+                        r"|\bhow\s+(?:do|can|could|would|should|to)\b|\bwalk\s+me\b|\bshow\s+me\s+how\b|\bteach\s+me\b",
+                        re.I)
+
+
+def files_request(text: str) -> bool:
+    """ "Tidy my Downloads", "rename these screenshots by date", "find the PDF
+    from last week", "move my invoices into a folder", "what's in this folder"."""
+    t = text or ""
+    words = _A_PATH.sub(" ", t)  # a folder's own name ("~/Work/Inbox") is no sign of the screen
+    return bool(_FILES_REQUEST.search(t)) and not _FILES_NOT.search(words)
+
+
+_NAMED_FOLDERS = {"downloads": "~/Downloads", "download": "~/Downloads", "desktop": "~/Desktop",
+                  "documents": "~/Documents", "pictures": "~/Pictures", "movies": "~/Movies", "music": "~/Music"}
+_NAMED = re.compile(r"\b(?:my|the|in|from|of)\s+(downloads?|desktop|documents|pictures|movies|music)\b", re.I)
+_A_PATH = re.compile(r"(?:^|\s)((?:~|/)[^\s\"'“”]*(?:\s(?!(?:by|and|into|to|from|for|with)\b)[^\s/\"'“”]+)*)",
+                     re.I)
+_THIS = re.compile(r"\b(?:this|that|the\s+open|the\s+current)\s+folder\b|\bhere\b|\bthese\b", re.I)
+
+
+def files_folder(text: str) -> str:
+    """The folder a Files request names: "~/Downloads" (a named one), a path
+    ("~/Projects/2026", "/Users/me/x"), "front" ("this folder", "these",
+    "here": Finder's front window), or "" (none: Files asks which)."""
+    t = text or ""
+    m = _A_PATH.search(t)
+    if m:
+        return m.group(1).rstrip(".,;:!?")
+    m = _NAMED.search(t)
+    if m:
+        return _NAMED_FOLDERS[m.group(1).lower()]
+    if _THIS.search(t):
+        return "front"
+    return ""

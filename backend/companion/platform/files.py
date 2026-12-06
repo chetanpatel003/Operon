@@ -1,0 +1,472 @@
+"""Phase 7: the filesystem, for the Files profile (the only module that
+lists, reads or changes the user's files).
+
+Portable Python (os, shutil): the same code on macOS and Windows.
+
+Every operation checks its paths again right before it runs
+(folders.check: approved folder, real location, never-touch list), so a
+symlink swapped in after planning is refused when it matters. Reads and
+writes open with O_NOFOLLOW where the OS has it. Nothing ever overwrites:
+a name that's taken gets " (2)", " (3)"... Trash is Oculiz's own:
+<data dir>/Trash/<task id>/<original path>, so a trashed file can go back
+exactly where it was. write_text keeps the old version there first.
+
+Each change returns a journal record (what was done, and the file's size
+and modification time after) that undo uses (step e).
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import shutil
+import stat as stat_mod
+import time
+from pathlib import Path
+
+from .. import folders
+
+LIST_MAX = 500          # entries per list or search call (a summary by kind covers the rest)
+READ_MAX = 4000         # characters of one file's text sent to the model
+BACKUP_MAX = 20_000_000  # write_text keeps the old version when it's no bigger than this
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+KINDS: dict[str, frozenset[str]] = {
+    "image": frozenset("jpg jpeg png gif heic heif webp tif tiff bmp svg raw cr2 nef arw dng".split()),
+    "pdf": frozenset({"pdf"}),
+    "document": frozenset("doc docx txt rtf md pages odt xls xlsx csv numbers key ppt pptx odp ods epub".split()),
+    "installer": frozenset("dmg pkg mpkg exe msi msix appx deb rpm".split()),
+    "archive": frozenset("zip tar gz tgz bz2 xz 7z rar".split()),
+    "video": frozenset("mp4 mov m4v avi mkv webm".split()),
+    "audio": frozenset("mp3 m4a wav aac flac ogg aiff".split()),
+}
+PLURAL = {"image": "images", "screenshot": "screenshots", "pdf": "PDFs", "document": "documents",
+          "installer": "installers", "archive": "archives", "video": "videos", "audio": "audio files",
+          "folder": "folders", "app": "apps", "other": "other files"}
+
+
+class FilesError(Exception):
+    """An operation Files didn't do: `code` is refused (not allowed),
+    denied (the OS said no), missing, invalid; `message` is for the user."""
+
+    def __init__(self, code: str, message: str, folder: str = "") -> None:
+        super().__init__(message)
+        self.code, self.message, self.folder = code, message, folder
+
+
+def kind_of(name: str, is_dir: bool = False) -> str:
+    low = name.lower()
+    if is_dir:
+        return "app" if low.endswith(".app") else "folder"
+    ext = low.rsplit(".", 1)[-1] if "." in low else ""
+    if ext in KINDS["image"] and (low.startswith("screenshot") or low.startswith("screen shot")):
+        return "screenshot"
+    for k, exts in KINDS.items():
+        if ext in exts:
+            return k
+    return "other"
+
+
+def summary_line(counts: dict[str, int]) -> str:
+    """ "1,240 images, 310 PDFs" (largest first)."""
+    parts = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return ", ".join(f"{n:,} {PLURAL.get(k, k) if n != 1 else k}" for k, n in parts)
+
+
+def sig(path: str | os.PathLike) -> list[int] | None:
+    """[size, mtime_ns] of the path itself (never through a symlink); None if gone."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return [st.st_size, st.st_mtime_ns]
+
+
+# -- checks ------------------------------------------------------------------------------------
+def _guard(path: str | os.PathLike, task_id: str) -> Path:
+    """The path, checked right now; FilesError when Files may not touch it."""
+    v = folders.check(path, task_id)
+    if v.ok:
+        return Path(folders._lexical(path))
+    if v.reason == "never":
+        raise FilesError("refused", "That's somewhere Oculiz never touches.")
+    if v.reason == "outside":
+        raise FilesError("refused", "That leads outside the folder you allowed, so I left it.")
+    raise FilesError("refused", f"I'm not allowed in {folders.label(v.folder)}.", v.folder)
+
+
+def _os(e: OSError, path) -> FilesError:
+    if folders.is_os_denial(e):
+        folder = path if os.path.isdir(path) else os.path.dirname(os.fspath(path))
+        return FilesError("denied", folders.denied_line(folder), folder)
+    if isinstance(e, FileNotFoundError):
+        return FilesError("missing", "That file isn't there any more.")
+    return FilesError("failed", f"That didn't work ({e.__class__.__name__}).")
+
+
+def free_name(target: Path) -> Path:
+    """target, or "name (2).ext", "name (3).ext"... when it's taken (never overwrite)."""
+    if not os.path.lexists(target):
+        return target
+    stem, suffix = (target.stem, target.suffix) if not target.is_dir() else (target.name, "")
+    n = 2
+    while True:
+        cand = target.with_name(f"{stem} ({n}){suffix}")
+        if not os.path.lexists(cand):
+            return cand
+        n += 1
+
+
+def _entry(p: os.DirEntry | Path) -> dict:
+    st = p.stat(follow_symlinks=False) if isinstance(p, os.DirEntry) else os.lstat(p)
+    is_dir = stat_mod.S_ISDIR(st.st_mode)
+    return {"name": p.name, "kind": kind_of(p.name, is_dir), "size": 0 if is_dir else st.st_size,
+            "modified": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
+            "mtime": st.st_mtime, "link": stat_mod.S_ISLNK(st.st_mode)}
+
+
+# -- read only ---------------------------------------------------------------------------------
+def list_dir(folder: str, task_id: str) -> dict:
+    """Up to LIST_MAX entries (folders first, then by name), and counts by kind of all."""
+    f = _guard(folder, task_id)
+    try:
+        items = list(os.scandir(f))
+    except OSError as e:
+        raise _os(e, f) from e
+    rows, counts = [], {}
+    for it in items:
+        if folders.never(it.path):
+            continue
+        try:
+            row = _entry(it)
+        except OSError:
+            continue
+        counts[row["kind"]] = counts.get(row["kind"], 0) + 1
+        rows.append(row)
+    rows.sort(key=lambda r: (r["kind"] != "folder", r["name"].lower()))
+    return {"folder": str(f), "entries": rows[:LIST_MAX], "total": len(rows), "counts": counts,
+            "truncated": len(rows) > LIST_MAX}
+
+
+def stat(path: str, task_id: str) -> dict:
+    p = _guard(path, task_id)
+    try:
+        return _entry(p)
+    except OSError as e:
+        raise _os(e, p) from e
+
+
+def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_days: float | None = None,
+           older_days: float | None = None, min_size: int | None = None, max_size: int | None = None,
+           recursive: bool = True) -> dict:
+    """Files under folder that match every filter given: a name glob
+    ("*invoice*"), a kind, modified within/before N days, a size range."""
+    f = _guard(folder, task_id)
+    now = time.time()
+    rows, counts, total = [], {}, 0
+    try:
+        walker = os.walk(f, followlinks=False) if recursive else [(str(f), [], [e.name for e in os.scandir(f)])]
+        for dirpath, dirnames, filenames in walker:
+            dirnames[:] = [d for d in dirnames if not folders.never(os.path.join(dirpath, d))]
+            for n in [*filenames, *([] if recursive else [])]:
+                p = os.path.join(dirpath, n)
+                if folders.never(p):
+                    continue
+                try:
+                    row = _entry(Path(p))
+                except OSError:
+                    continue
+                if name and not fnmatch.fnmatch(n.lower(), name.lower()):
+                    continue
+                if kind and row["kind"] != kind and not (kind == "image" and row["kind"] == "screenshot"):
+                    continue
+                age = (now - row["mtime"]) / 86400
+                if newer_days is not None and age > newer_days:
+                    continue
+                if older_days is not None and age < older_days:
+                    continue
+                if min_size is not None and row["size"] < min_size:
+                    continue
+                if max_size is not None and row["size"] > max_size:
+                    continue
+                row["name"] = os.path.relpath(p, f)
+                total += 1
+                counts[row["kind"]] = counts.get(row["kind"], 0) + 1
+                if len(rows) < LIST_MAX:
+                    rows.append(row)
+    except OSError as e:
+        raise _os(e, f) from e
+    return {"folder": str(f), "entries": rows, "total": total, "counts": counts, "truncated": total > LIST_MAX}
+
+
+def read_text(path: str, task_id: str, cap: int = READ_MAX) -> str:
+    """The file's text, at most `cap` characters; never through a symlink."""
+    p = _guard(path, task_id)
+    try:
+        fd = os.open(p, os.O_RDONLY | _NOFOLLOW)
+        with os.fdopen(fd, "rb") as fh:
+            raw = fh.read(cap * 4)
+    except OSError as e:
+        raise _os(e, p) from e
+    return raw.decode("utf-8", errors="replace")[:cap]
+
+
+# -- changes (each returns a journal record) -----------------------------------------------------
+def _dest(src: Path, folder: str, task_id: str) -> Path:
+    """Where src goes in the destination folder (move and copy always take a folder)."""
+    d = Path(folders._lexical(folder)) / src.name
+    _guard(d.parent, task_id)
+    return d
+
+
+def move(src: str, dst: str, task_id: str) -> dict:
+    """Move src into the folder dst (made if missing); a taken name gets " (2)"."""
+    s = _guard(src, task_id)
+    if not os.path.lexists(s):
+        raise FilesError("missing", "That file isn't there any more.")
+    d = _dest(s, dst, task_id)
+    try:
+        made = _make_parents(d, task_id)
+        d = free_name(d)
+        _guard(s, task_id)  # once more, right before
+        _guard(d.parent, task_id)
+        shutil.move(str(s), str(d)) if not _same_device(s, d.parent) else os.rename(s, d)
+    except OSError as e:
+        raise _os(e, s) from e
+    return {"op": "move", "from": str(s), "to": str(d), "made": made, "after": sig(d)}
+
+
+def _make_parents(d: Path, task_id: str) -> list[str]:
+    """Make d's missing parent folders, each checked first; the ones made (for undo)."""
+    parent, missing = d.parent, []
+    while not parent.exists():
+        missing.append(parent)
+        parent = parent.parent
+    made = []
+    for m in reversed(missing):
+        _guard(m, task_id)
+        os.mkdir(m)
+        made.append(str(m))
+    return made
+
+
+def _same_device(a: Path, b: Path) -> bool:
+    try:
+        return os.lstat(a).st_dev == os.stat(b).st_dev
+    except OSError:
+        return False
+
+
+def rename(src: str, new_name: str, task_id: str) -> dict:
+    if not new_name or "/" in new_name or "\\" in new_name or new_name in (".", ".."):
+        raise FilesError("invalid", "That isn't a file name.")
+    s = _guard(src, task_id)
+    d = free_name(s.with_name(new_name))
+    _guard(d, task_id)
+    try:
+        _guard(s, task_id)
+        os.rename(s, d)
+    except OSError as e:
+        raise _os(e, s) from e
+    return {"op": "rename", "from": str(s), "to": str(d), "after": sig(d)}
+
+
+def copy(src: str, dst: str, task_id: str) -> dict:
+    s = _guard(src, task_id)
+    d = _dest(s, dst, task_id)
+    try:
+        made = _make_parents(d, task_id)
+        d = free_name(d)
+        _guard(s, task_id)
+        if os.path.isdir(s) and not os.path.islink(s):
+            shutil.copytree(s, d, symlinks=True)
+        else:
+            shutil.copy2(s, d, follow_symlinks=False)
+    except OSError as e:
+        raise _os(e, s) from e
+    return {"op": "copy", "to": str(d), "made": made, "after": sig(d)}
+
+
+def make_folder(path: str, task_id: str) -> dict:
+    p = Path(folders._lexical(path))
+    _guard(p.parent, task_id)
+    if os.path.isdir(p):
+        return {"op": "make_folder", "path": str(p), "existed": True}
+    p = free_name(p)
+    try:
+        os.mkdir(p)
+    except OSError as e:
+        raise _os(e, p) from e
+    return {"op": "make_folder", "path": str(p), "existed": False}
+
+
+def trash_root(task_id: str = "") -> Path:
+    from ...paths import data_dir
+
+    root = data_dir() / "Trash"
+    return root / task_id if task_id else root
+
+
+def _in_trash(p: Path, task_id: str) -> Path:
+    rel = Path(*p.parts[1:]) if p.is_absolute() else p  # the original path, under the task's trash
+    return trash_root(task_id or "no-task") / rel
+
+
+def trash(path: str, task_id: str) -> dict:
+    s = _guard(path, task_id)
+    if not os.path.lexists(s):
+        raise FilesError("missing", "That file isn't there any more.")
+    d = free_name(_in_trash(s, task_id))
+    try:
+        d.parent.mkdir(parents=True, exist_ok=True)
+        _guard(s, task_id)
+        shutil.move(str(s), str(d))
+    except OSError as e:
+        raise _os(e, s) from e
+    return {"op": "trash", "from": str(s), "to": str(d), "after": sig(d)}
+
+
+def needs_backup_skip(path: str) -> bool:
+    """A write_text that would overwrite a file too big to keep a copy of
+    (irreversible: it always asks)."""
+    try:
+        st = os.lstat(folders._lexical(path))
+    except OSError:
+        return False
+    return stat_mod.S_ISREG(st.st_mode) and st.st_size > BACKUP_MAX
+
+
+def write_text(path: str, text: str, task_id: str) -> dict:
+    """Write text to path; the old version (if any) is kept first, for undo."""
+    p = _guard(path, task_id)
+    backup = None
+    try:
+        if os.path.lexists(p):
+            if os.path.islink(p) or not os.path.isfile(p):
+                raise FilesError("refused", "That isn't a plain file, so I left it.")
+            if os.path.getsize(p) <= BACKUP_MAX:
+                b = free_name(_in_trash(p, task_id).with_name(p.name + ".before"))
+                b.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(p, b, follow_symlinks=False)
+                backup = str(b)
+        _guard(p, task_id)
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    except OSError as e:
+        raise _os(e, p) from e
+    return {"op": "write", "path": str(p), "backup": backup, "after": sig(p)}
+
+
+def empty_trash(task_id: str = "") -> dict:
+    """Delete what Files put in its trash (one task's, or all): irreversible."""
+    root = trash_root(task_id)
+    count = sum(len(fs) for _, _, fs in os.walk(root)) if root.exists() else 0
+    shutil.rmtree(root, ignore_errors=True)
+    return {"op": "empty_trash", "count": count}
+
+
+# -- undo (step e) -------------------------------------------------------------------------------
+def _from_trash(p: str, task_id: str) -> Path | None:
+    """A path inside this task's trash, and not a link; None otherwise."""
+    root = os.path.realpath(trash_root(task_id or "no-task"))
+    q = Path(p)
+    if os.path.islink(q) or not os.path.lexists(q):
+        return None
+    real = os.path.realpath(q)
+    try:
+        return q if os.path.commonpath([real, root]) == root else None
+    except ValueError:
+        return None
+
+
+def _put_back(src: Path, dest: str, task_id: str, made: list[str] | None = None) -> bool:
+    """Move src back to dest (its original path), checked right before. False if dest is taken."""
+    d = _guard(dest, task_id)
+    if os.path.lexists(d):
+        return False
+    parent = d.parent
+    missing = []
+    while not parent.exists():
+        missing.append(parent)
+        parent = parent.parent
+    for m in reversed(missing):
+        _guard(m, task_id)
+        os.mkdir(m)
+    _guard(d.parent, task_id)
+    shutil.move(str(src), str(d))
+    return True
+
+
+def _rm_empty(paths, task_id: str) -> None:
+    for m in reversed(list(paths or [])):
+        try:
+            _guard(m, task_id)
+            os.rmdir(m)  # only when empty
+        except (OSError, FilesError):
+            pass
+
+
+def undo(journal: list[dict], task_id: str) -> dict:
+    """Take back a Files task's changes, newest first. A file changed since
+    (its size or modification time differ from the journal) is skipped, and
+    so is one whose original place is taken. Returns the counts only."""
+    restored = skipped = 0
+    for j in reversed(journal or []):
+        op = j.get("op")
+        try:
+            if op in ("move", "rename"):
+                src = _guard(j["to"], task_id)
+                if sig(src) != j.get("after") or not _put_back(src, j["from"], task_id):
+                    skipped += 1
+                    continue
+                _rm_empty(j.get("made"), task_id)
+            elif op == "trash":
+                src = _from_trash(j["to"], task_id)
+                if src is None or sig(src) != j.get("after") or not _put_back(src, j["from"], task_id):
+                    skipped += 1
+                    continue
+            elif op == "copy":
+                p = _guard(j["to"], task_id)
+                if sig(p) != j.get("after"):
+                    skipped += 1
+                    continue
+                if os.path.isdir(p) and not os.path.islink(p):
+                    shutil.rmtree(p)
+                else:
+                    os.unlink(p)
+                _rm_empty(j.get("made"), task_id)
+            elif op == "make_folder":
+                if j.get("existed"):
+                    continue
+                p = _guard(j["path"], task_id)
+                try:
+                    os.rmdir(p)
+                except OSError:
+                    continue  # something's still in it (a file skipped above, or one added since): left
+            elif op == "write":
+                p = _guard(j["path"], task_id)
+                if os.path.islink(p) or sig(p) != j.get("after"):
+                    skipped += 1
+                    continue
+                b = j.get("backup")
+                if b:
+                    bk = _from_trash(b, task_id)
+                    if bk is None:
+                        skipped += 1
+                        continue
+                    with open(bk, "rb") as fh:
+                        old = fh.read()
+                    _guard(p, task_id)
+                    fd = os.open(p, os.O_WRONLY | os.O_TRUNC | _NOFOLLOW)
+                    with os.fdopen(fd, "wb") as out:
+                        out.write(old)
+                    os.unlink(bk)
+                else:
+                    os.unlink(p)  # it was a new file
+            else:
+                continue
+            restored += 1
+        except (OSError, FilesError, KeyError):
+            skipped += 1
+    return {"restored": restored, "skipped": skipped}

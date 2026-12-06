@@ -67,6 +67,11 @@ class Turn:
     see: bool = True                 # this request needs the screen (the router's capture decision)
     skill_auto: bool = False         # "Do it for me" on a replayed skill
     do_it: bool = False              # "Do it for me": click the current step's target first
+    files_folder: str = ""           # phase 7: the folder a Files task works in
+    files_journal: list | None = None  # phase 7: what this Files task changed (its undo, step e)
+    files_texts: dict = field(default_factory=dict)  # phase 7: file text read this task (name -> text)
+    files_plan: Any = None           # phase 7 (d): the plan the user confirmed (files_loop.Plan)
+    files_cancelled: bool = False    # phase 7 (d): the plan card's Cancel (or no answer)
     # Filled in as the loop runs.
     tool: str = ""
     model: str = ""
@@ -93,6 +98,11 @@ class Observation:
 # -- the loop ------------------------------------------------------------------
 async def run_loop(profile: Profile, turn: Turn, host) -> None:
     """One request, start to finish, for one profile."""
+    if profile.name == "files":
+        from . import files_loop
+
+        await files_loop.run(profile, turn, host)  # phase 7: no screen; read rounds, then the changes
+        return
     while True:
         obs = await observe(profile, turn, host)
         if obs is None:

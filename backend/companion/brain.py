@@ -194,7 +194,7 @@ class NoScreenModel(NoModel):
 # 24 GiB VRAM (docs.ollama.com/context-length), too small for a turn.
 LOCAL_ONLY = ("ollama",)
 # What Oculiz AI's server routes on (worker aiChat, F46/F47): the turn's profile.
-TURN_KINDS = ("guide", "look", "query")
+TURN_KINDS = ("guide", "look", "query", "files")
 OLLAMA_QUERY_NUM_CTX = 8192
 SCREEN_NEEDS_A_REAL_AI = ("Screen questions need Oculiz AI or your own AI key. Ollama on this computer answers "
                           "questions that don't need the screen. You can connect one in Oculiz, under Settings, "
@@ -479,6 +479,25 @@ async def _fake_stream(messages: list[dict]) -> AsyncIterator[str]:
     (capture, controls, parsing, snapping, voice, drawing) runs without an
     API key. Guided when the question asks for it."""
     content = messages[-1]["content"] if messages else ""
+    if content.startswith("FOLDER: ") and "TASK (the user's words): " in content:
+        # Phase 7, Files: list first, then sort what's there by kind (the smoke check's tidy).
+        rows = re.findall(r"^(.+?) \| (\w+) \| [\d,]+ bytes \| ", content, re.M)
+        if not rows:
+            lines = ['say("Let me look.")', 'list(".")']
+        else:
+            where = {"image": "Images", "screenshot": "Images", "pdf": "Documents", "document": "Documents"}
+            lines = []
+            for name, kind in rows:
+                q = name.replace("\\", "\\\\").replace('"', '\\"')
+                if kind in where:
+                    lines.append(f'move("{q}", "{where[kind]}")')
+                elif kind == "installer":
+                    lines.append(f'trash("{q}")')
+            lines.append("done()")
+        for line in lines:
+            await asyncio.sleep(0.05)
+            yield line + "\n"
+        return
     if "Screen: not shared" in content:
         yield "need_screen(\"your screen\")\n"  # as the blind prompt asks: look first, say nothing
         return

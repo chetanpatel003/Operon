@@ -6,6 +6,7 @@ worker/src/index.js), run in node with fetch and Workers AI stubbed.
   look (screen)   the same, then Workers AI vision
   query (text)    Workers AI Llama 3.3 70B -> Gemini
   job (tools)     Gemini -> OpenRouter paid (ZDR) -> busy, never Workers AI
+  search (F57)    a job's web search: OpenRouter's web plugin, paid, ZDR -> busy
 OpenRouter's free models never see a screen. Offline."""
 
 from __future__ import annotations
@@ -37,14 +38,15 @@ const calls = [];
 globalThis.fetch = async (url, init) => {
   const body = JSON.parse(init.body);
   const via = url.includes("openrouter") ? "or" : "gemini";
-  calls.push({ via, model: body.model, provider: body.provider || null });
+  calls.push({ via, model: body.model, provider: body.provider || null, plugins: body.plugins || null });
   const fail = (scenario.fail || []).includes(via) || (scenario.fail || []).includes(body.model);
   return fail ? new Response("quota", { status: scenario.status || 429 }) : new Response("data: ok\n\n", { status: 200 });
 };
 const image = { messages: [{ role: "user", content: [{ type: "text", text: "x" }, { type: "image_url", image_url: { url: "d" } }] }] };
 const text = { messages: [{ role: "user", content: "hi" }] };
 const opts = { kind: scenario.kind, image: !!scenario.image, pro: false, wanted: scenario.wanted || null,
-  geminiLeft: scenario.geminiLeft !== false, orScreenLeft: scenario.orScreenLeft !== false, freeLeft: true, paidLeft: true };
+  geminiLeft: scenario.geminiLeft !== false, orScreenLeft: scenario.orScreenLeft !== false, freeLeft: true, paidLeft: true,
+  searchLeft: scenario.searchLeft !== false };
 const plan = scenario.plan || W.routePlan(env, opts);
 (async () => {
   let out = { plan: plan.map((p) => `${p.via}:${p.model}`) };
@@ -129,12 +131,45 @@ def test_query_goes_workers_ai_llama_then_gemini(tmp_path):
     assert r["answered"] == LITE
 
 
+def test_files_turns_route_like_query(tmp_path):
+    r = run(tmp_path, kind="files")
+    assert r["plan"] == ["cf:@cf/meta/llama-3.3-70b-instruct-fp8-fast", LITE]
+
+
 # -- job ----------------------------------------------------------------------------------------
 def test_jobs_use_tool_capable_models_only(tmp_path):
     r = run(tmp_path, kind="job")
     assert r["plan"] == [LITE, FLASH, OR_LITE, OR_FLASH]  # never Workers AI: it can't call tools
     r = run(tmp_path, kind="job", fail=["gemini"])
     assert r["answered"] == OR_LITE and r["calls"][-1]["provider"]["zdr"] is True
+
+
+# -- search (F57) -------------------------------------------------------------------------------
+def test_a_jobs_web_search_uses_the_openrouter_web_plugin_with_zero_data_retention(tmp_path):
+    r = run(tmp_path, kind="search")
+    assert r["plan"] == [OR_LITE] and r["answered"] == OR_LITE
+    [call] = r["calls"]
+    assert call["plugins"] == [{"id": "web", "max_results": 6}]
+    assert call["provider"] == {"zdr": True, "data_collection": "deny"}
+
+
+def test_search_without_a_budget_or_key_is_busy_and_other_routes_never_search(tmp_path):
+    for r in (run(tmp_path, kind="search", searchLeft=False), run(tmp_path, kind="search", unset=["OPENROUTER_API_KEY"])):
+        assert r["plan"] == [] and r["error"]["code"] == "busy"
+    for kind in ("job", "query", "ask"):
+        assert all(c.get("plugins") is None for c in run(tmp_path, kind=kind)["calls"])
+    r = run(tmp_path, kind="job", fail=["gemini"])
+    assert r["calls"][-1]["plugins"] is None
+
+
+def test_the_worker_drops_an_apps_own_plugins_and_marks_a_search():
+    src = (ROOT / "worker" / "src" / "index.js").read_text(encoding="utf-8")
+    chat = src[src.index("async function aiChat"):src.index("async function runPlan")]
+    assert chat.index("delete body.plugins;") < chat.index("runPlan(")
+    assert 'if (hit.web) res.headers.set("x-oculiz-search", "web");' in chat
+    assert "search: 3," in src  # credits: a search costs more than a question
+    toml = (ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
+    assert 'GLOBAL_DAILY_SEARCH_ASKS = "200"' in toml
 
 
 # -- free models -----------------------------------------------------------------------------
@@ -164,6 +199,6 @@ def test_main_chat_text_keeps_its_old_line_up(tmp_path):
 def test_the_app_names_its_turns_for_the_worker():
     from backend.companion import brain
 
-    assert brain.TURN_KINDS == ("guide", "look", "query")
+    assert brain.TURN_KINDS == ("guide", "look", "query", "files")
     loop = (ROOT / "backend" / "companion" / "loop.py").read_text(encoding="utf-8")
     assert "kind=_profile_name(tr)" in loop

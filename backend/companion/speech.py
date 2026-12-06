@@ -86,7 +86,11 @@ class LineSpeaker:
         self._done = threading.Event()
         self._active_engine = None
         self._active_lock = threading.Lock()
-        target = self._run_system if self.provider == "system" else self._run_streamed
+        from ..voice import mute
+
+        if mute.muted():  # test-only switch (voice.mute, with the fake brain): lines play silently
+            self.provider = "muted"
+        target = {"system": self._run_system, "muted": self._run_muted}.get(self.provider, self._run_streamed)
         self._thread = threading.Thread(target=target, daemon=True, name="oculiz-voice")
         self._thread.start()
 
@@ -278,6 +282,18 @@ class LineSpeaker:
             self._emit("end", line.line_id)
 
     # -- Windows voice ----------------------------------------------------------
+    def _run_muted(self) -> None:
+        """Each line starts and ends at once, with no sound (voice.mute)."""
+        try:
+            while True:
+                line = self._lines.get()
+                if line is None or self._stopped.is_set():
+                    break
+                self._emit("start", line.line_id)
+                self._emit("end", line.line_id)
+        finally:
+            self._done.set()
+
     def _run_system(self) -> None:
         try:
             while True:

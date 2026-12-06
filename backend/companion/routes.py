@@ -158,6 +158,18 @@ def cursor_monitor() -> dict:
     return {"monitor": next((m.index for m in ms if m.primary), 0)}
 
 
+@router.get("/profiles")
+def profile_policies() -> dict:
+    """What each profile sends, and to whom (Settings → Companion; phase 7). Read only."""
+    from . import folders, profiles
+
+    labels = {"guide": "Guide", "look": "Look", "query": "Questions", "files": "Files"}
+    return {"profiles": [{"name": p.name, "label": labels.get(p.name, p.name), "screen": p.looks_at_screen,
+                          "sends": list(p.data.sends), "to": p.data.to}
+                         for p in (profiles.GUIDE, profiles.LOOK, profiles.QUERY, profiles.FILES)],
+            "files_folders": [folders.tilde(f) for f in folders.saved()]}
+
+
 @router.get("/models")
 async def models(mode: str = "companion") -> dict:
     """The model picker: Oculiz AI (fast default), Best connected AI, and each
@@ -249,6 +261,8 @@ async def confirm_voice(body: ConfirmVoiceBody) -> dict:
         return {"answer": act.CONFIRMS.voice_offer(body.id, intent.yes_no(text or ""))}
     if act.CONFIRMS.kind(body.id) == "away":
         return {"answer": act.CONFIRMS.voice_away(body.id, intent.away_answer(text or ""))}
+    if act.CONFIRMS.kind(body.id) == "folder":
+        return {"answer": act.CONFIRMS.voice_folder(body.id, intent.folder_answer(text or ""))}
     return {"answer": act.CONFIRMS.voice(body.id, intent.yes_no(text or ""))}
 
 
