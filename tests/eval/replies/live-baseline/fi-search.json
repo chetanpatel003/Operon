@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Open the Search field\", \"Type what you're looking for\", \"Press Return to see results\"])\nstep(1, 3)\nsay(\"The Search button is up here, click it to start.\")\ntarget(#@0, \"Search\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Search",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 3)\nsay(\"Type what you're looking for, here in the search field.\")\ntarget(#@0, \"Search field\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Search field",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

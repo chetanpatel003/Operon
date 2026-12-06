@@ -60,6 +60,8 @@ class Turn:
     sg: Any = None               # session.Guide for the skill
     skill_script: str | None = None
     skill_ctx: str = ""
+    find_path: str = ""              # phase 6 (b): a Guide step found without a model (fingerprint or name)
+    away_note: str = ""              # phase 6 (d): "carry on from here" in another app, for the model
     skill_step: dict | None = None   # the replayed skill's next step
     fast_hit: dict | None = None     # its control, found without a screenshot
     see: bool = True                 # this request needs the screen (the router's capture decision)
@@ -95,8 +97,12 @@ async def run_loop(profile: Profile, turn: Turn, host) -> None:
         obs = await observe(profile, turn, host)
         if obs is None:
             return  # observing failed; the user was told
+        if profile.name == "guide" and turn.clicked and turn.clicked.get("away"):
+            if await away(turn, host, obs):
+                return  # went back, closed, or they were already back
         if profile.name == "guide":
             await skill_step_script(turn, host, obs)
+            await guide_step_script(turn, host, obs)
         if not await decide(profile, turn, host, obs):
             return
         # act: the decide step's one action runs through act() (step f).
@@ -225,6 +231,11 @@ async def do_it_for_me(turn: Turn, host) -> bool:
     st, tr = host.state, turn.tr
     tr.set_path("do_it")
     g = st.guide
+    if g is not None:
+        from . import guide_check
+
+        guide_check.stop(g)
+        g.step_check = None  # escalation checks this step itself (phase 5)
     target = g.target if g is not None else None
     if not target or not target.get("screen"):
         await _say(turn, host, NOTHING_TO_CLICK)
@@ -469,11 +480,15 @@ async def advance_skill(turn: Turn, host):
             sg.skill_on_step = skills_mod.names_match(sg.target.get("label", ""), cur["target"].get("name", ""))
         if did and cur is not None and sg.skill_on_step:
             if sg.skill_auto and cur["action"] == "type" and sg.target and sg.target.get("screen"):
-                x, y, w, h = sg.target["screen"]
-                await act_mod.act(turn, host, act_mod.Action(
-                    "set_value", {"x": x + w / 2, "y": y + h / 2, "value": cur.get("value", "")},
-                    label=cur["target"].get("name", ""), control=dict(cur["target"]), user_asked=True, source="screen"),
-                    profile="guide")
+                # F45: typing goes through the same ladder as a click (escalate.run_step):
+                # set_value, then click and type, then focus and type; each checked, the
+                # gate before each, never into a secure field. The value never reaches the trace.
+                fp = sg.target_fp or fingerprint.fingerprint(cur["target"])
+                out = await escalate.run_step(turn, host, fp, "set_value", label=cur["target"].get("name", ""),
+                                              value=cur.get("value", ""), user_asked=True, source="screen",
+                                              profile="guide", ours=sg.ours_dialogs)
+                sg.ours_dialogs = out.ours
+                turn.tr.step("type", {}, out.result)  # the outcome only: no value, no text
             sg.skill_i += 1
             sg.skill_misses = 0
     step = sg.skill["steps"][sg.skill_i] if sg is not None and sg.skill_i < len(sg.skill["steps"]) else None
@@ -518,6 +533,133 @@ async def skill_step_script(turn: Turn, host, obs: Observation) -> None:
     turn.skill_script, turn.skill_ctx = script_, ctx
 
 
+async def guide_step_script(turn: Turn, host, obs: Observation) -> None:
+    """Phase 6 (b, c): check the step the user just did (F24), then find the
+    next step (or the same one again) on the fresh look without a model call
+    when it can. Sets turn.skill_script and turn.find_path."""
+    from . import guide_check, guide_find
+
+    st = host.state
+    if (turn.skill_script is not None or turn.sg is not None or not turn.continue_guide or turn.present
+            or st.guide is None or obs.shot is None or turn.do_it):
+        return
+    g = st.guide
+    v = await asyncio.to_thread(guide_check.verdict, g, host, turn.prep, turn.clicked)
+    if v is not None:
+        s = turn.tr.step("check", {"ms": v.ms}, v.result)
+        s["reason"] = v.reason
+        if turn.clicked and not turn.clicked.get("on_target") and v.result == escalate.DONE:
+            # Phase 6 (d): a click elsewhere, but the step was done another way: move on.
+            s["another_way"] = True
+            turn.clicked = {"on_target": True, "another_way": True}
+        if v.result == escalate.FAILED:
+            hit = guide_find.same_step(g.target_fp, obs.controls)
+            if hit is not None:
+                c, score = hit
+                n = max(1, g.current)
+                say = f"{guide_check.NOT_TAKEN} {guide_find._step_text(g, n) or 'Click ' + guide_find._label(c) + '.'}"
+                turn.skill_script = guide_find.step_script(n, len(g.plan or []) or n, say, c)
+                turn.find_path = "fingerprint"
+                turn.tr.step("find", {"score": score, "threshold": fingerprint.THRESHOLD}, "found", control=c)
+                return
+    hit = guide_find.local_step(g, turn.clicked, obs.controls)
+    if hit is None:
+        return
+    script_, path, c, score = hit
+    turn.skill_script, turn.find_path = script_, path
+    turn.tr.step("find", {"score": score, "threshold": fingerprint.THRESHOLD}, "found", control=c)
+
+
+# -- phase 6 (d): the user went somewhere else ---------------------------------------------
+AWAY_CHOICES = [{"answer": "carry_on", "label": "Carry on from here"}, {"answer": "go_back", "label": "Go back"}]
+GO_BACK_LINE = "Switch back to {app}. Your step is waiting there."
+AWAY_NOTE = ("The user switched to {app} in the middle of this walkthrough and chose to carry on from here: "
+             "guide them toward the same goal from what's on this screen.")
+
+
+def _app_of(w: dict) -> str:
+    from .. import apps as apps_mod
+
+    return apps_mod.canonical(str(w.get("process") or w.get("app") or "")) if w else ""
+
+
+def _app_label(app: str) -> str:
+    from .. import apps as apps_mod
+
+    return apps_mod.name(app) or app or "the app"
+
+
+async def away(turn: Turn, host, obs: Observation) -> bool:
+    """The overlay saw the user in another window for 3 s. Check that the
+    front app really changed, then ask: Carry on from here / Go back.
+    Carry on: the model guides from this screen (False: go on to decide).
+    Go back, closed, no answer, or they were already back: the same step is
+    shown again (the new turn cleared it from the overlay), found by
+    fingerprint with no model call; True when there's nothing to show.
+    Oculiz never switches apps itself."""
+    from .. import apps as apps_mod
+    from . import guide_find
+
+    st, tr = host.state, turn.tr
+    g = st.guide
+    turn.guiding_after = g is not None
+    if g is None:
+        return True
+    front = await asyncio.to_thread(host.front_window)
+    guided = apps_mod.canonical(g.app) if g.app else ""
+    now = _app_of(front)
+    answer = "not_away"
+    if guided and now and now != guided:
+        cid, fut = act_mod.CONFIRMS.open(act_mod.AWAY_ANSWERS)
+        s = tr.step("away", {}, "asked")
+        answer = "timeout"
+        try:
+            turn.emit({"type": "confirm", "id": cid, "kind": "away",
+                       "summary": f"You're in {_app_label(now)[:60]} now. Carry on from here, or go back to "
+                                  f"{_app_label(guided)[:60]}?",
+                       "choices": AWAY_CHOICES, "timeout_s": act_mod.CONFIRM_TIMEOUT_S})
+            answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
+        finally:
+            act_mod.CONFIRMS.close(cid)
+        s["answer"] = answer
+        turn.emit({"type": "confirm_end", "id": cid, "answer": answer})
+    else:
+        tr.step("away", {}, "not_away")  # they came back, or it can't be told
+    if answer == "carry_on":
+        guide_check_stop(g)
+        g.app = str(front.get("process") or front.get("app") or "")
+        g.target, g.target_fp = None, None
+        turn.clicked = None
+        turn.away_note = AWAY_NOTE.format(app=_app_label(now))
+        return False
+    if answer == "stopped":
+        return True
+    # The step again, as it was (no step() line: this isn't a repeat for F24).
+    n = max(1, g.current)
+    text = guide_find._step_text(g, n)
+    back = GO_BACK_LINE.format(app=_app_label(guided)) if answer == "go_back" else ""
+    hit = guide_find.same_step(g.target_fp, obs.controls) if g.target_fp else None
+    if hit is not None:
+        c, score = hit
+        say = " ".join(x for x in (back.split(".")[0] + "." if back else "", text) if x) or f"Click {guide_find._label(c)}."
+        turn.skill_script = f"say({_json_str(say)})\ntarget(#{c['id']}, {_json_str(guide_find._label(c))})\n"
+        turn.find_path = "fingerprint"
+        tr.step("find", {"score": score, "threshold": fingerprint.THRESHOLD}, "found", control=c)
+        turn.clicked = {"away": True}
+        return False
+    if back:
+        await _say(turn, host, back)
+    turn.tinfo["outcome"] = "away"
+    return True
+
+
+def guide_check_stop(g) -> None:
+    from . import guide_check
+
+    guide_check.stop(g)
+    g.step_check = None
+
+
 def _json_str(text: str) -> str:
     import json
 
@@ -534,7 +676,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     continue_guide, present, sg = turn.continue_guide, turn.present, turn.sg
 
     if turn.skill_script is not None:
-        tool, model = "skill", ""
+        tool, model = ("local" if turn.find_path else "skill"), ""
     else:
         try:
             tool, model = await brain.resolve(st.choice.get(mode, "auto"))
@@ -569,7 +711,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
             model = ai_models.for_image(model)
             emit({"type": "notice", "message": f"{ai_models.label(picked)} can't see screens, so {ai_models.label(model)} looked for you."})
     turn.tool, turn.model = tool, model
-    if tool != "skill":
+    if tool not in ("skill", "local"):
         emit({"type": "status", "state": "thinking", "model": model})
         emit({"type": "model", "choice": st.choice.get(mode, "auto"), "tool": tool, "model": model,
               "label": brain.label(tool, model)})
@@ -592,6 +734,8 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
                 else "screen_action" if turn.one_action
                 else "guide" if (turn.routed_guide or intent.wants_guide(user_text)) else "look")
     tr.set_model(tool, model)
+    if tr.rec["path"] in ("guide", "guide_continue"):
+        tr.rec["find_path"] = turn.find_path or "model"
 
     # The prompt, through the one context builder (K1): five sections,
     # each within the profile's cap, the total under its ceiling.
@@ -605,6 +749,8 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         hints.append(prompt.GUIDE_HINT)
     if tool == "oculiz_ai" and st.choice.get(mode, "auto") == "auto":
         hints.append(prompt.ROUTE_HINT)
+    if turn.away_note:
+        hints.append(turn.away_note)
     entries: list[tuple[str, str]] = []
     if turn.skill_ctx:
         entries.append(("skill", turn.skill_ctx))
@@ -673,7 +819,7 @@ async def _stream(turn: Turn, host, system: str, messages: list[dict], parser, o
             meter.clear()
             source = (host.script_stream(turn.skill_script) if turn.skill_script is not None
                       else brain.stream(tool, model, system, messages, turn.shot.b64 if turn.shot is not None else None,
-                                        meter=meter))
+                                        meter=meter, kind=_profile_name(tr)))
             async for chunk in source:
                 if turn.cancel.is_set():
                     break
@@ -749,6 +895,10 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
         out.new_line("Sorry, I lost my train of thought there. Could you ask again?")
     if out.pending_marks and not turn.cancel.is_set():
         out.new_line(" ")
+    if st.guide is not None and getattr(st.guide, "step_check", None) is not None:
+        from . import guide_check
+
+        await asyncio.to_thread(guide_check.ready, st.guide)  # the shown step's before-look is in
     speaker.finish()
     emit({"type": "status", "state": "speaking"})
     await asyncio.to_thread(speaker.wait, 180)
@@ -769,7 +919,7 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
     rec = turn.task
     if rec is not None and rec.state == "active" and not (st.guide is not None and st.guide.rec is rec):
         st.tasks.end(rec, "done", "answered")  # a Query or Look answer (or a guide turn that only answered) is done
-    if turn.tool != "skill":
+    if turn.tool not in ("skill", "local"):
         brain.note_ok(turn.tool, turn.model)
     host.log(f"turn {turn.turn_id} via {turn.tool}:{turn.model} timings(ms)={_json(turn.timings)} lines={len(turn.spoken)}")
     host.activity(turn.user_text, turn.tool, turn.model, "answered", turn.timings, turn.shot is not None, turn.voice,
@@ -916,6 +1066,10 @@ class Output:
                 g.steps.append(args.get("label") or "click")
                 g.target = ev
                 g.target_fp = _target_fingerprint(args, ctl, controls)
+                if not g.skill and not t.do_it and g.target_fp is not None:
+                    from . import guide_check
+
+                    guide_check.start(g, host, t.prep, ctl)  # F24: checked when the user acts
                 # F38: the walkthrough's app is the app of the control it guides to (the
                 # window that control was read from), not whatever window is under the mouse.
                 on = _target_control(args, ctl, controls) or {}

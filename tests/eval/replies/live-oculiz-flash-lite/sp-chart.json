@@ -1,0 +1,38 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the Chart button in the toolbar\", \"Choose a chart style from the gallery\"])\nstep(1, 2)\nsay(\"Click the Chart button in the toolbar at the top.\")\nsay(\"This opens the chart gallery so you can pick a graph type.\")\ntarget(#@0, \"Chart\")",
+   "refs": [
+    {
+     "kind": "checkbox",
+     "name": "Chart",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Click 2D Column to add a bar graph.\")\nsay(\"This places the chart directly onto your spreadsheet.\")\ntarget(#@0, \"2D Column\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "2D Column",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Your chart has been added to the spreadsheet.\")\nsay(\"You can now move, resize, or customise it using the sidebar.\")\nring(#@0, \"Chart 1\")\ndone()\nnext([\"How do I change the chart type?\", \"How do I add data to the chart?\"])",
+   "refs": [
+    {
+     "kind": "image",
+     "name": "Chart 1",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

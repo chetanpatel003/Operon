@@ -443,6 +443,50 @@ def _balanced(text: str) -> bool:
     return depth <= 0 and not quote
 
 
+_JOIN = re.compile(r"^\s*(?:;|,|then|and then|&&)?\s*$", re.I)
+
+
+def split_calls(line: str) -> list[str] | None:
+    """F48: several commands on one line, joined by "then", ";" or spaces
+    (`target(#12, "Email") then wait_for_user("Type it")`) -> each call's
+    text. None unless the line is only calls and those joiners: anything
+    else between them (prose, code) keeps the line whole, so it's dropped."""
+    calls, depth, quote, esc, start, i = [], 0, "", False, None, 0
+    gap_from = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch in "([{":
+            if depth == 0 and ch == "(":
+                m = re.search(r"[a-z_]+\s*$", line[gap_from:i])
+                if m is None:
+                    return None
+                name_at = gap_from + m.start()
+                if not _JOIN.match(line[gap_from:name_at]):
+                    return None
+                start = name_at
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth < 0:
+                return None
+            if depth == 0 and ch == ")" and start is not None:
+                calls.append(line[start:i + 1])
+                start, gap_from = None, i + 1
+        i += 1
+    if depth or quote or not calls or not _JOIN.match(line[gap_from:]):
+        return None
+    return calls if len(calls) > 1 else None
+
+
 def prose_to_say(line: str) -> list[Command]:
     """A line of plain prose -> say() commands, one per sentence. Markdown
     decoration (bullets, bold, headings) is stripped since it's spoken."""
@@ -506,6 +550,11 @@ class ScriptParser:
                 self.dropped.append(stripped[:200])
                 return []
             return [cmd]
+        parts = split_calls(stripped) if _CALL_START.match(stripped) else None
+        if parts:
+            cmds = [build(*pc, self.canvas) if (pc := parse_call(p)) else None for p in parts]
+            if all(c is not None for c in cmds):
+                return cmds  # F48: every command on the line, in order
         if _CALL_START.match(stripped):
             # Looked like a command but didn't parse (unknown name, bad args,
             # an expression) — never speak code out loud.

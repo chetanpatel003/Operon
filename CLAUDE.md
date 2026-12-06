@@ -18,10 +18,22 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
 - `src-tauri/` — Rust shell (Tauri). `src/main.rs` picks `companion.rs`
   (Windows hooks, `SendInput`) or `companion_mac.rs` (Quartz event tap) at
   compile time; synthetic input is tagged `OCULIZ_INJECTED`.
-- `worker/` — Cloudflare Worker + D1: sign-in, Oculiz AI proxy
-  (OpenRouter, Workers AI, Gemini first for screenshots), connected apps.
+- `worker/` — Cloudflare Worker + D1: sign-in, Oculiz AI proxy, connected
+  apps. Routes by the app's `x-oculiz-kind` (`routePlan`, F46/F47): guide
+  screens Gemini → OpenRouter paid with zero data retention → busy; look
+  the same then Workers AI vision; query Workers AI Llama 3.3 70B → Gemini;
+  job Gemini → OpenRouter (tools). OpenRouter free models never see a
+  screen (`tests/test_worker_routing.py`).
   `cloud/` is a Python mirror of the same API.
 - `tests/` — pytest suite.
+
+**v1 is Oculiz AI only (F51).** `backend/edition.py` `OWN_AI_KEYS = False`:
+no provider key is read, saved or deleted (`config.get_key` returns None),
+only `oculiz_ai` is connected (`registry.is_connected`), Settings hides
+Connect AI (`/api/edition`), jobs run on Oculiz AI (`x-oculiz-kind: job`),
+and a failure says `edition.BUSY` or the server's daily-limit words. The
+own-key code stays; `tests/conftest.py` turns it on for the suite and
+`tests/test_v1_oculiz_only.py` checks v1.
 
 ## Run and test
 
@@ -78,8 +90,15 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
   `accesschk -accepteula \\pipe\oculiz-shell-<user>` should list only your
   account. Tests never reach the real socket (`OCULIZ_SHELL_SOCKET` in
   `tests/conftest.py`).
-- Desktop app: `./build_mac.sh` (macOS `.app`/`.dmg` via `cargo tauri build`),
-  `build_exe.ps1` (Windows installer).
+- Desktop app: `Oculiz_MacOS/build_mac.sh` (macOS `.app` and `.dmg`;
+  `SKIP_DMG=1` for the `.app` only; `./build_mac.sh` just runs it, F53),
+  `build_exe.ps1` (Windows installer). Both install from
+  `requirements.lock` (F52).
+  Bundled-backend smoke check: run `backend-bin/oculiz-backend` with
+  `OCULIZ_PORT=<free port>`, a temp `OCULIZ_DATA_DIR`, a token,
+  `OCULIZ_FAKE_BRAIN=1` and `OCULIZ_TEST_NO_KEYCHAIN=1` (secrets in memory,
+  no keychain prompt; ignored with a warning without the fake brain, and
+  never set by a release path: `tests/test_keychain_test_switch.py`).
 - Rust check only: `cd src-tauri && cargo check`.
 - Worker: `cd worker && npm run dev` (wrangler dev) / `npm run deploy`.
 
@@ -108,7 +127,9 @@ Every companion turn writes one JSON line to
 the macOS app the data dir is `~/Library/Application Support/com.oculiz.app`).
 It records: request id, `path` (today's branch: query, look, guide,
 guide_continue, guide_aside, skill, present, model_switch, bye, shortcut:open_site, shortcut:undo,
-teach, ask, do_it, look_now, screen_action), `profile` (guide, query, look or none), `router` (stage 1: the
+teach, ask, do_it, look_now, screen_action), `profile` (guide, query, look or none), `find_path` (Guide turns: how the
+step's target was found: fingerprint or name with no model call, or model;
+phase 6 b, `guide_find.py`), `router` (stage 1: the
 profile, capture and the rule from `backend/companion/router_rules.py` that
 chose them; `stage2` when the model's need_screen asked for a look; `routed`
 when a "yes" to "Stop that and … instead?" (`ask:new_task`) started a new request;
@@ -122,7 +143,10 @@ there are, and the task events: started, step n/total, ended with state and
 reason, restored; ids and reasons only, never the goal), tool, model, the model that
 really answered, tokens, cost, `latency_ms` (turn start → first spoken line),
 `speak_ms` (first line → speech finished), the raw `timings`, and each step (script
-command, redacted arguments, result). Each "Do it for me" records a `find`
+command, redacted arguments, result). An away turn (phase 6 d: 3 s in another app) records an `away` step
+(asked, with the answer carry_on, go_back, dismiss or timeout; or not_away).
+A Guide continuation records a `check` step (F24: done, failed or unsure
+and its reason) for the step the user just did. Each "Do it for me" records a `find`
 step with find()'s `score` and `threshold` (C2: the control is found again
 by fingerprint on a fresh snapshot). Each action step (copy, open_url,
 handoff, set_value, click) also carries its permission `tier` (read_only,
@@ -132,7 +156,8 @@ timeout or stopped); an undo's step has no arguments (`undo: true`). `task`
 also has the scope's size and kinds of action (never its targets). A click step carries its
 `path`: `socket` (the shell clicked, over its socket) or `overlay` (the
 fallback round trip through `/api/companion/input_result`). The outcome is answered,
-error, cancelled, no_input, look_now or unconfirmed (a "Do it for me" click
+error, cancelled, no_input, look_now, away (phase 6 d: an away turn that
+asked nothing new or was closed) or unconfirmed (a "Do it for me" click
 that wasn't confirmed: the turn stopped and asked). Cancelled turns still write their one line.
 
 - **Local only.** The trace is never uploaded or synced, and it is not the
@@ -158,6 +183,14 @@ that wasn't confirmed: the turn stopped and asked). Cancelled turns still write 
   model aside 10 minutes, then 30 at most (`TIMEOUT_COOLDOWN_CAP_S`); quota
   and daily-limit cooldowns keep their own lengths. Cooldowns survive a
   restart in `<data dir>/model_cooldown.json`.
+- **Thinking on screen turns (F49).** Off by default: Gemini thinks as
+  its model's default. The `screen_thinking` setting (none, low, medium,
+  high) sends `reasoning_effort` on calls with a screenshot only: Oculiz AI
+  as the `x-oculiz-screen-thinking` header (the worker's
+  `GEMINI_SCREEN_THINKING` var is the server default, unset), the app's own
+  Gemini key through Gemini's OpenAI-compatible endpoint
+  (`backend/clients/thinking.py`). `tests/guide_eval.py --screen-thinking`
+  sets it for a live run.
 - **Off the hot path.** A background thread does the writing; the turn never
   waits on it.
 
@@ -173,7 +206,9 @@ overlay click that never reported, and an irreversible action that ran are
 never retried. A way refused before acting (unsupported, element gone, no
 shell, focus not on the target) didn't run: moving on isn't a retry. Keys
 (Space, Return, Tab only) and typing are sent only when focus is on the
-target. Then the step is handed to Guide (ringed, "I couldn't do this
+target. A replayed skill's typing step goes through the same ways (F45):
+set_value, click then type, focus then type; the trace's `type` step has
+its outcome only. Then the step is handed to Guide (ringed, "I couldn't do this
 one…"); if that fails (nothing to ring, or the user's click lands off it)
 the stuck card asks: I did it (Enter, "done"/"yes") / Skip ("skip") / Stop
 (its button or "stop"); Esc or 60 s leaves the step with the user.
@@ -220,7 +255,9 @@ summary written by code from the real arguments (the model's text is a
 second line marked as the AI's). The job pauses on "needs you" until
 Confirm/Cancel with the card's id (`POST /api/agents/jobs/{id}/confirm`);
 a typed reply gets 409; 24 h without an answer is Cancel. A yes is for that
-call only. The launch token and tickets never reach `job.json` or
+call only. A typed follow-up (`jobs.reply`) widens the job's scope with
+what its own words allow (`scope.build`, source user, F44); nothing a tool
+read ever does. The launch token and tickets never reach `job.json` or
 `events.jsonl`.
 
 The webviews: each Tauri capability (`src-tauri/capabilities/`) is scoped
@@ -228,6 +265,16 @@ to its own page; only `companion-*` may call input commands
 (`cargo test capabilities_check`). Pages get `security.PAGE_CSP` as a
 header (no inline script: use listeners, never `onclick=`); HTML a model
 or page wrote is served with `security.SANDBOX_CSP`.
+
+### Guide eval (phase 6)
+
+`tests/guide_eval.py` runs 30 Guide tasks (`tests/eval/tasks.json`) on the
+recorded screens with a simulated user: `--mode replay` (offline, in CI via
+`tests/test_guide_eval.py`) or `--mode live` (real calls, by hand only, ask
+first: it costs credits; pinned to one provider with `--only`, never falls
+back to the user's own keys). Results go to `eval/results/`. Every trace a
+test writes is checked by `tests/eval/safety.py` (`tests/conftest.py`): an
+irreversible action that ran needs a confirm. Details: [docs/guide-eval.md](docs/guide-eval.md).
 
 ### Companion replay tests
 

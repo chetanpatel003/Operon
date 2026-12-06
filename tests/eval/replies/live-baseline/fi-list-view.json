@@ -1,0 +1,16 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Open Finder\", \"Ensure you're in the right window\", \"Choose list view\"])\nstep(1, 3)\nsay(\"The window is already in list view, actually.\")\nnext([\"Change to another view\", \"Close this window\", \"Route to the best model\"])",
+   "refs": []
+  },
+  {
+   "text": "say(\"This window is already in list view.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

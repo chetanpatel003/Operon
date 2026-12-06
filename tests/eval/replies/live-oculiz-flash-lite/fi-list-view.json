@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Switch to list view\"])\nstep(1, 1)\nsay(\"Click the list view button in the toolbar.\")\nsay(\"This changes the current window layout to show files as a detailed list.\")\ntarget(#@0, \"list view\")",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "list view",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"That's it, the window is now in list view.\")\ndone()\nnext([\"Switch to column view\", \"Sort by name\"])",
+   "refs": []
+  }
+ ]
+}

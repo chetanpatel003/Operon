@@ -255,6 +255,15 @@ async def pick_model() -> tuple[str, str]:
     through the OpenAI-compatible API: OpenRouter or OpenAI."""
     if os.environ.get("OCULIZ_FAKE_BRAIN") == "1":
         return "fake", "scripted-test-agent"
+    from .. import edition
+
+    if not edition.own_keys():
+        # F51: v1 jobs run on Oculiz AI only (the worker sends kind=job to tool-calling models).
+        from .. import oculiz_account
+
+        if not await oculiz_account.ensure_guest():
+            raise RuntimeError("Sign in to Oculiz to run background jobs.")
+        return "oculiz_ai", "oculiz-ai"
     pinned = (app_settings.load().get("agents_model") or "").strip()
     if config.get_key("openrouter"):
         if pinned:
@@ -275,6 +284,11 @@ def _client(provider: str):
         return _FakeClient()
     from openai import AsyncOpenAI
 
+    if provider == "oculiz_ai":
+        from .. import oculiz_account
+
+        return AsyncOpenAI(api_key=oculiz_account.get_token() or "", base_url=oculiz_account.server_url() + "/ai/v1",
+                           default_headers={"x-oculiz-kind": "job"})
     if provider == "openrouter":
         from ..clients import openrouter_client
 
@@ -359,6 +373,7 @@ async def reply(job_id: str, text: str) -> dict:
     if job_id in _confirms or job.get("confirm"):
         raise ConfirmPending(job_id)
     text = text.strip()
+    await _widen_scope(job, text)  # F44: the user's own follow-up words, never a tool's output
     if job["status"] == "needs_you" and job_id in _replies:
         await _replies[job_id].put(text)
         return public(job)
@@ -411,11 +426,21 @@ async def _run(job_id: str) -> None:
 
 def _friendly(msg: str) -> str:
     low = msg.lower()
+    from .. import edition
+
+    if not edition.own_keys():
+        return _oculiz_only_error(msg)
     if "402" in low or "credit" in low:
         return "Your AI account ran out of credit. Add credit, then ask it to carry on."
     if "401" in low or "unauthorized" in low:
         return "The AI key was rejected. Re-paste it in Settings → Connect AI."
     return msg[:300]
+
+
+def _oculiz_only_error(msg: str) -> str:
+    from .. import edition
+
+    return edition.busy_message(msg)
 
 
 async def _loop(job: dict) -> None:
@@ -539,6 +564,28 @@ async def _ensure_scope(job: dict) -> None:
     save(job)
     log_event(job, "scope", f"What your request allows: {len(sc.rules)} rule(s)",
               actions=sorted({r.action for r in sc.rules}), outcome=info.get("outcome"))
+
+
+async def _widen_scope(job: dict, text: str) -> None:
+    """F44: a typed follow-up widens the job's scope with what its words
+    allow (scope.build; source user). Only reply() calls this, with the
+    user's own text: nothing a tool read (pages, files, search results) ever
+    reaches it. The task's own scope is built first if it isn't yet."""
+    from ..companion import scope as scope_mod
+    from ..companion.tasks import Scope
+
+    if not text:
+        return
+    await _ensure_scope(job)
+    sc, info = await scope_mod.build(text)
+    cur = Scope.from_dict(job.get("scope"))
+    new = tuple(r for r in sc.rules if r not in cur.rules)
+    if not new:
+        return
+    job["scope"] = Scope(cur.rules + new, set_at=cur.set_at).to_dict()
+    save(job)
+    log_event(job, "scope", f"Your follow-up also allows: {len(new)} rule(s)",
+              actions=sorted({r.action for r in new}), outcome=info.get("outcome"), source="user")
 
 
 async def _gate(job: dict, name: str, args: dict) -> str | None:

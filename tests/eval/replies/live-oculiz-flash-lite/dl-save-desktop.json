@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click show more options to expand the save dialog.\", \"Select Desktop in the Where menu.\", \"Type a file name.\", \"Click Save.\"])\nstep(1, 4)\nsay(\"Click show more options to expand the save dialog.\")\nsay(\"This reveals the folder selection menu.\")\ntarget(#@0, \"show more options\")\nwait_for_user(\"Click show more options\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "show more options",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

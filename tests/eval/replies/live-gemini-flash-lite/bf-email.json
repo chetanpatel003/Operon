@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Fill in email\")\nplan([\"Click the Email field\", \"Type your email address\"])\nstep(1, 2)\nsay(\"Click the Email field, second box down on the form.\")\ntarget(#@0, \"Email\") then wait_for_user(\"Type sam@example.com\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Email",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Type sam@example.com into the Email field.\")\ntarget(#@0, \"Email\") then wait_for_user(\"Type sam@example.com and click Done\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Email",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

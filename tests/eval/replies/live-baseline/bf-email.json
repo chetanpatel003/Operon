@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Type your email\", \"Fill in other fields\", \"Submit the form\"])\nstep(1, 3)\nsay(\"The email field is where you type your email address.\")\ntarget(#@0, \"Email\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Email",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 3)\nsay(\"Now fill in your full name.\")\ntarget(#@0, \"Full name\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Full name",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

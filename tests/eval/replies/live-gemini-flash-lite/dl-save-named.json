@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Save document\")\nplan([\"Type the name Notes\", \"Choose where to save\", \"Click Save\"])\nstep(1, 3)\nsay(\"Type the document name in the text box at the top.\")\nsay(\"This names your file so you can find it later.\")\ntarget(#@0, \"Notes\") then wait_for_user(\"Type Notes\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Save document\")\nstep(2, 3)\nsay(\"Click Save to finish saving your file.\")\nsay(\"This stores your document on your Mac.\")\ntarget(#@0, \"Save\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Save",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

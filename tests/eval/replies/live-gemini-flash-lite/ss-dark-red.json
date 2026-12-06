@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Switch to Dark Mode\")\nplan([\"Select Dark appearance\", \"Choose Red accent colour\"])\nstep(1, 2)\nsay(\"Click the Dark appearance button.\")\nsay(\"This switches your window frames and menu bar to dark tones.\")\ntarget(#@0, \"Dark\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Dark",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Red Accent Colour\")\nstep(2, 2)\nsay(\"Click Red in the row of accent colour circles.\")\nsay(\"This changes your buttons and highlights to red.\")\ntarget(#@0, \"Red\")\ndone()",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Red",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

@@ -48,6 +48,19 @@ GLOBAL_DAILY_FREE_PAID_ASKS = "0"  # pre-launch: never spend OpenRouter credit (
 AI_MODELS_GEMINI = "gemini-flash-latest,gemini-flash-lite-latest"
 AI_MODELS_GEMINI_PRO = "gemini-flash-latest,gemini-flash-lite-latest"
 GLOBAL_DAILY_GEMINI_ASKS = "3000"
+# F46/F47 routes (routePlan in src/index.js), by the app's x-oculiz-kind:
+#   guide (screen): Gemini direct -> OpenRouter paid, zero data retention -> busy
+#   look (screen):  the same, then Workers AI vision
+#   query (text):   Workers AI Llama 3.3 70B -> Gemini
+#   job (tools):    Gemini -> OpenRouter paid, zero data retention -> busy
+AI_MODELS_GEMINI_SCREEN = "gemini-flash-lite-latest,gemini-flash-latest"
+AI_MODELS_GEMINI_TEXT = "gemini-flash-lite-latest"
+AI_MODELS_CF_QUERY = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+# Paid, vision and tool-capable, with zero-data-retention endpoints (checked 6 Dec 2026).
+# Free (":free") models are refused for screens whatever this says.
+AI_MODELS_OR_SCREEN = "google/gemini-3.5-flash-lite,google/gemini-3.8-flash"
+# OpenRouter fallback calls a day for the service (~$0.0015 each with Flash-Lite).
+GLOBAL_DAILY_OR_SCREEN_ASKS = "500"
 # Paid plans use better models first.
 AI_MODELS_PRO = "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free"  # pre-launch: free models only
 

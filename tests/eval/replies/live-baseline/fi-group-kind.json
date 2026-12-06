@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Open the View menu\", \"Click Show View Options\", \"Change Arrange By to Kind\"])\nstep(1, 3)\nsay(\"Open the View menu at the top.\")\ntarget(#@0, \"View\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "View",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

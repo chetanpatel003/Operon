@@ -1,0 +1,19 @@
+{
+ "source": "reference",
+ "calls": [
+  {
+   "text": "plan([\"Click Send me updates\"])\nstep(1, 1)\nsay(\"Click Send me updates.\")\ntarget(#@0, \"Send me updates\")",
+   "refs": [
+    {
+     "kind": "checkbox",
+     "name": "Send me updates",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"All done.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

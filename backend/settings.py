@@ -27,6 +27,8 @@ _DEFAULTS = {
     "voice_engine": "natural",  # main window's spoken replies: natural | system
     "mic_device": "auto",  # "auto" (never a Bluetooth mic for always-on listening) or a microphone's name
     "companion_model": "",  # "" = automatic; "tool:model" pins one
+    # F49: Gemini's thinking on screen turns: "" (off: the model's default) or none/low/medium/high.
+    "screen_thinking": "",
     "companion_language": "en",  # speech recognition; "auto" detects
     "companion_speech_speed": 1.0,
     # The O beside the cursor: "animated" (dreamy), "static", or "off"

@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Change Accent Colour\")\nplan([\"Click the Purple accent colour button\", \"Verify the change across your apps\"])\nstep(1, 2)\nsay(\"Click the Purple button in the accent colour options row.\")\nsay(\"This changes the highlight colour used throughout macOS.\")\ntarget(#@0, \"Purple\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Purple",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Accent colour set to purple\")\nsay(\"Done, your accent colour is now purple.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

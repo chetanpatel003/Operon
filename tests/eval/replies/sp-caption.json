@@ -1,0 +1,19 @@
+{
+ "source": "reference",
+ "calls": [
+  {
+   "text": "plan([\"Click Caption\"])\nstep(1, 1)\nsay(\"Click Caption.\")\ntarget(#@0, \"Caption\")",
+   "refs": [
+    {
+     "kind": "checkbox",
+     "name": "Caption",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"All done.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

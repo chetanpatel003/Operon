@@ -1,0 +1,38 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Add a text box\")\nplan([\"Click the Text button on the toolbar\", \"Type your text in the box\"])\nstep(1, 2)\nsay(\"Click the Text button on the toolbar, up near the top.\")\nsay(\"This places a new text box on your sheet.\")\ntarget(#@0, \"Text\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Text",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Add Text Box\")\nstep(2, 2)\nsay(\"Type whatever you want inside the text box now.\")\ntarget(#@0, \"Text box\") then wait_for_user(\"Type your text in the box on the sheet\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Text box",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Add a text box\")\nstep(2, 2)\nsay(\"Click inside the new text box in the middle of your sheet to start typing.\")\ntarget(#@0, \"Text box\")\ndone()",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Text box",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

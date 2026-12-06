@@ -75,7 +75,9 @@ from .companion.routes import router as companion_routes
 # pointing) — must happen before anything touches GDI.
 companion_displays.enable_dpi_awareness()
 
-app = FastAPI(title="Oculiz Router")
+from .version import VERSION  # noqa: E402
+
+app = FastAPI(title="Oculiz Router", version=VERSION)
 app.include_router(companion_routes)
 app.include_router(dictation_routes)
 app.include_router(agent_routes)
@@ -447,12 +449,20 @@ async def get_status() -> StatusResponse:
 
 @app.get("/api/capabilities")
 async def get_capabilities() -> dict:
-    ollama_running, ollama_models = await registry.ollama_status()
-    # Fetched whether or not a key is present: Setup shows what a key would
-    # unlock ("446 models, 14 of them free with vision") before you have one.
-    openrouter_catalogue = await registry.openrouter_catalogue()
+    from . import edition
+
+    if not edition.own_keys():
+        # F51: v1 offers Oculiz AI only: no Ollama probe, no OpenRouter catalogue.
+        ollama_running, ollama_models, openrouter_catalogue = False, [], []
+    else:
+        ollama_running, ollama_models = await registry.ollama_status()
+        # Fetched whether or not a key is present: Setup shows what a key would
+        # unlock ("446 models, 14 of them free with vision") before you have one.
+        openrouter_catalogue = await registry.openrouter_catalogue()
     out = {}
     for name, profile in registry.TOOL_REGISTRY.items():
+        if not edition.tool_allowed(name):
+            continue
         if name == "ollama":
             connected = bool(ollama_models)
         else:
@@ -539,13 +549,33 @@ def open_link(body: dict) -> dict:
     return {"ok": True}
 
 
+@app.get("/api/edition")
+def get_edition() -> dict:
+    """F51: what this build offers (v1: Oculiz AI only, no own keys)."""
+    from . import edition
+
+    return {"own_keys": edition.own_keys()}
+
+
+def _own_keys_or_403() -> None:
+    from . import edition
+
+    if not edition.own_keys():
+        raise HTTPException(403, "This version of Oculiz uses Oculiz AI only; own AI keys aren't used.")
+
+
 @app.get("/api/ai/catalog")
 def ai_catalog_list() -> dict:
-    return {"store": config.key_store_label(), "providers": ai_catalog.catalog()}
+    from . import edition
+
+    if not edition.own_keys():
+        return {"store": config.key_store_label(), "providers": [], "own_keys": False}
+    return {"store": config.key_store_label(), "providers": ai_catalog.catalog(), "own_keys": True}
 
 
 @app.post("/api/ai/connect")
 async def ai_connect(body: dict) -> dict:
+    _own_keys_or_403()
     try:
         return await ai_catalog.connect(str(body.get("provider", "")), str(body.get("api_key", "")),
                                         str(body.get("model", "") or ""))
@@ -586,6 +616,7 @@ def list_keys() -> dict:
 
 @app.post("/api/keys")
 def set_key(body: KeySetRequest) -> dict:
+    _own_keys_or_403()
     if not body.api_key.strip():
         raise HTTPException(400, "API key cannot be empty")
     config.set_key(body.provider, body.api_key.strip())
@@ -594,6 +625,7 @@ def set_key(body: KeySetRequest) -> dict:
 
 @app.delete("/api/keys/{provider}")
 def delete_key(provider: str) -> dict:
+    _own_keys_or_403()  # F51: v1 never deletes a key saved before it
     config.clear_key(provider)
     return {"ok": True}
 
@@ -1182,6 +1214,10 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
             if decision.tool == "ollama"
             else "No API key configured for the selected tool. Add one in Settings."
         )
+        from . import edition
+
+        if not edition.own_keys():
+            message = edition.V1_SWITCH  # F51: v1 runs on Oculiz AI only
         entry = RoutingLogEntry(
             id=log_id, timestamp=logs.now_iso(), transcript=request.transcript,
             context_types=[k for k, v in request.context.model_dump().items() if v],
@@ -1420,6 +1456,10 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
                     )
                 elif not reset_estimates and e.is_quota_error:
                     message = "All connected AI tools are at capacity right now. Please try again shortly."
+                from . import edition
+
+                if not edition.own_keys():
+                    message = edition.busy_message(str(getattr(e, "detail", "") or e))  # F51: Oculiz AI only
                 entry = RoutingLogEntry(
                     id=log_id, timestamp=logs.now_iso(), transcript=request.transcript,
                     context_types=[k for k, v in request.context.model_dump().items() if v],

@@ -1,0 +1,29 @@
+{
+ "source": "reference",
+ "calls": [
+  {
+   "text": "plan([\"Click Chart\", \"Click 2D Column\"])\nstep(1, 2)\nsay(\"Click Chart.\")\ntarget(#@0, \"Chart\")",
+   "refs": [
+    {
+     "kind": "checkbox",
+     "name": "Chart",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Click 2D Column.\")\ntarget(#@0, \"2D Column\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "2D Column",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"All done.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

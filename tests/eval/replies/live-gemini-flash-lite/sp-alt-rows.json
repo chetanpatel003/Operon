@@ -1,0 +1,12 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Turn on alternating row colours\")\nplan([\"Select your table\", \"Open the Format sidebar\", \"Click Table tab\", \"Turn on Alternating Row Colour\"])\nstep(1, 4)\nsay(\"Click anywhere inside your table to select it.\")\nsay(\"This tells Numbers which table to format.\")\ntarget(250, 450, 100, 100, \"Table\")",
+   "refs": []
+  }
+ ]
+}

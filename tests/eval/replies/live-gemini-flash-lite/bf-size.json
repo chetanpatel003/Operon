@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Pick T-shirt Size\")\nplan([\"Click the T-shirt size menu\", \"Select Medium from the options\"])\nstep(1, 2)\nsay(\"Click the T-shirt size dropdown menu.\")\nsay(\"This opens the list of available sizes.\")\ntarget(#@0, \"T-shirt size\") then wait_for_user(\"Click the T-shirt size box, then select Medium from the menu that appears\")",
+   "refs": [
+    {
+     "kind": "combobox",
+     "name": "T-shirt size",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Pick T-shirt size\")\nstep(2, 2)\nsay(\"Click the T-shirt size dropdown to open it.\")\nsay(\"Now select Medium from the menu.\")\ntarget(#@0, \"T-shirt size\")\nwait_for_user(\"Click Medium in the dropdown list\")",
+   "refs": [
+    {
+     "kind": "combobox",
+     "name": "T-shirt size",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Open View menu\", \"Show Path Bar\"])\nstep(1, 2)\nsay(\"Open the View menu at the top.\")\ntarget(#@0, \"View\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "View",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "Click Show Path Bar to add it. \ndone()",
+   "refs": []
+  }
+ ]
+}

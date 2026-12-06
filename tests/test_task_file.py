@@ -15,6 +15,7 @@ import time
 import pytest
 
 from backend.companion import session, task_file, tasks
+from backend.companion import guide_find
 from backend.companion.tasks import Approval, Entry, TaskRecord
 from companion_replay import Replay
 
@@ -41,7 +42,9 @@ def _store_with(rec: TaskRecord) -> tasks.Store:
 
 
 # -- the trace -------------------------------------------------------------------------------
-def test_the_trace_has_the_task_id_and_its_events(replay):
+def test_the_trace_has_the_task_id_and_its_events(replay, monkeypatch):
+    # The model, not the plan-step name match (phase 6 b), answers the next turn here.
+    monkeypatch.setattr(guide_find, "PLAN_STEP_MATCH", False)
     snap = replay.fixture("system-settings")
     first = replay.run(snap, GOAL, PLAN)
     rec = session.STATE.guide.rec

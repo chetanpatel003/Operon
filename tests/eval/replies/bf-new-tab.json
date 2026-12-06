@@ -1,0 +1,19 @@
+{
+ "source": "reference",
+ "calls": [
+  {
+   "text": "plan([\"Click New Tab\"])\nstep(1, 1)\nsay(\"Click New Tab.\")\ntarget(#@0, \"New Tab\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "New Tab",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"All done.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "source": "reference",
+ "calls": [
+  {
+   "text": "plan([\"Click Group\", \"Click Kind\"])\nstep(1, 2)\nsay(\"Click Group.\")\ntarget(#@0, \"Group\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Group",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Click Kind.\")\ntarget(#@0, \"Kind\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "Kind",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"All done.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

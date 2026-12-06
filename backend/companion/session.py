@@ -95,6 +95,7 @@ class Guide:
         self.offered_guide_only = False
         self.guide_only = False
         self.ours_dialogs: frozenset = frozenset()  # dialogs our last action opened (sensitive.py)
+        self.step_check = None  # phase 6 (c): the shown step's before-look and watch (guide_check.py)
 
     # -- on the task record --------------------------------------------------
     @property
@@ -229,6 +230,10 @@ class CompanionState:
     def end_guide(self, state: str, reason: str) -> None:
         """End the walkthrough and its task: done, cancelled or expired, and why."""
         g, self._guide = self._guide, None
+        if g is not None:
+            from . import guide_check
+
+            guide_check.stop(g)
         if g is not None and g.rec is not None:
             if g.app and not g.rec.app:
                 g.rec.app = apps.name(g.app) or g.app
@@ -962,6 +967,11 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
 async def _switch_model(turn: "agent_loop.Turn", mode: str, choice: str, rest: str) -> tuple[str, str]:
     """"Route to the best model", "switch to Claude", "go back to Oculiz":
     (what to say, or "" to answer the rest of the request with the new AI)."""
+    from .. import edition
+
+    if not edition.own_keys() and choice != "auto":
+        # F51: v1 runs on Oculiz AI only: nothing else to switch or route to.
+        return edition.V1_SWITCH, ""
     if choice not in ("auto", "best") and not await brain.is_connected(choice):
         # They asked for a specific AI that isn't connected: say so, keep the current one.
         return f"{brain.label(choice)} isn't connected. You can add it in Oculiz, under Settings, Connect AI.", ""
@@ -1019,6 +1029,20 @@ class CompanionHost:
         return STATE
 
     SETTLE_AFTER_CLICK_S = SETTLE_AFTER_CLICK_S
+
+    def front_window(self) -> dict:
+        try:
+            return dict(platform.get().windows().front or {})
+        except Exception:
+            return {}
+
+    def watch(self, kinds, callback, element: dict | None = None):
+        """Watch events (window opened, focus, value) until the returned stop() is called."""
+        P = platform.get()
+        try:
+            return P.watch(kinds, callback, element)
+        except TypeError:
+            return P.watch(kinds, callback)
 
     def skill_fast(self, prep, step):
         return _skill_fast(prep, step)
@@ -1168,6 +1192,10 @@ def _activity(question: str, tool: str, model: str, status: str, timings: dict, 
 
 
 def _friendly_error(msg: str) -> str:
+    from .. import edition
+
+    if not edition.own_keys():
+        return edition.busy_message(msg)  # F51: Oculiz AI only; its limits, else "busy"
     low = msg.lower()
     # The Oculiz server already words its own limits for people (daily
     # allowance used, service at capacity): show that, not a generic line.

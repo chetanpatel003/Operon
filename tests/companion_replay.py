@@ -185,7 +185,7 @@ class Replay:
         async def fake_resolve(choice="auto"):
             return "scripted", "replay-model"
 
-        async def fake_stream(tool, model, system, messages, image_b64, meter=None):
+        async def fake_stream(tool, model, system, messages, image_b64, meter=None, kind=""):
             calls.append({"system": system, "messages": messages, "image": image_b64})
             text_ = replies[min(len(calls) - 1, len(replies) - 1)]
             if callable(text_):
@@ -277,6 +277,19 @@ def reset_state() -> None:
 # The stand-in screenshot every replayed look "captures": distinctive bytes, so
 # a test can check the real data never reaches the trace or a saved file.
 SCREENSHOT_B64 = base64.b64encode(b"OCULIZ-REPLAY-SCREENSHOT-" + bytes(range(256))).decode("ascii")
+
+
+def acted_on(snap: dict, name: str, state: str = "selected") -> dict:
+    """The snapshot after a click on the control named `name`: a copy with
+    that state on it, so a step's check (phase 6 c, F24) sees it took."""
+    import copy
+
+    out = copy.deepcopy(snap)
+    for answers in (out.get("elements") or {}).values():
+        for c in answers[-1]:
+            if c.get("name") == name:
+                c["state"] = sorted(set(c.get("state") or []) | {state})
+    return out
 
 
 def _trace_lines() -> list[dict]:

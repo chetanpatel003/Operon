@@ -5,6 +5,8 @@ from typing import AsyncIterator
 from .. import config
 from .base import ModelClient, ModelClientError, normalize_images
 
+GEMINI_COMPAT = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
 
 def _to_gemini_contents(messages: list[dict], images: list[dict]) -> list[dict]:
     """Chat messages -> Gemini `contents`. Assistant turns become role
@@ -36,6 +38,17 @@ class GeminiClient(ModelClient):
         import google.generativeai as genai
         from google.api_core.exceptions import ResourceExhausted, ServiceUnavailable, TooManyRequests
 
+        if normalize_images(image_b64, images_b64):
+            from .thinking import screen_level
+
+            level = screen_level()
+            if level:
+                # F49: this SDK can't set thinking; Gemini's OpenAI-compatible endpoint can.
+                async for piece in self._complete_compat(api_key, model, messages, system,
+                                                         normalize_images(image_b64, images_b64), level):
+                    yield piece
+                return
+
         genai.configure(api_key=api_key)
         gm = genai.GenerativeModel(model_name=model, system_instruction=system)
 
@@ -65,4 +78,38 @@ class GeminiClient(ModelClient):
             # another connected tool can just pick this up instead.
             raise ModelClientError("gemini", str(e), is_retryable=True) from e
         except Exception as e:  # google's SDK raises its own exception tree
+            raise ModelClientError("gemini", str(e)) from e
+
+    async def _complete_compat(self, api_key: str, model: str, messages: list[dict], system: str | None,
+                               images: list[str], level: str) -> AsyncIterator[str]:
+        """A screen turn with a thinking level (F49), through Gemini's
+        OpenAI-compatible endpoint: the same messages and images, plus
+        reasoning_effort."""
+        from openai import APIError, AsyncOpenAI, RateLimitError
+
+        client = AsyncOpenAI(api_key=api_key, base_url=GEMINI_COMPAT)
+        full = ([{"role": "system", "content": system}] if system else []) + [dict(m) for m in messages]
+        if full:
+            last = full[-1]
+            full[-1] = {**last, "content": [
+                {"type": "text", "text": last.get("content", "")},
+                *[{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{i}"}} for i in images]]}
+        try:
+            stream = await client.chat.completions.create(model=model, messages=full, stream=True,
+                                                          reasoning_effort=level,
+                                                          stream_options={"include_usage": True})
+            self.usage = None
+            async for chunk in stream:
+                u = getattr(chunk, "usage", None)
+                if u is not None:
+                    self.usage = {"input": int(getattr(u, "prompt_tokens", 0) or 0),
+                                  "output": int(getattr(u, "completion_tokens", 0) or 0)}
+                delta = chunk.choices[0].delta.content if chunk.choices else None
+                if delta:
+                    yield delta
+        except RateLimitError as e:
+            raise ModelClientError("gemini", str(e), is_quota_error=True, retry_after_seconds=60) from e
+        except APIError as e:
+            if getattr(e, "status_code", None) == 503:
+                raise ModelClientError("gemini", str(e), is_retryable=True) from e
             raise ModelClientError("gemini", str(e)) from e

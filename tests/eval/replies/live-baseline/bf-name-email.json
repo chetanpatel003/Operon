@@ -1,0 +1,43 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Type your name\", \"Type your email\", \"Type your phone number\", \"Pick your T-shirt size\", \"Choose updates\", \"Submit the form\"])\nstep(1, 6)\nsay(\"Type your name in the top field.\")\ntarget(#@0, \"Full name\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Full name",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"Type your email address in the second field.\")\nring(#@0, \"Email\")\ntarget(#@1, \"Email\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Email",
+     "nth": 0
+    },
+    {
+     "kind": "edit",
+     "name": "Email",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"The form is filled with your name and email.\")\nstep(3, 6)\nsay(\"Type your phone number in the third field.\")\ntarget(#@0, \"Phone\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Phone",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

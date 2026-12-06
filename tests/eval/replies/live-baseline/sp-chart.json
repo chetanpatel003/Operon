@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the Insert tab\", \"Click Chart\", \"Select a chart type\"])\nstep(1, 7)\nsay(\"The Insert tab is where you add new things to your spreadsheet.\")\ntarget(#@0, \"Insert\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "Insert",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Close Save Sheet\")\nplan([\"Click Cancel to close the save sheet\", \"Continue editing your document\"])\nstep(1, 2)\nsay(\"Click Cancel to close this sheet and return to your document.\")\nsay(\"This discards the save prompt without closing your file.\")\ntarget(#@0, \"Cancel\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Cancel",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Resume Editing\")\nstep(2, 2)\nsay(\"Done, you're back to your document.\")\nsay(\"Click inside the text area to start typing again.\")\ntarget(#@0, \"text area\")\ndone()",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

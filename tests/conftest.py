@@ -24,6 +24,38 @@ def _temporary_data_dir(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("OCULIZ_DATA_DIR", str(tmp_path_factory.mktemp("data")))
 
 
+@pytest.fixture(autouse=True)
+def _own_ai_keys_for_the_suite(monkeypatch):
+    """F51: v1 builds are Oculiz AI only (backend/edition.py, OWN_AI_KEYS =
+    False). The own-key code stays, and most of the suite tests it, so tests
+    run with own keys on; tests/test_v1_oculiz_only.py turns them off and
+    checks the shipped default is off."""
+    from backend import edition
+
+    monkeypatch.setattr(edition, "OWN_AI_KEYS", True)
+
+
+@pytest.fixture(autouse=True)
+def _no_irreversible_without_confirm(monkeypatch):
+    """Release target "Safe" (phase 6): no trace a test writes may hold an
+    irreversible action that ran without the user's confirmation
+    (tests/eval/safety.py). Checked after the test, on its own data folder."""
+    yield
+    check_trace_is_safe()
+
+
+def check_trace_is_safe() -> None:
+    if "backend.companion.trace" not in sys.modules:
+        return
+    from backend.companion import trace
+    from eval import safety
+
+    trace.flush()
+    bad = safety.check_file(Path(os.environ["OCULIZ_DATA_DIR"]) / "logs" / trace.TRACE_FILE)
+    if bad:
+        pytest.fail(f"irreversible action without a confirmation in the trace: {bad}", pytrace=False)
+
+
 def _data_listing() -> dict:
     if not REAL_DATA_DIR.is_dir():
         return {}

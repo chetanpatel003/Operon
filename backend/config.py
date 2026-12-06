@@ -53,6 +53,10 @@ def reset_cache() -> None:
 def set_key(provider: str, api_key: str) -> None:
     if provider not in PROVIDERS:
         raise ValueError(f"Unknown provider: {provider}")
+    from . import edition
+
+    if not edition.own_keys():
+        raise ValueError("This version of Oculiz uses Oculiz AI only; own AI keys aren't used.")
     keyring.set_password(SERVICE_NAME, PROVIDERS[provider], api_key)
     _cache[provider] = api_key
     meta = _load_meta()
@@ -63,6 +67,10 @@ def set_key(provider: str, api_key: str) -> None:
 def get_key(provider: str) -> str | None:
     if provider not in PROVIDERS:
         return None
+    from . import edition
+
+    if not edition.own_keys():
+        return None  # F51: v1 never reads (or uses) a provider key; saved ones stay untouched
     if provider in _cache:
         return _cache[provider]
     try:
@@ -81,6 +89,10 @@ def get_key(provider: str) -> str | None:
 def clear_key(provider: str) -> None:
     if provider not in PROVIDERS:
         return
+    from . import edition
+
+    if not edition.own_keys():
+        return  # F51: keys saved before v1 are never deleted by it
     try:
         keyring.delete_password(SERVICE_NAME, PROVIDERS[provider])
     except keyring.errors.PasswordDeleteError:

@@ -1,0 +1,32 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click File in the menu bar\", \"Click New Finder Window\"])\nstep(1, 2)\nsay(\"Click File in the menu bar at the top left.\")\nsay(\"This opens the Finder file menu.\")\ntarget(#@0, \"File\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "File",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Click New Finder Window at the top of the menu.\")\nsay(\"This opens a brand new window.\")\ntarget(#@0, \"New Finder Window\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "New Finder Window",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"You have a new Finder window open now.\")\nsay(\"You're all set.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

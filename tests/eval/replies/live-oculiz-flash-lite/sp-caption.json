@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the Caption checkbox in the sidebar\"])\nstep(1, 1)\nsay(\"Click the Caption checkbox on the right to show a caption on your table.\")\nsay(\"This adds a caption area below the table.\")\ntarget(#@0, \"Caption\")",
+   "refs": [
+    {
+     "kind": "checkbox",
+     "name": "Caption",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"The caption is now shown on your table.\")\nring(#@0, \"Caption\")\ndone()\nnext([\"Hide the caption\", \"Format the table\"])",
+   "refs": [
+    {
+     "kind": "checkbox",
+     "name": "Caption",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

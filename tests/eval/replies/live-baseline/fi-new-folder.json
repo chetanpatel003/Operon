@@ -1,0 +1,36 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Open the File menu\", \"Click New Folder\", \"Name the folder\"])\nstep(1, 3)\nsay(\"Open the File menu at the top.\")\ntarget(#@0, \"File\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "File",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 3)\nsay(\"Click New Folder in the menu.\")\ntarget(#@0, \"New Folder\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "New Folder",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "Type a name for your new folder. \ntarget(20, \"untitled folder\")",
+   "refs": []
+  },
+  {
+   "text": "step(3, 3)\nsay(\"Type a name for the folder, like My Documents.\")\ntarget(20, \"untitled folder\")",
+   "refs": []
+  }
+ ]
+}

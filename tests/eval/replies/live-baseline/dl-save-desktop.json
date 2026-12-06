@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Save to Desktop\")\nplan([\"Name your file\", \"Select Desktop location\", \"Click Save\"])\nstep(1, 3)\nsay(\"Type a name for your file in the top box.\")\nsay(\"This gives your document its title.\")\ntarget(#@0, \"Name\") then wait_for_user(\"Type a name for your file, like MyNote\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 3)\nsay(\"Click the Where dropdown to choose where this file goes.\")\ntarget(#@0, \"Where\")\nwait_for_user(\"Click the Where box and select Desktop from the menu\")",
+   "refs": [
+    {
+     "kind": "combobox",
+     "name": "Where:",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

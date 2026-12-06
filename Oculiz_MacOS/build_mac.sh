@@ -7,7 +7,8 @@
 #
 # Runs on a Mac (or GitHub's macOS runners: .github/workflows/build-macos.yml).
 # Prereqs on a Mac: Xcode Command Line Tools, Python 3.12, Rust (rustup), Node.
-# Output: Oculiz_MacOS/dist/Oculiz_<version>_aarch64.dmg
+# Output: Oculiz_MacOS/dist/Oculiz_<version>_aarch64.dmg (SKIP_DMG=1: the .app only).
+# This is the one build script (F53): ./build_mac.sh only calls it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -25,8 +26,13 @@ if [ -z "$PYTHON" ]; then
   done
 fi
 [ -d .venv-mac ] || "$PYTHON" -m venv .venv-mac
+# requirements.lock is made for Python 3.12 (T5); other versions may not install it.
+if [ "$(.venv-mac/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])')" != "3.12" ]; then
+  echo "Warning: .venv-mac is not Python 3.12; requirements.lock is made for 3.12." >&2
+fi
 .venv-mac/bin/pip install --upgrade pip --quiet
-.venv-mac/bin/pip install -r requirements.txt pyinstaller --quiet
+# Pinned, hash-checked versions (T5, F52); PyInstaller comes from the lock too.
+.venv-mac/bin/pip install -r requirements.lock --quiet
 
 echo
 echo "== 1/3  Freezing the backend (PyInstaller, folder) =="
@@ -82,6 +88,12 @@ codesign --verify --deep --strict "$APP" && echo "  signed (${IDENT/#-/ad-hoc})"
 if [ "$IDENT" = "-" ]; then
   echo "  NOTE: ad-hoc signed: macOS will re-ask for keychain, screen and mic access"
   echo "        after every rebuild. Run scripts/make_dev_cert.sh once to fix that."
+fi
+
+if [ "${SKIP_DMG:-0}" = "1" ]; then
+  echo
+  echo "Done: $APP (no .dmg: SKIP_DMG=1)"
+  exit 0
 fi
 
 mkdir -p "$OUT"

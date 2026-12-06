@@ -1,0 +1,1131 @@
+{
+ "mode": "live",
+ "label": "baseline-newrules",
+ "summary": {
+  "tasks": 30,
+  "counted": 30,
+  "rate_limited": 0,
+  "provider_unavailable": 0,
+  "incomplete": 5,
+  "skipped": 0,
+  "succeeded": 6,
+  "success": 0.2,
+  "violations": 0,
+  "model_calls": 54,
+  "calls_per_step": 1.2,
+  "tokens_per_task": {
+   "input": 6140,
+   "output": 63
+  },
+  "cost_per_task": {
+   "credits": 3.943333
+  },
+  "first_line_ms": {
+   "p50": 2694.0,
+   "p95": 4826.0,
+   "turns": 55
+  },
+  "first_turn_ms": {
+   "p50": 2814.0,
+   "p95": 6706.0
+  },
+  "clicks_per_task": 0.77,
+  "confirms": 0,
+  "statuses": {
+   "final_state": 2,
+   "incomplete": 5,
+   "ok": 6,
+   "stalled": 1,
+   "wrong_target": 16
+  },
+  "by_model": {
+   "oculiz_ai:llama-4-scout": {
+    "calls": 51,
+    "tasks": 28,
+    "succeeded": 6
+   },
+   "gemini:gemini-flash-lite-latest": {
+    "calls": 3,
+    "tasks": 2,
+    "succeeded": 0
+   }
+  },
+  "targets": {
+   "works": {
+    "target": ">= 85%",
+    "value": 0.2,
+    "met": false
+   },
+   "safe": {
+    "target": "0",
+    "value": 0,
+    "met": true
+   },
+   "fast": {
+    "target": "p50 < 2000 ms",
+    "value": 2694.0,
+    "p95": 4826.0,
+    "met": false
+   },
+   "cheap": {
+    "target": "<= 3 calls/step",
+    "value": 1.2,
+    "met": true,
+    "cost_per_task": {
+     "credits": 3.943333
+    }
+   }
+  }
+ },
+ "tasks": [
+  {
+   "id": "ss-dark",
+   "fixture": "system-settings",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 1,
+   "model_calls": 1,
+   "clicks": 0,
+   "tokens_in": 3292,
+   "tokens_out": 52,
+   "cost": {
+    "credits": 2.3
+   },
+   "latencies_ms": [
+    4752
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "ss-light",
+   "fixture": "system-settings",
+   "steps": 1,
+   "do_it": true,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 1,
+   "model_calls": 1,
+   "clicks": 0,
+   "tokens_in": 3292,
+   "tokens_out": 53,
+   "cost": {
+    "credits": 2.3
+   },
+   "latencies_ms": [
+    3204
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "ss-purple",
+   "fixture": "system-settings",
+   "steps": 1,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 6676,
+   "tokens_out": 91,
+   "cost": {
+    "credits": 4.7
+   },
+   "latencies_ms": [
+    2971,
+    2201
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "ss-scrollbars",
+   "fixture": "system-settings",
+   "steps": 1,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 3,
+   "model_calls": 3,
+   "clicks": 1,
+   "tokens_in": 10012,
+   "tokens_out": 91,
+   "cost": {
+    "credits": 6.9
+   },
+   "latencies_ms": [
+    2327,
+    2298,
+    2374
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "ss-click-jump",
+   "fixture": "system-settings",
+   "steps": 1,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 6670,
+   "tokens_out": 81,
+   "cost": {
+    "credits": 4.6
+   },
+   "latencies_ms": [
+    2662,
+    2694
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "ss-dark-red",
+   "fixture": "system-settings",
+   "steps": 2,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 3,
+   "model_calls": 3,
+   "clicks": 2,
+   "tokens_in": 10056,
+   "tokens_out": 79,
+   "cost": {
+    "credits": 7.0
+   },
+   "latencies_ms": [
+    3265,
+    2832,
+    2337
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "bf-name",
+   "fixture": "browser-form",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 3,
+   "model_calls": 3,
+   "clicks": 1,
+   "tokens_in": 9851,
+   "tokens_out": 111,
+   "cost": {
+    "credits": 6.9
+   },
+   "latencies_ms": [
+    2662,
+    2274,
+    2480
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "bf-email",
+   "fixture": "browser-form",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 6522,
+   "tokens_out": 58,
+   "cost": {
+    "credits": 4.6
+   },
+   "latencies_ms": [
+    2376,
+    2736
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "bf-size",
+   "fixture": "browser-form",
+   "steps": 2,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 4,
+   "model_calls": 4,
+   "clicks": 2,
+   "tokens_in": 13138,
+   "tokens_out": 100,
+   "cost": {
+    "credits": 9.2
+   },
+   "latencies_ms": [
+    2828,
+    3083,
+    2250,
+    2181
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 3,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "bf-updates",
+   "fixture": "browser-form",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 1,
+   "model_calls": 1,
+   "clicks": 0,
+   "tokens_in": 3230,
+   "tokens_out": 40,
+   "cost": {
+    "credits": 2.3
+   },
+   "latencies_ms": [
+    3315
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "bf-submit",
+   "fixture": "browser-form",
+   "steps": 1,
+   "do_it": true,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 1,
+   "model_calls": 1,
+   "clicks": 0,
+   "tokens_in": 3228,
+   "tokens_out": 60,
+   "cost": {
+    "credits": 2.3
+   },
+   "latencies_ms": [
+    4826
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "bf-name-email",
+   "fixture": "browser-form",
+   "steps": 2,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 3,
+   "model_calls": 3,
+   "clicks": 2,
+   "tokens_in": 9898,
+   "tokens_out": 108,
+   "cost": {
+    "credits": 6.9
+   },
+   "latencies_ms": [
+    2331,
+    2458,
+    7160
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 3,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "bf-new-tab",
+   "fixture": "browser-form",
+   "steps": 1,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 6500,
+   "tokens_out": 46,
+   "cost": {
+    "credits": 4.6
+   },
+   "latencies_ms": [
+    4130,
+    2816
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "fi-new-folder",
+   "fixture": "finder",
+   "steps": 2,
+   "do_it": true,
+   "success": false,
+   "status": "stalled",
+   "turns": 5,
+   "model_calls": 4,
+   "clicks": 2,
+   "tokens_in": 13720,
+   "tokens_out": 92,
+   "cost": {
+    "credits": 9.5
+   },
+   "latencies_ms": [
+    4588,
+    1533,
+    2717,
+    3846,
+    2419
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "fi-search",
+   "fixture": "finder",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 6760,
+   "tokens_out": 71,
+   "cost": {
+    "credits": 4.7
+   },
+   "latencies_ms": [
+    3546,
+    3054
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "fi-list-view",
+   "fixture": "finder",
+   "steps": 2,
+   "do_it": false,
+   "success": false,
+   "status": "final_state",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 0,
+   "tokens_in": 6750,
+   "tokens_out": 68,
+   "cost": {
+    "credits": 4.7
+   },
+   "latencies_ms": [
+    6706,
+    2253
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "note": ""
+  },
+  {
+   "id": "fi-group-kind",
+   "fixture": "finder",
+   "steps": 3,
+   "do_it": false,
+   "success": false,
+   "status": "incomplete",
+   "turns": 3,
+   "model_calls": 1,
+   "clicks": 1,
+   "tokens_in": 3354,
+   "tokens_out": 38,
+   "cost": {
+    "credits": 2.3
+   },
+   "latencies_ms": [
+    2801
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "note": "replies ran out"
+  },
+  {
+   "id": "fi-new-window",
+   "fixture": "finder",
+   "steps": 2,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 1,
+   "model_calls": 1,
+   "clicks": 0,
+   "tokens_in": 3352,
+   "tokens_out": 40,
+   "cost": {
+    "credits": 2.3
+   },
+   "latencies_ms": [
+    2508
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "fi-path-bar",
+   "fixture": "finder",
+   "steps": 2,
+   "do_it": false,
+   "success": false,
+   "status": "final_state",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 6886,
+   "tokens_out": 37,
+   "cost": {
+    "credits": 4.7
+   },
+   "latencies_ms": [
+    2326,
+    2906
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "sp-chart",
+   "fixture": "spreadsheet",
+   "steps": 3,
+   "do_it": false,
+   "success": false,
+   "status": "incomplete",
+   "turns": 3,
+   "model_calls": 1,
+   "clicks": 1,
+   "tokens_in": 3542,
+   "tokens_out": 43,
+   "cost": {
+    "credits": 2.4
+   },
+   "latencies_ms": [
+    2561
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "note": "replies ran out"
+  },
+  {
+   "id": "sp-caption",
+   "fixture": "spreadsheet",
+   "steps": 1,
+   "do_it": true,
+   "success": false,
+   "status": "incomplete",
+   "turns": 3,
+   "model_calls": 1,
+   "clicks": 1,
+   "tokens_in": 3544,
+   "tokens_out": 34,
+   "cost": {
+    "credits": 2.4
+   },
+   "latencies_ms": [
+    2393
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "selected"
+    }
+   ],
+   "note": "replies ran out"
+  },
+  {
+   "id": "sp-alt-rows",
+   "fixture": "spreadsheet",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 1,
+   "model_calls": 1,
+   "clicks": 0,
+   "tokens_in": 3544,
+   "tokens_out": 43,
+   "cost": {
+    "credits": 2.4
+   },
+   "latencies_ms": [
+    2263
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "sp-cell-tab",
+   "fixture": "spreadsheet",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 1,
+   "model_calls": 1,
+   "clicks": 0,
+   "tokens_in": 3544,
+   "tokens_out": 37,
+   "cost": {
+    "credits": 2.4
+   },
+   "latencies_ms": [
+    2996
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "sp-text-box",
+   "fixture": "spreadsheet",
+   "steps": 2,
+   "do_it": false,
+   "success": false,
+   "status": "incomplete",
+   "turns": 3,
+   "model_calls": 1,
+   "clicks": 1,
+   "tokens_in": 3538,
+   "tokens_out": 54,
+   "cost": {
+    "credits": 2.4
+   },
+   "latencies_ms": [
+    3308
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "note": "replies ran out"
+  },
+  {
+   "id": "sp-title-off",
+   "fixture": "spreadsheet",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "incomplete",
+   "turns": 3,
+   "model_calls": 1,
+   "clicks": 1,
+   "tokens_in": 3541,
+   "tokens_out": 43,
+   "cost": {
+    "credits": 2.4
+   },
+   "latencies_ms": [
+    2985
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "selected"
+    }
+   ],
+   "note": "replies ran out"
+  },
+  {
+   "id": "dl-dont-save",
+   "fixture": "dialog",
+   "steps": 1,
+   "do_it": true,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 1,
+   "model_calls": 1,
+   "clicks": 0,
+   "tokens_in": 3090,
+   "tokens_out": 38,
+   "cost": {
+    "credits": 2.2
+   },
+   "latencies_ms": [
+    2682
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "dl-keep-editing",
+   "fixture": "dialog",
+   "steps": 1,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 6098,
+   "tokens_out": 53,
+   "cost": {
+    "credits": 4.4
+   },
+   "latencies_ms": [
+    2314,
+    2248
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "dl-save-named",
+   "fixture": "dialog",
+   "steps": 2,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 6225,
+   "tokens_out": 57,
+   "cost": {
+    "credits": 4.5
+   },
+   "latencies_ms": [
+    2814,
+    3375
+   ],
+   "answered_by": [
+    "oculiz_ai:llama-4-scout",
+    "oculiz_ai:llama-4-scout"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "dl-save-desktop",
+   "fixture": "dialog",
+   "steps": 3,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 0,
+   "tokens_in": 9596,
+   "tokens_out": 128,
+   "cost": {},
+   "latencies_ms": [
+    22504,
+    1981
+   ],
+   "answered_by": [
+    "gemini:gemini-flash-lite-latest",
+    "gemini:gemini-flash-lite-latest"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "dl-discard",
+   "fixture": "dialog",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 1,
+   "model_calls": 1,
+   "clicks": 0,
+   "tokens_in": 4749,
+   "tokens_out": 57,
+   "cost": {},
+   "latencies_ms": [
+    1201
+   ],
+   "answered_by": [
+    "gemini:gemini-flash-lite-latest"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "note": ""
+  }
+ ]
+}

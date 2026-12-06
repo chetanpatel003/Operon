@@ -1,0 +1,19 @@
+{
+ "source": "reference",
+ "calls": [
+  {
+   "text": "plan([\"Click Submit\"])\nstep(1, 1)\nsay(\"Click Submit.\")\ntarget(#@0, \"Submit\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Submit",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"All done.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

@@ -121,7 +121,7 @@ def cost_of(tool: str, model: str, tokens: dict | None, credits: float | None,
     table times the tokens. None when unknown (never a guess)."""
     if tool == "oculiz_ai":
         return {"amount": float(credits), "unit": "credits"} if credits is not None else None
-    if tool in ("skill", "fake", ""):
+    if tool in ("skill", "local", "fake", ""):
         return {"amount": 0.0, "unit": "usd"}
     p = price_for(tool, model)
     if p is None or not tokens:
@@ -169,6 +169,7 @@ class Trace:
             "task_id": None,  # the task this turn belongs to (phase 3); null for shortcuts, Present and errors before routing
             "task": None,     # {lead, state, recent, events}: started / step / ended / restored, no user text
             "context": None,  # tokens per prompt section (context.py), image, total, ceiling, what was trimmed
+            "find_path": None,  # Guide: how the step's target was found (fingerprint, name or model; phase 6 b)
             "outcome": "",
         }
         self._line_steps: dict[str, dict] = {}

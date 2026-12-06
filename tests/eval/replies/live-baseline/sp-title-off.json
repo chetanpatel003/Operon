@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Select the table\", \"Click Format\", \"Click Arrange\", \"Uncheck Title\"])\nstep(1, 4)\nsay(\"The table title is at the top. First, select the table.\")\ntarget(#@0, \"Table\")",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Table",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

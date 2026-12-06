@@ -960,7 +960,16 @@ els.starterChips.addEventListener("click", (e) => {
 
 /* ---------------- Capabilities / status ---------------- */
 
+// F51: v1 builds offer Oculiz AI only: no "Connect AI" (own keys) in Settings.
+let ownKeys = false;
+async function loadEdition() {
+  try { ownKeys = !!(await (await fetch("/api/edition")).json()).own_keys; } catch (e) { ownKeys = false; }
+  document.querySelectorAll('.settings-nav-item[data-panel="ai"], .settings-panel[data-panel="ai"]')
+    .forEach((el) => { el.hidden = !ownKeys; });
+}
+
 async function loadCapabilities() {
+  await loadEdition();
   const res = await fetch("/api/capabilities");
   capabilities = await res.json();
 

@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Cancel the save prompt\", \"Close the document window\"])\nstep(1, 2)\nsay(\"Click Cancel to close this prompt.\")\nsay(\"This returns you to your document.\")\ntarget(#@0, \"Cancel\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Cancel",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

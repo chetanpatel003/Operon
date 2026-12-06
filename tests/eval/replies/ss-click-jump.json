@@ -1,0 +1,19 @@
+{
+ "source": "reference",
+ "calls": [
+  {
+   "text": "plan([\"Click Jump to the spot that\\u2019s clicked\"])\nstep(1, 1)\nsay(\"Click Jump to the spot that’s clicked.\")\ntarget(#@0, \"Jump to the spot that’s clicked\")",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Jump to the spot that’s clicked",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"All done.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

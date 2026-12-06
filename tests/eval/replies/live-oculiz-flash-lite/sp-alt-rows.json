@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the Alternating Row Colour checkbox on the right sidebar\"])\nstep(1, 1)\nsay(\"Click the Alternating Row Colour checkbox on the right sidebar.\")\nsay(\"This gives your table alternating row colours for easier reading.\")\ntarget(#@0, \"Alternating Row Colour\")",
+   "refs": [
+    {
+     "kind": "checkbox",
+     "name": "Alternating Row Colour",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"Alternating row colours are now enabled on your table.\")\ndone()\nnext([\"Change the alternating row colour\", \"Remove alternating row colours\"])",
+   "refs": []
+  }
+ ]
+}

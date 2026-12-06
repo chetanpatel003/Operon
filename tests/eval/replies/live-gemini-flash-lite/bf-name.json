@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Fill form name\")\nplan([\"Enter your full name\", \"Enter your email address\", \"Enter your phone number\", \"Select your t-shirt size\", \"Submit the form\"])\nstep(1, 5)\nsay(\"Click the Full name box, right at the top of the form.\")\nsay(\"This enters your name as requested.\")\ntarget(#@0, \"Full name\") then wait_for_user(\"Type Sam Demo\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Full name",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 5)\nsay(\"Click the Email box.\")\nsay(\"This is where people can reach you.\")\ntarget(#@0, \"Email\") then wait_for_user(\"Type your email address\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Email",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

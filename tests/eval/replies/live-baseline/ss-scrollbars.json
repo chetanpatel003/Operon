@@ -1,0 +1,26 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Open System Settings\", \"Go to Appearance\", \"Scroll down\", \"Choose Always show scroll bars\"])\nstep(1, 4)\nsay(\"The System Settings app is already open. You are on the Appearance tab.\")\ntarget(#@0, \"Always\")",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Always",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(4, 4)\nsay(\"Scroll down a bit more to see the rest of the options.\")\ntarget(7, \"Back\")",
+   "refs": []
+  },
+  {
+   "text": "step(4, 4)\nsay(\"The Always option is already selected.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

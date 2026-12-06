@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the Always radio button under Show scroll bars\"])\nstep(1, 1)\nsay(\"Click Always to keep scroll bars visible.\")\nsay(\"This ensures they never fade away.\")\ntarget(#@0, \"Always\")",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Always",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"Scroll bars are now set to always show.\")\nring(#@0, \"Always\")\ndone()\nnext([\"Thanks\", \"Anything else?\"])",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Always",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

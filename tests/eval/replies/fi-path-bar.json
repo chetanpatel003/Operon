@@ -1,0 +1,29 @@
+{
+ "source": "reference",
+ "calls": [
+  {
+   "text": "plan([\"Click View\", \"Click Show Path Bar\"])\nstep(1, 2)\nsay(\"Click View.\")\ntarget(#@0, \"View\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "View",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Click Show Path Bar.\")\ntarget(#@0, \"Show Path Bar\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "Show Path Bar",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"All done.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

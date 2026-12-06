@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Change scroll bar jump behavior\")\nplan([\"Select Jump to the spot that's clicked\"])\nstep(1, 1)\nsay(\"Click Jump to the spot that's clicked below.\")\nsay(\"This changes scroll bar behavior.\")\ntarget(#@0, \"Jump to the spot that’s clicked\")\n",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Jump to the spot that’s clicked",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(1, 1)\nsay(\"You are all set.\")\nsay(\"Clicking the scroll bar will now jump straight to that spot.\")\ndone()\nnext([\"Show me other settings\", \"Change appearance settings\"])",
+   "refs": []
+  }
+ ]
+}

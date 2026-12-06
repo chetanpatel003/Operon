@@ -1,0 +1,39 @@
+{
+ "source": "reference",
+ "calls": [
+  {
+   "text": "plan([\"Click Where:\", \"Click Desktop\", \"Click Save\"])\nstep(1, 3)\nsay(\"Click Where:.\")\ntarget(#@0, \"Where:\")",
+   "refs": [
+    {
+     "kind": "combobox",
+     "name": "Where:",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 3)\nsay(\"Click Desktop.\")\ntarget(#@0, \"Desktop\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "Desktop",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(3, 3)\nsay(\"Click Save.\")\ntarget(#@0, \"Save\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Save",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"All done.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

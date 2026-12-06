@@ -1,0 +1,29 @@
+{
+ "source": "reference",
+ "calls": [
+  {
+   "text": "plan([\"Type Notes in the name box\", \"Click Save\"])\nstep(1, 2)\nsay(\"Type Notes in the name box.\")\ntarget(#@0, \"Name\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Click Save.\")\ntarget(#@0, \"Save\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Save",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"All done.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

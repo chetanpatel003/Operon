@@ -122,7 +122,7 @@ def test_ollama_answers_a_query_turn(replay, monkeypatch):
     async def only_ollama(choice="auto"):
         return "ollama", "qwen2.5:1.5b"
 
-    async def stream(tool, model, system, messages, image_b64, meter=None):
+    async def stream(tool, model, system, messages, image_b64, meter=None, kind=""):
         seen.append((tool, image_b64))
         yield 'say("Shakespeare.")\n'
 

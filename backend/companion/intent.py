@@ -251,6 +251,20 @@ def stuck_answer(text: str) -> str:
     return hits[0] if len(hits) == 1 else "unclear"
 
 
+# Phase 6 (d): the away card, "Carry on from here" or "Go back".
+_AWAY_ON = re.compile(r"\b(?:carry on|continue|keep going|stay|from here|here)\b", re.I)
+_AWAY_BACK = re.compile(r"\b(?:go back|back|return)\b", re.I)
+
+
+def away_answer(text: str) -> str:
+    """"carry_on", "go_back" or "unclear" for a spoken answer to the away card."""
+    t = (text or "").strip()
+    if not t or len(t) > 40 or re.search(r"\b(?:don'?t|do not|not)\b", t, re.I):
+        return "unclear"
+    on, back = bool(_AWAY_ON.search(t)), bool(_AWAY_BACK.search(t))
+    return "carry_on" if on and not back else "go_back" if back and not on else "unclear"
+
+
 # Phase 4: "undo that" takes back the last reversible action (the router's undo shortcut).
 _UNDO = re.compile(r"^\W*(?:(?:ok(?:ay)?|oops|please|oculiz|actually)\W+)*(?:(?:can|could|would) you\s+)?(?:please\s+)?"
                    r"(?:undo|take (?:that|it) back|revert|put (?:it|that) back)"

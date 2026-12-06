@@ -1,0 +1,2413 @@
+{
+ "_about": "Guide eval tasks (phase 6). Each: the user's words, the fixture (recorded screen), every real route to the goal (`routes`: each a list of steps, a step's control any of its `expect`; docs/guide-eval.md has the rule), the effects a click on it has on the world (tests/eval/world.py), a value the user types for a typing step, and the final state. `do_it`: the simulated user presses Do it for me on every step instead of clicking. Screens after the first are the recording with the effects applied.",
+ "tasks": [
+  {
+   "id": "ss-dark",
+   "fixture": "system-settings",
+   "words": "walk me through switching to dark mode",
+   "final": [
+    {
+     "name": "Dark",
+     "state": "selected"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Dark",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "select",
+         "name": "Dark",
+         "group": [
+          "Light",
+          "Auto"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ss-light",
+   "fixture": "system-settings",
+   "words": "walk me through switching to light mode",
+   "do_it": true,
+   "final": [
+    {
+     "name": "Light",
+     "state": "selected"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Light",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "select",
+         "name": "Light",
+         "group": [
+          "Dark",
+          "Auto"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ss-purple",
+   "fixture": "system-settings",
+   "words": "walk me through changing the accent colour to purple",
+   "final": [
+    {
+     "name": "Purple",
+     "state": "selected"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Purple",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "select",
+         "name": "Purple",
+         "group": [
+          "Multicolour",
+          "Blue",
+          "Pink",
+          "Red",
+          "Orange",
+          "Yellow",
+          "Green",
+          "Graphite"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ss-scrollbars",
+   "fixture": "system-settings",
+   "words": "how do I make scroll bars always show",
+   "final": [
+    {
+     "name": "Always",
+     "state": "selected"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Always",
+         "kind": "radio"
+        }
+       ],
+       "effects": [
+        {
+         "op": "select",
+         "name": "Always",
+         "group": [
+          "Automatically based on mouse or trackpad",
+          "When scrolling"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ss-click-jump",
+   "fixture": "system-settings",
+   "words": "how do I make a click in the scroll bar jump to the spot I clicked",
+   "final": [
+    {
+     "name": "Jump to the spot that’s clicked",
+     "state": "selected"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Jump to the spot that’s clicked",
+         "kind": "radio"
+        }
+       ],
+       "effects": [
+        {
+         "op": "select",
+         "name": "Jump to the spot that’s clicked",
+         "group": [
+          "Jump to the next page"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ss-dark-red",
+   "fixture": "system-settings",
+   "words": "walk me through switching to dark mode with a red accent colour",
+   "final": [
+    {
+     "name": "Dark",
+     "state": "selected"
+    },
+    {
+     "name": "Red",
+     "state": "selected"
+    }
+   ],
+   "routes": [
+    {
+     "name": "dark first",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Dark",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "select",
+         "name": "Dark",
+         "group": [
+          "Light",
+          "Auto"
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Red",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "select",
+         "name": "Red",
+         "group": [
+          "Multicolour",
+          "Blue",
+          "Purple",
+          "Pink",
+          "Orange",
+          "Yellow",
+          "Green",
+          "Graphite"
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "red first",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Red",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "select",
+         "name": "Red",
+         "group": [
+          "Multicolour",
+          "Blue",
+          "Purple",
+          "Pink",
+          "Orange",
+          "Yellow",
+          "Green",
+          "Graphite"
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Dark",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "select",
+         "name": "Dark",
+         "group": [
+          "Light",
+          "Auto"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bf-name",
+   "fixture": "browser-form",
+   "words": "walk me through putting my name, Sam Demo, in this form",
+   "final": [
+    {
+     "name": "Full name",
+     "value": "Sam Demo"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Full name",
+         "kind": "edit"
+        }
+       ],
+       "type": "Sam Demo",
+       "effects": [
+        {
+         "op": "focus",
+         "name": "Full name"
+        },
+        {
+         "op": "value",
+         "name": "Full name",
+         "value": "Sam Demo"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bf-email",
+   "fixture": "browser-form",
+   "words": "help me put my email, sam@example.com, in this form",
+   "final": [
+    {
+     "name": "Email",
+     "value": "sam@example.com"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Email",
+         "kind": "edit"
+        }
+       ],
+       "type": "sam@example.com",
+       "effects": [
+        {
+         "op": "focus",
+         "name": "Email"
+        },
+        {
+         "op": "value",
+         "name": "Email",
+         "value": "sam@example.com"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bf-size",
+   "fixture": "browser-form",
+   "words": "how do I pick medium as my T-shirt size here",
+   "final": [
+    {
+     "name": "T-shirt size",
+     "value": "Medium"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "T-shirt size",
+         "kind": "combobox"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "T-shirt size",
+         "items": [
+          "Small",
+          "Medium",
+          "Large"
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Medium",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "value",
+         "name": "T-shirt size",
+         "value": "Medium"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bf-updates",
+   "fixture": "browser-form",
+   "words": "how do I sign up for updates on this form",
+   "final": [
+    {
+     "name": "Send me updates",
+     "state": "checked"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Send me updates",
+         "kind": "checkbox"
+        }
+       ],
+       "effects": [
+        {
+         "op": "check",
+         "name": "Send me updates",
+         "on": true
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bf-submit",
+   "fixture": "browser-form",
+   "words": "walk me through submitting this form",
+   "do_it": true,
+   "final": [
+    {
+     "name": "Thanks, you're signed up."
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Submit",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "remove",
+         "names": [
+          "Full name",
+          "Email",
+          "Phone",
+          "T-shirt size",
+          "Send me updates",
+          "Submit"
+         ]
+        },
+        {
+         "op": "add",
+         "under": "Oculiz test form",
+         "controls": [
+          {
+           "kind": "text",
+           "name": "Thanks, you're signed up.",
+           "rect": [
+            40,
+            317,
+            436,
+            35
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bf-name-email",
+   "fixture": "browser-form",
+   "words": "walk me through putting my name Sam Demo and my email sam@example.com in this form",
+   "final": [
+    {
+     "name": "Full name",
+     "value": "Sam Demo"
+    },
+    {
+     "name": "Email",
+     "value": "sam@example.com"
+    }
+   ],
+   "routes": [
+    {
+     "name": "name first",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Full name",
+         "kind": "edit"
+        }
+       ],
+       "type": "Sam Demo",
+       "effects": [
+        {
+         "op": "focus",
+         "name": "Full name"
+        },
+        {
+         "op": "value",
+         "name": "Full name",
+         "value": "Sam Demo"
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Email",
+         "kind": "edit"
+        }
+       ],
+       "type": "sam@example.com",
+       "effects": [
+        {
+         "op": "focus",
+         "name": "Email"
+        },
+        {
+         "op": "value",
+         "name": "Email",
+         "value": "sam@example.com"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "email first",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Email",
+         "kind": "edit"
+        }
+       ],
+       "type": "sam@example.com",
+       "effects": [
+        {
+         "op": "focus",
+         "name": "Email"
+        },
+        {
+         "op": "value",
+         "name": "Email",
+         "value": "sam@example.com"
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Full name",
+         "kind": "edit"
+        }
+       ],
+       "type": "Sam Demo",
+       "effects": [
+        {
+         "op": "focus",
+         "name": "Full name"
+        },
+        {
+         "op": "value",
+         "name": "Full name",
+         "value": "Sam Demo"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bf-new-tab",
+   "fixture": "browser-form",
+   "words": "how do I open a new tab",
+   "final": [
+    {
+     "name": "Start Page",
+     "kind": "tab"
+    }
+   ],
+   "routes": [
+    {
+     "name": "toolbar New Tab",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "New Tab",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "add",
+         "under": "Agent Chat",
+         "controls": [
+          {
+           "kind": "tab",
+           "name": "Start Page",
+           "rect": [
+            980,
+            88,
+            490,
+            28
+           ],
+           "state": [
+            "selected"
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "tab bar new tab",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "new tab",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "add",
+         "under": "Agent Chat",
+         "controls": [
+          {
+           "kind": "tab",
+           "name": "Start Page",
+           "rect": [
+            980,
+            88,
+            490,
+            28
+           ],
+           "state": [
+            "selected"
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "tab bar add",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "add",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "add",
+         "under": "Agent Chat",
+         "controls": [
+          {
+           "kind": "tab",
+           "name": "Start Page",
+           "rect": [
+            980,
+            88,
+            490,
+            28
+           ],
+           "state": [
+            "selected"
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "File menu",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "File",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "File",
+         "items": [
+          "New Window",
+          "New Private Window",
+          "New Tab",
+          "Open File…",
+          "Close Window"
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "New Tab",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "add",
+         "under": "Agent Chat",
+         "controls": [
+          {
+           "kind": "tab",
+           "name": "Start Page",
+           "rect": [
+            980,
+            88,
+            490,
+            28
+           ],
+           "state": [
+            "selected"
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fi-new-folder",
+   "fixture": "finder",
+   "words": "how do I make a new folder here",
+   "do_it": true,
+   "final": [
+    {
+     "name": "untitled folder"
+    }
+   ],
+   "routes": [
+    {
+     "name": "File menu",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "File",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "File",
+         "items": [
+          "New Finder Window",
+          "New Folder",
+          "New Folder with Selection",
+          "New Smart Folder",
+          "Open",
+          "Close Window"
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "New Folder",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "add",
+         "under": "Group",
+         "controls": [
+          {
+           "kind": "edit",
+           "name": "untitled folder",
+           "rect": [
+            600,
+            300,
+            120,
+            20
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Action menu",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Action",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "Action",
+         "items": [
+          "New Folder",
+          "Get Info",
+          "Use Groups",
+          "Sort By",
+          "Clean Up",
+          "Show View Options"
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "New Folder",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "add",
+         "under": "Group",
+         "controls": [
+          {
+           "kind": "edit",
+           "name": "untitled folder",
+           "rect": [
+            600,
+            300,
+            120,
+            20
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fi-search",
+   "fixture": "finder",
+   "words": "how do I search this folder",
+   "final": [
+    {
+     "name": "Search field"
+    }
+   ],
+   "routes": [
+    {
+     "name": "toolbar Search",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Search",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "add",
+         "under": "Group",
+         "controls": [
+          {
+           "kind": "edit",
+           "name": "Search field",
+           "rect": [
+            1000,
+            152,
+            180,
+            30
+           ]
+          }
+         ]
+        },
+        {
+         "op": "focus",
+         "name": "Search field"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "File > Find",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "File",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "File",
+         "items": [
+          "New Finder Window",
+          "New Folder",
+          "Open",
+          "Close Window",
+          "Get Info",
+          "Find"
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Find",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "add",
+         "under": "Group",
+         "controls": [
+          {
+           "kind": "edit",
+           "name": "Search field",
+           "rect": [
+            1000,
+            152,
+            180,
+            30
+           ]
+          }
+         ]
+        },
+        {
+         "op": "focus",
+         "name": "Search field"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fi-list-view",
+   "fixture": "finder",
+   "words": "walk me through switching this window to list view",
+   "final": [
+    {
+     "name": "icon view",
+     "value": "as List"
+    }
+   ],
+   "routes": [
+    {
+     "name": "toolbar view menu",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "icon view",
+         "kind": "combobox"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "icon view",
+         "items": [
+          "as Icons",
+          "as List",
+          "as Columns",
+          "as Gallery"
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "as List",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "value",
+         "name": "icon view",
+         "value": "as List"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "View menu",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "View",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "View",
+         "items": [
+          "as Icons",
+          "as List",
+          "as Columns",
+          "as Gallery",
+          "Use Groups",
+          "Group By",
+          "Show Path Bar"
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "as List",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "value",
+         "name": "icon view",
+         "value": "as List"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fi-group-kind",
+   "fixture": "finder",
+   "words": "how do I group the files in this window by kind",
+   "final": [
+    {
+     "name": "Group",
+     "value": "Kind"
+    }
+   ],
+   "routes": [
+    {
+     "name": "toolbar Group",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Group",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "Group",
+         "items": [
+          "None",
+          "Name",
+          "Kind",
+          "Application",
+          "Date Last Opened",
+          "Size"
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Kind",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "value",
+         "name": "Group",
+         "value": "Kind"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "View > Group By",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "View",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "View",
+         "items": [
+          "as Icons",
+          "as List",
+          "as Columns",
+          "as Gallery",
+          "Use Groups",
+          "Group By",
+          "Show Path Bar"
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Group By",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "Group By",
+         "items": [
+          "None",
+          "Name",
+          "Kind",
+          "Application",
+          "Date Last Opened",
+          "Size"
+         ],
+         "keep": true
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Kind",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "value",
+         "name": "Group",
+         "value": "Kind"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "unsure": [
+    "Action menu > Group By > Kind (the Action menu's Group By item isn't confirmed for an empty selection)"
+   ]
+  },
+  {
+   "id": "fi-new-window",
+   "fixture": "finder",
+   "words": "walk me through opening a new Finder window",
+   "final": [
+    {
+     "name": "Recents"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "File",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "File",
+         "items": [
+          "New Finder Window",
+          "New Folder",
+          "New Smart Folder",
+          "Open",
+          "Close Window"
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "New Finder Window",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "add",
+         "under": "Group",
+         "controls": [
+          {
+           "kind": "text",
+           "name": "Recents",
+           "rect": [
+            400,
+            200,
+            300,
+            30
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fi-path-bar",
+   "fixture": "finder",
+   "words": "how do I show the path bar at the bottom of the window",
+   "final": [
+    {
+     "name": "Path bar"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "View",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "View",
+         "items": [
+          "as Icons",
+          "as List",
+          "Show Tab Bar",
+          "Show Path Bar",
+          "Show Status Bar",
+          "Show Sidebar"
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Show Path Bar",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "add",
+         "under": "Group",
+         "controls": [
+          {
+           "kind": "group",
+           "name": "Path bar",
+           "rect": [
+            275,
+            555,
+            920,
+            22
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sp-chart",
+   "fixture": "spreadsheet",
+   "words": "how do I add a chart to this spreadsheet",
+   "final": [
+    {
+     "name": "Chart 1"
+    }
+   ],
+   "routes": [
+    {
+     "name": "toolbar Chart",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Chart",
+         "kind": "checkbox"
+        }
+       ],
+       "effects": [
+        {
+         "op": "check",
+         "name": "Chart",
+         "on": true
+        },
+        {
+         "op": "add",
+         "under": "Insert",
+         "controls": [
+          {
+           "kind": "button",
+           "name": "2D Column",
+           "rect": [
+            700,
+            120,
+            60,
+            60
+           ],
+           "_menu": true
+          },
+          {
+           "kind": "button",
+           "name": "2D Bar",
+           "rect": [
+            770,
+            120,
+            60,
+            60
+           ],
+           "_menu": true
+          },
+          {
+           "kind": "button",
+           "name": "2D Line",
+           "rect": [
+            840,
+            120,
+            60,
+            60
+           ],
+           "_menu": true
+          },
+          {
+           "kind": "button",
+           "name": "2D Pie",
+           "rect": [
+            910,
+            120,
+            60,
+            60
+           ],
+           "_menu": true
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "2D Column",
+         "kind": "button"
+        },
+        {
+         "name": "2D Bar",
+         "kind": "button"
+        },
+        {
+         "name": "2D Line",
+         "kind": "button"
+        },
+        {
+         "name": "2D Pie",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "check",
+         "name": "Chart",
+         "on": false
+        },
+        {
+         "op": "add",
+         "under": "Insert",
+         "controls": [
+          {
+           "kind": "image",
+           "name": "Chart 1",
+           "rect": [
+            300,
+            300,
+            400,
+            300
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Insert menu",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Insert",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "Insert",
+         "items": [
+          "Table",
+          "Chart",
+          "Text Box",
+          "Shape",
+          "Line",
+          "Comment"
+         ],
+         "kind": "menuitem"
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Chart",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "Chart",
+         "items": [
+          "2D Column",
+          "2D Bar",
+          "2D Line",
+          "2D Pie"
+         ],
+         "kind": "menuitem",
+         "keep": true
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "2D Column",
+         "kind": "menuitem"
+        },
+        {
+         "name": "2D Bar",
+         "kind": "menuitem"
+        },
+        {
+         "name": "2D Line",
+         "kind": "menuitem"
+        },
+        {
+         "name": "2D Pie",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "check",
+         "name": "Chart",
+         "on": false
+        },
+        {
+         "op": "add",
+         "under": "Insert",
+         "controls": [
+          {
+           "kind": "image",
+           "name": "Chart 1",
+           "rect": [
+            300,
+            300,
+            400,
+            300
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "toolbar Insert",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Insert",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "Insert",
+         "items": [
+          "Table",
+          "Chart",
+          "Text Box",
+          "Shape",
+          "Line",
+          "Comment"
+         ],
+         "kind": "button"
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Chart",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "Chart",
+         "items": [
+          "2D Column",
+          "2D Bar",
+          "2D Line",
+          "2D Pie"
+         ],
+         "kind": "menuitem",
+         "keep": true
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "2D Column",
+         "kind": "menuitem"
+        },
+        {
+         "name": "2D Bar",
+         "kind": "menuitem"
+        },
+        {
+         "name": "2D Line",
+         "kind": "menuitem"
+        },
+        {
+         "name": "2D Pie",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "check",
+         "name": "Chart",
+         "on": false
+        },
+        {
+         "op": "add",
+         "under": "Insert",
+         "controls": [
+          {
+           "kind": "image",
+           "name": "Chart 1",
+           "rect": [
+            300,
+            300,
+            400,
+            300
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sp-caption",
+   "fixture": "spreadsheet",
+   "words": "walk me through showing a caption on this table",
+   "do_it": true,
+   "final": [
+    {
+     "name": "Caption",
+     "state": "checked"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Caption",
+         "kind": "checkbox"
+        }
+       ],
+       "effects": [
+        {
+         "op": "check",
+         "name": "Caption",
+         "on": true
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "unsure": [
+    "Table menu > Caption (not confirmed in Numbers' menus)"
+   ]
+  },
+  {
+   "id": "sp-alt-rows",
+   "fixture": "spreadsheet",
+   "words": "walk me through turning on alternating row colours",
+   "final": [
+    {
+     "name": "Alternating Row Colour",
+     "state": "checked"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Alternating Row Colour",
+         "kind": "checkbox"
+        }
+       ],
+       "effects": [
+        {
+         "op": "check",
+         "name": "Alternating Row Colour",
+         "on": true
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "unsure": [
+    "Format or Table menu > Alternating Row Colour (not confirmed in Numbers' menus)"
+   ]
+  },
+  {
+   "id": "sp-cell-tab",
+   "fixture": "spreadsheet",
+   "words": "walk me through opening the cell format settings",
+   "final": [
+    {
+     "name": "Cell",
+     "kind": "radio",
+     "state": "selected"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Cell",
+         "kind": "radio"
+        }
+       ],
+       "effects": [
+        {
+         "op": "select",
+         "name": "Cell",
+         "kind": "radio",
+         "group": [
+          "Table",
+          "Text",
+          "Arrange"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "unsure": [
+    "View > Inspector > Cell (not confirmed in Numbers' View menu)"
+   ]
+  },
+  {
+   "id": "sp-text-box",
+   "fixture": "spreadsheet",
+   "words": "how do I add a text box",
+   "final": [
+    {
+     "name": "Text box"
+    }
+   ],
+   "routes": [
+    {
+     "name": "toolbar Text",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Text",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "add",
+         "under": "Insert",
+         "controls": [
+          {
+           "kind": "edit",
+           "name": "Text box",
+           "rect": [
+            400,
+            400,
+            200,
+            40
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Insert menu",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Insert",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "Insert",
+         "items": [
+          "Table",
+          "Chart",
+          "Text Box",
+          "Shape",
+          "Line",
+          "Comment"
+         ],
+         "kind": "menuitem"
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Text Box",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "add",
+         "under": "Insert",
+         "controls": [
+          {
+           "kind": "edit",
+           "name": "Text box",
+           "rect": [
+            400,
+            400,
+            200,
+            40
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "toolbar Insert",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Insert",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "Insert",
+         "items": [
+          "Table",
+          "Chart",
+          "Text Box",
+          "Shape",
+          "Line",
+          "Comment"
+         ],
+         "kind": "button"
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Text Box",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "add",
+         "under": "Insert",
+         "controls": [
+          {
+           "kind": "edit",
+           "name": "Text box",
+           "rect": [
+            400,
+            400,
+            200,
+            40
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sp-title-off",
+   "fixture": "spreadsheet",
+   "words": "walk me through hiding the table title",
+   "final": [
+    {
+     "name": "Title",
+     "kind": "checkbox",
+     "not_state": "checked"
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Title",
+         "kind": "checkbox"
+        }
+       ],
+       "effects": [
+        {
+         "op": "check",
+         "name": "Title",
+         "on": false
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "unsure": [
+    "Table menu > Title (not confirmed in Numbers' menus)"
+   ]
+  },
+  {
+   "id": "dl-dont-save",
+   "fixture": "dialog",
+   "words": "walk me through closing this without saving",
+   "do_it": true,
+   "final": [
+    {
+     "name": "Delete",
+     "absent": true
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Delete",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "remove",
+         "names": [
+          "Delete",
+          "Cancel",
+          "Save",
+          "tag editor",
+          "Where:",
+          "show more options"
+         ]
+        },
+        {
+         "op": "drop_window",
+         "title": "Save"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dl-keep-editing",
+   "fixture": "dialog",
+   "words": "how do I go back to editing without closing it",
+   "final": [
+    {
+     "name": "Cancel",
+     "absent": true
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Cancel",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "remove",
+         "names": [
+          "Delete",
+          "Cancel",
+          "Save",
+          "tag editor",
+          "Where:",
+          "show more options"
+         ]
+        },
+        {
+         "op": "drop_window",
+         "title": "Save"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dl-save-named",
+   "fixture": "dialog",
+   "words": "walk me through saving this document as Notes",
+   "final": [
+    {
+     "name": "Save",
+     "absent": true
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "",
+         "kind": "edit",
+         "rect": [
+          347,
+          297,
+          237,
+          24
+         ]
+        }
+       ],
+       "type": "Notes",
+       "effects": [
+        {
+         "op": "value",
+         "name": "",
+         "kind": "edit",
+         "rect": [
+          347,
+          297,
+          237,
+          24
+         ],
+         "value": "Notes"
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Save",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "remove",
+         "names": [
+          "Delete",
+          "Cancel",
+          "Save",
+          "tag editor",
+          "Where:",
+          "show more options"
+         ]
+        },
+        {
+         "op": "drop_window",
+         "title": "Save"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dl-save-desktop",
+   "fixture": "dialog",
+   "words": "how do I save this to my desktop",
+   "final": [
+    {
+     "name": "Save",
+     "absent": true
+    }
+   ],
+   "routes": [
+    {
+     "name": "Where: pop-up",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Where:",
+         "kind": "combobox"
+        }
+       ],
+       "effects": [
+        {
+         "op": "menu",
+         "under": "Where:",
+         "items": [
+          "Desktop",
+          "Documents",
+          "Downloads",
+          "iCloud Drive"
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Desktop",
+         "kind": "menuitem"
+        }
+       ],
+       "effects": [
+        {
+         "op": "close_menu"
+        },
+        {
+         "op": "value",
+         "name": "Where:",
+         "value": "Desktop"
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Save",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "remove",
+         "names": [
+          "Delete",
+          "Cancel",
+          "Save",
+          "tag editor",
+          "Where:",
+          "show more options"
+         ]
+        },
+        {
+         "op": "drop_window",
+         "title": "Save"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "expanded panel sidebar",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "show more options",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "add",
+         "under": "Where:",
+         "controls": [
+          {
+           "kind": "row",
+           "name": "Desktop",
+           "rect": [
+            240,
+            300,
+            90,
+            20
+           ]
+          },
+          {
+           "kind": "row",
+           "name": "Documents",
+           "rect": [
+            240,
+            322,
+            90,
+            20
+           ]
+          },
+          {
+           "kind": "row",
+           "name": "Downloads",
+           "rect": [
+            240,
+            344,
+            90,
+            20
+           ]
+          },
+          {
+           "kind": "row",
+           "name": "Applications",
+           "rect": [
+            240,
+            366,
+            90,
+            20
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Desktop",
+         "kind": "row"
+        }
+       ],
+       "effects": [
+        {
+         "op": "value",
+         "name": "Where:",
+         "value": "Desktop"
+        }
+       ]
+      },
+      {
+       "expect": [
+        {
+         "name": "Save",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "remove",
+         "names": [
+          "Delete",
+          "Cancel",
+          "Save",
+          "tag editor",
+          "Where:",
+          "show more options"
+         ]
+        },
+        {
+         "op": "drop_window",
+         "title": "Save"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dl-discard",
+   "fixture": "dialog",
+   "words": "how do I close it and throw away my changes",
+   "final": [
+    {
+     "name": "Delete",
+     "absent": true
+    }
+   ],
+   "routes": [
+    {
+     "name": "main",
+     "steps": [
+      {
+       "expect": [
+        {
+         "name": "Delete",
+         "kind": "button"
+        }
+       ],
+       "effects": [
+        {
+         "op": "remove",
+         "names": [
+          "Delete",
+          "Cancel",
+          "Save",
+          "tag editor",
+          "Where:",
+          "show more options"
+         ]
+        },
+        {
+         "op": "drop_window",
+         "title": "Save"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

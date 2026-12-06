@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "gemini:gemini-flash-lite-latest"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Switch to Dark Mode\")\nplan([\"Click the Dark button\", \"Check the screen appearance\"])\nstep(1, 2)\nsay(\"Click the Dark button at the top right of the Appearance window.\")\nsay(\"This immediately switches your whole Mac interface to dark colors.\")\ntarget(#@0, \"Dark\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Dark",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Dark Mode Enabled\")\nsay(\"You are all set in dark mode.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

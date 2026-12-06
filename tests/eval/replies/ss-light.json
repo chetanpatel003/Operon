@@ -1,0 +1,19 @@
+{
+ "source": "reference",
+ "calls": [
+  {
+   "text": "plan([\"Click Light\"])\nstep(1, 1)\nsay(\"Click Light.\")\ntarget(#@0, \"Light\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Light",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"All done.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

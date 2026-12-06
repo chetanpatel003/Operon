@@ -1,0 +1,29 @@
+{
+ "source": "reference",
+ "calls": [
+  {
+   "text": "plan([\"Click icon view\", \"Click as List\"])\nstep(1, 2)\nsay(\"Click icon view.\")\ntarget(#@0, \"icon view\")",
+   "refs": [
+    {
+     "kind": "combobox",
+     "name": "icon view",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Click as List.\")\ntarget(#@0, \"as List\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "as List",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"All done.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

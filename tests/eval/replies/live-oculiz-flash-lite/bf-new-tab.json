@@ -1,0 +1,38 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Open a new tab\")\nplan([\"Click the plus button in the toolbar\", \"Or press Command T\"])\nstep(1, 2)\nsay(\"Click the plus button in the toolbar to open a new tab.\")\nsay(\"This creates a clean page ready for a new website.\")\ntarget(#@0, \"New Tab\")\n",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "New Tab",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Open New Tab\")\nstep(2, 2)\nsay(\"Press Command and T on your keyboard to open a new tab quickly.\")\nsay(\"This shortcut works in almost any browser.\")\ntarget(#@0, \"New Tab\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "New Tab",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Click the plus button in the top right to open your new tab.\")\nsay(\"A new tab is now open.\")\ntarget(#@0, \"New Tab\")\ndone()",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "New Tab",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:llama-4-scout"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Go back to editing\", \"Click Cancel to discard changes\"])\nstep(1, 2)\nsay(\"You can go back to editing without saving by clicking Cancel.\")\ntarget(#@0, \"Cancel\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Cancel",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"You are back editing now.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

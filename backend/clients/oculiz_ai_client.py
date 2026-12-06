@@ -30,10 +30,17 @@ class OculizAIClient(ModelClient):
             raise ModelClientError(self.provider_name, "Sign in to Oculiz to use Oculiz AI.")
         from openai import APIError, AsyncOpenAI, RateLimitError
 
-        client = AsyncOpenAI(api_key=token, base_url=oculiz_account.server_url() + "/ai/v1",
-                             default_headers={"x-oculiz-kind": self.kind})
-        full = ([{"role": "system", "content": system}] if system else []) + messages
         images = normalize_images(image_b64, images_b64)
+        headers = {"x-oculiz-kind": self.kind}
+        if images:
+            from .thinking import screen_level
+
+            level = screen_level()
+            if level:
+                headers["x-oculiz-screen-thinking"] = level  # F49: the worker passes it to Gemini, screen turns only
+        client = AsyncOpenAI(api_key=token, base_url=oculiz_account.server_url() + "/ai/v1",
+                             default_headers=headers)
+        full = ([{"role": "system", "content": system}] if system else []) + messages
         if images and full:
             last = full[-1]
             full = [*full[:-1], {**last, "content": [
