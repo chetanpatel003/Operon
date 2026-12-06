@@ -61,7 +61,10 @@ def _in(body: Where, clicked: dict | None = None):
 
 
 def _out(ev: dict) -> dict:
-    """An event in the overlay's own coordinates (W1)."""
+    """An event in the overlay's own coordinates (W1); in v1, with no model names (F74)."""
+    from .. import edition
+
+    ev = edition.card_event(ev)
     try:
         return platform.get().to_overlay(ev)
     except Exception:

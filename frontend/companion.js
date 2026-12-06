@@ -1764,7 +1764,19 @@
     return tool && OWN_LOGO[tool] ? logoHtml(OWN_LOGO[tool]) : logoHtml("");
   }
   let labelSeq = 0;
+  // F74: a v1 build (Oculiz AI only) shows no model picker and no model names on the card:
+  // the label is "Oculiz AI". v1 until /api/edition says this build has own keys.
+  let v1Build = true;
+  function applyEdition() {
+    document.querySelectorAll('[data-bact="model"], [data-pact="model"]').forEach((b) => b.classList.toggle("hidden", v1Build));
+    if (v1Build) { hideModelMenu(); document.querySelectorAll(".mname").forEach((el) => { el.textContent = "Oculiz AI"; }); }
+  }
+  async function loadEdition() {
+    try { v1Build = !(await (await fetch("/api/edition")).json()).own_keys; } catch (e) { v1Build = true; }
+    applyEdition();
+  }
   async function setModelLabel(text, tool, model) {
+    if (v1Build) { text = "Oculiz AI"; tool = ""; model = ""; }
     const seq = ++labelSeq;
     document.querySelectorAll(".mname").forEach((el) => { el.textContent = text; });
     const logo = await logoFor(tool, model);
@@ -1791,6 +1803,7 @@
     updateRegions();
   }
   async function toggleModelMenu(anchor) {
+    if (v1Build) return; // F74: no model picker in v1
     if (!els.modelMenu.classList.contains("hidden")) { hideModelMenu(); return; }
     let data;
     try { data = await (await fetch("/api/companion/models?mode=" + currentMode())).json(); } catch (e) { return; }
@@ -2251,6 +2264,7 @@
     } catch (e) { /* backend restarting */ }
   }
   loadConfig();
+  loadEdition();
   refreshModelLabel();
   setInterval(loadConfig, 60000);
   // Settings changed in the app: apply right away (cursor style, orb, hover/click, position).

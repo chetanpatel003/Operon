@@ -1147,8 +1147,11 @@ class Output:
             emit({"type": "wait_user", **cmd.args})
             tr.step("wait_for_user", cmd.args, "waiting")
         elif cmd.cmd == "next":
-            if not self.got_target:
-                emit({"type": "next", **cmd.args})
+            from .. import edition
+
+            items = edition.followups(cmd.args.get("items"))  # F74: no routing or model choices in v1
+            if not self.got_target and items:
+                emit({"type": "next", **cmd.args, "items": items})
             tr.step("next", cmd.args, "ignored:after_target" if self.got_target else "shown")
         elif cmd.cmd == "done":
             finished = st.guide
