@@ -18,6 +18,8 @@ time each one is asked for, then never read from the old place again.
 from __future__ import annotations
 
 import json
+import logging
+import os
 import sys
 import threading
 
@@ -111,8 +113,51 @@ class VaultKeyring(keyring.backend.KeyringBackend):
             self._save()
 
 
+class MemoryKeyring(keyring.backend.KeyringBackend):
+    """Secrets in memory only, gone when the process ends (test servers)."""
+
+    priority = 1
+
+    def __init__(self):
+        super().__init__()
+        self._data: dict[str, str] = {}
+
+    def get_password(self, service: str, username: str) -> str | None:
+        return self._data.get(_key(service, username))
+
+    def set_password(self, service: str, username: str, password: str) -> None:
+        self._data[_key(service, username)] = password
+
+    def delete_password(self, service: str, username: str) -> None:
+        if self._data.pop(_key(service, username), None) is None:
+            raise keyring.errors.PasswordDeleteError("not found")
+
+
+TEST_SWITCH = "OCULIZ_TEST_NO_KEYCHAIN"
+
+
+def _test_no_keychain() -> bool:
+    """OCULIZ_TEST_NO_KEYCHAIN=1 (a test server, e.g. the release smoke check)
+    keeps every secret in memory, never touching the OS keychain, but only
+    together with OCULIZ_FAKE_BRAIN=1. Set alone it is ignored, with a
+    warning: a real backend always uses the keychain."""
+    if os.environ.get(TEST_SWITCH) != "1":
+        return False
+    if os.environ.get("OCULIZ_FAKE_BRAIN") == "1":
+        return True
+    logging.getLogger("oculiz.keychain").warning(
+        "%s is set without OCULIZ_FAKE_BRAIN=1: ignored, using the keychain", TEST_SWITCH)
+    return False
+
+
 def install() -> None:
-    """Wrap the system keyring in the vault. macOS only, idempotent."""
+    """Wrap the system keyring in the vault. macOS only, idempotent.
+    A test server with OCULIZ_TEST_NO_KEYCHAIN=1 and the fake brain gets an
+    in-memory store instead, on every OS."""
+    if _test_no_keychain():
+        if not isinstance(keyring.get_keyring(), MemoryKeyring):
+            keyring.set_keyring(MemoryKeyring())
+        return
     if sys.platform != "darwin":
         return
     current = keyring.get_keyring()

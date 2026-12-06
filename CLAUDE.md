@@ -80,6 +80,13 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
   `tests/conftest.py`).
 - Desktop app: `./build_mac.sh` (macOS `.app`/`.dmg` via `cargo tauri build`),
   `build_exe.ps1` (Windows installer).
+  The app bundles `src-tauri/backend-bin/`, which only
+  `Oculiz_MacOS/build_mac.sh` (the release and CI script) fills.
+  Bundled-backend smoke check: run `backend-bin/oculiz-backend` with
+  `OCULIZ_PORT=<free port>`, a temp `OCULIZ_DATA_DIR`, a token,
+  `OCULIZ_FAKE_BRAIN=1` and `OCULIZ_TEST_NO_KEYCHAIN=1` (secrets in memory,
+  no keychain prompt; ignored with a warning without the fake brain, and
+  never set by a release path: `tests/test_keychain_test_switch.py`).
 - Rust check only: `cd src-tauri && cargo check`.
 - Worker: `cd worker && npm run dev` (wrangler dev) / `npm run deploy`.
 

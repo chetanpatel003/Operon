@@ -16,8 +16,12 @@ if __name__ == "__main__":
     # "address already in use".
     multiprocessing.freeze_support()
 
+    import os
+
     import uvicorn
 
     from backend.main import app
 
-    uvicorn.run(app, host="127.0.0.1", port=7842, log_level="info")
+    # OCULIZ_PORT: a test server on another port (security.py allows that host too).
+    port = int(os.environ.get("OCULIZ_PORT", "").strip() or 7842)
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")

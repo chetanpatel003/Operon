@@ -75,7 +75,9 @@ from .companion.routes import router as companion_routes
 # pointing) — must happen before anything touches GDI.
 companion_displays.enable_dpi_awareness()
 
-app = FastAPI(title="Oculiz Router")
+from .version import VERSION  # noqa: E402
+
+app = FastAPI(title="Oculiz Router", version=VERSION)
 app.include_router(companion_routes)
 app.include_router(dictation_routes)
 app.include_router(agent_routes)
