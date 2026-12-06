@@ -324,7 +324,7 @@ def test_a_files_turn_reads_then_changes(root, monkeypatch, said):
     assert said[-1] == "Done: 4 changes."
     rec = t.done()
     assert rec["profile"] == "files" and rec["path"] == "files"
-    assert [s["cmd"] for s in rec["steps"] if s["cmd"] != "say"] == ["list", "plan", "make_folder", "move", "move", "trash"]
+    assert [s["cmd"] for s in rec["steps"] if s["cmd"] != "say"] == ["list", "list", "plan", "make_folder", "move", "move", "trash"]  # look first, then the model's
     assert len(t.files_journal) == 4
 
 
