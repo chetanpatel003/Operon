@@ -960,6 +960,32 @@ els.starterChips.addEventListener("click", (e) => {
 
 /* ---------------- Capabilities / status ---------------- */
 
+async function loadPolicies() {
+  const box = document.getElementById("cmpPolicies");
+  if (!box) return;
+  let d;
+  try { d = await (await fetch("/api/companion/profiles")).json(); } catch (e) { return; }
+  box.textContent = "";
+  const h = document.createElement("h4");
+  h.textContent = "What each part of the companion sends";
+  box.appendChild(h);
+  for (const p of d.profiles || []) {
+    const row = document.createElement("p");
+    row.className = "muted";
+    const b = document.createElement("b");
+    b.textContent = p.label + ": ";
+    row.appendChild(b);
+    row.appendChild(document.createTextNode((p.sends || []).join("; ") + "."));
+    box.appendChild(row);
+  }
+  const f = document.createElement("p");
+  f.className = "muted";
+  f.textContent = (d.files_folders || []).length
+    ? "Folders Files may always work in: " + d.files_folders.join(", ") + "."
+    : "Files asks before working in any folder; none is allowed yet.";
+  box.appendChild(f);
+}
+
 // F51: v1 builds offer Oculiz AI only: no "Connect AI" (own keys) in Settings.
 let ownKeys = false;
 async function loadEdition() {
@@ -2245,6 +2271,9 @@ function renderSettings() {
   if (!keyMeta.loaded) {
     loadKeyMetadata().then(() => { keyMeta.loaded = true; renderSettings(); });
   }
+
+  // Phase 7: what each companion profile sends (Files: names, sizes, dates; text only when needed).
+  loadPolicies();
 
   // Connect AI: the searchable provider picker, model choice, key check and
   // connected list live in connect.js.

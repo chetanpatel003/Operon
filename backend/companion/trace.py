@@ -52,7 +52,12 @@ PROFILE_OF = {
     "teach": "none",
     "shortcut:open_site": "none",
     "shortcut:undo": "none",
+    "files": "files",           # phase 7
 }
+
+# Phase 7: Files commands; their arguments (paths, names, text) are never traced.
+FILE_CMDS = frozenset({"list", "stat", "search", "read_text", "move", "rename", "copy_file", "make_folder",
+                       "trash", "write_text", "empty_trash"})
 
 # Script-command arguments that are free text: only their length is kept.
 _TEXT_ARGS = {"text", "label", "title", "task", "question", "reason", "value", "note"}
@@ -67,6 +72,8 @@ def redact_args(cmd: str, args: dict) -> dict:
     """A script command's arguments with no text in them: numbers, flags and
     control references stay; text becomes its length; a URL becomes its host."""
     out: dict = {}
+    if cmd in FILE_CMDS:
+        return out  # phase 7: a Files step keeps counts and kinds only (its "files" entry), never a name or path
     for k, v in (args or {}).items():
         if k == "b64":
             continue

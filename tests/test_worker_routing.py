@@ -129,6 +129,11 @@ def test_query_goes_workers_ai_llama_then_gemini(tmp_path):
     assert r["answered"] == LITE
 
 
+def test_files_turns_route_like_query(tmp_path):
+    r = run(tmp_path, kind="files")
+    assert r["plan"] == ["cf:@cf/meta/llama-3.3-70b-instruct-fp8-fast", LITE]
+
+
 # -- job ----------------------------------------------------------------------------------------
 def test_jobs_use_tool_capable_models_only(tmp_path):
     r = run(tmp_path, kind="job")
@@ -164,6 +169,6 @@ def test_main_chat_text_keeps_its_old_line_up(tmp_path):
 def test_the_app_names_its_turns_for_the_worker():
     from backend.companion import brain
 
-    assert brain.TURN_KINDS == ("guide", "look", "query")
+    assert brain.TURN_KINDS == ("guide", "look", "query", "files")
     loop = (ROOT / "backend" / "companion" / "loop.py").read_text(encoding="utf-8")
     assert "kind=_profile_name(tr)" in loop

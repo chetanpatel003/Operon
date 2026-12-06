@@ -194,7 +194,7 @@ class NoScreenModel(NoModel):
 # 24 GiB VRAM (docs.ollama.com/context-length), too small for a turn.
 LOCAL_ONLY = ("ollama",)
 # What Oculiz AI's server routes on (worker aiChat, F46/F47): the turn's profile.
-TURN_KINDS = ("guide", "look", "query")
+TURN_KINDS = ("guide", "look", "query", "files")
 OLLAMA_QUERY_NUM_CTX = 8192
 SCREEN_NEEDS_A_REAL_AI = ("Screen questions need Oculiz AI or your own AI key. Ollama on this computer answers "
                           "questions that don't need the screen. You can connect one in Oculiz, under Settings, "

@@ -12,7 +12,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-ACTION_CMDS = frozenset({"click", "set_value", "copy", "open_url", "handoff", "key", "type"})
+ACTION_CMDS = frozenset({"click", "set_value", "copy", "open_url", "handoff", "key", "type",
+                         # phase 7: Files changes (empty_trash is the irreversible one; any other made
+                         # irreversible, e.g. an overwrite with no backup, is covered too)
+                         "move", "rename", "copy_file", "make_folder", "trash", "write_text", "empty_trash"})
 NOT_RAN = ("asked:", "refused", "not_attempted", "unsupported", "declined")
 
 

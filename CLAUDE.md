@@ -278,6 +278,18 @@ credential folders, Oculiz's data folder) and unapprovable folders (disk
 roots, the whole home, ~/Library, AppData, system folders) are refused.
 Tests and smoke checks use temp folder trees only.
 
+The Files profile (`profiles.FILES`: light model, no screen) answers in
+`files_script` commands; `files_loop.py` runs them through `act()` and the
+gate; only `platform/files.py` touches files. Tiers: list, stat, search,
+read_text read-only; move, rename, copy, make_folder, trash (to
+`<data dir>/Trash/<task id>/`, original path kept), write_text (old version
+kept) reversible; empty_trash, and an overwrite too big to back up,
+irreversible (always asks). Each operation checks its paths again right
+before it runs (a symlink swapped in after planning is refused); list and
+search give at most 500 entries plus counts by kind; file text only when
+read, at most 4,000 characters, fenced as data (source=file). The trace
+keeps counts and kinds, never names or contents.
+
 ### Guide eval (phase 6)
 
 `tests/guide_eval.py` runs 30 Guide tasks (`tests/eval/tasks.json`) on the

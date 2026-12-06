@@ -309,7 +309,7 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
   }
   if (image && kind === "guide") return first([...gem(geminiScreen), ...orZdr(orScreen)]);
   if (image) return first([...gem(geminiScreen), ...orZdr(orScreen), ...cf(env.AI_MODELS_CF_VISION || env.AI_MODELS_CF)]);
-  if (SCREEN_KINDS.includes(kind) || kind === "query") {
+  if (SCREEN_KINDS.includes(kind) || kind === "query" || kind === "files") {  // files: names, sizes, dates
     return first([...cf(env.AI_MODELS_CF_QUERY || "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
       ...gem(env.AI_MODELS_GEMINI_TEXT || "gemini-flash-lite-latest")]);
   }
@@ -417,7 +417,7 @@ async function aiChat(request, env) {
  * retryable statuses move on). Nothing left: 503 busy, or daily_limit when
  * every try was a used-up allowance. */
 async function runPlan(env, plan, body, { kind, image, thinking = "" }) {
-  const routed = image || SCREEN_KINDS.includes(kind) || kind === "query" || kind === "job";
+  const routed = image || SCREEN_KINDS.includes(kind) || kind === "query" || kind === "files" || kind === "job";
   let last = "";
   const tried = [];
   for (const { model, via, paid, zdr } of plan) {
@@ -720,7 +720,7 @@ const PLAN_CREDITS = {
   pro: { period: "month", key: "PRO_MONTHLY_CREDITS", dflt: 2000, capKey: "PRO_DAILY_CAP", capDflt: 300 },
   max: { period: "month", key: "MAX_MONTHLY_CREDITS", dflt: 7000, capKey: "MAX_DAILY_CAP", capDflt: 800 },
 };
-const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, job: 1, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
+const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, files: 1, job: 1, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
 
 function planOf(acct) {
   return PLAN_CREDITS[acct.plan] ? acct.plan : "free";

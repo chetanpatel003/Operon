@@ -846,3 +846,26 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
   Always (`files_approved_folders` in settings), Don't allow.
   `denied_line()` is the plain message for a macOS privacy refusal.
 
+- `backend/companion/platform/files.py` (step b): the only module that
+  lists, reads or changes files. Every operation calls `folders.check`
+  again right before it runs (`_guard`), on the source and the
+  destination, so a symlink swapped in after planning is refused; reads
+  and writes open with `O_NOFOLLOW`. `list_dir` and `search` return at
+  most `LIST_MAX` (500) entries plus counts by kind (`summary_line`);
+  `read_text` at most `READ_MAX` (4,000) characters. Nothing overwrites
+  (`free_name`: " (2)"). `trash` moves to `<data dir>/Trash/<task
+  id>/<original path>`; `write_text` keeps the old version there first.
+  Each change returns a journal record (undo, step e).
+- `backend/companion/files_script.py`: the Files line protocol, parsed with
+  `ast` (literal arguments only).
+- `backend/companion/files_loop.py`: the Files run (`run_loop` hands over
+  when the profile is `files`): the folder card, up to `ROUNDS` (4) model
+  calls with `kind=files` and no image, read results fenced as data
+  (source=file), then each change through `act()`.
+- `profiles.FILES` (light model, no screen, its data policy); `act.TOOLS`
+  rows for the Files tools (`FILE_READS`, `FILE_CHANGES`; empty_trash
+  irreversible, an overwrite too big to back up irreversible);
+  `act._files` runs them and traces counts and kinds only (`files`;
+  `trace.FILE_CMDS` drop every argument). `gate.FILE_SCOPE` maps each
+  change to its scope action (move, rename, copy, trash, write, delete);
+  `GET /api/companion/profiles` feeds Settings → Companion's data policy.

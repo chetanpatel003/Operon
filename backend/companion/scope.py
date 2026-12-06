@@ -37,7 +37,8 @@ from urllib.parse import unquote, urlsplit
 from .tasks import Scope, ScopeRule
 
 # The kinds of action a scope can allow.
-ACTIONS = ("open", "copy", "click", "type", "send", "move", "delete", "pay", "submit", "handoff")
+ACTIONS = ("open", "copy", "click", "type", "send", "move", "rename", "trash", "write", "delete", "pay", "submit",
+           "handoff")
 MAX_RULES = 6
 ON_MAX = 120
 MAX_TOKENS = 160
@@ -314,10 +315,15 @@ def covers(scope: Scope, action: str, target: str, app: str = "") -> bool:
             want = recipient_of(on)
             if want and want == (target or "").strip().lower():
                 return True
-        elif action in ("move", "delete"):
+        elif action in ("move", "delete", "rename", "trash", "write"):
             if within(target, folder_of(on)):
                 return True
-        elif action in ("copy", "handoff"):
+        elif action == "copy":
+            # A file copy (phase 7) needs a "files in" rule around its paths; the clipboard's copy has no target.
+            folder = folder_of(on)
+            if (folder and within(target, folder)) or (not folder and not target):
+                return True
+        elif action == "handoff":
             return True
         else:  # click, type, submit: in an app
             where = (on or app or "").strip().lower()
