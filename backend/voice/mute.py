@@ -3,7 +3,7 @@ lines, the main window's voice, the natural voice) for headless runs and
 smoke checks. The lines still happen: their start and end events, captions
 and traces are the same, only no sound plays.
 
-Guarded like OCULIZ_TEST_NO_KEYCHAIN: it works only together with
+Guarded like the keychain test switch (keychain_vault.TEST_SWITCH): it works only together with
 OCULIZ_FAKE_BRAIN=1. Set alone it is ignored, with a warning: a real
 backend always speaks. No release path sets it
 (tests/test_mute_test_switch.py)."""
