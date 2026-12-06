@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -389,7 +390,9 @@ def test_the_fake_brain_answers_a_files_turn(root):
     async def answer(msg):
         return "".join([c async for c in brain._fake_stream([{"role": "user", "content": msg}])])
 
-    make_tree(root, {'odd "name".png': "x", "a.pdf": "y", "setup.dmg": "z", "Sub": None})
+    # A double quote can't be in a Windows file name: an apostrophe is the odd character there.
+    odd = "odd 'name'.png" if sys.platform == "win32" else 'odd "name".png'
+    make_tree(root, {odd: "x", "a.pdf": "y", "setup.dmg": "z", "Sub": None})
     out = F.list_dir(str(root), "")
     lines = files_loop.data_lines("list", {"folder": str(root)}, act.Result("ok", {"data": out}), str(root))
     first = files_loop.build_user("tidy this folder", str(root), [files_loop.fence(lines)], 1, 8000, 3)

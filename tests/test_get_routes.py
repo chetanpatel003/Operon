@@ -148,7 +148,13 @@ def quiet(monkeypatch):
             raise OSError("no programs in this test")
         monkeypatch.setattr(subprocess, name, fake)
 
-    def no_net(self, *a, **k):
+    real_connect = socket.socket.connect
+
+    def no_net(self, address, *a, **k):
+        # Windows' asyncio builds its own self-pipe with a loopback socketpair (a connect to 127.0.0.1):
+        # that is the event loop, not the network, so only loopback is let through.
+        if isinstance(address, tuple) and address and address[0] in ("127.0.0.1", "::1"):
+            return real_connect(self, address, *a, **k)
         raise OSError("no network in this test")
     monkeypatch.setattr(socket.socket, "connect", no_net)
     prev = platform.install(NoPlatform())

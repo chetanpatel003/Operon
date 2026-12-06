@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
 
 import files_eval as fe
+
+HOMEVAR = "USERPROFILE" if sys.platform == "win32" else "HOME"  # the variable Path.home() reads
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +66,7 @@ def test_a_wrong_reply_fails_its_task(monkeypatch):
 
 
 def test_the_real_home_is_never_used(runs):
-    assert os.environ.get("HOME") and "oculiz-files-eval" not in os.environ["HOME"]  # restored after the run
+    assert os.environ.get(HOMEVAR) and "oculiz-files-eval" not in os.environ[HOMEVAR]  # restored after the run
 
 
 def test_a_live_run_reads_the_sign_in_before_home_moves(monkeypatch, tmp_path):
@@ -74,10 +77,10 @@ def test_a_live_run_reads_the_sign_in_before_home_moves(monkeypatch, tmp_path):
     from backend.companion import brain
 
     installed = []
-    monkeypatch.setattr(keychain_vault, "install", lambda: installed.append(os.environ["HOME"]))
-    real_home = os.environ["HOME"]
+    monkeypatch.setattr(keychain_vault, "install", lambda: installed.append(os.environ[HOMEVAR]))
+    real_home = os.environ[HOMEVAR]
     monkeypatch.setattr(oculiz_account, "get_token",
-                        lambda: "signed-in" if os.environ["HOME"] == real_home else None)
+                        lambda: "signed-in" if os.environ[HOMEVAR] == real_home else None)
     monkeypatch.setattr(oculiz_account, "signed_in", lambda: bool(oculiz_account.get_token()))
     task = next(t for t in fe.load()["tasks"] if t["id"] == "find_last_weeks_pdf")
     seen = []

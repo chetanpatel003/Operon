@@ -231,7 +231,7 @@ def test_the_client_talks_to_a_named_pipe():
     import _winapi
 
     name = rf"\\.\pipe\oculiz-test-{os.getpid()}"
-    h = _winapi.CreateNamedPipe(name, _winapi.PIPE_ACCESS_DUPLEX, _winapi.PIPE_TYPE_BYTE | _winapi.PIPE_WAIT,
+    h = _winapi.CreateNamedPipe(name, _winapi.PIPE_ACCESS_DUPLEX, getattr(_winapi, "PIPE_TYPE_BYTE", 0) | _winapi.PIPE_WAIT,
                                 1, 4096, 4096, 0, _winapi.NULL)
     clicks = []
 

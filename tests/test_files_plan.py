@@ -56,7 +56,7 @@ def test_a_30_file_tidy_shows_one_card_and_confirm_runs_30_moves(tmp_path, monke
     assert len(cards.shown) == 1
     card = t.of("confirm")[0]
     assert card["kind"] == "plan" and card["summary"] == "30 changes in Downloads"
-    assert card["lines"] == ["20 images → Downloads/Images", "10 PDFs → Downloads/Documents"]
+    assert [x.replace("\\", "/") for x in card["lines"]] == ["20 images → Downloads/Images", "10 PDFs → Downloads/Documents"]  # native separators on Windows
     assert card["note"] == ""
     moves = t.steps("move")
     assert len(moves) == 30 and all(s["result"] == "ok" and s["tier"] == "reversible" for s in moves)
@@ -164,7 +164,7 @@ def test_the_card_text_is_written_by_code_one_line_each(tmp_path):
     acts = [act.Action("move", {"src": str(root / f"a{i}.png"), "dst": str(root / "<b>Odd</b>\n\tName")})
             for i in range(4)]
     lines = files_loop.plan_lines(acts, str(root))
-    assert lines == ["4 images → Downloads/<b>Odd</b> Name"]
+    assert [x.replace("\\", "/") for x in lines] == ["4 images → Downloads/<b>Odd</b> Name"]  # native separators on Windows
     long = [act.Action("move", {"src": str(root / "a.png"), "dst": str(root / ("x" * 200))})]
     assert len(files_loop.plan_lines(long, str(root))[0]) < 80
 
@@ -198,7 +198,7 @@ def test_the_card_shows_the_lines_as_text(tmp_path):
     ev = {"id": "p1", "kind": "plan", "summary": "30 changes in Downloads",
           "lines": ["20 images → Downloads/Images", "<img src=x onerror=alert(1)> → Downloads/x"], "note": ""}
     out = subprocess.run(["node", str(h), str(ROOT / "frontend" / "confirm-card.js"), json.dumps(ev)],
-                         capture_output=True, text=True, timeout=30)
+                         capture_output=True, text=True, timeout=30, encoding="utf-8")  # not the Windows ANSI page
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
     assert got["lines"] == ev["lines"]  # as text: the HTML is shown, never run

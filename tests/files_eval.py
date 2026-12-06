@@ -184,7 +184,7 @@ class Sim:
             return await real_show(*a, **kw)
 
         mp.setattr(files_loop, "show_plan", show_plan)
-        replies = [r.replace("{home}", str(self.home)) for r in task["reference"]]
+        replies = [r.replace("{home}", self.home.as_posix()) for r in task["reference"]]  # bash scripts: "/" paths
         if mode == "replay":
             async def resolve(choice="auto"):
                 return "scripted", "files-reference"

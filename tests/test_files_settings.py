@@ -129,7 +129,7 @@ def test_wallpaper_in_an_allowed_folder_and_the_current_space_note(tmp_path, mon
     recipes.install(fake)
     pics = make_tree(tmp_path / "Pictures", {"beach.jpg": "x", "notes.txt": "n"})
     approve(pics)
-    script_model(monkeypatch, [B(f"oculiz setting wallpaper {pics}/beach.jpg")])
+    script_model(monkeypatch, [B(f"oculiz setting wallpaper {pics.as_posix()}/beach.jpg")])  # a bash script: "/" paths
     run_files(settings_turn("change my wallpaper"))
     assert fake.values["wallpaper"] == str(pics / "beach.jpg")
     assert said[-1] == "Wallpaper changed on the current Space only."
