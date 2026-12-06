@@ -23,7 +23,7 @@ mod companion;
 mod companion;
 
 mod shell_socket;
-mod nav_guard; // F75: dedicated windows show only their own page
+mod nav_guard; // F75: each window shows only its own page
 mod capabilities_check; // T7: tests only
 
 use std::io::Write;
@@ -1085,6 +1085,7 @@ fn main() {
             let start_hidden = std::env::args().any(|a| a == "--background");
             let dark = starts_dark();
             let main_window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(main_url.parse().unwrap()))
+                .on_navigation(nav_guard::handler("main".into()))
                 .initialization_script(&token_script())
                 .title("Oculiz")
                 .inner_size(NORMAL_SIZE.0, NORMAL_SIZE.1)

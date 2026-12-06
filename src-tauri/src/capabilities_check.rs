@@ -145,9 +145,10 @@ mod tests {
                 "quickpanel" => ("quickpanel", "http://127.0.0.1:7842/quickpanel.html?_=1"),
                 "companion" => ("companion-0", "http://127.0.0.1:7842/companion.html?i=0&_=1"),
                 _ => {
-                    // main: "/{index.html}?" also matches Windows' bare origin (path "/").
+                    // main: "/{index.html}?" also matches Windows' bare origin (path "/"),
+                    // which is why main has the guard too.
                     assert!(matches(&urls, "http://127.0.0.1:7842"), "main vs origin");
-                    continue;
+                    ("main", "http://127.0.0.1:7842/?_=1")
                 }
             };
             assert!(crate::nav_guard::allowed(label, &page.parse().unwrap(), b), "{label} guard refused its page");
