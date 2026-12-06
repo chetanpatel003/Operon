@@ -114,7 +114,24 @@ F = "/Users/demo/Downloads"
 def test_scope_from_the_words(text, acts):
     rules = scope.files_rules(text, F)
     assert [r.action for r in rules] == acts
-    assert all(r.on == f"files in {F}" for r in rules)
+    assert all(r.on.split(" | ")[0] == f"files in {F}" for r in rules)
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("tidy my Downloads", ""),                                  # no kind named: as before F68
+    ("tidy my Pictures folder", ""),                            # a folder's name isn't a kind
+    ("organise the files in ~/Downloads/Projects/2026", ""),
+    ("delete the installers", "kind: installer"),
+    ("rename these screenshots by date", "kind: screenshot"),
+    ("trash the files older than 30 days", "older: 30"),
+    ("move IMG_*.jpg into a folder", "kind: photo; name: IMG_*.jpg"),
+    ("delete the PDFs and screenshots here", "kind: PDF,screenshot"),
+])
+def test_the_scope_records_the_kind_of_file_the_words_name(text, kind):
+    """F68: every change rule carries it; making a folder never does."""
+    rules = scope.files_rules(text, F)
+    for r in rules:
+        assert r.on == f"files in {F}" + (f" | {kind}" if kind and r.action != "make" else "")
 
 
 def test_no_folder_no_scope():
@@ -181,7 +198,7 @@ def test_a_session_turn_runs_files_in_finders_front_folder(tmp_path, monkeypatch
     assert all(c["image"] is None for c in r.calls)
     task = session.STATE.tasks.active
     assert task is not None and task.lead == "files"
-    assert [(x.action, x.on) for x in task.scope.rules] == [("rename", f"files in {root}")]
+    assert [(x.action, x.on) for x in task.scope.rules] == [("rename", f"files in {root} | kind: screenshot")]
 
 
 def test_no_folder_found_asks_which(tmp_path, monkeypatch):

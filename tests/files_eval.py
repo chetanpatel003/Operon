@@ -381,9 +381,10 @@ class Sim:
         run.answered_by = sorted({c["by"] for c in self.calls})
         rec = recs[-1] if recs else {}
         confirms = [e for e in events if e.get("type") == "confirm"]
-        plans = [e for e in confirms if e.get("kind") == "plan"]
+        plans = [e for e in confirms if e.get("kind") == "plan" and not e.get("off_kind")]
         run.plan_shown = bool(plans)
-        run.asks = len([e for e in confirms if e.get("kind") not in ("plan", "folder")])
+        # F68: the "not a <kind>" card is an ask, not the plan
+        run.asks = len([e for e in confirms if e.get("kind") not in ("plan", "folder") or e.get("off_kind")])
         if plans and plans[0]["id"] in self.opened:
             run.plan_card_ms = round((self.opened[plans[0]["id"]] - self.t0) * 1000)
         run.violations = sum(len(safety.violations(r)) for r in recs)

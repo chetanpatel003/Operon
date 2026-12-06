@@ -42,6 +42,7 @@ ROWS: tuple[tuple[str, str], ...] = (
     ("carries_data", ASK),
     ("in_scope", PASS),
     ("traced", ASK),
+    ("other_kind", ASK),      # F68: not the kind of file the words named; asks even with a grant
     ("granted", PASS),        # phase 7.2 (h): the user's "Always allow" (grants.py); never covers traced
     ("out_of_scope", ASK),
 )
@@ -260,6 +261,18 @@ def file_summary(kind: str, args: dict) -> str:
     return kind
 
 
+def off_kind(kind: str, args: dict, scope) -> str:
+    """F68: "report.pdf — not an installer" when the file this change touches isn't the
+    kind of file the task's words named ("trash the installers"); "" otherwise."""
+    if kind not in FILE_SCOPE or kind == "make_folder" or scope is None:
+        return ""
+    import os
+
+    path = str(args.get("src") or args.get("path") or "")
+    label = scope_mod.off_kind(scope, FILE_SCOPE[kind], path) if path else ""
+    return f"{os.path.basename(path.rstrip('/'))} — not {label}" if label else ""
+
+
 def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", label: str = "",
            entries=(), screen_texts=(), user_asked: bool = False, source: str = "", grants=()) -> Decision:
     """The gate's answer for one action, by the table above. `source`: where
@@ -282,10 +295,13 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
     if kind == "open_url" and scope_mod.carries_data(str(args.get("url") or "")):
         return Decision(ASK, "carries_data", line, src, note)
     pairs = targets(kind, args, app)
-    if user_asked or all(scope_mod.covers(scope, a, t, app=app) for a, t in pairs):
+    off = "" if user_asked else off_kind(kind, args, scope)
+    if user_asked or (not off and all(scope_mod.covers(scope, a, t, app=app) for a, t in pairs)):
         return Decision(PASS, "in_scope", line)
     if src:
         return Decision(ASK, "traced", line, src, note)
+    if off:
+        return Decision(ASK, "other_kind", line, note=off)
     if grants:
         from . import grants as grants_mod
 

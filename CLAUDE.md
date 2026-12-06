@@ -254,7 +254,10 @@ acting profile's list is refused; read-only passes; irreversible always
 asks; an open_url carrying more than 100 characters of query asks; in the
 task's scope (or asked for by the user: Do it for me, a skill step, a
 shortcut) passes with an undo; traced to a screen, page or file asks, naming
-the source; a grant ("Always allow", phase 7.2: `grants.py`, from a card's
+the source; a file that isn't the kind the words named ("trash the
+installers": a .pdf) asks, even with a grant, on one card listing only
+those files with "not an installer" beside each (F68, `scope.file_kind`;
+a request naming no kind is unchanged); a grant ("Always allow", phase 7.2: `grants.py`, from a card's
 button only; a Files folder's move, rename, copy, make_folder and trash, at
 most 50 files a request, or one settings recipe) passes with a toast and
 Undo; anything else out of scope asks. The scope (`scope.py`) is built

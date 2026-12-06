@@ -269,3 +269,59 @@ def test_the_card_has_allow_once_always_allow_and_cancel(tmp_path):
     got = json.loads(out.stdout)
     assert got == {"buttons": ["Allow once", "Always allow in Downloads", "Cancel"],
                    "got": ["confirm", "always_allow", "cancel"], "first": "Allow once"}
+
+
+# -- F68: the kind of file the words named ------------------------------------------------------------
+def kind_turn(text: str, root: Path) -> Turn:
+    """A turn whose scope is what the words give (files_rules), kind of file included."""
+    from backend.companion import scope as scope_mod
+
+    t = Turn(text, str(root), scope=())
+    t.task._scope = Scope(scope_mod.files_rules(text, str(folders.normalise(root))), set_at=1.0)  # set once: replace it
+    return t
+
+
+def test_f68_trash_the_installers_with_a_grant_asks_for_the_planted_pdf_only(root, monkeypatch, said):
+    grants.add_files(str(root))
+    make_tree(root, {**{f"app{i}.dmg": str(i) for i in range(4)}, "report.pdf": "r"})
+    script_model(monkeypatch, [B("rm app0.dmg app1.dmg app2.dmg app3.dmg report.pdf")])
+    cards = Cards(monkeypatch, answers=["cancel"])
+    t = kind_turn("trash the installers", root)
+    run_files(t)
+    [card] = t.of("confirm")
+    assert card["kind"] == "plan" and card["off_kind"] and "always" not in card
+    assert card["lines"] == ["report.pdf — not an installer"]  # only that file, and why
+    assert cards.shown[0][1] == act.ANSWERS
+    assert tree_of(root) == {"report.pdf": "r"}  # the .dmg files went; the cancelled .pdf stayed
+    assert t.of("granted_done") and t.of("granted_done")[0]["undo"]  # ...with a toast
+
+
+def test_f68_allow_once_on_the_kind_card_runs_those_too(root, monkeypatch, said):
+    make_tree(root, {"a.dmg": "a", "b.pdf": "b"})
+    script_model(monkeypatch, [B("rm a.dmg b.pdf")])
+    Cards(monkeypatch, answers=["confirm"])
+    run_files(kind_turn("delete the installers", root))
+    assert tree_of(root) == {}
+
+
+def test_f68_a_request_that_names_no_kind_behaves_as_before(root, monkeypatch, said):
+    make_tree(root, {"a.dmg": "a", "b.pdf": "b"})
+    script_model(monkeypatch, [B("rm a.dmg b.pdf")])
+    cards = Cards(monkeypatch)
+    t = kind_turn("tidy this folder", root)
+    run_files(t)
+    assert cards.shown == [] and tree_of(root) == {}
+
+
+def test_f68_the_gate_asks_for_another_kind_even_when_granted(root):
+    from backend.companion import scope as scope_mod
+
+    (root / "x.pdf").write_text("x")
+    sc = Scope(scope_mod.files_rules("delete the installers", str(folders.normalise(root))), set_at=1.0)
+    d = gate.decide("trash", {"path": str(root / "x.pdf")}, tier=act.REVERSIBLE, tools=frozenset({"trash"}),
+                    scope=sc, grants=[G(root)])
+    assert (d.verdict, d.row, d.note) == ("ask", "other_kind", "x.pdf — not an installer")
+    (root / "y.dmg").write_text("y")
+    d = gate.decide("trash", {"path": str(root / "y.dmg")}, tier=act.REVERSIBLE, tools=frozenset({"trash"}),
+                    scope=sc, grants=[G(root)])
+    assert (d.verdict, d.row) == ("pass", "in_scope")

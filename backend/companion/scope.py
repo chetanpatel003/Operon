@@ -137,6 +137,104 @@ _F_WRITE = re.compile(r"\b(?:write|save\s+(?:a|the)\s+(?:list|note|summary)|make
 _F_EMPTY = re.compile(r"\bempty\s+(?:the\s+|oculiz'?s\s+)?(?:trash|bin)\b", re.I)
 
 
+# F68: the kind of file a request names. Each: (kind, the words, what kind_of() may say).
+_F_KINDS = (
+    ("installer", r"installers?|dmgs?|setup\s+files?|\.(?:dmg|pkg|exe|msi)\b", ("installer",)),
+    ("PDF", r"pdfs?|\.pdf\b", ("pdf",)),
+    ("screenshot", r"screen\s*shots?", ("screenshot",)),
+    ("photo", r"photos?|pictures?|images?|pics?|\.(?:jpe?g|png|heic)\b", ("image", "screenshot")),
+    ("invoice", r"invoices?", ()),          # by name: "invoice" in it
+    ("receipt", r"receipts?", ()),
+    ("archive", r"zips?|archives?", ("archive",)),
+    ("video", r"videos?|movies?", ("video",)),
+)
+_F_OLDER = re.compile(r"\bolder\s+than\s+(\d+)\s+(day|week|month|year)s?\b", re.I)
+_F_PATTERN = re.compile(r"(?<![\w/~])([\w.-]*[*?][\w.*?-]*)(?![\w/])")
+_PER = {"day": 1, "week": 7, "month": 30, "year": 365}
+
+
+def file_kind(goal: str) -> str:
+    """The kind of file a Files request names, as "kind: installer,PDF; older: 30; name: IMG_*"
+    ("" when it names none: "tidy this folder"). Folder names and paths in the words don't count."""
+    from . import intent
+
+    g = intent._NAMED.sub(" ", intent._strip_paths(goal or "", " "))
+    kinds = [k for k, words, _ in _F_KINDS if re.search(r"(?<![\w])(?:" + words + r")(?![\w])", g, re.I)]
+    if "photo" in kinds and "screenshot" in kinds:
+        kinds.remove("photo")  # "screenshots" also says images; the narrower one
+    parts = [f"kind: {','.join(kinds)}"] if kinds else []
+    m = _F_OLDER.search(g)
+    if m:
+        parts.append(f"older: {int(m.group(1)) * _PER[m.group(2).lower()]}")
+    pats = [p for p in _F_PATTERN.findall(g) if p.strip("*?")]
+    if pats:
+        parts.append("name: " + ",".join(pats[:3]))
+    return "; ".join(parts)
+
+
+def _kind_spec(on: str) -> dict:
+    m = re.search(r"\|\s*(.+)$", on or "")
+    out: dict = {}
+    for part in (m.group(1).split(";") if m else []):
+        k, _, v = part.partition(":")
+        out[k.strip()] = v.strip()
+    return out
+
+
+def kind_label(on: str) -> str:
+    """The kind in words, for "not a PDF": "an installer or PDF", "older than 30 days"."""
+    spec = _kind_spec(on)
+    bits = []
+    if spec.get("kind"):
+        ks = spec["kind"].split(",")
+        bits.append(("an " if ks[0][0].lower() in "aeiou" else "a ") + " or ".join(ks))
+    if spec.get("name"):
+        bits.append("named " + " or ".join(spec["name"].split(",")))
+    if spec.get("older"):
+        bits.append(f"older than {spec['older']} days")
+    return ", ".join(bits)
+
+
+def fits_kind(on: str, path: str) -> bool:
+    """Does the file at `path` fit the rule's kind of file? (No kind recorded: yes.)"""
+    import fnmatch
+
+    from .platform import files as files_mod
+
+    spec = _kind_spec(on)
+    if not spec:
+        return True
+    name = os.path.basename(path.rstrip("/\\"))
+    low, is_dir = name.lower(), os.path.isdir(path) and not os.path.islink(path)
+    if spec.get("kind"):
+        k = files_mod.kind_of(name, is_dir)
+        ok = False
+        for kind, _w, says in _F_KINDS:
+            if kind in spec["kind"].split(","):
+                ok = ok or (k in says if says else (kind.lower() in low and not is_dir))
+        if not ok:
+            return False
+    if spec.get("name") and not any(fnmatch.fnmatch(low, p.lower()) for p in spec["name"].split(",")):
+        return False
+    if spec.get("older"):
+        age = files_mod.age_days(path)
+        if age is None or age <= float(spec["older"]):
+            return False
+    return True
+
+
+def off_kind(scope: Scope, action: str, path: str) -> str:
+    """F68: the kind this file doesn't fit ("a PDF"), when the task's rule for `action`
+    in the file's folder names a kind of file and the file isn't one; "" otherwise."""
+    for r in scope.rules:
+        if r.action != action or "|" not in r.on:
+            continue
+        folder = folder_of(r.on)
+        if folder and within(path, folder) and not fits_kind(r.on, normalise_path(path)):
+            return kind_label(r.on)
+    return ""
+
+
 def files_rules(goal: str, folder: str) -> tuple[ScopeRule, ...]:
     """What a Files request allows, in its folder: tidy = move, make (a
     folder), rename and trash; otherwise only the kinds of action its words
@@ -164,7 +262,9 @@ def files_rules(goal: str, folder: str) -> tuple[ScopeRule, ...]:
     if _F_WRITE.search(g):
         acts.append("write")
     on = f"files in {folder}"
-    return tuple(ScopeRule(a, on) for a in dict.fromkeys(acts))
+    kind = file_kind(g)
+    # F68: the kind of file it names goes with every change except making a folder.
+    return tuple(ScopeRule(a, on + (f" | {kind}" if kind and a != "make" else "")) for a in dict.fromkeys(acts))
 
 
 def settings_rules(goal: str) -> tuple[ScopeRule, ...]:
@@ -329,7 +429,7 @@ def recipient_of(on: str) -> str:
 
 def folder_of(on: str) -> str:
     """"files in ~/Downloads" → its normalised absolute path; "" otherwise."""
-    m = re.match(r"^\s*files\s+in\s+(.+?)\s*$", on or "", re.I)
+    m = re.match(r"^\s*files\s+in\s+(.+?)\s*(?:\|.*)?$", on or "", re.I)
     return normalise_path(m.group(1)) if m else ""
 
 

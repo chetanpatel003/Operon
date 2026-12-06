@@ -45,6 +45,7 @@ def decide(kind, args=None, *, tier=act.REVERSIBLE, tools=ALL, sc=Scope(), **kw)
 def test_the_table_and_its_order_are_fixed():
     assert gate.ROWS == (("not_in_profile", "refuse"), ("read_only", "pass"), ("irreversible", "ask"),
                          ("carries_data", "ask"), ("in_scope", "pass"), ("traced", "ask"),
+                         ("other_kind", "ask"),  # F68: not the kind of file the words named
                          ("granted", "pass"), ("out_of_scope", "ask"))  # granted: phase 7.2 (h)
 
 

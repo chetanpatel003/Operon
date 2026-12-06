@@ -67,6 +67,16 @@ def kind_of(name: str, is_dir: bool = False) -> str:
     return "other"
 
 
+def age_days(path: str) -> float | None:
+    """Days since the path last changed (F68: "older than 30 days"), read only; None when unreadable."""
+    import time
+
+    try:
+        return (time.time() - os.lstat(path).st_mtime) / 86400
+    except OSError:
+        return None
+
+
 def summary_line(counts: dict[str, int]) -> str:
     """ "1,240 images, 310 PDFs" (largest first)."""
     parts = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
