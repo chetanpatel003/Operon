@@ -402,3 +402,25 @@ def test_settings_shows_the_files_data_policy():
 def test_files_is_traced_as_its_own_profile():
     assert trace.PROFILE_OF["files"] == "files"
     assert trace.redact_args("move", {"src": "/x/Secret.pdf", "dst": "/x/Out"}) == {}
+
+
+def test_the_fake_brain_answers_a_files_turn(root):
+    """Dev testing (OCULIZ_FAKE_BRAIN=1, the smoke check): list first, then sort by kind."""
+    import asyncio
+
+    from backend.companion import brain
+
+    async def answer(msg):
+        return "".join([c async for c in brain._fake_stream([{"role": "user", "content": msg}])])
+
+    first = files_loop.build_user("tidy this folder", str(root), [], 1, 8000)
+    assert files_script.parse(asyncio.run(answer(first)))[0][-1].cmd == "list"
+    make_tree(root, {'odd "name".png': "x", "a.pdf": "y", "setup.dmg": "z", "Sub": None})
+    out = F.list_dir(str(root), "")
+    lines = files_loop.data_lines("list", {"folder": str(root)}, act.Result("ok", {"data": out}), str(root))
+    second = files_loop.build_user("tidy this folder", str(root), [files_loop.fence(lines)], 2, 8000)
+    cmds, dropped = files_script.parse(asyncio.run(answer(second)))
+    assert dropped == []
+    assert [(c.cmd, c.args) for c in cmds] == [
+        ("move", {"src": "a.pdf", "dst": "Documents"}), ("move", {"src": 'odd "name".png', "dst": "Images"}),
+        ("trash", {"path": "setup.dmg"}), ("done", {})]
