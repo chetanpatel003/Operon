@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Switch to Light Mode\")\nplan([\"Click the Light button\"])\nstep(1, 1)\nsay(\"Click the Light mode option at the top right.\")\nsay(\"This immediately switches your Mac appearance to light theme.\")\ntarget(#@0, \"Light\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Light",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Switch to light mode\")\nstep(1, 1)\nsay(\"Light mode is active.\")\ndone()\nnext([\"Switch to dark mode\", \"Switch to auto theme\"])",
+   "refs": []
+  }
+ ]
+}

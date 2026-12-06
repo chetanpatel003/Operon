@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Select Jump to the spot that's clicked\"])\nstep(1, 1)\nsay(\"Click Jump to the spot that's clicked to change how scrolling works.\")\nsay(\"This makes the page jump directly to where you click on the scroll bar.\")\ntarget(#@0, \"Jump to the spot that’s clicked\")",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Jump to the spot that’s clicked",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Jump to Click\")\nstep(1, 1)\nsay(\"Done, scrolling clicks will now jump straight to that position.\")\ndone()\nnext([\"Change appearance settings\", \"Change accent color\"])",
+   "refs": []
+  }
+ ]
+}

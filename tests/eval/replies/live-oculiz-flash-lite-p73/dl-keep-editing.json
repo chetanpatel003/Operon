@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click Cancel to close the Save dialog\", \"Resume editing your document\"])\nstep(1, 2)\nsay(\"Click Cancel to close this dialog box and return to your document.\")\nsay(\"That gets rid of the save window without saving or closing the file.\")\ntarget(#@0, \"Cancel\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Cancel",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Back to Editing\")\nstep(2, 2)\nsay(\"Click inside the document to resume editing your text.\")\ntarget(#@0, \"document area\")\ndone()",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

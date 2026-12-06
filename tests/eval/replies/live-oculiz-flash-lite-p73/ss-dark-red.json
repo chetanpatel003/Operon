@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Switch to Dark Mode and Red Accent\")\nplan([\"Switch to Dark Mode\", \"Select the Red accent colour\"])\nstep(1, 2)\nsay(\"Click Dark to switch your theme.\")\nsay(\"This changes your menus and windows to a dark appearance.\")\ntarget(#@0, \"Dark\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Dark",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Dark Mode with Red Accent\")\nstep(2, 2)\nsay(\"Done, that's dark mode and red accent applied.\")\ndone()\nnext([\"Switch back to light mode\", \"Change accent colour\"])",
+   "refs": []
+  }
+ ]
+}

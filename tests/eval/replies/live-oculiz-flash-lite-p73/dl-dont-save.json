@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Close without saving\")\nplan([\"Click Cancel to dismiss the save dialog\", \"Quit TextEdit or close the document window\"])\nstep(1, 2)\nsay(\"Click Cancel to close this prompt without saving your changes.\")\nsay(\"This discards the save dialog.\")\ntarget(#@0, \"Cancel\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Cancel",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

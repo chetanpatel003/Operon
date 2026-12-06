@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the File menu\", \"Select New Finder Window\"])\nstep(1, 2)\nsay(\"Click File in the menu bar at the top left.\")\nsay(\"This opens the main file menu for Finder.\")\ntarget(#@0, \"File\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "File",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Open New Finder Window\")\nstep(2, 2)\nsay(\"You've opened a new Finder window.\")\ndone()\nnext([\"Show keyboard shortcuts\", \"Hide Finder window\"])",
+   "refs": []
+  }
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Change accent colour\")\nplan([\"Click the Purple button\", \"Close System Settings\"])\nstep(1, 2)\nsay(\"Click the Purple button near the top right of the window.\")\nsay(\"This changes the system-wide highlight and accent colour.\")\ntarget(#@0, \"Purple\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Purple",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

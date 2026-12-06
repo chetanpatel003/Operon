@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Switch to Dark Mode\")\nplan([\"Click the Dark appearance button\"])\nstep(1, 1)\nsay(\"Click the Dark button at the top right to switch your Mac to dark mode.\")\nsay(\"This changes the appearance of your windows and menu bar.\")\ntarget(#@0, \"Dark\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Dark",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Dark Mode\")\nsay(\"Done, dark mode is active now.\")\ndone()\nnext([\"Switch back to light mode\", \"Change accent color\"])",
+   "refs": []
+  }
+ ]
+}
