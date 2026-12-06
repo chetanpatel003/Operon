@@ -1,0 +1,48 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Enter your full name\", \"Type your email address\", \"Enter your phone number\", \"Select your T-shirt size\", \"Choose update preferences\", \"Click Submit\"])\ntitle(\"Fill out form\")\nstep(1, 6)\nsay(\"Enter your full name in the box at the top.\")\ntarget(#@0, \"Full name\")\nwait_for_user(\"Type your full name in the Full name field\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Full name",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Enter your email\")\nstep(2, 6)\nsay(\"Now type your email address in the Email field right below your name.\")\ntarget(#@0, \"Email\") then wait_for_user(\"Type your email address\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Email",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Enter Phone Number\")\nstep(3, 6)\nsay(\"Type your phone number in the Phone field.\")\nsay(\"This helps them reach you if needed.\")\ntarget(#@0, \"Phone\") then wait_for_user(\"Enter your phone number\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Phone",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(3, 6)\nsay(\"Click the T-shirt size dropdown to pick your size.\")\ntarget(#@0, \"T-shirt size\")\nwait_for_user(\"Choose your preferred size from the list.\")",
+   "refs": [
+    {
+     "kind": "combobox",
+     "name": "T-shirt size",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

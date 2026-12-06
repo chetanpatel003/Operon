@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Search in Finder\")\nplan([\"Click the search button\", \"Type what you want to find\", \"Press Return to search\"])\nstep(1, 3)\nsay(\"Click the Search button at the top right.\")\nsay(\"This opens the search bar.\")\ntarget(#@0, \"Search\") then wait_for_user(\"Type your search term and press Return\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Search",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Search Folder\")\nstep(2, 3)\nsay(\"Type what you want to find in the search field.\")\ntarget(#@0, \"Search field\") then wait_for_user(\"Type your search term here\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Search field",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

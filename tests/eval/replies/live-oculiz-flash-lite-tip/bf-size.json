@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Pick T-shirt size\")\nplan([\"Click the T-shirt size dropdown\", \"Select Medium from the menu\"])\nstep(1, 2)\nsay(\"Click the T-shirt size dropdown, right here.\")\nsay(\"This opens the list of available sizes.\")\ntarget(#@0, \"T-shirt size\")",
+   "refs": [
+    {
+     "kind": "combobox",
+     "name": "T-shirt size",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Pick T-shirt size\")\nstep(2, 2)\nsay(\"Click Medium in the open list.\")\ntarget(#@0, \"Medium\")\ndone()\nnext([\"Fill out the rest of the form\", \"Submit this form\"])",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "Medium",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

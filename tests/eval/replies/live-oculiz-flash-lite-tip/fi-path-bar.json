@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Show Finder Path Bar\")\nplan([\"Click View in the menu bar\", \"Click Show Path Bar\"])\nstep(1, 2)\nsay(\"Click View in the menu bar at the top of your screen.\")\nsay(\"This opens the menu with window display options.\")\ntarget(#@0, \"View\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "View",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Show Path Bar\")\nstep(2, 2)\nsay(\"Done, the path bar is now visible at the bottom of your window.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

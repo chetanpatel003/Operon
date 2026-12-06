@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Create a new folder\")\nplan([\"Click the File menu\", \"Select New Folder\", \"Type a name and press Return\"])\nstep(1, 3)\nsay(\"Click the File menu in the top bar.\")\nsay(\"This opens the menu with folder options.\")\ntarget(#@0, \"File\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "File",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Make new folder\")\nstep(3, 3)\nsay(\"Type a name for your folder and press Return.\")\nring(#@0, \"untitled folder\")\ndone()\nnext([\"How do I delete a folder\", \"How do I rename a file\"])",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "untitled folder",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}
