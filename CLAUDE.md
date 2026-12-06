@@ -105,7 +105,10 @@ own-key code stays; `tests/conftest.py` turns it on for the suite and
   `OCULIZ_PORT=<free port>`, a temp `OCULIZ_DATA_DIR`, a token,
   `OCULIZ_FAKE_BRAIN=1` and `OCULIZ_TEST_NO_KEYCHAIN=1` (secrets in memory,
   no keychain prompt; ignored with a warning without the fake brain, and
-  never set by a release path: `tests/test_keychain_test_switch.py`).
+  never set by a release path: `tests/test_keychain_test_switch.py`). Add
+  `OCULIZ_TEST_MUTE=1` so it doesn't speak: spoken lines still start and
+  end (events, captions, traces), with no sound (`backend/voice/mute.py`;
+  guarded the same way: `tests/test_mute_test_switch.py`).
 - Rust check only: `cd src-tauri && cargo check`.
 - Worker: `cd worker && npm run dev` (wrangler dev) / `npm run deploy`.
 

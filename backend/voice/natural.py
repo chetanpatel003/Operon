@@ -190,6 +190,11 @@ def play(text: str, stop: threading.Event) -> None:
     is made while the current one plays."""
     import queue
 
+    from . import mute
+
+    if mute.muted():  # test-only switch: no sound
+        return
+
     import sounddevice as sd
 
     q: "queue.Queue[bytes | None]" = queue.Queue()

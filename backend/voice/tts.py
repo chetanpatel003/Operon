@@ -244,8 +244,10 @@ def _ensure_worker() -> None:
 
 
 def speak(text: str) -> None:
+    from . import mute
+
     text = text.strip()
-    if not text:
+    if not text or mute.muted():  # test-only switch: no sound
         return
     _ensure_worker()
     _queue.put(("speak", text))
