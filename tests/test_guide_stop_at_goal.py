@@ -49,3 +49,26 @@ def test_bf_submit_accepts_every_field_before_submit_and_the_budget_counts_them(
     assert {"Full name", "Email", "Phone", "T-shirt size", "Send me updates"} <= names
     [r] = ge.run_tasks("replay", ["bf-submit"], replies="live-oculiz-flash-lite-tip")
     assert r.status != "budget"  # four optional fields taken: the turn budget allowed for them
+
+
+# -- F69: the step finder never skips a step ---------------------------------------------------------
+def test_f69_the_saved_dl_save_desktop_reply_asks_the_model_before_save():
+    """It used to jump from the file name straight to Save: step 2's text ("Choose Desktop as
+    the save location") names Save, which step 3 ("Click Save") names too. Now it asks the model."""
+    [r] = ge.run_tasks("replay", ["dl-save-desktop"], replies="live-oculiz-flash-lite-tip")
+    assert r.status != "wrong_target" and not any(not t["ok"] for t in r.targets)
+    assert r.find_paths.get("name", 0) == 0 and r.model_calls >= 2
+
+
+def test_f69_a_control_a_later_step_names_is_never_taken_by_name():
+    from types import SimpleNamespace
+
+    from backend.companion import guide_find
+
+    save = {"id": 1, "name": "Save", "kind": "button", "enabled": True, "state": []}
+    g = SimpleNamespace(skill=None, handed_step=None, target_fp=None, current=1,
+                        plan=["Name it", "Choose Desktop as the save location", "Click Save"])
+    assert guide_find.local_step(g, None, [save]) is None  # asks the model
+    g.current = 2
+    script, path, c, _ = guide_find.local_step(g, None, [save])  # Save is step 3's own: by name
+    assert path == "name" and c is save
