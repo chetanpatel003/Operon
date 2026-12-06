@@ -1134,7 +1134,11 @@ class Output:
             t.guiding_after = True
             g = self._guide()
             g.steps.append(cmd.args.get("label") or "manual step")
-            g.target, g.target_fp = None, None
+            if not self.got_target:
+                # F65: only a stale target goes. "Click the field, then type" (a
+                # target in this same reply) keeps it and its fingerprint, so "Do
+                # it for me" and the step check still have the field.
+                g.target, g.target_fp = None, None
             st.guide = g
             emit({"type": "wait_user", **cmd.args})
             tr.step("wait_for_user", cmd.args, "waiting")
