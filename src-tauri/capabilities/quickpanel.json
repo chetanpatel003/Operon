@@ -4,7 +4,7 @@
   "description": "The quick panel (quickpanel.html). No input commands.",
   "windows": ["quickpanel"],
   "remote": {
-    "urls": ["http://127.0.0.1:7842/quickpanel.html"]
+    "urls": ["http://127.0.0.1:7842/quickpanel.html", "http://127.0.0.1:7842/"]
   },
   "permissions": [
     "core:default",
