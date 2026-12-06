@@ -6,6 +6,14 @@
 #
 # Run this after ANY change to backend/ or frontend/ — the sidecar exe and
 # bundled frontend are snapshotted at build time, not read live.
+#
+# -SkipPipInstall: don't run `pip install -r requirements.lock`. The lock is hash-pinned for
+# Python 3.12, so on a 3.13 .venv the install fails; use this when .venv is already complete.
+# On Windows PowerShell 5.1, PyInstaller's progress on stderr is treated as an error under
+# "Stop", so start this through cmd:
+#   cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File build_exe.ps1 -SkipPipInstall > build.log 2>&1"
+
+param([switch]$SkipPipInstall)
 
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -30,7 +38,11 @@ if (-not (Test-Path ".venv")) {
 $pyVer = & ".venv\Scripts\python.exe" -c "import sys; print('%d.%d' % sys.version_info[:2])"
 if ($pyVer -ne "3.12") { Write-Warning ".venv is Python $pyVer; requirements.lock is made for 3.12." }
 # Pinned, hash-checked versions, PyInstaller included (T5); PyInstaller freezes from this venv.
-& ".venv\Scripts\python.exe" -m pip install -r requirements.lock --quiet
+if ($SkipPipInstall) {
+    Write-Host "Skipping the package install (-SkipPipInstall): using what is already in .venv."
+} else {
+    & ".venv\Scripts\python.exe" -m pip install -r requirements.lock --quiet
+}
 
 Write-Host "`n== 1/3  Freezing Python backend with PyInstaller =="
 Remove-Item build, dist, "oculiz-backend.spec" -Recurse -Force -ErrorAction SilentlyContinue
