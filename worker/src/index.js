@@ -275,6 +275,8 @@ async function callModel(env, model, body, zdr = false) {
  *   look (screen)   the same, then Workers AI vision
  *   any other call with an image: as look
  *   query (text)    Workers AI Llama 3.3 70B -> Gemini
+ *   files (text)    Gemini Flash-Lite -> OpenRouter paid (zero data retention)
+ *                   -> busy; never Workers AI, never a picked model first
  *   job (tools)     Gemini -> OpenRouter paid (zero data retention) -> busy;
  *                   never Workers AI, which can't call tools
  *   search (F57)    a background job's web search: OpenRouter's web plugin on a
@@ -319,7 +321,10 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
   }
   if (image && kind === "guide") return first([...gem(geminiScreen), ...orZdr(orScreen)]);
   if (image) return first([...gem(geminiScreen), ...orZdr(orScreen), ...cf(env.AI_MODELS_CF_VISION || env.AI_MODELS_CF)]);
-  if (SCREEN_KINDS.includes(kind) || kind === "query" || kind === "files") {  // files: names, sizes, dates
+  if (kind === "files") {  // names, sizes, dates; file text only when read
+    return [...gem(env.AI_MODELS_GEMINI_FILES || "gemini-flash-lite-latest"), ...orZdr(env.AI_MODELS_OR_FILES || orScreen)];
+  }
+  if (SCREEN_KINDS.includes(kind) || kind === "query") {
     return first([...cf(env.AI_MODELS_CF_QUERY || "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
       ...gem(env.AI_MODELS_GEMINI_TEXT || "gemini-flash-lite-latest")]);
   }

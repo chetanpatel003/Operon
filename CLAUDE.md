@@ -22,9 +22,11 @@ jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
   apps. Routes by the app's `x-oculiz-kind` (`routePlan`, F46/F47): guide
   screens Gemini → OpenRouter paid with zero data retention → busy; look
   the same then Workers AI vision; query Workers AI Llama 3.3 70B → Gemini;
+  files Gemini Flash-Lite → OpenRouter paid with zero data retention → busy
+  (never Workers AI);
   job Gemini → OpenRouter (tools); search (a job's web_search, F57)
   OpenRouter's web plugin, paid, zero data retention, `GLOBAL_DAILY_SEARCH_ASKS`
-  a day, marked `x-oculiz-search: web` (only that route searches). OpenRouter
+  a day (0 for now: off), marked `x-oculiz-search: web` (only that route searches). OpenRouter
   free models never see a screen (`tests/test_worker_routing.py`).
   `cloud/` is a Python mirror of the same API.
 - `tests/` — pytest suite.
