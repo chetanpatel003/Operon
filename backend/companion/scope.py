@@ -126,7 +126,9 @@ def from_rules(goal: str) -> tuple[ScopeRule, ...] | None:
 
 # -- phase 7: a Files task's scope, from the user's words --------------------------------------
 _F_TIDY = re.compile(r"\b(?:tidy|organi[sz]e|clean\s+up|declutter|sort|clear\s+out)\b", re.I)
-_F_RENAME = re.compile(r"\brename\b", re.I)
+_F_RENAME = re.compile(r"\brename\b|\b(?:add|put|append|prefix)\b.{0,40}?\b(?:to|in|before|after)\s+"
+                       r"(?:the\s+|their\s+)?(?:file\s*)?names?\b", re.I)
+_F_MAKE = re.compile(r"\b(?:make|create|add)\b.{0,25}?\b(?:new\s+)?folders?\b", re.I)  # phase 7.2: make_folder alone
 _F_MOVE = re.compile(r"\b(?:move|put|file)\b", re.I)
 _F_COPY = re.compile(r"\b(?:copy|duplicate|back\s*up)\b", re.I)
 _F_TRASH = re.compile(r"\b(?:trash|delete|remove|get\s+rid\s+of|throw\s+away|bin)\b", re.I)
@@ -136,8 +138,9 @@ _F_EMPTY = re.compile(r"\bempty\s+(?:the\s+|oculiz'?s\s+)?(?:trash|bin)\b", re.I
 
 
 def files_rules(goal: str, folder: str) -> tuple[ScopeRule, ...]:
-    """What a Files request allows, in its folder: tidy = move, rename and
-    trash; otherwise only the kinds of action its words name. "Find" and
+    """What a Files request allows, in its folder: tidy = move, make (a
+    folder), rename and trash; otherwise only the kinds of action its words
+    name ("make a Projects folder": make; "add the date to their names": rename). "Find" and
     "what's in" allow no change (every change asks). Only "empty the trash"
     allows delete (and empty_trash still always asks)."""
     g = goal or ""
@@ -145,11 +148,13 @@ def files_rules(goal: str, folder: str) -> tuple[ScopeRule, ...]:
         return ()
     acts: list[str] = []
     if _F_TIDY.search(g):
-        acts += ["move", "rename", "trash"]
+        acts += ["move", "make", "rename", "trash"]
     if _F_RENAME.search(g):
         acts.append("rename")
     if _F_MOVE.search(g):
-        acts.append("move")
+        acts += ["move", "make"]  # moving into a new folder makes it (as before phase 7.2, when make was a move)
+    if _F_MAKE.search(g):
+        acts.append("make")
     if _F_COPY.search(g):
         acts.append("copy")
     if _F_EMPTY.search(g):
@@ -360,7 +365,7 @@ def covers(scope: Scope, action: str, target: str, app: str = "") -> bool:
             want = recipient_of(on)
             if want and want == (target or "").strip().lower():
                 return True
-        elif action in ("move", "delete", "rename", "trash", "write"):
+        elif action in ("move", "make", "delete", "rename", "trash", "write"):
             if within(target, folder_of(on)):
                 return True
         elif action == "copy":

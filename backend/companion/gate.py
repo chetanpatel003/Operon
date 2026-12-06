@@ -105,7 +105,7 @@ def targets(kind: str, args: dict, app: str = "") -> list[tuple[str, str]]:
 
 
 # Phase 7: the scope action each Files change needs (scope.covers on its paths).
-FILE_SCOPE = {"move": "move", "make_folder": "move", "rename": "rename", "copy_file": "copy",
+FILE_SCOPE = {"move": "move", "make_folder": "make", "rename": "rename", "copy_file": "copy",
               "trash": "trash", "write_text": "write", "empty_trash": "delete"}
 
 

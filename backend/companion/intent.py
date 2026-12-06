@@ -303,13 +303,22 @@ _FILES_REQUEST = re.compile(
     r"|\brename\b.{0,40}?\b" + _FILE_NOUN + r"\b"
     r"|\b(?:find|locate|look\s+for|search\s+(?:for|my)|where(?:'s|\s+is|\s+are))\b.{0,40}?\b"
     r"(?:pdfs?|invoices?|receipts?|screenshots?|installers?|spreadsheets?|files?|documents?|downloads?|"
-    r"photos?|statements?)\b"
+    r"photos?|statements?|resumes?|résumés?|cvs?|contracts?|letters?)\b"
     r"|\b(?:delete|trash|remove|get\s+rid\s+of|throw\s+away|bin)\b.{0,30}?\b(?:the|my|these|those|all|old)\s+"
     r"(?:\w+\s+)?" + _FILE_NOUN + r"\b.{0,20}?\b(?:in|from|on)\s+(?:my|the|this)\b"
     r"|\b(?:move|copy|trash|put|file)\b.{0,40}?\b" + _FILE_NOUN + r"\b.{0,40}?\b(?:into|in|to)\b.{0,30}?"
     r"\b(?:folders?|downloads|desktop|documents|pictures|trash)\b"
     r"|\b(?:what(?:'s|\s+is|\s+are)\s+in|list|what\s+files)\b.{0,20}?\b(?:this|that|the|my)\s+"
-    r"(?:folder|downloads|desktop|documents|pictures)\b",
+    r"(?:folder|downloads|desktop|documents|pictures)\b"
+    # phase 7.2 (j): sizes, duplicates, new folders, names
+    r"|\b(?:how\s+big|how\s+much\s+space|size\s+of|biggest|largest|smallest)\b.{0,40}?\b"
+    r"(?:files?|folders?|downloads|desktop|documents|pictures)\b"
+    r"|\b(?:which|what)\s+files\b.{0,40}?\b(?:in|on)\s+(?:my|the|this)\s+"
+    r"(?:folder|downloads|desktop|documents|pictures)\b"
+    r"|\b(?:make|create|add)\b.{0,25}?\bfolders?\b.{0,60}?\b(?:in|on|inside)\s+(?:my|the|this)\s+"
+    r"(?:folder|downloads|desktop|documents|pictures)\b"
+    r"|\b(?:add|put|append|prefix)\b.{0,40}?\b(?:to|in|before|after)\s+(?:the\s+|their\s+)?(?:file\s*)?names?\b"
+    r".{0,40}?\b" + _FILE_NOUN + r"\b",
     re.I)
 # Words that are about something on screen, not a folder: never Files.
 _FILES_NOT = re.compile(r"\b(?:button|tab|tabs|menu|link|page|website|site|email|inbox|cell|column|row|"
@@ -355,7 +364,9 @@ def files_request(text: str) -> bool:
 
 _NAMED_FOLDERS = {"downloads": "~/Downloads", "download": "~/Downloads", "desktop": "~/Desktop",
                   "documents": "~/Documents", "pictures": "~/Pictures", "movies": "~/Movies", "music": "~/Music"}
-_NAMED = re.compile(r"\b(?:my|the|in|from|of)\s+(downloads?|desktop|documents|pictures|movies|music)\b", re.I)
+# "in Pictures/Goa": a named folder with a subfolder after it (phase 7.2 (j)) keeps the subfolder.
+_NAMED = re.compile(r"\b(?:my|the|in|from|of)\s+(downloads?|desktop|documents|pictures|movies|music)\b"
+                    r"((?:[\\/][^\s\\/\"'“”,;:!?]+)*)", re.I)
 # A folder path: ~/x, /x, and on Windows (F62) a drive letter (C:\\x, C:/x),
 # a UNC share (\\\\server\\share) or ~\\x. Quoted, it ends at the quote;
 # unquoted, it may run on over spaces ("~/Oculiz Demo") until a joining word.
@@ -384,7 +395,7 @@ def files_folder(text: str) -> str:
         return m.group(1).rstrip(".,;:!?").strip()
     m = _NAMED.search(t)
     if m:
-        return _NAMED_FOLDERS[m.group(1).lower()]
+        return _NAMED_FOLDERS[m.group(1).lower()] + (m.group(2) or "").replace("\\", "/").rstrip(".")
     if _THIS.search(t):
         return "front"
     return ""

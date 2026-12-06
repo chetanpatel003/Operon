@@ -83,7 +83,7 @@ class Turn:
         from backend.companion.tasks import Scope, ScopeRule
 
         if scope is None:
-            scope = tuple((a, folder) for a in ("move", "rename", "copy", "trash", "write")) if folder else ()
+            scope = tuple((a, folder) for a in ("move", "make", "rename", "copy", "trash", "write")) if folder else ()
         self.task.set_scope(Scope(tuple(ScopeRule(a, f if a == "setting" else f"files in {f}") for a, f in scope),
                                   set_at=time.time()))
 
