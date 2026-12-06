@@ -250,8 +250,14 @@ class WinPlatform:
         return self.src.get_clipboard()
 
     def front_folder(self) -> str | None:
-        """File Explorer's front folder is not read yet (F54): Files asks "Which folder?"."""
-        return None
+        """File Explorer's front folder (F54: Files' "this folder"), read only
+        through Shell.Application (win_explorer.py); None when there's no
+        Explorer window, it shows a virtual folder, or its tabs differ."""
+        if not isinstance(self.src, WinSource):
+            return None  # a recorded source: never the real Explorer
+        from . import win_explorer
+
+        return win_explorer.front_folder()
 
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
         """set_value, press or focus through UI Automation. NotAttempted when

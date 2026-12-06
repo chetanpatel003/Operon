@@ -318,7 +318,8 @@ Files with no capture; how-to questions stay with Guide. The folder is the
 one the words name, a path (`~/…`, `/…`, `C:\…`, `C:/…`, `\\server\share`,
 quoted or not, F62; a path counts as "the folder", so "what's in ~/x" routes,
 F63), or Finder's front window for "this folder"
-(`platform.front_folder`: AXDocument, read only; Windows not yet, F54);
+(`platform.front_folder`: AXDocument on macOS; on Windows, F54, Explorer's
+front window through Shell.Application, `win_explorer.py`; read only);
 none found asks "Which folder?". The scope (`scope.files_rules`): tidy =
 move, rename, trash; otherwise the kinds the words name, in that folder;
 find and "what's in" allow no change. A change whose target appears in

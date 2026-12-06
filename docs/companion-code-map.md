@@ -877,7 +877,8 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
 - Step c: `router_rules.FILES` (rule `words:files`, before capture) with
   `intent.files_request` / `intent.files_folder`; `session._files_folder`
   (a named folder, a path, or `platform.front_folder()`: Finder's front
-  window's AXDocument on macOS, None on Windows until F54) and
+  window's AXDocument on macOS; on Windows, F54, `win_explorer.py`: Shell.Application's
+  windows, the foreground or topmost Explorer window's folder, read only) and
   `scope.files_rules` set the task's folder and scope before
   `scope.begin`. `gate.FileText` carries text Files read this turn to the
   gate (`act.check`), so a traced change's note names the file.

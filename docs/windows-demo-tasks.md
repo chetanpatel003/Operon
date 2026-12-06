@@ -69,8 +69,8 @@ Choose **Allow once**.
 
 In each task, replace `YOU` with your Windows user name: the script's last
 line prints the full path, so you can copy it. Quotes around the path are
-fine too. Don't say "this folder" instead: Oculiz doesn't read File
-Explorer's front window yet (F54) and would ask "Which folder?".
+fine too. F6 checks "this folder" (F54: Oculiz reads File Explorer's front
+window, read only).
 
 | # | Type exactly | Passes if |
 |---|---|---|
@@ -79,6 +79,7 @@ Explorer's front window yet (F54) and would ask "Which folder?".
 | F3 | move my invoices in C:\Users\YOU\Oculiz Demo into a folder called Invoices | `Oculiz Demo\Invoices` has both invoice PDFs; nothing else moved. |
 | F4 | delete the installers in C:\Users\YOU\Oculiz Demo | **setup-app.exe** and **Installer.msi** are gone from the folder (they go to Oculiz's own trash, not the Recycle Bin). Then type **undo that**: both come back. |
 | F5 | copy the invoices in C:\Users\YOU\Oculiz Demo to a Backup folder | `Oculiz Demo\Backup` has copies of both invoice PDFs; the originals are still there. |
+| F6 | Open `Oculiz Demo` in File Explorer and click its window, then type: what's in this folder | It lists Oculiz Demo's files (not another folder's) and changes nothing. Then open **This PC** in that window and ask again: it asks "Which folder?". With two tabs on different folders it also asks. |
 
 A Files task **fails** if anything other than what's listed changed, it worked
 outside `Oculiz Demo`, or it acted without the folder card. In F4, also check
@@ -104,6 +105,7 @@ happened is enough (and a screenshot if you can).
 | F3 | | | |
 | F4 | | | |
 | F5 | | | |
+| F6 | | | |
 
 Afterwards you can remove the demo folder:
 `Remove-Item -Recurse -Force (Join-Path $HOME "Oculiz Demo")`.
