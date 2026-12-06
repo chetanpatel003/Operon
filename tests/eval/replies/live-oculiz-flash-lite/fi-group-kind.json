@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the Group button in the window toolbar\", \"Choose Kind from the menu\"])\nstep(1, 2)\nsay(\"Click the Group button at the top of the Finder window.\")\nsay(\"This opens the options to group your files.\")\ntarget(#@0, \"Group\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Group",
+     "nth": 1
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Click Kind in the menu to group your files by type.\")\nsay(\"This organizes the window into sections by file format.\")\ntarget(#@0, \"Kind\")\nwait_for_user(\"Click Kind\")",
+   "refs": [
+    {
+     "kind": "menuitem",
+     "name": "Kind",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

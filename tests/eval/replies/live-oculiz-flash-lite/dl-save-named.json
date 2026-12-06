@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Type the document name in the name field\", \"Click Save\"])\nstep(1, 2)\nsay(\"Type Notes in the name field at the top of the Save dialog.\")\nsay(\"This sets the filename for your document.\")\ntarget(#@0, \"Notes\")\nwait_for_user(\"Notes\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

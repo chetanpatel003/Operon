@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Deselect the Title checkbox in the format sidebar\"])\nstep(1, 1)\nsay(\"Click the Title checkbox on the right sidebar to hide the table title.\")\nsay(\"This turns off the table title.\")\ntarget(#@0, \"Title\")",
+   "refs": [
+    {
+     "kind": "checkbox",
+     "name": "Title",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Hide table title\")\nstep(1, 1)\nsay(\"The table title is now hidden.\")\nsay(\"You're all set.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

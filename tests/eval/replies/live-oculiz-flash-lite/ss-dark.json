@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click Dark to switch to dark mode\"])\nstep(1, 1)\nsay(\"Click the Dark button at the top right.\")\nsay(\"This changes your appearance to dark mode.\")\ntarget(#@0, \"Dark\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Dark",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"You've switched to dark mode successfully.\")\ndone()\nnext([\"Turn on Auto mode\", \"Change accent color\"])",
+   "refs": []
+  }
+ ]
+}

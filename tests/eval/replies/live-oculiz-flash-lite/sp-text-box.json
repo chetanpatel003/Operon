@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the Text button in the toolbar\", \"Type your text into the new box\"])\nstep(1, 2)\nsay(\"Click the Text button in the toolbar.\")\nsay(\"This adds a text box to your sheet.\")\ntarget(#@0, \"Text\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Text",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Type your text into the new box.\")\nsay(\"Your text box is ready on the sheet.\")\ntarget(#@0, \"Text box\")\nwait_for_user(\"Type your text\")\ndone()\nnext([\"Change font size\", \"Format text box\"])",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Text box",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

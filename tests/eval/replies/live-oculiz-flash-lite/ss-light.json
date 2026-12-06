@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the Light appearance button\"])\nstep(1, 1)\nsay(\"Click the Light button at the top right to switch your appearance.\")\nsay(\"This changes your system theme to light mode.\")\ntarget(#@0, \"Light\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Light",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"Light mode is now active on your Mac.\")\ndone()\nnext([\"Switch back to dark mode\", \"Change accent color\"])",
+   "refs": []
+  }
+ ]
+}

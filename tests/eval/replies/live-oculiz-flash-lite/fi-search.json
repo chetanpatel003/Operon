@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click the search button in the top right corner\", \"Type what you want to find\"])\nstep(1, 2)\nsay(\"Click the search button in the top right corner.\")\nsay(\"This opens the search field for this folder.\")\ntarget(#@0, \"Search\")\nwait_for_user(\"Click the search button\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Search",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

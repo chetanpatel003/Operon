@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Click Delete to discard changes and close the document\"])\nstep(1, 1)\nsay(\"Click Delete to throw away your changes and close.\")\nsay(\"This discards the document without saving.\")\ntarget(#@0, \"Delete\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Delete",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"The document is now closed and your changes have been discarded.\")\ndone()\nnext([\"Open a new document\", \"Open recent files\"])",
+   "refs": []
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Dismiss the save dialog to return to your document\"])\nstep(1, 1)\nsay(\"Click Cancel to close this dialog and go back to editing.\")\nsay(\"This returns you to your document without saving.\")\ntarget(#@0, \"Cancel\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Cancel",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"You are back in your document and ready to edit.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

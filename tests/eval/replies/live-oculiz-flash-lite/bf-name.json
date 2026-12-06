@@ -1,0 +1,18 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Type your name in Full name\"])\nstep(1, 1)\nsay(\"Click the Full name field to start typing your name.\")\nsay(\"This enters your name into the form.\")\ntarget(#@0, \"Full name\")\nwait_for_user(\"Sam Demo\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Full name",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}
