@@ -306,7 +306,9 @@ Routing (`router_rules.FILES`, `intent.files_request`): "tidy my
 Downloads", "rename these screenshots by date", "find the PDF from last
 week", "move my invoices into a folder", "what's in this folder" go to
 Files with no capture; how-to questions stay with Guide. The folder is the
-one the words name, a path, or Finder's front window for "this folder"
+one the words name, a path (`~/…`, `/…`, `C:\…`, `C:/…`, `\\server\share`,
+quoted or not, F62; a path counts as "the folder", so "what's in ~/x" routes,
+F63), or Finder's front window for "this folder"
 (`platform.front_folder`: AXDocument, read only; Windows not yet, F54);
 none found asks "Which folder?". The scope (`scope.files_rules`): tidy =
 move, rename, trash; otherwise the kinds the words name, in that folder;

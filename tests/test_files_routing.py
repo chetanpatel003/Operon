@@ -179,3 +179,46 @@ def test_no_folder_found_asks_which(tmp_path, monkeypatch):
     assert r.trace["profile"] == "files" and r.calls == []
     spoken = [e for e in r.events if e.get("type") in ("say", "speak", "text", "line")]
     assert any(files_loop.ASK_FOLDER in str(e) for e in r.events), spoken
+
+
+# -- F62: Windows paths are folders; F63: a folder path after "in" routes to Files -----------
+@pytest.mark.parametrize("text,folder", [
+    (r"find the PDF from last week in C:\Users\sam\Oculiz Demo", r"C:\Users\sam\Oculiz Demo"),
+    (r"find the PDF from last week in C:/Users/sam/Oculiz Demo", "C:/Users/sam/Oculiz Demo"),
+    (r'delete the installers in "C:\Users\sam\Oculiz Demo"', r"C:\Users\sam\Oculiz Demo"),
+    (r"delete the installers in “D:\Work\Old Stuff”", r"D:\Work\Old Stuff"),
+    (r"tidy up \\nas\photos\2026 Trip", r"\\nas\photos\2026 Trip"),
+    (r'copy the invoices in "\\nas\share\My Docs" to a Backup folder', r"\\nas\share\My Docs"),
+    (r"move my invoices in ~\Oculiz Demo into a folder called Invoices", r"~\Oculiz Demo"),
+    (r"move my invoices in C:\Users\sam\Oculiz Demo into a folder called Invoices", r"C:\Users\sam\Oculiz Demo"),
+])
+def test_windows_paths_are_folders(text, folder):
+    assert intent.files_folder(text) == folder
+    rt = R(text)
+    assert (rt.profile, rt.rule) == ("files", "words:files")
+
+
+@pytest.mark.parametrize("text", [
+    "what's in ~/Oculiz Demo",
+    "delete the installers in ~/Oculiz Demo",
+    r"what's in C:\Users\sam\Oculiz Demo",
+    r"delete the installers in C:\Users\sam\Oculiz Demo",
+    "what's in /Volumes/Backup/2026",
+])
+def test_a_folder_path_after_in_routes_to_files(text):
+    assert R(text).profile == "files"
+
+
+@pytest.mark.parametrize("text", [
+    r"how do I open C:\Users\sam\Oculiz Demo in Explorer",   # learning how: Guide
+    "click the button in ~/Downloads",                        # a screen word
+    r"delete the row in C:\data\sales.xlsx",                  # a row is on screen
+    "what's 2/3 of 9",                                        # not a path
+])
+def test_a_path_alone_doesnt_make_it_files(text):
+    assert R(text).profile != "files"
+
+
+def test_a_windows_folder_reaches_the_scope(tmp_path):
+    rules = scope.files_rules(r"delete the installers in C:\Users\sam\Oculiz Demo", str(tmp_path))
+    assert {r.action for r in rules} == {"trash"}

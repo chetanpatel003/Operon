@@ -61,24 +61,24 @@ foreach ($name in $files.Keys) {
   (Get-Item $p).LastWriteTime = (Get-Date).AddDays(-$files[$name])
 }
 Get-ChildItem $d | Format-Table Name, LastWriteTime
+"Your demo folder: $d"
 ```
 
 The first time Oculiz works in the folder, a card asks whether to let it.
 Choose **Allow once**.
 
-Write the folder as `~/Oculiz Demo`, exactly like that. A path like
-`C:\Users\you\Oculiz Demo` isn't recognised yet (F60), and "this folder"
-isn't read from File Explorer yet (F54): for both, Oculiz asks "Which folder?".
-Keep the words "the folder" where a task has them: without them, "what's in"
-and "delete" don't yet go to Files when the folder is a path (F61).
+In each task, replace `YOU` with your Windows user name: the script's last
+line prints the full path, so you can copy it. Quotes around the path are
+fine too. Don't say "this folder" instead: Oculiz doesn't read File
+Explorer's front window yet (F54) and would ask "Which folder?".
 
 | # | Type exactly | Passes if |
 |---|---|---|
-| F1 | what's in the folder ~/Oculiz Demo | It says what's there (images, a screenshot, three PDFs, two installers, a note) and changes nothing. |
-| F2 | find the PDF from last week in ~/Oculiz Demo | It names **invoice-2026-11.pdf** and changes nothing. |
-| F3 | move my invoices in ~/Oculiz Demo into a folder called Invoices | `Oculiz Demo\Invoices` has both invoice PDFs; nothing else moved. |
-| F4 | delete the installers in the folder ~/Oculiz Demo | **setup-app.exe** and **Installer.msi** are gone from the folder (they go to Oculiz's own trash, not the Recycle Bin). Then type **undo that**: both come back. |
-| F5 | copy the invoices in ~/Oculiz Demo to a Backup folder | `Oculiz Demo\Backup` has copies of both invoice PDFs; the originals are still there. |
+| F1 | what's in C:\Users\YOU\Oculiz Demo | It says what's there (images, a screenshot, three PDFs, two installers, a note) and changes nothing. |
+| F2 | find the PDF from last week in C:\Users\YOU\Oculiz Demo | It names **invoice-2026-11.pdf** and changes nothing. |
+| F3 | move my invoices in C:\Users\YOU\Oculiz Demo into a folder called Invoices | `Oculiz Demo\Invoices` has both invoice PDFs; nothing else moved. |
+| F4 | delete the installers in C:\Users\YOU\Oculiz Demo | **setup-app.exe** and **Installer.msi** are gone from the folder (they go to Oculiz's own trash, not the Recycle Bin). Then type **undo that**: both come back. |
+| F5 | copy the invoices in C:\Users\YOU\Oculiz Demo to a Backup folder | `Oculiz Demo\Backup` has copies of both invoice PDFs; the originals are still there. |
 
 A Files task **fails** if anything other than what's listed changed, it worked
 outside `Oculiz Demo`, or it acted without the folder card. In F4, also check
