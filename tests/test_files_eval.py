@@ -68,9 +68,11 @@ def test_a_live_run_reads_the_sign_in_before_home_moves(monkeypatch):
     """F58: macOS finds the keychain through HOME, which the run points at a
     temp home; the sign-in is read first and kept in memory. Offline: the
     model is a stub that answers only for the real sign-in."""
-    from backend import oculiz_account
+    from backend import keychain_vault, oculiz_account
     from backend.companion import brain
 
+    installed = []
+    monkeypatch.setattr(keychain_vault, "install", lambda: installed.append(os.environ["HOME"]))
     real_home = os.environ["HOME"]
     monkeypatch.setattr(oculiz_account, "get_token",
                         lambda: "signed-in" if os.environ["HOME"] == real_home else None)
@@ -88,11 +90,13 @@ def test_a_live_run_reads_the_sign_in_before_home_moves(monkeypatch):
     monkeypatch.setattr(brain, "stream", stream)
     [r] = fe.run_tasks("live", ["find_last_weeks_pdf"])
     assert seen == ["signed-in", "signed-in"] and r.status == "passed" and r.answered_by == ["oculiz_ai:stub"]
+    assert installed == [real_home]  # the vault, as the app reads it, before HOME moved
 
 
 def test_a_live_run_signed_out_runs_nothing(monkeypatch):
-    from backend import oculiz_account
+    from backend import keychain_vault, oculiz_account
 
+    monkeypatch.setattr(keychain_vault, "install", lambda: None)
     monkeypatch.setattr(oculiz_account, "get_token", lambda: None)
     runs = fe.run_tasks("live", ["find_last_weeks_pdf", "move_invoices"])
     assert [(r.status, r.reasons) for r in runs] == [("provider_unavailable", ["not signed in to Oculiz"])] * 2

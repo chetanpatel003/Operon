@@ -285,8 +285,9 @@ def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "
     out: list[Run] = []
     token = None
     if mode == "live":
-        from backend import oculiz_account
+        from backend import keychain_vault, oculiz_account
 
+        keychain_vault.install()  # the app's secrets live in one vault item (as guide_eval does)
         token = oculiz_account.get_token()  # F58: before HOME points at a temp home
         if not token:
             print("live: not signed in to Oculiz; no task run", file=sys.stderr, flush=True)
