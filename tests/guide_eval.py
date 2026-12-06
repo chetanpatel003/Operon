@@ -288,6 +288,21 @@ class Sim:
 
         mp.setattr(session.STATE, "end_guide", end_guide)
 
+        # F60: the control a target was drawn on, fingerprinted when it is drawn. Reading
+        # STATE.guide after the turn misses it when the same reply goes on to
+        # wait_for_user ("click Full name, then type"), which clears the guide's target.
+        from backend.companion import loop as loop_mod
+
+        real_fp = loop_mod._target_fingerprint
+        self.drawn_fp = None
+
+        def target_fingerprint(*a, **kw):
+            fp = real_fp(*a, **kw)
+            self.drawn_fp = fp
+            return fp
+
+        mp.setattr(loop_mod, "_target_fingerprint", target_fingerprint)
+
     def _clicked_at(self, x: float, y: float) -> None:
         """A click landed (Do it for me): the step it was on takes effect."""
         c = self.world.at(x, y)
@@ -398,6 +413,7 @@ class Sim:
         from companion_replay import _trace_lines
 
         snap = self.world.snap
+        self.drawn_fp = None  # this turn's target, if it draws one
         if self.mode == "live":
             from backend.companion.platform.mac import MacPlatform
             from backend.companion.platform.recorded import RecordedMacSource
@@ -481,10 +497,11 @@ class Sim:
                 r.status, r.note = "error", (rec.get("error") or "")[:120]
                 break
             if g is None:
-                if tgt is not None and self.last_fp:  # Do-it tasks too: the button is gone, the user clicks
+                fp_done = self.drawn_fp or self.last_fp
+                if tgt is not None and fp_done:  # Do-it tasks too: the button is gone, the user clicks
                     # done() in the same reply as a target: still drawn. If it's the route's next
                     # step the user clicks it; anything else is showing the result, not a step.
-                    m = self.match(self.last_fp)
+                    m = self.match(fp_done)
                     if m[0] == "step":
                         r.targets.append({"step": self.cur + 1, "ok": True, "as": "step", "with_done": True})
                         self.targeted.add((m[1], m[2]))
@@ -494,7 +511,7 @@ class Sim:
             if r.turns >= budget:
                 r.status = "budget"
                 break
-            fp = g.target_fp if tgt is not None else None
+            fp = (self.drawn_fp or g.target_fp) if tgt is not None else None
             if tgt is not None:
                 m = self.match(fp)
                 r.targets.append({"step": self.cur + 1, "ok": m[0] != "wrong", "as": m[0]})
