@@ -489,3 +489,11 @@ def test_estimate_quotes_the_last_runs_per_task_cost(tmp_path):
     (tmp_path / "2026-12-06-files-live-y.json").write_text(json.dumps({"summary": {"credits": {"per_task_mean": 2.1}}}))
     assert credits_mod.estimate(tmp_path, "????-??-??-live-*.json", 30)["total"] == 144.9
     assert credits_mod.estimate(tmp_path, "*-files-live-*.json", 26)["total"] == 54.6
+
+
+def test_a_live_recording_is_replayed_without_skipping_replies():
+    """A live recording holds only the calls really made: a step found without the model
+    (tool "local") saved no reply, so none is skipped (the reference replies have one per
+    turn). fi-group-kind passed live with 2 calls; replayed before this, it ran out."""
+    [r] = ge.run_tasks("replay", ["fi-group-kind"], replies="live-oculiz-flash-lite-p73")
+    assert r.status == "ok", (r.status, r.note)

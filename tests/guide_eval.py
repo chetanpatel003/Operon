@@ -464,9 +464,11 @@ class Sim:
         trace.flush()
         new = _trace_lines()[len(before):]
         rec = new[-1] if new else None
-        if self.mode == "replay" and rec and rec.get("tool") == "local":
-            # Phase 6 (b): the app found this step without the model, so the
-            # recorded reply for this turn is never asked for: skip it.
+        if (self.mode == "replay" and rec and rec.get("tool") == "local"
+                and (self.replies or {}).get("source") != "live"):
+            # Phase 6 (b): the app found this step without the model, so the reference
+            # reply written for this turn is never asked for: skip it. A live recording
+            # holds only the calls really made (a local turn saved none): nothing to skip.
             self.replay_i += 1
         return events, rec, calls
 

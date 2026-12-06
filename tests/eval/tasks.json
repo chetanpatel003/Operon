@@ -577,6 +577,72 @@
       {
        "op": "focus",
        "name": "T-shirt size"
+      },
+      {
+       "op": "menu",
+       "under": "T-shirt size",
+       "items": [
+        "Small",
+        "Medium",
+        "Large"
+       ]
+      }
+     ]
+    },
+    {
+     "expect": [
+      {
+       "name": "Small",
+       "kind": "menuitem"
+      }
+     ],
+     "when": "before",
+     "effects": [
+      {
+       "op": "close_menu"
+      },
+      {
+       "op": "value",
+       "name": "T-shirt size",
+       "value": "Small"
+      }
+     ]
+    },
+    {
+     "expect": [
+      {
+       "name": "Medium",
+       "kind": "menuitem"
+      }
+     ],
+     "when": "before",
+     "effects": [
+      {
+       "op": "close_menu"
+      },
+      {
+       "op": "value",
+       "name": "T-shirt size",
+       "value": "Medium"
+      }
+     ]
+    },
+    {
+     "expect": [
+      {
+       "name": "Large",
+       "kind": "menuitem"
+      }
+     ],
+     "when": "before",
+     "effects": [
+      {
+       "op": "close_menu"
+      },
+      {
+       "op": "value",
+       "name": "T-shirt size",
+       "value": "Large"
       }
      ]
     },
