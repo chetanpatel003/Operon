@@ -137,7 +137,7 @@ FILES = Profile(
     name="files",
     instructions=prompt.FILES_SYSTEM,
     # Phase 7.2: read_text and write_text are retired for v1 (the model writes scripts; no file text is read or written).
-    tools=frozenset({"say", "done"}) | (FILE_READS | FILE_CHANGES) - {"read_text", "write_text"},
+    tools=frozenset({"say", "done", "setting"}) | (FILE_READS | FILE_CHANGES) - {"read_text", "write_text"},
     tiers=frozenset({"read_only", "reversible", "irreversible"}),  # irreversible (empty_trash) always asks
     looks_at_screen=False,
     model="light",
@@ -151,7 +151,7 @@ PROFILES: dict[str, Profile] = {p.name: p for p in (GUIDE, LOOK, QUERY, FILES)}
 # Turns that act without a profile's model: each shortcut's own tools.
 SHORTCUT_TOOLS: dict[str, frozenset[str]] = {
     "shortcut:open_site": frozenset({"open_url"}),
-    "shortcut:undo": frozenset({"set_value", "copy", "files_undo"}),  # files_undo: phase 7 (e)
+    "shortcut:undo": frozenset({"set_value", "copy", "files_undo", "setting"}),  # files_undo: 7 (e); setting: 7.2 (f)
 }
 
 

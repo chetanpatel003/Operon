@@ -18,7 +18,8 @@ def replay(monkeypatch, tmp_path):
 
 def test_every_tool_has_a_tier_and_an_undo_row():
     screen = {"copy", "open_url", "handoff", "set_value", "click"}
-    assert set(act.KINDS) == screen | set(act.FILE_KINDS) | {"files_undo"}  # phase 7 adds the Files tools
+    # phase 7 adds the Files tools; 7.2 the settings recipes
+    assert set(act.KINDS) == screen | set(act.FILE_KINDS) | {"files_undo", "setting"}
     for kind in (*act.KINDS, "look"):
         tool = act.TOOLS[kind]
         assert tool.tier in act.TIERS and tool.undo
@@ -26,6 +27,7 @@ def test_every_tool_has_a_tier_and_an_undo_row():
     assert act.TOOLS["open_url"].undo.startswith("none")  # it has no undo, and says so
     assert all(act.TOOLS[k].tier == act.REVERSIBLE for k in screen)
     assert act.TOOLS["files_undo"].tier == act.REVERSIBLE
+    assert act.TOOLS["setting"].tier == act.REVERSIBLE and act.TOOLS["setting"].undo == "set it back to the value it had"
 
 
 def test_look_is_read_only():

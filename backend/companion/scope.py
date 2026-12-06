@@ -162,6 +162,13 @@ def files_rules(goal: str, folder: str) -> tuple[ScopeRule, ...]:
     return tuple(ScopeRule(a, on) for a in dict.fromkeys(acts))
 
 
+def settings_rules(goal: str) -> tuple[ScopeRule, ...]:
+    """Phase 7.2 (f): the settings recipes a request names ("turn on dark mode": setting dark_mode)."""
+    from . import intent
+
+    return tuple(ScopeRule("setting", n) for n in intent.settings_named(goal))
+
+
 # -- the light-model call -----------------------------------------------------------------
 def parse(text: str) -> tuple[ScopeRule, ...] | None:
     """The rules in the model's answer, or None when it isn't exactly the
@@ -363,6 +370,9 @@ def covers(scope: Scope, action: str, target: str, app: str = "") -> bool:
                 return True
         elif action == "handoff":
             return True
+        elif action == "setting":  # phase 7.2 (f): a recipe the user's words named (code-built rules only)
+            if on and on == target:
+                return True
         else:  # click, type, submit: in an app
             where = (on or app or "").strip().lower()
             if where and where == (target or "").strip().lower():

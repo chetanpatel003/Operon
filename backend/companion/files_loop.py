@@ -110,7 +110,7 @@ def build_user(goal: str, folder: str, blocks: list[str], call_no: int, data_cha
             b += "\n… (cut to fit)\n" + FENCE_CLOSE
         kept.append(b)
         used += len(b)
-    parts = [f"FOLDER: {folders.tilde(folder)}", f"TASK (the user's words): {goal}", *reversed(kept),
+    parts = [f"FOLDER: {folders.tilde(folder) if folder else 'none (a settings request)'}", f"TASK (the user's words): {goal}", *reversed(kept),
              f"CALL {call_no} of {calls}." + (" This is the last call: answer in words, or with all the changes."
                                               if call_no == calls else "")]
     return "\n\n".join(parts)
@@ -238,6 +238,11 @@ async def run(profile, turn, host) -> None:
     tr = turn.tr
     tr.set_path("files")
     folder = turn.files_folder
+    from . import intent
+
+    if not folder and intent.settings_named(turn.user_text):
+        await run_settings_task(profile, turn, host)  # phase 7.2 (f): no folder, no listing
+        return
     where = look_folders(turn.user_text, folder)
     if not where:
         await loop._say(turn, host, ASK_FOLDER)
@@ -286,7 +291,8 @@ async def run(profile, turn, host) -> None:
             return
         if ex.changes or ex.settings:
             results = await apply(turn, host, ex.changes)
-            results += await run_settings(turn, host, ex.settings)
+            if ex.settings:
+                await loop._say(turn, host, settings_line(await run_settings(turn, host, ex.settings)))
             keep_undo(turn)
             if getattr(turn, "files_cancelled", False):
                 await loop._say(turn, host, "Okay, I left everything as it was.")
@@ -522,18 +528,127 @@ async def _expand_op(turn, host, op: T.Op, P: _Paths, ex: Expanded) -> None:
         raise T.Refuse(f"{k} isn't supported")
 
 
+async def run_settings_task(profile, turn, host) -> None:
+    """A settings request ("turn on dark mode"): one call, the model answers
+    `oculiz setting NAME VALUE`, the recipe runs through act() and the gate."""
+    from . import loop
+
+    turn.tool, turn.model = await _pick_model(turn, host)
+    turn.tr.set_model(turn.tool, turn.model)
+    turn.emit({"type": "status", "state": "thinking", "model": turn.model})
+    dialect = dialect_of(turn)
+    blocks: list[str] = []
+    for call_no in range(1, CALLS_LOOK + 1):
+        reply = await _ask(turn, prompt.files_system(dialect), build_user(turn.user_text, "", blocks, call_no,
+                                                                         profile.caps.data * 4, CALLS_LOOK))
+        if turn.cancel.is_set():
+            return
+        sc = T.translate(reply, home=os.path.expanduser("~"), default=dialect)
+        bad = sc.refused + [T.Refusal(o.line, o.text, "only oculiz setting lines here") for o in sc.ops
+                            if o.kind != "setting"]
+        s = turn.tr.step("script", {}, "refused" if bad else "ok")
+        s["files"] = {"dialect": sc.dialect, "ops": len(sc.ops), "refused": len(bad), "settings": len(sc.ops)}
+        if bad:
+            if call_no < CALLS_LOOK:
+                blocks.append(refusal_block(bad, dialect))
+                continue
+            await loop._say(turn, host, plain_refusal(bad))
+            turn.tinfo["outcome"] = "answered"
+            return
+        if not sc.ops:
+            await loop._say(turn, host, sc.answer or "I didn't change anything.")
+            turn.tinfo["outcome"] = "answered"
+            return
+        results = await run_settings(turn, host, [o.args for o in sc.ops])
+        await loop._say(turn, host, settings_line(results))
+        turn.tinfo["outcome"] = "answered"
+        return
+
+
 async def run_settings(turn, host, settings: list[dict]) -> list:
-    """Settings recipes (step 6). Until then, none runs."""
+    """Each `oculiz setting NAME VALUE` through act() and the gate (a recipe
+    the user's words named passes; any other asks). Dropped recipes (Do Not
+    Disturb) and bad values are said, never run."""
+    from .platform import recipes
+
     out = []
     for q in settings:
-        out.append(act_mod.Result("failed", {"code": "unsupported",
-                                             "message": f"Changing {q.get('name')} isn't available yet."}))
+        name = recipes.recipe_name(q.get("name", ""))
+        if name in recipes.DROPPED:
+            out.append(act_mod.Result("failed", {"code": "dropped", "message": recipes.DROPPED[name], "name": name}))
+            continue
+        try:
+            value = recipes.normalise(name, q.get("value", ""))
+        except recipes.RecipeError as e:
+            out.append(act_mod.Result("failed", {"code": e.code, "message": e.message, "name": name}))
+            continue
+        if name == "wallpaper":
+            value = os.path.normpath(value if os.path.isabs(value) else
+                                     os.path.join(getattr(turn, "files_folder", "") or os.path.expanduser("~"), value))
+            bad = await _wallpaper_check(turn, value)
+            if bad:
+                out.append(act_mod.Result("failed", {"code": "invalid", "message": bad, "name": name}))
+                continue
+        res = await act_mod.act(turn, host, act_mod.Action("setting", {"name": name, "value": value}),
+                                profile="files")
+        res.detail.setdefault("name", name)
+        out.append(res)
     return out
+
+
+async def _wallpaper_check(turn, path: str) -> str:
+    """A wallpaper must be a picture in a folder the user allowed (asked with
+    the folder card if not yet); "" when it is."""
+    from .platform import files as files_mod
+
+    task_id = getattr(getattr(turn, "task", None), "id", "") or ""
+    for attempt in (1, 2):
+        try:
+            if files_mod.kind_of(os.path.basename(path), False) not in ("image", "screenshot"):
+                return "That isn't a picture."
+            files_mod.stat(path, task_id)
+            return ""
+        except files_mod.FilesError as e:
+            if e.code == "refused" and e.folder and attempt == 1:
+                v = await folders.ensure(turn, e.folder)
+                if v.ok:
+                    continue
+            return e.message
+    return "I couldn't use that picture."
+
+
+def settings_line(results: list) -> str:
+    from .platform import recipes
+
+    parts = []
+    for r in results:
+        name = r.detail.get("name", "")
+        if not r.ok:
+            parts.append(r.detail.get("message") or (f"Okay, I left {recipes.RECIPES[name].label} as it is."
+                                                     if r.status == "declined" and name in recipes.RECIPES
+                                                     else "I couldn't change that."))
+            continue
+        out = r.detail.get("data") or {}
+        label = recipes.RECIPES[name].label
+        if out.get("unchanged"):
+            parts.append(f"{label[0].upper() + label[1:]} is already {_value_words(name, out['new'])}.")
+            continue
+        line = {"dark_mode": f"Dark mode is {out['new']}.", "volume": f"Volume set to {out['new']}%.",
+                "wallpaper": "Wallpaper changed."}[name]
+        if out.get("note") == "current Space only":
+            line = "Wallpaper changed on the current Space only."
+        parts.append(line)
+    return " ".join(parts) or "I didn't change anything."
+
+
+def _value_words(name: str, v: str) -> str:
+    return {"volume": f"at {v}%", "wallpaper": "that picture"}.get(name, v)
 
 
 # -- the plan card (step d) ------------------------------------------------------------------------
 PLAN_OVER = 3            # more than this many changes: one plan card first
 PLAN_LINES_MAX = 8
+SCRIPT_MAX = 4000        # the plan card's "Show script": the script as written, capped
 
 
 def key(a: act_mod.Action) -> tuple[str, str]:
@@ -627,7 +742,8 @@ async def show_plan(turn, on_card: list[act_mod.Action], separate: list[act_mod.
     try:
         turn.emit({"type": "confirm", "id": cid, "kind": "plan",
                    "summary": f"{n} changes in {_clean(folders.label(folder))}",
-                   "lines": plan_lines(on_card, folder), "note": note, "timeout_s": act_mod.CONFIRM_TIMEOUT_S})
+                   "lines": plan_lines(on_card, folder), "note": note, "timeout_s": act_mod.CONFIRM_TIMEOUT_S,
+                   "script": (getattr(turn, "files_script", "") or "")[:SCRIPT_MAX]})  # "Show script" (text only)
         answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
     finally:
         act_mod.CONFIRMS.close(cid)

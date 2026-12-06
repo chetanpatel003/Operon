@@ -70,6 +70,8 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
     Tool("trash", REVERSIBLE, "put it back where it was (Oculiz's trash keeps the original path)"),
     Tool("write_text", REVERSIBLE, "restore the old version, kept before writing"),
     Tool("empty_trash", IRREVERSIBLE, "none: the files are deleted, so it always asks"),
+    # Phase 7.2 (f): a settings recipe (platform/recipes.py); the value read first is its undo.
+    Tool("setting", REVERSIBLE, "set it back to the value it had"),
     # Step e: "undo that" after a Files task (the shortcut only): its changes taken back, newest first.
     Tool("files_undo", REVERSIBLE, "none: it is the undo of a Files task"),
 )}
@@ -500,6 +502,8 @@ async def run(turn, host, action: Action, tier: str) -> Result:
             _keep_undo(turn, "set_value", {"x": a["x"], "y": a["y"], "value": old}, what, action)
     elif action.kind in FILE_KINDS:
         res = await _files(turn, action, tier)
+    elif action.kind == "setting":
+        res = await _setting(turn, action, tier)
     elif action.kind == "click":
         res = await _click(turn, host, action)
         s = turn.tr.step("click", {"x": action.args["x"], "y": action.args["y"]}, res.status, tier=tier,
@@ -573,6 +577,27 @@ async def _files(turn, action: Action, tier: str) -> Result:
     return Result("ok", {"data": out})
 
 
+async def _setting(turn, action: Action, tier: str) -> Result:
+    """One settings recipe: read the value, write the new one, keep the old
+    one for "undo that". The trace keeps the recipe's name only."""
+    from .platform import recipes
+
+    a = action.args
+    name = str(a.get("name") or "")
+    try:
+        out = await asyncio.to_thread(recipes.apply, name, str(a.get("value") or ""))
+    except recipes.RecipeError as e:
+        s = turn.tr.step("setting", {}, f"failed:{e.code}", tier=tier)
+        s["setting"] = name
+        return Result("failed", {"code": e.code, "message": e.message})
+    s = turn.tr.step("setting", {}, "unchanged" if out["unchanged"] else "ok", tier=tier)
+    s["setting"] = name
+    if not out["unchanged"]:
+        label = recipes.RECIPES[name].label
+        _keep_undo(turn, "setting", {"name": name, "value": out["old"]}, label, action)
+    return Result("ok", {"data": out})
+
+
 async def _secure(host, action: Action) -> bool:
     if (action.control or {}).get("password"):
         return True
@@ -590,6 +615,17 @@ async def _run_undo(turn, host, action: Action, tier: str) -> Result:
         ok = await asyncio.to_thread(host.set_clipboard, a.get("text", ""))
     elif action.kind == "set_value":
         ok = await asyncio.to_thread(host.set_value_at, a["x"], a["y"], a.get("value", ""))
+    elif action.kind == "setting":
+        from .platform import recipes
+
+        try:
+            await asyncio.to_thread(recipes.restore, a["name"], a["value"])
+            ok = True
+        except recipes.RecipeError:
+            ok = False
+        s = turn.tr.step("setting", {}, "undone" if ok else "failed", tier=tier)
+        s["undo"], s["setting"] = True, a["name"]
+        return Result("ok" if ok else "failed")
     elif action.kind == "files_undo":
         from .platform import files as files_mod
 
