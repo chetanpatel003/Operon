@@ -88,6 +88,18 @@ static DATA_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
 /// source (OCULIZ_EXTERNAL_BACKEND=1) it is read from the backend's
 /// `api-token` file in the app data folder instead.
 static API_TOKEN: OnceLock<String> = OnceLock::new();
+/// Phase 8: the Settings window's key for the backend's Settings-only routes
+/// (pack switches, "What Oculiz did", emptying Oculiz's trash). The sidecar
+/// gets it in OCULIZ_SETTINGS_KEY; only the main window may ask for it
+/// (settings_key, allowed in capabilities/default.json alone). From source it
+/// is read from the backend's `settings-key` file.
+static SETTINGS_KEY: OnceLock<String> = OnceLock::new();
+
+/// The Settings window's key (the main window's capability only).
+#[tauri::command]
+fn settings_key() -> String {
+    SETTINGS_KEY.get().cloned().unwrap_or_default()
+}
 
 fn make_token() -> String {
     let mut bytes = [0u8; 32];
@@ -1007,7 +1019,8 @@ fn main() {
             companion_ready,
             companion_capture_hidden,
             set_autostart,
-            autostart_status
+            autostart_status,
+            settings_key
         ])
         .setup(|app| {
             let resource_dir = app.path().resource_dir().expect("no resource dir");
@@ -1061,6 +1074,8 @@ fn main() {
             if external_backend() {
                 let t = read_token_file(&data_dir);
                 let _ = API_TOKEN.set(t);
+                let k = std::fs::read_to_string(data_dir.join("settings-key")).unwrap_or_default();
+                let _ = SETTINGS_KEY.set(k.trim().to_string());
             }
             start_shell_socket(shell_endpoint(&data_dir), API_TOKEN.get().cloned().unwrap_or_default());
 
@@ -1313,9 +1328,11 @@ fn spawn_backend(
 ) -> Option<std::process::Child> {
     // The same token on a restart: the open webviews keep the one they have.
     let token = API_TOKEN.get_or_init(make_token).clone();
+    let settings = SETTINGS_KEY.get_or_init(make_token).clone();
     let mut cmd = std::process::Command::new(exe);
     cmd.current_dir(exe.parent().unwrap_or(frontend_dir))
         .env("OCULIZ_API_TOKEN", token)
+        .env("OCULIZ_SETTINGS_KEY", settings)
         .env("OCULIZ_SHELL_SOCKET", shell_endpoint(data_dir))
         .env("OCULIZ_FRONTEND_DIR", frontend_dir.to_string_lossy().to_string())
         .env("OCULIZ_DATA_DIR", data_dir.to_string_lossy().to_string())

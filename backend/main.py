@@ -1713,3 +1713,4 @@ from . import security  # noqa: E402
 app.add_middleware(security.ApiGuard)
 security.install_log_scrub()  # and again on the first request, once uvicorn has set up its handlers
 security.write_token_file()  # source mode only (OCULIZ_EXTERNAL_BACKEND=1)
+security.write_settings_key_file()  # phase 8: the Settings window's key, source mode only

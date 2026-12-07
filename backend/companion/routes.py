@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -267,6 +267,52 @@ def grants_remove(body: GrantRemoveBody) -> dict:
     return {"ok": grants.remove(body.kind, body.folder)}
 
 
+def _settings_window(request: Request) -> None:
+    from .. import security
+
+    security.settings_only(request)
+
+
+@router.get("/files/packs", dependencies=[Depends(_settings_window)])
+def files_packs() -> dict:
+    """Step i: Settings → What Oculiz can do. Read only."""
+    from .terminal import switches
+
+    return {"packs": switches.listing()}
+
+
+class PackBody(BaseModel):
+    id: str
+    on: bool
+
+
+@router.post("/files/packs", dependencies=[Depends(_settings_window)])
+def files_packs_set(body: PackBody) -> dict:
+    """A click on a pack's switch in Settings (the only way a switch changes)."""
+    from .terminal import switches
+
+    return {"ok": switches.set_pack(body.id, body.on), "packs": switches.listing()}
+
+
+@router.get("/files/did", dependencies=[Depends(_settings_window)])
+def files_did() -> dict:
+    """Step i: What Oculiz did (local only). Read only."""
+    from .terminal import did
+
+    return did.listing()
+
+
+class DidUndoBody(BaseModel):
+    id: str
+
+
+@router.post("/files/did/undo", dependencies=[Depends(_settings_window)])
+def files_did_undo(body: DidUndoBody) -> dict:
+    from .terminal import did
+
+    return did.undo(body.id)
+
+
 @router.get("/files/trash")
 def files_trash() -> dict:
     """F81: Settings → Oculiz's trash: its size, and the part more than 30 days old. Read only."""
@@ -279,7 +325,7 @@ class TrashEmptyBody(BaseModel):
     confirm: bool = False
 
 
-@router.post("/files/trash/empty")
+@router.post("/files/trash/empty", dependencies=[Depends(_settings_window)])
 def files_trash_empty(body: TrashEmptyBody) -> dict:
     """F81: Settings' Empty, after its own "This can't be undone" step (confirm=true). Irreversible."""
     from .terminal import trash

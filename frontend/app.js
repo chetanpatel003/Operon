@@ -1019,7 +1019,6 @@ async function loadGrants() {
         body: JSON.stringify({ kind: g.kind, folder: g.folder || "" }),
       }).catch(() => {});
       loadGrants();
-  loadTrash();
     });
     row.appendChild(rm);
     box.appendChild(row);
@@ -1029,6 +1028,112 @@ async function loadGrants() {
   note.textContent = "Even when allowed, Oculiz still asks before anything it can't undo, anything outside the "
     + "folder, or more than " + (d.files_max || 50) + " files at once.";
   box.appendChild(note);
+}
+
+// Phase 8 (step i): the Settings-only routes take this window's key (the shell gives it to the main window alone).
+let settingsKeyP = null;
+async function settingsHeaders(extra) {
+  if (!settingsKeyP) settingsKeyP = isTauri() ? invokeTauri("settings_key").catch(() => "") : Promise.resolve("");
+  const key = await settingsKeyP;
+  return Object.assign({}, extra || {}, key ? { "X-Oculiz-Settings-Key": key } : {});
+}
+
+// Step i: Settings → What Oculiz can do. One switch per pack; only this click changes one.
+async function loadPacks() {
+  const box = document.getElementById("cmpPacks");
+  if (!box) return;
+  let d;
+  try { d = await (await fetch("/api/companion/files/packs", { headers: await settingsHeaders() })).json(); }
+  catch (e) { return; }
+  box.textContent = "";
+  const h = document.createElement("h4");
+  h.id = "settings-packs";
+  h.textContent = "What Oculiz can do";
+  box.appendChild(h);
+  for (const p of d.packs || []) {
+    const row = document.createElement("label");
+    row.className = "muted cmp-pack";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !!p.on;
+    cb.addEventListener("change", async () => {
+      cb.disabled = true;
+      await fetch("/api/companion/files/packs", {
+        method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ id: p.id, on: cb.checked }),
+      }).catch(() => {});
+      loadPacks();
+    });
+    row.appendChild(cb);
+    row.appendChild(document.createTextNode(" " + String(p.title || p.id) + ": " + String(p.line || "")
+      + (p.asks ? " (always asks first)" : "")));
+    box.appendChild(row);
+  }
+}
+
+// Step i: What Oculiz did: one line per change, newest first, by day and task, Undo where it still can.
+async function loadDid() {
+  const box = document.getElementById("cmpDid");
+  if (!box) return;
+  let d;
+  try { d = await (await fetch("/api/companion/files/did", { headers: await settingsHeaders() })).json(); }
+  catch (e) { return; }
+  box.textContent = "";
+  const h = document.createElement("h4");
+  h.textContent = "What Oculiz did";
+  box.appendChild(h);
+  const days = d.days || [];
+  if (!days.length) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "Nothing yet. Changes Files makes are listed here for 30 days, on this computer only.";
+    box.appendChild(p);
+    return;
+  }
+  for (const day of days) {
+    const dh = document.createElement("h5");
+    dh.textContent = String(day.day || "");
+    box.appendChild(dh);
+    for (const task of day.tasks || []) {
+      const group = document.createElement("div");
+      group.className = "cmp-did-task";
+      for (const ln of task.lines || []) {
+        const row = document.createElement("p");
+        row.className = "muted cmp-did";
+        row.appendChild(document.createTextNode(String(ln.time || "") + "  " + String(ln.line || "")
+          + (ln.undone ? " (undone)" : "") + " "));
+        if (ln.can_undo) {
+          const u = document.createElement("button");
+          u.type = "button";
+          u.className = "btn-link";
+          u.textContent = "Undo";
+          u.addEventListener("click", async () => {
+            u.disabled = true;
+            await fetch("/api/companion/files/did/undo", {
+              method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
+              body: JSON.stringify({ id: ln.id }),
+            }).catch(() => {});
+            loadDid();
+          });
+          row.appendChild(u);
+        }
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "btn-link";
+        more.textContent = "Show details";
+        const det = document.createElement("span");
+        det.className = "cmp-did-details";
+        det.hidden = true;
+        det.textContent = " trace " + String(ln.trace_id || "");
+        more.addEventListener("click", () => { det.hidden = !det.hidden; more.textContent = det.hidden ? "Show details" : "Hide details"; });
+        row.appendChild(document.createTextNode(" "));
+        row.appendChild(more);
+        row.appendChild(det);
+        group.appendChild(row);
+      }
+      box.appendChild(group);
+    }
+  }
 }
 
 // F81: Settings → Oculiz's trash: its size and Empty (which asks here first: it can't be undone).
@@ -1074,7 +1179,8 @@ async function loadTrash() {
     yes.addEventListener("click", async () => {
       yes.disabled = no.disabled = true;
       await fetch("/api/companion/files/trash/empty", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true }),
+        method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ confirm: true }),
       }).catch(() => {});
       loadTrash();
     });
@@ -2377,6 +2483,9 @@ function renderSettings() {
   // Phase 7: what each companion profile sends (Files: names, sizes, dates; text only when needed).
   loadPolicies();
   loadGrants();
+  loadTrash();
+  loadPacks();
+  loadDid();
 
   // Connect AI: the searchable provider picker, model choice, key check and
   // connected list live in connect.js.

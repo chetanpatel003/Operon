@@ -18,6 +18,7 @@
     "allow-set-autostart",
     "allow-autostart-status",
     "allow-set-titlebar",
+    "allow-settings-key",
     "global-shortcut:allow-register",
     "global-shortcut:allow-unregister",
     {

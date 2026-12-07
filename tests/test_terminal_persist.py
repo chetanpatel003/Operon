@@ -156,7 +156,9 @@ def test_settings_page_has_the_trash_row():
     root = Path(__file__).resolve().parents[1]
     assert 'id="cmpTrash"' in (root / "frontend" / "index.html").read_text(encoding="utf-8")
     js = (root / "frontend" / "app.js").read_text(encoding="utf-8")
-    assert "This can't be undone." in js and "/api/companion/files/trash/empty" in js and "loadTrash();" in js
+    assert "This can't be undone." in js and "/api/companion/files/trash/empty" in js
+    init = js[js.index("  loadGrants();\n  loadTrash();"):]  # loaded with the Settings page, not on a click
+    assert init.startswith("  loadGrants();\n  loadTrash();\n  loadPacks();\n  loadDid();")
 
 
 def test_no_card_before_30_days(home, clock, monkeypatch, said, never_run):

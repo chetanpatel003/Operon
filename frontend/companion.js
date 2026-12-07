@@ -887,6 +887,11 @@
           if (r && r.message) toast(String(r.message), "", "");
         });
         break;
+      case "settings_link":
+        // Phase 8: a pack turned off, or a switch someone asked to flip: only a click in Settings changes it.
+        toast("What Oculiz can do", String(ev.label || "Open Settings"), "",
+              () => { invoke("show_main_window"); emitAll("oc:open-settings", { section: String(ev.section || "") }); });
+        break;
       case "undo_ready":
         // The last action can be taken back: a line with Undo (the same as saying "undo that").
         toast("Undo " + String(ev.what || "that"), "Click to undo", "",

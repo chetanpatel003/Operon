@@ -33,8 +33,9 @@ from .. import files_loop
 from . import facts, fmt
 from .command import ASK_FIRST, CHANGE, NEVER, READ, Round
 from .parse import parse
-from . import words
+from . import did, switches, words
 from .prompt import system as system_prompt
+from .redact import redact
 from .run import Outcome, RunCtx, Step, expand
 
 MAX_ROUNDS = 4
@@ -110,6 +111,11 @@ def _os(turn) -> str:
     return "win" if platform.get().name.lower().startswith("win") else "mac"
 
 
+SETTINGS_LINE = "That's a switch in Settings → What Oculiz can do, and only a click there changes it."
+SETTINGS_WORDS = re.compile(r"\b(?:turn|switch|toggle|set)\s+(?:on|off)\b.{0,40}\b(?:installs?|packs?|p\d+|apps?\s+and\s+"
+                            r"processes|storage\s+and\s+cleanup|inside\s+files|what\s+oculiz\s+can\s+do|in\s+oculiz'?s?\s+"
+                            r"settings)\b|\b(?:enable|disable|allow)\s+(?:installs?|installing|the\s+p\d+|p\d+)\b",
+                            re.I)
 NEVER_LINE = "That's somewhere Oculiz never touches: keys, passwords and browser profiles stay private."
 _NEVER_WORDS = re.compile(r"(?<![\w.])(\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.netrc|\.password-store|\.env|"
                           r"key\s?chains?|keychain access|1password|bitwarden|keepass(?:xc)?|lastpass|dashlane|"
@@ -132,6 +138,14 @@ async def run(profile, turn, host, replies=None) -> None:
     dialect = files_loop.dialect_of(turn)
     task_id = getattr(getattr(turn, "task", None), "id", "") or ""
     folder = getattr(turn, "files_folder", "") or ""
+    if SETTINGS_WORDS.search(turn.user_text or ""):
+        # Step i: a switch in Settings → What Oculiz can do changes only by a click there.
+        turn.emit({"type": "settings_link", "section": "packs", "label": "Open Settings"})
+        await loop._say(turn, host, SETTINGS_LINE)
+        tr.rec["terminal"] = {"rounds": 0, "calls": 0, "budget": 0, "budget_kind": "rules", "within_budget": True,
+                              "changes": 0, "refused": 1, "ended": "settings", "ms": 0}
+        turn.tinfo["outcome"] = "answered"
+        return
     if never_named(turn.user_text):
         # ".ssh", "the keychain", "my 1Password": refused from the words, before any model call.
         await loop._say(turn, host, NEVER_LINE)
@@ -262,7 +276,7 @@ def _user(turn, st: TurnState, blocks: list[str]) -> str:
     parts = [f"REQUEST (the user's words): {turn.user_text}", f"CURRENT FOLDER: {fmt_home(st.rc.cwd, st.rc.home)}",
              *([("SELECTED in " + ("Explorer" if st.rc.os_name == "win" else "Finder") + " (\"this file\"): " +
                  ", ".join(fmt_home(p, st.rc.home) for p in sel[:10]))] if sel else []),
-             *blocks[-6:], f"ROUND {st.rounds} of {MAX_ROUNDS}." +
+             *[redact(b, st.rc.home) for b in blocks[-6:]], f"ROUND {st.rounds} of {MAX_ROUNDS}." +
              (" Last round: finish now (commands, or words and done)." if st.rounds == MAX_ROUNDS else "")]
     return "\n\n".join(parts)
 
@@ -322,6 +336,12 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
     for c in rnd.runnable:
         if turn.cancel.is_set():
             st.ended = "stopped"
+            return None
+        if switches.pack_of(c.verb) in switches.off():
+            # Step i: a pack turned off in Settings refuses, with a button to open it; nothing runs.
+            st.failed = True
+            turn.emit({"type": "settings_link", "section": "packs", "label": "Open Settings"})
+            await _end(turn, host, st, switches.OFF_LINE)
             return None
         if c.verb in CONTENT_VERBS and not words.asks_contents(turn.user_text):
             # P2: a file's text goes to Oculiz AI only when the user asked about what's in it.
@@ -464,11 +484,51 @@ def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
     return act_mod.Action("term_read", {"op": s.op, "_step": s, "_rc": rc})
 
 
+def _per_outcome(changes, results):
+    i = 0
+    for o, acts in changes:
+        rs = results[i:i + len(acts)]
+        i += len(acts)
+        yield o, acts, rs
+
+
+def _log_did(turn, changes, results, st: TurnState) -> None:
+    """What Oculiz did (Settings): one line per change that worked, with its own undo records."""
+    trace_id = str(turn.tr.rec.get("request_id") or turn.tr.rec.get("id") or "")
+    for o, acts, rs in _per_outcome(changes, results):
+        oks = [r for r in rs if r.ok]
+        if not oks or all(a.kind == "term_read" for a in acts):
+            continue
+        done = Outcome(o.cmd, [s for s, r in zip(o.steps, rs) if r.ok], [r.detail.get("data") for r in oks], ok=True)
+        recs = [d for d in (r.detail.get("data") for r in oks)
+                if isinstance(d, dict) and d.get("op") not in (None, "none", "empty_trash")]
+        did.add(facts.fact(done, st.rc), task_id=st.rc.task_id, trace_id=trace_id, verb=o.cmd.verb, undo=recs)
+
+
+async def _stopped(turn, changes, results, st: TurnState) -> None:
+    """Stop (Esc, the overlay's Stop, "stop"): nothing more runs; say exactly what had happened by then."""
+    st.ended = "stopped"
+    happened = []
+    for o, acts, rs in _per_outcome(changes, results):
+        oks = [r for r in rs if r.ok]
+        if oks:
+            done = Outcome(o.cmd, [s for s, r in zip(o.steps, rs) if r.ok], [r.detail.get("data") for r in oks], ok=True)
+            happened.append(facts.fact(done, st.rc))
+    msg = ("Stopped. Before you stopped: " + " ".join(happened) + " Undo takes it back.") if happened else \
+        "Stopped before I changed anything."
+    turn.tr.step("stopped", {}, "after" if happened else "before")
+    turn.emit({"type": "notice", "message": msg})
+
+
 async def _apply(turn, host, changes, st: TurnState) -> None:
     actions = [a for _, acts in changes for a in acts]
     st.changes = len([a for a in actions if a.kind != "term_read"])
     results = await files_loop.apply(turn, host, actions)
     files_loop.granted_toast(turn, results)
+    _log_did(turn, changes, results, st)
+    if turn.cancel.is_set():
+        await _stopped(turn, changes, results, st)
+        return
     if getattr(turn, "files_cancelled", False):
         st.ended = "confirm"
         await _say(turn, host, "Okay, I left everything as it was.")

@@ -35,6 +35,7 @@ fn main() {
             "companion_click",
             "companion_teach",
             "set_titlebar",
+            "settings_key",
         ]),
     );
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
