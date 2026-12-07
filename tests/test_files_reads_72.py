@@ -46,13 +46,13 @@ def test_list_sorts_by_size_or_date_and_limits(root):
 def test_search_ten_biggest_sorts_over_every_match(root, monkeypatch):
     monkeypatch.setattr(F, "LIST_MAX", 2)  # a match beyond the first page still wins the sort
     rows = F.search(str(root), "t", sort="size", limit=2)["entries"]
-    assert [r["name"] for r in rows] == ["Sub/deep.mov", "big.zip"]
+    assert [r["name"].replace("\\", "/") for r in rows] == ["Sub/deep.mov", "big.zip"]  # native separators on Windows
 
 
 def test_search_by_type_and_depth(root):
-    dirs = {r["name"] for r in F.search(str(root), "t", type="d")["entries"]}
+    dirs = {r["name"].replace("\\", "/") for r in F.search(str(root), "t", type="d")["entries"]}
     assert dirs == {"Sub", "Sub/More"}
-    top = {r["name"] for r in F.search(str(root), "t", max_depth=1)["entries"]}
+    top = {r["name"].replace("\\", "/") for r in F.search(str(root), "t", max_depth=1)["entries"]}
     assert "Sub/deep.mov" not in top and "big.zip" in top
-    two = {r["name"] for r in F.search(str(root), "t", max_depth=2)["entries"]}
+    two = {r["name"].replace("\\", "/") for r in F.search(str(root), "t", max_depth=2)["entries"]}
     assert "Sub/deep.mov" in two and "Sub/More/deeper.png" not in two

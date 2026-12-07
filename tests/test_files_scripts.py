@@ -116,8 +116,9 @@ def test_read_results_go_back_and_a_question_takes_at_most_2_calls(root, monkeyp
     calls = script_model(monkeypatch, [B("find . -iname '*resume*'"), B("find . -iname '*.pdf'")])
     run_files(Turn("where's my resume", str(root)))
     assert len(calls) == 2
-    assert "find .: 1 items" in calls[1]["user"] and "Sub/resume-2026.pdf | pdf" in calls[1]["user"]
-    assert said[-1] == "I found 1: Sub/resume-2026.pdf."  # the last call's reads, said by code
+    seen = calls[1]["user"].replace("\\", "/")  # native separators on Windows
+    assert "find .: 1 items" in seen and "Sub/resume-2026.pdf | pdf" in seen
+    assert said[-1].replace("\\", "/") == "I found 1: Sub/resume-2026.pdf."  # the last call's reads, said by code
 
 
 def test_a_change_takes_at_most_3_calls(root, monkeypatch, said):
@@ -146,6 +147,7 @@ def test_powershell_on_windows(root, monkeypatch, said):
 
 
 def test_bash_on_the_mac(root, monkeypatch, said):
+    monkeypatch.setattr(platform.get(), "name", "mac", raising=False)  # not the host: on Windows the host is PowerShell
     calls = script_model(monkeypatch, ["It's empty."])
     run_files(Turn("what's in this folder", str(root)))
     assert "```bash" in calls[0]["system"] and "Get-ChildItem" not in calls[0]["system"]
@@ -156,7 +158,7 @@ def test_out_of_scope_stays_off_the_plan_card_and_asks_on_its_own(tmp_path, root
     elsewhere = tmp_path / "Public"
     elsewhere.mkdir()
     approve(elsewhere)
-    script_model(monkeypatch, [B("rm *.dmg", f"mv keep.txt {elsewhere}/")])
+    script_model(monkeypatch, [B("rm *.dmg", f"mv keep.txt {elsewhere.as_posix()}/")])  # a bash script: "/" paths
     cards = Cards(monkeypatch, answers=["confirm", "cancel"])
     t = Turn("delete the installers", str(root), scope=(("trash", str(root)),))
     run_files(t)

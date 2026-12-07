@@ -184,7 +184,11 @@ PS = "powershell"
     ("oculiz setting volume 30", ("setting", {"name": "volume", "value": "30"})),
 ])
 def test_powershell_commands_map_to_operations(line, want):
-    assert one(line, PS) == want
+    def posix(op):  # a path joined on Windows uses "\"; the meaning is the same
+        kind, args = op
+        return kind, {k: v.replace("\\", "/") if isinstance(v, str) else v for k, v in args.items()}
+
+    assert posix(one(line, PS)) == posix(want)
 
 
 def test_powershell_pipes_that_are_allowed():

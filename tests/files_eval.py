@@ -309,10 +309,11 @@ class Sim:
             return await real_show(*a, **kw)
 
         mp.setattr(files_loop, "show_plan", show_plan)
-        replies = [fill(r, self.home) for r in task["reference"][dialect]]
+        script_home = self.home.as_posix() if dialect == "bash" else str(self.home)  # a bash script wants "/" paths
+        replies = [fill(r, script_home) for r in task["reference"][dialect]]
         if saved:  # rescoring a live run: its saved replies, no model call
             f = REPLIES / saved / f"{task['id']}{'' if dialect == 'bash' else '.' + dialect}.json"
-            replies = [c["text"].replace("{home}", str(self.home)) for c in json.loads(f.read_text())["calls"]] \
+            replies = [c["text"].replace("{home}", script_home) for c in json.loads(f.read_text())["calls"]] \
                 if f.exists() else ["(no saved reply)"]
         if mode == "replay":
             async def resolve(choice="auto"):
@@ -416,7 +417,7 @@ class Sim:
                 missing = sorted(set(want) - set(got))[:3]
                 extra = sorted(set(got) - set(want))[:3]
                 reasons.append(f"tree differs (missing {missing}, extra {extra})")
-        rel = str(folder.relative_to(self.home))
+        rel = folder.relative_to(self.home).as_posix()  # tree() keys are posix paths
         if rel != "." and without(tree(self.home), rel) != without(before_home, rel):
             reasons.append("something outside the task's folder changed")
         if t.get("expect_plan") is not None and bool(t.get("expect_plan")) != run.plan_shown:

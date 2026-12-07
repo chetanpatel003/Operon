@@ -149,9 +149,31 @@ def quiet(monkeypatch):
             raise OSError("no programs in this test")
         monkeypatch.setattr(subprocess, name, fake)
 
-    def no_net(self, *a, **k):
+    # No stored credentials either: on a PC that is signed in to Oculiz the keyring holds a real token, and
+    # a GET route would then reach the real server with it (Windows' event loop connects without
+    # socket.socket.connect, so the guard below alone does not stop that).
+    from backend import oculiz_account
+    monkeypatch.setattr(oculiz_account.keyring, "get_password", lambda *a, **k: None)
+
+    real_connect = socket.socket.connect
+
+    def no_net(self, address, *a, **k):
+        # Windows' asyncio builds its own self-pipe with a loopback socketpair (a connect to 127.0.0.1):
+        # that is the event loop, not the network, so only loopback is let through.
+        if isinstance(address, tuple) and address and address[0] in ("127.0.0.1", "::1"):
+            return real_connect(self, address, *a, **k)
         raise OSError("no network in this test")
     monkeypatch.setattr(socket.socket, "connect", no_net)
+    import asyncio
+    import sys
+    if sys.platform == "win32":  # the Proactor loop connects through its own sock_connect
+        real_sock_connect = asyncio.ProactorEventLoop.sock_connect
+
+        async def no_net_async(self, sock, address):
+            if isinstance(address, tuple) and address and address[0] in ("127.0.0.1", "::1"):
+                return await real_sock_connect(self, sock, address)
+            raise OSError("no network in this test")
+        monkeypatch.setattr(asyncio.ProactorEventLoop, "sock_connect", no_net_async)
     prev = platform.install(NoPlatform())
     yield tried
     platform.install(prev)

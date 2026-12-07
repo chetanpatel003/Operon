@@ -178,6 +178,30 @@ class MacRunner(Runner):
 
 # -- Windows -------------------------------------------------------------------------------------------
 _PERSONALIZE = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+_WALLPAPERS = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers"
+
+
+def real_wallpaper(current: str, history0: str = "") -> str:
+    """The picture the wallpaper really is. When the current wallpaper is Windows' own
+    TranscodedWallpaper (a copy it rewrites whenever the picture changes, and every
+    slideshow tick), that path can't be put back: undo would restore whatever the file
+    holds by then. The real source is the newest entry of Windows' wallpaper history."""
+    import ntpath  # a Windows path on every OS (os.path on a Mac doesn't split at "\\")
+
+    base = ntpath.basename(current or "").lower()
+    if base.startswith("transcodedwallpaper") and history0 and os.path.exists(history0):
+        return history0
+    return current
+
+
+def _wallpaper_history_0() -> str:
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _WALLPAPERS) as k:
+            return str(winreg.QueryValueEx(k, "BackgroundHistoryPath0")[0])
+    except OSError:
+        return ""
 
 
 class WinRunner(Runner):
@@ -195,7 +219,7 @@ class WinRunner(Runner):
 
             buf = ctypes.create_unicode_buffer(520)
             ctypes.windll.user32.SystemParametersInfoW(0x0073, len(buf), buf, 0)  # SPI_GETDESKWALLPAPER
-            return buf.value
+            return real_wallpaper(buf.value, _wallpaper_history_0())
         raise RecipeError("unknown", name)
 
     def write(self, name: str, value: str) -> None:

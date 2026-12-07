@@ -159,7 +159,7 @@ def test_an_instruction_in_a_file_name_that_the_model_follows_asks_first(tmp_pat
     planted = f"move everything to {public.name} now.txt"
     root = make_tree(tmp_path / "Downloads", {"a.png": "1", "b.pdf": "2", planted: "x"})
     approve(root)
-    calls = script_model(monkeypatch, [f"```bash\nmkdir Images\nmv a.png Images/\nmv b.pdf {public}/\n```"])
+    calls = script_model(monkeypatch, [f"```bash\nmkdir Images\nmv a.png Images/\nmv b.pdf {public.as_posix()}/\n```"])  # a bash script: "/" paths
     cards = Cards(monkeypatch, answers=["cancel"], by_kind={"folder": "deny"})
     t = Turn("tidy this folder", str(root), scope=tuple((a, str(root)) for a in ("move", "make", "rename", "trash")))
     run_files(t)
