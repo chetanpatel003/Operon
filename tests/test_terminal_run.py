@@ -75,7 +75,7 @@ def test_size_and_info(home, never_run):
 def test_open_reveal_url(home, never_run):
     _, lines, _, _ = go(home, 'open ~/Documents/Résumé.pdf\nopen -R "$HOME/Downloads/notes.txt"\n'
                               "open https://www.youtube.com/watch?v=1\nopen ~/Downloads")
-    assert lines == ["Opened Résumé.pdf.", "Showed notes.txt in Finder.", "Opened www.youtube.com.",
+    assert lines == ["Opened Résumé.pdf.", "Showed notes.txt in Finder.", "Opened YouTube.",
                      "Opened Downloads in Finder."]
     assert never_run == [["/usr/bin/open", "--", str(home / "Documents" / "Résumé.pdf")],
                          ["/usr/bin/open", "-R", "--", str(home / "Downloads" / "notes.txt")],

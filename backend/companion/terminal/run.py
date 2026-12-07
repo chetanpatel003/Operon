@@ -64,6 +64,7 @@ class Outcome:
     code: str = ""                                 # refused, denied, missing, failed, too_many, not_yet, nothing
     journal: list = field(default_factory=list)    # undo records, in order
     notes: list[str] = field(default_factory=list)  # code's own lines ("No files match *.pdf.")
+    folder: str = ""                               # refused: the folder that needs the user's OK
 
     @property
     def changed(self) -> int:
@@ -119,7 +120,7 @@ def expand(cmd: Command, rc: RunCtx) -> Outcome:
             raise FilesError("not_yet", NOT_YET)
         fn(cmd, rc, o)
     except FilesError as e:
-        o.code, o.error = e.code, e.message
+        o.code, o.error, o.folder = e.code, e.message, getattr(e, "folder", "")
         return o
     if o.changed > rc.max_changes:
         o.code, o.error = "too_many", (f"That's {o.changed:,} changes, more than the {rc.max_changes} I make in one go. "

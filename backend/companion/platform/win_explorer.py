@@ -61,7 +61,14 @@ def read_windows() -> list[dict]:
             w = wins.Item(i)
             if w is None or not str(w.FullName or "").lower().endswith("explorer.exe"):
                 continue
-            out.append({"hwnd": int(w.HWND), "path": str(w.Document.Folder.Self.Path or "")})
+            sel = []
+            try:  # phase 8: the selected items ("open this file"), paths only
+                items = w.Document.SelectedItems()
+                for j in range(min(int(items.Count), 20)):
+                    sel.append(str(items.Item(j).Path or ""))
+            except Exception:  # noqa: BLE001: no selection, or a view without one
+                sel = []
+            out.append({"hwnd": int(w.HWND), "path": str(w.Document.Folder.Self.Path or ""), "selected": sel})
         except Exception:  # noqa: BLE001: a window closing mid-read, or not a folder view
             continue
     return out
@@ -95,3 +102,19 @@ def front_folder() -> str | None:
         return pick(read_windows(), z_order(), foreground())
     except Exception:  # noqa: BLE001: no COM, no Explorer: Files asks which folder
         return None
+
+
+def pick_selection(windows: list[dict], foreground: int) -> list[str]:
+    """Phase 8: "open this file": the foreground Explorer window's selected items (file-system paths
+    only); [] when Explorer isn't in front, nothing is selected, or its tabs differ."""
+    mine = [w for w in windows if int(w.get("hwnd") or 0) == foreground]
+    if len({str(w.get("path") or "") for w in mine}) != 1:
+        return []
+    return [ntpath.normpath(p) for p in mine[0].get("selected") or [] if _is_folder_path(p)][:20]
+
+
+def front_selection() -> list[str]:
+    try:
+        return pick_selection(read_windows(), foreground())
+    except Exception:  # noqa: BLE001: no COM, no Explorer: Look takes it
+        return []

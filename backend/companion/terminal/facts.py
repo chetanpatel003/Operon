@@ -75,7 +75,9 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         f["name"] = fmt.name(s0.get("path", ""))
         return "", f
     if v == "open_url":
-        return "", {"title": first.get("host") or "the page"}
+        from .. import sites
+
+        return "", {"title": sites.name_for(first.get("url") or s0.get("url", "")) or first.get("host") or "the page"}
     if v in ("make_folder", "touch"):
         p = s0.get("path", "")
         return "", {"name": fmt.name(p), "where": fmt.where(fmt._pm(p).dirname(p), rc.home)}

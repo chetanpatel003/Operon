@@ -15,6 +15,7 @@ import re
 from typing import Callable
 
 from . import intent, sites
+from .terminal import words as files_words
 
 # A follow-up this soon after a turn that looked is still about the screen.
 LOOK_FOLLOW_UP_S = 120
@@ -40,18 +41,28 @@ SHORTCUTS: list[tuple[str, Test]] = [
     # "Run my invoice skill" (the session looks the skill up; not found, the request routes as usual).
     ("skill", lambda r: (r.text and not r.continue_guide and not r.skill_start and not r.present
                          and intent.skill_request(r.text))),
-    # "Open youtube", "go to example.com" (F27): a known site or a bare domain opens
-    # straight away, no model, no screenshot. During a walkthrough F26 asks first;
-    # apps and files ("open finder", "open my invoice") route as usual.
-    ("open_site", lambda r: (r.text and not r.continue_guide and not r.skill_start and not r.present
-                             and not r.guide_active and sites.open_command(r.text))),
+    # Phase 8 (F79): "open youtube" (F27) is no longer a shortcut: it routes to Files (words:open_site
+    # below), whose rules fast path writes the command line "open https://…" with no model call.
 ]
 
 # -- 1b. Files (phase 7): a request about files and folders, done without the screen ------------
+def _free(r) -> bool:
+    """No walkthrough, skill, Present or Look button in the way: the words decide."""
+    return bool(r.text and not r.look and not r.present and not r.continue_guide and not r.guide_active
+                and not r.skill_start and not r.skill)
+
+
 FILES: list[tuple[str, Test]] = [
-    ("words:files", lambda r: (r.text and not r.look and not r.present and not r.continue_guide
-                               and not r.guide_active and not r.skill_start and not r.skill
-                               and intent.files_request(r.text))),
+    ("words:files", lambda r: _free(r) and intent.files_request(r.text)),
+    # Phase 8 (F79): open a known site or a URL (F27's shortcut, folded in: the rules fast path writes
+    # "open https://…"), or a web search on a named site ("spider man trailer on youtube").
+    ("words:open_site", lambda r: _free(r) and (bool(sites.open_command(r.text)) or files_words.kind(r.text) == "site")),
+    # "open this file": Finder's or Explorer's selection when it is in front, else Look (the session checks).
+    ("words:this_file", lambda r: _free(r) and files_words.kind(r.text) == "this_file"),
+    # "open it again", "rename it to Q3 final": right after a Files task.
+    ("words:files_follow_up", lambda r: _free(r) and files_words.kind(r.text, r.files_recent) == "follow_up"),
+    # Any other request to do something on the computer: open, find, move, zip, install, free up space …
+    ("words:files_do", lambda r: _free(r) and files_words.kind(r.text) == "do"),
 ]
 
 # -- 2. capture: the first rule that applies decides whether the screen is captured ---------

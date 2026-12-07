@@ -45,6 +45,30 @@ def _fake_settings_recipes():
     recipes.install(prev)
 
 
+OPENED: list[list[str]] = []  # what a test would have opened (never really opened)
+
+
+@pytest.fixture(autouse=True)
+def _never_open_for_real(monkeypatch):
+    """Phase 8: no test ever opens a file, folder, app or web page on this computer. The opener
+    (platform/opener.py) records instead; under the never-run guard (tests/terminal_guard.py), which
+    starts nothing and records too, the guard sees the call."""
+    import subprocess
+
+    from backend.companion.platform import opener
+
+    real_popen, real_run = subprocess.Popen, opener._run
+    OPENED.clear()
+
+    def run(argv, check=True):
+        if subprocess.Popen is not real_popen:
+            return real_run(argv, check)  # a guard replaced Popen: it records and starts nothing
+        OPENED.append([str(a) for a in argv])
+
+    monkeypatch.setattr(opener, "_run", run)
+    monkeypatch.setattr(os, "startfile", lambda p, *a: OPENED.append(["startfile", str(p)]), raising=False)
+
+
 @pytest.fixture(autouse=True)
 def _own_ai_keys_for_the_suite(monkeypatch):
     """F51: v1 builds are Oculiz AI only (backend/edition.py, OWN_AI_KEYS =

@@ -48,6 +48,7 @@ SIGNATURES: dict[str, tuple[tuple[str, ...], int]] = {
     "open_url": (("url",), 1),
     "title": (("text",), 1),
     "need_screen": (("reason",), 0),
+    "need_files": (("what",), 0),   # phase 8 (F79): Query and Look hand the request to Files
 }
 
 # Marks the overlay draws, as opposed to control commands.
@@ -306,6 +307,8 @@ def build(name: str, args: list, kwargs: dict, canvas: Canvas) -> Command | None
             return Command("title", {"text": t}) if t else None
         if name == "need_screen":
             return Command("need_screen", {"reason": _text(values.get("reason"), 120)})
+        if name == "need_files":
+            return Command("need_files", {"what": _text(values.get("what"), 120)})
     except (ValueError, TypeError, KeyError):
         return None
     return None

@@ -28,7 +28,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from .. import act as act_mod
+from .. import act as act_mod, folders
 from .. import files_loop
 from . import facts, fmt
 from .command import ASK_FIRST, CHANGE, NEVER, READ, Round
@@ -103,6 +103,18 @@ def _os(turn) -> str:
     return "win" if platform.get().name.lower().startswith("win") else "mac"
 
 
+NEVER_LINE = "That's somewhere Oculiz never touches: keys, passwords and browser profiles stay private."
+_NEVER_WORDS = re.compile(r"(?<![\w.])(\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.netrc|\.password-store|\.env|"
+                          r"key\s?chains?|keychain access|1password|bitwarden|keepass(?:xc)?|lastpass|dashlane|"
+                          r"enpass|proton pass|nordpass|id_rsa\w*|id_ed25519\w*|browser profiles?|"
+                          r"saved passwords?)(?![\w-])", re.I)
+
+
+def never_named(text: str) -> bool:
+    """The words name a never-touch place (folders.NEVER_NAMES and friends)."""
+    return bool(_NEVER_WORDS.search(text or ""))
+
+
 async def run(profile, turn, host, replies=None) -> None:
     """One Files turn. `replies`: a rules answer (step f) used for round 1 instead of a model call."""
     from .. import loop
@@ -112,8 +124,37 @@ async def run(profile, turn, host, replies=None) -> None:
     home = _home(turn)
     dialect = files_loop.dialect_of(turn)
     task_id = getattr(getattr(turn, "task", None), "id", "") or ""
-    st = TurnState(RunCtx(task_id, home, _os(turn), cwd=getattr(turn, "files_folder", "") or home))
+    folder = getattr(turn, "files_folder", "") or ""
+    if never_named(turn.user_text):
+        # ".ssh", "the keychain", "my 1Password": refused from the words, before any model call.
+        await loop._say(turn, host, NEVER_LINE)
+        tr.rec["terminal"] = {"rounds": 0, "calls": 0, "budget": 0, "budget_kind": "rules", "within_budget": True,
+                              "changes": 0, "refused": 1, "ended": "refused", "ms": 0}
+        turn.tinfo["outcome"] = "answered"
+        return
+    from .. import intent
+
+    if not folder and intent.files_folder(turn.user_text) == "front":
+        # "this folder" with no Finder/Explorer window in front: ask which, before any model call.
+        await loop._say(turn, host, files_loop.ASK_FOLDER)
+        turn.tinfo["outcome"] = "answered"
+        return
+    if folder and folder != "front":
+        # The folder the words name: never-touch places (and, for a change, unapprovable ones) end here,
+        # before any model call. The folder card asks when a change really targets a folder (_folders_for).
+        v = folders.check(folder, task_id)
+        changing = files_loop.changing(turn.user_text, folder)
+        if not v.ok and (v.reason in ("never", "outside") or (v.reason == "unapprovable" and changing)):
+            await loop._say(turn, host, _refusal(v, folder))
+            tr.rec["terminal"] = {"rounds": 0, "calls": 0, "budget": 0, "budget_kind": "rules",
+                                  "within_budget": True, "changes": 0, "refused": 1, "ended": "refused", "ms": 0}
+            turn.tinfo["outcome"] = "answered"
+            return
+        folder = str(folders.normalise(folder))
+        turn.files_folder = folder
+    st = TurnState(RunCtx(task_id, home, _os(turn), cwd=folder if folder and folder != "front" else home))
     st.calls_before = turn.tinfo.get("calls", 0)
+    replies = replies or list(getattr(turn, "files_rules", None) or []) or None
     budget = Budget.of(turn.user_text, rules=replies is not None)
     turn.files_texts = {}
     system = system_prompt(dialect, home)
@@ -133,6 +174,8 @@ async def run(profile, turn, host, replies=None) -> None:
         st.rounds += 1
         if queued:
             reply = queued.pop(0)
+            if not queued:
+                reply += "\ndone"  # a rules answer is the whole answer: no model call after it
         else:
             if not turn.tool:
                 turn.tool, turn.model = await files_loop._pick_model(turn, host)
@@ -194,7 +237,10 @@ async def trash_card(turn, host) -> str:
 
 
 def _user(turn, st: TurnState, blocks: list[str]) -> str:
+    sel = list(getattr(turn, "files_selection", None) or [])
     parts = [f"REQUEST (the user's words): {turn.user_text}", f"CURRENT FOLDER: {fmt_home(st.rc.cwd, st.rc.home)}",
+             *([("SELECTED in " + ("Explorer" if st.rc.os_name == "win" else "Finder") + " (\"this file\"): " +
+                 ", ".join(fmt_home(p, st.rc.home) for p in sel[:10]))] if sel else []),
              *blocks[-6:], f"ROUND {st.rounds} of {MAX_ROUNDS}." +
              (" Last round: finish now (commands, or words and done)." if st.rounds == MAX_ROUNDS else "")]
     return "\n\n".join(parts)
@@ -259,6 +305,14 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
         if c.verb in OPEN_VERBS and _several(c, st.rc):
             return await _picker_for(turn, host, st, _paths_for(c, st.rc), c.verb)
         o = expand(c, st.rc)
+        if o.code == "refused" and o.folder and folders.check(o.folder, st.rc.task_id).reason == "not_approved":
+            # A change in a folder not approved yet: the folder card asks, then the command is worked out again.
+            v = await folders.ensure(turn, o.folder)
+            if not v.ok:
+                st.failed = True
+                await _end(turn, host, st, _refusal(v, o.folder))
+                return None
+            o = expand(c, st.rc)
         if o.code:
             st.failed = True
             await _end(turn, host, st, o.error)
@@ -273,6 +327,8 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
         else:
             changes.append((o, [_action(s, o, st.rc) for s in o.steps]))
     if changes:
+        if not await _folders_for(turn, host, changes, st):
+            return None
         await _apply(turn, host, changes, st)
         return None
     # reads only
@@ -284,6 +340,50 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
         await _end(turn, host, st, "")
         return None
     blocks.append(files_loop.fence(data))
+    return True
+
+
+def _refusal(v, folder) -> str:
+    return {"unapprovable": folders.unapprovable_line(folder), "never": "That's somewhere Oculiz never touches.",
+            "outside": "That folder leads somewhere else, so I left it."}.get(
+        v.reason, f"Okay, I won't touch {folders.label(folder)}.")
+
+
+def _targets(a: act_mod.Action) -> list[str]:
+    x = a.args
+    return [p for p in (x.get("src"), x.get("dst"), x.get("path") if a.kind != "term_read" else None)
+            if isinstance(p, str) and p]
+
+
+async def _folders_for(turn, host, changes, st: TurnState) -> bool:
+    """Changes happen only in folders the user approved (phase 7): the folder card asks once for each
+    folder not approved yet (the current folder when the change is inside it). Reads need no card."""
+    task_id = st.rc.task_id
+    asked: set[str] = set()
+    for _, acts in changes:
+        for a in acts:
+            if a.kind in ("setting", "term_ask", "term_read"):
+                continue  # settings and tier-3 steps ask on their own card; reads go anywhere
+            for p in _targets(a):
+                v = folders.check(p, task_id)
+                if v.ok:
+                    continue
+                if v.reason == "not_approved":
+                    cwd = st.rc.cwd
+                    want = cwd if cwd and folders.within(folders.normalise(p), folders.normalise(cwd)) \
+                        and not folders.unapprovable(cwd) else v.folder
+                    if want in asked:
+                        continue
+                    asked.add(want)
+                    v = await folders.ensure(turn, want)
+                    if v.ok:
+                        continue
+                    folder = want
+                else:
+                    folder = v.folder or p
+                st.failed = True
+                await _end(turn, host, st, _refusal(v, folder))
+                return False
     return True
 
 

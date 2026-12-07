@@ -137,6 +137,9 @@ class FakePlatform:
     def front_folder(self) -> str | None:
         return self.front_folder_path
 
+    def front_selection(self) -> list[str]:
+        return list(getattr(self, "front_selection_paths", []) or [])
+
     def from_overlay(self, monitor, cursor, clicked=None):
         return monitor, cursor, clicked  # the overlay already speaks logical points here
 

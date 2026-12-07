@@ -1,6 +1,8 @@
-"""F27: "open youtube" is a shortcut: one open_url through act(), no model
-call, no screenshot, and the turn ends. Apps and files route as before, and
-during a walkthrough F26 still asks first. Offline; Replay isolates data."""
+"""F27, folded into Files in phase 8 (F79): "open youtube" routes to Files
+(rule words:open_site), whose rules fast path writes the command line
+"open https://…": no model call, no screenshot, a fact line written by code,
+and the turn ends. During a walkthrough F26 still asks first. Offline;
+Replay isolates data; nothing is really opened (tests/conftest.py)."""
 
 from __future__ import annotations
 
@@ -8,6 +10,7 @@ import pytest
 
 from backend.companion import router, session
 from companion_replay import Replay
+from conftest import OPENED
 
 
 @pytest.fixture
@@ -27,24 +30,25 @@ def opened(monkeypatch):
     ("please open gmail", "Gmail", "https://mail.google.com"),
     ("go to example.com", "example.com", "https://example.com"),
 ])
-def test_open_a_site_is_one_open_url_with_no_model_and_no_look(replay, opened, text, name, url):
+def test_open_a_site_is_one_command_with_no_model_and_no_look(replay, opened, text, name, url):
     snap = replay.fixture("finder")
     r = replay.run(snap, text, 'say("never asked")')
-    assert opened == [url]
+    assert OPENED == [["/usr/bin/open", url]] and opened == []  # the Files opener, recorded, never run
     assert not r.calls and replay.captures == 0          # no brain call, no screenshot
-    assert r.first("line")["text"] == f"Opening {name}."
-    assert r.trace["path"] == "shortcut:open_site" and r.trace["router"]["rule"] == "shortcut:open_site"
-    step = next(s for s in r.trace["steps"] if s["cmd"] == "open_url")
-    assert step["tier"] == "reversible" and step["result"] == "opened"
-    assert step["args"] == {"host": url.split("/")[2]}  # the trace keeps only the host
+    assert r.first("line")["text"] == f"Opened {name}."  # the fact line, from code
+    assert r.trace["profile"] == "files" and r.trace["router"]["rule"] == "words:open_site"
+    assert r.trace["terminal"]["calls"] == 0 and r.trace["terminal"]["budget_kind"] == "rules"
+    step = next(s for s in r.trace["steps"] if s["cmd"] == "term_read")
+    assert step["tier"] == "read_only" and url not in str(step)  # the trace never keeps the URL
     assert session.STATE.guide is None and r.of("end")[-1]["guiding"] is False
 
 
 @pytest.mark.parametrize("text", ["open finder", "open my invoice"])
-def test_apps_and_files_route_as_before(replay, opened, text):
+def test_apps_and_files_go_to_files_with_the_model(replay, opened, text):
     assert router.shortcut(router.Request(text=text)) is None
     r = replay.run(replay.fixture("finder"), text, 'say("Here it is.")')
-    assert not opened and r.calls and r.trace["path"] != "shortcut:open_site"
+    assert not opened and not OPENED and r.calls and r.trace["profile"] == "files"
+    assert r.trace["router"]["rule"] == "words:files_do"
 
 
 def test_open_youtube_during_a_walkthrough_still_asks(replay, opened):

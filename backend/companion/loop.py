@@ -70,6 +70,9 @@ class Turn:
     files_folder: str = ""           # phase 7: the folder a Files task works in
     files_journal: list | None = None  # phase 7: what this Files task changed (its undo, step e)
     files_texts: dict = field(default_factory=dict)  # phase 7: file text read this task (name -> text)
+    files_now: str | None = None     # phase 8: Query/Look's need_files("what"): the turn goes on in Files
+    files_selection: list = field(default_factory=list)  # phase 8: Finder/Explorer's selection ("open this file")
+    files_rules: list = field(default_factory=list)      # phase 8: a rules answer for round 1 (no model call)
     files_script: str = ""           # phase 7.2: the model's script as written (the plan card's "Show script")
     files_dialect: str = ""          # phase 7.2: bash or powershell; empty: the platform's
     grants_off: bool = False         # phase 7.2 (h): this request affects more files than a grant covers
@@ -103,9 +106,9 @@ class Observation:
 async def run_loop(profile: Profile, turn: Turn, host) -> None:
     """One request, start to finish, for one profile."""
     if profile.name == "files":
-        from . import files_loop
+        from .terminal import engine
 
-        await files_loop.run(profile, turn, host)  # phase 7: no screen; read rounds, then the changes
+        await engine.run(profile, turn, host)  # phase 8: the terminal (rounds of command lines; no screen)
         return
     while True:
         obs = await observe(profile, turn, host)
@@ -896,6 +899,12 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
         tr.router(stage=2, profile="look", capture=True, rule="model:need_screen")
         tinfo["outcome"] = "look_now"
         return True
+    if turn.files_now is not None and not turn.cancel.is_set():
+        speaker.stop()  # anything it began saying, Files says better
+        host.log(f"turn {turn.turn_id}: {turn.tool}:{turn.model} handed the request to Files")
+        tr.router(stage=2, profile="files", capture=False, rule="model:need_files")
+        tinfo["outcome"] = "files_now"
+        return True
     if turn.handed_off and not turn.cancel.is_set():
         out.new_line(HANDOFF_LINE)
     elif not turn.cancel.is_set():
@@ -1041,6 +1050,13 @@ class Output:
                 # the screenshot instead of asking "can I look?".
                 t.look_now = True
             tr.step("need_screen", cmd.args, "look_now" if t.look_now else "ignored")
+        elif cmd.cmd == "need_files":
+            # Phase 8 (F79): Query or Look found it's something to do on the computer: Files takes the turn.
+            ok = (self.profile is not None and "need_files" in self.profile.tools and not present
+                  and not self.got_target and t.files_now is None)
+            if ok:
+                t.files_now = cmd.args.get("what") or ""
+            tr.step("need_files", {"what_chars": len(cmd.args.get("what") or "")}, "files_now" if ok else "ignored")
         elif (cmd.cmd in profiles.GUIDING and self.profile is not None
               and cmd.cmd not in self.profile.tools and not present):
             # F16: only Guide walks through steps; Look (and Query) never start a walkthrough.

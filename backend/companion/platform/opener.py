@@ -33,9 +33,10 @@ def _check(path: str) -> str:
     return path
 
 
-def _run(argv: list[str]) -> None:
+def _run(argv: list[str], check: bool = True) -> None:
+    """Every program this module starts goes through here (tests replace it: tests/conftest.py)."""
     r = subprocess.run(argv, capture_output=True, timeout=TIMEOUT_S, check=False)
-    if r.returncode != 0:
+    if check and r.returncode != 0:
         raise FilesError("failed", "That didn't open.")
 
 
@@ -55,7 +56,7 @@ def reveal(path: str, os_name: str | None = None) -> dict:
     if os_kind(os_name) == "mac":
         _run(["/usr/bin/open", "-R", "--", p])
     else:
-        subprocess.run(["explorer.exe", "/select," + p], capture_output=True, timeout=TIMEOUT_S, check=False)
+        _run(["explorer.exe", "/select," + p], check=False)  # explorer.exe's exit code says nothing useful
     return {"path": p}
 
 

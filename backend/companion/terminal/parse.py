@@ -203,7 +203,8 @@ def _line(s: str, ctx: Ctx) -> list[Command]:
         for i, g in enumerate(groups):
             last = i == len(groups) - 1
             redirect = (sp.redirect, sp.redirect_to) if last and sp.redirect else ("", "")
-            out.append(_pipeline([x for x in g if x], redirect, ctx))
+            got = _pipeline([x for x in g if x], redirect, ctx)
+            out.extend(got if isinstance(got, list) else [got])
         return [c for c in out if c is not None]
     except Never as e:
         return [_refused(s, "never", str(e), ctx)]
@@ -306,11 +307,17 @@ def _pipeline(segs: list[str], redirect: tuple[str, str], ctx: Ctx) -> Command |
             if not redirect[0] and len(ops) == 1:
                 return _from_op(ops[0])
             if not redirect[0] and len(ops) > 1:
+                if _same_kind(ops) and len(segs) == 1:
+                    return [_from_op(o) for o in ops]  # New-Item -Path Q1, Q2: one folder each
                 raise Unsupported("one command a line")
         except T.Refuse:
             pass
     cmd = _single(first, ctx)
     rest = segs[1:]
+    if isinstance(cmd, list):
+        if rest or redirect[0]:
+            raise Unsupported("one command a line")
+        return cmd
     # text into a file: echo "x" > f, echo x | tee f, Write-Output "x" | Out-File f, "x" | Set-Content f
     if cmd.verb == "say":
         if rest:
@@ -363,13 +370,15 @@ def _write(path: T.Word, text: str, append: bool | None) -> Command:
     return Command("text_create", {"path": path, "text": text, "overwrite": True})
 
 
-def _single(seg: str, ctx: Ctx) -> Command:
+def _single(seg: str, ctx: Ctx) -> Command | list[Command]:
     name = _first(seg)
     if not name:
         raise Unsupported("an empty command")
     if ctx.dialect == BASH:
         if name in tiers.BASH_72:
             ops = T._bash_line(seg, ctx.home, ctx.win)
+            if len(ops) > 1 and _same_kind(ops):
+                return [_from_op(o) for o in ops]  # mkdir Q1 Q2 Q3: one folder each
             if len(ops) != 1:
                 raise Unsupported("one folder at a time")
             return _from_op(ops[0])
@@ -382,6 +391,8 @@ def _single(seg: str, ctx: Ctx) -> Command:
                 if c is not None:
                     return c
             ops = T._ps_line(seg, ctx.home, ctx.win)
+            if len(ops) > 1 and _same_kind(ops):
+                return [_from_op(o) for o in ops]
             if len(ops) != 1:
                 raise Unsupported("one folder at a time")
             return _from_op(ops[0])
@@ -396,6 +407,15 @@ def _single(seg: str, ctx: Ctx) -> Command:
         raise Unsupported(f"{name} isn't a command Oculiz knows")
     ws = _words(seg, ctx)
     return fn(ws, ctx)
+
+
+_MULTI_OK = frozenset({"make_folder", "move", "copy", "trash"})
+
+
+def _same_kind(ops) -> bool:
+    """Several of one simple change from one line (mkdir a b c; rm a b): one command each, each counted."""
+    kinds = {k for k, _ in ops}
+    return len(kinds) == 1 and kinds <= _MULTI_OK and len(ops) <= 50
 
 
 def _from_op(op: tuple[str, dict]) -> Command:

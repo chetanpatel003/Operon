@@ -58,3 +58,15 @@ def open_command(text: str) -> tuple[str, str] | None:
         url = target if re.match(r"^https?://", target) else f"https://{target}"
         return re.sub(r"^https?://(?:www\.)?", "", url).split("/")[0], url
     return None
+
+
+def name_for(url: str) -> str:
+    """What Oculiz calls a known site's page ("YouTube"), or its host without "www." ("" for none)."""
+    m = re.match(r"^https?://([^/?#:]+)", url or "", re.I)
+    if not m:
+        return ""
+    host = m.group(1).lower()
+    for name, u in SITES.values():
+        if re.match(r"^https?://([^/?#:]+)", u).group(1).lower() == host:
+            return name
+    return re.sub(r"^www\.", "", host)
