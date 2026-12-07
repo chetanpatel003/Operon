@@ -4,3 +4,5 @@ pyinstaller>=6.0
 pytest-asyncio>=0.23
 # cloud/ billing tests
 stripe>=10.0
+# scripts/idle_cost.py: CPU and memory of the backend and its children
+psutil>=5.9

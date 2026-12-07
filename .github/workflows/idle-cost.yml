@@ -1,0 +1,87 @@
+name: Idle cost
+
+# F30: what Oculiz costs while it waits (scripts/idle_cost.py). Pull requests
+# to main only, and only when the voice code, the wake word, the backend's
+# start-up, the script or the requirements change. 3 minutes a state here
+# (10 locally). A backend of its own on a free port, a temp data folder, the
+# fake brain; "silence" feeds the wake word a file, never a microphone.
+# Targets: wake off < 0.5 % CPU (average) and < 250 MB (peak RSS);
+# wake on (silence) < 2 % and < 650 MB.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/voice/**"
+      - "backend/companion/wake.py"
+      - "backend/main.py"
+      - "scripts/idle_cost.py"
+      - "requirements*.txt"
+      - "requirements.lock"
+      - ".github/workflows/idle-cost.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: idle-cost-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  idle:
+    name: Idle cost (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
+
+      - name: System libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libportaudio2
+
+      - name: Install
+        run: python -m pip install -r requirements.lock --quiet
+
+      # The speech model (faster-whisper base, ~150 MB) is downloaded once.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-whisper-base-${{ runner.os }}
+
+      - name: Wake word off
+        run: python scripts/idle_cost.py --state off --minutes 3 --max-cpu 0.5 --max-mb 250 --out idle-off.json
+
+      - name: Wake word on, silence
+        if: always()
+        run: python scripts/idle_cost.py --state silence --minutes 3 --max-cpu 2 --max-mb 650 --out idle-silence.json
+
+      - name: Results
+        if: always()
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          print("| state | CPU avg % | p95 | peak | RSS MB avg | peak | own MB avg | failed |")
+          print("|---|---|---|---|---|---|---|---|")
+          for f in ("idle-off.json", "idle-silence.json"):
+              if not os.path.exists(f):
+                  continue
+              d = json.load(open(f))
+              for r in d["states"]:
+                  c, m, o = r["cpu"], r["mb"], r["own_mb"]
+                  print(f"| {r['state']} | {c['avg']} | {c['p95']} | {c['peak']} | {m['avg']} | {m['peak']} | {o['avg']} | {'; '.join(d['failed']) or 'no'} |")
+          EOF
