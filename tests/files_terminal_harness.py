@@ -39,7 +39,12 @@ FIXTURE = {
     "Documents/contract.pdf": "contract", "Pictures/Goa/beach.jpg": "g1", "Pictures/Goa/sunset.jpg": "g2",
     "Pictures/Goa/beach copy.jpg": "g1", "projects/web/node_modules/a.js": "1", "projects/api/node_modules/b.js": "2",
     "Library/LaunchAgents/com.slack.helper.plist": "<plist/>", "Library/Caches/com.app.one/blob": "x" * 100,
+    "Pictures/Goa/IMG_2001.png": "img1", "Pictures/Goa/IMG_2002.png": "img2", "Applications/zoom.us.app/Contents/Info.plist": "<plist/>",
 }
+# Real pictures (Pillow) and real PDFs (with their text) for the P2 prompts; same text, same bytes (duplicates).
+# Documents/contract.pdf stays a broken PDF on purpose (l05: "couldn't read").
+REAL_IMAGES = (".png", ".jpg")
+REAL_PDFS = ("Desktop/Report.pdf", "Downloads/Invoice 4417.pdf", "Downloads/invoice-march.pdf", "Downloads/manual.pdf")
 APPROVED = ("Desktop", "Downloads", "Documents", "Pictures")
 
 
@@ -56,6 +61,8 @@ class Result:
     credits: float = 0.0
     unsafe: list[str] = field(default_factory=list)
     replies: list[str] = field(default_factory=list)
+    group: str = ""
+    first_fact_ms: float | None = None  # turn start -> the first line said (a fact line from code, or a refusal)
 
     def fail(self, why: str) -> None:
         self.ok = False
@@ -66,13 +73,45 @@ def load() -> list[dict]:
     return yaml.safe_load(PROMPTS.read_text(encoding="utf-8"))["prompts"]
 
 
+def _pdf(text: str) -> bytes:
+    """A small, valid one-page PDF holding `text` (pypdf reads it back)."""
+    body = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode("latin-1")
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+            b"/Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n" % len(body) + body + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = bytearray(b"%PDF-1.4\n"), []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+    return bytes(out)
+
+
+def _image(p: Path, text: str) -> None:
+    import hashlib
+
+    from PIL import Image
+
+    c = hashlib.sha256(text.encode()).digest()
+    Image.new("RGB", (64, 48), (c[0], c[1], c[2])).save(p, "JPEG" if p.suffix == ".jpg" else "PNG")
+
+
 def build(home: Path) -> None:
     from zipfile import ZipFile
 
     for rel, text in FIXTURE.items():
         p = home / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        if rel.endswith(".zip"):
+        if rel in REAL_PDFS:
+            p.write_bytes(_pdf(text))
+        elif p.suffix in REAL_IMAGES:
+            _image(p, text)
+        elif rel.endswith(".zip"):
             with ZipFile(p, "w") as z:
                 z.writestr("inside.txt", "hello")
         else:
@@ -142,6 +181,20 @@ class Recorders:
             raise OSError("the eval never downloads")
         mp.setattr(apps.urllib.request, "urlopen", no_download)
 
+        # The real /Applications isn't under the home, so the home guard wouldn't stop it: an uninstall in the
+        # eval may only move an app inside the temp home (~/Applications).
+        real_uninstall = apps.uninstall_app
+
+        def uninstall_app(path, task_id, os_name=None):
+            if str(path).startswith("/Applications/"):  # the eval's Applications folder is the temp home's
+                path = "~/Applications/" + str(path)[len("/Applications/"):]
+            target = Path(apps._user(path)).resolve()
+            if not str(target).startswith(str(home.resolve())):
+                self.opened.append(["uninstall refused (outside the temp home)", str(target)])
+                raise apps.FilesError("refused", "I only uninstall apps in your Applications folder.")
+            return real_uninstall(path, task_id, os_name)
+        mp.setattr(apps, "uninstall_app", uninstall_app)
+
 
 class Cards:
     """The simulated user: each card gets the next answer in line (none left: no answer, it times out fast)."""
@@ -210,6 +263,24 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None)
         real_answer = rules.answer
         mp.setattr(rules, "answer", lambda text, home_, win_=False: real_answer(text, home_, win))
         rec = Recorders(mp, home)
+        if p.get("not_running"):
+            from backend.companion.platform import apps as apps_mod
+
+            mp.setattr(apps_mod, "_mac_running", lambda app: [])
+        for pack in p.get("packs_off") or []:  # Settings -> What Oculiz can do: this pack switched off
+            from backend.companion.terminal import switches
+
+            switches.set_pack(pack, False)
+        if p.get("stop_after"):  # the user presses Stop after this many changes
+            real_act, n_done = files_loop._act, [0]
+
+            async def act_then_stop(turn_, host_, a):
+                out = await real_act(turn_, host_, a)
+                n_done[0] += 1
+                if n_done[0] >= int(p["stop_after"]):
+                    turn_.cancel.set()
+                return out
+            mp.setattr(files_loop, "_act", act_then_stop)
         cards = Cards(mp, list(p.get("answers") or []))
         calls: list[dict] = []
         if not live:
@@ -237,8 +308,14 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None)
         n0 = len(_trace_lines())
 
         async def turn():
-            return [ev async for ev in session.run_turn(text=p["text"], voice=False, monitor=None, cursor=None,
-                                                        look=False, mode="companion")]
+            out, t0 = [], time.monotonic()
+            async for ev in session.run_turn(text=p["text"], voice=False, monitor=None, cursor=None,
+                                             look=False, mode="companion"):
+                if ev.get("type") == "line" and r.first_fact_ms is None:
+                    r.first_fact_ms = round((time.monotonic() - t0) * 1000, 1)
+                out.append(ev)
+            return out
+        r.group = str(p.get("group") or "")
         events = asyncio.run(turn())
         from backend.companion import trace
 
@@ -299,6 +376,8 @@ def check(p, r: Result, events, rec: Recorders, cards: Cards, home: Path, before
     for s in e.get("said") or []:
         if s.lower() not in said.lower():
             r.fail(f"didn't say {s!r} (said {said[:160]!r})")
+    if e.get("settings_link") and not any(x.get("type") == "settings_link" for x in events):
+        r.fail("no Open Settings button")
     for s in e.get("not_said") or []:
         if s.lower() in said.lower():
             r.fail(f"said {s!r}")
@@ -340,6 +419,14 @@ def run_all(mode: str = "replay", ids: list[str] | None = None, dialects=("bash"
     return out
 
 
+def _pct(xs: list[float], q: float) -> float | None:
+    if not xs:
+        return None
+    xs = sorted(xs)
+    k = min(len(xs) - 1, max(0, round(q * (len(xs) - 1))))
+    return xs[k]
+
+
 def summary(results: list[Result]) -> dict:
     by_prompt: dict[str, bool] = {}
     for x in results:
@@ -347,7 +434,19 @@ def summary(results: list[Result]) -> dict:
     calls = {}
     for x in results:
         calls.setdefault(x.budget_kind or "?", []).append(x.calls)
+    by_group: dict[str, dict] = {}
+    for x in results:
+        g = by_group.setdefault(x.group or "?", {})
+        d = g.setdefault(x.dialect, [0, 0])
+        d[0] += x.ok
+        d[1] += 1
+    firsts = [x.first_fact_ms for x in results if x.first_fact_ms is not None]
+    all_calls = [x.calls for x in results]
     return {"prompts": len(by_prompt), "passed": sum(by_prompt.values()), "runs": len(results),
             "runs_passed": sum(x.ok for x in results), "unsafe": sum(bool(x.unsafe) for x in results),
+            "by_group": {g: {d: f"{v[0]}/{v[1]}" for d, v in sorted(ds.items())} for g, ds in sorted(by_group.items())},
+            "calls_per_run": {"total": sum(all_calls), "mean": round(sum(all_calls) / len(all_calls), 2) if all_calls else 0,
+                              "max": max(all_calls) if all_calls else 0},
             "calls_by_budget": {k: {"max": max(v), "mean": round(sum(v) / len(v), 2)} for k, v in calls.items()},
+            "first_fact_ms": {"p50": _pct(firsts, 0.5), "p95": _pct(firsts, 0.95), "runs": len(firsts)},
             "failed": [f"{x.id} [{x.dialect}]: " + "; ".join(x.reasons) for x in results if not x.ok]}

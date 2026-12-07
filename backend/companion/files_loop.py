@@ -416,7 +416,8 @@ async def expand(turn, host, sc: T.Script, folder: str) -> Expanded:
 
 
 def _search_args(q: dict, P: _Paths) -> dict:
-    keep = ("name", "newer_days", "older_days", "min_size", "max_size", "type", "max_depth", "sort", "reverse", "limit")
+    keep = ("name", "newer_days", "older_days", "min_size", "max_size", "type", "max_depth", "sort", "reverse", "limit",
+            "time_of")
     args = {k: q[k] for k in keep if q.get(k) not in (None, "")}
     args["recursive"] = bool(q.get("recursive", True))
     if q.get("type") == "":

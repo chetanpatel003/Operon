@@ -433,11 +433,12 @@ def _single(seg: str, ctx: Ctx) -> Command | list[Command]:
     return fn(ws, ctx)
 
 
-_MULTI_OK = frozenset({"make_folder", "move", "copy", "trash"})
+_MULTI_OK = frozenset({"make_folder", "move", "copy", "trash", "list", "find", "size"})  # reads: one per folder
 
 
 def _same_kind(ops) -> bool:
-    """Several of one simple change from one line (mkdir a b c; rm a b): one command each, each counted."""
+    """Several of one simple change from one line (mkdir a b c; rm a b): one command each, each counted. Reads too
+    (find A B -iname x; du -sh A B): one per folder."""
     kinds = {k for k, _ in ops}
     return len(kinds) == 1 and kinds <= _MULTI_OK and len(ops) <= 50
 

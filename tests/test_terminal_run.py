@@ -246,3 +246,23 @@ def test_f78_no_fact_line_when_it_failed(home, never_run):
     rnd = parse("```bash\nmv ~/Downloads/gone.txt ~/Documents\n```", home=str(home), log=False)
     outs = [run(expand(c, rc), rc) for c in rnd.runnable]
     assert [facts.fact(o, rc) for o in outs] == [""] and outs[0].error
+
+
+def test_search_by_last_opened(tmp_path):
+    """Phase 8 (T11 prep): "what haven't I opened in a year": the day filters on access time."""
+    import time as _t
+
+    from backend.companion import folders
+    from backend.companion.platform import files as F
+
+    d = tmp_path / "Docs"
+    d.mkdir()
+    old, new = d / "old.txt", d / "new.txt"
+    old.write_text("o")
+    new.write_text("n")
+    year_ago = _t.time() - 400 * 86400
+    os.utime(old, (year_ago, _t.time()))  # opened long ago, changed today
+    folders.allow(d, always=True)
+    out = F.search(str(d), "t", older_days=365, time_of="accessed")
+    assert [e["name"] for e in out["entries"]] == ["old.txt"]
+    assert F.search(str(d), "t", older_days=365)["entries"] == []  # by modified: both are new

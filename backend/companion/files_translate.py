@@ -329,7 +329,7 @@ def _bash_line(line: str, home: str, win: bool) -> list[tuple[str, dict]]:
         return [("list", {"path": p, "sort": sort, "reverse": "r" in flags, "hidden": hidden})
                 for p in (paths or [Word(".")])]
     if cmd == "find":
-        return [_bash_find(args)]
+        return _bash_find(args)
     if cmd == "du":
         flags, paths = _flags(args, "shckma", "du")
         return [("size", {"path": p}) for p in (paths or [Word(".")])]
@@ -352,14 +352,24 @@ def _bash_line(line: str, home: str, win: bool) -> list[tuple[str, dict]]:
     raise Refuse(f"{cmd} isn't one of the commands Oculiz runs (ls, find, du, mkdir, mv, cp, rm, cd)")
 
 
-def _bash_find(args: list[Word]) -> tuple[str, dict]:
+def _bash_find(args: list[Word]) -> list[tuple[str, dict]]:
+    """find P… [tests]: one search per folder named (phase 8: `find ~/Desktop ~/Documents -iname '*x*'`)."""
     i, paths = 0, []
     while i < len(args) and not args[i].text.startswith("-") and args[i].text not in ("!", "("):
         paths.append(args[i])
         i += 1
-    q: dict = {"path": paths[0] if paths else Word("."), "type": "f", "recursive": True}
-    if len(paths) > 1:
-        raise Refuse("find takes one folder at a time")
+    if len(paths) > MAX_FOLDERS:
+        raise Refuse(f"find takes at most {MAX_FOLDERS} folders at a time")
+    kind, q = _bash_find_one(paths[0] if paths else Word("."), args[i:])
+    return [(kind, {**q, "path": p}) for p in (paths or [Word(".")])]
+
+
+MAX_FOLDERS = 5  # folders one find / Get-ChildItem line may name
+
+
+def _bash_find_one(path: Word, args: list[Word]) -> tuple[str, dict]:
+    i = 0
+    q: dict = {"path": path, "type": "", "recursive": True}  # like find itself: files and folders, unless -type
     delete = False
 
     def val() -> Word:
@@ -383,9 +393,11 @@ def _bash_find(args: list[Word]) -> tuple[str, dict]:
             q["max_depth"] = int(_num(val().text, "-maxdepth"))
         elif t == "-mindepth":
             raise Refuse("find -mindepth isn't supported")
-        elif t == "-mtime":
+        elif t in ("-mtime", "-atime"):
             v = val().text
-            n = _num(v.lstrip("+-"), "-mtime")
+            n = _num(v.lstrip("+-"), t)
+            if t == "-atime":  # last opened (access time)
+                q["time_of"] = "accessed"
             if v.startswith("+"):
                 q["older_days"] = n + 1
             elif v.startswith("-"):
@@ -413,8 +425,11 @@ def _bash_find(args: list[Word]) -> tuple[str, dict]:
         elif t in ("-exec", "-execdir", "-ok"):
             raise Refuse("find -exec isn't allowed: use find … -delete, or rm")
         else:
-            raise Refuse(f"find {t} isn't supported (use -name, -iname, -type, -maxdepth, -mtime, -size, -newer, -delete)")
+            raise Refuse(f"find {t} isn't supported (use -name, -iname, -type, -maxdepth, -mtime, -atime, -size, -newer, "
+                         "-delete)")
         i += 1
+    if delete and not q["type"]:
+        q["type"] = "f"  # find … -delete trashes files only, unless -type says otherwise
     return ("find", {**q, "then": "trash" if delete else ""})
 
 
@@ -637,26 +652,52 @@ def _ps_paths(named: dict, pos: list[Word]) -> list[Word]:
     return out + pos
 
 
+def _ps_gci_one(p: Word, named: dict, on: set) -> list[tuple[str, dict]]:
+    typ = "d" if "directory" in on else "f" if "file" in on else ""
+    filt = named.get("filter")
+    recurse = "recurse" in on or "depth" in named
+    if p.pattern is not None:  # Get-ChildItem *.pdf: the pattern is the filter, in its folder
+        filt = Word(os.path.basename(p.text), os.path.basename(p.pattern))
+        p = Word(os.path.dirname(p.text) or ".")
+    if not recurse and filt is None and not typ:
+        return [("list", {"path": p, "sort": "", "reverse": False, "hidden": "force" in on})]
+    q: dict = {"path": p, "type": typ or "f", "recursive": recurse, "then": ""}
+    if not typ:
+        q["type"] = ""
+    if filt is not None:
+        q["name"] = filt.pattern if filt.pattern is not None else "".join(_lit(c) for c in filt.text)
+    if "depth" in named:
+        q["max_depth"] = int(_num(named["depth"].text, "-Depth")) + 1
+    return [("find", q)]
+
+
 def _ps_line(line: str, home: str, win: bool) -> list[tuple[str, dict]]:
     m = re.fullmatch(r"\(\s*(.+?)\s*\|\s*Measure-Object\s+(?:-Property\s+)?Length\s+-Sum\s*\)\s*\.\s*Sum", line, re.I) \
         or re.fullmatch(r"(.+?)\s*\|\s*Measure-Object\s+(?:-Property\s+)?Length\s+-Sum(?:\s*\|\s*Select-Object\s+"
                         r"(?:-ExpandProperty\s+)?Sum)?", line, re.I)
     if m:
         base = _ps_cmd(_ps_split_pipeline(m.group(1))[0], home, win)
-        if len(base) != 1 or base[0][0] not in ("list", "find"):
+        if not base or any(b[0] not in ("list", "find") for b in base):
             raise Refuse("Measure-Object goes after Get-ChildItem only")
-        return [("size", {"path": base[0][1]["path"]})]
+        return [("size", {"path": b[1]["path"]}) for b in base]
     segs = _ps_split_pipeline(line)
     first = _ps_cmd(segs[0], home, win)
     if len(segs) == 1:
         return first
-    if len(first) != 1 or first[0][0] not in ("list", "find"):
+    if not first or any(f[0] not in ("list", "find") for f in first):
         raise Refuse("pipes aren't allowed, except Get-ChildItem | Where-Object / Sort-Object / Select-Object / Remove-Item")
-    kind, q = first[0]
+    return [op for kind, q in first for op in _ps_stages(kind, q, segs[1:], home, win)]
+
+
+def _ps_stages(kind: str, q: dict, stages: list[str], home: str, win: bool) -> list[tuple[str, dict]]:
+    """The stages after Get-ChildItem's pipe, applied to one folder's search."""
     q = {**q, "type": q.get("type", "f"), "recursive": q.get("recursive", False), "then": ""}
     if kind == "list":
         q.setdefault("name", None)
-    for seg in segs[1:]:
+    for seg in stages:
+        simple = _WHERE_SIMPLE.fullmatch(seg.strip())
+        if simple and "{" not in seg:  # Where-Object Length -gt 1GB: the same as { $_.Length -gt 1GB }
+            seg = "Where-Object { $_.%s %s %s }" % (simple.group(1), simple.group(2), simple.group(3).strip())
         low = seg.lower()
         w = re.fullmatch(r"(?:where-object|where|\?)\s*(?:-filterscript\s*)?\{(.*)\}", seg.strip(), re.I | re.S)
         if w:
@@ -687,8 +728,11 @@ def _ps_line(line: str, home: str, win: bool) -> list[tuple[str, dict]]:
     return [("find", q)]
 
 
-_CLAUSE_AGE = re.compile(r"\$_\.LastWriteTime\s+-(gt|lt|ge|le)\s+\(\s*Get-Date\s*\)\.AddDays\(\s*(-?\d+(?:\.\d+)?)\s*\)",
-                         re.I)
+_CLAUSE_AGE = re.compile(r"\$_\.Last(Write|Access)Time\s+-(gt|lt|ge|le)\s+\(\s*Get-Date\s*\)\.Add(Days|Months|Years)"
+                         r"\(\s*(-?\d+(?:\.\d+)?)\s*\)", re.I)
+_AGE_UNIT = {"days": 1, "months": 30, "years": 365}
+_WHERE_SIMPLE = re.compile(r"(?:where-object|where|\?)\s+(?:-property\s+)?(Length|LastWriteTime|LastAccessTime)\s+"
+                           r"(-(?:gt|lt|ge|le))\s+(?:-value\s+)?(.+)", re.I | re.S)
 _CLAUSE_LEN = re.compile(r"\$_\.Length\s+-(gt|lt|ge|le)\s+(\d+(?:\.\d+)?)\s*(KB|MB|GB|TB)?", re.I)
 
 
@@ -699,8 +743,10 @@ def _ps_where(body: str, q: dict) -> None:
     for c in clauses:
         m = _CLAUSE_AGE.fullmatch(c)
         if m:
-            days = abs(float(m.group(2)))
-            if m.group(1).lower() in ("gt", "ge"):
+            days = abs(float(m.group(4))) * _AGE_UNIT[m.group(3).lower()]
+            if m.group(1).lower() == "access":  # last opened (phase 8: "what haven't I opened in a year")
+                q["time_of"] = "accessed"
+            if m.group(2).lower() in ("gt", "ge"):
                 q["newer_days"] = days
             else:
                 q["older_days"] = days
@@ -713,7 +759,7 @@ def _ps_where(body: str, q: dict) -> None:
             else:
                 q["max_size"] = int(n) - (1 if m.group(1).lower() == "lt" else 0)
             continue
-        raise Refuse("Where-Object takes only $_.LastWriteTime -gt/-lt (Get-Date).AddDays(-N) "
+        raise Refuse("Where-Object takes only $_.LastWriteTime (or LastAccessTime) -gt/-lt (Get-Date).AddDays(-N) "
                      "or $_.Length -gt/-lt N[KB|MB|GB]")
 
 
@@ -734,27 +780,11 @@ def _ps_cmd(seg: str, home: str, win: bool) -> list[tuple[str, dict]]:
         return [("cd", {"path": p[0] if p else Word(home)})]
     if cmd == "gci":
         paths = _ps_paths(named, pos) or [Word(".")]
-        if len(paths) > 1:
-            raise Refuse("Get-ChildItem takes one folder at a time")
+        if len(paths) > MAX_FOLDERS:
+            raise Refuse(f"Get-ChildItem takes at most {MAX_FOLDERS} folders at a time")
         if "include" in named or "exclude" in named:
             raise Refuse("use -Filter instead of -Include / -Exclude")
-        p = paths[0]
-        typ = "d" if "directory" in on else "f" if "file" in on else ""
-        filt = named.get("filter")
-        recurse = "recurse" in on or "depth" in named
-        if p.pattern is not None:  # Get-ChildItem *.pdf: the pattern is the filter, in its folder
-            filt = Word(os.path.basename(p.text), os.path.basename(p.pattern))
-            p = Word(os.path.dirname(p.text) or ".")
-        if not recurse and filt is None and not typ:
-            return [("list", {"path": p, "sort": "", "reverse": False, "hidden": "force" in on})]
-        q: dict = {"path": p, "type": typ or "f", "recursive": recurse, "then": ""}
-        if not typ:
-            q["type"] = ""
-        if filt is not None:
-            q["name"] = filt.pattern if filt.pattern is not None else "".join(_lit(c) for c in filt.text)
-        if "depth" in named:
-            q["max_depth"] = int(_num(named["depth"].text, "-Depth")) + 1
-        return [("find", q)]
+        return [op for p in paths for op in _ps_gci_one(p, named, on)]
     if cmd in ("new-item", "mkdir"):
         if cmd == "new-item":
             t = (named.get("itemtype") or named.get("type") or Word("")).text.lower()

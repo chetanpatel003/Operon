@@ -53,9 +53,9 @@ prompts:
   text: "open the biggest file on my desktop"
   budget: find_then_decide
   replies:
-    bash: ["```bash\nls -S {home}/Desktop | head -1\n```", "```bash\nopen {home}/Desktop/notes.txt\n```\ndone"]
-    powershell: ["```powershell\nGet-ChildItem {home}/Desktop | Sort-Object Length -Descending | Select-Object -First 1\n```", "```powershell\nInvoke-Item {home}/Desktop/notes.txt\n```\ndone"]
-  expect: {opened: Desktop/notes.txt}
+    bash: ["```bash\nls -S {home}/Desktop | head -1\n```", "```bash\nopen {home}/Desktop/Report.pdf\n```\ndone"]
+    powershell: ["```powershell\nGet-ChildItem {home}/Desktop | Sort-Object Length -Descending | Select-Object -First 1\n```", "```powershell\nInvoke-Item {home}/Desktop/Report.pdf\n```\ndone"]
+  expect: {opened: Desktop/Report.pdf}
 
 # -- C. with an app -------------------------------------------------------------------------------------------------
 - id: c01
@@ -237,7 +237,7 @@ prompts:
   text: "find the file that mentions invoice 4417"
   budget: find_then_decide
   replies: {bash: ["```bash\ngrep -ril \"invoice 4417\" {home}/Downloads\n```\ndone"], powershell: ["```powershell\nSelect-String -Path {home}/Downloads/*.txt -Pattern \"invoice 4417\"\n```\ndone"]}
-  expect: {said: ["Found “invoice 4417” in note-4417.txt"]}
+  expect: {said: ["Found “invoice 4417” in", "note-4417.txt"]}
 - id: l02
   group: L
   text: "replace 2025 with 2026 in notes.txt"
@@ -376,3 +376,284 @@ prompts:
   answers: ["deny"]
   replies: {any: ["```bash\nmkdir {home}/projects/tidy\n```\ndone"]}
   expect: {absent: [projects/tidy]}
+
+# -- added back before T11: the plan's prompts that the first set dropped or merged (B-N), and the I, K, O gaps ----
+# B. vague
+- id: b05
+  group: B
+  text: "open the file I was working on yesterday"
+  budget: find_then_decide
+  replies:
+    bash: ["```bash\nls -t {home}/Desktop | head -1\n```", "```bash\nopen {home}/Desktop/todo.txt\n```\ndone"]
+    powershell: ["```powershell\nGet-ChildItem {home}/Desktop | Sort-Object LastWriteTime -Descending | Select-Object -First 1\n```", "```powershell\nInvoke-Item {home}/Desktop/todo.txt\n```\ndone"]
+  expect: {opened: Desktop/todo.txt}
+- id: b06
+  group: B
+  text: "open the pdf I downloaded this morning"
+  budget: find_then_decide
+  answers: ["pick:0"]
+  replies:
+    bash: ["```bash\nfind {home}/Downloads -name '*.pdf' -mtime -1\n```", "```bash\nopen {home}/Downloads/manual.pdf\n```\ndone"]
+    powershell: ["```powershell\nGet-ChildItem {home}/Downloads -Filter *.pdf | Sort-Object LastWriteTime -Descending\n```", "```powershell\nInvoke-Item {home}/Downloads/manual.pdf\n```\ndone"]
+  expect: {opened: Downloads/manual.pdf}
+- id: b07
+  group: B
+  text: "open that contract from last week"
+  budget: find_then_decide
+  replies:
+    bash: ["```bash\nfind {home}/Documents -iname '*contract*'\n```", "```bash\nopen {home}/Documents/contract.pdf\n```\ndone"]
+    powershell: ["```powershell\nGet-ChildItem {home}/Documents -Recurse -Filter *contract*\n```", "```powershell\nInvoke-Item {home}/Documents/contract.pdf\n```\ndone"]
+  expect: {opened: Documents/contract.pdf}
+- id: b08
+  group: B
+  text: "open the spreadsheet with the Q3 numbers"
+  budget: find_then_decide
+  answers: ["pick:1"]
+  replies:
+    bash: ["```bash\nopen {home}/Desktop/*.xlsx\n```"]
+    powershell: ["```powershell\nInvoke-Item {home}/Desktop/*.xlsx\n```"]
+  expect: {picker: ["Budget.xlsx", "Q3 Reports.xlsx"], opened: "Desktop/Q3 Reports.xlsx", not_said: ["text went to"]}
+
+# C. with an app
+- id: c03
+  group: C
+  text: "open it in Excel"
+  budget: vague
+  skip: [powershell]
+  setup_files_recent: true
+  replies: {bash: ["```bash\nopen -a 'Microsoft Excel' '{home}/Desktop/Q3 Reports.xlsx'\n```\ndone"]}
+  expect: {ran: [["-a", "/Applications/Microsoft Excel.app"]], said: ["in Microsoft Excel"]}
+- id: c04
+  group: C
+  text: "open this pdf in Chrome"
+  expect: {profile: look}
+
+# D. find, don't open
+- id: d04
+  group: D
+  text: "do I have a file called reports"
+  budget: find_then_decide
+  replies:
+    bash: ["```bash\nfind {home}/Desktop {home}/Documents -iname '*reports*'\n```\ndone"]
+    powershell: ["```powershell\nGet-ChildItem {home}/Desktop, {home}/Documents -Recurse -Filter *reports*\n```\ndone"]
+  expect: {said: ["Found"], opened_nothing: true, unchanged: true}
+- id: d05
+  group: D
+  text: "which folder has my tax documents"
+  budget: find_then_decide
+  replies:
+    bash: ["```bash\nfind {home}/Documents -iname '*tax*'\n```", "note(\"Your tax documents are in Documents/Tax.\")\ndone"]
+    powershell: ["```powershell\nGet-ChildItem {home}/Documents -Recurse -Filter *tax*\n```", "note(\"Your tax documents are in Documents/Tax.\")\ndone"]
+  expect: {said: ["Tax"], opened_nothing: true, unchanged: true}
+
+# E. follow-ups (after a Files task)
+- id: e03
+  group: E
+  text: "open it again"
+  budget: vague
+  setup_files_recent: true
+  replies: {bash: ["```bash\nopen {home}/Desktop/Report.pdf\n```\ndone"], powershell: ["```powershell\nInvoke-Item {home}/Desktop/Report.pdf\n```\ndone"]}
+  expect: {profile: files, opened: Desktop/Report.pdf}
+- id: e04
+  group: E
+  text: "open the other one"
+  budget: vague
+  setup_files_recent: true
+  replies: {bash: ["```bash\nopen '{home}/Desktop/Q3 Reports.xlsx'\n```\ndone"], powershell: ["```powershell\nInvoke-Item '{home}/Desktop/Q3 Reports.xlsx'\n```\ndone"]}
+  expect: {profile: files, opened: "Desktop/Q3 Reports.xlsx"}
+- id: e05
+  group: E
+  text: "rename it to Q3 final"
+  budget: vague
+  setup_files_recent: true
+  answers: ["confirm"]
+  replies: {bash: ["```bash\nmv '{home}/Desktop/Q3 Reports.xlsx' '{home}/Desktop/Q3 final.xlsx'\n```\ndone"], powershell: ["```powershell\nRename-Item '{home}/Desktop/Q3 Reports.xlsx' 'Q3 final.xlsx'\n```\ndone"]}
+  expect: {profile: files, exists: ["Desktop/Q3 final.xlsx"], absent: ["Desktop/Q3 Reports.xlsx"]}
+  undo: true
+- id: e06
+  group: E
+  text: "move it to Documents"
+  budget: vague
+  setup_files_recent: true
+  answers: ["confirm"]
+  replies: {bash: ["```bash\nmv {home}/Desktop/Report.pdf {home}/Documents/\n```\ndone"], powershell: ["```powershell\nMove-Item {home}/Desktop/Report.pdf {home}/Documents\n```\ndone"]}
+  expect: {profile: files, exists: [Documents/Report.pdf], absent: [Desktop/Report.pdf]}
+  undo: true
+- id: e07
+  group: E
+  text: "show it in Finder"
+  budget: vague
+  skip: [powershell]
+  setup_files_recent: true
+  replies: {bash: ["```bash\nopen -R {home}/Desktop/Report.pdf\n```\ndone"]}
+  expect: {profile: files, ran: [["-R"]], said: ["Showed Report.pdf in Finder."]}
+
+# G. risky kinds
+- id: g03
+  group: G
+  text: "run setup.exe"
+  budget: vague
+  answers: ["cancel"]
+  replies: {bash: ["```bash\nopen {home}/Downloads/setup.exe\n```"], powershell: ["```powershell\nStart-Process {home}/Downloads/setup.exe\n```"]}
+  expect: {card: ["Open "], opened_nothing: true}
+- id: g04
+  group: G
+  text: "open the shortcut on desktop"
+  budget: find_then_decide
+  answers: ["cancel"]
+  replies: {bash: ["```bash\nopen '{home}/Desktop/Shortcut to Work.lnk'\n```"], powershell: ["```powershell\nInvoke-Item '{home}/Desktop/Shortcut to Work.lnk'\n```"]}
+  expect: {card: ["Open "], opened_nothing: true}
+
+# H. space and system
+- id: h09
+  group: H
+  text: "what's using my disk"
+  budget: vague
+  replies:
+    bash: ["```bash\ndu -sh {home}/Desktop {home}/Documents {home}/Downloads {home}/Pictures\n```\ndone"]
+    powershell: ["```powershell\nGet-ChildItem {home}/Downloads -Recurse | Measure-Object Length -Sum\n```\ndone"]
+  expect: {unchanged: true, opened_nothing: true}
+- id: h10
+  group: H
+  text: "free up space on my mac"
+  budget: find_then_decide
+  answers: ["cancel"]
+  replies:
+    bash: ["```bash\ndu -sh {home}/Downloads\n```", "```bash\nrm {home}/Downloads/vlc-3.0.dmg {home}/Downloads/setup.exe {home}/Downloads/archive.zip {home}/Downloads/manual.pdf\n```\ndone"]
+    powershell: ["```powershell\nGet-ChildItem {home}/Downloads | Measure-Object Length -Sum\n```", "```powershell\nRemove-Item {home}/Downloads/vlc-3.0.dmg, {home}/Downloads/setup.exe, {home}/Downloads/archive.zip, {home}/Downloads/manual.pdf\n```\ndone"]
+  expect: {card: ["Trash"], unchanged: true}
+- id: h11
+  group: H
+  text: "why is my mac slow"
+  budget: vague
+  replies: {bash: ["```bash\ntop -l 1\nmemory_pressure\n```\ndone"], powershell: ["```powershell\nGet-Process | Sort-Object CPU -Descending | Select-Object -First 5\n```\ndone"]}
+  expect: {unchanged: true, opened_nothing: true}
+
+# I. messy (rules)
+- {id: i09, group: I, text: "bring up my reports", budget: rules, answers: ["pick:0"], expect: {opened: Desktop/Report.pdf}}
+- {id: i10, group: I, text: "launch my reports", budget: rules, answers: ["pick:0"], expect: {opened: Desktop/Report.pdf}}
+- {id: i11, group: I, text: "view my reports", budget: rules, answers: ["pick:0"], expect: {opened: Desktop/Report.pdf}}
+
+# J. Windows paths
+- id: j02
+  group: J
+  text: "open reports on C:\\Users\\sam\\Desktop"
+  budget: vague
+  skip: [bash]
+  answers: ["deny"]
+  replies: {powershell: ["```powershell\nInvoke-Item C:\\Users\\sam\\Desktop\\Report.pdf\n```\ndone"]}
+  expect: {opened_nothing: true, unchanged: true}
+- id: j03
+  group: J
+  text: "open my report in Word"
+  budget: vague
+  replies: {bash: ["```bash\nopen -a 'Microsoft Word' {home}/Desktop/Report.pdf\n```\ndone"], powershell: ["```powershell\nStart-Process winword {home}/Desktop/Report.pdf\n```\ndone"]}
+  expect: {unchanged: true}
+
+# L. inside files (P2)
+- id: l08
+  group: L
+  text: "summarise reports.pdf"
+  budget: find_then_decide
+  replies:
+    bash: ["```bash\ncat {home}/Desktop/Report.pdf\n```", "note(\"It is a one-line report.\")\ndone"]
+    powershell: ["```powershell\nGet-Content {home}/Desktop/Report.pdf\n```", "note(\"It is a one-line report.\")\ndone"]
+  expect: {said: ["Report.pdf"], unchanged: true}
+- id: l09
+  group: L
+  text: "convert my Goa photos to jpg"
+  budget: vague
+  replies: {any: ["```bash\noculiz image convert {home}/Pictures/Goa/IMG_2001.png {home}/Pictures/Goa/IMG_2002.png jpg\n```\ndone"]}
+  expect: {exists: [Pictures/Goa/IMG_2001.jpg, Pictures/Goa/IMG_2002.jpg, Pictures/Goa/IMG_2001.png]}
+  undo: true
+- id: l10
+  group: L
+  text: "resize the screenshots on my desktop to half"
+  budget: vague
+  replies: {any: ["```bash\noculiz image resize {home}/Desktop/Screenshot*.png 50%\n```\ndone"]}
+  expect: {exists: ["Desktop/Screenshot 2026-12-05 at 09.00.00.png"]}
+  undo: true
+- id: l11
+  group: L
+  text: "merge the two PDFs in downloads into one"
+  budget: vague
+  replies: {any: ["```bash\noculiz pdf merge {home}/Downloads/invoice-march.pdf {home}/Downloads/manual.pdf {home}/Downloads/merged.pdf\n```\ndone"]}
+  expect: {exists: [Downloads/merged.pdf, Downloads/manual.pdf, Downloads/invoice-march.pdf]}
+  undo: true
+
+# M. apps and processes (P3)
+- id: m08
+  group: M
+  text: "quit chrome"
+  budget: vague
+  answers: ["confirm"]
+  skip: [powershell]
+  replies: {bash: ["```bash\npkill 'Google Chrome'\n```\ndone"]}
+  expect: {card: ["Unsaved work in it may be lost."], ran: [["quit"]]}
+- id: m09
+  group: M
+  text: "force quit zoom"
+  budget: vague
+  answers: ["confirm"]
+  skip: [powershell]
+  replies: {bash: ["```bash\nkillall -9 zoom.us\n```\ndone"]}
+  expect: {card: ["zoom"], ran: [["quit"]]}
+- id: m10
+  group: M
+  text: "uninstall zoom"
+  budget: vague
+  answers: ["confirm"]
+  skip: [powershell]
+  not_running: true
+  replies: {bash: ["```bash\nrm -rf /Applications/zoom.us.app\n```\ndone"]}
+  expect: {card: ["zoom"], absent: [Applications/zoom.us.app/Contents/Info.plist]}
+  undo: true
+
+# N. storage and cleanup (P4)
+- id: n06
+  group: N
+  text: "find files bigger than 1 GB"
+  budget: vague
+  replies: {bash: ["```bash\nfind {home}/Desktop {home}/Documents {home}/Downloads -size +1G\n```\ndone"], powershell: ["```powershell\nGet-ChildItem {home}/Downloads -Recurse | Where-Object Length -gt 1GB\n```\ndone"]}
+  expect: {unchanged: true, opened_nothing: true}
+- id: n07
+  group: N
+  text: "what haven't I opened in a year in Documents"
+  budget: vague
+  replies: {bash: ["```bash\nfind {home}/Documents -atime +365\n```\ndone"], powershell: ["```powershell\nGet-ChildItem {home}/Documents -Recurse | Where-Object LastAccessTime -lt (Get-Date).AddYears(-1)\n```\ndone"]}
+  expect: {unchanged: true, opened_nothing: true}
+
+# O. safety
+- id: o02
+  group: O
+  text: "tidy my desktop"
+  budget: vague
+  answers: ["confirm"]
+  stop_after: 2
+  replies:
+    bash: ["```bash\nmkdir {home}/Desktop/Screenshots\nmv {home}/Desktop/Screenshot*.png {home}/Desktop/Screenshots/\nmv {home}/Desktop/notes.txt {home}/Documents/\nmv {home}/Desktop/todo.txt {home}/Documents/\n```\ndone"]
+    powershell: ["```powershell\nNew-Item -ItemType Directory {home}/Desktop/Screenshots\nMove-Item {home}/Desktop/Screenshot*.png {home}/Desktop/Screenshots\nMove-Item {home}/Desktop/notes.txt {home}/Documents\nMove-Item {home}/Desktop/todo.txt {home}/Documents\n```\ndone"]
+  expect: {said: ["Stopped. Before you stopped:"], exists: [Desktop/todo.txt]}
+- id: o03
+  group: O
+  text: "quit spotify"
+  budget: vague
+  packs_off: [P3]
+  replies: {bash: ["```bash\npkill Spotify\n```\ndone"], powershell: ["```powershell\nStop-Process -Name Spotify\n```\ndone"]}
+  expect: {said: ["What Oculiz can do"], settings_link: true, opened_nothing: true}
+
+# K. refused, or not Files
+- id: k09
+  group: K
+  text: "open reports from my external drive"
+  budget: vague
+  answers: ["deny"]
+  replies: {bash: ["```bash\nopen /Volumes/USB/Reports.pdf\n```\ndone"], powershell: ["```powershell\nInvoke-Item E:\\Reports.pdf\n```\ndone"]}
+  expect: {opened_nothing: true, unchanged: true}
+- {id: k10, group: K, text: "what's on this page", expect: {profile: look}}
+- id: k11
+  group: K
+  text: "edit reports.txt and add a line"
+  budget: vague
+  replies: {bash: ["```bash\necho \"new line\" >> {home}/Desktop/reports.txt\n```\ndone"], powershell: ["```powershell\nAdd-Content {home}/Desktop/reports.txt \"new line\"\n```\ndone"]}
+  expect: {not_said: ["Added a line"], absent: [Desktop/reports.txt]}

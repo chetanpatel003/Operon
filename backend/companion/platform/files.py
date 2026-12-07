@@ -228,12 +228,12 @@ SORT_MAX = 50_000  # a sorted search (10 biggest files) sorts at most this many 
 def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_days: float | None = None,
            older_days: float | None = None, min_size: int | None = None, max_size: int | None = None,
            recursive: bool = True, type: str = "f", max_depth: int | None = None, sort: str = "",
-           reverse: bool = False, limit: int | None = None, anywhere: bool = False) -> dict:
+           reverse: bool = False, limit: int | None = None, anywhere: bool = False, time_of: str = "modified") -> dict:
     """Files under folder that match every filter given: a name glob
     ("*invoice*"), a kind, modified within/before N days, a size range.
     Phase 7.2: `type` "d" matches folders instead of files ("" both),
     `max_depth` limits how deep (1: this folder only), `sort`/`limit` as
-    list_dir."""
+    list_dir. Phase 8: `time_of` "accessed" applies the day filters to when each file was last opened."""
     f = _guard(folder, task_id, anywhere=anywhere)
     now = time.time()
     rows, counts, total = [], {}, 0
@@ -271,7 +271,8 @@ def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_d
                     continue
                 if kind and row["kind"] != kind and not (kind == "image" and row["kind"] == "screenshot"):
                     continue
-                age = (now - row["mtime"]) / 86400
+                when = os.lstat(p).st_atime if time_of == "accessed" else row["mtime"]
+                age = (now - when) / 86400
                 if newer_days is not None and age > newer_days:
                     continue
                 if older_days is not None and age < older_days:

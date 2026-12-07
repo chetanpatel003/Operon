@@ -189,7 +189,7 @@ def _x_list(c, rc, o):
 
 
 _FIND_KEYS = ("name", "newer_days", "older_days", "min_size", "max_size", "type", "max_depth", "sort", "reverse",
-              "limit", "kind")
+              "limit", "kind", "time_of")
 
 
 def _search_args(q: dict, rc: RunCtx) -> dict:
