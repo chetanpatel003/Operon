@@ -868,7 +868,9 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
         from .terminal import rules as files_rules
 
         win = platform.get().name.lower().startswith("win")
-        turn.files_rules = await asyncio.to_thread(files_rules.answer, text, os.path.expanduser("~"), win)
+        from . import terminal
+
+        turn.files_rules = await asyncio.to_thread(files_rules.answer, text, terminal.home(), win)
     if turn.task is not None and not turn.task.scope.set_at:
         turn.task.set_scope(tasks.Scope(scope_mod.files_rules(text, turn.files_folder)
                                         + scope_mod.settings_rules(text), set_at=time.time()))
@@ -915,7 +917,11 @@ async def _files_folder(text: str) -> str:
         m = re.fullmatch(r"~[\\/](Downloads|Desktop|Documents|Pictures|Movies|Music)", named or "")
         if m:  # where this computer really keeps it (Windows: OneDrive moves Desktop and Documents)
             named = folders_mod.known_folder(m.group(1)) or named
-    return os.path.expanduser(named) if named else ""
+    if named and re.match(r"^~(?=[\\/]|$)", named):
+        from . import terminal
+
+        named = terminal.home() + named[1:]  # Files' home (tests: a temp folder)
+    return named or ""
 
 
 def _bind_task(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.TaskRecord | None:

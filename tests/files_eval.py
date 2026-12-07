@@ -248,6 +248,9 @@ class Sim:
         self.home.mkdir(parents=True)
         mp.setenv("HOME", str(self.home))
         mp.setenv("USERPROFILE", str(self.home))  # Windows: Path.home() reads this, not HOME
+        from backend.companion import terminal
+
+        mp.setattr(terminal, "HOME", str(self.home))  # phase 8: Files' own ~
         # Windows' shell knows the REAL Downloads/Desktop (and OneDrive's): in an eval they are the temp home's.
         from backend.companion import folders as _folders
 

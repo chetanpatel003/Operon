@@ -176,6 +176,27 @@ def _literal_args(inner: str) -> tuple | None:
     return v if isinstance(v, tuple) else None
 
 
+_PS_REPLACE = re.compile(
+    r"""^\(\s*(?:get-content|gc|cat|type)\s+(?:-path\s+)?(?P<src>'[^']+'|"[^"]+"|\S+)\s*\)\s*-c?replace\s+"""
+    r"""(?P<q1>["'])(?P<old>.*?)(?P=q1)\s*,\s*(?P<q2>["'])(?P<new>.*?)(?P=q2)\s*\|\s*"""
+    r"""(?:set-content|sc)\s+(?:-path\s+)?(?P<dst>'[^']+'|"[^"]+"|\S+)\s*$""", re.I)
+
+
+def _ps_replace(s: str, ctx: Ctx) -> Command | None:
+    """(Get-Content F) -replace "a","b" | Set-Content F: oculiz text replace F a b (plain words only)."""
+    if ctx.dialect != POWERSHELL:
+        return None
+    m = _PS_REPLACE.match(s.strip())
+    if not m:
+        return None
+    src, dst = (_words(m.group(k), ctx) for k in ("src", "dst"))
+    if len(src) != 1 or len(dst) != 1 or src[0].text != dst[0].text:
+        raise Unsupported("-replace reads and writes the same file")
+    if re.search(r"[\\^$.|?*+()\[\]{}]", m.group("old")) or "$" in m.group("new"):
+        raise Unsupported("-replace with plain words only (no patterns)")
+    return Command("text_replace", {"path": src[0], "old": m.group("old"), "new": m.group("new"), "all": True})
+
+
 # -- one line → commands -------------------------------------------------------------------------------------------
 def _line(s: str, ctx: Ctx) -> list[Command]:
     try:
@@ -184,6 +205,9 @@ def _line(s: str, ctx: Ctx) -> list[Command]:
         loop = _loop(s, ctx)
         if loop is not None:
             return [loop]
+        rep = _ps_replace(s, ctx)
+        if rep is not None:
+            return [rep]
         sp = split_bash(s) if ctx.dialect == BASH else split_ps(s)
         if sp.subst:
             raise Unsupported("commands inside commands ($( ) or backticks) aren't something Oculiz runs")

@@ -38,7 +38,7 @@ PACK = register(Pack(P, "Inside files",
     Verb("pdf_split", P, CHANGE, f"{CONTENT}:pdf_split", {"": "Split {name} into {count} pages in {where}."},
          card="Split {name} into one PDF a page in {where}", undo="journal", what="Split a PDF into pages."),
     Verb("duplicates", P, READ, f"{CONTENT}:duplicates",
-         {"": "Found {groups} sets of duplicates in {where}: {extra} extra copies using {size}.",
+         {"": "Found {groups} of duplicates in {where}: {extra} using {size}.",
           "none": "No duplicates in {where}."},
          what="Find duplicate files (compared on this computer)."),
 )))

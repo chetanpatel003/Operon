@@ -307,6 +307,49 @@ def _x_empty_oculiz_trash(c, rc, o):
     _step(o, "empty_oculiz_trash", ASK_FIRST)
 
 
+# -- P2: inside files ---------------------------------------------------------------------------------------------
+def _x_read(c, rc, o):
+    for p in _all(c.args["paths"], rc, read=True, notes=o.notes)[:3]:
+        _step(o, "read_text", path=p, head=c.args.get("head"), tail=c.args.get("tail"))
+
+
+def _x_search_text(c, rc, o):
+    paths = _all(c.args["paths"], rc, read=True, notes=o.notes) if c.args.get("paths") else [rc.cwd]
+    _step(o, "search_text", paths=paths, needle=c.args["needle"], ignore_case=bool(c.args.get("ignore_case", True)),
+          recursive=bool(c.args.get("recursive", True)))
+
+
+def _x_text(c, rc, o):
+    p = abs_path(c.args["path"], rc) if c.verb == "text_create" else _one(c, rc)
+    a = {k: v for k, v in c.args.items() if k != "path" and not isinstance(v, (T.Word, list))}
+    _step(o, c.verb, CHANGE, path=p, **a)
+
+
+def _x_image(c, rc, o):
+    srcs = [p for p in _all(c.args["srcs"], rc, read=True, notes=o.notes) if not _is_folder(p, rc)]
+    if not srcs and not o.notes:
+        raise FilesError("missing", "There are no pictures there.")
+    a = {k: v for k, v in c.args.items() if k != "srcs"}
+    for p in srcs:
+        _step(o, c.verb, CHANGE, path=p, **a)
+
+
+def _x_pdf_merge(c, rc, o):
+    srcs = _all(c.args["srcs"], rc, read=True, notes=o.notes)
+    if len(srcs) < 2:
+        raise FilesError("invalid", "Merging needs at least two PDFs.")
+    _step(o, "pdf_merge", CHANGE, srcs=srcs, out=abs_path(c.args["out"], rc))
+
+
+def _x_pdf_split(c, rc, o):
+    dest = c.args.get("dest")
+    _step(o, "pdf_split", CHANGE, path=_one(c, rc), dest=abs_path(dest, rc) if dest is not None else None)
+
+
+def _x_duplicates(c, rc, o):
+    _step(o, "duplicates", path=abs_path(c.args["path"], rc))
+
+
 def _x_read_only(op: str):
     def f(c, rc, o):
         _step(o, op, **{k: v for k, v in c.args.items() if not isinstance(v, (T.Word, list))})
@@ -321,6 +364,9 @@ _EXPAND = {
     "empty_oculiz_trash": _x_empty_oculiz_trash, "memory": _x_read_only("memory"),
     "processes": _x_read_only("processes"), "system_info": _x_read_only("system_info"),
     "battery": _x_read_only("battery"), "disk_free": _x_read_only("disk_free"),
+    "read": _x_read, "search_text": _x_search_text, "text_replace": _x_text, "text_append": _x_text,
+    "text_create": _x_text, "image_convert": _x_image, "image_resize": _x_image, "image_rotate": _x_image,
+    "pdf_merge": _x_pdf_merge, "pdf_split": _x_pdf_split, "duplicates": _x_duplicates,
 }
 
 
@@ -372,6 +418,30 @@ def do(step: Step, rc: RunCtx):
 
         out = trash.empty()
         return {"op": "empty_trash", "count": out["files"], "bytes": out["bytes"]}
+    from ..platform import content
+
+    if step.op == "read_text":
+        return content.read_text(a["path"], t, a.get("head"), a.get("tail"))
+    if step.op == "search_text":
+        return content.search_text(a["paths"], a["needle"], t, a.get("ignore_case", True), a.get("recursive", True))
+    if step.op == "text_replace":
+        return content.text_replace(a["path"], a["old"], a["new"], t, bool(a.get("all", True)))
+    if step.op == "text_append":
+        return content.text_append(a["path"], a["text"], t)
+    if step.op == "text_create":
+        return content.text_create(a["path"], a.get("text", ""), t, bool(a.get("overwrite")))
+    if step.op == "image_convert":
+        return content.image_convert(a["path"], a["fmt"], t)
+    if step.op == "image_resize":
+        return content.image_resize(a["path"], float(a["value"]), a.get("unit", "px"), t)
+    if step.op == "image_rotate":
+        return content.image_rotate(a["path"], int(a["degrees"]), t)
+    if step.op == "pdf_merge":
+        return content.pdf_merge(a["srcs"], a["out"], t)
+    if step.op == "pdf_split":
+        return content.pdf_split(a["path"], a.get("dest"), t)
+    if step.op == "duplicates":
+        return content.duplicates(a["path"], t)
     if step.op == "memory":
         return system.memory()
     if step.op == "processes":

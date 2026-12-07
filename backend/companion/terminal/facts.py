@@ -105,6 +105,36 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
                     "things": fmt.plural(first.get("count", 0), "file")}
     if v == "empty_oculiz_trash":
         return "", {"size": fmt.size(first.get("bytes"))}
+    if v == "read":
+        return "", {"name": ", ".join(fmt.name(x.get("path", "")) for x in outs if isinstance(x, dict))}
+    if v == "search_text":
+        where = fmt.where((s0.get("paths") or [""])[0], rc.home)
+        if not first.get("total"):
+            return "none", {"needle": first.get("needle", ""), "where": where}
+        return "", {"needle": first.get("needle", ""), "things": fmt.things([e["path"] for e in first["entries"]])}
+    if v == "text_replace":
+        return "", {"old": s0.get("old", ""), "new": s0.get("new", ""), "name": fmt.name(s0.get("path", "")),
+                    "count": fmt.plural(first.get("count", 0), "time")}
+    if v in ("text_append", "text_create"):
+        p = s0.get("path", "")
+        return "", {"name": fmt.name(p), "where": fmt.where(fmt._pm(p).dirname(p), rc.home)}
+    if v in ("image_convert", "image_resize", "image_rotate"):
+        paths = _paths_of(o, "path")
+        return "", {"things": fmt.things(paths), "fmt": str(s0.get("fmt", "")).upper(),
+                    "where": fmt.where(fmt._pm(paths[0]).dirname(paths[0]) if paths else "", rc.home)}
+    if v == "pdf_merge":
+        out = first.get("to") or s0.get("out", "")
+        return "", {"count": len(s0.get("srcs") or []), "name": fmt.name(out),
+                    "where": fmt.where(fmt._pm(out).dirname(out), rc.home)}
+    if v == "pdf_split":
+        return "", {"name": fmt.name(s0.get("path", "")), "count": first.get("count", 0),
+                    "where": fmt.where(first.get("to", ""), rc.home)}
+    if v == "duplicates":
+        if not first.get("total_groups"):
+            return "none", {"where": fmt.where(s0.get("path", ""), rc.home)}
+        return "", {"groups": fmt.plural(first["total_groups"], "set"),
+                    "extra": fmt.plural(first["extra"], "extra copy", "extra copies"), "size": fmt.size(first["bytes"]),
+                    "where": fmt.where(s0.get("path", ""), rc.home)}
     if v == "memory":
         return "", {"summary": f"{fmt.size(first['used'])} of {fmt.size(first['total'])} memory in use "
                                f"({first['percent']:.0f}%); {fmt.size(first['available'])} free."}
@@ -173,6 +203,11 @@ def card(o: Outcome, rc: RunCtx) -> str:
         f["size"], f["things"] = fmt.size(t["bytes"]), fmt.plural(t["files"], "file")
     if c.verb == "rename" and len(o.steps) == 1:
         f["old"], f["new"] = fmt.name(s0["src"]), s0["new_name"]
+    if c.verb == "pdf_merge":
+        f["name"], f["things"] = fmt.name(s0.get("out", "")), fmt.things(s0.get("srcs") or [])
+        f["where"] = fmt.where(fmt._pm(s0.get("out", "")).dirname(s0.get("out", "")), rc.home)
+    if c.verb == "image_convert":
+        f["fmt"] = str(c.args.get("fmt", "")).upper()
     if c.verb in ("make_folder", "touch", "zip", "unzip"):
         target = s0.get("path") or s0.get("out") or ""
         f["name"] = fmt.name(target)

@@ -47,10 +47,11 @@ def _fake_settings_recipes():
 
 @pytest.fixture(autouse=True)
 def _temporary_home(monkeypatch, tmp_path_factory):
-    """Phase 8: no test reads the real home folder (Desktop, Documents, Downloads): ~ is a temp folder."""
-    home = tmp_path_factory.mktemp("home")
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
+    """Phase 8: Files never reads the real home folder (Desktop, Documents, Downloads) in a test: its ~ is a
+    temp folder. (HOME itself stays: the keychain lives under it.)"""
+    from backend.companion import terminal
+
+    monkeypatch.setattr(terminal, "HOME", str(tmp_path_factory.mktemp("home")))
 
 
 OPENED: list[list[str]] = []  # what a test would have opened (never really opened)
@@ -74,6 +75,23 @@ def _never_open_for_real(monkeypatch):
         OPENED.append([str(a) for a in argv])
 
     monkeypatch.setattr(opener, "_run", run)
+
+    # Phase 8, P3: no test starts brew or winget, quits a real app, or changes this Mac's default apps.
+    from backend.companion.platform import apps
+
+    def apps_run(argv, timeout=0):
+        if subprocess.Popen is not real_popen:
+            return real_apps_run(argv, timeout)
+        OPENED.append([str(a) for a in argv])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    real_apps_run = apps._run
+    monkeypatch.setattr(apps, "_run", apps_run)
+    monkeypatch.setattr(apps, "_terminate", lambda proc, force: OPENED.append(["terminate", str(proc), str(force)]))
+    monkeypatch.setattr(apps, "_mac_running", lambda app: [])
+    monkeypatch.setattr(apps, "_ls_ids", lambda ext, path: ("public.test." + ext, "com.test.app"))
+    monkeypatch.setattr(apps, "_ls_get", lambda uti: "com.test.old")
+    monkeypatch.setattr(apps, "_ls_set", lambda uti, bid: OPENED.append(["ls_set", uti, bid]) or True)
     monkeypatch.setattr(os, "startfile", lambda p, *a: OPENED.append(["startfile", str(p)]), raising=False)
 
 

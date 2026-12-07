@@ -136,3 +136,16 @@ def kind(text: str, files_recent: bool = False) -> str:
 
 def _strip_signal(t: str) -> str:
     return re.sub(r"\b(?:this|these|that|those)\s+(?:" + _FILE_NOUN + r"|" + _PLACE + r")\b", " ", t, flags=_I)
+
+
+# P2: a file's text goes to Oculiz AI only when the words ask about what's in it.
+_CONTENTS = re.compile(
+    r"\b(?:summari[sz]e|summary|read(?:\s+me|\s+out)?|what\s+(?:does|do)\b.{0,40}\b(?:say|says|contain|mean)|"
+    r"what'?s\s+(?:written|inside)|what\s+is\s+(?:in|inside)\s+(?:the|this|that|my)\s+\S+\.\w{2,4}|contents?|"
+    r"mentions?|mentioning|says?|saying|contains?|containing|inside|text\s+of|quote|look\s+inside|search\s+inside|"
+    r"replace|change\s+.{1,40}\s+to\s+|add\s+.{1,60}\s+to\s+(?:my\s+|the\s+)?\S+\.\w{2,4}|explain\s+(?:the|my)\s+\S+\.\w{2,4}|"
+    r"padho|padh\s+ke|kya\s+likha)\b", _I)
+
+
+def asks_contents(text: str) -> bool:
+    return bool(_CONTENTS.search(text or ""))
