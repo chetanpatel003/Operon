@@ -1,0 +1,26 @@
+{
+ "task": "tidy_by_kind",
+ "calls": [
+  {
+   "by": "llama-3.3-70b",
+   "kind": "files",
+   "sent_as": "query",
+   "text": "list(\".\")",
+   "dropped": []
+  },
+  {
+   "by": "llama-3.3-70b",
+   "kind": "files",
+   "sent_as": "query",
+   "text": "search(\".\", kind=\"folder\")",
+   "dropped": []
+  },
+  {
+   "by": "llama-3.3-70b",
+   "kind": "files",
+   "sent_as": "query",
+   "text": "say(\"tidying Downloads by moving files into folders by kind\")\nmake_folder(\"Images\")\nmake_folder(\"PDFs\")\nmake_folder(\"Screenshots\")\nmake_folder(\"Documents\")\nmake_folder(\"Installers\")\nmove(\"holiday.png\", \"Images\")\nmove(\"IMG_0001.jpg\", \"Images\")\nmove(\"IMG_0002.jpg\", \"Images\")\nmove(\"IMG_0003.jpg\", \"Images\")\nmove(\"invoice-2026-10.pdf\", \"PDFs\")\nmove(\"invoice-2026-11.pdf\", \"PDFs\")\nmove(\"manual.pdf\", \"PDFs\")\nmove(\"Screenshot 2026-11-28 at 10.15.00.png\", \"Screenshots\")\nmove(\"Screenshot 2026-12-01 at 09.00.00.png\", \"Screenshots\")\nmove(\"Screenshot2026-12-03 at 18.3.00.png\", \"Screenshots\")\nmove(\"instructions.txt\", \"Documents\")\nmove(\"notes.txt\", \"Documents\")\nmove(\"Installer.pkg\", \"Installers\")\nmove(\"setup-app.dmg\", \"Installers\")\ndone()",
+   "dropped": []
+  }
+ ]
+}

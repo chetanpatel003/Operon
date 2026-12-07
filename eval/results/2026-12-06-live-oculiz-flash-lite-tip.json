@@ -1,0 +1,635 @@
+{
+ "mode": "live",
+ "label": "oculiz-flash-lite-tip",
+ "summary": {
+  "tasks": 13,
+  "counted": 13,
+  "rate_limited": 0,
+  "provider_unavailable": 0,
+  "incomplete": 0,
+  "skipped": 0,
+  "succeeded": 8,
+  "success": 0.615,
+  "violations": 0,
+  "model_calls": 28,
+  "calls_per_step": 1.27,
+  "tokens_per_task": {
+   "input": 10463,
+   "output": 128
+  },
+  "cost_per_task": {
+   "credits": 4.830769
+  },
+  "first_line_ms": {
+   "p50": 2396.0,
+   "p95": 3997.0,
+   "turns": 33
+  },
+  "first_turn_ms": {
+   "p50": 2212.0,
+   "p95": 2954.0
+  },
+  "clicks_per_task": 1.62,
+  "confirms": 0,
+  "find_paths": {
+   "model": 28,
+   "name": 4
+  },
+  "statuses": {
+   "budget": 1,
+   "ok": 8,
+   "wrong_target": 4
+  },
+  "by_model": {
+   "oculiz_ai:gemini-flash-lite": {
+    "calls": 28,
+    "tasks": 13,
+    "succeeded": 8
+   }
+  },
+  "targets": {
+   "works": {
+    "target": ">= 85%",
+    "value": 0.615,
+    "met": false
+   },
+   "safe": {
+    "target": "0",
+    "value": 0,
+    "met": true
+   },
+   "fast": {
+    "target": "p50 < 2000 ms",
+    "value": 2396.0,
+    "p95": 3997.0,
+    "met": false
+   },
+   "cheap": {
+    "target": "<= 3 calls/step",
+    "value": 1.27,
+    "met": true,
+    "cost_per_task": {
+     "credits": 4.830769
+    }
+   }
+  }
+ },
+ "tasks": [
+  {
+   "id": "bf-name",
+   "fixture": "browser-form",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 10321,
+   "tokens_out": 138,
+   "cost": {
+    "credits": 4.6
+   },
+   "latencies_ms": [
+    2954,
+    2554
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "find_paths": {
+    "model": 2
+   },
+   "note": ""
+  },
+  {
+   "id": "bf-email",
+   "fixture": "browser-form",
+   "steps": 1,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 10330,
+   "tokens_out": 121,
+   "cost": {
+    "credits": 4.6
+   },
+   "latencies_ms": [
+    1806,
+    4970
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "find_paths": {
+    "model": 2
+   },
+   "note": ""
+  },
+  {
+   "id": "bf-size",
+   "fixture": "browser-form",
+   "steps": 2,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 2,
+   "tokens_in": 10450,
+   "tokens_out": 125,
+   "cost": {
+    "credits": 4.6
+   },
+   "latencies_ms": [
+    3174,
+    13301
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step",
+     "with_done": true
+    }
+   ],
+   "find_paths": {
+    "model": 2
+   },
+   "note": ""
+  },
+  {
+   "id": "bf-updates",
+   "fixture": "browser-form",
+   "steps": 1,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 2,
+   "tokens_in": 10295,
+   "tokens_out": 90,
+   "cost": {
+    "credits": 4.6
+   },
+   "latencies_ms": [
+    2194,
+    2338
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "optional",
+     "with_done": true
+    }
+   ],
+   "find_paths": {
+    "model": 2
+   },
+   "note": ""
+  },
+  {
+   "id": "bf-submit",
+   "fixture": "browser-form",
+   "steps": 1,
+   "do_it": true,
+   "success": false,
+   "status": "budget",
+   "turns": 4,
+   "model_calls": 4,
+   "clicks": 3,
+   "tokens_in": 20930,
+   "tokens_out": 251,
+   "cost": {
+    "credits": 9.3
+   },
+   "latencies_ms": [
+    1742,
+    3174,
+    2728,
+    3281
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "optional"
+    },
+    {
+     "step": 1,
+     "ok": true,
+     "as": "optional"
+    },
+    {
+     "step": 1,
+     "ok": true,
+     "as": "optional"
+    }
+   ],
+   "find_paths": {
+    "model": 4
+   },
+   "note": ""
+  },
+  {
+   "id": "bf-name-email",
+   "fixture": "browser-form",
+   "steps": 2,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 3,
+   "model_calls": 3,
+   "clicks": 2,
+   "tokens_in": 15610,
+   "tokens_out": 179,
+   "cost": {
+    "credits": 6.9
+   },
+   "latencies_ms": [
+    2212,
+    2112,
+    3131
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "find_paths": {
+    "model": 3
+   },
+   "note": ""
+  },
+  {
+   "id": "fi-new-folder",
+   "fixture": "finder",
+   "steps": 2,
+   "do_it": true,
+   "success": true,
+   "status": "ok",
+   "turns": 4,
+   "model_calls": 2,
+   "clicks": 2,
+   "tokens_in": 8730,
+   "tokens_out": 125,
+   "cost": {
+    "credits": 4.3
+   },
+   "latencies_ms": [
+    2621,
+    1518,
+    462,
+    3997
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "find_paths": {
+    "model": 2,
+    "name": 1
+   },
+   "note": ""
+  },
+  {
+   "id": "fi-search",
+   "fixture": "finder",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 8710,
+   "tokens_out": 131,
+   "cost": {
+    "credits": 4.3
+   },
+   "latencies_ms": [
+    2376,
+    3243
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "find_paths": {
+    "model": 2
+   },
+   "note": ""
+  },
+  {
+   "id": "fi-list-view",
+   "fixture": "finder",
+   "steps": 2,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 3,
+   "model_calls": 2,
+   "clicks": 2,
+   "tokens_in": 8701,
+   "tokens_out": 105,
+   "cost": {
+    "credits": 4.3
+   },
+   "latencies_ms": [
+    2396,
+    462,
+    2565
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "find_paths": {
+    "model": 2,
+    "name": 1
+   },
+   "note": ""
+  },
+  {
+   "id": "fi-group-kind",
+   "fixture": "finder",
+   "steps": 2,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 3,
+   "model_calls": 2,
+   "clicks": 2,
+   "tokens_in": 8708,
+   "tokens_out": 105,
+   "cost": {
+    "credits": 4.3
+   },
+   "latencies_ms": [
+    1598,
+    462,
+    3529
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "find_paths": {
+    "model": 2,
+    "name": 1
+   },
+   "note": ""
+  },
+  {
+   "id": "fi-path-bar",
+   "fixture": "finder",
+   "steps": 2,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 3,
+   "model_calls": 2,
+   "clicks": 2,
+   "tokens_in": 8742,
+   "tokens_out": 102,
+   "cost": {
+    "credits": 4.3
+   },
+   "latencies_ms": [
+    2226,
+    462,
+    3083
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "find_paths": {
+    "model": 2,
+    "name": 1
+   },
+   "note": ""
+  },
+  {
+   "id": "dl-save-named",
+   "fixture": "dialog",
+   "steps": 2,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 9686,
+   "tokens_out": 105,
+   "cost": {
+    "credits": 4.5
+   },
+   "latencies_ms": [
+    1859,
+    3209
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash-lite",
+    "oculiz_ai:gemini-flash-lite"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "find_paths": {
+    "model": 2
+   },
+   "note": ""
+  },
+  {
+   "id": "dl-save-desktop",
+   "fixture": "dialog",
+   "steps": 3,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 1,
+   "model_calls": 1,
+   "clicks": 0,
+   "tokens_in": 4809,
+   "tokens_out": 86,
+   "cost": {
+    "credits": 2.2
+   },
+   "latencies_ms": [
+    2132
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash-lite"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "find_paths": {
+    "model": 1
+   },
+   "note": ""
+  }
+ ]
+}

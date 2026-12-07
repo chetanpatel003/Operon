@@ -38,12 +38,9 @@ def tidy(tmp_path, monkeypatch, extra_reply: str = ""):
     replay = Replay(monkeypatch, tmp_path / "data")
     approve(root)
     reply = "\n".join([
-        'make_folder("Documents")',
-        *(f'move("IMG_{i:02}.jpg", "Images")' for i in range(10)),
-        'move("a.pdf", "Documents")', 'trash("setup.dmg")',
-        'rename("Screenshot 1.png", "2026-12-06 Screenshot.png")',
-        'copy("Documents/a.pdf", "Backup")',
-        'write_text("notes.txt", "new notes")', extra_reply, "done()"])
+        "```bash", "mkdir Documents", "mv IMG_*.jpg Images/", "mv a.pdf Documents/", "rm setup.dmg",
+        'mv "Screenshot 1.png" "2026-12-06 Screenshot.png"', "cp Documents/a.pdf Backup/", extra_reply, "```"])
+    # One plan card: the copy isn't in a tidy's scope, but it stays in the folder, so it's on the card.
     cards = Cards(monkeypatch, answers=["confirm"])
     r = replay.run(None, f"tidy up and organise the files in {root}", [reply])
     return root, spec, replay, cards, r
@@ -53,7 +50,7 @@ def test_undo_after_a_tidy_puts_every_file_back(tmp_path, monkeypatch):
     root, spec, replay, cards, r = tidy(tmp_path, monkeypatch)
     assert r.trace["profile"] == "files" and len(cards.shown) == 1
     after = tree_of(root)
-    assert after["Images/IMG_03 (2).jpg"] == "img3" and after["notes.txt"] == "new notes"
+    assert after["Images/IMG_03 (2).jpg"] == "img3" and after["notes.txt"] == "old notes"
     assert after["Backup/a.pdf"] == "pdf"  # copy made its folder
     assert "setup.dmg" not in after and after["2026-12-06 Screenshot.png"] == "shot"
     assert session.STATE.tasks.can_undo
@@ -62,8 +59,8 @@ def test_undo_after_a_tidy_puts_every_file_back(tmp_path, monkeypatch):
     assert tree_of(root) == spec  # every path back, the Backup and Documents folders gone
     assert not (root / "Backup").exists() and not (root / "Documents").exists()
     step = next(s for s in u.trace["steps"] if s["cmd"] == "files_undo")
-    assert step["args"] == {} and step["files"] == {"count": 16, "skipped": 0} and step["undo"] is True
-    assert "Undone: the 16 file changes." in spoken(u)
+    assert step["args"] == {} and step["files"] == {"count": 15, "skipped": 0} and step["undo"] is True
+    assert "Undone: the 15 file changes." in spoken(u)
     text = json.dumps(u.trace)
     for name in ("IMG_", "setup", "Screenshot", "notes", "Inbox", str(root)):
         assert name not in text, name
@@ -81,9 +78,9 @@ def test_a_file_changed_since_is_skipped_and_counted(tmp_path, monkeypatch):
     want["Images/IMG_05.jpg"] = "edited after the tidy"
     assert tree == want
     step = next(s for s in u.trace["steps"] if s["cmd"] == "files_undo")
-    assert step["files"] == {"count": 15, "skipped": 1}
+    assert step["files"] == {"count": 14, "skipped": 1}
     said = spoken(u)
-    assert "Undone: 15 file changes. 1 file changed since, so I left it." in said
+    assert "Undone: 14 file changes. 1 file changed since, so I left it." in said
     assert "IMG_05" not in said
 
 

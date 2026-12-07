@@ -70,6 +70,10 @@ class Turn:
     files_folder: str = ""           # phase 7: the folder a Files task works in
     files_journal: list | None = None  # phase 7: what this Files task changed (its undo, step e)
     files_texts: dict = field(default_factory=dict)  # phase 7: file text read this task (name -> text)
+    files_script: str = ""           # phase 7.2: the model's script as written (the plan card's "Show script")
+    files_dialect: str = ""          # phase 7.2: bash or powershell; empty: the platform's
+    grants_off: bool = False         # phase 7.2 (h): this request affects more files than a grant covers
+    files_granted_run: bool = False  # phase 7.2 (h): "Always allow" covered the batch: no card, a toast
     files_plan: Any = None           # phase 7 (d): the plan the user confirmed (files_loop.Plan)
     files_cancelled: bool = False    # phase 7 (d): the plan card's Cancel (or no answer)
     # Filled in as the loop runs.
@@ -1076,6 +1080,9 @@ class Output:
                 g.steps.append(args.get("label") or "click")
                 g.target = ev
                 g.target_fp = _target_fingerprint(args, ctl, controls)
+                from . import guide_find
+
+                g.items_at_target = guide_find.menu_item_names(controls)  # what a click on it opens is new
                 if not g.skill and not t.do_it and g.target_fp is not None:
                     from . import guide_check
 
@@ -1104,7 +1111,10 @@ class Output:
                 self.pending_marks.append(ev)
         elif cmd.cmd == "plan":
             g = self._guide()
-            g.plan = cmd.args["steps"]
+            from . import guide_find
+
+            # F76: no closing/quitting step after the goal unless the request asked for it.
+            g.plan = guide_find.drop_closing_step(cmd.args["steps"], t.user_text or g.task or "")
             st.guide = g
             st.tasks.step_changed(g.rec)
             t.guiding_after = True
@@ -1124,6 +1134,8 @@ class Output:
             st.guide = g
             st.tasks.step_changed(g.rec)
             total = cmd.args.get("total") or (len(g.plan) or None)
+            if g.plan and total and total > len(g.plan):
+                total = max(n, len(g.plan))  # F76: the plan lost its closing step
             emit({"type": "step", "n": n, "total": total})
             if not g.skill and g.repeats >= STEP_REPEATS_HANDOFF:
                 self._hand_off(g, n)
@@ -1134,13 +1146,20 @@ class Output:
             t.guiding_after = True
             g = self._guide()
             g.steps.append(cmd.args.get("label") or "manual step")
-            g.target, g.target_fp = None, None
+            if not self.got_target:
+                # F65: only a stale target goes. "Click the field, then type" (a
+                # target in this same reply) keeps it and its fingerprint, so "Do
+                # it for me" and the step check still have the field.
+                g.target, g.target_fp = None, None
             st.guide = g
             emit({"type": "wait_user", **cmd.args})
             tr.step("wait_for_user", cmd.args, "waiting")
         elif cmd.cmd == "next":
-            if not self.got_target:
-                emit({"type": "next", **cmd.args})
+            from .. import edition
+
+            items = edition.followups(cmd.args.get("items"))  # F74: no routing or model choices in v1
+            if not self.got_target and items:
+                emit({"type": "next", **cmd.args, "items": items})
             tr.step("next", cmd.args, "ignored:after_target" if self.got_target else "shown")
         elif cmd.cmd == "done":
             finished = st.guide

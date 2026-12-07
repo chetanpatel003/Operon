@@ -49,3 +49,9 @@ jobs:
       - name: Shell socket tests (the named pipe is user-only)
         working-directory: src-tauri
         run: cargo test --locked shell_socket
+
+      - name: Navigation guard and capability tests (F75)
+        working-directory: src-tauri
+        run: |
+          cargo test --locked nav_guard
+          cargo test --locked capabilities_check

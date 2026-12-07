@@ -856,12 +856,17 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
   (`free_name`: " (2)"). `trash` moves to `<data dir>/Trash/<task
   id>/<original path>`; `write_text` keeps the old version there first.
   Each change returns a journal record (undo, step e).
-- `backend/companion/files_script.py`: the Files line protocol, parsed with
-  `ast` (literal arguments only).
+- `backend/companion/files_translate.py` (phase 7.2): the model's fenced
+  bash or PowerShell script, tokenised (never run) and mapped to list,
+  find, size, make_folder, move, copy, rename, trash, cd, a settings recipe
+  or empty-trash; anything else refused with a reason for one rewrite.
+  (`files_script.py`, the old call format, is gone.)
 - `backend/companion/files_loop.py`: the Files run (`run_loop` hands over
-  when the profile is `files`): the folder card, up to `ROUNDS` (4) model
-  calls with `kind=files` and no image, read results fenced as data
-  (source=file), then each change through `act()`.
+  when the profile is `files`): the folder card, the folder's listing first
+  (`look_first`), at most `CALLS_LOOK` (2) or `CALLS_CHANGE` (3) model calls
+  with `kind=files` and no image, the script's wildcards matched against
+  the real folder (`expand`, `platform/files.glob`), read results fenced as
+  data (source=file), then each change through `act()`.
 - `profiles.FILES` (light model, no screen, its data policy); `act.TOOLS`
   rows for the Files tools (`FILE_READS`, `FILE_CHANGES`; empty_trash
   irreversible, an overwrite too big to back up irreversible);
@@ -872,7 +877,8 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
 - Step c: `router_rules.FILES` (rule `words:files`, before capture) with
   `intent.files_request` / `intent.files_folder`; `session._files_folder`
   (a named folder, a path, or `platform.front_folder()`: Finder's front
-  window's AXDocument on macOS, None on Windows until F54) and
+  window's AXDocument on macOS; on Windows, F54, `win_explorer.py`: Shell.Application's
+  windows, the foreground or topmost Explorer window's folder, read only) and
   `scope.files_rules` set the task's folder and scope before
   `scope.begin`. `gate.FileText` carries text Files read this turn to the
   gate (`act.check`), so a traced change's note names the file.
@@ -891,3 +897,10 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
   folder, a NoPlatform whose `front_folder` is the task's, a simulated
   user on `CONFIRMS.open`, reference or pinned Oculiz AI replies) and
   `tests/eval/files_tasks.json`; `tests/test_files_eval.py` runs replay.
+  Phase 7.2 (j): 26 tasks, each run per dialect (`files_loop.dialect_of`
+  pinned), scored by `outcome()` rules (tidy, group, by_month, names,
+  renamed_with, names_with_dates, stays_inside) or expected changes; a
+  FakeRunner is installed for every task. Routing gained sizes, duplicates,
+  "make a … folder", "add … to the names" and a named folder's subfolder
+  ("in Pictures/Goa", `intent.files_folder`); scope gained `make`
+  (`gate.FILE_SCOPE` make_folder → make; tidy and move include it).

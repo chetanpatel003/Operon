@@ -5,6 +5,8 @@
  * Phase 5's stuck card (ev.kind "stuck"): its own choices (I did it, Skip,
  * Stop); Enter = I did it, Esc closes it and leaves the step with the user.
  * The Guide-mode offer (ev.kind "offer"): Yes / No; Enter = Yes, Esc = No.
+ * The Files plan card (ev.kind "plan"): its lines, and the model's script
+ * behind "Show script" (phase 7.2), set as text.
  * Loaded by companion.html before companion.js; tests/test_gate_confirm.py
  * runs build() under node with a stand-in document. */
 (function (root) {
@@ -34,6 +36,26 @@
         list.appendChild(row);
       });
       el.appendChild(list);
+      if (ev.script) {
+        // Phase 7.2 (e): the model's script as written, behind a toggle. Set as text, never run.
+        const pre = doc.createElement("pre");
+        pre.className = "cc-script";
+        pre.textContent = String(ev.script).slice(0, 4000);
+        pre.hidden = true;
+        const toggle = doc.createElement("button");
+        toggle.type = "button";
+        toggle.className = "cc-script-toggle";
+        toggle.textContent = "Show script";
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.addEventListener("click", (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
+          pre.hidden = !pre.hidden;
+          toggle.textContent = pre.hidden ? "Show script" : "Hide script";
+          toggle.setAttribute("aria-expanded", pre.hidden ? "false" : "true");
+        });
+        el.appendChild(toggle);
+        el.appendChild(pre);
+      }
     }
 
     if (ev && ev.note) {
@@ -70,6 +92,36 @@
       });
       el.appendChild(row);
       return { el, confirmButton: first, setHint(text) { hint.textContent = String(text || ""); } };
+    }
+
+    if (ev && ev.always) {
+      // Phase 7.2 (h): Allow once / Always allow in <folder> (or <setting>) / Cancel. Only this
+      // button makes a grant: voice and typed answers are yes or no.
+      const row3 = doc.createElement("div");
+      row3.className = "cc-actions cc-actions-3";
+      const once = doc.createElement("button");
+      once.type = "button";
+      once.className = "cc-confirm";
+      once.textContent = "Allow once";
+      const always = doc.createElement("button");
+      always.type = "button";
+      always.className = "cc-always";
+      always.textContent = String(ev.always).slice(0, 48);
+      const no = doc.createElement("button");
+      no.type = "button";
+      no.className = "cc-cancel";
+      no.textContent = "Cancel";
+      once.addEventListener("click", (e) => { if (e && e.stopPropagation) e.stopPropagation(); on.confirm(); });
+      always.addEventListener("click", (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
+        if (on.answer) on.answer("always_allow");
+      });
+      no.addEventListener("click", (e) => { if (e && e.stopPropagation) e.stopPropagation(); on.cancel(); });
+      row3.appendChild(once);
+      row3.appendChild(always);
+      row3.appendChild(no);
+      el.appendChild(row3);
+      return { el, confirmButton: once, setHint(text) { hint.textContent = String(text || ""); } };
     }
 
     const row = doc.createElement("div");

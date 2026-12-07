@@ -1,0 +1,12 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Add a chart in Numbers\")\nplan([\"Select your data cells\", \"Click the Chart button in the toolbar\", \"Choose your chart style\"])\nstep(1, 3)\nsay(\"First, select the cells with the data you want to chart.\")\nsay(\"Click and drag over your table data to highlight it.\")\ntarget(100, 150, 400, 200, \"Select data\")",
+   "refs": []
+  }
+ ]
+}

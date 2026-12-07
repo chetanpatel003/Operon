@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Search a folder\")\nplan([\"Click the search button\", \"Type what you want to find\", \"Press Return\"])\nstep(1, 3)\nsay(\"Click the search button in the top right corner to open the search box.\")\nsay(\"You can also press Command-F as a shortcut.\")\ntarget(#@0, \"Search\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Search",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Search folder\")\nstep(2, 3)\nsay(\"Type what you want to find in the search field.\")\ntarget(#@0, \"Search field\") then wait_for_user(\"Type your search term\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Search field",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

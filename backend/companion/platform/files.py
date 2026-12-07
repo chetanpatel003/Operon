@@ -67,6 +67,16 @@ def kind_of(name: str, is_dir: bool = False) -> str:
     return "other"
 
 
+def age_days(path: str) -> float | None:
+    """Days since the path last changed (F68: "older than 30 days"), read only; None when unreadable."""
+    import time
+
+    try:
+        return (time.time() - os.lstat(path).st_mtime) / 86400
+    except OSError:
+        return None
+
+
 def summary_line(counts: dict[str, int]) -> str:
     """ "1,240 images, 310 PDFs" (largest first)."""
     parts = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -126,8 +136,12 @@ def _entry(p: os.DirEntry | Path) -> dict:
 
 
 # -- read only ---------------------------------------------------------------------------------
-def list_dir(folder: str, task_id: str) -> dict:
-    """Up to LIST_MAX entries (folders first, then by name), and counts by kind of all."""
+def list_dir(folder: str, task_id: str, sort: str = "", reverse: bool = False, limit: int | None = None,
+             hidden: bool = True) -> dict:
+    """Up to LIST_MAX entries (folders first, then by name), and counts by kind
+    of all. Phase 7.2: `sort` by "size" or "modified" (biggest / newest first;
+    `reverse` flips it), `limit` keeps the first N, `hidden` False leaves out
+    names starting with a dot (ls without -a)."""
     f = _guard(folder, task_id)
     try:
         items = list(os.scandir(f))
@@ -141,11 +155,18 @@ def list_dir(folder: str, task_id: str) -> dict:
             row = _entry(it)
         except OSError:
             continue
+        if not hidden and row["name"].startswith("."):
+            continue
         counts[row["kind"]] = counts.get(row["kind"], 0) + 1
         rows.append(row)
-    rows.sort(key=lambda r: (r["kind"] != "folder", r["name"].lower()))
-    return {"folder": str(f), "entries": rows[:LIST_MAX], "total": len(rows), "counts": counts,
-            "truncated": len(rows) > LIST_MAX}
+    if sort in ("size", "modified"):
+        key = "size" if sort == "size" else "mtime"
+        rows.sort(key=lambda r: (r[key], r["name"].lower()), reverse=not reverse)
+    else:
+        rows.sort(key=lambda r: (r["kind"] != "folder", r["name"].lower()), reverse=reverse)
+    cap = min(LIST_MAX, limit) if limit else LIST_MAX
+    return {"folder": str(f), "entries": rows[:cap], "total": len(rows), "counts": counts,
+            "truncated": len(rows) > cap}
 
 
 def stat(path: str, task_id: str) -> dict:
@@ -156,19 +177,84 @@ def stat(path: str, task_id: str) -> dict:
         raise _os(e, p) from e
 
 
+def match_name(name: str, pattern: str) -> bool:
+    """A glob (fnmatch: * ? [..]), case-insensitively as macOS and Windows
+    file names are; * never matches a leading dot unless the pattern has one."""
+    if name.startswith(".") and not pattern.startswith((".", "[.]")):
+        return False
+    return fnmatch.fnmatchcase(name.lower(), pattern.lower())
+
+
+def glob(folder: str, pattern: str, task_id: str) -> list[str]:
+    """The paths in `folder` (one level) whose names match `pattern`, sorted;
+    the never-touch list left out. Phase 7.2: how a script's * becomes names,
+    against the real folder, never a shell."""
+    f = _guard(folder, task_id)
+    try:
+        names = sorted(e.name for e in os.scandir(f))
+    except OSError as e:
+        raise _os(e, f) from e
+    return [str(f / n) for n in names if match_name(n, pattern) and not folders.never(str(f / n))]
+
+
+def is_folder(path: str, task_id: str) -> bool:
+    """Whether path is a folder (not a link to one); False if it isn't there."""
+    p = _guard(path, task_id)
+    return os.path.isdir(p) and not os.path.islink(p)
+
+
+def count_files(path: str, task_id: str, cap: int = 10_000) -> int:
+    """How many files a change to path affects: 1 for a file, the files
+    inside for a folder (counted up to cap)."""
+    p = _guard(path, task_id)
+    if not os.path.isdir(p) or os.path.islink(p):
+        return 1
+    n = 0
+    for _dirpath, _dirnames, filenames in os.walk(p, followlinks=False):
+        n += len(filenames)
+        if n >= cap:
+            return cap
+    return max(n, 1)
+
+
+SORT_MAX = 50_000  # a sorted search (10 biggest files) sorts at most this many matches
+
+
 def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_days: float | None = None,
            older_days: float | None = None, min_size: int | None = None, max_size: int | None = None,
-           recursive: bool = True) -> dict:
+           recursive: bool = True, type: str = "f", max_depth: int | None = None, sort: str = "",
+           reverse: bool = False, limit: int | None = None) -> dict:
     """Files under folder that match every filter given: a name glob
-    ("*invoice*"), a kind, modified within/before N days, a size range."""
+    ("*invoice*"), a kind, modified within/before N days, a size range.
+    Phase 7.2: `type` "d" matches folders instead of files ("" both),
+    `max_depth` limits how deep (1: this folder only), `sort`/`limit` as
+    list_dir."""
     f = _guard(folder, task_id)
     now = time.time()
     rows, counts, total = [], {}, 0
     try:
-        walker = os.walk(f, followlinks=False) if recursive else [(str(f), [], [e.name for e in os.scandir(f)])]
-        for dirpath, dirnames, filenames in walker:
+        if max_depth is not None and max_depth <= 1:
+            recursive = False
+        if recursive:
+            walker = os.walk(f, followlinks=False)
+        else:
+            here = list(os.scandir(f))
+            walker = [(str(f), [], [e.name for e in here if not e.is_dir(follow_symlinks=False)],
+                       [e.name for e in here if e.is_dir(follow_symlinks=False)])]
+        for step in walker:
+            dirpath, dirnames, filenames = step[0], step[1], step[2]
+            flat_dirs = step[3] if len(step) > 3 else []
             dirnames[:] = [d for d in dirnames if not folders.never(os.path.join(dirpath, d))]
-            for n in [*filenames, *([] if recursive else [])]:
+            depth = 0 if os.path.normpath(dirpath) == os.path.normpath(str(f)) else \
+                os.path.relpath(dirpath, f).count(os.sep) + 1
+            if max_depth is not None and depth + 1 >= max_depth:
+                dirnames_kept = list(dirnames)
+                dirnames[:] = []  # don't go deeper
+            else:
+                dirnames_kept = list(dirnames)
+            names = {"f": filenames, "d": dirnames_kept + flat_dirs, "": filenames + dirnames_kept + flat_dirs}.get(
+                type, filenames)
+            for n in names:
                 p = os.path.join(dirpath, n)
                 if folders.never(p):
                     continue
@@ -192,11 +278,45 @@ def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_d
                 row["name"] = os.path.relpath(p, f)
                 total += 1
                 counts[row["kind"]] = counts.get(row["kind"], 0) + 1
-                if len(rows) < LIST_MAX:
+                if len(rows) < (SORT_MAX if sort else LIST_MAX):
                     rows.append(row)
     except OSError as e:
         raise _os(e, f) from e
-    return {"folder": str(f), "entries": rows, "total": total, "counts": counts, "truncated": total > LIST_MAX}
+    if sort in ("size", "modified"):
+        key = "size" if sort == "size" else "mtime"
+        rows.sort(key=lambda r: (r[key], r["name"].lower()), reverse=not reverse)
+    else:
+        rows.sort(key=lambda r: r["name"].lower())  # the same order every time, whatever the disk's
+    rows = rows[:min(LIST_MAX, limit) if limit else LIST_MAX]
+    return {"folder": str(f), "entries": rows, "total": total, "counts": counts, "truncated": total > len(rows)}
+
+
+def size(path: str, task_id: str) -> dict:
+    """A file's or a folder's total size (du -s): bytes and files counted,
+    never following links, skipping the never-touch list."""
+    p = _guard(path, task_id)
+    if not os.path.isdir(p) or os.path.islink(p):
+        try:
+            st = os.lstat(p)
+        except OSError as e:
+            raise _os(e, p) from e
+        return {"path": str(p), "bytes": st.st_size, "files": 1}
+    total, files = 0, 0
+    try:
+        for dirpath, dirnames, filenames in os.walk(p, followlinks=False):
+            dirnames[:] = [d for d in dirnames if not folders.never(os.path.join(dirpath, d))]
+            for n in filenames:
+                q = os.path.join(dirpath, n)
+                if folders.never(q):
+                    continue
+                try:
+                    total += os.lstat(q).st_size
+                    files += 1
+                except OSError:
+                    continue
+    except OSError as e:
+        raise _os(e, p) from e
+    return {"path": str(p), "bytes": total, "files": files}
 
 
 def read_text(path: str, task_id: str, cap: int = READ_MAX) -> str:

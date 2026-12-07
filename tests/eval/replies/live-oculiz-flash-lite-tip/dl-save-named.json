@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Save Document\")\nplan([\"Type Notes as the file name\", \"Choose where to save\", \"Click Save\"])\nstep(1, 3)\nsay(\"Type Notes into the file name box at the top.\")\nsay(\"This names your document.\")\ntarget(#@0, \"file name\") then wait_for_user(\"Type Notes\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 3)\nsay(\"Choose where to save your file, in the Where dropdown.\")\ntarget(#@0, \"Where\")",
+   "refs": [
+    {
+     "kind": "combobox",
+     "name": "Where:",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "task": "find_last_weeks_pdf",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "say(\"Searching for PDF files added in the last 7 to 14 days.\")\nsearch(\".\", kind=\"pdf\", newer_days=14)\n",
+   "dropped": []
+  },
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "say(\"I found the PDF from last week: Projects/2026/report.pdf.\")\ndone()",
+   "dropped": []
+  }
+ ]
+}

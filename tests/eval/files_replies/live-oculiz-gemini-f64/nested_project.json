@@ -1,0 +1,19 @@
+{
+ "task": "nested_project",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "say(\"Let's check the files inside the 2026 project folder.\")\nlist(\".\")",
+   "dropped": []
+  },
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "say(\"Found a draft and a report, keeping them as they are since no specific structure was requested.\")\ndone()",
+   "dropped": []
+  }
+ ]
+}

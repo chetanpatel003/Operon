@@ -37,13 +37,12 @@ def said(monkeypatch):
 def thirty(root: Path) -> tuple[dict, str]:
     spec = {**{f"IMG_{i:04}.jpg": f"img{i}" for i in range(20)}, **{f"doc{i:02}.pdf": f"pdf{i}" for i in range(10)}}
     make_tree(root, spec)
-    reply = "\n".join([*(f'move("IMG_{i:04}.jpg", "Images")' for i in range(20)),
-                       *(f'move("doc{i:02}.pdf", "Documents")' for i in range(10)), "done()"])
+    reply = "```bash\nmv IMG_*.jpg Images/\nmv doc*.pdf Documents/\n```"
     return spec, reply
 
 
 def tidy_turn(root: Path) -> Turn:
-    return Turn("tidy this folder", str(root), scope=tuple((a, str(root)) for a in ("move", "rename", "trash")))
+    return Turn("tidy this folder", str(root), scope=tuple((a, str(root)) for a in ("move", "make", "rename", "trash")))
 
 
 def test_a_30_file_tidy_shows_one_card_and_confirm_runs_30_moves(tmp_path, monkeypatch, said):
@@ -57,7 +56,7 @@ def test_a_30_file_tidy_shows_one_card_and_confirm_runs_30_moves(tmp_path, monke
     assert len(cards.shown) == 1
     card = t.of("confirm")[0]
     assert card["kind"] == "plan" and card["summary"] == "30 changes in Downloads"
-    assert card["lines"] == ["20 images → Downloads/Images", "10 PDFs → Downloads/Documents"]
+    assert [x.replace("\\", "/") for x in card["lines"]] == ["20 images → Downloads/Images", "10 PDFs → Downloads/Documents"]  # native separators on Windows
     assert card["note"] == ""
     moves = t.steps("move")
     assert len(moves) == 30 and all(s["result"] == "ok" and s["tier"] == "reversible" for s in moves)
@@ -108,7 +107,7 @@ def test_a_name_clash_gets_2(tmp_path, monkeypatch, said):
 def test_empty_trash_in_a_plan_asks_on_its_own(tmp_path, monkeypatch, said):
     root = make_tree(tmp_path / "Downloads", {f"setup{i}.dmg": str(i) for i in range(5)})
     approve(root)
-    script_model(monkeypatch, ["\n".join([*(f'trash("setup{i}.dmg")' for i in range(5)), "empty_trash()", "done()"])])
+    script_model(monkeypatch, ["```bash\nrm setup*.dmg\noculiz empty-trash\n```"])
     cards = Cards(monkeypatch, answers=["confirm", "cancel"])
     t = Turn("trash the installers and empty the trash", str(root),
              scope=(("trash", str(root)), ("delete", str(root))))
@@ -128,7 +127,7 @@ def test_empty_trash_in_a_plan_asks_on_its_own(tmp_path, monkeypatch, said):
 def test_three_or_fewer_changes_have_no_card(tmp_path, monkeypatch, said):
     root = make_tree(tmp_path / "Downloads", {"a.jpg": "a", "b.jpg": "b", "c.jpg": "c"})
     approve(root)
-    script_model(monkeypatch, ['move("a.jpg", "Images")\nmove("b.jpg", "Images")\nmove("c.jpg", "Images")'])
+    script_model(monkeypatch, ["```bash\nmv a.jpg b.jpg c.jpg Images/\n```"])
     cards = Cards(monkeypatch)
     t = tidy_turn(root)
     run_files(t)
@@ -149,8 +148,8 @@ def test_a_confirmed_plan_covers_exactly_its_actions(tmp_path, monkeypatch, said
     run_files(t)
     assert t.files_plan is not None
     host = Host()
-    extra = files_loop.action_for(files_loop.files_script.parse_line('move("extra.jpg", "Images")'), str(root))
-    changed = files_loop.action_for(files_loop.files_script.parse_line('move("late.pdf", "Images")'), str(root))
+    extra = act.Action("move", {"src": str(root / "extra.jpg"), "dst": str(root / "Images")})
+    changed = act.Action("move", {"src": str(root / "late.pdf"), "dst": str(root / "Images")})
     res = asyncio.run(files_loop.apply(t, host, [extra, changed], plan=t.files_plan))
     assert [r.status for r in res] == ["declined", "declined"]
     asked = [s for s in t.steps("move") if s["result"].startswith("asked:")]
@@ -165,7 +164,7 @@ def test_the_card_text_is_written_by_code_one_line_each(tmp_path):
     acts = [act.Action("move", {"src": str(root / f"a{i}.png"), "dst": str(root / "<b>Odd</b>\n\tName")})
             for i in range(4)]
     lines = files_loop.plan_lines(acts, str(root))
-    assert lines == ["4 images → Downloads/<b>Odd</b> Name"]
+    assert [x.replace("\\", "/") for x in lines] == ["4 images → Downloads/<b>Odd</b> Name"]  # native separators on Windows
     long = [act.Action("move", {"src": str(root / "a.png"), "dst": str(root / ("x" * 200))})]
     assert len(files_loop.plan_lines(long, str(root))[0]) < 80
 
@@ -182,9 +181,13 @@ function el(tag) {
 const c = card.build({ createElement: el }, JSON.parse(process.argv[3]), { confirm() {}, cancel() {} });
 const plan = c.el.children.find((x) => x.className === "cc-plan");
 const buttons = c.el.children[c.el.children.length - 1];
+const toggle = c.el.children.find((x) => x.className === "cc-script-toggle");
+const pre = c.el.children.find((x) => x.className === "cc-script");
+const script = toggle ? { label: toggle._text, hidden: pre.hidden, text: pre._text } : null;
+if (toggle) { toggle.listeners.click({ stopPropagation() {} }); script.after = { label: toggle._text, hidden: pre.hidden }; }
 console.log(JSON.stringify({ lines: plan.children.map((x) => x._text),
   buttons: buttons.children.map((b) => b._text), enter: card.keyAnswer("Enter", "plan"),
-  esc: card.keyAnswer("Escape", "plan") }));
+  esc: card.keyAnswer("Escape", "plan"), script }));
 """
 
 
@@ -195,8 +198,40 @@ def test_the_card_shows_the_lines_as_text(tmp_path):
     ev = {"id": "p1", "kind": "plan", "summary": "30 changes in Downloads",
           "lines": ["20 images → Downloads/Images", "<img src=x onerror=alert(1)> → Downloads/x"], "note": ""}
     out = subprocess.run(["node", str(h), str(ROOT / "frontend" / "confirm-card.js"), json.dumps(ev)],
-                         capture_output=True, text=True, timeout=30)
+                         capture_output=True, text=True, timeout=30, encoding="utf-8")  # not the Windows ANSI page
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
     assert got["lines"] == ev["lines"]  # as text: the HTML is shown, never run
     assert got["buttons"] == ["Cancel", "Confirm"] and (got["enter"], got["esc"]) == ("confirm", "cancel")
+    assert got["script"] is None  # no script, no toggle
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node isn't installed")
+def test_show_script_reveals_the_script_as_text(tmp_path):
+    """Phase 7.2 (e): the raw script sits behind "Show script", hidden until
+    clicked, and is set as text: HTML in it is shown, never run."""
+    h = tmp_path / "h.js"
+    h.write_text(NODE, encoding="utf-8")
+    script = 'mkdir Images\nmv "<img src=x onerror=alert(1)>.png" Images/'
+    ev = {"id": "p1", "kind": "plan", "summary": "4 changes in Downloads", "lines": ["4 images → Downloads/Images"],
+          "note": "", "script": script}
+    out = subprocess.run(["node", str(h), str(ROOT / "frontend" / "confirm-card.js"), json.dumps(ev)],
+                         capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout)["script"]
+    assert got == {"label": "Show script", "hidden": True, "text": script,
+                   "after": {"label": "Hide script", "hidden": False}}
+
+
+def test_the_plan_event_carries_the_script_as_written(tmp_path, monkeypatch, said):
+    root = tmp_path / "Downloads"
+    spec, reply = thirty(root)
+    approve(root)
+    script_model(monkeypatch, [reply])
+    Cards(monkeypatch, answers=["confirm"])
+    t = tidy_turn(root)
+    run_files(t)
+    card = t.of("confirm")[0]
+    assert card["script"] == "mv IMG_*.jpg Images/\nmv doc*.pdf Documents/"
+    rec = t.done()
+    assert "IMG_*" not in json.dumps(rec)  # the script is never traced

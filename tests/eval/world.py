@@ -110,13 +110,23 @@ class World:
                 continue
             x, y, w, h = under["rect"]
             x0, y0 = (x + w, y) if e.get("keep") else (x, y + h)
+            # As a real snapshot shows an open menu: its items are in the open menu ("popup"),
+            # and a pop-up that was "closed" is "expanded" now (bf-submit: the model was told
+            # the size box was still closed, so it rang the box again).
+            st = list(under.get("state") or [])
+            if "closed" in st:
+                under["state"] = [("expanded" if x == "closed" else x) for x in st]
+                under["_was_closed"] = True
             for i, name in enumerate(e["items"]):
                 a.append({"kind": "menuitem", "name": name, "rect": [x0, y0 + MENU_ROW * i, 240, MENU_ROW],
-                          "enabled": True, "_menu": True})
+                          "enabled": True, "popup": True, "_menu": True})
 
     def _close_menu(self, e):
         for a in self.lists():
             a[:] = [c for c in a if not c.get("_menu")]
+            for c in a:
+                if c.pop("_was_closed", False):
+                    c["state"] = [("closed" if x == "expanded" else x) for x in (c.get("state") or [])]
 
     def _add(self, e):
         target = None

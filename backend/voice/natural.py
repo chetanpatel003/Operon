@@ -209,10 +209,11 @@ def play(text: str, stop: threading.Event) -> None:
             q.put(None)
 
     from .. import priority
+    from . import pa
 
     threading.Thread(target=make, daemon=True).start()
-    with priority.interactive(), sd.RawOutputStream(samplerate=RATE, channels=1, dtype="int16",
-                                                    latency="high") as out:
+    with priority.interactive(), pa.stream(lambda: sd.RawOutputStream(samplerate=RATE, channels=1, dtype="int16",
+                                                                      latency="high")) as out:
         while not stop.is_set():
             pcm = q.get()
             if pcm is None:

@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Close without saving\")\nplan([\"Click Delete to discard changes\"])\nstep(1, 1)\nsay(\"Click Delete to close the document without saving.\")\nsay(\"This discards your changes and closes the window.\")\ntarget(#@0, \"Delete\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Delete",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "say(\"That closed the document without saving.\")\ndone()",
+   "refs": []
+  }
+ ]
+}

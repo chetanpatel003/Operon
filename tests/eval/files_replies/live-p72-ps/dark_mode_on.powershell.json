@@ -1,0 +1,13 @@
+{
+ "task": "dark_mode_on",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "oculiz setting dark_mode on",
+   "dropped": []
+  }
+ ]
+}

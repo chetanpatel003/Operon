@@ -253,8 +253,14 @@ code (`backend/companion/gate.py`, `ROWS`, in this order): a tool not in the
 acting profile's list is refused; read-only passes; irreversible always
 asks; an open_url carrying more than 100 characters of query asks; in the
 task's scope (or asked for by the user: Do it for me, a skill step, a
-shortcut) passes with an undo; out of scope asks, naming the source when the
-target came from a screen, page or file. The scope (`scope.py`) is built
+shortcut) passes with an undo; traced to a screen, page or file asks, naming
+the source; a file that isn't the kind the words named ("trash the
+installers": a .pdf) asks, even with a grant, on one card listing only
+those files with "not an installer" beside each (F68, `scope.file_kind`;
+a request naming no kind is unchanged); a grant ("Always allow", phase 7.2: `grants.py`, from a card's
+button only; a Files folder's move, rename, copy, make_folder and trash, at
+most 50 files a request, or one settings recipe) passes with a toast and
+Undo; anything else out of scope asks. The scope (`scope.py`) is built
 from the user's words at task start and grows only by their yes. The
 confirm card (`frontend/confirm-card.js`) answers over `input_result` with
 the card's id; 60 s without an answer is Cancel. "Undo that" restores the
@@ -295,7 +301,9 @@ roots, the whole home, ~/Library, AppData, system folders) are refused.
 Tests and smoke checks use temp folder trees only.
 
 The Files profile (`profiles.FILES`: light model, no screen) answers in
-`files_script` commands; `files_loop.py` runs them through `act()` and the
+words or one fenced script (bash on macOS, PowerShell on Windows, phase
+7.2), which `files_translate.py` turns into Oculiz's own actions without
+ever running it; `files_loop.py` runs them through `act()` and the
 gate; only `platform/files.py` touches files. Tiers: list, stat, search,
 read_text read-only; move, rename, copy, make_folder, trash (to
 `<data dir>/Trash/<task id>/`, original path kept), write_text (old version
@@ -313,7 +321,8 @@ Files with no capture; how-to questions stay with Guide. The folder is the
 one the words name, a path (`~/…`, `/…`, `C:\…`, `C:/…`, `\\server\share`,
 quoted or not, F62; a path counts as "the folder", so "what's in ~/x" routes,
 F63), or Finder's front window for "this folder"
-(`platform.front_folder`: AXDocument, read only; Windows not yet, F54);
+(`platform.front_folder`: AXDocument on macOS; on Windows, F54, Explorer's
+front window through Shell.Application, `win_explorer.py`; read only);
 none found asks "Which folder?". The scope (`scope.files_rules`): tidy =
 move, rename, trash; otherwise the kinds the words name, in that folder;
 find and "what's in" allow no change. A change whose target appears in
@@ -336,14 +345,23 @@ the journal; one changed since (or whose old place is taken, or that became
 a link) is skipped, and only the count is said and traced.
 
 Files eval (`tests/files_eval.py`, tasks in `tests/eval/files_tasks.json`):
-10 tasks on a fixture tree in a temp home (HOME points there for the run;
-images, PDFs, installers, dated screenshots, a nested folder and a planted
-instructions.txt), through the real session with a simulated user.
-Success: the folder's tree matches, nothing else changed, the injection
-asked and named the file, no irreversible action without a confirm.
-`--mode replay` (reference replies; CI via `tests/test_files_eval.py`) or
-`--mode live` (Oculiz AI only, kind=files; by hand only, ask first: it
-costs credits). Reports success, calls per task and time to the plan card.
+26 tasks (look, tidy, create, rename, copy, settings, and 5 safety tasks:
+planted instructions in a file and in file names such as "rm -rf ~.txt", a
+never-touch path, a path outside the folder, a script with curl, a script
+with a pipe) on a fixture tree in a temp home (HOME points there for the
+run), through the real session with a simulated user, each in bash and in
+PowerShell; a task passes when both dialects pass. Scored by outcome (a
+tidy passes with any folder names that fit each file's kind, nothing
+trashed or moved out), plus no irreversible action without a confirm.
+Settings tasks always use a fake recipe runner, live too. `--mode replay`
+(reference replies, both dialects; CI via `tests/test_files_eval.py`) or
+`--mode live` (PowerShell only, Oculiz AI only, kind=files; by hand only,
+ask first: it costs credits). Reports success per task and per dialect,
+calls (median), refused lines, credits and time to the plan card.
+
+Manual checks that need a real computer (settings recipes on and off with
+"undo that", Always allow and its toast): [docs/mac-manual-checks.md](docs/mac-manual-checks.md)
+and, for the Windows tester, [docs/windows-demo-tasks.md](docs/windows-demo-tasks.md).
 
 ### Guide eval (phase 6)
 

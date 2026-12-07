@@ -1,0 +1,13 @@
+{
+ "task": "where_is_my_resume",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "Your resume is in your Documents folder as `resume-2026.pdf`.",
+   "dropped": []
+  }
+ ]
+}

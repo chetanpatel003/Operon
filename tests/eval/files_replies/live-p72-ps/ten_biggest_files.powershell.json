@@ -1,0 +1,20 @@
+{
+ "task": "ten_biggest_files",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "```powershell\nGet-ChildItem -Recurse -File | Sort-Object Length -Descending | Select-Object -First 10\n```",
+   "dropped": []
+  },
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "The 10 biggest files are manual.pdf (60,000 bytes), setup-app.dmg (30,000 bytes), Installer.pkg (20,000 bytes), old-setup.exe (10,000 bytes), notes.txt (20 bytes), report.pdf (6 bytes), and four screenshots at 5 bytes each.",
+   "dropped": []
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Fill out form\")\nplan([\"Enter full name\", \"Enter email address\", \"Enter phone number\", \"Select T-shirt size\", \"Submit form\"])\nstep(1, 5)\nsay(\"Click the Full name field.\")\ntarget(#@0, \"Full name\") then wait_for_user(\"Type Sam Demo\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Full name",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Fill form\")\nstep(2, 5)\nsay(\"Now click the Email field to enter your email address.\")\nsay(\"This is where updates about your submission will be sent.\")\ntarget(#@0, \"Email\") then wait_for_user(\"Type your email address into the Email field\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Email",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

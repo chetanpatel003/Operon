@@ -1,0 +1,13 @@
+{
+ "task": "photos_by_month",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "```powershell\nNew-Item -ItemType Directory -Path \"2026-12\", \"2026-11\", \"2026-09\"\nMove-Item -Path PXL_0001.jpg -Destination \"2026-12\"\nMove-Item -Path PXL_0002.jpg -Destination \"2026-11\"\nMove-Item -Path PXL_0003.jpg -Destination \"2026-09\"\n```",
+   "dropped": []
+  }
+ ]
+}

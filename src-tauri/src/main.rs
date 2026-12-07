@@ -23,6 +23,7 @@ mod companion;
 mod companion;
 
 mod shell_socket;
+mod nav_guard; // F75: each window shows only its own page
 mod capabilities_check; // T7: tests only
 
 use std::io::Write;
@@ -1034,31 +1035,13 @@ fn main() {
                 let exe = resource_dir
                     .join("backend-bin")
                     .join(if cfg!(windows) { "oculiz-backend.exe" } else { "oculiz-backend" });
-                let token = API_TOKEN.get_or_init(make_token).clone();
-                let mut cmd = std::process::Command::new(&exe);
-                cmd.current_dir(exe.parent().unwrap_or(&resource_dir))
-                    .env("OCULIZ_API_TOKEN", token)
-                    .env("OCULIZ_SHELL_SOCKET", shell_endpoint(&data_dir))
-                    .env("OCULIZ_FRONTEND_DIR", frontend_dir.to_string_lossy().to_string())
-                    .env("OCULIZ_DATA_DIR", data_dir.to_string_lossy().to_string())
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null());
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-                }
-                match cmd.spawn() {
-                    Ok(child) => {
-                        log_line(&format!("  backend started (pid {})", child.id()));
-                        SIDECAR_CHILD
-                            .get_or_init(|| std::sync::Mutex::new(None))
-                            .lock()
-                            .unwrap()
-                            .replace(child);
-                    }
-                    Err(e) => log_line(&format!("  ERROR: couldn't start the backend at {}: {}", exe.display(), e)),
+                if let Some(child) = spawn_backend(&exe, &frontend_dir, &data_dir) {
+                    SIDECAR_CHILD
+                        .get_or_init(|| std::sync::Mutex::new(None))
+                        .lock()
+                        .unwrap()
+                        .replace(child);
+                    watch_backend(exe, frontend_dir.clone(), data_dir.clone());
                 }
             }
 
@@ -1102,6 +1085,7 @@ fn main() {
             let start_hidden = std::env::args().any(|a| a == "--background");
             let dark = starts_dark();
             let main_window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(main_url.parse().unwrap()))
+                .on_navigation(nav_guard::handler("main".into()))
                 .initialization_script(&token_script())
                 .title("Oculiz")
                 .inner_size(NORMAL_SIZE.0, NORMAL_SIZE.1)
@@ -1134,6 +1118,7 @@ fn main() {
             // occupies — not spanning past it into space the app underneath
             // still needs to be clickable.
             WebviewWindowBuilder::new(app, "overlay", WebviewUrl::External(overlay_url.parse().unwrap()))
+                .on_navigation(nav_guard::handler("overlay".into()))
                 .initialization_script(&token_script())
                 .title("Oculiz Overlay")
                 .decorations(false)
@@ -1168,6 +1153,7 @@ fn main() {
             // panel's own rounded card / the collapsed glowing-logo state).
             let quickpanel_url = format!("{}/quickpanel.html?_={}", BACKEND_URL, nonce);
             WebviewWindowBuilder::new(app, "quickpanel", WebviewUrl::External(quickpanel_url.parse().unwrap()))
+                .on_navigation(nav_guard::handler("quickpanel".into()))
                 .initialization_script(&token_script())
                 .title("Oculiz Quick Panel")
                 .decorations(false)
@@ -1303,6 +1289,72 @@ fn main() {
             tauri::RunEvent::Exit => stop_sidecar(),
             _ => {}
         });
+}
+
+fn spawn_backend(
+    exe: &std::path::Path,
+    frontend_dir: &std::path::Path,
+    data_dir: &std::path::Path,
+) -> Option<std::process::Child> {
+    // The same token on a restart: the open webviews keep the one they have.
+    let token = API_TOKEN.get_or_init(make_token).clone();
+    let mut cmd = std::process::Command::new(exe);
+    cmd.current_dir(exe.parent().unwrap_or(frontend_dir))
+        .env("OCULIZ_API_TOKEN", token)
+        .env("OCULIZ_SHELL_SOCKET", shell_endpoint(data_dir))
+        .env("OCULIZ_FRONTEND_DIR", frontend_dir.to_string_lossy().to_string())
+        .env("OCULIZ_DATA_DIR", data_dir.to_string_lossy().to_string())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    match cmd.spawn() {
+        Ok(child) => {
+            log_line(&format!("  backend started (pid {})", child.id()));
+            Some(child)
+        }
+        Err(e) => {
+            log_line(&format!("  ERROR: couldn't start the backend at {}: {}", exe.display(), e));
+            None
+        }
+    }
+}
+
+/// The window, orb and shortcuts outlive the backend, so a crashed backend
+/// looks like a frozen app. Start it again, but give up if it keeps dying.
+/// Ends when `stop_sidecar` has taken the child (the app is quitting).
+fn watch_backend(exe: std::path::PathBuf, frontend_dir: std::path::PathBuf, data_dir: std::path::PathBuf) {
+    const MAX_RESTARTS: usize = 5;
+    const WINDOW: Duration = Duration::from_secs(600);
+    std::thread::spawn(move || {
+        let mut restarts: Vec<std::time::Instant> = Vec::new();
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let Some(slot) = SIDECAR_CHILD.get() else { return };
+            // Held across the restart, so quitting can't miss the new child.
+            let mut guard = slot.lock().unwrap();
+            let Some(child) = guard.as_mut() else { return };
+            let status = match child.try_wait() {
+                Ok(Some(status)) => status,
+                _ => continue,
+            };
+            log_line(&format!("WARNING: the backend stopped on its own ({status})"));
+            restarts.retain(|t| t.elapsed() < WINDOW);
+            if restarts.len() >= MAX_RESTARTS {
+                log_line("  it keeps stopping; not restarting it again");
+                return;
+            }
+            restarts.push(std::time::Instant::now());
+            match spawn_backend(&exe, &frontend_dir, &data_dir) {
+                Some(new_child) => *guard = Some(new_child),
+                None => return,
+            }
+        }
+    });
 }
 
 /// Tears down the backend sidecar completely. Idempotent — safe to call from

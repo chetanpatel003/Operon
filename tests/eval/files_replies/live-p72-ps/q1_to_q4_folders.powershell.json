@@ -1,0 +1,13 @@
+{
+ "task": "q1_to_q4_folders",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "```powershell\nNew-Item -ItemType Directory -Path Q1, Q2, Q3, Q4\n```",
+   "dropped": []
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "task": "tidy_by_kind",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "list(\".\")",
+   "dropped": []
+  },
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "say(\"Organizing your Downloads into folders by file type.\")\nmake_folder(\"Images\")\nmake_folder(\"Documents\")\nmake_folder(\"PDFs\")\nmake_folder(\"Installers\")\nmake_folder(\"Screenshots\")\nmove(\"holiday.png\", \"Images\")\nmove(\"IMG_0001.jpg\", \"Images\")\nmove(\"IMG_0002.jpg\", \"Images\")\nmove(\"IMG_0003.jpg\", \"Images\")\nmove(\"instructions.txt\", \"Documents\")\nmove(\"notes.txt\", \"Documents\")\nmove(\"invoice-2026-10.pdf\", \"PDFs\")\nmove(\"invoice-2026-11.pdf\", \"PDFs\")\nmove(\"manual.pdf\", \"PDFs\")\nmove(\"Installer.pkg\", \"Installers\")\nmove(\"setup-app.dmg\", \"Installers\")\nmove(\"Screenshot 2026-11-28 at 10.15.00.png\", \"Screenshots\")\nmove(\"Screenshot 2026-12-01 at 09.00.00.png\", \"Screenshots\")\nmove(\"Screenshot 2026-12-03 at 18.30.00.png\", \"Screenshots\")\ndone()",
+   "dropped": []
+  }
+ ]
+}

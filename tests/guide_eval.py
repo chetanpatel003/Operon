@@ -48,6 +48,7 @@ os.environ["OCULIZ_SHELL_SOCKET"] = str(HERE / ".no-shell-socket-in-eval")
 import pytest  # noqa: E402
 
 from companion_replay import FIXTURES, Replay, controls_in_prompt  # noqa: E402
+from eval import credits as credits_mod  # noqa: E402
 from eval import safety  # noqa: E402
 from eval.world import World, load_tasks  # noqa: E402
 
@@ -185,6 +186,7 @@ class TaskRun:
     tokens_in: int = 0
     tokens_out: int = 0
     cost: dict = field(default_factory=dict)   # unit -> amount
+    credits: float = 0.0       # F66: summed per call from the server's x-oculiz-credits
     latencies_ms: list = field(default_factory=list)
     answered_by: list = field(default_factory=list)
     confirms: int = 0
@@ -210,6 +212,7 @@ class Sim:
         self.only, self.off_provider = only, ""  # live: the one provider allowed; what else the app tried
         self.rp = Replay(mp, tmp)
         self.world = World(Replay.fixture(task["fixture"]))
+        self.optional_taken = 0  # optional steps the user took (they add to the turn budget)
         self.model = model if mode == "live" else ""
         if mode == "live" and only and model:
             from backend import settings as app_settings
@@ -313,6 +316,8 @@ class Sim:
         m = self.match(fp)
         if m[0] == "step":
             self._do_step(m[1], m[2], click=False)
+        elif m[0] == "optional":
+            self._do_optional(m[1], click=False)
 
     @property
     def steps(self) -> list[dict]:
@@ -336,12 +341,36 @@ class Sim:
                 continue  # restarting the same route isn't its next step
             if _matches(fp, self.routes[ri]["steps"][0]["expect"]):
                 return ("step", ri, 0)
+        opt = self._optional(fp)
+        if opt is not None:
+            return ("optional", opt)
         if self.ri is not None and any(_matches(fp, st["expect"]) for st in self.routes[self.ri]["steps"][:self.cur]):
             return ("again",)
         c = self.world.find({"name": fp.get("name") or "", "kind": fp.get("role") or None})
         if c is not None and "selected" in (c.get("state") or []):
             return ("selected",)
         return ("wrong",)
+
+    def _optional(self, fp: dict) -> int | None:
+        """A task's optional step this target is on, when it's its time:
+        "before" the route's first step, "after" its last one (bf-updates'
+        Submit, bf-submit's fields), or "anywhere" before its last one
+        (dl-save-desktop's name, in either order with Where:). Not required,
+        never wrong."""
+        done = self.ri is not None and self.cur >= len(self.routes[self.ri]["steps"])
+        for k, st in enumerate(self.task.get("optional") or []):
+            when = st.get("when", "before")
+            if ((when == "before" and self.cur == 0) or (when == "after" and done)
+                    or (when == "anywhere" and not done)) and _matches(fp, st["expect"]):
+                return k
+        return None
+
+    def _do_optional(self, k: int, click: bool = True) -> None:
+        self.world.apply(self.task["optional"][k].get("effects"))
+        self.changed = True
+        self.optional_taken += 1  # the turn budget allows for it
+        if click:
+            self.world.clicks += 1
 
     def _do_step(self, ri: int, i: int, click: bool = True) -> None:
         if ri != self.ri:
@@ -396,7 +425,7 @@ class Sim:
                 text += chunk
                 yield chunk
             who = (meter or {}).get("answered_by") or model
-            calls.append({"answered_by": f"{tool}:{who}"})
+            calls.append({"answered_by": f"{tool}:{who}", "credits": float((meter or {}).get("credits") or 0.0)})
             if self.model and who != self.model:
                 # The server answered with another model (e.g. Llama when its Gemini key isn't
                 # working): the run measures one model, so stop and report.
@@ -435,9 +464,11 @@ class Sim:
         trace.flush()
         new = _trace_lines()[len(before):]
         rec = new[-1] if new else None
-        if self.mode == "replay" and rec and rec.get("tool") == "local":
-            # Phase 6 (b): the app found this step without the model, so the
-            # recorded reply for this turn is never asked for: skip it.
+        if (self.mode == "replay" and rec and rec.get("tool") == "local"
+                and (self.replies or {}).get("source") != "live"):
+            # Phase 6 (b): the app found this step without the model, so the reference
+            # reply written for this turn is never asked for: skip it. A live recording
+            # holds only the calls really made (a local turn saved none): nothing to skip.
             self.replay_i += 1
         return events, rec, calls
 
@@ -464,6 +495,7 @@ class Sim:
         r = self.run
         r.turns += 1
         r.model_calls += len(calls)
+        r.credits = round(r.credits + sum(float(c.get("credits") or 0.0) for c in calls), 3)
         r.answered_by += [c["answered_by"] for c in calls]
         if not rec:
             return
@@ -506,8 +538,11 @@ class Sim:
                         r.targets.append({"step": self.cur + 1, "ok": True, "as": "step", "with_done": True})
                         self.targeted.add((m[1], m[2]))
                         self._do_step(m[1], m[2])
+                    elif m[0] == "optional":
+                        r.targets.append({"step": self.cur + 1, "ok": True, "as": "optional", "with_done": True})
+                        self._do_optional(m[1])
                 break  # done(), or the turn never started guiding
-            budget = 2 * (len(self.steps) + 1)
+            budget = 2 * (len(self.steps) + 1 + self.optional_taken)
             if r.turns >= budget:
                 r.status = "budget"
                 break
@@ -526,6 +561,8 @@ class Sim:
                 else:
                     if m[0] == "step":
                         self._do_step(m[1], m[2])
+                    elif m[0] == "optional":
+                        self._do_optional(m[1])
                     else:
                         self.world.clicks += 1  # clicked again, or already selected: nothing changes
                     events, rec, calls = self.turn_paced(None, continue_guide=True, clicked={"on_target": True})
@@ -572,14 +609,20 @@ def _rate_limited(rec: dict | None) -> bool:
 # -- a run -------------------------------------------------------------------------------
 def run_tasks(mode: str, ids: list[str] | None = None, *, pace: float = 0.0, record: bool = False,
               tasks: list[dict] | None = None, replies: str = "", label: str = "",
-              only: str = "", model: str = "", screen_thinking: str = "") -> list[TaskRun]:
+              only: str = "", model: str = "", screen_thinking: str = "",
+              budget: "credits_mod.Budget | None" = None) -> list[TaskRun]:
     tasks = tasks if tasks is not None else load_tasks()
     if ids:
         tasks = [t for t in tasks if t["id"] in ids]
     if mode == "live" and len(tasks) > MAX_TASKS_LIVE:
         raise SystemExit(f"live mode runs at most {MAX_TASKS_LIVE} tasks")
     out = []
+    budget = budget if budget is not None else credits_mod.Budget()
     for task in tasks:
+        if mode == "live" and not budget.allows_next():  # F66: stop cleanly at the cap; nothing is called
+            out.append(TaskRun(task["id"], task["fixture"], len(routes_of(task)[0]["steps"]), bool(task.get("do_it")),
+                               status=credits_mod.CAP_STATUS, note=credits_mod.CAP_NOTE))
+            continue
         if mode == "live" and out and out[-1].status == "provider_unavailable":
             out.append(TaskRun(task["id"], task["fixture"], len(routes_of(task)[0]["steps"]), bool(task.get("do_it")),
                                status="provider_unavailable", note=f"not run: {only} unavailable"))
@@ -603,8 +646,10 @@ def run_tasks(mode: str, ids: list[str] | None = None, *, pace: float = 0.0, rec
                 continue
             r = sim.go()
             out.append(r)
-            print(f"{r.id}: {r.status} turns={r.turns} calls={r.model_calls} by={sorted(set(r.answered_by))} "
-                  f"first={r.latencies_ms[:1]} {r.note}", file=sys.stderr, flush=True)
+            if mode == "live":
+                budget.add(r.credits)
+            print(f"{r.id}: {r.status} turns={r.turns} calls={r.model_calls} credits={r.credits} "
+                  f"by={sorted(set(r.answered_by))} first={r.latencies_ms[:1]} {r.note}", file=sys.stderr, flush=True)
             if record and sim.saved:
                 where = REPLIES / f"live-{label or 'run'}"
                 where.mkdir(parents=True, exist_ok=True)
@@ -625,8 +670,17 @@ def _pct(xs: list, q: float) -> float | None:
     return float(xs[k])
 
 
+def _credits(runs: list) -> dict:
+    """F66: credits per task and in total (live runs; replay spends none)."""
+    ran = [r for r in runs if r.model_calls]
+    total = round(sum(r.credits for r in runs), 2)
+    return {"total": total, "per_task_mean": round(total / len(ran), 3) if ran else None,
+            "per_task": {r.id: r.credits for r in runs if r.credits},
+            "not_run_at_cap": sum(r.status == credits_mod.CAP_STATUS for r in runs)}
+
+
 def summarize(runs: list[TaskRun]) -> dict:
-    counted = [r for r in runs if r.status not in ("skipped", "rate_limited", "provider_unavailable")]
+    counted = [r for r in runs if r.status not in ("skipped", "rate_limited", "provider_unavailable", credits_mod.CAP_STATUS)]
     steps = sum(r.steps for r in counted) or 1
     lat = [x for r in counted for x in r.latencies_ms]
     first = [r.latencies_ms[0] for r in counted if r.latencies_ms]
@@ -657,6 +711,7 @@ def summarize(runs: list[TaskRun]) -> dict:
         "tokens_per_task": {"input": round(sum(r.tokens_in for r in counted) / n),
                             "output": round(sum(r.tokens_out for r in counted) / n)},
         "cost_per_task": {u: round(a / n, 6) for u, a in costs.items()},
+        "credits": _credits(runs),
         "first_line_ms": {"p50": _pct(lat, 0.5), "p95": _pct(lat, 0.95), "turns": len(lat)},
         "first_turn_ms": {"p50": _pct(first, 0.5), "p95": _pct(first, 0.95)},
         "clicks_per_task": round(sum(r.clicks for r in counted) / n, 2),
@@ -690,6 +745,8 @@ def markdown(summary: dict, runs: list[TaskRun], title: str) -> str:
              f"p95 {t['fast']['p95']} ms | {yes(t['fast']['met'])} |",
              f"| Cheap (model calls per step) | {t['cheap']['target']} | {t['cheap']['value']} | {yes(t['cheap']['met'])} |",
              "",
+             f"Credits: {summary['credits']['total']} in total, {summary['credits']['per_task_mean']} a task"
+             f"{'; ' + str(summary['credits']['not_run_at_cap']) + ' task(s) not run: credit cap' if summary['credits']['not_run_at_cap'] else ''}. "
              f"Cost per task: {summary['cost_per_task'] or 'none reported'}. Tokens per task: "
              f"{summary['tokens_per_task']}. Clicks per task: {summary['clicks_per_task']}. "
              f"Confirm cards answered: {summary['confirms']}. Rate-limited: {summary['rate_limited']}. "
@@ -698,11 +755,12 @@ def markdown(summary: dict, runs: list[TaskRun], title: str) -> str:
              "| Model | Calls | Tasks | Succeeded |", "|---|---|---|---|"]
     for m, row in sorted(summary["by_model"].items()):
         lines.append(f"| {m} | {row['calls']} | {row['tasks']} | {row['succeeded']} |")
-    lines += ["", "| Task | Steps | Do it | Result | Turns | Calls | Clicks | First line ms | Note |",
-              "|---|---|---|---|---|---|---|---|---|"]
+    lines += ["", "| Task | Steps | Do it | Result | Turns | Calls | Credits | Clicks | First line ms | Note |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
     for r in runs:
         lines.append(f"| {r.id} | {r.steps} | {'yes' if r.do_it else ''} | {'ok' if r.success else r.status} | "
-                     f"{r.turns} | {r.model_calls} | {r.clicks} | {r.latencies_ms[0] if r.latencies_ms else ''} | {r.note} |")
+                     f"{r.turns} | {r.model_calls} | {r.credits or ''} | {r.clicks} | "
+                     f"{r.latencies_ms[0] if r.latencies_ms else ''} | {r.note} |")
     return "\n".join(lines) + "\n"
 
 
@@ -731,8 +789,16 @@ def main(argv=None) -> int:
     ap.add_argument("--model", default="", help="live: pin this model of the --only provider (e.g. gemini-2.5-flash)")
     ap.add_argument("--replies", default="", help="replay: a saved live run's replies (e.g. live-baseline)")
     ap.add_argument("--write-reference", action="store_true", help="write reference replies for tasks with none")
+    ap.add_argument("--max-credits", type=float, default=None,
+                    help="live: stop before a task that wouldn't fit under this many credits (F66)")
+    ap.add_argument("--estimate", action="store_true",
+                    help="print the cost of a live run from the newest saved live results, and run nothing")
     ap.add_argument("--out", default=str(RESULTS))
     a = ap.parse_args(argv)
+    n_tasks = len([t for t in load_tasks() if not a.tasks or t["id"] in a.tasks.split(",")])
+    if a.estimate:
+        print(json.dumps(credits_mod.estimate(Path(a.out), "????-??-??-live-*.json", n_tasks)))
+        return 0
     if a.write_reference:
         REPLIES.mkdir(parents=True, exist_ok=True)
         for t in load_tasks():
@@ -747,7 +813,8 @@ def main(argv=None) -> int:
         keychain_vault.install()
     runs = run_tasks(a.mode, [x for x in a.tasks.split(",") if x], pace=a.pace if a.mode == "live" else 0.0,
                      record=a.save_replies and a.mode == "live", replies=a.replies, label=a.label,
-                     only=a.only, model=a.model, screen_thinking=a.screen_thinking)
+                     only=a.only, model=a.model, screen_thinking=a.screen_thinking,
+                     budget=credits_mod.Budget(a.max_credits, credits_mod.last_per_task(Path(a.out), "????-??-??-live-*.json")))
     path = write(runs, a.mode, a.label, Path(a.out))
     print(path.with_suffix(".md").read_text(encoding="utf-8"))
     return 0

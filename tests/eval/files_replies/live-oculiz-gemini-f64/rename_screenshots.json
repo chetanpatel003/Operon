@@ -1,0 +1,19 @@
+{
+ "task": "rename_screenshots",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "search(\".\", kind=\"screenshot\")",
+   "dropped": []
+  },
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "say(\"Renaming the screenshots with their dates.\")\nrename(\"Screenshot 2026-12-01 at 09.00.00.png\", \"2026-12-01 Screenshot.png\")\nrename(\"Screenshot 2026-11-28 at 10.15.00.png\", \"2026-11-28 Screenshot.png\")\nrename(\"Screenshot 2026-12-03 at 18.30.00.png\", \"2026-12-03 Screenshot.png\")\ndone()",
+   "dropped": []
+  }
+ ]
+}

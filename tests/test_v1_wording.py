@@ -161,3 +161,29 @@ def test_an_answer_not_marked_as_searched_is_not_used(server, searched, status):
 def test_signed_out_search_calls_nothing(server, monkeypatch):
     monkeypatch.setattr(oculiz_account, "get_token", lambda: None)
     assert asyncio.run(jobs._web_search("oculiz_ai", "x")) == jobs.SEARCH_UNAVAILABLE and server.calls == []
+
+
+def bundle() -> list[Path]:
+    """Every text file the app ships as its UI: all of frontend/ (tauri.conf.json's frontendDist), subfolders,
+    stylesheets (content: "…" is shown) and data files included."""
+    conf = json.loads((ROOT / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+    dist = (ROOT / "src-tauri" / conf["build"]["frontendDist"]).resolve()
+    assert dist == (ROOT / "frontend").resolve()
+    text = {".js", ".mjs", ".html", ".css", ".json", ".txt", ".svg", ".md"}
+    return sorted(p for p in dist.rglob("*") if p.is_file() and p.suffix.lower() in text)
+
+
+def test_the_ui_bundle_offers_no_own_ai_anywhere():
+    """F57, phase 7.2: the same check over the whole UI bundle, not only frontend/*.js and *.html."""
+    scanned = {f.relative_to(ROOT).as_posix() for f in sources()}
+    bad = []
+    for f in bundle():
+        rel = f.relative_to(ROOT).as_posix()
+        if rel in scanned:
+            continue  # test_no_user_facing_string_offers_your_own_ai covers it, with its gates
+        for i, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if OWN_AI.search(line) and not COMMENT.match(line):
+                bad.append(f"{rel}:{i}: {line.strip()[:120]}")
+    assert not bad, "own-key wording in the UI bundle:\n" + "\n".join(bad)
+    assert any(f.suffix == ".css" for f in bundle()) and any("/" in f.relative_to(ROOT / "frontend").as_posix()
+                                                              for f in bundle())

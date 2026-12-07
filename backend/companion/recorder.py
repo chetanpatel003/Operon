@@ -45,6 +45,8 @@ class HoldRecorder:
     def start(self) -> bool:
         import sounddevice as sd
 
+        from ..voice import pa
+
         with self._lock:
             if self._stream is not None:
                 return True
@@ -70,20 +72,19 @@ class HoldRecorder:
 
                 # The built-in mic while Bluetooth earphones are in use, so
                 # their audio doesn't drop to call quality.
-                dev, _why = devices.pick_input("talk")
-                stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32",
-                                        blocksize=800, callback=callback, device=dev)
-                stream.start()
-                return stream
+                # Picked inside the gate: the device number stays valid until opened.
+                return pa.open_stream(lambda: sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32",
+                                                             blocksize=800, callback=callback,
+                                                             device=devices.pick_input("talk")[0]))
 
             try:
                 self._stream = open_stream()
             except Exception:
                 # A headset that connected after Oculiz started isn't in
                 # PortAudio's device list yet: re-read it and try once more.
+                # (Skipped while Oculiz is speaking: that stream must survive.)
                 try:
-                    sd._terminate()
-                    sd._initialize()
+                    pa.restart()
                     self._stream = open_stream()
                 except Exception as e:
                     self._stream = None
@@ -98,13 +99,11 @@ class HoldRecorder:
         with self._lock:
             stream, self._stream = self._stream, None
         if stream is not None:
-            try:
-                # Keep the last ~150 ms — people release the key as they finish the word.
-                time.sleep(0.15)
-                stream.stop()
-                stream.close()
-            except Exception:
-                pass
+            from ..voice import pa
+
+            # Keep the last ~150 ms — people release the key as they finish the word.
+            time.sleep(0.15)
+            pa.close_stream(stream)
         with self._lock:
             frames, self._frames = self._frames, []
         if not frames:

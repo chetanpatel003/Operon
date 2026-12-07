@@ -61,7 +61,10 @@ def _in(body: Where, clicked: dict | None = None):
 
 
 def _out(ev: dict) -> dict:
-    """An event in the overlay's own coordinates (W1)."""
+    """An event in the overlay's own coordinates (W1); in v1, with no model names (F74)."""
+    from .. import edition
+
+    ev = edition.card_event(ev)
     try:
         return platform.get().to_overlay(ev)
     except Exception:
@@ -235,6 +238,44 @@ def input_result(body: InputResultBody) -> dict:
     return {"ok": took}
 
 
+@router.get("/grants")
+def grants_list() -> dict:
+    """Settings → Permissions (phase 7.2 h): the user's "Always allow" grants. Read only."""
+    from . import folders, grants
+    from .platform import recipes
+
+    out = []
+    for g in grants.all_grants():
+        if g.kind == grants.FILES:
+            what = f"Move, rename, copy, make folders and send to Oculiz's trash in {folders.tilde(g.folder)}"
+        else:
+            name = g.kind.split(":", 1)[1]
+            what = f"Change {recipes.RECIPES[name].label}" if name in recipes.RECIPES else f"Change {name}"
+        out.append({**g.to_dict(), "what": what})
+    return {"grants": out, "files_max": grants.GRANT_FILES_MAX}
+
+
+class GrantRemoveBody(BaseModel):
+    kind: str
+    folder: str = ""
+
+
+@router.post("/grants/remove")
+def grants_remove(body: GrantRemoveBody) -> dict:
+    from . import grants
+
+    return {"ok": grants.remove(body.kind, body.folder)}
+
+
+@router.post("/undo")
+async def undo_last() -> dict:
+    """The "Done: … · Undo" toast (phase 7.2 h): the same as saying "undo that"."""
+    events = [ev async for ev in session.handle(session.TurnInput(text="undo that", voice=False, monitor=None,
+                                                                    cursor=None, mode="companion"))]
+    said = [str(e.get("text") or "") for e in events if e.get("type") in ("say", "line") and e.get("text")]
+    return {"ok": True, "message": said[-1] if said else ""}
+
+
 @router.post("/confirm/listen")
 async def confirm_listen(body: ConfirmVoiceBody) -> dict:
     """The talk key while a confirm card is up: open the mic for a yes or no.
@@ -315,7 +356,7 @@ async def config_info() -> dict:
     style = s.get("companion_cursor_style") or "animated"
     orb_pos = s.get("orb_position") or None
     try:
-        if orb_pos and int(orb_pos.get("display", 0)) >= len(displays.monitors()):
+        if orb_pos and int(orb_pos.get("display", 0)) >= len(platform.get().displays()):
             orb_pos = None  # that display was unplugged: back to the default spot
     except Exception:
         orb_pos = None

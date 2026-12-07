@@ -101,13 +101,60 @@ mod tests {
             "http://127.0.0.1:7843/companion.html",
             "https://example.com/companion.html",
         ];
+        // On Windows Tauri's IPC reports only the page's origin (never its path), so the
+        // overlay, quick panel and companion capabilities also accept the bare origin; they
+        // stay scoped by window label. The main window's capability keeps page-level scoping:
+        // saved pages show inside main and must never match it.
+        let dedicated = ["overlay", "quickpanel", "companion"];
+        let origin_only = "http://127.0.0.1:7842";
+        let not_ours = [
+            "http://localhost:7842/companion.html",
+            "http://127.0.0.1:7843/companion.html",
+            "https://example.com/companion.html",
+        ];
         for (name, _, urls, _) in caps() {
             for (owner, page) in pages {
-                assert_eq!(matches(&urls, page), name == owner, "{name} vs {page}");
+                assert!(!matches(&urls, page) || name == owner || dedicated.contains(&name.as_str()), "{name} vs {page}");
+                if name == owner {
+                    assert!(matches(&urls, page), "{name} lost its own page {page}");
+                }
             }
-            for url in saved {
+            for url in not_ours {
                 assert!(!matches(&urls, url), "{name} matches {url}");
             }
+            if dedicated.contains(&name.as_str()) {
+                assert!(matches(&urls, origin_only), "{name} must accept Windows' origin-only IPC");
+            } else {
+                for url in saved {
+                    assert!(!matches(&urls, url), "{name} matches {url}");
+                }
+            }
+        }
+    }
+
+    /// F75: each dedicated window's own page passes the navigation guard and still
+    /// matches its capability (so it keeps its commands); a saved page in that window
+    /// is refused by the guard before it could use the origin-wide match. And what the
+    /// main window's page-level pattern does with Windows' origin-only IPC: it matches.
+    #[test]
+    fn the_guard_keeps_each_window_on_its_own_page() {
+        let b = "http://127.0.0.1:7842";
+        for (name, _, urls, _) in caps() {
+            let (label, page) = match name.as_str() {
+                "overlay" => ("overlay", "http://127.0.0.1:7842/overlay.html?_=1"),
+                "quickpanel" => ("quickpanel", "http://127.0.0.1:7842/quickpanel.html?_=1"),
+                "companion" => ("companion-0", "http://127.0.0.1:7842/companion.html?i=0&_=1"),
+                _ => {
+                    // main: "/{index.html}?" also matches Windows' bare origin (path "/"),
+                    // which is why main has the guard too.
+                    assert!(matches(&urls, "http://127.0.0.1:7842"), "main vs origin");
+                    ("main", "http://127.0.0.1:7842/?_=1")
+                }
+            };
+            assert!(crate::nav_guard::allowed(label, &page.parse().unwrap(), b), "{label} guard refused its page");
+            assert!(matches(&urls, page), "{name} lost its page's commands");
+            let saved = "http://127.0.0.1:7842/library/x.html";
+            assert!(!crate::nav_guard::allowed(label, &saved.parse().unwrap(), b), "{label} may load {saved}");
         }
     }
 }

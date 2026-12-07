@@ -1,0 +1,19 @@
+{
+ "task": "move_invoices",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "search(\".\", name=\"*invoice*\", kind=\"pdf\")\nsearch(\".\", name=\"*invoice*\", kind=\"document\")\nsearch(\".\", name=\"*invoice*\", kind=\"archive\")\nsearch(\".\", name=\"*invoice*\")\nlist(\".\")",
+   "dropped": []
+  },
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "say(\"Moving your invoices into the Invoices folder.\")\nmake_folder(\"Invoices\")\nmove(\"invoice-2026-10.pdf\", \"Invoices\")\nmove(\"invoice-2026-11.pdf\", \"Invoices\")\ndone()",
+   "dropped": []
+  }
+ ]
+}

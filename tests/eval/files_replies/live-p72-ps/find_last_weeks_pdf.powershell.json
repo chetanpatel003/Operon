@@ -1,0 +1,20 @@
+{
+ "task": "find_last_weeks_pdf",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "```powershell\nGet-ChildItem -Recurse -Filter *.pdf | Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-14) -and $_.LastWriteTime -lt (Get-Date).AddDays(-7) }\n```",
+   "dropped": []
+  },
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "The PDF from last week is `invoice-2026-11.pdf`.",
+   "dropped": []
+  }
+ ]
+}

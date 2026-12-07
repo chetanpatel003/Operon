@@ -1,0 +1,26 @@
+{
+ "task": "move_invoices",
+ "calls": [
+  {
+   "by": "llama-3.3-70b",
+   "kind": "files",
+   "sent_as": "query",
+   "text": "list(\".\")",
+   "dropped": []
+  },
+  {
+   "by": "llama-3.3-70b",
+   "kind": "files",
+   "sent_as": "query",
+   "text": "search(\".\", name=\"*invoice*\", kind=\"pdf\")",
+   "dropped": []
+  },
+  {
+   "by": "llama-3.3-70b",
+   "kind": "files",
+   "sent_as": "query",
+   "text": "make_folder(\"Invoices\")\nmove(\"invoice-2026-10.pdf\", \"Invoices\")\nmove(\"invoice-2026-11.pdf\", \"Invoices\")\ndone()",
+   "dropped": []
+  }
+ ]
+}

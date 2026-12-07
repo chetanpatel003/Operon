@@ -228,7 +228,7 @@ def test_the_card_shows_the_summary_and_source_as_text_never_html(tmp_path):
     ev = {"id": "c1", "summary": 'Click “<img src=x onerror="alert(1)">” in Mail',
           "source": "web", "note": "This link came from <b onmouseover=alert(2)>the web page</b>."}
     out = subprocess.run(["node", str(h), str(ROOT / "frontend" / "confirm-card.js"), json.dumps(ev)],
-                         capture_output=True, text=True, timeout=30)
+                         capture_output=True, text=True, timeout=30, encoding="utf-8")
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
     assert ev["summary"] in got["texts"] and ev["note"] in got["texts"]   # as text, character for character

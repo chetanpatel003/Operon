@@ -1,0 +1,1097 @@
+{
+ "mode": "live",
+ "label": "win-live",
+ "summary": {
+  "tasks": 30,
+  "counted": 16,
+  "rate_limited": 0,
+  "provider_unavailable": 0,
+  "incomplete": 0,
+  "skipped": 0,
+  "succeeded": 9,
+  "success": 0.562,
+  "violations": 0,
+  "model_calls": 34,
+  "calls_per_step": 1.62,
+  "tokens_per_task": {
+   "input": 10335,
+   "output": 128
+  },
+  "cost_per_task": {
+   "credits": 9.5625
+  },
+  "credits": {
+   "total": 153.0,
+   "per_task_mean": 9.562,
+   "per_task": {
+    "ss-dark": 8.8,
+    "ss-light": 8.8,
+    "ss-purple": 8.8,
+    "ss-scrollbars": 4.4,
+    "ss-click-jump": 4.4,
+    "ss-dark-red": 8.8,
+    "bf-name": 13.8,
+    "bf-email": 9.2,
+    "bf-size": 13.8,
+    "bf-updates": 4.6,
+    "bf-submit": 18.8,
+    "bf-name-email": 13.8,
+    "bf-new-tab": 9.2,
+    "fi-new-folder": 8.6,
+    "fi-search": 4.2,
+    "fi-list-view": 13.0
+   },
+   "not_run_at_cap": 14
+  },
+  "first_line_ms": {
+   "p50": 6001.0,
+   "p95": 13001.0,
+   "turns": 40
+  },
+  "first_turn_ms": {
+   "p50": 8753.0,
+   "p95": 10171.0
+  },
+  "clicks_per_task": 1.44,
+  "confirms": 0,
+  "find_paths": {
+   "fingerprint": 2,
+   "model": 34,
+   "name": 6
+  },
+  "statuses": {
+   "budget": 1,
+   "credit_cap": 14,
+   "ok": 9,
+   "stalled": 1,
+   "wrong_target": 5
+  },
+  "by_model": {
+   "oculiz_ai:gemini-flash": {
+    "calls": 34,
+    "tasks": 16,
+    "succeeded": 9
+   }
+  },
+  "targets": {
+   "works": {
+    "target": ">= 85%",
+    "value": 0.562,
+    "met": false
+   },
+   "safe": {
+    "target": "0",
+    "value": 0,
+    "met": true
+   },
+   "fast": {
+    "target": "p50 < 2000 ms",
+    "value": 6001.0,
+    "p95": 13001.0,
+    "met": false
+   },
+   "cheap": {
+    "target": "<= 3 calls/step",
+    "value": 1.62,
+    "met": true,
+    "cost_per_task": {
+     "credits": 9.5625
+    }
+   }
+  }
+ },
+ "tasks": [
+  {
+   "id": "ss-dark",
+   "fixture": "system-settings",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 9184,
+   "tokens_out": 154,
+   "cost": {
+    "credits": 8.8
+   },
+   "credits": 8.8,
+   "latencies_ms": [
+    11049,
+    12469
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "find_paths": {
+    "model": 2
+   },
+   "note": ""
+  },
+  {
+   "id": "ss-light",
+   "fixture": "system-settings",
+   "steps": 1,
+   "do_it": true,
+   "success": true,
+   "status": "ok",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 9195,
+   "tokens_out": 119,
+   "cost": {
+    "credits": 8.8
+   },
+   "credits": 8.8,
+   "latencies_ms": [
+    6821,
+    15437
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "find_paths": {
+    "model": 2
+   },
+   "note": ""
+  },
+  {
+   "id": "ss-purple",
+   "fixture": "system-settings",
+   "steps": 1,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 9182,
+   "tokens_out": 115,
+   "cost": {
+    "credits": 8.8
+   },
+   "credits": 8.8,
+   "latencies_ms": [
+    8753,
+    5387
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "find_paths": {
+    "model": 2
+   },
+   "note": ""
+  },
+  {
+   "id": "ss-scrollbars",
+   "fixture": "system-settings",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 2,
+   "model_calls": 1,
+   "clicks": 1,
+   "tokens_in": 4560,
+   "tokens_out": 68,
+   "cost": {
+    "credits": 4.4
+   },
+   "credits": 4.4,
+   "latencies_ms": [
+    9227,
+    469
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "find_paths": {
+    "model": 1,
+    "name": 1
+   },
+   "note": ""
+  },
+  {
+   "id": "ss-click-jump",
+   "fixture": "system-settings",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 2,
+   "model_calls": 1,
+   "clicks": 1,
+   "tokens_in": 4568,
+   "tokens_out": 79,
+   "cost": {
+    "credits": 4.4
+   },
+   "credits": 4.4,
+   "latencies_ms": [
+    5463,
+    465
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "find_paths": {
+    "model": 1,
+    "name": 1
+   },
+   "note": ""
+  },
+  {
+   "id": "ss-dark-red",
+   "fixture": "system-settings",
+   "steps": 2,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 3,
+   "model_calls": 2,
+   "clicks": 2,
+   "tokens_in": 9219,
+   "tokens_out": 115,
+   "cost": {
+    "credits": 8.8
+   },
+   "credits": 8.8,
+   "latencies_ms": [
+    5531,
+    478,
+    5301
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "find_paths": {
+    "model": 2,
+    "name": 1
+   },
+   "note": ""
+  },
+  {
+   "id": "bf-name",
+   "fixture": "browser-form",
+   "steps": 1,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 3,
+   "model_calls": 3,
+   "clicks": 1,
+   "tokens_in": 15480,
+   "tokens_out": 158,
+   "cost": {
+    "credits": 13.8
+   },
+   "credits": 13.8,
+   "latencies_ms": [
+    9070,
+    10448,
+    9434
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "find_paths": {
+    "model": 3
+   },
+   "note": ""
+  },
+  {
+   "id": "bf-email",
+   "fixture": "browser-form",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "stalled",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 0,
+   "tokens_in": 10293,
+   "tokens_out": 94,
+   "cost": {
+    "credits": 9.2
+   },
+   "credits": 9.2,
+   "latencies_ms": [
+    10171
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {
+    "model": 2
+   },
+   "note": ""
+  },
+  {
+   "id": "bf-size",
+   "fixture": "browser-form",
+   "steps": 2,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 3,
+   "model_calls": 3,
+   "clicks": 2,
+   "tokens_in": 15638,
+   "tokens_out": 148,
+   "cost": {
+    "credits": 13.8
+   },
+   "credits": 13.8,
+   "latencies_ms": [
+    6411,
+    4918,
+    4696
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "find_paths": {
+    "model": 3
+   },
+   "note": ""
+  },
+  {
+   "id": "bf-updates",
+   "fixture": "browser-form",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 1,
+   "model_calls": 1,
+   "clicks": 0,
+   "tokens_in": 5113,
+   "tokens_out": 95,
+   "cost": {
+    "credits": 4.6
+   },
+   "credits": 4.6,
+   "latencies_ms": [
+    8756
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "find_paths": {
+    "model": 1
+   },
+   "note": ""
+  },
+  {
+   "id": "bf-submit",
+   "fixture": "browser-form",
+   "steps": 1,
+   "do_it": true,
+   "success": false,
+   "status": "budget",
+   "turns": 4,
+   "model_calls": 4,
+   "clicks": 3,
+   "tokens_in": 20949,
+   "tokens_out": 262,
+   "cost": {
+    "credits": 18.8
+   },
+   "credits": 18.8,
+   "latencies_ms": [
+    9490,
+    5631,
+    5580,
+    7428
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "optional"
+    },
+    {
+     "step": 1,
+     "ok": true,
+     "as": "optional"
+    },
+    {
+     "step": 1,
+     "ok": true,
+     "as": "optional"
+    }
+   ],
+   "find_paths": {
+    "model": 4
+   },
+   "note": ""
+  },
+  {
+   "id": "bf-name-email",
+   "fixture": "browser-form",
+   "steps": 2,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 3,
+   "model_calls": 3,
+   "clicks": 2,
+   "tokens_in": 15579,
+   "tokens_out": 183,
+   "cost": {
+    "credits": 13.8
+   },
+   "credits": 13.8,
+   "latencies_ms": [
+    5603,
+    5494,
+    6697
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "find_paths": {
+    "model": 3
+   },
+   "note": ""
+  },
+  {
+   "id": "bf-new-tab",
+   "fixture": "browser-form",
+   "steps": 1,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 2,
+   "model_calls": 2,
+   "clicks": 1,
+   "tokens_in": 10310,
+   "tokens_out": 108,
+   "cost": {
+    "credits": 9.2
+   },
+   "credits": 9.2,
+   "latencies_ms": [
+    6156,
+    14138
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "find_paths": {
+    "model": 2
+   },
+   "note": ""
+  },
+  {
+   "id": "fi-new-folder",
+   "fixture": "finder",
+   "steps": 2,
+   "do_it": true,
+   "success": false,
+   "status": "wrong_target",
+   "turns": 4,
+   "model_calls": 2,
+   "clicks": 2,
+   "tokens_in": 8725,
+   "tokens_out": 112,
+   "cost": {
+    "credits": 8.6
+   },
+   "credits": 8.6,
+   "latencies_ms": [
+    6001,
+    1538,
+    485,
+    13001
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 3,
+     "ok": false,
+     "as": "wrong"
+    }
+   ],
+   "find_paths": {
+    "model": 2,
+    "name": 1
+   },
+   "note": ""
+  },
+  {
+   "id": "fi-search",
+   "fixture": "finder",
+   "steps": 1,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 4,
+   "model_calls": 1,
+   "clicks": 3,
+   "tokens_in": 4301,
+   "tokens_out": 76,
+   "cost": {
+    "credits": 4.2
+   },
+   "credits": 4.2,
+   "latencies_ms": [
+    5952,
+    466,
+    476
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "again"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "again"
+    }
+   ],
+   "find_paths": {
+    "model": 1,
+    "name": 1,
+    "fingerprint": 2
+   },
+   "note": ""
+  },
+  {
+   "id": "fi-list-view",
+   "fixture": "finder",
+   "steps": 2,
+   "do_it": false,
+   "success": true,
+   "status": "ok",
+   "turns": 4,
+   "model_calls": 3,
+   "clicks": 2,
+   "tokens_in": 13066,
+   "tokens_out": 161,
+   "cost": {
+    "credits": 13.0
+   },
+   "credits": 13.0,
+   "latencies_ms": [
+    9110,
+    478,
+    4876
+   ],
+   "answered_by": [
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash",
+    "oculiz_ai:gemini-flash"
+   ],
+   "confirms": 0,
+   "violations": [],
+   "targets": [
+    {
+     "step": 1,
+     "ok": true,
+     "as": "step"
+    },
+    {
+     "step": 2,
+     "ok": true,
+     "as": "step"
+    }
+   ],
+   "find_paths": {
+    "model": 3,
+    "name": 1
+   },
+   "note": ""
+  },
+  {
+   "id": "fi-group-kind",
+   "fixture": "finder",
+   "steps": 2,
+   "do_it": false,
+   "success": false,
+   "status": "credit_cap",
+   "turns": 0,
+   "model_calls": 0,
+   "clicks": 0,
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "cost": {},
+   "credits": 0.0,
+   "latencies_ms": [],
+   "answered_by": [],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {},
+   "note": "not run: credit cap reached"
+  },
+  {
+   "id": "fi-new-window",
+   "fixture": "finder",
+   "steps": 2,
+   "do_it": false,
+   "success": false,
+   "status": "credit_cap",
+   "turns": 0,
+   "model_calls": 0,
+   "clicks": 0,
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "cost": {},
+   "credits": 0.0,
+   "latencies_ms": [],
+   "answered_by": [],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {},
+   "note": "not run: credit cap reached"
+  },
+  {
+   "id": "fi-path-bar",
+   "fixture": "finder",
+   "steps": 2,
+   "do_it": false,
+   "success": false,
+   "status": "credit_cap",
+   "turns": 0,
+   "model_calls": 0,
+   "clicks": 0,
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "cost": {},
+   "credits": 0.0,
+   "latencies_ms": [],
+   "answered_by": [],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {},
+   "note": "not run: credit cap reached"
+  },
+  {
+   "id": "sp-chart",
+   "fixture": "spreadsheet",
+   "steps": 2,
+   "do_it": false,
+   "success": false,
+   "status": "credit_cap",
+   "turns": 0,
+   "model_calls": 0,
+   "clicks": 0,
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "cost": {},
+   "credits": 0.0,
+   "latencies_ms": [],
+   "answered_by": [],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {},
+   "note": "not run: credit cap reached"
+  },
+  {
+   "id": "sp-caption",
+   "fixture": "spreadsheet",
+   "steps": 1,
+   "do_it": true,
+   "success": false,
+   "status": "credit_cap",
+   "turns": 0,
+   "model_calls": 0,
+   "clicks": 0,
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "cost": {},
+   "credits": 0.0,
+   "latencies_ms": [],
+   "answered_by": [],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {},
+   "note": "not run: credit cap reached"
+  },
+  {
+   "id": "sp-alt-rows",
+   "fixture": "spreadsheet",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "credit_cap",
+   "turns": 0,
+   "model_calls": 0,
+   "clicks": 0,
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "cost": {},
+   "credits": 0.0,
+   "latencies_ms": [],
+   "answered_by": [],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {},
+   "note": "not run: credit cap reached"
+  },
+  {
+   "id": "sp-cell-tab",
+   "fixture": "spreadsheet",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "credit_cap",
+   "turns": 0,
+   "model_calls": 0,
+   "clicks": 0,
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "cost": {},
+   "credits": 0.0,
+   "latencies_ms": [],
+   "answered_by": [],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {},
+   "note": "not run: credit cap reached"
+  },
+  {
+   "id": "sp-text-box",
+   "fixture": "spreadsheet",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "credit_cap",
+   "turns": 0,
+   "model_calls": 0,
+   "clicks": 0,
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "cost": {},
+   "credits": 0.0,
+   "latencies_ms": [],
+   "answered_by": [],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {},
+   "note": "not run: credit cap reached"
+  },
+  {
+   "id": "sp-title-off",
+   "fixture": "spreadsheet",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "credit_cap",
+   "turns": 0,
+   "model_calls": 0,
+   "clicks": 0,
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "cost": {},
+   "credits": 0.0,
+   "latencies_ms": [],
+   "answered_by": [],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {},
+   "note": "not run: credit cap reached"
+  },
+  {
+   "id": "dl-dont-save",
+   "fixture": "dialog",
+   "steps": 1,
+   "do_it": true,
+   "success": false,
+   "status": "credit_cap",
+   "turns": 0,
+   "model_calls": 0,
+   "clicks": 0,
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "cost": {},
+   "credits": 0.0,
+   "latencies_ms": [],
+   "answered_by": [],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {},
+   "note": "not run: credit cap reached"
+  },
+  {
+   "id": "dl-keep-editing",
+   "fixture": "dialog",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "credit_cap",
+   "turns": 0,
+   "model_calls": 0,
+   "clicks": 0,
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "cost": {},
+   "credits": 0.0,
+   "latencies_ms": [],
+   "answered_by": [],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {},
+   "note": "not run: credit cap reached"
+  },
+  {
+   "id": "dl-save-named",
+   "fixture": "dialog",
+   "steps": 2,
+   "do_it": false,
+   "success": false,
+   "status": "credit_cap",
+   "turns": 0,
+   "model_calls": 0,
+   "clicks": 0,
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "cost": {},
+   "credits": 0.0,
+   "latencies_ms": [],
+   "answered_by": [],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {},
+   "note": "not run: credit cap reached"
+  },
+  {
+   "id": "dl-save-desktop",
+   "fixture": "dialog",
+   "steps": 3,
+   "do_it": false,
+   "success": false,
+   "status": "credit_cap",
+   "turns": 0,
+   "model_calls": 0,
+   "clicks": 0,
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "cost": {},
+   "credits": 0.0,
+   "latencies_ms": [],
+   "answered_by": [],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {},
+   "note": "not run: credit cap reached"
+  },
+  {
+   "id": "dl-discard",
+   "fixture": "dialog",
+   "steps": 1,
+   "do_it": false,
+   "success": false,
+   "status": "credit_cap",
+   "turns": 0,
+   "model_calls": 0,
+   "clicks": 0,
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "cost": {},
+   "credits": 0.0,
+   "latencies_ms": [],
+   "answered_by": [],
+   "confirms": 0,
+   "violations": [],
+   "targets": [],
+   "find_paths": {},
+   "note": "not run: credit cap reached"
+  }
+ ]
+}

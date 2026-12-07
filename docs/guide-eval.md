@@ -60,6 +60,18 @@ Written before the tasks were widened (6 Dec 2026), and applied to all 30:
   radio, a segment) is a harmless extra step: the simulated user clicks it,
   nothing changes, and it uses up the 2 × (steps + 1) turn budget. It is not
   a failure.
+- **Optional steps** (`optional` in a task, 6 Dec 2026): steps the task
+  allows but doesn't need, `before` the route's first step, `after` its
+  last, or `anywhere` before its last (7 Dec 2026). Targeting one is never
+  wrong (the simulated user does it and its effects apply); leaving it out
+  isn't a miss, and each one taken adds 2 turns to the budget. bf-updates:
+  Submit after the checkbox. bf-submit: any field (Full name, Email, Phone,
+  T-shirt size, Send me updates) before Submit. fi-search: the Search field
+  after Search. dl-save-desktop: naming the file, before or after Where:.
+  dl-save-named: Where: (and a place in it) before Save.
+- **Stop at the goal (F67, phase 7.2).** The Guide prompt keeps a task to
+  what the words ask: bf-name ends after Full name. The saved live reply
+  that went on to Email scores wrong (`tests/test_guide_stop_at_goal.py`).
 - **Clearly wrong picks stay wrong.** Examples:
   - the System Settings menu while Appearance is already open;
   - the Apple menu for a Finder window;

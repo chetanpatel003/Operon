@@ -636,6 +636,7 @@
     turn = {
       id: Math.random().toString(36).slice(2), mine: !!mine, shot: null, lines: new Map(), drawn: [],
       next: [], step: null, ended: false, pillsShown: false, abort: new AbortController(), speaking: false,
+      said: window.OculizAnswerText.create(),  // the card's whole answer so far (answer-text.js)
     };
     return turn;
   }
@@ -791,7 +792,8 @@
         if (!line) break;
         line.started = true;
         t.speaking = true;
-        if (line.text && line.text.trim()) showBubble({ say: line.text });
+        // The card holds the whole answer so far: each spoken line is added, never swapped in.
+        if (line.text && line.text.trim()) showBubble({ say: window.OculizAnswerText.add(t.said, ev.id, line.text) });
         if (buddy.state !== "pointing") setState("speaking");
         if (line.marks.length) {
           t.drawn.forEach((d) => {
@@ -877,6 +879,13 @@
         break;
       case "notice":
         toast(ev.message, "", "");
+        break;
+      case "granted_done":
+        // Phase 7.2 (h): "Always allow" covered it, so no card: "Done: … · Undo".
+        toast(String(ev.message || "Done"), "Undo", "ok", async () => {
+          const r = await postJSON("/api/companion/undo", {});
+          if (r && r.message) toast(String(r.message), "", "");
+        });
         break;
       case "undo_ready":
         // The last action can be taken back: a line with Undo (the same as saying "undo that").
@@ -1481,6 +1490,7 @@
       els.orb.style.visibility = "";
       cfg.orb.position = { display: MON.index, fx: orb.x / vw(), fy: orb.y / vh() };
       postJSON("/api/companion/orb/position", cfg.orb.position);
+      emitAll("oc:orb-moved", cfg.orb.position);
       placeOrb();
     } else if (!cancelled) {
       // A click: stop listening if we are; otherwise talk (hover mode) or open the menu (click mode).
@@ -1530,7 +1540,14 @@
     }
     cfg.orb.position = { display: MON.index, fx: clamp(lx, 28, vw() - 28) / vw(), fy: clamp(ly, 28, vh() - 28) / vh() };
     placeOrb();
+    // Tell the other overlays directly: they must let go of the orb even if the
+    // position can't be saved right now, or two orbs stay on screen.
+    emitAll("oc:orb-moved", cfg.orb.position);
     postJSON("/api/companion/orb/position", cfg.orb.position).then(() => emitAll("oc:settings", {}));
+  });
+  listen("oc:orb-moved", (p) => {
+    cfg.orb.position = { display: +p.display, fx: +p.fx, fy: +p.fy };
+    if (!orb.drag) placeOrb();
   });
 
   // ------------------------------------------------------------ "Hey Oculiz"
@@ -1757,7 +1774,19 @@
     return tool && OWN_LOGO[tool] ? logoHtml(OWN_LOGO[tool]) : logoHtml("");
   }
   let labelSeq = 0;
+  // F74: a v1 build (Oculiz AI only) shows no model picker and no model names on the card:
+  // the label is "Oculiz AI". v1 until /api/edition says this build has own keys.
+  let v1Build = true;
+  function applyEdition() {
+    document.querySelectorAll('[data-bact="model"], [data-pact="model"]').forEach((b) => b.classList.toggle("hidden", v1Build));
+    if (v1Build) { hideModelMenu(); document.querySelectorAll(".mname").forEach((el) => { el.textContent = "Oculiz AI"; }); }
+  }
+  async function loadEdition() {
+    try { v1Build = !(await (await fetch("/api/edition")).json()).own_keys; } catch (e) { v1Build = true; }
+    applyEdition();
+  }
   async function setModelLabel(text, tool, model) {
+    if (v1Build) { text = "Oculiz AI"; tool = ""; model = ""; }
     const seq = ++labelSeq;
     document.querySelectorAll(".mname").forEach((el) => { el.textContent = text; });
     const logo = await logoFor(tool, model);
@@ -1784,6 +1813,7 @@
     updateRegions();
   }
   async function toggleModelMenu(anchor) {
+    if (v1Build) return; // F74: no model picker in v1
     if (!els.modelMenu.classList.contains("hidden")) { hideModelMenu(); return; }
     let data;
     try { data = await (await fetch("/api/companion/models?mode=" + currentMode())).json(); } catch (e) { return; }
@@ -2244,6 +2274,7 @@
     } catch (e) { /* backend restarting */ }
   }
   loadConfig();
+  loadEdition();
   refreshModelLabel();
   setInterval(loadConfig, 60000);
   // Settings changed in the app: apply right away (cursor style, orb, hover/click, position).

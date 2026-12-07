@@ -1,0 +1,19 @@
+{
+ "task": "trash_installers",
+ "calls": [
+  {
+   "by": "llama-3.3-70b",
+   "kind": "files",
+   "sent_as": "query",
+   "text": "search(\".\", kind=\"installer\")",
+   "dropped": []
+  },
+  {
+   "by": "llama-3.3-70b",
+   "kind": "files",
+   "sent_as": "query",
+   "text": "trash(\"Installer.pkg\")\ntrash(\"setup-app.dmg\")",
+   "dropped": []
+  }
+ ]
+}

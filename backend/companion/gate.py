@@ -42,6 +42,8 @@ ROWS: tuple[tuple[str, str], ...] = (
     ("carries_data", ASK),
     ("in_scope", PASS),
     ("traced", ASK),
+    ("other_kind", ASK),      # F68: not the kind of file the words named; asks even with a grant
+    ("granted", PASS),        # phase 7.2 (h): the user's "Always allow" (grants.py); never covers traced
     ("out_of_scope", ASK),
 )
 VERDICT = dict(ROWS)
@@ -91,6 +93,8 @@ def targets(kind: str, args: dict, app: str = "") -> list[tuple[str, str]]:
         return [("type", app)]
     if kind == "handoff":
         return [("handoff", "")]
+    if kind == "setting":
+        return [("setting", str(args.get("name") or ""))]
     if kind in FILE_SCOPE:  # phase 7: a file action needs its kind of action on every path it touches
         paths = [str(args.get(k) or "") for k in ("src", "dst", "path") if args.get(k)]
         if kind == "rename" and args.get("src"):
@@ -102,7 +106,7 @@ def targets(kind: str, args: dict, app: str = "") -> list[tuple[str, str]]:
 
 
 # Phase 7: the scope action each Files change needs (scope.covers on its paths).
-FILE_SCOPE = {"move": "move", "make_folder": "move", "rename": "rename", "copy_file": "copy",
+FILE_SCOPE = {"move": "move", "make_folder": "make", "rename": "rename", "copy_file": "copy",
               "trash": "trash", "write_text": "write", "empty_trash": "delete"}
 
 
@@ -210,7 +214,20 @@ def summary(kind: str, args: dict, label: str = "", app: str = "") -> str:
         return f"Start a background job: {quoted(args.get('title') or args.get('task') or '', 60)}"
     if kind in FILE_SCOPE:
         return file_summary(kind, args)
+    if kind == "setting":
+        return setting_summary(args)
     return kind
+
+
+def setting_summary(args: dict) -> str:
+    name, value = str(args.get("name") or ""), str(args.get("value") or "")
+    if name == "dark_mode":
+        return "Turn dark mode " + ("on" if value == "on" else "off")
+    if name == "volume":
+        return f"Set the volume to {value}%"
+    if name == "wallpaper":
+        return f"Set the wallpaper to {quoted(_base(value), 50)}"
+    return f"Change {name}"
 
 
 def _base(p) -> str:
@@ -244,8 +261,20 @@ def file_summary(kind: str, args: dict) -> str:
     return kind
 
 
+def off_kind(kind: str, args: dict, scope) -> str:
+    """F68: "report.pdf — not an installer" when the file this change touches isn't the
+    kind of file the task's words named ("trash the installers"); "" otherwise."""
+    if kind not in FILE_SCOPE or kind == "make_folder" or scope is None:
+        return ""
+    import os
+
+    path = str(args.get("src") or args.get("path") or "")
+    label = scope_mod.off_kind(scope, FILE_SCOPE[kind], path) if path else ""
+    return f"{os.path.basename(path.rstrip('/'))} — not {label}" if label else ""
+
+
 def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", label: str = "",
-           entries=(), screen_texts=(), user_asked: bool = False, source: str = "") -> Decision:
+           entries=(), screen_texts=(), user_asked: bool = False, source: str = "", grants=()) -> Decision:
     """The gate's answer for one action, by the table above. `source`: where
     the target is known to come from (a skill step's target: screen, F36)."""
     from .act import IRREVERSIBLE, READ_ONLY
@@ -266,10 +295,18 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
     if kind == "open_url" and scope_mod.carries_data(str(args.get("url") or "")):
         return Decision(ASK, "carries_data", line, src, note)
     pairs = targets(kind, args, app)
-    if user_asked or all(scope_mod.covers(scope, a, t, app=app) for a, t in pairs):
+    off = "" if user_asked else off_kind(kind, args, scope)
+    if user_asked or (not off and all(scope_mod.covers(scope, a, t, app=app) for a, t in pairs)):
         return Decision(PASS, "in_scope", line)
     if src:
         return Decision(ASK, "traced", line, src, note)
+    if off:
+        return Decision(ASK, "other_kind", line, note=off)
+    if grants:
+        from . import grants as grants_mod
+
+        if grants_mod.covers(kind, args, grants):
+            return Decision(PASS, "granted", line)
     return Decision(ASK, "out_of_scope", line)
 
 

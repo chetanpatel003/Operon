@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Open cell format settings\")\nplan([\"Click the Cell tab in the sidebar\", \"Choose a data format\"])\nstep(1, 2)\nsay(\"Click the Cell tab on the right side of the window.\")\nsay(\"This switches the sidebar to show options for individual cells.\")\ntarget(#@0, \"Cell\")",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Cell",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Click the Cell tab at the top of the sidebar.\")\nsay(\"This reveals all the data formatting options for numbers and text.\")\ntarget(#@0, \"Cell\")\ndone()\nnext([\"Add a formula\", \"Format a table\"])",
+   "refs": [
+    {
+     "kind": "radio",
+     "name": "Cell",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

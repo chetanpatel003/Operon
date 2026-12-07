@@ -250,8 +250,14 @@ class WinPlatform:
         return self.src.get_clipboard()
 
     def front_folder(self) -> str | None:
-        """File Explorer's front folder is not read yet (F54): Files asks "Which folder?"."""
-        return None
+        """File Explorer's front folder (F54: Files' "this folder"), read only
+        through Shell.Application (win_explorer.py); None when there's no
+        Explorer window, it shows a virtual folder, or its tabs differ."""
+        if not isinstance(self.src, WinSource):
+            return None  # a recorded source: never the real Explorer
+        from . import win_explorer
+
+        return win_explorer.front_folder()
 
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
         """set_value, press or focus through UI Automation. NotAttempted when
@@ -289,6 +295,9 @@ class WinPlatform:
         return self.shell.input(kind, **args)  # NoShell if the socket isn't there
 
     # -- the overlay's edge: it speaks physical pixels ----------------------------
+    # Only desktop positions are converted. A mark's x/y/w/h (x1..y2) and a
+    # click's x/y are the screenshot's own pixels: the overlay places and
+    # reports them against the shot's monitor, so they pass through unchanged.
     def from_overlay(self, monitor: dict | None, cursor, clicked: dict | None = None):
         dm = self._map()
         mon = None
@@ -302,14 +311,11 @@ class WinPlatform:
         if cursor:
             cx, cy = dm.to_log(float(cursor[0]), float(cursor[1]))
             cur = [round(cx, 1), round(cy, 1)]
-        if clicked and "x" in clicked and "y" in clicked:
-            cx, cy = dm.to_log(float(clicked["x"]), float(clicked["y"]))
-            clicked = {**clicked, "x": round(cx, 1), "y": round(cy, 1)}
         return mon, cur, clicked
 
     def to_overlay(self, ev: dict) -> dict:
         t = ev.get("type")
-        if t not in ("mark", "shot", "input", "wake"):
+        if t not in ("mark", "target", "shot", "input", "wake"):
             return ev
         dm = self._map()
         out = dict(ev)
@@ -323,20 +329,15 @@ class WinPlatform:
             if isinstance(win, dict) and win.get("rect"):
                 out["window"] = dict(win, rect=dm.rect_to_phys(win["rect"]))
             return out
-        m = None
-        if "x" in out and "y" in out and out["x"] is not None and out["y"] is not None:
-            lx, ly = float(out["x"]), float(out["y"])
-            m = monitor_at(lx, ly, dm.log)
-            px, py = dm.to_phys(lx, ly)
+        if t in ("mark", "target"):
+            # "screen" is a target's rectangle on the desktop: the overlay
+            # compares the user's click with it.
+            if out.get("screen"):
+                out["screen"] = dm.rect_to_phys(out["screen"])
+            return out
+        if out.get("x") is not None and out.get("y") is not None:  # input, wake: a point on the desktop
+            px, py = dm.to_phys(float(out["x"]), float(out["y"]))
             out["x"], out["y"] = round(px, 1), round(py, 1)
-        s = (m.scale or 1.0) if m else 1.0
-        for k in ("w", "h"):
-            if isinstance(out.get(k), (int, float)) and t == "mark":
-                out[k] = round(out[k] * s, 1)
-        for a, b in (("x1", "y1"), ("x2", "y2")):
-            if isinstance(out.get(a), (int, float)) and isinstance(out.get(b), (int, float)):
-                px, py = dm.to_phys(float(out[a]), float(out[b]))
-                out[a], out[b] = round(px, 1), round(py, 1)
         return out
 
     def watch(self, kinds, callback, element: dict | None = None):

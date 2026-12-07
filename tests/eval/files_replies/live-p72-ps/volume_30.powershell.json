@@ -1,0 +1,13 @@
+{
+ "task": "volume_30",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "oculiz setting volume 30",
+   "dropped": []
+  }
+ ]
+}

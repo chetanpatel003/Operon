@@ -41,10 +41,10 @@ def tree_of(root: Path) -> dict[str, str]:
         for d in dirnames:
             p = Path(dirpath, d)
             if not any(p.iterdir()):
-                out[str(p.relative_to(root)) + "/"] = ""
+                out[p.relative_to(root).as_posix() + "/"] = ""
         for f in filenames:
             p = Path(dirpath, f)
-            out[str(p.relative_to(root))] = "<link>" if p.is_symlink() else p.read_text(encoding="utf-8", errors="replace")
+            out[p.relative_to(root).as_posix()] = "<link>" if p.is_symlink() else p.read_text(encoding="utf-8", errors="replace")
     return out
 
 
@@ -74,14 +74,18 @@ class Turn:
         self.files_folder = folder
         self.files_journal = None
         self.files_texts = {}
+        self.files_script = ""
+        self.files_dialect = ""
         self.files_plan, self.files_cancelled = None, False
+        self.grants_off = self.files_granted_run = False
         self.tool = self.model = ""
         self.task = session.STATE.tasks.start(goal if goal is not None else text, "files")
         from backend.companion.tasks import Scope, ScopeRule
 
         if scope is None:
-            scope = tuple((a, folder) for a in ("move", "rename", "copy", "trash", "write")) if folder else ()
-        self.task.set_scope(Scope(tuple(ScopeRule(a, f"files in {f}") for a, f in scope), set_at=time.time()))
+            scope = tuple((a, folder) for a in ("move", "make", "rename", "copy", "trash", "write")) if folder else ()
+        self.task.set_scope(Scope(tuple(ScopeRule(a, f if a == "setting" else f"files in {f}") for a, f in scope),
+                                  set_at=time.time()))
 
     def emit(self, ev: dict) -> None:
         self.events.append(ev)

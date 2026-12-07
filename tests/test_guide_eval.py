@@ -397,3 +397,103 @@ def test_a_target_with_done_that_shows_the_result_is_not_a_wrong_step(monkeypatc
         _target("button", "Dark", plan=True, total=1), (text.replace("Dark", "Light") + "\ndone()",
                                                          [{"kind": "button", "name": "Light", "nth": 0}])])
     assert r.success, r
+
+
+# -- optional steps (task definitions, 6 Dec 2026) -----------------------------------------
+def test_bf_updates_accepts_submit_after_the_checkbox(monkeypatch, tmp_path):
+    _, r = _run_with(monkeypatch, tmp_path, "bf-updates", [
+        _target("checkbox", "Send me updates", plan=True), _target("button", "Submit", n=2), DONE])
+    assert r.success, r
+    assert [t["as"] for t in r.targets] == ["step", "optional"]
+
+
+def test_bf_updates_without_submit_still_passes(monkeypatch, tmp_path):
+    _, r = _run_with(monkeypatch, tmp_path, "bf-updates", [_target("checkbox", "Send me updates", plan=True), DONE])
+    assert r.success, r
+
+
+def test_submit_before_the_checkbox_is_still_wrong(monkeypatch, tmp_path):
+    _, r = _run_with(monkeypatch, tmp_path, "bf-updates", [_target("button", "Submit", plan=True), DONE])
+    assert r.status == "wrong_target"
+
+
+def test_bf_submit_accepts_filling_fields_before_submit(monkeypatch, tmp_path):
+    sim, r = _run_with(monkeypatch, tmp_path, "bf-submit", [
+        _target("edit", "Full name", plan=True, total=3), _target("edit", "Email", n=2, total=3),
+        _target("button", "Submit", n=3, total=3), DONE])
+    assert r.success, r
+    assert [t["as"] for t in r.targets] == ["optional", "optional", "step"]
+
+
+def test_bf_submit_still_wants_submit(monkeypatch, tmp_path):
+    _, r = _run_with(monkeypatch, tmp_path, "bf-submit", [_target("edit", "Full name", plan=True), DONE])
+    assert not r.success and r.status in ("final_state", "missed_target"), r
+
+
+
+# -- F66: credits per task and a cap -------------------------------------------------------
+def test_a_live_run_stops_at_the_credit_cap(monkeypatch):
+    """A fake live run whose tasks cost 5 credits each, capped at 12: two
+    tasks run (10 spent; a third would pass 12), the rest are not run, and
+    the summary says so."""
+    from eval import credits as credits_mod
+
+    ran = []
+
+    def go(self):
+        ran.append(self.task["id"])
+        self.run.status, self.run.success, self.run.model_calls, self.run.credits = "ok", True, 1, 5.0
+        return self.run
+
+    monkeypatch.setattr(ge.Sim, "go", go)
+    runs = ge.run_tasks("live", tasks=load_tasks()[:5], budget=credits_mod.Budget(cap=12))
+    assert len(ran) == 2
+    assert [r.status for r in runs] == ["ok", "ok"] + [credits_mod.CAP_STATUS] * 3
+    s = ge.summarize(runs)
+    assert s["credits"]["total"] == 10 and s["credits"]["not_run_at_cap"] == 3 and s["counted"] == 2
+    assert "not run: credit cap" in ge.markdown(s, runs, "t")
+
+
+def test_the_first_task_is_judged_by_the_last_runs_cost(monkeypatch):
+    from eval import credits as credits_mod
+
+    monkeypatch.setattr(ge.Sim, "go", lambda self: self.run)
+    runs = ge.run_tasks("live", tasks=load_tasks()[:2], budget=credits_mod.Budget(cap=4, prior_per_task=4.83))
+    assert [r.status for r in runs] == [credits_mod.CAP_STATUS] * 2  # not even one task fits under 4
+
+
+def test_credits_add_up_per_call(monkeypatch, tmp_path):
+    """Each call's credits (the server's x-oculiz-credits, meter["credits"]) are summed per task."""
+    from backend.companion import brain
+
+    async def resolve(choice="auto"):
+        return "oculiz_ai", "gemini-flash-lite"
+
+    async def stream(tool, model, system, messages, image_b64, meter=None, kind=""):
+        if meter is not None:
+            meter.update(answered_by="gemini-flash-lite", credits=1.9)
+        yield 'say("Done.")\n'
+        yield "done()\n"
+
+    monkeypatch.setattr(brain, "resolve", resolve)
+    monkeypatch.setattr(brain, "stream", stream)
+    [r] = ge.run_tasks("live", ["ss-dark"], only="oculiz_ai", model="gemini-flash-lite")
+    assert r.model_calls == 1 and r.credits == 1.9
+    assert ge.summarize([r])["credits"]["per_task_mean"] == 1.9
+
+
+def test_estimate_quotes_the_last_runs_per_task_cost(tmp_path):
+    from eval import credits as credits_mod
+
+    (tmp_path / "2026-12-06-live-x.json").write_text(json.dumps({"summary": {"cost_per_task": {"credits": 4.83}}}))
+    (tmp_path / "2026-12-06-files-live-y.json").write_text(json.dumps({"summary": {"credits": {"per_task_mean": 2.1}}}))
+    assert credits_mod.estimate(tmp_path, "????-??-??-live-*.json", 30)["total"] == 144.9
+    assert credits_mod.estimate(tmp_path, "*-files-live-*.json", 26)["total"] == 54.6
+
+
+def test_a_live_recording_is_replayed_without_skipping_replies():
+    """A live recording holds only the calls really made: a step found without the model
+    (tool "local") saved no reply, so none is skipped (the reference replies have one per
+    turn). fi-group-kind passed live with 2 calls; replayed before this, it ran out."""
+    [r] = ge.run_tasks("replay", ["fi-group-kind"], replies="live-oculiz-flash-lite-p73")
+    assert r.status == "ok", (r.status, r.note)

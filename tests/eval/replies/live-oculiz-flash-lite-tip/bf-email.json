@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Fill Email\")\nplan([\"Click the Email field\", \"Type your email address\"])\nstep(1, 2)\nsay(\"Click the Email field to start typing.\")\nsay(\"This tells the form where to send confirmations.\")\ntarget(#@0, \"Email\") then wait_for_user(\"Type sam@example.com into the Email field\")",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Email",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "step(2, 2)\nsay(\"Done, your email is in.\")\nring(#@0, \"Email\")\ndone()\nnext([\"Fill out the full name field\", \"Clear the form\"])",
+   "refs": [
+    {
+     "kind": "edit",
+     "name": "Email",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

@@ -129,13 +129,24 @@ def test_main_overlay_and_quickpanel_have_none_of_the_input_permissions(window):
 
 def test_every_capability_is_scoped_to_its_own_page():
     urls = {name: cap["remote"]["urls"] for name, cap in _caps().items()}
+    # On Windows (WebView2) Tauri's IPC arrives over a custom protocol that tells it only the
+    # page's ORIGIN (http://127.0.0.1:7842), never its path, so a pattern naming the page
+    # (/companion.html) can never match there and every command was refused ("not allowed by
+    # ACL"): no orb, no hotkey, no events. The three windows that are always their own page
+    # therefore also accept the bare origin (Tauri reads "/" as any path). They stay scoped by
+    # window label. Main keeps page-level scoping: its pattern already matches the origin.
+    origin = "http://127.0.0.1:7842/"
     assert urls == {"default": ["http://127.0.0.1:7842/{index.html}?"],
-                    "overlay": ["http://127.0.0.1:7842/overlay.html"],
-                    "quickpanel": ["http://127.0.0.1:7842/quickpanel.html"],
-                    "companion": ["http://127.0.0.1:7842/companion.html"]}
-    # Tauri treats an empty or "/" path as "*": none is (the Rust test checks the matching itself).
-    for u in sum(urls.values(), []):
-        assert not u.endswith(("/", "/*")) and "/api" not in u
+                    "overlay": ["http://127.0.0.1:7842/overlay.html", origin],
+                    "quickpanel": ["http://127.0.0.1:7842/quickpanel.html", origin],
+                    "companion": ["http://127.0.0.1:7842/companion.html", origin]}
+    # Nothing else is wildcarded, and nothing names /api (where saved pages live).
+    for name, us in urls.items():
+        for u in us:
+            assert "/api" not in u
+            assert u == origin or not u.endswith(("/", "/*")), (name, u)
+    # The main window's capability does not get the bare origin: saved pages show inside it.
+    assert origin not in urls["default"]
 
 
 # -- model- or page-written HTML ------------------------------------------------------------------
@@ -223,3 +234,25 @@ def test_c5_screen_page_and_file_text_only_in_the_fenced_data(monkeypatch, tmp_p
     seen = second.calls[0]["messages"][-1]["content"]
     for m in (MARKS["web"], MARKS["file"], MARKS["screen"], MARKS["control"]):
         assert m in seen  # they're there, fenced
+
+
+# -- F75: the dedicated windows only ever show their own page ---------------------------------------
+def test_every_window_guards_its_navigation():
+    """Windows checks commands against the origin only, so those three capabilities accept the
+    bare origin; the shell refuses (and logs) any navigation away from each window's own page
+    (src-tauri/src/nav_guard.rs; its Rust tests cover the URLs)."""
+    src = ROOT / "src-tauri" / "src"
+    main = (src / "main.rs").read_text(encoding="utf-8")
+    assert "mod nav_guard;" in main
+    for label in ("main", "overlay", "quickpanel"):
+        i = main.index(f'WebviewWindowBuilder::new(app, "{label}"')
+        assert f'.on_navigation(nav_guard::handler("{label}".into()))' in main[i:i + 300], label
+    for f in ("companion.rs", "companion_mac.rs"):
+        s = (src / f).read_text(encoding="utf-8")
+        i = s.index("WebviewWindowBuilder::new(app, label(d.index)")
+        assert ".on_navigation(crate::nav_guard::handler(label(d.index)))" in s[i:i + 300], f
+    guard = (src / "nav_guard.rs").read_text(encoding="utf-8")
+    for page in ('"main" => Some(&["/", "/index.html"])', '"overlay" => Some(&["/overlay.html"])',
+                 '"quickpanel" => Some(&["/quickpanel.html"])', 'Some(&["/companion.html"])',
+                 "pages.contains(&url.path())"):
+        assert page in guard

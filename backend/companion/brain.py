@@ -480,20 +480,38 @@ async def _fake_stream(messages: list[dict]) -> AsyncIterator[str]:
     API key. Guided when the question asks for it."""
     content = messages[-1]["content"] if messages else ""
     if content.startswith("FOLDER: ") and "TASK (the user's words): " in content:
-        # Phase 7, Files: list first, then sort what's there by kind (the smoke check's tidy).
+        # Phase 7.2, Files: the listing comes with the request; sort what's there by kind
+        # (the smoke check's tidy), as a bash script.
+        task = content.split("TASK (the user's words): ", 1)[1].split("\n", 1)[0]
+        from . import intent
+
+        named = intent.settings_named(task)
+        if named:  # phase 7.2 (f): a settings recipe
+            num = re.search(r"\d+", task)
+            value = {"dark_mode": "off" if re.search(r"\b(?:off|light)\b", task, re.I) else "on",
+                     "volume": num.group(0) if num else "50", "wallpaper": "~/Pictures/wallpaper.jpg"}[named[0]]
+            for line in ["```bash", f"oculiz setting {named[0]} {value}", "```"]:
+                await asyncio.sleep(0.05)
+                yield line + "\n"
+            return
         rows = re.findall(r"^(.+?) \| (\w+) \| [\d,]+ bytes \| ", content, re.M)
-        if not rows:
-            lines = ['say("Let me look.")', 'list(".")']
+        where = {"image": "Images", "screenshot": "Images", "pdf": "Documents", "document": "Documents"}
+
+        def q(name: str) -> str:
+            return '"' + re.sub(r'([\\"$`])', r"\\\1", name) + '"'
+
+        body = []
+        for name, kind in rows:
+            if kind in where:
+                body.append(f"mv {q(name)} {where[kind]}/")
+            elif kind == "installer":
+                body.append(f"rm {q(name)}")
+        if not body:
+            lines = ["Nothing to sort here."]
         else:
-            where = {"image": "Images", "screenshot": "Images", "pdf": "Documents", "document": "Documents"}
-            lines = []
-            for name, kind in rows:
-                q = name.replace("\\", "\\\\").replace('"', '\\"')
-                if kind in where:
-                    lines.append(f'move("{q}", "{where[kind]}")')
-                elif kind == "installer":
-                    lines.append(f'trash("{q}")')
-            lines.append("done()")
+            made = sorted({ln.rsplit(" ", 1)[1].rstrip("/") for ln in body if ln.startswith("mv ")})
+            lines = ["I'll sort these by kind.", "```bash", *([f"mkdir -p {' '.join(made)}"] if made else []),
+                     *body, "```"]
         for line in lines:
             await asyncio.sleep(0.05)
             yield line + "\n"

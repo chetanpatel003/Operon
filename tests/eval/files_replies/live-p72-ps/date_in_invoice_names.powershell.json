@@ -1,0 +1,20 @@
+{
+ "task": "date_in_invoice_names",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "To find the specific invoices mentioned, let's list all files containing \"invoice\" in their name.\n```powershell\nGet-ChildItem -Filter *invoice*\n```",
+   "dropped": []
+  },
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "Here is the plan to add today's date to the invoice names.\n```powershell\nRename-Item -Path invoice-2026-10.pdf -NewName invoice-2026-10-2026-12-07.pdf\nRename-Item -Path invoice-2026-11.pdf -NewName invoice-2026-11-2026-12-07.pdf\n```",
+   "dropped": []
+  }
+ ]
+}

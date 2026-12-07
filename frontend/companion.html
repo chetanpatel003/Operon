@@ -76,7 +76,7 @@
       <button type="button" class="bact" data-bact="talk"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>Talk</button>
       <span class="bgrow"></span>
       <button type="button" class="bact bstop hidden" data-bact="stop" title="End the conversation (or say “okay, thanks”)"><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg><span>Stop</span></button>
-      <button type="button" class="bact bmodel" data-bact="model" title="Choose which AI answers (or say &ldquo;switch to Claude&rdquo;)"><span class="mname">Oculiz AI</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+      <button type="button" class="bact bmodel hidden" data-bact="model" title="Choose which AI answers (or say &ldquo;switch to Claude&rdquo;)"><span class="mname">Oculiz AI</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
     </div>
   </div>
 
@@ -104,7 +104,7 @@
     <span class="plive"><span class="pdot"></span>Presenting</span>
     <span class="pwave"><i></i><i></i><i></i><i></i></span>
     <span class="ptext">I'm listening</span>
-    <button type="button" class="pmodel" data-pact="model" title="Choose which AI answers (or say &ldquo;switch to Claude&rdquo;)"><span class="mname">Oculiz AI</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    <button type="button" class="pmodel hidden" data-pact="model" title="Choose which AI answers (or say &ldquo;switch to Claude&rdquo;)"><span class="mname">Oculiz AI</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
     <button type="button" class="ptype" data-pact="type">Type</button>
     <button type="button" class="pstop" data-pact="stop">Stop</button>
   </div>
@@ -123,6 +123,7 @@
   <div id="toasts"></div>
 
   <script src="confirm-card.js?v=1"></script>
-  <script src="companion.js?v=25"></script>
+  <script src="answer-text.js?v=1"></script>
+  <script src="companion.js?v=26"></script>
 </body>
 </html>

@@ -1,0 +1,13 @@
+{
+ "task": "rename_screenshots",
+ "dialect": "powershell",
+ "calls": [
+  {
+   "by": "gemini-flash-lite",
+   "kind": "files",
+   "sent_as": "files",
+   "text": "```powershell\nRename-Item -Path \"Screenshot 2026-11-28 at 10.15.00.png\" -NewName \"2026-11-28.png\"\nRename-Item -Path \"Screenshot 2026-12-01 at 09.00.00.png\" -NewName \"2026-12-01.png\"\nRename-Item -Path \"Screenshot 2026-12-03 at 18.30.00.png\" -NewName \"2026-12-03.png\"\n```",
+   "dropped": []
+  }
+ ]
+}

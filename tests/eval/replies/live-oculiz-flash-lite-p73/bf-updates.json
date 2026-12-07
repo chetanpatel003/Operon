@@ -1,0 +1,28 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash-lite"
+ ],
+ "calls": [
+  {
+   "text": "title(\"Sign up for updates\")\nplan([\"Tick the Send me updates checkbox\", \"Click Submit\"])\nstep(1, 2)\nsay(\"Click the Send me updates checkbox to receive notifications.\")\nsay(\"This opts you into email updates.\")\ntarget(#@0, \"Send me updates\")",
+   "refs": [
+    {
+     "kind": "checkbox",
+     "name": "Send me updates",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Sign up for updates\")\nstep(2, 2)\nsay(\"Click Submit to finish signing up for updates.\")\ntarget(#@0, \"Submit\")\ndone()",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Submit",
+     "nth": 0
+    }
+   ]
+  }
+ ]
+}

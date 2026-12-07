@@ -42,3 +42,40 @@ def busy_message(msg: str) -> str:
 def tool_allowed(tool: str) -> bool:
     """May this AI answer anything in this build?"""
     return OWN_AI_KEYS or tool == ONLY_TOOL
+
+
+# F74: in v1 a follow-up chip is about the content, never about which AI answers.
+_MODEL_CHOICE = None
+
+
+def offers_a_model_choice(text: str) -> bool:
+    """ "Route to the best model", "Try Claude instead", "Which AI is best?": a routing or model choice."""
+    import re
+
+    global _MODEL_CHOICE
+    if _MODEL_CHOICE is None:
+        _MODEL_CHOICE = re.compile(
+            r"\b(?:route|routing|reroute|models?|llms?|which\s+ai|another\s+ai|other\s+ais?|best\s+ai|"
+            r"different\s+ai|smarter\s+ai|claude|chat\s*gpt|gpt[-\s]?\d|gemini|llama|mistral|deepseek|grok|"
+            r"openrouter|oculiz\s+ai|api\s+keys?|connect\s+(?:an?\s+|your\s+)?ai)\b", re.I)
+    return bool(_MODEL_CHOICE.search(text or ""))
+
+
+def followups(items) -> list[str]:
+    """The follow-up chips this build shows: in v1, none that offer a routing or model choice."""
+    items = [str(x) for x in (items or [])]
+    return items if own_keys() else [x for x in items if not offers_a_model_choice(x)]
+
+
+def card_event(ev: dict) -> dict:
+    """F74: an event as the companion's card gets it. In v1 the card names no model: a "model"
+    event says Oculiz AI, a status carries no model (the local trace keeps the real one)."""
+    if own_keys() or not isinstance(ev, dict):
+        return ev
+    if ev.get("type") == "model":
+        return {**ev, "tool": ONLY_TOOL, "model": "", "label": "Oculiz AI"}
+    if ev.get("type") == "status" and "model" in ev:
+        return {k: v for k, v in ev.items() if k != "model"}
+    if ev.get("type") == "next":
+        return {**ev, "items": followups(ev.get("items"))}
+    return ev

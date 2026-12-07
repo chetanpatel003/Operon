@@ -62,6 +62,7 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
     Tool("stat", READ_ONLY, "nothing to undo: it only reads a file's details"),
     Tool("search", READ_ONLY, "nothing to undo: it only reads folders"),
     Tool("read_text", READ_ONLY, "nothing to undo: it only reads a file's text"),
+    Tool("size", READ_ONLY, "nothing to undo: it only adds up sizes"),
     Tool("move", REVERSIBLE, "move it back"),
     Tool("rename", REVERSIBLE, "rename it back"),
     Tool("copy_file", REVERSIBLE, "remove the copy"),
@@ -69,11 +70,13 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
     Tool("trash", REVERSIBLE, "put it back where it was (Oculiz's trash keeps the original path)"),
     Tool("write_text", REVERSIBLE, "restore the old version, kept before writing"),
     Tool("empty_trash", IRREVERSIBLE, "none: the files are deleted, so it always asks"),
+    # Phase 7.2 (f): a settings recipe (platform/recipes.py); the value read first is its undo.
+    Tool("setting", REVERSIBLE, "set it back to the value it had"),
     # Step e: "undo that" after a Files task (the shortcut only): its changes taken back, newest first.
     Tool("files_undo", REVERSIBLE, "none: it is the undo of a Files task"),
 )}
 KINDS = tuple(k for k in TOOLS if k != "look")  # the actions act() runs
-FILE_READS = ("list", "stat", "search", "read_text")
+FILE_READS = ("list", "stat", "search", "read_text", "size")
 FILE_CHANGES = ("move", "rename", "copy_file", "make_folder", "trash", "write_text", "empty_trash")
 FILE_KINDS = FILE_READS + FILE_CHANGES
 
@@ -152,8 +155,19 @@ async def check(turn, action: Action, who: str):
     d = gate.decide(action.kind, action.args, tier=tier, tools=tools, scope=sc or scope_mod.Scope(), app=app,
                     label=action.label or str((action.control or {}).get("name") or ""),
                     entries=entries, screen_texts=_screen_texts(turn),
-                    user_asked=action.user_asked, source=action.source)
+                    user_asked=action.user_asked, source=action.source, grants=_grants_for(turn, who))
     return d, tier
+
+
+def _grants_for(turn, who: str) -> tuple:
+    """Phase 7.2 (h): the user's "Always allow" grants, for the Files profile
+    only, and not for a request that affects more files than a grant covers
+    (files_loop sets turn.grants_off)."""
+    if who != "files" or getattr(turn, "grants_off", False):
+        return ()
+    from . import grants
+
+    return tuple(grants.all_grants())
 
 
 class Inputs:
@@ -203,6 +217,8 @@ OFFER_ANSWERS = ("yes", "no", "dismiss")
 AWAY_ANSWERS = ("carry_on", "go_back", "dismiss")
 # Phase 7 (a): may Files work in this folder? Enter = Allow once; Esc, no answer or unclear = Don't allow.
 FOLDER_ANSWERS = ("allow_once", "always", "deny")
+# Phase 7.2 (h): a card that also offers "Always allow" (its button only: never voice or typed text).
+GRANT_ANSWERS = ("confirm", "cancel", "always_allow")
 
 
 class Confirms:
@@ -373,13 +389,14 @@ async def ask(turn, host, action: Action, decision, tier: str) -> Result:
     the source if any, Confirm and Cancel). Confirm runs the action once and
     records an Approval on the task; Cancel, Esc, Stop or CONFIRM_TIMEOUT_S
     with no answer run nothing, and nothing retries it."""
-    cid, fut = CONFIRMS.open()
+    always = _always_label(action, decision, tier)
+    cid, fut = CONFIRMS.open(GRANT_ANSWERS) if always else CONFIRMS.open()
     s = turn.tr.step(action.kind, action.args, f"asked:{decision.row}", tier=tier)
     s["gate"] = {"row": decision.row, "verdict": decision.verdict, "source": decision.source or None}
     answer = "timeout"
     try:
         turn.emit({"type": "confirm", "id": cid, "summary": decision.summary, "source": decision.source,
-                   "note": decision.note, "timeout_s": CONFIRM_TIMEOUT_S})
+                   "note": decision.note, "timeout_s": CONFIRM_TIMEOUT_S, **({"always": always} if always else {})})
         deadline = time.monotonic() + CONFIRM_TIMEOUT_S
         while not fut.done():
             if turn.cancel.is_set():
@@ -395,6 +412,9 @@ async def ask(turn, host, action: Action, decision, tier: str) -> Result:
         CONFIRMS.close(cid)
     s["gate"]["answer"] = answer
     turn.emit({"type": "confirm_end", "id": cid, "answer": answer})
+    if answer == "always_allow":
+        _grant_setting(turn, action)
+        answer = "confirm"
     if answer != "confirm":
         if answer != "stopped":
             turn.emit({"type": "notice", "message": "Okay, I didn't do that." if answer == "cancel"
@@ -404,6 +424,29 @@ async def ask(turn, host, action: Action, decision, tier: str) -> Result:
     res = await run(turn, host, action, tier)
     res.detail["confirmed"] = True
     return res
+
+
+def _always_label(action: Action, decision, tier: str) -> str:
+    """Phase 7.2 (h): a setting the user's words didn't name may be allowed
+    for good ("Always allow dark mode"); never anything traced or irreversible."""
+    if action.kind != "setting" or decision.row != "out_of_scope" or tier == IRREVERSIBLE:
+        return ""
+    from .platform import recipes
+
+    r = recipes.RECIPES.get(str(action.args.get("name") or ""))
+    return f"Always allow {r.label}" if r else ""
+
+
+def _grant_setting(turn, action: Action) -> None:
+    from . import grants
+    from .tasks import Approval
+
+    g = grants.add_setting(str(action.args.get("name") or ""))
+    s = turn.tr.step("grant", {}, "added")
+    s["grant"] = {"kind": g.kind}
+    rec = getattr(turn, "task", None)
+    if rec is not None:
+        rec.approve(Approval("grant", g.kind, "user"))
 
 
 def _approve(turn, action: Action, decision) -> None:
@@ -499,6 +542,8 @@ async def run(turn, host, action: Action, tier: str) -> Result:
             _keep_undo(turn, "set_value", {"x": a["x"], "y": a["y"], "value": old}, what, action)
     elif action.kind in FILE_KINDS:
         res = await _files(turn, action, tier)
+    elif action.kind == "setting":
+        res = await _setting(turn, action, tier)
     elif action.kind == "click":
         res = await _click(turn, host, action)
         s = turn.tr.step("click", {"x": action.args["x"], "y": action.args["y"]}, res.status, tier=tier,
@@ -518,6 +563,8 @@ def _file_counts(kind: str, out) -> dict:
         return {"count": out.get("total", 0), "kinds": dict(out.get("counts") or {}), "truncated": out.get("truncated")}
     if kind == "stat":
         return {"count": 1, "kinds": {out.get("kind", "other"): 1}}
+    if kind == "size":
+        return {"count": out.get("files", 0)}
     if kind == "read_text":
         return {"count": 1, "chars": len(out)}
     if kind == "empty_trash":
@@ -536,7 +583,8 @@ async def _files(turn, action: Action, tier: str) -> Result:
     a, kind = action.args, action.kind
     task_id = getattr(getattr(turn, "task", None), "id", "") or ""
     calls = {
-        "list": lambda: files_mod.list_dir(a["folder"], task_id),
+        "list": lambda: files_mod.list_dir(a["folder"], task_id, **{k: v for k, v in a.items() if k != "folder"}),
+        "size": lambda: files_mod.size(a["path"], task_id),
         "stat": lambda: files_mod.stat(a["path"], task_id),
         "search": lambda: files_mod.search(a["folder"], task_id, **{k: v for k, v in a.items() if k != "folder"}),
         "read_text": lambda: files_mod.read_text(a["path"], task_id),
@@ -569,6 +617,27 @@ async def _files(turn, action: Action, tier: str) -> Result:
     return Result("ok", {"data": out})
 
 
+async def _setting(turn, action: Action, tier: str) -> Result:
+    """One settings recipe: read the value, write the new one, keep the old
+    one for "undo that". The trace keeps the recipe's name only."""
+    from .platform import recipes
+
+    a = action.args
+    name = str(a.get("name") or "")
+    try:
+        out = await asyncio.to_thread(recipes.apply, name, str(a.get("value") or ""))
+    except recipes.RecipeError as e:
+        s = turn.tr.step("setting", {}, f"failed:{e.code}", tier=tier)
+        s["setting"] = name
+        return Result("failed", {"code": e.code, "message": e.message})
+    s = turn.tr.step("setting", {}, "unchanged" if out["unchanged"] else "ok", tier=tier)
+    s["setting"] = name
+    if not out["unchanged"]:
+        label = recipes.RECIPES[name].label
+        _keep_undo(turn, "setting", {"name": name, "value": out["old"]}, label, action)
+    return Result("ok", {"data": out})
+
+
 async def _secure(host, action: Action) -> bool:
     if (action.control or {}).get("password"):
         return True
@@ -586,6 +655,17 @@ async def _run_undo(turn, host, action: Action, tier: str) -> Result:
         ok = await asyncio.to_thread(host.set_clipboard, a.get("text", ""))
     elif action.kind == "set_value":
         ok = await asyncio.to_thread(host.set_value_at, a["x"], a["y"], a.get("value", ""))
+    elif action.kind == "setting":
+        from .platform import recipes
+
+        try:
+            await asyncio.to_thread(recipes.restore, a["name"], a["value"])
+            ok = True
+        except recipes.RecipeError:
+            ok = False
+        s = turn.tr.step("setting", {}, "undone" if ok else "failed", tier=tier)
+        s["undo"], s["setting"] = True, a["name"]
+        return Result("ok" if ok else "failed")
     elif action.kind == "files_undo":
         from .platform import files as files_mod
 
