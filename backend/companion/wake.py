@@ -159,8 +159,6 @@ class WakeListener:
 
     # -- capture: find bursts of speech -------------------------------------------
     def _run(self) -> None:
-        import sounddevice as sd
-
         blocks: "queue.Queue[np.ndarray]" = queue.Queue(maxsize=400)
 
         def callback(indata, _frames, _time, _status):
@@ -169,7 +167,14 @@ class WakeListener:
             except queue.Full:
                 pass
 
-        from ..voice import devices, pa
+        from ..voice import devices, fake_input, pa
+
+        test_file = fake_input.path()  # test-only: a file instead of the mic
+        self._fake = bool(test_file)
+        if test_file:
+            self._run_file(test_file, blocks, callback)
+            return
+        import sounddevice as sd
 
         failures = 0
         while not self._stop.is_set():
@@ -225,6 +230,22 @@ class WakeListener:
             if getattr(self, "_reopen", False):
                 devices.refresh()  # see the newly connected/disconnected device
 
+    def _run_file(self, file: str, blocks: "queue.Queue[np.ndarray]", callback) -> None:
+        """Test-only (voice/fake_input.py): listen to a file, no microphone."""
+        from ..voice import fake_input, pa
+
+        stream = pa.open_stream(lambda: fake_input.FileStream(file, callback, BLOCK))
+        self.device = "test audio file"
+        self.error = None
+        self.note = ""
+        self.running = True
+        try:
+            while not self._stop.is_set():
+                self._detect(blocks)
+        finally:
+            self.running = False
+            pa.close_stream(stream)
+
     def _detect(self, blocks: "queue.Queue[np.ndarray]") -> None:
         pre: collections.deque = collections.deque(maxlen=PRE_ROLL_BLOCKS)
         burst: list[np.ndarray] = []
@@ -237,7 +258,7 @@ class WakeListener:
 
         checked = time.monotonic()
         while not self._stop.is_set():
-            if time.monotonic() - checked > 12:
+            if time.monotonic() - checked > 12 and not getattr(self, "_fake", False):
                 checked = time.monotonic()
                 # Earphones connected or disconnected: pick the microphone again.
                 now_default = devices.default_input_name()
