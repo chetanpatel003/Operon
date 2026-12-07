@@ -132,6 +132,96 @@ result.
 5. Escalation.
 6. Harden Guide.
 7. Then Apps, Files, UI executor, and Buddy fully.
+8. Files becomes the terminal (section 11).
+
+## 11. Files is the terminal (phase 8)
+
+Anything a terminal command can do on the user's computer, Files does from
+plain English, on macOS (bash) and Windows (PowerShell), without ever
+running a shell.
+
+- **The model writes command lines**, plus `ask("question", [choices])`,
+  `note("…")` and `done`. Where no safe native command exists it writes an
+  `oculiz` pseudo-command (`oculiz pdf merge`, `oculiz image convert`,
+  `oculiz text replace`, `oculiz startup list|remove`, `oculiz default-app
+  EXT APP`, `oculiz setting …`).
+- **Code parses each line** into a typed command (`terminal/parse.py`,
+  per-dialect tables in `terminal/tiers.py`). Its verb sets its tier, from
+  the packs (`terminal/packs/p1_files.py` … `p4_storage.py`):
+  - Tier 1 reads run.
+  - Tier 2 changes run through the gate and the plan card, with undo.
+  - Tier 3 always asks first, on a card written by code.
+  - Tier 4 is never run. Refusals: `CANT_YET`, `NOT_INSIDE`, `NOT_DEV`.
+- **Loops:** two forms only (`for f in GLOB; do mv "$f" D; done` and
+  `… | ForEach-Object { Move-Item $_ D }`). The body is mv, cp, rename or
+  trash only, nothing nested, and each item counts against the 50-change
+  cap.
+- **Only the platform layer acts:**
+  - `platform/files.py`: changes, with a journal and Oculiz's trash.
+  - `platform/content.py`: text, pictures, PDFs, duplicates.
+  - `platform/opener.py`: open, reveal, web pages.
+  - `platform/apps.py`: open, quit, brew and winget, startup items, default
+    apps, downloads.
+  - `platform/system.py`: memory, processes, battery, disk, caches, the
+    system Trash.
+
+  Programs start only from `terminal/programs.py`'s allow list, with
+  argument lists built by code. No AppleScript, no `reg.exe`, no HKLM, no
+  sudo, no UAC (winget runs with `--scope user`).
+- **Every word the user reads about what happened comes from code**
+  (`terminal/facts.py`), filled from what the executor reported and only
+  after it worked. A model's `note()` is said only when every command in
+  that round worked.
+- **A turn** (`terminal/engine.py`) is at most 4 rounds, 60 s and 50
+  changes. It ends done, ask or confirm.
+  - Reads run and go back to the model as fenced data, after redaction
+    (`terminal/redact.py`: serial numbers, MAC addresses, the home path,
+    the account name, tokens).
+  - Pipe stages are applied by code (`terminal/filters.py`).
+  - Changes go through `files_loop.apply`: the plan card above 3, the F68
+    kind card, grants, each one through `act()` and the gate.
+  - A file's text goes to the model only when the user asked about what's
+    in it.
+- **One open per request:**
+  - A picker: up to 5 rows, newest first, "Showing 5 of 12", 2 minutes,
+    click only.
+  - Find-then-open by code.
+  - "Search Documents and Downloads too?" when nothing matches; never
+    wider by itself.
+- **Routing (F79, `terminal/words.py`, one file):**
+  - Do-requests go to Files: open, find, show, move, rename, zip, install,
+    quit, free up space, battery, memory, disk. This includes Hinglish
+    (kholo, khol do, dikhao, chalao, hatao, bana do, dhundo), typed
+    commands, and uploads (which are refused).
+  - Look keeps "on my screen" questions, Guide keeps "how do I", and Query
+    keeps knowledge questions.
+  - The fallback has a `files` label. Query and Look can write
+    `need_files("what")`, which re-routes the turn (router stage 2).
+  - "open this file" uses Finder's or Explorer's selection, else Look.
+  - F27's open-site shortcut is now Files' rules fast path, and Query lost
+    `open_url`.
+- **The rules fast path** (`terminal/rules.py`) answers clear requests with
+  no model call: a known site or a search on one, a folder by name, a file
+  by its name (typos forgiven), a kind of file in a folder.
+- **Scope:** the user's words name the kinds of change
+  (`scope.terminal_rules`, on top of phase 7's `scope.files_rules`). Every
+  gate row still applies.
+- **Undo and trash:**
+  - F80: each task's undo journal is also on disk
+    (`<data dir>/undo/<task>.json`, 30 days), so "undo that" works after a
+    restart.
+  - F81: Settings shows Oculiz's trash with Empty. A card asks about parts
+    more than 30 days old (Empty / Not now, then 7 days). Oculiz never
+    empties it by itself.
+- **Feeling safe:**
+  - What Oculiz did (`terminal/did.py`): local, 30 days, an Undo per line,
+    and never in any prompt.
+  - Stop halts before the next command and says what had happened.
+  - Settings → What Oculiz can do: one switch per pack, and only a click
+    there changes one.
+  - The Settings-only routes need the Settings window's key
+    (`security.settings_only`; the shell's `settings_key` command, which
+    only `capabilities/default.json` allows).
 
 ## Glossary
 

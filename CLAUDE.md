@@ -142,7 +142,7 @@ Every companion turn writes one JSON line to
 `<data dir>/logs/companion-trace.jsonl` (`backend/companion/trace.py`; in
 the macOS app the data dir is `~/Library/Application Support/com.oculiz.app`).
 It records: request id, `path` (today's branch: query, look, guide,
-guide_continue, guide_aside, skill, present, model_switch, bye, shortcut:open_site, shortcut:undo,
+guide_continue, guide_aside, skill, present, model_switch, bye, shortcut:undo,
 teach, ask, do_it, look_now, screen_action, files), `profile` (guide, query, look, files or none), `find_path` (Guide turns: how the
 step's target was found: fingerprint or name with no model call, or model;
 phase 6 b, `guide_find.py`), `router` (stage 1: the
@@ -362,6 +362,49 @@ calls (median), refused lines, credits and time to the plan card.
 Manual checks that need a real computer (settings recipes on and off with
 "undo that", Always allow and its toast): [docs/mac-manual-checks.md](docs/mac-manual-checks.md)
 and, for the Windows tester, [docs/windows-demo-tasks.md](docs/windows-demo-tasks.md).
+
+### Files is the terminal (phase 8)
+
+The Files profile now runs `backend/companion/terminal/engine.py`. The
+model writes command lines (bash on macOS, PowerShell on Windows) and
+`oculiz` pseudo-commands, plus `ask()`, `note()` and `done`. Code parses
+each line (`terminal/parse.py`, `tiers.py`), gives it a tier from its
+pack's verb (`terminal/packs/`), and runs it only through platform
+functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
+`system.py`). No shell, ever: programs start only from
+`terminal/programs.py`, with argument lists (`tests/terminal_guard.py`).
+
+- **Tiers.** 1 reads, 2 changes (with undo), 3 always asks on a card
+  written by code, 4 never runs.
+- **Words by code.** Every fact line and card comes from code
+  (`terminal/facts.py`), only after success (F78). A turn is at most 4
+  rounds, 60 s and 50 changes.
+- **Routing (F79, `terminal/words.py`).** Do-requests and Hinglish go to
+  Files; the fallback has a `files` label; Query and Look have
+  `need_files("what")`; Query has no `open_url`. "open youtube" is the
+  rules fast path (`terminal/rules.py`): no model call, trace rule
+  `words:open_site`.
+- **Undo and trash.** The undo journal is kept on disk
+  (`<data dir>/undo/`, F80). Settings shows Oculiz's trash, with a 30-day
+  card (F81).
+- **Settings-only routes.** What Oculiz did (`terminal/did.py`, local, 30
+  days) and the pack switches (`terminal/switches.py`) need the Settings
+  window's key: `security.settings_only` checks it, and the shell's
+  `settings_key` command (main window only) gives it out.
+- **Test switch.** `OCULIZ_TEST_CLOCK` (`backend/testclock.py`) works only
+  with the fake brain, never in a packaged build.
+- **Tests never act for real.** `tests/conftest.py` records every open,
+  quit, install and Launch Services call, and points Files' home
+  (`terminal.HOME`) at a temp folder (HOME itself stays: the keychain
+  needs it).
+- **Eval.** `tests/files_terminal_eval.py` runs 75 prompts
+  (`tests/files_eval/prompts.yaml`) in both dialects:
+  - `--mode replay`, in the suite via `tests/test_files_terminal_eval.py`;
+  - `--estimate`;
+  - `--mode live --max-credits N`: by hand only, and ask first.
+- **Smoke check.** `oculiz-backend --self-check files` runs a PDF merge,
+  a picture convert and a memory read. Manual checks:
+  [docs/files-terminal-manual-checks.md](docs/files-terminal-manual-checks.md).
 
 ### Guide eval (phase 6)
 
