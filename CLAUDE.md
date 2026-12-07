@@ -116,6 +116,10 @@ own-key code stays; `tests/conftest.py` turns it on for the suite and
   end (events, captions, traces), with no sound (`backend/voice/mute.py`;
   guarded the same way: `tests/test_mute_test_switch.py`).
 - Rust check only: `cd src-tauri && cargo check`.
+- Windows check by hand (Actions is off): `scripts/windows_check.ps1`
+  (Python 3.12, `.venv` from the lock, the suite, the Files replay in
+  PowerShell, the terminal eval offline, `cargo test` if Rust is there) writes
+  `windows-check-summary.txt`; see docs/files-terminal-manual-checks.md.
 - Worker: `cd worker && npm run dev` (wrangler dev) / `npm run deploy`.
 
 ## Companion

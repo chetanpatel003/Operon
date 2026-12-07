@@ -275,6 +275,9 @@ def install(keyring_token: dict | None = None) -> str:
         os.environ["USERPROFILE"] = S.temp_home
         if sys.platform == "win32":
             os.environ["HOMEDRIVE"], os.environ["HOMEPATH"] = os.path.splitdrive(S.temp_home)
+            # AppData too: only %TEMP% is allowed under the real profile (TEMP itself is left as it is).
+            os.environ["APPDATA"] = os.path.join(S.temp_home, "AppData", "Roaming")
+            os.environ["LOCALAPPDATA"] = os.path.join(S.temp_home, "AppData", "Local")
         sys.addaudithook(_hook)
         _installed = True
     _fence_keychain()

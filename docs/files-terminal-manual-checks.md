@@ -8,6 +8,32 @@ Each check lists what to type, what should appear, and what counts as a
 fail. Type into the companion's box (double-tap Ctrl), or say it. At the
 end, fill in the table.
 
+## Windows check script (before the manual checks, about 15 minutes)
+
+GitHub Actions is off, so the Windows tester runs the automated part by hand
+first. From the repo folder, in PowerShell:
+
+    powershell -ExecutionPolicy Bypass -File scripts\windows_check.ps1
+
+It needs Python 3.12 (it stops and says so if it's missing) and an internet
+connection for the first install. It:
+
+1. sets up `.venv` from `requirements.lock`;
+2. runs the full pytest suite;
+3. runs the Files replay in PowerShell and the Files terminal eval offline
+   (both dialects);
+4. runs `cargo test` in `src-tauri` if Rust is installed (otherwise the
+   summary says "Rust: skipped (not installed)").
+
+No sign-in, no credits, no model calls. The home guard is on here too:
+nothing reads your profile folder, opens a page or an app, speaks, or
+touches Credential Manager.
+
+**Send back one file:** `windows-check-summary.txt` in the repo folder. It
+has the counts and every failure by test name. The last line says either
+"RESULT: everything passed" or how many parts failed. The full logs stay in
+the temp folder named on the line before it, in case they're asked for.
+
 ## Setup (5 minutes)
 
 1. Build or install the app from `companion/p8-files-terminal` and start it.
