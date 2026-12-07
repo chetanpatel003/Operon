@@ -16,6 +16,7 @@
     "allow-show-main-window",
     "allow-hide-main-window",
     "allow-set-autostart",
+    "allow-autostart-status",
     "allow-set-titlebar",
     "global-shortcut:allow-register",
     "global-shortcut:allow-unregister",

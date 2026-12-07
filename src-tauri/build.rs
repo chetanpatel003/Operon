@@ -29,6 +29,7 @@ fn main() {
             "paste_text",
             "companion_ready",
             "set_autostart",
+            "autostart_status",
             "companion_capture_hidden",
             "companion_set_active",
             "companion_click",

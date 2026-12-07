@@ -55,3 +55,7 @@ jobs:
         run: |
           cargo test --locked nav_guard
           cargo test --locked capabilities_check
+
+      - name: Start at login decision tests (F28)
+        working-directory: src-tauri
+        run: cargo test --locked autostart

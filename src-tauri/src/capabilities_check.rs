@@ -84,6 +84,25 @@ mod tests {
         }
     }
 
+    /// F28: the login-item commands belong to the main window's page only
+    /// (Settings lives there); the overlay, quick panel, companion overlays and
+    /// any saved page get neither.
+    #[test]
+    fn only_the_main_page_has_the_login_item_commands() {
+        for (name, windows, urls, perms) in caps() {
+            for p in ["allow-set-autostart", "allow-autostart-status"] {
+                let has = perms.iter().any(|q| q == p);
+                if name == "default" {
+                    assert!(has, "main lacks {p}");
+                    assert_eq!(windows, vec!["main".to_string()]);
+                    assert!(!matches(&urls, "http://127.0.0.1:7842/api/library/abc123/file?ticket=x"));
+                } else {
+                    assert!(!has, "{name} ({windows:?}) has {p}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn each_capability_matches_its_own_page_only() {
         let pages = [
