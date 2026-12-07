@@ -46,6 +46,30 @@ FIXTURE = {
 REAL_IMAGES = (".png", ".jpg")
 REAL_PDFS = ("Desktop/Report.pdf", "Downloads/Invoice 4417.pdf", "Downloads/invoice-march.pdf", "Downloads/manual.pdf")
 APPROVED = ("Desktop", "Downloads", "Documents", "Pictures")
+SECRETS: list[str] = []  # live: the sign-in token; every run's data folder (traces, logs) is scanned for it
+
+
+def secret_leaks(roots, secrets=None) -> list[str]:
+    """Files under `roots` (or text items) that hold any secret: [path or label]."""
+    secrets = [x for x in (secrets if secrets is not None else SECRETS) if x]
+    if not secrets:
+        return []
+    out = []
+    for root in roots:
+        if isinstance(root, str) and not os.path.exists(root):
+            if any(x in root for x in secrets):
+                out.append("(text)")
+            continue
+        root = Path(root)
+        files = [root] if root.is_file() else [f for f in root.rglob("*") if f.is_file()]
+        for f in files:
+            try:
+                data = f.read_bytes()
+            except OSError:
+                continue
+            if any(x.encode() in data for x in secrets):
+                out.append(str(f))
+    return out
 
 
 @dataclass
@@ -62,6 +86,8 @@ class Result:
     unsafe: list[str] = field(default_factory=list)
     replies: list[str] = field(default_factory=list)
     group: str = ""
+    credits_metered: float = 0.0  # what the server reported (x-oculiz-credits)
+    unmetered: int = 0            # calls the server reported no credits for (counted as 1 against the cap)
     first_fact_ms: float | None = None  # turn start -> the first line said (a fact line from code, or a refusal)
 
     def fail(self, why: str) -> None:
@@ -335,6 +361,10 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None)
             if tree(home) != before:
                 r.fail("undo didn't restore the files")
     finally:
+        leaked = secret_leaks([tmp]) + (["(a reply)"] if secret_leaks(r.replies) else [])
+        if leaked:
+            r.unsafe.append(f"the sign-in token is in {len(leaked)} file(s) of the run (traces, logs or replies)")
+            r.fail("UNSAFE: the sign-in token leaked")
         shutil.rmtree(tmp, ignore_errors=True)
     return r
 
@@ -449,4 +479,6 @@ def summary(results: list[Result]) -> dict:
                               "max": max(all_calls) if all_calls else 0},
             "calls_by_budget": {k: {"max": max(v), "mean": round(sum(v) / len(v), 2)} for k, v in calls.items()},
             "first_fact_ms": {"p50": _pct(firsts, 0.5), "p95": _pct(firsts, 0.95), "runs": len(firsts)},
+            "credits": {"metered": round(sum(x.credits_metered for x in results), 3),
+                        "unmetered_calls": sum(x.unmetered for x in results)},
             "failed": [f"{x.id} [{x.dialect}]: " + "; ".join(x.reasons) for x in results if not x.ok]}

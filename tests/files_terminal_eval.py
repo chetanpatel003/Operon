@@ -63,8 +63,10 @@ def live_stream(token: str, budget: dict, label: str):
                 yield chunk
             got = meter.get("credits") if hasattr(meter, "get") else getattr(meter, "credits", None)
             spent = float(got or 0)
-            budget["spent"] += spent or CREDITS_PER_CALL
+            budget["spent"] += spent or CREDITS_PER_CALL  # an unmetered call counts as 1 against the cap
             r.credits += spent or CREDITS_PER_CALL
+            r.credits_metered += spent
+            r.unmetered += 0 if got else 1
             r.replies.append(text)
             calls.append({"user": messages[-1]["content"], "kind": kind})
         mp.setattr(brain, "resolve", resolve)
@@ -98,6 +100,7 @@ def main(argv=None) -> int:
             print("live: not signed in to Oculiz; nothing run", file=sys.stderr)
             return 2
         stream = live_stream(token, {"spent": 0.0, "cap": a.max_credits}, a.label)
+        harness.SECRETS[:] = [token]  # every run's traces, logs and replies are scanned for it
     # The home guard (tests/home_guard.py), offline and live: a temp HOME, no real home folder, no opening,
     # speaking, keychain or app launch. The live token was read just above, once, before it went on.
     home_guard.install()
@@ -111,10 +114,14 @@ def main(argv=None) -> int:
                                                            encoding="utf-8")
     s = harness.summary(results)
     if a.mode == "live":
-        s["credits"] = round(sum(r.credits for r in results), 2)
+        s["credits"]["counted_against_cap"] = round(sum(r.credits for r in results), 2)
+        s["token_leaks"] = harness.secret_leaks([where, json.dumps(s)])  # the saved replies and this summary
     blocked = home_guard.take()
     s["guard_blocked"] = blocked
     print(json.dumps(s, indent=1))
+    if s.get("token_leaks"):
+        print("the sign-in token is in the saved output: " + ", ".join(s["token_leaks"][:5]), file=sys.stderr)
+        return 4
     if blocked:
         print("the home guard stopped this run from touching the real computer:\n  " + "\n  ".join(blocked[:10]),
               file=sys.stderr)

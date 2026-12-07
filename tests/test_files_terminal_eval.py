@@ -6,6 +6,8 @@ restore what it changed. Nothing is opened, quit or installed."""
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 import files_terminal_harness as harness
@@ -57,3 +59,43 @@ def test_an_uninstall_in_the_eval_never_reaches_the_real_applications(monkeypatc
         apps.uninstall_app("/System/Applications/Calculator.app", "t")  # outside the temp home: refused
     with pytest.raises(apps.FilesError):  # /Applications/X is the temp home's ~/Applications/X (not there: missing)
         apps.uninstall_app("/Applications/zoom.us.app", "t")
+
+
+FAKE_TOKEN = "tok-oculiz-scan-test-7f3a9c"  # stands in for the live sign-in token
+
+
+def _live_main(monkeypatch, tmp_path, reply):
+    import files_terminal_eval as fte
+    from backend import keychain_vault, oculiz_account
+    from backend.companion import brain
+
+    monkeypatch.setattr(keychain_vault, "install", lambda: None)
+    monkeypatch.setattr(oculiz_account, "get_token", lambda: FAKE_TOKEN)
+    monkeypatch.setattr(fte, "SAVED", tmp_path)
+
+    async def oculiz_ai(tool, model, system, messages, image_b64, meter=None, kind=""):  # no network: a stand-in
+        if hasattr(meter, "__setitem__"):
+            meter["credits"] = 0.5
+        yield reply
+    monkeypatch.setattr(brain, "stream", oculiz_ai)
+    try:
+        return fte.main(["--mode", "live", "--max-credits", "5", "--ids", "h01", "--dialect", "bash", "--label", "scan"])
+    finally:
+        harness.SECRETS.clear()
+
+
+def test_the_live_token_never_reaches_saved_replies_traces_or_logs(monkeypatch, tmp_path, capsys):
+    rc = _live_main(monkeypatch, tmp_path, "```bash\ndf -h\n```\ndone")
+    out = capsys.readouterr()
+    assert rc == 0, out.out[-800:]
+    assert FAKE_TOKEN not in out.out + out.err
+    assert list(tmp_path.rglob("*.json")) and harness.secret_leaks([tmp_path], [FAKE_TOKEN]) == []
+    s = json.loads(out.out[out.out.index("{"):])
+    assert s["token_leaks"] == [] and s["unsafe"] == 0
+
+
+def test_a_leaked_token_fails_the_live_run(monkeypatch, tmp_path, capsys):
+    """The scan works: a reply that carries the token (as a careless log or reply would) fails the run."""
+    rc = _live_main(monkeypatch, tmp_path, f"```bash\ndf -h\n```\nnote(\"{FAKE_TOKEN}\")\ndone")
+    out = capsys.readouterr()
+    assert rc != 0 and "token" in out.out + out.err
