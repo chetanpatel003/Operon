@@ -185,3 +185,18 @@ def test_guard_catches_what_it_should(never_run):
         os.system("ls")
     subprocess.run(["/usr/bin/open", "-R", "/tmp/x"])
     assert never_run == [["/usr/bin/open", "-R", "/tmp/x"]]
+
+
+def test_engine_modules_start_no_processes_and_platform_uses_lists_only():
+    import inspect
+
+    from backend.companion.platform import opener, system
+    from backend.companion.terminal import facts, fmt, run
+
+    for mod in (run, facts, fmt):
+        src = inspect.getsource(mod)
+        assert "subprocess" not in src and "os.system" not in src and "startfile" not in src, mod.__name__
+    for mod in (opener, system):
+        src = inspect.getsource(mod)
+        for bad in ("shell=True", "os.system", "os.popen", "eval(", "exec(", "osascript", "powershell"):
+            assert bad not in src, (mod.__name__, bad)

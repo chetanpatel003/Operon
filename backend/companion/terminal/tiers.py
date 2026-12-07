@@ -1055,6 +1055,8 @@ def system_folder(p: str, ctx: Ctx) -> bool:
     low = _norm(p, ctx).lower()
     if ctx.win or re.match(r"^[a-z]:\\", low):
         return any(low == s or low.startswith(s + "\\") for s in _WIN_SYSTEM)
+    if low.startswith(("/private/var/folders/", "/var/folders/", "/private/tmp/", "/tmp/")):
+        return False  # the user's own temporary folders (approval still decides, when something runs)
     return any(low == s or low.startswith(s + "/") for s in _MAC_SYSTEM)
 
 

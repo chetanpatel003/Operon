@@ -81,6 +81,5 @@ def never_run(monkeypatch):
 
     monkeypatch.setattr(asyncio, "create_subprocess_shell", shell)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", exec_)
-    if hasattr(os, "startfile"):
-        monkeypatch.setattr(os, "startfile", lambda p, *a, **kw: calls.append(["startfile", os.fspath(p)]))
+    monkeypatch.setattr(os, "startfile", lambda p, *a, **kw: calls.append(["startfile", os.fspath(p)]), raising=False)
     yield calls

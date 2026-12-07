@@ -93,8 +93,13 @@ def sig(path: str | os.PathLike) -> list[int] | None:
 
 
 # -- checks ------------------------------------------------------------------------------------
-def _guard(path: str | os.PathLike, task_id: str) -> Path:
-    """The path, checked right now; FilesError when Files may not touch it."""
+def _guard(path: str | os.PathLike, task_id: str, anywhere: bool = False) -> Path:
+    """The path, checked right now; FilesError when Files may not touch it.
+    `anywhere` (phase 8 reads): any folder but the never-touch list."""
+    if anywhere:
+        if folders.never(path):
+            raise FilesError("refused", "That's somewhere Oculiz never touches.")
+        return Path(folders._lexical(path))
     v = folders.check(path, task_id)
     if v.ok:
         return Path(folders._lexical(path))
@@ -137,12 +142,12 @@ def _entry(p: os.DirEntry | Path) -> dict:
 
 # -- read only ---------------------------------------------------------------------------------
 def list_dir(folder: str, task_id: str, sort: str = "", reverse: bool = False, limit: int | None = None,
-             hidden: bool = True) -> dict:
+             hidden: bool = True, anywhere: bool = False) -> dict:
     """Up to LIST_MAX entries (folders first, then by name), and counts by kind
     of all. Phase 7.2: `sort` by "size" or "modified" (biggest / newest first;
     `reverse` flips it), `limit` keeps the first N, `hidden` False leaves out
     names starting with a dot (ls without -a)."""
-    f = _guard(folder, task_id)
+    f = _guard(folder, task_id, anywhere=anywhere)
     try:
         items = list(os.scandir(f))
     except OSError as e:
@@ -169,8 +174,8 @@ def list_dir(folder: str, task_id: str, sort: str = "", reverse: bool = False, l
             "truncated": len(rows) > cap}
 
 
-def stat(path: str, task_id: str) -> dict:
-    p = _guard(path, task_id)
+def stat(path: str, task_id: str, anywhere: bool = False) -> dict:
+    p = _guard(path, task_id, anywhere=anywhere)
     try:
         return _entry(p)
     except OSError as e:
@@ -185,11 +190,11 @@ def match_name(name: str, pattern: str) -> bool:
     return fnmatch.fnmatchcase(name.lower(), pattern.lower())
 
 
-def glob(folder: str, pattern: str, task_id: str) -> list[str]:
+def glob(folder: str, pattern: str, task_id: str, anywhere: bool = False) -> list[str]:
     """The paths in `folder` (one level) whose names match `pattern`, sorted;
     the never-touch list left out. Phase 7.2: how a script's * becomes names,
     against the real folder, never a shell."""
-    f = _guard(folder, task_id)
+    f = _guard(folder, task_id, anywhere=anywhere)
     try:
         names = sorted(e.name for e in os.scandir(f))
     except OSError as e:
@@ -197,9 +202,9 @@ def glob(folder: str, pattern: str, task_id: str) -> list[str]:
     return [str(f / n) for n in names if match_name(n, pattern) and not folders.never(str(f / n))]
 
 
-def is_folder(path: str, task_id: str) -> bool:
+def is_folder(path: str, task_id: str, anywhere: bool = False) -> bool:
     """Whether path is a folder (not a link to one); False if it isn't there."""
-    p = _guard(path, task_id)
+    p = _guard(path, task_id, anywhere=anywhere)
     return os.path.isdir(p) and not os.path.islink(p)
 
 
@@ -223,13 +228,13 @@ SORT_MAX = 50_000  # a sorted search (10 biggest files) sorts at most this many 
 def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_days: float | None = None,
            older_days: float | None = None, min_size: int | None = None, max_size: int | None = None,
            recursive: bool = True, type: str = "f", max_depth: int | None = None, sort: str = "",
-           reverse: bool = False, limit: int | None = None) -> dict:
+           reverse: bool = False, limit: int | None = None, anywhere: bool = False) -> dict:
     """Files under folder that match every filter given: a name glob
     ("*invoice*"), a kind, modified within/before N days, a size range.
     Phase 7.2: `type` "d" matches folders instead of files ("" both),
     `max_depth` limits how deep (1: this folder only), `sort`/`limit` as
     list_dir."""
-    f = _guard(folder, task_id)
+    f = _guard(folder, task_id, anywhere=anywhere)
     now = time.time()
     rows, counts, total = [], {}, 0
     try:
@@ -291,10 +296,10 @@ def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_d
     return {"folder": str(f), "entries": rows, "total": total, "counts": counts, "truncated": total > len(rows)}
 
 
-def size(path: str, task_id: str) -> dict:
+def size(path: str, task_id: str, anywhere: bool = False) -> dict:
     """A file's or a folder's total size (du -s): bytes and files counted,
     never following links, skipping the never-touch list."""
-    p = _guard(path, task_id)
+    p = _guard(path, task_id, anywhere=anywhere)
     if not os.path.isdir(p) or os.path.islink(p):
         try:
             st = os.lstat(p)
@@ -319,9 +324,9 @@ def size(path: str, task_id: str) -> dict:
     return {"path": str(p), "bytes": total, "files": files}
 
 
-def read_text(path: str, task_id: str, cap: int = READ_MAX) -> str:
+def read_text(path: str, task_id: str, cap: int = READ_MAX, anywhere: bool = False) -> str:
     """The file's text, at most `cap` characters; never through a symlink."""
-    p = _guard(path, task_id)
+    p = _guard(path, task_id, anywhere=anywhere)
     try:
         fd = os.open(p, os.O_RDONLY | _NOFOLLOW)
         with os.fdopen(fd, "rb") as fh:
@@ -446,6 +451,99 @@ def trash(path: str, task_id: str) -> dict:
     return {"op": "trash", "from": str(s), "to": str(d), "after": sig(d)}
 
 
+def touch(path: str, task_id: str) -> dict:
+    """A new empty file (touch on an existing file changes nothing: no record)."""
+    p = _guard(path, task_id)
+    if os.path.lexists(p):
+        return {"op": "none", "path": str(p), "existed": True}
+    try:
+        made = _make_parents(p, task_id)
+        _guard(p, task_id)
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o644)
+        os.close(fd)
+    except OSError as e:
+        raise _os(e, p) from e
+    return {"op": "create", "to": str(p), "made": made, "after": sig(p)}
+
+
+ZIP_MAX_FILES = 10_000
+UNZIP_MAX_BYTES = 4_000_000_000
+
+
+def zip_paths(srcs: list[str], out: str, task_id: str) -> dict:
+    """A new zip of the files and folders given (never overwrites: a taken name gets " (2)").
+    Reads come from anywhere Files may read; the zip goes where Files may change."""
+    import zipfile
+
+    o = free_name(_guard(out, task_id))
+    items: list[tuple[Path, str]] = []
+    for src in srcs:
+        s = _guard(src, task_id, anywhere=True)
+        if not os.path.lexists(s):
+            raise FilesError("missing", "That file isn't there any more.")
+        if os.path.isdir(s) and not os.path.islink(s):
+            for dirpath, dirnames, filenames in os.walk(s, followlinks=False):
+                dirnames[:] = [d for d in dirnames if not folders.never(os.path.join(dirpath, d))]
+                for n in filenames:
+                    q = Path(dirpath) / n
+                    if folders.never(q) or os.path.islink(q):
+                        continue
+                    items.append((q, str(Path(s.name) / q.relative_to(s))))
+        elif not os.path.islink(s):
+            items.append((s, s.name))
+        if len(items) > ZIP_MAX_FILES:
+            raise FilesError("failed", f"That's more than {ZIP_MAX_FILES:,} files to zip.")
+    try:
+        made = _make_parents(o, task_id)
+        _guard(o, task_id)
+        with zipfile.ZipFile(o, "x", zipfile.ZIP_DEFLATED) as z:
+            for q, arc in items:
+                z.write(q, arc)
+    except OSError as e:
+        raise _os(e, o) from e
+    return {"op": "create", "to": str(o), "made": made, "after": sig(o), "count": len(items)}
+
+
+def unzip(path: str, dest: str | None, task_id: str) -> dict:
+    """Unzip into a new folder named after the archive, inside dest (or the archive's folder). Entries that would
+    land outside it (.., absolute paths, links) are refused; nothing is overwritten."""
+    import zipfile
+
+    z = _guard(path, task_id, anywhere=True)
+    parent = Path(folders._lexical(dest)) if dest else z.parent
+    target = free_name(_guard(parent / z.stem, task_id))
+    try:
+        with zipfile.ZipFile(z) as zf:
+            infos = zf.infolist()
+            if sum(i.file_size for i in infos) > UNZIP_MAX_BYTES:
+                raise FilesError("failed", "That archive unpacks to more than 4 GB, so I left it.")
+            for i in infos:
+                name = i.filename.replace("\\", "/")
+                if name.startswith("/") or ".." in Path(name).parts or (i.external_attr >> 16) & 0o170000 == 0o120000:
+                    raise FilesError("refused", "That archive has a file that would land outside its folder, so I "
+                                                "left it.")
+            made = _make_parents(target / "x", task_id)
+            _guard(target, task_id)
+            count = 0
+            for i in infos:
+                out = target / i.filename
+                if folders.never(out):
+                    continue
+                if i.is_dir():
+                    out.mkdir(parents=True, exist_ok=True)
+                    continue
+                out.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(i) as src, open(out, "xb") as dst:
+                    shutil.copyfileobj(src, dst)
+                count += 1
+    except zipfile.BadZipFile as e:
+        raise FilesError("failed", "That isn't a zip file I can open.") from e
+    except OSError as e:
+        raise _os(e, target) from e
+    made = [m for m in made if m != str(target)]
+    return {"op": "create", "to": str(target), "made": made, "after": sig(target), "count": count}
+
+
 def needs_backup_skip(path: str) -> bool:
     """A write_text that would overwrite a file too big to keep a copy of
     (irreversible: it always asks)."""
@@ -546,7 +644,7 @@ def undo(journal: list[dict], task_id: str) -> dict:
                 if src is None or sig(src) != j.get("after") or not _put_back(src, j["from"], task_id):
                     skipped += 1
                     continue
-            elif op == "copy":
+            elif op in ("copy", "create"):  # create (phase 8): a new file or folder Oculiz made (touch, zip, unzip…)
                 p = _guard(j["to"], task_id)
                 if sig(p) != j.get("after"):
                     skipped += 1

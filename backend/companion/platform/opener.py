@@ -1,0 +1,76 @@
+"""Phase 8: opening things for Files (the only module that does). A document,
+picture, video or folder opens in its own app; reveal shows it selected in
+Finder or File Explorer; a web page opens in the default browser.
+
+Each call starts one fixed program with an argument list built here
+(terminal/programs.py), never a shell: /usr/bin/open on macOS; on Windows
+os.startfile (the file's own app) and explorer.exe for /select. The path is
+checked against the never-touch list right before.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+from .. import folders
+from .files import FilesError
+
+TIMEOUT_S = 10
+
+
+def os_kind(os_name: str | None = None) -> str:
+    n = (os_name or sys.platform).lower()
+    return "win" if n.startswith("win") else "mac"
+
+
+def _check(path: str) -> str:
+    if folders.never(path):
+        raise FilesError("refused", "That's somewhere Oculiz never touches.")
+    if not os.path.lexists(path):
+        raise FilesError("missing", "That isn't there.")
+    return path
+
+
+def _run(argv: list[str]) -> None:
+    r = subprocess.run(argv, capture_output=True, timeout=TIMEOUT_S, check=False)
+    if r.returncode != 0:
+        raise FilesError("failed", "That didn't open.")
+
+
+def open_path(path: str, os_name: str | None = None, app: str | None = None) -> dict:
+    p = _check(path)
+    if os_kind(os_name) == "mac":
+        _run(["/usr/bin/open", *(["-a", app] if app else []), "--", p])
+    elif app:
+        raise FilesError("failed", "Opening in a named app isn't something I do on Windows yet.")
+    else:
+        os.startfile(p)  # noqa: S606 - the user's own file, opened with its app on their request
+    return {"path": p, "folder": os.path.isdir(p)}
+
+
+def reveal(path: str, os_name: str | None = None) -> dict:
+    p = _check(path)
+    if os_kind(os_name) == "mac":
+        _run(["/usr/bin/open", "-R", "--", p])
+    else:
+        subprocess.run(["explorer.exe", "/select," + p], capture_output=True, timeout=TIMEOUT_S, check=False)
+    return {"path": p}
+
+
+def open_url(url: str, os_name: str | None = None, app: str | None = None) -> dict:
+    from urllib.parse import urlparse
+
+    u = urlparse(url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise FilesError("refused", "I open web pages only (http and https).")
+    if os_kind(os_name) == "mac":
+        _run(["/usr/bin/open", *(["-a", app] if app else []), url])
+    else:
+        os.startfile(url)  # noqa: S606 - opens the default browser
+    return {"url": url, "host": u.hostname}
+
+
+def file_manager(os_name: str | None = None) -> str:
+    return "Finder" if os_kind(os_name) == "mac" else "File Explorer"

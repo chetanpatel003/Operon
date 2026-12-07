@@ -53,7 +53,7 @@ def test_command_soup(never_run, lines):
 
 
 @SETTINGS
-@given(LINES)
+@given(LINES.filter(lambda r: len(("sudo " + r).splitlines()) == 1))
 def test_sudo_first_is_always_never(never_run, rest):
     rnd = parse(f"```bash\nsudo {rest}\n```", home=H, win=False, log=False)
     assert rnd.commands and rnd.runnable == []

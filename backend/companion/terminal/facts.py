@@ -1,0 +1,216 @@
+"""What Oculiz says, written by code (F78): a fact line for each command that
+worked, filled from what its steps reported; the confirm card's words,
+filled from the parsed command and its expanded steps; and Show details (the
+real command lines). The model's words never reach a fact line or a card;
+its note() shows only when every command in the round worked (gate_notes).
+"""
+
+from __future__ import annotations
+
+import string
+
+from . import fmt
+from .command import Command, Round
+from .pack import verb
+from .run import Outcome, RunCtx
+
+GENERIC = "Done."
+
+
+def _fill(template: str, fields: dict) -> str:
+    """The template with its fields; "" when a field is missing (the caller falls back)."""
+    names = {f for _, f, _, _ in string.Formatter().parse(template) if f}
+    if not names <= fields.keys():
+        return ""
+    return template.format(**{k: fields[k] for k in names})
+
+
+def _paths_of(o: Outcome, key: str) -> list[str]:
+    return [s.args[key] for s in o.steps if key in s.args]
+
+
+def _summary(out: dict, folder: str, rc: RunCtx) -> str:
+    from ..platform.files import summary_line
+
+    total = out.get("total", 0)
+    if not total:
+        return f"{fmt.where(folder, rc.home)} is empty." if out.get("folder") else "Nothing found."
+    w = fmt.where(folder, rc.home)
+    return f"{w[0].upper() + w[1:]}: {summary_line(out.get('counts') or {})}."
+
+
+def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
+    """(form, fields) for a command that worked: from its steps and what they reported."""
+    c, v, outs = o.cmd, o.cmd.verb, o.outs
+    first = outs[0] if outs else {}
+    s0 = o.steps[0].args if o.steps else {}
+    f: dict = {"file_manager": "Finder" if rc.os_name == "mac" else "File Explorer"}
+    if v == "list":
+        if o.steps and o.steps[0].op == "stat_many":
+            return "", {"summary": f"{fmt.plural(first.get('total', 0), 'file')} match."}
+        return "", {"summary": _summary(first, s0.get("folder", ""), rc)}
+    if v == "find":
+        if not o.steps:
+            return "", {"summary": "Nothing matched, so nothing was deleted."}
+        if o.steps[0].op == "trash":
+            return "", {"summary": f"Moved {fmt.things(_paths_of(o, 'path'))} to Oculiz's trash."}
+        from ..platform.files import summary_line
+
+        where = fmt.where(s0.get("folder", ""), rc.home)
+        if not first.get("total"):
+            what = (c.args.get("name") or "files").strip("*") or "files"
+            return "none", {"what": what if what != "files" else "matching files", "where": where}
+        return "", {"summary": f"Found {summary_line(first.get('counts') or {})} in {where}."}
+    if v == "size":
+        total = sum(x.get("bytes", 0) for x in outs)
+        return "", {"name": fmt.things(_paths_of(o, "path")), "size": fmt.size(total)}
+    if v == "info":
+        e = (first.get("entries") or [{}])[0]
+        return "", {"name": e.get("name", ""), "kind": fmt.a_kind(e.get("kind", "")).split(" ", 1)[-1],
+                    "size": fmt.size(e.get("size")), "when": fmt.when(e.get("mtime"))}
+    if v in ("open", "open_risky"):
+        f["name"] = fmt.name(s0.get("path", ""))
+        return ("folder" if first.get("folder") else ""), f
+    if v == "reveal":
+        f["name"] = fmt.name(s0.get("path", ""))
+        return "", f
+    if v == "open_url":
+        return "", {"title": first.get("host") or "the page"}
+    if v in ("make_folder", "touch"):
+        p = s0.get("path", "")
+        return "", {"name": fmt.name(p), "where": fmt.where(fmt._pm(p).dirname(p), rc.home)}
+    if v in ("move", "copy"):
+        srcs = _paths_of(o, "src")
+        if o.steps and all(s.op == "rename" for s in o.steps) and len(o.steps) == 1:
+            return "", {"old": fmt.name(s0["src"]), "new": s0["new_name"]}
+        dst = next((s.args["dst"] for s in o.steps if "dst" in s.args), "")
+        return "", {"things": fmt.things(srcs), "where": fmt.where(dst, rc.home)}
+    if v == "rename":
+        if len(o.steps) == 1:
+            return "", {"old": fmt.name(s0["src"]), "new": s0["new_name"]}
+        return "", {"old": fmt.things(_paths_of(o, "src")), "new": f"names starting “{c.args.get('prefix', '')}”"}
+    if v in ("trash", "dev_junk", "caches_clear"):
+        paths = _paths_of(o, "path")
+        size = sum(_bytes(x) for x in outs)
+        return "", {"things": fmt.things(paths), "size": fmt.size(size)}
+    if v == "zip":
+        return "", {"name": fmt.name(first.get("to", s0.get("out", ""))),
+                    "where": fmt.where(fmt._pm(s0.get("out", "")).dirname(s0.get("out", "")), rc.home),
+                    "things": fmt.plural(first.get("count", 0), "file")}
+    if v == "unzip":
+        to = first.get("to", "")
+        return "", {"name": fmt.name(s0.get("path", "")), "where": fmt.where(to, rc.home),
+                    "things": fmt.plural(first.get("count", 0), "file")}
+    if v == "empty_oculiz_trash":
+        return "", {"size": fmt.size(first.get("bytes"))}
+    if v == "memory":
+        return "", {"summary": f"{fmt.size(first['used'])} of {fmt.size(first['total'])} memory in use "
+                               f"({first['percent']:.0f}%); {fmt.size(first['available'])} free."}
+    if v == "processes":
+        rows = first.get("rows") or []
+        top = ", ".join(f"{r['name']} ({fmt.size(r['memory'])})" for r in rows[:3])
+        return "", {"summary": f"Using the most memory: {top}." if top else "Nothing's running that I can see."}
+    if v == "system_info":
+        return "", {"summary": f"{first['os']}, {first['cpus']} cores, {fmt.size(first['memory'])} memory."}
+    if v == "battery":
+        if not first:
+            return "none", {}
+        return "", {"percent": first["percent"], "state": "charging" if first["plugged"] else "on battery"}
+    if v == "disk_free":
+        return "", {"summary": f"{fmt.size(first['free'])} free of {fmt.size(first['total'])}."}
+    return "", {}
+
+
+def _bytes(out) -> int:
+    if not isinstance(out, dict):
+        return 0
+    a = out.get("after")
+    return a[0] if isinstance(a, list) and a else 0
+
+
+def fact(o: Outcome, rc: RunCtx) -> str:
+    """The line for a command that worked; "" for one that didn't (no fact line without success)."""
+    if not o.ok or o.cmd.verb == "cd":
+        return ""
+    if not o.steps and o.notes:
+        return o.notes[0]
+    v = verb(o.cmd.verb)
+    if v is not None and o.cmd.verb == "move" and len(o.steps) == 1 and o.steps[0].op == "rename":
+        v = verb("rename")  # mv a.txt b.txt in one folder: a rename, said as one
+    if v is None:
+        return ""
+    form, fields = fields_for(o, rc)
+    tpl = v.fact.get(form) or v.fact.get("", "")
+    return _fill(tpl, fields) or GENERIC
+
+
+def card(o: Outcome, rc: RunCtx) -> str:
+    """The confirm card's line for an ask-first command (or a plan line for a change), from code only."""
+    c, v = o.cmd, verb(o.cmd.verb)
+    if v is None or not v.card:
+        return ""
+    s0 = o.steps[0].args if o.steps else {}
+    f: dict = dict(c.args)
+    f = {k: val for k, val in f.items() if isinstance(val, (str, int, float))}
+    paths = [s.args.get("path") or s.args.get("src") for s in o.steps if s.args.get("path") or s.args.get("src")]
+    f.setdefault("things", fmt.things(paths) if paths else "")
+    if paths:
+        f.setdefault("name", fmt.name(paths[0]))
+    if c.verb in ("open_risky",):
+        f["name"] = fmt.name(s0.get("path", ""))
+    if "dst" in s0:
+        f["where"] = fmt.where(s0["dst"], rc.home)
+    elif paths and "where" not in f:
+        f["where"] = fmt.where(fmt._pm(paths[0]).dirname(paths[0]), rc.home)
+    if c.verb in ("caches_clear", "dev_junk", "empty_oculiz_trash", "empty_system_trash"):
+        f["size"] = fmt.size(sum(_size_of(p) for p in paths)) if paths else f.get("size", "")
+    if c.verb == "empty_oculiz_trash":
+        from ..platform.files import trash_root
+
+        root = trash_root("")
+        from .run import _tree_size
+
+        f["size"] = fmt.size(_tree_size(root))
+        f["things"] = fmt.plural(sum(len(fs) for _, _, fs in __import__("os").walk(root)), "file")
+    if c.verb == "rename" and len(o.steps) == 1:
+        f["old"], f["new"] = fmt.name(s0["src"]), s0["new_name"]
+    if c.verb in ("make_folder", "touch", "zip", "unzip"):
+        target = s0.get("path") or s0.get("out") or ""
+        f["name"] = fmt.name(target)
+        f["where"] = fmt.where(fmt._pm(target).dirname(target), rc.home)
+    f.setdefault("bin", "Trash" if rc.os_name == "mac" else "Recycle Bin")
+    f.setdefault("extra", "")
+    return _fill(v.card, f) or _fill(v.card, {**f, **{k: "" for k in _fields(v.card) if k not in f}})
+
+
+def _fields(t: str) -> set[str]:
+    return {x for _, x, _, _ in string.Formatter().parse(t) if x}
+
+
+def _size_of(p: str) -> int:
+    import os
+
+    try:
+        if os.path.isdir(p) and not os.path.islink(p):
+            from .run import _tree_size
+
+            return _tree_size(p)
+        return os.lstat(p).st_size
+    except OSError:
+        return 0
+
+
+def details(rnd: Round) -> list[str]:
+    """Show details: the command lines exactly as written, one a line."""
+    return [ln for ln in (rnd.raw or "").splitlines() if ln.strip()]
+
+
+def gate_notes(rnd: Round, outcomes: list[Outcome]) -> list[str]:
+    """The model's notes show only when every command in the round worked."""
+    if rnd.refused or any(not o.ok for o in outcomes):
+        return []
+    return list(rnd.notes)
+
+
+def refusal_line(c: Command) -> str:
+    return c.reason
