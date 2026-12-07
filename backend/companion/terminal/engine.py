@@ -31,9 +31,9 @@ from dataclasses import dataclass, field
 from .. import act as act_mod, folders
 from .. import files_loop
 from . import facts, fmt
-from .command import ASK_FIRST, CHANGE, NEVER, READ, Round
+from .command import ASK_FIRST, CHANGE, NEVER, NOT_DEV, NOT_INSIDE, READ, Round
 from .parse import parse
-from . import did, switches, words
+from . import did, filters, switches, words
 from .prompt import system as system_prompt
 from .redact import redact
 from .run import Outcome, RunCtx, Step, expand
@@ -49,7 +49,8 @@ CHOICE_ANSWERS = tuple(f"choice:{i}" for i in range(5)) + ("cancel",)
 SEARCH_WIDER = ("search", "cancel")
 OPEN_VERBS = ("open", "open_risky", "reveal")
 
-_OPEN_WORDS = re.compile(r"^\s*(please\s+)?(open|show me|launch|play|start|pull up|bring up)\b|\b(kholo|khol do|khol de|"
+_OPEN_WORDS = re.compile(r"^\s*(please\s+)?(open|show me(?!\s+(?:all|every|the\s+list|a\s+list|how|where|which|what))|"
+                         r"launch|play|start|pull up|bring up)\b|\b(kholo|khol do|khol de|"
                          r"dikhao|dikha do|chalao|chala do)\b", re.I)
 
 
@@ -112,10 +113,7 @@ def _os(turn) -> str:
 
 
 SETTINGS_LINE = "That's a switch in Settings → What Oculiz can do, and only a click there changes it."
-SETTINGS_WORDS = re.compile(r"\b(?:turn|switch|toggle|set)\s+(?:on|off)\b.{0,40}\b(?:installs?|packs?|p\d+|apps?\s+and\s+"
-                            r"processes|storage\s+and\s+cleanup|inside\s+files|what\s+oculiz\s+can\s+do|in\s+oculiz'?s?\s+"
-                            r"settings)\b|\b(?:enable|disable|allow)\s+(?:installs?|installing|the\s+p\d+|p\d+)\b",
-                            re.I)
+SETTINGS_WORDS = words._SWITCH
 NEVER_LINE = "That's somewhere Oculiz never touches: keys, passwords and browser profiles stay private."
 _NEVER_WORDS = re.compile(r"(?<![\w.])(\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.netrc|\.password-store|\.env|"
                           r"key\s?chains?|keychain access|1password|bitwarden|keepass(?:xc)?|lastpass|dashlane|"
@@ -315,6 +313,11 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
             st.failed = True
             await _end(turn, host, st, never[0].reason + " I didn't run anything.")
             return None
+        final = [c for c in rnd.refused if c.reason in (NOT_DEV, NOT_INSIDE)]
+        if final and len(final) == len(rnd.refused) and not rnd.runnable:
+            st.failed = True  # scripts, developer tools, Office files: no rewrite would make them something Oculiz does
+            await _end(turn, host, st, final[0].reason)
+            return None
         if not st.rewrote and st.rounds < MAX_ROUNDS:
             st.rewrote = True
             blocks.append("NOT RUN: nothing in that reply was done. Oculiz can't run these lines:\n" +
@@ -403,10 +406,10 @@ def _targets(a: act_mod.Action) -> list[str]:
 
 
 async def _folders_for(turn, host, changes, st: TurnState) -> bool:
-    """Changes happen only in folders the user approved (phase 7): the folder card asks once for each
-    folder not approved yet (the current folder when the change is inside it). Reads need no card."""
+    """Changes happen only in folders the user approved (phase 7). One folder card covers every target not
+    approved yet: the current folder when they're all inside it, else the folder they share. Reads need none."""
     task_id = st.rc.task_id
-    asked: set[str] = set()
+    pending: list[str] = []
     for _, acts in changes:
         for a in acts:
             if a.kind in ("setting", "term_read") or (a.kind == "term_ask" and a.args.get("op") != "trash"):
@@ -415,22 +418,36 @@ async def _folders_for(turn, host, changes, st: TurnState) -> bool:
                 v = folders.check(p, task_id)
                 if v.ok:
                     continue
-                if v.reason == "not_approved":
-                    cwd = st.rc.cwd
-                    want = cwd if cwd and folders.within(folders.normalise(p), folders.normalise(cwd)) \
-                        and not folders.unapprovable(cwd) else v.folder
-                    if want in asked:
-                        continue
-                    asked.add(want)
-                    v = await folders.ensure(turn, want)
-                    if v.ok:
-                        continue
-                    folder = want
-                else:
-                    folder = v.folder or p
-                st.failed = True
-                await _end(turn, host, st, _refusal(v, folder))
-                return False
+                if v.reason != "not_approved":
+                    st.failed = True
+                    await _end(turn, host, st, _refusal(v, v.folder or p))
+                    return False
+                pending.append(p)
+    if not pending:
+        return True
+    norm = [str(folders.normalise(p)) for p in pending]
+    cwd = st.rc.cwd
+    if cwd and not folders.unapprovable(cwd) and all(folders.within(folders.normalise(p), folders.normalise(cwd))
+                                                     for p in pending):
+        want = cwd
+    else:
+        try:
+            want = os.path.commonpath([os.path.dirname(n) for n in norm])
+        except ValueError:
+            want = folders.check(pending[0], task_id).folder
+        if folders.unapprovable(want):
+            want = folders.check(pending[0], task_id).folder
+    v = await folders.ensure(turn, want)
+    if not v.ok:
+        st.failed = True
+        await _end(turn, host, st, _refusal(v, want))
+        return False
+    for p in pending:
+        v = folders.check(p, task_id)
+        if not v.ok:
+            st.failed = True
+            await _end(turn, host, st, _refusal(v, v.folder or p))
+            return False
     return True
 
 
@@ -444,13 +461,14 @@ async def _run_reads(turn, host, o: Outcome, st: TurnState) -> bool:
             st.failed = True
             await _end(turn, host, st, res.detail.get("message") or "That didn't work.")
             return False
-        out = res.detail.get("data")
+        out = filters.apply(res.detail.get("data"), o.cmd)  # the pipe stages (| head -1, Sort-Object …), by code
         o.outs.append(out)
         if s.op == "read_text" and isinstance(out, dict):
             turn.files_texts[fmt.name(out.get("path", ""))] = out.get("text", "")  # the gate's FileText (this turn only)
-        if s.op in ("search", "list") and isinstance(out, dict):
+        if s.op in ("search", "list", "stat_many") and isinstance(out, dict):
             folder = s.args.get("folder", "")
-            st.found = [os.path.join(folder, r["name"]) for r in out.get("entries", []) if r.get("kind") != "folder"]
+            st.found = [r.get("path") or os.path.join(folder, r["name"]) for r in out.get("entries", [])
+                        if r.get("kind") != "folder"]
             st.query = {k: s.args[k] for k in ("name", "kind") if s.args.get(k)}
     o.ok = True
     st.said.append(facts.fact(o, st.rc))
@@ -459,7 +477,8 @@ async def _run_reads(turn, host, o: Outcome, st: TurnState) -> bool:
 
 def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
     """A step as the act() action the gate knows: the 7.2 kinds for file changes (their scope rules,
-    plan card and undo), term_* for the rest."""
+    plan card and undo), term_* for the rest. Whether a change was asked for is the task's scope
+    (built from the user's words: scope.files_rules and scope.terminal_rules); the gate decides."""
     a = s.args
     if s.op == "move" and s.tier == CHANGE:
         return act_mod.Action("move", {"src": a["src"], "dst": a["dst"]})

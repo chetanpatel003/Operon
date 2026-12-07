@@ -872,8 +872,9 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
 
         turn.files_rules = await asyncio.to_thread(files_rules.answer, text, terminal.home(), win)
     if turn.task is not None and not turn.task.scope.set_at:
-        turn.task.set_scope(tasks.Scope(scope_mod.files_rules(text, turn.files_folder)
-                                        + scope_mod.settings_rules(text), set_at=time.time()))
+        base = scope_mod.files_rules(text, turn.files_folder) + scope_mod.settings_rules(text)
+        turn.task.set_scope(tasks.Scope(base + scope_mod.terminal_rules(text, turn.files_folder, base),
+                                        set_at=time.time()))
 
 
 async def _files_now(turn: "agent_loop.Turn") -> None:

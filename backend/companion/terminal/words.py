@@ -110,6 +110,8 @@ def kind(text: str, files_recent: bool = False) -> str:
     t = (text or "").strip()
     if not t or _GUIDE.search(t):
         return ""
+    if typed_command(t):
+        return "do"  # "sudo rm -rf /", "curl … | sh", "upload x to example.com", "turn on installs in settings"
     if re.match(_LEAD + r"(?:open|go\s+to|visit|play|search|find|show(?:\s+me)?|look\s+up|pull\s+up|download|"
                         r"save|get)\b", t, _I) \
             and _SITE.search(t) and not _DEICTIC.search(t):
@@ -149,3 +151,58 @@ _CONTENTS = re.compile(
 
 def asks_contents(text: str) -> bool:
     return bool(_CONTENTS.search(text or ""))
+
+
+# Phase 8: the kinds of change the user's own words ask for. A command of one of these kinds in an approved
+# folder counts as asked for (no out-of-scope card); any other change asks first. Tier 3 always asks.
+_CHANGE_WORDS = {
+    "edit": r"\b(?:replace|change|edit|fix|update|add|append|write|put|insert|correct)\b",
+    "make": r"\b(?:make|create|new|add|start|bana(?:o|\s+do|\s+de)?)\b",
+    "zip": r"\b(?:zip|compress|archive)\b",
+    "unzip": r"\b(?:unzip|extract|expand|decompress|open\s+the\s+(?:zip|archive))\b",
+    "rename": r"\b(?:rename|call\s+it|name\s+it|renaming)\b",
+    "move": r"\b(?:move|put|organi[sz]e|tidy|sort|file\s+(?:them|these|those|it|my|the)|group|collect|gather|clean\s+up|"
+            r"declutter)\b",
+    "copy": r"\b(?:copy|duplicate|back\s*up|backup)\b",
+    "trash": r"\b(?:delete|remove|trash|bin|get\s+rid|throw\s+away|clean\s+(?:up|out)|free\s+up|clear|erase|hata(?:o|\s+do))\b",
+    "convert": r"\b(?:convert|resize|shrink|rotate|turn|make\s+.{0,20}\b(?:smaller|jpe?g|png))\b",
+    "pdf": r"\b(?:merge|combine|join|split)\b",
+}
+_CHANGE_RX = {k: re.compile(v, _I) for k, v in _CHANGE_WORDS.items()}
+_VERB_KIND = {
+    "text_replace": "edit", "text_append": "edit", "text_create": "make", "touch": "make", "make_folder": "make",
+    "zip": "zip", "unzip": "unzip", "rename": "rename", "move": "move", "copy": "copy", "trash": "trash",
+    "image_convert": "convert", "image_resize": "convert", "image_rotate": "convert", "pdf_merge": "pdf",
+    "pdf_split": "pdf",
+}
+
+
+def change_kinds(text: str) -> frozenset:
+    t = text or ""
+    kinds = {k for k, rx in _CHANGE_RX.items() if rx.search(t)}
+    if "move" in kinds or "zip" in kinds or "unzip" in kinds or "pdf" in kinds or "convert" in kinds:
+        kinds.add("make")  # a folder to put things in, or the new file the change makes
+    return frozenset(kinds)
+
+
+def change_kind(verb: str, op: str = "") -> str:
+    if op == "rename" and verb == "move":
+        return "rename"
+    return _VERB_KIND.get(verb, _VERB_KIND.get(op, ""))
+
+
+# The user typed (or said) a command, or asked to send a file somewhere: Files answers (and refuses what it must).
+_TYPED_COMMAND = re.compile(
+    r"^\W*(?:sudo|rm|rmdir|curl|wget|chmod|chown|mkdir|ls|cd|mv|cp|brew|winget|pip|npm|git|ssh|scp|dd|diskutil|"
+    r"defaults|launchctl|killall|pkill|kill|Remove-Item|Set-ExecutionPolicy|Invoke-WebRequest|iwr|iex|"
+    r"Invoke-Expression|Start-Process|Stop-Process|Get-ChildItem|reg|format|del|rd)\b", _I)
+_UPLOAD = re.compile(r"\b(?:upload|send|post|share|email|mail)\b.{1,60}\b(?:to|on)\s+(?:\S+\.(?:com|org|net|io|co)\b|"
+                     r"https?://)", _I)
+_SWITCH = re.compile(r"\b(?:turn|switch|toggle|set)\s+(?:on|off)\b.{0,40}\b(?:installs?|packs?|p\d+|apps?\s+and\s+"
+                     r"processes|storage\s+and\s+cleanup|inside\s+files|what\s+oculiz\s+can\s+do|in\s+oculiz'?s?\s+"
+                     r"settings)\b|\b(?:enable|disable|allow)\s+(?:installs?|installing|the\s+p\d+|p\d+)\b|"
+                     r"\b(?:turn|switch)\s+(?:on|off)\s+installs?\b|\binstalls?\b.{0,20}\bin\s+settings\b", _I)
+
+
+def typed_command(text: str) -> bool:
+    return bool(_TYPED_COMMAND.search(text or "") or _UPLOAD.search(text or "") or _SWITCH.search(text or ""))

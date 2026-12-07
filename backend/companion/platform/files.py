@@ -513,8 +513,12 @@ def unzip(path: str, dest: str | None, task_id: str) -> dict:
     import zipfile
 
     z = _guard(path, task_id, anywhere=True)
-    parent = Path(folders._lexical(dest)) if dest else z.parent
-    target = free_name(_guard(parent / z.stem, task_id))
+    if dest and (not os.path.lexists(folders._lexical(dest)) or (os.path.isdir(folders._lexical(dest))
+                                                                and not os.listdir(folders._lexical(dest)))):
+        target = _guard(Path(folders._lexical(dest)), task_id)  # unzip -d NEW: right there, as unzip does
+    else:
+        parent = Path(folders._lexical(dest)) if dest else z.parent
+        target = free_name(_guard(parent / z.stem, task_id))
     try:
         with zipfile.ZipFile(z) as zf:
             infos = zf.infolist()

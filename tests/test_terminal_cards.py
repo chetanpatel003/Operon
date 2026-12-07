@@ -86,3 +86,37 @@ def test_overlay_never_answers_a_picker_by_voice():
     js = (ROOT / "frontend" / "companion.js").read_text(encoding="utf-8")
     assert 'confirmCard.kind === "picker" || confirmCard.kind === "choice"' in js
     assert 'r.answer === "click_only"' in js
+
+
+KEYS = r"""
+const card = require(process.argv[2]);
+function el(tag) {
+  const e = { tag, children: [], className: "", listeners: {}, hidden: false, _text: "", type: "",
+    appendChild(c) { this.children.push(c); return c; }, setAttribute() {},
+    addEventListener(k, f) { this.listeners[k] = f; } };
+  Object.defineProperty(e, "textContent", { get() { return this._text; }, set(v) { this._text = String(v); } });
+  return e;
+}
+const out = {};
+for (const ev of JSON.parse(process.argv[3])) {
+  const c = card.build({ createElement: el }, ev, { confirm() {}, cancel() {}, answer() {} });
+  out[ev.kind] = { tag: c.confirmButton && c.confirmButton.tag, type: c.confirmButton && c.confirmButton.type };
+}
+console.log(JSON.stringify(out));
+"""
+
+
+@needs_node
+def test_every_card_is_keyboard_reachable(tmp_path):
+    """T9: each card's first control is a real <button> (Tab reaches it; the overlay focuses it)."""
+    h = tmp_path / "k.js"
+    h.write_text(KEYS, encoding="utf-8")
+    evs = [{"id": "1", "kind": "picker", "summary": "Which one?", "rows": [{"name": "a", "where": "x", "date": "d"}]},
+           {"id": "2", "kind": "choice", "summary": "Which?", "choices": [{"answer": "choice:0", "label": "A"}]},
+           {"id": "3", "kind": "plan", "summary": "4 changes", "lines": ["x"]},
+           {"id": "4", "kind": "confirm", "summary": "Quit Spotify?"}]
+    out = subprocess.run(["node", str(h), str(ROOT / "frontend" / "confirm-card.js"), json.dumps(evs)],
+                         capture_output=True, text=True, timeout=30, encoding="utf-8")
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout)
+    assert all(v == {"tag": "button", "type": "button"} for v in got.values()), got

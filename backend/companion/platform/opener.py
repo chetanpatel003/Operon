@@ -25,9 +25,27 @@ def os_kind(os_name: str | None = None) -> str:
     return "win" if n.startswith("win") else "mac"
 
 
+_SYSTEM = ("/etc", "/private/etc", "/System", "/usr", "/bin", "/sbin", "/Library", "/private/var/db", "/var/db",
+           "/dev", "/cores", "/private/etc", "c:\\windows", "c:\\program files", "c:\\programdata")
+
+
+def system_path(path: str) -> bool:
+    """A system file or folder (opening it isn't what Files does): /etc, /System, /usr, /Library, C:\\Windows…"""
+    real = os.path.realpath(path)
+    for p in {path, real}:
+        low = p.replace("/", "\\").lower() if (len(p) > 1 and p[1] == ":") else p
+        for s in _SYSTEM:
+            s2 = s.lower() if s.startswith("c:") else s
+            if low == s2 or low.startswith(s2 + ("\\" if s.startswith("c:") else "/")):
+                return True
+    return False
+
+
 def _check(path: str) -> str:
     if folders.never(path):
         raise FilesError("refused", "That's somewhere Oculiz never touches.")
+    if system_path(path):
+        raise FilesError("refused", "That's a system file, so I left it.")
     if not os.path.lexists(path):
         raise FilesError("missing", "That isn't there.")
     return path
