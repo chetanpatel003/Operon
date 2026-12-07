@@ -3,7 +3,7 @@ recorded file, looped in real time, instead of the microphone. No microphone
 is opened, so there is no permission prompt: scripts/idle_cost.py measures
 always-on cost with it, and the wake clips run through it.
 
-Guarded like OCULIZ_TEST_MUTE (voice/mute.py): it works only together with
+Guarded like the mute test switch (voice/mute.py): it works only together with
 OCULIZ_FAKE_BRAIN=1, and never in a packaged build (sys.frozen). Otherwise
 it is ignored, with a warning, and the real microphone is used
 (tests/test_fake_audio_switch.py).
