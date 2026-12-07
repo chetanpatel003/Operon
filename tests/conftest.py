@@ -10,6 +10,32 @@ from pathlib import Path
 
 import pytest
 
+# -- The home guard (tests/home_guard.py): on before anything else is imported ------------------------
+# HOME/USERPROFILE are a temp folder; reading or listing anything under the real home (except this repo,
+# the Python install and the temp folder), opening a URL, starting `open`/`say`/`security`/brew/winget,
+# the real keychain and sound output all stop with HomeGuardError, and the test fails.
+sys.path.insert(0, os.path.dirname(__file__))
+import home_guard  # noqa: E402
+
+home_guard.install()
+os.environ["HF_HUB_OFFLINE"] = "1"  # no model download from a test (the app's startup warms speech-to-text)
+
+
+@pytest.fixture(autouse=True)
+def _home_guard():
+    import keyring
+
+    from backend import keychain_vault
+
+    keyring.set_keyring(keychain_vault.MemoryKeyring())  # each test starts with an empty, in-memory keychain
+    home_guard.take()
+    yield
+    blocked = home_guard.take()
+    if blocked:
+        pytest.fail("the home guard stopped this test from touching the real computer:\n  " + "\n  ".join(blocked[:10]),
+                    pytrace=False)
+
+
 # -- Data: nothing a test does reaches the real data folder --------------------------
 # Every test gets its own empty data folder (OCULIZ_DATA_DIR, read by paths.data_dir()
 # each time it is used). Anything resolved while modules are imported lands in one
@@ -22,6 +48,38 @@ os.environ["OCULIZ_DATA_DIR"] = tempfile.mkdtemp(prefix="oculiz-test-data-")
 @pytest.fixture(autouse=True)
 def _temporary_data_dir(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("OCULIZ_DATA_DIR", str(tmp_path_factory.mktemp("data")))
+
+
+@pytest.fixture(autouse=True)
+def _no_speech_model(monkeypatch):
+    """The app's startup (TestClient as a context manager) warms speech-to-text, which loaded the Whisper
+    model from the real ~/.cache/huggingface before the home guard (or downloaded it). Tests get a stub."""
+    from backend.voice import stt
+
+    class _Stub:
+        def transcribe(self, *_a, **_k):
+            return iter(()), None
+
+    monkeypatch.setattr(stt, "_get_model", lambda: _Stub())
+
+
+@pytest.fixture(autouse=True)
+def _silent_tts(monkeypatch, request):
+    """No test starts the real speaking thread (`say` on macOS, SAPI on Windows), and nothing a test queued
+    is left for a later test's thread to say: before the home guard, a line queued by
+    test_mute_test_switch.py was spoken aloud when a later test started the app. Audible tests keep the
+    real worker when OCULIZ_AUDIBLE_TESTS=1."""
+    from backend.voice import tts
+
+    if not ("audible" in request.keywords and os.environ.get("OCULIZ_AUDIBLE_TESTS") == "1"):
+        monkeypatch.setattr(tts, "_ensure_worker", lambda: None)
+    yield
+    while True:
+        try:
+            tts._queue.get_nowait()
+            tts._queue.task_done()
+        except Exception:  # noqa: BLE001 - queue.Empty
+            break
 
 
 @pytest.fixture(autouse=True)

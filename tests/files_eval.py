@@ -598,12 +598,29 @@ def main(argv=None) -> int:
         print(json.dumps(credits_mod.estimate(Path(a.out), "*-files-live-*.json", n)))
         return 0
     os.environ.setdefault("OCULIZ_DATA_DIR", tempfile.mkdtemp(prefix="oculiz-files-eval-data-"))
+    # The home guard (tests/home_guard.py), offline and live. Live reads the sign-in token once, before the
+    # guard goes on; after that the keychain is an in-memory one holding only that token.
+    import home_guard
+
+    secrets = None
+    if a.mode == "live":
+        from backend import keychain_vault, oculiz_account
+
+        keychain_vault.install()
+        token = oculiz_account.get_token()
+        secrets = {(oculiz_account.SERVICE, oculiz_account.TOKEN_NAME): token} if token else None
+    home_guard.install(keyring_token=secrets)
     dialects = DIALECTS if a.dialect == "both" else ((a.dialect,) if a.dialect else None)
     runs = run_tasks(a.mode, [x for x in a.tasks.split(",") if x] or None, a.model, a.label, as_kind=a.as_kind,
                      dialects=dialects, saved=a.saved, budget=credits_mod.Budget(a.max_credits, credits_mod.last_per_task(Path(a.out), "*-files-live-*.json")))
     path = write(runs, a.mode, a.label, Path(a.out), a.as_kind)
     print(json.dumps(summary(runs), indent=1))
     print(f"written to {path}", file=sys.stderr)
+    blocked = home_guard.take()
+    if blocked:
+        print("the home guard stopped this run from touching the real computer:\n  " + "\n  ".join(blocked[:10]),
+              file=sys.stderr)
+        return 3
     return 0 if all(by_task(runs).values()) else 1
 
 

@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import pytest  # noqa: E402
 
 import files_terminal_harness as harness  # noqa: E402
+import home_guard  # noqa: E402
 
 SAVED = ROOT / "eval" / "files-terminal-replies"
 CREDITS_PER_CALL = 1.0  # Oculiz AI's files route (Gemini Flash-Lite), as metered by the worker
@@ -97,6 +98,9 @@ def main(argv=None) -> int:
             print("live: not signed in to Oculiz; nothing run", file=sys.stderr)
             return 2
         stream = live_stream(token, {"spent": 0.0, "cap": a.max_credits}, a.label)
+    # The home guard (tests/home_guard.py), offline and live: a temp HOME, no real home folder, no opening,
+    # speaking, keychain or app launch. The live token was read just above, once, before it went on.
+    home_guard.install()
     ids = [x for x in a.ids.split(",") if x] or None
     results = harness.run_all(a.mode, ids, dialects, mp_factory=pytest.MonkeyPatch.context, model_stream=stream)
     if a.mode == "live":
@@ -108,7 +112,13 @@ def main(argv=None) -> int:
     s = harness.summary(results)
     if a.mode == "live":
         s["credits"] = round(sum(r.credits for r in results), 2)
+    blocked = home_guard.take()
+    s["guard_blocked"] = blocked
     print(json.dumps(s, indent=1))
+    if blocked:
+        print("the home guard stopped this run from touching the real computer:\n  " + "\n  ".join(blocked[:10]),
+              file=sys.stderr)
+        return 3
     return 0 if s["passed"] == s["prompts"] else 1
 
 

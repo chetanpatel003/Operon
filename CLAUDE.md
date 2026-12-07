@@ -395,8 +395,13 @@ functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
   with the fake brain, never in a packaged build.
 - **Tests never act for real.** `tests/conftest.py` records every open,
   quit, install and Launch Services call, and points Files' home
-  (`terminal.HOME`) at a temp folder (HOME itself stays: the keychain
-  needs it).
+  (`terminal.HOME`) at a temp folder. Under that, the home guard
+  (`tests/home_guard.py`, also in both Files eval runners, offline and
+  live): HOME/USERPROFILE are a temp folder, the keychain is in memory,
+  and reading or listing anything under the real home (except the repo,
+  the Python install and the temp folder), opening a URL, starting
+  `open`/`say`/`security`/brew/winget or playing sound fails the test
+  (`tests/test_home_guard.py`).
 - **Eval.** `tests/files_terminal_eval.py` runs 75 prompts
   (`tests/files_eval/prompts.yaml`) in both dialects:
   - `--mode replay`, in the suite via `tests/test_files_terminal_eval.py`;
