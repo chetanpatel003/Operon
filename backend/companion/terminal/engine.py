@@ -154,13 +154,26 @@ async def run(profile, turn, host, replies=None) -> None:
         turn.files_folder = folder
     st = TurnState(RunCtx(task_id, home, _os(turn), cwd=folder if folder and folder != "front" else home))
     st.calls_before = turn.tinfo.get("calls", 0)
-    replies = replies or list(getattr(turn, "files_rules", None) or []) or None
-    budget = Budget.of(turn.user_text, rules=replies is not None)
+    from .rules import Rules
+
+    pre = getattr(turn, "files_rules", None)
+    fast = pre if isinstance(pre, Rules) else None
+    replies = replies or (list(fast.lines) if fast is not None else list(pre or [])) or None
+    if fast is not None and fast.open is not None:
+        replies = None
+    budget = Budget.of(turn.user_text, rules=replies is not None or fast is not None)
     turn.files_texts = {}
     system = system_prompt(dialect, home)
     blocks: list[str] = []
     queued = list(replies or [])
-    if not queued:
+    if fast is not None and fast.open is not None:
+        # The rules found what to open by name: one opens, several show the picker, none offers a wider search.
+        st.rounds = 1
+        st.query = dict(fast.query)
+        await _open_found(turn, host, st, list(fast.open))
+        queued = []
+        st.ended = st.ended or "done"
+    elif not queued:
         turn.tool, turn.model = await files_loop._pick_model(turn, host)
         tr.set_model(turn.tool, turn.model)
         turn.emit({"type": "status", "state": "thinking", "model": turn.model})
@@ -196,6 +209,7 @@ async def run(profile, turn, host, replies=None) -> None:
         await _end(turn, host, st, "")
     calls = turn.tinfo.get("calls", 0) - st.calls_before
     tr.rec["terminal"] = {"rounds": st.rounds, "calls": calls, "budget": budget.calls, "budget_kind": budget.kind,
+                          "rule": (fast.rule if fast is not None else "open_site" if pre else ""),
                           "within_budget": calls <= budget.calls, "changes": st.changes, "refused": st.refused,
                           "ended": st.ended, "ms": round(st.elapsed * 1000)}
     turn.tinfo["outcome"] = "cancelled" if st.ended == "stopped" else "answered"

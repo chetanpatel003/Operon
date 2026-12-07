@@ -862,8 +862,13 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
     turn.files_folder = await _files_folder(text)
     if turn.files_selection and not turn.files_folder:
         turn.files_folder = os.path.dirname(turn.files_selection[0])
-    if rule == "words:open_site":
-        turn.files_rules = _site_rules(text)  # F27 folded in: a command line, no model call
+    if not turn.files_rules and not turn.files_selection:
+        # Phase 8 (f): the rules fast path: a clear request is answered by code, with no model call
+        # ("open youtube" (F27), "open f1 wikipedia page", "open my Downloads folder", "open reports").
+        from .terminal import rules as files_rules
+
+        win = platform.get().name.lower().startswith("win")
+        turn.files_rules = await asyncio.to_thread(files_rules.answer, text, os.path.expanduser("~"), win)
     if turn.task is not None and not turn.task.scope.set_at:
         turn.task.set_scope(tasks.Scope(scope_mod.files_rules(text, turn.files_folder)
                                         + scope_mod.settings_rules(text), set_at=time.time()))
@@ -895,20 +900,6 @@ def _front_selection() -> list[str]:
         return list(platform.get().front_selection() or [])[:20]
     except Exception:
         return []
-
-
-def _site_rules(text: str) -> list[str]:
-    """Phase 8: "open youtube" (F27) as the command line Files runs: no model call. A search on a named
-    site, or a URL in a longer request, is the model's (step f adds more rules)."""
-    from . import sites
-
-    hit = sites.open_command(text)
-    if not hit:
-        return []
-    url = hit[1]
-    if platform.get().name.lower().startswith("win"):
-        return [f"```powershell\nStart-Process '{url}'\n```"]
-    return [f"```bash\nopen '{url}'\n```"]
 
 
 async def _files_folder(text: str) -> str:

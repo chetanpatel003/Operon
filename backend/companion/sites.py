@@ -33,7 +33,7 @@ SITES: dict[str, tuple[str, str]] = {
 ALIASES = {
     "you tube": "youtube", "google mail": "gmail", "drive": "google drive", "docs": "google docs",
     "calendar": "google calendar", "maps": "google maps", "chat gpt": "chatgpt", "twitter": "x",
-    "whatsapp": "whatsapp web", "spotify": "spotify web", "git hub": "github", "linked in": "linkedin",
+    "whatsapp": "whatsapp web", "git hub": "github", "linked in": "linkedin",
 }
 
 _OPEN = re.compile(

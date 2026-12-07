@@ -45,6 +45,14 @@ def _fake_settings_recipes():
     recipes.install(prev)
 
 
+@pytest.fixture(autouse=True)
+def _temporary_home(monkeypatch, tmp_path_factory):
+    """Phase 8: no test reads the real home folder (Desktop, Documents, Downloads): ~ is a temp folder."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+
 OPENED: list[list[str]] = []  # what a test would have opened (never really opened)
 
 
