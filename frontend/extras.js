@@ -209,7 +209,7 @@
     voice: $("#cmpVoice"), lang: $("#cmpLanguage"), status: $("#cmpStatus"), note: $("#cmpVoiceNote"),
     wake: $("#cmpWake"), convo: $("#cmpConvo"), wakeStatus: $("#cmpWakeStatus"), cursor: $("#cmpCursorStyle"),
     orb: $("#cmpOrb"), orbRow: $("#cmpOrbRow"), orbOpen: $("#cmpOrbOpen"), orbReset: $("#cmpOrbReset"),
-    background: $("#cmpBackground"), login: $("#cmpLogin"),
+    background: $("#cmpBackground"), login: $("#cmpLogin"), loginNote: $("#cmpLoginNote"),
   };
   const tauriInvoke = (cmd, args) => {
     try { return window.__TAURI__?.core?.invoke(cmd, args || {}); } catch (e) { return null; }
@@ -316,6 +316,7 @@
     cmp.orbRow.setAttribute("aria-disabled", String(!cmp.orb.checked));
     cmp.background.checked = s.run_in_background !== false;
     cmp.login.checked = s.start_at_login !== false;
+    showLoginNote();
     renderWake(c, s);
     cmp.status.innerHTML = c.ai
       ? `<span class="dot on"></span>Seeing your screen with <b>${esc(c.ai.tool === "oculiz_ai" ? "Oculiz AI (built in)" : c.ai.model)}</b>`
@@ -353,9 +354,18 @@
     if (cmp.wake.checked) setTimeout(loadCompanion, 1500);
   }
   [cmp.enabled, cmp.provider, cmp.voice, cmp.lang, cmp.wake, cmp.convo, cmp.orb, cmp.background].forEach((el) => el.addEventListener("change", () => saveCompanion()));
+  // F28: what macOS says about the login item (approval needed, too old).
+  async function showLoginNote() {
+    let status = null;
+    try { status = await tauriInvoke("autostart_status"); } catch (e) { status = null; }
+    const t = window.OculizLoginNote ? window.OculizLoginNote.text(status, cmp.login.checked) : "";
+    cmp.loginNote.textContent = t;
+    cmp.loginNote.hidden = !t;
+  }
   cmp.login.addEventListener("change", async () => {
     await saveCompanion();
-    tauriInvoke("set_autostart", { enabled: cmp.login.checked });
+    try { await tauriInvoke("set_autostart", { enabled: cmp.login.checked }); } catch (e) { /* logged by the shell */ }
+    showLoginNote();
   });
   [cmp.cursor, cmp.orbOpen].forEach((group) => group.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-value]");
