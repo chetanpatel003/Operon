@@ -1,0 +1,521 @@
+"""Phase 8: a Files turn on the terminal engine.
+
+Task → turn → round. A turn is at most MAX_ROUNDS rounds, TURN_S seconds and
+run.MAX_CHANGES changes, and ends in exactly one of:
+  done     what happened is said (fact lines by code, then the model's notes
+           if every command in the turn worked);
+  ask      the model's ask(): a choice card; the pick goes back to the model;
+  confirm  a card decided it (a plan card, a tier-3 card, the picker).
+A round is one model reply (or one rules answer, step f), parsed (parse.py),
+expanded by code (run.py) and run through act() and the gate: reads at once,
+changes together at the end of the round (files_loop.apply: the plan card
+above 3, F68's kind card, grants, each change through the gate).
+
+One open per request: an open that matches several files, or a find for a
+request to open something, shows the picker (newest first, up to 5; click
+only; 2 minutes). No match offers to search Documents and Downloads too, and
+never searches wider by itself. Picker clicks, Confirm, Cancel and Undo use
+no model call.
+
+Budgets: model calls per request kind (rules 0, vague 1, find-then-decide 2)
+are recorded in the trace with what was used.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import time
+from dataclasses import dataclass, field
+
+from .. import act as act_mod
+from .. import files_loop
+from . import facts, fmt
+from .command import ASK_FIRST, CHANGE, NEVER, READ, Round
+from .parse import parse
+from .prompt import system as system_prompt
+from .run import Outcome, RunCtx, Step, expand
+
+MAX_ROUNDS = 4
+TURN_S = 60.0
+PICKER_ROWS = 5
+PICKER_S = 120.0
+ASK_S = 120.0
+DATA_ROWS = 50
+PICK_ANSWERS = tuple(f"pick:{i}" for i in range(PICKER_ROWS)) + ("cancel",)
+CHOICE_ANSWERS = tuple(f"choice:{i}" for i in range(5)) + ("cancel",)
+SEARCH_WIDER = ("search", "cancel")
+OPEN_VERBS = ("open", "open_risky", "reveal")
+
+_OPEN_WORDS = re.compile(r"^\s*(please\s+)?(open|show me|launch|play|start|pull up|bring up)\b|\b(kholo|khol do|khol de|"
+                         r"dikhao|dikha do|chalao|chala do)\b", re.I)
+
+
+def wants_open(text: str) -> bool:
+    return bool(_OPEN_WORDS.search(text or ""))
+
+
+@dataclass
+class Budget:
+    kind: str     # rules, vague, find_then_decide
+    calls: int
+
+    @staticmethod
+    def of(text: str, rules: bool = False) -> "Budget":
+        if rules:
+            return Budget("rules", 0)
+        if wants_open(text) or re.search(r"\b(find|where('s| is)|dhundo|dhoondo|search)\b", text or "", re.I):
+            return Budget("find_then_decide", 2)
+        return Budget("vague", 1)
+
+
+@dataclass
+class TurnState:
+    rc: RunCtx
+    t0: float = field(default_factory=time.monotonic)
+    rounds: int = 0
+    calls_before: int = 0
+    changes: int = 0
+    refused: int = 0
+    failed: bool = False
+    said: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    ended: str = ""
+    rewrote: bool = False
+    found: list = field(default_factory=list)   # files the last find/list read found (find-then-open)
+    query: dict = field(default_factory=dict)   # that find's name/kind filters (for "search Documents and Downloads")
+
+    @property
+    def elapsed(self) -> float:
+        return time.monotonic() - self.t0
+
+
+def _home(turn) -> str:
+    return getattr(turn, "files_home", "") or os.path.expanduser("~")
+
+
+def _os(turn) -> str:
+    from .. import platform
+
+    d = files_loop.dialect_of(turn)
+    if getattr(turn, "files_dialect", ""):
+        return "win" if d == "powershell" else "mac"
+    return "win" if platform.get().name.lower().startswith("win") else "mac"
+
+
+async def run(profile, turn, host, replies=None) -> None:
+    """One Files turn. `replies`: a rules answer (step f) used for round 1 instead of a model call."""
+    from .. import loop
+
+    tr = turn.tr
+    tr.set_path("files")
+    home = _home(turn)
+    dialect = files_loop.dialect_of(turn)
+    task_id = getattr(getattr(turn, "task", None), "id", "") or ""
+    st = TurnState(RunCtx(task_id, home, _os(turn), cwd=getattr(turn, "files_folder", "") or home))
+    st.calls_before = turn.tinfo.get("calls", 0)
+    budget = Budget.of(turn.user_text, rules=replies is not None)
+    turn.files_texts = {}
+    system = system_prompt(dialect, home)
+    blocks: list[str] = []
+    queued = list(replies or [])
+    if not queued:
+        turn.tool, turn.model = await files_loop._pick_model(turn, host)
+        tr.set_model(turn.tool, turn.model)
+        turn.emit({"type": "status", "state": "thinking", "model": turn.model})
+    while st.rounds < MAX_ROUNDS and not st.ended:
+        if turn.cancel.is_set():
+            st.ended = "stopped"
+            break
+        if st.elapsed > TURN_S:
+            await _end(turn, host, st, "That took too long, so I stopped there.")
+            break
+        st.rounds += 1
+        if queued:
+            reply = queued.pop(0)
+        else:
+            if not turn.tool:
+                turn.tool, turn.model = await files_loop._pick_model(turn, host)
+                tr.set_model(turn.tool, turn.model)
+            reply = await files_loop._ask(turn, system, _user(turn, st, blocks))
+        if turn.cancel.is_set():
+            st.ended = "stopped"
+            break
+        rnd = parse(reply, home=home, dialect=dialect, win=st.rc.os_name == "win")
+        turn.files_script = "\n".join(facts.details(rnd))  # Show details (text only; never traced)
+        s = tr.step("round", {}, "ok")
+        s["files"] = {"round": st.rounds, "dialect": rnd.dialect, "commands": len(rnd.commands),
+                      "refused": len(rnd.refused), "ask": rnd.ask is not None, "done": rnd.done}
+        more = await _round(turn, host, rnd, st, blocks)
+        if more is None:
+            break
+    if not st.ended:
+        await _end(turn, host, st, "")
+    calls = turn.tinfo.get("calls", 0) - st.calls_before
+    tr.rec["terminal"] = {"rounds": st.rounds, "calls": calls, "budget": budget.calls, "budget_kind": budget.kind,
+                          "within_budget": calls <= budget.calls, "changes": st.changes, "refused": st.refused,
+                          "ended": st.ended, "ms": round(st.elapsed * 1000)}
+    turn.tinfo["outcome"] = "cancelled" if st.ended == "stopped" else "answered"
+    files_loop.keep_undo(turn)
+
+
+def _user(turn, st: TurnState, blocks: list[str]) -> str:
+    parts = [f"REQUEST (the user's words): {turn.user_text}", f"CURRENT FOLDER: {fmt_home(st.rc.cwd, st.rc.home)}",
+             *blocks[-6:], f"ROUND {st.rounds} of {MAX_ROUNDS}." +
+             (" Last round: finish now (commands, or words and done)." if st.rounds == MAX_ROUNDS else "")]
+    return "\n\n".join(parts)
+
+
+def fmt_home(p: str, home: str) -> str:
+    return "~" + p[len(home):] if p == home or p.startswith(home + os.sep) or p.startswith(home + "/") else p
+
+
+async def _say(turn, host, line: str) -> None:
+    from .. import loop
+
+    if line:
+        await loop._say(turn, host, line)
+
+
+async def _end(turn, host, st: TurnState, extra: str, how: str = "done") -> None:
+    lines = [x for x in st.said if x]
+    if len(lines) > 3:
+        lines = lines[:3] + [f"And {len(lines) - 3} more."]
+    if extra:
+        lines.append(extra)
+    if not st.failed and st.notes:
+        lines += st.notes[:2]
+    await _say(turn, host, " ".join(lines) if lines else "Done.")
+    st.ended = st.ended or how
+
+
+# -- one round -------------------------------------------------------------------------------------------------------
+async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
+    """None when the turn ended; True to go on to the next round."""
+    st.notes += rnd.notes
+    if rnd.refused:
+        st.refused += len(rnd.refused)
+        never = [c for c in rnd.refused if c.status == "never"]
+        if never:
+            st.failed = True
+            await _end(turn, host, st, never[0].reason + " I didn't run anything.")
+            return None
+        if not st.rewrote and st.rounds < MAX_ROUNDS:
+            st.rewrote = True
+            blocks.append("NOT RUN: nothing in that reply was done. Oculiz can't run these lines:\n" +
+                          "\n".join(f"- {c.text[:120]} → {c.detail or c.reason}" for c in rnd.refused[:6]) +
+                          "\nWrite it again with commands Oculiz runs, or answer in words and write done.")
+            return True
+        st.failed = True
+        await _end(turn, host, st, rnd.refused[0].reason)
+        return None
+    if rnd.ask is not None:
+        return await _ask_card(turn, host, rnd, st, blocks)
+    if not rnd.runnable:
+        if rnd.prose:
+            st.said.append(rnd.prose[:400])
+        await _end(turn, host, st, "" if st.said or rnd.prose else "I'm not sure what to do there.")
+        return None
+    data: list[str] = []
+    changes: list[tuple[Outcome, list[act_mod.Action]]] = []
+    for c in rnd.runnable:
+        if turn.cancel.is_set():
+            st.ended = "stopped"
+            return None
+        if c.verb in OPEN_VERBS and _several(c, st.rc):
+            return await _picker_for(turn, host, st, _paths_for(c, st.rc), c.verb)
+        o = expand(c, st.rc)
+        if o.code:
+            st.failed = True
+            await _end(turn, host, st, o.error)
+            return None
+        for n in o.notes:
+            data.append(n)
+        if c.tier == READ and not any(s.change for s in o.steps):
+            ok = await _run_reads(turn, host, o, st)
+            if not ok:
+                return None
+            data += _data(o, st.rc)
+        else:
+            changes.append((o, [_action(s, o, st.rc) for s in o.steps]))
+    if changes:
+        await _apply(turn, host, changes, st)
+        return None
+    # reads only
+    if wants_open(turn.user_text) and not any(c.verb in OPEN_VERBS for c in rnd.runnable):
+        found = _found_files(rnd, st)
+        if found is not None:
+            return await _open_found(turn, host, st, found)
+    if rnd.done or st.rounds >= MAX_ROUNDS:
+        await _end(turn, host, st, "")
+        return None
+    blocks.append(files_loop.fence(data))
+    return True
+
+
+async def _run_reads(turn, host, o: Outcome, st: TurnState) -> bool:
+    for s in o.steps:
+        if s.op == "cd":
+            o.outs.append({"path": s.args["path"]})
+            continue
+        res = await act_mod.act(turn, host, _action(s, o, st.rc), profile="files")
+        if not res.ok:
+            st.failed = True
+            await _end(turn, host, st, res.detail.get("message") or "That didn't work.")
+            return False
+        out = res.detail.get("data")
+        o.outs.append(out)
+        if s.op in ("search", "list") and isinstance(out, dict):
+            folder = s.args.get("folder", "")
+            st.found = [os.path.join(folder, r["name"]) for r in out.get("entries", []) if r.get("kind") != "folder"]
+            st.query = {k: s.args[k] for k in ("name", "kind") if s.args.get(k)}
+    o.ok = True
+    st.said.append(facts.fact(o, st.rc))
+    return True
+
+
+def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
+    """A step as the act() action the gate knows: the 7.2 kinds for file changes (their scope rules,
+    plan card and undo), term_* for the rest."""
+    a = s.args
+    if s.op == "move" and s.tier == CHANGE:
+        return act_mod.Action("move", {"src": a["src"], "dst": a["dst"]})
+    if s.op == "copy":
+        return act_mod.Action("copy_file", {"src": a["src"], "dst": a["dst"]})
+    if s.op == "rename":
+        return act_mod.Action("rename", {"src": a["src"], "new_name": a["new_name"]})
+    if s.op == "trash" and s.tier == CHANGE:
+        return act_mod.Action("trash", {"path": a["path"]})
+    if s.op == "make_folder":
+        return act_mod.Action("make_folder", {"path": a["path"]})
+    if s.op == "setting":
+        return act_mod.Action("setting", {"name": a["name"], "value": a.get("value", "")})
+    one = Outcome(o.cmd, [s])
+    if s.tier >= ASK_FIRST:
+        return act_mod.Action("term_ask", {"op": s.op, "card": facts.card(one, rc), "_step": s, "_rc": rc})
+    if s.change:
+        target = a.get("path") or a.get("out") or ""
+        return act_mod.Action("term_make", {"op": s.op, "path": target, "card": facts.card(one, rc) or
+                                            f"Make {fmt.name(target)}", "_step": s, "_rc": rc})
+    return act_mod.Action("term_read", {"op": s.op, "_step": s, "_rc": rc})
+
+
+async def _apply(turn, host, changes, st: TurnState) -> None:
+    actions = [a for _, acts in changes for a in acts]
+    st.changes = len([a for a in actions if a.kind != "term_read"])
+    results = await files_loop.apply(turn, host, actions)
+    files_loop.granted_toast(turn, results)
+    if getattr(turn, "files_cancelled", False):
+        st.ended = "confirm"
+        await _say(turn, host, "Okay, I left everything as it was.")
+        return
+    i = 0
+    for o, acts in changes:
+        rs = results[i:i + len(acts)]
+        i += len(acts)
+        o.outs = [r.detail.get("data") for r in rs]
+        o.ok = len(rs) == len(acts) and all(r.ok for r in rs)
+        if o.ok:
+            st.said.append(facts.fact(o, st.rc))
+        else:
+            st.failed = True
+            bad = next((r for r in rs if not r.ok), None)
+            if bad is not None and bad.status not in ("cancelled", "declined"):
+                st.said.append(bad.detail.get("message") or "One of those didn't work.")
+            elif bad is not None:
+                st.said.append("Okay, I didn't do that.")
+    asked = any(s.get("cmd") in ("plan", "kind_card") or (s.get("gate") or {}).get("verdict") == "ask"
+                for s in turn.tr.rec.get("steps", []))
+    await _end(turn, host, st, "", how="confirm" if asked else "done")
+
+
+def _data(o: Outcome, rc: RunCtx) -> list[str]:
+    """What a read found, for the model's next round (names, kinds, sizes, dates; never contents)."""
+    lines = []
+    for s, out in zip(o.steps, o.outs):
+        if not isinstance(out, dict):
+            continue
+        if "entries" in out:
+            folder = s.args.get("folder", "")
+            lines.append(f"{s.op} {fmt_home(folder, rc.home) if folder else ''}: {out.get('total', 0)} items")
+            for r in out["entries"][:DATA_ROWS]:
+                lines.append(f"{r['name']} | {r['kind']} | {r.get('size', 0):,} bytes | {r.get('modified', '')}")
+            if out.get("total", 0) > DATA_ROWS:
+                lines.append(f"… {out['total'] - DATA_ROWS:,} more")
+        else:
+            lines.append(facts.fact(Outcome(o.cmd, [s], [out], ok=True), rc))
+    return lines
+
+
+# -- opening: one thing per request ------------------------------------------------------------------------------------
+def _paths_for(c, rc: RunCtx) -> list[str]:
+    from .run import matches
+
+    try:
+        return matches(c.args["path"], rc, read=True)
+    except Exception:
+        return []
+
+
+def _several(c, rc: RunCtx) -> bool:
+    w = c.args.get("path")
+    return getattr(w, "pattern", None) is not None and len(_paths_for(c, rc)) > 1
+
+
+def _found_files(rnd: Round, st: TurnState) -> list[str] | None:
+    """The files a find/list round found, for a request to open something; None when the round wasn't a find."""
+    if not all(c.verb in ("find", "list", "cd") for c in rnd.runnable):
+        return None
+    return list(st.found)
+
+
+async def _open_found(turn, host, st: TurnState, paths: list[str]):
+    st.said = []  # the find was the way there: what's said is what was opened
+    if len(paths) == 1:
+        await _open_one(turn, host, st, paths[0], "open")
+        return None
+    if paths:
+        return await _picker_for(turn, host, st, paths, "open")
+    return await _search_wider(turn, host, st)
+
+
+async def _open_one(turn, host, st: TurnState, path: str, verb: str) -> None:
+    from .command import Command
+    from . import tiers
+    from .. import files_translate as T
+
+    c = tiers.open_target(T.Word(path), tiers.ctx_for("bash", st.rc.home, st.rc.os_name == "win")) \
+        if verb == "open" else Command("reveal", {"path": T.Word(path)})
+    from .parse import _tier
+
+    _tier(c)
+    o = expand(c, st.rc)
+    if o.code:
+        st.failed = True
+        await _end(turn, host, st, o.error)
+        return
+    if c.tier >= ASK_FIRST:
+        await _apply(turn, host, [(o, [_action(s, o, st.rc) for s in o.steps])], st)
+        return
+    if await _run_reads(turn, host, o, st):
+        await _end(turn, host, st, "")
+
+
+def _rows(paths: list[str], rc: RunCtx) -> list[dict]:
+    from ..platform import files as F
+
+    rows = []
+    for p in paths:
+        try:
+            st_ = os.lstat(p)
+        except OSError:
+            continue
+        isdir = os.path.isdir(p)
+        rows.append({"path": p, "name": fmt.name(p), "where": fmt.where(os.path.dirname(p), rc.home),
+                     "date": fmt.when(st_.st_mtime), "kind": F.kind_of(fmt.name(p), isdir), "mtime": st_.st_mtime})
+    rows.sort(key=lambda r: -r["mtime"])
+    return rows
+
+
+async def _picker_for(turn, host, st: TurnState, paths: list[str], verb: str):
+    rows = _rows(paths, st.rc)
+    if not rows:
+        return await _search_wider(turn, host, st)
+    if len(rows) == 1:
+        await _open_one(turn, host, st, rows[0]["path"], verb)
+        return None
+    shown = rows[:PICKER_ROWS]
+    cid, fut = act_mod.CONFIRMS.open(PICK_ANSWERS)
+    try:
+        turn.emit({"type": "confirm", "id": cid, "kind": "picker", "summary": "Which one?",
+                   "rows": [{k: r[k] for k in ("name", "where", "date", "kind")} for r in shown],
+                   "more": (f"Showing {len(shown)} of {len(rows)}, say more to narrow it" if len(rows) > len(shown)
+                            else ""), "timeout_s": PICKER_S})
+        answer = await act_mod.CONFIRMS.wait(turn, cid, fut, PICKER_S)
+    finally:
+        act_mod.CONFIRMS.close(cid)
+        turn.emit({"type": "confirm_end", "id": cid})
+    s = turn.tr.step("picker", {}, answer.split(":")[0])
+    s["files"] = {"count": len(rows), "shown": len(shown)}
+    if answer.startswith("pick:"):
+        i = int(answer.split(":")[1])
+        if i < len(shown):
+            await _open_one(turn, host, st, shown[i]["path"], verb)
+            st.ended = st.ended or "confirm"
+            return None
+    st.ended = "confirm"
+    await _say(turn, host, "Okay." if answer == "cancel" else "No answer, so I didn't open anything."
+               if answer == "timeout" else "")
+    return None
+
+
+async def _search_wider(turn, host, st: TurnState):
+    """No match: offer to search Documents and Downloads too (never wider by itself)."""
+    cid, fut = act_mod.CONFIRMS.open(SEARCH_WIDER)
+    try:
+        turn.emit({"type": "confirm", "id": cid, "kind": "choice", "summary": "I couldn't find it there. "
+                   "Search Documents and Downloads too?",
+                   "choices": [{"answer": "search", "label": "Search"}, {"answer": "cancel", "label": "Not now"}],
+                   "timeout_s": ASK_S})
+        answer = await act_mod.CONFIRMS.wait(turn, cid, fut, ASK_S)
+    finally:
+        act_mod.CONFIRMS.close(cid)
+        turn.emit({"type": "confirm_end", "id": cid})
+    turn.tr.step("search_wider", {}, answer)
+    if answer != "search":
+        st.ended = "confirm"
+        await _say(turn, host, "Okay.")
+        return None
+    q = st.query
+    hits: list[str] = []
+    from ..platform import files as F
+
+    for d in ("Documents", "Downloads"):
+        folder = os.path.join(st.rc.home, d)
+        if not os.path.isdir(folder):
+            continue
+        try:
+            out = F.search(folder, st.rc.task_id, anywhere=True, **q)
+        except F.FilesError:
+            continue
+        hits += [os.path.join(folder, r["name"]) for r in out["entries"]]
+    if not hits:
+        st.ended = "confirm"
+        await _say(turn, host, "I couldn't find it in Documents or Downloads either.")
+        return None
+    st.found = hits
+    return await _picker_for(turn, host, st, hits, "open")
+
+
+# -- ask(): the choice card --------------------------------------------------------------------------------------------
+async def _ask_card(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
+    q = rnd.ask
+    choices = q.choices or ["Yes", "No"]
+    answers = tuple(f"choice:{i}" for i in range(len(choices))) + ("cancel",)
+    cid, fut = act_mod.CONFIRMS.open(answers)
+    task = getattr(turn, "task", None)
+    if task is not None:
+        task.pending = {"kind": "choice", "id": cid, "since": time.time()}  # at most one pending question
+    try:
+        turn.emit({"type": "confirm", "id": cid, "kind": "choice", "summary": q.question,
+                   "choices": [{"answer": f"choice:{i}", "label": c} for i, c in enumerate(choices)],
+                   "timeout_s": ASK_S})
+        answer = await act_mod.CONFIRMS.wait(turn, cid, fut, ASK_S)
+    finally:
+        act_mod.CONFIRMS.close(cid)
+        turn.emit({"type": "confirm_end", "id": cid})
+        if task is not None:
+            task.pending = None
+    s = turn.tr.step("ask", {}, answer.split(":")[0])
+    s["files"] = {"choices": len(choices)}
+    if not answer.startswith("choice:"):
+        st.ended = "ask"
+        await _say(turn, host, "Okay." if answer in ("cancel", "stopped") else "No answer, so I stopped there.")
+        return None
+    pick = choices[int(answer.split(":")[1])]
+    blocks.append(f"THE USER PICKED: {pick}")
+    if st.rounds >= MAX_ROUNDS:
+        st.ended = "ask"
+        await _say(turn, host, "I've run out of steps for this one; ask me again with that.")
+        return None
+    return True

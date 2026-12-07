@@ -6,7 +6,11 @@
  * Stop); Enter = I did it, Esc closes it and leaves the step with the user.
  * The Guide-mode offer (ev.kind "offer"): Yes / No; Enter = Yes, Esc = No.
  * The Files plan card (ev.kind "plan"): its lines, and the model's script
- * behind "Show script" (phase 7.2), set as text.
+ * behind "Show details" (phase 7.2; phase 8 renamed it), set as text.
+ * Phase 8: the picker (ev.kind "picker": up to 5 rows, newest first, each a
+ * button with its icon, name, short location and date; Cancel; click only)
+ * and the choice card (ev.kind "choice": the model's ask(), its choices as
+ * buttons; click only).
  * Loaded by companion.html before companion.js; tests/test_gate_confirm.py
  * runs build() under node with a stand-in document. */
 (function (root) {
@@ -45,12 +49,12 @@
         const toggle = doc.createElement("button");
         toggle.type = "button";
         toggle.className = "cc-script-toggle";
-        toggle.textContent = "Show script";
+        toggle.textContent = "Show details";
         toggle.setAttribute("aria-expanded", "false");
         toggle.addEventListener("click", (e) => {
           if (e && e.stopPropagation) e.stopPropagation();
           pre.hidden = !pre.hidden;
-          toggle.textContent = pre.hidden ? "Show script" : "Hide script";
+          toggle.textContent = pre.hidden ? "Show details" : "Hide details";
           toggle.setAttribute("aria-expanded", pre.hidden ? "false" : "true");
         });
         el.appendChild(toggle);
@@ -70,6 +74,67 @@
     hint.textContent = ev && ev.kind === "plan" ? "Enter to do all of this, Esc to cancel, or say yes or no."
       : "Enter to confirm, Esc to cancel, or say yes or no.";
     el.appendChild(hint);
+
+    if (ev && ev.kind === "picker" && Array.isArray(ev.rows)) {
+      // Phase 8: one open per request. Every word is set as text (names come from the disk).
+      hint.textContent = "Click one to open it, or Esc to cancel.";
+      const list = doc.createElement("div");
+      list.className = "cc-picker";
+      let first = null;
+      ev.rows.slice(0, 5).forEach((r, i) => {
+        const b = doc.createElement("button");
+        b.type = "button";
+        b.className = "cc-pick cc-kind-" + String((r && r.kind) || "other").replace(/[^a-z]/g, "");
+        const name = doc.createElement("span");
+        name.className = "cc-pick-name";
+        name.textContent = String((r && r.name) || "").slice(0, 80);
+        const meta = doc.createElement("span");
+        meta.className = "cc-pick-meta";
+        meta.textContent = (String((r && r.where) || "").slice(0, 40) + " · " + String((r && r.date) || "")).slice(0, 80);
+        b.appendChild(name);
+        b.appendChild(meta);
+        b.addEventListener("click", (e) => { if (e && e.stopPropagation) e.stopPropagation(); if (on.answer) on.answer("pick:" + i); });
+        list.appendChild(b);
+        if (!first) first = b;
+      });
+      el.appendChild(list);
+      if (ev.more) {
+        const more = doc.createElement("div");
+        more.className = "cc-more";
+        more.textContent = String(ev.more).slice(0, 80);
+        el.appendChild(more);
+      }
+      const row = doc.createElement("div");
+      row.className = "cc-actions";
+      const cancel = doc.createElement("button");
+      cancel.type = "button";
+      cancel.className = "cc-cancel";
+      cancel.textContent = "Cancel";
+      cancel.addEventListener("click", (e) => { if (e && e.stopPropagation) e.stopPropagation(); on.cancel(); });
+      row.appendChild(cancel);
+      el.appendChild(row);
+      return { el, confirmButton: first, setHint(text) { hint.textContent = String(text || ""); } };
+    }
+
+    if (ev && ev.kind === "choice" && Array.isArray(ev.choices)) {
+      // Phase 8: the model's question (or Oculiz's own offer); choices set as text, click only.
+      hint.textContent = "Click one, or Esc to cancel.";
+      const row = doc.createElement("div");
+      row.className = "cc-actions cc-choices";
+      let first = null;
+      ev.choices.slice(0, 5).forEach((ch) => {
+        const b = doc.createElement("button");
+        b.type = "button";
+        b.className = "cc-choice";
+        b.textContent = String((ch && ch.label) || "").slice(0, 40);
+        const a = String((ch && ch.answer) || "");
+        b.addEventListener("click", (e) => { if (e && e.stopPropagation) e.stopPropagation(); if (on.answer) on.answer(a); });
+        row.appendChild(b);
+        if (!first) first = b;
+      });
+      el.appendChild(row);
+      return { el, confirmButton: first, setHint(text) { hint.textContent = String(text || ""); } };
+    }
 
     if (ev && (ev.kind === "stuck" || ev.kind === "offer" || ev.kind === "away" || ev.kind === "folder")
         && Array.isArray(ev.choices)) {
@@ -164,6 +229,10 @@
       if (key === "Enter") return "allow_once";
       if (key === "Escape") return "deny";
       return "";
+    }
+    if (kind === "picker" || kind === "choice") {
+      if (key === "Escape") return "cancel";
+      return "";  // click only: Enter never picks
     }
     if (kind === "away") {
       if (key === "Enter") return "carry_on";

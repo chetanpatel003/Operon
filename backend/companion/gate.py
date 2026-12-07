@@ -96,7 +96,8 @@ def targets(kind: str, args: dict, app: str = "") -> list[tuple[str, str]]:
     if kind == "setting":
         return [("setting", str(args.get("name") or ""))]
     if kind in FILE_SCOPE:  # phase 7: a file action needs its kind of action on every path it touches
-        paths = [str(args.get(k) or "") for k in ("src", "dst", "path") if args.get(k)]
+        paths = [str(args.get(k) or "") for k in ("src", "dst", "path", "out") if isinstance(args.get(k), str)
+                 and args.get(k)]
         if kind == "rename" and args.get("src"):
             import os
 
@@ -107,7 +108,8 @@ def targets(kind: str, args: dict, app: str = "") -> list[tuple[str, str]]:
 
 # Phase 7: the scope action each Files change needs (scope.covers on its paths).
 FILE_SCOPE = {"move": "move", "make_folder": "make", "rename": "rename", "copy_file": "copy",
-              "trash": "trash", "write_text": "write", "empty_trash": "delete"}
+              "trash": "trash", "write_text": "write", "empty_trash": "delete", "term_make": "make"}
+TERM_CARD = ("term_make", "term_ask", "term_read")  # phase 8: the card line is terminal/facts.py's, by code
 
 
 def _needles(kind: str, args: dict, label: str) -> list[str]:
@@ -212,6 +214,8 @@ def summary(kind: str, args: dict, label: str = "", app: str = "") -> str:
         return f"Type into {quoted(label) if label else 'the field'}{where}"
     if kind == "handoff":
         return f"Start a background job: {quoted(args.get('title') or args.get('task') or '', 60)}"
+    if kind in TERM_CARD:
+        return str(args.get("card") or "")[:200] or "Do this"
     if kind in FILE_SCOPE:
         return file_summary(kind, args)
     if kind == "setting":
@@ -264,7 +268,7 @@ def file_summary(kind: str, args: dict) -> str:
 def off_kind(kind: str, args: dict, scope) -> str:
     """F68: "report.pdf — not an installer" when the file this change touches isn't the
     kind of file the task's words named ("trash the installers"); "" otherwise."""
-    if kind not in FILE_SCOPE or kind == "make_folder" or scope is None:
+    if kind not in FILE_SCOPE or kind in ("make_folder", "term_make") or scope is None:
         return ""
     import os
 

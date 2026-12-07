@@ -18,8 +18,10 @@ def replay(monkeypatch, tmp_path):
 
 def test_every_tool_has_a_tier_and_an_undo_row():
     screen = {"copy", "open_url", "handoff", "set_value", "click"}
-    # phase 7 adds the Files tools; 7.2 the settings recipes
-    assert set(act.KINDS) == screen | set(act.FILE_KINDS) | {"files_undo", "setting"}
+    # phase 7 adds the Files tools; 7.2 the settings recipes; phase 8 the terminal steps
+    assert set(act.KINDS) == screen | set(act.FILE_KINDS) | {"files_undo", "setting"} | set(act.TERM_KINDS)
+    assert (act.TOOLS["term_read"].tier, act.TOOLS["term_make"].tier, act.TOOLS["term_ask"].tier) == \
+        (act.READ_ONLY, act.REVERSIBLE, act.IRREVERSIBLE)
     for kind in (*act.KINDS, "look"):
         tool = act.TOOLS[kind]
         assert tool.tier in act.TIERS and tool.undo

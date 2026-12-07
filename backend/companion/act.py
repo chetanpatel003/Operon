@@ -74,11 +74,17 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
     Tool("setting", REVERSIBLE, "set it back to the value it had"),
     # Step e: "undo that" after a Files task (the shortcut only): its changes taken back, newest first.
     Tool("files_undo", REVERSIBLE, "none: it is the undo of a Files task"),
+    # Phase 8 (terminal/run.py steps): reads and opens; new files (touch, zip, unzip, made beside the
+    # originals); and every ask-first step (P3, P4), whose card line terminal/facts.py writes.
+    Tool("term_read", READ_ONLY, "nothing to undo: it only reads, or opens something to look at"),
+    Tool("term_make", REVERSIBLE, "remove what was made"),
+    Tool("term_ask", IRREVERSIBLE, "it always asks first; Undo where the card says so"),
 )}
 KINDS = tuple(k for k in TOOLS if k != "look")  # the actions act() runs
 FILE_READS = ("list", "stat", "search", "read_text", "size")
 FILE_CHANGES = ("move", "rename", "copy_file", "make_folder", "trash", "write_text", "empty_trash")
 FILE_KINDS = FILE_READS + FILE_CHANGES
+TERM_KINDS = ("term_read", "term_make", "term_ask")
 
 # How long a click waits for the overlay's report before the turn stops and asks.
 INPUT_TIMEOUT_S = 10.0
@@ -251,6 +257,10 @@ class Confirms:
     def kind(self, cid: str) -> str:
         """"stuck" or "offer" for phase 5's cards, else "confirm"."""
         a = self._answers.get(cid)
+        if a and a[0].startswith("pick:"):
+            return "picker"  # phase 8: click only
+        if a and (a[0].startswith("choice:") or a == ("search", "cancel")):
+            return "choice"  # phase 8: click only
         return ("stuck" if a == STUCK_ANSWERS else "offer" if a == OFFER_ANSWERS
                 else "away" if a == AWAY_ANSWERS else "folder" if a == FOLDER_ANSWERS else "confirm")
 
@@ -542,6 +552,8 @@ async def run(turn, host, action: Action, tier: str) -> Result:
             _keep_undo(turn, "set_value", {"x": a["x"], "y": a["y"], "value": old}, what, action)
     elif action.kind in FILE_KINDS:
         res = await _files(turn, action, tier)
+    elif action.kind in TERM_KINDS:
+        res = await _terminal(turn, action, tier)
     elif action.kind == "setting":
         res = await _setting(turn, action, tier)
     elif action.kind == "click":
@@ -609,6 +621,32 @@ async def _files(turn, action: Action, tier: str) -> Result:
     s = turn.tr.step(kind, {}, "ok", tier=tier)
     s["files"] = _file_counts(kind, out)
     if kind in FILE_CHANGES and kind != "empty_trash":
+        journal = getattr(turn, "files_journal", None)
+        if journal is None:
+            journal = []
+            turn.files_journal = journal
+        journal.append(out)
+    return Result("ok", {"data": out})
+
+
+async def _terminal(turn, action: Action, tier: str) -> Result:
+    """Phase 8: one expanded step (terminal/run.py) run by its platform function, checked again right
+    before. The trace keeps its operation and counts, never paths or names. A change adds its journal
+    record (the undo) to the turn."""
+    from .platform import files as files_mod
+    from .terminal import run as run_mod
+
+    step, rc = action.args["_step"], action.args["_rc"]
+    try:
+        out = await asyncio.to_thread(run_mod.do, step, rc)
+    except files_mod.FilesError as e:
+        s = turn.tr.step(action.kind, {}, f"{'refused' if e.code == 'refused' else 'failed'}:{e.code}", tier=tier)
+        s["files"] = {"op": step.op, "count": 0}
+        return Result("refused" if e.code == "refused" else "failed",
+                      {"code": e.code, "message": e.message, "folder": e.folder})
+    s = turn.tr.step(action.kind, {}, "ok", tier=tier)
+    s["files"] = {"op": step.op, "count": (out or {}).get("total", 1) if isinstance(out, dict) else 1}
+    if isinstance(out, dict) and out.get("op") not in (None, "none", "empty_trash") and step.change:
         journal = getattr(turn, "files_journal", None)
         if journal is None:
             journal = []

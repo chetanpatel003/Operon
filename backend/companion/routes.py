@@ -299,6 +299,8 @@ async def confirm_voice(body: ConfirmVoiceBody) -> dict:
     audio = await asyncio.to_thread(shared_recorder().stop)
     if not act.CONFIRMS.pending(body.id):
         return {"answer": "stale"}
+    if act.CONFIRMS.kind(body.id) in ("picker", "choice"):
+        return {"answer": "click_only"}  # phase 8: the picker and choice cards take a click only
     text = await asyncio.to_thread(session.transcribe, audio) if audio else ""
     if act.CONFIRMS.kind(body.id) == "stuck":
         return {"answer": act.CONFIRMS.voice_stuck(body.id, intent.stuck_answer(text or ""))}

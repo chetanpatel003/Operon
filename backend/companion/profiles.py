@@ -137,7 +137,8 @@ FILES = Profile(
     name="files",
     instructions=prompt.FILES_SYSTEM,
     # Phase 7.2: read_text and write_text are retired for v1 (the model writes scripts; no file text is read or written).
-    tools=frozenset({"say", "done", "setting"}) | (FILE_READS | FILE_CHANGES) - {"read_text", "write_text"},
+    tools=frozenset({"say", "done", "setting", "term_read", "term_make", "term_ask"})
+    | (FILE_READS | FILE_CHANGES) - {"read_text", "write_text"},
     tiers=frozenset({"read_only", "reversible", "irreversible"}),  # irreversible (empty_trash) always asks
     looks_at_screen=False,
     model="light",

@@ -637,3 +637,18 @@ body.menu-open #bubble .pills { opacity: 0; pointer-events: none; }
 .confirm-card .cc-confirm { background: #4f7cff; color: #fff; font-weight: 600; }
 .confirm-card .cc-choice { background: rgba(255, 255, 255, 0.12); color: #fff; }
 .confirm-card .cc-choice:first-child { background: #4f7cff; font-weight: 600; } /* I did it (Enter) */
+/* Phase 8: the picker (one open per request) and the choice card */
+.confirm-card .cc-picker { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.confirm-card .cc-pick { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 6px 10px;
+  border-radius: 8px; border: 0; background: rgba(255, 255, 255, 0.10); color: #fff; cursor: pointer; }
+.confirm-card .cc-pick:hover, .confirm-card .cc-pick:focus { background: rgba(79, 124, 255, 0.55); outline: none; }
+.confirm-card .cc-pick-name { font-size: 13px; font-weight: 600; }
+.confirm-card .cc-pick-name::before { content: "📄 "; }
+.confirm-card .cc-kind-folder .cc-pick-name::before { content: "📁 "; }
+.confirm-card .cc-kind-image .cc-pick-name::before, .confirm-card .cc-kind-screenshot .cc-pick-name::before { content: "🖼 "; }
+.confirm-card .cc-kind-video .cc-pick-name::before { content: "🎬 "; }
+.confirm-card .cc-kind-audio .cc-pick-name::before { content: "🎵 "; }
+.confirm-card .cc-kind-app .cc-pick-name::before { content: "🧩 "; }
+.confirm-card .cc-pick-meta { font-size: 11px; opacity: .7; }
+.confirm-card .cc-more { margin-top: 4px; font-size: 11px; opacity: .7; }
+.confirm-card .cc-choices { flex-wrap: wrap; }
