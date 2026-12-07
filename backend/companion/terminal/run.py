@@ -91,10 +91,45 @@ def matches(word: T.Word, rc: RunCtx, *, read: bool) -> list[str]:
     full = abs_path(T.Word(word.pattern), rc)
     folder, pat = rc.pm.split(full)
     if any(c in folder for c in "*?["):
-        raise FilesError("invalid", "A wildcard in a folder's name isn't something I do yet.")
+        return _deep(full, rc, read=read)
     base = abs_path(T.Word(rc.pm.dirname(word.text) or "."), rc) if rc.pm.dirname(word.text) else rc.cwd
     hits = files_mod.glob(base, pat, rc.task_id, anywhere=read)
     return [h for h in hits if h not in rc.gone]
+
+
+DEEP_MAX = 2000
+
+
+def _deep(full: str, rc: RunCtx, *, read: bool) -> list[str]:
+    """~/projects/*/node_modules: a wildcard in a folder's name, matched one level at a time by code
+    (case-insensitive; never-touch skipped; links not followed)."""
+    import fnmatch
+
+    from .. import folders as folders_mod
+
+    parts = full.replace("\\", "/").split("/") if rc.pm is posixpath else full.split("\\")
+    i = next(k for k, x in enumerate(parts) if any(c in x for c in "*?["))
+    sep = "/" if rc.pm is posixpath else "\\"
+    roots = [sep.join(parts[:i]) or sep]
+    for part in parts[i:]:
+        nxt = []
+        for r in roots:
+            if not any(c in part for c in "*?["):
+                cand = rc.pm.join(r, part)
+                if os.path.lexists(cand):
+                    nxt.append(cand)
+                continue
+            try:
+                for e in os.scandir(r):
+                    if fnmatch.fnmatch(e.name.lower(), part.lower()) and not e.is_symlink() \
+                            and not folders_mod.never(e.path):
+                        nxt.append(e.path)
+            except OSError:
+                continue
+            if len(nxt) > DEEP_MAX:
+                raise FilesError("too_many", "That matches too many places; name a smaller folder.")
+        roots = nxt
+    return sorted(p for p in roots if p not in rc.gone)
 
 
 def _all(words, rc: RunCtx, *, read: bool, notes: list[str]) -> list[str]:
@@ -350,6 +385,45 @@ def _x_duplicates(c, rc, o):
     _step(o, "duplicates", path=abs_path(c.args["path"], rc))
 
 
+# -- P3: apps; P4: storage -----------------------------------------------------------------------------------------
+def _x_app(op: str, tier: int):
+    def f(c, rc, o):
+        a = {k: v for k, v in c.args.items() if not isinstance(v, T.Word)}
+        if isinstance(c.args.get("path"), T.Word):
+            a["path"] = abs_path(c.args["path"], rc)
+        _step(o, op, tier, **a)
+    return f
+
+
+def _x_launch(c, rc, o):
+    from ..platform import apps
+
+    if apps.find_app(c.args["app"], rc.os_name) is None:
+        raise FilesError("missing", f"{c.args['app']} isn't installed, as far as I can see.")
+    _step(o, "launch", READ, app=c.args["app"])
+
+
+def _x_caches(c, rc, o):
+    paths = [p for p in _all(c.args["paths"], rc, read=True, notes=o.notes) if p not in rc.gone]
+    if not paths:
+        if not o.notes:
+            o.notes.append("The caches folder is empty already.")
+        return
+    rc.gone.update(paths)
+    _step(o, "cache_trash", ASK_FIRST, paths=paths)  # one card for all of them
+
+
+def _x_empty_system_trash(c, rc, o):
+    from ..platform import system
+
+    if rc.os_name != "win":
+        raise FilesError("refused", system.MAC_TRASH_BLOCKED)
+    info = system._recycle()
+    if not info["items"]:
+        raise FilesError("nothing", "The Recycle Bin is empty already.")
+    _step(o, "empty_system_trash", ASK_FIRST, bytes=info["bytes"], items=info["items"])
+
+
 def _x_read_only(op: str):
     def f(c, rc, o):
         _step(o, op, **{k: v for k, v in c.args.items() if not isinstance(v, (T.Word, list))})
@@ -360,13 +434,21 @@ _EXPAND = {
     "cd": _x_cd, "list": _x_list, "find": _x_find, "size": _x_size, "info": _x_info, "open": _x_open,
     "open_risky": _x_open, "reveal": _x_reveal, "open_url": _x_open_url, "make_folder": _x_make_folder,
     "touch": _x_touch, "move": _x_move_copy, "copy": _x_move_copy, "rename": _x_rename, "trash": _x_trash,
-    "caches_clear": _x_trash, "dev_junk": _x_trash, "zip": _x_zip, "unzip": _x_unzip, "setting": _x_setting,
+    "dev_junk": _x_trash, "zip": _x_zip, "unzip": _x_unzip, "setting": _x_setting,
     "empty_oculiz_trash": _x_empty_oculiz_trash, "memory": _x_read_only("memory"),
     "processes": _x_read_only("processes"), "system_info": _x_read_only("system_info"),
     "battery": _x_read_only("battery"), "disk_free": _x_read_only("disk_free"),
     "read": _x_read, "search_text": _x_search_text, "text_replace": _x_text, "text_append": _x_text,
     "text_create": _x_text, "image_convert": _x_image, "image_resize": _x_image, "image_rotate": _x_image,
     "pdf_merge": _x_pdf_merge, "pdf_split": _x_pdf_split, "duplicates": _x_duplicates,
+    "apps_list": _x_read_only("apps_list"), "launch_app": _x_launch, "launch_app_elsewhere": _x_app("launch", ASK_FIRST),
+    "open_with": _x_app("open_with", READ), "quit_app": _x_app("quit", ASK_FIRST),
+    "force_quit_app": _x_app("force_quit", ASK_FIRST), "install": _x_app("install", ASK_FIRST),
+    "uninstall_pkg": _x_app("uninstall_pkg", ASK_FIRST), "upgrade": _x_app("upgrade", ASK_FIRST),
+    "uninstall_app": _x_app("uninstall_app", ASK_FIRST), "startup_list": _x_read_only("startup_list"),
+    "startup_remove": _x_app("startup_remove", ASK_FIRST), "default_app": _x_app("default_app", ASK_FIRST),
+    "download": _x_app("download", ASK_FIRST), "caches_clear": _x_caches,
+    "empty_system_trash": _x_empty_system_trash,
 }
 
 
@@ -442,6 +524,37 @@ def do(step: Step, rc: RunCtx):
         return content.pdf_split(a["path"], a.get("dest"), t)
     if step.op == "duplicates":
         return content.duplicates(a["path"], t)
+    from ..platform import apps
+
+    if step.op == "apps_list":
+        return apps.installed(rc.os_name)
+    if step.op == "launch":
+        return apps.launch(a["app"], rc.os_name)
+    if step.op == "open_with":
+        return apps.open_with(a["path"], a["app"], t, rc.os_name)
+    if step.op in ("quit", "force_quit"):
+        return apps.quit(a["app"], step.op == "force_quit", rc.os_name)
+    if step.op == "install":
+        return apps.install(a["pkg"], bool(a.get("cask")), rc.os_name)
+    if step.op == "uninstall_pkg":
+        return apps.uninstall_pkg(a["pkg"], bool(a.get("cask")), rc.os_name)
+    if step.op == "upgrade":
+        return apps.upgrade(list(a.get("pkgs") or []), rc.os_name)
+    if step.op == "uninstall_app":
+        return apps.uninstall_app(a["path"], t, rc.os_name)
+    if step.op == "startup_list":
+        return apps.startup_list(rc.os_name)
+    if step.op == "startup_remove":
+        return apps.startup_remove(a["name"], t, rc.os_name)
+    if step.op == "default_app":
+        return apps.default_app(a["ext"], a["app"], rc.os_name)
+    if step.op == "download":
+        return apps.download(a["url"], a["dest"], a.get("name", ""), t)
+    if step.op == "cache_trash":
+        recs = [system.trash_cache(p, t) for p in a["paths"]]
+        return {"op": "batch", "items": recs, "bytes": sum(r.get("bytes", 0) for r in recs)}
+    if step.op == "empty_system_trash":
+        return system.empty_system_trash(rc.os_name)
     if step.op == "memory":
         return system.memory()
     if step.op == "processes":

@@ -51,7 +51,11 @@ def _temporary_home(monkeypatch, tmp_path_factory):
     temp folder. (HOME itself stays: the keychain lives under it.)"""
     from backend.companion import terminal
 
-    monkeypatch.setattr(terminal, "HOME", str(tmp_path_factory.mktemp("home")))
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setattr(terminal, "HOME", str(home))
+    # Windows: the Startup folder and Temp (caches) come from these; never the real ones in a test.
+    monkeypatch.setenv("APPDATA", str(home / "AppData" / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
 
 
 OPENED: list[list[str]] = []  # what a test would have opened (never really opened)

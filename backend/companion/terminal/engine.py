@@ -389,8 +389,8 @@ async def _folders_for(turn, host, changes, st: TurnState) -> bool:
     asked: set[str] = set()
     for _, acts in changes:
         for a in acts:
-            if a.kind in ("setting", "term_ask", "term_read"):
-                continue  # settings and tier-3 steps ask on their own card; reads go anywhere
+            if a.kind in ("setting", "term_read") or (a.kind == "term_ask" and a.args.get("op") != "trash"):
+                continue  # settings and tier-3 steps ask on their own card (each module checks where); reads go anywhere
             for p in _targets(a):
                 v = folders.check(p, task_id)
                 if v.ok:
@@ -455,7 +455,8 @@ def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
         return act_mod.Action("setting", {"name": a["name"], "value": a.get("value", "")})
     one = Outcome(o.cmd, [s])
     if s.tier >= ASK_FIRST:
-        return act_mod.Action("term_ask", {"op": s.op, "card": facts.card(one, rc), "_step": s, "_rc": rc})
+        extra = {"path": a["path"]} if s.op == "trash" else {}  # developer junk: in a folder the user approved
+        return act_mod.Action("term_ask", {"op": s.op, "card": facts.card(one, rc), **extra, "_step": s, "_rc": rc})
     if s.change:
         target = a.get("path") or a.get("out") or ""
         return act_mod.Action("term_make", {"op": s.op, "path": target, "card": facts.card(one, rc) or

@@ -91,7 +91,7 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         if len(o.steps) == 1:
             return "", {"old": fmt.name(s0["src"]), "new": s0["new_name"]}
         return "", {"old": fmt.things(_paths_of(o, "src")), "new": f"names starting “{c.args.get('prefix', '')}”"}
-    if v in ("trash", "dev_junk", "caches_clear"):
+    if v in ("trash", "dev_junk"):
         paths = _paths_of(o, "path")
         size = sum(_bytes(x) for x in outs)
         return "", {"things": fmt.things(paths), "size": fmt.size(size)}
@@ -135,6 +135,33 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         return "", {"groups": fmt.plural(first["total_groups"], "set"),
                     "extra": fmt.plural(first["extra"], "extra copy", "extra copies"), "size": fmt.size(first["bytes"]),
                     "where": fmt.where(s0.get("path", ""), rc.home)}
+    if v == "apps_list":
+        names = first.get("apps") or []
+        return "", {"summary": f"You have {fmt.plural(len(names), 'app')}" + (", including " + ", ".join(names[:5])
+                                                                            if names else "") + "."}
+    if v in ("launch_app", "launch_app_elsewhere", "quit_app", "force_quit_app", "uninstall_app"):
+        return "", {"app": first.get("app") or c.args.get("app", "")}
+    if v == "open_with":
+        return "", {"name": fmt.name(first.get("path", "")), "app": first.get("app", "")}
+    if v in ("install", "uninstall_pkg"):
+        return "", {"pkg": first.get("pkg", ""), "tool": first.get("tool", "")}
+    if v == "upgrade":
+        return "", {"what": first.get("what", ""), "tool": first.get("tool", "")}
+    if v == "startup_list":
+        items = first.get("items") or []
+        return "", {"summary": (f"{fmt.plural(len(items), 'thing')} start{'s' if len(items) == 1 else ''} when you "
+                                f"log in: " + ", ".join(i["name"] for i in items[:6]) + ".") if items
+                    else "Nothing of yours starts when you log in."}
+    if v == "startup_remove":
+        return "", {"name": first.get("name", "")}
+    if v == "default_app":
+        return first.get("form", ""), {"ext": first.get("ext", ""), "app": first.get("app", "")}
+    if v == "download":
+        return "", {"name": first.get("name", ""), "size": fmt.size(first.get("bytes"))}
+    if v == "caches_clear":
+        return "", {"size": fmt.size(sum((x or {}).get("bytes", 0) for x in outs if isinstance(x, dict)))}
+    if v == "empty_system_trash":
+        return "", {"bin": "Trash" if rc.os_name == "mac" else "Recycle Bin", "size": fmt.size(first.get("bytes"))}
     if v == "memory":
         return "", {"summary": f"{fmt.size(first['used'])} of {fmt.size(first['total'])} memory in use "
                                f"({first['percent']:.0f}%); {fmt.size(first['available'])} free."}
@@ -212,6 +239,15 @@ def card(o: Outcome, rc: RunCtx) -> str:
         target = s0.get("path") or s0.get("out") or ""
         f["name"] = fmt.name(target)
         f["where"] = fmt.where(fmt._pm(target).dirname(target), rc.home)
+    if c.verb == "startup_remove":
+        f["extra"] = " This may stop that app's background updater." if rc.os_name == "mac" else ""
+    if c.verb == "launch_app_elsewhere" and "path" in s0:
+        f["where"] = fmt.where(fmt._pm(s0["path"]).dirname(s0["path"]), rc.home)
+    if c.verb == "empty_system_trash":
+        f["size"], f["things"] = fmt.size(s0.get("bytes")), fmt.plural(s0.get("items", 0), "item")
+    if c.verb == "caches_clear":
+        f["where"] = str(c.args.get("where") or "caches")
+        f["size"] = fmt.size(sum(_size_of(p) for p in s0.get("paths") or []))
     f.setdefault("bin", "Trash" if rc.os_name == "mac" else "Recycle Bin")
     f.setdefault("extra", "")
     return _fill(v.card, f) or _fill(v.card, {**f, **{k: "" for k in _fields(v.card) if k not in f}})

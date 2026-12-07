@@ -633,7 +633,10 @@ def undo(journal: list[dict], task_id: str) -> dict:
     (its size or modification time differ from the journal) is skipped, and
     so is one whose original place is taken. Returns the counts only."""
     restored = skipped = 0
-    for j in reversed(journal or []):
+    flat: list[dict] = []
+    for j in journal or []:  # phase 8: one step that made several records (clearing caches) undoes each
+        flat += list(j.get("items") or []) if j.get("op") == "batch" else [j]
+    for j in reversed(flat):
         op = j.get("op")
         try:
             if op in ("move", "rename"):
@@ -685,6 +688,16 @@ def undo(journal: list[dict], task_id: str) -> dict:
                     os.unlink(bk)
                 else:
                     os.unlink(p)  # it was a new file
+            elif op in ("app_trash", "run_key", "startup_file", "default_app", "cache_trash"):
+                # Phase 8, P3/P4: put back what lives outside the user's folders (its own module checks where)
+                from . import apps, system
+
+                fn = {"app_trash": apps.restore_app, "run_key": apps.restore_startup,
+                      "startup_file": apps.restore_startup, "default_app": apps.restore_default,
+                      "cache_trash": system.restore_cache}[op]
+                if not fn(j):
+                    skipped += 1
+                    continue
             else:
                 continue
             restored += 1

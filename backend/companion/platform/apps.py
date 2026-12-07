@@ -28,6 +28,17 @@ TIMEOUT_S = 10
 INSTALL_TIMEOUT_S = 900
 DOWNLOAD_MAX = 2_000_000_000
 MAC_APP_DIRS = ("/Applications", "/System/Applications", "/System/Applications/Utilities", "~/Applications")
+
+
+def _home() -> str:
+    """Files' home (terminal.home(): tests point it at a temp folder)."""
+    from ..terminal import home
+
+    return home()
+
+
+def _user(p: str) -> str:
+    return os.path.join(_home(), p[2:]) if p.startswith("~/") else p
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 LAUNCH_AGENTS = "~/Library/LaunchAgents"
 MAC_BLOCKED = "macOS blocks this; empty it from the Trash in your Dock."
@@ -50,7 +61,7 @@ def _norm(name: str) -> str:
 def _mac_apps() -> dict[str, str]:
     out: dict[str, str] = {}
     for d in MAC_APP_DIRS:
-        d = os.path.expanduser(d)
+        d = _user(d)
         try:
             for e in os.scandir(d):
                 if e.name.endswith(".app"):
@@ -238,8 +249,8 @@ def uninstall_app(path: str, task_id: str, os_name: str | None = None) -> dict:
     Apple's own apps (/System) and apps that are running are left."""
     if _win(os_name):
         raise FilesError("not_yet", "On Windows I uninstall with winget; say which app.")
-    p = Path(os.path.expanduser(path)).resolve()
-    allowed = [Path("/Applications"), Path(os.path.expanduser("~/Applications"))]
+    p = Path(_user(path)).resolve()
+    allowed = [Path("/Applications"), Path(_user("~/Applications")).resolve()]
     if p.suffix != ".app" or not any(p.parent == a for a in allowed) or p.is_symlink():
         raise FilesError("refused", "I only uninstall apps in your Applications folder.")
     if not p.exists():
@@ -263,7 +274,7 @@ def uninstall_app(path: str, task_id: str, os_name: str | None = None) -> dict:
 
 def restore_app(j: dict) -> bool:
     src, dst = Path(j["to"]), Path(j["from"])
-    if dst.suffix != ".app" or dst.parent not in (Path("/Applications"), Path(os.path.expanduser("~/Applications"))):
+    if dst.suffix != ".app" or dst.parent not in (Path("/Applications"), Path(_user("~/Applications")).resolve()):
         return False
     if dst.exists() or not src.exists():
         return False
@@ -298,7 +309,7 @@ def startup_list(os_name: str | None = None) -> dict:
             items += [{"name": n.rsplit(".", 1)[0], "where": "startup_folder", "file": n} for n in os.listdir(f)
                       if not n.lower().startswith("desktop.ini")]
     else:
-        d = os.path.expanduser(LAUNCH_AGENTS)
+        d = _user(LAUNCH_AGENTS)
         if os.path.isdir(d):
             items += [{"name": n.removesuffix(".plist"), "where": "launch_agent", "file": n}
                       for n in sorted(os.listdir(d)) if n.endswith(".plist")]
@@ -325,7 +336,7 @@ def startup_remove(name: str, task_id: str, os_name: str | None = None) -> dict:
             value, kind = winreg.QueryValueEx(k, item["name"])
             winreg.DeleteValue(k, item["name"])
         return {"op": "run_key", "name": item["name"], "value": value, "kind": kind}
-    folder = _startup_folder() if item["where"] == "startup_folder" else os.path.expanduser(LAUNCH_AGENTS)
+    folder = _startup_folder() if item["where"] == "startup_folder" else _user(LAUNCH_AGENTS)
     src = Path(folder) / item["file"]
     d = F.free_name(F.trash_root(task_id or "no-task") / "Startup" / src.name)
     d.parent.mkdir(parents=True, exist_ok=True)
@@ -341,7 +352,7 @@ def restore_startup(j: dict) -> bool:
             winreg.SetValueEx(k, j["name"], 0, j.get("kind", winreg.REG_SZ), j["value"])
         return True
     src, dst = Path(j["to"]), Path(j["from"])
-    allowed = {Path(os.path.expanduser(LAUNCH_AGENTS)), Path(_startup_folder())}
+    allowed = {Path(_user(LAUNCH_AGENTS)), Path(_startup_folder())}
     if dst.parent not in allowed or dst.exists() or not src.exists():
         return False
     shutil.move(str(src), str(dst))

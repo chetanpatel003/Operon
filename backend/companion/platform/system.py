@@ -64,3 +64,94 @@ def disk(path: str | None = None) -> dict:
                  + "\\")
     u = shutil.disk_usage(p)
     return {"path": p, "total": u.total, "used": u.used, "free": u.free}
+
+
+# -- P4: caches and the system Trash ----------------------------------------------------------------------------
+MAC_TRASH_BLOCKED = "macOS blocks this; empty it from the Trash in your Dock."
+
+
+def cache_roots() -> list[str]:
+    """Where per-user caches live: ~/Library/Caches (macOS), %LOCALAPPDATA%\\Temp (Windows). Nothing else."""
+    if sys.platform.startswith("win"):
+        t = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Temp")
+        return [t] if os.environ.get("LOCALAPPDATA") else []
+    from ..terminal import home
+
+    return [os.path.join(home(), "Library", "Caches")]
+
+
+def _in_cache(path: str) -> str:
+    real = os.path.realpath(path)
+    for r in cache_roots():
+        rr = os.path.realpath(r)
+        if os.path.dirname(real) == rr and not os.path.islink(path):
+            return rr
+    from .files import FilesError
+
+    raise FilesError("refused", "I only clear the caches folder itself.")
+
+
+def trash_cache(path: str, task_id: str) -> dict:
+    """One item directly inside the caches folder, moved into Oculiz's trash (Undo puts it back)."""
+    from . import files as F
+    from ..terminal import trash as trash_mod
+
+    _in_cache(path)
+    if not os.path.lexists(path):
+        raise F.FilesError("missing", "That cache is gone already.")
+    d = F.free_name(F.trash_root(task_id or "no-task") / "Caches" / os.path.basename(path))
+    d.parent.mkdir(parents=True, exist_ok=True)
+    trash_mod.stamp(F.trash_root(task_id or "no-task"))
+    size = F.size(path, task_id, anywhere=True).get("bytes", 0)
+    try:
+        shutil.move(path, str(d))
+    except OSError as e:
+        raise F.FilesError("denied", "Something is using that cache, so I left it.") from e
+    return {"op": "cache_trash", "from": path, "to": str(d), "bytes": size, "after": [size]}
+
+
+def restore_cache(j: dict) -> bool:
+    src, dst = j["to"], j["from"]
+    try:
+        _in_cache(dst)
+    except Exception:  # noqa: BLE001
+        return False
+    if os.path.lexists(dst) or not os.path.lexists(src):
+        return False
+    shutil.move(src, dst)
+    return True
+
+
+def recycle_bin() -> dict:
+    """Windows: the Recycle Bin's size and item count (SHQueryRecycleBinW), read only."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Info(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("i64Size", ctypes.c_longlong), ("i64NumItems", ctypes.c_longlong)]
+
+    info = Info(ctypes.sizeof(Info), 0, 0)
+    ctypes.windll.shell32.SHQueryRecycleBinW(None, ctypes.byref(info))
+    return {"bytes": int(info.i64Size), "items": int(info.i64NumItems)}
+
+
+def empty_system_trash(os_name: str | None = None) -> dict:
+    """Windows: empty the Recycle Bin (no sound, no progress, no Windows prompt: Oculiz's card asked). macOS
+    blocks apps from emptying the Trash: refused, with where to do it."""
+    from .files import FilesError
+
+    if not (os_name or sys.platform).lower().startswith("win"):
+        raise FilesError("refused", MAC_TRASH_BLOCKED)
+    import ctypes
+
+    before = _recycle()
+    flags = 0x1 | 0x2 | 0x4  # SHERB_NOCONFIRMATION | NOPROGRESSUI | NOSOUND
+    r = ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, flags)
+    if r not in (0, -2147418113):  # S_OK, or E_UNEXPECTED when it was already empty
+        raise FilesError("failed", "Windows didn't empty the Recycle Bin.")
+    return {"op": "none", "bytes": before["bytes"], "items": before["items"]}
+
+
+def _recycle() -> dict:
+    """recycle_bin(), replaced in tests."""
+    return recycle_bin()
