@@ -367,11 +367,10 @@ def do(step: Step, rc: RunCtx):
     if step.op == "unzip":
         return F.unzip(a["path"], a.get("dest"), t)
     if step.op == "empty_oculiz_trash":
-        from ..platform.files import trash_root
+        from . import trash
 
-        size = _tree_size(trash_root(""))
-        out = F.empty_trash("")
-        return {**out, "bytes": size}
+        out = trash.empty()
+        return {"op": "empty_trash", "count": out["files"], "bytes": out["bytes"]}
     if step.op == "memory":
         return system.memory()
     if step.op == "processes":

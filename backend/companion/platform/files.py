@@ -444,6 +444,9 @@ def trash(path: str, task_id: str) -> dict:
     d = free_name(_in_trash(s, task_id))
     try:
         d.parent.mkdir(parents=True, exist_ok=True)
+        from ..terminal import trash as trash_mod
+
+        trash_mod.stamp(trash_root(task_id or "no-task"))  # F81: when this task's trash began (the 30-day card)
         _guard(s, task_id)
         shutil.move(str(s), str(d))
     except OSError as e:
@@ -579,7 +582,7 @@ def write_text(path: str, text: str, task_id: str) -> dict:
 def empty_trash(task_id: str = "") -> dict:
     """Delete what Files put in its trash (one task's, or all): irreversible."""
     root = trash_root(task_id)
-    count = sum(len(fs) for _, _, fs in os.walk(root)) if root.exists() else 0
+    count = sum(len([f for f in fs if f != ".oculiz-trashed"]) for _, _, fs in os.walk(root)) if root.exists() else 0
     shutil.rmtree(root, ignore_errors=True)
     return {"op": "empty_trash", "count": count}
 

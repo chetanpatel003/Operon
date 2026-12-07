@@ -267,6 +267,29 @@ def grants_remove(body: GrantRemoveBody) -> dict:
     return {"ok": grants.remove(body.kind, body.folder)}
 
 
+@router.get("/files/trash")
+def files_trash() -> dict:
+    """F81: Settings → Oculiz's trash: its size, and the part more than 30 days old. Read only."""
+    from .terminal import trash
+
+    return trash.summary()
+
+
+class TrashEmptyBody(BaseModel):
+    confirm: bool = False
+
+
+@router.post("/files/trash/empty")
+def files_trash_empty(body: TrashEmptyBody) -> dict:
+    """F81: Settings' Empty, after its own "This can't be undone" step (confirm=true). Irreversible."""
+    from .terminal import trash
+
+    if not body.confirm:
+        return {"ok": False, "error": "confirm"}
+    out = trash.empty()
+    return {"ok": True, **out}
+
+
 @router.post("/undo")
 async def undo_last() -> dict:
     """The "Done: … · Undo" toast (phase 7.2 h): the same as saying "undo that"."""

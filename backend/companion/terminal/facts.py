@@ -165,13 +165,10 @@ def card(o: Outcome, rc: RunCtx) -> str:
     if c.verb in ("caches_clear", "dev_junk", "empty_oculiz_trash", "empty_system_trash"):
         f["size"] = fmt.size(sum(_size_of(p) for p in paths)) if paths else f.get("size", "")
     if c.verb == "empty_oculiz_trash":
-        from ..platform.files import trash_root
+        from . import trash
 
-        root = trash_root("")
-        from .run import _tree_size
-
-        f["size"] = fmt.size(_tree_size(root))
-        f["things"] = fmt.plural(sum(len(fs) for _, _, fs in __import__("os").walk(root)), "file")
+        t = trash.summary()
+        f["size"], f["things"] = fmt.size(t["bytes"]), fmt.plural(t["files"], "file")
     if c.verb == "rename" and len(o.steps) == 1:
         f["old"], f["new"] = fmt.name(s0["src"]), s0["new_name"]
     if c.verb in ("make_folder", "touch", "zip", "unzip"):

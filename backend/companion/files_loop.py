@@ -949,6 +949,11 @@ def keep_undo(turn) -> None:
 
     task_id = getattr(getattr(turn, "task", None), "id", "") or ""
     n = len(journal)
+    from .terminal import journal as journal_mod
+
+    saved = journal_mod.load(task_id) if task_id else None  # F80: on disk too, so undo survives a restart
+    entries = [*((saved or {}).get("entries") or []), *journal]
+    journal_mod.save(task_id, entries, f"the {len(entries)} file change{'s' if len(entries) != 1 else ''}")
     session.STATE.tasks.push_undo(Undo("files_undo", {"journal": journal, "task_id": task_id},
                                        f"the {n} file change{'s' if n != 1 else ''}", task_id=task_id))
     if not getattr(turn, "files_granted_run", False):  # a granted run's toast has its own Undo

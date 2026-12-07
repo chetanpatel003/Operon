@@ -157,6 +157,40 @@ async def run(profile, turn, host, replies=None) -> None:
                           "ended": st.ended, "ms": round(st.elapsed * 1000)}
     turn.tinfo["outcome"] = "cancelled" if st.ended == "stopped" else "answered"
     files_loop.keep_undo(turn)
+    if st.ended != "stopped":
+        await trash_card(turn, host)
+
+
+TRASH_ANSWERS = ("empty", "not_now")
+
+
+async def trash_card(turn, host) -> str:
+    """F81: when part of Oculiz's trash is more than 30 days old (and the card isn't snoozed): "Oculiz's trash
+    has X from more than 30 days ago. Empty it?" Empty deletes that part for good; Not now waits 7 days.
+    No answer changes nothing. Never empties by itself."""
+    from . import trash
+
+    due = trash.card_due()
+    if not due:
+        return ""
+    cid, fut = act_mod.CONFIRMS.open(TRASH_ANSWERS)
+    try:
+        turn.emit({"type": "confirm", "id": cid, "kind": "choice",
+                   "summary": f"Oculiz's trash has {fmt.size(due['old_bytes'])} from more than 30 days ago. Empty it?",
+                   "choices": [{"answer": "empty", "label": "Empty"}, {"answer": "not_now", "label": "Not now"}],
+                   "note": "This can't be undone.", "timeout_s": act_mod.CONFIRM_TIMEOUT_S})
+        answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
+    finally:
+        act_mod.CONFIRMS.close(cid)
+        turn.emit({"type": "confirm_end", "id": cid})
+    s = turn.tr.step("trash_card", {}, answer)
+    if answer == "empty":
+        out = trash.empty(old_only=True)
+        s["files"] = {"count": out["files"]}
+        await _say(turn, host, f"Emptied: {fmt.size(out['bytes'])} freed.")
+    elif answer == "not_now":
+        trash.snooze()
+    return answer
 
 
 def _user(turn, st: TurnState, blocks: list[str]) -> str:

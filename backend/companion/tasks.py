@@ -395,11 +395,24 @@ class Store:
         self._undos = [*self._undos, u][-UNDO_MAX:]
 
     def pop_undo(self) -> Undo | None:
-        return self._undos.pop() if self._undos else None
+        if self._undos:
+            return self._undos.pop()
+        return self._disk_undo()
 
     @property
     def can_undo(self) -> bool:
-        return bool(self._undos)
+        return bool(self._undos) or self._disk_undo() is not None
+
+    @staticmethod
+    def _disk_undo() -> Undo | None:
+        """F80: after a restart, the newest Files journal still on disk (terminal/journal.py)."""
+        from .terminal import journal
+
+        rec = journal.latest()
+        if not rec:
+            return None
+        return Undo("files_undo", {"journal": rec["entries"], "task_id": rec.get("task_id", "")},
+                    str(rec.get("what") or "the file changes"), task_id=rec.get("task_id", ""))
 
     def _changed(self) -> None:
         if self.on_change is not None:

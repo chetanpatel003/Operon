@@ -259,7 +259,7 @@ class Confirms:
         a = self._answers.get(cid)
         if a and a[0].startswith("pick:"):
             return "picker"  # phase 8: click only
-        if a and (a[0].startswith("choice:") or a == ("search", "cancel")):
+        if a and (a[0].startswith("choice:") or a in (("search", "cancel"), ("empty", "not_now"))):
             return "choice"  # phase 8: click only
         return ("stuck" if a == STUCK_ANSWERS else "offer" if a == OFFER_ANSWERS
                 else "away" if a == AWAY_ANSWERS else "folder" if a == FOLDER_ANSWERS else "confirm")
@@ -709,6 +709,9 @@ async def _run_undo(turn, host, action: Action, tier: str) -> Result:
 
         out = await asyncio.to_thread(files_mod.undo, a.get("journal") or [], a.get("task_id", ""))
         ok = out["restored"] > 0 or out["skipped"] == 0
+        from .terminal import journal as journal_mod
+
+        journal_mod.forget(a.get("task_id", ""))  # F80: taken back (what changed since stays as it is)
         s = turn.tr.step(action.kind, {}, "undone" if ok else "failed", tier=tier)
         s["undo"] = True
         s["files"] = {"count": out["restored"], "skipped": out["skipped"]}

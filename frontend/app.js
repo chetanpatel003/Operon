@@ -1019,6 +1019,7 @@ async function loadGrants() {
         body: JSON.stringify({ kind: g.kind, folder: g.folder || "" }),
       }).catch(() => {});
       loadGrants();
+  loadTrash();
     });
     row.appendChild(rm);
     box.appendChild(row);
@@ -1028,6 +1029,62 @@ async function loadGrants() {
   note.textContent = "Even when allowed, Oculiz still asks before anything it can't undo, anything outside the "
     + "folder, or more than " + (d.files_max || 50) + " files at once.";
   box.appendChild(note);
+}
+
+// F81: Settings → Oculiz's trash: its size and Empty (which asks here first: it can't be undone).
+function trashSize(n) {
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let v = Number(n) || 0, i = 0;
+  while (v >= 1000 && i < units.length - 1) { v /= 1000; i++; }
+  return i === 0 ? v + " bytes" : (v < 10 ? v.toFixed(1) : Math.round(v)) + " " + units[i];
+}
+async function loadTrash() {
+  const box = document.getElementById("cmpTrash");
+  if (!box) return;
+  let d;
+  try { d = await (await fetch("/api/companion/files/trash")).json(); } catch (e) { return; }
+  box.textContent = "";
+  const h = document.createElement("h4");
+  h.textContent = "Oculiz's trash";
+  box.appendChild(h);
+  const p = document.createElement("p");
+  p.className = "muted";
+  if (!d.files) {
+    p.textContent = "Empty. What Files deletes goes here first, so Undo can put it back.";
+    box.appendChild(p);
+    return;
+  }
+  p.textContent = trashSize(d.bytes) + " in " + d.files + (d.files === 1 ? " file" : " files")
+    + ". What Files deletes waits here so Undo can put it back. Oculiz never empties it by itself. ";
+  const empty = document.createElement("button");
+  empty.type = "button";
+  empty.className = "btn-link";
+  empty.textContent = "Empty…";
+  empty.addEventListener("click", () => {
+    // Asks first: the words are this page's own, the size the backend's.
+    p.textContent = "Empty Oculiz's trash? " + trashSize(d.bytes) + " will be deleted for good. This can't be undone. ";
+    const yes = document.createElement("button");
+    yes.type = "button";
+    yes.className = "btn-link";
+    yes.textContent = "Empty";
+    const no = document.createElement("button");
+    no.type = "button";
+    no.className = "btn-link";
+    no.textContent = "Cancel";
+    yes.addEventListener("click", async () => {
+      yes.disabled = no.disabled = true;
+      await fetch("/api/companion/files/trash/empty", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true }),
+      }).catch(() => {});
+      loadTrash();
+    });
+    no.addEventListener("click", () => loadTrash());
+    p.appendChild(yes);
+    p.appendChild(document.createTextNode(" "));
+    p.appendChild(no);
+  });
+  p.appendChild(empty);
+  box.appendChild(p);
 }
 
 // F51: v1 builds offer Oculiz AI only: no "Connect AI" (own keys) in Settings.
