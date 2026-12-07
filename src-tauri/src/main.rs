@@ -9,7 +9,8 @@
 //      in the system tray when the window is closed, so "Hey Oculiz" (a
 //      local wake word the backend listens for, switchable in Settings),
 //      Ctrl+O and the floating orb keep working; optionally starts with
-//      Windows (--background starts it straight into the tray).
+//      login (Windows: --background; macOS: a login item; either way it
+//      starts straight into the tray / menu bar).
 // Per the Engineering Spec (Section 7.3): "Tauri (Rust) spawns the Python
 // backend as a child process on startup."
 
@@ -25,6 +26,7 @@ mod companion;
 mod shell_socket;
 mod nav_guard; // F75: each window shows only its own page
 mod capabilities_check; // T7: tests only
+mod autostart; // F28: start at login (macOS login item, Windows Run entry)
 
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
@@ -295,47 +297,43 @@ fn read_setting_bool(key: &str, default: bool) -> bool {
         .unwrap_or(default)
 }
 
-/// Start with Windows: a per-user Run entry that launches Oculiz straight
-/// into the tray. Rewritten on every launch so it follows the app if it moves.
-#[cfg(windows)]
-fn apply_autostart(enabled: bool) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
-    const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-    let status = if enabled {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let value = format!("\"{}\" --background", exe.display());
-        std::process::Command::new("reg")
-            .args(["add", RUN_KEY, "/v", "Oculiz", "/t", "REG_SZ", "/d", &value, "/f"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-    } else {
-        std::process::Command::new("reg")
-            .args(["delete", RUN_KEY, "/v", "Oculiz", "/f"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-    };
-    status.map(|_| ()).map_err(|e| e.to_string())
+/// F28: apply "Start at login" (start_at_login) to the OS's login items, on
+/// both platforms. Dev builds and OCULIZ_EXTERNAL_BACKEND=1 never register.
+fn apply_autostart(enabled: bool) -> Result<autostart::Status, String> {
+    let mut items = autostart::platform();
+    let (action, status) = autostart::apply(items.as_mut(), enabled, cfg!(debug_assertions), external_backend())?;
+    log_line(&format!("  start at login: {enabled} -> {action:?}, now {status:?}"));
+    Ok(status)
 }
 
 #[tauri::command]
 fn set_autostart(enabled: bool) -> Result<(), String> {
     log_line(&format!("set_autostart({enabled})"));
-    #[cfg(windows)]
-    {
-        if cfg!(debug_assertions) || external_backend() {
-            return Ok(()); // never register a dev build to start with Windows
-        }
-        return apply_autostart(enabled);
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = enabled;
-        Ok(())
-    }
+    apply_autostart(enabled).map(|_| ())
+}
+
+/// For the Settings note: dev_build, enabled, requires_approval (macOS:
+/// switched off in System Settings › Login Items), not_registered,
+/// not_found, unknown (Windows) or unsupported (macOS 12).
+#[tauri::command]
+fn autostart_status() -> serde_json::Value {
+    let status = autostart::platform().status();
+    serde_json::json!({
+        "state": autostart::status_name(cfg!(debug_assertions), external_backend(), status),
+        "platform": if cfg!(target_os = "macos") { "macos" } else if cfg!(windows) { "windows" } else { "other" },
+    })
+}
+
+/// macOS: started at login there is no Dock icon until a window is opened.
+fn show_in_dock(app: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 fn show_main(app: &tauri::AppHandle) {
+    show_in_dock(app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -625,6 +623,7 @@ fn companion_ready(window: tauri::WebviewWindow, index: usize) {
 /// on the calling window being the target.
 #[tauri::command]
 fn show_main_window(app: tauri::AppHandle) -> Result<(), String> {
+    show_in_dock(&app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -1007,7 +1006,8 @@ fn main() {
             paste_text,
             companion_ready,
             companion_capture_hidden,
-            set_autostart
+            set_autostart,
+            autostart_status
         ])
         .setup(|app| {
             let resource_dir = app.path().resource_dir().expect("no resource dir");
@@ -1081,8 +1081,25 @@ fn main() {
             // purpose — set_float_mode()/resize_widget() only ever call
             // set_size(), so the constraint from here must already be small
             // enough for every size they reach or the OS refuses the resize.
-            // Started with Windows (--background): straight into the tray.
-            let start_hidden = std::env::args().any(|a| a == "--background");
+            // Started at login: straight into the tray / menu bar (F28).
+            // Windows' Run entry passes --background; macOS's login item is
+            // told by its open-application Apple event (logged, so a signed
+            // build at a real login shows what macOS sent).
+            #[cfg(target_os = "macos")]
+            let mac_login = {
+                let (ev, prop) = autostart::mac::current_apple_event();
+                let at_login = autostart::launched_at_login(ev, prop);
+                log_line(&format!("  login launch: {at_login} (apple event {ev:08x?}, prop {prop:08x?})"));
+                at_login
+            };
+            #[cfg(not(target_os = "macos"))]
+            let mac_login = false;
+            let start_hidden = autostart::start_hidden(std::env::args().any(|a| a == "--background"), mac_login);
+            #[cfg(target_os = "macos")]
+            if start_hidden {
+                // No Dock icon until the user opens a window (show_in_dock).
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
             let dark = starts_dark();
             let main_window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(main_url.parse().unwrap()))
                 .on_navigation(nav_guard::handler("main".into()))
@@ -1098,11 +1115,9 @@ fn main() {
             if let Err(e) = build_tray(app) {
                 log_line(&format!("WARNING: tray icon failed: {e}"));
             }
-            #[cfg(windows)]
-            if !cfg!(debug_assertions) && !external_backend() {
-                if let Err(e) = apply_autostart(read_setting_bool("start_at_login", true)) {
-                    log_line(&format!("WARNING: start-with-Windows not updated: {e}"));
-                }
+            // Applied on every launch, on both platforms (F28).
+            if let Err(e) = apply_autostart(read_setting_bool("start_at_login", true)) {
+                log_line(&format!("WARNING: start at login not updated: {e}"));
             }
 
             // Ambient top-of-screen status bar (hidden until float mode is

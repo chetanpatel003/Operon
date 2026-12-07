@@ -117,6 +117,12 @@ def test_the_listener_hears_the_file_without_a_microphone(monkeypatch, wav):
         assert lis.running and lis.device == "test audio file" and lis.error is None
     finally:
         lis.stop()
+        # Wait for both threads: they must not outlive the patches (or touch the next test).
+        lis._thread.join(3)
+        for t in threading.enumerate():
+            if t.name == "oculiz-wake-stt":
+                t.join(3)
+    assert not lis._thread.is_alive()
     assert 1.0 <= heard[0] <= 3.0  # the tone, with its pre-roll and trailing quiet
 
 

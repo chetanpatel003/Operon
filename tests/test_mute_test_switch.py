@@ -81,7 +81,8 @@ def test_no_release_path_sets_it():
                          cwd=ROOT, capture_output=True, text=True)
     named = set(out.stdout.split())
     untracked = ROOT / "backend" / "voice" / "mute.py"
-    assert named <= {"backend/voice/mute.py"} and mute.TEST_SWITCH in untracked.read_text(encoding="utf-8")
+    # scripts/idle_cost.py (F30) starts its own test backend with the fake brain: a test tool, not a release path.
+    assert named <= {"backend/voice/mute.py", "scripts/idle_cost.py"} and mute.TEST_SWITCH in untracked.read_text(encoding="utf-8")
     for f in ["build_mac.sh", "build_exe.ps1", "run.sh", "run.ps1", "run_server.py", "oculiz-backend.spec",
               "Oculiz_MacOS/build_mac.sh"]:
         p = ROOT / f

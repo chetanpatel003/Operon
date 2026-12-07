@@ -21,3 +21,10 @@ getrandom = "0.2"
 [profile.release]
 codegen-units = 1
 lto = true
+
+# F28: the macOS login item (SMAppService, macOS 13+) and the login-launch
+# check (the open-application Apple event). Same objc2 family as tao/wry.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSAppleEventManager", "NSAppleEventDescriptor", "NSError", "NSString"] }
+objc2-service-management = { version = "0.3", features = ["SMAppService"] }

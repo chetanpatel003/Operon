@@ -58,7 +58,9 @@ def test_no_release_path_sets_it():
     CI workflows or the PyInstaller spec."""
     out = subprocess.run(["git", "grep", "-l", kv.TEST_SWITCH, "--", ".", ":!tests/", ":!*.md"],
                          cwd=ROOT, capture_output=True, text=True)
-    assert out.stdout.split() == ["backend/keychain_vault.py"]
+    # scripts/idle_cost.py (F30) starts its own test backend with the fake brain: a test tool, not a release path.
+    assert set(out.stdout.split()) <= {"backend/keychain_vault.py", "scripts/idle_cost.py"}
+    assert "backend/keychain_vault.py" in out.stdout.split()
     for f in ["build_mac.sh", "build_exe.ps1", "run.sh", "run.ps1", "run_server.py", "oculiz-backend.spec"]:
         p = ROOT / f
         if p.exists():

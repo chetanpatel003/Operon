@@ -387,6 +387,12 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the autostart_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-autostart-status",
+          "markdownDescription": "Enables the autostart_status command without any pre-configured scope."
+        },
+        {
           "description": "Enables the companion_busy command without any pre-configured scope.",
           "type": "string",
           "const": "allow-companion-busy",
@@ -499,6 +505,12 @@
           "type": "string",
           "const": "allow-show-main-window",
           "markdownDescription": "Enables the show_main_window command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the autostart_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-autostart-status",
+          "markdownDescription": "Denies the autostart_status command without any pre-configured scope."
         },
         {
           "description": "Denies the companion_busy command without any pre-configured scope.",
