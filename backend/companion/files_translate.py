@@ -326,7 +326,10 @@ def _bash_line(line: str, home: str, win: bool) -> list[tuple[str, dict]]:
             return [("find", {"path": p, "type": "f", "recursive": True, "then": "", "sort": sort,
                               "reverse": "r" in flags}) for p in (paths or [Word(".")])]
         hidden = bool(flags & {"a", "A"})
-        return [("list", {"path": p, "sort": sort, "reverse": "r" in flags, "hidden": hidden})
+        # Step 12: `ls -l` of a folder prints "total N" first; filters.apply counts it (ls -lS | head -n 2 = 1 file)
+        long = "l" in flags and "d" not in flags
+        return [("list", {"path": p, "sort": sort, "reverse": "r" in flags, "hidden": hidden,
+                          **({"long": True} if long else {})})
                 for p in (paths or [Word(".")])]
     if cmd == "find":
         return _bash_find(args)

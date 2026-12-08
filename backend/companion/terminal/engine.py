@@ -468,6 +468,11 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
                         "doesn't read it. Use names, kinds, sizes and dates.")
             st.refused += 1
             continue
+        if c.verb in ("quit_app", "force_quit_app") and not _running(c, st.rc):
+            # F92: never "Quit X?" for an app that isn't running; on to the next command (and its card).
+            st.said.append(f"{c.args.get('app')} isn't running.")
+            turn.tr.step("quit_skipped", {}, "not_running")
+            continue
         if c.verb in OPEN_VERBS and _several(c, st.rc):
             return await _picker_for(turn, host, st, _paths_for(c, st.rc), c.verb)
         o = expand(c, st.rc)
@@ -522,6 +527,13 @@ async def _sizes(turn, o: Outcome) -> None:
             s.args["apps"] = await asyncio.to_thread(power.open_apps, o.cmd.args.get("os") or _os(turn))
         if s.op == "download" and s.args.get("url", "") in turn.user_text:
             s.args["bytes"] = await asyncio.to_thread(apps.head_size, s.args["url"])
+
+
+def _running(c, rc: RunCtx) -> bool:
+    from ..platform import apps
+
+    app = c.args.get("app")
+    return not app or apps.is_running(str(app), rc.os_name)
 
 
 def _refusal(v, folder) -> str:
@@ -765,6 +777,8 @@ def _data(o: Outcome, rc: RunCtx) -> list[str]:
         if "entries" in out:
             folder = s.args.get("folder", "")
             lines.append(f"{s.op} {fmt_home(folder, rc.home) if folder else ''}: {out.get('total', 0)} items")
+            if out.get("total_line"):
+                lines.append(out["total_line"])  # step 12: ls -l's first line, as the real command prints it
             for r in out["entries"][:DATA_ROWS]:
                 # Each row's full path (from ~), so the next round names it exactly instead of guessing (T11).
                 full = r.get("path") or (os.path.join(folder, r["name"]) if folder else r["name"])

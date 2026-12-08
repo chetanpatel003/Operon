@@ -570,6 +570,8 @@ prompts:
   group: L
   text: "convert my Goa photos to jpg"
   budget: vague
+  # Step 12: converting the whole folder (more than 3 changes) shows the plan card first; the user confirms it.
+  answers: ["confirm"]
   replies: {any: ["```bash\noculiz image convert {home}/Pictures/Goa/IMG_2001.png {home}/Pictures/Goa/IMG_2002.png jpg\n```\ndone"]}
   expect: {exists: [Pictures/Goa/IMG_2001.jpg, Pictures/Goa/IMG_2002.jpg, Pictures/Goa/IMG_2001.png]}
   undo: true

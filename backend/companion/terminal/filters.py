@@ -35,6 +35,15 @@ def _sort(rows: list, key: str, reverse: bool) -> list:
         return rows
 
 
+def total_blocks(rows: list) -> int:
+    """ls -l's "total": the 512-byte blocks the listed files use (each file rounded up to 4 KB, as on APFS/NTFS)."""
+    n = 0
+    for r in rows:
+        size = int((r.get("size") or 0) if isinstance(r, dict) else 0)
+        n += -(-size // 4096) * 8
+    return n
+
+
 def apply(out, cmd) -> dict:
     """The read's output after the command's own ordering (ls -t, -S, -r) and its pipe stages."""
     if not isinstance(out, dict):
@@ -45,6 +54,10 @@ def apply(out, cmd) -> dict:
     out = copy.copy(out)
     rows = list(out[rk])
     a = getattr(cmd, "args", {}) or {}
+    # Step 12: `ls -l FOLDER` prints a "total N" line before the entries, as the real command does; head -n counts it.
+    total_line = cmd.verb == "list" and bool(a.get("long")) and rk == "entries"
+    if total_line:
+        out["total_line"] = f"total {total_blocks(rows)}"
     if cmd.verb == "list" and a.get("sort") and rk == "entries" and not out.get("sorted"):
         key = str(a["sort"])
         desc = key in ("time", "modified", "size")
@@ -55,7 +68,9 @@ def apply(out, cmd) -> dict:
             by = fa.get("by") or ("size" if fa.get("numeric") else "name")
             rows = _sort(rows, by, bool(fa.get("reverse")))
         elif k == "head":
-            rows = rows[: int(fa.get("n") or 10)]
+            n = int(fa.get("n") or 10)
+            rows = rows[: max(0, n - 1) if total_line else n]  # the total line is the first of the n
+            total_line = False
         elif k == "tail":
             rows = rows[-int(fa.get("n") or 10):]
         elif k == "grep":

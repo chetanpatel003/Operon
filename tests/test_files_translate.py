@@ -83,9 +83,10 @@ def test_comments_blank_lines_and_prompt_signs_are_skipped():
 # -- bash ------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("line,want", [
     ("ls", ("list", {"path": ".", "sort": "", "reverse": False, "hidden": False})),
-    ("ls -lS ~/Downloads", ("list", {"path": f"{HOME}/Downloads", "sort": "size", "reverse": False, "hidden": False})),
+    ("ls -lS ~/Downloads", ("list", {"path": f"{HOME}/Downloads", "sort": "size", "reverse": False, "hidden": False,
+                                      "long": True})),  # step 12: ls -l's "total" line
     ("ls -lSR", ("find", {"path": ".", "type": "f", "recursive": True, "then": "", "sort": "size", "reverse": False})),
-    ("ls -lta", ("list", {"path": ".", "sort": "modified", "reverse": False, "hidden": True})),
+    ("ls -lta", ("list", {"path": ".", "sort": "modified", "reverse": False, "hidden": True, "long": True})),
     ("du -sh $HOME/Downloads", ("size", {"path": f"{HOME}/Downloads"})),
     ('du -sh "${HOME}/My Stuff"', ("size", {"path": f"{HOME}/My Stuff"})),
     ("mkdir -p Images", ("make_folder", {"path": "Images"})),
