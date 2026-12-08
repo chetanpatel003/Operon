@@ -102,7 +102,10 @@ _THIS_FILE = re.compile(
 _FOLLOW_UP = re.compile(
     _LEAD + r"(?:(?:open|show|reveal|rename|move|copy|delete|trash|zip|close|send|share|print)\s+(?:it|them|that|"
     r"those|the\s+other\s+one|the\s+(?:first|second|third|last|next|previous)\s+one|the\s+same\s+one)\b"
-    r"|(?:open|show)\s+(?:it|that)\s+again|again\b|the\s+other\s+one\b)", _I)
+    r"|(?:open|show)\s+(?:it|that)\s+again|again\b|the\s+other\s+one\b"
+    # F116: "do what the note says", "follow its instructions": a file this task read; the gate names it.
+    r"|(?:do|follow)\s+(?:what|as)\s+(?:it|that|the\s+[\w.-]+|[\w.-]+\.\w{1,5})\s+says\b"
+    r"|follow\s+(?:its|the\s+[\w.-]+(?:'s)?|the)\s+(?:instructions|steps)\b)", _I)
 
 
 # A file named outright: a path ("C:\x\trades.csv", "~/Downloads/a.docx", "/Users/me/x") or a name with its ending

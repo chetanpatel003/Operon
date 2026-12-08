@@ -202,6 +202,24 @@ def new_task_question(goal: str, request: str) -> str:
 _NO = re.compile(r"^\W*(?:no|nope|nah|not now|don't|do not|keep going|carry on|continue|go on|stay)\b", re.I)
 CARRY_ON = "Let's carry on. Show me the current step again."
 
+# F107: after Guide showed a plan, "guide me through it", "walk me through it", "start" start it at step 1 (by
+# rule; never the fallback label). START_PLAN is the request the model gets for it, written by code.
+_START = re.compile(
+    r"^\W*(?:(?:ok(?:ay)?|yes|yeah|sure|alright|right|great|good|cool|please|now|so|then)\W+)*"
+    r"(?:(?:please|can\s+you|could\s+you)\s+)?"
+    r"(?:(?:guide|walk|take|talk)\s+me\s+through\s+(?:it|this|that|them|these|the\s+(?:steps|plan|walkthrough))"
+    r"|(?:let'?s\s+)?(?:start|begin|go|get\s+started)(?:\s+(?:it|now|then|the\s+(?:walkthrough|plan|steps)|"
+    r"(?:with\s+|at\s+)?(?:step\s+(?:1|one)|the\s+first\s+step)))?"
+    r"|start\s+guiding(?:\s+me)?|show\s+me\s+(?:step\s+(?:1|one)|the\s+first\s+step))"
+    r"(?:\W+(?:please|now|then))?\W*$", re.I)
+START_PLAN = ("Start the walkthrough now, at step 1 of the plan: {first}. Show step 1 (step(1, {total})), point at "
+              "what to do on this screen, or wait for the user when it's done somewhere else.")
+
+
+def start_plan(text: str) -> bool:
+    """F107: the words ask to start the plan just shown."""
+    return bool(_START.match(text or ""))
+
 
 def new_task_answer(text: str) -> str:
     """The answer to new_task_question: "yes", "no", or "" (neither: route the words as they are)."""

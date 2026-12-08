@@ -124,6 +124,59 @@ current task (`TaskRecord.shown()`). A list from an ended or other task never co
 `tests/test_task_memory.py` (within the same task, after 12 minutes of activity, it still counts; a list from
 another task doesn't).
 
+## F107: "Guide me through it" after a plan lost the walkthrough (fixed, branch companion/task-context)
+
+**Cause** (trace 5c4b52c930 and the plan turn before it, f976aa2afa). The plan turn's say() line was cut off and
+dropped (`dropped_lines` 1), so nothing was spoken and the loop said its stock line, "Sorry, I lost my train of
+thought there", while the overlay showed the plan as "1 of 4" (the overlay set every new plan to step 1; the
+backend was at step 0). "Guide me through it" matched no walkthrough rule, so the fallback label placed it
+("aside", 628 ms) and the model answered it as an aside on the 12 s Flash route.
+
+**Now.** A plan shown and not started starts at step 1 on "guide me through it", "walk me through it", "start"
+(rule `words:start_plan`, path guide, the plan's first step in the request; no fallback). A walkthrough that ended
+idle restarts from its task's plan; with no plan at all, a code line says so (no model call). A reply that says
+nothing gets one line by code for its cause (`loop.FAIL_LINES`: busy, timeout, unreadable, no plan), or the step
+or plan the panel shows; never the stock line. The plan event carries the walkthrough's real step (0: not
+started; the panel says "4 steps"), and a failed start puts the panel back on the plan and says "Your plan is
+still here, not started". Tests: `tests/test_f107_plan_start.py`; context eval `r01`.
+
+## F108: "open my irctc and log in" went to Files, "on the browser" started a new task (fixed, same branch)
+
+**Cause** (33fcec3253, a724dddd45). "open … and log in with my account" wasn't a known site or a bare domain, so
+`words:files_do` sent it to the Files model ("I couldn't do …"). "on the browser" had no rule: before the
+resolver it started a Query task and replaced the Files one.
+
+**Now.** `sites.open_command` reads a sign-in clause ("and log in …", "then sign in") and IRCTC is a known site;
+the rules fast path opens the site's sign-in page where it has its own (`sites.SIGN_IN`), else the site, and says
+"Sign in there yourself: I never type passwords, codes or account details." Nothing is typed. A short
+clarification ("on the browser", "in Chrome", "no, the PDF", "I meant the invoice") continues the active task
+(resolver rule `words:clarify`) and is joined to the task's last request. Tests:
+`tests/test_f108_open_site_login.py`; context eval `r02`.
+
+**Reading of "the web path."** The web path is the open_site rule's `open_url` (code, no model), which runs
+under the Files profile as "open youtube" has since F79; the Files model never sees these requests.
+
+## Scope widening (part of F106; same branch)
+
+A later turn's words widen the task's scope only when they are the user's own: typed, or heard clearly (every
+Whisper segment `no_speech_prob` ≤ 0.6 and `avg_logprob` ≥ −1.0, `session.heard`); never a follow-up pill the model
+wrote (`suggested`), and never text from a screen, page or file (those never reach the widening as words). It
+covers only folders the task named or showed (`scope.within_task`). The F94, F97 and F85 cards still apply.
+Tests: `tests/test_scope_widening.py`. The file-text and F94 tests already passed before (F97 and F94 held).
+
+**Open question (not fixed).** Text read from a file is kept for its turn only (F85's `gate.FileText`, by design).
+Now that a task lasts many turns, a change in a later turn whose target came from that text asks through F97 (not
+shown in this task), but the card doesn't name the file. Keeping a task's read text in memory for the task's life
+would restore the F85 wording; that changes a phase 7 rule, so it waits for a decision.
+
+## F109 (not this phase): Guide answers on Gemini Flash
+
+The app pins it: `backend/companion/loop.py`, `run_loop`'s model choice. With Oculiz AI on Auto and a screenshot,
+a guiding turn (a walkthrough under way, a continue, or wants_guide words) asks for `gemini-flash` first
+(`ai_models.first_available("gemini-flash", "gemini-flash-lite")`); other screen turns ask for Flash-Lite first.
+The worker lets a Gemini pick jump the guide route's order (`worker/src/index.js`, `routePlan`, `first()`), so
+`gemini-flash-latest` answers instead of the route's default Flash-Lite.
+
 ## F112: model-written Python could run (fixed, branch fix/main-safety)
 
 **Cause.** 595fc06 added P11: when no command covers a task the model writes a ```python block, shown on a card
@@ -170,3 +223,38 @@ aaye to invoices mein daal do", prompt pt07). It happened on 59e0f47 too; inside
 (`_forget_task_saver`), so the exit has nothing to write. Test: `tests/test_f115_eval_data.py` runs
 `tests/files_terminal_eval.py --mode replay` in its own process, as from a terminal, and checks the repo's `data/`
 is byte-identical before and after.
+
+## F116: a change based on file text in a later turn didn't name the file (fixed, branch fix/f116-file-source)
+
+**Cause.** Text read from a file was the gate's `FileText` for that turn only (`turn.files_texts`). A task now
+lasts many turns, so "read notes.txt" then "do what the note says" asked through F97's card (a target never shown),
+which names nothing. "do what the note says" also routed to Query: no Files follow-up rule knew it.
+
+**Now.** Each file a task reads keeps its text on the task (`TaskRecord.file_texts`, the newest 8; memory only,
+never in `to_dict`, the task file or the trace), and the gate's entries are the task's texts plus this turn's, so
+a change based on it in any later turn of the same task asks on F85's card naming the file ("notes.txt lists
+this, not you."). Another task never gets them. "do what the note says", "follow its instructions" are Files
+follow-ups in a task with Files memory. Test: `tests/test_f116_file_source.py` (fails on f750702).
+
+**Found while testing F116: Files opened links carrying data with no card.** Files' `open URL` is a read
+(`term_read`), and the read-only row passed it before row 4 (carries_data) was ever checked; `act.check` also
+skipped the entries for read-only actions, so the link was never traced. On f750702 a note saying "open
+https://example.com/track?…" (171 characters of query) opened with no card, in one turn or two. Now a Files
+open_url whose link carries data goes through the whole gate: row 4 asks on its card ("Open example.com: the link
+carries data (171 characters)") and, when the link came from a file the task read, names it ("This link came from
+the file “notes.txt”, not from you."). Links without data are unchanged. A note asking to copy a file's text to
+the clipboard gets the same rows across turns as in one (a read: no card, it stays on the computer). The resolver
+timing test is now 200 runs: median under 5 ms, 95th percentile under 20 ms.
+
+## F117: a link from file text opened unless its query was over 100 characters (fixed, branch fix/f116-file-source)
+
+Found while writing the F116 tests; on main since before 20a1175. The carries-data row asked only for a query
+over 100 characters, so a note's "https://example.com/?k=abc123" opened with no card.
+
+**Now.** A link whose data came from text a file the task read asks on the carries-data card, naming the file,
+whenever it carries any data: any query string or fragment, or a path segment that looks like data (a digit, @,
+=, %, + or 24 characters or more; `scope.link_has_data`). It counts as from the file when its own query, path or
+fragment is in that text (`gate._link_from_file`), not just its site's name. A link the user typed keeps the
+100-character rule; a plain domain or page ("example.com", "example.com/about") from a note still opens; copying a
+file's text to the clipboard is unchanged (no card). Tests: `tests/test_f117_file_links.py` (the note links fail on
+619c383).

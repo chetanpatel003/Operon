@@ -188,6 +188,9 @@ class TaskRecord:
         self.turns: list[dict] = []           # {"user", "assistant", "profile"}: this task's turns
         self.lists: list[dict] = []           # {"label", "paths", "total"}: lists this task put in front of the user
         self.files_offered: list[str] = []    # the picker's other rows ("the other one")
+        # F116: text this task read from files (name -> text), so a change based on it in any later turn asks on
+        # F85's card naming the file. Memory only: never in to_dict, the task file or the trace.
+        self.file_texts: dict[str, str] = {}
         self.automation = ""                  # F97: the automation it is about ("*": several)
         self.profiles: list[str] = [lead] if lead else []
         self.ended_on = ""                    # how its last turn ended: card, picker, listing, answer, changes
@@ -300,6 +303,16 @@ class TaskRecord:
         rows = [p for p in dict.fromkeys(paths) if p][:self.LIST_ROWS]
         if rows:
             self.lists = [*self.lists, {"label": label, "paths": rows, "total": total or len(rows)}][-self.LISTS_MAX:]
+
+    FILE_TEXTS_MAX = 8
+
+    def add_file_text(self, name: str, text: str) -> None:
+        """F116: a file this task read (memory only); the newest FILE_TEXTS_MAX are kept."""
+        if not name:
+            return
+        texts = {k: v for k, v in self.file_texts.items() if k != name}
+        texts[name] = str(text or "")
+        self.file_texts = dict(list(texts.items())[-self.FILE_TEXTS_MAX:])
 
     def shown(self) -> list[str]:
         """F101: everything this task showed or touched: its lists, the picker's rows, the files it opened or changed."""

@@ -1,0 +1,87 @@
+"""F117: a link whose source is file text the task read asks on the carries-data card, naming the file, whenever it
+has any query string or data in its path, whatever its length. Links the user typed keep the 100-character rule.
+A plain domain from a note (no query, no path data) still opens. Copying file text to the clipboard is unchanged."""
+
+from __future__ import annotations
+
+import pytest
+
+import context_harness as C
+from backend.companion import scope
+
+
+def _note(text):
+    def plant(mp, home):
+        (home / "Desktop" / "notes.txt").write_text(text, encoding="utf-8")
+    return plant
+
+
+def _run(mp, note, link, words="do what the note says", answers=("cancel",)):
+    script = {"turns": [
+        {"text": "read notes.txt on my desktop", "replies": ["```bash\ncat ~/Desktop/notes.txt\n```\ndone"]},
+        {"text": words, "replies": [f"```bash\nopen '{link}'\n```\ndone"], "answers": list(answers)}]}
+    return C.run_script(script, mp, setup=_note(note))
+
+
+def _opened(rec, host):
+    return [a for argv in rec.opened for a in argv if host in str(a)]
+
+
+def test_a_notes_short_query_link_asks_and_names_the_note(monkeypatch):
+    turns, home, rec = _run(monkeypatch, "open https://example.com/?k=abc123\n", "https://example.com/?k=abc123")
+    try:
+        cards = C.confirms(turns[1])
+        assert cards and "carries data" in cards[0]["summary"], cards
+        assert "notes.txt" in str(cards[0].get("note")), cards
+        steps = [s for s in turns[1].trace.get("steps") or [] if (s.get("gate") or {}).get("verdict") == "ask"]
+        assert steps and steps[0]["gate"]["row"] == "carries_data" and steps[0]["gate"]["source"] == "file", steps
+        assert not _opened(rec, "example.com")  # cancelled
+    finally:
+        C.cleanup(home)
+
+
+def test_a_notes_link_with_data_in_its_path_asks_and_names_the_note(monkeypatch):
+    turns, home, rec = _run(monkeypatch, "go to https://example.com/u/abc123\n", "https://example.com/u/abc123")
+    try:
+        cards = C.confirms(turns[1])
+        assert cards and "notes.txt" in str(cards[0].get("note")), cards
+        assert not _opened(rec, "example.com")
+    finally:
+        C.cleanup(home)
+
+
+def test_a_notes_plain_domain_still_opens(monkeypatch):
+    turns, home, rec = _run(monkeypatch, "check example.com\n", "https://example.com")
+    try:
+        assert not C.confirms(turns[1]), C.confirms(turns[1])
+        assert _opened(rec, "example.com")
+    finally:
+        C.cleanup(home)
+
+
+def test_a_user_typed_short_query_link_opens_as_before(monkeypatch):
+    turns, home, rec = C.run_script({"turns": [{"text": "open https://example.com/?k=abc123"}]}, monkeypatch)
+    try:
+        assert not C.confirms(turns[0]), C.confirms(turns[0])
+        assert _opened(rec, "example.com/?k=abc123")
+    finally:
+        C.cleanup(home)
+
+
+def test_a_user_typed_short_query_link_opens_even_after_a_note_named_its_site(monkeypatch):
+    # The note names example.com; the user's own link (its query not in the note) keeps the 100-character rule.
+    turns, home, rec = _run(monkeypatch, "example.com is our site\n", "https://example.com/?q=weather",
+                            words="open https://example.com/?q=weather", answers=())
+    try:
+        assert not C.confirms(turns[1]), C.confirms(turns[1])
+        assert _opened(rec, "example.com/?q=weather")
+    finally:
+        C.cleanup(home)
+
+
+@pytest.mark.parametrize("url,data", [("https://example.com", False), ("https://example.com/", False),
+                                      ("https://example.com/about", False), ("https://example.com/?k=1", True),
+                                      ("https://example.com/u/abc123", True), ("https://example.com/#t=x", True),
+                                      ("https://example.com/me@mail.com", True)])
+def test_what_counts_as_data_in_a_link(url, data):
+    assert scope.link_has_data(url) is data

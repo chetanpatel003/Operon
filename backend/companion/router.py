@@ -35,6 +35,7 @@ class Request:
     can_undo: bool = False         # an action can be taken back ("undo that", phase 4)
     files_automation: bool = False  # F97: ... and it was about an automation ("pause it", "delete that")
     files_recent: bool = False     # the last task was a Files task, a moment ago ("open it again", phase 8)
+    plan_waiting: tuple = ()       # F107: a plan shown and not started (its steps), so "start" starts it
 
 
 @dataclass(frozen=True)
@@ -113,6 +114,11 @@ def route(req: Request) -> Route:
             return Route(profile="guide", capture=True, rule="ask:new_task:no", capture_rule="guide_active",
                          text=rules.CARRY_ON)
         req = replace(req, pending_new_task="")  # neither: these words are the request
+    # F107: a plan shown and not started: "guide me through it", "start" start it at step 1, by rule.
+    if (req.guide_active and req.plan_waiting and not req.continue_guide and not req.present
+            and not req.skill_start and rules.start_plan(req.text)):
+        return Route(profile="guide", capture=True, rule="words:start_plan", capture_rule="guide_active",
+                     text=rules.START_PLAN.format(first=req.plan_waiting[0], total=len(req.plan_waiting)))
     # F26: during a walkthrough, an aside stays in it; a new task (or unclear words) asks first.
     if req.guide_active and req.text and not req.continue_guide and not req.present and not req.skill_start:
         kind, why = rules.walkthrough_request(req.text)

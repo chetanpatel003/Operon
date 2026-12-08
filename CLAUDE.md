@@ -275,12 +275,21 @@ files opened or changed, picker rows and the automation belong to the task
 (F101: "shown" is task membership). `packet.py` builds one packet per task
 for every profile: pinned goal and state, the task's lists, its own turns
 (older ones summarised), other tasks as titles only, remembered facts;
-budgets and one trim order; Files under 2,000 tokens; each section's tokens
+budgets and one trim order; the Files packet under 300 tokens (the whole Files
+prompt's 2,000 is phase 9.1's, by trimming the system prompt); each section's tokens
 traced (`task_goal`, `task_lists`, …). `refs.py` works out "the second one"
 and "it" in the current task; a change on a target only an older task showed
 asks on a card naming it; "undo that" undoes the current task's change or
 asks naming the older one. The overlay's answer card shows a task chip.
-Context eval: `tests/context_eval.py` (32 scripts, offline; in the suite).
+A later turn's own words widen the task's scope (typed, or heard clearly;
+never a suggestion pill, a screen, a page or a file), only over folders the
+task named or showed; F94, F97 and F85 cards still apply. A shown plan starts
+at step 1 on "guide me through it" or "start" (rule `words:start_plan`, F107);
+a reply that says nothing gets a line by code (busy, timeout, unreadable, no
+plan), never a stock line. "open my irctc and log in" opens the site's sign-in
+page by code and types nothing; "on the browser", "in Chrome", "no, the PDF"
+continue the task (F108). Context eval: `tests/context_eval.py` (34 scripts,
+offline; in the suite).
 
 ### Trust gate (phase 4)
 
@@ -369,8 +378,9 @@ front window through Shell.Application, `win_explorer.py`; read only);
 none found asks "Which folder?". The scope (`scope.files_rules`): tidy =
 move, rename, trash; otherwise the kinds the words name, in that folder;
 find and "what's in" allow no change. A change whose target appears in
-text read from a file asks, naming the file (`gate.FileText`; that text is
-kept for the turn only, never in the task or on disk).
+text read from a file asks, naming the file (`gate.FileText`; F116: that text is
+kept on its task in memory for the task's later turns, never on disk, in the
+task file or in the trace).
 
 More than 3 changes show one plan card first (`files_loop.apply`, kind
 `plan`): lines grouped by destination, written by code ("20 images →

@@ -900,7 +900,9 @@ async def _run_read_steps(turn, host, o: Outcome, st: TurnState, feed) -> bool:
             if task is not None and rows and s.op in ("search", "list", "stat_many", "find_dupes", "size"):
                 task.add_list(s.op, rows, out.get("total") if isinstance(out.get("total"), int) else None)  # F101
         if s.op == "read_text" and isinstance(out, dict):
-            turn.files_texts[fmt.name(out.get("path", ""))] = out.get("text", "")  # the gate's FileText (this turn only)
+            turn.files_texts[fmt.name(out.get("path", ""))] = out.get("text", "")  # the gate's FileText
+            if getattr(turn, "task", None) is not None:  # F116: and on the task, for its later turns (memory only)
+                turn.task.add_file_text(fmt.name(out.get("path", "")), out.get("text", ""))
         if s.op in ("search", "list", "stat_many") and isinstance(out, dict):
             folder = s.args.get("folder", "")
             hits = [r.get("path") or os.path.join(folder, r["name"]) for r in out.get("entries", [])

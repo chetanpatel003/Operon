@@ -84,6 +84,8 @@ def score(script: dict, turns, home) -> ScriptResult:
         else:
             r.fail(f"turn {i} ({want['text']!r}): task {letter} wanted, got rule {res.get('rule')} "
                    f"(decision {res.get('decision')})")
+        if want.get("rule") and (got.trace.get("router") or {}).get("rule") != want["rule"]:
+            r.fail(f"turn {i}: rule {(got.trace.get('router') or {}).get('rule')}, not {want['rule']}")
         prompts = " ".join(str(c.get("user", "")) + json.dumps(c.get("messages", []), default=str) for c in got.calls)
         for s in want.get("absent") or []:
             if s in prompts:
