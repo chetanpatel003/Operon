@@ -228,7 +228,12 @@ def main(argv=None) -> int:
         harness.SECRETS[:] = [token]  # every run's traces, logs and replies are scanned for it
     # The home guard (tests/home_guard.py), offline and live: a temp HOME, no real home folder, no opening,
     # speaking, keychain or app launch. The live token was read just above, once, before it went on.
-    home_guard.install()
+    from urllib.parse import urlparse
+
+    from backend import oculiz_account as _acct
+
+    # F103: offline, no host but this computer; live, the Oculiz AI server too and nothing else.
+    home_guard.install(allow=(urlparse(_acct.server_url()).hostname,) if a.mode == "live" else ())
     ids = [x for x in a.ids.split(",") if x] or None
     saved = harness.load_saved(SAVED / a.saved) if a.saved and a.mode == "replay" else None
     results = harness.run_all(a.mode, ids, dialects, mp_factory=pytest.MonkeyPatch.context, model_stream=stream,

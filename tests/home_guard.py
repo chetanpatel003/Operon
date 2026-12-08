@@ -15,6 +15,10 @@ tests/files_eval.py), offline and live:
   error if anything reaches them.
 - Sound output (pyttsx3, sounddevice streams) stops with the error, unless OCULIZ_AUDIBLE_TESTS=1
   (the audible tests, run only when asked).
+- F103: no network but this computer. HF_HUB_OFFLINE and TRANSFORMERS_OFFLINE are 1, and a name lookup or
+  connection to any host other than localhost (127.0.0.0/8, ::1, "localhost", Unix sockets) stops with the
+  error naming the host. A live eval adds exactly the one host it needs (`allow_hosts`: the Oculiz AI server).
+  The audit hook sees this process only: programs it starts are covered by the program list above.
 
 Every block is recorded, so a caller that catches and ignores the error still fails: conftest fails the
 test, the eval runners exit non-zero (`take`)."""
@@ -76,6 +80,7 @@ class _State:
         self.lock = threading.Lock()
         self.inside = threading.local()
         self.temp_home = ""
+        self.net_ok: frozenset[str] = frozenset()  # F103: hosts a live run may reach besides this computer
 
 
 S = _State()
@@ -174,6 +179,62 @@ def _block(kind: str, what: str) -> None:
     raise HomeGuardError(msg)
 
 
+_NET_EVENTS = {"socket.getaddrinfo": 0, "socket.gethostbyname": 0, "socket.gethostbyname_ex": 0,
+               "socket.gethostbyaddr": 0, "socket.connect": 1, "socket.sendto": 1, "socket.sendmsg": 1}
+_LOCAL_NAMES = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback", "", "0.0.0.0", "::"}
+
+
+def _net_blocked(host) -> str | None:
+    """The host to name when reaching it isn't allowed (None: this computer, or a live run's own server)."""
+    import ipaddress
+
+    if host is None or isinstance(host, (int, bytes)) and not host:
+        return None
+    h = (host.decode("ascii", "replace") if isinstance(host, bytes) else str(host)).strip("[]").lower().rstrip(".")
+    if h in _LOCAL_NAMES or h.endswith(".localhost") or h in S.net_ok:
+        return None
+    try:
+        ip = ipaddress.ip_address(h.split("%", 1)[0])
+        return None if ip.is_loopback or ip.is_unspecified else h
+    except ValueError:
+        return h
+
+
+def allow_hosts(hosts) -> None:
+    """F103: the hosts a live eval may reach (its Oculiz AI server); [] for none. Never used offline."""
+    S.net_ok = frozenset(str(h).lower().rstrip(".") for h in hosts if h)
+
+
+def net_guard(allow=()) -> None:
+    """F103's part of the guard alone (for a runner that doesn't move HOME, tests/guide_eval.py): the model hubs
+    offline, and no host but this computer (and `allow`)."""
+    global _installed_net
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    allow_hosts(allow)
+    if not _installed_net:
+        sys.addaudithook(_net_hook)
+        _installed_net = True
+    S.net_on = True
+
+
+_installed_net = False
+
+
+def _net_hook(event: str, args: tuple) -> None:
+    if not getattr(S, "net_on", False) or event not in _NET_EVENTS:
+        return
+    i = _NET_EVENTS[event]
+    target = args[i] if i < len(args) else None
+    if event in ("socket.connect", "socket.sendto", "socket.sendmsg"):
+        if not isinstance(target, tuple) or not target:
+            return  # a Unix socket (a path) or no address: this computer
+        target = target[0]
+    host = _net_blocked(target)
+    if host:
+        _block("network", f"{host} ({event})")
+
+
 def _hook(event: str, args: tuple) -> None:
     if not S.on:
         return
@@ -268,9 +329,10 @@ def _fence_sound() -> None:
 _installed = False
 
 
-def install(keyring_token: dict | None = None) -> str:
+def install(keyring_token: dict | None = None, allow: tuple | list = ()) -> str:
     """Turn the guard on for this process (idempotent). Returns the temp home. `keyring_token`: secrets to
-    put in the in-memory keychain (a live eval's sign-in token, read before the guard went on)."""
+    put in the in-memory keychain (a live eval's sign-in token, read before the guard went on). `allow`: the
+    one host a live eval may reach (F103); offline, nothing but this computer."""
     global _installed
     if not _installed:
         import run_tmp  # F88: in this run's folder, deleted at exit; a crashed run's, at the next start
@@ -288,6 +350,7 @@ def install(keyring_token: dict | None = None) -> str:
             os.environ["LOCALAPPDATA"] = os.path.join(S.temp_home, "AppData", "Local")
         sys.addaudithook(_hook)
         _installed = True
+    net_guard(allow)
     _fence_keychain()
     _fence_sound()
     if keyring_token:

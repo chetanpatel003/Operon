@@ -68,3 +68,25 @@ commands.
 
 **Tests.** `tests/test_f102_deadline.py` (a to g, each fails on 59e0f47),
 `tests/test_f102_walk.py`.
+
+## F103: test runs could reach outside hosts (fixed, branch companion/f102-files-deadline)
+
+**Seen.** F102's first smoke run fetched the speech model from huggingface.co
+(the backend's start-up load, with an empty temp home). Turning the block on
+also showed the suite's `GET /api/capabilities` test fetching OpenRouter's
+public model list.
+
+**Now.** The home guard (`tests/home_guard.py`) sets HF_HUB_OFFLINE=1 and
+TRANSFORMERS_OFFLINE=1, and its audit hook stops any name lookup or
+connection to a host other than this computer (127.0.0.0/8, ::1, localhost,
+Unix sockets), failing the test with the host named
+("home guard: network blocked: huggingface.co (socket.getaddrinfo)"). The
+suite (conftest), both Files eval runners and the Guide eval (`net_guard`)
+turn it on; a live eval adds exactly the Oculiz AI server's host. conftest
+stubs OpenRouter's catalogue fetch. When the app loads speech models is
+unchanged (F30, 7.6). The hook sees this process only; programs a test
+starts are covered by the guard's program list.
+
+**Tests.** `tests/test_home_guard.py` (huggingface.co by socket and by
+urllib, an outside address, localhost still reachable, a live run's one
+host, every eval runner turns it on).

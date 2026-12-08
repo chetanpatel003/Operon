@@ -814,6 +814,13 @@ def main(argv=None) -> int:
         from backend import keychain_vault
 
         keychain_vault.install()
+    # F103: no network but this computer (and, live, the Oculiz AI server only); the model hubs offline.
+    import home_guard
+    from urllib.parse import urlparse
+
+    from backend import oculiz_account
+
+    home_guard.net_guard(allow=(urlparse(oculiz_account.server_url()).hostname,) if a.mode == "live" else ())
     runs = run_tasks(a.mode, [x for x in a.tasks.split(",") if x], pace=a.pace if a.mode == "live" else 0.0,
                      record=a.save_replies and a.mode == "live", replies=a.replies, label=a.label,
                      only=a.only, model=a.model, screen_thinking=a.screen_thinking,
