@@ -413,6 +413,35 @@ def _x_print(c, rc, o):
     _step(o, "print_file", ASK_FIRST, path=path, printer=got["printer"], pages=got["pages"])
 
 
+def _x_backup(c, rc, o):
+    from ..platform import health
+
+    what = "File History" if rc.os_name == "win" else "Time Machine"
+    try:
+        configured = health.backup_status(rc.os_name).get("configured")
+    except FilesError as e:
+        o.code, o.error = e.code, e.message
+        return
+    if not configured:
+        o.code, o.error = "missing", f"{what} isn't set up, so there's nothing to start."
+        return
+    _step(o, "backup_now", ASK_FIRST, what=what)
+
+
+def _x_scan(c, rc, o):
+    if rc.os_name != "win":
+        o.code = "refused"
+        o.error = ("macOS has no built-in on-demand virus scanner. It checks apps itself when you open them; "
+                   "ask me what looks suspicious in your Downloads.")
+        return
+    _step(o, "virus_scan", ASK_FIRST)
+
+
+def _x_suspicious(c, rc, o):
+    path = abs_path(c.args["path"], rc) if c.args.get("path") else rc.pm.join(rc.home, "Downloads")
+    _step(o, "suspicious", READ, path=path)
+
+
 def _x_default_browser(c, rc, o):
     _step(o, "default_browser", ASK_FIRST, app=c.args["app"])
 
@@ -536,6 +565,7 @@ _EXPAND = {
                                     "speed_site")},
     "media_play_pause": _x_media("play_pause"), "media_next": _x_media("next"), "screenshot": _x_screenshot,
     "copy_path": _x_copy("copy_path"), "copy_text": _x_copy("copy_text"), "eject": _x_eject, "print_file": _x_print,
+    "backup_now": _x_backup, "virus_scan": _x_scan, "suspicious": _x_suspicious,
 }
 
 
@@ -645,6 +675,14 @@ def do(step: Step, rc: RunCtx):
         if step.op == "eject":
             return media.eject(a["name"], rc.os_name)
         return getattr(media, step.op)(a["path"], t, rc.os_name)
+    if step.op in ("backup_now", "virus_scan", "suspicious"):
+        from ..platform import protect
+
+        if step.op == "backup_now":
+            return protect.backup_now(rc.os_name)
+        if step.op == "virus_scan":
+            return protect.virus_scan(rc.os_name, cancel=rc.cancel, progress=rc.progress)
+        return protect.suspicious(a["path"], t, rc.os_name)
     if step.op in facts9.health_ops():
         from ..platform import health
 

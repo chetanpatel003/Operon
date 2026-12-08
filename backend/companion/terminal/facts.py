@@ -72,6 +72,8 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         return "", {"summary": facts9.line(v, first, rc.os_name)}
     if v in ("device_setting", "wifi_off", "keep_awake"):
         return "", {"line": _setting_line(first, rc)}
+    if v == "backup_now":
+        return "", {"what": s0.get("what", "")}
     if v in ("media_play_pause", "media_next"):
         return "" if first.get("told") else "closed", {}
     if v in ("screenshot", "copy_path", "copy_text", "eject"):
@@ -272,6 +274,8 @@ def card(o: Outcome, rc: RunCtx) -> str:
         f.setdefault("name", fmt.name(paths[0]))
     if c.verb in ("open_risky",):
         f["name"] = fmt.name(s0.get("path", ""))
+    if c.verb == "backup_now":
+        f["what"] = s0.get("what", "")
     if c.verb == "screenshot":
         f["target"] = "the front window" if s0.get("target") == "window" else "your screen"
     if c.verb == "print_file":

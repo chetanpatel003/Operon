@@ -1052,6 +1052,19 @@ NEVER_CMDS.pop("diskutil", None)
 BASH_TABLE.update({"screencapture": b_screencapture, "diskutil": b_diskutil, "lp": b_lp})
 PS_TABLE.update({"diskutil": b_diskutil})
 
+# -- P9: backup and security -----------------------------------------------------------------------------------------
+def p_mpscan(ws, ctx) -> Command:
+    named, _, pos = _ps_named(ws[1:], ("scantype", "scanpath"), ())
+    kind = (named.get("scantype") or (pos[0] if pos else _w("QuickScan"))).text.lower()
+    if "scanpath" in named or kind != "quickscan":
+        raise Unsupported("only a quick scan")
+    return C("virus_scan")
+
+
+PS_TABLE.update({"start-mpscan": p_mpscan})
+NEVER_CMDS.update({k: "Oculiz doesn't change your virus protection." for k in
+                   ("set-mppreference", "add-mppreference", "remove-mppreference", "remove-mpthreat")})
+
 BASH_TABLE.update({"tmutil": b_tmutil, "fdesetup": b_fdesetup, "ping": b_ping, "networkquality": b_speed})
 PS_TABLE.update({"manage-bde": p_manage_bde, "get-bitlockervolume": p_bitlocker, "get-pnpdevice": p_devices,
                  "test-connection": b_ping, "test-netconnection": b_ping, "ping": b_ping})
@@ -1088,6 +1101,18 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
         if len(rest) != 1:
             raise Unsupported("oculiz print FILE")
         return C("print_file", path=rest[0])
+    if sub == "backup":
+        if [w.text.lower() for w in rest] != ["now"]:
+            raise Unsupported("oculiz backup now")
+        return C("backup_now")
+    if sub == "scan":
+        if rest:
+            raise Unsupported("oculiz scan (a quick scan)")
+        return C("virus_scan")
+    if sub == "suspicious":
+        if len(rest) > 1:
+            raise Unsupported("oculiz suspicious [FOLDER]")
+        return C("suspicious", **({"path": rest[0]} if rest else {}))
     if sub == "health":
         what = rest[0].text.lower() if len(rest) == 1 else ""
         if what not in HEALTH:

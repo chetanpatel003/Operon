@@ -54,7 +54,13 @@ _P8 = re.compile(
     r"\bcopy\s+(?:the\s+)?(?:path|text|contents?)\s+(?:of|from)\b.{0,60}\.\w{2,4}\b|"
     + _SHOT.pattern + "|" + _EJECT.pattern, _I)
 
-ALL = [_P5, _P6, _P8]  # later packs add theirs
+_P9 = re.compile(
+    r"^\W*(?:please\s+)?back\s*up\s+(?:my\s+|this\s+|the\s+)?(?:mac|computer|laptop|pc|files)\b|"
+    r"\b(?:start|run|do|take)\b.{0,15}\bback\s*up\b|\bbackup\s+(?:le\s+lo|lelo|chalu|shuru|kar)|"
+    r"\bscan\b.{0,30}\b(?:virus|viruses|malware)\b|\bvirus\s+scan\b|\bscan\s+my\s+(?:computer|pc|laptop|mac)\b|"
+    r"\bsuspicious\b.{0,30}\bdownloads?\b|\bdownloads?\b.{0,30}\bsuspicious\b", _I)
+
+ALL = [_P5, _P6, _P8, _P9]  # later packs add theirs
 _ASKED = {"screenshot": _SHOT, "eject": _EJECT}
 
 

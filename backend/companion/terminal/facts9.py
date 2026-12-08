@@ -105,7 +105,23 @@ def _speed_test(o: dict, os_name: str) -> str:
     return f"Download {o['down']} Mbps{up}."
 
 
+def _virus_scan(o: dict, os_name: str) -> str:
+    if o.get("found"):
+        return "Quick scan finished and found something. Open Windows Security to see it and deal with it."
+    return "Quick scan finished: no threats found."
+
+
+def _suspicious(o: dict, os_name: str) -> str:
+    if not o.get("total"):
+        return "I didn't find installers, scripts or disk images there."
+    rows = ", ".join(f"{i['name'][:60]} ({i['kind']}, {'from ' + i['from'] if i['from'] else 'source unknown'})"
+                     for i in o["items"])
+    more = f" and {o['total'] - len(o['items'])} more" if o["total"] > len(o["items"]) else ""
+    return f"{fmt.plural(o['total'], 'thing')} to look at: {rows}{more}. I didn't open any of them."
+
+
 _LINES = {
+    "virus_scan": _virus_scan, "suspicious": _suspicious,
     "battery_health": _battery_health, "os_status": _os_status, "updates": _updates,
     "backup_status": _backup_status, "encryption": _encryption, "firewall": _firewall, "devices": _devices,
     "network": _network, "internet_check": _internet_check, "speed_test": _speed_test,

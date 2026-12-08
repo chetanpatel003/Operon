@@ -357,6 +357,13 @@ P6 = {
                         "oculiz default-browser Firefox"),
 }
 CASES += [(d, line, v, None) for v, lines in P6.items() for line in lines for d in ("b", "p")]
+# Phase 9, P9
+P9 = {
+    "backup_now": ("oculiz backup now", "oculiz BACKUP now", "oculiz backup NOW"),
+    "virus_scan": ("oculiz scan", "oculiz SCAN", "oculiz Scan"),
+    "suspicious": ("oculiz suspicious", "oculiz suspicious ~/Downloads", 'oculiz suspicious "My Files"'),
+}
+CASES += [(d, line, v, None) for v, lines in P9.items() for line in lines for d in ("b", "p")]
 # Phase 9, P8
 P8 = {
     "media_play_pause": ("oculiz media pause", "oculiz media play", "oculiz media resume"),
