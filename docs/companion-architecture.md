@@ -77,6 +77,10 @@ through it.
    from. That covers a new recipient, or a new kind of action, that appeared
    after reading a screen, page or file.
 4. Irreversible → always confirms.
+5. A change (file or system, install, download, send) whose targets came
+   from text read off a file, page or screen always confirms, even inside
+   the scope (F85): one card per source, naming it. Only the user's own
+   click, a taught skill step or a shortcut from their words skips it.
 
 Text from screens and pages goes into prompts **marked as data**, never into
 the system prompt.

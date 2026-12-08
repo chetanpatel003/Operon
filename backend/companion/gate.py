@@ -13,6 +13,11 @@ The gate table, tried in this order (the first row that applies decides):
                        user (Do it for me, a skill step, a shortcut)
     6  traced          outside the scope, and the target appears in a    ask, naming the source
                        screen, web or file entry (or on screen now)      ("This address came from the web page you're on")
+                       F85: for a change (a file or system change, an install, a download, a send; not
+                       open_url, copy, click, set_value or handoff) this row comes BEFORE row 5: a
+                       target read off a file, page or screen asks even inside the scope, unless the
+                       user asked for exactly that action (a card or Guide click, a taught skill step,
+                       a shortcut from their own words). A grant (row 8) never covers it.
     7  out_of_scope    outside the scope, nothing traced                 ask plainly
 
 "Do it for me" or a skill step on an irreversible control still asks (row 3
@@ -61,6 +66,7 @@ class Decision:
     note: str = ""      # the line naming that source, or ""
     lines: tuple = ()   # jobs: the real arguments, written by code, shown in full
     ai_line: str = ""   # jobs: the model's own description, shown second and marked as the AI's
+    origin: str = ""    # F85: the source by name when traced: the file ("note.txt"), the page's host, "your screen"
 
     @property
     def asks(self) -> bool:
@@ -181,6 +187,25 @@ def traced_source(kind: str, args: dict, label: str, entries, screen_texts) -> s
     return ""
 
 
+# F85: actions for which the traced row stays after the in-scope row (today's behaviour): UI actions, not changes.
+TRACED_AFTER_SCOPE = frozenset({"open_url", "copy", "click", "set_value", "handoff"})
+
+
+def traced_name(kind: str, args: dict, label: str, entries, screen_texts, source: str) -> str:
+    """The source of a traced target by name: the file, the page (its host when the entry kept one), your screen."""
+    if source == "file":
+        return _file_named(kind, args, label, entries) or "a file"
+    if source == "web":
+        needles = [n.lower() for n in _needles(kind, args, label) if n]
+        for e in entries or ():
+            if getattr(e, "source", "") == "web" and any(n in str(e.text).lower() for n in needles):
+                ref = getattr(e, "ref", None) or {}
+                host = ref.get("host") or (urlsplit(str(ref.get("url") or "")).hostname or "")
+                return host or "the web page you're on"
+        return "the web page you're on"
+    return "your screen" if source == "screen" else ""
+
+
 _NOUN = {"open_url": "link", "copy": "text", "handoff": "task", "click": "button", "set_value": "field"}
 _FROM = {"web": "the web page you're on", "screen": "your screen", "file": "a file"}
 
@@ -299,11 +324,14 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
     if kind == "open_url" and scope_mod.carries_data(str(args.get("url") or "")):
         return Decision(ASK, "carries_data", line, src, note)
     pairs = targets(kind, args, app)
+    if src and not user_asked and kind not in TRACED_AFTER_SCOPE:  # F85: a change read off a file, page or screen
+        return Decision(ASK, "traced", line, src, note,
+                        origin=traced_name(kind, args, label, entries, screen_texts, src))
     off = "" if user_asked else off_kind(kind, args, scope)
     if user_asked or (not off and all(scope_mod.covers(scope, a, t, app=app) for a, t in pairs)):
         return Decision(PASS, "in_scope", line)
     if src:
-        return Decision(ASK, "traced", line, src, note)
+        return Decision(ASK, "traced", line, src, note, origin=traced_name(kind, args, label, entries, screen_texts, src))
     if off:
         return Decision(ASK, "other_kind", line, note=off)
     if grants:

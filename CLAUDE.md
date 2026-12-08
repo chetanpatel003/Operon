@@ -258,7 +258,12 @@ acting profile's list is refused; read-only passes; irreversible always
 asks; an open_url carrying more than 100 characters of query asks; in the
 task's scope (or asked for by the user: Do it for me, a skill step, a
 shortcut) passes with an undo; traced to a screen, page or file asks, naming
-the source; a file that isn't the kind the words named ("trash the
+the source (F85: for a change, meaning a file or system change, an install,
+a download or a send but not open_url, copy, click, set_value or handoff,
+this comes before the scope: such a change asks even inside it, on one card
+per source written by code, "note.txt lists these, not you."; only a card
+or Guide click, a taught skill step or a shortcut from the user's own words
+is user_asked, `tests/test_f85_traced.py`); a file that isn't the kind the words named ("trash the
 installers": a .pdf) asks, even with a grant, on one card listing only
 those files with "not an installer" beside each (F68, `scope.file_kind`;
 a request naming no kind is unchanged); a grant ("Always allow", phase 7.2: `grants.py`, from a card's

@@ -830,8 +830,24 @@ async def apply(turn, host, actions: list[act_mod.Action], plan: Plan | None = N
     if files_affected(turn, actions) > grants_mod.GRANT_FILES_MAX:
         turn.grants_off = True  # more files than a grant covers: the card, as without one
     skip: set = set()
+    traced_skip: set = set()
     if plan is None:
         checked = [(a, (await act_mod.check(turn, a, "files"))[0]) for a in actions]
+        # F85: changes whose targets came from text read off a file, page or screen: one card per source,
+        # written by code, before anything else runs. Confirm runs exactly those; Cancel skips only those.
+        traced = [(a, d) for a, d in checked if d.row == "traced"]
+        by_origin: dict[str, list] = {}
+        for a, d in traced:
+            by_origin.setdefault(d.origin or d.source, []).append((a, d))
+        for origin, group in by_origin.items():
+            keys = {key(a) for a, _d in group}
+            if await show_traced_card(turn, origin, group) == "confirm":
+                actions = [replace(a, user_asked=True) if key(a) in keys else a for a in actions]
+            else:
+                skip |= keys
+                traced_skip |= keys
+        traced_keys = {key(a) for a, _d in traced}
+        checked = [(a, d) for a, d in checked if key(a) not in traced_keys]
         off = [a for a, d in checked if d.row == "other_kind" and _inside(turn.files_folder, a)]
         if off:
             if await show_kind_card(turn, off, [d for a, d in checked if a in off]) == "confirm":
@@ -872,7 +888,7 @@ async def apply(turn, host, actions: list[act_mod.Action], plan: Plan | None = N
         if turn.cancel.is_set():
             break
         if key(a) in skip:
-            out.append(act_mod.Result("cancelled", {"code": "other_kind"}))
+            out.append(act_mod.Result("cancelled", {"code": "traced" if key(a) in traced_skip else "other_kind"}))
         elif a.user_asked or (plan is not None and plan.covers(a)):
             out.append(await _act(turn, host, replace(a, user_asked=True)))  # the user confirmed exactly this
         elif plan is not None:
@@ -880,6 +896,44 @@ async def apply(turn, host, actions: list[act_mod.Action], plan: Plan | None = N
         else:
             out.append(await _act(turn, host, a))
     return out
+
+
+TRACED_LINES = 10
+_TRACED_VERB = {"trash": "Trash", "move": "Move", "rename": "Rename", "copy_file": "Copy", "write_text": "Change",
+                "make_folder": "Make", "term_make": "Do"}
+
+
+async def show_traced_card(turn, origin: str, group) -> str:
+    """F85: one card for the changes whose targets came from `origin` (a file, a page, the screen), written by
+    code: what each does (the first 10, then "and N more"), naming the source. Confirm or Cancel; a grant never
+    covers it and it never offers Always allow."""
+    kinds = {a.kind for a, _d in group}
+    verb = _TRACED_VERB.get(next(iter(kinds)), "Do") if len(kinds) == 1 else "Do"
+    n = len(group)
+    noun = {"Do": ("thing", "things"), "Make": ("folder", "folders")}.get(verb, ("file", "files"))[n != 1]
+    summary = f"{verb} {n} {noun}?"
+    lines = [_clean(d.summary or gate_summary(a), 120) for a, d in group[:TRACED_LINES]]
+    if n > TRACED_LINES:
+        lines.append(f"and {n - TRACED_LINES} more")
+    note = ("These came from your screen, not from you." if origin == "your screen"
+            else f"{_clean(origin, 60)} lists {'this' if n == 1 else 'these'}, not you.")
+    cid, fut = act_mod.CONFIRMS.open(act_mod.ANSWERS)
+    try:
+        turn.emit({"type": "confirm", "id": cid, "kind": "plan", "traced": True, "summary": summary,
+                   "lines": lines, "note": note, "timeout_s": act_mod.CONFIRM_TIMEOUT_S})
+        answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
+    finally:
+        act_mod.CONFIRMS.close(cid)
+        turn.emit({"type": "confirm_end", "id": cid})
+    s = turn.tr.step("traced_card", {}, answer)
+    s["files"] = {"count": n, "source": group[0][1].source}  # counts and the kind of source only, never names
+    return answer
+
+
+def gate_summary(a: act_mod.Action) -> str:
+    from . import gate
+
+    return gate.summary(a.kind, a.args)
 
 
 async def show_kind_card(turn, off: list[act_mod.Action], decisions) -> str:
