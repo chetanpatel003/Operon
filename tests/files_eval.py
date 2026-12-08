@@ -611,7 +611,13 @@ def main(argv=None) -> int:
         keychain_vault.install()
         token = oculiz_account.get_token()
         secrets = {(oculiz_account.SERVICE, oculiz_account.TOKEN_NAME): token} if token else None
-    home_guard.install(keyring_token=secrets)
+    from urllib.parse import urlparse
+
+    from backend import oculiz_account as _acct
+
+    # F103: offline, no host but this computer; live, the Oculiz AI server too and nothing else.
+    home_guard.install(keyring_token=secrets,
+                       allow=(urlparse(_acct.server_url()).hostname,) if a.mode == "live" else ())
     dialects = DIALECTS if a.dialect == "both" else ((a.dialect,) if a.dialect else None)
     runs = run_tasks(a.mode, [x for x in a.tasks.split(",") if x] or None, a.model, a.label, as_kind=a.as_kind,
                      dialects=dialects, saved=a.saved, budget=credits_mod.Budget(a.max_credits, credits_mod.last_per_task(Path(a.out), "*-files-live-*.json")))

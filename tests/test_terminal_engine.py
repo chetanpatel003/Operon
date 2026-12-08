@@ -244,7 +244,7 @@ def test_time_limit(home, monkeypatch, said, never_run):
     monkeypatch.setattr(engine, "TURN_S", 0.0)
     calls = script_model(monkeypatch, ["```bash\nls ~/Downloads\n```"])
     go(turn_for("look", home))
-    assert len(calls) == 0 or said[-1].endswith("That took too long, so I stopped there.")
+    assert len(calls) == 0 and said[-1] == f"{engine.TIMEOUT_LINE} Nothing changed."  # F102's line
 
 
 def test_stop_ends_the_turn(home, monkeypatch, said, never_run):

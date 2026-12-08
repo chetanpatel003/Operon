@@ -179,3 +179,13 @@ def test_a_wildcard_does_not_step_through_a_junction(box):
     (own / "secret.txt").write_text("mine", encoding="utf-8")
     ctx = type("Ctx", (), {"pm": ntpath, "gone": set()})()
     assert run._deep(str(box.work) + os.sep + "*" + os.sep + "secret.txt", ctx, read=True) == [str(own / "secret.txt")]
+
+
+def test_the_disk_report_does_not_count_what_is_behind_one(box):
+    from backend.companion.platform import walk
+
+    junction(box.outside, box.home / "shortcut")  # one directly in home, one inside Downloads
+    out = walk.disk_report(str(box.home), "win")
+    assert "shortcut" not in [r["name"] for r in out["folders"]]
+    assert walk.size(str(box.work), on_disk=False)["bytes"] == 4
+    untouched(box)

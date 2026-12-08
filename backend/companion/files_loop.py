@@ -903,8 +903,12 @@ async def apply(turn, host, actions: list[act_mod.Action], plan: Plan | None = N
                 turn.files_plan = plan
     out = []
     declined = False
+    clock = getattr(turn, "files_clock", None)  # F102: the Files turn's time limit (card waits not counted)
     for a in actions:
         if turn.cancel.is_set():
+            break
+        if clock is not None and clock.over():
+            turn.files_timed_out = True  # between files, never in the middle of one; what ran keeps its undo
             break
         if declined:  # F93 (stop_on_cancel): after the user said no to a card, no more cards
             out.append(act_mod.Result("cancelled", {"code": "after_cancel"}))

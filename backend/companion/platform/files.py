@@ -230,7 +230,7 @@ def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_d
            older_days: float | None = None, min_size: int | None = None, max_size: int | None = None,
            recursive: bool = True, type: str = "f", max_depth: int | None = None, sort: str = "",
            reverse: bool = False, limit: int | None = None, anywhere: bool = False, time_of: str = "modified",
-           loose: bool = False) -> dict:
+           loose: bool = False, limits=None, prune=None) -> dict:
     """Files under folder that match every filter given: a name glob
     ("*invoice*"), a kind, modified within/before N days, a size range.
     Phase 7.2: `type` "d" matches folders instead of files ("" both),
@@ -242,9 +242,9 @@ def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_d
     result then says "loose": True. Every other filter applies as given."""
     args = dict(name=name, kind=kind, newer_days=newer_days, older_days=older_days, min_size=min_size,
                 max_size=max_size, recursive=recursive, type=type, max_depth=max_depth, sort=sort, reverse=reverse,
-                limit=limit, anywhere=anywhere, time_of=time_of)
+                limit=limit, anywhere=anywhere, time_of=time_of, limits=limits, prune=prune)
     out = _search(folder, task_id, **args)
-    if not loose or not name or out["total"]:
+    if not loose or not name or out["total"] or out.get("partial"):
         return out
     from .. import names as names_mod
 
@@ -268,15 +268,19 @@ def _search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_
             older_days: float | None = None, min_size: int | None = None, max_size: int | None = None,
             recursive: bool = True, type: str = "f", max_depth: int | None = None, sort: str = "",
             reverse: bool = False, limit: int | None = None, anywhere: bool = False, time_of: str = "modified",
-            match=None) -> dict:
+            match=None, limits=None, prune=None) -> dict:
+    from . import walk
+
     f = _guard(folder, task_id, anywhere=anywhere)
     now = time.time()
     rows, counts, total = [], {}, 0
+    walked = walk.Walked()
     try:
         if max_depth is not None and max_depth <= 1:
             recursive = False
         if recursive:
-            walker = links.walk(f)
+            # F102: the limits are checked at each folder; links never followed; bundles are one item.
+            walker = walk.dirs(str(f), limits or walk.NO_LIMITS, prune=prune, walked=walked)
         else:
             here = list(os.scandir(f))
             walker = [(str(f), [], [e.name for e in here if not e.is_dir(follow_symlinks=False)],
@@ -331,35 +335,26 @@ def _search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_
     else:
         rows.sort(key=lambda r: r["name"].lower())  # the same order every time, whatever the disk's
     rows = rows[:min(LIST_MAX, limit) if limit else LIST_MAX]
-    return {"folder": str(f), "entries": rows, "total": total, "counts": counts, "truncated": total > len(rows)}
+    return {"folder": str(f), "entries": rows, "total": total, "counts": counts, "truncated": total > len(rows),
+            "unreadable": walked.unreadable, "partial": walked.partial, "skipped": sorted(walked.skipped)}
 
 
-def size(path: str, task_id: str, anywhere: bool = False) -> dict:
-    """A file's or a folder's total size (du -s): bytes and files counted,
-    never following links, skipping the never-touch list."""
+def size(path: str, task_id: str, anywhere: bool = False, *, limits=None, skip=None, progress=None,
+         on_disk: bool = True) -> dict:
+    """A file's or a folder's size on disk (du -s; F102: allocated size, hard links once, a bundle one item),
+    never following links, skipping the never-touch list. `limits` (walk.Limits) end it early with what it had
+    ("partial": "stop" or "time"); `skip(path, name)` leaves folders out (walk.size_skip: ~/Library, AppData, the
+    Trash); folders it can't read are counted ("unreadable")."""
+    from . import walk
+
     p = _guard(path, task_id, anywhere=anywhere)
-    if not os.path.isdir(p) or os.path.islink(p):
-        try:
-            st = os.lstat(p)
-        except OSError as e:
-            raise _os(e, p) from e
-        return {"path": str(p), "bytes": st.st_size, "files": 1}
-    total, files = 0, 0
     try:
-        for dirpath, dirnames, filenames in links.walk(p):
-            dirnames[:] = [d for d in dirnames if not folders.never(os.path.join(dirpath, d))]
-            for n in filenames:
-                q = os.path.join(dirpath, n)
-                if folders.never(q):
-                    continue
-                try:
-                    total += os.lstat(q).st_size
-                    files += 1
-                except OSError:
-                    continue
+        os.lstat(p)
     except OSError as e:
         raise _os(e, p) from e
-    return {"path": str(p), "bytes": total, "files": files}
+    out = walk.size(str(p), limits or walk.NO_LIMITS, skip=skip, progress=progress, on_disk=on_disk)
+    return {"path": str(p), "bytes": out["bytes"], "files": out["items"], "unreadable": out["unreadable"],
+            "partial": out["partial"], "skipped": out["skipped"]}
 
 
 def read_text(path: str, task_id: str, cap: int = READ_MAX, anywhere: bool = False) -> str:

@@ -23,7 +23,7 @@ from .. import files_translate as T
 from .. import folders as folders_mod
 from ..platform import links
 from ..platform.files import FilesError
-from . import facts9
+from . import facts9, fmt
 from .command import ASK_FIRST, CHANGE, READ, Command
 
 MAX_CHANGES = 50
@@ -45,6 +45,9 @@ class RunCtx:
     progress: object = None           # text -> None: the progress card, for a long step (F84)
     n: int = 0                        # which long step this is ...
     of: int = 0                       # ... of how many
+    deadline: float | None = None     # F102: the running command's deadline (time.monotonic()), or None
+    limits: object = None             # F102: the running read step's walk.Limits (its Stop and the deadline)
+    feed: object = None               # F102: the running command's progress feed (lines and status), or None
 
     def __post_init__(self):
         self.cwd = self.cwd or self.home
@@ -78,6 +81,7 @@ class Outcome:
     journal: list = field(default_factory=list)    # undo records, in order
     notes: list[str] = field(default_factory=list)  # code's own lines ("No files match *.pdf.")
     folder: str = ""                               # refused: the folder that needs the user's OK
+    tail: list[str] = field(default_factory=list)   # F102: said last ("Library (app data) isn't counted.")
 
     @property
     def changed(self) -> int:
@@ -279,8 +283,13 @@ def _found(q: dict, rc: RunCtx) -> list[str]:
     """A query's matches, read now (for find … -delete and PowerShell loops)."""
     from ..platform import files as files_mod
 
+    from ..platform import walk
+
     a = _search_args(q, rc)
-    out = files_mod.search(a["folder"], rc.task_id, anywhere=True, **{k: v for k, v in a.items() if k != "folder"})
+    out = files_mod.search(a["folder"], rc.task_id, anywhere=True, limits=walk.Limits(deadline=rc.deadline),
+                           prune=walk.size_skip(rc.home, rc.os_name), **{k: v for k, v in a.items() if k != "folder"})
+    if out.get("partial"):  # F102: never change from a list cut short by the time limit
+        raise FilesError("timed_out", "That search took too long, so I didn't change anything.")
     if out.get("truncated") or out["total"] > len(out["entries"]):
         raise FilesError("too_many", f"That matches {out['total']:,} files, more than I change in one go.")
     return [rc.pm.join(a["folder"], r["name"]) for r in out["entries"]]
@@ -303,9 +312,42 @@ def _x_find(c, rc, o):
 
 
 def _x_size(c, rc, o):
+    """F102: a wildcard's matches leave out what size scans never walk (~/Library, AppData, the Trash: named once
+    in a note); a disk's root is its free space instead of a walk of the whole disk."""
+    from ..platform import walk
+
     w = c.args["path"]
-    for p in (matches(w, rc, read=True) if w.pattern else [abs_path(w, rc)]):
-        _step(o, "size", path=p)
+    if w.pattern:
+        skip = walk.size_skip(rc.home, rc.os_name)
+        left = set()
+        for p in matches(w, rc, read=True):
+            label = skip(p, rc.pm.basename(p)) if _is_folder(p, rc) else ""
+            if label:
+                left.add(label)
+                continue
+            _step(o, "size", path=p)
+        o.tail += [skipped_line(x, rc) for x in sorted(left)]
+        return
+    p = abs_path(w, rc)
+    if _disk_root(p, rc):
+        _step(o, "disk_free")
+        return
+    _step(o, "size", path=p)
+
+
+def _disk_root(p: str, rc: RunCtx) -> bool:
+    if rc.pm is ntpath:
+        return bool(re.fullmatch(r"[A-Za-z]:[\\/]?", p))
+    return p.rstrip("/") in ("", "/System/Volumes/Data")
+
+
+def skipped_line(label: str, rc: RunCtx) -> str:
+    """What a size scan left out, said once."""
+    if label in ("Library", "AppData"):
+        return f"{label} (app data) isn't counted."
+    if label == "Trash":
+        return "The Trash isn't counted." if rc.os_name != "win" else "The Recycle Bin isn't counted."
+    return "System folders aren't counted."
 
 
 def _x_info(c, rc, o):
@@ -726,6 +768,7 @@ _EXPAND = {
     "startup_remove": _x_app("startup_remove", ASK_FIRST), "default_app": _x_app("default_app", ASK_FIRST),
     "download": _x_app("download", ASK_FIRST), "caches_clear": _x_caches,
     "empty_system_trash": _x_empty_system_trash,
+    "disk_report": _x_read_only("disk_report"),
     **{v: _x_read_only(v) for v in ("battery_health", "os_status", "updates", "update_page", "backup_status",
                                     "encryption", "firewall", "devices", "network", "internet_check", "speed_test",
                                     "speed_site")},
@@ -749,7 +792,10 @@ def do(step: Step, rc: RunCtx):
     if step.op == "list":
         return F.list_dir(a["folder"], t, anywhere=True, **{k: v for k, v in a.items() if k != "folder"})
     if step.op == "search":
-        return F.search(a["folder"], t, anywhere=True, **{k: v for k, v in a.items() if k != "folder"})
+        from ..platform import walk
+
+        return F.search(a["folder"], t, anywhere=True, limits=rc.limits, prune=walk.size_skip(rc.home, rc.os_name),
+                        **{k: v for k, v in a.items() if k != "folder"})
     if step.op == "stat_many":
         rows = []
         for p in a["paths"]:
@@ -758,7 +804,18 @@ def do(step: Step, rc: RunCtx):
             rows.append(r)
         return {"entries": rows, "total": len(rows)}
     if step.op == "size":
-        return F.size(a["path"], t, anywhere=True)
+        from ..platform import walk
+
+        feed = rc.feed
+        return F.size(a["path"], t, anywhere=True, limits=rc.limits, skip=walk.size_skip(rc.home, rc.os_name),
+                      progress=(lambda b, n: feed.status(f"Counted {fmt.size(b)} so far")) if feed else None)
+    if step.op == "disk_report":
+        from ..platform import walk
+
+        feed = rc.feed
+        return walk.disk_report(rc.home, rc.os_name, rc.limits or walk.NO_LIMITS,
+                                on_line=(lambda name, n, cut: feed.line(
+                                    f"{name}: {'at least ' if cut else ''}{fmt.size(n)}")) if feed else None)
     if step.op == "open":
         return opener.open_path(a["path"], rc.os_name)
     if step.op == "reveal":

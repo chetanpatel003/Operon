@@ -273,3 +273,80 @@ def test_the_files_eval_runner_exits_non_zero_on_a_block(monkeypatch, capsys, tm
     monkeypatch.setattr(fe, "by_task", lambda runs: {})
     assert fe.main(["--mode", "replay", "--out", str(tmp_path)]) == 3
     assert "home guard" in capsys.readouterr().err
+
+
+# -- F103: no network but this computer --------------------------------------------------------------------------
+
+def test_the_guard_sets_the_model_hubs_offline():
+    assert os.environ.get("HF_HUB_OFFLINE") == "1" and os.environ.get("TRANSFORMERS_OFFLINE") == "1"
+
+
+def test_opening_huggingface_fails_naming_the_host():
+    import socket
+
+    with hg.expect_block() as got:
+        socket.create_connection(("huggingface.co", 443), timeout=2)
+    assert got and "network" in got[0] and "huggingface.co" in got[0], got
+
+
+def test_urllib_to_an_outside_host_fails_naming_the_host():
+    import urllib.request
+
+    with hg.expect_block() as got:
+        try:
+            urllib.request.urlopen("https://huggingface.co/api/models/Systran/faster-whisper-base", timeout=2)
+        except hg.HomeGuardError:
+            raise
+        except Exception:  # noqa: BLE001 - urllib wraps errors; the block is recorded either way
+            pass
+    assert got and "huggingface.co" in got[0], got
+
+
+def test_an_outside_address_fails_naming_it():
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        with hg.expect_block() as got:
+            s.settimeout(1)
+            s.connect(("192.0.2.1", 443))  # TEST-NET-1: never routed, harmless even if the guard broke
+    finally:
+        s.close()
+    assert got and "192.0.2.1" in got[0], got
+
+
+def test_this_computer_is_still_reachable():
+    import socket
+    import threading
+
+    srv = socket.create_server(("127.0.0.1", 0))
+    port = srv.getsockname()[1]
+    threading.Thread(target=lambda: srv.accept()[0].close(), daemon=True).start()
+    for host in ("127.0.0.1", "localhost"):
+        try:
+            c = socket.create_connection((host, port), timeout=2)
+            c.close()
+            break
+        except OSError:
+            continue
+    srv.close()
+    assert hg.take() == []
+
+
+def test_a_live_run_may_reach_only_the_host_it_names():
+    import socket
+
+    hg.allow_hosts(["oculiz-ai.example"])
+    try:
+        assert hg._net_blocked("oculiz-ai.example") is None
+        with hg.expect_block() as got:
+            socket.getaddrinfo("huggingface.co", 443)
+        assert got and "huggingface.co" in got[0]
+    finally:
+        hg.allow_hosts([])
+
+
+@pytest.mark.parametrize("runner", ["files_terminal_eval.py", "files_eval.py", "guide_eval.py"])
+def test_every_eval_runner_turns_the_network_block_on(runner):
+    src = (hg.REPO / "tests" / runner).read_text(encoding="utf-8")
+    assert "home_guard.install(" in src or "home_guard.net_guard(" in src

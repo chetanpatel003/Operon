@@ -4,6 +4,8 @@ search by type and depth, sorted over every match. Temp trees only."""
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from backend.companion import folders
@@ -28,10 +30,20 @@ def root(tmp_path):
     return r
 
 
+def _on_disk(p) -> int:
+    """F102: what a file takes on disk (allocated blocks; size on disk on Windows)."""
+    from backend.companion.platform import walk
+
+    return walk.allocated(str(p), os.lstat(p))
+
+
 def test_size_adds_up_a_folder_and_skips_the_never_touch_list(root):
     out = F.size(str(root), "t")
-    assert out["bytes"] == 900 + 500 + 10 + 1 + 2000 + 50 and out["files"] == 6
-    assert F.size(str(root / "big.zip"), "t") == {"path": str(root / "big.zip"), "bytes": 900, "files": 1}
+    kept = ["big.zip", "mid.pdf", "small.txt", ".hidden", "Sub/deep.mov", "Sub/More/deeper.png"]
+    assert out["bytes"] == sum(_on_disk(root / k) for k in kept) and out["files"] == 6  # not .ssh/id_rsa
+    assert F.size(str(root / "big.zip"), "t") == {"path": str(root / "big.zip"), "bytes": _on_disk(root / "big.zip"),
+                                                  "files": 1, "unreadable": 0, "partial": "", "skipped": []}
+    assert F.size(str(root), "t", on_disk=False)["bytes"] == 900 + 500 + 10 + 1 + 2000 + 50
 
 
 def test_list_sorts_by_size_or_date_and_limits(root):

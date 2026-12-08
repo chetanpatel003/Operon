@@ -38,13 +38,18 @@ from .parse import parse
 from . import did, filters, switches, words
 from .prompt import system as system_prompt
 from .redact import redact
-from .run import LONG_OPS, Outcome, RunCtx, Step, expand
+from .clock import Clock, Feed
+from .run import LONG_OPS, Outcome, RunCtx, Step, expand, skipped_line
 
 MAX_ROUNDS = 4
 MAX_ROUNDS_SCRIPT = 6   # a turn that runs scripts may fix one that failed, then answer from what it printed
 SCRIPT_TRIES = 3
 SAID_MAX = 700
-TURN_S = 60.0
+TURN_S = 60.0          # F102: the whole turn: model calls, commands and changes (card waits not counted)
+COMMAND_S = 20.0       # F102: one command (a scan, a search) at most this long
+STREAM_AFTER_S = 1.5   # F102: a read this long shows the progress card, its lines streamed
+TIMEOUT_LINE = "That was taking too long, so I stopped."
+STOP_LINE = "Stopped. Nothing changed."
 PICKER_ROWS = 5
 PICKER_S = 120.0
 ASK_S = 120.0
@@ -105,6 +110,9 @@ class TurnState:
     script_failures: int = 0
     found: list = field(default_factory=list)   # files this round's finds/lists found, every folder (F89)
     query: dict = field(default_factory=dict)   # that find's name/kind filters (for "search Documents and Downloads")
+    clock: Clock | None = None                  # F102: the turn's time limit
+    unreadable: int = 0                         # F102: folders the reads couldn't read
+    tail: list[str] = field(default_factory=list)  # F102: said last ("Library (app data) isn't counted.")
 
     @property
     def elapsed(self) -> float:
@@ -196,6 +204,8 @@ async def run(profile, turn, host, replies=None) -> None:
     st = TurnState(RunCtx(task_id, home, _os(turn), cwd=folder if folder and folder != "front" else home,
                           said=turn.user_text))
     st.calls_before = turn.tinfo.get("calls", 0)
+    st.clock = Clock(TURN_S, COMMAND_S, STREAM_AFTER_S)
+    turn.files_clock, turn.files_timed_out = st.clock, False
     from .rules import Rules
 
     pre = getattr(turn, "files_rules", None)
@@ -229,8 +239,8 @@ async def run(profile, turn, host, replies=None) -> None:
         if turn.cancel.is_set():
             st.ended = "stopped"
             break
-        if st.elapsed > TURN_S:
-            await _end(turn, host, st, "That took too long, so I stopped there.")
+        if st.clock.over():
+            await _timed_out(turn, host, st)
             break
         st.rounds += 1
         if queued:
@@ -241,7 +251,16 @@ async def run(profile, turn, host, replies=None) -> None:
             if not turn.tool:
                 turn.tool, turn.model = await files_loop._pick_model(turn, host)
                 tr.set_model(turn.tool, turn.model)
-            reply = await files_loop._ask(turn, system, _user(turn, st, blocks))
+            try:
+                # F102: the model call is inside the turn's time limit too (a call that goes quiet after its
+                # first words, or trickles forever, ends here with the timeout line).
+                reply = await asyncio.wait_for(files_loop._ask(turn, system, _user(turn, st, blocks)),
+                                               timeout=max(0.01, st.clock.left()))
+            except asyncio.TimeoutError:
+                turn.tinfo["calls"] = turn.tinfo.get("calls", 0) + 1
+                tr.step("round", {}, "timeout")
+                await _timed_out(turn, host, st)
+                break
         if turn.cancel.is_set():
             st.ended = "stopped"
             break
@@ -249,7 +268,11 @@ async def run(profile, turn, host, replies=None) -> None:
         turn.files_script = "\n".join(facts.details(rnd))  # Show details (text only; never traced)
         s = tr.step("round", {}, "ok")
         s["files"] = {"round": st.rounds, "dialect": rnd.dialect, "commands": len(rnd.commands),
-                      "refused": len(rnd.refused), "ask": rnd.ask is not None, "done": rnd.done}
+                      "refused": len(rnd.refused), "ask": rnd.ask is not None, "done": rnd.done,
+                      "verbs": [c.verb for c in rnd.commands][:20]}  # F102: verb names only, never arguments
+        if not queued and "http_status" in (turn.meter or {}):
+            s["files"]["http_status"] = turn.meter.get("http_status")
+            s["files"]["files_pin"] = turn.meter.get("files_pin") or ""
         more = await _round(turn, host, rnd, st, blocks)
         if more is None:
             break
@@ -356,14 +379,48 @@ def _closing(said: list[str], read_said: list[tuple[str, str]]) -> list[str]:
     return lines + [x for k, x in read_said if k == "words" and x]
 
 
+def _tail(st: TurnState) -> list[str]:
+    """F102: said last: what a size scan left out, and the folders it couldn't read."""
+    out = list(dict.fromkeys(x for x in st.tail if x))
+    if st.unreadable:
+        out.append("Couldn't read 1 folder." if st.unreadable == 1 else f"Couldn't read {st.unreadable:,} folders.")
+    return out
+
+
 async def _end(turn, host, st: TurnState, extra: str, how: str = "done") -> None:
     lines = _closing(st.said, st.read_said)
     if extra:
         lines.append(extra)
     if not st.failed and st.notes:
         lines += st.notes[:2]
+    lines += _tail(st)
     await _say(turn, host, " ".join(lines) if lines else "Done.")
     st.ended = st.ended or how
+
+
+async def _timed_out(turn, host, st: TurnState) -> None:
+    """F102: the turn ran out of time. Says so first, then what had happened: the changes made (Undo takes them back)
+    and what the reads had found, a cut-short one as "at least"; "Nothing changed." when nothing did."""
+    lines = [TIMEOUT_LINE]
+    reads = [x for k, x in st.read_said if k == "read" and x]
+    if reads:
+        lines.append("Here's what I had so far: " + " ".join(reads))
+    said = [x for x in st.said if x]
+    if said:
+        lines += said[:3] + ([f"And {len(said) - 3} more changes."] if len(said) > 3 else [])
+        lines.append("Undo takes it back.")
+    else:
+        lines.append("Nothing changed.")
+    lines += _tail(st)
+    await _say(turn, host, " ".join(lines))
+    st.ended = "timeout"
+
+
+async def _stopped_read(turn, st: TurnState) -> None:
+    """F102: Stop during a read: one line, and nothing more runs (F93: said once)."""
+    st.ended = "stopped"
+    turn.tr.step("stopped", {}, "read")
+    turn.emit({"type": "notice", "message": STOP_LINE})
 
 
 # -- one round -------------------------------------------------------------------------------------------------------
@@ -652,18 +709,61 @@ async def _folders_for(turn, host, changes, st: TurnState) -> bool:
     return True
 
 
+WALK_OPS = ("size", "search", "disk_report")
+
+
 async def _run_reads(turn, host, o: Outcome, st: TurnState) -> bool:
+    """A read command's steps, in order. F102: the command has its own deadline (the sooner of COMMAND_S and the
+    turn's time left); a walk past STREAM_AFTER_S shows the progress card, each folder's line on it as it is counted;
+    Stop ends it with one line, and the deadline ends the turn with the timeout line and what it had."""
+    st.rc.deadline = st.clock.command_deadline()
+    feed = Feed(turn.emit, facts.scan_title(o), st.clock.stream_after_s) \
+        if any(s.op in WALK_OPS for s in o.steps) else None
+    st.rc.feed = feed
+    try:
+        return await _run_read_steps(turn, host, o, st, feed)
+    finally:
+        st.rc.feed, st.rc.deadline = None, None
+        if feed is not None:
+            feed.close()
+
+
+async def _run_read_steps(turn, host, o: Outcome, st: TurnState, feed) -> bool:
+    st.tail += o.tail
     for s in o.steps:
         if s.op == "cd":
             o.outs.append({"path": s.args["path"]})
             continue
         res = await act_mod.act(turn, host, _action(s, o, st.rc), profile="files")
         if not res.ok:
+            code = res.detail.get("code")
+            if code == "stopped" or turn.cancel.is_set():
+                await _stopped_read(turn, st)
+                return False
+            if code == "timed_out":
+                _partial_fact(o, st)
+                await _timed_out(turn, host, st)
+                return False
             st.failed = True
             await _end(turn, host, st, res.detail.get("message") or "That didn't work.")
             return False
         out = filters.apply(res.detail.get("data"), o.cmd)  # the pipe stages (| head -1, Sort-Object …), by code
         o.outs.append(out)
+        raw = res.detail.get("data")
+        if isinstance(raw, dict):
+            st.unreadable += int(raw.get("unreadable") or 0)
+            st.tail += [skipped_line(x, st.rc) for x in raw.get("skipped") or [] if x in ("Library", "AppData")]
+            if s.op == "size" and feed is not None:
+                feed.line(f"{facts._size_name(s.args.get('path', ''), st.rc)}: "
+                          f"{'at least ' if raw.get('partial') else ''}{fmt.size(raw.get('bytes'))}")
+            why = raw.get("partial") or ""
+            if why == "stop" or (why and turn.cancel.is_set()):
+                await _stopped_read(turn, st)
+                return False
+            if why:
+                _partial_fact(o, st)
+                await _timed_out(turn, host, st)
+                return False
         if isinstance(out, dict):
             st.shown = [*getattr(st, "shown", []), *seen.shown_in(out, s.args.get("folder", ""))]  # F97
         if s.op == "read_text" and isinstance(out, dict):
@@ -682,6 +782,15 @@ async def _run_reads(turn, host, o: Outcome, st: TurnState) -> bool:
     _note_automation(turn, o)
     _touched(turn, o)
     return True
+
+
+def _partial_fact(o: Outcome, st: TurnState) -> None:
+    """F102: a read the time limit cut short says what it had (sizes as "at least"); a search cut short isn't
+    said as a count, which would read as complete."""
+    if o.cmd.verb in ("size", "disk_report") and o.outs:
+        o.ok = True
+        st.read_said.append(("read", facts.fact(o, st.rc)))
+        o.ok = False
 
 
 ACTS = ("copy_path", "copy_text", "media_play_pause", "media_next", "update_page", "speed_site")
@@ -829,6 +938,17 @@ async def _apply(turn, host, changes, st: TurnState, after=(), auto_open: bool =
     if turn.cancel.is_set():
         await _stopped(turn, changes, results, st)
         return
+    if getattr(turn, "files_timed_out", False):
+        # F102: out of time between two files: say what was done (each file whole; Undo takes them back).
+        for o, _acts, rs in _per_outcome(changes, results):
+            oks = [r for r in rs if r.ok]
+            if oks:
+                done = Outcome(o.cmd, [s for s, r in zip(o.steps, rs) if r.ok], [r.detail.get("data") for r in oks],
+                               ok=True)
+                st.said.append(facts.fact(done, st.rc))
+                _touched(turn, done)
+        await _timed_out(turn, host, st)
+        return
     if getattr(turn, "files_cancelled", False):
         st.ended = "confirm"
         await _say(turn, host, cancel_line(getattr(turn, "files_cancel_answer", "cancel"), ran=False))
@@ -946,9 +1066,7 @@ async def _run_script(turn, host, c, rnd: Round, st: TurnState, blocks: list[str
     action = act_mod.Action("term_ask", {"op": "script", "card": "Run this script?", "lines": lines, "script": code,
                                          "note": note, "_step": o.steps[0], "_rc": st.rc})
     turn.files_one_cancel_line = True
-    waited = time.monotonic()
-    res = await act_mod.act(turn, host, action, profile="files")
-    st.t0 += time.monotonic() - waited  # reading the card doesn't count against the turn
+    res = await act_mod.act(turn, host, action, profile="files")  # F102: the card's wait isn't counted
     st.max_rounds = MAX_ROUNDS_SCRIPT
     if turn.cancel.is_set():
         st.ended = "stopped"

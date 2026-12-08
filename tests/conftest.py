@@ -36,6 +36,18 @@ def _home_guard():
                     pytrace=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_live_catalogue(monkeypatch):
+    """F103: OpenRouter's public model list is never fetched in a test (GET /api/capabilities asked for it, and the
+    home guard now stops any host but this computer). A test that wants a catalogue patches its own in."""
+    from backend.clients import openrouter_client
+
+    async def no_list() -> list[dict]:
+        return []
+
+    monkeypatch.setattr(openrouter_client, "list_models", no_list)
+
+
 # -- Data: nothing a test does reaches the real data folder --------------------------
 # Every test gets its own empty data folder (OCULIZ_DATA_DIR, read by paths.data_dir()
 # each time it is used). Anything resolved while modules are imported lands in one

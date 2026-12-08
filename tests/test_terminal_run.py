@@ -68,7 +68,11 @@ def test_find_and_none(home, never_run):
 
 def test_size_and_info(home, never_run):
     _, lines, _, _ = go(home, "du -sh ~/Documents\nstat ~/Documents/Résumé.pdf")
-    assert lines[0] == "Documents uses 2.0 KB."
+    from backend.companion.platform import walk
+    from backend.companion.terminal import fmt
+
+    on_disk = sum(walk.allocated(str(p), os.lstat(p)) for p in (home / "Documents").rglob("*") if p.is_file())
+    assert lines[0] == f"Documents uses {fmt.size(on_disk)}."  # F102: what it takes on disk
     assert lines[1].startswith("Résumé.pdf: PDF, 2.0 KB, changed today")
 
 

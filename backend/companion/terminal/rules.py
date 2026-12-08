@@ -268,10 +268,31 @@ def _search_roots(home: str) -> list[str]:
     return [r for r in roots if os.path.isdir(r) and not folders.never(r)]
 
 
+# F102: "give me the disk analysis": free space plus the biggest folders in home (oculiz health disk), no model call.
+_DISK = re.compile(
+    r"\b(?:disk|drive|storage|space|ssd|hard\s*drive)\s+(?:analysis|analy[sz]e|usage|report|breakdown|summary|"
+    r"overview|hogs?)\b|"
+    r"\banaly[sz]e\s+(?:my\s+|the\s+)?(?:disk|drive|storage|ssd)\b|"
+    r"\bwhat(?:'s|\s+is)\s+(?:taking|using|eating|filling)\s+(?:up\s+)?(?:all\s+)?(?:(?:my|the)\s+)?"
+    r"(?:disk|space|storage|drive)\b|"
+    r"\bwhere\s+(?:did|has|is)\s+(?:all\s+)?my\s+(?:disk\s+)?(?:space|storage)\s+(?:gone|go|going)\b|"
+    r"\b(?:disk|storage|space)\s+(?:ka|ki)\s+(?:analysis|report|hisaab)\b", _I)
+_DISK_NOT = re.compile(r"\b(?:ram|memory|cpu|battery|free\s+up|clean|clear|delete|remove|trash|empty|of\s+(?:my\s+)?"
+                       r"(?:desktop|downloads?|documents|pictures|movies|music|videos)|in\s+(?:my\s+)?"
+                       r"(?:desktop|downloads?|documents|pictures|movies|music|videos))\b", _I)
+
+
+def disk_request(text: str) -> bool:
+    t = text or ""
+    return bool(_DISK.search(t)) and not _DISK_NOT.search(t) and not re.search(r"[~/\\]|[A-Za-z]:\\", t)
+
+
 def answer(text: str, home: str, win: bool = False) -> Rules | None:
     t = (text or "").strip()
     if not t or words.screen_thing(t) or words._GUIDE.search(t):
         return None
+    if disk_request(t):
+        return Rules("disk_report", [f"```{'powershell' if win else 'bash'}\noculiz health disk\n```"], where=[home])
     site = _site(t, win)
     if site:
         return site

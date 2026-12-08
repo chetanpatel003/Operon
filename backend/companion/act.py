@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -243,6 +244,8 @@ class Confirms:
         self._waiting: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Future]] = {}
         self._unclear: dict[str, int] = {}
         self._answers: dict[str, tuple[str, ...]] = {}
+        self._waited = 0.0                       # F102: seconds cards have waited for the user, all told ...
+        self._open_at: dict[str, tuple[float, asyncio.Future, asyncio.AbstractEventLoop]] = {}  # ... the open ones
 
     def open(self, answers: tuple[str, ...] = ANSWERS) -> tuple[str, asyncio.Future]:
         loop = asyncio.get_running_loop()
@@ -250,9 +253,26 @@ class Confirms:
         cid = uuid.uuid4().hex[:12]
         self._waiting[cid] = (loop, fut)
         self._answers[cid] = tuple(answers)
+        self._open_at[cid] = (time.monotonic(), fut, loop)
+        fut.add_done_callback(lambda _f, cid=cid: self._closed(cid))
         return cid, fut
 
+    def _closed(self, cid: str) -> None:
+        e = self._open_at.pop(cid, None)
+        if e is not None:
+            self._waited += time.monotonic() - e[0]
+
+    def waited(self) -> float:
+        """F102: seconds spent waiting for answers so far (the open cards' time included). A Files turn's time limit
+        leaves it out: the clock runs only while Oculiz works."""
+        now = time.monotonic()
+        for cid, (_t, fut, loop) in list(self._open_at.items()):
+            if fut.done() or loop.is_closed():  # a card from a turn that's gone (its loop closed) waits for no one
+                self._open_at.pop(cid, None)
+        return self._waited + sum(now - t for t, _f, _l in list(self._open_at.values()))
+
     def close(self, cid: str) -> None:
+        self._closed(cid)
         self._waiting.pop(cid, None)
         self._unclear.pop(cid, None)
         self._answers.pop(cid, None)
@@ -652,12 +672,17 @@ async def _terminal(turn, action: Action, tier: str) -> Result:
         turn.tr.step(action.kind, {}, "cancelled:countdown", tier=tier)
         return Result("cancelled", {"code": "stopped", "message": "Cancelled, so nothing happened."})
     card = _progress(turn, step, rc) if step.op in run_mod.LONG_OPS else ""
+    stoppable = not step.change and not card and step.op != "power"
+    t0 = time.monotonic()
     try:
-        out = await asyncio.to_thread(run_mod.do, step, rc)
+        if stoppable:
+            out = await _stoppable_read(turn, step, rc)
+        else:
+            out = await asyncio.to_thread(run_mod.do, step, rc)
     except files_mod.FilesError as e:
         status = {"refused": "refused", "stopped": "cancelled"}.get(e.code, "failed")
         s = turn.tr.step(action.kind, {}, f"{status}:{e.code}", tier=tier)
-        s["files"] = {"op": step.op, "count": 0}
+        s["files"] = {"op": step.op, "count": 0, **({"ms": round((time.monotonic() - t0) * 1000)} if stoppable else {})}
         return Result(status, {"code": e.code, "message": e.message, "folder": e.folder})
     finally:
         if card:
@@ -665,6 +690,11 @@ async def _terminal(turn, action: Action, tier: str) -> Result:
             turn.emit({"type": "progress_end", "id": card})
     s = turn.tr.step(action.kind, {}, "ok", tier=tier)
     s["files"] = {"op": step.op, "count": (out or {}).get("total", 1) if isinstance(out, dict) else 1}
+    if stoppable:  # F102: how long the read took and whether it was cut short (never a path)
+        s["files"]["ms"] = round((time.monotonic() - t0) * 1000)
+        s["files"]["partial"] = (out.get("partial") or "") if isinstance(out, dict) else ""
+        if isinstance(out, dict) and out.get("unreadable"):
+            s["files"]["unreadable"] = int(out["unreadable"])
     if isinstance(out, dict) and out.get("op") not in (None, "none", "empty_trash") and step.change:
         journal = getattr(turn, "files_journal", None)
         if journal is None:
@@ -672,6 +702,48 @@ async def _terminal(turn, action: Action, tier: str) -> Result:
             turn.files_journal = journal
         journal.append(out)
     return Result("ok", {"data": out})
+
+
+READ_POLL_S = 0.05
+STOP_GRACE_S = 0.3  # F102: after Stop or the deadline, how long a read gets to hand back what it had
+
+
+async def _stoppable_read(turn, step, rc):
+    """F102: a read (a walk, a search, the disk report) in a worker thread, with its own Stop event and the
+    command's deadline (walk.Limits on rc.limits). Waits for whichever comes first: the read ends, the user stops, or
+    the deadline passes. The walk sees Stop or the deadline at its next folder and returns what it had ("partial");
+    a read that doesn't hand back in STOP_GRACE_S is left behind with a "stopped"/"timed_out" error. However this
+    ends (the turn's task cancelled too), the walk's Stop is set, so no walk outlives its turn."""
+    from .platform import walk
+    from .platform.files import FilesError
+    from .terminal import run as run_mod
+
+    lim = walk.Limits(stop=threading.Event(), deadline=getattr(rc, "deadline", None))
+    rc.limits = lim
+    task = asyncio.ensure_future(asyncio.to_thread(run_mod.do, step, rc))
+    feed = getattr(rc, "feed", None)
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=READ_POLL_S)
+            if done:
+                return task.result()
+            if feed is not None:
+                feed.tick()
+            why = "stop" if turn.cancel.is_set() else "time" if lim.hit() == "time" else ""
+            if why:
+                if why == "stop":
+                    lim.stop.set()
+                done, _ = await asyncio.wait({task}, timeout=STOP_GRACE_S)
+                if done:
+                    return task.result()
+                lim.stop.set()
+                if why == "stop":
+                    raise FilesError("stopped", "Stopped. Nothing changed.")
+                raise FilesError("timed_out", "That was taking too long, so I stopped.")
+    finally:
+        if not task.done():
+            lim.stop.set()
+        rc.limits = None
 
 
 COUNTDOWN_S = 10
