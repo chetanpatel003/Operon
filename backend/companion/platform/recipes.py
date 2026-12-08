@@ -301,7 +301,9 @@ def _wifi_device() -> str:
 # -- macOS ---------------------------------------------------------------------------------------------
 def _osa(script: str, timeout: float = 10.0) -> str:
     try:
-        out = subprocess.run(["/usr/bin/osascript", "-e", script], capture_output=True, text=True, timeout=timeout)
+        from . import proc
+
+        out = proc.call(["/usr/bin/osascript", "-e", script], capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise RecipeError("failed", "macOS didn't answer.") from e
     if out.returncode != 0:
@@ -431,7 +433,9 @@ _WIN_PAGES = {"bluetooth": "ms-settings:bluetooth", "wifi": "ms-settings:network
 
 def _win_page(name: str):
     """D4: Windows needs more than Oculiz has for these, so their settings page opens."""
-    os.startfile(_WIN_PAGES[name])  # noqa: S606 - Windows' own Settings page
+    from . import proc
+
+    proc.startfile(_WIN_PAGES[name])  # Windows' own Settings page
     label = "Night light" if name == "night_shift" else RECIPES[name].label
     raise RecipeError("unsupported", f"Windows doesn't let me switch {label}, so I opened its settings page.")
 

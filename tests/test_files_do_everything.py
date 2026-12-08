@@ -71,6 +71,18 @@ def run(tmp_path, monkeypatch):
     return Run(tmp_path, monkeypatch)
 
 
+@pytest.fixture
+def scripts_on(monkeypatch):
+    """F112: scripts (P11) are off and unreachable until a sandbox design is approved. These tests keep the
+    dormant code working: they approve it in code and switch the pack on, as an approved design would."""
+    from backend.companion.terminal import switches
+    from backend.companion.terminal.packs import p11_scripts
+
+    monkeypatch.setattr(p11_scripts, "APPROVED", True)
+    real_off = switches.off
+    monkeypatch.setattr(switches, "off", lambda: real_off() - {"P11"})  # the harness gives each run new settings
+
+
 def sheet_xml(path: Path) -> dict[str, str]:
     with zipfile.ZipFile(path) as z:
         return {n: z.read(n).decode("utf-8", "replace") for n in z.namelist() if n.endswith(".xml")}
@@ -156,6 +168,7 @@ done'''
 FILES = {"Downloads/trades.csv": CSV}
 
 
+@pytest.mark.usefixtures("scripts_on")
 @pytest.mark.parametrize("dialect", ["powershell", "bash"])
 def test_a_script_runs_after_the_card_and_is_undone(run, dialect):
     r = run(dialect, ASK, [SUMMARY], answers=["confirm"], files=FILES, undo=True)
@@ -167,6 +180,7 @@ def test_a_script_runs_after_the_card_and_is_undone(run, dialect):
     assert not (run.home / "Downloads" / "PnL by symbol.xlsx").exists()
 
 
+@pytest.mark.usefixtures("scripts_on")
 def test_a_script_makes_its_file(run):
     r = run("powershell", ASK, [SUMMARY], answers=["confirm"], files=FILES)
     made = run.home / "Downloads" / "PnL by symbol.xlsx"
@@ -174,12 +188,14 @@ def test_a_script_makes_its_file(run):
     assert r.calls == 1
 
 
+@pytest.mark.usefixtures("scripts_on")
 def test_a_cancelled_script_changes_nothing(run):
     r = run("powershell", ASK, [SUMMARY], answers=["cancel"], files=FILES)
     assert not (run.home / "Downloads" / "PnL by symbol.xlsx").exists()
     assert "cancelled" in r.said.lower(), r.said
 
 
+@pytest.mark.usefixtures("scripts_on")
 def test_a_failing_script_goes_back_to_the_model_and_is_fixed(run):
     broken = SUMMARY.replace('index("PnL")', 'index("Profit")')
     r = run("powershell", ASK, [broken, SUMMARY], answers=["confirm", "confirm"], files=FILES)
@@ -188,6 +204,7 @@ def test_a_failing_script_goes_back_to_the_model_and_is_fixed(run):
     assert "1550" in r.said, r.said
 
 
+@pytest.mark.usefixtures("scripts_on")
 def test_what_a_script_prints_can_go_back_for_the_answer(run):
     look = ('```python\nimport os\nfrom oculiz_docs import read_table\n'
             't = read_table(os.path.expanduser("~/Downloads/trades.csv"))\nprint(t["header"], len(t["rows"]))\n```')
@@ -197,6 +214,7 @@ def test_what_a_script_prints_can_go_back_for_the_answer(run):
     assert "four trades" in r.said, (r.said, r.replies)
 
 
+@pytest.mark.usefixtures("scripts_on")
 def test_a_script_that_reaches_outside_is_refused_before_any_card(run):
     bad = "```python\nimport subprocess\nsubprocess.run(['cmd', '/c', 'dir'])\n```\ndone"
     r = run("powershell", ASK, [bad, "I can't do that from here.\ndone"], files=FILES)
@@ -237,6 +255,7 @@ def test_a_big_csv_is_charted_from_an_even_sample_and_says_so(run, rows, pad):
     assert made.stat().st_size < 600_000
 
 
+@pytest.mark.usefixtures("scripts_on")
 @pytest.mark.parametrize("fence", ["python", "py", "Python"])
 @pytest.mark.parametrize("win", [True, False])
 def test_a_python_block_is_one_script_command_in_either_shell(fence, win):

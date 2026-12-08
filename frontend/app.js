@@ -1056,6 +1056,7 @@ async function loadPacks() {
     const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.checked = !!p.on;
+    cb.disabled = !!p.locked;  // F112: scripts stay off until a sandbox design is approved
     cb.addEventListener("change", async () => {
       cb.disabled = true;
       await fetch("/api/companion/files/packs", {
@@ -1066,7 +1067,7 @@ async function loadPacks() {
     });
     row.appendChild(cb);
     row.appendChild(document.createTextNode(" " + String(p.title || p.id) + ": " + String(p.line || "")
-      + (p.asks ? " (always asks first)" : "")));
+      + (p.locked ? " (not available yet)" : p.asks ? " (always asks first)" : "")));
     box.appendChild(row);
   }
 }

@@ -226,9 +226,27 @@ def mkdtemp(prefix: str, name: str = "") -> str:
     return run_folder(prefix).mkdtemp(name or prefix)
 
 
+def _forget_task_saver(path: str) -> None:
+    """F115: the process's exit writes the task saver's state (task_file.flush, atexit) to the data folder of that
+    moment. Once the run folder that holds the data folder is gone, the saver has nothing left to write: without
+    this, a standalone eval's last task landed in the repo's data/ when the run's patches were undone."""
+    mod = sys.modules.get("backend.companion.task_file")
+    if mod is None or getattr(mod, "_saver", None) is None:
+        return
+    try:
+        target = os.path.realpath(str(mod.path()))
+    except Exception:  # noqa: BLE001 - never fail a clean-up over it
+        return
+    root = os.path.realpath(path)
+    if target == root or target.startswith(root + os.sep):
+        mod._saver = None
+
+
 def remove(path: str) -> None:
-    """Delete a folder made by mkdtemp, after writing any pending task save into it."""
+    """Delete a folder made by mkdtemp, after writing any pending task save into it (F88); then nothing is
+    left to write there at exit (F115)."""
     _flush_task_file()
+    _forget_task_saver(path)
     shutil.rmtree(path, ignore_errors=True)
 
 

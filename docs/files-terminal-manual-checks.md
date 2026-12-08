@@ -209,3 +209,40 @@ control System Events.
 | 40 | | | |
 | 41 | | | |
 | 42 | | | |
+
+## Office on the Mac (20a1175, not yet run on a Mac)
+
+Files changes an open Excel or Word document through AppleScript
+(`platform/office_mac.py`, `platform/office.py`). None of this has run on a
+Mac yet. Use made-up documents in a test folder (for example
+`~/Desktop/Oculiz Office test/`, approved when the folder card asks), with
+Excel and Word for Mac installed. Run from a fresh build, so the app has
+`NSAppleEventsUsageDescription` (`src-tauri/Info.plist`). Before the first
+check, reset any earlier answer: `tccutil reset AppleEvents com.oculiz.app`.
+Oculiz never answers these prompts itself.
+
+| # | Do | Should happen | Fail if |
+|---|---|---|---|
+| 43 | Open `sales.xlsx` in Excel (columns Region, Units, Price, a few rows). Type `add a units vs price chart in sheet 1` | macOS asks once: "Oculiz wants access to control Microsoft Excel", with the Info.plist text. **Don't Allow** first | It changes anything without the prompt; no prompt and nothing happens with no words |
+| 44 | Same request after 43's Don't Allow | "macOS hasn't let Oculiz control that app yet. Allow it in System Settings → Privacy & Security → Automation, then ask me again." Nothing changed. Turn Excel on for Oculiz there | Any other line; the file changed |
+| 45 | Same request, Automation allowed. On the card "Change sales.xlsx itself, or work on a copy?" choose **a copy** | `sales (copy).xlsx` is open in front with the chart on Sheet1, built from the sheet's own cells; `sales.xlsx` on disk is unchanged | The original changes; a different new file is made from the CSV on disk |
+| 46 | In the open workbook, type a new row in Excel and **don't save**. Ask for the chart again and choose **itself** on the card | The new row is in the chart. Excel saved, closed and reopened the workbook once (the Mac adds charts through the file), so the typed row is now saved in `sales.xlsx` too: check that this is acceptable, since the user didn't save it | The typed row is lost; Excel shows a "save changes?" sheet that Oculiz answers; the workbook doesn't come back |
+| 47 | `make the header row bold`, `set E1 to Total`, `fill E2:E5 with =B2*C2`, `format C2:C5 as 0.00`, `sort by Units descending`, each on the open workbook; then `undo that` after each | Each change appears in Excel straight away, without closing it; each undo puts the cells back | A change only on disk; undo leaves it |
+| 48 | With a cell still being edited in Excel (cursor in the cell), ask `set A1 to test` | "Office couldn't do that. If you're typing in a cell, press Enter and ask again." | Excel hangs; a wrong cell changes |
+| 49 | Open `notes.docx` in Word (allow Word when macOS asks). `add a line saying meeting moved to friday at the end` → **itself** | The line is at the end of the open document; Word's window shows it | Word's "full name" isn't a POSIX path (Oculiz says it can't find the open document, or makes a new one); the text lands in another document |
+| 50 | Close `notes.docx`. Ask the same for it | Oculiz changes the file on disk, opens it in Word and brings it to the front, and says "opened" only when Word is in front | Word opens behind other windows but "opened" is said; nothing opens |
+| 51 | Quit Excel and Word. `chart units vs price in ~/Desktop/Oculiz Office test/sales.xlsx` | The chart is added to the file and Excel opens it in front | Excel isn't started to show it; anything outside the test folder changes |
+
+## Office on the Mac results
+
+| # | Mac | Notes |
+|---|---|---|
+| 43 | | |
+| 44 | | |
+| 45 | | |
+| 46 | | |
+| 47 | | |
+| 48 | | |
+| 49 | | |
+| 50 | | |
+| 51 | | |

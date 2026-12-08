@@ -172,6 +172,7 @@ def test_no_process_start_outside_the_two_launchers():
               root / "platform" / "system.py", root / "platform" / "selfcheck.py"]:
         code = "\n".join(l for l in f.read_text(encoding="utf-8").splitlines() if not l.strip().startswith("#"))
         assert not starts.search(code), f
-    for name in ("opener.py", "apps.py"):
+    for name in ("opener.py", "apps.py"):  # F113: their one _run goes through platform/proc.py
         code = (root / "platform" / name).read_text(encoding="utf-8")
-        assert len(re.findall(r"subprocess\.run\(", code)) == 1 and "shell=True" not in code, name
+        assert len(re.findall(r"proc\.call\(", code)) == 1 and "shell=True" not in code, name
+        assert not re.search(r"subprocess\.(run|Popen)\(", code), name

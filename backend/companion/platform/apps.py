@@ -53,7 +53,7 @@ def _win(os_name: str | None) -> bool:
 
 def _run(argv: list[str], timeout: float = TIMEOUT_S) -> subprocess.CompletedProcess:
     """Every program this module starts goes through here (tests replace it)."""
-    return subprocess.run(argv, capture_output=True, timeout=timeout, check=False, text=True)
+    return proc.call(argv, capture_output=True, timeout=timeout, check=False, text=True)
 
 
 # -- what's installed ------------------------------------------------------------------------------------------------
@@ -167,7 +167,7 @@ def launch(app: str, os_name: str | None = None) -> dict:
     if path is None:
         raise FilesError("missing", f"{app} isn't installed, as far as I can see.")
     if _win(os_name):
-        os.startfile(path)  # noqa: S606 - a Start menu shortcut, opened as a double-click would
+        proc.startfile(path)  # a Start menu shortcut, opened as a double-click would
     else:
         r = _run(["/usr/bin/open", "-a", path])
         if r.returncode != 0:
@@ -487,7 +487,7 @@ def default_app(ext: str, app: str, os_name: str | None = None) -> dict:
     apps set this: Settings opens at Default apps, and the user chooses there."""
     ext = ext.lower().lstrip(".")
     if _win(os_name):
-        os.startfile("ms-settings:defaultapps")  # noqa: S606 - Windows' own Settings page
+        proc.startfile("ms-settings:defaultapps")  # Windows' own Settings page
         return {"op": "none", "form": "settings", "ext": ext, "app": app}
     where = find_app(app, os_name)
     if where is None:
@@ -511,7 +511,7 @@ def default_browser(app: str, os_name: str | None = None) -> dict:
     """P6. macOS: ask Launch Services (it shows its own confirmation, which only the user answers). Windows
     doesn't let apps set this: Default apps opens."""
     if _win(os_name):
-        os.startfile("ms-settings:defaultapps")  # noqa: S606 - Windows' own Settings page
+        proc.startfile("ms-settings:defaultapps")  # Windows' own Settings page
         return {"op": "none", "form": "settings", "app": app}
     found = _mac_apps()
     path = next((found[k] for k in also(app) if k in found), None)

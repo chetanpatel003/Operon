@@ -12,10 +12,8 @@ import base64
 import datetime as dt
 import json
 import mimetypes
-import os
 import random
 import re
-import subprocess
 import sys
 import threading
 import time
@@ -235,7 +233,9 @@ def library_open(item_id: str) -> dict:
     if not e:
         raise HTTPException(404, "Not in your Library.")
     if sys.platform == "win32":
-        os.startfile(str(lib_path(e)))  # noqa: S606 - opens the user's own file with their default app
+        from backend.companion.platform import proc
+
+        proc.startfile(lib_path(e))  # the user's own file with their default app
     return {"ok": True}
 
 
@@ -245,7 +245,9 @@ def library_reveal(item_id: str) -> dict:
     if not e:
         raise HTTPException(404, "Not in your Library.")
     if sys.platform == "win32":
-        subprocess.Popen(["explorer", "/select,", str(lib_path(e))])
+        from backend.companion.platform import proc
+
+        proc.spawn(["explorer", "/select,", str(lib_path(e))])
     return {"ok": True}
 
 

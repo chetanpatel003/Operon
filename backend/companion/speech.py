@@ -308,9 +308,9 @@ class LineSpeaker:
         if self._stopped.is_set():
             return
         if sys.platform == "darwin":
-            import subprocess
+            from .platform import proc
 
-            subprocess.run(["say", text], check=False)
+            proc.call(["say", text], check=False)
             return
         try:
             import pythoncom

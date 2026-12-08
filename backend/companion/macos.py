@@ -19,7 +19,6 @@ type box, overlays) are never the front window: the user's app behind them is
 from __future__ import annotations
 
 import os
-import subprocess
 
 from .. import apps
 
@@ -235,7 +234,9 @@ def popup_windows(area: tuple[int, int, int, int], limit: int = 2) -> list[dict]
 def get_clipboard() -> str | None:
     """The clipboard's text (for undo), or None when it can't be read."""
     try:
-        r = subprocess.run(["/usr/bin/pbpaste"], capture_output=True, timeout=3)
+        from .platform import proc
+
+        r = proc.call(["/usr/bin/pbpaste"], capture_output=True, timeout=3)
         return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
     except Exception:
         return None
@@ -243,7 +244,9 @@ def get_clipboard() -> str | None:
 
 def set_clipboard(text: str) -> bool:
     try:
-        return subprocess.run(["/usr/bin/pbcopy"], input=text.encode("utf-8"), timeout=3).returncode == 0
+        from .platform import proc
+
+        return proc.call(["/usr/bin/pbcopy"], input=text.encode("utf-8"), timeout=3).returncode == 0
     except Exception:
         return False
 
@@ -278,7 +281,9 @@ def open_settings(pane: str) -> bool:
     if not url:
         return False
     try:
-        subprocess.Popen(["/usr/bin/open", url])
+        from .platform import proc
+
+        proc.spawn(["/usr/bin/open", url])
         return True
     except Exception:
         return False

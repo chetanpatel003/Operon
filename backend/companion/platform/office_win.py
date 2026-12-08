@@ -8,7 +8,6 @@ from __future__ import annotations
 import concurrent.futures
 import ctypes
 import os
-import subprocess
 import time
 import winreg
 from ctypes import wintypes
@@ -149,7 +148,9 @@ class WinOffice:
             raise FilesError("failed", f"I can't find {APP_NAMES.get(kind, 'the app for that')} on this computer.")
         if any(same(d, path) for d in self.documents()):
             return
-        subprocess.Popen([exe, os.path.normpath(path)])  # noqa: S603 - Office itself, with the user's own file
+        from . import proc
+
+        proc.spawn([exe, os.path.normpath(path)])  # Office itself, with the user's own file
         end = time.monotonic() + OPEN_S
         while time.monotonic() < end:
             if any(same(d, path) for d in self.documents()):

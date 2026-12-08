@@ -177,6 +177,53 @@ a guiding turn (a walkthrough under way, a continue, or wants_guide words) asks 
 The worker lets a Gemini pick jump the guide route's order (`worker/src/index.js`, `routePlan`, `first()`), so
 `gemini-flash-latest` answers instead of the route's default Flash-Lite.
 
+## F112: model-written Python could run (fixed, branch fix/main-safety)
+
+**Cause.** 595fc06 added P11: when no command covers a task the model writes a ```python block, shown on a card
+and run in a separate process of the app. Its only guard inside that process is an audit hook, which is not a
+sandbox, so the card was the whole gate. It came to main without a sandbox design being agreed.
+
+**Now.** Off and unreachable until the user approves a sandbox design. `packs/p11_scripts.py` holds `APPROVED =
+False` and `allowed()` (approved in code and switched on). While it is False: the pack is off by default
+(`default_on=False`; `switches.off()` counts default-off packs) and its Settings switch is locked; the Files
+prompt leaves out the script paragraph and the "write a script" hint; the parser refuses a ```python block with
+"Oculiz can't run scripts yet." and the turn ends there; a request to run a script or Python ("run this python",
+"run my backup.sh script", "use python to …") routes to Files and gets the same line before any model call;
+`engine._run_script` and `platform/script.run` refuse too, so no process starts. The code is kept; the script tests
+in `tests/test_files_do_everything.py` approve it in code to keep it working. Tests: `tests/test_f112_scripts_off.py`.
+
+## F113: programs were started outside the platform layer (fixed, branch fix/main-safety)
+
+**Cause.** The rule "programs start only through the platform layer" was checked only while a Files test ran
+(`terminal_guard.never_run`), and only for what that test reached. 20a1175 started osascript and `open -a` straight
+from `subprocess` in `platform/office_mac.py`, and 595fc06 the script runner in `platform/script.py`; older code did
+the same in 16 other places (voice, the clipboard, Library and job file opening, settings pages, Office on Windows).
+
+**Now.** `platform/proc.py` is the one place a program starts: besides `run`, `stream` and `start`, it has `call`
+and `spawn` (subprocess.run and Popen as they were, argument lists only, never a shell) and `startfile`. Every
+other module calls these. `terminal_guard.direct_starts` reads the backend's code (backend/, cloud/,
+run_server.py) and the suite fails on any subprocess, os.system/popen/exec*/spawn*/startfile, asyncio subprocess or
+pty call outside proc.py, naming the file and line. Tests: `tests/test_f113_program_starts.py` (a planted call in a
+temp module is caught with its line; office_mac and the script runner go through proc).
+
+**Not covered.** Office on Windows also starts Excel or Word through COM (`win32com` Dispatch), which no
+subprocess call shows; the job tool `run_command` (`agents/tools.py`) runs a shell command by design, now through
+`proc.call`, behind its own gate row.
+
+## F115: a standalone terminal eval wrote to the repo's data/ (fixed, branch fix/main-safety)
+
+**Cause.** Each prompt runs with its own data folder inside the eval's run folder (F88), and `run_tmp.remove`
+writes any pending task save there before deleting it. But the task saver itself stayed registered: at the
+process's exit, `task_file.flush` (atexit) wrote the last prompt's task to the data folder of that moment, which,
+with the run's patches undone, was the repo's `data/` (`data/companion-task.json`, goal "jab downloads mein pdf
+aaye to invoices mein daal do", prompt pt07). It happened on 59e0f47 too; inside the suite it showed only as the
+"real data/ folder changed" warning.
+
+**Now.** `run_tmp.remove` also lets go of a task saver whose data folder is inside the folder being removed
+(`_forget_task_saver`), so the exit has nothing to write. Test: `tests/test_f115_eval_data.py` runs
+`tests/files_terminal_eval.py --mode replay` in its own process, as from a terminal, and checks the repo's `data/`
+is byte-identical before and after.
+
 ## F116: a change based on file text in a later turn didn't name the file (fixed, branch fix/f116-file-source)
 
 **Cause.** Text read from a file was the gate's `FileText` for that turn only (`turn.files_texts`). A task now

@@ -102,9 +102,17 @@ def _scripts(reply: str) -> list[str]:
 
 
 def _script(code: str, line: int, dialect: str) -> Command:
-    problem = script_policy.check(code)
+    from .packs import p11_scripts
+
     first = code.strip().splitlines()[0][:80] if code.strip() else ""
     c = Command("script", {"code": code}, dialect=dialect, line=line, text=f"python script: {first}")
+    if not p11_scripts.allowed():
+        # F112: model-written Python is off until a sandbox design is approved; the turn ends with code's line.
+        c.status, c.reason, c.detail, c.kind = "unsupported", p11_scripts.LINE, "scripts are off", "scripts"
+        c.shape = "script"
+        _tier(c)
+        return c
+    problem = script_policy.check(code)
     if problem:
         c.status, c.reason, c.detail, c.kind = "unsupported", CANT_YET, f"the script: {problem}", "unknown"
         c.shape = "script"
