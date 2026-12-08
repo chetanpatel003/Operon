@@ -490,6 +490,10 @@ def _loop(s: str, ctx: Ctx) -> Command | None:
             raise Unsupported("Oculiz takes one loop form: Get-ChildItem … | ForEach-Object { Move-Item $_ FOLDER }")
         return None
     src, body = m.groups()
+    if re.fullmatch(r"(?:invoke-item|ii|start-process|start)\s+(?:\$_|\$psitem)(?:\.fullname)?", body.strip(), re.I):
+        # `… | ForEach-Object { Invoke-Item $_.FullName }` isn't a loop: it's a find opened by code, one open a request
+        # or the picker (files_translate._OPEN_STAGE). Step 10c: this check came after the loop rule, which refused it.
+        return None
     if re.search(r"\b(foreach-object|foreach|for|while)\b|;|\|", body, re.I):
         raise Unsupported(_LOOP_BODY + ", no nested loops")
     ops = T._ps_line(src.strip(), ctx.home, ctx.win)

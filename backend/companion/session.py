@@ -862,6 +862,7 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
     turn.files_folder = await _files_folder(text)
     if STATE.tasks.files_recent:  # a follow-up a moment after a Files request: its files are "it" (T11)
         turn.files_earlier = list(STATE.tasks.files_last)
+        turn.files_offered = list(STATE.tasks.files_offered_last)
     if turn.files_selection and not turn.files_folder:
         turn.files_folder = os.path.dirname(turn.files_selection[0])
     if not turn.files_rules and not turn.files_selection:
