@@ -99,6 +99,7 @@ class Action:
     source: str = ""               # where the target came from when known: a skill step's is "screen" (F36)
     undoing: bool = False          # this restores an earlier action ("undo that"): no new undo, nothing traced
     way: str = ""                  # phase 5: how a click or set_value is carried out (escalate.WAYS); "" = as before
+    unseen: bool = False           # F97: the user neither named this target nor was shown it: always a card
     weight: int = 1                # F94: the files a change touches (a folder: every file inside); the plan card counts it
 
 
@@ -164,7 +165,8 @@ async def check(turn, action: Action, who: str):
     d = gate.decide(action.kind, action.args, tier=tier, tools=tools, scope=sc or scope_mod.Scope(), app=app,
                     label=action.label or str((action.control or {}).get("name") or ""),
                     entries=entries, screen_texts=_screen_texts(turn),
-                    user_asked=action.user_asked, source=action.source, grants=_grants_for(turn, who))
+                    user_asked=action.user_asked, source=action.source, grants=_grants_for(turn, who),
+                    unseen=action.unseen)
     return d, tier
 
 

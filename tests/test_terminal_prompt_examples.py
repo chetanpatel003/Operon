@@ -26,7 +26,7 @@ HOME = "/Users/demo"
 DIALECTS = ("bash", "powershell")
 # Phase 9: whole commands with no name or path of their own. An example of one can't be written another way, and
 # there is nothing of the eval's in it. Their requests are still checked like every other text.
-BARE_COMMANDS = {"oculiz screenshot", "oculiz suspicious", "oculiz automation create"}
+BARE_COMMANDS = {"oculiz screenshot", "oculiz suspicious", "oculiz automation create", "oculiz health network"}
 STANDARD = {"Desktop", "Documents", "Downloads", "Pictures", "Music", "Movies", "Videos", "Public", "Library",
             "Applications", "Contents"}
 

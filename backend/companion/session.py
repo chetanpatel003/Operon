@@ -894,7 +894,8 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
                           pending_new_task=pending_task, pending_guide=pending_guide,
                           has_history=bool(STATE.history),
                           since_look_s=time.time() - STATE.last_look_at,
-                          recent_tasks=tuple(STATE.tasks.recent), files_recent=STATE.tasks.files_recent)
+                          recent_tasks=tuple(STATE.tasks.recent), files_recent=STATE.tasks.files_recent,
+                          files_automation=bool(STATE.tasks.automation_now))
     route = router.route(req)
     if route.rule == "words:this_file":
         # Phase 8: "open this file": Finder's or Explorer's selection when it is in front (read only),
@@ -959,6 +960,7 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
     turn.files_folder = await _files_folder(text)
     if STATE.tasks.files_recent:  # a follow-up a moment after a Files request: its files are "it" (T11)
         turn.files_earlier = list(STATE.tasks.files_last)
+        turn.files_automation = STATE.tasks.auto_last
         turn.files_offered = list(STATE.tasks.files_offered_last)
     if turn.files_selection and not turn.files_folder:
         turn.files_folder = os.path.dirname(turn.files_selection[0])

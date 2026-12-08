@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from .. import act as act_mod, folders
 from .. import files_loop
 from . import facts, fmt
-from . import rules9
+from . import rules9, seen
 from .command import ASK_FIRST, CHANGE, NEVER, NOT_DEV, NOT_INSIDE, READ, Round
 from .parse import parse
 from . import did, filters, switches, words
@@ -156,6 +156,14 @@ async def run(profile, turn, host, replies=None) -> None:
                               "changes": 0, "refused": 1, "ended": "refused", "ms": 0}
         turn.tinfo["outcome"] = "answered"
         return
+    answer = rules9.code_answer(turn.user_text)
+    if answer:
+        # Do Not Disturb, a scheduled shutdown: Oculiz's own words, no model call.
+        await loop._say(turn, host, answer)
+        tr.rec["terminal"] = {"rounds": 0, "calls": 0, "budget": 0, "budget_kind": "rules", "within_budget": True,
+                              "changes": 0, "refused": 1, "ended": "refused", "ms": 0}
+        turn.tinfo["outcome"] = "answered"
+        return
     from .. import intent
 
     if not folder and intent.files_folder(turn.user_text) == "front":
@@ -186,6 +194,12 @@ async def run(profile, turn, host, replies=None) -> None:
     replies = replies or (list(fast.lines) if fast is not None else list(pre or [])) or None
     if fast is not None and fast.open is not None:
         replies = None
+    about = getattr(turn, "files_automation", "") or ""
+    how = rules9.automation_follow_up(turn.user_text) if about else ""
+    if how:
+        # F97: "it" right after an automation is that automation: code writes the command, no model call.
+        name = "" if about == "*" or how == "list" else f" {about}"
+        replies, fast = [f"```{dialect}\noculiz automation {how}{name}\n```"], None
     budget = Budget.of(turn.user_text, rules=replies is not None or fast is not None)
     turn.files_texts = {}
     system = system_prompt(dialect, home)
@@ -275,6 +289,17 @@ async def trash_card(turn, host) -> str:
     return answer
 
 
+def _automation_earlier(turn) -> list[str]:
+    aid = getattr(turn, "files_automation", "") or ""
+    if not aid:
+        return []
+    from . import files_auto
+
+    names = [a["title"] for a in files_auto.entries() if aid in ("*", a["id"])]
+    return [f'EARLIER (the last Files request, a moment ago): the automation{"s" if len(names) > 1 else ""} '
+            f'{", ".join(names)}. "it", "that", "them" mean that, never a file.'] if names else []
+
+
 def _user(turn, st: TurnState, blocks: list[str]) -> str:
     sel = list(getattr(turn, "files_selection", None) or [])
     from .. import folders as folders_mod
@@ -288,6 +313,7 @@ def _user(turn, st: TurnState, blocks: list[str]) -> str:
              *([f"EARLIER (the last Files request, a moment ago; \"it\" means this): {', '.join(earlier)}" +
                 (f"; its picker also offered (\"the other one\"): {', '.join(offered)}" if offered else "")]
                if earlier else []),
+             *_automation_earlier(turn),
              *([("SELECTED in " + ("Explorer" if st.rc.os_name == "win" else "Finder") + " (\"this file\"): " +
                  ", ".join(fmt_home(p, st.rc.home) for p in sel[:10]))] if sel else []),
              *[redact(b, st.rc.home) for b in blocks[-6:]], f"ROUND {st.rounds} of {MAX_ROUNDS}." +
@@ -488,6 +514,7 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
             st.failed = True
             await _end(turn, host, st, o.error)
             return None
+        _note_automation(turn, o)  # the one a pause or delete is about, whatever the card's answer
         await _sizes(turn, o)
         if c.verb == "automation_review" and o.steps:  # the plan card may offer Always allow for its folder
             turn.files_folder = str(folders.normalise(os.path.dirname(o.steps[0].args["src"])))
@@ -610,6 +637,8 @@ async def _run_reads(turn, host, o: Outcome, st: TurnState) -> bool:
             return False
         out = filters.apply(res.detail.get("data"), o.cmd)  # the pipe stages (| head -1, Sort-Object …), by code
         o.outs.append(out)
+        if isinstance(out, dict):
+            st.shown = [*getattr(st, "shown", []), *seen.shown_in(out, s.args.get("folder", ""))]  # F97
         if s.op == "read_text" and isinstance(out, dict):
             turn.files_texts[fmt.name(out.get("path", ""))] = out.get("text", "")  # the gate's FileText (this turn only)
         if s.op in ("search", "list", "stat_many") and isinstance(out, dict):
@@ -619,9 +648,32 @@ async def _run_reads(turn, host, o: Outcome, st: TurnState) -> bool:
             st.found = list(dict.fromkeys([*st.found, *hits]))  # F89: added to, not replaced, folder by folder
             st.query = st.query or {k: s.args[k] for k in ("name", "kind") if s.args.get(k)}
     o.ok = True
-    st.read_said.append(("read", facts.fact(o, st.rc)))
+    if o.cmd.verb in ACTS:
+        st.said.append(facts.fact(o, st.rc))  # F98: it did something: said, never folded under the searches
+    else:
+        st.read_said.append(("read", facts.fact(o, st.rc)))
+    _note_automation(turn, o)
     _touched(turn, o)
     return True
+
+
+ACTS = ("copy_path", "copy_text", "media_play_pause", "media_next", "update_page", "speed_site")
+
+
+def _note_automation(turn, o: Outcome) -> None:
+    """F97: the automation this request was about, so the next request's "it" means it."""
+    verb, task = o.cmd.verb, getattr(turn, "task", None)
+    if not verb.startswith("automation_") or task is None or not o.steps:
+        return
+    from . import files_auto
+
+    first = o.outs[0] if o.outs and isinstance(o.outs[0], dict) else {}
+    aid = o.steps[0].args.get("id") or o.steps[0].args.get("automation") or first.get("id") or ""
+    if verb == "automation_list":
+        have = files_auto.entries()
+        aid = have[0]["id"] if len(have) == 1 else "*" if have else ""
+    if aid:
+        task.automation = aid
 
 
 _TOUCH_VERBS = {"open", "open_risky", "open_with", "reveal", "move", "copy", "rename", "trash", "zip", "unzip",
@@ -662,7 +714,7 @@ def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
         return act_mod.Action("setting", {"name": a["name"], "value": a.get("value", "")})
     one = Outcome(o.cmd, [s])
     if s.op in ASKED_OPS:
-        kind = "term_read" if rules9.asked(s.op, rc.said) else "term_ask"
+        kind = "term_read" if rules9.asked(s.op, rc.said) and not seen.example_name(a) else "term_ask"
         return act_mod.Action(kind, {"op": s.op, "card": facts.card(one, rc), "_step": s, "_rc": rc,
                                      **({"path": a["path"]} if "path" in a else {})})
     if s.tier >= ASK_FIRST:
@@ -740,6 +792,7 @@ async def _stopped(turn, changes, results, st: TurnState) -> None:
 async def _apply(turn, host, changes, st: TurnState) -> None:
     actions = [a for _, acts in changes for a in acts]
     st.changes = len([a for a in actions if a.kind != "term_read"])
+    seen.mark(turn, st, changes)  # F97
     st.rc.of = st.rc.n + sum(1 for a in actions if a.args.get("op") in LONG_OPS)
     turn.files_one_cancel_line = True  # F93: a cancel is said once, below, not as a notice per card
     results = await files_loop.apply(turn, host, actions, stop_on_cancel=True)
@@ -760,6 +813,8 @@ async def _apply(turn, host, changes, st: TurnState) -> None:
         i += len(acts)
         o.outs = [r.detail.get("data") for r in rs]
         o.ok = len(rs) == len(acts) and all(r.ok for r in rs)
+        if o.ok:
+            _note_automation(turn, o)  # a new one has its id only now
         if o.ok:
             st.said.append(facts.fact(o, st.rc))
             _touched(turn, o)

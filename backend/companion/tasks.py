@@ -391,9 +391,18 @@ class Store:
         self._undos: list[Undo] = []  # the latest last; in memory only (never in the task file)
         self.files_at = 0.0           # when the last Files task ended (phase 8: follow-ups route to Files)
         self.files_last: list[str] = []  # the paths it opened or changed (memory only)
+        self.auto_last = ""            # F97: the automation it was about ("*": several), memory only
         self.files_offered_last: list[str] = []  # the picker's other rows then ("the other one"; memory only)
 
     FILES_RECENT_S = 600
+
+    @property
+    def automation_now(self) -> str:
+        """F97, for routing: the automation the last Files request was about. Its task may still be open (it
+        ends when the next request starts, after routing)."""
+        if self.active is not None and self.active.lead == "files":
+            return getattr(self.active, "automation", "")
+        return self.auto_last if self.files_recent else ""
 
     @property
     def files_recent(self) -> bool:
@@ -472,6 +481,9 @@ class Store:
         if t.lead == "files":
             self.files_at = self.clock()  # "open it again" right after (phase 8)
             self.files_last = list(t.files)[-5:]  # what it opened or changed: the next request's "it" (T11)
+            self.auto_last = getattr(t, "automation", "")
+            if self.auto_last:
+                self.files_last = []  # "it" is the automation, not a file
             self.files_offered_last = list(getattr(t, "files_offered", None) or [])[:5]  # step 10c
         line = summary(t)
         self.recent = [*self.recent, line][-RECENT_MAX:]

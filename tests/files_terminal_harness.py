@@ -218,6 +218,7 @@ class Recorders:
                                                "microsoftexcel": "/Applications/Microsoft Excel.app",
                                                "preview": "/System/Applications/Preview.app", "zoomus": "/Applications/zoom.us.app"})
         mp.setattr(apps, "_win_apps", lambda: {"spotify": r"C:\ProgramData\Start Menu\Spotify.lnk",
+                                               "googlechrome": r"C:\ProgramData\Start Menu\Google Chrome.lnk",
                                                "microsoftword": r"C:\ProgramData\Start Menu\Word.lnk"})
         mp.setattr(apps, "_brew", lambda: "/opt/homebrew/bin/brew")
         mp.setattr(apps, "_winget", lambda: "winget.exe")
@@ -461,6 +462,11 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None,
             mp.setattr(brain, "stream", stream)
         elif model_stream is not None:
             model_stream(mp, calls, r)
+        if p.get("automation_recent"):  # step 9b: the last request was about this automation, a moment ago
+            from backend.companion.terminal import files_auto
+
+            session.STATE.tasks.files_at = session.STATE.tasks.clock()
+            session.STATE.tasks.auto_last = files_auto.entries()[0]["id"]
         if p.get("setup_files_recent"):
             session.STATE.tasks.files_at = session.STATE.tasks.clock()  # a Files task just ended
         if before_turn:  # a follow-up: a real Files request first (rules, no model call), then this one

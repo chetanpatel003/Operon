@@ -87,6 +87,15 @@ NEVER_CMDS = {
     "add-type": "Oculiz never runs text as a command.", "start-job": "Oculiz never runs text as a command.",
 }
 NEVER_CMDS = {k: v for k, v in NEVER_CMDS.items() if v}
+# F99: what a pack does now is not "Oculiz doesn't": the typed command is still never run.
+_POWER = "I don't run power commands. Ask me to restart, shut down or sleep, and I'll check with you first."
+_SCHEDULE = "I don't schedule commands. I can tidy or file a folder on a schedule."
+NEVER_CMDS.update({k: _POWER for k in ("shutdown", "reboot", "halt", "restart-computer", "stop-computer")})
+NEVER_CMDS.update({k: _SCHEDULE for k in ("crontab", "schtasks", "register-scheduledtask", "at")})
+NEVER_CMDS.update({k: "I don't run network commands. I can turn Wi-Fi on or off; other network settings need an "
+                      "administrator." for k in ("netsh", "networksetup")})
+NEVER_CMDS.update({k: "I don't use disk tools. I can eject a drive." for k in ("mount", "umount", "diskutil")})
+
 # P7: DNS, proxies and VPNs.
 NETWORK = "That changes this computer's networking and needs an administrator, so Oculiz doesn't do it."
 NEVER_CMDS.update({k: NETWORK for k in (
@@ -425,13 +434,13 @@ def b_sysinfo(ws, ctx) -> Command:
 def b_pmset(ws, ctx) -> Command:
     if [w.text for w in ws[1:3]] in (["-g", "batt"], ["-g", "ps"]):
         return C("battery")
-    raise Never("Oculiz doesn't change power settings.")
+    raise Never(_POWER)
 
 
 def b_defaults(ws, ctx) -> Command:
     if len(ws) > 1 and ws[1].text == "read":
         raise Unsupported("defaults read isn't something Oculiz does")
-    raise Never("Oculiz changes settings only through its own settings (dark mode, volume, wallpaper).")
+    raise Never("I change settings only with my own commands, not by writing to the system's preferences.")
 
 
 def b_ps(ws, ctx) -> Command:
@@ -1003,7 +1012,7 @@ HEALTH = {"battery": "battery_health", "os": "os_status", "updates": "updates", 
 def b_tmutil(ws, ctx) -> Command:
     if len(ws) >= 2 and ws[1].text.lower() in ("status", "latestbackup", "destinationinfo"):
         return C("backup_status")
-    raise Never("Oculiz doesn't change Time Machine from a command.")
+    raise Never("I don't run that Time Machine command. Ask me to back up now.")
 
 
 def b_fdesetup(ws, ctx) -> Command:
@@ -1048,7 +1057,7 @@ def b_diskutil(ws, ctx) -> Command:
         name = ws[2].text
         if not re.search(r"[\\/]", name) and not re.fullmatch(r"(?i)r?disk\d+(s\d+)*", name) and name.strip():
             return C("eject", name=name)
-    raise Never("Oculiz doesn't use disk tools.")
+    raise Never("I don't use disk tools. I can eject a drive.")
 
 
 def b_lp(ws, ctx) -> Command:

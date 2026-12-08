@@ -255,6 +255,8 @@ def fact(o: Outcome, rc: RunCtx) -> str:
     if v is None:
         return ""
     form, fields = fields_for(o, rc)
+    if o.steps and o.steps[0].args.get("shown"):
+        fields["app"] = o.steps[0].args["shown"]  # F100
     tpl = v.fact.get(form) or v.fact.get("", "")
     return _fill(tpl, fields) or GENERIC
 
@@ -298,6 +300,8 @@ def card(o: Outcome, rc: RunCtx) -> str:
     if c.verb == "print_file":
         f["printer"] = s0.get("printer", "")
         f["pages"] = f" ({fmt.plural(s0['pages'], 'page')})" if s0.get("pages") else ""
+    if s0.get("shown"):
+        f["app"] = s0["shown"]
     if "apps" in s0:
         names = s0["apps"]
         more = f" and {len(names) - 8} more" if names and len(names) > 8 else ""
