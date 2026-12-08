@@ -2,7 +2,8 @@
 the Files fixture tree in a temp home, with a scripted model, a simulated user (card answers in order) and a fake
 clock for the task store. Nothing is opened, quit, installed or downloaded (files_terminal_harness.Recorders).
 
-A script: {"id", "turns": [{"text", "replies": [...], "answers": [...], "minutes": 0, "look": False}, ...]}.
+A script: {"id", "turns": [{"text", "replies": [...], "answers": [...], "minutes": 0, "look": False,
+"voice": "clear" | "unclear" (spoken, not typed), "suggested": True (a follow-up pill clicked)}, ...]}.
 `replies` are the model's replies for that turn, in order (Files: command lines, "{home}" filled in; Query and
 Look: script commands such as say("...")). With none left, Files says "done" and the others say("Okay.").
 """
@@ -103,10 +104,23 @@ def run_script(script: dict, mp, dialect: str = "bash", setup=None) -> tuple[lis
         calls.clear()
         n0 = len(_trace_lines())
 
+        kw = {}
+        if t.get("voice"):  # a spoken turn: these words, heard clearly ("clear") or not ("unclear")
+            import numpy as np
+
+            words, clear = H.fill(t["text"], home, dialect), t["voice"] == "clear"
+            mp.setattr(session, "shared_recorder", lambda: type("Rec", (), {"stop": lambda self: np.zeros(1600)})())
+            mp.setattr(session, "heard", lambda audio, hint_words=None: (words, clear), raising=False)
+            mp.setattr(session, "transcribe", lambda audio, hint_words=None: words)  # an older session's seam
+            kw = {"voice": True, "text": None}
+        if t.get("suggested"):  # a follow-up pill the model wrote, clicked
+            kw["suggested"] = True
+
         async def one():
-            return [ev async for ev in session.run_turn(text=H.fill(t["text"], home, dialect), voice=False,
-                                                         monitor=None, cursor=None, look=bool(t.get("look")),
-                                                         mode="companion")]
+            return [ev async for ev in session.run_turn(**{"text": H.fill(t["text"], home, dialect), "voice": False,
+                                                           "monitor": None, "cursor": None,
+                                                           "look": bool(t.get("look")), "mode": "companion",
+                                                           **kw})]
         events = asyncio.run(one())
         trace.flush()
         lines = _trace_lines()[n0:]

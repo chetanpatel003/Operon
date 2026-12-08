@@ -43,6 +43,16 @@ REFERENCE = re.compile(
     re.I)
 BACK = re.compile(r"\b(?:(?:go|going|get|come)\s+)?back\s+to\b|\breturn\s+to\b|\b(?:the\s+)?(?:previous|earlier|last)\s+"
                   r"(?:task|thing|request|one\s+we\s+did)\b|\bwhere\s+were\s+we\b|\bpehle\s+wala\b", re.I)
+# F108: a short clarification of the last request ("on the browser", "in Chrome", "no, the PDF", "I meant the
+# invoice"): it carries on the active task, with that request (session._resolve joins them).
+_CORRECT = r"(?:no|nope|nah|not\s+that|i\s+mean[t]?|actually)"
+CLARIFY = re.compile(
+    r"^\W*(?:" + _CORRECT + r"\W+)*"
+    r"(?:on|in|with|using|via|through|from)\s+(?:the\s+|my\s+|a\s+)?(?:browser|web|internet|chrome|safari|firefox|edge|"
+    r"brave|opera|arc|finder|explorer|app|website|site|phone|mac|laptop|computer|pc)\W*$"
+    r"|^\W*(?:" + _CORRECT + r"\W+)+(?:the|my|that|this)\s+[\w.'-]+(?:\s+[\w.'-]+)?(?:\s+(?:one|file|folder|version))?\W*$",
+    re.I)
+CLARIFY_WORDS = 5
 NEW_TASK = re.compile(r"^\s*(?:(?:start\s+)?(?:a\s+)?new\s+task|start\s+over)\b[\s,.:;!-]*", re.I)
 _YES_NO = re.compile(r"^\s*(?:yes|yeah|yep|yup|sure|ok(?:ay)?|no|nope|nah|haan|ha|nahi|na|please|go\s+ahead|do\s+it|"
                      r"don'?t|cancel|stop)\b[\s.!,]*(?:please|thanks?)?[\s.!]*$", re.I)
@@ -203,6 +213,8 @@ def decide(text: str, store, *, click: bool = False, present: bool = False, guid
         return out("new", "no_active")
     if REFERENCE.search(said):
         return out("continue", "words:reference", active)
+    if len(said.split()) <= CLARIFY_WORDS and CLARIFY.match(said) and getattr(active, "turns", None):
+        return out("continue", "words:clarify", active)
     known, new = _overlap(objs, mine)
     if known and known >= new:
         return out("continue", "words:same_object", active)  # mostly the things this task is about

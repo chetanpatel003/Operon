@@ -123,3 +123,56 @@ reaches the old task's file; "undo that" after a switch acts on the current task
 current task (`TaskRecord.shown()`). A list from an ended or other task never counts. Tests:
 `tests/test_task_memory.py` (within the same task, after 12 minutes of activity, it still counts; a list from
 another task doesn't).
+
+## F107: "Guide me through it" after a plan lost the walkthrough (fixed, branch companion/task-context)
+
+**Cause** (trace 5c4b52c930 and the plan turn before it, f976aa2afa). The plan turn's say() line was cut off and
+dropped (`dropped_lines` 1), so nothing was spoken and the loop said its stock line, "Sorry, I lost my train of
+thought there", while the overlay showed the plan as "1 of 4" (the overlay set every new plan to step 1; the
+backend was at step 0). "Guide me through it" matched no walkthrough rule, so the fallback label placed it
+("aside", 628 ms) and the model answered it as an aside on the 12 s Flash route.
+
+**Now.** A plan shown and not started starts at step 1 on "guide me through it", "walk me through it", "start"
+(rule `words:start_plan`, path guide, the plan's first step in the request; no fallback). A walkthrough that ended
+idle restarts from its task's plan; with no plan at all, a code line says so (no model call). A reply that says
+nothing gets one line by code for its cause (`loop.FAIL_LINES`: busy, timeout, unreadable, no plan), or the step
+or plan the panel shows; never the stock line. The plan event carries the walkthrough's real step (0: not
+started; the panel says "4 steps"), and a failed start puts the panel back on the plan and says "Your plan is
+still here, not started". Tests: `tests/test_f107_plan_start.py`; context eval `r01`.
+
+## F108: "open my irctc and log in" went to Files, "on the browser" started a new task (fixed, same branch)
+
+**Cause** (33fcec3253, a724dddd45). "open … and log in with my account" wasn't a known site or a bare domain, so
+`words:files_do` sent it to the Files model ("I couldn't do …"). "on the browser" had no rule: before the
+resolver it started a Query task and replaced the Files one.
+
+**Now.** `sites.open_command` reads a sign-in clause ("and log in …", "then sign in") and IRCTC is a known site;
+the rules fast path opens the site's sign-in page where it has its own (`sites.SIGN_IN`), else the site, and says
+"Sign in there yourself: I never type passwords, codes or account details." Nothing is typed. A short
+clarification ("on the browser", "in Chrome", "no, the PDF", "I meant the invoice") continues the active task
+(resolver rule `words:clarify`) and is joined to the task's last request. Tests:
+`tests/test_f108_open_site_login.py`; context eval `r02`.
+
+**Reading of "the web path."** The web path is the open_site rule's `open_url` (code, no model), which runs
+under the Files profile as "open youtube" has since F79; the Files model never sees these requests.
+
+## Scope widening (part of F106; same branch)
+
+A later turn's words widen the task's scope only when they are the user's own: typed, or heard clearly (every
+Whisper segment `no_speech_prob` ≤ 0.6 and `avg_logprob` ≥ −1.0, `session.heard`); never a follow-up pill the model
+wrote (`suggested`), and never text from a screen, page or file (those never reach the widening as words). It
+covers only folders the task named or showed (`scope.within_task`). The F94, F97 and F85 cards still apply.
+Tests: `tests/test_scope_widening.py`. The file-text and F94 tests already passed before (F97 and F94 held).
+
+**Open question (not fixed).** Text read from a file is kept for its turn only (F85's `gate.FileText`, by design).
+Now that a task lasts many turns, a change in a later turn whose target came from that text asks through F97 (not
+shown in this task), but the card doesn't name the file. Keeping a task's read text in memory for the task's life
+would restore the F85 wording; that changes a phase 7 rule, so it waits for a decision.
+
+## F109 (not this phase): Guide answers on Gemini Flash
+
+The app pins it: `backend/companion/loop.py`, `run_loop`'s model choice. With Oculiz AI on Auto and a screenshot,
+a guiding turn (a walkthrough under way, a continue, or wants_guide words) asks for `gemini-flash` first
+(`ai_models.first_available("gemini-flash", "gemini-flash-lite")`); other screen turns ask for Flash-Lite first.
+The worker lets a Gemini pick jump the guide route's order (`worker/src/index.js`, `routePlan`, `first()`), so
+`gemini-flash-latest` answers instead of the route's default Flash-Lite.

@@ -39,6 +39,7 @@ class TurnBody(Where):
     auto: bool = False  # ...clicking through on its own ("Do it for me")
     do_it: bool = False  # "Do it for me" on a guided step: the backend asks the overlay to click (an "input" event)
     away: bool = False  # guiding: the user has been in another app or window for 3 s (phase 6 d)
+    suggested: bool = False  # a follow-up pill the model wrote, clicked (never widens a task's scope)
 
 
 class ModelBody(BaseModel):
@@ -119,7 +120,7 @@ async def turn(body: TurnBody):
             continue_guide=body.continue_guide, look=body.look,
             mode="present" if body.mode == "present" else "companion",
             clicked=clicked or ({"scrolled": True} if body.scrolled else {"away": True} if body.away else None),
-            skill=body.skill, auto=body.auto, do_it=body.do_it,
+            skill=body.skill, auto=body.auto, do_it=body.do_it, suggested=body.suggested,
         )):
             yield _sse(_out(ev))
 

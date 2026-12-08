@@ -10,7 +10,8 @@ def test_there_are_about_30_scripts_covering_every_case():
     scripts = E.load()
     assert 28 <= len(scripts) <= 40
     groups = {s["group"] for s in scripts}
-    assert {"follow-up", "switch", "back", "it-after-switch", "hand-off", "undo", "card"} <= groups
+    assert {"follow-up", "switch", "back", "it-after-switch", "hand-off", "undo", "card", "real"} <= groups
+    assert len(scripts) >= 34
 
 
 def test_every_script_uses_the_right_task(monkeypatch):

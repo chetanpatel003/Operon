@@ -21,7 +21,8 @@ import os
 from dataclasses import dataclass, field
 
 TRIM_ORDER = ("older", "lists", "turns", "memory", "others")
-FILES_CAP = 2000          # the Files packet, all sections together (goal and state included)
+FILES_CAP = 300           # the Files packet, all sections together (goal and state included)
+FILES_PROMPT_TARGET = 2000  # the whole Files prompt (system + packet + request): phase 9.1 trims the system prompt
 OTHERS_MAX = 3
 ROW_CHARS = 90
 
@@ -44,7 +45,7 @@ class Budget:
 
 
 BUDGETS = {
-    "files": Budget(lists=800, turns=500, older=120, others=60, memory=200, total=FILES_CAP, verbatim=3),
+    "files": Budget(lists=150, turns=45, older=20, others=60, memory=25, total=FILES_CAP, verbatim=2),
     "query": Budget(lists=500, turns=1800, older=150, others=60, memory=300, verbatim=6),
     "look": Budget(lists=500, turns=4000, older=150, others=60, memory=300, verbatim=6),
     "guide": Budget(lists=300, turns=4000, older=150, others=60, memory=300, verbatim=6),
@@ -69,9 +70,10 @@ class Packet:
             return ""
         out = []
         for lst in self.lists:
-            rows = "; ".join(f"{i}. {r}" for i, r in enumerate(lst["rows"], 1))
+            names, where = _common(lst["rows"])
+            rows = "; ".join(f"{i}. {r}" for i, r in enumerate(names, 1))
             more = f" (showing {len(lst['rows'])} of {lst['total']})" if lst["total"] > len(lst["rows"]) else ""
-            out.append(f"- {lst['label']}{more}: {rows}")
+            out.append(f"- {lst['label']}{f' in {where}' if where else ''}{more}: {rows}")
         return "LISTS SHOWN IN THIS TASK (newest last; \"the second one\" counts in the newest):\n" + "\n".join(out)
 
     def turns_text(self) -> str:
@@ -84,7 +86,7 @@ class Packet:
         return f"EARLIER IN THIS TASK: {self.older}" if self.older else ""
 
     def others_text(self) -> str:
-        return ("OTHER TASKS (titles only; not this task, never act on them unless the user names one): " +
+        return ("OTHER TASKS (titles only; act on one only if the user names it): " +
                 "; ".join(self.others)) if self.others else ""
 
     def memory_text(self) -> str:
@@ -142,10 +144,11 @@ class Packet:
         for name in TRIM_ORDER:
             self._cut(name, getattr(budget, name))
         if budget.total is not None:
-            for name in TRIM_ORDER:  # still over: each section down to nothing, in the same order
-                if self.sizes()["total"] <= budget.total:
+            for name in TRIM_ORDER:  # still over: each section cut by what's over, in the same order
+                over = self.sizes()["total"] - budget.total
+                if over <= 0:
                     break
-                self._cut(name, 0)
+                self._cut(name, max(0, tokens(self.sections()[name]) - over))
         return self
 
 
@@ -154,6 +157,21 @@ def _display(p: str, home: str) -> str:
     if home and (p == home or p.startswith(home.rstrip("/\\") + os.sep) or p.startswith(home.rstrip("/\\") + "/")):
         p = "~" + p[len(home.rstrip("/\\")):]
     return p if len(p) <= ROW_CHARS else "…" + p[-(ROW_CHARS - 1):]
+
+
+def _common(rows: list) -> tuple[list[str], str]:
+    """A list's rows without the folder they all share, and that folder ("~/Downloads/"); the rows as they are
+    when they share none (the folder is said once, so a 300-token packet keeps more rows)."""
+    rows = [str(r) for r in rows]
+    if len(rows) < 2:
+        return rows, ""
+    cut = min(r.rfind("/") for r in rows)
+    pre = rows[0][: cut + 1] if cut > 0 else ""
+    while pre and not all(r.startswith(pre) for r in rows):
+        pre = pre[: pre.rstrip("/").rfind("/") + 1]
+    if len(pre) < 3:
+        return rows, ""
+    return [r[len(pre):] or r for r in rows], pre
 
 
 def _short(text: str, n: int) -> str:

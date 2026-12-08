@@ -640,7 +640,7 @@
   function showPlan(steps) {
     clearTimeout(plan.hideTimer);
     plan.steps = steps || [];
-    plan.current = Math.min(plan.current || 1, plan.steps.length) || 1;
+    plan.current = Math.min(plan.current || 0, plan.steps.length);  // 0: the plan, not started (F107)
     renderPlan();
   }
   function renderPlan() {
@@ -650,7 +650,9 @@
       return `<li class="${cls}"><i>${n < plan.current ? "✓" : n}</i><span></span></li>`;
     }).join("");
     els.planList.querySelectorAll("li span").forEach((sp, i) => { sp.textContent = plan.steps[i]; });
-    els.planCount.textContent = `${Math.min(plan.current, plan.steps.length)} of ${plan.steps.length}`;
+    els.planCount.textContent = plan.current
+      ? `${Math.min(plan.current, plan.steps.length)} of ${plan.steps.length}`
+      : `${plan.steps.length} step${plan.steps.length === 1 ? "" : "s"}`;  // F107: not started yet
     els.planbar.classList.toggle("min", plan.min);
     els.planbar.classList.remove("hidden");
     placePlan();
@@ -858,7 +860,8 @@
         setPlanStep(ev.n);
         break;
       case "plan":
-        plan.current = 1;
+        // F107: the backend says where the walkthrough is (0: the plan, not started); the panel agrees.
+        plan.current = typeof ev.current === "number" ? ev.current : 1;
         showPlan(ev.steps);
         break;
       case "target": {
@@ -1091,7 +1094,7 @@
       b.textContent = text;
       b.addEventListener("click", (e) => {
         e.stopPropagation();
-        runTurn({ text }, { you: text });
+        runTurn({ text, suggested: true }, { you: text });  // the model's words: never widen a task's scope
       });
       els.pills.appendChild(b);
     });

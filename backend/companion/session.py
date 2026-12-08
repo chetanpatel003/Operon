@@ -53,6 +53,7 @@ HISTORY_IDLE_RESET_S = 15 * 60
 # F26: a walkthrough nobody clicked, pressed Done on or "Do it for me"-ed for
 # this long ends; asides don't keep it alive.
 GUIDE_IDLE_END_S = 5 * 60
+FAIL_LINES = agent_loop.FAIL_LINES  # F107: one line by code per failure cause
 SETTLE_AFTER_CLICK_S = 0.45
 
 
@@ -271,12 +272,21 @@ def log(msg: str) -> None:
 
 
 # -- transcription -------------------------------------------------------------
+CLEAR_NO_SPEECH = 0.6     # Whisper's own odds that a segment is no speech; above it, the line isn't clear
+CLEAR_LOGPROB = -1.0      # a segment's average log-probability; below it, the words are a guess
+
+
 def transcribe(audio, hint_words: list[str] | None = None) -> str:
+    return heard(audio, hint_words)[0]
+
+
+def heard(audio, hint_words: list[str] | None = None) -> tuple[str, bool]:
+    """The words, and whether every segment was heard clearly (task-context: only clear words widen a scope)."""
     from .. import settings as app_settings
     from ..voice import stt
 
     if audio is None or audio.size == 0:
-        return ""
+        return "", False
     from .wake import loudness_fix
 
     audio = loudness_fix(audio)
@@ -292,7 +302,10 @@ def transcribe(audio, hint_words: list[str] | None = None) -> str:
             audio, language=lang, vad_filter=True, **stt.FAST,
             initial_prompt="Vocabulary: " + ", ".join(words) + ".",
         )
-        return " ".join(seg.text.strip() for seg in segments).strip()
+        segs = list(segments)
+    clear = bool(segs) and all(getattr(s, "no_speech_prob", 1.0) <= CLEAR_NO_SPEECH
+                               and getattr(s, "avg_logprob", -9.0) >= CLEAR_LOGPROB for s in segs)
+    return " ".join(s.text.strip() for s in segs).strip(), clear
 
 
 # -- preparing ----------------------------------------------------------------
@@ -731,6 +744,7 @@ class TurnInput:
     skill: str = ""                # run a taught skill (its id)
     auto: bool = False             # ...clicking through on its own ("Do it for me")
     do_it: bool = False            # "Do it for me" on a guided step
+    suggested: bool = False        # a follow-up pill the model wrote, clicked: never widens a task's scope
 
 
 async def run_turn(**kw):
@@ -792,10 +806,15 @@ async def handle(inp: TurnInput):
                 msg = getattr(e, "detail") or msg
             log(f"turn {turn_id} failed: {e!r}")
             _activity(turn.user_text or (inp.text or ""), turn.tool, turn.model, "error",
-                      timings, turn.shot is not None, inp.voice, inp.continue_guide, error=_friendly_error(msg))
-            emit({"type": "error", "message": _friendly_error(msg)})
+                      timings, turn.shot is not None, inp.voice, inp.continue_guide, error=_friendly_error(msg, e))
+            said = _friendly_error(msg, e)
+            if turn.start_plan and agent_loop.plan_waiting(STATE.guide):
+                # F107: a start that failed: the panel goes back to the plan, and the line says so.
+                emit({"type": "plan", "steps": STATE.guide.plan, "current": 0})
+                said = f"{said} {agent_loop.PLAN_KEPT}"
+            emit({"type": "error", "message": said})
             tinfo["outcome"] = "error"
-            tinfo["error"] = _friendly_error(msg)
+            tinfo["error"] = said
         finally:
             if turn.speaker is not None and cancel.is_set():
                 turn.speaker.stop()
@@ -897,6 +916,9 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     # Pending questions are answered by this turn or not at all (used up either way).
     pending = STATE.tasks.take("look")
     pending_task = STATE.tasks.take("new_task")
+    if not turn.present and sg is None and not inp.continue_guide and router.rules.start_plan(user_text):
+        if not await _plan_to_start(turn):
+            return  # F107: no plan to start from: said so, no model call
     # F16: a "yes" soon after Look offered a walkthrough starts Guide; anything else clears the offer.
     pending_guide = STATE.tasks.take("guide", max_age_s=router.rules.LOOK_FOLLOW_UP_S)
     req = _router_request(inp, user_text, skill_start, skill=sg is not None,
@@ -907,8 +929,10 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
                           has_history=bool(STATE.history),
                           since_look_s=time.time() - STATE.last_look_at,
                           recent_tasks=tuple(STATE.tasks.recent), files_recent=_files_memory(turn),
-                          files_automation=bool(getattr(_resolved_task(turn), "automation", "")))
+                          files_automation=bool(getattr(_resolved_task(turn), "automation", "")),
+                          plan_waiting=tuple(STATE.guide.plan) if agent_loop.plan_waiting(STATE.guide) else ())
     route = router.route(req)
+    turn.start_plan = route.rule == "words:start_plan"
     if route.rule == "words:this_file":
         # Phase 8: "open this file": Finder's or Explorer's selection when it is in front (read only),
         # else the screen (Look).
@@ -951,9 +975,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     if turn.task is not None:
         scope_mod.begin(turn.task)  # phase 4: what the user's words allow, once per task
         if not turn.task_new and route.text and route.profile != "files" and turn.task.scope.set_at:
-            more = scope_mod.from_rules(route.text)  # F105: a later turn's own words widen it (obvious phrasings)
-            if more:
-                turn.task.add_user_rules(more)
+            _widen(turn, scope_mod.from_rules(route.text))  # F105: a later turn's own words (obvious phrasings)
         if not turn.task.app and turn.task.lead in ("look", "query") and turn.prep is not None:
             # F38: a question's task is in the front app (a walkthrough's is the guided app: loop.Output).
             front = turn.prep.window or {}
@@ -1022,7 +1044,34 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
         if not turn.task.scope.set_at:
             turn.task.set_scope(tasks.Scope(rules, set_at=time.time()))
         elif not turn.task_new:
-            turn.task.add_user_rules(rules)  # F105: this turn's own words, in a task that goes on
+            _widen(turn, rules, files_named=bool(intent.files_folder(text)) and bool(turn.files_folder))
+
+
+def _widen(turn: "agent_loop.Turn", rules, *, files_named: bool = False) -> None:
+    """F105/F106: a later turn of a task widens its scope with what this turn's words allow, only when they are
+    the user's own (typed, or heard clearly; never a suggestion pill the model wrote, a screen, a page or a file:
+    those never reach here as words), and only over folders this task has named or shown (a folder these words
+    name counts). The gate's rows still apply after it: F94's card for whole and protected folders, F97's for a
+    target this task never named or showed, F85's for a target traced to a file."""
+    rec = turn.task
+    if rec is None or not rules:
+        return
+    if not turn.own_words:
+        turn.tr.rec["widen"] = "not_own_words"
+        return
+    keep = scope_mod.within_task(rules, _task_folders(rec, turn.files_folder if files_named else ""))
+    n = rec.add_user_rules(keep)
+    turn.tr.rec["widen"] = {"rules": n, "dropped": len(tuple(rules)) - len(keep)}
+
+
+def _task_folders(rec, named: str = "") -> list[str]:
+    """The folders a task has named (its scope's folders, this turn's named one) or shown (where its lists,
+    picker rows and files are)."""
+    out = [named] if named else []
+    out += [scope_mod.folder_of(r.on) for r in rec.scope.rules]
+    for p in rec.shown():
+        out += [os.path.dirname(str(p))]
+    return [f for f in dict.fromkeys(out) if f]
 
 
 async def _files_now(turn: "agent_loop.Turn") -> None:
@@ -1052,6 +1101,28 @@ def _keep_files_turn(turn: "agent_loop.Turn") -> None:
     rec.add_turn(turn.user_text or "", " ".join(lines)[:600], "files")
     if lines:
         rec.outcomes = [*rec.outcomes, lines[-1][:300]][-5:]
+
+
+async def _plan_to_start(turn: "agent_loop.Turn") -> bool:
+    """F107: "guide me through it" / "start". A plan shown and not started: go on (the router starts it). A
+    walkthrough that ended (idle) whose task, still this one, kept its plan: that plan again, at its start. No
+    plan, and nothing else this could be about: the no-plan line by code, and False. Otherwise (a Look answer
+    that offered a walkthrough, a task under way) the router places it as before."""
+    g = STATE.guide
+    if agent_loop.plan_waiting(g):
+        return True
+    rec = _resolved_task(turn)
+    if g is None and rec is not None and rec.lead == "guide" and rec.steps and rec.state == "active":
+        STATE.guide = Guide(rec=rec)
+        STATE.guide.current = 0
+        return True
+    if g is None and (rec is None or rec.lead == "guide") and not STATE.tasks.pending:
+        turn.tr.set_path("no_plan")
+        turn.tr.router(stage=1, profile="none", capture=False, rule="words:start_plan:no_plan")
+        turn.tinfo["outcome"] = "answered"
+        await _say_once(turn, "no_plan", FAIL_LINES["no_plan"], 10)
+        return False
+    return True
 
 
 def _end_guide(turn: "agent_loop.Turn", why: str) -> None:
@@ -1111,7 +1182,7 @@ def _bind_task(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.Task
     if g is not None and not g.skill and route.text:
         # An aside during the walkthrough: answered, and kept as a note on its task
         # ("no" to "Stop that and … instead?" is an answer, not an aside).
-        if route.rule != "ask:new_task:no":
+        if route.rule not in ("ask:new_task:no", "words:start_plan"):
             g.rec.add(tasks.Entry("note", route.text, "user", "guide"))
         store.touch(g.rec)
         return g.rec
@@ -1161,6 +1232,11 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
         d = await resolve.resolve(text, STATE.tasks, click=click, guide=STATE.guide is not None)
     turn.resolved = d
     turn.tr.rec["resolver"] = d.trace()
+    if d.rule == "words:clarify":
+        # F108: "on the browser" right after "open my irctc …": the task's last request, with these words.
+        rec = STATE.tasks.find(d.task_id)
+        last = str(rec.turns[-1].get("user") or "") if rec is not None and rec.turns else ""
+        return f"{last} ({text})" if last else text
     if not d.forced:
         return text
     if d.text:
@@ -1187,6 +1263,7 @@ async def _hear(turn: "agent_loop.Turn", inp: TurnInput) -> tuple[str, dict | No
     was told, or the turn just ends)."""
     emit, tinfo = turn.emit, turn.tinfo
     user_text = (inp.text or "").strip()
+    turn.own_words = not inp.suggested
     skill_start = None
     if inp.skill and not inp.continue_guide and not turn.present:
         from .. import skills as skills_mod
@@ -1202,7 +1279,8 @@ async def _hear(turn: "agent_loop.Turn", inp: TurnInput) -> tuple[str, dict | No
         emit({"type": "status", "state": "transcribing"})
         audio = await asyncio.to_thread(shared_recorder().stop)
         turn.mark_time("mic_stopped")
-        user_text = await asyncio.to_thread(transcribe, audio)
+        user_text, clear = await asyncio.to_thread(heard, audio)
+        turn.own_words = clear and not inp.suggested  # an unclear voice line never widens a task's scope
         turn.mark_time("transcribed")
         if not user_text:
             tinfo["outcome"] = "no_input"
@@ -1565,12 +1643,17 @@ def _activity(question: str, tool: str, model: str, status: str, timings: dict, 
         pass
 
 
-def _friendly_error(msg: str) -> str:
+def _friendly_error(msg: str, exc: BaseException | None = None) -> str:
     from .. import edition
 
+    low = (msg or "").lower()
+    # F107: a timeout says so, in code's words (in v1 too: it isn't "busy").
+    if isinstance(exc, brain.ModelTimeout) or "timed out" in low or "took too long" in low or "timeout" in low:
+        return FAIL_LINES["timeout"]
     if not edition.own_keys():
         return edition.busy_message(msg)  # F51: Oculiz AI only; its limits, else "busy"
-    low = msg.lower()
+    if any(k in low for k in ("busy", "capacity", "overloaded", " 503", " 529")):
+        return FAIL_LINES["busy"]
     # The Oculiz server already words its own limits for people (daily
     # allowance used, service at capacity): show that, not a generic line.
     if "oculiz ai" in low or "oculiz's free ai" in low:

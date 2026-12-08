@@ -1,6 +1,6 @@
 """F105 step c: one context packet per task (backend/companion/packet.py), for every profile, Files included.
 The goal (the user's words, never cut) and the state are pinned; lists, turns, other tasks' titles and remembered
-facts have budgets and one fixed trim order; the Files packet stays under packet.FILES_CAP (2,000 tokens); each
+facts have budgets and one fixed trim order; the Files packet stays under packet.FILES_CAP (300 tokens; the whole prompt's 2,000 is phase 9.1's); each
 section's size is traced, for Files too."""
 
 from __future__ import annotations

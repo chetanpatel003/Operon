@@ -297,6 +297,17 @@ def terminal_rules(goal: str, folder: str, have: tuple[ScopeRule, ...] = ()) -> 
                  for w in where if w for a in acts)
 
 
+def within_task(rules, folders) -> tuple[ScopeRule, ...]:
+    """Task-context widening: the rules whose folder is one of `folders` (or inside one); a rule with no folder
+    (a setting, an app, a site) names its own target in the user's words and stays."""
+    out = []
+    for r in rules:
+        f = folder_of(r.on)
+        if not f or any(within(f, x) for x in folders):
+            out.append(r)
+    return tuple(out)
+
+
 def settings_rules(goal: str) -> tuple[ScopeRule, ...]:
     """Phase 7.2 (f): the settings recipes a request names ("turn on dark mode": setting dark_mode)."""
     from . import intent

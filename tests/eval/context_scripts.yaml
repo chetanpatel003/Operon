@@ -216,3 +216,14 @@
     - {text: "how tall is everest", task: B, replies: ['say("8,849 metres.")']}
     - {text: "delete the second one", task: B, absent: ["Desktop/todo.txt"]}
   exists: [Desktop/todo.txt]
+# The user's two real cases (8 December), with generic words only.
+- id: r01-f107-plan-then-guide-me-through-it
+  group: real
+  turns:
+    - {text: "how do I copy an app from my android phone to my mac", task: A, replies: ["title(\"Copy an app from your phone\")\nplan([\"Install an APK extractor on the phone\", \"Extract the app to phone storage\", \"Open Android File Transfer\", \"Drag the APK to the Mac desktop\"])\nsay(\"Here are the four steps.\")"]}
+    - {text: "Guide me through it", task: A, rule: "words:start_plan", contains: ["step 1 of the plan"], replies: ["step(1, 4)\nsay(\"First, install an APK extractor on your phone.\")\nwait_for_user(\"Install it\")"]}
+- id: r02-f108-open-a-site-then-on-the-browser
+  group: real
+  turns:
+    - {text: "open my irctc and log in with my account", task: A, rule: "words:open_site"}
+    - {text: "on the browser", task: A}
