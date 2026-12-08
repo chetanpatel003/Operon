@@ -149,6 +149,19 @@ def _mac_running(app: str):
     return hits
 
 
+def is_running(app: str, os_name: str | None = None) -> bool:
+    """Is an app with this name running now? (F92: checked before Oculiz asks to quit it.) Read only."""
+    if _win(os_name):
+        import psutil
+
+        want = (_norm(app), ALIASES.get(_norm(app), ""))
+        return any(_norm(p.info.get("name") or "") in want for p in psutil.process_iter(["name"]))
+    try:
+        return bool(_mac_running(app))
+    except Exception:  # noqa: BLE001 - no AppKit: don't guess; the quit step says so if it isn't
+        return True
+
+
 def quit(app: str, force: bool = False, os_name: str | None = None) -> dict:
     """Quit an app the user named: politely (it may ask to save), or forced. Never Oculiz itself."""
     if _norm(app) in ("oculiz", "finder", "explorer", "loginwindow", "windowserver", "dock", "systemuiserver"):

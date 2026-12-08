@@ -325,6 +325,9 @@ def _pipeline(segs: list[str], redirect: tuple[str, str], ctx: Ctx) -> Command |
         return None
     first = segs[0]
     name = _first(first)
+    if ctx.dialect == POWERSHELL and name in ("get-childitem", "gci", "dir", "ls") and \
+            any(_first(s) in ("select-string", "sls") for s in segs[1:]):
+        return _ps_select_string(segs, redirect, ctx)
     if ctx.dialect == POWERSHELL and name in tiers.PS_72:
         try:  # the 7.2 PowerShell translator takes its own pipes (Get-ChildItem | Where-Object | Remove-Item …)
             ops = T._ps_line(" | ".join(segs), ctx.home, ctx.win)
@@ -383,6 +386,36 @@ def _pipeline(segs: list[str], redirect: tuple[str, str], ctx: Ctx) -> Command |
             raise Unsupported("that pipe isn't something Oculiz runs")
         cmd.filters.append(tiers.bash_filter(seg, ctx) if ctx.dialect == BASH else tiers.ps_filter(seg, ctx))
     return cmd
+
+
+_SS_RESULT = re.compile(r"(?:select-object|select)\s+(?:-expandproperty\s+|-property\s+)?(?:path|filename)"
+                        r"(?:\s+-unique)?|(?:select-object|select)\s+-unique|sort-object(?:\s+-unique)?", re.I)
+
+
+def _ps_select_string(segs: list[str], redirect: tuple[str, str], ctx: Ctx) -> Command:
+    """Step 12: `Get-ChildItem A, B -Recurse -File | Select-String -Pattern X [| Select-Object -ExpandProperty Path
+    -Unique]` searches the files' text, as `grep -rl X A B` does: the same search_text command (read-only, approved
+    folders, the same caps). Only the result-shaping stages may follow; anything between them isn't run."""
+    if redirect[0] and redirect[1] not in ("/dev/null", "$null", "nul", "NUL"):
+        raise Unsupported("saving a command's output into a file isn't something Oculiz does yet")
+    if _first(segs[1]) not in ("select-string", "sls"):
+        raise Unsupported("Select-String goes straight after Get-ChildItem")
+    try:
+        ops = T._ps_line(segs[0], ctx.home, ctx.win)
+    except T.Refuse as e:
+        raise Unsupported(str(e)) from None
+    folders = [q["path"] for k, q in ops if k in ("list", "find") and q.get("path") is not None]
+    if not folders or len(folders) != len(ops):
+        raise Unsupported("Select-String goes after Get-ChildItem of folders")
+    ss = tiers.p_select_string(_words(segs[1], ctx), ctx)
+    if ss.args.get("paths"):
+        raise Unsupported("Select-String takes its files from Get-ChildItem, or a -Path, not both")
+    for seg in segs[2:]:
+        if not _SS_RESULT.fullmatch(seg.strip()):
+            raise Unsupported("after Select-String, only Select-Object -ExpandProperty Path (and -Unique)")
+    recursive = bool(re.search(r"(^|\s)-recurse\b", segs[0], re.I)) or any(q.get("recursive") for _, q in ops)
+    return Command("search_text", {"needle": ss.args["needle"], "paths": folders, "ignore_case": ss.args["ignore_case"],
+                                   "recursive": recursive, "names_only": True})
 
 
 def _redirect_path(t: str, ctx: Ctx) -> str:

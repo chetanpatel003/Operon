@@ -82,3 +82,15 @@ l08 PowerShell; l11 in both dialects. The two still wrong: b04 bash (now a code 
    used the budget).
 2. For pinned Files calls, log the first 200 characters of an upstream error body, so the next 400 can be read in
    `wrangler tail` (today only `aiChat: every model failed: gemini-3.8-flash=400 400` is logged).
+
+## Step 12 (offline): four of the 14 fixed
+
+| Run | Fix | Finding |
+|---|---|---|
+| b04 bash | `ls -l FOLDER` prints a "total N" line first, as the real command does (512-byte blocks, each file rounded up to 4 KB); `head -n` counts it and the model sees it, so `ls -lS ~/Desktop \| head -n 2` is the biggest file | |
+| l01 PowerShell | `Get-ChildItem A, B -Recurse -File \| Select-String X [\| Select-Object -ExpandProperty Path -Unique]` is a search of the files' text, the same command as bash's `grep -rl X A B` (read only, the same folders and caps); any other stage around it isn't run | |
+| m10 bash | Oculiz checks whether an app is running before asking to quit it (`platform/apps.is_running`); if it isn't, it says "X isn't running." and goes on to the next command and its card | **F92** (new, fixed) |
+| l09 PowerShell | the eval prompt answers the plan card (Confirm): converting a whole folder is more than 3 changes, so the plan card asks first. **Expectation change.** | |
+
+**F92:** "Quit X?" was asked for an app that wasn't running (m10: `killall zoom.us` before the uninstall). The card
+took the user's one Confirm and the uninstall then had none. Fixed in step 12; `tests/test_terminal_step12.py`.
