@@ -1,4 +1,4 @@
-﻿"""Windows: a named folder is where this computer keeps it (OneDrive moves Desktop/Documents)."""
+"""Windows: a named folder is where this computer keeps it (OneDrive moves Desktop/Documents)."""
 import asyncio
 import os
 import sys
@@ -15,18 +15,36 @@ def test_known_folder_names_and_unknown():
         assert p and os.path.isabs(p)
 
 
+@pytest.mark.real_known_folders
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows known folders")
 def test_windows_asks_the_shell_not_the_profile_guess(monkeypatch):
     import ctypes
 
+    import home_guard
+
     called = []
     real = ctypes.windll.shell32.SHGetKnownFolderPath
     assert callable(real)
-    # The shell's answer must be a real, existing folder for Downloads on any Windows machine.
-    p = folders.known_folder("Downloads")
-    assert os.path.isdir(p), p
-    called.append(p)
-    assert called
+    # The shell answers for every known folder with an absolute path. Not checked to exist: under the home
+    # guard USERPROFILE is a temp folder, and a Downloads that follows it (%USERPROFILE%\Downloads) isn't
+    # there; a Desktop OneDrive moved is the real one, which a test must not touch.
+    for n in ("Desktop", "Documents", "Downloads"):
+        p = folders.known_folder(n)
+        assert p and os.path.isabs(p), (n, p)
+        called.append(p)
+    assert len(called) == 3
+    assert home_guard.take() == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows known folders")
+def test_in_a_test_known_folders_are_the_temp_homes():
+    """The shell's answer is the REAL Desktop/Documents (OneDrive's) whatever USERPROFILE says; a test
+    gets the temp home's, so Files never scans the real ones (the guard blocked j01 for that)."""
+    from pathlib import Path
+
+    for n in ("Desktop", "Documents", "Downloads", "Pictures"):
+        p = Path(folders.known_folder(n))
+        assert p.parent == Path.home() and p.name == n, p
 
 
 def test_files_folder_uses_the_known_folder(monkeypatch):

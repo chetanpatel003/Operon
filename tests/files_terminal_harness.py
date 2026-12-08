@@ -246,6 +246,15 @@ class Cards:
         mp.setattr(engine, "ASK_S", 0.2)
 
 
+def _known_in(home: Path, name: str) -> str:
+    """folders.known_folder in the eval: the named folder under this temp home, "" for a name it doesn't know."""
+    from backend.companion import folders
+
+    key = (name or "").strip().lower()
+    key = "downloads" if key == "download" else key
+    return str(home / key.capitalize()) if key in folders._WIN_KNOWN else ""
+
+
 def fill(s: str, home: Path, dialect: str) -> str:
     h = home.as_posix() if dialect == "bash" else str(home)
     return s.replace("{home}", h)
@@ -277,6 +286,10 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None)
         build(home)
         mp.setattr(terminal, "HOME", str(home))
         mp.setenv("HOME", str(home))
+        mp.setenv("USERPROFILE", str(home))  # Windows: Path.home() and ~ read this, not HOME
+        # Windows' shell answers with the REAL Desktop/Documents (OneDrive's) whatever USERPROFILE says; in the
+        # eval they are this home's, as in tests/files_eval.py (j01 scanned the real OneDrive\Documents).
+        mp.setattr(folders, "known_folder", lambda n, _h=home: _known_in(_h, n))
         mp.setenv("APPDATA", str(home / "AppData" / "Roaming"))
         mp.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
         for d in APPROVED:

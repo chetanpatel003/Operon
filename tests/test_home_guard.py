@@ -72,7 +72,13 @@ def test_only_the_repo_the_python_install_and_the_temp_folder_are_allowed_under_
     assert hg.blocked_path(REAL_HOME / "Desktop" / "Some Other Folder" / "x.txt")
     assert hg.blocked_path(REAL_HOME / "Documents" / "a.pdf")
     assert hg.blocked_path(REAL_HOME / "Downloads")
-    assert hg.blocked_path(str(hg.REPO) + "-copy/notes.txt")  # a sibling folder whose name starts like the repo
+    # A sibling folder whose name starts like an allowed one is not allowed. The repo may be outside the home
+    # (D:\ on a Windows PC), where its siblings aren't the guard's business; %TEMP% is under the home there.
+    sibling = str(hg.REPO) + "-copy/notes.txt"
+    assert hg.blocked_path(sibling) == any(hg._under(hg._norm(hg.REPO), h) for h in hg.S.homes)
+    temp = tempfile.gettempdir()
+    if any(hg._under(hg._norm(temp), h) for h in hg.S.homes):
+        assert hg.blocked_path(temp + "-copy" + os.sep + "notes.txt")
     assert hg.blocked_path(REAL_HOME / "Library" / "Keychains")
     assert not hg.blocked_path(hg.REPO / "tests" / "conftest.py")
     assert not hg.blocked_path(hg.REPO)
@@ -142,6 +148,10 @@ def test_incident_real_folders_files_search_of_the_real_home_fails_loudly(monkey
     from backend.companion.terminal import rules
 
     monkeypatch.setattr(terminal, "HOME", str(REAL_HOME))  # what happened: Files' home was the real one
+    # The search only lists a Desktop that exists. OneDrive moves it on many Windows PCs (C:\Users\me\Desktop
+    # isn't there), so the existence check (a stat, which the guard lets through) says yes for the real home.
+    real_isdir = os.path.isdir
+    monkeypatch.setattr(os.path, "isdir", lambda p: hg._under(hg._norm(p), hg._norm(REAL_HOME)) or real_isdir(p))
     with hg.expect_block() as got:
         try:
             rules.answer("open reports file on desktop", str(REAL_HOME))
@@ -203,9 +213,30 @@ def test_incident_speech_say_and_sound_output_fail_loudly(nothing_starts):
     except Exception:  # noqa: BLE001
         pyttsx3 = None
     if pyttsx3 is not None:
-        with hg.expect_block() as got:
-            pyttsx3.init()
-        assert got and "speech" in got[0]
+        from pyttsx3 import engine
+
+        for name in ("say", "runAndWait", "startLoop", "save_to_file"):  # unbound: no engine is even made
+            with hg.expect_block() as got:
+                getattr(engine.Engine, name)(None, "oculiz guard probe")
+            assert got and "speech" in got[0], name
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows lists voices through pyttsx3 (macOS: `say -v ?`)")
+@pytest.mark.skipif(os.environ.get("OCULIZ_AUDIBLE_TESTS") == "1", reason="sound is allowed when audible tests are on")
+def test_listing_windows_voices_is_allowed_and_silent(nothing_starts):
+    """GET /api/voice/voices makes a SAPI engine and reads its voices: nothing is spoken, so the guard lets it
+    through (it used to block pyttsx3.init itself, which failed the route test on Windows)."""
+    from backend.voice import tts
+
+    voices = tts.list_voices()
+    assert isinstance(voices, list)
+    assert hg.take() == []
+    import pyttsx3
+
+    eng = pyttsx3.init()
+    with hg.expect_block() as got:
+        eng.say("oculiz guard probe")
+    assert got and "speech" in got[0]
 
 
 # -- the eval runners use the same guard -------------------------------------------------------------------------
