@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-38xlu7og/home/Desktop, /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-38xlu7og/home/Documents, /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-38xlu7og/home/Downloads, /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-38xlu7og/home/Pictures -Recurse -Filter *report* | Select-Object -ExpandProperty FullName\n```",
+  "```powershell\nGet-PSDrive\n```",
+  "```powershell\nGet-PSDrive\n```\ndone"
+ ]
+}

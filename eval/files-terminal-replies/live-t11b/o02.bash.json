@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nls -la ~/Desktop\n```",
+  "```bash\nmkdir -p ~/Desktop/Screenshots ~/Desktop/Documents ~/Desktop/Archives\nfor f in ~/Desktop/Screenshot*.png; do mv \"$f\" ~/Desktop/Screenshots/; done\nfor f in ~/Desktop/*.xlsx ~/Desktop/*.numbers ~/Desktop/*.pdf ~/Desktop/*.txt; do mv \"$f\" ~/Desktop/Documents/; done\n```\nnote(\"Tidied your desktop by sorting screenshots and documents into folders.\")\ndone"
+ ]
+}

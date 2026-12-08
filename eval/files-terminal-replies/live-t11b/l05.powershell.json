@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-zibkmyr2/home/Desktop, /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-zibkmyr2/home/Documents, /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-zibkmyr2/home/Downloads -Recurse -Filter *contract*.pdf\n```",
+  "```powershell\noculiz pdf split /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-zibkmyr2/home/Documents/contract.pdf\n```\nnote(\"Split contract.pdf into separate pages.\")\ndone"
+ ]
+}

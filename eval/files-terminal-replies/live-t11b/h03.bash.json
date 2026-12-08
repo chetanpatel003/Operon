@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname '*goa*'\n```",
+  "```bash\nzip -r /var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-7c8nu4gt/home/Desktop/Goa.zip /var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-7c8nu4gt/home/Pictures/Goa\ndone\n```"
+ ]
+}

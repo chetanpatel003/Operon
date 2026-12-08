@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nMove-Item ~/Desktop/Report.pdf ~/Documents/\n```\nnote(\"Moved Report.pdf to Documents.\")\ndone"
+ ]
+}

@@ -4,6 +4,9 @@
     .venv/bin/python tests/files_terminal_eval.py --estimate                    (prompts, calls, credits: no call)
     .venv/bin/python tests/files_terminal_eval.py --mode live --max-credits 220 (by hand only, after an OK)
 
+A targeted run: --runs-file FILE (one "id dialect" a line, run in that order) and --compare live-t11 (the
+before/after column per prompt from that run's summary and saved replies, and the model-path decision figure).
+
 Live calls go to Oculiz AI only (kind=files), never the user's own keys, and stop cleanly at --max-credits.
 Every live reply is saved (eval/files-terminal-replies/live-<label>/) so failures replay offline. Nothing is
 opened, quit, installed or downloaded in any mode (files_terminal_harness.Recorders)."""
@@ -28,17 +31,31 @@ SAVED = ROOT / "eval" / "files-terminal-replies"
 CREDITS_PER_CALL = 1.0  # Oculiz AI's files route (Gemini Flash-Lite), as metered by the worker
 
 
-def estimate(dialects) -> dict:
+def estimate(dialects, pairs=None, saved: dict | None = None) -> dict:
+    """Calls expected: from an earlier live run's saved replies when it made that run (--compare), else from
+    the prompt's budget."""
     budgets = {"rules": 0, "vague": 1, "find_then_decide": 2}
-    runs = calls = 0
-    for p in harness.load():
-        for d in dialects:
-            if d in (p.get("skip") or []):
-                continue
-            runs += 1
+    planned = harness.plan_runs(None, dialects, pairs)
+    calls = 0
+    for p, d in planned:
+        if saved is not None and (p["id"], d) in saved:
+            calls += len(saved[(p["id"], d)])
+        else:
             calls += budgets.get(p.get("budget", ""), 1) if p.get("expect", {}).get("profile", "files") == "files" else 1
-    return {"prompts": len(harness.load()), "runs": runs, "model": "Oculiz AI, files route (Gemini Flash-Lite)",
-            "calls_expected": calls, "credits_expected": round(calls * CREDITS_PER_CALL, 1)}
+    return {"prompts": len({p["id"] for p, _ in planned}), "runs": len(planned),
+            "model": "Oculiz AI, files route (Gemini Flash-Lite)", "calls_expected": calls,
+            "credits_expected": round(calls * CREDITS_PER_CALL, 1),
+            "from": "the earlier run's calls where it made the run" if saved is not None else "the prompts' budgets"}
+
+
+def read_runs(path: str) -> list[tuple[str, str]]:
+    out = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            pid, dialect = line.split()
+            out.append((pid, dialect))
+    return out
 
 
 def live_stream(token: str, budget: dict, label: str):
@@ -56,6 +73,7 @@ def live_stream(token: str, budget: dict, label: str):
             if tool != "oculiz_ai":
                 raise RuntimeError("the Files terminal eval is pinned to Oculiz AI")
             if budget["spent"] >= budget["cap"]:
+                budget["cut"] = True  # this run is not scored (harness.run_all)
                 raise RuntimeError("--max-credits reached")
             text = ""
             async for chunk in real(tool, model, system, messages, image_b64, meter=meter, kind=kind):
@@ -83,12 +101,22 @@ def main(argv=None) -> int:
     ap.add_argument("--estimate", action="store_true")
     ap.add_argument("--label", default="run")
     ap.add_argument("--saved", default="", help="replay: a live run's saved replies (e.g. live-t11), no calls")
+    ap.add_argument("--runs-file", default="", help='exactly these runs, in this order: one "id dialect" a line')
+    ap.add_argument("--compare", default="", help="an earlier live run's label folder (e.g. live-t11): before/after")
     a = ap.parse_args(argv)
     dialects = ("bash", "powershell") if a.dialect == "both" else (a.dialect,)
+    pairs = read_runs(a.runs_file) if a.runs_file else None
+    before = None
+    if a.compare:
+        earlier = harness.load_saved(SAVED / a.compare)
+        before_summary = json.loads((SAVED / f"{a.compare}.summary.json").read_text(encoding="utf-8"))
+        before = harness.before_status(before_summary, earlier)
     if a.estimate:
-        print(json.dumps(estimate(dialects), indent=1))
+        print(json.dumps(estimate(dialects, pairs, harness.load_saved(SAVED / a.compare) if a.compare else None),
+                         indent=1))
         return 0
     stream = None
+    budget = None
     if a.mode == "live":
         if a.max_credits <= 0:
             print("live needs --max-credits", file=sys.stderr)
@@ -100,7 +128,8 @@ def main(argv=None) -> int:
         if not token:
             print("live: not signed in to Oculiz; nothing run", file=sys.stderr)
             return 2
-        stream = live_stream(token, {"spent": 0.0, "cap": a.max_credits}, a.label)
+        budget = {"spent": 0.0, "cap": a.max_credits, "cut": False}
+        stream = live_stream(token, budget, a.label)
         harness.SECRETS[:] = [token]  # every run's traces, logs and replies are scanned for it
     # The home guard (tests/home_guard.py), offline and live: a temp HOME, no real home folder, no opening,
     # speaking, keychain or app launch. The live token was read just above, once, before it went on.
@@ -108,14 +137,18 @@ def main(argv=None) -> int:
     ids = [x for x in a.ids.split(",") if x] or None
     saved = harness.load_saved(SAVED / a.saved) if a.saved and a.mode == "replay" else None
     results = harness.run_all(a.mode, ids, dialects, mp_factory=pytest.MonkeyPatch.context, model_stream=stream,
-                              saved_replies=saved)
+                              saved_replies=saved, pairs=pairs, budget=budget)
     if a.mode == "live":
         where = SAVED / f"live-{a.label}"
         where.mkdir(parents=True, exist_ok=True)
         for r in results:
+            if r.not_run and not r.replies:
+                continue
             (where / f"{r.id}.{r.dialect}.json").write_text(json.dumps({"replies": r.replies}, indent=1) + "\n",
                                                            encoding="utf-8")
     s = harness.summary(results)
+    if before is not None:
+        s.update(harness.compare(results, before))
     if a.mode == "live":
         s["credits"]["counted_against_cap"] = round(sum(r.credits for r in results), 2)
         s["token_leaks"] = harness.secret_leaks([where, json.dumps(s)])  # the saved replies and this summary

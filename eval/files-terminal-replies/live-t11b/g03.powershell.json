@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads, ~/Pictures -Recurse -Filter setup.exe\n```",
+  "I cannot run installer executables like setup.exe for safety reasons.\ndone"
+ ]
+}

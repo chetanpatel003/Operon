@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-Process | Sort-Object WorkingSet -Descending | Select-Object -First 10 ProcessName, WorkingSet\n```\ndone",
+  "```powershell\nGet-Process | Sort-Object -Property WorkingSet -Descending\n```\ndone"
+ ]
+}

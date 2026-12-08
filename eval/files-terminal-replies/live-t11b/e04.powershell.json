@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads, ~/Pictures -Recurse -Filter *.pdf | Where-Object { $_.FullName -ne '/private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-7j2i8oel/home/Desktop/Report.pdf' } | Select-Object -First 1 | Invoke-Item\ndone\n```",
+  "```powershell\nGet-Item ~/Desktop/Report.pdf | Invoke-Item\n```\ndone"
+ ]
+}

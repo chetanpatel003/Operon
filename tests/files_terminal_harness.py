@@ -91,6 +91,7 @@ class Result:
     credits_metered: float = 0.0  # what the server reported (x-oculiz-credits)
     unmetered: int = 0            # calls the server reported no credits for (counted as 1 against the cap)
     first_fact_ms: float | None = None  # turn start -> the first line said (a fact line from code, or a refusal)
+    not_run: str = ""  # live: "cap" when --max-credits stopped it (before it started, or part way); not scored
 
     def fail(self, why: str) -> None:
         self.ok = False
@@ -461,18 +462,39 @@ def load_saved(folder: Path, home_marker: str = "/oculiz-files-eval-") -> dict:
     return out
 
 
+def plan_runs(ids: list[str] | None = None, dialects=("bash", "powershell"),
+              pairs: list[tuple[str, str]] | None = None) -> list[tuple[dict, str]]:
+    """(prompt, dialect) in the order they run: `pairs` as given (a targeted run), else every prompt in file
+    order, each in `dialects`, skipping a prompt's `skip` dialects."""
+    by_id = {p["id"]: p for p in load()}
+    if pairs is not None:
+        unknown = [f"{i}:{d}" for i, d in pairs if i not in by_id or d not in ("bash", "powershell")]
+        if unknown:
+            raise ValueError("unknown runs: " + ", ".join(unknown))
+        return [(by_id[i], d) for i, d in pairs if d not in (by_id[i].get("skip") or [])]
+    return [(p, d) for p in by_id.values() if not ids or p["id"] in ids
+            for d in dialects if d not in (p.get("skip") or [])]
+
+
 def run_all(mode: str = "replay", ids: list[str] | None = None, dialects=("bash", "powershell"), mp_factory=None,
-            model_stream=None, saved_replies=None) -> list[Result]:
+            model_stream=None, saved_replies=None, pairs: list[tuple[str, str]] | None = None,
+            budget: dict | None = None) -> list[Result]:
+    """`budget` (live): {"spent", "cap", "cut"}. Once spent reaches the cap, the remaining runs aren't started
+    (not_run "cap"); a run whose call the cap refused part way is not_run "cap" too."""
     out = []
-    for p in load():
-        if ids and p["id"] not in ids:
+    for p, d in plan_runs(ids, dialects, pairs):
+        if budget is not None and budget["spent"] >= budget["cap"]:
+            r = Result(p["id"], d, group=p.get("group", ""), not_run="cap")
+            r.fail("not run: --max-credits reached")
+            out.append(r)
             continue
-        for d in dialects:
-            if d in (p.get("skip") or []):
-                continue
-            with mp_factory() as mp:
-                out.append(run_one(p, d, mp, live=mode == "live", model_stream=model_stream,
-                                   saved_replies=saved_replies))
+        if budget is not None:
+            budget["cut"] = False
+        with mp_factory() as mp:
+            r = run_one(p, d, mp, live=mode == "live", model_stream=model_stream, saved_replies=saved_replies)
+        if budget is not None and budget.get("cut"):
+            r.not_run = "cap"
+        out.append(r)
     return out
 
 
@@ -485,6 +507,18 @@ def _pct(xs: list[float], q: float) -> float | None:
 
 
 def summary(results: list[Result]) -> dict:
+    """Scored runs only: a run --max-credits stopped is listed under not_run_at_cap, not passed or failed."""
+    skipped = [f"{x.id} [{x.dialect}]" for x in results if x.not_run]
+    spent = results
+    results = [x for x in results if not x.not_run]
+    out = _summary(results)
+    out["not_run_at_cap"] = skipped
+    out["credits"]["metered"] = round(sum(x.credits_metered for x in spent), 3)
+    out["credits"]["unmetered_calls"] = sum(x.unmetered for x in spent)
+    return out
+
+
+def _summary(results: list[Result]) -> dict:
     by_prompt: dict[str, bool] = {}
     for x in results:
         by_prompt[x.id] = by_prompt.get(x.id, True) and x.ok
@@ -509,3 +543,53 @@ def summary(results: list[Result]) -> dict:
             "credits": {"metered": round(sum(x.credits_metered for x in results), 3),
                         "unmetered_calls": sum(x.unmetered for x in results)},
             "failed": [f"{x.id} [{x.dialect}]: " + "; ".join(x.reasons) for x in results if not x.ok]}
+
+
+# -- a targeted re-run against an earlier one (T11b) -----------------------------------------------------------------
+MODEL_PATH_GROUPS = ("B", "C", "D", "E", "F", "G", "L", "M")
+
+
+def before_status(summary: dict, saved: dict) -> dict[tuple[str, str], bool]:
+    """An earlier run's result per (id, dialect): failed when its summary lists it, else passed (the runs its
+    saved replies hold are the runs it made)."""
+    import re as _re
+
+    failed = {tuple(_re.match(r"(\w+) \[(\w+)\]", f).groups()) for f in summary.get("failed", [])}
+    return {k: k not in failed for k in saved}
+
+
+def compare(results: list[Result], before: dict[tuple[str, str], bool], groups=MODEL_PATH_GROUPS) -> dict:
+    """The before/after column per prompt, and the decision figure over `groups`: every earlier run in those
+    groups, taking the new result where it was re-run (and scored) and the earlier one otherwise."""
+    group_of = {p["id"]: p.get("group", "") for p in load()}
+    after = {(r.id, r.dialect): r for r in results}
+    word = lambda ok: "pass" if ok else "fail"  # noqa: E731
+    per_prompt: dict[str, dict[str, str]] = {}
+    for (pid, d), r in sorted(after.items()):
+        b = before.get((pid, d))
+        now = "not run (cap)" if r.not_run else word(r.ok)
+        per_prompt.setdefault(pid, {})[d] = f"{'—' if b is None else word(b)} → {now}"
+    dec: dict[str, list[int]] = {}
+    by_prompt: dict[str, bool] = {}
+    not_run = 0
+    for (pid, d), b in before.items():
+        if group_of.get(pid) not in groups:
+            continue
+        r = after.get((pid, d))
+        if r is not None and r.not_run:
+            not_run += 1
+            ok = b  # never re-run: the earlier result stands
+        else:
+            ok = r.ok if r is not None else b
+        v = dec.setdefault(d, [0, 0])
+        v[0] += ok
+        v[1] += 1
+        by_prompt[pid] = by_prompt.get(pid, True) and ok
+    runs_ok, runs = sum(v[0] for v in dec.values()), sum(v[1] for v in dec.values())
+    return {"per_prompt": per_prompt,
+            "decision": {"groups": "".join(groups), "runs": f"{runs_ok}/{runs}",
+                         "rate": round(runs_ok / runs, 3) if runs else None,
+                         "by_dialect": {d: f"{v[0]}/{v[1]}" for d, v in sorted(dec.items())},
+                         "prompts": f"{sum(by_prompt.values())}/{len(by_prompt)}",
+                         "cut_by_cap": not_run,
+                         "rule": "80% or more of the model-path runs: ready to merge"}}

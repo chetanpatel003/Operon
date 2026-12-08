@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads, ~/Pictures -Recurse -Filter *goa*\n```",
+  "```powershell\nCompress-Archive -Path /var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-gafyi4bo/home/Pictures/Goa -DestinationPath /var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-gafyi4bo/home/Pictures/Goa.zip\n```\ndone"
+ ]
+}

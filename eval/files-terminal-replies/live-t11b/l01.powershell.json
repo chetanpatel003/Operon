@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -File | Select-String -Pattern \"4417\" | Select-Object -ExpandProperty Path -Unique\n```",
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads, ~/Pictures -Recurse -File\n```",
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *4417*\n```\ndone"
+ ]
+}

@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads, ~/Pictures -Recurse -Filter *Goa*\n```",
+  "```powershell\nGet-ChildItem ~/Pictures/Goa -File | ForEach-Object { oculiz image convert $_.FullName jpg }\ndone\n```",
+  "```powershell\noculiz image convert ~/Pictures/Goa/*.* jpg\n```\ndone"
+ ]
+}

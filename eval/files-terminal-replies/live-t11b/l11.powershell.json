@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-ci_0cogk/home/Downloads -Filter *.pdf\n```",
+  "```powershell\nask(\"Which two PDFs would you like to merge?\", [\"Invoice 4417.pdf and invoice-march.pdf\", \"Invoice 4417.pdf and manual.pdf\", \"invoice-march.pdf and manual.pdf\"])\n```"
+ ]
+}

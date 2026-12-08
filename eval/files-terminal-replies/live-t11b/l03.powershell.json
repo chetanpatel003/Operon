@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *todo.txt*\n```",
+  "```powershell\noculiz text append /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-gmx94o14/home/Desktop/todo.txt \"call Priya\"\ndone\n```"
+ ]
+}

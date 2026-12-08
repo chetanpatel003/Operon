@@ -1,0 +1,8 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads, ~/Pictures -Recurse -Filter \"reports.pdf\"\n```",
+  "Get-ChildItem ~/Desktop, ~/Documents, ~/Downloads, ~/Pictures -Recurse -Filter *reports.pdf*",
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads, ~/Pictures -Recurse -Filter *reports.pdf\n```",
+  "I can't read the text inside PDF files or summarize them for you.\ndone"
+ ]
+}

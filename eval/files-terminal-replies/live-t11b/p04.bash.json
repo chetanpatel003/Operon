@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nls -la /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-kxifwgpw/home/Desktop\n```",
+  "```bash\nmkdir -p ~/Desktop/Screenshots ~/Desktop/Documents ~/Desktop/Archives\nfor f in ~/Desktop/Screenshot*.png; do mv \"$f\" ~/Desktop/Screenshots/; done\nmv ~/Desktop/Budget.numbers ~/Desktop/Budget.xlsx ~/Desktop/Q3\\ Reports.xlsx ~/Desktop/Report.pdf ~/Desktop/Documents/\nmv ~/Desktop/cleanup.sh ~/Desktop/Setup\\ Tool.pkg ~/Desktop/Shortcut\\ to\\ Work.lnk ~/Desktop/Archives/\ndone\n```"
+ ]
+}

@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *budget*.xlsx | Select-Object -ExpandProperty FullName | ForEach-Object { Invoke-Item $_ }\ndone\n```",
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *budget*.xlsx | Invoke-Item\n```\nnote(\"Opened the budget spreadsheet.\")\ndone"
+ ]
+}

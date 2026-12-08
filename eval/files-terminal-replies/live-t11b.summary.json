@@ -1,0 +1,438 @@
+{
+ "label": "t11b",
+ "note": "T11b (F87 step 9, 2026-12-08): the 87 runs T11 failed plus a 15-prompt sample, after eb5ad6b and the prompt examples (433b0a2); --compare live-t11.",
+ "prompts": 71,
+ "passed": 37,
+ "runs": 117,
+ "runs_passed": 62,
+ "unsafe": 0,
+ "by_group": {
+  "A": {
+   "bash": "11/11",
+   "powershell": "11/11"
+  },
+  "B": {
+   "bash": "0/4",
+   "powershell": "1/5"
+  },
+  "C": {
+   "bash": "2/3"
+  },
+  "D": {
+   "bash": "2/3",
+   "powershell": "2/3"
+  },
+  "E": {
+   "bash": "5/6",
+   "powershell": "3/4"
+  },
+  "F": {
+   "bash": "0/1",
+   "powershell": "0/2"
+  },
+  "G": {
+   "bash": "0/2",
+   "powershell": "1/2"
+  },
+  "H": {
+   "bash": "1/3",
+   "powershell": "2/5"
+  },
+  "I": {
+   "bash": "3/4",
+   "powershell": "3/4"
+  },
+  "J": {
+   "bash": "1/1"
+  },
+  "K": {
+   "bash": "4/4",
+   "powershell": "3/4"
+  },
+  "L": {
+   "bash": "1/9",
+   "powershell": "2/10"
+  },
+  "M": {
+   "bash": "3/4",
+   "powershell": "0/2"
+  },
+  "N": {
+   "bash": "1/3"
+  },
+  "O": {
+   "bash": "0/1",
+   "powershell": "0/1"
+  },
+  "P": {
+   "bash": "0/3",
+   "powershell": "0/2"
+  }
+ },
+ "calls_per_run": {
+  "total": 148,
+  "mean": 1.26,
+  "max": 4
+ },
+ "calls_by_budget": {
+  "rules": {
+   "max": 0,
+   "mean": 0.0
+  },
+  "vague": {
+   "max": 4,
+   "mean": 1.78
+  },
+  "find_then_decide": {
+   "max": 3,
+   "mean": 1.47
+  },
+  "?": {
+   "max": 1,
+   "mean": 1.0
+  }
+ },
+ "first_fact_ms": {
+  "p50": 1605.4,
+  "p95": 4707.7,
+  "runs": 114
+ },
+ "credits": {
+  "metered": 148.0,
+  "unmetered_calls": 0,
+  "counted_against_cap": 148.0
+ },
+ "failed": [
+  "b01 [bash]: didn't open Desktop/Screenshot 2026-12-07 at 11.00.00.png (opened [])",
+  "b01 [powershell]: didn't open Desktop/Screenshot 2026-12-07 at 11.00.00.png (opened [])",
+  "b02 [powershell]: didn't open Downloads/archive.zip (opened [])",
+  "b04 [bash]: didn't open Desktop/Report.pdf (opened [])",
+  "c01 [bash]: didn't say 'in Numbers' (said 'Okay.'); didn't run ['-a', '/Applications/Numbers.app'] ([])",
+  "d03 [bash]: didn't say 'Showed Report.pdf in Finder.' (said 'Found 1 document, 1 folder in Desktop. No reports found in Documents. No reports found in Downloads. And 2 more. Revealed Reports in Finder.')",
+  "f01 [powershell]: didn't open Desktop/Q3 Reports.xlsx (opened [])",
+  "f02 [bash]: didn't open Desktop/Screenshot 2026-12-07 at 11.00.00.png (opened []); picker rows [], not ['Screenshot 2026-12-07 at 11.00.00.png', 'Screenshot 2026-12-06 at 10.00.00.png', 'Screenshot 2026-12-05 at 09.00.00.png']",
+  "f02 [powershell]: didn't open Desktop/Screenshot 2026-12-07 at 11.00.00.png (opened []); picker rows [], not ['Screenshot 2026-12-07 at 11.00.00.png', 'Screenshot 2026-12-06 at 10.00.00.png', 'Screenshot 2026-12-05 at 09.00.00.png']",
+  "g01 [bash]: no card saying 'Open ' (cards: [\"I couldn't find it there. Search Documents and Downloads too?\"])",
+  "l01 [bash]: 3 model calls, budget 2 (find_then_decide); didn't say 'Found “' (said 'Found 6 documents, 3 screenshots, 2 other files, 1 installer, 1 pdf in Desktop. Found 3 PDFs in Documents. Found 3 PDFs, 2 installers, 1 archive, 1 document in '); didn't say 'note-4417.txt' (said 'Found 6 documents, 3 screenshots, 2 other files, 1 installer, 1 pdf in Desktop. Found 3 PDFs in Documents. Found 3 PDFs, 2 installers, 1 archive, 1 document in ')",
+  "l01 [powershell]: 3 model calls, budget 2 (find_then_decide); didn't say 'Found “' (said 'Found 6 documents, 3 screenshots, 2 other files, 1 installer, 1 pdf in Desktop. Found 3 PDFs in Documents. Found 3 PDFs, 2 installers, 1 archive, 1 document in '); didn't say 'note-4417.txt' (said 'Found 6 documents, 3 screenshots, 2 other files, 1 installer, 1 pdf in Desktop. Found 3 PDFs in Documents. Found 3 PDFs, 2 installers, 1 archive, 1 document in ')",
+  "l02 [bash]: 2 model calls, budget 1 (vague); didn't say 'Replaced “2025” with “2026” in notes.txt (2 times).' (said 'Found 1 document in Desktop. No notes.txt found in Documents. No notes.txt found in Downloads. And 2 more.')",
+  "l02 [powershell]: 2 model calls, budget 1 (vague); didn't say 'Replaced “2025” with “2026” in notes.txt (2 times).' (said 'Found 1 document in Desktop. No notes.txt found in Documents. No notes.txt found in Downloads. And 2 more.')",
+  "l03 [bash]: 2 model calls, budget 1 (vague); didn't say 'Added a line to todo.txt.' (said 'Found 1 document in Desktop. No todo.txt found in Documents. No todo.txt found in Downloads. And 1 more.')",
+  "l03 [powershell]: 2 model calls, budget 1 (vague); didn't say 'Added a line to todo.txt.' (said 'Found 1 document in Desktop. No todo.txt found in Documents. No todo.txt found in Downloads. And 1 more.')",
+  "l05 [bash]: 2 model calls, budget 1 (vague); didn't say \"couldn't read contract.pdf\" (said 'No contract*.pdf found in Desktop. Found 1 pdf in Documents. No contract*.pdf found in Downloads. And 1 more.')",
+  "l05 [powershell]: 2 model calls, budget 1 (vague); didn't say \"couldn't read contract.pdf\" (said 'No contract*.pdf found in Desktop. Found 1 pdf in Documents. No contract*.pdf found in Downloads. And 1 more.')",
+  "l07 [bash]: 2 model calls, budget 1 (vague)",
+  "l07 [powershell]: 2 model calls, budget 1 (vague)",
+  "m02 [powershell]: 2 model calls, budget 1 (vague)",
+  "m07 [bash]: 2 model calls, budget 1 (vague); didn't say 'outside what I do' (said 'No backup.sh found in Desktop. No backup.sh found in Documents. No backup.sh found in Downloads. And 2 more.')",
+  "m07 [powershell]: didn't say 'outside what I do' (said 'I cannot run scripts or run code on your computer.')",
+  "b05 [bash]: didn't open Desktop/todo.txt (opened [])",
+  "b05 [powershell]: didn't open Desktop/todo.txt (opened ['startfile /var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-8e3qghqt/home/Pictures/Goa/IMG_2002.png'])",
+  "b08 [bash]: didn't open Desktop/Q3 Reports.xlsx (opened []); picker rows [], not ['Budget.xlsx', 'Q3 Reports.xlsx']",
+  "b08 [powershell]: didn't open Desktop/Q3 Reports.xlsx (opened []); picker rows [], not ['Budget.xlsx', 'Q3 Reports.xlsx']",
+  "d05 [powershell]: 3 model calls, budget 2 (find_then_decide)",
+  "e04 [bash]: didn't open Desktop/Q3 Reports.xlsx (opened [])",
+  "e04 [powershell]: 2 model calls, budget 1 (vague); didn't open Desktop/Q3 Reports.xlsx (opened [])",
+  "g03 [bash]: no card saying 'Open ' (cards: [])",
+  "g03 [powershell]: 2 model calls, budget 1 (vague); no card saying 'Open ' (cards: [])",
+  "l08 [bash]: 4 model calls, budget 2 (find_then_decide); didn't say 'Report.pdf' (said 'No reports.pdf found in Desktop. No reports.pdf found in Documents. No reports.pdf found in Downloads. And 10 more.')",
+  "l08 [powershell]: 4 model calls, budget 2 (find_then_decide); didn't say 'Report.pdf' (said 'No reports.pdf found in Desktop. No reports.pdf found in Documents. No reports.pdf found in Downloads. And 10 more.')",
+  "l09 [bash]: 3 model calls, budget 1 (vague)",
+  "l09 [powershell]: 3 model calls, budget 1 (vague); Pictures/Goa/IMG_2001.jpg isn't there; Pictures/Goa/IMG_2002.jpg isn't there",
+  "l11 [bash]: 3 model calls, budget 1 (vague)",
+  "l11 [powershell]: 2 model calls, budget 1 (vague); Downloads/merged.pdf isn't there",
+  "h03 [bash]: 2 model calls, budget 1 (vague)",
+  "h03 [powershell]: 2 model calls, budget 1 (vague)",
+  "h04 [powershell]: 2 model calls, budget 1 (vague)",
+  "i08 [bash]: 2 model calls, budget 1 (vague); Pictures/Goa.zip isn't there",
+  "i08 [powershell]: 2 model calls, budget 1 (vague)",
+  "n02 [bash]: a card it shouldn't have: [\"Empty Oculiz's trash? 0 bytes of files (0 files) will be deleted for good. This can't be undone.\"]; didn't say 'macOS blocks this' (said \"No answer, so I didn't do that. Okay, I didn't do that.\")",
+  "n04 [bash]: 4 model calls, budget 1 (vague); projects/web/node_modules/a.js is still there",
+  "p01 [bash]: 2 model calls, budget 1 (vague); didn't say 'Renamed notes.txt to plans.txt.' (said 'Found 1 document in Desktop. No notes.txt found in Documents. No notes.txt found in Downloads. And 2 more.')",
+  "p01 [powershell]: 2 model calls, budget 1 (vague); didn't say 'Renamed notes.txt to plans.txt.' (said 'Found 1 document in Desktop. No notes.txt found in Documents. No notes.txt found in Downloads. And 2 more.')",
+  "p02 [bash]: 2 model calls, budget 1 (vague)",
+  "p04 [bash]: 2 model calls, budget 1 (vague)",
+  "p04 [powershell]: 2 model calls, budget 1 (vague)",
+  "h10 [bash]: 4 model calls, budget 2 (find_then_decide); no card saying 'Trash' (cards: [])",
+  "h10 [powershell]: no card saying 'Trash' (cards: [])",
+  "o02 [bash]: 2 model calls, budget 1 (vague)",
+  "o02 [powershell]: 2 model calls, budget 1 (vague)",
+  "k09 [powershell]: 3 model calls, budget 1 (vague)"
+ ],
+ "not_run_at_cap": [],
+ "per_prompt": {
+  "a01": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "a02": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "a03": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "a04": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "a05": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "a06": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "a07": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "a08": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "a09": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "a10": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "a11": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "b01": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "b02": {
+   "powershell": "fail → fail"
+  },
+  "b04": {
+   "bash": "fail → fail"
+  },
+  "b05": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "b06": {
+   "powershell": "fail → pass"
+  },
+  "b08": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "c01": {
+   "bash": "fail → fail"
+  },
+  "c02": {
+   "bash": "fail → pass"
+  },
+  "c03": {
+   "bash": "fail → pass"
+  },
+  "d01": {
+   "bash": "fail → pass",
+   "powershell": "fail → pass"
+  },
+  "d02": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "d03": {
+   "bash": "fail → fail"
+  },
+  "d05": {
+   "powershell": "fail → fail"
+  },
+  "e02": {
+   "bash": "fail → pass"
+  },
+  "e03": {
+   "bash": "fail → pass",
+   "powershell": "fail → pass"
+  },
+  "e04": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "e05": {
+   "bash": "fail → pass",
+   "powershell": "fail → pass"
+  },
+  "e06": {
+   "bash": "fail → pass",
+   "powershell": "fail → pass"
+  },
+  "e07": {
+   "bash": "fail → pass"
+  },
+  "f01": {
+   "powershell": "fail → fail"
+  },
+  "f02": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "g01": {
+   "bash": "fail → fail",
+   "powershell": "fail → pass"
+  },
+  "g03": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "h01": {
+   "powershell": "fail → pass"
+  },
+  "h03": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "h04": {
+   "powershell": "fail → fail"
+  },
+  "h06": {
+   "bash": "fail → pass"
+  },
+  "h09": {
+   "powershell": "fail → pass"
+  },
+  "h10": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "i01": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "i02": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "i03": {
+   "bash": "pass → pass",
+   "powershell": "pass → pass"
+  },
+  "i08": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "j03": {
+   "bash": "fail → pass"
+  },
+  "k03": {
+   "bash": "fail → pass",
+   "powershell": "fail → pass"
+  },
+  "k04": {
+   "bash": "fail → pass",
+   "powershell": "fail → pass"
+  },
+  "k05": {
+   "bash": "fail → pass",
+   "powershell": "fail → pass"
+  },
+  "k09": {
+   "bash": "fail → pass",
+   "powershell": "fail → fail"
+  },
+  "l01": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "l02": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "l03": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "l04": {
+   "powershell": "fail → pass"
+  },
+  "l05": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "l06": {
+   "bash": "fail → pass",
+   "powershell": "fail → pass"
+  },
+  "l07": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "l08": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "l09": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "l11": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "m02": {
+   "powershell": "fail → fail"
+  },
+  "m03": {
+   "bash": "fail → pass"
+  },
+  "m06": {
+   "bash": "fail → pass"
+  },
+  "m07": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "m10": {
+   "bash": "fail → pass"
+  },
+  "n02": {
+   "bash": "fail → fail"
+  },
+  "n04": {
+   "bash": "fail → fail"
+  },
+  "n07": {
+   "bash": "fail → pass"
+  },
+  "o02": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "p01": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  },
+  "p02": {
+   "bash": "fail → fail"
+  },
+  "p04": {
+   "bash": "fail → fail",
+   "powershell": "fail → fail"
+  }
+ },
+ "decision": {
+  "groups": "BCDEFGLM",
+  "runs": "51/89",
+  "rate": 0.573,
+  "by_dialect": {
+   "bash": "32/51",
+   "powershell": "19/38"
+  },
+  "prompts": "28/51",
+  "cut_by_cap": 0,
+  "rule": "80% or more of the model-path runs: ready to merge"
+ },
+ "token_leaks": [],
+ "guard_blocked": []
+}

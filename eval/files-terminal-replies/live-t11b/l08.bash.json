@@ -1,0 +1,8 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname '*reports.pdf'\n```",
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname '*reports.pdf'\n```",
+  "```bash\nfind /var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-_xuo2c2r/home -iname '*reports.pdf'\n```",
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname '*reports.pdf'\n```\ndone"
+ ]
+}

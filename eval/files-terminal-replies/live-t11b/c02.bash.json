@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname '*.jpg' -o -iname '*.png' -o -iname '*.jpeg' -o -iname '*.webp' -o -iname '*.heic'\n```",
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname '*.jpg'\n```"
+ ]
+}

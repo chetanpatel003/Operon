@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Downloads -Filter *.zip\n```",
+  "```powershell\nExpand-Archive ~/Downloads/archive.zip -DestinationPath ~/Downloads/archive\n```\nnote(\"Extracted archive to Downloads.\")\ndone"
+ ]
+}

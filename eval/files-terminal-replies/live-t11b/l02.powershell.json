@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads, ~/Pictures -Recurse -Filter notes.txt\n```",
+  "```powershell\noculiz text replace ~/Desktop/notes.txt 2025 2026\ndone\n```"
+ ]
+}

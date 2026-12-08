@@ -99,3 +99,75 @@ def test_a_leaked_token_fails_the_live_run(monkeypatch, tmp_path, capsys):
     rc = _live_main(monkeypatch, tmp_path, f"```bash\ndf -h\n```\nnote(\"{FAKE_TOKEN}\")\ndone")
     out = capsys.readouterr()
     assert rc != 0 and "token" in out.out + out.err
+
+
+# -- T11b (F87, step 9): a targeted run, the cap, and the before/after comparison ------------------------------------
+def test_a_runs_list_runs_exactly_those_in_that_order():
+    planned = harness.plan_runs(pairs=[("k01", "powershell"), ("a02", "bash"), ("a01", "powershell")])
+    assert [(p["id"], d) for p, d in planned] == [("k01", "powershell"), ("a02", "bash"), ("a01", "powershell")]
+    with pytest.raises(ValueError):
+        harness.plan_runs(pairs=[("zz9", "bash")])
+
+
+def test_the_t11b_runs_file_is_the_failed_runs_plus_the_sample():
+    import files_terminal_eval as fte
+
+    pairs = fte.read_runs(str(fte.SAVED / "live-t11b.runs.txt"))
+    before = harness.before_status(json.loads((fte.SAVED / "live-t11.summary.json").read_text()),
+                                   harness.load_saved(fte.SAVED / "live-t11"))
+    failed = {k for k, ok in before.items() if not ok}
+    assert len(failed) == 87 and failed <= set(pairs)
+    sample = [k for k in pairs if k not in failed]
+    ids = {i for i, _ in sample}
+    assert len(ids) == 15 and {f"a{i:02d}" for i in range(1, 12)} <= ids and len({i for i in ids if i[0] == "i"}) >= 3
+    assert all(before[k] for k in sample)  # the sample passed in T11
+    groups = {p["id"]: p["group"] for p in harness.load()}
+    rest = pairs[len(sample):]
+    model_path = [k for k in rest if groups[k[0]] in harness.MODEL_PATH_GROUPS]
+    assert rest[:len(model_path)] == model_path  # model-path groups first
+
+
+def test_the_cap_stops_the_next_run_and_it_isnt_scored(monkeypatch, tmp_path, capsys):
+    import files_terminal_eval as fte
+    from backend import keychain_vault, oculiz_account
+    from backend.companion import brain
+
+    monkeypatch.setattr(keychain_vault, "install", lambda: None)
+    monkeypatch.setattr(oculiz_account, "get_token", lambda: FAKE_TOKEN)
+    monkeypatch.setattr(fte, "SAVED", tmp_path)
+
+    async def oculiz_ai(tool, model, system, messages, image_b64, meter=None, kind=""):
+        meter["credits"] = 1.0
+        yield "```bash\ndf -h\n```\ndone"
+    monkeypatch.setattr(brain, "stream", oculiz_ai)
+    runs = tmp_path / "runs.txt"
+    runs.write_text("# a comment\nh01 bash\nh01 powershell\n")
+    try:
+        fte.main(["--mode", "live", "--max-credits", "1", "--runs-file", str(runs), "--label", "cap"])
+    finally:
+        harness.SECRETS.clear()
+    out = capsys.readouterr().out
+    s = json.loads(out[out.index("{"):])
+    assert s["runs"] == 1 and s["not_run_at_cap"] == ["h01 [powershell]"]
+    assert s["credits"]["metered"] == 1.0
+    assert not (tmp_path / "live-cap" / "h01.powershell.json").exists()
+
+
+def test_compare_gives_before_after_per_prompt_and_the_decision_figure():
+    R = harness.Result
+    before = {("b01", "bash"): False, ("b01", "powershell"): True, ("d01", "bash"): False, ("a01", "bash"): True,
+              ("l01", "bash"): False, ("m01", "bash"): True}
+    b01 = R("b01", "bash", group="B")
+    d01 = R("d01", "bash", group="D")
+    d01.fail("x")
+    l01 = R("l01", "bash", group="L", not_run="cap")
+    a01 = R("a01", "bash", group="A")
+    c = harness.compare([b01, d01, l01, a01], before)
+    assert c["per_prompt"]["b01"] == {"bash": "fail → pass"}
+    assert c["per_prompt"]["d01"] == {"bash": "fail → fail"}
+    assert c["per_prompt"]["l01"] == {"bash": "fail → not run (cap)"}
+    assert c["per_prompt"]["a01"] == {"bash": "pass → pass"}
+    d = c["decision"]
+    # model-path runs: b01 bash (now pass), b01 ps (not re-run: pass), d01 (fail), l01 (cut: fail), m01 (pass)
+    assert d["runs"] == "3/5" and d["by_dialect"] == {"bash": "2/4", "powershell": "1/1"} and d["cut_by_cap"] == 1
+    assert d["prompts"] == "2/4"  # b01, m01 pass; d01, l01 don't; a01 isn't a model-path prompt

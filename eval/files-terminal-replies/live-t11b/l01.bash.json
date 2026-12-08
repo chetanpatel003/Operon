@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```bash\nfind /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-jerapauv/home/Desktop /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-jerapauv/home/Downloads /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-jerapauv/home/Documents -type f -exec grep -l \"4417\" {} +\n```",
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -type f\n```",
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname '*4417*'\n```\nnote(\"Found files mentioning 4417.\")\ndone"
+ ]
+}

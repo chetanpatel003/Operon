@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Pictures ~/Documents ~/Downloads -iname '*screenshot*' | head -n 3\n```"
+ ]
+}

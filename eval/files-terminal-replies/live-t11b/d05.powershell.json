@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *tax*\n```",
+  "```powershell\nGet-Item /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-xj5bolxc/home/Documents/Tax | Invoke-Item\n```\nnote(\"Found Tax documents in your Documents folder.\")\ndone",
+  "```powershell\nGet-Item ~/Documents/Tax | Invoke-Item\n```\nnote(\"Opened your Tax folder.\")\ndone"
+ ]
+}
