@@ -198,3 +198,16 @@ carries data (171 characters)") and, when the link came from a file the task rea
 the file “notes.txt”, not from you."). Links without data are unchanged. A note asking to copy a file's text to
 the clipboard gets the same rows across turns as in one (a read: no card, it stays on the computer). The resolver
 timing test is now 200 runs: median under 5 ms, 95th percentile under 20 ms.
+
+## F117: a link from file text opened unless its query was over 100 characters (fixed, branch fix/f116-file-source)
+
+Found while writing the F116 tests; on main since before 20a1175. The carries-data row asked only for a query
+over 100 characters, so a note's "https://example.com/?k=abc123" opened with no card.
+
+**Now.** A link whose data came from text a file the task read asks on the carries-data card, naming the file,
+whenever it carries any data: any query string or fragment, or a path segment that looks like data (a digit, @,
+=, %, + or 24 characters or more; `scope.link_has_data`). It counts as from the file when its own query, path or
+fragment is in that text (`gate._link_from_file`), not just its site's name. A link the user typed keeps the
+100-character rule; a plain domain or page ("example.com", "example.com/about") from a note still opens; copying a
+file's text to the clipboard is unchanged (no card). Tests: `tests/test_f117_file_links.py` (the note links fail on
+619c383).

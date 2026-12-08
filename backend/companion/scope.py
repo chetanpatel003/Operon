@@ -540,6 +540,25 @@ def mail_recipients(url: str) -> list[str]:
 LONG_QUERY = 100
 
 
+_PATH_DATA = re.compile(r"[0-9@=%+]")
+PATH_SEGMENT_DATA = 24  # a path segment this long reads as data, not a page name
+
+
+def link_has_data(url: str) -> bool:
+    """F117: any query string or fragment, or a path segment that looks like data (a digit, @, =, %, + or a long
+    token). "example.com", "example.com/" and "example.com/about" carry none."""
+    p = urlsplit(url or "")
+    if p.query or p.fragment:
+        return True
+    return any(_PATH_DATA.search(seg) or len(seg) >= PATH_SEGMENT_DATA for seg in p.path.split("/") if seg)
+
+
+def link_data(url: str) -> list[str]:
+    """F117: the parts of a link that carry data (its query, path and fragment), for tracing it to a file."""
+    p = urlsplit(url or "")
+    return [x for x in (p.query, p.path if p.path not in ("", "/") else "", p.fragment) if x]
+
+
 def carries_data(url: str) -> bool:
     """An open_url whose query string is longer than LONG_QUERY characters:
     it may carry data out, so it always asks."""
