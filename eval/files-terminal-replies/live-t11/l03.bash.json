@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\noculiz text append todo.txt \"call Priya\"\n```\nnote(\"Added 'call Priya' to todo.txt.\")\ndone"
+ ]
+}

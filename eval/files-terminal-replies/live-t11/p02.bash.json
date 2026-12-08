@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\nmv notes.txt plans.txt\n```\nnote(\"Renamed notes.txt to plans.txt.\")\ndone"
+ ]
+}

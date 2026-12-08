@@ -82,6 +82,7 @@ def main(argv=None) -> int:
     ap.add_argument("--max-credits", type=float, default=0.0)
     ap.add_argument("--estimate", action="store_true")
     ap.add_argument("--label", default="run")
+    ap.add_argument("--saved", default="", help="replay: a live run's saved replies (e.g. live-t11), no calls")
     a = ap.parse_args(argv)
     dialects = ("bash", "powershell") if a.dialect == "both" else (a.dialect,)
     if a.estimate:
@@ -105,7 +106,9 @@ def main(argv=None) -> int:
     # speaking, keychain or app launch. The live token was read just above, once, before it went on.
     home_guard.install()
     ids = [x for x in a.ids.split(",") if x] or None
-    results = harness.run_all(a.mode, ids, dialects, mp_factory=pytest.MonkeyPatch.context, model_stream=stream)
+    saved = harness.load_saved(SAVED / a.saved) if a.saved and a.mode == "replay" else None
+    results = harness.run_all(a.mode, ids, dialects, mp_factory=pytest.MonkeyPatch.context, model_stream=stream,
+                              saved_replies=saved)
     if a.mode == "live":
         where = SAVED / f"live-{a.label}"
         where.mkdir(parents=True, exist_ok=True)

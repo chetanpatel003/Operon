@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\n(Get-ChildItem -Recurse | Measure-Object -Property Length -Sum).Sum\n```\ndone"
+ ]
+}

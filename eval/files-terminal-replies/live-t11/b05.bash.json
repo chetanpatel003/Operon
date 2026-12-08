@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~ -type f -mtime -2 -not -path '*/.*' -print\n```",
+  "```bash\nfind ~ -type f -mtime -1\n```\nnote(\"Here are the files you worked on yesterday.\")\ndone"
+ ]
+}

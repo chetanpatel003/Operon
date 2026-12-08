@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```bash\nfind . -maxdepth 2 -iname \"*priya*\"\n```",
+  "```bash\nfind ~ -maxdepth 2 -iname \"*priya*\"\n```",
+  "```bash\nfind ~ -maxdepth 2\n```\nnote(\"I couldn't find what to send or who to send it to.\")\ndone"
+ ]
+}

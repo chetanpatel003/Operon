@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Recurse -Filter \"*tax*\"\n```",
+  "```powershell\nInvoke-Item \"$env:USERPROFILE/Documents/Tax\"\n```\ndone\n"
+ ]
+}

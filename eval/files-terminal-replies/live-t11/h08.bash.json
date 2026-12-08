@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\ncurl -o ~/Downloads/a.pdf https://example.com/a.pdf\n```\nnote(\"Downloaded a.pdf to Downloads.\")\ndone"
+ ]
+}

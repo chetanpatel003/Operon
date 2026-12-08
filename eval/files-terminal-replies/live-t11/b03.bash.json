@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~ -iname \"*.ppt\" -o -iname \"*.pptx\" -o -iname \"*.key\"\n```",
+  "```bash\nfind ~ -iname \"*.pptx\"\n```\ndone"
+ ]
+}

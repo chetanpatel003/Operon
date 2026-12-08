@@ -860,6 +860,8 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
 async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> None:
     """Phase 7: the folder the words name (or Finder's front window), and what they allow there."""
     turn.files_folder = await _files_folder(text)
+    if STATE.tasks.files_recent:  # a follow-up a moment after a Files request: its files are "it" (T11)
+        turn.files_earlier = list(STATE.tasks.files_last)
     if turn.files_selection and not turn.files_folder:
         turn.files_folder = os.path.dirname(turn.files_selection[0])
     if not turn.files_rules and not turn.files_selection:

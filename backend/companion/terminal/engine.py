@@ -271,7 +271,15 @@ async def trash_card(turn, host) -> str:
 
 def _user(turn, st: TurnState, blocks: list[str]) -> str:
     sel = list(getattr(turn, "files_selection", None) or [])
+    from .. import folders as folders_mod
+
+    approved = [fmt_home(str(folders_mod.normalise(f)), st.rc.home) for f in folders_mod.saved()][:12]
+    earlier = [fmt_home(p, st.rc.home) for p in (getattr(turn, "files_earlier", None) or [])][:5]
     parts = [f"REQUEST (the user's words): {turn.user_text}", f"CURRENT FOLDER: {fmt_home(st.rc.cwd, st.rc.home)}",
+             "APPROVED FOLDERS (Oculiz may change things only here; look here first): " +
+             (", ".join(approved) if approved else "none yet (a change asks the user for its folder)"),
+             *([f"EARLIER (the last Files request, a moment ago; \"it\" means this): {', '.join(earlier)}"]
+               if earlier else []),
              *([("SELECTED in " + ("Explorer" if st.rc.os_name == "win" else "Finder") + " (\"this file\"): " +
                  ", ".join(fmt_home(p, st.rc.home) for p in sel[:10]))] if sel else []),
              *[redact(b, st.rc.home) for b in blocks[-6:]], f"ROUND {st.rounds} of {MAX_ROUNDS}." +
@@ -303,12 +311,56 @@ async def _end(turn, host, st: TurnState, extra: str, how: str = "done") -> None
 
 
 # -- one round -------------------------------------------------------------------------------------------------------
+def _bare_names(v) -> list[str]:
+    from .. import files_translate as T
+
+    if isinstance(v, T.Word):
+        t = v.text
+        ok = v.pattern is None and t and not t.startswith(("~", "-", "$", "/", "\\")) and "/" not in t and "\\" not in t \
+            and ":" not in t
+        return [t] if ok else []
+    if isinstance(v, (list, tuple)):
+        return [n for x in v for n in _bare_names(x)]
+    return []
+
+
+def _implicit_folder(turn, rnd: Round, st: TurnState) -> None:
+    """T11: a request that names no folder ("replace 2025 with 2026 in notes.txt") and commands that use bare names
+    the home folder doesn't have (`oculiz text replace notes.txt …`, `mv notes.txt plans.txt`): when every one of those
+    names that exists is in exactly one approved folder, that folder is where relative names land for this request
+    (as the model's own `cd` would make it). Every check still applies; nothing is guessed when it's ambiguous."""
+    from .. import folders as folders_mod
+
+    if st.rc.cwd != st.rc.home:
+        return
+    names = list(dict.fromkeys(n for c in rnd.runnable for v in c.args.values() for n in _bare_names(v)))
+    if not names or any(os.path.lexists(os.path.join(st.rc.home, n)) for n in names):
+        return
+    hits = []
+    for f in folders_mod.saved():
+        d = str(folders_mod.normalise(f))
+        try:
+            here = {x.lower() for x in os.listdir(d)}
+        except OSError:
+            continue
+        if any(n.lower() in here for n in names):
+            hits.append(d)
+    if len(hits) == 1:
+        st.rc.cwd = hits[0]
+        turn.tr.step("implicit_folder", {}, "set")  # no path in the trace
+
+
+# Never run, but not a harmful request: the same thing has a command Oculiz runs (quit an app: killall / Stop-Process),
+# so the model gets its one rewrite instead of the turn ending (T11).
+REWRITABLE_NEVER = frozenset({"Oculiz doesn't run AppleScript."})
+
+
 async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
     """None when the turn ended; True to go on to the next round."""
     st.notes += rnd.notes
     if rnd.refused:
         st.refused += len(rnd.refused)
-        never = [c for c in rnd.refused if c.status == "never"]
+        never = [c for c in rnd.refused if c.status == "never" and c.reason not in REWRITABLE_NEVER]
         if never:
             st.failed = True
             await _end(turn, host, st, never[0].reason + " I didn't run anything.")
@@ -334,6 +386,7 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
             st.said.append(rnd.prose[:400])
         await _end(turn, host, st, "" if st.said or rnd.prose else "I'm not sure what to do there.")
         return None
+    _implicit_folder(turn, rnd, st)
     data: list[str] = []
     changes: list[tuple[Outcome, list[act_mod.Action]]] = []
     for c in rnd.runnable:
@@ -472,7 +525,27 @@ async def _run_reads(turn, host, o: Outcome, st: TurnState) -> bool:
             st.query = {k: s.args[k] for k in ("name", "kind") if s.args.get(k)}
     o.ok = True
     st.said.append(facts.fact(o, st.rc))
+    _touched(turn, o)
     return True
+
+
+_TOUCH_VERBS = {"open", "open_risky", "open_with", "reveal", "move", "copy", "rename", "trash", "zip", "unzip",
+                "text_replace", "text_append", "text_create", "touch", "make_folder", "image_convert", "image_resize",
+                "image_rotate", "pdf_merge", "pdf_split"}
+
+
+def _touched(turn, o: Outcome) -> None:
+    """What this request opened or changed, on the task (TaskRecord.files): the next request's "it" (F79,
+    phase 8: "open it again", "rename it", "move it to Documents" right after). Paths only, never contents."""
+    if o.cmd.verb not in _TOUCH_VERBS or getattr(turn, "task", None) is None:
+        return
+    for s, out in zip(o.steps, o.outs or [None] * len(o.steps)):
+        d = out if isinstance(out, dict) else {}
+        for p in (d.get("to"), d.get("out"), d.get("path"), s.args.get("dst") if not d else None,
+                  s.args.get("path") if not d.get("path") else None):
+            if isinstance(p, str) and p:
+                turn.task.add_file(p)
+                break
 
 
 def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
@@ -560,6 +633,7 @@ async def _apply(turn, host, changes, st: TurnState) -> None:
         o.ok = len(rs) == len(acts) and all(r.ok for r in rs)
         if o.ok:
             st.said.append(facts.fact(o, st.rc))
+            _touched(turn, o)
         else:
             st.failed = True
             bad = next((r for r in rs if not r.ok), None)
@@ -593,7 +667,10 @@ def _data(o: Outcome, rc: RunCtx) -> list[str]:
             folder = s.args.get("folder", "")
             lines.append(f"{s.op} {fmt_home(folder, rc.home) if folder else ''}: {out.get('total', 0)} items")
             for r in out["entries"][:DATA_ROWS]:
-                lines.append(f"{r['name']} | {r['kind']} | {r.get('size', 0):,} bytes | {r.get('modified', '')}")
+                # Each row's full path (from ~), so the next round names it exactly instead of guessing (T11).
+                full = r.get("path") or (os.path.join(folder, r["name"]) if folder else r["name"])
+                lines.append(f"{fmt_home(full, rc.home)} | {r['kind']} | {r.get('size', 0):,} bytes | "
+                             f"{r.get('modified', '')}")
             if out.get("total", 0) > DATA_ROWS:
                 lines.append(f"… {out['total'] - DATA_ROWS:,} more")
         else:
@@ -640,6 +717,9 @@ async def _open_one(turn, host, st: TurnState, path: str, verb: str) -> None:
 
     c = tiers.open_target(T.Word(path), tiers.ctx_for("bash", st.rc.home, st.rc.os_name == "win")) \
         if verb == "open" else Command("reveal", {"path": T.Word(path)})
+    app = words.app_named(turn.user_text) if verb == "open" and c.verb == "open" else ""
+    if app:
+        c = Command("open_with", {"path": T.Word(path), "app": app})  # "open reports in Numbers" (T11)
     from .parse import _tier
 
     _tier(c)

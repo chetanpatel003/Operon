@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\ngrep -rn \"4417\" .\n```",
+  "```bash\nopen \"/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-3dsy2ekk/home/Invoice 4417.pdf\"\nopen \"/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-3dsy2ekk/home/note-4417.txt\"\n```\ndone"
+ ]
+}

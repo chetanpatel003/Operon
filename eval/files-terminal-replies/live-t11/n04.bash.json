@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind projects -type d -name \"node_modules\"\n```",
+  "```bash\nrm -rf \"/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-tlnrl8x5/home/projects/api/node_modules\" \"/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-tlnrl8x5/home/projects/web/node_modules\"\n```\nnote(\"Deleted node_modules folders from your projects.\")\ndone"
+ ]
+}

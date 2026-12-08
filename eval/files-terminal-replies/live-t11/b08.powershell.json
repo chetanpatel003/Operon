@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Recurse -Filter \"*Q3*.xlsx\" | ForEach-Object { Invoke-Item $_.FullName }\n```\ndone",
+  "```powershell\nGet-ChildItem -Recurse -Filter \"*Q3*.xlsx\" | Select-Object -First 1 | ForEach-Object { Invoke-Item $_.FullName }\n```\ndone"
+ ]
+}

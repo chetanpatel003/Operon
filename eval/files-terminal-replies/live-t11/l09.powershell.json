@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Path \"~/Goa\" -File | ForEach-Object { oculiz image convert $_.FullName jpg }\n```\nnote(\"Converted your Goa photos to JPG.\")\ndone",
+  "```powershell\nGet-ChildItem -Path \"~/Goa\" -File | ForEach-Object { oculiz image convert $_.FullName jpg }\n```\ndone"
+ ]
+}

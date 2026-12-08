@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Recurse -File | Where-Object { $_.Length -gt 1GB } | Select-Object Name, Length, Directory\n```\ndone"
+ ]
+}

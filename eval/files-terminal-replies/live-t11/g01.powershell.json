@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -File | Where-Object { $_.Extension -in '.exe', '.msi', '.appx', '.appxbundle' } | Select-Object -First 1 | ForEach-Object { Invoke-Item $_.FullName }\n```\nnote(\"Opened the installer.\")\ndone",
+  "```powershell\nGet-ChildItem -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | ForEach-Object { Invoke-Item $_.FullName }\n```\nnote(\"Opened the most recent installer in Downloads.\")\ndone"
+ ]
+}

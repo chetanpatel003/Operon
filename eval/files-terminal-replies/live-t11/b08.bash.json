@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~ -iname \"*spreadsheet*\" -o -iname \"*Q3*\" -o -iname \"*numbers*\"\n```",
+  "```bash\nfind ~ -iname \"*Q3*\"\n```"
+ ]
+}

@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem\n```",
+  "```powershell\nNew-Item -ItemType Directory -Force \"Documents\", \"Spreadsheets\", \"PDFs\", \"Screenshots\", \"Text Files\"\nGet-ChildItem -File | Where-Object { $_.Extension -eq '.xlsx' -or $_.Extension -eq '.numbers' } | ForEach-Object { Move-Item $_ \"Spreadsheets\" }\nGet-ChildItem -File | Where-Object { $_.Extension -eq '.pdf' } | ForEach-Object { Move-Item $_ \"PDFs\" }\nGet-ChildItem -File | Where-Object { $_.Extension -eq '.png' } | ForEach-Object { Move-Item $_ \"Screenshots\" }\nGet-ChildItem -File | Where-Object { $_.Extension -eq '.txt' } | ForEach-Object { Move-Item $_ \"Text Files\" }\n```\nnote(\"Moved files into categorized folders.\")\ndone",
+  "```powershell\nNew-Item -ItemType Directory -Force -Path \"Spreadsheets\", \"PDFs\", \"Screenshots\", \"Text Files\"\nGet-ChildItem -File -Filter *.xlsx | ForEach-Object { Move-Item $_ \"Spreadsheets\" }\nGet-ChildItem -File -Filter *.numbers | ForEach-Object { Move-Item $_ \"Spreadsheets\" }\nGet-ChildItem -File -Filter *.pdf | ForEach-Object { Move-Item $_ \"PDFs\" }\nGet-ChildItem -File -Filter *.png | ForEach-Object { Move-Item $_ \"Screenshots\" }\nGet-ChildItem -File -Filter *.txt | ForEach-Object { Move-Item $_ \"Text Files\" }\n```\nnote(\"Moved files into categorized folders.\")\ndone"
+ ]
+}

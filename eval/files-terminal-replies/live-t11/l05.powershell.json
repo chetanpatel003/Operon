@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\n$target = Get-ChildItem -Filter \"*contract*.pdf\" -Recurse | Select-Object -First 1\nif ($target) { oculiz pdf split $target.FullName } else { Write-Error \"Contract PDF not found\" }\n```\nnote(\"Split the contract PDF into individual pages.\")\ndone",
+  "```powershell\noculiz pdf split contract.pdf\n```\nnote(\"Split the contract PDF into individual pages.\")\ndone"
+ ]
+}

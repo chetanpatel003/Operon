@@ -360,8 +360,26 @@ def _bash_find(args: list[Word]) -> list[tuple[str, dict]]:
         i += 1
     if len(paths) > MAX_FOLDERS:
         raise Refuse(f"find takes at most {MAX_FOLDERS} folders at a time")
-    kind, q = _bash_find_one(paths[0] if paths else Word("."), args[i:])
-    return [(kind, {**q, "path": p}) for p in (paths or [Word(".")])]
+    tests = [w for w in args[i:] if w.text not in ("(", ")", "\\(", "\\)")]
+    # find A -iname '*x*' -o -iname '*y*': each alternative is its own search (T11; -o is how models look for
+    # several names). Never with -delete or -exec: an "or" there is too easy to get wrong.
+    alts, cur = [], []
+    for w in tests:
+        if w.text in ("-o", "-or"):
+            alts.append(cur)
+            cur = []
+        else:
+            cur.append(w)
+    alts.append(cur)
+    if len(alts) > 1 and any(w.text in ("-delete", "-exec", "-execdir", "-ok") for w in tests):
+        raise Refuse("find -o can't be used with -delete: one find per kind of file")
+    if len(alts) * max(1, len(paths)) > 2 * MAX_FOLDERS:
+        raise Refuse("that find has too many parts: split it")
+    out = []
+    for alt in alts:
+        kind, q = _bash_find_one(paths[0] if paths else Word("."), alt)
+        out += [(kind, {**q, "path": p}) for p in (paths or [Word(".")])]
+    return out
 
 
 MAX_FOLDERS = 5  # folders one find / Get-ChildItem line may name
@@ -695,6 +713,11 @@ def _ps_stages(kind: str, q: dict, stages: list[str], home: str, win: bool) -> l
     if kind == "list":
         q.setdefault("name", None)
     for seg in stages:
+        if _OPEN_STAGE.fullmatch(seg.strip()):
+            # Get-ChildItem … | Sort-Object … | Select-Object -First 1 | Invoke-Item: a find; the engine opens what it
+            # found by code (one open a request, the picker when several), never this stage itself (T11).
+            q["then_open"] = True
+            continue
         simple = _WHERE_SIMPLE.fullmatch(seg.strip())
         if simple and "{" not in seg:  # Where-Object Length -gt 1GB: the same as { $_.Length -gt 1GB }
             seg = "Where-Object { $_.%s %s %s }" % (simple.group(1), simple.group(2), simple.group(3).strip())
@@ -731,6 +754,9 @@ def _ps_stages(kind: str, q: dict, stages: list[str], home: str, win: bool) -> l
 _CLAUSE_AGE = re.compile(r"\$_\.Last(Write|Access)Time\s+-(gt|lt|ge|le)\s+\(\s*Get-Date\s*\)\.Add(Days|Months|Years)"
                          r"\(\s*(-?\d+(?:\.\d+)?)\s*\)", re.I)
 _AGE_UNIT = {"days": 1, "months": 30, "years": 365}
+_OPEN_STAGE = re.compile(r"(?:invoke-item|ii|start-process|start)(?:\s+\$_(?:\.FullName)?)?|"
+                         r"(?:foreach-object|foreach|%)\s*\{\s*(?:invoke-item|ii|start-process|start)\s+"
+                         r"\$_(?:\.FullName)?\s*\}", re.I)
 _WHERE_SIMPLE = re.compile(r"(?:where-object|where|\?)\s+(?:-property\s+)?(Length|LastWriteTime|LastAccessTime)\s+"
                            r"(-(?:gt|lt|ge|le))\s+(?:-value\s+)?(.+)", re.I | re.S)
 _CLAUSE_LEN = re.compile(r"\$_\.Length\s+-(gt|lt|ge|le)\s+(\d+(?:\.\d+)?)\s*(KB|MB|GB|TB)?", re.I)

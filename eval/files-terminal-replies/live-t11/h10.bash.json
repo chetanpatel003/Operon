@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\ndf -h\ndu -sh Downloads Library Documents Desktop Applications Pictures Movies Music\n```\nnote(\"Here is an overview of your disk space usage.\")\ndone"
+ ]
+}

@@ -331,16 +331,20 @@ def _pipeline(segs: list[str], redirect: tuple[str, str], ctx: Ctx) -> Command |
             if not redirect[0] and len(ops) == 1:
                 return _from_op(ops[0])
             if not redirect[0] and len(ops) > 1:
-                if _same_kind(ops) and len(segs) == 1:
-                    return [_from_op(o) for o in ops]  # New-Item -Path Q1, Q2: one folder each
+                if _same_kind(ops) and (len(segs) == 1 or {k for k, _ in ops} <= _READ_OPS):
+                    return [_from_op(o) for o in ops]  # New-Item -Path Q1, Q2; Get-ChildItem A, B | Where-Object …
                 raise Unsupported("one command a line")
         except T.Refuse:
             pass
     cmd = _single(first, ctx)
     rest = segs[1:]
     if isinstance(cmd, list):
-        if rest or redirect[0]:
+        quiet = redirect[0] and redirect[1] in ("/dev/null", "$null", "nul", "NUL")
+        if (redirect[0] and not quiet) or (rest and not all(c.verb in tiers.READS for c in cmd)):
             raise Unsupported("one command a line")
+        for seg in rest:  # find A B -iname x | head -20: the stages apply to each folder's read (T11)
+            for c in cmd:
+                c.filters.append(tiers.bash_filter(seg, ctx) if ctx.dialect == BASH else tiers.ps_filter(seg, ctx))
         return cmd
     # text into a file: echo "x" > f, echo x | tee f, Write-Output "x" | Out-File f, "x" | Set-Content f
     if cmd.verb == "say":
@@ -434,6 +438,9 @@ def _single(seg: str, ctx: Ctx) -> Command | list[Command]:
 
 
 _MULTI_OK = frozenset({"make_folder", "move", "copy", "trash", "list", "find", "size"})  # reads: one per folder
+
+
+_READ_OPS = frozenset({"list", "find", "size"})
 
 
 def _same_kind(ops) -> bool:

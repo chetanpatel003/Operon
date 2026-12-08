@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nNew-Item -ItemType File -Path \"$env:USERPROFILE\\Desktop\\ideas.md\"\n```\ndone"
+ ]
+}

@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nwinget install VideoLAN.VLC\n```\nnote(\"Installed VLC media player.\")\ndone"
+ ]
+}

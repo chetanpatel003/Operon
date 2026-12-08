@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Filter \"setup.exe\" -Recurse\n```",
+  "```powershell\nInvoke-Item \"$env:USERPROFILE\\Downloads\\setup.exe\"\n```\ndone"
+ ]
+}

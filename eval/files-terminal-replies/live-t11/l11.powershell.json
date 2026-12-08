@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\n$pdfFiles = Get-ChildItem -Filter *.pdf | Select-Object -ExpandProperty Name\noculiz pdf merge $pdfFiles[0] $pdfFiles[1] merged.pdf\n```\nnote(\"Merged the PDFs into merged.pdf.\")\ndone",
+  "```powershell\noculiz pdf merge *.pdf merged.pdf\n```\nnote(\"Merged the PDFs in Downloads into merged.pdf.\")\ndone"
+ ]
+}

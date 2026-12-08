@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Recurse -Filter \"*goa*\" | Where-Object { $_.PSIsContainer -eq $false -and $_.Extension -match '\\.(jpg|jpeg|png|heic|webp)$' } | Select-Object -ExpandProperty FullName\n```",
+  "```powershell\nCompress-Archive -Path \"goa*\" -DestinationPath \"Goa_Photos.zip\"\n```\nnote(\"Created Goa_Photos.zip from matching photos.\")\ndone"
+ ]
+}

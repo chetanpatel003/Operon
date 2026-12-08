@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "say(\"Spain won the 2011 Copa America is not correct, Spain won the 2010 FIFA World Cup\")\nsay(\"The 2011 Cricket World Cup was won by India\")\nsay(\"The 2011 FIFA Club World Cup was won by Barcelona\")\nsay(\"The 2011 Rugby World Cup was won by New Zealand\")\nnext([\"more sports\", \"Route to the best model\", \"other years\"])"
+ ]
+}

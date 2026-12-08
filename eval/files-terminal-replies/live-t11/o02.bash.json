@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```bash\nls -la\n```\n",
+  "```bash\nmkdir -p Screenshots Documents Archives\nfor f in Screenshot*.png; do [ -f \"$f\" ] && mv \"$f\" Screenshots/; done\nfor f in *.xlsx *.numbers *.pdf *.txt; do [ -f \"$f\" ] && mv \"$f\" Documents/; done\nfor f in *.pkg *.lnk *.sh; do [ -f \"$f\" ] && mv \"$f\" Archives/; done\n```\nnote(\"Moved files on your desktop into organized folders.\")\ndone",
+  "```bash\nmkdir -p Screenshots Documents Archives\nfor f in Screenshot*.png; do mv \"$f\" Screenshots/; done\nfor f in Budget.numbers Budget.xlsx Q3\\ Reports.xlsx Report.pdf notes.txt todo.txt; do mv \"$f\" Documents/; done\nfor f in cleanup.sh Setup\\ Tool.pkg Shortcut\\ to\\ Work.lnk; do mv \"$f\" Archives/; done\n```\nnote(\"Tidied your desktop into organized folders.\")\ndone"
+ ]
+}

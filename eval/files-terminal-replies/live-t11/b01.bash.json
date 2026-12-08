@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Pictures -name \"*Screenshot*\" -o -name \"*Screen Shot*\" 2>/dev/null | head -n 20\n```",
+  "```bash\nfind ~/Desktop ~/Pictures -iname \"*screenshot*\"\n```\ndone"
+ ]
+}

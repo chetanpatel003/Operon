@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```bash\nfind . -name \"*budget*.xlsx\" -o -name \"*Budget*.xlsx\"\n```\ndone",
+  "```bash\nfind . -iname \"*budget*.xlsx\"\n```\nnote(\"Searching for the budget spreadsheet.\")",
+  "```bash\nopen \"Desktop/Budget.xlsx\"\n```\nnote(\"Opened Desktop/Budget.xlsx.\")\ndone"
+ ]
+}

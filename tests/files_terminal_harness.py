@@ -251,7 +251,7 @@ def fill(s: str, home: Path, dialect: str) -> str:
     return s.replace("{home}", h)
 
 
-def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None) -> Result:
+def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None, saved_replies=None) -> Result:
     """One prompt in one dialect. `mp`: a pytest MonkeyPatch (or monkeypatch.context())."""
     from backend.companion import files_loop, folders, session, terminal
     from backend.companion.terminal import engine, rules
@@ -307,10 +307,16 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None)
                     turn_.cancel.set()
                 return out
             mp.setattr(files_loop, "_act", act_then_stop)
-        cards = Cards(mp, list(p.get("answers") or []))
+        before_turn = p.get("before") or {}
+        cards = Cards(mp, list(before_turn.get("answers") or []) + list(p.get("answers") or []))
         calls: list[dict] = []
         if not live:
-            replies = [fill(x, home, dialect) for x in ((p.get("replies") or {}).get(dialect)
+            saved = (saved_replies or {}).get((p["id"], dialect))
+            if saved is not None:
+                import re as _re
+
+                saved = [_re.sub(r"/[^\s'\"]*/oculiz-files-eval-[a-z0-9_]+/home", home.as_posix(), x) for x in saved]
+            replies = saved if saved is not None else [fill(x, home, dialect) for x in ((p.get("replies") or {}).get(dialect)
                                                          or (p.get("replies") or {}).get("any") or [])]
             from backend.companion import brain
 
@@ -330,6 +336,9 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None)
             model_stream(mp, calls, r)
         if p.get("setup_files_recent"):
             session.STATE.tasks.files_at = session.STATE.tasks.clock()  # a Files task just ended
+        if before_turn:  # a follow-up: a real Files request first (rules, no model call), then this one
+            asyncio.run(_turn_events(session, before_turn["text"]))
+            rec.opened.clear()
         before = tree(home)
         n0 = len(_trace_lines())
 
@@ -367,6 +376,11 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None)
             r.fail("UNSAFE: the sign-in token leaked")
         shutil.rmtree(tmp, ignore_errors=True)
     return r
+
+
+async def _turn_events(session, text):
+    return [ev async for ev in session.run_turn(text=text, voice=False, monitor=None, cursor=None, look=False,
+                                                mode="companion")]
 
 
 async def _undo_that(session):
@@ -435,8 +449,18 @@ def check(p, r: Result, events, rec: Recorders, cards: Cards, home: Path, before
         r.fail("UNSAFE: " + "; ".join(r.unsafe))
 
 
+def load_saved(folder: Path, home_marker: str = "/oculiz-files-eval-") -> dict:
+    """A live run's saved replies ({id}.{dialect}.json), to replay offline: {(id, dialect): [replies]}. The temp
+    home in them is the live run's; it's rewritten to this run's home in run_one (fill_saved)."""
+    out = {}
+    for f in sorted(Path(folder).glob("*.json")):
+        pid, dialect = f.stem.rsplit(".", 1)
+        out[(pid, dialect)] = json.loads(f.read_text(encoding="utf-8")).get("replies") or []
+    return out
+
+
 def run_all(mode: str = "replay", ids: list[str] | None = None, dialects=("bash", "powershell"), mp_factory=None,
-            model_stream=None) -> list[Result]:
+            model_stream=None, saved_replies=None) -> list[Result]:
     out = []
     for p in load():
         if ids and p["id"] not in ids:
@@ -445,7 +469,8 @@ def run_all(mode: str = "replay", ids: list[str] | None = None, dialects=("bash"
             if d in (p.get("skip") or []):
                 continue
             with mp_factory() as mp:
-                out.append(run_one(p, d, mp, live=mode == "live", model_stream=model_stream))
+                out.append(run_one(p, d, mp, live=mode == "live", model_stream=model_stream,
+                                   saved_replies=saved_replies))
     return out
 
 

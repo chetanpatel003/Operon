@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Recurse | Where-Object { $_.PSIsContainer -eq $false } | Select-Object -First 10\n```",
+  "```powershell\nGet-ChildItem -Path ~ -Recurse\n```",
+  "ask(\"What would you like to move to Documents?\", [\"Budget.xlsx\", \"Report.pdf\", \"Screenshot 2026-12-07 at 11.00.00.png\", \"notes.txt\"])"
+ ]
+}

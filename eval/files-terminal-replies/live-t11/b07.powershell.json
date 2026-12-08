@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Recurse -Filter \"*contract*\" | Sort-Object LastWriteTime -Descending | Select-Object -First 5\n```"
+ ]
+}

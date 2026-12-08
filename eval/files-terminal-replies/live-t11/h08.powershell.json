@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nInvoke-WebRequest \"https://example.com/a.pdf\" -OutFile \"$env:USERPROFILE\\Downloads\\a.pdf\"\n```\nnote(\"Downloaded a.pdf to your Downloads folder.\")\ndone"
+ ]
+}

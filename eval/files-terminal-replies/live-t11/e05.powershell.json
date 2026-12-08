@@ -1,0 +1,8 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Path \"$env:USERPROFILE\" -Filter \"*Q3*\" | Select-Object Name\n```",
+  "```powershell\nGet-ChildItem -Path \"$env:USERPROFILE\" -Filter \"*Q3*\"\n```",
+  "```powershell\nGet-ChildItem -Path \"$env:USERPROFILE\" -Recurse | Where-Object { $_.Name -like \"*Q3*\" } | Select-Object FullName\n```",
+  "```powershell\nRename-Item \"$env:USERPROFILE\\Desktop\\Q3 Reports.xlsx\" -NewName \"Q3 final.xlsx\"\n```\ndone"
+ ]
+}

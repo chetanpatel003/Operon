@@ -206,3 +206,25 @@ _SWITCH = re.compile(r"\b(?:turn|switch|toggle|set)\s+(?:on|off)\b.{0,40}\b(?:in
 
 def typed_command(text: str) -> bool:
     return bool(_TYPED_COMMAND.search(text or "") or _UPLOAD.search(text or "") or _SWITCH.search(text or ""))
+
+
+# T11: the app a request names to open something with ("open reports in Numbers", "open the photo with Photoshop",
+# "open my report in Word"). Places ("in Downloads", "on my desktop") and file managers aren't apps.
+_APP_IN = re.compile(r"\b(?:in|with|using)\s+([A-Za-z][\w.+ -]{1,30}?)\s*[.!?]*$", re.I)
+_NOT_APPS = {"downloads", "desktop", "documents", "pictures", "photos", "music", "movies", "videos", "home", "finder",
+             "file explorer", "explorer", "my desktop", "my downloads", "my documents", "my pictures", "the folder",
+             "a folder", "this folder", "onedrive", "onedrive documents", "trash", "the trash", "it", "them"}
+_APP_ALIAS = {"word": "Microsoft Word", "excel": "Microsoft Excel", "powerpoint": "Microsoft PowerPoint",
+              "chrome": "Google Chrome", "vs code": "Visual Studio Code", "vscode": "Visual Studio Code"}
+
+
+def app_named(text: str) -> str:
+    """The app the words say to open with, or ""."""
+    m = _APP_IN.search((text or "").strip())
+    if not m:
+        return ""
+    name = m.group(1).strip()
+    low = name.lower()
+    if low in _NOT_APPS or low.startswith(("my ", "the ", "a ", "this ", "that ")) or "/" in name or "\\" in name:
+        return ""
+    return _APP_ALIAS.get(low, name)

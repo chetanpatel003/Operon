@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\n$homeDir = $env:USERPROFILE\n$screenshots = Get-ChildItem -Path \"$homeDir\\Pictures\\Screenshots\" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3\nif (-not $screenshots) {\n    $screenshots = Get-ChildItem -Path \"$homeDir\\Desktop\" -Filter \"*Screenshot*\" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3\n}\nif (-not $screenshots) {\n    $screenshots = Get-ChildItem -Path \"$homeDir\\Pictures\" -Filter \"*Screenshot*\" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3\n}\nforeach ($s in $screenshots) { Invoke-Item $s.FullName }\n```\nnote(\"Opened the most recent screenshots.\")\ndone",
+  "```powershell\nGet-ChildItem -Path \"$env:USERPROFILE\\Pictures\\Screenshots\", \"$env:USERPROFILE\\Desktop\" -Filter \"*Screenshot*\" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3 | ForEach-Object { Invoke-Item $_.FullName }\n```\nnote(\"Opened your most recent screenshots.\")\ndone"
+ ]
+}

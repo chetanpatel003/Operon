@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Filter \"*budget*.xlsx\"\n```",
+  "```powershell\nGet-ChildItem -Recurse -Filter \"*budget*.xlsx\" | Select-Object -ExpandProperty FullName\n```",
+  "```powershell\nGet-ChildItem -Recurse -Filter \"*budget*.xlsx\"\n```\ndone"
+ ]
+}

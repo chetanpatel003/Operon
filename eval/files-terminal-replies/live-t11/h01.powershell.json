@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-CimInstance Win32_LogicalDisk | Where-Object {$_.DeviceID -eq 'C:'} | Select-Object DeviceID, @{Name=\"FreeSpaceGB\";Expression={\"{0:N2}\" -f ($_.FreeSpace / 1GB)}}, @{Name=\"TotalSizeGB\";Expression={\"{0:N2}\" -f ($_.Size / 1GB)}}\n```\ndone",
+  "Get-PSDrive C | Select-Object Used, Free\nnote(\"Free space on the C: drive.\")\ndone"
+ ]
+}

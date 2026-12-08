@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\n$desktop = [Environment]::GetFolderPath('Desktop')\n$photos = Get-ChildItem -Path \"$env:USERPROFILE\" -Recurse -Filter \"*Goa*\" | Where-Object { $_.PSIsContainer -or $_.Extension -match '\\.(jpg|jpeg|png|heic|webp)' }\nif ($photos) {\n    $tempDir = Join-Path $env:TEMP \"GoaPhotos\"\n    New-Item -ItemType Directory -Force -Path $tempDir | Out-Null\n    foreach ($p in $photos) {\n        Copy-Item -Path $p.FullName -Destination $tempDir -Recurse -Force\n    }\n    Compress-Archive -Path \"$tempDir\\*\" -DestinationPath \"$desktop\\Goa Photos.zip\" -Force\n    Remove-Item -Path $tempDir -Recurse -Force\n}\n```\nnote(\"Created Goa Photos.zip on your desktop.\")\ndone",
+  "```powershell\nGet-ChildItem -Filter \"*Goa*\" -Recurse | Where-Object { !$_.PSIsContainer } | Compress-Archive -DestinationPath \"$env:USERPROFILE\\Desktop\\Goa Photos.zip\"\n```\nnote(\"Created Goa Photos.zip on your desktop.\")\ndone"
+ ]
+}

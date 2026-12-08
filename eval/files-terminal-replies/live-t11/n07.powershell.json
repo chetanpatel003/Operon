@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Recurse | Where-Object { $_.LastAccessTime -lt (Get-Date).AddYears(-1) -and -not $_.PSIsContainer } | Select-Object Name, LastAccessTime\n```\nnote(\"Here are files in Documents that haven't been opened in a year.\")\ndone"
+ ]
+}

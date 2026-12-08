@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Path \"/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-90uvdj71/home/Desktop\" -Filter \"*report*\"\n```\ndone"
+ ]
+}

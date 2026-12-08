@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nls -la\n```",
+  "```bash\nmkdir -p Documents Screenshots Spreadsheets Archives\nfor f in *.xlsx *.numbers; do mv \"$f\" Spreadsheets/; done\nfor f in *.png; do mv \"$f\" Screenshots/; done\nfor f in *.pdf *.txt; do mv \"$f\" Documents/; done\n```\nnote(\"Tidied your desktop into organized folders.\")\ndone"
+ ]
+}

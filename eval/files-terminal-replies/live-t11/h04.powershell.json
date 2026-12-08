@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Filter *.zip | ForEach-Object { Expand-Archive -Path $_.FullName -DestinationPath $_.DirectoryName }\n```\nnote(\"Extracted the zip archive.\")\ndone",
+  "```powershell\nGet-ChildItem -Filter *.zip | ForEach-Object { Expand-Archive -Path $_.FullName -DestinationPath $_.DirectoryName }\n```\nnote(\"Extracted the zip archive.\")\ndone"
+ ]
+}
