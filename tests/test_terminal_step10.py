@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from backend.companion import names
@@ -135,7 +137,7 @@ def test_a_live_style_find_for_a_missing_plural_finds_the_file(home, monkeypatch
     calls = script_model(monkeypatch, ["```bash\nfind ~/Desktop ~/Documents ~/Downloads -iname '*reports.pdf'\n```",
                                        "done"])
     go(turn_for("where is reports.pdf", home))
-    assert "~/Desktop/Report.pdf" in calls[1]["user"]
+    assert os.path.join("~", "Desktop", "Report.pdf") in calls[1]["user"]
 
 
 def test_find_delete_is_never_loosened(home, monkeypatch, said, never_run):

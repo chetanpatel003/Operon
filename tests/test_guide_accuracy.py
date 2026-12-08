@@ -339,3 +339,77 @@ def test_the_hit_test_answers_on_plain_space(monkeypatch):
     monkeypatch.setitem(uia._state, "mod", type("M", (), {"tagPOINT": staticmethod(lambda x, y: (x, y))}))
     got = uia._element_at(15, 25)
     assert got and got["name"] == "Total due" and got["rect"] == [10, 20, 80, 20]
+
+
+# -- the Mac's side (logic only: the real Vision and Accessibility calls need a Mac) -------------------------------------
+
+class _Box:
+    def __init__(self, x, y, w, h):
+        self.r = type("R", (), {"origin": type("P", (), {"x": x, "y": y})(),
+                                "size": type("S", (), {"width": w, "height": h})()})()
+
+    def boundingBox(self):
+        return self.r
+
+
+class _Line:
+    def __init__(self, text, boxes):
+        self.text, self.boxes, self.asked = text, boxes, []
+
+    def topCandidates_(self, n):
+        return [self]
+
+    def string(self):
+        return self.text
+
+    def boundingBoxForRange_error_(self, span, error):
+        self.asked.append(span)
+        return self.boxes.get(span), None
+
+
+def test_visions_boxes_are_turned_into_picture_pixels():
+    line = _Line("Export PDF", {(0, 6): _Box(0.1, 0.8, 0.05, 0.02), (7, 3): _Box(0.16, 0.8, 0.03, 0.02)})
+    words = ocr.vision_words([line], 1000, 500)
+    assert [w for w, _, _ in words] == ["Export", "PDF"]
+    x, y, w, h = words[0][1]
+    assert (round(x), round(y), round(w), round(h)) == (100, 90, 50, 10)  # 0.8 from the bottom is 0.18 from the top
+    assert len(ocr.phrases(words, ["export", "pdf"])) == 1
+
+
+def test_visions_ranges_count_utf16_units():
+    line = _Line("\U0001F4C1 Open", {})
+    ocr.vision_words([line], 10, 10)
+    assert line.asked == [(0, 2), (3, 4)]
+
+
+class _DockSource:
+    def __init__(self, frame):
+        self.frame = frame
+
+    def monitors(self):
+        return [Monitor(0, 0, 0, 1440, 900, 1.0, True)]
+
+    def dock_frame(self):
+        return self.frame
+
+    def dock_elements(self, area, timeout):
+        return [ctl(0, "Safari", [400, 840, 50, 50])]
+
+
+def test_the_dock_is_listed_like_the_taskbar():
+    from backend.companion.platform import mac
+
+    p = mac.MacPlatform(_DockSource([300, 830, 800, 70]))
+    [dock] = p.shell_surfaces([0, 0, 1440, 900])
+    assert dock["surface"] == "taskbar" and dock["title"] == "Dock"
+    assert [c["name"] for c in p.snapshot(dock, [0, 0, 1440, 900])] == ["Safari"]
+    assert mac.MacPlatform(_DockSource([300, 899, 800, 70])).shell_surfaces([0, 0, 1440, 900]) == []  # auto-hidden
+    assert mac.MacPlatform(object()).shell_surfaces() == []  # a recorded source never reads the real Dock
+
+
+@pytest.mark.parametrize("ident,name", [("btnExportPdf", "Export Pdf"), ("_NS:12", ""), ("NSToolbarItem", ""), ("", "")])
+def test_an_unnamed_mac_button_is_named_from_its_identifier(ident, name):
+    from backend.companion import ax
+
+    assert ax._label({"AXIdentifier": ident}, "button") == name
+    assert ax._label({"AXTitle": "Share", "AXIdentifier": ident}, "button") == "Share"

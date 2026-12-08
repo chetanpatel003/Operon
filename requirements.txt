@@ -30,6 +30,8 @@ comtypes>=1.4; sys_platform == "win32"
 pyobjc-framework-Quartz>=10.0; sys_platform == "darwin"
 pyobjc-framework-ApplicationServices>=10.0; sys_platform == "darwin"
 pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"
+# Guide reads on-screen words with Apple's Vision, on this Mac.
+pyobjc-framework-Vision>=10.0; sys_platform == "darwin"
 # Phase 8 (Files as a terminal): PDF merge/split, and memory/processes/quit by name.
 pypdf>=5.0
 psutil>=5.9

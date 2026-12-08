@@ -18,6 +18,7 @@ from .shell import ShellClient
 from .watch import Poller
 
 _POPUP_LAYERS = {3, 8, 19, 101, 102}
+DOCK_HWND = -2  # the Dock's stand-in window id: it has no app window of its own
 
 
 class MacSource:
@@ -57,6 +58,16 @@ class MacSource:
         if window.get("pid"):
             macos.WINDOW_PID[int(window.get("hwnd") or 0)] = int(window["pid"])
         return ax.elements(window.get("hwnd") or 0, area, timeout=timeout, keep_unnamed=keep_unnamed)
+
+    def dock_frame(self) -> list | None:
+        from .. import ax
+
+        return ax.dock_frame()
+
+    def dock_elements(self, area, timeout: float) -> list[dict]:
+        from .. import ax
+
+        return ax.dock_elements(area, timeout)
 
     def clickable_at(self, px: float, py: float) -> dict | None:
         from .. import ax
@@ -159,9 +170,26 @@ class MacPlatform:
         return Windows(front=front, stack=stack, popups=popups, displays=mons, under=under)
 
     # -- controls -------------------------------------------------------------
+    def shell_surfaces(self, area=None, desktop: bool = False) -> list[dict]:
+        """The Dock, when it is on this display (a hidden auto-hide Dock sits off the screen). The menu bar is
+        already read with the front window; the desktop's icons aren't read yet."""
+        frame = getattr(self.src, "dock_frame", None)  # a recorded source has none: never the real Dock
+        rect = frame() if frame else None
+        if not rect:
+            return []
+        if area is not None:
+            ax_, ay, aw, ah = area
+            x, y, w, h = rect
+            if min(x + w, ax_ + aw) - max(x, ax_) < 20 or min(y + h, ay + ah) - max(y, ay) < 20:
+                return []
+        return [{"hwnd": DOCK_HWND, "title": "Dock", "process": "Dock", "surface": "taskbar", "rect": list(rect),
+                 "display": display_of(rect, self.displays())}]
+
     def snapshot(self, window: dict, area, timeout: float = 0.9, keep_unnamed: bool = False) -> list[dict]:
         if not window or not window.get("hwnd"):
             return []
+        if window.get("hwnd") == DOCK_HWND:
+            return self.src.dock_elements(area, timeout) or []
         if window.get("popup"):
             from .. import macos
 

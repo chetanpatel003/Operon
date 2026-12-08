@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from backend.companion.platform import apps
@@ -59,7 +61,7 @@ def test_the_model_sees_the_total_line_and_a_plain_ls_has_none(home, monkeypatch
     calls = script_model(monkeypatch, ["```bash\nls -l ~/Desktop\n```", "```bash\nls ~/Desktop\n```", "done"])
     go(turn_for("what's on my desktop, then list it again", home))
     first, second = calls[1]["user"], calls[2]["user"]
-    assert "\ntotal " in first and "\ntotal " not in second.split("list ~/Desktop")[-1]
+    assert "\ntotal " in first and "\ntotal " not in second.split("list " + os.path.join("~", "Desktop"))[-1]
 
 
 def test_the_total_line_counts_once_and_only_for_a_folder_listing():
@@ -155,6 +157,8 @@ def test_the_bakeoff_reply_now_passes_offline(pid, dialect):
     saved = harness.load_saved(Path(harness.__file__).resolve().parents[1] / "eval" / "files-terminal-replies" /
                                "live-bakeoff-flash-lite")
     [p] = [x for x in harness.load() if x["id"] == pid]
+    if not harness.runs_here(p, dialect):
+        pytest.skip("a Mac-only prompt")
     with pytest.MonkeyPatch.context() as mp:
         r = harness.run_one(p, dialect, mp, saved_replies=saved)
     assert r.ok, r.reasons

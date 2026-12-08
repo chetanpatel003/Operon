@@ -30,7 +30,7 @@ from collections import deque
 from .displays import IS_WINDOWS
 # Shared with every platform (not OS code); kept importable from here.
 from .platform.shared import (MAX_ELEMENTS, _squash, _stem, iou, prioritise, query_words,  # noqa: F401
-                              should_snap, timed)
+                              should_snap, name_from_id, timed)
 
 # UIA control type ids worth pointing at.
 _CT = {
@@ -50,22 +50,6 @@ _EXTRA = (_P_HELP, _P_PASSWORD, _P_VALUE, _P_EXPAND, _P_SELECTED, _P_TOGGLE, _P_
 
 
 _P_AUTOMATION_ID, _P_LEGACY_DESC = 30011, 30094
-_ID_PREFIX = {"btn", "button", "lnk", "img", "ico", "icon", "cmd", "mnu", "tsb", "tb"}
-
-
-def name_from_id(automation_id: str) -> str:
-    """An unnamed control's own identifier read as words ("btnExportPdf" -> "Export Pdf"); "" for ids that are
-    numbers, GUIDs or noise."""
-    s = (automation_id or "").strip()
-    if not s or len(s) > 40 or re.search(r"\d{3,}|[{}<>/\\]|[0-9a-f]{8}-", s, re.I):
-        return ""
-    words = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", s.replace("_", " ").replace("-", " ").replace(".", " ")).split()
-    words = [w for w in words if w.lower() not in _ID_PREFIX and not w.isdigit()]
-    if not words or sum(len(w) for w in words) < 3:
-        return ""
-    return " ".join(words)
-
-
 def role_of(ct: int, legacy_state) -> str:
     """F19: "default" for a button Windows marks as the dialog's default."""
     try:
