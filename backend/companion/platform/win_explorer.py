@@ -118,3 +118,31 @@ def front_selection() -> list[str]:
         return pick_selection(read_windows(), foreground())
     except Exception:  # noqa: BLE001: no COM, no Explorer: Look takes it
         return []
+
+
+def window_apps() -> list[str]:
+    """P6: the programs that own a visible, titled window (names without .exe)."""
+    import ctypes
+    from ctypes import wintypes
+
+    import psutil
+
+    user32 = ctypes.windll.user32
+    pids: set[int] = set()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        if user32.IsWindowVisible(hwnd) and user32.GetWindowTextLengthW(hwnd) and not user32.GetWindow(hwnd, 4):
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            pids.add(pid.value)
+        return True
+
+    user32.EnumWindows(each, 0)
+    names = []
+    for p in pids:
+        try:
+            names.append(psutil.Process(p).name().removesuffix(".exe"))
+        except psutil.Error:
+            pass
+    return names

@@ -1127,7 +1127,7 @@
     if (!window.OculizConfirm) return;
     if (progressCard && progressCard.id === ev.id) { progressCard.card.update(ev); return; }
     hideProgress();
-    const card = window.OculizConfirm.buildProgress(document, ev, { stop: stopProgress });
+    const card = window.OculizConfirm.buildProgress(document, ev, { stop: stopProgress, label: ev.stop_label });
     progressCard = { id: ev.id, card };
     els.progressHost.appendChild(card.el);
     els.progressHost.classList.remove("hidden");

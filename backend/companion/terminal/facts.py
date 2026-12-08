@@ -39,12 +39,39 @@ def _summary(out: dict, folder: str, rc: RunCtx) -> str:
     return f"{w[0].upper() + w[1:]}: {summary_line(out.get('counts') or {})}."
 
 
+def _span(minutes: int) -> str:
+    if minutes % 60 == 0:
+        return fmt.plural(minutes // 60, "hour")
+    return fmt.plural(minutes, "minute")
+
+
+def _setting_line(out: dict, rc: RunCtx) -> str:
+    """P6: what a device setting is now, from what the recipe reported."""
+    name, value = out.get("name", ""), out.get("new", "")
+    if name == "brightness":
+        return f"Brightness set to {value}%."
+    if name == "keep_awake":
+        return "Your computer can sleep again." if value == "0" else \
+            f"Keeping your computer awake for {_span(int(value))}."
+    label = {"bluetooth": "Bluetooth", "wifi": "Wi-Fi",
+             "night_shift": "Night light" if rc.os_name == "win" else "Night Shift"}.get(name, name)
+    if out.get("unchanged"):
+        return f"{label} was already {value}."
+    if name == "wifi" and value == "off":
+        return "Wi-Fi is off. You're offline now."
+    return f"{label} is {value}."
+
+
 def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
     """(form, fields) for a command that worked: from its steps and what they reported."""
     c, v, outs = o.cmd, o.cmd.verb, o.outs
     first = outs[0] if outs else {}
     s0 = o.steps[0].args if o.steps else {}
     f: dict = {"file_manager": "Finder" if rc.os_name == "mac" else "File Explorer"}
+    if v in ("device_setting", "wifi_off", "keep_awake"):
+        return "", {"line": _setting_line(first, rc)}
+    if v == "default_browser":
+        return first.get("form", ""), {"app": first.get("app", "")}
     if v == "list":
         if o.steps and o.steps[0].op == "stat_many":
             return "", {"summary": f"{fmt.plural(first.get('total', 0), 'file')} match."}
@@ -231,6 +258,13 @@ def card(o: Outcome, rc: RunCtx) -> str:
         f.setdefault("name", fmt.name(paths[0]))
     if c.verb in ("open_risky",):
         f["name"] = fmt.name(s0.get("path", ""))
+    if "apps" in s0:
+        names = s0["apps"]
+        more = f" and {len(names) - 8} more" if names and len(names) > 8 else ""
+        f["open"] = "" if names is None else " No other apps are open." if not names \
+            else f" Open: {', '.join(names[:8])}{more}."
+    elif c.verb in ("sleep", "restart", "shut_down", "sign_out"):
+        f["open"] = ""
     if c.verb == "download":
         f["size"] = f" ({fmt.size(s0['bytes'])})" if s0.get("bytes") else ""
     if "dst" in s0:

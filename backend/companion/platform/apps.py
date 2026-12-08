@@ -443,6 +443,29 @@ def restore_default(j: dict) -> bool:
 
 
 # Launch Services, one call each (tests replace these three: tests/conftest.py).
+def default_browser(app: str, os_name: str | None = None) -> dict:
+    """P6. macOS: ask Launch Services (it shows its own confirmation, which only the user answers). Windows
+    doesn't let apps set this: Default apps opens."""
+    if _win(os_name):
+        os.startfile("ms-settings:defaultapps")  # noqa: S606 - Windows' own Settings page
+        return {"op": "none", "form": "settings", "app": app}
+    found = _mac_apps()
+    key = ALIASES.get(_norm(app), _norm(app))
+    path = found.get(key)
+    if not path:
+        raise FilesError("missing", f"I can't find an app called {app}.")
+    bundle = _ls_ids("html", path)[1]
+    if not bundle or not all(_ls_set_scheme(s, bundle) for s in ("http", "https")):
+        raise FilesError("failed", f"macOS wouldn't make {app} the default browser.")
+    return {"op": "none", "form": "asked", "app": app}
+
+
+def _ls_set_scheme(scheme: str, bundle_id: str) -> bool:
+    from CoreServices import LSSetDefaultHandlerForURLScheme
+
+    return LSSetDefaultHandlerForURLScheme(scheme, bundle_id) == 0
+
+
 def _ls_ids(ext: str, app_path: str) -> tuple[str, str]:
     from CoreServices import UTTypeCreatePreferredIdentifierForTag, kUTTagClassFilenameExtension
     from Foundation import NSBundle

@@ -343,6 +343,20 @@ BOTH = [
     ("oculiz default_app txt 'Sublime Text'", "default_app"),
 ]
 CASES += [(d, line, v, None) for line, v in BOTH for d in ("b", "p")]
+# Phase 9, P6: the same oculiz forms in both dialects.
+P6 = {
+    "device_setting": ("oculiz setting brightness 70", "oculiz setting bluetooth off", "oculiz setting night_light on"),
+    "wifi_off": ("oculiz setting wifi off", "oculiz setting wi-fi off", "oculiz setting wireless disable"),
+    "keep_awake": ("oculiz keep-awake 120", "oculiz keep_awake 5", "oculiz setting keep_awake 30"),
+    "lock_screen": ("oculiz power lock", "oculiz setting lock_screen now", "oculiz POWER Lock"),
+    "sleep": ("oculiz power sleep", "oculiz POWER sleep", "oculiz power SLEEP"),
+    "restart": ("oculiz power restart", "oculiz power reboot", "oculiz power Restart"),
+    "shut_down": ("oculiz power shutdown", "oculiz power shut-down", "oculiz power Shutdown"),
+    "sign_out": ("oculiz power signout", "oculiz power sign-out", "oculiz power logout"),
+    "default_browser": ('oculiz default-browser "Google Chrome"', "oculiz default_browser Safari",
+                        "oculiz default-browser Firefox"),
+}
+CASES += [(d, line, v, None) for v, lines in P6.items() for line in lines for d in ("b", "p")]
 
 
 @pytest.mark.parametrize("dialect,line,want,check", CASES, ids=[f"{d}:{l[:50]}" for d, l, _, _ in CASES])

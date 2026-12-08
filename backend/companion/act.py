@@ -121,6 +121,8 @@ def tier_of(action: Action, scope=None) -> str:
         raise ValueError(f"not an action: {action.kind}")
     if action.kind in ("click", "set_value"):
         return gate.control_tier(action.kind, action.control, action.label, scope)
+    if action.kind == "setting" and action.args.get("name") == "wifi" and action.args.get("value") == "off":
+        return IRREVERSIBLE  # P6: it cuts the connection Oculiz itself uses, so it always asks
     if action.kind == "write_text":
         from .platform import files as files_mod
 
@@ -637,6 +639,9 @@ async def _terminal(turn, action: Action, tier: str) -> Result:
     from .terminal import run as run_mod
 
     step, rc = action.args["_step"], action.args["_rc"]
+    if step.op == "power" and not await _countdown(turn, step.args["action"]):
+        turn.tr.step(action.kind, {}, "cancelled:countdown", tier=tier)
+        return Result("cancelled", {"code": "stopped", "message": "Cancelled, so nothing happened."})
     card = _progress(turn, step, rc) if step.op in run_mod.LONG_OPS else ""
     try:
         out = await asyncio.to_thread(run_mod.do, step, rc)
@@ -658,6 +663,28 @@ async def _terminal(turn, action: Action, tier: str) -> Result:
             turn.files_journal = journal
         journal.append(out)
     return Result("ok", {"data": out})
+
+
+COUNTDOWN_S = 10
+COUNTDOWN_TICK_S = 1.0
+_COUNTING = {"sleep": "Going to sleep", "restart": "Restarting", "shut_down": "Shutting down",
+             "sign_out": "Signing out"}
+
+
+async def _countdown(turn, action: str) -> bool:
+    """P6: ten seconds, with Cancel, between the card's Confirm and a power action. True only if they ran out.
+    It lives in this turn alone: a restart of the backend or a closed overlay ends it, and nothing happens."""
+    pid = uuid.uuid4().hex[:8]
+    try:
+        for left in range(COUNTDOWN_S, 0, -1):
+            if turn.cancel.is_set():
+                return False
+            turn.emit({"type": "progress", "id": pid, "stop_label": "Cancel", "n": 1, "of": 1, "step": "",
+                       "title": f"{_COUNTING[action]} in {left} second{'' if left == 1 else 's'}"})
+            await asyncio.sleep(COUNTDOWN_TICK_S)
+        return not turn.cancel.is_set()
+    finally:
+        turn.emit({"type": "progress_end", "id": pid})
 
 
 def _progress(turn, step, rc) -> str:
@@ -691,7 +718,7 @@ async def _setting(turn, action: Action, tier: str) -> Result:
         return Result("failed", {"code": e.code, "message": e.message})
     s = turn.tr.step("setting", {}, "unchanged" if out["unchanged"] else "ok", tier=tier)
     s["setting"] = name
-    if not out["unchanged"]:
+    if not out["unchanged"] and name != "lock_screen":  # nothing can unlock it
         label = recipes.RECIPES[name].label
         _keep_undo(turn, "setting", {"name": name, "value": out["old"]}, label, action)
     return Result("ok", {"data": out})

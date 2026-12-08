@@ -15,6 +15,7 @@ from __future__ import annotations
 import ntpath
 import os
 import posixpath
+import re
 from dataclasses import dataclass, field
 
 from .. import files_translate as T
@@ -341,7 +342,38 @@ def _x_unzip(c, rc, o):
 
 
 def _x_setting(c, rc, o):
+    from ..platform import recipes
+
+    dropped = recipes.DROPPED.get(recipes.recipe_name(c.args["name"]))
+    if dropped:  # P6: Do Not Disturb, the firewall, users: said, never asked about or run
+        o.code, o.error = "refused", dropped
+        return
     _step(o, "setting", CHANGE, name=c.args["name"], value=c.args.get("value", ""))
+
+
+def _x_recipe(tier: int):
+    def f(c, rc, o):
+        _step(o, "setting", tier, name=c.args["name"], value=c.args["value"])
+    return f
+
+
+def _x_power(action: str):
+    def f(c, rc, o):
+        # The words, not the model, say when: a delayed action is never turned into an immediate one.
+        if _DELAY.search(rc.said):
+            o.code, o.error = "refused", "I can't schedule that yet: ask me when you want it done."
+            return
+        _step(o, "power", ASK_FIRST, action=action)
+    return f
+
+
+_DELAY = re.compile(r"\b(?:in|after)\s+(?:\d+|a|an|one|two|five|ten|half)\b.{0,12}?\b(?:sec|min|hour|hr|ghant)|"
+                    r"\b(?:at\s+\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?(?:\s|$)|tonight|tomorrow|later|when\s+)|"
+                    r"\b(?:minute|ghante?)\s+(?:baad|mein)\b", re.I)
+
+
+def _x_default_browser(c, rc, o):
+    _step(o, "default_browser", ASK_FIRST, app=c.args["app"])
 
 
 def _x_empty_oculiz_trash(c, rc, o):
@@ -441,6 +473,9 @@ _EXPAND = {
     "open_risky": _x_open, "reveal": _x_reveal, "open_url": _x_open_url, "make_folder": _x_make_folder,
     "touch": _x_touch, "move": _x_move_copy, "copy": _x_move_copy, "rename": _x_rename, "trash": _x_trash,
     "dev_junk": _x_trash, "zip": _x_zip, "unzip": _x_unzip, "setting": _x_setting,
+    "device_setting": _x_recipe(CHANGE), "wifi_off": _x_recipe(ASK_FIRST), "keep_awake": _x_recipe(CHANGE),
+    "lock_screen": _x_recipe(CHANGE), "sleep": _x_power("sleep"), "restart": _x_power("restart"),
+    "shut_down": _x_power("shut_down"), "sign_out": _x_power("sign_out"), "default_browser": _x_default_browser,
     "empty_oculiz_trash": _x_empty_oculiz_trash, "memory": _x_read_only("memory"),
     "processes": _x_read_only("processes"), "system_info": _x_read_only("system_info"),
     "battery": _x_read_only("battery"), "disk_free": _x_read_only("disk_free"),
@@ -554,6 +589,12 @@ def do(step: Step, rc: RunCtx):
         return apps.startup_remove(a["name"], t, rc.os_name)
     if step.op == "default_app":
         return apps.default_app(a["ext"], a["app"], rc.os_name)
+    if step.op == "power":
+        from ..platform import power
+
+        return power.act(a["action"], rc.os_name)
+    if step.op == "default_browser":
+        return apps.default_browser(a["app"], rc.os_name)
     if step.op == "download":
         return apps.download(a["url"], a["dest"], a.get("name", ""), t, cancel=rc.cancel, progress=rc.progress)
     if step.op == "cache_trash":

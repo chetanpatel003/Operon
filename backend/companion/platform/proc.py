@@ -48,6 +48,16 @@ def run(argv: list[str], timeout: float = 10) -> subprocess.CompletedProcess:
         raise FilesError("failed", f"I couldn't run {_name(argv)}.") from e
 
 
+def start(argv: list[str]) -> subprocess.Popen:
+    """A program that keeps running until it ends by itself or the caller ends it (keep awake)."""
+    try:
+        return subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except FileNotFoundError as e:
+        raise FilesError("missing", f"This computer doesn't have {_name(argv)}.") from e
+    except OSError as e:
+        raise FilesError("failed", f"I couldn't run {_name(argv)}.") from e
+
+
 def _signal(p, sig) -> None:
     if not getattr(p, "pid", 0):  # never signal group 0: that's Oculiz itself
         return

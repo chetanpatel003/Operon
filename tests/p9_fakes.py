@@ -9,11 +9,25 @@ import subprocess
 from backend.companion.platform import proc
 
 
+class Handle:
+    """A started program that is still running."""
+
+    def __init__(self) -> None:
+        self.ended = False
+
+    def poll(self):
+        return 0 if self.ended else None
+
+    def terminate(self):
+        self.ended = True
+
+
 class Computer:
     def __init__(self) -> None:
         self.ran: list[list[str]] = []
         self.out: dict[str, str] = {}
         self.codes: dict[str, int] = {}
+        self.handles: list[Handle] = []
         self.on_stream = None  # (argv, cancel, on_line) -> CompletedProcess, for a program that takes time
 
     def _keys(self, argv):
@@ -39,8 +53,13 @@ class Computer:
                 on_line(line)
         return r
 
+    def start(self, argv):
+        self.ran.append([str(a) for a in argv])
+        self.handles.append(Handle())
+        return self.handles[-1]
+
     def install(self, mp) -> "Computer":
-        real_popen, real_run, real_stream = subprocess.Popen, proc.run, proc.stream
+        real_popen, real_run, real_stream, real_start = subprocess.Popen, proc.run, proc.stream, proc.start
 
         def run(argv, timeout=10):
             if subprocess.Popen is not real_popen:  # the never-run guard checks and starts nothing
@@ -52,6 +71,12 @@ class Computer:
                 return real_stream(argv, timeout=timeout, cancel=cancel, on_line=on_line)
             return self.stream(argv, timeout=timeout, cancel=cancel, on_line=on_line)
 
+        def start(argv):
+            if subprocess.Popen is not real_popen:
+                return real_start(argv)
+            return self.start(argv)
+
+        mp.setattr(proc, "start", start)
         mp.setattr(proc, "run", run)
         mp.setattr(proc, "stream", stream)
         return self

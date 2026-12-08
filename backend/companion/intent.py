@@ -328,6 +328,10 @@ _FILES_NOT = re.compile(r"\b(?:button|tab|tabs|menu|link|page|website|site|email
                         re.I)
 
 
+_GUIDE_WORDS = re.compile(r"\bhow\s+(?:do|can|could|would|should|to)\b|\bwalk\s+me\b|\bshow\s+me\s+how\b|"
+                          r"\bteach\s+me\b", re.I)
+
+
 # Phase 7.2 (f): a settings request the Files profile does with a recipe
 # ("turn on dark mode", "set the volume to 30", "change my wallpaper to …").
 # "How do I…" and "walk me through…" stay with Guide (_FILES_NOT).
@@ -343,10 +347,15 @@ _SETTING_ACT = re.compile(r"\b" + _SETTING_VERB + r"\b|\b(?:on|off|up|down)\b|\d
 
 def settings_named(text: str) -> list[str]:
     """The recipes a request names and asks to change ("dark mode on": dark_mode)."""
+    from .terminal import rules9
+
     t = text or ""
-    if not _SETTING_ACT.search(t) or _FILES_NOT.search(t):
+    if _GUIDE_WORDS.search(t):
         return []
-    return [name for name, rx in _SETTINGS.items() if rx.search(t)]
+    device = rules9.settings_named(t)  # phase 9, P6: brightness, Bluetooth, keep awake …
+    if not _SETTING_ACT.search(t) or _FILES_NOT.search(t):
+        return device
+    return [name for name, rx in _SETTINGS.items() if rx.search(t)] + device
 
 
 def files_request(text: str) -> bool:

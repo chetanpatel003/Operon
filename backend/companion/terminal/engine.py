@@ -172,7 +172,8 @@ async def run(profile, turn, host, replies=None) -> None:
             return
         folder = str(folders.normalise(folder))
         turn.files_folder = folder
-    st = TurnState(RunCtx(task_id, home, _os(turn), cwd=folder if folder and folder != "front" else home))
+    st = TurnState(RunCtx(task_id, home, _os(turn), cwd=folder if folder and folder != "front" else home,
+                          said=turn.user_text))
     st.calls_before = turn.tinfo.get("calls", 0)
     from .rules import Rules
 
@@ -451,9 +452,11 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
 async def _sizes(turn, o: Outcome) -> None:
     """P7: the size on the download card, when the server says it. Only an address the user typed themselves is
     asked about before the card: nothing a model or a file made up is fetched."""
-    from ..platform import apps
+    from ..platform import apps, power
 
     for s in o.steps:
+        if s.op == "power":  # P6: the card names the apps that are open
+            s.args["apps"] = await asyncio.to_thread(power.open_apps, o.cmd.args.get("os") or _os(turn))
         if s.op == "download" and s.args.get("url", "") in turn.user_text:
             s.args["bytes"] = await asyncio.to_thread(apps.head_size, s.args["url"])
 

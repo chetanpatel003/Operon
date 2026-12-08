@@ -259,6 +259,17 @@ def setting_summary(args: dict) -> str:
         return f"Set the volume to {value}%"
     if name == "wallpaper":
         return f"Set the wallpaper to {quoted(_base(value), 50)}"
+    if name == "wifi" and value == "off":
+        return "Turn Wi-Fi off? You'll be offline."
+    if name == "brightness":
+        return "Make the screen " + ("brighter" if value == "up" else "dimmer" if value == "down" else f"{value}% bright")
+    if name in ("wifi", "bluetooth", "night_shift"):
+        label = {"wifi": "Wi-Fi", "bluetooth": "Bluetooth", "night_shift": "Night Shift"}[name]
+        return f"Turn {label} {value}"
+    if name == "keep_awake":
+        return f"Keep the computer awake for {value} minutes" if value != "0" else "Let the computer sleep again"
+    if name == "lock_screen":
+        return "Lock the screen"
     return f"Change {name}"
 
 

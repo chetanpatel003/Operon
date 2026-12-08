@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import re
 
+from . import rules9
+
 _I = re.I
 _LEAD = (r"^\W*(?:(?:hey|hi|ok(?:ay)?|so|now|please|oculiz|yo|and|also|then)\W+)*"
          r"(?:(?:can|could|would|will) you\s+|i (?:want|need) (?:you )?to\s+|let'?s\s+|go\s+(?:and\s+)?)?"
@@ -110,6 +112,8 @@ def kind(text: str, files_recent: bool = False) -> str:
     t = (text or "").strip()
     if not t or _GUIDE.search(t):
         return ""
+    if rules9.matches(t):
+        return "do"  # phase 9: "lock my screen", "turn off bluetooth" (before the screen-words guard)
     if typed_command(t):
         return "do"  # "sudo rm -rf /", "curl … | sh", "upload x to example.com", "turn on installs in settings"
     if re.match(_LEAD + r"(?:open|go\s+to|visit|play|search|find|show(?:\s+me)?|look\s+up|pull\s+up|download|"

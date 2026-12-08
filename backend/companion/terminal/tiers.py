@@ -952,6 +952,30 @@ PS_72 = {"get-childitem", "gci", "dir", "ls", "new-item", "ni", "mkdir", "md", "
          "ren", "rni", "set-location", "cd", "sl", "chdir"}
 
 
+def _recipe_value(name: str, value: str) -> str:
+    from ..platform import recipes
+
+    try:
+        return recipes.normalise(name, value)
+    except recipes.RecipeError as e:
+        raise Unsupported(e.message) from e
+
+
+def _setting(a: dict) -> Command:
+    """P6's device settings are their own verbs (their own switch); dark mode, volume and wallpaper stay P1's."""
+    from ..platform import recipes
+
+    name = recipes.recipe_name(a.get("name", ""))
+    if name == "keep_awake":
+        return C("keep_awake", name=name, value=_recipe_value(name, a.get("value", "")))
+    if name == "lock_screen":
+        return C("lock_screen", name=name, value="locked")
+    if name in recipes.DEVICE:
+        value = _recipe_value(name, a.get("value", ""))
+        return C("wifi_off" if (name, value) == ("wifi", "off") else "device_setting", name=name, value=value)
+    return C("setting", **a)
+
+
 # -- oculiz pseudo-commands (the same in both dialects) --------------------------------------------------------------
 def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
     if len(ws) < 2:
@@ -963,7 +987,24 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
     if sub == "setting" or sub in ("empty-trash", "empty_trash"):
         ops = T._setting(ws)
         kind, a = ops[0]
-        return C("empty_oculiz_trash") if kind == "empty_trash" else C("setting", **a)
+        return C("empty_oculiz_trash") if kind == "empty_trash" else _setting(a)
+    if sub in ("keep-awake", "keep_awake"):
+        if len(rest) != 1:
+            raise Unsupported("oculiz keep-awake MINUTES")
+        return C("keep_awake", name="keep_awake", value=_recipe_value("keep_awake", rest[0].text))
+    if sub == "power":
+        what = rest[0].text.lower() if rest else ""
+        if what == "lock" and len(rest) == 1:
+            return C("lock_screen", name="lock_screen", value="locked")
+        verbs = {"sleep": "sleep", "restart": "restart", "reboot": "restart", "shutdown": "shut_down",
+                 "shut-down": "shut_down", "signout": "sign_out", "sign-out": "sign_out", "logout": "sign_out"}
+        if what not in verbs or len(rest) != 1:
+            raise Unsupported("oculiz power lock|sleep|restart|shutdown|signout (now: it can't be scheduled)")
+        return C(verbs[what])
+    if sub in ("default-browser", "default_browser"):
+        if len(rest) != 1:
+            raise Unsupported('oculiz default-browser "APP"')
+        return C("default_browser", app=rest[0].text)
     if sub == "pdf":
         if not rest:
             raise Unsupported("oculiz pdf merge|split")
