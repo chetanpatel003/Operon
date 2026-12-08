@@ -1,6 +1,6 @@
 """The router's model fallback (F31): when no word rule can place a request,
-one light-model call returns one label: query, look, guide, new_task or
-aside. At most 64 output tokens and 2 seconds; on a timeout, an error or
+one light-model call returns one label: query, look, guide, files (phase 8,
+F79), new_task or aside. At most 64 output tokens and 2 seconds; on a timeout, an error or
 an answer that isn't a label, the router keeps today's default.
 
 It is not the turn's model call, and nothing about it touches one: it
@@ -18,7 +18,7 @@ import os
 import re
 import time
 
-LABELS = ("query", "look", "guide", "new_task", "aside")
+LABELS = ("query", "look", "guide", "files", "new_task", "aside")
 MAX_TOKENS = 64
 TIMEOUT_S = 2.0
 
@@ -28,6 +28,8 @@ SYSTEM = (
     "query - a question it can answer without looking at the screen\n"
     "look - about something on the user's screen: look and explain\n"
     "guide - the user wants step-by-step help doing something on their computer\n"
+    "files - the user wants it done for them on their computer: open, find, move, rename, zip or delete files "
+    "and folders, open a web page, launch, quit or install an app, free up space, check battery, memory or disk\n"
     "new_task - during a walkthrough: a different task from the walkthrough\n"
     "aside - during a walkthrough: about the current step or what is on the screen"
 )

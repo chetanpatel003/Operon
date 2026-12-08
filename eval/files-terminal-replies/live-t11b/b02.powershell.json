@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Downloads | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | ForEach-Object { $_.FullName } | Invoke-Item\ndone\n```",
+  "```powershell\nGet-ChildItem ~/Downloads | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | ForEach-Object { Invoke-Item $_.FullName }\ndone\n```"
+ ]
+}

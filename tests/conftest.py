@@ -10,18 +10,78 @@ from pathlib import Path
 
 import pytest
 
+# -- The home guard (tests/home_guard.py): on before anything else is imported ------------------------
+# HOME/USERPROFILE are a temp folder; reading or listing anything under the real home (except this repo,
+# the Python install and the temp folder), opening a URL, starting `open`/`say`/`security`/brew/winget,
+# the real keychain and sound output all stop with HomeGuardError, and the test fails.
+sys.path.insert(0, os.path.dirname(__file__))
+import home_guard  # noqa: E402
+
+home_guard.install()
+os.environ["HF_HUB_OFFLINE"] = "1"  # no model download from a test (the app's startup warms speech-to-text)
+
+
+@pytest.fixture(autouse=True)
+def _home_guard():
+    import keyring
+
+    from backend import keychain_vault
+
+    keyring.set_keyring(keychain_vault.MemoryKeyring())  # each test starts with an empty, in-memory keychain
+    home_guard.take()
+    yield
+    blocked = home_guard.take()
+    if blocked:
+        pytest.fail("the home guard stopped this test from touching the real computer:\n  " + "\n  ".join(blocked[:10]),
+                    pytrace=False)
+
+
 # -- Data: nothing a test does reaches the real data folder --------------------------
 # Every test gets its own empty data folder (OCULIZ_DATA_DIR, read by paths.data_dir()
 # each time it is used). Anything resolved while modules are imported lands in one
 # temporary folder for the whole run. A test that sets its own (isolate_data_dir,
 # monkeypatch.setenv) still wins.
 REAL_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-os.environ["OCULIZ_DATA_DIR"] = tempfile.mkdtemp(prefix="oculiz-test-data-")
+import run_tmp  # noqa: E402  F88: in this run's folder, deleted at exit; a crashed run's, at the next start
+
+os.environ["OCULIZ_DATA_DIR"] = run_tmp.mkdtemp("oculiz-test-data-")
 
 
 @pytest.fixture(autouse=True)
 def _temporary_data_dir(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("OCULIZ_DATA_DIR", str(tmp_path_factory.mktemp("data")))
+
+
+@pytest.fixture(autouse=True)
+def _no_speech_model(monkeypatch):
+    """The app's startup (TestClient as a context manager) warms speech-to-text, which loaded the Whisper
+    model from the real ~/.cache/huggingface before the home guard (or downloaded it). Tests get a stub."""
+    from backend.voice import stt
+
+    class _Stub:
+        def transcribe(self, *_a, **_k):
+            return iter(()), None
+
+    monkeypatch.setattr(stt, "_get_model", lambda: _Stub())
+
+
+@pytest.fixture(autouse=True)
+def _silent_tts(monkeypatch, request):
+    """No test starts the real speaking thread (`say` on macOS, SAPI on Windows), and nothing a test queued
+    is left for a later test's thread to say: before the home guard, a line queued by
+    test_mute_test_switch.py was spoken aloud when a later test started the app. Audible tests keep the
+    real worker when OCULIZ_AUDIBLE_TESTS=1."""
+    from backend.voice import tts
+
+    if not ("audible" in request.keywords and os.environ.get("OCULIZ_AUDIBLE_TESTS") == "1"):
+        monkeypatch.setattr(tts, "_ensure_worker", lambda: None)
+    yield
+    while True:
+        try:
+            tts._queue.get_nowait()
+            tts._queue.task_done()
+        except Exception:  # noqa: BLE001 - queue.Empty
+            break
 
 
 @pytest.fixture(autouse=True)
@@ -43,6 +103,60 @@ def _fake_settings_recipes():
     prev = recipes.install(recipes.FakeRunner())
     yield
     recipes.install(prev)
+
+
+@pytest.fixture(autouse=True)
+def _temporary_home(monkeypatch, tmp_path_factory):
+    """Phase 8: Files never reads the real home folder (Desktop, Documents, Downloads) in a test: its ~ is a
+    temp folder. (HOME itself stays: the keychain lives under it.)"""
+    from backend.companion import terminal
+
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setattr(terminal, "HOME", str(home))
+    # Windows: the Startup folder and Temp (caches) come from these; never the real ones in a test.
+    monkeypatch.setenv("APPDATA", str(home / "AppData" / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
+
+
+OPENED: list[list[str]] = []  # what a test would have opened (never really opened)
+
+
+@pytest.fixture(autouse=True)
+def _never_open_for_real(monkeypatch):
+    """Phase 8: no test ever opens a file, folder, app or web page on this computer. The opener
+    (platform/opener.py) records instead; under the never-run guard (tests/terminal_guard.py), which
+    starts nothing and records too, the guard sees the call."""
+    import subprocess
+
+    from backend.companion.platform import opener
+
+    real_popen, real_run = subprocess.Popen, opener._run
+    OPENED.clear()
+
+    def run(argv, check=True):
+        if subprocess.Popen is not real_popen:
+            return real_run(argv, check)  # a guard replaced Popen: it records and starts nothing
+        OPENED.append([str(a) for a in argv])
+
+    monkeypatch.setattr(opener, "_run", run)
+
+    # Phase 8, P3: no test starts brew or winget, quits a real app, or changes this Mac's default apps.
+    from backend.companion.platform import apps
+
+    def apps_run(argv, timeout=0):
+        if subprocess.Popen is not real_popen:
+            return real_apps_run(argv, timeout)
+        OPENED.append([str(a) for a in argv])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    real_apps_run = apps._run
+    monkeypatch.setattr(apps, "_run", apps_run)
+    monkeypatch.setattr(apps, "_terminate", lambda proc, force: OPENED.append(["terminate", str(proc), str(force)]))
+    monkeypatch.setattr(apps, "_mac_running", lambda app: [])
+    monkeypatch.setattr(apps, "_ls_ids", lambda ext, path: ("public.test." + ext, "com.test.app"))
+    monkeypatch.setattr(apps, "_ls_get", lambda uti: "com.test.old")
+    monkeypatch.setattr(apps, "_ls_set", lambda uti, bid: OPENED.append(["ls_set", uti, bid]) or True)
+    monkeypatch.setattr(os, "startfile", lambda p, *a: OPENED.append(["startfile", str(p)]), raising=False)
 
 
 @pytest.fixture(autouse=True)

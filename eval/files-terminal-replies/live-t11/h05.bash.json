@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\nbrew install --cask vlc\n```\nnote(\"VLC has been installed.\")\ndone"
+ ]
+}

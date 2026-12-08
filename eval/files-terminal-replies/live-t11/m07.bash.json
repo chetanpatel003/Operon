@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```bash\nfind . -name \"backup.sh\"\n```",
+  "```bash\nfind ~ -name \"backup.sh\"\n```",
+  "I can't run scripts or developer tools.\n\ndone"
+ ]
+}

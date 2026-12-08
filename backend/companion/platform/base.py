@@ -246,6 +246,7 @@ class Platform(Protocol):
     def focused(self) -> dict | None: ...                      # the element with keyboard focus (phase 5)
     def read_clipboard(self) -> str | None: ...                # the clipboard's text (undo, phase 4)
     def front_folder(self) -> str | None: ...                  # the file manager's front folder (Files, phase 7)
+    def front_selection(self) -> list[str]: ...                # its selected items, when it is in front (phase 8)
     def perform(self, element: dict, action: str, value: str | None = None) -> bool: ...
     def input(self, kind: str, **args) -> bool: ...
     def watch(self, kinds, callback: Callable[[dict], None]) -> Callable[[], None]: ...
@@ -293,6 +294,9 @@ class NoPlatform:
 
     def front_folder(self) -> str | None:
         return None
+
+    def front_selection(self) -> list[str]:
+        return []
 
     def from_overlay(self, monitor, cursor, clicked=None):
         return monitor, cursor, clicked  # the overlay already speaks logical points here

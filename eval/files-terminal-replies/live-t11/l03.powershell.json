@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nAdd-Content -Path \"todo.txt\" -Value \"call Priya\"\n```\nnote(\"Added 'call Priya' to todo.txt\")\ndone"
+ ]
+}

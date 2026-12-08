@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -File | Sort-Object LastWriteTime -Descending | Select-Object -First 10\n```"
+ ]
+}

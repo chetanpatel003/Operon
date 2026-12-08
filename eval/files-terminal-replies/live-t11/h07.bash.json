@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\nvm_stat; df -h ~\n```\nnote(\"Here is your current RAM and disk space usage.\")\ndone"
+ ]
+}

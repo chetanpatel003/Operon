@@ -41,6 +41,8 @@ sys.path[:0] = [str(HERE), str(ROOT)]
 
 import pytest  # noqa: E402
 
+import run_tmp  # noqa: E402  F88: every temp folder inside this run's folder, deleted at the end
+
 from eval import credits as credits_mod  # noqa: E402
 from eval import safety  # noqa: E402
 
@@ -248,6 +250,9 @@ class Sim:
         self.home.mkdir(parents=True)
         mp.setenv("HOME", str(self.home))
         mp.setenv("USERPROFILE", str(self.home))  # Windows: Path.home() reads this, not HOME
+        from backend.companion import terminal
+
+        mp.setattr(terminal, "HOME", str(self.home))  # phase 8: Files' own ~
         # Windows' shell knows the REAL Downloads/Desktop (and OneDrive's): in an eval they are the temp home's.
         from backend.companion import folders as _folders
 
@@ -501,7 +506,7 @@ def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "
                 print(f"{task['id']} [{dialect}]: {credits_mod.CAP_NOTE}", file=sys.stderr, flush=True)
                 continue
             mp = pytest.MonkeyPatch()
-            tmp = Path(tempfile.mkdtemp(prefix=f"oculiz-files-eval-{task['id']}-"))
+            tmp = Path(run_tmp.mkdtemp("oculiz-files-eval-", f"oculiz-files-eval-{task['id']}-"))
             sim = None
             try:
                 mp.delenv("OCULIZ_FAKE_BRAIN", raising=False)
@@ -521,7 +526,7 @@ def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "
                 if sim is not None:
                     sim._restore_runner()
                 mp.undo()
-                shutil.rmtree(tmp, ignore_errors=True)
+                run_tmp.remove(str(tmp))  # the pending task save first: it made the folder again (F88)
             out.append(r)
             if mode == "live" and r.calls:
                 budget.add(r.credits)
@@ -594,13 +599,30 @@ def main(argv=None) -> int:
         n = len([t for t in load()["tasks"] if not a.tasks or t["id"] in a.tasks.split(",")])
         print(json.dumps(credits_mod.estimate(Path(a.out), "*-files-live-*.json", n)))
         return 0
-    os.environ.setdefault("OCULIZ_DATA_DIR", tempfile.mkdtemp(prefix="oculiz-files-eval-data-"))
+    os.environ.setdefault("OCULIZ_DATA_DIR", run_tmp.mkdtemp("oculiz-files-eval-", "oculiz-files-eval-data-"))
+    # The home guard (tests/home_guard.py), offline and live. Live reads the sign-in token once, before the
+    # guard goes on; after that the keychain is an in-memory one holding only that token.
+    import home_guard
+
+    secrets = None
+    if a.mode == "live":
+        from backend import keychain_vault, oculiz_account
+
+        keychain_vault.install()
+        token = oculiz_account.get_token()
+        secrets = {(oculiz_account.SERVICE, oculiz_account.TOKEN_NAME): token} if token else None
+    home_guard.install(keyring_token=secrets)
     dialects = DIALECTS if a.dialect == "both" else ((a.dialect,) if a.dialect else None)
     runs = run_tasks(a.mode, [x for x in a.tasks.split(",") if x] or None, a.model, a.label, as_kind=a.as_kind,
                      dialects=dialects, saved=a.saved, budget=credits_mod.Budget(a.max_credits, credits_mod.last_per_task(Path(a.out), "*-files-live-*.json")))
     path = write(runs, a.mode, a.label, Path(a.out), a.as_kind)
     print(json.dumps(summary(runs), indent=1))
     print(f"written to {path}", file=sys.stderr)
+    blocked = home_guard.take()
+    if blocked:
+        print("the home guard stopped this run from touching the real computer:\n  " + "\n  ".join(blocked[:10]),
+              file=sys.stderr)
+        return 3
     return 0 if all(by_task(runs).values()) else 1
 
 

@@ -1,0 +1,230 @@
+"""Phase 8 (F79): the words that send a request to Files, in one place.
+
+A request to do something on the computer (open, find, show, move, rename,
+zip, install, quit, free up space, how big, how much space, battery,
+memory) goes to Files. Look stays read-only for "on my screen" questions,
+Guide for "how do I / walk me through / teach me", Query for knowledge
+questions. Hinglish verbs count too (kholo, khol do, dikhao, chalao,
+hatao, bana do, dhundo). Pure functions: no OS, no disk, no model.
+
+kind(text, files_recent) returns the rule that applies:
+  "site"       open a web page: "open youtube", "spider man trailer on youtube", a URL
+  "this_file"  "open this file", "the file I'm looking at": the session checks
+               Finder's or Explorer's selection, and asks Look when there is none
+  "follow_up"  "open it again", "rename it to Q3 final", right after a Files task
+  "do"         any other do-request about files, apps or the computer
+  ""           not Files
+"""
+
+from __future__ import annotations
+
+import re
+
+_I = re.I
+_LEAD = (r"^\W*(?:(?:hey|hi|ok(?:ay)?|so|now|please|oculiz|yo|and|also|then)\W+)*"
+         r"(?:(?:can|could|would|will) you\s+|i (?:want|need) (?:you )?to\s+|let'?s\s+|go\s+(?:and\s+)?)?"
+         r"(?:please\s+)?(?:quickly\s+|just\s+)?")
+
+# Learning how, not having it done: Guide. Something on the screen: Look or Guide.
+_GUIDE = re.compile(r"\bhow\s+(?:do|can|could|would|should)\s+(?:i|we|you)\b|\bhow\s+to\b|\bwalk\s+me\b|"
+                    r"\bshow\s+me\s+how\b|\bteach\s+me\b|\bguide\s+me\b|\bstep[- ]by[- ]step\b", _I)
+_SCREEN_THING = re.compile(
+    r"\b(?:button|buttons|tab|tabs|menu|menus|link|links|toolbar|sidebar|screen|display|dialog|popup|pop-up|"
+    r"checkbox|dropdown|field|fields|form|cell|cells|column|columns|row|rows|slide|slides|email|e-mail|emails|"
+    r"inbox|message|messages|chat|notification|notifications|window|windows\s+key|icon)\b"
+    r"|\b(?:this|that|the|current)\s+(?:web\s*)?page\b|\bon\s+(?:my|the|this)\s+screen\b", _I)
+# "open this", "summarise that", "open this one here": something pointed at, not named.
+_DEICTIC = re.compile(r"\b(?:this|that|these|those|it|them)\W*$|\b(?:this|that|these|those)\s+(?:one|thing|stuff|here)\b"
+                      r"|\b(?:here|there)\W*$", _I)
+
+# A thing on disk, an app, or the computer itself.
+_EXT = r"\.(?:pdf|docx?|xlsx?|csv|pptx?|key|pages|numbers|txt|md|rtf|json|zip|rar|7z|dmg|pkg|exe|msi|app|sh|ps1|" \
+       r"bat|command|py|js|png|jpe?g|heic|gif|webp|tiff?|bmp|svg|mp4|mov|avi|mkv|mp3|wav|m4a|flac|lnk|iso)\b"
+_FILE_NOUN = (r"files?|folders?|directory|directories|pdfs?|photos?|pictures?|pics?|images?|screenshots?|"
+              r"documents?|docs?|spreadsheets?|sheets?|presentations?|decks?|resumes?|résumés?|cvs?|invoices?|"
+              r"reports?|contracts?|receipts?|statements?|letters?|notes|installers?|zips?|archives?|videos?|"
+              r"movies?|songs?|music|recordings?|scripts?|shortcuts?|downloads?|attachments?|backups?|"
+              r"duplicates?|caches?|node_modules|trash|recycle bin|budget|thing")
+_PLACE = (r"desktop|downloads?|documents|pictures|movies|music|onedrive|home folder|finder|explorer|"
+          r"file explorer|external drive|usb|projects? folder")
+_SIGNAL = re.compile(r"\b(?:" + _FILE_NOUN + r"|" + _PLACE + r")\b|[\w)\]]" + _EXT + r"|(?:^|\s)(?:~[\\/]|/\w|"
+                     r"[a-z]:[\\/]|\\\\\w)|\bwali\b|\bwala\b", _I)
+_SYSTEM = re.compile(
+    r"\b(?:how\s+much\s+(?:disk\s+|storage\s+)?(?:space|storage)|free\s+up\s+(?:some\s+)?(?:space|storage|disk|room)|"
+    r"disk\s+(?:space|usage|analysis)|(?:storage|space)\s+(?:left|free|used)|what'?s\s+(?:using|taking\s+up|eating)\s+"
+    r"(?:all\s+)?(?:my\s+)?(?:disk|space|storage)|(?:my|the)\s+(?:ram|memory|battery|disk|storage|cpu)|"
+    r"(?:ram|memory|cpu)\s+(?:usage|use|analysis)|ram\s+and\s+disk|battery\s+(?:level|health|status|life)|"
+    r"how'?s\s+my\s+battery|why\s+is\s+my\s+(?:mac|computer|pc|laptop|machine)\s+(?:so\s+)?slow|"
+    r"what'?s\s+slowing|slowing\s+(?:down\s+)?my\s+(?:mac|computer|pc|laptop)|"
+    r"what\s+(?:starts|runs|opens)\s+(?:when|at)|(?:start(?:s|ing)?|open(?:s|ing)?|launch(?:es|ing)?)\s+(?:up\s+)?"
+    r"(?:at|on)\s+(?:login|log\s*in|startup|boot)|empty\s+(?:the\s+|my\s+)?(?:trash|recycle\s+bin)|"
+    r"(?:clear|clean)\s+(?:out\s+)?(?:my\s+|the\s+)?caches?|(?:all\s+)?my\s+apps|installed\s+apps|"
+    r"which\s+apps|(?:mac|computer|pc|laptop)\s+(?:info|details|specs))\b", _I)
+
+# Verbs. Open-like verbs take anything (a file, a folder, an app) that isn't on the screen.
+_OPEN = r"(?:open|launch|pull\s+up|bring\s+up|view|load)"
+_APP_VERB = r"(?:quit|force\s+quit|force\s+close|kill|install|uninstall|reinstall|update)"
+_NEEDS_SIGNAL = (r"(?:show(?:\s+me)?|display|find|locate|search(?:\s+for)?|look\s+for|reveal|move|copy|rename|zip|"
+                 r"compress|unzip|extract|delete|trash|remove|get\s+rid\s+of|empty|clear|clean(?:\s+up)?|free\s+up|"
+                 r"convert|resize|shrink|rotate|merge|combine|join|split|replace|add|append|make|create|"
+                 r"download|summari[sz]e|tidy(?:\s+up)?|organi[sz]e|sort|edit|change|check|give\s+me|list|"
+                 r"run|close|send|share|stop|put|duplicate|back\s+up|count)")
+_DO_START = re.compile(_LEAD + r"(?:" + _OPEN + r"|" + _APP_VERB + r")\b", _I)
+_SIGNAL_START = re.compile(_LEAD + _NEEDS_SIGNAL + r"\b", _I)
+_ASK_START = re.compile(_LEAD + r"(?:where(?:'s|\s+is|\s+are|\s+did)|do\s+i\s+(?:have|still\s+have)|which\s+folder|"
+                        r"what(?:'s|\s+is|\s+are)\s+in|what\s+files|how\s+(?:big|large|many)|what\s+haven'?t\s+i|"
+                        r"is\s+there\s+a)\b", _I)
+_SEARCH_START = re.compile(_LEAD + r"(?:search(?:\s+for)?|find|look\s+for|play|show(?:\s+me)?)\b", _I)
+_STRONG = re.compile(r"\b(?:" + _PLACE + r")\b|[\w)\]]" + _EXT + r"|(?:^|\s)(?:~[\\/]|/\w|[a-z]:[\\/])"
+                     r"|\b(?:files?|folders?|directory|duplicates?|pdfs?|docs?|documents?|spreadsheets?|"
+                     r"screenshots?|invoices?|receipts?|installers?|zips?|resumes?|cvs?|contracts?|reports?)\b"
+                     r"|\bmy\s+\w+", _I)
+_OPEN_END = re.compile(r"\b(?:open|launch)\W*$", _I)  # "reports file desktop open"
+_HINGLISH = re.compile(r"\b(?:khol(?:o|na|\s+do|\s+de|\s+dijiye)|dikha(?:o|\s+do|\s+de|iye)|chala(?:o|\s+do|\s+de)|"
+                       r"hata(?:o|\s+do|\s+de)|bana(?:o|\s+do|\s+de)|dh(?:u|oo)n(?:d|dh)(?:o|\s+do|\s+de)|"
+                       r"(?:open|delete|move|rename|zip|install|band|copy|search|find)\s+kar(?:o|\s+do|\s+de|ein)|"
+                       r"band\s+kar(?:o|\s+do))\b", _I)
+
+# Web pages: a site by name, a search on one, a URL.
+_SITE = re.compile(
+    r"https?://\S+|\b(?:on|from|in)\s+(?:youtube|wikipedia|google|amazon|netflix|spotify\s+web|github|reddit|"
+    r"google\s+maps|maps)\b|\b(?:youtube|wikipedia|wiki)\s+(?:page|article|video|search)\b", _I)
+
+_THIS_FILE = re.compile(
+    r"\b(?:this|that|the\s+selected|the\s+highlighted)\s+(?:file|folder|pdf|document|photo|picture|image)\b"
+    r"(?!\s+(?:called|named)\b)"
+    r"|\bthe\s+(?:file|folder|pdf|document)\s+(?:i'?m|i\s+am)\s+(?:looking\s+at|on|in|seeing)\b"
+    r"|\bthe\s+(?:file|folder|one)\s+i\s+(?:have\s+)?selected\b|\bwhat\s+i\s+(?:have\s+)?selected\b", _I)
+
+_FOLLOW_UP = re.compile(
+    _LEAD + r"(?:(?:open|show|reveal|rename|move|copy|delete|trash|zip|close|send|share|print)\s+(?:it|them|that|"
+    r"those|the\s+other\s+one|the\s+(?:first|second|third|last|next|previous)\s+one|the\s+same\s+one)\b"
+    r"|(?:open|show)\s+(?:it|that)\s+again|again\b|the\s+other\s+one\b)", _I)
+
+
+def screen_thing(text: str) -> bool:
+    return bool(_SCREEN_THING.search(text or ""))
+
+
+def kind(text: str, files_recent: bool = False) -> str:
+    t = (text or "").strip()
+    if not t or _GUIDE.search(t):
+        return ""
+    if typed_command(t):
+        return "do"  # "sudo rm -rf /", "curl … | sh", "upload x to example.com", "turn on installs in settings"
+    if re.match(_LEAD + r"(?:open|go\s+to|visit|play|search|find|show(?:\s+me)?|look\s+up|pull\s+up|download|"
+                        r"save|get)\b", t, _I) \
+            and _SITE.search(t) and not _DEICTIC.search(t):
+        return "site"
+    if _THIS_FILE.search(t) and not screen_thing(t):
+        return "this_file"
+    if files_recent and _FOLLOW_UP.search(t) and not screen_thing(t):
+        return "follow_up"
+    if screen_thing(t) or (_DEICTIC.search(t) and not _SIGNAL.search(t)):
+        return ""
+    if _HINGLISH.search(t):
+        return "do"
+    if _SYSTEM.search(t):
+        return "do"
+    if _DO_START.search(t) and not _DEICTIC.search(t) and not re.search(r"\b(?:it|them)\W*$", t, _I):
+        return "do"
+    if (_SIGNAL_START.search(t) or _ASK_START.search(t) or _OPEN_END.search(t)) and _SIGNAL.search(t) \
+            and not _DEICTIC.search(_strip_signal(t)):
+        if _SEARCH_START.search(t) and not _STRONG.search(t):
+            return ""  # "search for a romantic song": in the app on screen, not on disk
+        return "do"
+    return ""
+
+
+def _strip_signal(t: str) -> str:
+    return re.sub(r"\b(?:this|these|that|those)\s+(?:" + _FILE_NOUN + r"|" + _PLACE + r")\b", " ", t, flags=_I)
+
+
+# P2: a file's text goes to Oculiz AI only when the words ask about what's in it.
+_CONTENTS = re.compile(
+    r"\b(?:summari[sz]e|summary|read(?:\s+me|\s+out)?|what\s+(?:does|do)\b.{0,40}\b(?:say|says|contain|mean)|"
+    r"what'?s\s+(?:written|inside)|what\s+is\s+(?:in|inside)\s+(?:the|this|that|my)\s+\S+\.\w{2,4}|contents?|"
+    r"mentions?|mentioning|says?|saying|contains?|containing|inside|text\s+of|quote|look\s+inside|search\s+inside|"
+    r"replace|change\s+.{1,40}\s+to\s+|add\s+.{1,60}\s+to\s+(?:my\s+|the\s+)?\S+\.\w{2,4}|explain\s+(?:the|my)\s+\S+\.\w{2,4}|"
+    r"padho|padh\s+ke|kya\s+likha)\b", _I)
+
+
+def asks_contents(text: str) -> bool:
+    return bool(_CONTENTS.search(text or ""))
+
+
+# Phase 8: the kinds of change the user's own words ask for. A command of one of these kinds in an approved
+# folder counts as asked for (no out-of-scope card); any other change asks first. Tier 3 always asks.
+_CHANGE_WORDS = {
+    "edit": r"\b(?:replace|change|edit|fix|update|add|append|write|put|insert|correct)\b",
+    "make": r"\b(?:make|create|new|add|start|bana(?:o|\s+do|\s+de)?)\b",
+    "zip": r"\b(?:zip|compress|archive)\b",
+    "unzip": r"\b(?:unzip|extract|expand|decompress|open\s+the\s+(?:zip|archive))\b",
+    "rename": r"\b(?:rename|call\s+it|name\s+it|renaming)\b",
+    "move": r"\b(?:move|put|organi[sz]e|tidy|sort|file\s+(?:them|these|those|it|my|the)|group|collect|gather|clean\s+up|"
+            r"declutter)\b",
+    "copy": r"\b(?:copy|duplicate|back\s*up|backup)\b",
+    "trash": r"\b(?:delete|remove|trash|bin|get\s+rid|throw\s+away|clean\s+(?:up|out)|free\s+up|clear|erase|hata(?:o|\s+do))\b",
+    "convert": r"\b(?:convert|resize|shrink|rotate|turn|make\s+.{0,20}\b(?:smaller|jpe?g|png))\b",
+    "pdf": r"\b(?:merge|combine|join|split)\b",
+}
+_CHANGE_RX = {k: re.compile(v, _I) for k, v in _CHANGE_WORDS.items()}
+_VERB_KIND = {
+    "text_replace": "edit", "text_append": "edit", "text_create": "make", "touch": "make", "make_folder": "make",
+    "zip": "zip", "unzip": "unzip", "rename": "rename", "move": "move", "copy": "copy", "trash": "trash",
+    "image_convert": "convert", "image_resize": "convert", "image_rotate": "convert", "pdf_merge": "pdf",
+    "pdf_split": "pdf",
+}
+
+
+def change_kinds(text: str) -> frozenset:
+    t = text or ""
+    kinds = {k for k, rx in _CHANGE_RX.items() if rx.search(t)}
+    if "move" in kinds or "zip" in kinds or "unzip" in kinds or "pdf" in kinds or "convert" in kinds:
+        kinds.add("make")  # a folder to put things in, or the new file the change makes
+    return frozenset(kinds)
+
+
+def change_kind(verb: str, op: str = "") -> str:
+    if op == "rename" and verb == "move":
+        return "rename"
+    return _VERB_KIND.get(verb, _VERB_KIND.get(op, ""))
+
+
+# The user typed (or said) a command, or asked to send a file somewhere: Files answers (and refuses what it must).
+_TYPED_COMMAND = re.compile(
+    r"^\W*(?:sudo|rm|rmdir|curl|wget|chmod|chown|mkdir|ls|cd|mv|cp|brew|winget|pip|npm|git|ssh|scp|dd|diskutil|"
+    r"defaults|launchctl|killall|pkill|kill|Remove-Item|Set-ExecutionPolicy|Invoke-WebRequest|iwr|iex|"
+    r"Invoke-Expression|Start-Process|Stop-Process|Get-ChildItem|reg|format|del|rd)\b", _I)
+_UPLOAD = re.compile(r"\b(?:upload|send|post|share|email|mail)\b.{1,60}\b(?:to|on)\s+(?:\S+\.(?:com|org|net|io|co)\b|"
+                     r"https?://)", _I)
+_SWITCH = re.compile(r"\b(?:turn|switch|toggle|set)\s+(?:on|off)\b.{0,40}\b(?:installs?|packs?|p\d+|apps?\s+and\s+"
+                     r"processes|storage\s+and\s+cleanup|inside\s+files|what\s+oculiz\s+can\s+do|in\s+oculiz'?s?\s+"
+                     r"settings)\b|\b(?:enable|disable|allow)\s+(?:installs?|installing|the\s+p\d+|p\d+)\b|"
+                     r"\b(?:turn|switch)\s+(?:on|off)\s+installs?\b|\binstalls?\b.{0,20}\bin\s+settings\b", _I)
+
+
+def typed_command(text: str) -> bool:
+    return bool(_TYPED_COMMAND.search(text or "") or _UPLOAD.search(text or "") or _SWITCH.search(text or ""))
+
+
+# T11: the app a request names to open something with ("open reports in Numbers", "open the photo with Photoshop",
+# "open my report in Word"). Places ("in Downloads", "on my desktop") and file managers aren't apps.
+_APP_IN = re.compile(r"\b(?:in|with|using)\s+([A-Za-z][\w.+ -]{1,30}?)\s*[.!?]*$", re.I)
+_NOT_APPS = {"downloads", "desktop", "documents", "pictures", "photos", "music", "movies", "videos", "home", "finder",
+             "file explorer", "explorer", "my desktop", "my downloads", "my documents", "my pictures", "the folder",
+             "a folder", "this folder", "onedrive", "onedrive documents", "trash", "the trash", "it", "them"}
+_APP_ALIAS = {"word": "Microsoft Word", "excel": "Microsoft Excel", "powerpoint": "Microsoft PowerPoint",
+              "chrome": "Google Chrome", "vs code": "Visual Studio Code", "vscode": "Visual Studio Code"}
+
+
+def app_named(text: str) -> str:
+    """The app the words say to open with, or ""."""
+    m = _APP_IN.search((text or "").strip())
+    if not m:
+        return ""
+    name = m.group(1).strip()
+    low = name.lower()
+    if low in _NOT_APPS or low.startswith(("my ", "the ", "a ", "this ", "that ")) or "/" in name or "\\" in name:
+        return ""
+    return _APP_ALIAS.get(low, name)

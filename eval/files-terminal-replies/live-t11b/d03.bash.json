@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname '*reports*'\n```",
+  "```bash\nopen -R ~/Desktop/Reports\n```\nnote(\"Revealed Reports in Finder.\")\ndone"
+ ]
+}

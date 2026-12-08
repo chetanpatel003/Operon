@@ -208,7 +208,7 @@ def test_the_card_shows_the_lines_as_text(tmp_path):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node isn't installed")
 def test_show_script_reveals_the_script_as_text(tmp_path):
-    """Phase 7.2 (e): the raw script sits behind "Show script", hidden until
+    """Phase 7.2 (e): the raw script sits behind "Show details" (phase 8's name), hidden until
     clicked, and is set as text: HTML in it is shown, never run."""
     h = tmp_path / "h.js"
     h.write_text(NODE, encoding="utf-8")
@@ -219,8 +219,8 @@ def test_show_script_reveals_the_script_as_text(tmp_path):
                          capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)["script"]
-    assert got == {"label": "Show script", "hidden": True, "text": script,
-                   "after": {"label": "Hide script", "hidden": False}}
+    assert got == {"label": "Show details", "hidden": True, "text": script,
+                   "after": {"label": "Hide details", "hidden": False}}
 
 
 def test_the_plan_event_carries_the_script_as_written(tmp_path, monkeypatch, said):

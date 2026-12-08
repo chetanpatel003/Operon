@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | ForEach-Object { Invoke-Item $_.FullName }\n```\nnote(\"Opened the most recently modified file.\")\ndone",
+  "```powershell\nGet-ChildItem -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | ForEach-Object { Invoke-Item $_.FullName }\n```\nnote(\"Opened the most recently modified file.\")\ndone"
+ ]
+}

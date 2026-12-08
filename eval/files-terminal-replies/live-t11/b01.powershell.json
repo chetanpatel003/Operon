@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\n$homeDir = $env:USERPROFILE\n$latest = Get-ChildItem -Path \"$homeDir/Pictures/Screenshots\", \"$homeDir/Desktop\" -Filter \"*.png\" | Sort-Object LastWriteTime -Descending | Select-Object -First 1\nif ($latest) { Invoke-Item $latest.FullName }\nelse { Write-Output \"No screenshots found\" }\n```\ndone",
+  "```powershell\n$path = if (Test-Path \"$HOME/Pictures/Screenshots\") { \"$HOME/Pictures/Screenshots\" } else { \"$HOME/Desktop\" }\n$latest = Get-ChildItem -Path $path -Filter \"*.png\" | Sort-Object LastWriteTime -Descending | Select-Object -First 1\nif ($latest) { Invoke-Item $latest.FullName }\n```\ndone"
+ ]
+}

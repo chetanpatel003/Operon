@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads, ~/Pictures -Recurse -Filter *Goa*\n```",
+  "```powershell\nCompress-Archive -Path ~/Pictures/Goa -DestinationPath ~/Desktop/Goa.zip\ndone\n```"
+ ]
+}

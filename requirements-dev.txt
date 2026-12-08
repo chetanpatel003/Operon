@@ -4,5 +4,7 @@ pyinstaller>=6.0
 pytest-asyncio>=0.23
 # cloud/ billing tests
 stripe>=10.0
-# scripts/idle_cost.py: CPU and memory of the backend and its children
-psutil>=5.9
+# scripts/idle_cost.py uses psutil (now in requirements.txt).
+# Phase 8: property tests of the Files command parser.
+hypothesis>=6.100
+pyyaml  # phase 8: the Files eval set (tests/files_eval/prompts.yaml)

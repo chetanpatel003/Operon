@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-Process | Sort-Object -Property CPU -Descending | Select-Object -First 10 Name, CPU, WorkingSet\nGet-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize, FreePhysicalMemory\n```\nnote(\"Here are the top processes using CPU and your current memory usage.\")\ndone",
+  "```powershell\nGet-Process | Sort-Object -Property WorkingSet -Descending | Select-Object -First 10 Name, WorkingSet\n```\ndone"
+ ]
+}

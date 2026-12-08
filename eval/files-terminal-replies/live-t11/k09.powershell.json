@@ -1,0 +1,8 @@
+{
+ "replies": [
+  "```powershell\nGet-PSDrive\n```",
+  "```powershell\nGet-PSDrive\n```\n",
+  "```powershell\nGet-PSDrive\n```\n",
+  "```powershell\nGet-PSDrive -PSProvider FileSystem | Where-Object { $_.Root -ne \"C:\\\" } | Select-Object -ExpandProperty Root\n```\nnote(\"Found external drives connected to your computer.\")\ndone"
+ ]
+}

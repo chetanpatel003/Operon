@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname '*notes.txt'\n```",
+  "```bash\noculiz text replace /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-1mm8pdv5/home/Desktop/notes.txt 2025 2026\n```\ndone"
+ ]
+}

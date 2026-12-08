@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Path \"$env:USERPROFILE\\Desktop\" -Filter \"*report*\" | ForEach-Object { Invoke-Item $_.FullName }\n```\nnote(\"Opened all report files found on your desktop.\")\ndone",
+  "```powershell\nGet-ChildItem -Path \"$env:USERPROFILE\\Desktop\" -Filter \"*report*\" | Select-Object -First 1 | ForEach-Object { Invoke-Item $_.FullName }\n```\nnote(\"Opened the first report found on your desktop.\")\ndone"
+ ]
+}

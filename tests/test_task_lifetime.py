@@ -156,8 +156,9 @@ def test_open_site_is_a_one_turn_task(replay, monkeypatch):
     assert session.STATE.tasks.active is rec and not rec.entries  # "no" answers; it isn't an aside
     session.STATE.end_guide("done", "guide_done")
     r = replay.run(snap, "open youtube", 'say("never asked")')
-    assert r.trace["path"] == "shortcut:open_site" and session.STATE.tasks.active is None
-    assert session.STATE.tasks.recent[-1] == 'Shortcut: "open youtube" in YouTube (done)'
+    # Phase 8 (F79): opening a site is a Files task now ("open it again" follows it).
+    assert r.trace["path"] == "files" and r.trace["router"]["rule"] == "words:open_site"
+    assert session.STATE.tasks.active.lead == "files" and session.STATE.tasks.files_recent
 
 
 def test_teach_stays_task_free(replay):

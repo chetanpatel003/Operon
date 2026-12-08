@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```bash\nfind ~ -iname \"*report*\"\n```",
+  "```bash\nopen -R ~/Desktop/Reports ~/Desktop/Report.pdf ~/Desktop/\"Q3 Reports.xlsx\"\n```\nnote(\"Revealed reports in Finder.\")\ndone",
+  "```bash\nopen -R ~/Desktop/Reports\n```\ndone\n"
+ ]
+}

@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Path ~ -Filter \"*reports*\"\n```\nnote(\"Searched for any files or folders containing 'reports'.\")\ndone"
+ ]
+}

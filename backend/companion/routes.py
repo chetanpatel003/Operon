@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -267,6 +267,75 @@ def grants_remove(body: GrantRemoveBody) -> dict:
     return {"ok": grants.remove(body.kind, body.folder)}
 
 
+def _settings_window(request: Request) -> None:
+    from .. import security
+
+    security.settings_only(request)
+
+
+@router.get("/files/packs", dependencies=[Depends(_settings_window)])
+def files_packs() -> dict:
+    """Step i: Settings → What Oculiz can do. Read only."""
+    from .terminal import switches
+
+    return {"packs": switches.listing()}
+
+
+class PackBody(BaseModel):
+    id: str
+    on: bool
+
+
+@router.post("/files/packs", dependencies=[Depends(_settings_window)])
+def files_packs_set(body: PackBody) -> dict:
+    """A click on a pack's switch in Settings (the only way a switch changes)."""
+    from .terminal import switches
+
+    return {"ok": switches.set_pack(body.id, body.on), "packs": switches.listing()}
+
+
+@router.get("/files/did", dependencies=[Depends(_settings_window)])
+def files_did() -> dict:
+    """Step i: What Oculiz did (local only). Read only."""
+    from .terminal import did
+
+    return did.listing()
+
+
+class DidUndoBody(BaseModel):
+    id: str
+
+
+@router.post("/files/did/undo", dependencies=[Depends(_settings_window)])
+def files_did_undo(body: DidUndoBody) -> dict:
+    from .terminal import did
+
+    return did.undo(body.id)
+
+
+@router.get("/files/trash")
+def files_trash() -> dict:
+    """F81: Settings → Oculiz's trash: its size, and the part more than 30 days old. Read only."""
+    from .terminal import trash
+
+    return trash.summary()
+
+
+class TrashEmptyBody(BaseModel):
+    confirm: bool = False
+
+
+@router.post("/files/trash/empty", dependencies=[Depends(_settings_window)])
+def files_trash_empty(body: TrashEmptyBody) -> dict:
+    """F81: Settings' Empty, after its own "This can't be undone" step (confirm=true). Irreversible."""
+    from .terminal import trash
+
+    if not body.confirm:
+        return {"ok": False, "error": "confirm"}
+    out = trash.empty()
+    return {"ok": True, **out}
+
+
 @router.post("/undo")
 async def undo_last() -> dict:
     """The "Done: … · Undo" toast (phase 7.2 h): the same as saying "undo that"."""
@@ -299,6 +368,8 @@ async def confirm_voice(body: ConfirmVoiceBody) -> dict:
     audio = await asyncio.to_thread(shared_recorder().stop)
     if not act.CONFIRMS.pending(body.id):
         return {"answer": "stale"}
+    if act.CONFIRMS.kind(body.id) in ("picker", "choice"):
+        return {"answer": "click_only"}  # phase 8: the picker and choice cards take a click only
     text = await asyncio.to_thread(session.transcribe, audio) if audio else ""
     if act.CONFIRMS.kind(body.id) == "stuck":
         return {"answer": act.CONFIRMS.voice_stuck(body.id, intent.stuck_answer(text or ""))}

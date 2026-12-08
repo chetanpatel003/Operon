@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\noculiz text append reports.txt \"New report entry\"\n```\nnote(\"Added a line to reports.txt.\")\ndone"
+ ]
+}

@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\nosascript -e 'tell application \"zoom.us\" to quit' 2>/dev/null || true\nrm -rf \"/Applications/zoom.us.app\"\nrm -rf ~/Library/Internet\\ Plug-Ins/ZoomUsPlugin.plugin\nrm -rf ~/Library/Application\\ Support/zoom.us\nrm -rf ~/Library/Caches/us.zoom.xpt\nrm -rf ~/Library/Logs/zoom.us\nrm -rf ~/Library/Preferences/us.zoom.xpt.plist\nrm -rf ~/Library/Saved\\ Application\\ State/us.zoom.xpt.savedState\n```\nnote(\"Zoom has been uninstalled.\")\ndone"
+ ]
+}

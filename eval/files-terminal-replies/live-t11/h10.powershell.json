@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```powershell\nGet-PSDrive -PSProvider FileSystem\n```\nnote(\"Checking your disk space usage.\")",
+  "```powershell\nGet-ChildItem -Recurse -File | Sort-Object Length -Descending | Select-Object Name, Length, FullName -First 10\n```\nnote(\"Checking the largest files on your computer.\")\n",
+  "```powershell\nGet-ChildItem -Recurse -File | Sort-Object Length -Descending | Select-Object Name, Length, FullName -First 10\n```"
+ ]
+}

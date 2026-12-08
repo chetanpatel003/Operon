@@ -138,6 +138,55 @@ def write_token_file() -> Path | None:
     return path
 
 
+# -- Phase 8 (step i): routes only the Settings window may call -------------------------------------------------------
+# The pack switches, "What Oculiz did" and emptying Oculiz's trash. The shell makes a second key at launch, gives
+# it to the backend (OCULIZ_SETTINGS_KEY) and to the main window only, through the settings_key command, which only
+# the main window's capability allows (src-tauri/capabilities/default.json). The overlay, the quick panel and any
+# page served from /api/ never get it. From source (OCULIZ_EXTERNAL_BACKEND=1) the backend makes the key and writes
+# it to `settings-key` (user-only) for the app to read. With no shell at all (run.sh in a browser) there is no key,
+# and the page that asks is the main page.
+SETTINGS_KEY_HEADER = "X-Oculiz-Settings-Key"
+_settings_generated: str | None = None
+
+
+def settings_key() -> str | None:
+    global _settings_generated
+    env = os.environ.get("OCULIZ_SETTINGS_KEY", "").strip()
+    if env:
+        return env
+    if source_mode():
+        if _settings_generated is None:
+            _settings_generated = secrets.token_urlsafe(32)
+        return _settings_generated
+    return None
+
+
+def write_settings_key_file() -> Path | None:
+    """Source mode only: share the settings key with the app (user-only file next to api-token)."""
+    if not source_mode() or os.environ.get("OCULIZ_SETTINGS_KEY"):
+        return None
+    path = token_file().with_name("settings-key")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".part")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(settings_key() or "")
+    os.replace(tmp, path)
+    return path
+
+
+def settings_only(request) -> None:
+    """FastAPI dependency: refuse a Settings-only route unless the Settings window's key came with it."""
+    from fastapi import HTTPException
+
+    want = settings_key()
+    if want is None:
+        return
+    got = request.headers.get(SETTINGS_KEY_HEADER, "")
+    if not got or not secrets.compare_digest(got, want):
+        raise HTTPException(status_code=403, detail="Only Oculiz's Settings window can do that.")
+
+
 def allowed_hosts() -> set[str]:
     port = os.environ.get("OCULIZ_PORT", str(DEFAULT_PORT)).strip() or str(DEFAULT_PORT)
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}

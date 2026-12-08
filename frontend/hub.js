@@ -973,6 +973,11 @@
   // The companion learned or changed a skill: refresh, and open it when asked.
   window.__TAURI__?.event?.listen("oc:skills-changed", () => { if (S.rendered.experts) renderExperts(); });
   window.__TAURI__?.event?.listen("oc:open-skill", (e) => { open("experts", { skill: (e.payload || {}).id }); });
+  // Phase 8: the overlay's "Open Settings" (a pack turned off): Settings, at What Oculiz can do.
+  window.__TAURI__?.event?.listen("oc:open-settings", () => {
+    app()?.openSettings();
+    setTimeout(() => document.getElementById("settings-packs")?.scrollIntoView({ block: "center" }), 300);
+  });
 
   // ---- Automations: work Oculiz does on a schedule (each run is a background job)
   const AUTO_IDEAS = [

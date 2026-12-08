@@ -267,6 +267,28 @@ def files_rules(goal: str, folder: str) -> tuple[ScopeRule, ...]:
     return tuple(ScopeRule(a, on + (f" | {kind}" if kind and a != "make" else "")) for a in dict.fromkeys(acts))
 
 
+_TERMINAL_ACTIONS = {"edit": ("make",), "make": ("make",), "zip": ("make",), "unzip": ("make",),
+                     "convert": ("make",), "pdf": ("make",), "rename": ("rename",), "move": ("move", "make"),
+                     "copy": ("copy",), "trash": ("trash",)}
+
+
+def terminal_rules(goal: str, folder: str, have: tuple[ScopeRule, ...] = ()) -> tuple[ScopeRule, ...]:
+    """Phase 8: the kinds of change a Files request's words name (terminal/words.change_kinds) that the phase-7
+    rules above don't already cover: in the folder the words name, else in each folder the user approved. Every
+    gate row still applies (out of the folder, traced to a file's text, not the kind the words named: asks)."""
+    from . import folders
+    from .terminal import words
+
+    acts = [a for k in sorted(words.change_kinds(goal)) for a in _TERMINAL_ACTIONS.get(k, ())]
+    acts = [a for a in dict.fromkeys(acts) if not any(r.action == a for r in have)]
+    if not acts:
+        return ()
+    where = [folder] if folder else [str(folders.normalise(f)) for f in folders.saved()]
+    kind = file_kind(goal or "")
+    return tuple(ScopeRule(a, f"files in {w}" + (f" | {kind}" if kind and a != "make" else ""))
+                 for w in where if w for a in acts)
+
+
 def settings_rules(goal: str) -> tuple[ScopeRule, ...]:
     """Phase 7.2 (f): the settings recipes a request names ("turn on dark mode": setting dark_mode)."""
     from . import intent

@@ -174,7 +174,7 @@ card("title", ["line"])   lists, steps, comparisons, short facts; max 6 short li
 next(["..."])             2-3 follow-ups they might say next, max 6 words each
 need_screen("what")       look at their screen first (below)
 copy("text")              put exact text on their clipboard, and say so
-open_url("https://...")   open a page in their browser
+need_files("what")        have it done on this computer (below)
 handoff("task", "title")  start a background job for long work (below)
 title("short title")      2-5 words
 
@@ -183,6 +183,9 @@ they're in, "this"/"here", or a how-to here: making a folder, changing a setting
 ONLY need_screen("what you'd look at"). Oculiz then looks and asks you again. "help me create a \
 folder" -> need_screen("your Finder window"); "how do I sign up for a Google developer account" -> \
 need_screen("your browser"); "who won the 2011 World Cup" -> just answer. When in doubt, need_screen.
+If they want something done on this computer (open a file, folder, app or web page; find, move, rename, \
+zip or delete files; install or quit an app; free up space; battery, memory or disk), write ONLY \
+need_files("what to do"): Oculiz's Files does it. "open youtube" -> need_files("open youtube").
 
 Lead with the answer in plain words, no filler. Knowledge questions: 3-5 say lines (the answer, then \
 the 2-4 most useful facts); quick ones: 1-2. End most answers with next([...]).
@@ -226,7 +229,9 @@ passwords, codes or card numbers visible on screen.
 WALK_OFFER = "Want me to walk you through it?"
 LOOK_HINT = ("\n\nTHIS TURN: answer and point only. You can't start a walkthrough here: no plan(), step(), "
              "wait_for_user() or done() (a target() is drawn as a ring), and you can't copy(), open_url() or "
-             "handoff(): you only read the screen. If they'd need several steps, answer "
+             "handoff(): you only read the screen. If they want something done on this computer (open, find, "
+             "move or zip files, open an app or a web page), write ONLY need_files(\"what to do\"). If they'd need "
+             "several steps, answer "
              "briefly (where it is, in 1-2 say lines, ringing the first control) and end with exactly: "
              f'say("{WALK_OFFER}")')
 

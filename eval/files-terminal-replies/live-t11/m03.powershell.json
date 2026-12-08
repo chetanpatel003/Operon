@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nwinget upgrade --all\n```\nnote(\"Updated all installed applications.\")\ndone"
+ ]
+}

@@ -56,6 +56,21 @@ mod tests {
         urls.iter().any(|p| p.test(&u))
     }
 
+    /// Phase 8: the Settings-only routes' key goes to the main window alone.
+    #[test]
+    fn only_the_main_window_gets_the_settings_key() {
+        for (name, windows, urls, perms) in caps() {
+            let has = perms.iter().any(|p| p == "allow-settings-key");
+            if name == "default" {
+                assert!(has, "the main window lacks allow-settings-key");
+                assert_eq!(windows, vec!["main".to_string()]);
+                assert!(!matches(&urls, "http://127.0.0.1:7842/api/companion/files/did"));
+            } else {
+                assert!(!has, "{name} ({windows:?}) gets the settings key");
+            }
+        }
+    }
+
     #[test]
     fn only_the_companion_overlay_has_input_commands() {
         for (name, windows, _, perms) in caps() {

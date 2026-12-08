@@ -1,0 +1,601 @@
+"""Run parsed commands: expand each into concrete steps (paths made absolute
+from the folder the round is in, wildcards matched by code against the real
+folder, case-insensitively; loops expanded; the 50-change cap counted), then
+run each step with one platform function. Nothing here touches the OS: the
+platform layer does (platform/files.py, opener.py, system.py, …), and each
+platform call checks its paths again right before it acts.
+
+expand() changes nothing, so a plan card can list exactly the steps that will
+run. Facts (facts.py) are written from what the steps reported, and only
+when every step of a command succeeded.
+"""
+
+from __future__ import annotations
+
+import ntpath
+import os
+import posixpath
+from dataclasses import dataclass, field
+
+from .. import files_translate as T
+from ..platform.files import FilesError
+from .command import ASK_FIRST, CHANGE, READ, Command
+
+MAX_CHANGES = 50
+NOT_YET = "I can't do that one yet."
+
+
+@dataclass
+class RunCtx:
+    task_id: str
+    home: str
+    os_name: str = "mac"              # mac | win
+    cwd: str = ""                     # where relative paths start ("cd" moves it); the home folder at first
+    max_changes: int = MAX_CHANGES
+    gone: set = field(default_factory=set)   # paths moved or trashed earlier in this round
+    made: set = field(default_factory=set)   # folders made earlier in this round
+
+    def __post_init__(self):
+        self.cwd = self.cwd or self.home
+
+    @property
+    def pm(self):
+        """Path rules by the home folder's own form (Windows paths on Windows), whatever the host."""
+        h = self.home
+        return ntpath if ("\\" in h or (len(h) > 1 and h[1] == ":")) else posixpath
+
+
+@dataclass
+class Step:
+    verb: str                         # the command's verb
+    op: str                           # the platform operation
+    args: dict
+    tier: int = READ
+    change: bool = False              # counts toward the change cap and the plan card
+
+
+@dataclass
+class Outcome:
+    cmd: Command
+    steps: list[Step] = field(default_factory=list)
+    outs: list = field(default_factory=list)       # what each step reported
+    ok: bool = False
+    error: str = ""                                # one plain line when it didn't work
+    code: str = ""                                 # refused, denied, missing, failed, too_many, not_yet, nothing
+    journal: list = field(default_factory=list)    # undo records, in order
+    notes: list[str] = field(default_factory=list)  # code's own lines ("No files match *.pdf.")
+    folder: str = ""                               # refused: the folder that needs the user's OK
+
+    @property
+    def changed(self) -> int:
+        return sum(1 for s in self.steps if s.change)
+
+
+# -- paths ----------------------------------------------------------------------------------------------------------
+def abs_path(word: T.Word | str, rc: RunCtx) -> str:
+    t = word.text if isinstance(word, T.Word) else word
+    pm = rc.pm
+    if t.startswith("~"):
+        t = rc.home + t[1:]
+    if not (pm.isabs(t) or (pm is ntpath and len(t) > 1 and t[1] == ":")):
+        t = pm.join(rc.cwd, t)
+    return pm.normpath(t)
+
+
+def matches(word: T.Word, rc: RunCtx, *, read: bool) -> list[str]:
+    """A word's paths: itself, or a wildcard's matches in its folder (case-insensitive, by code)."""
+    from ..platform import files as files_mod
+
+    if word.pattern is None:
+        return [abs_path(word, rc)]
+    full = abs_path(T.Word(word.pattern), rc)
+    folder, pat = rc.pm.split(full)
+    if any(c in folder for c in "*?["):
+        return _deep(full, rc, read=read)
+    base = abs_path(T.Word(rc.pm.dirname(word.text) or "."), rc) if rc.pm.dirname(word.text) else rc.cwd
+    hits = files_mod.glob(base, pat, rc.task_id, anywhere=read)
+    return [h for h in hits if h not in rc.gone]
+
+
+DEEP_MAX = 2000
+
+
+def _deep(full: str, rc: RunCtx, *, read: bool) -> list[str]:
+    """~/projects/*/node_modules: a wildcard in a folder's name, matched one level at a time by code
+    (case-insensitive; never-touch skipped; links not followed)."""
+    import fnmatch
+
+    from .. import folders as folders_mod
+
+    parts = full.replace("\\", "/").split("/") if rc.pm is posixpath else full.split("\\")
+    i = next(k for k, x in enumerate(parts) if any(c in x for c in "*?["))
+    sep = "/" if rc.pm is posixpath else "\\"
+    roots = [sep.join(parts[:i]) or sep]
+    for part in parts[i:]:
+        nxt = []
+        for r in roots:
+            if not any(c in part for c in "*?["):
+                cand = rc.pm.join(r, part)
+                if os.path.lexists(cand):
+                    nxt.append(cand)
+                continue
+            try:
+                for e in os.scandir(r):
+                    if fnmatch.fnmatch(e.name.lower(), part.lower()) and not e.is_symlink() \
+                            and not folders_mod.never(e.path):
+                        nxt.append(e.path)
+            except OSError:
+                continue
+            if len(nxt) > DEEP_MAX:
+                raise FilesError("too_many", "That matches too many places; name a smaller folder.")
+        roots = nxt
+    return sorted(p for p in roots if p not in rc.gone)
+
+
+def _all(words, rc: RunCtx, *, read: bool, notes: list[str]) -> list[str]:
+    out: list[str] = []
+    for w in words:
+        hits = matches(w, rc, read=read)
+        if not hits and w.pattern is not None:
+            notes.append(f"No files match {w.text}.")
+        out += [h for h in hits if h not in out]
+    return out
+
+
+def _is_folder(p: str, rc: RunCtx) -> bool:
+    return p in rc.made or (os.path.isdir(p) and not os.path.islink(p))
+
+
+# -- expand: command → steps (changes nothing) ------------------------------------------------------------------------
+def expand(cmd: Command, rc: RunCtx) -> Outcome:
+    o = Outcome(cmd)
+    try:
+        fn = _EXPAND.get(cmd.verb)
+        if fn is None:
+            raise FilesError("not_yet", NOT_YET)
+        fn(cmd, rc, o)
+    except FilesError as e:
+        o.code, o.error, o.folder = e.code, e.message, getattr(e, "folder", "")
+        return o
+    if o.changed > rc.max_changes:
+        o.code, o.error = "too_many", (f"That's {o.changed:,} changes, more than the {rc.max_changes} I make in one go. "
+                                       f"Try a smaller part first.")
+        o.steps = []
+    return o
+
+
+def _step(o: Outcome, op: str, tier: int = READ, **args) -> None:
+    o.steps.append(Step(o.cmd.verb, op, args, tier, change=tier >= CHANGE))
+
+
+def _x_cd(c, rc, o):
+    p = abs_path(c.args["path"], rc)
+    if not _is_folder(p, rc):
+        raise FilesError("missing", f"There's no folder called {os.path.basename(p) or p}.")
+    rc.cwd = p
+    o.steps.append(Step("cd", "cd", {"path": p}))
+
+
+def _x_list(c, rc, o):
+    w = c.args["path"]
+    if w.pattern is not None:  # ls *.pdf: the matches
+        hits = matches(w, rc, read=True)
+        if not hits:
+            o.notes.append(f"No files match {w.text}.")
+        _step(o, "stat_many", paths=hits)
+        return
+    args = {k: c.args.get(k) for k in ("sort", "reverse", "hidden", "limit") if c.args.get(k) not in (None, "")}
+    _step(o, "list", folder=abs_path(w, rc), **args)
+
+
+_FIND_KEYS = ("name", "newer_days", "older_days", "min_size", "max_size", "type", "max_depth", "sort", "reverse",
+              "limit", "kind", "time_of")
+
+
+def _search_args(q: dict, rc: RunCtx) -> dict:
+    args = {k: q[k] for k in _FIND_KEYS if q.get(k) not in (None, "")}
+    args["recursive"] = bool(q.get("recursive", True))
+    if q.get("type") == "":
+        args["type"] = ""
+    args["folder"] = abs_path(q["path"], rc)
+    return args
+
+
+def _found(q: dict, rc: RunCtx) -> list[str]:
+    """A query's matches, read now (for find … -delete and PowerShell loops)."""
+    from ..platform import files as files_mod
+
+    a = _search_args(q, rc)
+    out = files_mod.search(a["folder"], rc.task_id, anywhere=True, **{k: v for k, v in a.items() if k != "folder"})
+    if out.get("truncated") or out["total"] > len(out["entries"]):
+        raise FilesError("too_many", f"That matches {out['total']:,} files, more than I change in one go.")
+    return [rc.pm.join(a["folder"], r["name"]) for r in out["entries"]]
+
+
+def _x_find(c, rc, o):
+    q = c.args
+    if q.get("newer_than") is not None:
+        raise FilesError("not_yet", NOT_YET)
+    if q.get("then") == "trash":
+        for p in _found(q, rc):
+            if p not in rc.gone:
+                _step(o, "trash", CHANGE, path=p)
+                rc.gone.add(p)
+        if not o.steps:
+            o.notes.append("Nothing matched, so nothing was deleted.")
+        return
+    _step(o, "search", **_search_args(q, rc))
+
+
+def _x_size(c, rc, o):
+    w = c.args["path"]
+    for p in (matches(w, rc, read=True) if w.pattern else [abs_path(w, rc)]):
+        _step(o, "size", path=p)
+
+
+def _x_info(c, rc, o):
+    _step(o, "stat_many", paths=_all(c.args["paths"], rc, read=True, notes=o.notes))
+
+
+def _one(c, rc, key="path") -> str:
+    hits = matches(c.args[key], rc, read=True)
+    if len(hits) != 1:
+        raise FilesError("missing" if not hits else "invalid",
+                         "Nothing matches that." if not hits else "That matches more than one; I open one at a time.")
+    return hits[0]
+
+
+def _x_open(c, rc, o):
+    _step(o, "open", READ if c.verb == "open" else ASK_FIRST, path=_one(c, rc))
+
+
+def _x_reveal(c, rc, o):
+    _step(o, "reveal", path=_one(c, rc))
+
+
+def _x_open_url(c, rc, o):
+    _step(o, "open_url", url=c.args["url"], app=c.args.get("app"))
+
+
+def _x_make_folder(c, rc, o):
+    p = abs_path(c.args["path"], rc)
+    if not _is_folder(p, rc):
+        _step(o, "make_folder", CHANGE, path=p)
+    rc.made.add(p)
+
+
+def _x_touch(c, rc, o):
+    for w in c.args["paths"]:
+        p = abs_path(w, rc)
+        if not os.path.lexists(p):
+            _step(o, "touch", CHANGE, path=p)
+
+
+def _srcs(c, rc, o) -> list[str]:
+    if "each" in c.args:
+        return [p for p in _found(c.args["each"], rc) if p not in rc.gone]
+    return [p for p in _all(c.args["srcs"], rc, read=c.verb == "copy", notes=o.notes) if p not in rc.gone]
+
+
+def _x_move_copy(c, rc, o):
+    srcs = _srcs(c, rc, o)
+    dst_word: T.Word = c.args["dst"]
+    dst = abs_path(dst_word, rc)
+    many = len(srcs) > 1 or "each" in c.args or any(w.pattern is not None for w in c.args.get("srcs", []))
+    into = many or dst_word.text.endswith(("/", "\\")) or _is_folder(dst, rc)
+    op = "move" if c.verb == "move" else "copy"
+    for s in srcs:
+        if into:
+            if rc.pm.normcase(rc.pm.dirname(s)) == rc.pm.normcase(dst) or s == dst:
+                continue  # already there
+            _step(o, op, CHANGE, src=s, dst=dst)
+            rc.made.add(dst)
+        elif rc.pm.dirname(s) == rc.pm.dirname(dst) and op == "move":
+            _step(o, "rename", CHANGE, src=s, new_name=rc.pm.basename(dst))
+        elif op == "move" and rc.pm.basename(s) == rc.pm.basename(dst):
+            _step(o, "move", CHANGE, src=s, dst=rc.pm.dirname(dst))
+        else:
+            raise FilesError("not_yet", "Moving or copying to a new name isn't something I do yet: I move it into a "
+                                        "folder, then rename it there.")
+        if op == "move":
+            rc.gone.add(s)
+
+
+def _x_rename(c, rc, o):
+    if "prefix" in c.args:  # a renaming loop: prefix each name
+        for s in _srcs(c, rc, o):
+            _step(o, "rename", CHANGE, src=s, new_name=c.args["prefix"] + rc.pm.basename(s))
+            rc.gone.add(s)
+        return
+    hits = matches(c.args["src"], rc, read=False)
+    if len(hits) != 1:
+        raise FilesError("invalid", f"Rename needs exactly one file ({len(hits)} match).")
+    _step(o, "rename", CHANGE, src=hits[0], new_name=c.args["new_name"])
+    rc.gone.add(hits[0])
+
+
+def _x_trash(c, rc, o):
+    paths = _srcs(c, rc, o) if "each" in c.args else _all(c.args["paths"], rc, read=False, notes=o.notes)
+    for p in paths:
+        if p not in rc.gone:
+            _step(o, "trash", CHANGE if c.verb == "trash" else ASK_FIRST, path=p)
+            rc.gone.add(p)
+
+
+def _x_zip(c, rc, o):
+    srcs = _all(c.args["srcs"], rc, read=True, notes=o.notes)
+    if not srcs:
+        raise FilesError("missing", "There's nothing there to zip.")
+    _step(o, "zip", CHANGE, srcs=srcs, out=abs_path(c.args["out"], rc))
+
+
+def _x_unzip(c, rc, o):
+    dest = c.args.get("dest")
+    _step(o, "unzip", CHANGE, path=_one(c, rc), dest=abs_path(dest, rc) if dest is not None else None)
+
+
+def _x_setting(c, rc, o):
+    _step(o, "setting", CHANGE, name=c.args["name"], value=c.args.get("value", ""))
+
+
+def _x_empty_oculiz_trash(c, rc, o):
+    _step(o, "empty_oculiz_trash", ASK_FIRST)
+
+
+# -- P2: inside files ---------------------------------------------------------------------------------------------
+def _x_read(c, rc, o):
+    for p in _all(c.args["paths"], rc, read=True, notes=o.notes)[:3]:
+        _step(o, "read_text", path=p, head=c.args.get("head"), tail=c.args.get("tail"))
+
+
+def _x_search_text(c, rc, o):
+    paths = _all(c.args["paths"], rc, read=True, notes=o.notes) if c.args.get("paths") else [rc.cwd]
+    _step(o, "search_text", paths=paths, needle=c.args["needle"], ignore_case=bool(c.args.get("ignore_case", True)),
+          recursive=bool(c.args.get("recursive", True)))
+
+
+def _x_text(c, rc, o):
+    p = abs_path(c.args["path"], rc) if c.verb == "text_create" else _one(c, rc)
+    a = {k: v for k, v in c.args.items() if k != "path" and not isinstance(v, (T.Word, list))}
+    _step(o, c.verb, CHANGE, path=p, **a)
+
+
+def _x_image(c, rc, o):
+    srcs = [p for p in _all(c.args["srcs"], rc, read=True, notes=o.notes) if not _is_folder(p, rc)]
+    if not srcs and not o.notes:
+        raise FilesError("missing", "There are no pictures there.")
+    a = {k: v for k, v in c.args.items() if k != "srcs"}
+    for p in srcs:
+        _step(o, c.verb, CHANGE, path=p, **a)
+
+
+def _x_pdf_merge(c, rc, o):
+    srcs = _all(c.args["srcs"], rc, read=True, notes=o.notes)
+    if len(srcs) < 2:
+        raise FilesError("invalid", "Merging needs at least two PDFs.")
+    _step(o, "pdf_merge", CHANGE, srcs=srcs, out=abs_path(c.args["out"], rc))
+
+
+def _x_pdf_split(c, rc, o):
+    dest = c.args.get("dest")
+    _step(o, "pdf_split", CHANGE, path=_one(c, rc), dest=abs_path(dest, rc) if dest is not None else None)
+
+
+def _x_duplicates(c, rc, o):
+    _step(o, "duplicates", path=abs_path(c.args["path"], rc))
+
+
+# -- P3: apps; P4: storage -----------------------------------------------------------------------------------------
+def _x_app(op: str, tier: int):
+    def f(c, rc, o):
+        a = {k: v for k, v in c.args.items() if not isinstance(v, T.Word)}
+        if isinstance(c.args.get("path"), T.Word):
+            a["path"] = abs_path(c.args["path"], rc)
+        _step(o, op, tier, **a)
+    return f
+
+
+def _x_launch(c, rc, o):
+    from ..platform import apps
+
+    if apps.find_app(c.args["app"], rc.os_name) is None:
+        raise FilesError("missing", f"{c.args['app']} isn't installed, as far as I can see.")
+    _step(o, "launch", READ, app=c.args["app"])
+
+
+def _x_caches(c, rc, o):
+    paths = [p for p in _all(c.args["paths"], rc, read=True, notes=o.notes) if p not in rc.gone]
+    if not paths:
+        if not o.notes:
+            o.notes.append("The caches folder is empty already.")
+        return
+    rc.gone.update(paths)
+    _step(o, "cache_trash", ASK_FIRST, paths=paths)  # one card for all of them
+
+
+def _x_empty_system_trash(c, rc, o):
+    from ..platform import system
+
+    if rc.os_name != "win":
+        raise FilesError("refused", system.MAC_TRASH_BLOCKED)
+    info = system._recycle()
+    if not info["items"]:
+        raise FilesError("nothing", "The Recycle Bin is empty already.")
+    _step(o, "empty_system_trash", ASK_FIRST, bytes=info["bytes"], items=info["items"])
+
+
+def _x_read_only(op: str):
+    def f(c, rc, o):
+        _step(o, op, **{k: v for k, v in c.args.items() if not isinstance(v, (T.Word, list))})
+    return f
+
+
+_EXPAND = {
+    "cd": _x_cd, "list": _x_list, "find": _x_find, "size": _x_size, "info": _x_info, "open": _x_open,
+    "open_risky": _x_open, "reveal": _x_reveal, "open_url": _x_open_url, "make_folder": _x_make_folder,
+    "touch": _x_touch, "move": _x_move_copy, "copy": _x_move_copy, "rename": _x_rename, "trash": _x_trash,
+    "dev_junk": _x_trash, "zip": _x_zip, "unzip": _x_unzip, "setting": _x_setting,
+    "empty_oculiz_trash": _x_empty_oculiz_trash, "memory": _x_read_only("memory"),
+    "processes": _x_read_only("processes"), "system_info": _x_read_only("system_info"),
+    "battery": _x_read_only("battery"), "disk_free": _x_read_only("disk_free"),
+    "read": _x_read, "search_text": _x_search_text, "text_replace": _x_text, "text_append": _x_text,
+    "text_create": _x_text, "image_convert": _x_image, "image_resize": _x_image, "image_rotate": _x_image,
+    "pdf_merge": _x_pdf_merge, "pdf_split": _x_pdf_split, "duplicates": _x_duplicates,
+    "apps_list": _x_read_only("apps_list"), "launch_app": _x_launch, "launch_app_elsewhere": _x_app("launch", ASK_FIRST),
+    "open_with": _x_app("open_with", READ), "quit_app": _x_app("quit", ASK_FIRST),
+    "force_quit_app": _x_app("force_quit", ASK_FIRST), "install": _x_app("install", ASK_FIRST),
+    "uninstall_pkg": _x_app("uninstall_pkg", ASK_FIRST), "upgrade": _x_app("upgrade", ASK_FIRST),
+    "uninstall_app": _x_app("uninstall_app", ASK_FIRST), "startup_list": _x_read_only("startup_list"),
+    "startup_remove": _x_app("startup_remove", ASK_FIRST), "default_app": _x_app("default_app", ASK_FIRST),
+    "download": _x_app("download", ASK_FIRST), "caches_clear": _x_caches,
+    "empty_system_trash": _x_empty_system_trash,
+}
+
+
+# -- do: one step → the platform -------------------------------------------------------------------------------------
+def do(step: Step, rc: RunCtx):
+    """Run one step; returns what it reported. Raises FilesError when it didn't happen."""
+    from ..platform import files as F, opener, system
+
+    a, t = step.args, rc.task_id
+    if step.op == "cd":
+        return {"path": a["path"]}
+    if step.op == "list":
+        return F.list_dir(a["folder"], t, anywhere=True, **{k: v for k, v in a.items() if k != "folder"})
+    if step.op == "search":
+        return F.search(a["folder"], t, anywhere=True, **{k: v for k, v in a.items() if k != "folder"})
+    if step.op == "stat_many":
+        rows = []
+        for p in a["paths"]:
+            r = F.stat(p, t, anywhere=True)
+            r["path"] = p
+            rows.append(r)
+        return {"entries": rows, "total": len(rows)}
+    if step.op == "size":
+        return F.size(a["path"], t, anywhere=True)
+    if step.op == "open":
+        return opener.open_path(a["path"], rc.os_name)
+    if step.op == "reveal":
+        return opener.reveal(a["path"], rc.os_name)
+    if step.op == "open_url":
+        return opener.open_url(a["url"], rc.os_name, a.get("app"))
+    if step.op == "make_folder":
+        return F.make_folder(a["path"], t)
+    if step.op == "touch":
+        return F.touch(a["path"], t)
+    if step.op == "move":
+        return F.move(a["src"], a["dst"], t)
+    if step.op == "copy":
+        return F.copy(a["src"], a["dst"], t)
+    if step.op == "rename":
+        return F.rename(a["src"], a["new_name"], t)
+    if step.op == "trash":
+        return F.trash(a["path"], t)
+    if step.op == "zip":
+        return F.zip_paths(a["srcs"], a["out"], t)
+    if step.op == "unzip":
+        return F.unzip(a["path"], a.get("dest"), t)
+    if step.op == "empty_oculiz_trash":
+        from . import trash
+
+        out = trash.empty()
+        return {"op": "empty_trash", "count": out["files"], "bytes": out["bytes"]}
+    from ..platform import content
+
+    if step.op == "read_text":
+        return content.read_text(a["path"], t, a.get("head"), a.get("tail"))
+    if step.op == "search_text":
+        return content.search_text(a["paths"], a["needle"], t, a.get("ignore_case", True), a.get("recursive", True))
+    if step.op == "text_replace":
+        return content.text_replace(a["path"], a["old"], a["new"], t, bool(a.get("all", True)))
+    if step.op == "text_append":
+        return content.text_append(a["path"], a["text"], t)
+    if step.op == "text_create":
+        return content.text_create(a["path"], a.get("text", ""), t, bool(a.get("overwrite")))
+    if step.op == "image_convert":
+        return content.image_convert(a["path"], a["fmt"], t)
+    if step.op == "image_resize":
+        return content.image_resize(a["path"], float(a["value"]), a.get("unit", "px"), t)
+    if step.op == "image_rotate":
+        return content.image_rotate(a["path"], int(a["degrees"]), t)
+    if step.op == "pdf_merge":
+        return content.pdf_merge(a["srcs"], a["out"], t)
+    if step.op == "pdf_split":
+        return content.pdf_split(a["path"], a.get("dest"), t)
+    if step.op == "duplicates":
+        return content.duplicates(a["path"], t)
+    from ..platform import apps
+
+    if step.op == "apps_list":
+        return apps.installed(rc.os_name)
+    if step.op == "launch":
+        return apps.launch(a["app"], rc.os_name)
+    if step.op == "open_with":
+        return apps.open_with(a["path"], a["app"], t, rc.os_name)
+    if step.op in ("quit", "force_quit"):
+        return apps.quit(a["app"], step.op == "force_quit", rc.os_name)
+    if step.op == "install":
+        return apps.install(a["pkg"], bool(a.get("cask")), rc.os_name)
+    if step.op == "uninstall_pkg":
+        return apps.uninstall_pkg(a["pkg"], bool(a.get("cask")), rc.os_name)
+    if step.op == "upgrade":
+        return apps.upgrade(list(a.get("pkgs") or []), rc.os_name)
+    if step.op == "uninstall_app":
+        return apps.uninstall_app(a["path"], t, rc.os_name)
+    if step.op == "startup_list":
+        return apps.startup_list(rc.os_name)
+    if step.op == "startup_remove":
+        return apps.startup_remove(a["name"], t, rc.os_name)
+    if step.op == "default_app":
+        return apps.default_app(a["ext"], a["app"], rc.os_name)
+    if step.op == "download":
+        return apps.download(a["url"], a["dest"], a.get("name", ""), t)
+    if step.op == "cache_trash":
+        recs = [system.trash_cache(p, t) for p in a["paths"]]
+        return {"op": "batch", "items": recs, "bytes": sum(r.get("bytes", 0) for r in recs)}
+    if step.op == "empty_system_trash":
+        return system.empty_system_trash(rc.os_name)
+    if step.op == "memory":
+        return system.memory()
+    if step.op == "processes":
+        return system.processes(a.get("sort", ""), a.get("name", ""), a.get("limit"))
+    if step.op == "system_info":
+        return system.system_info(rc.os_name)
+    if step.op == "battery":
+        return system.battery()
+    if step.op == "disk_free":
+        return system.disk()
+    raise FilesError("not_yet", NOT_YET)
+
+
+def _tree_size(root) -> int:
+    total = 0
+    for dirpath, _dirs, files in os.walk(root, followlinks=False):
+        for n in files:
+            try:
+                total += os.lstat(os.path.join(dirpath, n)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def run(o: Outcome, rc: RunCtx, *, stop=None) -> Outcome:
+    """Run an expanded command's steps in order; the first failure stops it. `stop()` true: stop before the next."""
+    if o.code:
+        return o
+    for s in o.steps:
+        if stop is not None and stop():
+            o.code, o.error = "stopped", "Stopped."
+            return o
+        if s.op == "setting":
+            raise ValueError("settings run through act() (recipes): the engine sends them there")
+        try:
+            out = do(s, rc)
+        except FilesError as e:
+            o.code, o.error = e.code, e.message
+            return o
+        o.outs.append(out)
+        if s.change and isinstance(out, dict) and out.get("op") not in (None, "none", "empty_trash"):
+            o.journal.append(out)
+    o.ok = True
+    return o

@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nGet-Item reports.pdf\n```\nnote(\"I found reports.pdf in your home folder.\")\ndone"
+ ]
+}

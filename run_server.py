@@ -17,6 +17,14 @@ if __name__ == "__main__":
     multiprocessing.freeze_support()
 
     import os
+    import sys
+
+    if sys.argv[1:3] == ["--self-check", "files"]:
+        # Phase 8 smoke check: the bundle has pypdf, Pillow and psutil and they work (a temp folder only;
+        # no server starts, nothing is opened). Prints one JSON line; exit 0 when all three worked.
+        from backend.companion.platform.selfcheck import files_check
+
+        sys.exit(files_check())
 
     import uvicorn
 

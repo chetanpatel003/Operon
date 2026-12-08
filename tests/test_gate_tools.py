@@ -18,8 +18,10 @@ def replay(monkeypatch, tmp_path):
 
 def test_every_tool_has_a_tier_and_an_undo_row():
     screen = {"copy", "open_url", "handoff", "set_value", "click"}
-    # phase 7 adds the Files tools; 7.2 the settings recipes
-    assert set(act.KINDS) == screen | set(act.FILE_KINDS) | {"files_undo", "setting"}
+    # phase 7 adds the Files tools; 7.2 the settings recipes; phase 8 the terminal steps
+    assert set(act.KINDS) == screen | set(act.FILE_KINDS) | {"files_undo", "setting"} | set(act.TERM_KINDS)
+    assert (act.TOOLS["term_read"].tier, act.TOOLS["term_make"].tier, act.TOOLS["term_ask"].tier) == \
+        (act.READ_ONLY, act.REVERSIBLE, act.IRREVERSIBLE)
     for kind in (*act.KINDS, "look"):
         tool = act.TOOLS[kind]
         assert tool.tier in act.TIERS and tool.undo
@@ -32,7 +34,9 @@ def test_every_tool_has_a_tier_and_an_undo_row():
 
 def test_look_is_read_only():
     assert not profiles.LOOK.tools & profiles.ACTIONS
-    assert {"copy", "open_url", "handoff"} <= profiles.QUERY.tools
+    assert {"copy", "handoff"} <= profiles.QUERY.tools
+    assert "open_url" not in profiles.QUERY.tools and "open_url" in profiles.GUIDE.tools  # phase 8 (F79)
+    assert "need_files" in profiles.QUERY.tools and "need_files" in profiles.LOOK.tools
     assert profiles.GUIDE_ONE_ACTION.tools & profiles.ACTIONS == {"copy", "open_url"}
     assert not profiles.GUIDE_ONE_ACTION.tools & profiles.GUIDING
 
@@ -64,7 +68,7 @@ def R(**kw):
     ("copy the email on my screen", "guide", True, "words:action_on_screen"),
     ("copy hello world to my clipboard", "query", False, "words:action_in_words"),
     ('copy "abc-123"', "query", False, "words:action_in_words"),
-    ("open https://example.com/docs", "query", False, "words:action_in_words"),
+    ("open https://example.com/docs", "files", False, "words:open_site"),  # phase 8 (F79): Files opens pages
     ("walk me through making a new folder", "guide", True, "words:wants_guide"),
     ("reply to Priya", "guide", True, "words:wants_send"),
     ("email Sam the report", "guide", True, "words:wants_send"),

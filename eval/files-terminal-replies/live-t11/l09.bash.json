@@ -1,0 +1,8 @@
+{
+ "replies": [
+  "```bash\nfind ~ -iname \"*Goa*\" -type f\n```",
+  "```bash\nfind ~ -iname \"*goa*\" -type f\n```",
+  "```bash\nfind ~ -iname \"*Goa*\" -o -iname \"*.heic\" -o -iname \"*.png\" -o -iname \"*.jpeg\" -o -iname \"*.jpg\"\n```",
+  "I couldn't find any photos with \"Goa\" in the name in your home folder.\n\ndone"
+ ]
+}

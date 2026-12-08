@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads, ~/Pictures -Recurse -Filter \"notes.txt\"\n```",
+  "```powershell\nRename-Item ~/Desktop/notes.txt plans.txt\n```\ndone"
+ ]
+}

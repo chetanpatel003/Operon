@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind . -iname \"*goa*\"\n```",
+  "```bash\nzip -r ~/Pictures/Goa.zip ~/Pictures/Goa\n```\nnote(\"Created Goa.zip in your Pictures folder.\")\ndone"
+ ]
+}

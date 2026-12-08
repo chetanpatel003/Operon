@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem\n```",
+  "ask(\"How would you like to tidy your Desktop?\", [\"Organize files into folders by type\", \"Delete all screenshots and installers\", \"Move old files to an Archive folder\"])\n"
+ ]
+}

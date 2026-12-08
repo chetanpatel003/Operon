@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\noculiz pdf merge *.pdf merged.pdf\n```\nnote(\"Merged the PDFs into merged.pdf.\")\ndone",
+  "```bash\noculiz pdf merge \"document1.pdf\" \"document2.pdf\" \"merged.pdf\"\n```\nnote(\"Merged the PDFs in Downloads into merged.pdf.\")\ndone"
+ ]
+}

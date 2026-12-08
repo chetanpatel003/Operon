@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\noculiz text replace \"notes.txt\" \"2025\" \"2026\"\n```\nnote(\"Updated 2025 to 2026 in notes.txt.\")\ndone"
+ ]
+}

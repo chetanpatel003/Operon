@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind . -type f -atime +365 -o -type f -mtime +365\n```\nnote(\"Showing files not accessed or modified in over a year.\")\ndone",
+  "```bash\nfind . -type f -atime +365\n```\nnote(\"Files not accessed in over a year are shown above.\")\ndone"
+ ]
+}

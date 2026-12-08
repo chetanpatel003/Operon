@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind /var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-sqskvxph/home -iname \"*Goa*\"\n```",
+  "```bash\nzip -r ~/Desktop/Goa.zip Pictures/Goa\n```\nnote(\"Zipped your Goa photos and placed the zip file on your desktop.\")\ndone"
+ ]
+}

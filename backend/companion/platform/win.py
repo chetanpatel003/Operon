@@ -259,6 +259,14 @@ class WinPlatform:
 
         return win_explorer.front_folder()
 
+    def front_selection(self) -> list[str]:
+        """Phase 8: File Explorer's selected items when it is the foreground window (read only)."""
+        if not isinstance(self.src, WinSource):
+            return []
+        from . import win_explorer
+
+        return win_explorer.front_selection()
+
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
         """set_value, press or focus through UI Automation. NotAttempted when
         it was refused before acting (unsupported, no element there)."""

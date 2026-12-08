@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem \"$env:USERPROFILE\\Downloads\" | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | ForEach-Object { Invoke-Item $_.FullName }\n```\nnote(\"Opened your most recent download.\")\ndone",
+  "```powershell\n$latest = Get-ChildItem \"$env:USERPROFILE\\Downloads\" | Sort-Object LastWriteTime -Descending | Select-Object -First 1\nInvoke-Item $latest.FullName\n```\nnote(\"Opened your most recent download.\")\ndone"
+ ]
+}

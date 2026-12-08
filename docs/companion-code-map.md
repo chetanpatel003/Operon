@@ -904,3 +904,68 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
   "make a … folder", "add … to the names" and a named folder's subfolder
   ("in Pictures/Goa", `intent.files_folder`); scope gained `make`
   (`gate.FILE_SCOPE` make_folder → make; tidy and move include it).
+
+
+## 10. What phase 8 adds (Files is the terminal)
+
+- `backend/companion/terminal/`: the package.
+  - `command.py`: Command, Round, Filter, tiers and refusal lines.
+  - `pack.py` and `packs/p1_files.py` … `p4_storage.py`: verbs, tiers,
+    executors, fact and card templates.
+  - `split.py`, `parse.py`, `tiers.py`: lines into commands, per dialect,
+    with the never-run shapes.
+  - `programs.py`: the only programs an executor may start.
+  - `unsupported.py`: the log of refused shapes (shape only).
+  - `run.py`: expand (no changes; globs by code, case-insensitive; the
+    change cap) and do (platform functions only).
+  - `facts.py` and `fmt.py`: fact lines and cards.
+  - `engine.py`: the turn and its rounds, the picker, choice cards,
+    budgets, the folder card per change, Stop, pack switches.
+  - `prompt.py`: the Files model's instructions per dialect.
+  - `words.py`: F79 routing, the change kinds for scope, and contents.
+  - `rules.py`: the no-model fast path.
+  - `journal.py`: F80. `trash.py`: F81.
+  - `did.py`: What Oculiz did. `switches.py`: the pack switches.
+  - `redact.py`: redaction. `filters.py`: pipe stages.
+- Platform layer:
+  - `platform/content.py`: P2.
+  - `platform/apps.py`: P3.
+  - `platform/system.py`: P3 reads and P4 caches and Trash.
+  - `platform/opener.py`: opening.
+  - `platform/selfcheck.py`: `run_server.py --self-check files`.
+  - `front_selection()` in base, mac, win, fake and `win_explorer.py`.
+- `loop.run_loop`: the Files profile runs `terminal/engine.run`
+  (`files_loop` keeps `apply`, the plan and kind cards, grants and
+  `keep_undo`).
+- Session:
+  - `_files_prep`: folder, rules fast path, scope.
+  - `_files_now`: need_files.
+  - `_front_selection`: "this file".
+- Router:
+  - Rules `words:open_site`, `words:this_file`, `words:files_follow_up` and
+    `words:files_do`.
+  - `Request.files_recent`.
+  - The fallback's `files` label.
+  - The open-site shortcut is gone.
+- Profiles: Query has `need_files` and no `open_url`; Look has `need_files`.
+- `script.py`: `need_files("what")`.
+- Settings:
+  - `frontend/app.js`: `loadTrash`, `loadPacks`, `loadDid`,
+    `settingsHeaders`.
+  - Routes `/api/companion/files/{trash,trash/empty,packs,did,did/undo}`.
+  - `security.settings_only`; the Rust `settings_key` command.
+- Overlay:
+  - `confirm-card.js`: the picker and choice cards (click only).
+  - `companion.js`: the `settings_link` toast.
+- Tests:
+  - `test_terminal_*.py`.
+  - `test_files_router.py`: T6.
+  - `test_files_terminal_eval.py`, with `files_terminal_harness.py` and
+    `files_eval/prompts.yaml`: T7.
+  - `test_terminal_injection.py`: T3.
+  - `test_terminal_safety.py`: T12.
+  - `test_terminal_persist.py`: T8.
+  - `test_test_clock_switch.py`.
+  - `test_files_selfcheck.py`.
+- `tests/conftest.py`: in every test, nothing really opens, quits or
+  installs, and Files' home (`terminal.HOME`) is a temp folder.

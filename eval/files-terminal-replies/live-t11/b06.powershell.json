@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Filter *.pdf | Where-Object { $_.LastWriteTime.Date -eq (Get-Date).Date } | ForEach-Object { Invoke-Item $_.FullName }\n```\nnote(\"Opened the PDF downloaded this morning.\")\ndone",
+  "```powershell\nGet-ChildItem -Filter *.pdf | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | ForEach-Object { Invoke-Item $_.FullName }\n```\ndone"
+ ]
+}

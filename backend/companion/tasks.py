@@ -389,17 +389,41 @@ class Store:
         self.on_change = None  # called after every change (task_file.Saver: the debounced save)
         self._saver = None
         self._undos: list[Undo] = []  # the latest last; in memory only (never in the task file)
+        self.files_at = 0.0           # when the last Files task ended (phase 8: follow-ups route to Files)
+        self.files_last: list[str] = []  # the paths it opened or changed (memory only)
+
+    FILES_RECENT_S = 600
+
+    @property
+    def files_recent(self) -> bool:
+        """The last task was a Files task: active now, or ended in the last 10 minutes."""
+        if self.active is not None:
+            return self.active.lead == "files"
+        return bool(self.files_at) and self.clock() - self.files_at < self.FILES_RECENT_S
 
     # -- undo (phase 4) ------------------------------------------------------
     def push_undo(self, u: Undo) -> None:
         self._undos = [*self._undos, u][-UNDO_MAX:]
 
     def pop_undo(self) -> Undo | None:
-        return self._undos.pop() if self._undos else None
+        if self._undos:
+            return self._undos.pop()
+        return self._disk_undo()
 
     @property
     def can_undo(self) -> bool:
-        return bool(self._undos)
+        return bool(self._undos) or self._disk_undo() is not None
+
+    @staticmethod
+    def _disk_undo() -> Undo | None:
+        """F80: after a restart, the newest Files journal still on disk (terminal/journal.py)."""
+        from .terminal import journal
+
+        rec = journal.latest()
+        if not rec:
+            return None
+        return Undo("files_undo", {"journal": rec["entries"], "task_id": rec.get("task_id", "")},
+                    str(rec.get("what") or "the file changes"), task_id=rec.get("task_id", ""))
 
     def _changed(self) -> None:
         if self.on_change is not None:
@@ -444,6 +468,9 @@ class Store:
         if t.state != "active":
             return None
         t.end(state, reason, now=self.clock())
+        if t.lead == "files":
+            self.files_at = self.clock()  # "open it again" right after (phase 8)
+            self.files_last = list(t.files)[-5:]  # what it opened or changed: the next request's "it" (T11)
         line = summary(t)
         self.recent = [*self.recent, line][-RECENT_MAX:]
         if self.active is t:

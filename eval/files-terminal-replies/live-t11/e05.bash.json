@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind . -maxdepth 2 -iname \"*Q3*\"\n```",
+  "```bash\ncd ~/Desktop && mv \"Q3 Reports.xlsx\" \"Q3 final.xlsx\"\n```\nnote(\"Renamed 'Q3 Reports.xlsx' to 'Q3 final.xlsx'.\")\ndone"
+ ]
+}

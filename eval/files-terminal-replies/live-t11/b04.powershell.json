@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -File | Sort-Object Length -Descending | Select-Object -First 1 | ForEach-Object { Invoke-Item $_.FullName }\n```\nnote(\"Opened the largest file on your desktop.\")\ndone",
+  "```powershell\nGet-ChildItem -File | Sort-Object Length -Descending | Select-Object -First 1\n```\ndone\n"
+ ]
+}

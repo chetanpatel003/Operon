@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\nosascript -e 'quit app \"Spotify\"'\n```\nnote(\"Spotify has been quit.\")\ndone"
+ ]
+}

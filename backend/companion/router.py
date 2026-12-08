@@ -33,6 +33,7 @@ class Request:
     since_look_s: float = math.inf
     recent_tasks: tuple = ()       # one-line summaries of the last 3 finished tasks (phase 3; carried, no rule yet)
     can_undo: bool = False         # an action can be taken back ("undo that", phase 4)
+    files_recent: bool = False     # the last task was a Files task, a moment ago ("open it again", phase 8)
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,8 @@ def with_label(req: Request, rt: Route, label: str | None, kind: str) -> Route:
             return Route(profile="look", capture=True, rule=FALLBACK, capture_rule=FALLBACK, text=rt.text)
         if label == "guide":
             return Route(profile="guide", capture=True, rule=FALLBACK, capture_rule=FALLBACK, text=rt.text)
+        if label == "files":  # phase 8 (F79): something to do on the computer, without the screen
+            return Route(profile="files", capture=False, rule=FALLBACK, capture_rule="none:files", text=rt.text)
         return replace(rt, rule=FALLBACK)  # query (new_task / aside mean nothing without a walkthrough)
     if kind == "walkthrough" and label == "aside":  # it stays in the walkthrough, which answers it
         return Route(profile="guide", capture=True, rule=FALLBACK, capture_rule="guide_active", text=rt.text)

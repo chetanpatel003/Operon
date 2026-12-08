@@ -80,7 +80,8 @@ _TO_SCREEN = _TO + "; on Oculiz AI a screenshot goes to Google Gemini first"
 QUERY = Profile(
     name="query",
     instructions=prompt.SYSTEM_BLIND,
-    tools=SPEECH | frozenset({"need_screen", "copy", "open_url", "handoff"}),
+    # Phase 8 (F79): no open_url: opening pages, files and apps is Files' (need_files hands it over).
+    tools=SPEECH | frozenset({"need_screen", "need_files", "copy", "handoff"}),
     tiers=frozenset({"read_only", "reversible"}),
     looks_at_screen=False,
     model="light",
@@ -94,7 +95,7 @@ QUERY = Profile(
 LOOK = Profile(
     name="look",
     instructions=prompt.SYSTEM + prompt.LOOK_HINT,  # F16: answers and points; never starts a walkthrough
-    tools=SPEECH | MARKS,  # F16: read-only; copy, open_url and handoff go to Query or Guide (router_rules)
+    tools=SPEECH | MARKS | frozenset({"need_files"}),  # F16: read-only; copy, open_url and handoff go to Query or Guide; need_files to Files (phase 8)
     tiers=frozenset({"read_only", "reversible"}),
     looks_at_screen=True,
     model="light",
@@ -137,7 +138,8 @@ FILES = Profile(
     name="files",
     instructions=prompt.FILES_SYSTEM,
     # Phase 7.2: read_text and write_text are retired for v1 (the model writes scripts; no file text is read or written).
-    tools=frozenset({"say", "done", "setting"}) | (FILE_READS | FILE_CHANGES) - {"read_text", "write_text"},
+    tools=frozenset({"say", "done", "setting", "term_read", "term_make", "term_ask"})
+    | (FILE_READS | FILE_CHANGES) - {"read_text", "write_text"},
     tiers=frozenset({"read_only", "reversible", "irreversible"}),  # irreversible (empty_trash) always asks
     looks_at_screen=False,
     model="light",

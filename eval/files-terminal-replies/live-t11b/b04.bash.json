@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\nls -laS /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-pzr4m6yq/home/Desktop | grep -v '^d' | head -n 2\n```"
+ ]
+}

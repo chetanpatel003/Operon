@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind . -maxdepth 1 \\( -name \"*.pkg\" -o -name \"*.dmg\" -o -name \"*.app\" -o -name \"*.zip\" \\)\n```",
+  "```bash\nopen \"$(find . -maxdepth 1 -name \"*.pkg\" -o -name \"*.dmg\" -o -name \"*.app\" -o -name \"*.zip\" | head -n 1)\"\n```\nnote(\"Opened the installer from Downloads.\")\ndone"
+ ]
+}

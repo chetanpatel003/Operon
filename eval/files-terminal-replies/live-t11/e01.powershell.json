@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nGet-Process | Where-Object { $_.MainWindowTitle -ne '' } | Select-Object Name, MainWindowTitle\n```\nask(\"Which app would you like to close?\", [\"Browser\", \"Notes\", \"Music\", \"All open windows\"])\n"
+ ]
+}

@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nGet-CimInstance Win32_LogicalDisk\n```\ndone"
+ ]
+}

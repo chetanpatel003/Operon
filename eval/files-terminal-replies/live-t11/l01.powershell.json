@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Recurse -File | Select-String \"4417\" | Select-Object -Unique Path\n```",
+  "```powershell\nSelect-String -Path * -Pattern \"4417\" -Recurse\n```\ndone"
+ ]
+}

@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```bash\nfind ~/Downloads -name '*.pdf'\n```",
+  "```bash\nfind ~/Downloads -iname '*.pdf'\n```",
+  "```bash\noculiz pdf merge \"/private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-lczaqt5m/home/Downloads/Invoice 4417.pdf\" \"/private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-lczaqt5m/home/Downloads/invoice-march.pdf\" \"/private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-lczaqt5m/home/Downloads/merged.pdf\"\n```\ndone"
+ ]
+}

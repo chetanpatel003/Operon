@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Path ~ -Filter \"*report*\" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 10\n```\nnote(\"Here are the report files found on your computer.\")\ndone",
+  "```powershell\nGet-ChildItem -Path ~ -Filter \"*report*\" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 10\n```"
+ ]
+}

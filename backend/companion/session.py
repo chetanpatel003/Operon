@@ -797,8 +797,17 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
                           pending_new_task=pending_task, pending_guide=pending_guide,
                           has_history=bool(STATE.history),
                           since_look_s=time.time() - STATE.last_look_at,
-                          recent_tasks=tuple(STATE.tasks.recent))
+                          recent_tasks=tuple(STATE.tasks.recent), files_recent=STATE.tasks.files_recent)
     route = router.route(req)
+    if route.rule == "words:this_file":
+        # Phase 8: "open this file": Finder's or Explorer's selection when it is in front (read only),
+        # else the screen (Look).
+        sel = await asyncio.to_thread(_front_selection)
+        if sel:
+            turn.files_selection = sel
+        else:
+            route = router.Route(profile="look", capture=True, rule="words:this_file:look",
+                                 capture_rule="words:this_file", text=route.text)
     fallback = None
     kind = router.wants_fallback(req, route)
     if kind:
@@ -813,11 +822,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     turn.one_action = route.rule == "words:action_on_screen"  # F16: look, act once, done
     turn.routed_guide = route.rule == "words:wants_send"
     if route.profile == "files":
-        # Phase 7: the folder the words name (or Finder's front window), and what they allow there.
-        turn.files_folder = await _files_folder(route.text)
-        if turn.task is not None and not turn.task.scope.set_at:
-            turn.task.set_scope(tasks.Scope(scope_mod.files_rules(route.text, turn.files_folder)
-                                            + scope_mod.settings_rules(route.text), set_at=time.time()))
+        await _files_prep(turn, route.text, route.rule)
     if turn.task is not None:
         scope_mod.begin(turn.task)  # phase 4: what the user's words allow, once per task
         if not turn.task.app and turn.task.lead in ("look", "query") and turn.prep is not None:
@@ -839,6 +844,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         return
     if route.profile == "query":
         await agent_loop.run_loop(profiles.QUERY, turn, HOST)  # one model call, no screen
+        await _files_now(turn)
         return
     if route.profile == "files":
         await agent_loop.run_loop(profiles.FILES, turn, HOST)  # phase 7: no screen; folder card, reads, changes
@@ -848,6 +854,42 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     # Look (and Present, a Look with its own prompt), or Guide (and a replayed
     # skill, whose waits for clicks are the overlay's continue_guide turns).
     await agent_loop.run_loop(profiles.LOOK if route.profile == "look" else profiles.GUIDE, turn, HOST)
+    await _files_now(turn)
+
+
+async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> None:
+    """Phase 7: the folder the words name (or Finder's front window), and what they allow there."""
+    turn.files_folder = await _files_folder(text)
+    if STATE.tasks.files_recent:  # a follow-up a moment after a Files request: its files are "it" (T11)
+        turn.files_earlier = list(STATE.tasks.files_last)
+    if turn.files_selection and not turn.files_folder:
+        turn.files_folder = os.path.dirname(turn.files_selection[0])
+    if not turn.files_rules and not turn.files_selection:
+        # Phase 8 (f): the rules fast path: a clear request is answered by code, with no model call
+        # ("open youtube" (F27), "open f1 wikipedia page", "open my Downloads folder", "open reports").
+        from .terminal import rules as files_rules
+
+        win = platform.get().name.lower().startswith("win")
+        from . import terminal
+
+        turn.files_rules = await asyncio.to_thread(files_rules.answer, text, terminal.home(), win)
+    if turn.task is not None and not turn.task.scope.set_at:
+        base = scope_mod.files_rules(text, turn.files_folder) + scope_mod.settings_rules(text)
+        turn.task.set_scope(tasks.Scope(base + scope_mod.terminal_rules(text, turn.files_folder, base),
+                                        set_at=time.time()))
+
+
+async def _files_now(turn: "agent_loop.Turn") -> None:
+    """Phase 8 (F79): Query or Look wrote need_files("what"): the same request goes on in Files (router
+    stage 2, rule model:need_files). The user's own words stay the request; the model's "what" never
+    widens the scope."""
+    if turn.files_now is None or turn.cancel.is_set():
+        return
+    if turn.task is not None:
+        turn.task.lead = "files"
+    await _files_prep(turn, turn.user_text)
+    turn.see, turn.shot = False, None
+    await agent_loop.run_loop(profiles.FILES, turn, HOST)
 
 
 def _end_guide(turn: "agent_loop.Turn", why: str) -> None:
@@ -855,6 +897,14 @@ def _end_guide(turn: "agent_loop.Turn", why: str) -> None:
     STATE.end_guide("cancelled" if why == "new_task" else "expired", why if why == "new_task" else "guide_idle")
     turn.emit({"type": "guide_end", "reason": why})
     log(f"turn {turn.turn_id}: walkthrough ended ({why})")
+
+
+def _front_selection() -> list[str]:
+    """Finder's or Explorer's selected items when it is the front window (platform layer, read only)."""
+    try:
+        return list(platform.get().front_selection() or [])[:20]
+    except Exception:
+        return []
 
 
 async def _files_folder(text: str) -> str:
@@ -870,7 +920,11 @@ async def _files_folder(text: str) -> str:
         m = re.fullmatch(r"~[\\/](Downloads|Desktop|Documents|Pictures|Movies|Music)", named or "")
         if m:  # where this computer really keeps it (Windows: OneDrive moves Desktop and Documents)
             named = folders_mod.known_folder(m.group(1)) or named
-    return os.path.expanduser(named) if named else ""
+    if named and re.match(r"^~(?=[\\/]|$)", named):
+        from . import terminal
+
+        named = terminal.home() + named[1:]  # Files' home (tests: a temp folder)
+    return named or ""
 
 
 def _bind_task(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.TaskRecord | None:
@@ -1010,19 +1064,6 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
                    f"so I left {'them' if k != 1 else 'it'}." if n else
                    f"I couldn't undo those: {k} file{'s' if k != 1 else ''} changed since.")
         await _say_once(turn, "shortcut:undo", msg, 30)
-        return None
-    if sc is not None and sc.name == "open_site":
-        # "Open youtube" (F27): one open_url through act(), no model, no screenshot.
-        from . import act as act_mod
-
-        name, url = sc.value
-        tr.set_path("shortcut:open_site")
-        tr.router(stage=1, profile="none", capture=False, rule="shortcut:open_site")
-        # A one-turn task, ended at once, so "open that again" has something to refer to.
-        turn.task = STATE.tasks.oneshot(user_text, "shortcut", app=name)
-        await act_mod.act(turn, HOST, act_mod.Action("open_url", {"url": url}, user_asked=True),
-                          profile="shortcut:open_site")
-        await _say_once(turn, "shortcut:open_site", f"Opening {name}.", 30)
         return None
     return user_text, skill_start
 

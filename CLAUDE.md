@@ -116,6 +116,10 @@ own-key code stays; `tests/conftest.py` turns it on for the suite and
   end (events, captions, traces), with no sound (`backend/voice/mute.py`;
   guarded the same way: `tests/test_mute_test_switch.py`).
 - Rust check only: `cd src-tauri && cargo check`.
+- Windows check by hand (Actions is off): `scripts/windows_check.ps1`
+  (Python 3.12, `.venv` from the lock, the suite, the Files replay in
+  PowerShell, the terminal eval offline, `cargo test` if Rust is there) writes
+  `windows-check-summary.txt`; see docs/files-terminal-manual-checks.md.
 - Worker: `cd worker && npm run dev` (wrangler dev) / `npm run deploy`.
 
 ## Companion
@@ -142,7 +146,7 @@ Every companion turn writes one JSON line to
 `<data dir>/logs/companion-trace.jsonl` (`backend/companion/trace.py`; in
 the macOS app the data dir is `~/Library/Application Support/com.oculiz.app`).
 It records: request id, `path` (today's branch: query, look, guide,
-guide_continue, guide_aside, skill, present, model_switch, bye, shortcut:open_site, shortcut:undo,
+guide_continue, guide_aside, skill, present, model_switch, bye, shortcut:undo,
 teach, ask, do_it, look_now, screen_action, files), `profile` (guide, query, look, files or none), `find_path` (Guide turns: how the
 step's target was found: fingerprint or name with no model call, or model;
 phase 6 b, `guide_find.py`), `router` (stage 1: the
@@ -254,7 +258,12 @@ acting profile's list is refused; read-only passes; irreversible always
 asks; an open_url carrying more than 100 characters of query asks; in the
 task's scope (or asked for by the user: Do it for me, a skill step, a
 shortcut) passes with an undo; traced to a screen, page or file asks, naming
-the source; a file that isn't the kind the words named ("trash the
+the source (F85: for a change, meaning a file or system change, an install,
+a download or a send but not open_url, copy, click, set_value or handoff,
+this comes before the scope: such a change asks even inside it, on one card
+per source written by code, "note.txt lists these, not you."; only a card
+or Guide click, a taught skill step or a shortcut from the user's own words
+is user_asked, `tests/test_f85_traced.py`); a file that isn't the kind the words named ("trash the
 installers": a .pdf) asks, even with a grant, on one card listing only
 those files with "not an installer" beside each (F68, `scope.file_kind`;
 a request naming no kind is unchanged); a grant ("Always allow", phase 7.2: `grants.py`, from a card's
@@ -362,6 +371,66 @@ calls (median), refused lines, credits and time to the plan card.
 Manual checks that need a real computer (settings recipes on and off with
 "undo that", Always allow and its toast): [docs/mac-manual-checks.md](docs/mac-manual-checks.md)
 and, for the Windows tester, [docs/windows-demo-tasks.md](docs/windows-demo-tasks.md).
+
+### Files is the terminal (phase 8)
+
+The Files profile now runs `backend/companion/terminal/engine.py`. The
+model writes command lines (bash on macOS, PowerShell on Windows) and
+`oculiz` pseudo-commands, plus `ask()`, `note()` and `done`. Code parses
+each line (`terminal/parse.py`, `tiers.py`), gives it a tier from its
+pack's verb (`terminal/packs/`), and runs it only through platform
+functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
+`system.py`). No shell, ever: programs start only from
+`terminal/programs.py`, with argument lists (`tests/terminal_guard.py`).
+
+- **Tiers.** 1 reads, 2 changes (with undo), 3 always asks on a card
+  written by code, 4 never runs.
+- **Prompt (F87).** `terminal/prompt.py` ends with worked examples in the
+  dialect's own shell (each oculiz verb, a follow-up, several matches, find
+  first): made-up names only, never an eval prompt, reply or fixture name,
+  and at most `PROMPT_TOKEN_CAP` (2,000) tokens
+  (`tests/test_terminal_prompt_examples.py`).
+- **Words by code.** Every fact line and card comes from code
+  (`terminal/facts.py`), only after success (F78). A turn is at most 4
+  rounds, 60 s and 50 changes.
+- **Routing (F79, `terminal/words.py`).** Do-requests and Hinglish go to
+  Files; the fallback has a `files` label; Query and Look have
+  `need_files("what")`; Query has no `open_url`. "open youtube" is the
+  rules fast path (`terminal/rules.py`): no model call, trace rule
+  `words:open_site`.
+- **Undo and trash.** The undo journal is kept on disk
+  (`<data dir>/undo/`, F80). Settings shows Oculiz's trash, with a 30-day
+  card (F81).
+- **Settings-only routes.** What Oculiz did (`terminal/did.py`, local, 30
+  days) and the pack switches (`terminal/switches.py`) need the Settings
+  window's key: `security.settings_only` checks it, and the shell's
+  `settings_key` command (main window only) gives it out.
+- **Test switch.** `OCULIZ_TEST_CLOCK` (`backend/testclock.py`) works only
+  with the fake brain, never in a packaged build.
+- **Tests never act for real.** `tests/conftest.py` records every open,
+  quit, install and Launch Services call, and points Files' home
+  (`terminal.HOME`) at a temp folder. Under that, the home guard
+  (`tests/home_guard.py`, also in both Files eval runners, offline and
+  live): HOME/USERPROFILE are a temp folder, the keychain is in memory,
+  and reading or listing anything under the real home (except the repo,
+  the Python install and the temp folder), opening a URL, starting
+  `open`/`say`/`security`/brew/winget or playing sound fails the test
+  (`tests/test_home_guard.py`).
+- **Temp folders (F88).** Eval and test runs put every temp folder in one
+  run folder per prefix (`oculiz-files-eval-`, `oculiz-eval-`,
+  `oculiz-test-data-`, `oculiz-test-home-`) in the system temp folder,
+  locked while the run lives and deleted at its end, after any pending
+  task save is written (`tests/run_tmp.py`). The next run deletes a crashed
+  run's folder. `python tests/run_tmp.py --remove-old` deletes ones left
+  from before this (`tests/test_run_tmp.py`).
+- **Eval.** `tests/files_terminal_eval.py` runs 112 prompts
+  (`tests/files_eval/prompts.yaml`) in both dialects:
+  - `--mode replay`, in the suite via `tests/test_files_terminal_eval.py`;
+  - `--estimate`;
+  - `--mode live --max-credits N`: by hand only, and ask first.
+- **Smoke check.** `oculiz-backend --self-check files` runs a PDF merge,
+  a picture convert and a memory read. Manual checks:
+  [docs/files-terminal-manual-checks.md](docs/files-terminal-manual-checks.md).
 
 ### Guide eval (phase 6)
 

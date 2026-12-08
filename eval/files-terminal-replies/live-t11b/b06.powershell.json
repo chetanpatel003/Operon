@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-94begiv7/home/Downloads -Filter *.pdf | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | ForEach-Object { $_.FullName } | Invoke-Item\n```\ndone",
+  "```powershell\nGet-ChildItem /var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-94begiv7/home/Downloads -Filter *.pdf | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | Invoke-Item\n```\ndone"
+ ]
+}

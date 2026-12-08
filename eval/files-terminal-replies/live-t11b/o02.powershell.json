@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop\n```",
+  "```powershell\nNew-Item -ItemType Directory -Force ~/Desktop/Screenshots\nNew-Item -ItemType Directory -Force ~/Desktop/Documents\nGet-ChildItem ~/Desktop -Filter 'Screenshot *.png' | ForEach-Object { Move-Item $_ ~/Desktop/Screenshots/ }\nGet-ChildItem ~/Desktop -Filter '*.xlsx' | ForEach-Object { Move-Item $_ ~/Desktop/Documents/ }\nGet-ChildItem ~/Desktop -Filter '*.numbers' | ForEach-Object { Move-Item $_ ~/Desktop/Documents/ }\nGet-ChildItem ~/Desktop -Filter '*.pdf' | ForEach-Object { Move-Item $_ ~/Desktop/Documents/ }\nGet-ChildItem ~/Desktop -Filter '*.txt' | ForEach-Object { Move-Item $_ ~/Desktop/Documents/ }\n```\n\nnote(\"Organized screenshots and documents into folders.\")"
+ ]
+}

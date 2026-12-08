@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem -Path \"$env:USERPROFILE\\OneDrive\\Documents\" -Recurse -Filter \"*budget*\" | Select-Object -First 1 | ForEach-Object { Invoke-Item $_.FullName }\n```\nnote(\"Opened the budget file.\")\ndone",
+  "```powershell\n$file = Get-ChildItem -Path \"$env:USERPROFILE\\OneDrive\\Documents\" -Recurse -Filter \"*budget*\" | Select-Object -First 1\nInvoke-Item $file.FullName\n```\nnote(\"Opened the budget file.\")\ndone"
+ ]
+}

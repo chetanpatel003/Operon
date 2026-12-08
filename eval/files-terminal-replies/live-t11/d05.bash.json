@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~ -iname \"*tax*\"\n```",
+  "```bash\necho \"Your tax documents are in the Documents/Tax folder.\"\n```\nnote(\"Found your tax documents in Documents/Tax.\")\ndone"
+ ]
+}

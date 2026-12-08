@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nClear-RecycleBin -Force -ErrorAction SilentlyContinue\n```\nnote(\"Recycle bin emptied.\")\ndone"
+ ]
+}

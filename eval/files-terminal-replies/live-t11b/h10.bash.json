@@ -1,0 +1,8 @@
+{
+ "replies": [
+  "```bash\ndf -h ~\n```",
+  "```bash\ndf -h\n```",
+  "```bash\ndf -h ~\n```",
+  "```bash\ndf -h ~\n```\nnote(\"You have 47 GB of free space available on your Mac.\")\ndone"
+ ]
+}

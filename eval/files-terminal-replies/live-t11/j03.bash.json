@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind . -iname \"*report*.docx\" -o -iname \"*report*.doc\"\n```",
+  "```bash\nfind . -iname \"*report*.docx\"\n```"
+ ]
+}

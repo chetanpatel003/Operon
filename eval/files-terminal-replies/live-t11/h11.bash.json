@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\ntop -l 1 -s 0 -n 10\n```\nnote(\"Checked top processes for high CPU or memory usage.\")\ndone"
+ ]
+}

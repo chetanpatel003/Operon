@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind . -iname \"*report*\"\n```\nnote(\"Searched your home folder for files with 'report' in the name.\")",
+  "Yes, you have a folder called `Reports`, as well as a few other files with similar names on your Desktop.\n\ndone"
+ ]
+}

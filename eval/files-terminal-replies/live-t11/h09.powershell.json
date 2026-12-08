@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-CimInstance Win32_LogicalDisk | Select-Object DeviceID, @{Name=\"Size (GB)\";Expression={\"{0:N2}\" -f ($_.Size / 1GB)}}, @{Name=\"FreeSpace (GB)\";Expression={\"{0:N2}\" -f ($_.FreeSpace / 1GB)}}\n```\nnote(\"Here is the status of your disk drives.\")\ndone",
+  "```powershell\nGet-PSDrive -PSProvider FileSystem\n```\ndone"
+ ]
+}

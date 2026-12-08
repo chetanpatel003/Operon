@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nAdd-Content -Path \"reports.txt\" -Value \"\"\n```\nask(\"What text would you like to add to reports.txt?\", [\"New Quarterly Report\", \"Updated Findings\", \"Summary of Progress\", \"Final Review\", \"Other\"])"
+ ]
+}

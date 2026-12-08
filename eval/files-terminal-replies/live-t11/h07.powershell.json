@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nGet-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize, FreePhysicalMemory\nGet-CimInstance Win32_LogicalDisk -Filter \"DriveType=3\" | Select-Object DeviceID, Size, FreeSpace\n```\nnote(\"Here is your current memory and disk space usage.\")\ndone"
+ ]
+}

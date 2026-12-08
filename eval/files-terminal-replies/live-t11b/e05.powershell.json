@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nRename-Item \"/private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-95nj0_ul/home/Desktop/Q3 Reports.xlsx\" -NewName \"Q3 final.xlsx\"\n```\ndone"
+ ]
+}

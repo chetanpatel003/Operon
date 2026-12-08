@@ -887,6 +887,11 @@
           if (r && r.message) toast(String(r.message), "", "");
         });
         break;
+      case "settings_link":
+        // Phase 8: a pack turned off, or a switch someone asked to flip: only a click in Settings changes it.
+        toast("What Oculiz can do", String(ev.label || "Open Settings"), "",
+              () => { invoke("show_main_window"); emitAll("oc:open-settings", { section: String(ev.section || "") }); });
+        break;
       case "undo_ready":
         // The last action can be taken back: a line with Undo (the same as saying "undo that").
         toast("Undo " + String(ev.what || "that"), "Click to undo", "",
@@ -1119,6 +1124,10 @@
   /** The talk key while the card is up: a spoken yes or no for this card. */
   async function confirmListen() {
     if (!confirmCard || confirmCard.listening) return;
+    if (confirmCard.kind === "picker" || confirmCard.kind === "choice") {
+      confirmCard.card.setHint("Click one: this card takes a click only.");  // phase 8
+      return;
+    }
     confirmCard.listening = true;
     startLevel();
     confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Listening… say done, skip or stop."
@@ -1138,6 +1147,7 @@
     if (r.answer === "again") confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Sorry: done, skip or stop?"
       : confirmCard.kind === "away" ? "Sorry: carry on, or go back?"
       : confirmCard.kind === "folder" ? "Sorry: allow once, always, or no?" : "Sorry, was that a yes or a no?");
+    else if (r.answer === "click_only") confirmCard.card.setHint("Click one: this card takes a click only.");
     else hideConfirm(); // confirm, cancel or stale: the backend already has it
   }
 

@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~ -iname \"*report*\"\n```",
+  "```bash\nopen -R ~/Desktop/\"Q3 Reports.xlsx\"\n```\nnote(\"Found your reports on the Desktop.\")\ndone"
+ ]
+}

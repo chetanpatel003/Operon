@@ -222,6 +222,41 @@ class MacPlatform:
             return None
         return None
 
+    def front_selection(self) -> list[str]:
+        """Phase 8: "open this file": Finder's selected items when Finder is the front app, read through
+        Accessibility only (the focused view's selected rows or icons, each named by its file URL or,
+        failing that, its name inside the front folder). [] otherwise: the request goes to Look."""
+        if not isinstance(self.src, MacSource):
+            return []
+        try:
+            from urllib.parse import unquote, urlparse
+
+            from AppKit import NSWorkspace
+
+            from .. import ax
+
+            front = NSWorkspace.sharedWorkspace().frontmostApplication()
+            if front is None or str(front.bundleIdentifier() or "") != "com.apple.finder":
+                return []
+            folder = self.front_folder()
+            app = ax._app(front.processIdentifier())
+            view = ax._attr(app, "AXFocusedUIElement")
+            items = list(ax._attr(view, "AXSelectedRows") or ax._attr(view, "AXSelectedChildren") or [])[:20] \
+                if view is not None else []
+            out = []
+            for it in items:
+                url = ax._attr(it, "AXURL") or ax._attr(it, "AXDocument")
+                url = str(url) if url is not None else ""
+                if url.startswith("file://"):
+                    out.append(unquote(urlparse(url).path).rstrip("/") or "/")
+                    continue
+                name = _first_text(ax, it)
+                if name and folder:
+                    out.append(os.path.join(folder, name))
+            return out
+        except Exception:
+            return []
+
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
         """set_value, press or focus through Accessibility. NotAttempted when
         it was refused before acting (unsupported, no element there)."""
@@ -298,3 +333,19 @@ class MacPlatform:
         from .. import macos
 
         return macos.open_settings(pane)
+
+
+def _first_text(ax, el, depth: int = 0) -> str:
+    """The first text inside a Finder row or icon (its file name); "" when none within 3 levels."""
+    if el is None or depth > 3:
+        return ""
+    role = str(ax._attr(el, "AXRole") or "")
+    if role in ("AXTextField", "AXStaticText"):
+        v = ax._attr(el, "AXValue") or ax._attr(el, "AXTitle")
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    for c in list(ax._attr(el, "AXChildren") or [])[:6]:
+        t = _first_text(ax, c, depth + 1)
+        if t:
+            return t
+    return ""

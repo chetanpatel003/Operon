@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname 'notes.txt'\n```",
+  "```bash\nmv \"/private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-zplok6ud/home/Desktop/notes.txt\" \"/private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ckkv5xh9/oculiz-files-eval-zplok6ud/home/Desktop/plans.txt\"\n```\ndone"
+ ]
+}

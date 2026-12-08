@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~ -maxdepth 2 -iname \"*.jpg\" -o -iname \"*.jpeg\" -o -iname \"*.png\" -o -iname \"*.heic\" -o -iname \"*.webp\"\n```",
+  "```bash\nfind ~ -maxdepth 2 -iname \"*.jpg\"\n```\n```bash\nfind ~ -maxdepth 2 -iname \"*.png\"\n```\n"
+ ]
+}

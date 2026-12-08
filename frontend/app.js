@@ -1030,6 +1030,169 @@ async function loadGrants() {
   box.appendChild(note);
 }
 
+// Phase 8 (step i): the Settings-only routes take this window's key (the shell gives it to the main window alone).
+let settingsKeyP = null;
+async function settingsHeaders(extra) {
+  if (!settingsKeyP) settingsKeyP = isTauri() ? invokeTauri("settings_key").catch(() => "") : Promise.resolve("");
+  const key = await settingsKeyP;
+  return Object.assign({}, extra || {}, key ? { "X-Oculiz-Settings-Key": key } : {});
+}
+
+// Step i: Settings → What Oculiz can do. One switch per pack; only this click changes one.
+async function loadPacks() {
+  const box = document.getElementById("cmpPacks");
+  if (!box) return;
+  let d;
+  try { d = await (await fetch("/api/companion/files/packs", { headers: await settingsHeaders() })).json(); }
+  catch (e) { return; }
+  box.textContent = "";
+  const h = document.createElement("h4");
+  h.id = "settings-packs";
+  h.textContent = "What Oculiz can do";
+  box.appendChild(h);
+  for (const p of d.packs || []) {
+    const row = document.createElement("label");
+    row.className = "muted cmp-pack";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !!p.on;
+    cb.addEventListener("change", async () => {
+      cb.disabled = true;
+      await fetch("/api/companion/files/packs", {
+        method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ id: p.id, on: cb.checked }),
+      }).catch(() => {});
+      loadPacks();
+    });
+    row.appendChild(cb);
+    row.appendChild(document.createTextNode(" " + String(p.title || p.id) + ": " + String(p.line || "")
+      + (p.asks ? " (always asks first)" : "")));
+    box.appendChild(row);
+  }
+}
+
+// Step i: What Oculiz did: one line per change, newest first, by day and task, Undo where it still can.
+async function loadDid() {
+  const box = document.getElementById("cmpDid");
+  if (!box) return;
+  let d;
+  try { d = await (await fetch("/api/companion/files/did", { headers: await settingsHeaders() })).json(); }
+  catch (e) { return; }
+  box.textContent = "";
+  const h = document.createElement("h4");
+  h.textContent = "What Oculiz did";
+  box.appendChild(h);
+  const days = d.days || [];
+  if (!days.length) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "Nothing yet. Changes Files makes are listed here for 30 days, on this computer only.";
+    box.appendChild(p);
+    return;
+  }
+  for (const day of days) {
+    const dh = document.createElement("h5");
+    dh.textContent = String(day.day || "");
+    box.appendChild(dh);
+    for (const task of day.tasks || []) {
+      const group = document.createElement("div");
+      group.className = "cmp-did-task";
+      for (const ln of task.lines || []) {
+        const row = document.createElement("p");
+        row.className = "muted cmp-did";
+        row.appendChild(document.createTextNode(String(ln.time || "") + "  " + String(ln.line || "")
+          + (ln.undone ? " (undone)" : "") + " "));
+        if (ln.can_undo) {
+          const u = document.createElement("button");
+          u.type = "button";
+          u.className = "btn-link";
+          u.textContent = "Undo";
+          u.addEventListener("click", async () => {
+            u.disabled = true;
+            await fetch("/api/companion/files/did/undo", {
+              method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
+              body: JSON.stringify({ id: ln.id }),
+            }).catch(() => {});
+            loadDid();
+          });
+          row.appendChild(u);
+        }
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "btn-link";
+        more.textContent = "Show details";
+        const det = document.createElement("span");
+        det.className = "cmp-did-details";
+        det.hidden = true;
+        det.textContent = " trace " + String(ln.trace_id || "");
+        more.addEventListener("click", () => { det.hidden = !det.hidden; more.textContent = det.hidden ? "Show details" : "Hide details"; });
+        row.appendChild(document.createTextNode(" "));
+        row.appendChild(more);
+        row.appendChild(det);
+        group.appendChild(row);
+      }
+      box.appendChild(group);
+    }
+  }
+}
+
+// F81: Settings → Oculiz's trash: its size and Empty (which asks here first: it can't be undone).
+function trashSize(n) {
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let v = Number(n) || 0, i = 0;
+  while (v >= 1000 && i < units.length - 1) { v /= 1000; i++; }
+  return i === 0 ? v + " bytes" : (v < 10 ? v.toFixed(1) : Math.round(v)) + " " + units[i];
+}
+async function loadTrash() {
+  const box = document.getElementById("cmpTrash");
+  if (!box) return;
+  let d;
+  try { d = await (await fetch("/api/companion/files/trash")).json(); } catch (e) { return; }
+  box.textContent = "";
+  const h = document.createElement("h4");
+  h.textContent = "Oculiz's trash";
+  box.appendChild(h);
+  const p = document.createElement("p");
+  p.className = "muted";
+  if (!d.files) {
+    p.textContent = "Empty. What Files deletes goes here first, so Undo can put it back.";
+    box.appendChild(p);
+    return;
+  }
+  p.textContent = trashSize(d.bytes) + " in " + d.files + (d.files === 1 ? " file" : " files")
+    + ". What Files deletes waits here so Undo can put it back. Oculiz never empties it by itself. ";
+  const empty = document.createElement("button");
+  empty.type = "button";
+  empty.className = "btn-link";
+  empty.textContent = "Empty…";
+  empty.addEventListener("click", () => {
+    // Asks first: the words are this page's own, the size the backend's.
+    p.textContent = "Empty Oculiz's trash? " + trashSize(d.bytes) + " will be deleted for good. This can't be undone. ";
+    const yes = document.createElement("button");
+    yes.type = "button";
+    yes.className = "btn-link";
+    yes.textContent = "Empty";
+    const no = document.createElement("button");
+    no.type = "button";
+    no.className = "btn-link";
+    no.textContent = "Cancel";
+    yes.addEventListener("click", async () => {
+      yes.disabled = no.disabled = true;
+      await fetch("/api/companion/files/trash/empty", {
+        method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ confirm: true }),
+      }).catch(() => {});
+      loadTrash();
+    });
+    no.addEventListener("click", () => loadTrash());
+    p.appendChild(yes);
+    p.appendChild(document.createTextNode(" "));
+    p.appendChild(no);
+  });
+  p.appendChild(empty);
+  box.appendChild(p);
+}
+
 // F51: v1 builds offer Oculiz AI only: no "Connect AI" (own keys) in Settings.
 let ownKeys = false;
 async function loadEdition() {
@@ -2320,6 +2483,9 @@ function renderSettings() {
   // Phase 7: what each companion profile sends (Files: names, sizes, dates; text only when needed).
   loadPolicies();
   loadGrants();
+  loadTrash();
+  loadPacks();
+  loadDid();
 
   // Connect AI: the searchable provider picker, model choice, key check and
   // connected list live in connect.js.

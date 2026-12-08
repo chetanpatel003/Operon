@@ -1,0 +1,8 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads -type d -name \"projects\"\n```",
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads -type d -name \"projects\"\n```",
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads -type d -name 'projects'\n```",
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads -type d -name \"projects\"\n```"
+ ]
+}

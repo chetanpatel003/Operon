@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~ -maxdepth 3 -iname \"*screenshot*\" -o -iname \"*screen shot*\" | sort | tail -n 3\n```",
+  "```bash\nfind ~ -maxdepth 2 -iname \"*screenshot*\" | sort | tail -n 3\nfind ~ -maxdepth 2 -iname \"*screen shot*\" | sort | tail -n 3\n```"
+ ]
+}

@@ -1,0 +1,8 @@
+{
+ "replies": [
+  "```bash\nfind ~ -name \"reports.pdf\"\n```",
+  "```bash\nfind ~ -name \"reports.pdf\"\n```",
+  "```bash\nfind ~ -iname \"reports.pdf\"\n```",
+  "```bash\nfind ~ -name \"reports.pdf\"\n```\nnote(\"I couldn't find the file 'reports.pdf'.\")\ndone"
+ ]
+}

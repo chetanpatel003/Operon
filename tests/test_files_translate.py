@@ -108,8 +108,11 @@ def test_a_quoted_glob_character_is_a_literal_name():
 
 
 def test_find_maps_its_tests():
+    # Like find itself, a read matches files and folders unless -type says (phase 8: "which folder has my tax
+    # documents"); -delete still trashes files only.
     assert one("find ~/Downloads -iname '*resume*'") == (
-        "find", {"path": f"{HOME}/Downloads", "type": "f", "recursive": True, "name": "*resume*", "then": ""})
+        "find", {"path": f"{HOME}/Downloads", "type": "", "recursive": True, "name": "*resume*", "then": ""})
+    assert one("find . -name '*.tmp' -delete")[1]["type"] == "f"
     _, q = one("find . -maxdepth 1 -type d -name 'IMG_*'")
     assert q["type"] == "d" and q["max_depth"] == 1 and q["name"] == "IMG_*"
     assert one("find . -type f -mtime +30 -delete")[1] | {} == {
@@ -303,3 +306,27 @@ def test_a_bare_setting_line_is_that_setting(reply):
 def test_nothing_else_unfenced_is_a_script(reply):
     sc = T.translate(reply, home="/Users/demo")
     assert sc.ops == [] and sc.raw == ""
+
+
+def test_find_and_get_childitem_take_several_folders_one_search_each():
+    """Phase 8 (T11 prep): `find ~/Desktop ~/Documents -iname '*x*'` and `Get-ChildItem A, B`: one search per folder."""
+    ops = T._bash_line("find ~/Desktop ~/Documents -iname '*reports*'", HOME, False)
+    assert [(k, q["path"].text if hasattr(q["path"], "text") else q["path"], q["name"]) for k, q in ops] == [
+        ("find", f"{HOME}/Desktop", "*reports*"), ("find", f"{HOME}/Documents", "*reports*")]
+    ops = T._ps_line(f"Get-ChildItem {HOME}/Desktop, {HOME}/Documents -Recurse -Filter *tax*", HOME, True)
+    assert [k for k, _ in ops] == ["find", "find"]
+    ops = T._ps_line(f"Get-ChildItem {HOME}/A, {HOME}/B -Recurse | Where-Object Length -gt 1GB", HOME, True)
+    assert [q["min_size"] for _, q in ops] == [1024 ** 3 + 1] * 2
+    with pytest.raises(T.Refuse):
+        T._bash_line("find a b c d e f -name x", HOME, False)
+
+
+def test_last_opened_filters():
+    _, q = one("find ~/Documents -atime +365")
+    assert q["time_of"] == "accessed" and q["older_days"] == 366.0
+    [(_, q)] = T._ps_line(f"Get-ChildItem {HOME}/Documents -Recurse | Where-Object LastAccessTime -lt (Get-Date).AddYears(-1)",
+                          HOME, True)
+    assert q["time_of"] == "accessed" and q["older_days"] == 365.0
+    [(_, q)] = T._ps_line(f"Get-ChildItem {HOME}/Documents -Recurse | Where-Object {{ $_.LastWriteTime -gt (Get-Date).AddMonths(-2) }}",
+                          HOME, True)
+    assert "time_of" not in q and q["newer_days"] == 60.0
