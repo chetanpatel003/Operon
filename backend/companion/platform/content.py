@@ -16,6 +16,7 @@ import shutil
 from pathlib import Path
 
 from . import files as F
+from . import links
 from .files import FilesError
 
 TEXT_EDIT_MAX = 2_000_000           # a plain-text file Oculiz edits: at most 2 MB
@@ -83,7 +84,7 @@ def search_text(paths: list[str], needle: str, task_id: str, ignore_case: bool =
     for root in paths:
         base = F._guard(root, task_id, anywhere=True)
         it = [base] if base.is_file() else (
-            (Path(d) / n for d, _ds, ns in os.walk(base) for n in ns) if recursive else base.iterdir())
+            (Path(d) / n for d, _ds, ns in links.walk(base) for n in ns) if recursive else base.iterdir())
         for p in it:
             if looked >= SEARCH_FILES_MAX:
                 break
@@ -282,7 +283,7 @@ def duplicates(path: str, task_id: str) -> dict:
     base = F._guard(path, task_id, anywhere=True)
     by_size: dict[int, list[Path]] = {}
     seen = 0
-    for d, ds, ns in os.walk(base):
+    for d, ds, ns in links.walk(base):
         ds[:] = [x for x in ds if not x.startswith(".") and not F.folders.never(Path(d) / x)]
         for n in ns:
             if seen >= HASH_FILES_MAX:

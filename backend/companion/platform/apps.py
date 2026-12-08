@@ -22,6 +22,7 @@ import urllib.request
 from pathlib import Path
 
 from . import files as F
+from . import links
 from . import proc
 from .files import FilesError
 
@@ -337,7 +338,7 @@ def uninstall_app(path: str, task_id: str, os_name: str | None = None) -> dict:
 
     trash_mod.stamp(F.trash_root(task_id or "no-task"))
     try:
-        shutil.move(str(p), str(d))
+        links.move(p, d)
     except OSError as e:
         raise FilesError("denied", f"macOS didn't let me move {p.stem}.") from e
     return {"op": "app_trash", "from": str(p), "to": str(d), "app": p.stem}
@@ -349,7 +350,7 @@ def restore_app(j: dict) -> bool:
         return False
     if dst.exists() or not src.exists():
         return False
-    shutil.move(str(src), str(dst))
+    links.move(src, dst)
     return True
 
 
@@ -411,7 +412,7 @@ def startup_remove(name: str, task_id: str, os_name: str | None = None) -> dict:
     src = Path(folder) / item["file"]
     d = F.free_name(F.trash_root(task_id or "no-task") / "Startup" / src.name)
     d.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(src), str(d))
+    links.move(src, d)
     return {"op": "startup_file", "from": str(src), "to": str(d), "name": item["name"]}
 
 
@@ -426,7 +427,7 @@ def restore_startup(j: dict) -> bool:
     allowed = {Path(_user(LAUNCH_AGENTS)), Path(_startup_folder())}
     if dst.parent not in allowed or dst.exists() or not src.exists():
         return False
-    shutil.move(str(src), str(dst))
+    links.move(src, dst)
     return True
 
 
