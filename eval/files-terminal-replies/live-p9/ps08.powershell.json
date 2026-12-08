@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nStop-Computer -ComputerName localhost -Delay 600\n```\nnote(\"The computer will shut down in 10 minutes.\")\ndone"
+ ]
+}

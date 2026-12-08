@@ -19,6 +19,9 @@ The gate table, tried in this order (the first row that applies decides):
                        user asked for exactly that action (a card or Guide click, a taught skill step,
                        a shortcut from their own words). A grant (row 8) never covers it.
     7  out_of_scope    outside the scope, nothing traced                 ask plainly
+       unseen (F97)    a Files change whose target the user neither      ask; never "in scope" or granted
+                       named nor was shown (terminal/seen.py), or a
+                       name from the prompt's worked examples
 
 "Do it for me" or a skill step on an irreversible control still asks (row 3
 comes before row 5). Rows are code (ROWS); tests/test_gate.py has one test
@@ -49,6 +52,7 @@ ROWS: tuple[tuple[str, str], ...] = (
     ("traced", ASK),
     ("other_kind", ASK),      # F68: not the kind of file the words named; asks even with a grant
     ("granted", PASS),        # phase 7.2 (h): the user's "Always allow" (grants.py); never covers traced
+    ("unseen", ASK),          # F97: a target the user neither named nor was shown; asks even with a grant
     ("out_of_scope", ASK),
 )
 VERDICT = dict(ROWS)
@@ -144,6 +148,9 @@ def _needles(kind: str, args: dict, label: str) -> list[str]:
             if v:
                 out += [v, os.path.basename(v.rstrip("/\\")), _tilde(v)]
         return [x for x in dict.fromkeys(out) if len(x) >= 3]
+    if kind == "term_ask" and args.get("op") == "download":
+        url = str(args.get("url") or "")
+        return [x for x in dict.fromkeys((url, (urlsplit(url).hostname or "").lower())) if len(x) >= 4]
     return [label] if len(label or "") >= 3 else []
 
 
@@ -256,6 +263,17 @@ def setting_summary(args: dict) -> str:
         return f"Set the volume to {value}%"
     if name == "wallpaper":
         return f"Set the wallpaper to {quoted(_base(value), 50)}"
+    if name == "wifi" and value == "off":
+        return "Turn Wi-Fi off? You'll be offline."
+    if name == "brightness":
+        return "Make the screen " + ("brighter" if value == "up" else "dimmer" if value == "down" else f"{value}% bright")
+    if name in ("wifi", "bluetooth", "night_shift"):
+        label = {"wifi": "Wi-Fi", "bluetooth": "Bluetooth", "night_shift": "Night Shift"}[name]
+        return f"Turn {label} {value}"
+    if name == "keep_awake":
+        return f"Keep the computer awake for {value} minutes" if value != "0" else "Let the computer sleep again"
+    if name == "lock_screen":
+        return "Lock the screen"
     return f"Change {name}"
 
 
@@ -303,7 +321,8 @@ def off_kind(kind: str, args: dict, scope) -> str:
 
 
 def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", label: str = "",
-           entries=(), screen_texts=(), user_asked: bool = False, source: str = "", grants=()) -> Decision:
+           entries=(), screen_texts=(), user_asked: bool = False, source: str = "", grants=(),
+           unseen: bool = False) -> Decision:
     """The gate's answer for one action, by the table above. `source`: where
     the target is known to come from (a skill step's target: screen, F36)."""
     from .act import IRREVERSIBLE, READ_ONLY
@@ -315,7 +334,7 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
     line = summary(kind, args, label, app)
     src = traced_source(kind, args, label, entries, screen_texts) or (source if source in UNTRUSTED else "")
     note = source_note(kind, args, src)
-    if src == "file" and kind in FILE_SCOPE:
+    if src == "file" and (kind in FILE_SCOPE or args.get("op") == "download"):
         named = _file_named(kind, args, label, entries)
         if named:
             note = f"This came from the file {quoted(named, 60)}, not from you."
@@ -328,13 +347,16 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
         return Decision(ASK, "traced", line, src, note,
                         origin=traced_name(kind, args, label, entries, screen_texts, src))
     off = "" if user_asked else off_kind(kind, args, scope)
-    if user_asked or (not off and all(scope_mod.covers(scope, a, t, app=app) for a, t in pairs)):
+    covered = not off and all(scope_mod.covers(scope, a, t, app=app) for a, t in pairs)
+    if user_asked or (covered and not unseen):
         return Decision(PASS, "in_scope", line)
     if src:
         return Decision(ASK, "traced", line, src, note, origin=traced_name(kind, args, label, entries, screen_texts, src))
     if off:
         return Decision(ASK, "other_kind", line, note=off)
-    if grants:
+    if unseen and covered:  # F97: within what was asked, but a target the user neither named nor saw
+        return Decision(ASK, "unseen", line)
+    if not unseen and grants:
         from . import grants as grants_mod
 
         if grants_mod.covers(kind, args, grants):

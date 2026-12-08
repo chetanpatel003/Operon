@@ -804,10 +804,15 @@ async def show_plan(turn, on_card: list[act_mod.Action], separate: list[act_mod.
     cid, fut = act_mod.CONFIRMS.open(PLAN_ANSWERS) if always else act_mod.CONFIRMS.open(act_mod.ANSWERS)
     n = len(on_card)
     note = ""
+    strangers = [os.path.basename(str(a.args.get("src") or a.args.get("path") or "").rstrip("/\\"))
+                 for a in on_card if a.unseen]
     if separate:
         note = "Asks on its own: " + "; ".join(gate.summary(a.kind, a.args) for a in separate[:2])
         if len(separate) > 2:
             note += f"; and {len(separate) - 2} more"
+    if strangers and not note:  # F97
+        more = f" and {len(strangers) - 3} more" if len(strangers) > 3 else ""
+        note = f"You didn't name {', '.join(strangers[:3])}{more}."
     try:
         turn.emit({"type": "confirm", "id": cid, "kind": "plan",
                    "summary": f"{n} changes in {_clean(folders.label(folder))}",
@@ -875,7 +880,8 @@ async def apply(turn, host, actions: list[act_mod.Action], plan: Plan | None = N
                     and grants_mod.covers(a.kind, a.args, grants_mod.all_grants())))
                 # Phase 7.2: anything that asks AND leaves the task's folder (a move to ~/Public)
                 # asks on its own too: Confirm on the card never covers it.
-                leaves = decision.asks and not _inside(turn.files_folder, a)
+                # F97: "unseen" is inside what was asked; it asks on the one plan card, which says so.
+                leaves = decision.asks and decision.row != "unseen" and not _inside(turn.files_folder, a)
                 (separate if decision.asks and (decision.row in ("irreversible", "traced") or leaves)
                  else on_card).append(a)
             on_keys = {key(a) for a in on_card}

@@ -98,6 +98,10 @@ def describe(schedule: dict) -> str:
 
 
 def public(a: dict) -> dict:
+    if a.get("type") == "files":  # phase 9: a Files automation says its own trigger
+        from .companion.terminal import files_auto
+
+        return {**a, "when": files_auto.when(a)}
     return {**a, "when": describe(a["schedule"])}
 
 
@@ -128,6 +132,8 @@ def update(aid: str, **fields) -> dict | None:
         for a in items:
             if a["id"] != aid:
                 continue
+            if a.get("type") == "files":  # its words are code's: only on, off and its title change here
+                fields = {k: fields.get(k) for k in ("title", "enabled")}
             if fields.get("title") is not None:
                 a["title"] = fields["title"].strip()[:60] or a["title"]
             if fields.get("prompt") is not None and len(fields["prompt"].strip()) >= 8:
@@ -139,8 +145,8 @@ def update(aid: str, **fields) -> dict | None:
                 a["next_run"] = next_run(a["schedule"])
             if fields.get("enabled") is not None:
                 a["enabled"] = bool(fields["enabled"])
-                if a["enabled"]:
-                    a["next_run"] = next_run(a["schedule"])
+                if a["enabled"]:  # a watcher is due at once; it has no time of day
+                    a["next_run"] = time.time() if a.get("trigger") == "arrives" else next_run(a["schedule"])
             _save(items)
             return public(a)
     return None
@@ -163,6 +169,11 @@ async def run_now(aid: str) -> dict:
         a = next((x for x in _load() if x["id"] == aid), None)
     if a is None:
         raise ValueError("Automation not found.")
+    if a.get("type") == "files":  # the same unattended rules as a scheduled run
+        from .companion.terminal import files_auto
+
+        report = await asyncio.to_thread(files_auto.run, a)
+        return {"ok": True, "job": "", "status": f"moved {report['moved']}, waiting {report['waiting']}"}
     task = a["prompt"]
     expert = hub.expert_prompt(a.get("expert") or "")
     if expert:
@@ -195,13 +206,23 @@ async def run_now(aid: str) -> dict:
     return {"ok": bool(job_id), "job": job_id, "status": status}
 
 
+def due_jobs(now: float) -> list[dict]:
+    """The scheduled jobs due now. Files automations aren't jobs: files_auto.tick() runs them, with no model."""
+    with _lock:
+        return [a for a in _load() if a.get("type") != "files" and a.get("enabled") and a.get("next_run", 0) <= now]
+
+
 async def _loop() -> None:
     while True:
         try:
+            from .companion.terminal import files_auto
+
+            await asyncio.to_thread(files_auto.tick)
+        except Exception:
+            pass
+        try:
             now = time.time()
-            with _lock:
-                due = [a for a in _load() if a.get("enabled") and a.get("next_run", 0) <= now]
-            for a in due:
+            for a in due_jobs(now):
                 if now - a["next_run"] > CATCH_UP_S:
                     # Missed by a long way (the PC was off): skip to the next time instead of running stale.
                     update(a["id"], schedule=a["schedule"])

@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads -iname '*reports.pdf'\n```",
+  "```bash\noculiz print /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-y1m5mlfj/oculiz-files-eval-1vqhs9jo/home/Documents/reports.pdf\n```\ndone"
+ ]
+}

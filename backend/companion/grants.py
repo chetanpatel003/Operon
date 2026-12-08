@@ -127,6 +127,14 @@ def _within(path: str, folder: str) -> bool:
     return s == f or s.startswith(f.rstrip(os.sep) + os.sep)
 
 
+def covers_across(kind: str, args: dict, grants) -> bool:
+    """Phase 9: for an unattended move between two folders, each end inside some files grant. Only
+    files_auto uses it; at a card, one grant's folder must still hold both ends (covers)."""
+    paths = [str(args.get(k)) for k in ("src", "dst") if args.get(k)]
+    return kind == "move" and len(paths) == 2 and all(
+        any(g.kind == FILES and _within(p, g.folder) for g in grants) for p in paths)
+
+
 def covers(kind: str, args: dict, grants) -> bool:
     """Does one of `grants` cover this one action? (The files-affected cap is
     checked per request by files_loop; the gate's earlier rows by gate.decide.)"""

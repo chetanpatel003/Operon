@@ -117,19 +117,19 @@ def test_oculiz_never_quits_itself():
      ["winget.exe", "install", "--exact", "--id", "VideoLAN.VLC", "--scope", "user", "--silent",
       "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"]),
 ])
-def test_install_asks_then_runs_brew_or_winget(home, monkeypatch, said, installed, dialect, line, argv):
+def test_install_asks_then_runs_brew_or_winget(home, monkeypatch, said, installed, computer, dialect, line, argv):
     t, *_ = go("install vlc", home, [f"```{dialect}\n{line}\n```\ndone"], monkeypatch, dialect=dialect)
     tool = "Homebrew" if dialect == "bash" else "winget"
     pkg = "vlc" if dialect == "bash" else "VideoLAN.VLC"
     assert card_text(t) == [f"Install {pkg} with {tool}? It downloads and installs software. You can uninstall it later."]
-    assert OPENED == [argv] and said == [f"Installed {pkg} with {tool}."]
+    assert computer.ran == [argv] and OPENED == [] and said == [f"Installed {pkg} with {tool}."]
     assert "sudo" not in argv and "--scope" in argv if dialect == "powershell" else True  # never UAC, never sudo
 
 
-def test_update_all(home, monkeypatch, said, installed):
+def test_update_all(home, monkeypatch, said, installed, computer):
     t, *_ = go("update all my apps", home, ["```bash\nbrew upgrade\n```\ndone"], monkeypatch)
     assert card_text(t) == ["Update your Homebrew apps with Homebrew? It downloads and installs updates."]
-    assert OPENED == [["/opt/homebrew/bin/brew", "upgrade"]]
+    assert computer.ran == [["/opt/homebrew/bin/brew", "upgrade"]]
 
 
 def test_a_package_name_with_shell_bits_is_refused():
@@ -173,7 +173,7 @@ def test_startup_never_reaches_system_launch_agents():
 
 def test_default_app_and_undo(home, monkeypatch, said, installed):
     t, *_ = go("make Chrome open my PDFs", home, ["```bash\noculiz default-app pdf Chrome\n```\ndone"], monkeypatch)
-    assert card_text(t) == ["Open .pdf files with Chrome from now on?"]
+    assert card_text(t) == ["Open .pdf files with Google Chrome from now on?"]  # F100: the app's real name
     assert said == ["Files ending .pdf now open with Google Chrome."]
     assert OPENED == [["ls_set", "public.test.pdf", "com.test.app"]]
     u = session.STATE.tasks.pop_undo()

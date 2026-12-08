@@ -275,7 +275,9 @@ a download or a send but not open_url, copy, click, set_value or handoff,
 this comes before the scope: such a change asks even inside it, on one card
 per source written by code, "note.txt lists these, not you."; only a card
 or Guide click, a taught skill step or a shortcut from the user's own words
-is user_asked, `tests/test_f85_traced.py`); a file that isn't the kind the words named ("trash the
+is user_asked, `tests/test_f85_traced.py`); a Files change whose target the user neither named nor was shown
+(F97, `terminal/seen.py`), or an XX_ name from the prompt's examples, asks even inside the scope or with a grant;
+a file that isn't the kind the words named ("trash the
 installers": a .pdf) asks, even with a grant, on one card listing only
 those files with "not an installer" beside each (F68, `scope.file_kind`;
 a request naming no kind is unchanged); a grant ("Always allow", phase 7.2: `grants.py`, from a card's
@@ -473,6 +475,34 @@ functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
 - **Smoke check.** `oculiz-backend --self-check files` runs a PDF merge,
   a picture convert and a memory read. Manual checks:
   [docs/files-terminal-manual-checks.md](docs/files-terminal-manual-checks.md).
+
+### Files packs P5-P10 (phase 9)
+
+Switches in Settings → What Oculiz can do: **P5** Health and info (reads
+only), **P6** Settings and power, **P7** Internet (download), **P8** Media and
+devices, **P9** Backup and security, **P10** Automations. P1-P4 are phase 8's.
+The table of verbs, tiers and executors is in
+[docs/companion-architecture.md](docs/companion-architecture.md).
+
+- New verbs are `oculiz …` commands (a few native forms map to them). The
+  never-run list is unchanged for the model, except exactly
+  `diskutil eject NAME`.
+- The new executors start programs only through `platform/proc.py`; tests and
+  evals replace it with a fake computer (`tests/p9_fakes.py`, canned output
+  in `tests/p9_canned.py`).
+- **Power actions never run in a test** (T13): `platform/power.py` refuses
+  under pytest, the fake brain or the test clock.
+- Long steps show a progress card with Stop (F84). Power actions count down
+  ten seconds after Confirm.
+- A screenshot or eject runs straight away only when the user's words asked
+  for it; otherwise it gets a card.
+- Automations (`terminal/files_auto.py`) are read from the user's words by
+  code, kept in `automations.json` (`type: files`), and never use cron,
+  launchd or the Windows scheduler. A run does only the moves its creation
+  card listed (the saved map), only where Always allow covers them, and checks
+  for a pause before each file.
+- Decisions taken unattended: [docs/phase9-decisions.md](docs/phase9-decisions.md);
+  results: [docs/phase9-report.md](docs/phase9-report.md).
 
 ### Guide eval (phase 6)
 

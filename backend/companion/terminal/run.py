@@ -15,14 +15,18 @@ from __future__ import annotations
 import ntpath
 import os
 import posixpath
+import re
 from dataclasses import dataclass, field
 
+from ... import testclock
 from .. import files_translate as T
 from .. import folders as folders_mod
 from ..platform.files import FilesError
+from . import facts9
 from .command import ASK_FIRST, CHANGE, READ, Command
 
 MAX_CHANGES = 50
+LONG_OPS = ("install", "uninstall_pkg", "upgrade", "download", "virus_scan", "speed_test")  # progress card and Stop (F84)
 NOT_YET = "I can't do that one yet."
 
 
@@ -35,6 +39,11 @@ class RunCtx:
     max_changes: int = MAX_CHANGES
     gone: set = field(default_factory=set)   # paths moved or trashed earlier in this round
     made: set = field(default_factory=set)   # folders made earlier in this round
+    said: str = ""                    # the user's own words
+    cancel: object = None             # Stop (a threading.Event), for the step running now (F84)
+    progress: object = None           # text -> None: the progress card, for a long step (F84)
+    n: int = 0                        # which long step this is ...
+    of: int = 0                       # ... of how many
 
     def __post_init__(self):
         self.cwd = self.cwd or self.home
@@ -400,16 +409,177 @@ def _x_unzip(c, rc, o):
 
 
 def _x_setting(c, rc, o):
+    from ..platform import recipes
+
+    dropped = recipes.DROPPED.get(recipes.recipe_name(c.args["name"]))
+    if dropped:  # P6: Do Not Disturb, the firewall, users: said, never asked about or run
+        o.code, o.error = "refused", dropped
+        return
     value = c.args.get("value", "")
     if c.args["name"] == "dark_mode" and value == "toggle":  # F95: flip what it is now (a read; nothing changes yet)
-        from ..platform import recipes
-
         try:
             now = recipes.normalise("dark_mode", recipes.runner().read("dark_mode"))
         except Exception:  # noqa: BLE001
             raise FilesError("failed", "I couldn't read whether dark mode is on, so nothing changed.") from None
         value = "off" if now == "on" else "on"
     _step(o, "setting", CHANGE, name=c.args["name"], value=value)
+
+
+def _x_recipe(tier: int):
+    def f(c, rc, o):
+        _step(o, "setting", tier, name=c.args["name"], value=c.args["value"])
+    return f
+
+
+def _x_power(action: str):
+    def f(c, rc, o):
+        # The words, not the model, say when: a delayed action is never turned into an immediate one.
+        if _DELAY.search(rc.said):
+            what = {"shut_down": "a shutdown", "restart": "a restart", "sleep": "sleep", "sign_out": "a sign-out"}
+            o.code, o.error = "refused", f"I can't schedule {what[action]} yet."
+            return
+        _step(o, "power", ASK_FIRST, action=action)
+    return f
+
+
+_DELAY = re.compile(r"\b(?:in|after)\s+(?:\d+|a|an|one|two|five|ten|half)\b.{0,12}?\b(?:sec|min|hour|hr|ghant)|"
+                    r"\b(?:at\s+\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?(?:\s|$)|tonight|tomorrow|later|when\s+)|"
+                    r"\b(?:minute|ghante?)\s+(?:baad|mein)\b", re.I)
+
+
+def _x_media(action: str):
+    def f(c, rc, o):
+        _step(o, "media", READ, action=action)
+    return f
+
+
+def _x_screenshot(c, rc, o):
+    _step(o, "screenshot", CHANGE, path=rc.pm.join(rc.home, "Desktop"), target=c.args.get("target", "screen"))
+
+
+def _x_copy(op: str):
+    def f(c, rc, o):
+        _step(o, op, READ, path=abs_path(c.args["path"], rc))
+    return f
+
+
+def _x_eject(c, rc, o):
+    from ..platform import media
+
+    try:
+        name = media.find_drive(c.args["name"], rc.os_name)[0]
+    except FilesError as e:
+        o.code, o.error = e.code, e.message
+        return
+    _step(o, "eject", CHANGE, name=name)
+
+
+def _x_print(c, rc, o):
+    from ..platform import media
+
+    path = abs_path(c.args["path"], rc)
+    try:
+        got = media.print_facts(path, rc.task_id, rc.os_name)
+    except FilesError as e:
+        o.code, o.error = e.code, e.message
+        return
+    _step(o, "print_file", ASK_FIRST, path=path, printer=got["printer"], pages=got["pages"])
+
+
+def _x_automation_create(c, rc, o):
+    from . import files_auto
+
+    spec = files_auto.parse(rc.said, rc.home)
+    if spec is None:
+        o.code = "nothing"
+        o.error = ('Tell me when and what, like "every Friday tidy my Downloads" or "when a PDF arrives in '
+                   'Downloads move it to Documents/Invoices".')
+        return
+    spec = {**spec, **files_auto.approval(spec)}  # the card shows this very map, and it is what gets saved
+    shown = files_auto.plain({**spec, "schedule": spec.get("schedule", {"kind": "daily", "time": "00:00"})}, rc.home)
+    _step(o, "automation_create", ASK_FIRST, spec=spec, plain=shown, lines=files_auto.card_lines(spec, rc.home))
+
+
+def _x_automation_change(c, rc, o):
+    from . import files_auto
+
+    a, problem = files_auto.find(c.args.get("name", ""), rc.said)
+    if a is None:
+        o.code, o.error = "missing", problem
+        return
+    how = c.args["how"]
+    if how == "change":
+        new = files_auto._time(rc.said)
+        if not new or a["trigger"] != "schedule":
+            o.code, o.error = "nothing", f"Tell me the new time for {a['title']}, like \"at 7 pm\"."
+            return
+        question = f"Run {a['title']} at {new} from now on?"
+    else:
+        question = f"{how.capitalize()} the automation {a['title']}? {a['prompt']}"
+    _step(o, "automation_change", ASK_FIRST, id=a["id"], how=how, question=question, title=a["title"])
+
+
+def _x_automation_delete(c, rc, o):
+    from . import files_auto
+
+    a, problem = files_auto.find(c.args.get("name", ""), rc.said)
+    if a is None:
+        o.code, o.error = "missing", problem
+        return
+    _step(o, "automation_delete", ASK_FIRST, id=a["id"], title=a["title"], plain=a["prompt"])
+
+
+def _x_automation_review(c, rc, o):
+    from . import files_auto
+
+    a, problem = files_auto.find(c.args.get("name", ""), rc.said)
+    if a is None:
+        o.code, o.error = "missing", problem
+        return
+    if files_auto.changed(a):
+        o.code, o.error = "refused", f"I can't run {a['title']}: {files_auto.CHANGED}"
+        return
+    moves = files_auto.plan(a, testclock.now())[:rc.max_changes]
+    if not moves:
+        o.code, o.error = "nothing", f"{a['title']} has nothing waiting."
+        return
+    for src, dst in moves:
+        _step(o, "move", CHANGE, src=src, dst=dst, automation=a["id"], mark=files_auto._mark(src))
+
+
+def _x_backup(c, rc, o):
+    from ..platform import health
+
+    what = "File History" if rc.os_name == "win" else "Time Machine"
+    try:
+        configured = health.backup_status(rc.os_name).get("configured")
+    except FilesError as e:
+        o.code, o.error = e.code, e.message
+        return
+    if not configured:
+        o.code, o.error = "missing", f"{what} isn't set up, so there's nothing to start."
+        return
+    _step(o, "backup_now", ASK_FIRST, what=what)
+
+
+def _x_scan(c, rc, o):
+    if rc.os_name != "win":
+        o.code = "refused"
+        o.error = ("macOS has no built-in on-demand virus scanner. It checks apps itself when you open them; "
+                   "ask me what looks suspicious in your Downloads.")
+        return
+    _step(o, "virus_scan", ASK_FIRST)
+
+
+def _x_suspicious(c, rc, o):
+    path = abs_path(c.args["path"], rc) if c.args.get("path") else rc.pm.join(rc.home, "Downloads")
+    _step(o, "suspicious", READ, path=path)
+
+
+def _x_default_browser(c, rc, o):
+    a = {"app": c.args["app"]}
+    _shown_name(a, rc)
+    _step(o, "default_browser", ASK_FIRST, **a)
 
 
 def _x_empty_oculiz_trash(c, rc, o):
@@ -460,11 +630,20 @@ def _x_duplicates(c, rc, o):
 
 
 # -- P3: apps; P4: storage -----------------------------------------------------------------------------------------
+def _shown_name(a: dict, rc) -> None:
+    """F100: cards and lines say the app's real name; what the step acts on is unchanged."""
+    from ..platform import apps
+
+    if isinstance(a.get("app"), str) and a["app"]:
+        a["shown"] = apps.display_name(a["app"], rc.os_name)
+
+
 def _x_app(op: str, tier: int):
     def f(c, rc, o):
         a = {k: v for k, v in c.args.items() if not isinstance(v, T.Word)}
         if isinstance(c.args.get("path"), T.Word):
             a["path"] = abs_path(c.args["path"], rc)
+        _shown_name(a, rc)
         _step(o, op, tier, **a)
     return f
 
@@ -509,6 +688,9 @@ _EXPAND = {
     "open_risky": _x_open, "reveal": _x_reveal, "open_url": _x_open_url, "make_folder": _x_make_folder,
     "touch": _x_touch, "move": _x_move_copy, "copy": _x_move_copy, "rename": _x_rename, "trash": _x_trash,
     "dev_junk": _x_trash, "zip": _x_zip, "unzip": _x_unzip, "setting": _x_setting,
+    "device_setting": _x_recipe(CHANGE), "wifi_off": _x_recipe(ASK_FIRST), "keep_awake": _x_recipe(CHANGE),
+    "lock_screen": _x_recipe(CHANGE), "sleep": _x_power("sleep"), "restart": _x_power("restart"),
+    "shut_down": _x_power("shut_down"), "sign_out": _x_power("sign_out"), "default_browser": _x_default_browser,
     "empty_oculiz_trash": _x_empty_oculiz_trash, "memory": _x_read_only("memory"),
     "processes": _x_read_only("processes"), "system_info": _x_read_only("system_info"),
     "battery": _x_read_only("battery"), "disk_free": _x_read_only("disk_free"),
@@ -523,6 +705,15 @@ _EXPAND = {
     "startup_remove": _x_app("startup_remove", ASK_FIRST), "default_app": _x_app("default_app", ASK_FIRST),
     "download": _x_app("download", ASK_FIRST), "caches_clear": _x_caches,
     "empty_system_trash": _x_empty_system_trash,
+    **{v: _x_read_only(v) for v in ("battery_health", "os_status", "updates", "update_page", "backup_status",
+                                    "encryption", "firewall", "devices", "network", "internet_check", "speed_test",
+                                    "speed_site")},
+    "media_play_pause": _x_media("play_pause"), "media_next": _x_media("next"), "screenshot": _x_screenshot,
+    "copy_path": _x_copy("copy_path"), "copy_text": _x_copy("copy_text"), "eject": _x_eject, "print_file": _x_print,
+    "backup_now": _x_backup, "virus_scan": _x_scan, "suspicious": _x_suspicious,
+    "automation_create": _x_automation_create, "automation_change": _x_automation_change,
+    "automation_delete": _x_automation_delete, "automation_review": _x_automation_review,
+    "automation_list": _x_read_only("automation_list"),
 }
 
 
@@ -609,11 +800,11 @@ def do(step: Step, rc: RunCtx):
     if step.op in ("quit", "force_quit"):
         return apps.quit(a["app"], step.op == "force_quit", rc.os_name)
     if step.op == "install":
-        return apps.install(a["pkg"], bool(a.get("cask")), rc.os_name)
+        return apps.install(a["pkg"], bool(a.get("cask")), rc.os_name, cancel=rc.cancel, progress=rc.progress)
     if step.op == "uninstall_pkg":
-        return apps.uninstall_pkg(a["pkg"], bool(a.get("cask")), rc.os_name)
+        return apps.uninstall_pkg(a["pkg"], bool(a.get("cask")), rc.os_name, cancel=rc.cancel, progress=rc.progress)
     if step.op == "upgrade":
-        return apps.upgrade(list(a.get("pkgs") or []), rc.os_name)
+        return apps.upgrade(list(a.get("pkgs") or []), rc.os_name, cancel=rc.cancel, progress=rc.progress)
     if step.op == "uninstall_app":
         return apps.uninstall_app(a["path"], t, rc.os_name)
     if step.op == "startup_list":
@@ -622,8 +813,48 @@ def do(step: Step, rc: RunCtx):
         return apps.startup_remove(a["name"], t, rc.os_name)
     if step.op == "default_app":
         return apps.default_app(a["ext"], a["app"], rc.os_name)
+    if step.op in ("media", "screenshot", "copy_path", "copy_text", "eject", "print_file"):
+        from ..platform import media
+
+        if step.op == "media":
+            return media.media(a["action"], rc.os_name)
+        if step.op == "screenshot":
+            return media.screenshot(a["path"], a["target"], t, rc.os_name)
+        if step.op == "eject":
+            return media.eject(a["name"], rc.os_name)
+        return getattr(media, step.op)(a["path"], t, rc.os_name)
+    if step.op.startswith("automation_"):
+        from ..platform import auto
+
+        if step.op == "automation_create":
+            return auto.create(a["spec"], rc.home)
+        if step.op == "automation_list":
+            return auto.listing()
+        if step.op == "automation_delete":
+            return auto.delete(a["id"], a["title"])
+        return auto.change(a["id"], a["how"], rc.said)
+    if step.op in ("backup_now", "virus_scan", "suspicious"):
+        from ..platform import protect
+
+        if step.op == "backup_now":
+            return protect.backup_now(rc.os_name)
+        if step.op == "virus_scan":
+            return protect.virus_scan(rc.os_name, cancel=rc.cancel, progress=rc.progress)
+        return protect.suspicious(a["path"], t, rc.os_name)
+    if step.op in facts9.health_ops():
+        from ..platform import health
+
+        if step.op == "speed_test":
+            return health.speed_test(rc.os_name, cancel=rc.cancel, progress=rc.progress)
+        return getattr(health, step.op)(rc.os_name)
+    if step.op == "power":
+        from ..platform import power
+
+        return power.act(a["action"], rc.os_name)
+    if step.op == "default_browser":
+        return apps.default_browser(a["app"], rc.os_name)
     if step.op == "download":
-        return apps.download(a["url"], a["dest"], a.get("name", ""), t)
+        return apps.download(a["url"], a["dest"], a.get("name", ""), t, cancel=rc.cancel, progress=rc.progress)
     if step.op == "cache_trash":
         recs = [system.trash_cache(p, t) for p in a["paths"]]
         return {"op": "batch", "items": recs, "bytes": sum(r.get("bytes", 0) for r in recs)}

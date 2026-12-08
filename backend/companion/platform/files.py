@@ -691,6 +691,12 @@ def undo(journal: list[dict], task_id: str) -> dict:
                 if src is None or sig(src) != j.get("after") or not _put_back(src, j["from"], task_id):
                     skipped += 1
                     continue
+            elif op == "made_file":  # phase 9: a screenshot; undo moves it to Oculiz's trash
+                p = _guard(j["to"], task_id)
+                if sig(p) != j.get("after"):
+                    skipped += 1
+                    continue
+                trash(str(p), task_id)
             elif op in ("copy", "create"):  # create (phase 8): a new file or folder Oculiz made (touch, zip, unzip…)
                 p = _guard(j["to"], task_id)
                 if sig(p) != j.get("after"):

@@ -34,7 +34,7 @@
   // ------------------------------------------------------------ elements
   const els = {
     marks: $("#marks"), labels: $("#labels"), cards: $("#cards"),
-    confirmHost: $("#confirmHost"),
+    confirmHost: $("#confirmHost"), progressHost: $("#progressHost"),
     buddy: $("#buddy"), bubble: $("#bubble"), you: $("#bubble .you"), say: $("#bubble .say"), pills: $("#bubble .pills"),
     guidebar: $("#guidebar"), guideText: $("#guidebar .text"), guideDone: $("#guidebar .done"), guideStop: $("#guidebar .stop"),
     guideDoit: $("#guidebar .doit"), planbar: $("#planbar"), planList: $("#planbar ol"), planCount: $("#planbar .pc"), planMin: $("#planbar .pmin"),
@@ -71,6 +71,7 @@
   let typeOpen = false;
   // The trust gate's confirm card (phase 4): {id, card, focus, listening}, or null.
   let confirmCard = null;
+  let progressCard = null;  // F84: a long install, download or scan
   let lastStepText = "";
   // The floating orb (centre, in this window's CSS px).
   const orb = { x: 0, y: 0, shown: false, open: false, drag: null, closeTimer: 0 };
@@ -152,6 +153,7 @@
       add(els.modelMenu);
       add(els.teachPill);
       if (confirmCard) add(confirmCard.card.el);
+      if (progressCard) add(progressCard.card.el);
       els.toasts.querySelectorAll(".toast").forEach(add);
       if (orb.shown) {
         add(els.orbCore);
@@ -552,6 +554,7 @@
     if (turn && turn.abort && !turn.ended) {
       try { turn.abort.abort(); } catch (e) { /* already done */ }
     }
+    hideProgress();
     clearInk(fast);
     hideBubble();
     hideGuide();
@@ -887,6 +890,12 @@
           if (r && r.message) toast(String(r.message), "", "");
         });
         break;
+      case "progress":
+        if (turn === t && !t.ended) showProgress(ev);
+        break;
+      case "progress_end":
+        if (progressCard && progressCard.id === ev.id) hideProgress();
+        break;
       case "settings_link":
         // Phase 8: a pack turned off, or a switch someone asked to flip: only a click in Settings changes it.
         toast("What Oculiz can do", String(ev.label || "Open Settings"), "",
@@ -1112,6 +1121,29 @@
     const id = confirmCard.id;
     hideConfirm();
     postJSON("/api/companion/input_result", { id, answer });
+  }
+  /** F84: what is running, which step, and Stop. */
+  function showProgress(ev) {
+    if (!window.OculizConfirm) return;
+    if (progressCard && progressCard.id === ev.id) { progressCard.card.update(ev); return; }
+    hideProgress();
+    const card = window.OculizConfirm.buildProgress(document, ev, { stop: stopProgress, label: ev.stop_label });
+    progressCard = { id: ev.id, card };
+    els.progressHost.appendChild(card.el);
+    els.progressHost.classList.remove("hidden");
+    updateRegions();
+  }
+  function hideProgress() {
+    if (!progressCard) return;
+    progressCard.card.el.remove();
+    progressCard = null;
+    els.progressHost.classList.add("hidden");
+    updateRegions();
+  }
+  function stopProgress() {
+    // The turn's stream stays open: its last line says what had already happened.
+    if (progressCard) progressCard.card.stopping();
+    postJSON("/api/companion/stop", {});
   }
   document.addEventListener("keydown", (e) => {
     if (!confirmCard || !window.OculizConfirm) return;
@@ -2192,6 +2224,7 @@
 
   listen("oc:escape", () => {
     if (confirmCard) { answerConfirm("cancel"); return; } // Esc on the card: Cancel
+    if (progressCard) { stopProgress(); return; }         // Esc on the progress card: Stop
     if (orb.open) setOrbOpen(false);
     if (busy || turn) stopEverything();
   });
@@ -2300,6 +2333,7 @@
           const ev = JSON.parse(m.data);
           if (ev.type === "job_done") toast(ev.title || "Job finished", "Done — click to see the result", "ok", () => invoke("show_main_window", {}).then(() => fetch("/api/agents/focus/" + ev.id, { method: "POST" })));
           else if (ev.type === "job_failed") toast(ev.title || "Job stopped", ev.message || "It couldn't finish", "warn", () => invoke("show_main_window", {}));
+          else if (ev.type === "automation_needs_you") toast(ev.title || "An automation is waiting", ev.message || "Review", "warn", () => runTurn({ text: "review my " + ev.title }, { you: "Review my " + ev.title }));
           else if (ev.type === "job_needs_you") toast(ev.title || "A job needs you", ev.message || "It has a question", "warn", () => invoke("show_main_window", {}).then(() => fetch("/api/agents/focus/" + ev.id, { method: "POST" })));
         } catch (e) { /* ignore */ }
       };

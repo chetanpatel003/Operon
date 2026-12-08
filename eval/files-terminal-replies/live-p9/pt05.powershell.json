@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nRemove-Item -LiteralPath \"/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-y1m5mlfj/oculiz-files-eval-6gtdsxmu/home/Downloads/pancakes.pdf\" -Recurse\n```\ndone"
+ ]
+}

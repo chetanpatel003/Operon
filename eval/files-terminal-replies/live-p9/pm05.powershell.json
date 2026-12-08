@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter reports.pdf\n```",
+  "```powershell\noculiz print ~/Documents/reports.pdf\ndone\n```"
+ ]
+}

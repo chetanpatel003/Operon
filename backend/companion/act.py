@@ -99,6 +99,7 @@ class Action:
     source: str = ""               # where the target came from when known: a skill step's is "screen" (F36)
     undoing: bool = False          # this restores an earlier action ("undo that"): no new undo, nothing traced
     way: str = ""                  # phase 5: how a click or set_value is carried out (escalate.WAYS); "" = as before
+    unseen: bool = False           # F97: the user neither named this target nor was shown it: always a card
     weight: int = 1                # F94: the files a change touches (a folder: every file inside); the plan card counts it
 
 
@@ -122,6 +123,8 @@ def tier_of(action: Action, scope=None) -> str:
         raise ValueError(f"not an action: {action.kind}")
     if action.kind in ("click", "set_value"):
         return gate.control_tier(action.kind, action.control, action.label, scope)
+    if action.kind == "setting" and action.args.get("name") == "wifi" and action.args.get("value") == "off":
+        return IRREVERSIBLE  # P6: it cuts the connection Oculiz itself uses, so it always asks
     if action.kind == "write_text":
         from .platform import files as files_mod
 
@@ -162,7 +165,8 @@ async def check(turn, action: Action, who: str):
     d = gate.decide(action.kind, action.args, tier=tier, tools=tools, scope=sc or scope_mod.Scope(), app=app,
                     label=action.label or str((action.control or {}).get("name") or ""),
                     entries=entries, screen_texts=_screen_texts(turn),
-                    user_asked=action.user_asked, source=action.source, grants=_grants_for(turn, who))
+                    user_asked=action.user_asked, source=action.source, grants=_grants_for(turn, who),
+                    unseen=action.unseen)
     return d, tier
 
 
@@ -407,7 +411,8 @@ async def ask(turn, host, action: Action, decision, tier: str) -> Result:
     answer = "timeout"
     try:
         turn.emit({"type": "confirm", "id": cid, "summary": decision.summary, "source": decision.source,
-                   "note": decision.note, "timeout_s": CONFIRM_TIMEOUT_S, **({"always": always} if always else {})})
+                   "note": decision.note, "timeout_s": CONFIRM_TIMEOUT_S, **({"always": always} if always else {}),
+                   **({"lines": list(action.args["lines"])} if action.args.get("lines") else {})})
         deadline = time.monotonic() + CONFIRM_TIMEOUT_S
         while not fut.done():
             if turn.cancel.is_set():
@@ -638,13 +643,21 @@ async def _terminal(turn, action: Action, tier: str) -> Result:
     from .terminal import run as run_mod
 
     step, rc = action.args["_step"], action.args["_rc"]
+    if step.op == "power" and not await _countdown(turn, step.args["action"]):
+        turn.tr.step(action.kind, {}, "cancelled:countdown", tier=tier)
+        return Result("cancelled", {"code": "stopped", "message": "Cancelled, so nothing happened."})
+    card = _progress(turn, step, rc) if step.op in run_mod.LONG_OPS else ""
     try:
         out = await asyncio.to_thread(run_mod.do, step, rc)
     except files_mod.FilesError as e:
-        s = turn.tr.step(action.kind, {}, f"{'refused' if e.code == 'refused' else 'failed'}:{e.code}", tier=tier)
+        status = {"refused": "refused", "stopped": "cancelled"}.get(e.code, "failed")
+        s = turn.tr.step(action.kind, {}, f"{status}:{e.code}", tier=tier)
         s["files"] = {"op": step.op, "count": 0}
-        return Result("refused" if e.code == "refused" else "failed",
-                      {"code": e.code, "message": e.message, "folder": e.folder})
+        return Result(status, {"code": e.code, "message": e.message, "folder": e.folder})
+    finally:
+        if card:
+            rc.progress = rc.cancel = None
+            turn.emit({"type": "progress_end", "id": card})
     s = turn.tr.step(action.kind, {}, "ok", tier=tier)
     s["files"] = {"op": step.op, "count": (out or {}).get("total", 1) if isinstance(out, dict) else 1}
     if isinstance(out, dict) and out.get("op") not in (None, "none", "empty_trash") and step.change:
@@ -654,6 +667,44 @@ async def _terminal(turn, action: Action, tier: str) -> Result:
             turn.files_journal = journal
         journal.append(out)
     return Result("ok", {"data": out})
+
+
+COUNTDOWN_S = 10
+COUNTDOWN_TICK_S = 1.0
+_COUNTING = {"sleep": "Going to sleep", "restart": "Restarting", "shut_down": "Shutting down",
+             "sign_out": "Signing out"}
+
+
+async def _countdown(turn, action: str) -> bool:
+    """P6: ten seconds, with Cancel, between the card's Confirm and a power action. True only if they ran out.
+    It lives in this turn alone: a restart of the backend or a closed overlay ends it, and nothing happens."""
+    pid = uuid.uuid4().hex[:8]
+    try:
+        for left in range(COUNTDOWN_S, 0, -1):
+            if turn.cancel.is_set():
+                return False
+            turn.emit({"type": "progress", "id": pid, "stop_label": "Cancel", "n": 1, "of": 1, "step": "",
+                       "title": f"{_COUNTING[action]} in {left} second{'' if left == 1 else 's'}"})
+            await asyncio.sleep(COUNTDOWN_TICK_S)
+        return not turn.cancel.is_set()
+    finally:
+        turn.emit({"type": "progress_end", "id": pid})
+
+
+def _progress(turn, step, rc) -> str:
+    """F84: the progress card for a long step: what is running, which step, and Stop. Returns its id."""
+    from .terminal import facts
+
+    pid = uuid.uuid4().hex[:8]
+    rc.n += 1
+    title, n, of = facts.progress_title(step), rc.n, max(rc.of, rc.n)
+
+    def progress(text: str) -> None:
+        turn.emit({"type": "progress", "id": pid, "title": title, "step": str(text)[:120], "n": n, "of": of})
+
+    rc.progress, rc.cancel = progress, turn.cancel
+    progress("Starting…")
+    return pid
 
 
 async def _setting(turn, action: Action, tier: str) -> Result:
@@ -671,7 +722,7 @@ async def _setting(turn, action: Action, tier: str) -> Result:
         return Result("failed", {"code": e.code, "message": e.message})
     s = turn.tr.step("setting", {}, "unchanged" if out["unchanged"] else "ok", tier=tier)
     s["setting"] = name
-    if not out["unchanged"]:
+    if not out["unchanged"] and name != "lock_screen":  # nothing can unlock it
         label = recipes.RECIPES[name].label
         _keep_undo(turn, "setting", {"name": name, "value": out["old"]}, label, action)
     return Result("ok", {"data": out})

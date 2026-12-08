@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nClear-DnsClientCache\n```\nnote(\"DNS cache has been cleared.\")\ndone"
+ ]
+}

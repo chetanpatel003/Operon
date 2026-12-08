@@ -1047,12 +1047,12 @@
       return `<div class="au-card ${a.enabled ? "" : "off"}" data-id="${a.id}" style="--c1:${c1};--c2:${c2}">
         <span class="sk-ico">${svg("clock")}</span>
         <div class="sk-main"><b>${esc(a.title)}</b>
-          <span class="sk-meta">${esc(a.when)}${a.expert ? " · " + esc(expertName(a.expert)) : ""} · ${a.enabled ? "next " + esc(when(a.next_run)) : "paused"}</span>
+          <span class="sk-meta">${esc(a.when)}${a.expert ? " · " + esc(expertName(a.expert)) : ""} · ${a.enabled ? (a.trigger === "arrives" ? "watching" : "next " + esc(when(a.next_run))) : "paused"}</span>
           <span class="au-prompt">${esc(a.prompt)}</span>
           ${a.last_run ? `<span class="au-last ${failed ? "bad" : ""}">${failed ? esc(a.last_status.replace(/^failed: /, "Last run failed: ")) : `Last ran ${esc(when(a.last_run))} · ${a.runs} run${a.runs === 1 ? "" : "s"}`}</span>` : ""}</div>
         <div class="sk-btns">
           <button type="button" class="sk-btn" data-au="run" title="Run it now">${svg("play")}<span>Run now</span></button>
-          <button type="button" class="sk-btn icon" data-au="edit" title="Edit">${svg("pen")}</button>
+          ${a.type === "files" ? "" : `<button type="button" class="sk-btn icon" data-au="edit" title="Edit">${svg("pen")}</button>`}
           <label class="hub-switch" title="${a.enabled ? "On" : "Paused"}"><input type="checkbox" data-au-toggle ${a.enabled ? "checked" : ""} /><span></span></label>
         </div></div>`;
     }).join("") : "") + `<div class="au-ideas"><span class="au-ideas-h">${d.items.length ? "More ideas" : "Start with one of these"}</span>

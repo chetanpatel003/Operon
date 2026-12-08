@@ -969,3 +969,19 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
   - `test_files_selfcheck.py`.
 - `tests/conftest.py`: in every test, nothing really opens, quits or
   installs, and Files' home (`terminal.HOME`) is a temp folder.
+
+## Phase 9: Files packs P5-P10
+
+- `backend/companion/platform/proc.py`: `run`, `stream` (Stop interrupts the
+  process group), `start`.
+- `platform/health.py` (P5), `power.py` and `recipes.py` (P6), `apps.py`
+  `download` / `head_size` / `default_browser` (P6, P7), `media.py` (P8),
+  `protect.py` (P9), `auto.py` (P10).
+- `terminal/files_auto.py`: parsing the words (`parse`), the store, `run`,
+  `tick` (called by `backend/automations.py` `_loop`), `notify`.
+- `terminal/facts9.py`: P5 and P9 fact lines. `terminal/rules9.py`: routing
+  words for P5-P10.
+- `act.py` `_countdown` (power) and `_progress` (F84); `engine.py`
+  `ASKED_OPS`; `grants.covers_across` (unattended moves between folders).
+- `frontend/confirm-card.js` `buildProgress`; `companion.js` `showProgress`,
+  `stopProgress` and the `automation_needs_you` toast.

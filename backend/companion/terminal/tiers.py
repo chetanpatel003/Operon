@@ -87,6 +87,28 @@ NEVER_CMDS = {
     "add-type": "Oculiz never runs text as a command.", "start-job": "Oculiz never runs text as a command.",
 }
 NEVER_CMDS = {k: v for k, v in NEVER_CMDS.items() if v}
+# F99: what a pack does now is not "Oculiz doesn't": the typed command is still never run.
+_POWER = "I don't run power commands. Ask me to restart, shut down or sleep, and I'll check with you first."
+_SCHEDULE = "I don't schedule commands. I can tidy or file a folder on a schedule."
+NEVER_CMDS.update({k: _POWER for k in ("shutdown", "reboot", "halt", "restart-computer", "stop-computer")})
+NEVER_CMDS.update({k: _SCHEDULE for k in ("crontab", "schtasks", "register-scheduledtask", "at")})
+NEVER_CMDS.update({k: "I don't run network commands. I can turn Wi-Fi on or off; other network settings need an "
+                      "administrator." for k in ("netsh", "networksetup")})
+NEVER_CMDS.update({k: "I don't use disk tools. I can eject a drive." for k in ("mount", "umount", "diskutil")})
+
+# P7: DNS, proxies and VPNs.
+NETWORK = "That changes this computer's networking and needs an administrator, so Oculiz doesn't do it."
+NEVER_CMDS.update({k: NETWORK for k in (
+    "dscacheutil", "resolvectl", "rasdial", "clear-dnsclientcache", "set-dnsclientserveraddress",
+    "add-vpnconnection", "set-vpnconnection", "remove-vpnconnection", "disable-netadapter", "enable-netadapter",
+    "restart-netadapter", "new-netipaddress", "set-netipinterface", "set-netconnectionprofile")})
+
+
+def b_ipconfig(ws, ctx) -> Command:
+    if any(w.text.lower().lstrip("-/") in ("flushdns", "release", "release6", "renew", "renew6", "registerdns",
+                                           "set", "setclassid", "setclassid6") for w in ws[1:]):
+        raise Never(NETWORK)
+    raise Unsupported("ipconfig isn't supported")
 
 DOWNLOADERS = {"curl", "wget", "invoke-webrequest", "iwr", "invoke-restmethod", "irm", "fetch", "aria2c"}
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "pwsh", "powershell", "cmd", "iex",
@@ -395,7 +417,10 @@ def b_ditto(ws, ctx) -> Command:
 def b_sysinfo(ws, ctx) -> Command:
     name = cmd_name(ws[0].text)
     if name == "system_profiler":
-        kinds = {w.text for w in ws[1:]}
+        kinds = {w.text for w in ws[1:]} - {"-json"}
+        if kinds & {"SPUSBDataType", "SPBluetoothDataType"} and \
+                kinds <= {"SPUSBDataType", "SPBluetoothDataType", "-detailLevel", "mini", "basic"}:
+            return C("devices")
         if kinds - {"SPHardwareDataType", "SPSoftwareDataType", "SPPowerDataType", "SPStorageDataType",
                     "-detailLevel", "mini", "basic"}:
             raise Unsupported("system_profiler: hardware, software, power or storage only")
@@ -409,13 +434,13 @@ def b_sysinfo(ws, ctx) -> Command:
 def b_pmset(ws, ctx) -> Command:
     if [w.text for w in ws[1:3]] in (["-g", "batt"], ["-g", "ps"]):
         return C("battery")
-    raise Never("Oculiz doesn't change power settings.")
+    raise Never(_POWER)
 
 
 def b_defaults(ws, ctx) -> Command:
     if len(ws) > 1 and ws[1].text == "read":
         raise Unsupported("defaults read isn't something Oculiz does")
-    raise Never("Oculiz changes settings only through its own settings (dark mode, volume, wallpaper).")
+    raise Never("I change settings only with my own commands, not by writing to the system's preferences.")
 
 
 def b_ps(ws, ctx) -> Command:
@@ -492,7 +517,7 @@ def _download(url: str, dest: T.Word | None, ctx: Ctx) -> Command:
 
     if not is_url(url):
         raise Unsupported("downloads need an http or https address")
-    pm = ntpath if ctx.win else posixpath
+    pm = ntpath if "\\" in ctx.home or ctx.home[1:2] == ":" else posixpath  # by the home's own form (RunCtx.pm)
     downloads = pm.join(ctx.home, "Downloads")
     name = ""
     if dest is not None:
@@ -597,7 +622,7 @@ BASH_TABLE = {
     "sw_vers": b_sysinfo, "uname": b_sysinfo, "system_profiler": b_sysinfo, "pmset": b_pmset, "defaults": b_defaults,
     "ps": b_ps, "top": b_top, "memory_pressure": b_mem, "vm_stat": b_mem, "df": b_df,
     "kill": b_kill, "killall": b_kill, "pkill": b_kill, "brew": b_brew, "curl": b_curl, "wget": b_wget,
-    "sed": b_sed, "echo": b_echo, "printf": b_echo, "tee": b_tee, "oculiz": b_oculiz,
+    "sed": b_sed, "echo": b_echo, "printf": b_echo, "tee": b_tee, "oculiz": b_oculiz, "ipconfig": b_ipconfig,
     **{k: b_dev for k in DEV_CMDS}, **{k: b_shell_runner for k in SHELL_RUNNERS},
 }
 # The 7.2 commands, parsed by files_translate exactly as before.
@@ -655,6 +680,11 @@ def p_start_process(ws, ctx) -> Command:
     verb = (named.get("verb") or _w("")).text.lower()
     if verb in ("runas", "runasuser"):
         raise Never("Oculiz never runs anything as administrator.")
+    if verb == "print":
+        what = named.get("filepath") or (pos[0] if pos else None)
+        if what is None or named.get("argumentlist") is not None or len(pos) > 1:
+            raise Unsupported("print one file")
+        return C("print_file", path=what)
     if verb and verb not in ("open",):
         raise Unsupported(f"Start-Process -Verb {verb} isn't supported")
     target = named.get("filepath") or (pos[0] if pos else None)
@@ -935,11 +965,126 @@ PS_TABLE = {
     "set-content": p_set_content, "sc": p_set_content, "add-content": p_set_content, "ac": p_set_content,
     "out-file": p_set_content, "clear-recyclebin": p_clear_recycle, "get-startapps": p_get_startapps,
     "write-output": p_write_output, "echo": p_write_output, "write-host": p_write_output, "oculiz": b_oculiz,
+    "ipconfig": b_ipconfig,
     **{k: b_dev for k in DEV_CMDS if k not in ("start",)}, **{k: b_shell_runner for k in SHELL_RUNNERS},
 }
 PS_72 = {"get-childitem", "gci", "dir", "ls", "new-item", "ni", "mkdir", "md", "move-item", "mv", "move", "mi",
          "copy-item", "cp", "copy", "cpi", "remove-item", "rm", "del", "erase", "ri", "rmdir", "rd", "rename-item",
          "ren", "rni", "set-location", "cd", "sl", "chdir"}
+
+
+def _recipe_value(name: str, value: str) -> str:
+    from ..platform import recipes
+
+    try:
+        return recipes.normalise(name, value)
+    except recipes.RecipeError as e:
+        raise Unsupported(e.message) from e
+
+
+def _setting(a: dict) -> Command:
+    """P6's device settings are their own verbs (their own switch); dark mode, volume and wallpaper stay P1's."""
+    from ..platform import recipes
+
+    name = recipes.recipe_name(a.get("name", ""))
+    if name == "keep_awake":
+        return C("keep_awake", name=name, value=_recipe_value(name, a.get("value", "")))
+    if name == "lock_screen":
+        return C("lock_screen", name=name, value="locked")
+    if name in recipes.DEVICE:
+        value = _recipe_value(name, a.get("value", ""))
+        return C("wifi_off" if (name, value) == ("wifi", "off") else "device_setting", name=name, value=value)
+    if name in recipes.DROPPED:  # P6: run.py says why (Do Not Disturb, the firewall, users)
+        return C("setting", name=name, value=a.get("value", ""))
+    return C("setting", **setting_value(a.get("name", ""), a.get("value", "")))
+
+
+# -- P5: reads about the computer ------------------------------------------------------------------------------------
+HEALTH = {"battery": "battery_health", "os": "os_status", "updates": "updates", "update-page": "update_page",
+          "backup": "backup_status", "encryption": "encryption", "firewall": "firewall", "devices": "devices",
+          "network": "network", "wifi": "network", "ip": "network", "internet": "internet_check", "speed": "speed_test",
+          "speed-site": "speed_site"}
+
+
+def b_tmutil(ws, ctx) -> Command:
+    if len(ws) >= 2 and ws[1].text.lower() in ("status", "latestbackup", "destinationinfo"):
+        return C("backup_status")
+    raise Never("I don't run that Time Machine command. Ask me to back up now.")
+
+
+def b_fdesetup(ws, ctx) -> Command:
+    if [w.text.lower() for w in ws[1:]] in (["status"], ["isactive"]):
+        return C("encryption")
+    raise Never("Oculiz doesn't change disk encryption.")
+
+
+def p_manage_bde(ws, ctx) -> Command:
+    if len(ws) >= 2 and ws[1].text.lower() in ("-status", "/status"):
+        return C("encryption")
+    raise Never("Oculiz doesn't change disk encryption.")
+
+
+def p_bitlocker(ws, ctx) -> Command:
+    return C("encryption")
+
+
+def p_devices(ws, ctx) -> Command:
+    return C("devices")
+
+
+def b_ping(ws, ctx) -> Command:
+    return C("internet_check")  # whatever host was named, only Oculiz's own fixed one is contacted
+
+
+def b_speed(ws, ctx) -> Command:
+    return C("speed_test")
+
+
+# -- P8: media and devices -------------------------------------------------------------------------------------------
+def b_screencapture(ws, ctx) -> Command:
+    flags = [w.text for w in ws[1:] if w.text.startswith("-")]
+    if set(flags) - {"-x", "-o", "-w", "-W"} or len(ws) - 1 - len(flags) > 1:
+        raise Unsupported("screencapture: the screen or the front window")
+    return C("screenshot", target="window" if {"-w", "-W"} & set(flags) else "screen")
+
+
+def b_diskutil(ws, ctx) -> Command:
+    """Exactly `diskutil eject NAME`, a drive's name: every other use of diskutil stays refused."""
+    if len(ws) == 3 and ws[1].text.lower() == "eject":
+        name = ws[2].text
+        if not re.search(r"[\\/]", name) and not re.fullmatch(r"(?i)r?disk\d+(s\d+)*", name) and name.strip():
+            return C("eject", name=name)
+    raise Never("I don't use disk tools. I can eject a drive.")
+
+
+def b_lp(ws, ctx) -> Command:
+    if len(ws) != 2 or ws[1].text.startswith("-"):
+        raise Unsupported("lp: one file, on the default printer")
+    return C("print_file", path=ws[1])
+
+
+NEVER_CMDS.pop("diskutil", None)
+BASH_TABLE.update({"screencapture": b_screencapture, "diskutil": b_diskutil, "lp": b_lp})
+PS_TABLE.update({"diskutil": b_diskutil})
+
+# -- P9: backup and security -----------------------------------------------------------------------------------------
+def p_mpscan(ws, ctx) -> Command:
+    named, _, pos = _ps_named(ws[1:], ("scantype", "scanpath"), ())
+    kind = (named.get("scantype") or (pos[0] if pos else _w("QuickScan"))).text.lower()
+    if "scanpath" in named or kind != "quickscan":
+        raise Unsupported("only a quick scan")
+    return C("virus_scan")
+
+
+PS_TABLE.update({"start-mpscan": p_mpscan})
+NEVER_CMDS.update({k: "Oculiz doesn't change your virus protection." for k in
+                   ("set-mppreference", "add-mppreference", "remove-mppreference", "remove-mpthreat")})
+
+BASH_TABLE.update({"tmutil": b_tmutil, "fdesetup": b_fdesetup, "ping": b_ping, "networkquality": b_speed})
+PS_TABLE.update({"manage-bde": p_manage_bde, "get-bitlockervolume": p_bitlocker, "get-pnpdevice": p_devices,
+                 "test-connection": b_ping, "test-netconnection": b_ping, "ping": b_ping})
+NEVER_CMDS.update({k: "Oculiz doesn't change disk encryption." for k in
+                   ("disable-bitlocker", "enable-bitlocker", "suspend-bitlocker")})
 
 
 # -- oculiz pseudo-commands (the same in both dialects) --------------------------------------------------------------
@@ -962,12 +1107,85 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
         raise Unsupported("oculiz needs a command")
     sub = ws[1].text.lower()
     rest = ws[2:]
+    if sub == "media":
+        what = rest[0].text.lower() if len(rest) == 1 else ""
+        if what not in ("play", "pause", "resume", "play-pause", "next", "skip"):
+            raise Unsupported("oculiz media pause|play|next")
+        return C("media_next" if what in ("next", "skip") else "media_play_pause")
+    if sub == "screenshot":
+        what = rest[0].text.lower() if rest else "screen"
+        if len(rest) > 1 or what not in ("screen", "window"):
+            raise Unsupported("oculiz screenshot [screen|window]")
+        return C("screenshot", target=what)
+    if sub == "copy":
+        what = rest[0].text.lower() if len(rest) == 2 else ""
+        if what not in ("path", "text"):
+            raise Unsupported("oculiz copy path|text FILE")
+        return C("copy_path" if what == "path" else "copy_text", path=rest[1])
+    if sub == "eject":
+        if not rest:
+            raise Unsupported('oculiz eject "DRIVE NAME"')
+        return C("eject", name=" ".join(w.text for w in rest))
+    if sub == "print":
+        if len(rest) != 1:
+            raise Unsupported("oculiz print FILE")
+        return C("print_file", path=rest[0])
+    if sub == "automation":
+        what = rest[0].text.lower() if rest else ""
+        name = " ".join(w.text for w in rest[1:])[:60]
+        if what == "create":  # when and what come from the user's words, read by code: nothing after "create"
+            if name:
+                raise Unsupported("oculiz automation create (Oculiz reads the details from the request)")
+            return C("automation_create")
+        if what == "list" and not name:
+            return C("automation_list")
+        if what in ("pause", "resume", "change"):
+            return C("automation_change", how=what, name=name)
+        if what == "delete":
+            return C("automation_delete", name=name)
+        if what == "review":
+            return C("automation_review", name=name)
+        raise Unsupported("oculiz automation create|list|pause|resume|change|delete|review [NAME]")
+    if sub == "backup":
+        if [w.text.lower() for w in rest] != ["now"]:
+            raise Unsupported("oculiz backup now")
+        return C("backup_now")
+    if sub == "scan":
+        if rest:
+            raise Unsupported("oculiz scan (a quick scan)")
+        return C("virus_scan")
+    if sub == "suspicious":
+        if len(rest) > 1:
+            raise Unsupported("oculiz suspicious [FOLDER]")
+        return C("suspicious", **({"path": rest[0]} if rest else {}))
+    if sub == "health":
+        what = rest[0].text.lower() if len(rest) == 1 else ""
+        if what not in HEALTH:
+            raise Unsupported("oculiz health " + "|".join(HEALTH))
+        return C(HEALTH[what])
+    if sub in ("network", "dns", "vpn", "proxy"):
+        raise Never(NETWORK)
     if sub == "setting" or sub in ("empty-trash", "empty_trash"):
         ops = T._setting(ws)
         kind, a = ops[0]
-        if kind == "empty_trash":
-            return C("empty_oculiz_trash")
-        return C("setting", **setting_value(a["name"], a.get("value", "")))
+        return C("empty_oculiz_trash") if kind == "empty_trash" else _setting(a)
+    if sub in ("keep-awake", "keep_awake"):
+        if len(rest) != 1:
+            raise Unsupported("oculiz keep-awake MINUTES")
+        return C("keep_awake", name="keep_awake", value=_recipe_value("keep_awake", rest[0].text))
+    if sub == "power":
+        what = rest[0].text.lower() if rest else ""
+        if what == "lock" and len(rest) == 1:
+            return C("lock_screen", name="lock_screen", value="locked")
+        verbs = {"sleep": "sleep", "restart": "restart", "reboot": "restart", "shutdown": "shut_down",
+                 "shut-down": "shut_down", "signout": "sign_out", "sign-out": "sign_out", "logout": "sign_out"}
+        if what not in verbs or len(rest) != 1:
+            raise Unsupported("oculiz power lock|sleep|restart|shutdown|signout (now: it can't be scheduled)")
+        return C(verbs[what])
+    if sub in ("default-browser", "default_browser"):
+        if len(rest) != 1:
+            raise Unsupported('oculiz default-browser "APP"')
+        return C("default_browser", app=rest[0].text)
     if sub == "pdf":
         if not rest:
             raise Unsupported("oculiz pdf merge|split")

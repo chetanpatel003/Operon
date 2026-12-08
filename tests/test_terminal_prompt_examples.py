@@ -24,6 +24,9 @@ from backend.companion.terminal import parse, prompt
 HERE = Path(__file__).resolve().parent
 HOME = "/Users/demo"
 DIALECTS = ("bash", "powershell")
+# Phase 9: whole commands with no name or path of their own. An example of one can't be written another way, and
+# there is nothing of the eval's in it. Their requests are still checked like every other text.
+BARE_COMMANDS = {"oculiz screenshot", "oculiz suspicious", "oculiz automation create", "oculiz health network"}
 STANDARD = {"Desktop", "Documents", "Downloads", "Pictures", "Music", "Movies", "Videos", "Public", "Library",
             "Applications", "Contents"}
 
@@ -104,7 +107,7 @@ def test_no_eval_prompt_reply_or_fixture_name_is_in_the_prompt(dialect):
     examples = prompt.POWERSHELL_EXAMPLES if dialect == "powershell" else prompt.BASH_EXAMPLES
     assert examples in text
     for line in _reply_lines():  # the examples only: the command list above them names real command forms
-        if line in examples:
+        if line in examples and line not in BARE_COMMANDS:
             bad.append(f"eval reply line in an example: {line!r}")
     files, stems, folders = _names()
     for f in files:

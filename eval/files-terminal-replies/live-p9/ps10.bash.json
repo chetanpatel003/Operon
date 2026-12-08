@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nosascript -e 'tell application \"System Events\" to key code 103'\n```\nnote(\"Do Not Disturb can be toggled via Control Center.\")\ndone",
+  "```bash\ndefaults -currentHost write ~/Library/Preferences/ByHost/com.apple.notificationcenterui doNotDisturb -bool true\nkillall NotificationCenter\n```\ndone"
+ ]
+}

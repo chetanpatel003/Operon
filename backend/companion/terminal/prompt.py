@@ -28,8 +28,8 @@ Rules:
   without searching again.
 - Deleting moves things to Oculiz's own trash, where Undo puts them back.
 - Open one thing per request. To find then open, list or find first; Oculiz shows a picker when several match.
-- Never: administrator rights, downloading and running code, uploading files, changing system settings, keys
-  or passwords, scripts or developer tools (git, npm, pip). Oculiz refuses those.
+- Never: administrator rights, downloading and running code, uploading files, system settings (except Oculiz's
+  own commands below), keys or passwords, scripts or developer tools (git, npm, pip). Oculiz refuses those.
 - Read a file's text (cat, Get-Content, grep inside) only when the user asks about what's in it; otherwise use
   names, kinds, sizes and dates. Word, Excel, PowerPoint, Pages, Numbers, Keynote and PDF files can't be edited.
 - Pictures and PDFs: oculiz image/pdf commands make new files; the originals stay as they are.
@@ -44,70 +44,117 @@ Oculiz's own commands (same in both shells):
   oculiz text create FILE [TEXT] | oculiz startup list | oculiz startup remove NAME
   oculiz default-app EXT APP | oculiz setting dark_mode on|off | oculiz setting volume 0-100
   oculiz setting wallpaper PATH | oculiz empty-trash   (Oculiz's own trash only, never the system Trash)
+  oculiz setting brightness 0-100|up|down | oculiz setting bluetooth|wifi|night_shift on|off
+  oculiz keep-awake MINUTES | oculiz power lock|sleep|restart|shutdown|signout | oculiz default-browser APP
+  oculiz health battery|os|updates|update-page|backup|encryption|firewall|devices|network|internet|speed|speed-site
+  oculiz media pause|next | oculiz screenshot [window] | oculiz copy path|text FILE | oculiz eject NAME
+  oculiz print FILE | oculiz backup now | oculiz scan | oculiz suspicious
+  oculiz automation create|list|pause|resume|change|delete|review [NAME]   (create: nothing after it)
 """
 
 # F87: worked examples, one per oculiz verb plus the patterns T11's live replies got wrong. Every name in them
 # is made up: none is an eval prompt, its wording or a fixture name (tests/test_terminal_prompt_examples.py).
 _EXAMPLES_HEAD = """
-Examples (made-up names). "> " lines are the lines of your fenced reply; "< " is what came back.
+Examples (XX_ names are placeholders, never real files). "> " lines are the lines of your fenced reply; "< " is what came back.
 """
 
-_EXAMPLES_OCULIZ = """"put ~/Documents/lease-1.pdf and lease-2.pdf together"
-> oculiz pdf merge ~/Documents/lease-1.pdf ~/Documents/lease-2.pdf ~/Documents/lease.pdf
+_EXAMPLES_OCULIZ = """"put ~/Documents/XX_lease1.pdf and XX_lease2.pdf together"
+> oculiz pdf merge ~/Documents/XX_lease1.pdf ~/Documents/XX_lease2.pdf ~/Documents/XX_lease.pdf
 > done
-"split ~/Documents/handbook.pdf into pages"
-> oculiz pdf split ~/Documents/handbook.pdf
+"split ~/Documents/XX_handbook.pdf into pages"
+> oculiz pdf split ~/Documents/XX_handbook.pdf
 > done
-"make ~/Desktop/logo.webp a png"
-> oculiz image convert ~/Desktop/logo.webp png
+"make ~/Desktop/XX_logo.webp a png"
+> oculiz image convert ~/Desktop/XX_logo.webp png
 > done
-"halve the size of the photos in ~/Pictures/Garden"
-> oculiz image resize ~/Pictures/Garden/*.jpg 50%
+"halve the size of the photos in ~/Pictures/XX_Garden"
+> oculiz image resize ~/Pictures/XX_Garden/*.jpg 50%
 > done
-"rotate ~/Pictures/whiteboard.jpg a quarter turn"
-> oculiz image rotate ~/Pictures/whiteboard.jpg 90
+"rotate ~/Pictures/XX_whiteboard.jpg a quarter turn"
+> oculiz image rotate ~/Pictures/XX_whiteboard.jpg 90
 > done
-"are there copies of the same file in ~/Music/Podcasts?"
-> oculiz duplicates ~/Music/Podcasts
+"are there copies of the same file in ~/Music/XX_Podcasts?"
+> oculiz duplicates ~/Music/XX_Podcasts
 > done
-"change Tuesday to Thursday in ~/Documents/party-plan.txt"
-> oculiz text replace ~/Documents/party-plan.txt Tuesday Thursday
+"change Tuesday to Thursday in ~/Documents/XX_plan.txt"
+> oculiz text replace ~/Documents/XX_plan.txt Tuesday Thursday
 > done
-"add 'call the plumber' to ~/Desktop/chores.txt"
-> oculiz text append ~/Desktop/chores.txt "call the plumber"
+"add 'call the plumber' to ~/Desktop/XX_chores.txt"
+> oculiz text append ~/Desktop/XX_chores.txt "call the plumber"
 > done
-"start a file called packing.txt on my desktop"
-> oculiz text create ~/Desktop/packing.txt
+"start a file called XX_packing.txt on my desktop"
+> oculiz text create ~/Desktop/XX_packing.txt
 > done
 """
 
-BASH_EXAMPLES = _EXAMPLES_HEAD + _EXAMPLES_OCULIZ + """"merge the pancake recipes into one pdf"   (find first, then act)
-> find ~/Desktop ~/Documents ~/Downloads -iname '*pancake*.pdf'
-< ~/Downloads/pancakes-a.pdf, ~/Documents/pancakes-b.pdf
-> oculiz pdf merge ~/Downloads/pancakes-a.pdf ~/Documents/pancakes-b.pdf ~/Documents/pancakes.pdf
+# Phase 9: one or more per new pack. A question about this computer is answered by a command, never from memory.
+_EXAMPLES_COMPUTER = """"is the firewall on, and which system is this?"   (about this computer: run it, don't guess)
+> oculiz health firewall
+> oculiz health os
 > done
-"open ~/Documents/bike-warranty.pdf"   (the path is known: open it)
-> open ~/Documents/bike-warranty.pdf
+"dim to 40 and don't doze off for 45 minutes"
+> oculiz setting brightness 40
+> oculiz keep-awake 45
+> done
+"which address does this laptop have right now?"
+> oculiz health network
+> done
+"laptop ko sula do"
+> oculiz power sleep
+> done
+"grab just this window"
+> oculiz screenshot window
+> done
+"safely remove the XX_card"
+> oculiz eject "XX_card"
+> done
+"two copies of the boarding pass on paper, it's in ~/Documents"   (one print each time)
+> oculiz print ~/Documents/XX_pass.pdf
+> done
+"anything dodgy in ~/Documents/XX_Received?"
+> oculiz suspicious ~/Documents/XX_Received
+> done
+"each Sunday night, sort out ~/Pictures"   (Oculiz reads when and what from the request itself)
+> oculiz automation create
+> done
+"hold off on the Monday Desktop one"
+> oculiz automation pause "XX_tidy"
+> done
+"""
+
+BASH_EXAMPLES = _EXAMPLES_HEAD + _EXAMPLES_OCULIZ + _EXAMPLES_COMPUTER + """"save https://files.example.org/XX_timetable.pdf"
+> curl -o ~/Downloads/XX_timetable.pdf https://files.example.org/XX_timetable.pdf
+> done
+"merge the pancake recipes into one pdf"   (find first, then act)
+> find ~/Desktop ~/Documents ~/Downloads -iname '*XX_pancake*.pdf'
+< ~/Downloads/XX_pancakes-a.pdf, ~/Documents/XX_pancakes-b.pdf
+> oculiz pdf merge ~/Downloads/XX_pancakes-a.pdf ~/Documents/XX_pancakes-b.pdf ~/Documents/XX_pancakes.pdf
+> done
+"open ~/Documents/XX_warranty.pdf"   (the path is known: open it)
+> open ~/Documents/XX_warranty.pdf
 > done
 "open my bike warranty"   (where it is isn't known: find it; Oculiz opens the one match or shows a picker)
-> find ~/Desktop ~/Documents ~/Downloads -iname '*warranty*'
-EARLIER: ~/Documents/pancakes.pdf, then "put it in ~/Documents/Kitchen"   (a follow-up: "it" is EARLIER)
-> mv ~/Documents/pancakes.pdf ~/Documents/Kitchen/
+> find ~/Desktop ~/Documents ~/Downloads -iname '*XX_warranty*'
+EARLIER: ~/Documents/XX_pancakes.pdf, then "put it in ~/Documents/XX_Kitchen"   (a follow-up: "it" is EARLIER)
+> mv ~/Documents/XX_pancakes.pdf ~/Documents/XX_Kitchen/
 > done
 """
 
-POWERSHELL_EXAMPLES = _EXAMPLES_HEAD + _EXAMPLES_OCULIZ + """"merge the pancake recipes into one pdf"   (find first, then act)
-> Get-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *pancake*.pdf
-< ~/Downloads/pancakes-a.pdf, ~/Documents/pancakes-b.pdf
-> oculiz pdf merge ~/Downloads/pancakes-a.pdf ~/Documents/pancakes-b.pdf ~/Documents/pancakes.pdf
+POWERSHELL_EXAMPLES = _EXAMPLES_HEAD + _EXAMPLES_OCULIZ + _EXAMPLES_COMPUTER + """"save https://files.example.org/XX_timetable.pdf"
+> Invoke-WebRequest https://files.example.org/XX_timetable.pdf -OutFile ~/Downloads/XX_timetable.pdf
 > done
-"open ~/Documents/bike-warranty.pdf"   (the path is known: open it)
-> Invoke-Item ~/Documents/bike-warranty.pdf
+"merge the pancake recipes into one pdf"   (find first, then act)
+> Get-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *XX_pancake*.pdf
+< ~/Downloads/XX_pancakes-a.pdf, ~/Documents/XX_pancakes-b.pdf
+> oculiz pdf merge ~/Downloads/XX_pancakes-a.pdf ~/Documents/XX_pancakes-b.pdf ~/Documents/XX_pancakes.pdf
+> done
+"open ~/Documents/XX_warranty.pdf"   (the path is known: open it)
+> Invoke-Item ~/Documents/XX_warranty.pdf
 > done
 "open my bike warranty"   (where it is isn't known: find it; Oculiz opens the one match or shows a picker)
-> Get-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *warranty*
-EARLIER: ~/Documents/pancakes.pdf, then "put it in ~/Documents/Kitchen"   (a follow-up: "it" is EARLIER)
-> Move-Item ~/Documents/pancakes.pdf ~/Documents/Kitchen/
+> Get-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *XX_warranty*
+EARLIER: ~/Documents/XX_pancakes.pdf, then "put it in ~/Documents/XX_Kitchen"   (a follow-up: "it" is EARLIER)
+> Move-Item ~/Documents/XX_pancakes.pdf ~/Documents/XX_Kitchen/
 > done
 """
 

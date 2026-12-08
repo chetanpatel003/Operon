@@ -118,6 +118,26 @@ def _temporary_home(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
 
 
+@pytest.fixture(autouse=True)
+def computer(monkeypatch):
+    """Phase 9: the programs behind platform/proc.py are a fake computer in every test (tests/p9_fakes.py)."""
+    from p9_fakes import Computer
+
+    from backend.companion.platform import power, recipes
+
+    # T13: no test reaches a real power action or lock, and none reads this Mac's open apps.
+    monkeypatch.setattr(power, "_do", lambda action, os_name: OPENED.append(["power", action]))
+    monkeypatch.setattr(power, "_lock", lambda os_name: OPENED.append(["power", "lock"]))
+    monkeypatch.setattr(power, "_open_apps", lambda os_name: [])
+    monkeypatch.setattr(recipes, "_awake", None)
+    # Phase 9, P8: the real clipboard, music app and drives are never touched.
+    from backend.companion.platform import media
+
+    monkeypatch.setattr(media, "_set_clipboard", lambda text, os_name: OPENED.append(["clipboard"]) or True)
+    monkeypatch.setattr(media, "_media", lambda action, os_name: OPENED.append(["media", action]) or True)
+    return Computer().install(monkeypatch)
+
+
 OPENED: list[list[str]] = []  # what a test would have opened (never really opened)
 
 
@@ -156,6 +176,7 @@ def _never_open_for_real(monkeypatch):
     monkeypatch.setattr(apps, "_ls_ids", lambda ext, path: ("public.test." + ext, "com.test.app"))
     monkeypatch.setattr(apps, "_ls_get", lambda uti: "com.test.old")
     monkeypatch.setattr(apps, "_ls_set", lambda uti, bid: OPENED.append(["ls_set", uti, bid]) or True)
+    monkeypatch.setattr(apps, "_ls_set_scheme", lambda s, bid: OPENED.append(["ls_scheme", s, bid]) or True)
     monkeypatch.setattr(os, "startfile", lambda p, *a: OPENED.append(["startfile", str(p)]), raising=False)
 
 
