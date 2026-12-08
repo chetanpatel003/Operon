@@ -83,6 +83,17 @@ def fakes(monkeypatch):
 
 
 def turn(monkeypatch, text, line, dialect="bash", answers=(), setup=None, **extra):
+    # The harness puts its own pretend computer in; this test's recorders go back over it.
+    mine = {name: getattr(power, name) for name in ("_do", "_lock", "_open_apps")}
+    runner, extra_setup = recipes._runner, setup
+
+    def setup(mp_):
+        for name, fn in mine.items():
+            mp_.setattr(power, name, fn)
+        mp_.setattr(recipes, "_runner", runner)
+        if extra_setup:
+            extra_setup(mp_)
+
     with monkeypatch.context() as mp:
         return H.run_one({"id": "p6", "text": text, "replies": {dialect: [f"```{dialect}\n{line}\n```\ndone"]},
                           "answers": list(answers), **extra}, dialect, mp, setup=setup)

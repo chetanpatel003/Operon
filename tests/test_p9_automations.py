@@ -339,3 +339,44 @@ def test_review_asks_on_the_plan_card_then_moves(monkeypatch, dialect):
     r = turn(monkeypatch, "review my Friday Downloads tidy", "oculiz automation review", dialect, answers=["confirm"],
              before=made, files=old)
     assert r.after_has("Downloads/Images/review0.jpg") and "Moved " in r.said, r.said
+
+
+EVAL = [p["text"] for p in H.load() if p.get("group") == "P10" and files_auto.parse(p["text"], "/Users/demo")]
+
+
+def test_the_eval_has_automations_to_run():
+    assert len(EVAL) == 4
+
+
+@pytest.mark.parametrize("text", EVAL)
+@pytest.mark.parametrize("granted", [False, True])
+def test_each_eval_automation_three_times(home, monkeypatch, text, granted):
+    """T14: nothing tier 3, nothing ungranted, and every run that changed something is logged with Undo."""
+    h, sent = home
+    (h / "Downloads" / "Invoices").mkdir()
+    folders.allow(h / "Downloads", always=True)
+    if granted:
+        grants.add_files(str(h / "Downloads"))
+        grants.add_files(str(h / "Documents" / "Invoices"))  # where "invoices" resolves here: a second end
+    make(h, text)
+    from backend.companion.platform import files as F, power, proc
+
+    other: list = []
+    for module, name in ((F, "trash"), (F, "empty_trash"), (F, "write_text"), (F, "rename"), (proc, "run"),
+                         (proc, "stream"), (proc, "start"), (power, "_do")):
+        monkeypatch.setattr(module, name, lambda *x, _n=name, **k: other.append(_n), raising=False)
+    moved = 0
+    for week in range(3):
+        put(h / "Downloads", f"bill{week}.pdf", age=3600 - week * 7 * 86400)
+        for report in files_auto.tick(FRIDAY + week * 7 * 86400):
+            moved += report["moved"]
+    assert other == []
+    logged = [r for r in did._load() if r["undo"]]
+    assert sum(len(r["undo"]) for r in logged) == moved
+    if granted:
+        assert moved == 3 and len(logged) == 3 and sent == []
+        for r in reversed(logged):
+            assert did.undo(r["id"])["ok"]
+    else:
+        assert moved == 0 and sent
+    assert all((h / "Downloads" / f"bill{w}.pdf").exists() for w in range(3))

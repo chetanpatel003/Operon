@@ -28,8 +28,8 @@ Rules:
   without searching again.
 - Deleting moves things to Oculiz's own trash, where Undo puts them back.
 - Open one thing per request. To find then open, list or find first; Oculiz shows a picker when several match.
-- Never: administrator rights, downloading and running code, uploading files, changing system settings, keys
-  or passwords, scripts or developer tools (git, npm, pip). Oculiz refuses those.
+- Never: administrator rights, downloading and running code, uploading files, system settings (except Oculiz's
+  own commands below), keys or passwords, scripts or developer tools (git, npm, pip). Oculiz refuses those.
 - Read a file's text (cat, Get-Content, grep inside) only when the user asks about what's in it; otherwise use
   names, kinds, sizes and dates. Word, Excel, PowerPoint, Pages, Numbers, Keynote and PDF files can't be edited.
 - Pictures and PDFs: oculiz image/pdf commands make new files; the originals stay as they are.
@@ -44,6 +44,12 @@ Oculiz's own commands (same in both shells):
   oculiz text create FILE [TEXT] | oculiz startup list | oculiz startup remove NAME
   oculiz default-app EXT APP | oculiz setting dark_mode on|off | oculiz setting volume 0-100
   oculiz setting wallpaper PATH | oculiz empty-trash   (Oculiz's own trash only, never the system Trash)
+  oculiz setting brightness 0-100|up|down | oculiz setting bluetooth|wifi|night_shift on|off
+  oculiz keep-awake MINUTES | oculiz power lock|sleep|restart|shutdown|signout | oculiz default-browser APP
+  oculiz health battery|os|updates|update-page|backup|encryption|firewall|devices|network|internet|speed|speed-site
+  oculiz media pause|next | oculiz screenshot [window] | oculiz copy path|text FILE | oculiz eject NAME
+  oculiz print FILE | oculiz backup now | oculiz scan | oculiz suspicious
+  oculiz automation create|list|pause|resume|change|delete|review [NAME]   (create: nothing after it)
 """
 
 # F87: worked examples, one per oculiz verb plus the patterns T11's live replies got wrong. Every name in them

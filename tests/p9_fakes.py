@@ -41,7 +41,19 @@ class Computer:
 
     def run(self, argv, timeout=10):
         self.ran.append([str(a) for a in argv])
+        self._write(self.ran[-1])
         return self.answer(self.ran[-1])
+
+    def _write(self, argv) -> None:
+        """What a real program would leave behind: a screenshot, a battery report."""
+        if argv[0].endswith("screencapture"):
+            with open(argv[-1], "wb") as f:
+                f.write(b"png")
+        if "/batteryreport" in argv:
+            import p9_canned
+
+            with open(argv[argv.index("/output") + 1], "w", encoding="utf-8") as f:
+                f.write(p9_canned.BATTERY_XML)
 
     def stream(self, argv, *, timeout, cancel=None, on_line=None):
         self.ran.append([str(a) for a in argv])

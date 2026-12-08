@@ -42,6 +42,7 @@ _P5 = re.compile(
     r"\b(?:laptop|computer|mac)\s+mein\s+kya\s+(?:laga|connected)\b|"
     r"\bhow\s+long\b.{0,30}\b(?:since\s+(?:a|the|my)\s+restart|been\s+(?:on|running))\b|\buptime\b", _I)
 
+_PLAY = r"\bplay\b.{0,40}\b(?:music|videos?|movies|downloads)\s+folder\b|"
 _SHOT = re.compile(r"\b(?:take|grab|capture|get)\b.{0,20}\bscreen\s*shot\b|^\W*(?:please\s+)?screen\s*shot\W*$|"
                    r"\bscreen\s*shot\s+(?:le\b|lo\b|lelo|nikal)|\bcapture\s+(?:my|the|this)\s+(?:screen|window)\b",
                    _I)
@@ -52,8 +53,12 @@ _P8 = re.compile(
     r"\bprint\b.{0,60}\.(?:pdf|docx?|xlsx?|pptx?|txt|md|csv|png|jpe?g|heic|sh|exe|dmg|pkg|msi|zip|py)\b|"
     r"\.(?:pdf|docx?|txt|png|jpe?g)\s+(?:ko\s+)?print\s+kar|"
     r"\bcopy\s+(?:the\s+)?(?:path|text|contents?)\s+(?:of|from)\b.{0,60}\.\w{2,4}\b|"
-    + _SHOT.pattern + "|" + _EJECT.pattern, _I)
+    + _PLAY + _SHOT.pattern + "|" + _EJECT.pattern, _I)
 
+_P7 = re.compile(  # network changes (refused with the reason) and the Hinglish download
+    r"\bflush\b.{0,12}\bdns\b|\bdns\b.{0,12}\bflush\b|\b(?:change|set|reset)\s+(?:my\s+|the\s+)?(?:dns|proxy)\b|"
+    r"\b(?:connect|turn\s+on|set\s+up)\s+(?:to\s+|my\s+|the\s+|a\s+)?vpn\b|"
+    r"https?://\S+\s+(?:ko\s+)?download\s+kar|\bdownload\s+kar\w*\s+https?://", _I)
 _P9 = re.compile(
     r"^\W*(?:please\s+)?back\s*up\s+(?:my\s+|this\s+|the\s+)?(?:mac|computer|laptop|pc|files)\b|"
     r"\b(?:start|run|do|take)\b.{0,15}\bback\s*up\b|\bbackup\s+(?:le\s+lo|lelo|chalu|shuru|kar)|"
@@ -74,7 +79,7 @@ _P10 = re.compile(
     r"\b(?:pause|resume|delete|review)\b.{0,20}\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|daily|"
     r"weekly)\b.{0,20}\b(?:one|tidy|filing|automation)\b|\breview\s+my\b.{0,40}\b(?:tidy|filing)\b", _I)
 
-ALL = [_P5, _P6, _P8, _P9, _P10]  # later packs add theirs
+ALL = [_P5, _P6, _P7, _P8, _P9, _P10]  # later packs add theirs
 _ASKED = {"screenshot": _SHOT, "eject": _EJECT}
 
 
