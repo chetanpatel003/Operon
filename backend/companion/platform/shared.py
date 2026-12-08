@@ -82,3 +82,19 @@ def timed(fn, *args, **kwargs):
     t0 = time.perf_counter()
     r = fn(*args, **kwargs)
     return r, round((time.perf_counter() - t0) * 1000)
+
+
+_ID_PREFIX = {"btn", "button", "lnk", "img", "ico", "icon", "cmd", "mnu", "tsb", "tb"}
+
+
+def name_from_id(identifier: str) -> str:
+    """An unnamed control's own identifier read as words ("btnExportPdf" -> "Export Pdf"); "" for ids that are
+    numbers, GUIDs or noise."""
+    s = (identifier or "").strip()
+    if not s or len(s) > 40 or re.search(r"\d{3,}|[{}<>/\\]|[0-9a-f]{8}-", s, re.I):
+        return ""
+    words = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", s.replace("_", " ").replace("-", " ").replace(".", " ")).split()
+    words = [w for w in words if w.lower() not in _ID_PREFIX and not w.isdigit()]
+    if not words or sum(len(w) for w in words) < 3:
+        return ""
+    return " ".join(words)

@@ -1,9 +1,9 @@
-"""Text on the screen, read by Windows itself (Windows.Media.Ocr).
+"""Text on the screen, read by the computer itself (Windows.Media.Ocr, or Apple's Vision on a Mac).
 
-For things UI Automation doesn't list (spreadsheet cells, words in a page or picture, custom-drawn buttons): the
+For things UI Automation or Accessibility doesn't list (spreadsheet cells, words in a page or picture, custom-drawn buttons): the
 model says WHAT it means by its label, the computer says WHERE that text is. The picture is the full-size capture
-kept in memory on this computer (Shot.full); nothing is uploaded and nothing is stored. Off Windows, or without
-the WinRT packages, this finds nothing and callers carry on.
+kept in memory on this computer (Shot.full); nothing is uploaded and nothing is stored. Elsewhere, or without
+the packages, this finds nothing and callers carry on.
 """
 
 from __future__ import annotations
@@ -26,10 +26,13 @@ _lock = threading.Lock()
 
 
 def available() -> bool:
-    if sys.platform != "win32":
-        return False
     try:
-        import winrt.windows.media.ocr  # noqa: F401
+        if sys.platform == "win32":
+            import winrt.windows.media.ocr  # noqa: F401
+        elif sys.platform == "darwin":
+            import Vision  # noqa: F401
+        else:
+            return False
     except ImportError:
         return False
     return True
@@ -54,6 +57,53 @@ def upright(box, angle_deg: float, width: float, height: float) -> tuple[float, 
 
 def read_words(image) -> list[tuple[str, tuple[float, float, float, float], int]]:
     """[(word, (x, y, w, h) in the image's own pixels, line number)] of a PIL image."""
+    return _read_mac(image) if sys.platform == "darwin" else _read_windows(image)
+
+
+def _utf16(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2  # an NSRange counts UTF-16 units
+
+
+def vision_words(observations, width: int, height: int) -> list:
+    """Vision's lines as words in picture pixels. Its boxes run 0 to 1 from the bottom left corner."""
+    out = []
+    for n, observation in enumerate(observations):
+        best = observation.topCandidates_(1)
+        if not best:
+            continue
+        text = str(best[0].string())
+        for m in re.finditer(r"\S+", text):
+            span = (_utf16(text[:m.start()]), _utf16(m.group()))
+            box, _error = best[0].boundingBoxForRange_error_(span, None)
+            if box is None:
+                continue
+            r = box.boundingBox()
+            out.append((m.group(), (r.origin.x * width, (1 - r.origin.y - r.size.height) * height,
+                                    r.size.width * width, r.size.height * height), n))
+    return out
+
+
+def _read_mac(image) -> list:
+    import io
+
+    import objc
+    import Vision
+    from Foundation import NSData
+
+    buf = io.BytesIO()
+    image.convert("RGB").save(buf, format="PNG", compress_level=1)
+    raw = buf.getvalue()
+    with objc.autorelease_pool():  # a background thread: Cocoa's objects are freed here
+        handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(
+            NSData.dataWithBytes_length_(raw, len(raw)), None)
+        request = Vision.VNRecognizeTextRequest.alloc().init()
+        request.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
+        request.setUsesLanguageCorrection_(False)  # button labels, not prose
+        done, _error = handler.performRequests_error_([request], None)
+        return vision_words(request.results() or [], image.width, image.height) if done else []
+
+
+def _read_windows(image) -> list:
     import asyncio
 
     from PIL import Image

@@ -47,7 +47,7 @@ rm -rf build dist
   --hidden-import backend.studio_video --hidden-import backend.slides_render --hidden-import backend.site_render \
   --hidden-import backend.site_samples --hidden-import backend.art \
   --hidden-import backend.companion.macos --hidden-import backend.companion.ax \
-  --hidden-import Quartz --hidden-import ApplicationServices --hidden-import AppKit \
+  --hidden-import Quartz --hidden-import ApplicationServices --hidden-import AppKit --hidden-import Vision \
   run_server.py
 
 echo
