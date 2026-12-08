@@ -233,6 +233,8 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         return "", {"percent": first["percent"], "state": "charging" if first["plugged"] else "on battery"}
     if v == "disk_free":
         return "", {"summary": f"{fmt.size(first['free'])} free of {fmt.size(first['total'])}."}
+    if v == "disk_report":
+        return "", {"summary": disk_line(first)}
     return "", {}
 
 
@@ -249,6 +251,8 @@ def fact(o: Outcome, rc: RunCtx) -> str:
         return ""
     if not o.steps and o.notes:
         return o.notes[0]
+    if o.cmd.verb == "size":
+        return size_line(o, rc)
     v = verb(o.cmd.verb)
     if v is not None and o.cmd.verb == "move" and len(o.steps) == 1 and o.steps[0].op == "rename":
         v = verb("rename")  # mv a.txt b.txt in one folder: a rename, said as one
@@ -259,6 +263,56 @@ def fact(o: Outcome, rc: RunCtx) -> str:
         fields["app"] = o.steps[0].args["shown"]  # F100
     tpl = v.fact.get(form) or v.fact.get("", "")
     return _fill(tpl, fields) or GENERIC
+
+
+SIZE_ROWS = 10
+
+
+def _size_name(path: str, rc: RunCtx) -> str:
+    p = str(path).rstrip("\\/")
+    return "Your home folder" if rc.home and p == rc.home.rstrip("\\/") else fmt.name(p)
+
+
+def size_line(o: Outcome, rc: RunCtx) -> str:
+    """F102: how much each folder or file takes on disk, biggest first (at most SIZE_ROWS); "at least" for one a
+    time limit or Stop cut short; a disk's root says its free space instead."""
+    parts, rows = [], []
+    for s, x in zip(o.steps, o.outs):
+        if not isinstance(x, dict):
+            continue
+        if s.op == "disk_free":
+            parts.append(f"{fmt.size(x.get('free'))} free of {fmt.size(x.get('total'))}.")
+        elif s.op == "size":
+            rows.append((_size_name(s.args.get("path", ""), rc), int(x.get("bytes") or 0), bool(x.get("partial"))))
+    if len(rows) > 1:
+        rows.sort(key=lambda r: (-r[1], r[0].lower()))
+    for name, n, cut in rows[:SIZE_ROWS]:
+        parts.append(f"{name} uses {'at least ' if cut else ''}{fmt.size(n)}.")
+    if len(rows) > SIZE_ROWS:
+        parts.append(f"And {len(rows) - SIZE_ROWS} more.")
+    return " ".join(parts) or GENERIC
+
+
+def disk_line(out: dict) -> str:
+    """P5, F102: free space, then the biggest folders in home (top 10), from what disk_report counted."""
+    line = f"{fmt.size(out.get('free'))} free of {fmt.size(out.get('total'))}."
+    rows = out.get("folders") or []
+    if rows:
+        line += " Biggest folders in your home: " + ", ".join(
+            f"{r['name']} {'at least ' if r.get('partial') else ''}{fmt.size(r['bytes'])}" for r in rows) + "."
+    if out.get("partial") and out.get("counted", 0) < out.get("of", 0):
+        line += f" I counted {out.get('counted', 0)} of {out.get('of', 0)} folders before stopping."
+    return line
+
+
+def scan_title(o: Outcome) -> str:
+    """F102: the progress card's heading for a long read."""
+    ops = {s.op for s in o.steps}
+    if "disk_report" in ops:
+        return "Looking at your disk"
+    if "size" in ops:
+        return "Counting sizes"
+    return "Looking through your files"
 
 
 def progress_title(step) -> str:

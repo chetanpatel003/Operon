@@ -102,7 +102,7 @@ def trash_cache(path: str, task_id: str) -> dict:
     d = F.free_name(F.trash_root(task_id or "no-task") / "Caches" / os.path.basename(path))
     d.parent.mkdir(parents=True, exist_ok=True)
     trash_mod.stamp(F.trash_root(task_id or "no-task"))
-    size = F.size(path, task_id, anywhere=True).get("bytes", 0)
+    size = F.size(path, task_id, anywhere=True, on_disk=False).get("bytes", 0)  # as its card counted them
     try:
         shutil.move(path, str(d))
     except OSError as e:

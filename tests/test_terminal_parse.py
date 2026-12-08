@@ -388,7 +388,7 @@ CASES += [(d, line, v, None) for v, lines in P8.items() for line in lines for d 
 for _what, _verb in {"battery": "battery_health", "os": "os_status", "updates": "updates",
                      "update-page": "update_page", "backup": "backup_status", "encryption": "encryption",
                      "firewall": "firewall", "devices": "devices", "network": "network", "internet": "internet_check",
-                     "speed": "speed_test", "speed-site": "speed_site"}.items():
+                     "speed": "speed_test", "speed-site": "speed_site", "disk": "disk_report"}.items():
     CASES += [(d, line, _verb, None) for line in (f"oculiz health {_what}", f"oculiz HEALTH {_what}",
                                                   f"oculiz health {_what.upper()}") for d in ("b", "p")]
 

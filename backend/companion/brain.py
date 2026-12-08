@@ -20,6 +20,7 @@ from typing import AsyncIterator
 from .. import capability_registry as registry
 from .. import settings as app_settings
 from ..clients import get_client
+from ..clients.base import ModelClientError
 
 # Fast, cheap vision models that are good at UI grounding, best first.
 OPENROUTER_PREFERENCE = (
@@ -416,6 +417,9 @@ def _meter_from(client, meter: dict | None) -> None:
     meter["model_version"] = getattr(client, "answered_version", "") or ""  # F82
     meter["credits"] = getattr(client, "credits_used", None)
     meter["usage"] = getattr(client, "usage", None)
+    if hasattr(client, "http_status"):  # F102: Oculiz AI's HTTP status and pin diagnostic, for the Files trace
+        meter["http_status"] = getattr(client, "http_status", None)
+        meter["files_pin"] = getattr(client, "files_pin", "") or ""
 
 
 async def stream(tool: str, model: str, system: str, messages: list[dict], image_b64: str | None,
@@ -448,6 +452,10 @@ async def stream(tool: str, model: str, system: str, messages: list[dict], image
         except StopAsyncIteration:
             _meter_from(client, meter)
             return
+        except ModelClientError:
+            if meter is not None and hasattr(client, "http_status"):
+                meter["http_status"] = getattr(client, "http_status", None)  # F102: a failed call's status too
+            raise
         except asyncio.TimeoutError:
             try:
                 await agen.aclose()

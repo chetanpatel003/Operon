@@ -1003,7 +1003,7 @@ def _setting(a: dict) -> Command:
 HEALTH = {"battery": "battery_health", "os": "os_status", "updates": "updates", "update-page": "update_page",
           "backup": "backup_status", "encryption": "encryption", "firewall": "firewall", "devices": "devices",
           "network": "network", "wifi": "network", "ip": "network", "internet": "internet_check", "speed": "speed_test",
-          "speed-site": "speed_site"}
+          "speed-site": "speed_site", "disk": "disk_report"}
 
 
 def b_tmutil(ws, ctx) -> Command:

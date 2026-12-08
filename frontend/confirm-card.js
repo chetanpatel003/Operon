@@ -225,8 +225,10 @@
     };
     const title = line("cc-summary");
     const step = line("cc-step");
+    const list = line("cc-lines");  // F102: each folder's line as it is counted, one by one
     const count = line("cc-count");
     const row = line("cc-actions");
+    let shown = 0;
     const stop = doc.createElement("button");
     stop.type = "button";
     stop.className = "cc-cancel";
@@ -246,6 +248,15 @@
       title.textContent = String((next && next.title) || "Working").slice(0, 120);
       step.textContent = String((next && next.step) || "").slice(0, 120);
       count.textContent = next && next.of > 1 ? "Step " + Number(next.n) + " of " + Number(next.of) : "";
+      const lines = next && Array.isArray(next.lines) ? next.lines : [];
+      if (lines.length < shown) { list.textContent = ""; shown = 0; }  // a shorter list: start again
+      for (; shown < lines.length; shown += 1) {
+        const d = doc.createElement("div");
+        d.className = "cc-line";
+        d.textContent = String(lines[shown]).slice(0, 120);
+        list.appendChild(d);
+        if (list.children.length > 12 && list.firstChild && list.firstChild.remove) list.firstChild.remove();
+      }
     };
     update(ev);
     return { el, update, stopping };

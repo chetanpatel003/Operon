@@ -25,11 +25,13 @@ class OculizAIClient(ModelClient):
     # tests/files_terminal_eval.py, never by the app; the worker honours them only for AI_EVAL_ACCOUNTS.
     eval_headers: dict = {}
     credits_used = 0.0
+    http_status: int | None = None  # F102: the last call's HTTP status (for the Files trace)
 
     async def complete(
         self, model: str, messages: list[dict], system: str | None = None,
         image_b64: str | None = None, images_b64: list[str] | None = None, max_tokens: int | None = None,
     ) -> AsyncIterator[str]:
+        self.http_status = None
         token = oculiz_account.get_token() if oculiz_account.signed_in() else None
         if not token:
             raise ModelClientError(self.provider_name, "Sign in to Oculiz to use Oculiz AI.")
@@ -66,6 +68,7 @@ class OculizAIClient(ModelClient):
             # The server names the model that really answered (it may have had to fall back).
             self.answered_by = raw.headers.get("x-oculiz-model-key") or ""
             self.files_pin = raw.headers.get("x-oculiz-files-pin") or ""  # step 11: the worker's pin diagnostic
+            self.http_status = getattr(raw, "status_code", None)  # F102: kept in the Files trace
             try:
                 self.credits_used = float(raw.headers.get("x-oculiz-credits") or 0)
             except ValueError:
@@ -82,10 +85,12 @@ class OculizAIClient(ModelClient):
                 if delta:
                     yield delta
         except RateLimitError as e:
+            self.http_status = getattr(e, "status_code", None)
             headers = getattr(getattr(e, "response", None), "headers", None)
             raise ModelClientError(self.provider_name, _detail(e), is_quota_error=True,
                                    retry_after_seconds=_retry_after_seconds(headers)) from e
         except APIError as e:
+            self.http_status = getattr(e, "status_code", None)
             if getattr(e, "status_code", None) == 401:
                 await oculiz_account.on_unauthorized("/ai/v1/chat/completions", _detail(e))
             if getattr(e, "status_code", None) == 503:

@@ -29,4 +29,6 @@ PACK = register(Pack(P, "Health and info",
     _read("internet_check", "Whether the internet answers."),
     _read("speed_test", "Download and upload speed (macOS)."),
     _read("speed_site", "Open a speed-test site."),
+    Verb("disk_report", P, READ, "backend.companion.platform.walk:disk_report", {"": "{summary}"},
+         what="Free space and the biggest folders in your home (F102)."),
 )))
