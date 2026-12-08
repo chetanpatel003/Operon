@@ -30,9 +30,11 @@ def command(job: str) -> list[str]:
 
 def _start(argv: list[str], env: dict) -> subprocess.Popen:
     """The one process a script gets (tests may replace it). An argument list, never a shell."""
+    from . import proc
+
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            creationflags=flags)
+    return proc.spawn(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                      creationflags=flags)
 
 
 def run(code: str, task_id: str, home: str, cwd: str = "", cancel=None) -> dict:

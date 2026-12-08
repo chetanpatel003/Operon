@@ -11,6 +11,7 @@ import os
 import subprocess
 import time
 
+from . import proc
 from .files import FilesError
 from .office import APP_NAMES, kind_of, same
 
@@ -24,8 +25,8 @@ ROW, COL = "\x1e", "\x1f"  # between rows and between cells in what a script ret
 
 def _run(script: str, *args, timeout: float = CALL_S) -> str:
     try:
-        r = subprocess.run([OSASCRIPT, "-e", script, *[str(a) for a in args]], capture_output=True, text=True,
-                           timeout=timeout, check=False)
+        r = proc.call([OSASCRIPT, "-e", script, *[str(a) for a in args]], capture_output=True, text=True,
+                      timeout=timeout, check=False)
     except subprocess.TimeoutExpired as e:
         raise FilesError("failed", "Office didn't answer. Check it for a pop-up, then ask me again.") from e
     if r.returncode != 0:
@@ -136,7 +137,7 @@ end run"""
         kind = kind_of(path)
         if not self.installed(kind):
             raise FilesError("failed", f"I can't find {APP_NAMES.get(kind, 'the app for that')} on this Mac.")
-        subprocess.run(["/usr/bin/open", "-a", APPS[kind], "--", path], capture_output=True, timeout=30, check=False)
+        proc.call(["/usr/bin/open", "-a", APPS[kind], "--", path], capture_output=True, timeout=30, check=False)
         end = time.monotonic() + OPEN_S
         while time.monotonic() < end:
             if any(same(d, path) for d in self.documents()):

@@ -416,6 +416,12 @@ pack's verb (`terminal/packs/`), and runs it only through platform
 functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
 `system.py`). No shell, ever: programs start only from
 `terminal/programs.py`, with argument lists (`tests/terminal_guard.py`).
+Anywhere in the backend, every program start (osascript, open -a, say,
+Office, the script runner, anything) goes through `platform/proc.py`
+(`run`, `stream`, `start`, `call`, `spawn`, `startfile`); the suite fails on
+a direct subprocess, os.system, Popen or os.startfile call anywhere else,
+naming the file and line (F113, `terminal_guard.direct_starts`,
+`tests/test_f113_program_starts.py`).
 
 - **Tiers.** 1 reads, 2 changes (with undo), 3 always asks on a card
   written by code, 4 never runs.

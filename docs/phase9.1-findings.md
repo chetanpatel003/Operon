@@ -138,3 +138,21 @@ prompt leaves out the script paragraph and the "write a script" hint; the parser
 "run my backup.sh script", "use python to …") routes to Files and gets the same line before any model call;
 `engine._run_script` and `platform/script.run` refuse too, so no process starts. The code is kept; the script tests
 in `tests/test_files_do_everything.py` approve it in code to keep it working. Tests: `tests/test_f112_scripts_off.py`.
+
+## F113: programs were started outside the platform layer (fixed, branch fix/main-safety)
+
+**Cause.** The rule "programs start only through the platform layer" was checked only while a Files test ran
+(`terminal_guard.never_run`), and only for what that test reached. 20a1175 started osascript and `open -a` straight
+from `subprocess` in `platform/office_mac.py`, and 595fc06 the script runner in `platform/script.py`; older code did
+the same in 16 other places (voice, the clipboard, Library and job file opening, settings pages, Office on Windows).
+
+**Now.** `platform/proc.py` is the one place a program starts: besides `run`, `stream` and `start`, it has `call`
+and `spawn` (subprocess.run and Popen as they were, argument lists only, never a shell) and `startfile`. Every
+other module calls these. `terminal_guard.direct_starts` reads the backend's code (backend/, cloud/,
+run_server.py) and the suite fails on any subprocess, os.system/popen/exec*/spawn*/startfile, asyncio subprocess or
+pty call outside proc.py, naming the file and line. Tests: `tests/test_f113_program_starts.py` (a planted call in a
+temp module is caught with its line; office_mac and the script runner go through proc).
+
+**Not covered.** Office on Windows also starts Excel or Word through COM (`win32com` Dispatch), which no
+subprocess call shows; the job tool `run_command` (`agents/tools.py`) runs a shell command by design, now through
+`proc.call`, behind its own gate row.

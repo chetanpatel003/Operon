@@ -83,3 +83,80 @@ def never_run(monkeypatch):
     monkeypatch.setattr(asyncio, "create_subprocess_exec", exec_)
     monkeypatch.setattr(os, "startfile", lambda p, *a, **kw: calls.append(["startfile", os.fspath(p)]), raising=False)
     yield calls
+
+
+# -- F113: every program start goes through the platform layer ------------------------------------------------------
+# A static check over the app's own code: any call that starts a program (subprocess.*, os.system/popen/exec*/
+# spawn*/posix_spawn*/startfile, asyncio's create_subprocess_*, pty.spawn) outside the modules below fails the suite,
+# naming the file and line. The program starts in those modules use argument lists, never a shell.
+import ast  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+REPO = Path(__file__).resolve().parent.parent
+ROOTS = ("backend", "cloud", "run_server.py")
+ALLOWED_STARTERS = frozenset({"backend/companion/platform/proc.py", "backend/companion/terminal/programs.py"})
+STARTS = {
+    "subprocess": {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput"},
+    "os": {"system", "popen", "startfile", "posix_spawn", "posix_spawnp", "fork", "forkpty", "execl", "execle",
+           "execlp", "execlpe", "execv", "execve", "execvp", "execvpe", "spawnl", "spawnle", "spawnlp", "spawnlpe",
+           "spawnv", "spawnve", "spawnvp", "spawnvpe"},
+    "asyncio": {"create_subprocess_exec", "create_subprocess_shell"},
+    "pty": {"spawn", "fork"},
+}
+
+
+def _starts_in(tree: ast.AST) -> list[tuple[int, str]]:
+    mods: dict[str, str] = {}   # local name -> module ("sp" -> "subprocess")
+    funcs: dict[str, str] = {}  # local name -> "module.function" ("P" -> "subprocess.Popen")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                top = a.name.split(".")[0]
+                if a.name in STARTS:
+                    mods[a.asname or a.name] = a.name
+                elif top in STARTS and a.asname is None:
+                    mods[top] = top
+        elif isinstance(node, ast.ImportFrom) and node.module in STARTS and not node.level:
+            for a in node.names:
+                if a.name in STARTS[node.module]:
+                    funcs[a.asname or a.name] = f"{node.module}.{a.name}"
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        what = ""
+        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in mods:
+            m = mods[f.value.id]
+            if f.attr in STARTS[m]:
+                what = f"{m}.{f.attr}"
+        elif isinstance(f, ast.Name) and f.id in funcs:
+            what = funcs[f.id]
+        elif isinstance(f, ast.Name) and f.id == "getattr" and len(node.args) >= 2:
+            base, name = node.args[0], node.args[1]
+            if isinstance(base, ast.Name) and base.id in mods and isinstance(name, ast.Constant) \
+                    and name.value in STARTS[mods[base.id]]:
+                what = f"getattr({mods[base.id]}, {name.value!r})"
+        if what:
+            out.append((node.lineno, what))
+    return out
+
+
+def direct_starts(roots=ROOTS, base: Path = REPO, allowed=ALLOWED_STARTERS) -> list[str]:
+    """Every program start outside the platform layer, as "path:line: call", sorted."""
+    files: list[Path] = []
+    for r in roots:
+        p = base / r
+        files += [p] if p.is_file() else sorted(p.rglob("*.py")) if p.is_dir() else []
+    out = []
+    for f in files:
+        rel = f.relative_to(base).as_posix()
+        if rel in allowed:
+            continue
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"), filename=rel)
+        except SyntaxError as e:
+            out.append(f"{rel}:{e.lineno}: can't be read ({e.msg})")
+            continue
+        out += [f"{rel}:{line}: {what}" for line, what in _starts_in(tree)]
+    return sorted(out)

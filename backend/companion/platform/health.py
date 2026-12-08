@@ -125,7 +125,7 @@ def _open(target: str, os_name: str) -> None:
     from ..terminal import programs
 
     if os_name == "win":
-        os.startfile(target)  # noqa: S606 - a fixed Settings page or site
+        proc.startfile(target)  # a fixed Settings page or site
         return
     if proc.run([programs.path("open"), target]).returncode != 0:
         raise FilesError("failed", "I couldn't open it.")

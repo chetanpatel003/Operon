@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -98,12 +97,12 @@ def open_path(job_id: str, body: OpenBody) -> dict:
         raise HTTPException(400, "Only files inside the job's folder can be opened from here.") from e
     if not target.exists():
         raise HTTPException(404, "That file isn't there any more.")
-    if sys.platform == "win32":
-        os.startfile(str(target))  # noqa: S606 — the user's own file, opened on their request
-    else:
-        import subprocess
+    from backend.companion.platform import proc
 
-        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(target)])
+    if sys.platform == "win32":
+        proc.startfile(target)  # the user's own file, opened on their request
+    else:
+        proc.spawn(["open" if sys.platform == "darwin" else "xdg-open", str(target)])
     return {"ok": True}
 
 

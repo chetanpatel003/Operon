@@ -35,7 +35,6 @@ from __future__ import annotations
 import base64
 import io
 import re
-import subprocess
 import sys
 import threading
 import time
@@ -85,12 +84,14 @@ def _active_window_title() -> str:
         # lsappinfo needs no Accessibility/Automation permission, unlike the
         # osascript route — so no permission dialog on the first live turn.
         try:
-            asn = subprocess.run(
+            from backend.companion.platform import proc
+
+            asn = proc.call(
                 ["lsappinfo", "front"], capture_output=True, text=True, timeout=1
             ).stdout.strip()
             if not asn:
                 return ""
-            info = subprocess.run(
+            info = proc.call(
                 ["lsappinfo", "info", "-only", "name", asn],
                 capture_output=True, text=True, timeout=1,
             ).stdout
