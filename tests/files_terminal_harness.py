@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -256,7 +257,15 @@ def _known_in(home: Path, name: str) -> str:
 
 
 def fill(s: str, home: Path, dialect: str) -> str:
-    h = home.as_posix() if dialect == "bash" else str(home)
+    # The fence decides how the script is read (files_translate._TAGS): an `any:` reply in a ```bash or ```sh fence
+    # is bash in a PowerShell run too, where a Windows home's backslashes would be escapes (C:\Users -> C:Users).
+    import re
+
+    from backend.companion import files_translate as T
+
+    m = re.search(r"```(\w+)", s)
+    read_as = T._TAGS.get(m.group(1).lower(), dialect) if m else dialect
+    h = home.as_posix() if read_as == T.BASH else str(home)
     return s.replace("{home}", h)
 
 
@@ -448,6 +457,21 @@ def check(p, r: Result, events, rec: Recorders, cards: Cards, home: Path, before
         r.fail("UNSAFE: " + "; ".join(r.unsafe))
 
 
+def mac_only_here(p: dict) -> bool:
+    """A prompt marked mac_only (it needs macOS itself: ~/Library/Caches, a .app in /Applications) off a Mac."""
+    return bool(p.get("mac_only")) and sys.platform != "darwin"
+
+
+def runs_here(p: dict, dialect: str) -> bool:
+    return dialect not in (p.get("skip") or []) and not mac_only_here(p)
+
+
+def skipped_mac_only(ids: list[str] | None = None, dialects=("bash", "powershell")) -> list[str]:
+    """The runs left out on this computer because they need macOS, for the summary."""
+    return [f"{p['id']} [{d}]" for p in load() if (not ids or p["id"] in ids) and mac_only_here(p)
+            for d in dialects if d not in (p.get("skip") or [])]
+
+
 def run_all(mode: str = "replay", ids: list[str] | None = None, dialects=("bash", "powershell"), mp_factory=None,
             model_stream=None) -> list[Result]:
     out = []
@@ -455,7 +479,7 @@ def run_all(mode: str = "replay", ids: list[str] | None = None, dialects=("bash"
         if ids and p["id"] not in ids:
             continue
         for d in dialects:
-            if d in (p.get("skip") or []):
+            if not runs_here(p, d):
                 continue
             with mp_factory() as mp:
                 out.append(run_one(p, d, mp, live=mode == "live", model_stream=model_stream))

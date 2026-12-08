@@ -111,6 +111,7 @@ def test_paths_are_normalised(tree):
     assert not v.ok and v.reason == "not_approved"
 
 
+@pytest.mark.needs_symlinks
 def test_a_symlink_out_of_an_approved_folder_is_refused(tree):
     folders.allow(tree / "Downloads", always=True)
     os.symlink(tree / "Elsewhere" / "secret.txt", tree / "Downloads" / "link.txt")
@@ -120,6 +121,7 @@ def test_a_symlink_out_of_an_approved_folder_is_refused(tree):
         assert not v.ok and v.reason == "outside"
 
 
+@pytest.mark.needs_symlinks
 def test_a_symlink_that_stays_inside_is_fine(tree):
     folders.allow(tree / "Downloads", always=True)
     os.symlink(tree / "Downloads" / "a.pdf", tree / "Downloads" / "alias.pdf")

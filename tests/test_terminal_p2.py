@@ -144,7 +144,8 @@ def test_duplicates_are_read_only_data(home, monkeypatch, said, never_run):
     t, rec, calls = go("find duplicate photos in Pictures", home,
                        ["```bash\noculiz duplicates ~/Pictures\n```", "One extra copy.\ndone"], monkeypatch)
     assert tree_of(home / "Pictures") == before
-    assert "keep ~/Pictures/p1.jpg | copies: ~/Pictures/p1 copy.jpg" in calls[1]["user"]
+    # Shown with the home's own separator (~\Pictures\p1.jpg on Windows)
+    assert "keep ~/Pictures/p1.jpg | copies: ~/Pictures/p1 copy.jpg" in calls[1]["user"].replace("\\", "/")
     assert said[0].startswith("Found 1 set of duplicates in Pictures: 1 extra copy using 10 bytes.")
 
 

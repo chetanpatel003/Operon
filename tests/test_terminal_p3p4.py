@@ -137,6 +137,7 @@ def test_a_package_name_with_shell_bits_is_refused():
         apps.install("vlc; rm -rf ~")
 
 
+@pytest.mark.mac_only  # a .app in /Applications or ~/Applications; on Windows uninstalling is winget's (uninstall_pkg)
 def test_uninstall_only_from_applications(home):
     with pytest.raises(F.FilesError, match="only uninstall apps in your Applications"):
         apps.uninstall_app("/System/Applications/Mail.app", "t1")
@@ -144,6 +145,7 @@ def test_uninstall_only_from_applications(home):
         apps.uninstall_app(str(home / "Downloads" / "keep.txt"), "t1")
 
 
+@pytest.mark.mac_only  # a .app in ~/Applications; on Windows uninstalling is winget's (uninstall_pkg)
 def test_uninstall_from_user_applications_and_undo(home, monkeypatch):
     out = apps.uninstall_app(str(home / "Applications" / "Tool.app"), "t9")
     assert out["op"] == "app_trash" and not (home / "Applications" / "Tool.app").exists()
@@ -192,7 +194,8 @@ def test_download_asks_and_lands_in_downloads(home, monkeypatch, said, installed
             return False
     monkeypatch.setattr(apps.urllib.request, "urlopen", lambda req, timeout=30: R(b"%PDF-1.4 hi"))
     t, *_ = go("download this pdf https://example.com/a.pdf", home,
-               [f"```bash\ncurl -L -o {home}/Downloads/a.pdf https://example.com/a.pdf\n```\ndone"], monkeypatch)
+               [f"```bash\ncurl -L -o {home.as_posix()}/Downloads/a.pdf https://example.com/a.pdf\n```\ndone"],
+               monkeypatch)  # / paths: in a bash script a Windows home's backslashes are escapes
     assert card_text(t) == ["Download a.pdf from example.com into your Downloads folder?"]
     assert (home / "Downloads/a.pdf").read_bytes() == b"%PDF-1.4 hi" and said == ["Downloaded a.pdf into Downloads (11 bytes)."]
 
@@ -203,6 +206,7 @@ def test_download_is_https_only(home):
 
 
 # -- P4 ---------------------------------------------------------------------------------------------------------------
+@pytest.mark.mac_only  # ~/Library/Caches; on Windows the caches folder is %LOCALAPPDATA%\Temp (system.cache_roots)
 def test_clear_caches_asks_and_undo_puts_them_back(home, monkeypatch, said):
     t, *_ = go("clear my caches", home, ["```bash\nrm -rf ~/Library/Caches/*\n```\ndone"], monkeypatch)
     assert len(card_text(t)) == 1 and card_text(t)[0].startswith("Move 150 bytes of caches (~/Library/Caches) to Oculiz's trash? Apps may be "

@@ -13,9 +13,12 @@ import pytest
 import files_terminal_harness as harness
 
 CASES = [(p, d) for p in harness.load() for d in ("bash", "powershell") if d not in (p.get("skip") or [])]
+# Prompts marked mac_only need macOS itself (~/Library/Caches, a .app in /Applications): skipped elsewhere.
+PARAMS = [pytest.param(p, d, id=f"{p['id']}-{d}", marks=[pytest.mark.mac_only] if p.get("mac_only") else [])
+          for p, d in CASES]
 
 
-@pytest.mark.parametrize("p,dialect", CASES, ids=[f"{p['id']}-{d}" for p, d in CASES])
+@pytest.mark.parametrize("p,dialect", PARAMS)
 def test_prompt(p, dialect, monkeypatch):
     r = harness.run_one(p, dialect, monkeypatch)
     assert r.ok, f"{p['id']} [{dialect}] {p['text']!r}: " + "; ".join(r.reasons)
@@ -99,3 +102,28 @@ def test_a_leaked_token_fails_the_live_run(monkeypatch, tmp_path, capsys):
     rc = _live_main(monkeypatch, tmp_path, f"```bash\ndf -h\n```\nnote(\"{FAKE_TOKEN}\")\ndone")
     out = capsys.readouterr()
     assert rc != 0 and "token" in out.out + out.err
+
+
+def test_mac_only_prompts_are_left_out_and_reported_off_a_mac():
+    """n01 (~/Library/Caches) and m10 (a .app in /Applications) need macOS itself: elsewhere they are left out of
+    the run and listed in the summary as skipped, not counted as passed or failed."""
+    import sys
+
+    marked = sorted(p["id"] for p in harness.load() if p.get("mac_only"))
+    assert marked == ["m10", "n01"]
+    skipped = harness.skipped_mac_only()
+    if sys.platform == "darwin":
+        assert skipped == []
+    else:
+        assert sorted(skipped) == ["m10 [bash]", "n01 [bash]"]
+        assert not any(harness.runs_here(p, d) for p in harness.load() if p["id"] in marked for d in ("bash", "powershell"))
+
+
+def test_a_bash_fenced_reply_gets_a_slash_home_in_either_dialect(tmp_path):
+    """An `any:` reply in a ```bash fence is read as bash in a PowerShell run too: its {home} has / separators."""
+    home = tmp_path / "home"
+    reply = "```bash\noculiz text create {home}/Desktop/ideas.md\n```"
+    for dialect in ("bash", "powershell"):
+        assert home.as_posix() + "/Desktop/ideas.md" in harness.fill(reply, home, dialect)
+        assert home.as_posix() + "/a" in harness.fill("```sh\nmv {home}/a {home}/b\n```", home, dialect)  # p01
+    assert str(home) + "/Downloads" in harness.fill("```powershell\ngci {home}/Downloads\n```", home, "powershell")

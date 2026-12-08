@@ -142,6 +142,8 @@ if ($r.json) {
         $parts = ($g.Value.PSObject.Properties | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ", "
         Say "  group $($g.Name): $parts"
     }
+    $macOnly = @($r.json.skipped_mac_only) | Where-Object { $_ }
+    if ($macOnly) { Say "  skipped (Mac only): $($macOnly -join ', ')" }
     foreach ($x in @($r.json.failed)) { if ($x) { Say "  FAILED $x" } }
     foreach ($x in @($r.json.guard_blocked)) { if ($x) { Say "  GUARD $x" } }
 } else {

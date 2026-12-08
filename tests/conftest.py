@@ -230,6 +230,17 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(f"WARNING: the real data/ folder changed during the run: {changed[:10]}")
 
 
+def can_symlink() -> bool:
+    """Whether this account can make a symlink (always on macOS and Linux; on Windows only with Developer Mode
+    or as administrator)."""
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            os.symlink(os.path.join(d, "target"), os.path.join(d, "link"))
+        except (OSError, NotImplementedError):
+            return False
+    return True
+
+
 def pytest_collection_modifyitems(config, items):
     # F32: tests that make sound run only when asked (the macOS CI run by hand sets it).
     if os.environ.get("OCULIZ_AUDIBLE_TESTS") != "1":
@@ -237,6 +248,13 @@ def pytest_collection_modifyitems(config, items):
         for item in items:
             if "audible" in item.keywords:
                 item.add_marker(quiet)
+    # Windows lets an account make symlinks only with Developer Mode on or as administrator (WinError 1314).
+    if any("needs_symlinks" in item.keywords for item in items) and not can_symlink():
+        nolinks = pytest.mark.skip(reason="needs_symlinks: this account can't make symlinks (Windows: turn on "
+                                          "Developer Mode or run as administrator)")
+        for item in items:
+            if "needs_symlinks" in item.keywords:
+                item.add_marker(nolinks)
     if sys.platform == "darwin":
         return
     skip = pytest.mark.skip(reason=f"mac_only: needs macOS (this is {sys.platform})")

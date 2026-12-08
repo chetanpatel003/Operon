@@ -33,7 +33,7 @@ def estimate(dialects) -> dict:
     runs = calls = 0
     for p in harness.load():
         for d in dialects:
-            if d in (p.get("skip") or []):
+            if not harness.runs_here(p, d):
                 continue
             runs += 1
             calls += budgets.get(p.get("budget", ""), 1) if p.get("expect", {}).get("profile", "files") == "files" else 1
@@ -113,6 +113,7 @@ def main(argv=None) -> int:
             (where / f"{r.id}.{r.dialect}.json").write_text(json.dumps({"replies": r.replies}, indent=1) + "\n",
                                                            encoding="utf-8")
     s = harness.summary(results)
+    s["skipped_mac_only"] = harness.skipped_mac_only(ids, dialects)  # not in prompts/runs: they need macOS itself
     if a.mode == "live":
         s["credits"]["counted_against_cap"] = round(sum(r.credits for r in results), 2)
         s["token_leaks"] = harness.secret_leaks([where, json.dumps(s)])  # the saved replies and this summary

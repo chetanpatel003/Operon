@@ -141,7 +141,7 @@ def test_wallpaper_in_an_allowed_folder_and_the_current_space_note(tmp_path, mon
 
 def test_a_wallpaper_outside_the_allowed_folders_asks_with_the_folder_card(fake, tmp_path, monkeypatch, said):
     pics = make_tree(tmp_path / "Elsewhere", {"x.png": "x"})
-    script_model(monkeypatch, [B(f"oculiz setting wallpaper {pics}/x.png")])
+    script_model(monkeypatch, [B(f"oculiz setting wallpaper {pics.as_posix()}/x.png")])  # bash: / paths
     cards = Cards(monkeypatch, by_kind={"folder": "deny"})
     run_files(settings_turn("change my wallpaper"))
     assert [k for k, _ in cards.shown] == ["folder"] and ("write", "wallpaper", str(pics / "x.png")) not in fake.log

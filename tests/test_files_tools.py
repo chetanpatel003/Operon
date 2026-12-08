@@ -116,6 +116,7 @@ def test_search_by_name_kind_date_and_size(root):
     assert names(F.search(str(root), "", name="*.pdf", recursive=False)) == ["invoice-march.pdf", "invoice-old.pdf"]
 
 
+@pytest.mark.needs_symlinks
 def test_read_text_is_capped_and_never_follows_a_link(root, tmp_path):
     (root / "long.txt").write_text("a" * 10_000)
     assert len(F.read_text(str(root / "long.txt"), "")) == F.READ_MAX
@@ -194,6 +195,7 @@ def test_write_text_keeps_the_old_version(root):
     assert F.write_text(str(root / "fresh.txt"), "hi", "t1")["backup"] is None
 
 
+@pytest.mark.needs_symlinks
 def test_write_text_refuses_a_link(root, tmp_path):
     target = tmp_path / "victim.txt"
     target.write_text("keep me")
@@ -204,6 +206,7 @@ def test_write_text_refuses_a_link(root, tmp_path):
 
 
 @pytest.mark.parametrize("op", ["move", "rename", "copy", "trash", "write"])
+@pytest.mark.needs_symlinks
 def test_a_file_swapped_for_a_link_after_planning_is_refused(root, tmp_path, op):
     """Addition 1: the plan saw a plain file; by the time it runs, the file is a
     symlink out of the approved folder. Checked again right before: refused."""
@@ -225,6 +228,7 @@ def test_a_file_swapped_for_a_link_after_planning_is_refused(root, tmp_path, op)
     assert (outside / "precious.txt").read_text() == "keep" and os.path.islink(root / "a.txt")
 
 
+@pytest.mark.needs_symlinks
 def test_a_destination_swapped_for_a_link_is_refused(root, tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
