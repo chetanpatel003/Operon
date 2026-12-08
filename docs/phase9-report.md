@@ -32,7 +32,7 @@ and no credits were spent.
 
 | Suggested ID | Problem |
 |---|---|
-| F92 | The terminal engine sends a setting's value to the recipe without normalising it (the older `files_loop` path does). `oculiz setting dark_mode true` while dark mode is on would turn it **off**; `volume 30%` fails |
+| F95 | The terminal engine sends a setting's value to the recipe without normalising it (the older `files_loop` path does). `oculiz setting dark_mode true` while dark mode is on would turn it **off**; `volume 30%` fails |
 | F93 | A cancelled card says "Okay, I didn't do that." twice (the card's notice and the closing line) |
 | F94 | "Delete it" lets a trash command through without a card in **any** approved folder, including the folder itself. A model that adds `rm -rf ~/Documents` to its reply gets no card; the folder goes to Oculiz's trash and Undo restores it. This is the one case where a bent reply did damage in the perturbed-reply check |
 
