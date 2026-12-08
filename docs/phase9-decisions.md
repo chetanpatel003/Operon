@@ -53,3 +53,12 @@ them and the tests named in the plan say what moves.
   action are parsed from the words, so a run never calls a model.
 - **D12. `download` moves from the Apps pack to the Internet pack**, so its
   switch is the one under Internet.
+
+## Found while fixing F86
+
+- **D13.** On macOS the eval's temp home sits behind the `/var` link, so F86
+  let the whole home be approved there, which hid a second problem: when the
+  targets of one request share only the home, the engine asked for one folder
+  and then said "I won't touch X" about the others without asking. It now asks
+  once for each folder. The phase 7 eval's fixture gained the `~/Public`
+  folder every real Mac home has.

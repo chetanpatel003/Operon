@@ -482,19 +482,21 @@ async def _folders_for(turn, host, changes, st: TurnState) -> bool:
     cwd = st.rc.cwd
     if cwd and not folders.unapprovable(cwd) and all(folders.within(folders.normalise(p), folders.normalise(cwd))
                                                      for p in pending):
-        want = cwd
+        wants = [cwd]
     else:
         try:
-            want = os.path.commonpath([os.path.dirname(n) for n in norm])
+            shared = os.path.commonpath([os.path.dirname(n) for n in norm])
         except ValueError:
-            want = folders.check(pending[0], task_id).folder
-        if folders.unapprovable(want):
-            want = folders.check(pending[0], task_id).folder
-    v = await folders.ensure(turn, want)
-    if not v.ok:
-        st.failed = True
-        await _end(turn, host, st, _refusal(v, want))
-        return False
+            shared = ""
+        # They share only a folder Files can't work in whole (the home): one card for each folder instead.
+        wants = [shared] if shared and not folders.unapprovable(shared) else \
+            list(dict.fromkeys(folders.check(p, task_id).folder for p in pending))
+    for want in wants:
+        v = await folders.ensure(turn, want)
+        if not v.ok:
+            st.failed = True
+            await _end(turn, host, st, _refusal(v, want))
+            return False
     for p in pending:
         v = folders.check(p, task_id)
         if not v.ok:

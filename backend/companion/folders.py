@@ -161,11 +161,23 @@ def _data_dir() -> Path:
 
 
 def unapprovable(folder: str | os.PathLike, *, home: str | None = None, windows: bool | None = None) -> bool:
-    """A folder that can't be approved whole (offer one inside it instead)."""
+    """A folder that can't be approved whole (offer one inside it instead).
+    F86: the folder and the home are each compared as spelled and as they
+    resolve, so a symlinked home (or a link to it) is still the home."""
     windows = (sys.platform == "win32") if windows is None else windows
+    folder = os.fspath(folder)
+    home = home or os.path.expanduser("~")
+    forms, homes = [folder], [home]
+    if windows == (sys.platform == "win32"):  # a path of the other system can't be resolved here
+        forms.append(os.path.realpath(os.path.expanduser(folder)))
+        homes.append(os.path.realpath(home))
+    return any(_unapprovable(f, h, windows) for f in dict.fromkeys(forms) for h in dict.fromkeys(homes))
+
+
+def _unapprovable(folder: str, home: str, windows: bool) -> bool:
     if windows:
-        p = PureWindowsPath(os.fspath(folder))
-        h = PureWindowsPath(home or os.path.expanduser("~"))
+        p = PureWindowsPath(folder)
+        h = PureWindowsPath(home)
         parts, hp = _parts(p), _parts(h)
         if len(parts) <= 1:  # C:\
             return True
@@ -174,8 +186,8 @@ def unapprovable(folder: str | os.PathLike, *, home: str | None = None, windows:
         if parts[:len(hp)] == hp and len(parts) > len(hp) and parts[len(hp)] == "appdata":
             return True
         return len(parts) >= 2 and parts[1] in _WIN_TREES
-    p = PurePosixPath(os.fspath(folder))
-    h = PurePosixPath(home or os.path.expanduser("~"))
+    p = PurePosixPath(folder)
+    h = PurePosixPath(home)
     s = str(p)
     if s in _MAC_EXACT or p == h or p == h / "Library" or (p in h.parents):
         return True
