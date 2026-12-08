@@ -406,6 +406,18 @@ functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
   (`terminal/facts.py`), only after success (F78). A turn is at most 4
   rounds, 60 s and 50 changes. The closing line says what changed first;
   the reads before it fold into one count line (F90).
+- **Whole folders, cancels and setting values (step 13).** A model-written
+  delete, move or rename of a folder weighs every file inside it (the plan
+  card over 3, the 50-change cap); a protected folder (home, Desktop,
+  Documents, Downloads, Pictures, Music, Videos, Movies, a OneDrive root, an
+  approved folder, or a parent of one) is always tier 3 with a card written
+  by code ("Move the whole Documents folder (6 files) to Oculiz's trash?"),
+  even after "delete it", and over 50 files is refused (F94,
+  `terminal/run.py` `_folder_targets`). A cancelled card says "Cancelled.
+  Nothing changed." once, and no card comes after it (F93). `oculiz setting`
+  values are checked in code: dark mode on, off or toggle (toggle reads the
+  current setting); the volume 0 to 100; anything else ends the turn with a
+  code line (F95). `tests/test_terminal_step13.py`.
 - **Model habits handled in code (step 10).** A find across several folders
   keeps every folder's matches, so an open opens the one or shows the
   picker (F89). A find pattern that matches nothing is tried once more

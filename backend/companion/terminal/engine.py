@@ -403,7 +403,7 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
             st.failed = True
             await _end(turn, host, st, never[0].reason + " I didn't run anything.")
             return None
-        final = [c for c in rnd.refused if c.reason in (NOT_DEV, NOT_INSIDE)]
+        final = [c for c in rnd.refused if c.reason in (NOT_DEV, NOT_INSIDE) or getattr(c, "kind", "") == "value"]
         if final and len(final) == len(rnd.refused) and not rnd.runnable:
             st.failed = True  # scripts, developer tools, Office files: no rewrite would make them something Oculiz does
             await _end(turn, host, st, final[0].reason)
@@ -626,13 +626,13 @@ def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
     (built from the user's words: scope.files_rules and scope.terminal_rules); the gate decides."""
     a = s.args
     if s.op == "move" and s.tier == CHANGE:
-        return act_mod.Action("move", {"src": a["src"], "dst": a["dst"]})
+        return act_mod.Action("move", {"src": a["src"], "dst": a["dst"]}, weight=s.weight)
     if s.op == "copy":
         return act_mod.Action("copy_file", {"src": a["src"], "dst": a["dst"]})
-    if s.op == "rename":
-        return act_mod.Action("rename", {"src": a["src"], "new_name": a["new_name"]})
+    if s.op == "rename" and s.tier == CHANGE:  # F94: a protected folder's rename asks (term_ask below)
+        return act_mod.Action("rename", {"src": a["src"], "new_name": a["new_name"]}, weight=s.weight)
     if s.op == "trash" and s.tier == CHANGE:
-        return act_mod.Action("trash", {"path": a["path"]})
+        return act_mod.Action("trash", {"path": a["path"]}, weight=s.weight)
     if s.op == "make_folder":
         return act_mod.Action("make_folder", {"path": a["path"]})
     if s.op == "setting":
@@ -640,7 +640,8 @@ def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
     one = Outcome(o.cmd, [s])
     if s.tier >= ASK_FIRST:
         extra = {"path": a["path"]} if s.op == "trash" else {}  # developer junk: in a folder the user approved
-        return act_mod.Action("term_ask", {"op": s.op, "card": facts.card(one, rc), **extra, "_step": s, "_rc": rc})
+        return act_mod.Action("term_ask", {"op": s.op, "card": s.card or facts.card(one, rc), **extra, "_step": s,
+                                           "_rc": rc})
     if s.change:
         target = a.get("path") or a.get("out") or ""
         return act_mod.Action("term_make", {"op": s.op, "path": target, "card": facts.card(one, rc) or
@@ -687,7 +688,8 @@ async def _stopped(turn, changes, results, st: TurnState) -> None:
 async def _apply(turn, host, changes, st: TurnState) -> None:
     actions = [a for _, acts in changes for a in acts]
     st.changes = len([a for a in actions if a.kind != "term_read"])
-    results = await files_loop.apply(turn, host, actions)
+    turn.files_one_cancel_line = True  # F93: a cancel is said once, below, not as a notice per card
+    results = await files_loop.apply(turn, host, actions, stop_on_cancel=True)
     files_loop.granted_toast(turn, results)
     _log_did(turn, changes, results, st)
     if turn.cancel.is_set():
@@ -695,9 +697,10 @@ async def _apply(turn, host, changes, st: TurnState) -> None:
         return
     if getattr(turn, "files_cancelled", False):
         st.ended = "confirm"
-        await _say(turn, host, "Okay, I left everything as it was.")
+        await _say(turn, host, cancel_line(getattr(turn, "files_cancel_answer", "cancel"), ran=False))
         return
     i = 0
+    declined = ""
     for o, acts in changes:
         rs = results[i:i + len(acts)]
         i += len(acts)
@@ -712,10 +715,21 @@ async def _apply(turn, host, changes, st: TurnState) -> None:
             if bad is not None and bad.status not in ("cancelled", "declined"):
                 st.said.append(bad.detail.get("message") or "One of those didn't work.")
             elif bad is not None:
-                st.said.append("Okay, I didn't do that.")
+                declined = declined or str(bad.detail.get("answer") or "cancel")  # F93: said once, below
     asked = any(s.get("cmd") in ("plan", "kind_card") or (s.get("gate") or {}).get("verdict") == "ask"
                 for s in turn.tr.rec.get("steps", []))
+    if declined:
+        st.ended = "confirm"
+        await _end(turn, host, st, cancel_line(declined, ran=any(r.ok for r in results)), how="confirm")
+        return
     await _end(turn, host, st, "", how="confirm" if asked else "done")
+
+
+def cancel_line(answer: str, ran: bool) -> str:
+    """F93: one line for a card the user said no to (or didn't answer), whatever number of cards were in play."""
+    if answer == "cancel" or answer == "deny":
+        return "Cancelled. Nothing else changed." if ran else "Cancelled. Nothing changed."
+    return "No answer, so nothing else changed." if ran else "No answer, so nothing changed."
 
 
 def _data(o: Outcome, rc: RunCtx) -> list[str]:

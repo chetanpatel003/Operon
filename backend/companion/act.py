@@ -99,6 +99,7 @@ class Action:
     source: str = ""               # where the target came from when known: a skill step's is "screen" (F36)
     undoing: bool = False          # this restores an earlier action ("undo that"): no new undo, nothing traced
     way: str = ""                  # phase 5: how a click or set_value is carried out (escalate.WAYS); "" = as before
+    weight: int = 1                # F94: the files a change touches (a folder: every file inside); the plan card counts it
 
 
 @dataclass
@@ -426,7 +427,7 @@ async def ask(turn, host, action: Action, decision, tier: str) -> Result:
         _grant_setting(turn, action)
         answer = "confirm"
     if answer != "confirm":
-        if answer != "stopped":
+        if answer != "stopped" and not getattr(turn, "files_one_cancel_line", False):  # F93: the engine says it once
             turn.emit({"type": "notice", "message": "Okay, I didn't do that." if answer == "cancel"
                        else "No answer, so I didn't do that."})
         return Result("declined", {"row": decision.row, "answer": answer})

@@ -36,7 +36,7 @@ class Command:
     reason: str = ""              # for never / unsupported / refused: one plain line
     shape: str = ""               # command word + flags only, for the unsupported log
     detail: str = ""              # why, for the model's next round (never shown, never traced)
-    kind: str = ""                # for refusals: never | unknown | office | dev
+    kind: str = ""                # for refusals: never | unknown | office | dev | value (F95)
 
     @property
     def runnable(self) -> bool:

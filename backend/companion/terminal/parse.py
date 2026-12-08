@@ -232,6 +232,9 @@ def _line(s: str, ctx: Ctx) -> list[Command]:
         return [c for c in out if c is not None]
     except Never as e:
         return [_refused(s, "never", str(e), ctx)]
+    except tiers.BadValue as e:  # F95: the turn ends with this code line (engine), no rewrite
+        return [Command("", status="unsupported", reason=str(e), detail=str(e), tier=NEVER, shape=shape(s, ctx),
+                        kind="value")]
     except Unsupported as e:
         return [_refused(s, "unsupported", str(e), ctx)]
     except T.Refuse as e:
