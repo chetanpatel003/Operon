@@ -78,6 +78,8 @@ MODELS: dict[str, Model] = {
     # F46: the screen fallback through OpenRouter (AI_MODELS_OR_SCREEN), paid, zero data retention.
     "oculiz_ai:google/gemini-3.5-flash-lite": Model(1048576, OPENROUTER + " (6 Dec 2026)", "gemini"),
     "oculiz_ai:google/gemini-3.8-flash": Model(1048576, OPENROUTER + " (6 Dec 2026)", "gemini"),
+    "oculiz_ai:gemini-3.8-flash": Model(1048576, OPENROUTER + ": google/gemini-3.8-flash (6 Dec 2026)", "gemini",
+                                        "step 11: the Files bake-off's pinned Flash (AI_MODELS_FILES_PINNABLE)"),
     # --- the user's own AIs (brain._model_for / brain.alternatives) ----------------------------------
     "claude:claude-opus-5": Model(1000000, OPENROUTER + ": anthropic/claude-opus-5", "anthropic_hires"),
     "claude:claude-haiku-4-5-20251001": Model(200000, OPENROUTER + ": anthropic/claude-haiku-4.5", "anthropic"),

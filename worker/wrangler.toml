@@ -29,6 +29,12 @@ PRO_DAILY_CAP = "300"
 MAX_MONTHLY_CREDITS = "7000"
 MAX_DAILY_CAP = "800"
 
+# --- Files model bake-off (phase 8 step 11) --------------------------------------
+# An eval account may pin the files route to one of these models (x-oculiz-files-model) and set its
+# thinking (x-oculiz-files-thinking). Which accounts: AI_EVAL_ACCOUNTS (ids or emails, comma-separated),
+# set as a secret, never here: `npx wrangler secret put AI_EVAL_ACCOUNTS`. Unset, nobody can pin.
+AI_MODELS_FILES_PINNABLE = "gemini-3.8-flash,gemini-flash-lite-latest"
+
 # --- Oculiz AI models -----------------------------------------------------------
 # Free models on OpenRouter first ($0; 1,000/day for the service once $10 bought) ...
 AI_MODELS_FREE = "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free,google/gemma-4-26b-a4b-it:free"

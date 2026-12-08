@@ -227,3 +227,86 @@ def test_compare_reports_the_within_budget_figure_apart():
     b = R("d01", "bash", group="D", within_budget=False)
     d = harness.compare([a, b], {("b01", "bash"): False, ("d01", "bash"): False})["decision"]
     assert d["runs"] == "2/2" and d["within_budget"].startswith("1/2")
+
+
+# -- step 11 prep: the bake-off's headers and the answering-model check --------------------------------------------------
+def test_the_app_never_sends_the_eval_headers():
+    from backend.clients.oculiz_ai_client import OculizAIClient
+
+    assert OculizAIClient.eval_headers == {}
+    import files_terminal_eval as fte
+
+    assert fte.eval_headers() == {}
+    assert fte.eval_headers("gemini-3.8-flash", "minimal") == {"x-oculiz-files-model": "gemini-3.8-flash",
+                                                               "x-oculiz-files-thinking": "minimal"}
+
+
+def test_the_eval_headers_go_only_on_files_calls(monkeypatch):
+    import asyncio
+
+    from backend import oculiz_account
+    from backend.clients import oculiz_ai_client as mod
+
+    sent = []
+
+    class FakeOpenAI:
+        def __init__(self, **kw):
+            sent.append(kw["default_headers"])
+            raise RuntimeError("stop here")
+
+    import openai
+
+    monkeypatch.setattr(openai, "AsyncOpenAI", FakeOpenAI)
+    monkeypatch.setattr(oculiz_account, "get_token", lambda: "t")
+    monkeypatch.setattr(oculiz_account, "signed_in", lambda: True)
+    monkeypatch.setattr(mod.OculizAIClient, "eval_headers", {"x-oculiz-files-model": "gemini-3.8-flash"})
+    for kind in ("files", "guide"):
+        c = mod.OculizAIClient()
+        c.kind = kind
+
+        async def go():
+            async for _ in c.complete("oculiz-ai", [{"role": "user", "content": "x"}]):
+                pass
+        with pytest.raises(Exception):
+            asyncio.run(go())
+    assert sent[0].get("x-oculiz-files-model") == "gemini-3.8-flash" and "x-oculiz-files-model" not in sent[1]
+
+
+def test_a_call_answered_by_another_model_isnt_scored(monkeypatch, tmp_path, capsys):
+    import files_terminal_eval as fte
+    from backend import keychain_vault, oculiz_account
+    from backend.companion import brain
+
+    monkeypatch.setattr(keychain_vault, "install", lambda: None)
+    monkeypatch.setattr(oculiz_account, "get_token", lambda: FAKE_TOKEN)
+    monkeypatch.setattr(fte, "SAVED", tmp_path)
+
+    async def oculiz_ai(tool, model, system, messages, image_b64, meter=None, kind=""):
+        meter["credits"] = 2.0
+        meter["answered_by"] = "gemini-flash-lite"  # the fallback answered, not the pinned model
+        yield "```bash\ndf -h\n```\ndone"
+    monkeypatch.setattr(brain, "stream", oculiz_ai)
+    try:
+        fte.main(["--mode", "live", "--max-credits", "5", "--ids", "h01", "--dialect", "bash", "--label", "pin",
+                  "--files-model", "gemini-3.8-flash", "--files-thinking", "minimal"])
+    finally:
+        harness.SECRETS.clear()
+    out = capsys.readouterr().out
+    s = json.loads(out[out.index("{"):])
+    assert s["runs"] == 0 and s["not_scored"] == ["h01 [bash]: answered by gemini-flash-lite"]
+    assert s["credits"]["metered"] == 2.0  # still counted against the cap
+
+
+@pytest.mark.parametrize("answered, rc", [("gemini-3.8-flash", 0), ("gemini-flash-lite", 5), ("", 5)])
+def test_the_probe_passes_only_when_the_pinned_model_answered(monkeypatch, capsys, answered, rc):
+    import files_terminal_eval as fte
+    from backend.clients.oculiz_ai_client import OculizAIClient
+
+    async def complete(self, model, messages, system=None, image_b64=None, images_b64=None, max_tokens=None):
+        assert self.kind == "files" and self.eval_headers["x-oculiz-files-model"] == "gemini-3.8-flash"
+        self.answered_by, self.credits_used = answered, 2.0
+        yield "done"
+    monkeypatch.setattr(OculizAIClient, "complete", complete)
+    assert fte.probe("t", fte.eval_headers("gemini-3.8-flash", "minimal"), "gemini-3.8-flash") == rc
+    out = json.loads(capsys.readouterr().out)
+    assert out["answered_by"] == answered and out["asked_for"] == "gemini-3.8-flash"

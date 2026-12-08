@@ -58,12 +58,22 @@ def read_runs(path: str) -> list[tuple[str, str]]:
     return out
 
 
-def live_stream(token: str, budget: dict, label: str):
+def eval_headers(files_model: str = "", files_thinking: str = "") -> dict:
+    """Step 11: the bake-off's headers (the worker honours them only for an AI_EVAL_ACCOUNTS account)."""
+    return {**({"x-oculiz-files-model": files_model} if files_model else {}),
+            **({"x-oculiz-files-thinking": files_thinking} if files_thinking else {})}
+
+
+def live_stream(token: str, budget: dict, label: str, headers: dict | None = None, expect_model: str = ""):
     def install(mp, calls, r):
         from backend import oculiz_account
         from backend.companion import brain
 
         mp.setattr(oculiz_account, "get_token", lambda: token)
+        if headers:
+            from backend.clients.oculiz_ai_client import OculizAIClient
+
+            mp.setattr(OculizAIClient, "eval_headers", dict(headers))
         real = brain.stream
 
         async def resolve(choice="auto"):
@@ -87,9 +97,52 @@ def live_stream(token: str, budget: dict, label: str):
             r.unmetered += 0 if got else 1
             r.replies.append(text)
             calls.append({"user": messages[-1]["content"], "kind": kind})
+            answered = (meter.get("answered_by") if hasattr(meter, "get") else "") or ""
+            if expect_model and answered.split(":")[-1] != expect_model:
+                r.not_run = r.not_run or f"answered by {answered or 'an unnamed model'}"  # not scored (step 11)
         mp.setattr(brain, "resolve", resolve)
         mp.setattr(brain, "stream", stream)
     return install
+
+
+def probe(token: str, headers: dict, want: str) -> int:
+    """Step 11: one live files call with the eval headers; 0 only if the model that answered is `want`."""
+    import asyncio
+
+    from backend import oculiz_account
+    from backend.clients.oculiz_ai_client import OculizAIClient
+
+    saved = oculiz_account.get_token, oculiz_account.signed_in
+    oculiz_account.get_token, oculiz_account.signed_in = (lambda: token), (lambda: True)
+    try:
+        return _probe(OculizAIClient, headers, want)
+    finally:
+        oculiz_account.get_token, oculiz_account.signed_in = saved  # never left behind (tests run in one process)
+
+
+def _probe(OculizAIClient, headers: dict, want: str) -> int:
+    import asyncio
+
+    c = OculizAIClient()
+    c.kind = "files"
+    c.eval_headers = dict(headers)
+
+    async def go():
+        out = ""
+        async for chunk in c.complete("oculiz-ai", [{"role": "user", "content": "Reply with the word done."}],
+                                      max_tokens=16):
+            out += chunk
+        return out
+
+    try:
+        text = asyncio.run(go())
+    except Exception as e:  # noqa: BLE001
+        print(json.dumps({"probe": "failed", "error": f"{type(e).__name__}: {str(e)[:200]}"}))
+        return 5
+    ok = c.answered_by == want
+    print(json.dumps({"probe": "ok" if ok else "wrong model", "asked_for": want, "answered_by": c.answered_by,
+                      "credits": c.credits_used, "reply_chars": len(text)}))
+    return 0 if ok else 5
 
 
 def main(argv=None) -> int:
@@ -103,6 +156,10 @@ def main(argv=None) -> int:
     ap.add_argument("--saved", default="", help="replay: a live run's saved replies (e.g. live-t11), no calls")
     ap.add_argument("--runs-file", default="", help='exactly these runs, in this order: one "id dialect" a line')
     ap.add_argument("--compare", default="", help="an earlier live run's label folder (e.g. live-t11): before/after")
+    ap.add_argument("--files-model", default="", help="live, step 11: pin the files route (x-oculiz-files-model)")
+    ap.add_argument("--files-thinking", default="", help="live, step 11: x-oculiz-files-thinking (e.g. minimal)")
+    ap.add_argument("--expect-model", default="", help="live: a call answered by another model key isn't scored")
+    ap.add_argument("--probe", action="store_true", help="live: one call with the headers; checks the answering model")
     a = ap.parse_args(argv)
     dialects = ("bash", "powershell") if a.dialect == "both" else (a.dialect,)
     pairs = read_runs(a.runs_file) if a.runs_file else None
@@ -129,7 +186,10 @@ def main(argv=None) -> int:
             print("live: not signed in to Oculiz; nothing run", file=sys.stderr)
             return 2
         budget = {"spent": 0.0, "cap": a.max_credits, "cut": False}
-        stream = live_stream(token, budget, a.label)
+        headers = eval_headers(a.files_model, a.files_thinking)
+        if a.probe:
+            return probe(token, headers, a.files_model or a.expect_model)
+        stream = live_stream(token, budget, a.label, headers, a.expect_model or a.files_model)
         harness.SECRETS[:] = [token]  # every run's traces, logs and replies are scanned for it
     # The home guard (tests/home_guard.py), offline and live: a temp HOME, no real home folder, no opening,
     # speaking, keychain or app launch. The live token was read just above, once, before it went on.

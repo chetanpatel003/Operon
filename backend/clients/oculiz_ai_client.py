@@ -19,6 +19,9 @@ class OculizAIClient(ModelClient):
     supports_vision = True
     kind = "ask"
     answered_by = ""      # the model key the server reports (empty on older servers)
+    # Phase 8 step 11: the Files bake-off's x-oculiz-files-model / x-oculiz-files-thinking. Set only by
+    # tests/files_terminal_eval.py, never by the app; the worker honours them only for AI_EVAL_ACCOUNTS.
+    eval_headers: dict = {}
     credits_used = 0.0
 
     async def complete(
@@ -32,6 +35,8 @@ class OculizAIClient(ModelClient):
 
         images = normalize_images(image_b64, images_b64)
         headers = {"x-oculiz-kind": self.kind}
+        if self.kind == "files" and self.eval_headers:
+            headers.update(self.eval_headers)
         if images:
             from .thinking import screen_level
 

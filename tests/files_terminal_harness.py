@@ -540,11 +540,13 @@ def _pct(xs: list[float], q: float) -> float | None:
 
 def summary(results: list[Result]) -> dict:
     """Scored runs only: a run --max-credits stopped is listed under not_run_at_cap, not passed or failed."""
-    skipped = [f"{x.id} [{x.dialect}]" for x in results if x.not_run]
+    skipped = [f"{x.id} [{x.dialect}]" for x in results if x.not_run == "cap"]
+    other = [f"{x.id} [{x.dialect}]: {x.not_run}" for x in results if x.not_run and x.not_run != "cap"]
     spent = results
     results = [x for x in results if not x.not_run]
     out = _summary(results)
     out["not_run_at_cap"] = skipped
+    out["not_scored"] = other  # step 11: a call answered by another model than the one pinned
     out["credits"]["metered"] = round(sum(x.credits_metered for x in spent), 3)
     out["credits"]["unmetered_calls"] = sum(x.unmetered for x in spent)
     return out
