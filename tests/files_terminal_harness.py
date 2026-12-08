@@ -95,6 +95,7 @@ class Result:
     first_fact_ms: float | None = None  # turn start -> the first line said (a fact line from code, or a refusal)
     not_run: str = ""  # live: "cap" when --max-credits stopped it (before it started, or part way); not scored
     within_budget: bool = True  # F91: model calls within the prompt's budget (speed; not part of ok)
+    versions: list[str] = field(default_factory=list)  # F82: the provider's model version, one per live call
     needs_live_call: bool = False  # a saved replay that asked for more replies than were saved (step 10's retry)
     budget_note: str = ""
 
@@ -588,7 +589,10 @@ def _summary(results: list[Result]) -> dict:
                         "unmetered_calls": sum(x.unmetered for x in results)},
             "failed": [f"{x.id} [{x.dialect}]: " + "; ".join(x.reasons) for x in results if not x.ok],
             "over_budget": [f"{x.id} [{x.dialect}]: {x.budget_note}" for x in results if not x.within_budget],
-            "needs_live_call": [f"{x.id} [{x.dialect}]" for x in results if x.needs_live_call]}
+            "needs_live_call": [f"{x.id} [{x.dialect}]" for x in results if x.needs_live_call],
+            # F82: which provider model versions answered, and how many calls each
+            "versions": {v: sum(x.versions.count(v) for x in results)
+                         for v in sorted({v for x in results for v in x.versions})}}
 
 
 # -- a targeted re-run against an earlier one (T11b) -----------------------------------------------------------------

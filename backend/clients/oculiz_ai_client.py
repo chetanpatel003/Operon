@@ -19,6 +19,7 @@ class OculizAIClient(ModelClient):
     supports_vision = True
     kind = "ask"
     answered_by = ""      # the model key the server reports (empty on older servers)
+    answered_version = ""  # F82: the model the provider says answered (a dated id, where an alias was asked for)
     # Phase 8 step 11: the Files bake-off's x-oculiz-files-model / x-oculiz-files-thinking. Set only by
     # tests/files_terminal_eval.py, never by the app; the worker honours them only for AI_EVAL_ACCOUNTS.
     eval_headers: dict = {}
@@ -69,7 +70,10 @@ class OculizAIClient(ModelClient):
                 self.credits_used = 0.0
             stream = raw.parse()
             self.usage = None
+            self.answered_version = ""
             async for chunk in stream:
+                if not self.answered_version and getattr(chunk, "model", None):
+                    self.answered_version = str(chunk.model)[:120]  # F82: the provider's own model field
                 if getattr(chunk, "usage", None):
                     self.usage = usage_from(chunk.usage)
                 delta = chunk.choices[0].delta.content if chunk.choices else None
