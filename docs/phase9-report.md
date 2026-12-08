@@ -89,9 +89,9 @@ off. This is checked before every file, so a run under way stops there and the
 log says so. Esc and the overlay's Stop don't reach a run: it has no turn.
 
 **Undo:** one Undo per run in Settings → What Oculiz did. "Undo that" doesn't
-cover unattended runs. A file undone from a "when it arrives" automation stays;
-a scheduled tidy will move it again at its next time. Undo needs the folder
-still allowed.
+cover unattended runs. A file you undo (or move back by hand) is skipped by
+that automation from then on (F96); a new copy with the same name still moves.
+Undo needs the folder still allowed.
 
 **Not covered:** unattended runs write to What Oculiz did, not to the turn
 trace.

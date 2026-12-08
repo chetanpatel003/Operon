@@ -688,6 +688,18 @@ def _per_outcome(changes, results):
         yield o, acts, rs
 
 
+def _remember_reviewed(changes, results) -> None:
+    """F96: moves made through an automation's Review count as that automation's, so an Undo of one sticks."""
+    from . import files_auto
+
+    for o, _acts, rs in _per_outcome(changes, results):
+        if o.cmd.verb != "automation_review":
+            continue
+        moved = [s for s, r in zip(o.steps, rs) if r.ok]
+        if moved:
+            files_auto.remember(moved[0].args["automation"], [s.args.get("mark", "") for s in moved])
+
+
 def _log_did(turn, changes, results, st: TurnState) -> None:
     """What Oculiz did (Settings): one line per change that worked, with its own undo records."""
     trace_id = str(turn.tr.rec.get("request_id") or turn.tr.rec.get("id") or "")
@@ -733,6 +745,7 @@ async def _apply(turn, host, changes, st: TurnState) -> None:
     results = await files_loop.apply(turn, host, actions, stop_on_cancel=True)
     files_loop.granted_toast(turn, results)
     _log_did(turn, changes, results, st)
+    _remember_reviewed(changes, results)
     if turn.cancel.is_set():
         await _stopped(turn, changes, results, st)
         return
