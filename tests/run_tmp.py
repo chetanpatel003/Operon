@@ -24,6 +24,7 @@ from __future__ import annotations
 import atexit
 import os
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -60,13 +61,24 @@ def _lock(fd: int) -> bool:
         return False
 
 
+def is_link(path: str) -> bool:
+    """A symlink, or on Windows a folder junction (os.path.islink says no to those)."""
+    if os.path.islink(path):
+        return True
+    try:
+        tag = getattr(os.lstat(path), "st_reparse_tag", 0)
+    except OSError:
+        return False
+    return bool(tag) and tag == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)
+
+
 def safe_target(path: str, prefix: str, root: str | None = None) -> bool:
     """May `path` be deleted as one of `prefix`'s folders? Name, kind and place are all checked."""
     root = root or temp_root()
     name = os.path.basename(path)
     if prefix not in PREFIXES or not name.startswith(prefix) or name in (".", ".."):
         return False
-    if os.path.islink(path) or not os.path.isdir(path):
+    if is_link(path) or not os.path.isdir(path):
         return False
     real = os.path.realpath(path)
     return os.path.dirname(real) == root and real.startswith(root + os.sep)

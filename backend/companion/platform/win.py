@@ -222,6 +222,17 @@ class WinPlatform:
         x0, y0 = min(m.x for m in dm.phys), min(m.y for m in dm.phys)
         return [x0, y0, max(m.x + m.w for m in dm.phys) - x0, max(m.y + m.h for m in dm.phys) - y0]
 
+    def shell_surfaces(self, area=None, desktop: bool = False) -> list[dict]:
+        """The taskbar, and (when asked) the desktop's icons, as windows to read controls from. They are not in
+        the app window lists, but Windows exposes their buttons and icons."""
+        if not isinstance(self.src, WinSource):
+            return []  # a recorded source: never the real shell
+        from .. import displays
+
+        dm = self._map()
+        parea = tuple(dm.rect_to_phys(list(area))) if area else None
+        return [dm.window(w) for w in displays.shell_surfaces(parea, desktop)]
+
     def snapshot(self, window: dict, area, timeout: float = 0.9, keep_unnamed: bool = False) -> list[dict]:
         if not window or not window.get("hwnd"):
             return []
@@ -376,7 +387,7 @@ class WinPlatform:
         if shot is None:
             return None
         logical = dm.monitor_log(display.index) or display
-        return Shot(b64=shot.b64, w=shot.w, h=shot.h, monitor=logical, taken_at=shot.taken_at)
+        return Shot(b64=shot.b64, w=shot.w, h=shot.h, monitor=logical, taken_at=shot.taken_at, full=shot.full)
 
     def health(self) -> dict:
         return self.src.permissions()

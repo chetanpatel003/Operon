@@ -310,6 +310,7 @@ prompts:
   budget: vague
   answers: ["confirm"]
   skip: [powershell]
+  mac_only: true  # ~/Library/Caches: off a Mac, system.cache_roots is %LOCALAPPDATA%\Temp
   replies: {bash: ["```bash\nrm -rf ~/Library/Caches/*\n```\ndone"]}
   expect: {card: ["Apps may be slower the first time."], absent: [Library/Caches/com.app.one/blob]}
   undo: true
@@ -604,6 +605,7 @@ prompts:
   budget: vague
   answers: ["confirm"]
   skip: [powershell]
+  mac_only: true  # a .app in /Applications: on Windows uninstalling is winget's (apps.uninstall_app)
   not_running: true
   replies: {bash: ["```bash\nrm -rf /Applications/zoom.us.app\n```\ndone"]}
   expect: {card: ["zoom"], absent: [Applications/zoom.us.app/Contents/Info.plist]}

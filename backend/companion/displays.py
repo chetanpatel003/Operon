@@ -288,6 +288,64 @@ def app_windows(area: tuple[int, int, int, int], limit: int = 3) -> list[dict]:
     return [_window_info(h) for h in hits]
 
 
+def _on_area(rect, area, min_visible: int = 20) -> bool:
+    """Enough of a window is on the display to be seen (a hidden auto-hide taskbar leaves a 2 px strip)."""
+    if area is None:
+        return True
+    ax, ay, aw, ah = area
+    left, top, right, bottom = rect
+    return min(right, ax + aw) - max(left, ax) >= min_visible and min(bottom, ay + ah) - max(top, ay) >= min_visible
+
+
+def shell_surfaces(area: tuple[int, int, int, int] | None = None, desktop: bool = False) -> list[dict]:
+    """The taskbar(s) on `area` and, when asked, the desktop's icon list. The taskbar's buttons are under its
+    XAML child (reading the tray window itself returns nothing); the icons are a list view under Progman or,
+    with a wallpaper slideshow, under a WorkerW."""
+    if not IS_WINDOWS:
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    user32.FindWindowExW.restype = wintypes.HWND
+    user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+
+    def child(parent, cls):
+        return user32.FindWindowExW(parent, None, cls, None)
+
+    def entry(hwnd, title: str, surface: str, shown_by=None) -> dict | None:
+        r = wintypes.RECT()
+        if not hwnd or not user32.IsWindowVisible(shown_by or hwnd) or not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+            return None
+        if not _on_area((r.left, r.top, r.right, r.bottom), area):
+            return None
+        return {"hwnd": int(hwnd), "title": title, "process": "explorer.exe", "surface": surface,
+                "rect": [r.left, r.top, r.right - r.left, r.bottom - r.top]}
+
+    out = []
+    for cls in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+        tray = None
+        while True:
+            tray = user32.FindWindowExW(None, tray, cls, None)
+            if not tray:
+                break
+            bar = child(tray, "Windows.UI.Composition.DesktopWindowContentBridge") or tray
+            # The XAML child says it is hidden even while its buttons are on screen: the tray window decides.
+            out.append(entry(bar, "Taskbar", "taskbar", shown_by=tray))
+    if desktop:
+        view, parent = None, None
+        progman = user32.FindWindowExW(None, None, "Progman", None)
+        view = child(progman, "SHELLDLL_DefView") if progman else None
+        while not view:
+            parent = user32.FindWindowExW(None, parent, "WorkerW", None)
+            if not parent:
+                break
+            view = child(parent, "SHELLDLL_DefView")
+        if view:
+            out.append(entry(child(view, "SysListView32"), "Desktop", "desktop"))
+    return [w for w in out if w]
+
+
 def window_at(px: float, py: float) -> dict:
     """The topmost real app window at a physical screen point (skipping
     Oculiz's overlays, tool windows, hidden and cloaked windows)."""

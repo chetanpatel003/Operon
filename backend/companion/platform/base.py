@@ -82,6 +82,9 @@ class Shot:
     h: int
     monitor: Monitor
     taken_at: float = field(default_factory=time.time)
+    # The full-size capture, kept in memory for on-device text reading only (never uploaded, stored or traced).
+    full: object | None = field(default=None, repr=False, compare=False)
+    text_index: object | None = field(default=None, repr=False, compare=False)
 
     @property
     def sx(self) -> float:

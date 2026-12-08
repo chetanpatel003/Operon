@@ -149,6 +149,7 @@ def main(argv=None) -> int:
     s = harness.summary(results)
     if before is not None:
         s.update(harness.compare(results, before))
+    s["skipped_mac_only"] = harness.skipped_mac_only([i for i, _ in pairs] if pairs else ids, dialects)  # not in prompts/runs: they need macOS itself
     if a.mode == "live":
         s["credits"]["counted_against_cap"] = round(sum(r.credits for r in results), 2)
         s["token_leaks"] = harness.secret_leaks([where, json.dumps(s)])  # the saved replies and this summary

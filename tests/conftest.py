@@ -118,6 +118,27 @@ def _temporary_home(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
 
 
+@pytest.fixture(autouse=True)
+def _temporary_known_folders(monkeypatch, request):
+    """Windows: folders.known_folder asks the shell, which answers with the REAL Desktop and Documents
+    (OneDrive's, C:\\Users\\me\\OneDrive\\Desktop) whatever HOME and USERPROFILE say. In a test they are
+    the temp home's, as on macOS (~/Desktop). Tests marked real_known_folders ask the shell itself."""
+    if sys.platform != "win32" or request.node.get_closest_marker("real_known_folders"):
+        return
+    from backend.companion import folders
+
+    monkeypatch.setattr(folders, "known_folder", temp_known_folder)
+
+
+def temp_known_folder(name: str) -> str:
+    """known_folder's answer off Windows: ~/Name under the (temp) home, "" for a name it doesn't know."""
+    from backend.companion import folders
+
+    key = (name or "").strip().lower()
+    key = "downloads" if key == "download" else key
+    return str(Path.home() / key.capitalize()) if key in folders._WIN_KNOWN else ""
+
+
 OPENED: list[list[str]] = []  # what a test would have opened (never really opened)
 
 
@@ -211,6 +232,17 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(f"WARNING: the real data/ folder changed during the run: {changed[:10]}")
 
 
+def can_symlink() -> bool:
+    """Whether this account can make a symlink (always on macOS and Linux; on Windows only with Developer Mode
+    or as administrator)."""
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            os.symlink(os.path.join(d, "target"), os.path.join(d, "link"))
+        except (OSError, NotImplementedError):
+            return False
+    return True
+
+
 def pytest_collection_modifyitems(config, items):
     # F32: tests that make sound run only when asked (the macOS CI run by hand sets it).
     if os.environ.get("OCULIZ_AUDIBLE_TESTS") != "1":
@@ -218,6 +250,13 @@ def pytest_collection_modifyitems(config, items):
         for item in items:
             if "audible" in item.keywords:
                 item.add_marker(quiet)
+    # Windows lets an account make symlinks only with Developer Mode on or as administrator (WinError 1314).
+    if any("needs_symlinks" in item.keywords for item in items) and not can_symlink():
+        nolinks = pytest.mark.skip(reason="needs_symlinks: this account can't make symlinks (Windows: turn on "
+                                          "Developer Mode or run as administrator)")
+        for item in items:
+            if "needs_symlinks" in item.keywords:
+                item.add_marker(nolinks)
     if sys.platform == "darwin":
         return
     skip = pytest.mark.skip(reason=f"mac_only: needs macOS (this is {sys.platform})")

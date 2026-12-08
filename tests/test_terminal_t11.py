@@ -67,8 +67,8 @@ def go(t):
 def test_read_results_carry_full_paths_and_the_prompt_the_approved_folders(home, monkeypatch, said, never_run):
     calls = script_model(monkeypatch, ["```bash\nfind ~/Desktop -iname '*report*'\n```", "done"])
     go(turn_for("where are my reports", home))
-    assert "~/Desktop/Report.pdf | pdf" in calls[1]["user"]
-    assert "APPROVED FOLDERS" in calls[0]["user"] and "~/Desktop" in calls[0]["user"]
+    assert os.path.join("~", "Desktop", "Report.pdf") + " | pdf" in calls[1]["user"]
+    assert "APPROVED FOLDERS" in calls[0]["user"] and os.path.join("~", "Desktop") in calls[0]["user"]
 
 
 def test_a_bare_name_lands_in_the_one_approved_folder_that_has_it(home, monkeypatch, said, never_run):
@@ -99,7 +99,7 @@ def test_it_is_what_the_last_files_request_opened(home, monkeypatch, said, never
     t2 = turn_for("open it again", home)
     t2.files_earlier = list(session.STATE.tasks.files_last)
     go(t2)
-    assert "EARLIER" in calls[0]["user"] and "~/Desktop/Report.pdf" in calls[0]["user"]
+    assert "EARLIER" in calls[0]["user"] and os.path.join("~", "Desktop", "Report.pdf") in calls[0]["user"]
 
 
 def test_find_or_and_a_pipe_after_several_folders():

@@ -35,6 +35,7 @@ def capture(monitor: Monitor, max_edge: int = MAX_EDGE, quality: int = JPEG_QUAL
         img = ImageGrab.grab(bbox=bbox, include_layered_windows=True, all_screens=True)
     except Exception:
         return None
+    full = img.convert("RGB")
     w, h = scaled_size(*img.size, max_edge=max_edge)
     if (w, h) != img.size:
         from PIL import Image
@@ -42,4 +43,4 @@ def capture(monitor: Monitor, max_edge: int = MAX_EDGE, quality: int = JPEG_QUAL
         img = img.resize((w, h), Image.LANCZOS)
     buf = io.BytesIO()
     img.convert("RGB").save(buf, format="JPEG", quality=quality, optimize=True)
-    return Shot(base64.b64encode(buf.getvalue()).decode("ascii"), w, h, monitor)
+    return Shot(base64.b64encode(buf.getvalue()).decode("ascii"), w, h, monitor, full=full)
