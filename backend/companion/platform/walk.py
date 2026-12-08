@@ -326,8 +326,7 @@ def disk_report(home: str, os_name: str = "", limits: Limits = NO_LIMITS, on_lin
     skip = size_skip(home, os_name)
     rows, skipped, unreadable, partial = [], set(), 0, ""
     with os.scandir(home) as it:
-        kids = sorted((e for e in it if e.is_dir(follow_symlinks=False) and not links.is_junction(e.path)),
-                      key=lambda e: e.name.lower())
+        kids = sorted((e for e in it if e.is_dir(follow_symlinks=False)), key=lambda e: e.name.lower())
     todo = []
     for e in kids:
         label = skip(e.path, e.name)
