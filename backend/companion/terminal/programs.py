@@ -37,6 +37,7 @@ WINDOWS = {
     "shutdown": ("shutdown.exe",),              # restart, shut down, sign out (after the card and countdown)
     "fhmanagew": ("FhManagew.exe",),            # -backupnow
     "mpcmdrun": ("MpCmdRun.exe",),              # a Defender quick scan
+    "netsh": ("netsh.exe",),                    # wlan show interfaces only (never "key=")
 }
 ALLOWED_NAMES = frozenset(MAC) | frozenset(WINDOWS) | frozenset(
     p.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower() for ps in (*MAC.values(), *WINDOWS.values()) for p in ps)

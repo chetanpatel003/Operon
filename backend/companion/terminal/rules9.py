@@ -26,7 +26,23 @@ _P6 = re.compile(
     r"\b(?:computer|laptop|mac|pc)\s+(?:ko\s+)?(?:band|bandh|restart)\s+kar|"
     r"\bdefault\s+browser\b", _I)
 
-ALL = [_P6]  # later packs add theirs
+_P5 = re.compile(
+    r"\bbattery\s+(?:health|cycles?|condition)\b|\b(?:health\s+of\s+my\s+battery|how'?s\s+my\s+battery)\b|"
+    r"\bbattery\s+(?:kaisi|kitni)\b|"
+    r"\b(?:is|are)\s+(?:my|the|this)\s+(?:mac|computer|laptop|pc|files)\s+(?:been\s+)?backed\s+up\b|"
+    r"\bbackup\s+(?:status|hua|hai)\b|\b(?:last|latest)\s+backup\b|"
+    r"\b(?:disk|drive|mac|computer|laptop|pc)\b.{0,15}\bencrypted\b|\b(?:filevault|bitlocker)\b|"
+    r"\b(?:is|check)\b.{0,15}\bfirewall\b|"
+    r"\bwhat(?:'s|\s+is)\s+(?:my|the)\s+(?:wi-?fi|ip(?:\s+address)?|local\s+ip)\b|\bwi-?fi\s+(?:ka\s+naam|signal)\b|"
+    r"\bis\s+(?:the\s+|my\s+)?internet\s+(?:ok(?:ay)?|working|up|down|fine)\b|\binternet\s+chal\b|"
+    r"\bspeed\s*test\b|\b(?:internet|wi-?fi)\s+speed\b|"
+    r"\bupdates?\s+(?:for|available\s+for|pending\s+on)\s+(?:my|this|the)\s+(?:computer|mac|laptop|pc)\b|"
+    r"\b(?:system|software|windows|mac\s*os)\s+updates?\b|\bis\s+my\s+(?:computer|mac|laptop|pc)\s+up\s+to\s+date\b|"
+    r"\bwhat(?:'s|\s+is)\s+(?:plugged|connected)\b|\b(?:connected|plugged[\s-]in)\s+devices\b|"
+    r"\b(?:laptop|computer|mac)\s+mein\s+kya\s+(?:laga|connected)\b|"
+    r"\bhow\s+long\b.{0,30}\b(?:since\s+(?:a|the|my)\s+restart|been\s+(?:on|running))\b|\buptime\b", _I)
+
+ALL = [_P5, _P6]  # later packs add theirs
 
 _SETTINGS = {
     "brightness": r"\bbright|\bdim(?:mer)?\b",

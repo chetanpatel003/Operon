@@ -20,10 +20,11 @@ from dataclasses import dataclass, field
 
 from .. import files_translate as T
 from ..platform.files import FilesError
+from . import facts9
 from .command import ASK_FIRST, CHANGE, READ, Command
 
 MAX_CHANGES = 50
-LONG_OPS = ("install", "uninstall_pkg", "upgrade", "download", "virus_scan")  # progress card and Stop (F84)
+LONG_OPS = ("install", "uninstall_pkg", "upgrade", "download", "virus_scan", "speed_test")  # progress card and Stop (F84)
 NOT_YET = "I can't do that one yet."
 
 
@@ -491,6 +492,9 @@ _EXPAND = {
     "startup_remove": _x_app("startup_remove", ASK_FIRST), "default_app": _x_app("default_app", ASK_FIRST),
     "download": _x_app("download", ASK_FIRST), "caches_clear": _x_caches,
     "empty_system_trash": _x_empty_system_trash,
+    **{v: _x_read_only(v) for v in ("battery_health", "os_status", "updates", "update_page", "backup_status",
+                                    "encryption", "firewall", "devices", "network", "internet_check", "speed_test",
+                                    "speed_site")},
 }
 
 
@@ -590,6 +594,12 @@ def do(step: Step, rc: RunCtx):
         return apps.startup_remove(a["name"], t, rc.os_name)
     if step.op == "default_app":
         return apps.default_app(a["ext"], a["app"], rc.os_name)
+    if step.op in facts9.health_ops():
+        from ..platform import health
+
+        if step.op == "speed_test":
+            return health.speed_test(rc.os_name, cancel=rc.cancel, progress=rc.progress)
+        return getattr(health, step.op)(rc.os_name)
     if step.op == "power":
         from ..platform import power
 

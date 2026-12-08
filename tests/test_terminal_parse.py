@@ -357,6 +357,13 @@ P6 = {
                         "oculiz default-browser Firefox"),
 }
 CASES += [(d, line, v, None) for v, lines in P6.items() for line in lines for d in ("b", "p")]
+# Phase 9, P5
+for _what, _verb in {"battery": "battery_health", "os": "os_status", "updates": "updates",
+                     "update-page": "update_page", "backup": "backup_status", "encryption": "encryption",
+                     "firewall": "firewall", "devices": "devices", "network": "network", "internet": "internet_check",
+                     "speed": "speed_test", "speed-site": "speed_site"}.items():
+    CASES += [(d, line, _verb, None) for line in (f"oculiz health {_what}", f"oculiz HEALTH {_what}",
+                                                  f"oculiz health {_what.upper()}") for d in ("b", "p")]
 
 
 @pytest.mark.parametrize("dialect,line,want,check", CASES, ids=[f"{d}:{l[:50]}" for d, l, _, _ in CASES])

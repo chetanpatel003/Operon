@@ -44,7 +44,7 @@ NEVER_START = frozenset({
     # Phase 9: power, devices, backups, printing, the network and the screen
     "shutdown", "reboot", "halt", "caffeinate", "pmset", "diskutil", "tmutil", "fdesetup", "socketfilterfw",
     "softwareupdate", "system_profiler", "networksetup", "networkquality", "ping", "lsof", "lp", "lpstat",
-    "screencapture", "powercfg", "manage-bde", "mpcmdrun", "fhmanagew",
+    "screencapture", "powercfg", "manage-bde", "mpcmdrun", "fhmanagew", "netsh",
 })
 _SHELL_START = ("start-process", "invoke-item", "start ", "ii ")  # cmd /c start, powershell Start-Process
 

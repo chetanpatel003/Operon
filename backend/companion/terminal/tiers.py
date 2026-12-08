@@ -404,7 +404,10 @@ def b_ditto(ws, ctx) -> Command:
 def b_sysinfo(ws, ctx) -> Command:
     name = cmd_name(ws[0].text)
     if name == "system_profiler":
-        kinds = {w.text for w in ws[1:]}
+        kinds = {w.text for w in ws[1:]} - {"-json"}
+        if kinds & {"SPUSBDataType", "SPBluetoothDataType"} and \
+                kinds <= {"SPUSBDataType", "SPBluetoothDataType", "-detailLevel", "mini", "basic"}:
+            return C("devices")
         if kinds - {"SPHardwareDataType", "SPSoftwareDataType", "SPPowerDataType", "SPStorageDataType",
                     "-detailLevel", "mini", "basic"}:
             raise Unsupported("system_profiler: hardware, software, power or storage only")
@@ -976,12 +979,65 @@ def _setting(a: dict) -> Command:
     return C("setting", **a)
 
 
+# -- P5: reads about the computer ------------------------------------------------------------------------------------
+HEALTH = {"battery": "battery_health", "os": "os_status", "updates": "updates", "update-page": "update_page",
+          "backup": "backup_status", "encryption": "encryption", "firewall": "firewall", "devices": "devices",
+          "network": "network", "wifi": "network", "ip": "network", "internet": "internet_check", "speed": "speed_test",
+          "speed-site": "speed_site"}
+
+
+def b_tmutil(ws, ctx) -> Command:
+    if len(ws) >= 2 and ws[1].text.lower() in ("status", "latestbackup", "destinationinfo"):
+        return C("backup_status")
+    raise Never("Oculiz doesn't change Time Machine from a command.")
+
+
+def b_fdesetup(ws, ctx) -> Command:
+    if [w.text.lower() for w in ws[1:]] in (["status"], ["isactive"]):
+        return C("encryption")
+    raise Never("Oculiz doesn't change disk encryption.")
+
+
+def p_manage_bde(ws, ctx) -> Command:
+    if len(ws) >= 2 and ws[1].text.lower() in ("-status", "/status"):
+        return C("encryption")
+    raise Never("Oculiz doesn't change disk encryption.")
+
+
+def p_bitlocker(ws, ctx) -> Command:
+    return C("encryption")
+
+
+def p_devices(ws, ctx) -> Command:
+    return C("devices")
+
+
+def b_ping(ws, ctx) -> Command:
+    return C("internet_check")  # whatever host was named, only Oculiz's own fixed one is contacted
+
+
+def b_speed(ws, ctx) -> Command:
+    return C("speed_test")
+
+
+BASH_TABLE.update({"tmutil": b_tmutil, "fdesetup": b_fdesetup, "ping": b_ping, "networkquality": b_speed})
+PS_TABLE.update({"manage-bde": p_manage_bde, "get-bitlockervolume": p_bitlocker, "get-pnpdevice": p_devices,
+                 "test-connection": b_ping, "test-netconnection": b_ping, "ping": b_ping})
+NEVER_CMDS.update({k: "Oculiz doesn't change disk encryption." for k in
+                   ("disable-bitlocker", "enable-bitlocker", "suspend-bitlocker")})
+
+
 # -- oculiz pseudo-commands (the same in both dialects) --------------------------------------------------------------
 def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
     if len(ws) < 2:
         raise Unsupported("oculiz needs a command")
     sub = ws[1].text.lower()
     rest = ws[2:]
+    if sub == "health":
+        what = rest[0].text.lower() if len(rest) == 1 else ""
+        if what not in HEALTH:
+            raise Unsupported("oculiz health " + "|".join(HEALTH))
+        return C(HEALTH[what])
     if sub in ("network", "dns", "vpn", "proxy"):
         raise Never(NETWORK)
     if sub == "setting" or sub in ("empty-trash", "empty_trash"):

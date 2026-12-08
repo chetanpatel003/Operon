@@ -189,6 +189,9 @@ class Recorders:
         self.opened: list[list[str]] = []
         self.computer = Computer().install(mp)  # phase 9: every program behind platform/proc.py is fake
         self.computer.ran = self.opened
+        import p9_canned
+
+        self.computer.out.update(p9_canned.MAC)
         mp.setattr(opener, "_run", lambda argv, check=True: self.opened.append([str(a) for a in argv]))
         mp.setattr(os, "startfile", lambda p, *a: self.opened.append(["startfile", str(p)]), raising=False)
 

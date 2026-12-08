@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import string
 
-from . import fmt
+from . import facts9, fmt
 from .command import Command, Round
 from .pack import verb
 from .run import Outcome, RunCtx
@@ -68,6 +68,8 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
     first = outs[0] if outs else {}
     s0 = o.steps[0].args if o.steps else {}
     f: dict = {"file_manager": "Finder" if rc.os_name == "mac" else "File Explorer"}
+    if facts9.handles(v):
+        return "", {"summary": facts9.line(v, first, rc.os_name)}
     if v in ("device_setting", "wifi_off", "keep_awake"):
         return "", {"line": _setting_line(first, rc)}
     if v == "default_browser":
@@ -239,6 +241,8 @@ def progress_title(step) -> str:
         return f"Installing {a.get('pkg', '')}"
     if step.op == "uninstall_pkg":
         return f"Uninstalling {a.get('pkg', '')}"
+    if step.op == "speed_test":
+        return "Testing your internet speed"
     if step.op == "upgrade":
         return "Updating " + (", ".join(a.get("pkgs") or []) or "your apps")
     return "Scanning your computer"
