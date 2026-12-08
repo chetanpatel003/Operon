@@ -451,6 +451,7 @@ class Store:
         # F105: tasks a new one set aside, the most recent last. Each can be gone back to while it is under
         # 15 minutes idle; other tasks reach a prompt as titles only (F106). Memory only.
         self.others: list[TaskRecord] = []
+        self._titles: dict[str, str] = {}  # task id -> title, for "undo that" naming an older task (memory only)
 
     @property
     def automation_now(self) -> str:
@@ -479,6 +480,19 @@ class Store:
         if self._undos:
             return self._undos.pop()
         return self._disk_undo()
+
+    def undo_for(self, task_id: str) -> Undo | None:
+        """F106: the newest undo of one task (not taken)."""
+        return next((u for u in reversed(self._undos) if task_id and u.task_id == task_id), None)
+
+    def take_undo(self, u: Undo) -> Undo:
+        self._undos = [x for x in self._undos if x is not u]
+        return u
+
+    def title_for(self, task_id: str) -> str:
+        """A task's title, also after it ended (memory only)."""
+        t = self.find(task_id)
+        return t.title if t is not None else self._titles.get(task_id, "")
 
     @property
     def can_undo(self) -> bool:
@@ -528,6 +542,7 @@ class Store:
             self.park(self.active)
         self.others = [x for x in self.others if x is not t]
         self.active = t
+        self._titles = {**dict(list(self._titles.items())[-50:]), t.id: t.title}
         t.touch(self.clock())
         self._event("started", t)
         self._changed()

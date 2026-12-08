@@ -98,12 +98,25 @@ def words(text: str) -> set[str]:
     """The telling words: objects, not verbs, pronouns or filler."""
     out = set()
     for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
-        if len(w) < 3 or w in STOP or w in VERBS:
+        if len(w) < 3 or w in STOP or w in VERBS:  # "downloads" is a place, "download" a verb
             continue
         s = _singular(w)
-        if s not in STOP and s not in VERBS:
+        if s not in STOP:
             out.add(s)
     return out
+
+
+# Places and kinds say little about which task: "desktop", "pdf" and "txt" are in many. They count only when the
+# words have nothing more telling.
+WEAK = frozenset("""desktop download document picture music video movie home folder library application
+pdf txt png jpg jpeg gif heic doc docx xls xlsx csv ppt pptx zip dmg exe pkg msi app mp3 mp4 mov""".split())
+
+
+def _overlap(objs: set[str], vocab_: set[str]) -> tuple[int, int]:
+    """(known, new) among the telling objects, or among all of them when none is telling."""
+    strong = objs - WEAK
+    use = strong if strong else objs
+    return len(use & vocab_), len(use - vocab_)
 
 
 def objects(text: str) -> set[str]:
@@ -169,17 +182,17 @@ def decide(text: str, store, *, click: bool = False, present: bool = False, guid
     for t in reversed(list(getattr(store, "others", ()) or ())):  # the most recent first
         if t.state != "active" and t.state != "paused" or _idle(t, now) > IDLE_S:
             continue
-        n = len(objs & vocab(t))
+        n = _overlap(objs, vocab(t))[0]
         if n > best_n:
             best, best_n = t, n
-    if best is not None and best_n > len(objs & mine):
+    if best is not None and best_n > _overlap(objs, mine)[0] and (objs - WEAK):
         return out("back", "words:names_earlier", best)
     if active is None:
         return out("new", "no_active")
     if REFERENCE.search(said):
         return out("continue", "words:reference", active)
-    known = objs & mine
-    if known and len(known) >= len(objs - mine):
+    known, new = _overlap(objs, mine)
+    if known and known >= new:
         return out("continue", "words:same_object", active)  # mostly the things this task is about
     verb = has_verb(said)
     if objs and verb:

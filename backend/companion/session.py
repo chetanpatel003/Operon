@@ -1143,13 +1143,19 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
             skill_start = found
             turn.skill_auto = turn.skill_auto or for_me
             user_text = f"Run my skill: {found['title']}"
-    if sc is not None and sc.name == "undo":
-        # "Undo that" (phase 4): the latest undo, through act() as a reversible action.
+    named_undo = (turn.resolved is not None and turn.resolved.action == "back" and STATE.tasks.can_undo
+                  and intent.is_undo_named(user_text))
+    if named_undo or (sc is not None and sc.name == "undo"):
+        # "Undo that" (phase 4): the latest undo, through act() as a reversible action. F106: the current task's;
+        # "undo the <thing>" naming an older task undoes that task's.
         from . import act as act_mod
 
         tr.set_path("shortcut:undo")
         tr.router(stage=1, profile="none", capture=False, rule="shortcut:undo")
-        u = STATE.tasks.pop_undo()
+        u = await _undo_for_this_task(turn)
+        if u is None:
+            await _say_once(turn, "shortcut:undo", "Okay, I left it as it is.", 30)
+            return None
         res = await act_mod.act(turn, HOST, act_mod.Action(u.kind, dict(u.args), label=u.label, control=u.control,
                                                            user_asked=True, undoing=True),
                                 profile="shortcut:undo")
@@ -1164,6 +1170,47 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
         await _say_once(turn, "shortcut:undo", msg, 30)
         return None
     return user_text, skill_start
+
+
+UNDO_OLDER_ANSWERS = ("confirm", "cancel")
+
+
+async def _undo_for_this_task(turn: "agent_loop.Turn") -> tasks.Undo | None:
+    """F106: "undo that" undoes the current task's latest change. When the current task has none and the latest
+    belongs to an older task, a card written by code names that task first; None when the user doesn't confirm.
+    Naming the older task ("undo the move from the invoices task") makes it the current one (the resolver's back)."""
+    from . import act as act_mod
+
+    store = STATE.tasks
+    d = turn.resolved
+    cur = d.task_id if d is not None and d.action in ("continue", "back") else ""
+    if d is not None and d.action == "back":
+        t = store.find(cur)
+        if t is not None:
+            store.resume(t)
+    u = store.undo_for(cur) if cur else None
+    if u is not None:
+        return store.take_undo(u)
+    latest = store.pop_undo()
+    if latest is None or not latest.task_id or latest.task_id == cur:
+        return latest
+    title = store.title_for(latest.task_id) or "an earlier task"
+    cid, fut = act_mod.CONFIRMS.open(UNDO_OLDER_ANSWERS)
+    answer = "timeout"
+    try:
+        turn.emit({"type": "confirm", "id": cid,
+                   "summary": f'Undo {latest.what} from your earlier task "{title}"?',
+                   "note": "That isn't the task you're on now.", "timeout_s": act_mod.CONFIRM_TIMEOUT_S})
+        answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
+    finally:
+        act_mod.CONFIRMS.close(cid)
+        turn.emit({"type": "confirm_end", "id": cid, "answer": answer})
+    s = turn.tr.step("undo_older", {}, answer)
+    s["undo"] = {"older_task": True}
+    if answer == "confirm":
+        return latest
+    store.push_undo(latest)  # kept for later
+    return None
 
 
 async def _switch_model(turn: "agent_loop.Turn", mode: str, choice: str, rest: str) -> tuple[str, str]:

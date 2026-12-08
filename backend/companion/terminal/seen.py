@@ -91,6 +91,12 @@ def mark(turn, st, changes) -> None:
                               *(getattr(turn, "files_offered", None) or []),
                               *(getattr(turn, "files_selection", None) or []), *st.rc.made]}
     settings = set(intent.settings_named(said))
+    try:
+        from .. import refs, session
+
+        store = session.STATE.tasks
+    except Exception:
+        refs, store = None, None
     for o, acts in changes:
         for s, a in zip(o.steps, acts):
             if example_name(s.args):
@@ -101,3 +107,5 @@ def mark(turn, st, changes) -> None:
                 target = s.args.get("src") or (s.args.get("path") if s.op == "trash" or s.op in _EDITS else "")
                 a.unseen = bool(target) and os.path.lexists(target) and _key(target) not in shown \
                     and not named(target, said, folder)
+                if a.unseen and refs is not None and store is not None:
+                    a.older = refs.older_owner(target, store, task)  # F106: the card names the older task

@@ -361,8 +361,11 @@ def task_packet(turn, host, home: str):
     from .. import packet as packet_mod
 
     store = getattr(getattr(host, "state", None), "tasks", None)
-    pk = packet_mod.build(getattr(turn, "task", None), store, "files", home=home)
-    pk.resolved = resolved_lines(turn, home)
+    from .. import refs
+
+    task = getattr(turn, "task", None)
+    pk = packet_mod.build(task, store, "files", home=home)
+    pk.resolved = resolved_lines(turn, home) + refs.lines(turn.user_text or "", task, lambda p: fmt_home(p, home))
     pk.fit(packet_mod.BUDGETS["files"])
     return pk
 

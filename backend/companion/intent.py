@@ -292,6 +292,15 @@ def is_undo(text: str) -> bool:
     return bool(_UNDO.match(text or ""))
 
 
+# F106: "undo the todo.txt move", "undo the invoices changes": an undo that names what it is about (the resolver
+# decides which task that is).
+_UNDO_NAMED = re.compile(r"^\W*(?:please\s+)?(?:undo|revert|take\s+back)\s+(?:the|my|that|those)\s+\S.{0,60}$", re.I)
+
+
+def is_undo_named(text: str) -> bool:
+    return bool(_UNDO_NAMED.match(text or "")) and not is_undo(text)
+
+
 # -- phase 7: Files ------------------------------------------------------------------------
 # A request about files and folders, which the Files profile does without the screen.
 _FILE_NOUN = (r"(?:files?|folders?|downloads|desktop|documents|pictures|photos?|images?|screenshots?|screen shots?|"

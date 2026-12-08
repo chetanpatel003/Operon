@@ -802,7 +802,10 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     from . import packet as packet_mod
     from . import terminal as terminal_mod
 
+    from . import refs as refs_mod
+
     pk = packet_mod.build(turn.task, st.tasks, profile.name, home=terminal_mod.home(), memory=mem)
+    pk.resolved = refs_mod.lines(user_text, turn.task, lambda p: packet_mod._display(p, terminal_mod.home()))
     task_ctx.state, task_ctx.lists, task_ctx.older = pk.state_text(), pk.lists_text(), pk.older_text()
     task_ctx.others, task_ctx.memory = pk.others_text(), pk.memory_text()
     if turn.task is not None:
