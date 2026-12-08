@@ -257,7 +257,9 @@ path segment that looks like data (a digit, @, =, %, + or 24 characters or more;
 is the user's only when every word of it (query and fragment values, data-like path parts, decoded; never the
 parameter names) is in the user's own words in this task: typed, or a clearly heard voice line
 (`TaskRecord.user_words`, memory only), this turn's included, or in a link the rules fast path built by code from
-those words (a YouTube search, a sign-in page). Then the 100-character rule applies as before. Any other data link
+those words (a YouTube search, a sign-in page): only those exact links, never their template's fixed parameters
+("go=Go") as words the user said, so a model link copying them with a file's data still asks. Then the
+100-character rule applies as before. Any other data link
 asks on the carries-data card: "This link uses data from notes.txt and secrets.txt, not from you." when the task
 has read files (all of them, named), else "This link wasn't in your request." Plain links (no data) open as
 before; clipboard copies are unchanged (no card). Tests: `tests/test_f117_file_links.py` (the secret-file link and

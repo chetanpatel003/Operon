@@ -351,10 +351,12 @@ def off_kind(kind: str, args: dict, scope) -> str:
 
 def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", label: str = "",
            entries=(), screen_texts=(), user_asked: bool = False, source: str = "", grants=(),
-           unseen: bool = False, user_words=()) -> Decision:
+           unseen: bool = False, user_words=(), code_links=()) -> Decision:
     """The gate's answer for one action, by the table above. `source`: where
     the target is known to come from (a skill step's target: screen, F36). `user_words`: the user's own words in
-    this task (F117: a Files link's data is theirs only when it is in them)."""
+    this task (F117: a Files link's data is theirs only when it is in them). `code_links`: links the rules fast
+    path built by code from a fixed template and those words this turn; only these exact links are the user's too
+    (a template's fixed parameters, "go=Go", never count as words the user said)."""
     from .act import IRREVERSIBLE, READ_ONLY
 
     if kind not in tools:
@@ -365,7 +367,7 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
         # when every word of it is in the user's own words in this task; then the 100-character rule (row 4) is
         # as for any open_url. Any other data link asks on row 4's card, naming the files the task read.
         u = {"url": term_url}
-        if scope_mod.link_data_in(term_url, user_words):
+        if term_url in code_links or scope_mod.link_data_in(term_url, user_words):
             if scope_mod.carries_data(term_url):
                 src = traced_source("open_url", u, label, entries, screen_texts) or (
                     source if source in UNTRUSTED else "")

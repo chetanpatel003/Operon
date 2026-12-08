@@ -150,12 +150,12 @@ def _screen_texts(turn) -> list[str]:
 
 
 def _user_words(turn, task) -> tuple:
-    """F117: the user's own words in this task (typed, or heard clearly), this turn's too, and links code built
-    from them (the rules fast path): a Files link's data is the user's only when it is in these."""
+    """F117: the user's own words in this task (typed, or heard clearly), this turn's too: a Files link's data is
+    the user's only when it is in these."""
     words = list(getattr(task, "user_words", None) or ())
     if getattr(turn, "own_words", True) and getattr(turn, "heard", ""):
         words.append(turn.heard)
-    return tuple(words + list(getattr(turn, "code_links", None) or ()))
+    return tuple(words)
 
 
 async def check(turn, action: Action, who: str):
@@ -182,7 +182,8 @@ async def check(turn, action: Action, who: str):
                     label=action.label or str((action.control or {}).get("name") or ""),
                     entries=entries, screen_texts=_screen_texts(turn),
                     user_asked=action.user_asked, source=action.source, grants=_grants_for(turn, who),
-                    unseen=action.unseen, user_words=_user_words(turn, task))
+                    unseen=action.unseen, user_words=_user_words(turn, task),
+                    code_links=tuple(getattr(turn, "code_links", None) or ()))
     if action.older and d.verdict == gate.ASK and d.row in ("unseen", "out_of_scope"):  # F106: either way it asks
         import dataclasses
         import os as _os
