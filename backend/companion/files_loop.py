@@ -704,6 +704,7 @@ def plan_lines(actions: list[act_mod.Action], folder: str) -> list[str]:
         return files_mod.kind_of(os.path.basename(p.rstrip(os.sep)), os.path.isdir(p))
 
     groups: dict[tuple[str, str], list[str]] = {}
+    folder_lines: list[str] = []
     new_folders: list[str] = []
     writes: list[str] = []
     for a in actions:
@@ -714,13 +715,18 @@ def plan_lines(actions: list[act_mod.Action], folder: str) -> list[str]:
             groups.setdefault(("→", _place(folder, g["dst"])), []).append(kind(g["src"]))
         elif a.kind == "copy_file":
             groups.setdefault(("copied →", _place(folder, g["dst"])), []).append(kind(g["src"]))
+        elif a.kind == "trash" and getattr(a, "weight", 1) > 1:  # F94: a folder, with what's inside it
+            folder_lines.append(f"{_clean(os.path.basename(g['path'].rstrip(os.sep)))} folder ({a.weight} files) → Trash")
+        elif a.kind == "move" and getattr(a, "weight", 1) > 1:
+            folder_lines.append(f"{_clean(os.path.basename(g['src'].rstrip(os.sep)))} folder ({a.weight} files) → "
+                                f"{_place(folder, g['dst'])}")
         elif a.kind == "trash":
             groups.setdefault(("→", "Trash"), []).append(kind(g["path"]))
         elif a.kind == "rename":
             groups.setdefault(("renamed", ""), []).append(kind(g["src"]))
         elif a.kind == "write_text":
             writes.append(_clean(os.path.basename(g["path"])))
-    lines = [f"{_counted(ks)} {verb} {where}".rstrip() for (verb, where), ks in groups.items()]
+    lines = folder_lines + [f"{_counted(ks)} {verb} {where}".rstrip() for (verb, where), ks in groups.items()]
     if new_folders:
         lines.append(f"New folder{'s' if len(new_folders) > 1 else ''}: " + ", ".join(new_folders))
     if writes:
@@ -728,6 +734,10 @@ def plan_lines(actions: list[act_mod.Action], folder: str) -> list[str]:
     if len(lines) > PLAN_LINES_MAX:
         lines = lines[: PLAN_LINES_MAX - 1] + [f"… and {len(lines) - PLAN_LINES_MAX + 1} more groups"]
     return lines
+
+
+def _weight(actions) -> int:
+    return sum(max(1, int(getattr(a, "weight", 1) or 1)) for a in actions)
 
 
 PLAN_ANSWERS = ("confirm", "cancel", "always_allow")
@@ -816,7 +826,8 @@ async def show_plan(turn, on_card: list[act_mod.Action], separate: list[act_mod.
     return answer
 
 
-async def apply(turn, host, actions: list[act_mod.Action], plan: Plan | None = None) -> list[act_mod.Result]:
+async def apply(turn, host, actions: list[act_mod.Action], plan: Plan | None = None,
+                stop_on_cancel: bool = False) -> list[act_mod.Result]:
     """Run the changes. More than PLAN_OVER: one plan card first; Confirm runs
     exactly the actions on it (each still through act() and the gate), Cancel
     runs nothing. Anything the gate would ask about on its own (irreversible,
@@ -856,7 +867,7 @@ async def apply(turn, host, actions: list[act_mod.Action], plan: Plan | None = N
             else:
                 skip = {key(a) for a in off}
         rest = [(a, d) for a, d in checked if key(a) not in {key(o) for o in off}]
-        if len(rest) > PLAN_OVER:
+        if _weight(a for a, _d in rest) > PLAN_OVER:  # F94: a folder counts every file inside it
             on_card, separate, granted = [], [], []
             for a, decision in rest:
                 granted.append(decision.row == "granted" or (
@@ -873,20 +884,25 @@ async def apply(turn, host, actions: list[act_mod.Action], plan: Plan | None = N
                 turn.files_granted_run = True
                 s = turn.tr.step("plan", {}, "granted")
                 s["files"] = {"count": len(on_card), "separate": len(separate)}
-            elif len(on_card) > PLAN_OVER or (on_card and separate):
+            elif _weight(on_card) > PLAN_OVER or (on_card and separate):
                 answer = await show_plan(turn, on_card, separate, turn.files_folder)
                 if answer != "confirm":
-                    if answer != "stopped":
+                    if answer != "stopped" and not getattr(turn, "files_one_cancel_line", False):
                         turn.emit({"type": "notice", "message": "Okay, I didn't change anything."
                                    if answer == "cancel" else "No answer, so I didn't change anything."})
                     turn.files_cancelled = True
+                    turn.files_cancel_answer = answer
                     return []
                 plan = Plan(frozenset(key(a) for a in on_card))
                 turn.files_plan = plan
     out = []
+    declined = False
     for a in actions:
         if turn.cancel.is_set():
             break
+        if declined:  # F93 (stop_on_cancel): after the user said no to a card, no more cards
+            out.append(act_mod.Result("cancelled", {"code": "after_cancel"}))
+            continue
         if key(a) in skip:
             out.append(act_mod.Result("cancelled", {"code": "traced" if key(a) in traced_skip else "other_kind"}))
         elif a.user_asked or (plan is not None and plan.covers(a)):
@@ -895,6 +911,8 @@ async def apply(turn, host, actions: list[act_mod.Action], plan: Plan | None = N
             out.append(await _new(turn, host, a))
         else:
             out.append(await _act(turn, host, a))
+        if stop_on_cancel and out and out[-1].status == "declined":
+            declined = True
     return out
 
 

@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 
 from ... import testclock
 from .. import files_translate as T
+from .. import folders as folders_mod
 from ..platform.files import FilesError
 from . import facts9
 from .command import ASK_FIRST, CHANGE, READ, Command
@@ -61,6 +62,8 @@ class Step:
     args: dict
     tier: int = READ
     change: bool = False              # counts toward the change cap and the plan card
+    weight: int = 1                   # F94: a folder target weighs the files inside it (cap and plan card)
+    card: str = ""                    # F94: a protected folder's code-worded card
 
 
 @dataclass
@@ -77,7 +80,7 @@ class Outcome:
 
     @property
     def changed(self) -> int:
-        return sum(1 for s in self.steps if s.change)
+        return sum(s.weight for s in self.steps if s.change)  # F94: a folder counts every file inside it
 
 
 # -- paths ----------------------------------------------------------------------------------------------------------
@@ -163,6 +166,7 @@ def expand(cmd: Command, rc: RunCtx) -> Outcome:
         if fn is None:
             raise FilesError("not_yet", NOT_YET)
         fn(cmd, rc, o)
+        _folder_targets(o, rc)
     except FilesError as e:
         o.code, o.error, o.folder = e.code, e.message, getattr(e, "folder", "")
         return o
@@ -171,6 +175,66 @@ def expand(cmd: Command, rc: RunCtx) -> Outcome:
                                        f"Try a smaller part first.")
         o.steps = []
     return o
+
+
+# -- F94: a whole folder as a target ---------------------------------------------------------------------------------
+_FOLDER_OPS = {"trash": "path", "move": "src", "rename": "src"}
+KNOWN_FOLDERS = ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "Movies")
+
+
+def _files_in(p: str, limit: int) -> int:
+    """The files under folder p (links not followed), counted up to limit + 1."""
+    n = 0
+    for _d, _ds, fs in os.walk(p, followlinks=False):
+        n += len(fs)
+        if n > limit:
+            return n
+    return n
+
+
+def protected_folders(rc: RunCtx) -> list[str]:
+    """Folders a model-written change never moves or deletes as one tier-2 step: the home folder, the known folders
+    (and OneDrive's roots), and every folder the user approved."""
+    home = folders_mod.normalise(rc.home)
+    out = [str(home)] + [str(home / k) for k in KNOWN_FOLDERS]
+    try:
+        out += [str(home / e.name) for e in os.scandir(home) if e.name.lower().startswith("onedrive") and e.is_dir()]
+    except OSError:
+        pass
+    out += [str(folders_mod.normalise(f)) for f in folders_mod.saved()]
+    return out
+
+
+def is_protected(p: str, rc: RunCtx) -> bool:
+    """p is a protected folder, or a parent of one (moving it would move them)."""
+    real = str(folders_mod.normalise(p))
+    return any(real == q or q.startswith(real.rstrip(os.sep) + os.sep) for q in protected_folders(rc))
+
+
+def _folder_targets(o: Outcome, rc: RunCtx) -> None:
+    """F94: a change whose target is a folder weighs the files inside it (the 50-change cap, the plan card over 3);
+    one that is (or holds) a protected folder always asks on a card written by code, and over the cap is refused."""
+    for s in o.steps:
+        key = _FOLDER_OPS.get(s.op)
+        p = s.args.get(key) if key and s.change else None
+        if not isinstance(p, str) or not _is_folder(p, rc) or p in rc.made:
+            continue
+        n = _files_in(p, rc.max_changes)
+        s.weight = max(1, n)
+        if not is_protected(p, rc):
+            continue
+        name = os.path.basename(p.rstrip(os.sep)) or p
+        files = f"{n:,} file{'s' if n != 1 else ''}"
+        if n > rc.max_changes:
+            raise FilesError("too_many", f"That's the whole {name} folder, with more than {rc.max_changes} files. "
+                                         f"I don't move or delete that in one go, so nothing changed.")
+        s.tier = ASK_FIRST
+        if s.op == "trash":
+            s.card = f"Move the whole {name} folder ({files}) to Oculiz's trash?"
+        elif s.op == "move":
+            s.card = f"Move the whole {name} folder ({files}) to {os.path.basename(str(s.args.get('dst', '')).rstrip(os.sep))}?"
+        else:
+            s.card = f"Rename the whole {name} folder ({files}) to {s.args.get('new_name', '')}?"
 
 
 def _step(o: Outcome, op: str, tier: int = READ, **args) -> None:
@@ -351,7 +415,14 @@ def _x_setting(c, rc, o):
     if dropped:  # P6: Do Not Disturb, the firewall, users: said, never asked about or run
         o.code, o.error = "refused", dropped
         return
-    _step(o, "setting", CHANGE, name=c.args["name"], value=c.args.get("value", ""))
+    value = c.args.get("value", "")
+    if c.args["name"] == "dark_mode" and value == "toggle":  # F95: flip what it is now (a read; nothing changes yet)
+        try:
+            now = recipes.normalise("dark_mode", recipes.runner().read("dark_mode"))
+        except Exception:  # noqa: BLE001
+            raise FilesError("failed", "I couldn't read whether dark mode is on, so nothing changed.") from None
+        value = "off" if now == "on" else "on"
+    _step(o, "setting", CHANGE, name=c.args["name"], value=value)
 
 
 def _x_recipe(tier: int):

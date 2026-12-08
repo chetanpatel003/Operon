@@ -147,7 +147,7 @@ def test_a_files_request_never_makes_its_changes_user_asked(home, monkeypatch, s
     seen = []
     real = files_loop.apply
 
-    async def spy(turn, host, actions, plan=None):
+    async def spy(turn, host, actions, plan=None, **_kw):
         seen.extend(a.user_asked for a in actions)
         return await real(turn, host, actions, plan)
     monkeypatch.setattr(files_loop, "apply", spy)
