@@ -18,3 +18,15 @@ Not fixed, for you to decide:
 - F210: a real profile has several legacy junctions that refuse listing, so scanning the home folder will say
   "Couldn't read N folders" every time.
 - F211: finding duplicates and searching inside files read cloud-only files, which downloads them.
+- F214: the disk analysis is far too slow on a real Windows profile; this branch doesn't solve it. Run directly on
+  an idle PC (AppData skipped, 10 folders couldn't be read with this branch):
+
+| Code | 20 s limit | 120 s |
+|---|---|---|
+| main (8e61c2f) | 1 of 25 folders, cut short | 8 of 25 |
+| with pull requests #13, #14, #15 | 1 of 25 folders, cut short | 8 of 25, about 20% sooner |
+
+Profiling one folder (`.cache`, 22,525 files, 43 s): `GetCompressedFileSizeW` per file 14 s, `lstat` per file
+10 s, resolving paths for the never-touch check 3.6 s, and most of the rest matching its patterns.
+Ideas: take the size from the directory entry and call `GetCompressedFileSizeW` only for compressed or sparse
+files; `lstat` only large files for hard links; resolve only links in the never-touch check.
