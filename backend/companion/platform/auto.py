@@ -12,7 +12,8 @@ _GONE = "That automation isn't there any more."
 def create(spec: dict, home: str) -> dict:
     from ..terminal import files_auto
 
-    return {"op": "none", "title": files_auto.create(spec, home)["title"]}
+    made = files_auto.create(spec, home)
+    return {"op": "none", "title": made["title"], "id": made["id"]}
 
 
 def listing() -> dict:

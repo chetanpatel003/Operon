@@ -261,6 +261,10 @@ def find(words: str, text: str = "") -> tuple[dict | None, str]:
     have = entries()
     if not have:
         return None, "You don't have any automations."
+    exact = next((a for a in have if a["id"] == words), None)  # F97: code names it by its id
+    if exact is not None:
+        _last = exact["id"]
+        return exact, ""
     want = [w for w in re.findall(r"[a-z]+", f"{words} {text}".lower())
             if w not in ("my", "the", "one", "it", "that", "this", "automation", "pause", "delete", "resume", "remove",
                          "stop", "start", "run", "change", "review", "to", "at", "a", "pm", "am", "please")]

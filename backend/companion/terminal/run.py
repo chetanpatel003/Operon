@@ -435,7 +435,8 @@ def _x_power(action: str):
     def f(c, rc, o):
         # The words, not the model, say when: a delayed action is never turned into an immediate one.
         if _DELAY.search(rc.said):
-            o.code, o.error = "refused", "I can't schedule that yet: ask me when you want it done."
+            what = {"shut_down": "a shutdown", "restart": "a restart", "sleep": "sleep", "sign_out": "a sign-out"}
+            o.code, o.error = "refused", f"I can't schedule {what[action]} yet."
             return
         _step(o, "power", ASK_FIRST, action=action)
     return f
@@ -576,7 +577,9 @@ def _x_suspicious(c, rc, o):
 
 
 def _x_default_browser(c, rc, o):
-    _step(o, "default_browser", ASK_FIRST, app=c.args["app"])
+    a = {"app": c.args["app"]}
+    _shown_name(a, rc)
+    _step(o, "default_browser", ASK_FIRST, **a)
 
 
 def _x_empty_oculiz_trash(c, rc, o):
@@ -627,11 +630,20 @@ def _x_duplicates(c, rc, o):
 
 
 # -- P3: apps; P4: storage -----------------------------------------------------------------------------------------
+def _shown_name(a: dict, rc) -> None:
+    """F100: cards and lines say the app's real name; what the step acts on is unchanged."""
+    from ..platform import apps
+
+    if isinstance(a.get("app"), str) and a["app"]:
+        a["shown"] = apps.display_name(a["app"], rc.os_name)
+
+
 def _x_app(op: str, tier: int):
     def f(c, rc, o):
         a = {k: v for k, v in c.args.items() if not isinstance(v, T.Word)}
         if isinstance(c.args.get("path"), T.Word):
             a["path"] = abs_path(c.args["path"], rc)
+        _shown_name(a, rc)
         _step(o, op, tier, **a)
     return f
 

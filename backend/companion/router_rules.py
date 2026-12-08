@@ -16,6 +16,7 @@ from typing import Callable
 
 from . import intent, sites
 from .terminal import words as files_words
+from .terminal import rules9
 
 # A follow-up this soon after a turn that looked is still about the screen.
 LOOK_FOLLOW_UP_S = 120
@@ -60,6 +61,8 @@ FILES: list[tuple[str, Test]] = [
     # "open this file": Finder's or Explorer's selection when it is in front, else Look (the session checks).
     ("words:this_file", lambda r: _free(r) and files_words.kind(r.text) == "this_file"),
     # "open it again", "rename it to Q3 final": right after a Files task.
+    ("words:automation_follow_up", lambda r: _free(r) and r.files_automation
+     and bool(rules9.automation_follow_up(r.text))),
     ("words:files_follow_up", lambda r: _free(r) and files_words.kind(r.text, r.files_recent) == "follow_up"),
     # Any other request to do something on the computer: open, find, move, zip, install, free up space …
     ("words:files_do", lambda r: _free(r) and files_words.kind(r.text) == "do"),

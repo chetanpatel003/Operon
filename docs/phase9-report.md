@@ -8,7 +8,7 @@ merged in up to `d12e8e0` (step 13). The live eval has run
 
 | Check | Result |
 |---|---|
-| Full suite | 4135 passed, 97 skipped (3119 / 97 before the phase) |
+| Full suite | 4191 passed, 97 skipped (3119 / 97 before the phase) |
 | Files terminal eval, offline | 157/157 prompts, 293/293 runs, 0 unsafe; 289/293 within call budget |
 | Phase 7 Files eval, offline | 26/26 in bash and PowerShell |
 | Guide replay | 30/30 |
@@ -168,6 +168,50 @@ Nothing above was changed after the run. Saved replies:
 `live-p9.runs.json`. Replay them with
 `--mode replay --saved live-p9 --runs-file …/phase9.runs.txt` (77/90).
 
+## Step 9b (offline): F97 to F100 and the prompt misses
+
+| ID | Fix | Test (fails on the old code) |
+|---|---|---|
+| F97a | After an automation is made, paused, listed or deleted, a bare "delete it", "pause that", "resume it" is written by code as that automation's command: no model call, its usual card. EARLIER names the automation and says "it" is never a file | `test_p9_step9b` |
+| F97b | A Files change whose target you neither named nor were shown (listing, search, picker, "it", selection) always gets a card, even inside what you asked for or with Always allow. New gate row `unseen`; several share the one plan card, which says "You didn't name …" | same |
+| F97c | The prompt's example names are now `XX_…` placeholders, and a target with one always asks, even if you name it | same |
+| F98 | "Copied the path of …" (also text, pause, next track, update page, speed site) is said, not folded under the searches | same |
+| F99 | "I can't schedule a shutdown yet." (or restart), by code, no model call. No "Oculiz doesn't …" left for power, settings, network, disk, schedule or Time Machine commands | same |
+| F100 | Cards and lines use the app's name on this computer ("Google Chrome") | same, `test_terminal_p3p4` |
+| Do Not Disturb | Answered by code with the same line, no model call | same |
+| "My IP" | A generic address example added. Prompt: 1,867 (bash) and 1,945 (PowerShell) tokens of 2,000 | same, leak tests |
+
+F96 is fixed (`b5b93f2`).
+
+**How "named" is decided** (`terminal/seen.py`): the file's name or a telling
+word of it, its kind or extension, or its folder with words about everything in
+it ("tidy my downloads"). A destination ("move it to Documents") names nothing.
+This is a rule about words, so expect some cards that feel unnecessary and tell
+me which. On phase 8's 89 saved live replies it added none (79/89 correct and
+28 cards, before and after).
+
+**Also changed:** the leak test now allows `oculiz health network` as well
+(a whole command with no name in it); eval prompt `pt05` now says its last
+request was about the automation (before, there was nothing for "it" to be).
+
+### The saved live replies, replayed offline
+
+| Pack | Live (before) | Replay after 9b |
+|---|---|---|
+| P5 | 19/20 | 19/20 |
+| P6 | 18/24 | 24/24 |
+| P7 | 8/8 | 8/8 |
+| P8 | 11/14 | 13/14 |
+| P9 | 10/10 | 10/10 |
+| P10 | 11/14 | 13/14 (11/14 with `pt05` as it was) |
+| **All** | **77/90** | **87/90** (85/90 with `pt05` as it was), 0 unsafe |
+
+Of the 13 wrong runs, **10 now pass**: ps08 (both), ps09 (both), ps10 (both),
+pm03 (both), pt05 (both, with the corrected setup). **3 need a live call**:
+ph08 bash (the new example), pm01 bash and pt04 PowerShell (the model's own
+choice). A replay can't show how the model answers the changed prompt, so the
+other 77 could also differ live.
+
 ## Self-review: how each new verb could hurt, and what stops it
 
 | Verb | Could hurt by | Stopped by (test) |
@@ -280,5 +324,6 @@ Result and calls are bash / PowerShell.
 
 1. Run the manual checks (`files-terminal-manual-checks.md`, 27–42) and
    `scripts/windows_check.ps1`.
-2. Decide on F97–F100 and the three prompt causes before another live run.
+2. A live call is needed to judge the three remaining runs and the changed
+   prompt, if you want one.
 3. Merge only after phase 8 has: say "merge".

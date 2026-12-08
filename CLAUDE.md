@@ -275,7 +275,9 @@ a download or a send but not open_url, copy, click, set_value or handoff,
 this comes before the scope: such a change asks even inside it, on one card
 per source written by code, "note.txt lists these, not you."; only a card
 or Guide click, a taught skill step or a shortcut from the user's own words
-is user_asked, `tests/test_f85_traced.py`); a file that isn't the kind the words named ("trash the
+is user_asked, `tests/test_f85_traced.py`); a Files change whose target the user neither named nor was shown
+(F97, `terminal/seen.py`), or an XX_ name from the prompt's examples, asks even inside the scope or with a grant;
+a file that isn't the kind the words named ("trash the
 installers": a .pdf) asks, even with a grant, on one card listing only
 those files with "not an installer" beside each (F68, `scope.file_kind`;
 a request naming no kind is unchanged); a grant ("Always allow", phase 7.2: `grants.py`, from a card's

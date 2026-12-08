@@ -110,6 +110,12 @@ def find_app(name: str, os_name: str | None = None) -> str | None:
     return apps[starts[0]] if len(starts) == 1 else None
 
 
+def display_name(name: str, os_name: str | None = None) -> str:
+    """The app's own name on this computer ("chrome" -> "Google Chrome"), or the word given when there's none."""
+    path = find_app(name, os_name)
+    return re.split(r"[\\/]", path)[-1].rsplit(".", 1)[0] if path else name  # either system's path
+
+
 # -- open, quit -------------------------------------------------------------------------------------------------------
 def launch(app: str, os_name: str | None = None) -> dict:
     path = find_app(app, os_name)

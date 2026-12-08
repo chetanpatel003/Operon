@@ -14,7 +14,8 @@ _P6 = re.compile(
     r"\bbrightness\b.{0,25}(?:\b(?:up|down|badhao|badha|kam)\b|\d)|"
     r"\b(?:turn|switch)\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:bluetooth|wi-?fi|night\s*(?:shift|light)|do\s+not\s+disturb|"
     r"dnd|firewall)\b|"
-    r"\b(?:turn|switch)\s+(?:the\s+|my\s+)?(?:bluetooth|wi-?fi|night\s*(?:shift|light))\s+(?:on|off)\b|"
+    r"\b(?:turn|switch)\s+(?:the\s+|my\s+)?(?:bluetooth|wi-?fi|night\s*(?:shift|light)|do\s+not\s+disturb|dnd)"
+    r"\s+(?:on|off)\b|\b(?:do\s+not\s+disturb|dnd)\s+(?:chalu|band|on|off)\s+kar|"
     # "wifi band karo", "bluetooth off" said as an order; "is my wifi on" is a question
     r"\b(?:bluetooth|wi-?fi|night\s*(?:shift|light))\s+(?:ko\s+)?(?:band|bandh|chalu|on|off)\s+(?:kar|ho\s+ja)|"
     r"^\W*(?:please\s+)?(?:bluetooth|wi-?fi|night\s*(?:shift|light))\s+(?:band|bandh|chalu|on|off)\W*$|"
@@ -95,6 +96,46 @@ _SETTINGS = {
     "keep_awake": r"\bawake\b|\blet\b.{0,30}\bsleep\b",
     "lock_screen": r"\block\b",
 }
+
+
+_IT = r"(?:it|that|them|those|(?:that|this|the)\s+(?:one|automation)s?)(?:\s+please)?\W*$"
+_LEAD_IN = r"^\W*(?:(?:ok(?:ay)?|now|and|then|also|please|no|actually)\W+)*"
+_FOLLOW = {
+    "delete": re.compile(_LEAD_IN + r"(?:delete|remove|trash|cancel|get\s+rid\s+of|scrap)\s+" + _IT, _I),
+    "pause": re.compile(_LEAD_IN + r"(?:pause|disable|turn\s+off|switch\s+off|hold)\s+" + _IT, _I),
+    "resume": re.compile(_LEAD_IN + r"(?:resume|enable|unpause|turn\s+on|switch\s+on|restart)\s+" + _IT, _I),
+    "list": re.compile(_LEAD_IN + r"(?:show|list)\s+(?:me\s+)?" + _IT, _I),
+}
+
+
+def automation_follow_up(text: str) -> str:
+    """F97: what a bare "delete it", "pause that" asks, when "it" is an automation. "" when it asks nothing."""
+    return next((how for how, rx in _FOLLOW.items() if rx.search(text or "")), "")
+
+
+_DND = re.compile(r"\b(?:do\s+not\s+disturb|dnd)\b", _I)
+_DND_CHANGE = re.compile(r"\b(?:turn|switch|enable|disable|set|put|on|off|chalu|band|kar)\b", _I)
+_HOW_TO = re.compile(r"\bhow\s+(?:do|can|could|would|should|to)\b|\bwalk\s+me\b|\bteach\s+me\b", _I)
+_POWER_WORDS = {"shutdown": re.compile(r"\b(?:shut\s*down|power\s*off|turn\s+off\s+(?:my|the)\s+"
+                                       r"(?:computer|mac|pc|laptop)|(?:laptop|computer)\s+band)\b", _I),
+                "restart": re.compile(r"\b(?:restart|reboot)\b", _I)}
+
+
+def code_answer(text: str) -> str:
+    """What Oculiz says itself, with no model call: Do Not Disturb, and a shutdown or restart for later."""
+    from ..platform import recipes
+    from .run import _DELAY
+
+    t = text or ""
+    if _HOW_TO.search(t):
+        return ""
+    if _DND.search(t) and _DND_CHANGE.search(t):
+        return recipes.DROPPED["do_not_disturb"]
+    if _P6.search(t) and _DELAY.search(t):
+        for what, rx in _POWER_WORDS.items():
+            if rx.search(t):
+                return f"I can't schedule a {what} yet."
+    return ""
 
 
 def about_automation(text: str) -> bool:

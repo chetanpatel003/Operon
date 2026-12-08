@@ -173,7 +173,7 @@ def test_startup_never_reaches_system_launch_agents():
 
 def test_default_app_and_undo(home, monkeypatch, said, installed):
     t, *_ = go("make Chrome open my PDFs", home, ["```bash\noculiz default-app pdf Chrome\n```\ndone"], monkeypatch)
-    assert card_text(t) == ["Open .pdf files with Chrome from now on?"]
+    assert card_text(t) == ["Open .pdf files with Google Chrome from now on?"]  # F100: the app's real name
     assert said == ["Files ending .pdf now open with Google Chrome."]
     assert OPENED == [["ls_set", "public.test.pdf", "com.test.app"]]
     u = session.STATE.tasks.pop_undo()
