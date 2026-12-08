@@ -6,6 +6,7 @@ import datetime as dt
 import os
 from pathlib import Path
 
+import sys
 import pytest
 
 import files_terminal_harness as H
@@ -275,7 +276,12 @@ def test_a_link_out_of_the_folder_is_not_followed(home, tmp_path):
     grants.add_files(str(h / "Downloads"))
     outside = tmp_path / "outside"
     outside.mkdir()
-    (h / "Downloads" / "Images").symlink_to(outside, target_is_directory=True)
+    if sys.platform == "win32":  # a symlink needs a right most accounts don't have; a junction is the same risk
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(h / "Downloads" / "Images"))
+    else:
+        (h / "Downloads" / "Images").symlink_to(outside, target_is_directory=True)
     make(h, "every friday tidy my downloads")
     put(h / "Downloads", "a.jpg")
     files_auto.tick(FRIDAY)

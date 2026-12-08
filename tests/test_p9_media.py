@@ -48,6 +48,7 @@ def test_parser_and_tiers(dialect, line, verb, tier):
 def test_every_other_form_is_not_run(line):
     assert all(c.status != "ok" for c in commands(line, "bash")), line
 
+from files_terminal_harness import FAKE_DRIVE  # a letter this computer doesn't have
 
 @pytest.fixture
 def desk(monkeypatch, computer):
@@ -63,7 +64,7 @@ def desk(monkeypatch, computer):
         mp.setattr(media, "_front_window_id", lambda: 77)
         mp.setattr(media, "_win_capture", lambda path, window: open(path, "wb").write(b"png"))
         mp.setattr(media, "_win_printer", lambda: "HP LaserJet")
-        mp.setattr(media, "_win_drives", lambda: {"Backup Disk": "E:\\"})
+        mp.setattr(media, "_win_drives", lambda: {"Backup Disk": FAKE_DRIVE})
         mp.setattr(media, "_win_eject", lambda mount: told.append(("eject", mount)))
         real_holders = media._holders
         mp.setattr(media, "_holders", lambda mount, os_name: [] if os_name == "win" else real_holders(mount, os_name))
@@ -159,7 +160,7 @@ def test_a_never_touch_file_is_never_copied(monkeypatch, desk):
 def test_eject_the_one_backup_drive(monkeypatch, desk, dialect):
     r = turn(monkeypatch, desk, "eject my backup drive", "oculiz eject backup", dialect)
     assert not confirms(r) and "Ejected Backup Disk. You can unplug it." in r.said, r.said
-    assert ("eject", "/Volumes/Backup Disk" if dialect == "bash" else "E:\\") in desk[1]
+    assert ("eject", "/Volumes/Backup Disk" if dialect == "bash" else FAKE_DRIVE) in desk[1]
 
 
 def test_eject_refuses_when_a_file_is_open_and_names_the_app(monkeypatch, desk, computer):

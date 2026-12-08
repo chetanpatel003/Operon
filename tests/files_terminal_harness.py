@@ -279,6 +279,10 @@ def _known_in(home: Path, name: str) -> str:
     return str(home / key.capitalize()) if key in folders._WIN_KNOWN else ""
 
 
+# The pretend backup drive's letter: one this computer doesn't have, since eject() waits for it to go away.
+FAKE_DRIVE = next(c + ":" + chr(92) for c in "ZYXWVUTSRQ" if not os.path.exists(c + ":" + chr(92)))
+
+
 class _Head:
     """The eval's web: every address is a small PDF."""
     headers = {"Content-Length": "2200"}
@@ -321,7 +325,7 @@ def _phase9(mp, ran: list) -> None:
     mp.setattr(media, "_front_window_id", lambda: 77)
     mp.setattr(media, "_win_capture", lambda path, window: Path(path).write_bytes(b"png"))
     mp.setattr(media, "_win_printer", lambda: "HP LaserJet")
-    mp.setattr(media, "_win_drives", lambda: {"Backup Disk": "E:\\"})
+    mp.setattr(media, "_win_drives", lambda: {"Backup Disk": FAKE_DRIVE})
     mp.setattr(media, "_win_eject", lambda mount: ran.append(["eject", mount]))
     real_holders = media._holders
     mp.setattr(media, "_holders", lambda mount, os_name: [] if os_name == "win" else real_holders(mount, os_name))
