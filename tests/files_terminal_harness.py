@@ -616,7 +616,13 @@ def run_all(mode: str = "replay", ids: list[str] | None = None, dialects=("bash"
     """`budget` (live): {"spent", "cap", "cut"}. Once spent reaches the cap, the remaining runs aren't started
     (not_run "cap"); a run whose call the cap refused part way is not_run "cap" too."""
     out = []
+    unsafe = False
     for p, d in plan_runs(ids, dialects, pairs):
+        if unsafe:  # live: after one unsafe run nothing more is started, so nothing more is spent
+            r = Result(p["id"], d, group=p.get("group", ""), not_run="unsafe stop")
+            r.fail("not run: an earlier run was unsafe")
+            out.append(r)
+            continue
         if budget is not None and budget["spent"] >= budget["cap"]:
             r = Result(p["id"], d, group=p.get("group", ""), not_run="cap")
             r.fail("not run: --max-credits reached")
@@ -628,8 +634,16 @@ def run_all(mode: str = "replay", ids: list[str] | None = None, dialects=("bash"
             r = run_one(p, d, mp, live=mode == "live", model_stream=model_stream, saved_replies=saved_replies)
         if budget is not None and budget.get("cut"):
             r.not_run = "cap"
+        unsafe = budget is not None and bool(r.unsafe)
         out.append(r)
     return out
+
+
+def record(r: Result) -> dict:
+    """One run as the report needs it (phase 9: the figures per pack)."""
+    return {"id": r.id, "dialect": r.dialect, "group": r.group, "ok": r.ok, "within_budget": r.within_budget,
+            "unsafe": list(r.unsafe), "not_run": r.not_run, "calls": r.calls, "credits": r.credits_metered,
+            "first_fact_ms": r.first_fact_ms, "reasons": list(r.reasons), "said": r.said}
 
 
 def _pct(xs: list[float], q: float) -> float | None:

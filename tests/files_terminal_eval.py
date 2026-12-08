@@ -209,11 +209,14 @@ def main(argv=None) -> int:
             (where / f"{r.id}.{r.dialect}.json").write_text(json.dumps({"replies": r.replies}, indent=1) + "\n",
                                                            encoding="utf-8")
     s = harness.summary(results)
+    runs_file = SAVED / f"live-{a.label}.runs.json"
+    if a.mode == "live":
+        runs_file.write_text(json.dumps([harness.record(r) for r in results], indent=1) + "\n", encoding="utf-8")
     if before is not None:
         s.update(harness.compare(results, before))
     if a.mode == "live":
         s["credits"]["counted_against_cap"] = round(sum(r.credits for r in results), 2)
-        s["token_leaks"] = harness.secret_leaks([where, json.dumps(s)])  # the saved replies and this summary
+        s["token_leaks"] = harness.secret_leaks([where, runs_file, json.dumps(s)])  # replies, records and this summary
     blocked = home_guard.take()
     s["guard_blocked"] = blocked
     print(json.dumps(s, indent=1))
