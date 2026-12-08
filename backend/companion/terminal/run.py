@@ -321,6 +321,8 @@ def _x_size(c, rc, o):
         skip = walk.size_skip(rc.home, rc.os_name)
         left = set()
         for p in matches(w, rc, read=True):
+            if links.is_junction(p) and not walk.refused(p):
+                continue  # a second way into a folder, which is counted where it really is
             label = skip(p, rc.pm.basename(p)) if _is_folder(p, rc) else ""
             if label:
                 left.add(label)
