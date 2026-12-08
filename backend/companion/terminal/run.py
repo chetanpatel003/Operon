@@ -543,7 +543,7 @@ def _x_automation_review(c, rc, o):
         o.code, o.error = "nothing", f"{a['title']} has nothing waiting."
         return
     for src, dst in moves:
-        _step(o, "move", CHANGE, src=src, dst=dst)
+        _step(o, "move", CHANGE, src=src, dst=dst, automation=a["id"], mark=files_auto._mark(src))
 
 
 def _x_backup(c, rc, o):

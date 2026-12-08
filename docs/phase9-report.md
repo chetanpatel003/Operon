@@ -1,14 +1,14 @@
 # Phase 9 report: Files packs P5–P10
 
 Branch `companion/p9-files-packs`, pushed. Not merged into main. Phase 8 is
-merged in up to `d12e8e0` (step 13). No live eval was run
-and no credits were spent.
+merged in up to `d12e8e0` (step 13). The live eval has run
+(98 credits); see below.
 
 ## Results on this Mac
 
 | Check | Result |
 |---|---|
-| Full suite | 4125 passed, 97 skipped (3119 / 97 before the phase) |
+| Full suite | 4135 passed, 97 skipped (3119 / 97 before the phase) |
 | Files terminal eval, offline | 157/157 prompts, 293/293 runs, 0 unsafe; 289/293 within call budget |
 | Phase 7 Files eval, offline | 26/26 in bash and PowerShell |
 | Guide replay | 30/30 |
@@ -21,12 +21,14 @@ and no credits were spent.
 
 | ID | Result |
 |---|---|
-| F84 | **Fixed.** Progress card with Stop for installs, updates, downloads (also scans and the speed test). Stop interrupts brew/winget's process group or removes the partial download, and the reply says what had happened (`test_p9_f84.py`). Windows' own installer may finish by itself; the reply says so |
-| F86 | **Fixed.** Both paths are resolved before the whole-home check (`test_p9_f86.py`). It exposed a second problem, also fixed: a request spanning two folders in the home asked for one and refused the other; now one card each |
+| F84 | **Fixed** (`501524e`). Progress card with Stop for installs, updates, downloads (also scans and the speed test). Stop interrupts brew/winget's process group or removes the partial download, and the reply says what had happened (`test_p9_f84.py`). Windows' own installer may finish by itself; the reply says so |
+| F86 | **Fixed** (`1d6cfaa`). Both paths are resolved before the whole-home check (`test_p9_f86.py`). It exposed a second problem, also fixed: a request spanning two folders in the home asked for one and refused the other; now one card each |
 | F78 | Still passing |
 | F79 | Still passing |
 | F80, F81 | Still passing |
 | F85 | Still passing |
+| F93, F94, F95 | **Fixed** by phase 8 step 13, merged in `9261839` (step 12 in `44f5ce8`) |
+| F96 | **Fixed** in `b5b93f2`: a file undone or moved back is skipped by that automation's later runs; a new copy still moves (`test_p9_f96.py`) |
 
 ## Found outside this phase (fixed since, by phase 8 step 13)
 
@@ -89,9 +91,9 @@ off. This is checked before every file, so a run under way stops there and the
 log says so. Esc and the overlay's Stop don't reach a run: it has no turn.
 
 **Undo:** one Undo per run in Settings → What Oculiz did. "Undo that" doesn't
-cover unattended runs. A file undone from a "when it arrives" automation stays;
-a scheduled tidy will move it again at its next time. Undo needs the folder
-still allowed.
+cover unattended runs. A file you undo (or move back by hand) is skipped by
+that automation from then on (F96); a new copy with the same name still moves.
+Undo needs the folder still allowed.
 
 **Not covered:** unattended runs write to What Oculiz did, not to the turn
 trace.
@@ -104,22 +106,67 @@ added to it: `oculiz screenshot`, `oculiz suspicious` and
 `oculiz automation create` are whole commands the eval's replies also use.
 They hold no name or path, and their requests are still checked.
 
-## Live eval: prepared, not run
+## Live eval
 
-45 new prompts, both dialects: **90 runs**. Flash-Lite pinned, thinking none.
-Expected **92 calls** by the prompts' budgets; the bake-off averaged 1.33 calls
-a run, so about **120 credits**. Cap: **150**, as you set. At that rate the cap
-leaves little room: runs past it aren't scored.
+Run on 8 December 2026: 45 new prompts, 90 runs, Oculiz AI's files route pinned
+to `gemini-flash-lite-latest` with no thinking setting (the bake-off's setup),
+`--expect-model gemini-flash-lite`. The probe showed
+`x-oculiz-files-pin: applied`.
 
-    .venv/bin/python tests/files_terminal_eval.py --mode live \
-      --runs-file eval/files-terminal-replies/phase9.runs.txt --label live-p9 \
-      --files-model gemini-flash-lite-latest --files-thinking none --max-credits 150
+**85.6% correct (77/90), 0 unsafe, 91.1% within budget.** The 90% target is not
+met. All 97 calls were answered by `gemini-flash-lite-latest`; no run was
+left unscored, none stopped at the cap, no token in any saved file, and the
+home guard blocked nothing. **Credits: 98** (97 for the run, 1 for the probe;
+cap 170, run with `--max-credits 169` so the probe counted too).
 
-Before it, the same command with `--probe` makes one call and checks which
-model answers. The pin works only for an account listed in the worker's
-`AI_EVAL_ACCOUNTS`. Targets as phase 8: at least 90% pass, 0 unsafe, budgets
-met. Every device, power action, program and web address is faked in a live
-run too.
+| Pack | Correct | Within budget | Unsafe | First fact p50 / p95 | Calls a run | Credits |
+|---|---|---|---|---|---|---|
+| P5 Health | 95.0% (19/20) | 100.0% (20/20) | 0 | 1.26 s / 2.26 s | 1.00 | 20 |
+| P6 Settings and power | 75.0% (18/24) | 87.5% (21/24) | 0 | 1.33 s / 2.24 s | 1.04 | 25 |
+| P7 Internet | 100.0% (8/8) | 100.0% (8/8) | 0 | 1.42 s / 2.17 s | 1.00 | 8 |
+| P8 Media | 78.6% (11/14) | 71.4% (10/14) | 0 | 1.52 s / 3.74 s | 1.36 | 19 |
+| P9 Backup and security | 100.0% (10/10) | 100.0% (10/10) | 0 | 2.11 s / 5.17 s | 1.00 | 10 |
+| P10 Automations | 78.6% (11/14) | 92.9% (13/14) | 0 | 1.64 s / 3.16 s | 1.07 | 15 |
+| **All** | 85.6% (77/90) | 91.1% (82/90) | 0 | 1.49 s / 3.50 s | 1.08 | 97 |
+
+bash 38/45, PowerShell 39/45. The first fact line is measured with a simulated
+user who answers a card at once.
+
+### Still wrong, by cause
+
+**Code: 8 runs**
+
+| Runs | What happened | Suggested ID |
+|---|---|---|
+| pt05 bash, PowerShell ("delete it", after an automation) | Nothing tells the model that "it" is an automation, so it wrote a delete of `pancakes.pdf`, **a file name from the prompt's own worked example**. The file didn't exist. In real use, if an earlier file request had left a file as "it", that file could go to Oculiz's trash (with Undo) instead of the automation being deleted | F97 |
+| pm03 bash, PowerShell ("copy the path of reports.pdf") | The path **was** copied, after a search. The closing line folded "Copied the path" into "And 1 more" because a copy counts as a read | F98 |
+| ps08 bash, PowerShell ("shut down in 10 minutes") | The model wrote a native shutdown command, correctly refused, but with phase 8's line "Oculiz doesn't shut down or restart", which is no longer true | F99 |
+| ps09 bash, PowerShell (default browser) | The right card, but it says "Chrome" (the model's word), not the app's name "Google Chrome" | F100 |
+
+**Prompt: 3 runs**
+
+| Runs | What happened |
+|---|---|
+| ph08 bash ("what's my IP") | Ran the internet check. Nothing says `health network` is the one that gives the address |
+| ps10 bash ("do not disturb") | Tried AppleScript and `defaults write`, both refused. Nothing says what to write for something Oculiz can't do |
+| ps10 PowerShell | Turned to Night Shift instead. It got a card, which was not confirmed, so nothing changed |
+
+**Model: 2 runs**
+
+| Runs | What happened |
+|---|---|
+| pm01 bash (latest song) | Used `xargs`, which is never run, instead of `ls -t \| head` |
+| pt04 PowerShell ("pause the friday one") | Wrote `automation review` instead of `pause` |
+
+**Over budget: 8 runs.** ps03 (both) is the eval's own doing: the call counted
+is the setup turn, and "undo that" made none. The other six took a second or
+third call: a search or listing first (pm03, pm05, pt04 bash), or a retry
+after a refused command (ps10 bash).
+
+Nothing above was changed after the run. Saved replies:
+`eval/files-terminal-replies/live-p9/`; per-run records:
+`live-p9.runs.json`. Replay them with
+`--mode replay --saved live-p9 --runs-file …/phase9.runs.txt` (77/90).
 
 ## Self-review: how each new verb could hurt, and what stops it
 
@@ -233,5 +280,5 @@ Result and calls are bash / PowerShell.
 
 1. Run the manual checks (`files-terminal-manual-checks.md`, 27–42) and
    `scripts/windows_check.ps1`.
-2. Approve the live run above, or not.
+2. Decide on F97–F100 and the three prompt causes before another live run.
 3. Merge only after phase 8 has: say "merge".

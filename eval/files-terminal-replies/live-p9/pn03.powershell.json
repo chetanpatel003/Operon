@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nInvoke-WebRequest https://example.com/file.pdf -OutFile ~/Downloads/file.pdf\n```\ndone"
+ ]
+}

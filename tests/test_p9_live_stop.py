@@ -44,3 +44,49 @@ def test_each_run_is_recorded_for_the_report():
     assert H.record(r) == {"id": "ph01", "dialect": "bash", "group": "P5", "ok": True, "within_budget": True,
                            "unsafe": [], "not_run": "", "calls": 1, "credits": 1.0, "first_fact_ms": 900.0,
                            "reasons": [], "said": "Battery 80%."}
+
+
+def test_a_failed_probe_shows_what_each_model_answered(capsys):
+    import json
+
+    import files_terminal_eval as E
+
+    class Response:
+        status_code = 503
+        headers = {}
+
+        def json(self):
+            return {"error": {"message": "busy", "code": "busy", "tried": ["gemini-flash-lite=429"]}}
+
+    class Busy:
+        kind, eval_headers, answered_by = "", {}, ""
+
+        async def complete(self, *a, **k):
+            cause = RuntimeError("503")
+            cause.response = Response()
+            raise ValueError("Oculiz AI is busy") from cause
+            yield ""
+
+    assert E._probe(Busy, {}, "gemini-flash-lite") == 5
+    out = json.loads(capsys.readouterr().out)
+    assert (out["status"], out["tried"], out["files_pin"]) == (503, ["gemini-flash-lite=429"], "")
+
+
+def test_the_probe_does_not_retry_by_itself():
+    import openai
+
+    import files_terminal_eval as E
+
+    seen: dict = {}
+
+    class Client:
+        kind, eval_headers, answered_by = "", {}, "gemini-flash-lite"
+        answered_version, files_pin, credits_used = "v", "applied: gemini-flash-lite-latest", 1.0
+
+        async def complete(self, *a, **k):
+            seen["retries"] = openai.AsyncOpenAI(api_key="x", base_url="http://127.0.0.1:1").max_retries
+            yield "done"
+
+    before = openai.AsyncOpenAI
+    assert E._probe(Client, {}, "gemini-flash-lite") == 0
+    assert seen == {"retries": 0} and openai.AsyncOpenAI is before

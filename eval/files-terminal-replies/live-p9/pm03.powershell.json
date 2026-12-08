@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *reports.pdf* | Select-Object -First 1 | ForEach-Object { oculiz copy path $_.FullName }\ndone\n```",
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads, ~/Pictures -Recurse -Filter *reports.pdf*\n```",
+  "```powershell\noculiz copy path ~/Documents/reports.pdf\ndone\n```"
+ ]
+}

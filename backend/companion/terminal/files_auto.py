@@ -305,6 +305,14 @@ def _marks(a: dict) -> list[str]:
         return []
 
 
+def remember(aid: str, marks: list[str]) -> None:
+    """F96: files this automation has moved. One that comes back as it was (Undo) is not moved again; a new
+    copy under the same name has its own mark."""
+    a = next((x for x in entries() if x["id"] == aid), None)
+    if a is not None and marks:
+        _change(aid, seen=[*a.get("seen", []), *[m for m in marks if m]][-SEEN_MAX:])
+
+
 def plan(a: dict, now: float) -> list[tuple[str, str]]:
     """The moves this automation wants now: (file, destination folder). A file still arriving is left."""
     from ..platform.files import kind_of
@@ -325,7 +333,7 @@ def plan(a: dict, now: float) -> list[tuple[str, str]]:
         except OSError:
             continue
         dest = a["moves"].get(kind_of(e.name))
-        if dest and (a["trigger"] != "arrives" or _mark(e.path) not in a.get("seen", [])):
+        if dest and _mark(e.path) not in a.get("seen", []):  # F96: moved once; taken back means leave it
             out.append((e.path, dest))
     return out
 
@@ -386,8 +394,7 @@ def run(a: dict, now: float | None = None) -> dict:
                 verb="automation", undo=records)
     fields = {"off_logged": False, "last_run": now, "runs": a.get("runs", 0) + (1 if records else 0),
               "pending": len(waiting), "last_status": "failed: a file couldn't be moved" if failed else "ok"}
-    if a["trigger"] == "arrives":
-        fields["seen"] = [*a.get("seen", []), *done][-SEEN_MAX:]  # filed once: an Undo is not filed again
+    fields["seen"] = [*a.get("seen", []), *done][-SEEN_MAX:]
     signature = sorted(os.path.basename(s) for s, _ in waiting)
     if waiting and signature != a.get("told"):
         notify(a, len(waiting))

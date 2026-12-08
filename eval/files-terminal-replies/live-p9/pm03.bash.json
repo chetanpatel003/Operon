@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads -iname 'reports.pdf'\n```",
+  "```bash\noculiz copy path ~/Documents/reports.pdf\n```\ndone"
+ ]
+}
