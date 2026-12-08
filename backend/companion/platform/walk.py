@@ -21,6 +21,7 @@ import time
 from dataclasses import dataclass, field
 
 from .. import folders
+from . import links
 
 BUNDLES = (".app", ".photoslibrary", ".photolibrary", ".musiclibrary", ".tvlibrary", ".imovielibrary", ".fcpbundle",
            ".logicx", ".band", ".bundle", ".framework", ".plugin", ".kext", ".rtfd", ".xcarchive", ".lrlibrary",
@@ -186,8 +187,8 @@ def size(root: str, limits: Limits = NO_LIMITS, skip=None, progress=None, on_dis
                 if label:
                     w.skipped.add(label)
                     continue
-                if folders.never(e.path):
-                    continue
+                if folders.never(e.path) or links.is_junction(e.path):
+                    continue  # a junction is a link, though is_dir() calls it a folder
                 try:
                     if e.stat(follow_symlinks=False).st_dev != dev and os.name != "nt":
                         continue  # another volume mounted inside
@@ -263,8 +264,8 @@ def dirs(root: str, limits: Limits = NO_LIMITS, *, prune=None, max_depth: int | 
             if is_bundle(n):
                 continue
             p = os.path.join(d, n)
-            if folders.never(p):
-                continue
+            if folders.never(p) or links.is_junction(p):
+                continue  # listed as a folder, never gone into
             stack.append((p, depth + 1))
 
 
@@ -281,7 +282,8 @@ def disk_report(home: str, os_name: str = "", limits: Limits = NO_LIMITS, on_lin
     skip = size_skip(home, os_name)
     rows, skipped, unreadable, partial = [], set(), 0, ""
     with os.scandir(home) as it:
-        kids = sorted((e for e in it if e.is_dir(follow_symlinks=False)), key=lambda e: e.name.lower())
+        kids = sorted((e for e in it if e.is_dir(follow_symlinks=False) and not links.is_junction(e.path)),
+                      key=lambda e: e.name.lower())
     todo = []
     for e in kids:
         label = skip(e.path, e.name)

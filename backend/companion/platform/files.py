@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 from .. import folders
+from . import links
 
 LIST_MAX = 500          # entries per list or search call (a summary by kind covers the rest)
 READ_MAX = 4000         # characters of one file's text sent to the model
@@ -215,7 +216,7 @@ def count_files(path: str, task_id: str, cap: int = 10_000) -> int:
     if not os.path.isdir(p) or os.path.islink(p):
         return 1
     n = 0
-    for _dirpath, _dirnames, filenames in os.walk(p, followlinks=False):
+    for _dirpath, _dirnames, filenames in links.walk(p):
         n += len(filenames)
         if n >= cap:
             return cap
@@ -387,7 +388,7 @@ def move(src: str, dst: str, task_id: str) -> dict:
         d = free_name(d)
         _guard(s, task_id)  # once more, right before
         _guard(d.parent, task_id)
-        shutil.move(str(s), str(d)) if not _same_device(s, d.parent) else os.rename(s, d)
+        links.move(s, d) if not _same_device(s, d.parent) else os.rename(s, d)
     except OSError as e:
         raise _os(e, s) from e
     return {"op": "move", "from": str(s), "to": str(d), "made": made, "after": sig(d)}
@@ -436,7 +437,7 @@ def copy(src: str, dst: str, task_id: str) -> dict:
         d = free_name(d)
         _guard(s, task_id)
         if os.path.isdir(s) and not os.path.islink(s):
-            shutil.copytree(s, d, symlinks=True)
+            links.copytree(s, d)
         else:
             shutil.copy2(s, d, follow_symlinks=False)
     except OSError as e:
@@ -480,7 +481,7 @@ def trash(path: str, task_id: str) -> dict:
 
         trash_mod.stamp(trash_root(task_id or "no-task"))  # F81: when this task's trash began (the 30-day card)
         _guard(s, task_id)
-        shutil.move(str(s), str(d))
+        links.move(s, d)
     except OSError as e:
         raise _os(e, s) from e
     return {"op": "trash", "from": str(s), "to": str(d), "after": sig(d)}
@@ -517,7 +518,7 @@ def zip_paths(srcs: list[str], out: str, task_id: str) -> dict:
         if not os.path.lexists(s):
             raise FilesError("missing", "That file isn't there any more.")
         if os.path.isdir(s) and not os.path.islink(s):
-            for dirpath, dirnames, filenames in os.walk(s, followlinks=False):
+            for dirpath, dirnames, filenames in links.walk(s):
                 dirnames[:] = [d for d in dirnames if not folders.never(os.path.join(dirpath, d))]
                 for n in filenames:
                     q = Path(dirpath) / n
@@ -615,10 +616,35 @@ def write_text(path: str, text: str, task_id: str) -> dict:
     return {"op": "write", "path": str(p), "backup": backup, "after": sig(p)}
 
 
+def write_bytes(path: str, data: bytes, task_id: str) -> dict:
+    """write_text for a document or workbook: the old version (if any) is kept first, for undo."""
+    p = _guard(path, task_id)
+    backup = None
+    try:
+        if os.path.lexists(p):
+            if os.path.islink(p) or not os.path.isfile(p):
+                raise FilesError("refused", "That isn't a plain file, so I left it.")
+            if os.path.getsize(p) > BACKUP_MAX:
+                raise FilesError("refused", f"{p.name} is too big for me to change safely.")
+            b = free_name(_in_trash(p, task_id).with_name(p.name + ".before"))
+            b.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, b, follow_symlinks=False)
+            backup = str(b)
+        _guard(p, task_id)
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW | getattr(os, "O_BINARY", 0), 0o644)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+    except OSError as e:
+        if os.name == "nt" and isinstance(e, PermissionError):  # Excel and Word lock the files they have open
+            raise FilesError("failed", f"{p.name} is open in another program. Close it and ask me again.") from e
+        raise _os(e, p) from e
+    return {"op": "write", "path": str(p), "backup": backup, "after": sig(p)}
+
+
 def empty_trash(task_id: str = "") -> dict:
     """Delete what Files put in its trash (one task's, or all): irreversible."""
     root = trash_root(task_id)
-    count = sum(len([f for f in fs if f != ".oculiz-trashed"]) for _, _, fs in os.walk(root)) if root.exists() else 0
+    count = sum(len([f for f in fs if f != ".oculiz-trashed"]) for _, _, fs in links.walk(root)) if root.exists() else 0
     shutil.rmtree(root, ignore_errors=True)
     return {"op": "empty_trash", "count": count}
 
@@ -651,7 +677,7 @@ def _put_back(src: Path, dest: str, task_id: str, made: list[str] | None = None)
         _guard(m, task_id)
         os.mkdir(m)
     _guard(d.parent, task_id)
-    shutil.move(str(src), str(d))
+    links.move(src, d)
     return True
 
 
@@ -730,6 +756,13 @@ def undo(journal: list[dict], task_id: str) -> dict:
                     os.unlink(bk)
                 else:
                     os.unlink(p)  # it was a new file
+            elif op == "live":  # a change made in Excel or Word: taken back there
+                from . import office
+
+                _guard(j["path"], task_id)
+                if not office.undo(j):
+                    skipped += 1
+                    continue
             elif op in ("app_trash", "run_key", "startup_file", "default_app", "cache_trash"):
                 # Phase 8, P3/P4: put back what lives outside the user's folders (its own module checks where)
                 from . import apps, system

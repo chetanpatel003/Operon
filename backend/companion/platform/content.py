@@ -16,6 +16,7 @@ import shutil
 from pathlib import Path
 
 from . import files as F
+from . import links
 from .files import FilesError
 
 TEXT_EDIT_MAX = 2_000_000           # a plain-text file Oculiz edits: at most 2 MB
@@ -42,19 +43,35 @@ def _created(p: Path, made: list | None = None) -> dict:
 # -- reading --------------------------------------------------------------------------------------------------------
 def read_text(path: str, task_id: str, head: int | None = None, tail: int | None = None) -> dict:
     """A file's text for the model, capped (files.READ_MAX); only when the user asked about its contents."""
-    if _ext(path) in OFFICE - {"pdf"}:
+    if _ext(path) in OFFICE - {"pdf", "docx", "xlsx", "pptx"}:
         raise FilesError("not_yet", "I can't read inside that kind of file yet.")
     if _ext(path) == "pdf":
         text = _pdf_text(path, task_id)
+    elif _ext(path) in ("docx", "xlsx", "xlsm", "pptx"):
+        text = _office_text(path, task_id)
     else:
         text = F.read_text(path, task_id, anywhere=True)
+    partial = len(text) >= F.READ_MAX and not head and not tail
     lines = text.splitlines()
     if head:
         lines = lines[:head]
     elif tail:
         lines = lines[-tail:]
     text = "\n".join(lines)[:F.READ_MAX]
-    return {"path": str(F._guard(path, task_id, anywhere=True)), "text": text, "chars": len(text)}
+    return {"path": str(F._guard(path, task_id, anywhere=True)), "text": text, "chars": len(text),
+            "truncated": partial}
+
+
+def _office_text(path: str, task_id: str) -> str:
+    from .. import officefiles
+
+    p = F._guard(path, task_id, anywhere=True)
+    try:
+        return officefiles.office_text(p, F.READ_MAX)
+    except officefiles.OfficeError as e:
+        raise FilesError("failed", str(e)) from e
+    except (OSError, KeyError, ValueError, SyntaxError) as e:  # a damaged or password-protected file
+        raise FilesError("failed", f"I couldn't read {p.name}.") from e
 
 
 def _pdf_text(path: str, task_id: str) -> str:
@@ -83,7 +100,7 @@ def search_text(paths: list[str], needle: str, task_id: str, ignore_case: bool =
     for root in paths:
         base = F._guard(root, task_id, anywhere=True)
         it = [base] if base.is_file() else (
-            (Path(d) / n for d, _ds, ns in os.walk(base) for n in ns) if recursive else base.iterdir())
+            (Path(d) / n for d, _ds, ns in links.walk(base) for n in ns) if recursive else base.iterdir())
         for p in it:
             if looked >= SEARCH_FILES_MAX:
                 break
@@ -282,7 +299,7 @@ def duplicates(path: str, task_id: str) -> dict:
     base = F._guard(path, task_id, anywhere=True)
     by_size: dict[int, list[Path]] = {}
     seen = 0
-    for d, ds, ns in os.walk(base):
+    for d, ds, ns in links.walk(base):
         ds[:] = [x for x in ds if not x.startswith(".") and not F.folders.never(Path(d) / x)]
         for n in ns:
             if seen >= HASH_FILES_MAX:

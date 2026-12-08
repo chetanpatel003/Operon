@@ -72,6 +72,7 @@ class Turn:
     files_texts: dict = field(default_factory=dict)  # phase 7: file text read this task (name -> text)
     files_now: str | None = None     # phase 8: Query/Look's need_files("what"): the turn goes on in Files
     files_selection: list = field(default_factory=list)  # phase 8: Finder/Explorer's selection ("open this file")
+    files_open_doc: str = ""  # the document in the Excel or Word window the user is looking at
     files_rules: Any = None          # phase 8: the rules fast path's answer (terminal/rules.Rules; no model call)
     files_automation: str = ""       # F97: the automation the last request was about
     files_earlier: list = field(default_factory=list)  # T11: what the last Files request opened or changed ("it")
@@ -237,6 +238,18 @@ def _target_control(args: dict, ctl: dict | None, controls: list[dict]) -> dict 
         if best is not None and iou(box, tuple(best["rect"])) >= 0.8:
             ctl = best
     return ctl
+
+
+def _repeats_a_finished_step(g, clicked: dict | None, ctl: dict | None) -> bool:
+    """The plan's last step was clicked and the model points at that same control again: the task is done, and
+    ringing it once more sends the user round in a circle (unless the plan really names it twice)."""
+    if g is None or g.skill or not g.plan or g.current < len(g.plan) or not (clicked or {}).get("on_target"):
+        return False
+    was = g.target_fp or {}
+    name = str((ctl or {}).get("name") or "").strip().lower()
+    if not name or name != str(was.get("name") or "").strip().lower():
+        return False
+    return sum(name in str(step).lower() for step in g.plan) < 2
 
 
 def _target_fingerprint(args: dict, ctl: dict | None, controls: list[dict]) -> dict | None:
@@ -829,6 +842,10 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     turn.speaker = speaker = speech.LineSpeaker(turn.on_voice)
     st.speaker = speaker
     parser = script.ScriptParser(shot.w, shot.h, controls) if shot is not None else script.ScriptParser(1, 1)
+    if shot is not None:
+        from . import ocr
+
+        ocr.for_shot(shot)  # read the screen's text while the model is answering, so a lookup costs no wait
     out = Output(turn, host, guide, parser, prof if prof is profiles.GUIDE_ONE_ACTION else profile)
     await _stream(turn, host, built.system, built.messages, parser, out)
     turn.tinfo["parser"], turn.tinfo["out"] = parser, out
@@ -1052,7 +1069,7 @@ class Output:
         self.marked_lines.add(lid)
         t.tr.line_control(lid, c)
         t.emit({"type": "mark", "kind": "ring", "x": float(x), "y": float(y), "w": float(w), "h": float(h),
-                "label": "", "control": c.get("id"), "snapped": True, "auto": True, "line": lid})
+                "label": "", "control": c.get("id"), "snapped": True, "source": "control", "auto": True, "line": lid})
 
     def new_line(self, say_text: str) -> None:
         t = self.turn
@@ -1143,7 +1160,15 @@ class Output:
             args = await asyncio.to_thread(host.snap, cmd, shot, controls)
             cid = args.get("control")
             ctl = next((x for x in controls if x.get("id") == cid), None) if cid else None
-            tr.step(cmd.cmd, args, "snapped" if args.get("snapped") else "drawn", control=ctl)
+            if cmd.cmd == "target" and _repeats_a_finished_step(st.guide, t.clicked, _target_control(args, ctl, controls)):
+                tr.step(cmd.cmd, args, "ignored:already_done", control=ctl)
+                await self.handle(script.Command("done", {}))
+                return
+            step = tr.step(cmd.cmd, args, "snapped" if args.get("snapped") else "drawn", control=ctl)
+            if args.get("source"):
+                step["source"] = args["source"]  # one of control, choice, text, guess, none
+            if cmd.raw and all(isinstance(v, (int, float)) for v in cmd.raw):
+                step["raw"] = [round(float(v), 1) for v in cmd.raw]  # the model's own numbers: no screen content
             if ctl is not None and self.line_id:
                 tr.line_control(self.line_id, ctl)  # the spoken line this mark belongs to
             if cmd.cmd in ("target",) and tr.rec["path"] == "look":
@@ -1152,7 +1177,17 @@ class Output:
             if cmd.cmd == "target":
                 self.got_target = True
                 t.guiding_after = True
-                ev["screen"] = host.screen_rect(args, shot)
+                if args.get("source") == "choice":
+                    # Several controls could be meant: any of them counts as the step's click, none is clicked for them.
+                    ev["screens"] = [host.screen_rect(c, shot) for c in args["choices"]]
+                elif args.get("source") != "none":
+                    ev["screen"] = host.screen_rect(args, shot)
+                    follow = getattr(host, "anchor", None)
+                    if follow is not None:
+                        anchored = await asyncio.to_thread(follow, ev["screen"], args.get("source"),
+                                                           _target_control(args, ctl, controls), controls)
+                        if anchored:
+                            ev["anchor"] = anchored
                 g = self._guide()
                 g.steps.append(args.get("label") or "click")
                 g.target = ev

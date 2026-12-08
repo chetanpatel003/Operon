@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from .. import settings as app_settings
 from .. import apps
 from ..clients import oculiz_conn
-from . import brain, platform, session, speech, wake
+from . import anchor, brain, platform, session, speech, wake
 from .recorder import shared as shared_recorder
 
 router = APIRouter(prefix="/api/companion")
@@ -212,6 +212,24 @@ def focus() -> dict:
     proc = (w.get("process") or "").lower()
     own = apps.canonical(proc or w.get("app") or "") in apps.OWN or proc == os.path.basename(sys.executable).lower()
     return {"hwnd": w.get("hwnd") or 0, "title": w.get("title") or "", "process": w.get("process") or "", "own": own}
+
+
+class AnchorBody(BaseModel):
+    screen: list[float]
+    name: str = ""
+    kind: str = ""
+    unique: bool = False
+    hwnd: int = 0
+    window: list[float] | None = None
+
+
+@router.post("/anchor")
+def anchor_check(body: AnchorBody) -> dict:
+    """Whether a walkthrough's ring is still on its target, and where the target went (anchor.py)."""
+    try:
+        return anchor.check(body.model_dump())
+    except Exception:  # noqa: BLE001 - can't tell: the overlay leaves the ring alone
+        return {"state": "unknown"}
 
 
 class InputResultBody(BaseModel):

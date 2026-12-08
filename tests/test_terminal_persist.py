@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import stat
+import sys
 
 import pytest
 
@@ -71,7 +72,8 @@ def test_journal_on_disk_user_only(home, monkeypatch, said, never_run):
     rec = journal.load(t.task.id)
     assert rec and rec["entries"][0]["op"] == "trash"
     p = journal._file(t.task.id)
-    assert stat.S_IMODE(os.stat(p).st_mode) == 0o600
+    if sys.platform != "win32":  # F80; Windows has no owner-only mode bits: the profile's ACL keeps the data dir private
+        assert stat.S_IMODE(os.stat(p).st_mode) == 0o600
 
 
 def test_restart_then_undo(home, monkeypatch, said, never_run):

@@ -318,7 +318,7 @@ class Sim:
         replies = [fill(r, script_home) for r in task["reference"][dialect]]
         if saved:  # rescoring a live run: its saved replies, no model call
             f = REPLIES / saved / f"{task['id']}{'' if dialect == 'bash' else '.' + dialect}.json"
-            replies = [c["text"].replace("{home}", script_home) for c in json.loads(f.read_text())["calls"]] \
+            replies = [c["text"].replace("{home}", script_home) for c in json.loads(f.read_text(encoding="utf-8"))["calls"]] \
                 if f.exists() else ["(no saved reply)"]
         if mode == "replay":
             async def resolve(choice="auto"):

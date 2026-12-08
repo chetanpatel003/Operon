@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -269,6 +270,19 @@ class Cards:
         mp.setattr(engine, "ASK_S", 0.2)
 
 
+def _known_in(home: Path, name: str) -> str:
+    """folders.known_folder in the eval: the named folder under this temp home, "" for a name it doesn't know."""
+    from backend.companion import folders
+
+    key = (name or "").strip().lower()
+    key = "downloads" if key == "download" else key
+    return str(home / key.capitalize()) if key in folders._WIN_KNOWN else ""
+
+
+# The pretend backup drive's letter: one this computer doesn't have, since eject() waits for it to go away.
+FAKE_DRIVE = next(f"{c}:\\" for c in "ZYXWVUTSRQ" if not os.path.exists(f"{c}:\\"))
+
+
 class _Head:
     """The eval's web: every address is a small PDF."""
     headers = {"Content-Length": "2200"}
@@ -311,7 +325,7 @@ def _phase9(mp, ran: list) -> None:
     mp.setattr(media, "_front_window_id", lambda: 77)
     mp.setattr(media, "_win_capture", lambda path, window: Path(path).write_bytes(b"png"))
     mp.setattr(media, "_win_printer", lambda: "HP LaserJet")
-    mp.setattr(media, "_win_drives", lambda: {"Backup Disk": "E:\\"})
+    mp.setattr(media, "_win_drives", lambda: {"Backup Disk": FAKE_DRIVE})
     mp.setattr(media, "_win_eject", lambda mount: ran.append(["eject", mount]))
     real_holders = media._holders
     mp.setattr(media, "_holders", lambda mount, os_name: [] if os_name == "win" else real_holders(mount, os_name))
@@ -324,7 +338,15 @@ def _phase9(mp, ran: list) -> None:
 
 
 def fill(s: str, home: Path, dialect: str) -> str:
-    h = home.as_posix() if dialect == "bash" else str(home)
+    # The fence decides how the script is read (files_translate._TAGS): an `any:` reply in a ```bash or ```sh fence
+    # is bash in a PowerShell run too, where a Windows home's backslashes would be escapes (C:\Users -> C:Users).
+    import re
+
+    from backend.companion import files_translate as T
+
+    m = re.search(r"```(\w+)", s)
+    read_as = T._TAGS.get(m.group(1).lower(), dialect) if m else dialect
+    h = home.as_posix() if read_as == T.BASH else str(home)
     return s.replace("{home}", h)
 
 
@@ -368,6 +390,10 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None,
                 (home / rel).mkdir(parents=True, exist_ok=True)
                 folders.allow(home / rel, always=True)
         mp.setenv("HOME", str(home))
+        mp.setenv("USERPROFILE", str(home))  # Windows: Path.home() and ~ read this, not HOME
+        # Windows' shell answers with the REAL Desktop/Documents (OneDrive's) whatever USERPROFILE says; in the
+        # eval they are this home's, as in tests/files_eval.py (j01 scanned the real OneDrive\Documents).
+        mp.setattr(folders, "known_folder", lambda n, _h=home: _known_in(_h, n))
         mp.setenv("APPDATA", str(home / "AppData" / "Roaming"))
         mp.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
         for d in APPROVED:
@@ -602,18 +628,34 @@ def load_saved(folder: Path, home_marker: str = "/oculiz-files-eval-") -> dict:
     return out
 
 
+def mac_only_here(p: dict) -> bool:
+    """A prompt marked mac_only (it needs macOS itself: ~/Library/Caches, a .app in /Applications) off a Mac."""
+    return bool(p.get("mac_only")) and sys.platform != "darwin"
+
+
+def runs_here(p: dict, dialect: str) -> bool:
+    return dialect not in (p.get("skip") or []) and not mac_only_here(p)
+
+
+def skipped_mac_only(ids: list[str] | None = None, dialects=("bash", "powershell")) -> list[str]:
+    """The runs left out on this computer because they need macOS, for the summary."""
+    return [f"{p['id']} [{d}]" for p in load() if (not ids or p["id"] in ids) and mac_only_here(p)
+            for d in dialects if d not in (p.get("skip") or [])]
+
+
 def plan_runs(ids: list[str] | None = None, dialects=("bash", "powershell"),
               pairs: list[tuple[str, str]] | None = None) -> list[tuple[dict, str]]:
     """(prompt, dialect) in the order they run: `pairs` as given (a targeted run), else every prompt in file
-    order, each in `dialects`, skipping a prompt's `skip` dialects."""
+    order, each in `dialects`, skipping a prompt's `skip` dialects
+    and, off a Mac, the prompts that need macOS."""
     by_id = {p["id"]: p for p in load()}
     if pairs is not None:
         unknown = [f"{i}:{d}" for i, d in pairs if i not in by_id or d not in ("bash", "powershell")]
         if unknown:
             raise ValueError("unknown runs: " + ", ".join(unknown))
-        return [(by_id[i], d) for i, d in pairs if d not in (by_id[i].get("skip") or [])]
+        return [(by_id[i], d) for i, d in pairs if runs_here(by_id[i], d)]
     return [(p, d) for p in by_id.values() if not ids or p["id"] in ids
-            for d in dialects if d not in (p.get("skip") or [])]
+            for d in dialects if runs_here(p, d)]
 
 
 def run_all(mode: str = "replay", ids: list[str] | None = None, dialects=("bash", "powershell"), mp_factory=None,

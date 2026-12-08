@@ -138,6 +138,7 @@ OFFICE_EXT = {".docx", ".doc", ".xlsx", ".xls", ".xlsm", ".pptx", ".ppt", ".page
 TEXT_EXT = {".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".yaml", ".yml", ".ini", ".cfg", ".conf", ".toml",
             ".log", ".html", ".htm", ".css", ".js", ".ts", ".py", ".xml", ".sh", ".text", ".rst", ".tex", ".env.example",
             ".srt", ".vtt", ".sql", ""}
+CHART_WORDS = ("scatter", "column", "bar", "line", "pie", "xy", "columns", "bars", "histogram")
 IMAGE_FMT = {"jpg": "JPEG", "jpeg": "JPEG", "png": "PNG", "heic": "HEIC", "webp": "WEBP", "gif": "GIF", "tiff": "TIFF",
              "tif": "TIFF", "bmp": "BMP"}
 
@@ -522,11 +523,14 @@ def _download(url: str, dest: T.Word | None, ctx: Ctx) -> Command:
     name = ""
     if dest is not None:
         d = dest.text
-        full = pm.normpath(d if pm.isabs(d) or re.match(r"^[A-Za-z]:[\\/]", d) else pm.join(downloads, d))
-        same = pm.normcase(full) == pm.normcase(downloads)
-        if not same and pm.normcase(pm.dirname(full)) != pm.normcase(downloads):
+        # Compared as _under compares: a C:\ path is a Windows one whatever the rules are for (F87: the macOS
+        # rules on a Windows host saw C:\home/Downloads and C:/home/Downloads/a.pdf as different folders).
+        full = _norm(d if pm.isabs(d) or re.match(r"^[A-Za-z]:[\\/]", d) else pm.join(downloads, d), ctx)
+        fm = ntpath if ctx.win or re.match(r"^[A-Za-z]:\\", full) else posixpath  # the form _norm gave it
+        same = _same(full, downloads, ctx)
+        if not same and not _same(fm.dirname(full), downloads, ctx):
             raise Never("Downloads go into your Downloads folder only.")
-        name = "" if same else pm.basename(full)
+        name = "" if same else fm.basename(full)
     if not name:
         name = posixpath.basename(urlparse(url).path) or "download"
     return C("download", url=url, name=name, host=urlparse(url).hostname or "", dest=downloads)
@@ -1235,6 +1239,31 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
         if what == "create" and len(rest) in (2, 3):
             return C("text_create", path=rest[1], text=rest[2].text if len(rest) == 3 else "", overwrite=False)
         raise Unsupported("oculiz text replace FILE OLD NEW | append FILE TEXT | create FILE [TEXT]")
+    if sub in ("doc", "docx", "word"):
+        what = rest[0].text.lower() if rest else ""
+        if what in ("create", "new", "append", "add") and len(rest) >= 2:
+            verb = "doc_append" if what in ("append", "add") else "doc_create"
+            return C(verb, path=rest[1], texts=[w.text for w in rest[2:]])
+        raise Unsupported('oculiz doc create|append FILE.docx "a paragraph" ["another" …]')
+    if sub in ("sheet", "chart"):
+        on = ""
+        if len(rest) > 2 and rest[-2].text.lower() == "on":
+            on, rest = rest[-1].text, rest[:-2]
+        what = rest[0].text.lower() if sub == "sheet" and rest else ""
+        if what in ("set", "fill", "bold", "format", "sort"):
+            if len(rest) < 3:
+                raise Unsupported("oculiz sheet set|fill|bold|format|sort FILE CELL|RANGE|COLUMN …")
+            return C("sheet_edit", path=rest[1], what=what, target=rest[2].text,
+                     values=[w.text for w in rest[3:]], sheet=on)
+        words = rest[1:] if what == "chart" else (rest if sub == "chart" else [])
+        if len(words) < 2:
+            raise Unsupported('oculiz sheet chart FILE.csv|xlsx "Y column" vs "X column" [scatter|column|bar|line|pie]')
+        names = [w.text for w in words[1:]]
+        kind = names.pop().lower() if len(names) > 1 and names[-1].lower() in CHART_WORDS else ""
+        names = [n for n in names if n.lower() not in ("vs", "vs.", "v", "versus", "against", "by", "chart")]
+        if not 1 <= len(names) <= 2:
+            raise Unsupported('oculiz sheet chart: quote each column name, like "Entry Price" vs "Qty"')
+        return C("sheet_chart", path=words[0], y=names[0], x=names[1] if len(names) > 1 else "", kind=kind, sheet=on)
     if sub == "startup":
         if rest and rest[0].text.lower() == "list" and len(rest) == 1:
             return C("startup_list")
@@ -1298,6 +1327,23 @@ def system_folder(p: str, ctx: Ctx) -> bool:
     return any(low == s or low.startswith(s + "/") for s in _MAC_SYSTEM)
 
 
+def _join(ctx: Ctx, *parts: str) -> str:
+    """Join with the separator of the system the rules are for (ctx.win), not of the computer running them: the
+    macOS rules on a Windows host made /Users/me\\.Trash, so ~/.Trash and ~/Library/Caches went unrecognised (F87)."""
+    import ntpath
+    import posixpath
+
+    return (ntpath if ctx.win else posixpath).join(*parts)
+
+
+def _same(p: str, q: str, ctx: Ctx) -> bool:
+    """The same folder, compared as _under compares (a C:\\ path is a Windows one whatever the rules are for)."""
+    a, b = _norm(p, ctx), _norm(q, ctx)
+    if ctx.win or re.match(r"^[A-Za-z]:\\", a):
+        return a.lower() == b.lower()
+    return a == b
+
+
 def _under(p: str, folder: str, ctx: Ctx) -> bool:
     a, b = _norm(p, ctx).lower(), _norm(folder, ctx).lower()
     sep = "\\" if ctx.win or re.match(r"^[a-z]:\\", a) else "/"
@@ -1313,7 +1359,7 @@ def refine(cmd: Command, ctx: Ctx) -> Command:
     v = cmd.verb
     if v == "move" and isinstance(cmd.args.get("dst"), T.Word):
         d = _abs(cmd.args["dst"].text, ctx)
-        if d and _under(d, os.path.join(ctx.home, ".Trash"), ctx):  # mv X ~/.Trash: that's a delete
+        if d and _under(d, _join(ctx, ctx.home, ".Trash"), ctx):  # mv X ~/.Trash: that's a delete
             cmd = Command("trash", {"paths": cmd.args.get("srcs", [])})
             v = "trash"
     trashing = v == "trash" or (v == "find" and cmd.args.get("then") == "trash")
@@ -1336,12 +1382,12 @@ def refine(cmd: Command, ctx: Ctx) -> Command:
             return Command("dev_junk", {**cmd.args, "where": _tilde(where, ctx) if a else where})
         if a is None:
             continue
-        caches = [os.path.join(ctx.home, "Library", "Caches"), ctx.env.get("TEMP", ""),
+        caches = [_join(ctx, ctx.home, "Library", "Caches"), ctx.env.get("TEMP", ""),
                   ctx.env.get("LOCALAPPDATA", "") + ("\\Temp" if ctx.win else "")]
         shown = os.path.dirname(_norm(a, ctx)) if w.pattern is not None else _norm(a, ctx)
         if trashing and any(c and _under(a, c, ctx) for c in caches):
             return Command("caches_clear", {**cmd.args, "where": _tilde(shown, ctx)})
-        if trashing and (_under(a, os.path.join(ctx.home, ".Trash"), ctx) or "$recycle.bin" in a.lower()):
+        if trashing and (_under(a, _join(ctx, ctx.home, ".Trash"), ctx) or "$recycle.bin" in a.lower()):
             return Command("empty_system_trash", {})
         if trashing and not ctx.win and _under(a, "/Applications", ctx) and base.endswith(".app"):
             return Command("uninstall_app", {"app": re.split(r"[\\/]", w.text.rstrip("/"))[-1][:-4], "path": w})

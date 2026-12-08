@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from ... import testclock
 from .. import files_translate as T
 from .. import folders as folders_mod
+from ..platform import links
 from ..platform.files import FilesError
 from . import facts9, fmt
 from .command import ASK_FIRST, CHANGE, READ, Command
@@ -137,7 +138,7 @@ def _deep(full: str, rc: RunCtx, *, read: bool) -> list[str]:
                 continue
             try:
                 for e in os.scandir(r):
-                    if fnmatch.fnmatch(e.name.lower(), part.lower()) and not e.is_symlink() \
+                    if fnmatch.fnmatch(e.name.lower(), part.lower()) and not links.is_link(e.path) \
                             and not folders_mod.never(e.path):
                         nxt.append(e.path)
             except OSError:
@@ -189,7 +190,7 @@ KNOWN_FOLDERS = ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Vide
 def _files_in(p: str, limit: int) -> int:
     """The files under folder p (links not followed), counted up to limit + 1."""
     n = 0
-    for _d, _ds, fs in os.walk(p, followlinks=False):
+    for _d, _ds, fs in links.walk(p):
         n += len(fs)
         if n > limit:
             return n
@@ -646,6 +647,32 @@ def _x_text(c, rc, o):
     _step(o, c.verb, CHANGE, path=p, **a)
 
 
+def _x_doc(c, rc, o):
+    _step(o, c.verb, CHANGE, path=abs_path(c.args["path"], rc), texts=list(c.args.get("texts") or []))
+
+
+def _x_sheet_chart(c, rc, o):
+    w = c.args["path"]
+    hits = matches(w, rc, read=True)
+    if len(hits) != 1:
+        raise FilesError("missing", f"I couldn't find {os.path.basename(w.text) or w.text}." if not hits
+                         else "That matches more than one file; name the one to chart.")
+    if not os.path.isfile(hits[0]):
+        raise FilesError("missing", f"I couldn't find {os.path.basename(hits[0])}.")
+    _step(o, "sheet_chart", CHANGE, path=hits[0], y=c.args["y"], x=c.args.get("x", ""), kind=c.args.get("kind", ""),
+          sheet=c.args.get("sheet", ""))
+
+
+def _x_sheet_edit(c, rc, o):
+    p = _one(c, rc)
+    _step(o, "sheet_edit", CHANGE, path=p, what=c.args["what"], target=c.args["target"],
+          values=list(c.args.get("values") or []), sheet=c.args.get("sheet", ""))
+
+
+def _x_script(c, rc, o):
+    _step(o, "script", ASK_FIRST, code=c.args["code"])
+
+
 def _x_image(c, rc, o):
     srcs = [p for p in _all(c.args["srcs"], rc, read=True, notes=o.notes) if not _is_folder(p, rc)]
     if not srcs and not o.notes:
@@ -739,6 +766,8 @@ _EXPAND = {
     "read": _x_read, "search_text": _x_search_text, "text_replace": _x_text, "text_append": _x_text,
     "text_create": _x_text, "image_convert": _x_image, "image_resize": _x_image, "image_rotate": _x_image,
     "pdf_merge": _x_pdf_merge, "pdf_split": _x_pdf_split, "duplicates": _x_duplicates,
+    "doc_create": _x_doc, "doc_append": _x_doc, "sheet_chart": _x_sheet_chart, "sheet_edit": _x_sheet_edit,
+    "script": _x_script,
     "apps_list": _x_read_only("apps_list"), "launch_app": _x_launch, "launch_app_elsewhere": _x_app("launch", ASK_FIRST),
     "open_with": _x_app("open_with", READ), "quit_app": _x_app("quit", ASK_FIRST),
     "force_quit_app": _x_app("force_quit", ASK_FIRST), "install": _x_app("install", ASK_FIRST),
@@ -846,6 +875,22 @@ def do(step: Step, rc: RunCtx):
         return content.pdf_split(a["path"], a.get("dest"), t)
     if step.op == "duplicates":
         return content.duplicates(a["path"], t)
+    if step.op in ("doc_create", "doc_append", "sheet_chart", "sheet_edit"):
+        from ..platform import docs
+
+        if step.op == "sheet_chart":
+            return docs.sheet_chart(a["path"], a["y"], a.get("x", ""), a.get("kind", ""), t, a.get("sheet", ""),
+                                    a.get("copy_to", ""))
+        if step.op == "sheet_edit":
+            return docs.sheet_edit(a["path"], a["what"], a["target"], a.get("values") or [], t, a.get("sheet", ""),
+                                   a.get("copy_to", ""))
+        if step.op == "doc_append":
+            return docs.doc_append(a["path"], a.get("texts") or [], t, a.get("copy_to", ""))
+        return docs.doc_create(a["path"], a.get("texts") or [], t)
+    if step.op == "script":
+        from ..platform import script
+
+        return script.run(a["code"], t, rc.home, rc.cwd, cancel=rc.cancel)
     from ..platform import apps
 
     if step.op == "apps_list":
@@ -932,7 +977,7 @@ def do(step: Step, rc: RunCtx):
 
 def _tree_size(root) -> int:
     total = 0
-    for dirpath, _dirs, files in os.walk(root, followlinks=False):
+    for dirpath, _dirs, files in links.walk(root):
         for n in files:
             try:
                 total += os.lstat(os.path.join(dirpath, n)).st_size

@@ -200,14 +200,22 @@ def test_paths_are_normalised_before_the_prefix_check(tmp_path):
     root = tmp_path / "Downloads"
     (root / "sub").mkdir(parents=True)
     (tmp_path / "Documents").mkdir()
-    os.symlink(tmp_path / "Documents", root / "link")
     s = S(("delete", f"files in {root}"))
     assert scope.covers(s, "delete", str(root / "sub" / "a.txt"))
     assert not scope.covers(s, "delete", str(root / ".." / "Documents" / "a.txt"))   # .. resolved
-    assert not scope.covers(s, "delete", str(root / "link" / "a.txt"))                # symlink followed
     assert not scope.covers(s, "delete", str(tmp_path / "Downloads-old" / "a.txt"))   # whole components
     home = S(("delete", "files in ~/Downloads"))
     assert scope.covers(home, "delete", os.path.expanduser("~/Downloads/a.txt"))
+
+
+@pytest.mark.needs_symlinks
+def test_a_symlink_is_followed_before_the_prefix_check(tmp_path):
+    root = tmp_path / "Downloads"
+    root.mkdir()
+    (tmp_path / "Documents").mkdir()
+    os.symlink(tmp_path / "Documents", root / "link")
+    s = S(("delete", f"files in {root}"))
+    assert not scope.covers(s, "delete", str(root / "link" / "a.txt"))                # symlink followed
 
 
 def test_an_empty_on_means_the_tasks_app():

@@ -23,6 +23,7 @@ import time
 from collections import deque
 
 from . import macos
+from .platform.shared import name_from_id
 
 # Accessibility role → the control kinds used everywhere else.
 _KIND = {
@@ -142,6 +143,15 @@ def _name(a: dict) -> str:
     return ""
 
 
+def _label(a: dict, kind: str) -> str:
+    """_name, and for an icon-only button, link or tab the developer's own identifier read as words."""
+    name = _name(a)
+    ident = a.get("AXIdentifier") or ""
+    if name or kind not in ("button", "link", "tab") or ":" in ident or ident.startswith(("_NS", "NS")):
+        return name  # "_NS:12" and "NSToolbar..." are AppKit's, not a name
+    return name_from_id(ident)
+
+
 def _item(a: dict, keep_unnamed: bool) -> dict | None:
     role, sub = a.get("AXRole", ""), a.get("AXSubrole", "")
     kind = _KIND.get(role)
@@ -151,7 +161,7 @@ def _item(a: dict, keep_unnamed: bool) -> dict | None:
         kind = "treeitem"
     if not kind:
         return None
-    name = _name(a)
+    name = _label(a, kind)
     if not name and keep_unnamed and kind in ("menuitem", "listitem", "button"):
         name = "(unlabelled)"
     if not name and kind not in ("edit", "combobox"):
@@ -357,6 +367,38 @@ def elements(hwnd: int, bounds: tuple[int, int, int, int], timeout: float = 0.9,
     return out
 
 
+# -- the Dock ---------------------------------------------------------------------
+def _dock_list():
+    from AppKit import NSRunningApplication
+
+    apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.dock")
+    if not apps:
+        return None
+    app = _app(apps[0].processIdentifier())
+    return next((c for c in (_attr(app, "AXChildren") or []) if _attr(c, "AXRole") == "AXList"), None)
+
+
+def dock_frame(timeout: float = 0.4) -> list | None:
+    """Where the Dock's icons are, or None."""
+    def read():
+        icons = _dock_list()
+        return (_read(icons) or {}).get("rect") if icons is not None else None
+
+    return _run(read, timeout)
+
+
+def dock_elements(bounds, timeout: float = 0.6) -> list[dict]:
+    """The Dock's icons whose centre is inside `bounds`. The Dock is no app window, so no window list has it."""
+    def read():
+        out: list[dict] = []
+        icons = _dock_list()
+        if icons is not None:
+            _walk([icons], bounds, max(0.2, timeout * 0.8), False, out, root="dock")
+        return out
+
+    return _run(read, timeout) or []
+
+
 # -- one point on screen ----------------------------------------------------------
 def _element_at_point(px: float, py: float):
     from ApplicationServices import AXUIElementCopyElementAtPosition, AXUIElementCreateSystemWide, AXUIElementGetPid
@@ -396,7 +438,12 @@ def _element_at(px: float, py: float) -> dict | None:
     if not a or not a.get("rect"):
         return None
     role, sub = a.get("AXRole", ""), a.get("AXSubrole", "")
-    return {"kind": _KIND.get(role, "control"), "name": _name(a), "aid": a.get("AXIdentifier", "")[:80], "cls": role,
+    if role == "AXRow" and not _name(a):  # named the way the list names it (F11), or a ring on it looks lost
+        label = _child_label(a.get("children") or [])
+        if label:
+            a["AXTitle"] = label
+    kind = _KIND.get(role, "control")
+    return {"kind": kind, "name": _label(a, kind), "aid": a.get("AXIdentifier", "")[:80], "cls": role,
             "rect": a["rect"], "password": role == "AXSecureTextField" or sub == "AXSecureTextField",
             "editable": role in _EDITABLE}
 

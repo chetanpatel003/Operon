@@ -89,6 +89,7 @@ TERM_KINDS = ("term_read", "term_make", "term_ask")
 
 # How long a click waits for the overlay's report before the turn stops and asks.
 INPUT_TIMEOUT_S = 10.0
+SCRIPT_CONFIRM_S = 120.0
 
 @dataclass
 class Action:
@@ -442,10 +443,14 @@ async def ask(turn, host, action: Action, decision, tier: str) -> Result:
     s["gate"] = {"row": decision.row, "verdict": decision.verdict, "source": decision.source or None}
     answer = "timeout"
     try:
+        script = action.args.get("script")  # a Files script: the card shows all of it, and gives time to read it
+        wait_s = SCRIPT_CONFIRM_S if script else CONFIRM_TIMEOUT_S
         turn.emit({"type": "confirm", "id": cid, "summary": decision.summary, "source": decision.source,
-                   "note": decision.note, "timeout_s": CONFIRM_TIMEOUT_S, **({"always": always} if always else {}),
+                   "note": action.args.get("note") or decision.note, "timeout_s": wait_s,
+                   **({"always": always} if always else {}),
+                   **({"script": script, "show_script": True} if script else {}),
                    **({"lines": list(action.args["lines"])} if action.args.get("lines") else {})})
-        deadline = time.monotonic() + CONFIRM_TIMEOUT_S
+        deadline = time.monotonic() + wait_s
         while not fut.done():
             if turn.cancel.is_set():
                 answer = "stopped"  # Esc / Stop ended the turn

@@ -68,6 +68,8 @@ _JS_LITERALS = {"true": "True", "false": "False", "null": "None"}
 class Command:
     cmd: str
     args: dict = field(default_factory=dict)
+    # The numbers exactly as the model wrote them (before any clamping or snapping). Numbers only, for the trace.
+    raw: list | None = None
 
     def to_dict(self) -> dict:
         return {"cmd": self.cmd, **self.args}
@@ -182,6 +184,10 @@ class Canvas:
     def y(self, v) -> float:
         return round(min(max(_num(v), 0.0), float(self.h)), 1)
 
+    def outside(self, cx, cy) -> bool:
+        """A spot that isn't on the screenshot: the model's numbers are wrong (or in another scale)."""
+        return not (0 <= _num(cx) <= self.w and 0 <= _num(cy) <= self.h)
+
     def rect(self, x, y, w, h, min_size: float = 6.0) -> tuple[float, float, float, float]:
         x, y, w, h = _num(x), _num(y), _num(w), _num(h)
         if w < 0:
@@ -212,7 +218,10 @@ def build(name: str, args: list, kwargs: dict, canvas: Canvas) -> Command | None
             x, y = canvas.x(args[0]), canvas.y(args[1])
         except ValueError:
             return None
-        cmd = Command(name, {"x": x - 12, "y": y - 12, "w": 24.0, "h": 24.0, "label": _text(label, MAX_LABEL), "spot": True})
+        cmd = Command(name, {"x": x - 12, "y": y - 12, "w": 24.0, "h": 24.0, "label": _text(label, MAX_LABEL), "spot": True},
+                      raw=[args[0], args[1]])
+        if canvas.outside(args[0], args[1]):
+            cmd.args["offscreen"] = True
         return resolve(cmd, canvas)
     params, required = sig
     if len(args) > len(params):
@@ -228,12 +237,18 @@ def build(name: str, args: list, kwargs: dict, canvas: Canvas) -> Command | None
             text = _text(values["text"], MAX_SAY)
             return Command("say", {"text": text}) if text else None
         if name == "point":
-            return resolve(Command("point", {"x": canvas.x(values["x"]), "y": canvas.y(values["y"]),
-                                             "label": _text(values.get("label"), MAX_LABEL)}), canvas)
+            cmd = Command("point", {"x": canvas.x(values["x"]), "y": canvas.y(values["y"]),
+                                    "label": _text(values.get("label"), MAX_LABEL)}, raw=[values["x"], values["y"]])
+            if canvas.outside(values["x"], values["y"]):
+                cmd.args["offscreen"] = True
+            return resolve(cmd, canvas)
         if name in ("ring", "box", "target"):
             x, y, w, h = canvas.rect(values["x"], values["y"], values["w"], values["h"])
-            return resolve(Command(name, {"x": x, "y": y, "w": w, "h": h,
-                                          "label": _text(values.get("label"), MAX_LABEL)}), canvas)
+            cmd = Command(name, {"x": x, "y": y, "w": w, "h": h, "label": _text(values.get("label"), MAX_LABEL)},
+                          raw=[values["x"], values["y"], values["w"], values["h"]])
+            if canvas.outside(_num(values["x"]) + _num(values["w"]) / 2, _num(values["y"]) + _num(values["h"]) / 2):
+                cmd.args["offscreen"] = True
+            return resolve(cmd, canvas)
         if name == "arrow":
             return Command("arrow", {
                 "x1": canvas.x(values["x1"]), "y1": canvas.y(values["y1"]),
@@ -321,30 +336,90 @@ def _words(t: str) -> set[str]:
     return {w for w in _WORDS.findall((t or "").lower()) if w not in {"the", "a", "an", "button", "icon", "here", "click", "this"}}
 
 
-def match_control(label: str, controls: dict, near: tuple[float, float] | None = None) -> dict | None:
-    """The control whose name matches a mark's label ("Settings" -> the
-    Settings button). Ties go to the one nearest the model's spot."""
-    want = _words(label)
-    if not want or not controls:
+def name_score(label: str, name: str) -> float:
+    """How well a mark's label names a control: 2.0 the same words, else the share of words they have."""
+    want, have = _words(label), _words(name)
+    if not want or not have:
+        return 0.0
+    if (name or "").strip().lower() == (label or "").strip().lower():
+        return 2.0
+    return len(want & have) / max(len(want), len(have))
+
+
+# Words that say what KIND of thing it is ("text box", "email field"), not what it is called.
+_KIND_WORDS = {"text", "box", "field", "input", "textbox", "bar", "checkbox", "check", "dropdown", "drop", "down",
+               "menu", "link", "tab", "toggle", "switch", "slider", "list", "area", "cell", "row", "column"}
+
+
+def names_agree(label: str, name: str) -> bool | None:
+    """Whether a label and a control's name can be the same thing. None when either says nothing to compare
+    (an unnamed control, or a label like "here" or "text box")."""
+    want, have = _words(label) - _KIND_WORDS, _words(name)
+    if not want or not have:
         return None
-    best, best_score = None, 0.0
-    for c in controls.values():
-        have = _words(c.get("name", ""))
-        if not have:
+    return want <= have or have <= want or len(want & have) / len(want | have) >= 0.5
+
+
+def _centre_distance(c: dict, point) -> float:
+    x, y, w, h = c["rect"]
+    return ((x + w / 2 - point[0]) ** 2 + (y + h / 2 - point[1]) ** 2) ** 0.5
+
+
+def _contains_point(c: dict, point, slack: float = 8) -> bool:
+    x, y, w, h = c["rect"]
+    return x - slack <= point[0] <= x + w + slack and y - slack <= point[1] <= y + h + slack
+
+
+# A name match is taken when one candidate is clearly nearer the model's spot than the next.
+CLEARLY_NEARER = 0.5
+
+
+def match_control(label: str, controls: dict, near: tuple[float, float] | None = None) -> dict | None:
+    """The control a mark's label names ("Settings" -> the Settings button). Several that fit as well are
+    decided by the model's spot only when it is on one of them or clearly nearer one; otherwise None:
+    ringing one of two "Save" buttons on a coin toss is worse than not claiming either."""
+    if not _words(label) or not controls:
+        return None
+    scored = [(name_score(label, c.get("name", "")), c) for c in controls.values()]
+    scored = [(sc, c) for sc, c in scored if sc >= 0.5]
+    if not scored:
+        return None
+    best = max(sc for sc, _ in scored)
+    cands = [c for sc, c in scored if sc >= best - 0.001]
+    if best < 0.999:
+        # The label says more or less than the name ("Export Pdf" for a button called "Export"): that may be
+        # another thing altogether, so it only counts where the model is actually pointing.
+        cands = [c for c in cands if near is not None and _contains_point(c, near, slack=24)]
+        if not cands:
+            return None
+    cands = [c for c in cands if c.get("enabled", True)] or cands
+    unique: list[dict] = []
+    for c in cands:  # the same control listed twice (a split button's two halves share one box)
+        if not any(_iou(c["rect"], u["rect"]) >= 0.8 for u in unique):
+            unique.append(c)
+    if len(unique) == 1:
+        return unique[0]
+    if near is None:
+        return None
+    on = [c for c in unique if _contains_point(c, near)]
+    if len(on) == 1:
+        return on[0]
+    a, b = sorted(on or unique, key=lambda c: _centre_distance(c, near))[:2]
+    return a if _centre_distance(a, near) < CLEARLY_NEARER * _centre_distance(b, near) else None
+
+
+def twins(label: str, controls: list[dict]) -> list[dict]:
+    """The two or three different controls that are all called exactly what the label says, in reading order.
+    Nothing can tell which was meant, so the user is shown each one by number. Empty for any other count."""
+    found: list[dict] = []
+    for c in controls:
+        if name_score(label, c.get("name", "")) < 0.999 or not c.get("enabled", True):
             continue
-        common = len(want & have)
-        if not common:
-            continue
-        score = common / max(len(want), len(have))
-        if (c.get("name", "").strip().lower() == (label or "").strip().lower()):
-            score += 1.0
-        if near is not None:
-            x, y, w, h = c["rect"]
-            d = ((x + w / 2 - near[0]) ** 2 + (y + h / 2 - near[1]) ** 2) ** 0.5
-            score -= min(d, 2000) / 20000  # nearer wins a tie
-        if score > best_score:
-            best, best_score = c, score
-    return best if best_score >= 0.5 else None
+        if not any(_iou(c["rect"], u["rect"]) >= 0.5 for u in found):
+            found.append(c)
+    if not 2 <= len(found) <= 3:
+        return []
+    return sorted(found, key=lambda c: (c["rect"][1], c["rect"][0]))
 
 
 def control_at(x: float, y: float, controls: dict, slack: float = 8) -> dict | None:
@@ -356,20 +431,25 @@ def control_at(x: float, y: float, controls: dict, slack: float = 8) -> dict | N
 
 
 def resolve(cmd: Command, canvas: Canvas) -> Command | None:
-    """Pin a coordinate mark onto a real control when we can tell which one:
-    by its label first (weaker models guess positions badly but name things
-    right), then by what's under the spot. Spots that match nothing stay
-    small points rather than made-up boxes."""
+    """Pin a coordinate mark onto a real control when we can tell which one: by its label first (weaker models
+    guess positions badly but name things right), then by what's under the spot, as long as the names don't
+    say it's something else. What can't be pinned keeps source "guess" and is drawn as one ("none" when its
+    numbers weren't on the screen at all)."""
     a = cmd.args
     if cmd.cmd not in ("ring", "target", "box", "point") or not canvas.controls or a.get("snapped"):
-        return cmd if not a.get("spot") else _spot_fallback(cmd)
+        return _unpinned(cmd)
     if cmd.cmd == "point":
         cx, cy = a["x"], a["y"]
     else:
         cx, cy = a["x"] + a["w"] / 2, a["y"] + a["h"] / 2
-    c = match_control(a.get("label", ""), canvas.controls, (cx, cy))
-    if c is None and (a.get("spot") or cmd.cmd != "box"):
+    near = None if a.get("offscreen") else (cx, cy)
+    c = match_control(a.get("label", ""), canvas.controls, near)
+    if c is None and near is not None and (a.get("spot") or cmd.cmd != "box"):
         c = control_at(cx, cy, canvas.controls)
+        if c is not None and names_agree(a.get("label", ""), c.get("name", "")) is False:
+            # Something else is under the spot. Only an almost identical box says the model meant it anyway.
+            if cmd.cmd == "point" or a.get("spot") or _iou((a["x"], a["y"], a["w"], a["h"]), c["rect"]) < 0.8:
+                c = None
         if c is not None and cmd.cmd == "ring" and not a.get("spot"):
             # A drawn ring much bigger than the control under its centre is
             # about something else (an area): leave it alone.
@@ -377,19 +457,35 @@ def resolve(cmd: Command, canvas: Canvas) -> Command | None:
             if a["w"] * a["h"] > 9 * max(1.0, w * h):
                 c = None
     if c is None:
-        return cmd if not a.get("spot") else _spot_fallback(cmd)
+        return _unpinned(cmd)
     x, y, w, h = (float(v) for v in c["rect"])
     if cmd.cmd == "point":
-        return Command("point", {"x": round(x + w / 2, 1), "y": round(y + h / 2, 1), "label": a.get("label", "")})
+        return Command("point", {"x": round(x + w / 2, 1), "y": round(y + h / 2, 1), "label": a.get("label", ""),
+                                 "source": "control"}, raw=cmd.raw)
     return Command(cmd.cmd, {"x": x, "y": y, "w": w, "h": h, "label": a.get("label") or c.get("name", ""),
-                             "control": c.get("id"), "snapped": True})
+                             "control": c.get("id"), "snapped": True, "source": "control"}, raw=cmd.raw)
 
 
-def _spot_fallback(cmd: Command) -> Command | None:
+def _unpinned(cmd: Command) -> Command | None:
+    """A mark nothing here could confirm. The last gate (session._snap) may still confirm it by asking the
+    screen; what it can't, it labels "guess" ("none" when its numbers weren't on the screen at all)."""
+    return _spot_fallback(cmd) if cmd.args.get("spot") else cmd
+
+
+def _iou(a, b) -> float:
+    from .platform.shared import iou
+
+    return iou(tuple(a), tuple(b))
+
+
+def _spot_fallback(cmd: Command) -> Command:
     a = cmd.args
     if cmd.cmd == "target":
-        return Command("target", {k: v for k, v in a.items() if k != "spot"})
-    return Command("point", {"x": round(a["x"] + a["w"] / 2, 1), "y": round(a["y"] + a["h"] / 2, 1), "label": a.get("label", "")})
+        return Command("target", {k: v for k, v in a.items() if k != "spot"}, raw=cmd.raw)
+    out = {"x": round(a["x"] + a["w"] / 2, 1), "y": round(a["y"] + a["h"] / 2, 1), "label": a.get("label", "")}
+    if a.get("offscreen"):
+        out["offscreen"] = True
+    return Command("point", out, raw=cmd.raw)
 
 
 def _build_ref(name: str, args: list, kwargs: dict, canvas: Canvas) -> Command | None:
@@ -405,9 +501,10 @@ def _build_ref(name: str, args: list, kwargs: dict, canvas: Canvas) -> Command |
         label = next((a for a in rest if isinstance(a, str)), None)
     label = _text(label if label is not None else c.get("name"), MAX_LABEL)
     if name in ("ring", "box", "target"):
-        return Command(name, {"x": x, "y": y, "w": w, "h": h, "label": label, "control": c.get("id"), "snapped": True})
+        return Command(name, {"x": x, "y": y, "w": w, "h": h, "label": label, "control": c.get("id"), "snapped": True,
+                              "source": "control"})
     if name == "point":
-        return Command("point", {"x": round(x + w / 2, 1), "y": round(y + h / 2, 1), "label": label})
+        return Command("point", {"x": round(x + w / 2, 1), "y": round(y + h / 2, 1), "label": label, "source": "control"})
     if name == "underline":
         return Command("underline", {"x": x, "y": round(y + h, 1), "w": w})
     if name == "num":

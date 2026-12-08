@@ -41,8 +41,9 @@ from dataclasses import dataclass, field
 
 from .. import paths
 from .. import apps
-from . import brain, intent, platform, profiles, router, router_fallback, script, snapshot, speech, task_file, tasks, trace
+from . import anchor, brain, intent, platform, profiles, router, router_fallback, script, snapshot, speech, task_file, tasks, trace
 from . import loop as agent_loop
+from .terminal import words as files_words
 from . import scope as scope_mod
 from .platform import fingerprint, shared
 from .platform.base import Monitor, Shot, monitor_at, scaled_size
@@ -388,12 +389,19 @@ def _raw_controls(prep: Prepared, query: str = "", rec: "snapshot.Recorder | Non
         if h and h not in [x["hwnd"] for x in wins] and len(wins) < 3 + len(popups):
             wins.append(w)
     wins = _front_group(wins, prep)
+    surfaces = _shell_surfaces(P, bounds, prep, query)
+    # The taskbar stays on top of app windows; the desktop is under all of them.
+    popped = [w for w in wins if w.get("popup")]
+    wins = (popped + [w for w in surfaces if w["surface"] == "taskbar"] + [w for w in wins if not w.get("popup")]
+            + [w for w in surfaces if w["surface"] == "desktop"])
     t0 = time.perf_counter()
 
     def read(i: int, w: dict) -> list[dict]:
         t = time.perf_counter()
-        first = not w.get("popup") and not any(x.get("popup") for x in wins[:i])
-        raw = P.snapshot(w, bounds, timeout=0.6 if w.get("popup") else 2.0 if first else 0.6,
+        first = not w.get("popup") and not w.get("surface") and not any(
+            x.get("popup") for x in wins[:i]) and not any(not x.get("popup") and not x.get("surface") for x in wins[:i])
+        raw = P.snapshot(w, bounds, timeout=0.6 if w.get("popup") else 2.0 if first else
+                         1.2 if w.get("surface") == "desktop" else 0.6,
                          keep_unnamed=bool(w.get("popup")))
         if rec is not None:
             rec.got_elements(w["hwnd"], raw)
@@ -433,6 +441,21 @@ def _raw_controls(prep: Prepared, query: str = "", rec: "snapshot.Recorder | Non
             above.append(w["rect"])
     log(f"controls: {', '.join(names) or 'no window'} in {round((time.perf_counter() - t0) * 1000)} ms")
     return shared.prioritise(out, query, shared.MAX_ELEMENTS)
+
+
+_DESKTOP_WORDS = re.compile(r"\b(desktop|recycle bin|shortcut|icons? on (?:my|the) screen)\b", re.I)
+
+
+def _shell_surfaces(P, bounds, prep: Prepared, query: str) -> list[dict]:
+    """The taskbar, and the desktop's icons when the mouse is on the desktop or the words are about it."""
+    read = getattr(P, "shell_surfaces", None)
+    if read is None:
+        return []
+    try:
+        on_desktop = not (prep.under or {}).get("hwnd")
+        return read(bounds, desktop=on_desktop or bool(_DESKTOP_WORDS.search(query or "")))
+    except Exception:  # noqa: BLE001 - extra controls only: the turn goes on without them
+        return []
 
 
 def _skill_fast(prep: Prepared, step: dict):
@@ -567,31 +590,100 @@ def _controls_for(prep: Prepared, shot: Shot, raw: list[dict] | None = None) -> 
     return out
 
 
+# A screenshot older than this when its mark is drawn is checked again at the target (the model took a while).
+STALE_S = 2.5
+
+
 def _snap(cmd: script.Command, shot: Shot, controls: list[dict] | None = None) -> dict:
-    """ring/target boxes snapped onto the real control under them."""
+    """The one gate every ring, target and point passes before it is drawn: the mark's box, and how it is known
+    (source): "control" (the computer's own control list or hit-test), "choice" (several controls carry that very
+    name: "choices" lists them), "text" (that text read on the screen),
+    "guess" (the model's numbers, nothing confirms them) or "none" (numbers off the screen: draw nothing).
+    Only "control" marks are snapped, so only those can ever be clicked for the user."""
     a = dict(cmd.args)
-    if cmd.cmd not in ("ring", "target") or a.get("snapped"):
-        return a  # by control number: already exact
-    box = (a["x"], a["y"], a["w"], a["h"])
-    # The model copied an exact box from the CONTROLS list: already right.
-    # (Re-snapping could only make it worse, e.g. onto a popup from another
-    # app that happens to cover that spot.)
-    for c in controls or []:
-        if shared.iou(box, tuple(c["rect"])) >= 0.8:
-            a["snapped"] = True
-            return a
-    cx, cy = a["x"] + a["w"] / 2, a["y"] + a["h"] / 2
-    px, py = shot.to_screen(cx, cy)
-    real = platform.get().element_at(px, py)
-    if not real:
+    if cmd.cmd not in ("ring", "target", "point"):
         return a
+    if a.get("snapped") or a.get("source") == "control":
+        if a.get("snapped") and _moved(a, shot, controls):
+            a.update(snapped=False, source="guess")
+        else:
+            a.setdefault("source", "control")
+        return a  # by control number or by its name: already exact
+    point = cmd.cmd == "point"
+    offscreen = bool(a.get("offscreen"))
+    if point:
+        cx, cy = a["x"], a["y"]
+        box = (cx - 12.0, cy - 12.0, 24.0, 24.0)
+    else:
+        box = (a["x"], a["y"], a["w"], a["h"])
+        cx, cy = a["x"] + a["w"] / 2, a["y"] + a["h"] / 2
+    if not offscreen:
+        # The model copied an exact box from the CONTROLS list: already right.
+        # (Re-snapping could only make it worse, e.g. onto a popup from another
+        # app that happens to cover that spot.)
+        for c in [] if point else controls or []:
+            if shared.iou(box, tuple(c["rect"])) >= 0.8:
+                a.update(snapped=True, source="control")
+                return a
+        real = platform.get().element_at(*shot.to_screen(cx, cy))
+        if real:
+            rx, ry, rw, rh = real["rect"]
+            sx, sy = shot.to_shot(rx, ry)
+            real_shot = (sx, sy, rw / shot.sx, rh / shot.sy)
+            # Under the spot, the right size, and not named as something else: a ring around "Share" labelled
+            # "Print" stays where the model put it unless the two boxes are all but the same.
+            agree = script.names_agree(a.get("label", ""), real.get("name", ""))
+            if (agree is not False and shared.should_snap(box, real_shot)) or shared.iou(box, real_shot) >= 0.8:
+                if point:
+                    a.update(x=round(real_shot[0] + real_shot[2] / 2, 1), y=round(real_shot[1] + real_shot[3] / 2, 1))
+                else:
+                    a.update(x=round(real_shot[0], 1), y=round(real_shot[1], 1),
+                             w=round(real_shot[2], 1), h=round(real_shot[3], 1), snapped=True)
+                a["source"] = "control"
+                return a
+    same = [] if point else script.twins(a.get("label", ""), controls or [])
+    if same:
+        boxes = [dict(zip(("x", "y", "w", "h"), (round(float(v), 1) for v in c["rect"]))) for c in same]
+        a.update(boxes[0], choices=boxes, source="choice")
+        a.pop("offscreen", None)
+        return a
+    found = _by_text(a.get("label", ""), shot, None if offscreen else (cx, cy))
+    if found:
+        x, y, w, h = (round(float(v), 1) for v in found)
+        if point:
+            a.update(x=round(x + w / 2, 1), y=round(y + h / 2, 1))
+        else:
+            a.update(x=x, y=y, w=w, h=h)
+        a.pop("offscreen", None)
+        a["source"] = "text"
+        return a
+    a["source"] = "none" if offscreen else "guess"
+    return a
+
+
+def _by_text(label: str, shot: Shot, near: tuple[float, float] | None):
+    """Where the label's own words are written on the screen (read on this computer), or None."""
+    from . import ocr
+
+    index = ocr.for_shot(shot)
+    return index.find(label, near) if index is not None and label else None
+
+
+def _moved(a: dict, shot: Shot, controls: list[dict] | None) -> bool:
+    """The screen changed under a confirmed target while the model was thinking: something else, somewhere
+    else, is at its centre now."""
+    if shot is None or time.time() - shot.taken_at < STALE_S or a.get("control") is None:
+        return False
+    ctl = next((c for c in controls or [] if c.get("id") == a.get("control")), None)
+    if ctl is None or not ctl.get("name"):
+        return False
+    box = tuple(ctl["rect"])
+    real = platform.get().element_at(*shot.to_screen(box[0] + box[2] / 2, box[1] + box[3] / 2))
+    if not real or script.names_agree(ctl["name"], real.get("name", "")) is not False:
+        return False
     rx, ry, rw, rh = real["rect"]
     sx, sy = shot.to_shot(rx, ry)
-    real_shot = (sx, sy, rw / shot.sx, rh / shot.sy)
-    if shared.should_snap((a["x"], a["y"], a["w"], a["h"]), real_shot):
-        a.update(x=round(real_shot[0], 1), y=round(real_shot[1], 1),
-                 w=round(real_shot[2], 1), h=round(real_shot[3], 1), snapped=True)
-    return a
+    return shared.iou(box, (sx, sy, rw / shot.sx, rh / shot.sy)) < 0.2
 
 
 _GENERIC_NAMES = {"close", "minimise", "minimize", "maximise", "maximize", "restore", "system", "back", "forward",
@@ -619,6 +711,12 @@ def _control_named_in(text: str, controls: list[dict]) -> dict | None:
         if _re.search(r"(?<![\w])" + _re.escape(n) + r"(?![\w])", low):
             if best is None or len(n) > len(best["name"]):
                 best = c
+    if best is not None:
+        same = best["name"].strip().lower()
+        twins = [c for c in controls if (c.get("name") or "").strip().lower() == same and c is not best
+                 and shared.iou(tuple(c["rect"]), tuple(best["rect"])) < 0.8]
+        if twins:
+            return None  # two things go by that name: ringing one would be a coin toss
     return best
 
 
@@ -842,8 +940,19 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         if sel:
             turn.files_selection = sel
         else:
+            turn.files_open_doc = await asyncio.to_thread(_front_document)
+        if not sel and not turn.files_open_doc:
             route = router.Route(profile="look", capture=True, rule="words:this_file:look",
                                  capture_rule="words:this_file", text=route.text)
+    # "add a total column", "chart qty against stop": with a spreadsheet or document in front, that is work on it
+    # (Files), not something to point at on the screen.
+    free = not (inp.look or inp.continue_guide or inp.mode == "present" or STATE.guide is not None or sg is not None)
+    if free and not turn.files_open_doc and files_words.edits_document(route.text) \
+            and route.profile in ("files", "look", "query"):
+        turn.files_open_doc = await asyncio.to_thread(_front_document)
+        if turn.files_open_doc and route.profile != "files":
+            route = router.Route(profile="files", capture=False, rule="words:open_document",
+                                 capture_rule="none:files", text=route.text)
     fallback = None
     kind = router.wants_fallback(req, route)
     if kind:
@@ -900,6 +1009,12 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     await _files_now(turn)
 
 
+def _front_document() -> str:
+    from .platform import office
+
+    return office.front()
+
+
 async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> None:
     """Phase 7: the folder the words name (or Finder's front window), and what they allow there."""
     turn.files_folder = await _files_folder(text)
@@ -912,7 +1027,9 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
         turn.files_offered = list(rec.files_offered)[:5]
     if turn.files_selection and not turn.files_folder:
         turn.files_folder = os.path.dirname(turn.files_selection[0])
-    if not turn.files_rules and not turn.files_selection:
+    if turn.files_open_doc and not turn.files_folder:
+        turn.files_folder = os.path.dirname(turn.files_open_doc)
+    if not turn.files_rules and not turn.files_selection and not turn.files_open_doc:
         # Phase 8 (f): the rules fast path: a clear request is answered by code, with no model call
         # ("open youtube" (F27), "open f1 wikipedia page", "open my Downloads folder", "open reports").
         from .terminal import rules as files_rules
@@ -1455,6 +1572,13 @@ class CompanionHost:
 
     def screen_rect(self, a, shot):
         return _screen_rect(a, shot)
+
+    def anchor(self, screen, source, control, controls):
+        """What the overlay sends back to ask whether the ring is still on its target (anchor.check)."""
+        try:
+            return anchor.make(screen, source, control, controls)
+        except Exception:  # noqa: BLE001 - the ring then simply stays where it was drawn
+            return None
 
     def set_clipboard(self, text: str) -> bool:
         return _set_clipboard(text)

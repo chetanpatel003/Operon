@@ -22,14 +22,28 @@ PyJWT[crypto]>=2.9
 pyttsx3>=2.90; sys_platform == "win32"
 kokoro-onnx>=0.6.1
 python-pptx>=1.0
+# Files: spreadsheets with real charts (already pulled in by python-pptx; used directly too)
+XlsxWriter>=3.2
 # Video Studio rendering
 av>=12.0
 # Windows UI Automation (the companion reads real buttons)
 comtypes>=1.4; sys_platform == "win32"
+# Excel and Word as the user has them (platform/office_win.py)
+pywin32>=306; sys_platform == "win32"
 # macOS companion: screen, windows and Accessibility (the Mac's UI Automation)
 pyobjc-framework-Quartz>=10.0; sys_platform == "darwin"
 pyobjc-framework-ApplicationServices>=10.0; sys_platform == "darwin"
 pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"
+# Guide reads on-screen words with Apple's Vision, on this Mac.
+pyobjc-framework-Vision>=10.0; sys_platform == "darwin"
 # Phase 8 (Files as a terminal): PDF merge/split, and memory/processes/quit by name.
 pypdf>=5.0
 psutil>=5.9
+# Windows text recognition (Windows.Media.Ocr): Guide finds words UI Automation doesn't list.
+winrt-runtime>=4.2; sys_platform == "win32"
+winrt-Windows.Foundation>=4!10; sys_platform == "win32"
+winrt-Windows.Foundation.Collections>=4!10; sys_platform == "win32"
+winrt-Windows.Globalization>=4!10; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging>=4!10; sys_platform == "win32"
+winrt-Windows.Media.Ocr>=4!10; sys_platform == "win32"
+winrt-Windows.Storage.Streams>=4!10; sys_platform == "win32"

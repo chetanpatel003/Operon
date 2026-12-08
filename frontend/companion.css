@@ -34,6 +34,9 @@ html, body {
 #ink .pen { fill: none; stroke: var(--accent); stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; filter: url(#glow); }
 #ink .pen.thin { stroke-width: 2.4; }
 #ink .dash { stroke-dasharray: 9 6; }
+/* A spot nothing has confirmed: a soft area, not a ring. */
+#ink .guess-area { fill: var(--accent); fill-opacity: 0.07; stroke: var(--accent); stroke-width: 2; stroke-opacity: 0.7; stroke-dasharray: 6 7; stroke-linecap: round; }
+.pill-label.guess { opacity: 0.92; border-style: dashed; }
 #ink .tint { fill: rgba(31, 227, 161, 0.08); stroke: none; }
 #ink .draw { animation: draw var(--dur, 520ms) var(--ease-out) forwards; }
 #ink .dot { fill: var(--accent); filter: url(#glow); }

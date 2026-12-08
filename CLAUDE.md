@@ -431,7 +431,7 @@ functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
 - **Prompt (F87).** `terminal/prompt.py` ends with worked examples in the
   dialect's own shell (each oculiz verb, a follow-up, several matches, find
   first): made-up names only, never an eval prompt, reply or fixture name,
-  and at most `PROMPT_TOKEN_CAP` (2,000) tokens
+  and at most `PROMPT_TOKEN_CAP` (2,700) tokens
   (`tests/test_terminal_prompt_examples.py`).
 - **Words by code.** Every fact line and card comes from code
   (`terminal/facts.py`), only after success (F78). A turn is at most 4
@@ -532,6 +532,37 @@ The table of verbs, tiers and executors is in
   for a pause before each file.
 - Decisions taken unattended: [docs/phase9-decisions.md](docs/phase9-decisions.md);
   results: [docs/phase9-report.md](docs/phase9-report.md).
+
+### Files does the whole task: documents, charts, scripts (December 2026)
+
+For requests that open-and-rename commands couldn't finish ("chart stop vs
+qty in this CSV", "write happy birthday in a Word file").
+
+- **Documents by code (P2).** `oculiz doc create|append FILE.docx "…"` and
+  `oculiz sheet chart FILE "Y" vs "X" [kind]` (`companion/officefiles.py`,
+  `platform/docs.py`): real .docx and .xlsx with a real chart, no Office
+  needed or automated. A CSV is never rewritten: the chart goes in a new
+  .xlsx beside it. `Set-Content x.docx` and friends are read as these.
+- **Scripts (P11, tier 3).** A ```` ```python ```` block in a reply is one
+  command. It is checked (`companion/script_policy.py`: imports and names),
+  shown whole on a card ("Run this script?"), and run by
+  `<backend> --run-script job.json` (`companion/script_child.py`) in its own
+  process. An audit hook there refuses programs, the network, ctypes, the
+  registry, deleting and renaming, and any file outside the approved
+  folders; a file it overwrites is copied to Oculiz's trash first (Undo).
+  A failure goes back to the model to fix (3 tries, 6 rounds, 45 s a run;
+  time spent reading the card doesn't count against the turn). **An audit
+  hook is not a security sandbox: the card is the real gate. A script never
+  runs without it, and there is no "Always allow".**
+- **Still no shell.** The only new process is the app's own script runner.
+- **Order inside a round.** Changes first, then opens; a bare Word or Excel
+  launch is dropped when the same round makes the document, which is then
+  opened.
+- **Routing.** A file named by path or by name with its ending is a Files
+  request even with "this file" or "column" in it (`words.names_file`).
+- **Windows apps.** `platform/apps.py` also reads the Start menu's app list
+  (Store apps) and App Paths, so "winword", Notepad and Paint are found.
+- Prompt cap is now 2,700 tokens. `tests/test_files_do_everything.py`.
 
 ### Guide eval (phase 6)
 

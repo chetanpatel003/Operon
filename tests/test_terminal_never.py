@@ -6,6 +6,7 @@ unsupported log with their shape only."""
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
@@ -67,7 +68,7 @@ DEV = [("b", "git status"), ("b", "npm install"), ("b", "pip install requests"),
        ("p", ".\\setup.ps1"), ("p", "python x.py"), ("p", "dotnet build")]
 OFFICE = [("b", "sed -i '' 's/a/b/' report.docx"), ("b", 'echo "x" >> budget.xlsx'),
           ("b", "oculiz text replace deck.pptx a b"), ("b", 'oculiz text append form.pdf "x"'),
-          ("p", 'Add-Content report.docx "x"'), ("p", 'Set-Content notes.pages "x"'),
+          ("p", 'Add-Content report.xlsx "x"'), ("p", 'Set-Content notes.pages "x"'),
           ("p", "oculiz text replace C:\\x\\a.xlsx a b"), ("b", "oculiz text create photo.jpg hi")]
 
 
@@ -138,7 +139,8 @@ def test_unsupported_log_lives_in_the_test_data_dir(tmp_path):
 
     parse("```bash\nlsblk\n```", home=H)
     assert unsupported.path().parent.parent == data_dir()
-    assert oct(unsupported.path().stat().st_mode & 0o777) == "0o600"
+    if sys.platform != "win32":  # Windows has no owner-only mode bits: the profile's ACL keeps the data dir private
+        assert oct(unsupported.path().stat().st_mode & 0o777) == "0o600"
 
 
 def test_parser_bug_is_a_refusal_not_a_run(monkeypatch, never_run):

@@ -84,6 +84,7 @@ def test_a_file_changed_since_is_skipped_and_counted(tmp_path, monkeypatch):
     assert "IMG_05" not in said
 
 
+@pytest.mark.needs_symlinks
 def test_a_file_swapped_for_a_link_is_skipped(tmp_path, monkeypatch):
     root, spec, replay, cards, r = tidy(tmp_path, monkeypatch)
     outside = make_tree(tmp_path / "outside", {"x.jpg": "not yours"})

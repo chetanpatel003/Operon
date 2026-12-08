@@ -13,9 +13,12 @@ import pytest
 import files_terminal_harness as harness
 
 CASES = [(p, d) for p in harness.load() for d in ("bash", "powershell") if d not in (p.get("skip") or [])]
+# Prompts marked mac_only need macOS itself (~/Library/Caches, a .app in /Applications): skipped elsewhere.
+PARAMS = [pytest.param(p, d, id=f"{p['id']}-{d}", marks=[pytest.mark.mac_only] if p.get("mac_only") else [])
+          for p, d in CASES]
 
 
-@pytest.mark.parametrize("p,dialect", CASES, ids=[f"{p['id']}-{d}" for p, d in CASES])
+@pytest.mark.parametrize("p,dialect", PARAMS)
 def test_prompt(p, dialect, monkeypatch):
     r = harness.run_one(p, dialect, monkeypatch)
     assert r.ok, f"{p['id']} [{dialect}] {p['text']!r}: " + "; ".join(r.reasons)
@@ -113,7 +116,7 @@ def test_the_t11b_runs_file_is_the_failed_runs_plus_the_sample():
     import files_terminal_eval as fte
 
     pairs = fte.read_runs(str(fte.SAVED / "live-t11b.runs.txt"))
-    before = harness.before_status(json.loads((fte.SAVED / "live-t11.summary.json").read_text()),
+    before = harness.before_status(json.loads((fte.SAVED / "live-t11.summary.json").read_text(encoding="utf-8")),
                                    harness.load_saved(fte.SAVED / "live-t11"))
     failed = {k for k, ok in before.items() if not ok}
     assert len(failed) == 87 and failed <= set(pairs)
@@ -171,6 +174,31 @@ def test_compare_gives_before_after_per_prompt_and_the_decision_figure():
     # model-path runs: b01 bash (now pass), b01 ps (not re-run: pass), d01 (fail), l01 (cut: fail), m01 (pass)
     assert d["runs"] == "3/5" and d["by_dialect"] == {"bash": "2/4", "powershell": "1/1"} and d["cut_by_cap"] == 1
     assert d["prompts"] == "2/4"  # b01, m01 pass; d01, l01 don't; a01 isn't a model-path prompt
+
+
+def test_mac_only_prompts_are_left_out_and_reported_off_a_mac():
+    """n01 (~/Library/Caches) and m10 (a .app in /Applications) need macOS itself: elsewhere they are left out of
+    the run and listed in the summary as skipped, not counted as passed or failed."""
+    import sys
+
+    marked = sorted(p["id"] for p in harness.load() if p.get("mac_only"))
+    assert marked == ["m10", "n01"]
+    skipped = harness.skipped_mac_only()
+    if sys.platform == "darwin":
+        assert skipped == []
+    else:
+        assert sorted(skipped) == ["m10 [bash]", "n01 [bash]"]
+        assert not any(harness.runs_here(p, d) for p in harness.load() if p["id"] in marked for d in ("bash", "powershell"))
+
+
+def test_a_bash_fenced_reply_gets_a_slash_home_in_either_dialect(tmp_path):
+    """An `any:` reply in a ```bash fence is read as bash in a PowerShell run too: its {home} has / separators."""
+    home = tmp_path / "home"
+    reply = "```bash\noculiz text create {home}/Desktop/ideas.md\n```"
+    for dialect in ("bash", "powershell"):
+        assert home.as_posix() + "/Desktop/ideas.md" in harness.fill(reply, home, dialect)
+        assert home.as_posix() + "/a" in harness.fill("```sh\nmv {home}/a {home}/b\n```", home, dialect)  # p01
+    assert str(home) + "/Downloads" in harness.fill("```powershell\ngci {home}/Downloads\n```", home, "powershell")
 
 
 # -- F91 (step 10): correct is scored apart from within budget ----------------------------------------------------------

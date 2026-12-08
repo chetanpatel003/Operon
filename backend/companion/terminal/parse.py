@@ -17,7 +17,7 @@ from __future__ import annotations
 import ast
 import re
 
-from .. import files_translate as T
+from .. import files_translate as T, script_policy
 from . import tiers
 from .command import CANT_YET, CHANGE, NEVER, NOT_DEV, NOT_INSIDE, READ, Ask, Command, Filter, Round
 from .pack import verb as verb_of
@@ -60,6 +60,11 @@ def parse(reply: str, *, home: str, dialect: str = BASH, win: bool | None = None
         ctx = tiers.ctx_for(rnd.dialect, home, win)
         raw = []
         for no, text in _join_loops(lines, rnd.dialect):
+            if text.startswith(_SCRIPT_MARK):
+                code = _scripts(reply or "")[int(text[len(_SCRIPT_MARK):])]
+                raw.append(code)
+                rnd.commands.append(_script(code, no, rnd.dialect))
+                continue
             s = text.strip()
             if not s or s.startswith("#"):
                 continue
@@ -87,17 +92,43 @@ def parse(reply: str, *, home: str, dialect: str = BASH, win: bool | None = None
     return rnd
 
 
+# -- python blocks: one script each, run (if at all) in its own fenced process -------------------------------------
+_PYTHON = ("python", "py", "python3")
+_SCRIPT_MARK = "\x00script:"
+
+
+def _scripts(reply: str) -> list[str]:
+    return [m.group(2).strip("\n") for m in T._FENCE.finditer(reply.replace("\x00", "")) if m.group(1).lower() in _PYTHON]
+
+
+def _script(code: str, line: int, dialect: str) -> Command:
+    problem = script_policy.check(code)
+    first = code.strip().splitlines()[0][:80] if code.strip() else ""
+    c = Command("script", {"code": code}, dialect=dialect, line=line, text=f"python script: {first}")
+    if problem:
+        c.status, c.reason, c.detail, c.kind = "unsupported", CANT_YET, f"the script: {problem}", "unknown"
+        c.shape = "script"
+    _tier(c)
+    return c
+
+
 # -- the reply → lines --------------------------------------------------------------------------------------------
 def _lines(reply: str, default: str) -> tuple[list[tuple[int, str]], str, str]:
+    reply = reply.replace("\x00", "")
     fences = list(T._FENCE.finditer(reply))
     dialect = next((T._TAGS[m.group(1).lower()] for m in fences if m.group(1).lower() in T._TAGS), default)
     out: list[tuple[int, str]] = []
     prose: list[str] = []
     pos = 0
+    n = 0
     for m in fences:
         _bare(reply[pos:m.start()], out, prose)
-        for i, line in enumerate(m.group(2).splitlines()):
-            out.append((len(out) + 1, line))
+        if m.group(1).lower() in _PYTHON:
+            out.append((len(out) + 1, f"{_SCRIPT_MARK}{n}"))
+            n += 1
+        else:
+            for line in m.group(2).splitlines():
+                out.append((len(out) + 1, line.replace("\x00", "")))
         pos = m.end()
     _bare(reply[pos:], out, prose)
     return [(i + 1, t) for i, (_, t) in enumerate(out)], "\n".join(p for p in prose if p.strip()).strip(), dialect
@@ -590,6 +621,21 @@ def _loop_cmd(name: str, args: list[T.Word], over: dict, ctx: Ctx) -> Command:
 _EDITS = ("text_replace", "text_append", "text_create", "tee")
 
 
+def _as_document(c: Command) -> None:
+    """A model writes a Word document the way it writes a text file (Set-Content, echo >, New-Item, touch):
+    it means a document with those words, which Oculiz can make."""
+    p = c.args.get("path")
+    if c.verb == "touch":
+        ps = c.args.get("paths") or []
+        p = ps[0] if len(ps) == 1 else None
+    if not isinstance(p, T.Word) or tiers.ext_of(p.text) != ".docx":
+        return
+    if c.verb in ("text_create", "touch"):
+        c.verb, c.args = "doc_create", {"path": p, "texts": [c.args["text"]] if c.args.get("text") else []}
+    elif c.verb == "text_append":
+        c.verb, c.args = "doc_append", {"path": p, "texts": [c.args.get("text", "")]}
+
+
 def _tier(c: Command) -> None:
     if c.status != "ok":
         c.tier = NEVER
@@ -602,6 +648,7 @@ def _tier(c: Command) -> None:
             "open one thing a request", NEVER, "unknown"
         c.shape = "open (many)"
         return
+    _as_document(c)
     if c.verb in _EDITS:
         p = c.args.get("path")
         e = tiers.ext_of(p.text) if isinstance(p, T.Word) else ""

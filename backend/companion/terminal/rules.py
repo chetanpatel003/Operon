@@ -1,6 +1,6 @@
 """Phase 8 (step f): the rules fast path. Clear requests are answered by code
-with no model call: opening a known site, a search on a named site, a folder
-by name, or a file found by its name (typos forgiven), plus "find the PDFs in
+with no model call: opening a known site, a search on a named site, an installed
+app by its name, a folder by name, or a file found by its name (typos forgiven), plus "find the PDFs in
 Downloads"; in English and Hinglish. Anything vague (a time, "the biggest",
 an app to open it with, "all", contents) is the model's.
 
@@ -23,7 +23,9 @@ from dataclasses import dataclass, field
 from urllib.parse import quote_plus
 
 from .. import folders, names, sites
+from ..platform import apps
 from ..platform import files as F
+from ..platform import links
 from . import words
 
 _I = re.I
@@ -33,7 +35,7 @@ MAX_DEPTH = 3
 
 @dataclass
 class Rules:
-    rule: str                               # open_site, site_search, open_folder, open_match, find_kind
+    rule: str                               # open_site, site_search, open_app, open_folder, open_match, find_kind
     lines: list[str] = field(default_factory=list)
     open: list[str] | None = None
     where: list[str] = field(default_factory=list)   # the folders searched (for the trace: count only)
@@ -138,6 +140,33 @@ def _site(text: str, win: bool) -> Rules | None:
     return None
 
 
+_APP_NAME = re.compile(r"^(?:the\s+|my\s+)?([A-Za-z0-9][\w .+&-]{1,30}?)(?:\s+(?:app|application))?"
+                       r"(?:\s+(?:please|for\s+me|now))?$", _I)
+
+
+# "reports file on desktop" is about a file: don't even list the installed apps for it.
+_NOT_AN_APP = re.compile(r"\b(?:files?|folders?|on|in|from|of|with|and|then|desktop|downloads|documents|pictures)\b", _I)
+
+
+def _app(text: str, win: bool) -> Rules | None:
+    """"open notepad", "open the word app": an installed app, named exactly. No model call. A folder or a kind of
+    file by that name ("open music", "open downloads") stays what it was."""
+    verb, rest = _strip(text)
+    if verb != "open":
+        return None
+    m = _APP_NAME.match(rest.strip())
+    if not m or _VAGUE.search(rest) or _place(m.group(1)) or m.group(1).lower() in _KIND_WORDS \
+            or _NOT_AN_APP.search(m.group(1)):
+        return None
+    have = apps._win_apps() if win else apps._mac_apps()
+    key = next((k for k in apps.also(m.group(1)) if k in have), None)
+    if key is None:
+        return None
+    name = apps.app_name(have[key])
+    line = f"```powershell\nStart-Process {_ps(name)}\n```" if win else f"```bash\nopen -a {_q(name)}\n```"
+    return Rules("open_app", [line])
+
+
 def _open_url(url: str, win: bool) -> str:
     return f"```powershell\nStart-Process {_ps(url)}\n```" if win else f"```bash\nopen {_q(url)}\n```"
 
@@ -232,7 +261,7 @@ def _walk(root: str, depth: int = MAX_DEPTH):
             is_dir = e.is_dir(follow_symlinks=False)
             yield e.path, e.name, is_dir
             if is_dir and n + 1 < depth and not e.name.lower().endswith((".app", ".photoslibrary")) \
-                    and e.name != "node_modules":
+                    and e.name != "node_modules" and not links.is_junction(e.path):
                 stack.append((e.path, n + 1))
 
 
@@ -269,6 +298,9 @@ def answer(text: str, home: str, win: bool = False) -> Rules | None:
     site = _site(t, win)
     if site:
         return site
+    app = _app(t, win)
+    if app:
+        return app
     verb, rest = _strip(t)
     if not verb or _VAGUE.search(rest) or re.search(r"https?://", rest):
         return None

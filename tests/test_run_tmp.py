@@ -140,7 +140,12 @@ def test_nothing_outside_the_prefix_is_touched(prefix, tmp, tmp_path):
         elif kind == "file":
             p.write_text("keep")
         else:
-            p.symlink_to(outside, target_is_directory=True)
+            try:
+                p.symlink_to(outside, target_is_directory=True)
+            except OSError:  # Windows without Developer Mode: a junction is the same risk and needs no right
+                import _winapi
+
+                _winapi.CreateJunction(str(outside), str(p))
     nested = tmp / "inner"
     (nested / (prefix + "deep")).mkdir(parents=True)  # not directly in the temp folder
     old = tmp / (prefix + "old-left-over")  # what --remove-old is for
@@ -160,7 +165,7 @@ def test_nothing_outside_the_prefix_is_touched(prefix, tmp, tmp_path):
         p = tmp / name
         assert os.path.lexists(p), name
         if kind == "link":
-            assert p.is_symlink()
+            assert run_tmp.is_link(str(p))
         elif kind == "dir":
             assert (p / "keep.txt").read_text() == "keep"
     assert (nested / (prefix + "deep")).is_dir()

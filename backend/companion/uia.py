@@ -30,7 +30,7 @@ from collections import deque
 from .displays import IS_WINDOWS
 # Shared with every platform (not OS code); kept importable from here.
 from .platform.shared import (MAX_ELEMENTS, _squash, _stem, iou, prioritise, query_words,  # noqa: F401
-                              should_snap, timed)
+                              should_snap, name_from_id, timed)
 
 # UIA control type ids worth pointing at.
 _CT = {
@@ -49,6 +49,7 @@ _P_LEGACY_STATE, STATE_SYSTEM_DEFAULT = 30096, 0x100
 _EXTRA = (_P_HELP, _P_PASSWORD, _P_VALUE, _P_EXPAND, _P_SELECTED, _P_TOGGLE, _P_LEGACY_STATE)
 
 
+_P_AUTOMATION_ID, _P_LEGACY_DESC = 30011, 30094
 def role_of(ct: int, legacy_state) -> str:
     """F19: "default" for a button Windows marks as the dialog's default."""
     try:
@@ -185,7 +186,8 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
     root = uia.ElementFromHandle(hwnd)
     walker = uia.ControlViewWalker
     cache = uia.CreateCacheRequest()
-    for pid in (_P_RECT, _P_CTYPE, _P_NAME, _P_ENABLED, _P_OFFSCREEN, _P_CLASS, *_EXTRA):
+    for pid in (_P_RECT, _P_CTYPE, _P_NAME, _P_ENABLED, _P_OFFSCREEN, _P_CLASS, _P_AUTOMATION_ID, _P_LEGACY_DESC,
+                *_EXTRA):
         try:
             cache.AddProperty(pid)
         except Exception:
@@ -218,6 +220,9 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
                         name = ""
                     if not name:
                         name = str(_cached(child, _P_HELP) or "").strip()  # a placeholder, e.g. "Search or type a URL"
+                    if not name and ct in (50000, 50005, 50011, 50019, 50031):  # an icon-only button, link or tab
+                        name = (str(_cached(child, _P_LEGACY_DESC) or "").strip()
+                                or name_from_id(str(_cached(child, _P_AUTOMATION_ID) or "")))
                     if not name and keep_unnamed and ct in (50011, 50007, 50000):
                         name = "(unlabelled)"  # an owner-drawn menu: the model reads it from the screenshot
                     if name or ct in (50004, 50003):
@@ -327,21 +332,22 @@ def _element_at(px: int, py: int) -> dict | None:
         return None
     walker = uia.ControlViewWalker
     own_pid = ctypes.windll.kernel32.GetCurrentProcessId()
-    first = el
+    first, clickable = el, False
     for _ in range(6):
-        if el is None:
+        if not el:  # comtypes gives a NULL pointer, not None, above the top of the tree
             break
         try:
             if el.CurrentProcessId == own_pid:
                 return None
             ct = el.CurrentControlType
             if ct in _CLICKABLE:
+                clickable = True
                 break
             el = walker.GetParentElement(el)
         except Exception:
             return None
-    if el is None:
-        el = first
+    if not clickable:
+        el = first  # plain text or empty space: what is there, not some pane far above it
     try:
         ct = el.CurrentControlType
         x, y, w, h = _rect_tuple(el.CurrentBoundingRectangle)

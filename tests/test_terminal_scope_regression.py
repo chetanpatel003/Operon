@@ -67,7 +67,8 @@ def test_a_move_out_of_the_approved_folder_is_not_let_through(home, tmp_path, mo
     """Not approved: the folder card asks first."""
     outside = tmp_path / "Elsewhere"
     outside.mkdir()
-    script_model(monkeypatch, [f"```bash\nmv ~/Downloads/'Invoice March.pdf' {outside}/\n```\ndone"])
+    # / paths: in a bash script a Windows path's backslashes are escapes
+    script_model(monkeypatch, [f"```bash\nmv ~/Downloads/'Invoice March.pdf' {outside.as_posix()}/\n```\ndone"])
     t = turn_for("move the invoice out of downloads", home, home / "Downloads")
     Cards(monkeypatch, answers=["deny", "cancel"])  # the folder card: Don't allow
     go(t)
@@ -82,7 +83,7 @@ def test_a_move_out_of_the_folder_the_words_name_asks_even_when_both_are_approve
     outside = tmp_path / "Elsewhere"
     outside.mkdir()
     approve(outside)
-    script_model(monkeypatch, [f"```bash\nmv ~/Downloads/'Invoice March.pdf' {outside}/\n```\ndone"])
+    script_model(monkeypatch, [f"```bash\nmv ~/Downloads/'Invoice March.pdf' {outside.as_posix()}/\n```\ndone"])
     t = turn_for("move the invoice in downloads into a folder", home, home / "Downloads")
     Cards(monkeypatch, answers=["cancel", "cancel"])
     go(t)

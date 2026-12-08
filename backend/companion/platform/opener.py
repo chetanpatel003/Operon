@@ -58,6 +58,20 @@ def _run(argv: list[str], check: bool = True) -> None:
         raise FilesError("failed", "That didn't open.")
 
 
+def _chosen_elsewhere(path: str) -> bool:
+    """Whether the user set a non-Office app as the default for this kind of file."""
+    try:
+        import winreg
+
+        key = (r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts" + "\\"
+               + os.path.splitext(path)[1].lower() + r"\UserChoice")
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            prog = str(winreg.QueryValueEx(k, "ProgId")[0]).lower()
+    except (OSError, ImportError):
+        return False
+    return not any(n in prog for n in ("excel", "word", "powerpoint"))
+
+
 def open_path(path: str, os_name: str | None = None, app: str | None = None) -> dict:
     p = _check(path)
     if os_kind(os_name) == "mac":
@@ -65,6 +79,11 @@ def open_path(path: str, os_name: str | None = None, app: str | None = None) -> 
     elif app:
         raise FilesError("failed", "Opening in a named app isn't something I do on Windows yet.")
     else:
+        from . import office
+
+        if not os.path.isdir(p) and office.installed(p) and not _chosen_elsewhere(p):
+            # Straight to Excel or Word: Windows may otherwise ask which app (behind everything), and say nothing.
+            return {"path": p, "folder": False, "front": office.show(p)}
         os.startfile(p)  # noqa: S606 - the user's own file, opened with its app on their request
     return {"path": p, "folder": os.path.isdir(p)}
 
