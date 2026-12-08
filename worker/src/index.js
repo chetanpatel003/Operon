@@ -276,6 +276,32 @@ function screenThinking(env, request, body) {
   return THINKING_LEVELS.includes(asked) ? asked : "";
 }
 
+/** Phase 8 step 11 (the Files model bake-off): an eval may pin the files route to one model and set how much it
+ * thinks, with x-oculiz-files-model and x-oculiz-files-thinking. Honoured only for kind "files", only for an account
+ * listed in AI_EVAL_ACCOUNTS (account ids or emails, comma-separated), and only a model in AI_MODELS_FILES_PINNABLE.
+ * Anyone else's headers are ignored, not an error. Returns { model, thinking } or null. */
+const FILES_THINKING_LEVELS = ["minimal", "none", "low", "medium", "high"];
+function filesEvalPin(env, headers, acct, kind) {
+  if (kind !== "files" || !acct) return null;
+  const allowed = listVar(env.AI_EVAL_ACCOUNTS || "").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const who = [String(acct.id || ""), String(acct.email || "")].map((x) => x.toLowerCase()).filter(Boolean);
+  if (!allowed.length || !who.some((w) => allowed.includes(w))) return null;
+  const model = String(headers.get("x-oculiz-files-model") || "").trim();
+  const thinking = String(headers.get("x-oculiz-files-thinking") || "").trim().toLowerCase();
+  const pinnable = listVar(env.AI_MODELS_FILES_PINNABLE || "");
+  const out = {
+    model: model && pinnable.includes(model) ? model : "",
+    thinking: FILES_THINKING_LEVELS.includes(thinking) ? thinking : "",
+  };
+  return out.model || out.thinking ? out : null;
+}
+/** A pinned eval call: that one Gemini model, no fallback (another model must never answer for it), else busy. */
+function pinnedPlan(env, pin, geminiLeft) {
+  return env.GEMINI_API_KEY && geminiLeft ? [{ model: pin.model, via: "gemini", paid: true, pinned: true }] : [];
+}
+/** Credits multiplier of a pinned model: Flash-Lite as gemini-flash-lite (1), any other Flash as gemini-flash (2). */
+const pinnedMult = (model) => (/lite/i.test(model) ? MODEL_ROUTES["gemini-flash-lite"].mult : MODEL_ROUTES["gemini-flash"].mult);
+
 /** Google Gemini through its OpenAI-compatible endpoint (same streaming format). */
 async function callGemini(env, model, body, thinking = "") {
   return fetch(`${GEMINI}/chat/completions`, {
@@ -427,7 +453,8 @@ async function aiChat(request, env) {
   delete body.plugins;  // F57: only the search route searches the web (it adds the plugin itself)
   if (kind === "search") delete body.tools;
   const baseCost = chatCost(kind, body);
-  checkCredits(pre.credits, baseCost * (wanted ? wanted.mult : 1));
+  const pin = filesEvalPin(env, request.headers, acct, kind);  // step 11: an eval account's pinned Files model
+  checkCredits(pre.credits, baseCost * (pin && pin.model ? pinnedMult(pin.model) : wanted ? wanted.mult : 1));
   delete body.model;
   // Long-form studio work (a whole web page, a deck) gets a bigger output budget; it costs more credits too.
   const outCap = kind === "website" ? 8000 : kind === "slides" ? 4000 : 2000;
@@ -444,16 +471,19 @@ async function aiChat(request, env) {
     paidLeft: paidUsed < num(env.GLOBAL_DAILY_FREE_PAID_ASKS, 7000),
     searchLeft: searchUsed < num(env.GLOBAL_DAILY_SEARCH_ASKS, 0),
   });
+  if (pin && pin.model) plan = pinnedPlan(env, pin, geminiUsed < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000));
   if (!plan.length) {
     throw new HttpError(503, BUSY_MESSAGE, "busy");
   }
 
-  const hit = await runPlan(env, plan, body, { kind, image, thinking: screenThinking(env, request, body) });
+  const hit = await runPlan(env, plan, body, { kind, image,
+    thinking: (pin && pin.thinking) || screenThinking(env, request, body) });
   const { res, model, via, paid, zdr } = hit;
   const counter = via === "cf" ? "ai_cf" : via === "gemini" ? "ai_gemini" : hit.web ? "ai_search"
     : zdr ? "ai_or_screen" : paid ? "ai_free_paid" : "ai_free_model";
   const usedKey = routeKey(model);
-  const cost = Math.round(baseCost * (MODEL_ROUTES[usedKey]?.mult || 1) * 10) / 10;
+  const mult = MODEL_ROUTES[usedKey]?.mult || (pin && pin.model === model ? pinnedMult(model) : 1);
+  const cost = Math.round(baseCost * mult * 10) / 10;
   env.ctx?.waitUntil(Promise.all([
     bump(env, acct.id, day(), "ai_ask", 1),
     spendCredits(env, acct, cost),

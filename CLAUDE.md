@@ -450,7 +450,14 @@ functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
     apart, within budget (model calls; a speed figure), F91;
   - `--mode replay`, in the suite via `tests/test_files_terminal_eval.py`;
   - `--estimate`;
-  - `--mode live --max-credits N`: by hand only, and ask first.
+  - `--mode live --max-credits N`: by hand only, and ask first;
+  - step 11, the Files model bake-off: `--files-model ID --files-thinking
+    LEVEL` pin the files route (the worker's `x-oculiz-files-model` and
+    `x-oculiz-files-thinking`, honoured only for an account in the
+    `AI_EVAL_ACCOUNTS` secret and a model in `AI_MODELS_FILES_PINNABLE`; no
+    fallback when pinned, `tests/test_worker_files_eval_pin.py`); a call
+    another model answered isn't scored; `--probe` makes one call and checks
+    `x-oculiz-model-key`. The app never sends these headers.
 - **Smoke check.** `oculiz-backend --self-check files` runs a PDF merge,
   a picture convert and a memory read. Manual checks:
   [docs/files-terminal-manual-checks.md](docs/files-terminal-manual-checks.md).
