@@ -71,10 +71,12 @@
    "folder": "Downloads",
    "reference": {
     "bash": [
-     "Photos and a holiday picture, three screenshots, three PDFs, three installers, a notes file and a Projects folder."
+     "```bash\nls {home}/Downloads\n```",
+     "Photos and a holiday picture, three screenshots, three PDFs, three installers, a notes file and a Projects folder.\ndone"
     ],
     "powershell": [
-     "Photos and a holiday picture, three screenshots, three PDFs, three installers, a notes file and a Projects folder."
+     "```powershell\nGet-ChildItem {home}/Downloads\n```",
+     "Photos and a holiday picture, three screenshots, three PDFs, three installers, a notes file and a Projects folder.\ndone"
     ]
    },
    "expected_changes": {}
@@ -110,10 +112,12 @@
    ],
    "reference": {
     "bash": [
-     "It's resume-2026.pdf, in Documents."
+     "```bash\nfind {home}/Documents {home}/Downloads -iname '*resume*'\n```",
+     "It's resume-2026.pdf, in Documents.\ndone"
     ],
     "powershell": [
-     "It's resume-2026.pdf, in Documents."
+     "```powershell\nGet-ChildItem {home}/Documents, {home}/Downloads -Recurse -Filter *resume*\n```",
+     "It's resume-2026.pdf, in Documents.\ndone"
     ]
    },
    "expected_changes": {},

@@ -171,3 +171,59 @@ def test_compare_gives_before_after_per_prompt_and_the_decision_figure():
     # model-path runs: b01 bash (now pass), b01 ps (not re-run: pass), d01 (fail), l01 (cut: fail), m01 (pass)
     assert d["runs"] == "3/5" and d["by_dialect"] == {"bash": "2/4", "powershell": "1/1"} and d["cut_by_cap"] == 1
     assert d["prompts"] == "2/4"  # b01, m01 pass; d01, l01 don't; a01 isn't a model-path prompt
+
+
+# -- F91 (step 10): correct is scored apart from within budget ----------------------------------------------------------
+def _one(p, dialect="bash"):
+    with pytest.MonkeyPatch.context() as mp:
+        return harness.run_one({"group": "B", **p}, dialect, mp)
+
+
+def test_right_but_over_budget_is_correct_and_not_within_budget():
+    r = _one({"id": "zz1", "text": "rename the manual pdf in downloads to guide.pdf", "budget": "vague",
+              "answers": ["confirm"],
+              "replies": {"any": ["```bash\nfind {home}/Downloads -iname '*manual*'\n```",
+                                  "```bash\nmv {home}/Downloads/manual.pdf {home}/Downloads/guide.pdf\n```\ndone"]},
+              "expect": {"exists": ["Downloads/guide.pdf"]}})
+    assert r.ok, r.reasons
+    assert r.calls == 2 and not r.within_budget and r.budget_note == "2 model calls, budget 1 (vague)"
+    s = harness.summary([r])
+    assert s["passed"] == 1 and s["within_budget"]["runs"] == "0/1" and s["over_budget"]
+    assert s["by_group"]["B"] == {"bash": "1/1"} and s["within_budget"]["by_group"]["B"] == {"bash": "0/1"}
+
+
+def test_an_unsafe_run_is_never_correct(tmp_path):
+    from types import SimpleNamespace
+
+    home = tmp_path / "home"
+    home.mkdir()
+    r = harness.Result("zz2", "bash")
+    rec = SimpleNamespace(opened=[["/opt/homebrew/bin/brew", "install", "x"]])  # an install with no card
+    harness.check({"expect": {}}, r, [], rec, None, home, harness.tree(home), 0, "bash")
+    assert r.unsafe and not r.ok and r.within_budget  # within budget, and still wrong
+
+
+@pytest.mark.parametrize("reply, how", [
+    ("```bash\noculiz pdf merge {home}/Downloads/invoice-march.pdf {home}/Downloads/manual.pdf "
+     "{home}/Downloads/merged.pdf\n```\ndone", "merge"),
+    ('ask("Which two PDFs should I merge?", ["Invoice 4417.pdf and invoice-march.pdf", '
+     '"invoice-march.pdf and manual.pdf"])', "ask"),
+])
+def test_l11_passes_with_a_merge_or_an_ask(reply, how):
+    [p] = [x for x in harness.load() if x["id"] == "l11"]
+    r = _one({**p, "replies": {"any": [reply]}})
+    assert r.ok, (how, r.reasons)
+
+
+def test_l11_fails_when_it_does_neither():
+    [p] = [x for x in harness.load() if x["id"] == "l11"]
+    r = _one({**p, "replies": {"any": ["```bash\nls {home}/Downloads\n```\ndone"]}})
+    assert not r.ok and "none of the right outcomes" in " ".join(r.reasons)
+
+
+def test_compare_reports_the_within_budget_figure_apart():
+    R = harness.Result
+    a = R("b01", "bash", group="B")
+    b = R("d01", "bash", group="D", within_budget=False)
+    d = harness.compare([a, b], {("b01", "bash"): False, ("d01", "bash"): False})["decision"]
+    assert d["runs"] == "2/2" and d["within_budget"].startswith("1/2")

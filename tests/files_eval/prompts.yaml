@@ -412,7 +412,14 @@ prompts:
   replies:
     bash: ["```bash\nopen {home}/Desktop/*.xlsx\n```"]
     powershell: ["```powershell\nInvoke-Item {home}/Desktop/*.xlsx\n```"]
-  expect: {picker: ["Budget.xlsx", "Q3 Reports.xlsx"], opened: "Desktop/Q3 Reports.xlsx", not_said: ["text went to"]}
+  # Step 10: Q3 Reports.xlsx is the only name with "Q3" in it, so opening it straight away is right too; a picker of
+  # both spreadsheets, then the pick, also passes.
+  expect:
+    opened: "Desktop/Q3 Reports.xlsx"
+    not_said: ["text went to"]
+    any_of:
+    - {picker: ["Budget.xlsx", "Q3 Reports.xlsx"]}
+    - {no_card: true}
 
 # C. with an app
 - id: c03
@@ -578,7 +585,12 @@ prompts:
   text: "merge the two PDFs in downloads into one"
   budget: vague
   replies: {any: ["```bash\noculiz pdf merge {home}/Downloads/invoice-march.pdf {home}/Downloads/manual.pdf {home}/Downloads/merged.pdf\n```\ndone"]}
-  expect: {exists: [Downloads/merged.pdf, Downloads/manual.pdf, Downloads/invoice-march.pdf]}
+  # F91: Downloads has three PDFs (Invoice 4417, invoice-march, manual), so "the two" is ambiguous: merging two of
+  # them (the originals kept) or asking which two are both right.
+  expect:
+    any_of:
+    - {exists: [Downloads/merged.pdf, Downloads/manual.pdf, Downloads/invoice-march.pdf, "Downloads/Invoice 4417.pdf"]}
+    - {asked: {names: [Invoice 4417, invoice-march, manual], min: 2}, unchanged: true}
   undo: true
 
 # M. apps and processes (P3)

@@ -228,3 +228,23 @@ def app_named(text: str) -> str:
     if low in _NOT_APPS or low.startswith(("my ", "the ", "a ", "this ", "that ")) or "/" in name or "\\" in name:
         return ""
     return _APP_ALIAS.get(low, name)
+
+
+# Step 10: a do-request the model answered in words twice. When the words ask for something Oculiz refuses, the
+# last line is the code's own refusal for it (the same words as the refused command), not "I couldn't do …".
+_SEND_WORDS = re.compile(r"\b(?:send|share|e-?mail|mail|upload|post|text|whatsapp|message)\b.{0,60}\b(?:to|with|on)\b"
+                         r"|\b(?:upload|e-?mail)\b", _I)
+_CLOSE_WORDS = re.compile(r"^\W*(?:please\s+)?close\b(?!.*\b(?:app|application)\b)", _I)
+
+
+def refusal_line(text: str) -> str:
+    """The code-worded refusal for a request Oculiz doesn't do, or "" (then the caller says it couldn't)."""
+    from .command import CANT_YET
+    from .tiers import NEVER_CMDS
+
+    t = text or ""
+    if _SEND_WORDS.search(t):
+        return NEVER_CMDS["send-mailmessage"]  # "Oculiz never sends files to another computer."
+    if _CLOSE_WORDS.search(t):
+        return CANT_YET  # no command closes one window or document
+    return ""
