@@ -86,11 +86,13 @@ class TurnState:
     changes: int = 0
     refused: int = 0
     failed: bool = False
-    said: list[str] = field(default_factory=list)
+    said: list[str] = field(default_factory=list)  # what changed (and what went wrong): said first (F90)
+    read_said: list[tuple[str, str]] = field(default_factory=list)  # ("read" | "words", line), in order (F90)
     notes: list[str] = field(default_factory=list)
     ended: str = ""
     rewrote: bool = False
-    found: list = field(default_factory=list)   # files the last find/list read found (find-then-open)
+    asked_for_commands: bool = False  # step 10: a do-request answered in words got its one retry
+    found: list = field(default_factory=list)   # files this round's finds/lists found, every folder (F89)
     query: dict = field(default_factory=dict)   # that find's name/kind filters (for "search Documents and Downloads")
 
     @property
@@ -300,10 +302,23 @@ async def _say(turn, host, line: str) -> None:
         await loop._say(turn, host, line)
 
 
+def _closing(said: list[str], read_said: list[tuple[str, str]]) -> list[str]:
+    """F90: what changed comes first, never folded under the reads that led to it; the reads then fold into one
+    count line (the model's words keep their place after it). A turn that only read says its reads and words as
+    before (at most 3, then "And N more")."""
+    said = [x for x in said if x]
+    if not said:
+        rest = [x for _, x in read_said if x]
+        return rest[:3] + [f"And {len(rest) - 3} more."] if len(rest) > 3 else rest
+    lines = said[:3] + [f"And {len(said) - 3} more changes."] if len(said) > 3 else list(said)
+    n = sum(1 for k, x in read_said if k == "read" and x)
+    if n:
+        lines.append("Before that I looked in 1 place." if n == 1 else f"Before that I looked in {n} places.")
+    return lines + [x for k, x in read_said if k == "words" and x]
+
+
 async def _end(turn, host, st: TurnState, extra: str, how: str = "done") -> None:
-    lines = [x for x in st.said if x]
-    if len(lines) > 3:
-        lines = lines[:3] + [f"And {len(lines) - 3} more."]
+    lines = _closing(st.said, st.read_said)
     if extra:
         lines.append(extra)
     if not st.failed and st.notes:
@@ -352,6 +367,26 @@ def _implicit_folder(turn, rnd: Round, st: TurnState) -> None:
         turn.tr.step("implicit_folder", {}, "set")  # no path in the trace
 
 
+# Step 10 (F87): a request to do something, answered with words and no command line.
+NO_COMMANDS = ("NO COMMANDS: the user asked you to do something. Write the command; Oculiz decides what is allowed "
+               "and tells the user.")
+_DO_KINDS = frozenset({"do", "follow_up", "this_file"})
+
+
+def _words_for_a_do(turn, rnd: Round, st: TurnState) -> bool:
+    """No command and no ask, for a do-request, before anything has run in this turn."""
+    if rnd.ask is not None or rnd.commands or st.said or st.read_said or st.changes:
+        return False
+    return words.kind(turn.user_text, files_recent=bool(getattr(turn, "files_earlier", None))) in _DO_KINDS \
+        or bool(words.refusal_line(turn.user_text))
+
+
+def couldnt_line(text: str) -> str:
+    t = " ".join((text or "").split())
+    t = t if len(t) <= 80 else t[:77].rstrip() + "…"
+    return f"I couldn't do “{t}”. Nothing changed."
+
+
 # Never run, but not a harmful request: the same thing has a command Oculiz runs (quit an app: killall / Stop-Process),
 # so the model gets its one rewrite instead of the turn ending (T11).
 REWRITABLE_NEVER = frozenset({"Oculiz doesn't run AppleScript."})
@@ -383,12 +418,31 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
         return None
     if rnd.ask is not None:
         return await _ask_card(turn, host, rnd, st, blocks)
+    if not rnd.runnable and _words_for_a_do(turn, rnd, st):
+        refusal = words.refusal_line(turn.user_text)
+        if refusal:  # a send or a window close: no command would be allowed, so no retry; the code's own words
+            turn.tr.step("no_commands", {}, "refused")
+            st.failed = True
+            await _end(turn, host, st, refusal)
+            return None
+        if not st.asked_for_commands and not st.rewrote and st.rounds < MAX_ROUNDS:  # one correction a turn
+            # Step 10 (F87): a do-request answered in words, before anything ran. One retry, same model.
+            st.asked_for_commands = True
+            turn.tr.step("no_commands", {}, "retry")
+            blocks.append(NO_COMMANDS)
+            return True
+        # Still words: the model's text isn't said (it may claim or refuse things code never checked).
+        turn.tr.step("no_commands", {}, "gave_up")
+        st.failed = True
+        await _end(turn, host, st, couldnt_line(turn.user_text))
+        return None
     if not rnd.runnable:
         if rnd.prose:
-            st.said.append(rnd.prose[:400])
-        await _end(turn, host, st, "" if st.said or rnd.prose else "I'm not sure what to do there.")
+            st.read_said.append(("words", rnd.prose[:400]))  # not a change: with the reads, in order (F90)
+        await _end(turn, host, st, "" if st.said or st.read_said or rnd.prose else "I'm not sure what to do there.")
         return None
     _implicit_folder(turn, rnd, st)
+    st.found, st.query = [], {}  # F89: this round's finds, all of them (a find across 3 folders is 3 searches)
     data: list[str] = []
     changes: list[tuple[Outcome, list[act_mod.Action]]] = []
     for c in rnd.runnable:
@@ -537,11 +591,12 @@ async def _run_reads(turn, host, o: Outcome, st: TurnState) -> bool:
             turn.files_texts[fmt.name(out.get("path", ""))] = out.get("text", "")  # the gate's FileText (this turn only)
         if s.op in ("search", "list", "stat_many") and isinstance(out, dict):
             folder = s.args.get("folder", "")
-            st.found = [r.get("path") or os.path.join(folder, r["name"]) for r in out.get("entries", [])
-                        if r.get("kind") != "folder"]
-            st.query = {k: s.args[k] for k in ("name", "kind") if s.args.get(k)}
+            hits = [r.get("path") or os.path.join(folder, r["name"]) for r in out.get("entries", [])
+                    if r.get("kind") != "folder"]
+            st.found = list(dict.fromkeys([*st.found, *hits]))  # F89: added to, not replaced, folder by folder
+            st.query = st.query or {k: s.args[k] for k in ("name", "kind") if s.args.get(k)}
     o.ok = True
-    st.said.append(facts.fact(o, st.rc))
+    st.read_said.append(("read", facts.fact(o, st.rc)))
     _touched(turn, o)
     return True
 
@@ -730,7 +785,7 @@ def _found_files(rnd: Round, st: TurnState) -> list[str] | None:
 
 
 async def _open_found(turn, host, st: TurnState, paths: list[str]):
-    st.said = []  # the find was the way there: what's said is what was opened
+    st.said, st.read_said = [], []  # the find was the way there: what's said is what was opened
     if len(paths) == 1:
         await _open_one(turn, host, st, paths[0], "open")
         return None

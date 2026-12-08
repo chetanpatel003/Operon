@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import sys
 
+from ... import testclock
 from . import proc
 from .files import FilesError
 
@@ -22,7 +23,7 @@ _WIN_FLAGS = {"restart": ["/r", "/t", "0"], "shut_down": ["/s", "/t", "0"], "sig
 
 
 def _fence() -> None:
-    if "pytest" in sys.modules or os.environ.get("OCULIZ_FAKE_BRAIN") == "1" or os.environ.get("OCULIZ_TEST_CLOCK"):
+    if "pytest" in sys.modules or os.environ.get("OCULIZ_FAKE_BRAIN") == "1" or os.environ.get(testclock.TEST_SWITCH):
         raise FilesError("refused", "Power actions are switched off in a test run.")
 
 

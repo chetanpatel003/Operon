@@ -264,7 +264,7 @@ def test_a_files_live_run_stops_at_the_credit_cap(monkeypatch, tmp_path):
         calls.append(1)
         if meter is not None:
             meter.update(answered_by="oculiz_ai:stub", credits=1.25)
-        yield "Nothing to do.\n"
+        yield "```bash\nls ~\n```\ndone\n"  # a command: words alone would get step 10's retry (a second call)
 
     monkeypatch.setattr(brain, "stream", stream)
     ids = [t["id"] for t in fe.load()["tasks"]][:5]

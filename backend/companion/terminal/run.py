@@ -231,7 +231,8 @@ def _x_find(c, rc, o):
         if not o.steps:
             o.notes.append("Nothing matched, so nothing was deleted.")
         return
-    _step(o, "search", **_search_args(q, rc))
+    # Step 10: a read find tries the name loosely when the pattern matches nothing (never for -delete above).
+    _step(o, "search", **_search_args(q, rc), **({"loose": True} if q.get("name") else {}))
 
 
 def _x_size(c, rc, o):
