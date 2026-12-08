@@ -156,3 +156,17 @@ temp module is caught with its line; office_mac and the script runner go through
 **Not covered.** Office on Windows also starts Excel or Word through COM (`win32com` Dispatch), which no
 subprocess call shows; the job tool `run_command` (`agents/tools.py`) runs a shell command by design, now through
 `proc.call`, behind its own gate row.
+
+## F115: a standalone terminal eval wrote to the repo's data/ (fixed, branch fix/main-safety)
+
+**Cause.** Each prompt runs with its own data folder inside the eval's run folder (F88), and `run_tmp.remove`
+writes any pending task save there before deleting it. But the task saver itself stayed registered: at the
+process's exit, `task_file.flush` (atexit) wrote the last prompt's task to the data folder of that moment, which,
+with the run's patches undone, was the repo's `data/` (`data/companion-task.json`, goal "jab downloads mein pdf
+aaye to invoices mein daal do", prompt pt07). It happened on 59e0f47 too; inside the suite it showed only as the
+"real data/ folder changed" warning.
+
+**Now.** `run_tmp.remove` also lets go of a task saver whose data folder is inside the folder being removed
+(`_forget_task_saver`), so the exit has nothing to write. Test: `tests/test_f115_eval_data.py` runs
+`tests/files_terminal_eval.py --mode replay` in its own process, as from a terminal, and checks the repo's `data/`
+is byte-identical before and after.

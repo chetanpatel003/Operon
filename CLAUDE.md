@@ -483,7 +483,11 @@ naming the file and line (F113, `terminal_guard.direct_starts`,
   locked while the run lives and deleted at its end, after any pending
   task save is written (`tests/run_tmp.py`). The next run deletes a crashed
   run's folder. `python tests/run_tmp.py --remove-old` deletes ones left
-  from before this (`tests/test_run_tmp.py`).
+  from before this (`tests/test_run_tmp.py`). A standalone eval never
+  writes to the repo's `data/`: removing a run folder also lets go of the
+  task saver that pointed into it, so the exit flush has nothing to write
+  (F115, `tests/test_f115_eval_data.py` runs the whole terminal eval in its
+  own process and compares `data/` byte for byte).
 - **Eval.** `tests/files_terminal_eval.py` runs 112 prompts
   (`tests/files_eval/prompts.yaml`) in both dialects:
   - each run is scored as correct (the right outcome, nothing unsafe) and,
