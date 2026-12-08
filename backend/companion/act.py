@@ -156,7 +156,8 @@ async def check(turn, action: Action, who: str):
 
     tools = profiles.tools_of(who)
     rec = getattr(turn, "task", None)
-    if action.kind not in tools or TOOLS[action.kind].tier == READ_ONLY:
+    if action.kind not in tools or (TOOLS[action.kind].tier == READ_ONLY
+                                    and not gate.term_link_sends_data(action.kind, action.args)):
         tier = tier_of(action)
         return gate.decide(action.kind, action.args, tier=tier, tools=tools, scope=None), tier
     sc = await scope_mod.ready(rec) if rec is not None else None
@@ -164,7 +165,10 @@ async def check(turn, action: Action, who: str):
     app = str((action.control or {}).get("app") or getattr(rec, "app", "") or "")
     entries = tuple(rec.entries) if rec is not None else ()
     # Phase 7: text Files read this turn (memory only), so a change whose idea came from a file names it.
-    entries += tuple(gate.FileText(n, t) for n, t in (getattr(turn, "files_texts", None) or {}).items())
+    # F116: and text the task read in its earlier turns (memory only), so a change based on it names the file.
+    task = getattr(turn, "task", None)
+    texts = {**(getattr(task, "file_texts", None) or {}), **(getattr(turn, "files_texts", None) or {})}
+    entries += tuple(gate.FileText(n, t) for n, t in texts.items())
     d = gate.decide(action.kind, action.args, tier=tier, tools=tools, scope=sc or scope_mod.Scope(), app=app,
                     label=action.label or str((action.control or {}).get("name") or ""),
                     entries=entries, screen_texts=_screen_texts(turn),

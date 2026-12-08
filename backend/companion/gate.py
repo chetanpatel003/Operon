@@ -217,6 +217,36 @@ _NOUN = {"open_url": "link", "copy": "text", "handoff": "task", "click": "button
 _FROM = {"web": "the web page you're on", "screen": "your screen", "file": "a file"}
 
 
+def term_link_sends_data(kind: str, args: dict) -> bool:
+    """F116/F117: a Files open_url whose link has any data in it: it goes through the whole gate, traced (row 4
+    asks when it's long, or when it came from a file the task read)."""
+    return scope_mod.link_has_data(_term_url(kind, args))
+
+
+def _link_from_file(url: str, entries) -> str:
+    """F117: the file whose text holds this link's data (its query, path or fragment), or ""."""
+    parts = [x.lower() for x in scope_mod.link_data(url) if len(x) >= 2]
+    for e in entries or ():
+        if isinstance(e, FileText) and any(x in str(e.text).lower() for x in parts):
+            return e.name
+    return ""
+
+
+def _data_line(url: str) -> str:
+    """The carries-data card's line, by code: the host, and how many characters of data the link carries."""
+    p = urlsplit(url)
+    n = sum(len(x) for x in scope_mod.link_data(url))
+    return f"Open {p.hostname or url[:80]}: the link carries data ({n} characters)"
+
+
+def _term_url(kind: str, args: dict) -> str:
+    """The URL of a Files (terminal) open_url step; "" for anything else."""
+    if kind not in TERM_CARD or args.get("op") != "open_url":
+        return ""
+    step = args.get("_step")
+    return str((getattr(step, "args", None) or {}).get("url") or "")
+
+
 def source_note(kind: str, args: dict, source: str) -> str:
     if source not in _FROM:
         return ""
@@ -329,6 +359,20 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
 
     if kind not in tools:
         return Decision(REFUSE, "not_in_profile")
+    term_url = _term_url(kind, args)
+    from_file = _link_from_file(term_url, entries) if term_url and scope_mod.link_has_data(term_url) else ""
+    if term_url and (scope_mod.carries_data(term_url) or from_file):
+        # F116: Files' "open URL" is a read, but a link carrying data sends it: row 4 asks, as for any open_url,
+        # naming where the link came from. F117: a link from text a file the task read whose query, path or
+        # fragment carries any data asks, whatever its length; a link the user typed keeps the 100-character rule.
+        u = {"url": term_url}
+        src = "file" if from_file else (traced_source("open_url", u, label, entries, screen_texts)
+                                        or (source if source in UNTRUSTED else ""))
+        note = source_note("open_url", u, src)
+        named = from_file or (_file_named("open_url", u, label, entries) if src == "file" else "")
+        if named:
+            note = f"This link came from the file {quoted(named, 60)}, not from you."
+        return Decision(ASK, "carries_data", _data_line(term_url), src, note)
     if tier == READ_ONLY:
         return Decision(PASS, "read_only")
     line = summary(kind, args, label, app)

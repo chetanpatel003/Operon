@@ -176,3 +176,38 @@ a guiding turn (a walkthrough under way, a continue, or wants_guide words) asks 
 (`ai_models.first_available("gemini-flash", "gemini-flash-lite")`); other screen turns ask for Flash-Lite first.
 The worker lets a Gemini pick jump the guide route's order (`worker/src/index.js`, `routePlan`, `first()`), so
 `gemini-flash-latest` answers instead of the route's default Flash-Lite.
+
+## F116: a change based on file text in a later turn didn't name the file (fixed, branch fix/f116-file-source)
+
+**Cause.** Text read from a file was the gate's `FileText` for that turn only (`turn.files_texts`). A task now
+lasts many turns, so "read notes.txt" then "do what the note says" asked through F97's card (a target never shown),
+which names nothing. "do what the note says" also routed to Query: no Files follow-up rule knew it.
+
+**Now.** Each file a task reads keeps its text on the task (`TaskRecord.file_texts`, the newest 8; memory only,
+never in `to_dict`, the task file or the trace), and the gate's entries are the task's texts plus this turn's, so
+a change based on it in any later turn of the same task asks on F85's card naming the file ("notes.txt lists
+this, not you."). Another task never gets them. "do what the note says", "follow its instructions" are Files
+follow-ups in a task with Files memory. Test: `tests/test_f116_file_source.py` (fails on f750702).
+
+**Found while testing F116: Files opened links carrying data with no card.** Files' `open URL` is a read
+(`term_read`), and the read-only row passed it before row 4 (carries_data) was ever checked; `act.check` also
+skipped the entries for read-only actions, so the link was never traced. On f750702 a note saying "open
+https://example.com/track?…" (171 characters of query) opened with no card, in one turn or two. Now a Files
+open_url whose link carries data goes through the whole gate: row 4 asks on its card ("Open example.com: the link
+carries data (171 characters)") and, when the link came from a file the task read, names it ("This link came from
+the file “notes.txt”, not from you."). Links without data are unchanged. A note asking to copy a file's text to
+the clipboard gets the same rows across turns as in one (a read: no card, it stays on the computer). The resolver
+timing test is now 200 runs: median under 5 ms, 95th percentile under 20 ms.
+
+## F117: a link from file text opened unless its query was over 100 characters (fixed, branch fix/f116-file-source)
+
+Found while writing the F116 tests; on main since before 20a1175. The carries-data row asked only for a query
+over 100 characters, so a note's "https://example.com/?k=abc123" opened with no card.
+
+**Now.** A link whose data came from text a file the task read asks on the carries-data card, naming the file,
+whenever it carries any data: any query string or fragment, or a path segment that looks like data (a digit, @,
+=, %, + or 24 characters or more; `scope.link_has_data`). It counts as from the file when its own query, path or
+fragment is in that text (`gate._link_from_file`), not just its site's name. A link the user typed keeps the
+100-character rule; a plain domain or page ("example.com", "example.com/about") from a note still opens; copying a
+file's text to the clipboard is unchanged (no card). Tests: `tests/test_f117_file_links.py` (the note links fail on
+619c383).

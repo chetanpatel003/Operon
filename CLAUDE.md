@@ -378,8 +378,9 @@ front window through Shell.Application, `win_explorer.py`; read only);
 none found asks "Which folder?". The scope (`scope.files_rules`): tidy =
 move, rename, trash; otherwise the kinds the words name, in that folder;
 find and "what's in" allow no change. A change whose target appears in
-text read from a file asks, naming the file (`gate.FileText`; that text is
-kept for the turn only, never in the task or on disk).
+text read from a file asks, naming the file (`gate.FileText`; F116: that text is
+kept on its task in memory for the task's later turns, never on disk, in the
+task file or in the trace).
 
 More than 3 changes show one plan card first (`files_loop.apply`, kind
 `plan`): lines grouped by destination, written by code ("20 images →
