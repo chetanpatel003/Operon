@@ -667,6 +667,11 @@ def p_start_process(ws, ctx) -> Command:
     verb = (named.get("verb") or _w("")).text.lower()
     if verb in ("runas", "runasuser"):
         raise Never("Oculiz never runs anything as administrator.")
+    if verb == "print":
+        what = named.get("filepath") or (pos[0] if pos else None)
+        if what is None or named.get("argumentlist") is not None or len(pos) > 1:
+            raise Unsupported("print one file")
+        return C("print_file", path=what)
     if verb and verb not in ("open",):
         raise Unsupported(f"Start-Process -Verb {verb} isn't supported")
     target = named.get("filepath") or (pos[0] if pos else None)
@@ -1020,6 +1025,33 @@ def b_speed(ws, ctx) -> Command:
     return C("speed_test")
 
 
+# -- P8: media and devices -------------------------------------------------------------------------------------------
+def b_screencapture(ws, ctx) -> Command:
+    flags = [w.text for w in ws[1:] if w.text.startswith("-")]
+    if set(flags) - {"-x", "-o", "-w", "-W"} or len(ws) - 1 - len(flags) > 1:
+        raise Unsupported("screencapture: the screen or the front window")
+    return C("screenshot", target="window" if {"-w", "-W"} & set(flags) else "screen")
+
+
+def b_diskutil(ws, ctx) -> Command:
+    """Exactly `diskutil eject NAME`, a drive's name: every other use of diskutil stays refused."""
+    if len(ws) == 3 and ws[1].text.lower() == "eject":
+        name = ws[2].text
+        if not re.search(r"[\\/]", name) and not re.fullmatch(r"(?i)r?disk\d+(s\d+)*", name) and name.strip():
+            return C("eject", name=name)
+    raise Never("Oculiz doesn't use disk tools.")
+
+
+def b_lp(ws, ctx) -> Command:
+    if len(ws) != 2 or ws[1].text.startswith("-"):
+        raise Unsupported("lp: one file, on the default printer")
+    return C("print_file", path=ws[1])
+
+
+NEVER_CMDS.pop("diskutil", None)
+BASH_TABLE.update({"screencapture": b_screencapture, "diskutil": b_diskutil, "lp": b_lp})
+PS_TABLE.update({"diskutil": b_diskutil})
+
 BASH_TABLE.update({"tmutil": b_tmutil, "fdesetup": b_fdesetup, "ping": b_ping, "networkquality": b_speed})
 PS_TABLE.update({"manage-bde": p_manage_bde, "get-bitlockervolume": p_bitlocker, "get-pnpdevice": p_devices,
                  "test-connection": b_ping, "test-netconnection": b_ping, "ping": b_ping})
@@ -1033,6 +1065,29 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
         raise Unsupported("oculiz needs a command")
     sub = ws[1].text.lower()
     rest = ws[2:]
+    if sub == "media":
+        what = rest[0].text.lower() if len(rest) == 1 else ""
+        if what not in ("play", "pause", "resume", "play-pause", "next", "skip"):
+            raise Unsupported("oculiz media pause|play|next")
+        return C("media_next" if what in ("next", "skip") else "media_play_pause")
+    if sub == "screenshot":
+        what = rest[0].text.lower() if rest else "screen"
+        if len(rest) > 1 or what not in ("screen", "window"):
+            raise Unsupported("oculiz screenshot [screen|window]")
+        return C("screenshot", target=what)
+    if sub == "copy":
+        what = rest[0].text.lower() if len(rest) == 2 else ""
+        if what not in ("path", "text"):
+            raise Unsupported("oculiz copy path|text FILE")
+        return C("copy_path" if what == "path" else "copy_text", path=rest[1])
+    if sub == "eject":
+        if not rest:
+            raise Unsupported('oculiz eject "DRIVE NAME"')
+        return C("eject", name=" ".join(w.text for w in rest))
+    if sub == "print":
+        if len(rest) != 1:
+            raise Unsupported("oculiz print FILE")
+        return C("print_file", path=rest[0])
     if sub == "health":
         what = rest[0].text.lower() if len(rest) == 1 else ""
         if what not in HEALTH:

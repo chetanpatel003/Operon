@@ -357,6 +357,17 @@ P6 = {
                         "oculiz default-browser Firefox"),
 }
 CASES += [(d, line, v, None) for v, lines in P6.items() for line in lines for d in ("b", "p")]
+# Phase 9, P8
+P8 = {
+    "media_play_pause": ("oculiz media pause", "oculiz media play", "oculiz media resume"),
+    "media_next": ("oculiz media next", "oculiz media skip", "oculiz MEDIA Next"),
+    "screenshot": ("oculiz screenshot", "oculiz screenshot screen", "oculiz screenshot window"),
+    "copy_path": ("oculiz copy path a.pdf", "oculiz copy path ~/b.txt", 'oculiz copy PATH "c d.txt"'),
+    "copy_text": ("oculiz copy text a.txt", "oculiz copy text ~/b.md", 'oculiz copy TEXT "c d.txt"'),
+    "eject": ("oculiz eject Backup", 'oculiz eject "Backup Disk"', "oculiz eject USB STICK"),
+    "print_file": ("oculiz print a.pdf", "oculiz print ~/b.jpg", 'oculiz print "c d.docx"'),
+}
+CASES += [(d, line, v, None) for v, lines in P8.items() for line in lines for d in ("b", "p")]
 # Phase 9, P5
 for _what, _verb in {"battery": "battery_health", "os": "os_status", "updates": "updates",
                      "update-page": "update_page", "backup": "backup_status", "encryption": "encryption",

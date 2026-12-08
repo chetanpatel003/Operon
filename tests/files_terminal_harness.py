@@ -304,6 +304,12 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None,
             else:
                 f.write_text(text, encoding="utf-8")
         mp.setattr(terminal, "HOME", str(home))
+        if p.get("approve"):  # phase 9: folders already allowed with "Always"
+            from backend.companion import folders
+
+            for rel in p["approve"]:
+                (home / rel).mkdir(parents=True, exist_ok=True)
+                folders.allow(home / rel, always=True)
         mp.setenv("HOME", str(home))
         mp.setenv("APPDATA", str(home / "AppData" / "Roaming"))
         mp.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))

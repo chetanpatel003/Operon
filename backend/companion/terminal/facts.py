@@ -72,6 +72,12 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         return "", {"summary": facts9.line(v, first, rc.os_name)}
     if v in ("device_setting", "wifi_off", "keep_awake"):
         return "", {"line": _setting_line(first, rc)}
+    if v in ("media_play_pause", "media_next"):
+        return "" if first.get("told") else "closed", {}
+    if v in ("screenshot", "copy_path", "copy_text", "eject"):
+        return "", {"name": first.get("name", "")}
+    if v == "print_file":
+        return "", {"name": first.get("name", ""), "printer": first.get("printer", "")}
     if v == "default_browser":
         return first.get("form", ""), {"app": first.get("app", "")}
     if v == "list":
@@ -266,6 +272,11 @@ def card(o: Outcome, rc: RunCtx) -> str:
         f.setdefault("name", fmt.name(paths[0]))
     if c.verb in ("open_risky",):
         f["name"] = fmt.name(s0.get("path", ""))
+    if c.verb == "screenshot":
+        f["target"] = "the front window" if s0.get("target") == "window" else "your screen"
+    if c.verb == "print_file":
+        f["printer"] = s0.get("printer", "")
+        f["pages"] = f" ({fmt.plural(s0['pages'], 'page')})" if s0.get("pages") else ""
     if "apps" in s0:
         names = s0["apps"]
         more = f" and {len(names) - 8} more" if names and len(names) > 8 else ""

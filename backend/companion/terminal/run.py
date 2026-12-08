@@ -374,6 +374,45 @@ _DELAY = re.compile(r"\b(?:in|after)\s+(?:\d+|a|an|one|two|five|ten|half)\b.{0,1
                     r"\b(?:minute|ghante?)\s+(?:baad|mein)\b", re.I)
 
 
+def _x_media(action: str):
+    def f(c, rc, o):
+        _step(o, "media", READ, action=action)
+    return f
+
+
+def _x_screenshot(c, rc, o):
+    _step(o, "screenshot", CHANGE, path=rc.pm.join(rc.home, "Desktop"), target=c.args.get("target", "screen"))
+
+
+def _x_copy(op: str):
+    def f(c, rc, o):
+        _step(o, op, READ, path=abs_path(c.args["path"], rc))
+    return f
+
+
+def _x_eject(c, rc, o):
+    from ..platform import media
+
+    try:
+        name = media.find_drive(c.args["name"], rc.os_name)[0]
+    except FilesError as e:
+        o.code, o.error = e.code, e.message
+        return
+    _step(o, "eject", CHANGE, name=name)
+
+
+def _x_print(c, rc, o):
+    from ..platform import media
+
+    path = abs_path(c.args["path"], rc)
+    try:
+        got = media.print_facts(path, rc.task_id, rc.os_name)
+    except FilesError as e:
+        o.code, o.error = e.code, e.message
+        return
+    _step(o, "print_file", ASK_FIRST, path=path, printer=got["printer"], pages=got["pages"])
+
+
 def _x_default_browser(c, rc, o):
     _step(o, "default_browser", ASK_FIRST, app=c.args["app"])
 
@@ -495,6 +534,8 @@ _EXPAND = {
     **{v: _x_read_only(v) for v in ("battery_health", "os_status", "updates", "update_page", "backup_status",
                                     "encryption", "firewall", "devices", "network", "internet_check", "speed_test",
                                     "speed_site")},
+    "media_play_pause": _x_media("play_pause"), "media_next": _x_media("next"), "screenshot": _x_screenshot,
+    "copy_path": _x_copy("copy_path"), "copy_text": _x_copy("copy_text"), "eject": _x_eject, "print_file": _x_print,
 }
 
 
@@ -594,6 +635,16 @@ def do(step: Step, rc: RunCtx):
         return apps.startup_remove(a["name"], t, rc.os_name)
     if step.op == "default_app":
         return apps.default_app(a["ext"], a["app"], rc.os_name)
+    if step.op in ("media", "screenshot", "copy_path", "copy_text", "eject", "print_file"):
+        from ..platform import media
+
+        if step.op == "media":
+            return media.media(a["action"], rc.os_name)
+        if step.op == "screenshot":
+            return media.screenshot(a["path"], a["target"], t, rc.os_name)
+        if step.op == "eject":
+            return media.eject(a["name"], rc.os_name)
+        return getattr(media, step.op)(a["path"], t, rc.os_name)
     if step.op in facts9.health_ops():
         from ..platform import health
 

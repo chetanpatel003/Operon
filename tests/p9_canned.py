@@ -83,7 +83,7 @@ MAC = {
     "system_profiler SPUSBDataType": DEVICES, "system_profiler SPAirPortDataType": AIRPORT, "diskutil list": DISKS,
     "tmutil destinationinfo": TM_DESTINATION, "tmutil status": TM_STATUS, "tmutil latestbackup": TM_LATEST,
     "fdesetup": "FileVault is On.\n", "socketfilterfw": "Firewall is enabled. (State = 1)\n", "ping": PING,
-    "networkquality": SPEED,
+    "networkquality": SPEED, "lpstat": "system default destination: HP_LaserJet\n",
     "netsh": NETSH, "winget upgrade": "Name  Id  Version  Available\n------------------------------\n"
                                       "VLC   VideoLAN.VLC  3.0.1  3.0.2\n1 upgrades available.\n",
 }

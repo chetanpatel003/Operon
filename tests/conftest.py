@@ -130,6 +130,11 @@ def computer(monkeypatch):
     monkeypatch.setattr(power, "_lock", lambda os_name: OPENED.append(["power", "lock"]))
     monkeypatch.setattr(power, "_open_apps", lambda os_name: [])
     monkeypatch.setattr(recipes, "_awake", None)
+    # Phase 9, P8: the real clipboard, music app and drives are never touched.
+    from backend.companion.platform import media
+
+    monkeypatch.setattr(media, "_set_clipboard", lambda text, os_name: OPENED.append(["clipboard"]) or True)
+    monkeypatch.setattr(media, "_media", lambda action, os_name: OPENED.append(["media", action]) or True)
     return Computer().install(monkeypatch)
 
 

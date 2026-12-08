@@ -42,7 +42,25 @@ _P5 = re.compile(
     r"\b(?:laptop|computer|mac)\s+mein\s+kya\s+(?:laga|connected)\b|"
     r"\bhow\s+long\b.{0,30}\b(?:since\s+(?:a|the|my)\s+restart|been\s+(?:on|running))\b|\buptime\b", _I)
 
-ALL = [_P5, _P6]  # later packs add theirs
+_SHOT = re.compile(r"\b(?:take|grab|capture|get)\b.{0,20}\bscreen\s*shot\b|^\W*(?:please\s+)?screen\s*shot\W*$|"
+                   r"\bscreen\s*shot\s+(?:le\b|lo\b|lelo|nikal)|\bcapture\s+(?:my|the|this)\s+(?:screen|window)\b",
+                   _I)
+_EJECT = re.compile(r"\b(?:eject|safely\s+remove|unmount)\b|\b(?:pen\s*drive|usb)\s+nikal", _I)
+_P8 = re.compile(
+    r"\b(?:pause|resume|play|skip)\s+(?:the\s+|my\s+)?(?:music|song|track)\b|\bnext\s+(?:song|track)\b|"
+    r"\b(?:gaana|gana|music)\s+(?:band|bandh|roko|chalao|badlo)\b|\bagla\s+(?:gaana|gana)\b|"
+    r"\bprint\b.{0,60}\.(?:pdf|docx?|xlsx?|pptx?|txt|md|csv|png|jpe?g|heic|sh|exe|dmg|pkg|msi|zip|py)\b|"
+    r"\.(?:pdf|docx?|txt|png|jpe?g)\s+(?:ko\s+)?print\s+kar|"
+    r"\bcopy\s+(?:the\s+)?(?:path|text|contents?)\s+(?:of|from)\b.{0,60}\.\w{2,4}\b|"
+    + _SHOT.pattern + "|" + _EJECT.pattern, _I)
+
+ALL = [_P5, _P6, _P8]  # later packs add theirs
+_ASKED = {"screenshot": _SHOT, "eject": _EJECT}
+
+
+def asked(op: str, text: str) -> bool:
+    """Did the user's own words ask for this? (Else it gets a card.)"""
+    return bool(_ASKED[op].search(text or ""))
 
 _SETTINGS = {
     "brightness": r"\bbright|\bdim(?:mer)?\b",

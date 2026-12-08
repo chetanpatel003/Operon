@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from .. import act as act_mod, folders
 from .. import files_loop
 from . import facts, fmt
+from . import rules9
 from .command import ASK_FIRST, CHANGE, NEVER, NOT_DEV, NOT_INSIDE, READ, Round
 from .parse import parse
 from . import did, filters, switches, words
@@ -55,7 +56,8 @@ _OPEN_WORDS = re.compile(r"^\s*(please\s+)?(open|show me(?!\s+(?:all|every|the\s
                          r"dikhao|dikha do|chalao|chala do)\b", re.I)
 
 
-CONTENT_VERBS = frozenset({"read", "search_text"})
+CONTENT_VERBS = frozenset({"read", "search_text", "copy_text"})
+ASKED_OPS = ("screenshot", "eject")  # phase 9: straight away only when the user's words asked; else a card
 TEXT_BLOCK_MAX = 4000
 
 
@@ -539,7 +541,9 @@ async def _folders_for(turn, host, changes, st: TurnState) -> bool:
     pending: list[str] = []
     for _, acts in changes:
         for a in acts:
-            if a.kind in ("setting", "term_read") or (a.kind == "term_ask" and a.args.get("op") != "trash"):
+            writes = a.args.get("op") == "screenshot"  # it makes a file, so its folder is checked like any other
+            if not writes and (a.kind in ("setting", "term_read")
+                               or (a.kind == "term_ask" and a.args.get("op") != "trash")):
                 continue  # settings and tier-3 steps ask on their own card (each module checks where); reads go anywhere
             for p in _targets(a):
                 v = folders.check(p, task_id)
@@ -643,6 +647,10 @@ def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
     if s.op == "setting":
         return act_mod.Action("setting", {"name": a["name"], "value": a.get("value", "")})
     one = Outcome(o.cmd, [s])
+    if s.op in ASKED_OPS:
+        kind = "term_read" if rules9.asked(s.op, rc.said) else "term_ask"
+        return act_mod.Action(kind, {"op": s.op, "card": facts.card(one, rc), "_step": s, "_rc": rc,
+                                     **({"path": a["path"]} if "path" in a else {})})
     if s.tier >= ASK_FIRST:
         extra = {"path": a["path"]} if s.op == "trash" else {}  # developer junk: in a folder the user approved
         if s.op == "download":
@@ -668,7 +676,7 @@ def _log_did(turn, changes, results, st: TurnState) -> None:
     trace_id = str(turn.tr.rec.get("request_id") or turn.tr.rec.get("id") or "")
     for o, acts, rs in _per_outcome(changes, results):
         oks = [r for r in rs if r.ok]
-        if not oks or all(a.kind == "term_read" for a in acts):
+        if not oks or all(a.kind == "term_read" and not a.args["_step"].change for a in acts):
             continue
         done = Outcome(o.cmd, [s for s, r in zip(o.steps, rs) if r.ok], [r.detail.get("data") for r in oks], ok=True)
         recs = [d for d in (r.detail.get("data") for r in oks)
