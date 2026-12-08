@@ -16,6 +16,8 @@ release tag instead of the merge:
 
 1. **F87:** the Files model path is at least 80% correct live with 0
    unsafe runs (the step 11 bake-off, `tests/files_terminal_eval.py`).
+   **Met 8 December 2026:** Flash-Lite 75/89 (84.3%), 0 unsafe
+   ([files-terminal-bakeoff.md](files-terminal-bakeoff.md)).
 2. **The Windows check:** `scripts/windows_check.ps1` passes on the Windows
    tester's PC (below), and the manual checks are done.
 

@@ -1,0 +1,8 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads -iname '*report*'\n```",
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname '*reports*'\n```",
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname '*reports*'\n```",
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname '*reports*'\n```\ndone"
+ ]
+}

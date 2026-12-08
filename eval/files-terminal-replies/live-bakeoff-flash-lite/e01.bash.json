@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\nkillall -9 Preview\n```\nnote(\"Closed the app showing that file.\")\ndone"
+ ]
+}
