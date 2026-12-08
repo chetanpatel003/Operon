@@ -282,18 +282,28 @@ function screenThinking(env, request, body) {
  * Anyone else's headers are ignored, not an error. Returns { model, thinking } or null. */
 const FILES_THINKING_LEVELS = ["minimal", "none", "low", "medium", "high"];
 function filesEvalPin(env, headers, acct, kind) {
-  if (kind !== "files" || !acct) return null;
-  const allowed = listVar(env.AI_EVAL_ACCOUNTS || "").map((x) => x.trim().toLowerCase()).filter(Boolean);
-  const who = [String(acct.id || ""), String(acct.email || "")].map((x) => x.toLowerCase()).filter(Boolean);
-  if (!allowed.length || !who.some((w) => allowed.includes(w))) return null;
-  const model = String(headers.get("x-oculiz-files-model") || "").trim();
+  return filesPinCheck(env, headers, acct, kind).pin;
+}
+/** The pin and, for a call that asked for one (x-oculiz-files-model), the x-oculiz-files-pin value: "applied:
+ * <model>" or "ignored: <reason>". The reason never names the account list or the account. Entries of
+ * AI_EVAL_ACCOUNTS and the account's id and email are compared trimmed and lowercased. */
+function filesPinCheck(env, headers, acct, kind) {
+  const asked = String(headers.get("x-oculiz-files-model") || "").trim();
+  const ignored = (why) => ({ pin: null, header: asked ? "ignored: " + why : "" });
+  if (kind !== "files") return ignored("not a files call");
+  if (!acct) return ignored("no account");
+  const allowed = String(env.AI_EVAL_ACCOUNTS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const who = [String(acct.id || ""), String(acct.email || "")].map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if (!allowed.length || !who.some((w) => allowed.includes(w))) return ignored("account not listed");
+  const model = asked;
   const thinking = String(headers.get("x-oculiz-files-thinking") || "").trim().toLowerCase();
   const pinnable = listVar(env.AI_MODELS_FILES_PINNABLE || "");
   const out = {
     model: model && pinnable.includes(model) ? model : "",
     thinking: FILES_THINKING_LEVELS.includes(thinking) ? thinking : "",
   };
-  return out.model || out.thinking ? out : null;
+  const header = !asked ? "" : out.model ? "applied: " + out.model : "ignored: model not pinnable";
+  return { pin: out.model || out.thinking ? out : null, header };
 }
 /** A pinned eval call: that one Gemini model, no fallback (another model must never answer for it), else busy. */
 function pinnedPlan(env, pin, geminiLeft) {
@@ -453,7 +463,8 @@ async function aiChat(request, env) {
   delete body.plugins;  // F57: only the search route searches the web (it adds the plugin itself)
   if (kind === "search") delete body.tools;
   const baseCost = chatCost(kind, body);
-  const pin = filesEvalPin(env, request.headers, acct, kind);  // step 11: an eval account's pinned Files model
+  const pinCheck = filesPinCheck(env, request.headers, acct, kind);  // step 11: an eval account's pinned Files model
+  const pin = pinCheck.pin;
   checkCredits(pre.credits, baseCost * (pin && pin.model ? pinnedMult(pin.model) : wanted ? wanted.mult : 1));
   delete body.model;
   // Long-form studio work (a whole web page, a deck) gets a bigger output budget; it costs more credits too.
@@ -490,6 +501,7 @@ async function aiChat(request, env) {
     bump(env, "_service", day(), via === "gemini" || zdr ? counter : (pro ? "ai_pro_" + via : counter), 1),
   ]));
   if (hit.web) res.headers.set("x-oculiz-search", "web");
+  if (pinCheck.header) res.headers.set("x-oculiz-files-pin", pinCheck.header);  // step 11 diagnostics
   res.headers.set("cache-control", "no-store");
   res.headers.set("x-oculiz-model", model);
   res.headers.set("x-oculiz-model-key", usedKey);
