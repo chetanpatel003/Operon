@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node isn't
 
 HARNESS = r"""
 const src = require("fs").readFileSync(process.argv[2], "utf8").replace("export default {", "const __default = {");
-const W = new Function(src + "\nreturn { filesEvalPin, pinnedPlan, pinnedMult, runPlan, routePlan };")();
+const W = new Function(src + "\nreturn { filesEvalPin, filesPinCheck, pinnedPlan, pinnedMult, runPlan, routePlan };")();
 const sc = JSON.parse(process.argv[3]);
 const env = { GEMINI_API_KEY: "g", OPENROUTER_API_KEY: "o", AI_MODELS_FILES_PINNABLE: "gemini-3.8-flash,gemini-flash-lite-latest",
   ...(sc.env || {}) };
@@ -31,7 +31,7 @@ globalThis.fetch = async (url, init) => {
 };
 (async () => {
   const pin = W.filesEvalPin(env, headers, sc.acct, sc.kind || "files");
-  const out = { pin };
+  const out = { pin, header: W.filesPinCheck(env, headers, sc.acct, sc.kind || "files").header };
   if (pin && pin.model) {
     const plan = W.pinnedPlan(env, pin, sc.geminiLeft !== false);
     out.plan = plan.map((p) => `${p.via}:${p.model}`);
@@ -107,3 +107,37 @@ def test_the_eval_accounts_are_never_in_the_repo():
     toml = (ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
     assert "AI_MODELS_FILES_PINNABLE" in toml
     assert not any(line.strip().startswith("AI_EVAL_ACCOUNTS") for line in toml.splitlines())  # a secret
+
+
+
+# -- the diagnostic header (x-oculiz-files-pin) --------------------------------------------------------------------------
+def test_the_pin_header_says_applied_with_the_model(tmp_path):
+    assert run(tmp_path, env=EVAL, acct={"id": "acct-eval-1"}, headers=PIN)["header"] == "applied: gemini-3.8-flash"
+
+
+@pytest.mark.parametrize("sc, why", [
+    ({"acct": {"id": "acct-other", "email": "other@example.com"}}, "account not listed"),
+    ({"acct": {"id": "acct-eval-1"}, "headers": {"x-oculiz-files-model": "gpt-9-ultra"}}, "model not pinnable"),
+    ({"acct": {"id": "acct-eval-1"}, "kind": "guide"}, "not a files call"),
+    ({"acct": None}, "no account"),
+])
+def test_the_pin_header_says_why_it_was_ignored(tmp_path, sc, why):
+    r = run(tmp_path, env=EVAL, **{"headers": PIN, **sc})
+    assert r["header"] == "ignored: " + why and r["pin"] is None
+
+
+def test_the_pin_header_never_names_the_account_list_or_the_account(tmp_path):
+    for acct in ({"id": "acct-other", "email": "other@example.com"}, {"id": "acct-eval-1"}):
+        h = run(tmp_path, env=EVAL, acct=acct, headers=PIN)["header"]
+        assert not any(x in h.lower() for x in ("acct-", "@", "example.com", "someone"))
+
+
+def test_no_pin_header_when_no_pin_was_asked_for(tmp_path):
+    assert run(tmp_path, env=EVAL, acct={"id": "acct-eval-1"}, headers={})["header"] == ""
+
+
+def test_accounts_are_compared_trimmed_and_ignoring_case(tmp_path):
+    env = {"AI_EVAL_ACCOUNTS": "  acct-eval-1  ,\tSomeone@Example.com \n"}
+    assert run(tmp_path, env=env, acct={"id": " acct-eval-1 "}, headers=PIN)["header"] == "applied: gemini-3.8-flash"
+    assert run(tmp_path, env=env, acct={"id": "x", "email": " someone@example.com "},
+               headers=PIN)["header"] == "applied: gemini-3.8-flash"
