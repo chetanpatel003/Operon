@@ -18,6 +18,7 @@ from backend.companion import grants
 from backend.companion.platform import files as F
 from backend.companion.terminal import did, files_auto, switches
 from test_p9_automations import FRIDAY, THURSDAY, make, put
+from conftest import dir_link
 
 ROOT = Path(__file__).resolve().parent.parent
 TIDY_LINES = ["Pictures and screenshots → Downloads/Images", "PDFs and documents → Downloads/Documents",
@@ -87,7 +88,7 @@ def test_a_destination_that_became_a_link_stops_the_run(home):
     grants.add_files(str(h / "Downloads"))
     grants.add_files(str(h / "Documents"))
     make(h, "every friday tidy my downloads")
-    (h / "Downloads" / "Images").symlink_to(h / "Documents", target_is_directory=True)  # allowed, but not approved
+    dir_link(h / "Downloads" / "Images", h / "Documents")  # allowed, but not approved
     put(h / "Downloads", "a.jpg")
     put(h / "Downloads", "b.pdf")
     files_auto.tick(FRIDAY)
@@ -102,7 +103,7 @@ def test_a_watched_folder_that_became_a_link_stops_the_run(home):
     grants.add_files(str(h / "Documents"))
     make(h, "every friday tidy my downloads")
     (h / "Downloads").rmdir()
-    (h / "Downloads").symlink_to(h / "Documents", target_is_directory=True)
+    dir_link(h / "Downloads", h / "Documents")
     put(h / "Documents", "a.jpg")
     files_auto.tick(FRIDAY)
     assert (h / "Documents" / "a.jpg").exists() and sent

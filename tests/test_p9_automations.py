@@ -14,6 +14,7 @@ from backend.agents import jobs
 from backend.companion import folders, grants
 from backend.companion.terminal import did, files_auto, parse, switches, words
 from backend.companion.terminal.command import ASK_FIRST, CHANGE, READ
+from conftest import dir_link
 
 HOME = {"bash": "/Users/demo", "powershell": "C:\\Users\\demo"}
 DIALECTS = ("bash", "powershell")
@@ -275,7 +276,7 @@ def test_a_link_out_of_the_folder_is_not_followed(home, tmp_path):
     grants.add_files(str(h / "Downloads"))
     outside = tmp_path / "outside"
     outside.mkdir()
-    (h / "Downloads" / "Images").symlink_to(outside, target_is_directory=True)
+    dir_link(h / "Downloads" / "Images", outside)
     make(h, "every friday tidy my downloads")
     put(h / "Downloads", "a.jpg")
     files_auto.tick(FRIDAY)

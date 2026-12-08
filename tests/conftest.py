@@ -253,6 +253,19 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         terminalreporter.write_line(f"WARNING: the real data/ folder changed during the run: {changed[:10]}")
 
 
+def dir_link(link, target) -> None:
+    """A folder link to `target`: a symlink, or where Windows won't allow one, a junction (which needs no right
+    and is the same risk to code that moves files)."""
+    try:
+        os.symlink(str(target), str(link), target_is_directory=True)
+    except OSError:
+        if sys.platform != "win32":
+            raise
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+
+
 def can_symlink() -> bool:
     """Whether this account can make a symlink (always on macOS and Linux; on Windows only with Developer Mode
     or as administrator)."""

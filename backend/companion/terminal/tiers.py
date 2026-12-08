@@ -149,6 +149,10 @@ class Unsupported(Exception):
     """Not something Oculiz does (yet): refused and logged."""
 
 
+class BadValue(Unsupported):
+    """F95: a setting value Oculiz can't use ("volume 150", "dark_mode maybe"): the turn ends with this code line."""
+
+
 def ctx_for(dialect: str, home: str, win: bool) -> Ctx:
     sep = "\\" if win else "/"
     local = home + sep + "AppData" + sep + "Local"
@@ -984,7 +988,9 @@ def _setting(a: dict) -> Command:
     if name in recipes.DEVICE:
         value = _recipe_value(name, a.get("value", ""))
         return C("wifi_off" if (name, value) == ("wifi", "off") else "device_setting", name=name, value=value)
-    return C("setting", **a)
+    if name in recipes.DROPPED:  # P6: run.py says why, whatever the value
+        return C("setting", **a)
+    return C("setting", **setting_value(a.get("name", ""), a.get("value", "")))  # F95: checked before anything runs
 
 
 # -- P5: reads about the computer ------------------------------------------------------------------------------------
@@ -1076,6 +1082,20 @@ NEVER_CMDS.update({k: "Oculiz doesn't change disk encryption." for k in
 
 
 # -- oculiz pseudo-commands (the same in both dialects) --------------------------------------------------------------
+def setting_value(name: str, value: str) -> dict:
+    """F95: the setting and its value checked by code before anything runs: dark mode on, off or toggle; the volume
+    0 to 100; a wallpaper a path. Anything else is refused with the recipe's own words (BadValue)."""
+    from ..platform import recipes
+
+    n = recipes.recipe_name(name)
+    v = (value or "").strip().strip("\"'")
+    if n == "dark_mode" and v.lower() == "toggle":
+        return {"name": n, "value": "toggle"}  # run.py reads the current setting and flips it
+    try:
+        return {"name": n, "value": recipes.normalise(n, v)}
+    except recipes.RecipeError as e:
+        msg = "Dark mode is on, off or toggle." if n == "dark_mode" else str(getattr(e, "message", "") or e)
+        raise BadValue(msg + " Nothing changed.") from None
 def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
     if len(ws) < 2:
         raise Unsupported("oculiz needs a command")

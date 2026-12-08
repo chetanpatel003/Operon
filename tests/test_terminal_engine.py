@@ -175,7 +175,7 @@ def test_cancel_on_the_plan_changes_nothing(home, monkeypatch, said, never_run):
     t = turn_for("put my pdfs in a folder", home, home / "Downloads")
     Cards(monkeypatch, answers=["cancel"])
     go(t)
-    assert not (home / "Downloads" / "PDFs").exists() and said == ["Okay, I left everything as it was."]
+    assert not (home / "Downloads" / "PDFs").exists() and said == ["Cancelled. Nothing changed."]  # F93
 
 
 def test_one_change_in_scope_runs_without_a_card(home, monkeypatch, said, never_run):

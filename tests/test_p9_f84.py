@@ -241,7 +241,7 @@ def test_the_progress_card_renders_updates_and_stops(tmp_path):
     h.write_text(CARD_JS, encoding="utf-8")
     first = {"id": "a1", "title": "Installing <b>vlc</b>", "step": "Downloading", "n": 1, "of": 2}
     out = subprocess.run(["node", str(h), str(ROOT / "frontend" / "confirm-card.js"), json.dumps(first),
-                          json.dumps({**first, "step": "Pouring"})], capture_output=True, text=True, timeout=30)
+                          json.dumps({**first, "step": "Pouring"})], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
     assert got["first"] == ["Installing <b>vlc</b>", "Downloading", "Step 1 of 2"]
