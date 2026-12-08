@@ -159,6 +159,16 @@ html, body {
   animation: bubbleIn 0.4s var(--ease-spring) both;
 }
 #bubble.dim { opacity: 0; }
+/* F106: the task chip: which task this answer belongs to ("New task" when the resolver starts one). */
+#bubble .taskchip { display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 28px); margin: 0 0 6px;
+  padding: 2px 9px 2px 7px; border-radius: 999px; border: 1px solid var(--line); background: rgba(var(--ink), 0.04);
+  font: 500 11px/1.5 var(--font); color: var(--muted); white-space: nowrap; overflow: hidden; }
+#bubble .taskchip.hidden { display: none; }
+#bubble .taskchip .tdot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-2); flex: none; }
+#bubble .taskchip.new .tdot { background: var(--accent); }
+#bubble .taskchip .tlabel { color: var(--text); font-weight: 600; }
+#bubble .taskchip .tlabel:empty { display: none; }
+#bubble .taskchip .ttitle { overflow: hidden; text-overflow: ellipsis; }
 #bubble .you { font: 400 12.5px/1.35 var(--font); color: var(--muted); margin-bottom: 5px; }
 #bubble .you:empty { display: none; }
 #bubble .you::before { content: "You  "; color: var(--accent-2); font-weight: 600; }

@@ -13,6 +13,7 @@ Word rules first, in this order, and in well under 5 ms (`Decision.ms`):
     answer             a short yes or no to the question Oculiz just asked: continue
     no_active          nothing active: back if the words name a recent task, else new
     words:names_earlier the words name a recent task's object or title, and not the active one's: back
+    words:back_to      "back to ...", "the previous task": the recent task the words fit best, else the latest
     words:reference    "it", "that", "them", "the second one", "the other one", "also", "again", "undo that"
                        (and their Hinglish forms): continue, while the task is under 15 minutes idle
     words:same_object  the words' objects are mostly the active task's: continue
@@ -40,6 +41,8 @@ REFERENCE = re.compile(
     r"isko|ise|isse|iska|isme|usko|usse|uska|unko|unhe|inko|inhe|yeh|woh|wo|vo|phir\s+se|dobara|bhi)\b"
     r"|^\s*(?:and|but|or|then|now|what\s+about|how\s+about|ok(?:ay)?\s+and|aur)\b",
     re.I)
+BACK = re.compile(r"\b(?:(?:go|going|get|come)\s+)?back\s+to\b|\breturn\s+to\b|\b(?:the\s+)?(?:previous|earlier|last)\s+"
+                  r"(?:task|thing|request|one\s+we\s+did)\b|\bwhere\s+were\s+we\b|\bpehle\s+wala\b", re.I)
 NEW_TASK = re.compile(r"^\s*(?:(?:start\s+)?(?:a\s+)?new\s+task|start\s+over)\b[\s,.:;!-]*", re.I)
 _YES_NO = re.compile(r"^\s*(?:yes|yeah|yep|yup|sure|ok(?:ay)?|no|nope|nah|haan|ha|nahi|na|please|go\s+ahead|do\s+it|"
                      r"don'?t|cancel|stop)\b[\s.!,]*(?:please|thanks?)?[\s.!]*$", re.I)
@@ -187,6 +190,15 @@ def decide(text: str, store, *, click: bool = False, present: bool = False, guid
             best, best_n = t, n
     if best is not None and best_n > _overlap(objs, mine)[0] and (objs - WEAK):
         return out("back", "words:names_earlier", best)
+    if BACK.search(said):
+        # "back to my desktop files", "the previous task": the recent task the words fit best (places and kinds
+        # count here), else the most recent one.
+        cands = [t for t in reversed(list(getattr(store, "others", ()) or ()))
+                 if t.state in ("active", "paused") and _idle(t, now) <= IDLE_S]
+        if cands:
+            scored = max(cands, key=lambda t: len(objs & vocab(t)))
+            pick = scored if objs & vocab(scored) else cands[0]
+            return out("back", "words:back_to", pick)
     if active is None:
         return out("new", "no_active")
     if REFERENCE.search(said):
