@@ -738,7 +738,11 @@ async def _run_read_steps(turn, host, o: Outcome, st: TurnState, feed) -> bool:
                 await _timed_out(turn, host, st)
                 return False
         if isinstance(out, dict):
-            st.shown = [*getattr(st, "shown", []), *seen.shown_in(out, s.args.get("folder", ""))]  # F97
+            rows = seen.shown_in(out, s.args.get("folder", ""))
+            st.shown = [*getattr(st, "shown", []), *rows]  # F97
+            task = getattr(turn, "task", None)
+            if task is not None and rows and s.op in ("search", "list", "stat_many", "find_dupes", "size"):
+                task.add_list(s.op, rows, out.get("total") if isinstance(out.get("total"), int) else None)  # F101
         if s.op == "read_text" and isinstance(out, dict):
             turn.files_texts[fmt.name(out.get("path", ""))] = out.get("text", "")  # the gate's FileText (this turn only)
         if s.op in ("search", "list", "stat_many") and isinstance(out, dict):
@@ -1076,6 +1080,9 @@ async def _picker_for(turn, host, st: TurnState, paths: list[str], verb: str):
         await _open_one(turn, host, st, rows[0]["path"], verb)
         return None
     shown = rows[:PICKER_ROWS]
+    task = getattr(turn, "task", None)
+    if task is not None:  # F101: the picker's rows were put in front of the user, in this task
+        task.add_list("picker", [r["path"] for r in shown], len(rows))
     cid, fut = act_mod.CONFIRMS.open(PICK_ANSWERS)
     try:
         turn.emit({"type": "confirm", "id": cid, "kind": "picker", "summary": "Which one?",

@@ -1,6 +1,7 @@
 """F97: a change runs on its own only when its target is one the user named, or
 one Oculiz showed in this task (a listing, a search, a picker, "it" from the
-last request, the file selected). Anything else gets the code-worded card. A
+last request, the file selected). F101: "this task" is task membership (the resolver's), with no time window:
+a list from an earlier request of the same task counts; one from another task never does. Anything else gets the code-worded card. A
 name from the prompt's worked examples (XX_...) always gets the card.
 
 "Named" is read from the user's own words: the file's name or a telling word
@@ -83,7 +84,9 @@ def mark(turn, st, changes) -> None:
     """Set `unseen` on every change whose target the user neither named nor was shown."""
     said = turn.user_text or ""
     folder = getattr(turn, "files_folder", "") or ""
+    task = getattr(turn, "task", None)
     shown = {_key(p) for p in [*getattr(st, "shown", ()), *st.found,
+                              *(task.shown() if task is not None else ()),  # F101: shown earlier in this task
                               *(getattr(turn, "files_earlier", None) or []),
                               *(getattr(turn, "files_offered", None) or []),
                               *(getattr(turn, "files_selection", None) or []), *st.rc.made]}
