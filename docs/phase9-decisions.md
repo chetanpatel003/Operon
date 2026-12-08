@@ -75,3 +75,11 @@ them and the tests named in the plan say what moves.
   to read the Wi-Fi name on Windows. Typed `netsh` stays refused.
 - **D18. Review offers no separate card of its own**: it uses the phase 7 plan
   card, which can offer Always allow.
+
+## After review
+
+- **D19. A run is held to what the creation card showed**: the kind-to-folder
+  map is saved with the automation, and a folder that has become a link stops
+  the run. An automation with no saved map moves nothing.
+- **D20. A pause, delete or switch-off is checked before each file** of an
+  unattended run.
