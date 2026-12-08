@@ -43,6 +43,7 @@ from .. import paths
 from .. import apps
 from . import anchor, brain, intent, platform, profiles, router, router_fallback, script, snapshot, speech, task_file, tasks, trace
 from . import loop as agent_loop
+from .terminal import words as files_words
 from . import scope as scope_mod
 from .platform import fingerprint, shared
 from .platform.base import Monitor, Shot, monitor_at, scaled_size
@@ -915,8 +916,19 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         if sel:
             turn.files_selection = sel
         else:
+            turn.files_open_doc = await asyncio.to_thread(_front_document)
+        if not sel and not turn.files_open_doc:
             route = router.Route(profile="look", capture=True, rule="words:this_file:look",
                                  capture_rule="words:this_file", text=route.text)
+    # "add a total column", "chart qty against stop": with a spreadsheet or document in front, that is work on it
+    # (Files), not something to point at on the screen.
+    free = not (inp.look or inp.continue_guide or inp.mode == "present" or STATE.guide is not None or sg is not None)
+    if free and not turn.files_open_doc and files_words.edits_document(route.text) \
+            and route.profile in ("files", "look", "query"):
+        turn.files_open_doc = await asyncio.to_thread(_front_document)
+        if turn.files_open_doc and route.profile != "files":
+            route = router.Route(profile="files", capture=False, rule="words:open_document",
+                                 capture_rule="none:files", text=route.text)
     fallback = None
     kind = router.wants_fallback(req, route)
     if kind:
@@ -975,6 +987,12 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     await _files_now(turn)
 
 
+def _front_document() -> str:
+    from .platform import office
+
+    return office.front()
+
+
 async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> None:
     """Phase 7: the folder the words name (or Finder's front window), and what they allow there."""
     turn.files_folder = await _files_folder(text)
@@ -987,7 +1005,9 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
         turn.files_offered = list(rec.files_offered)[:5]
     if turn.files_selection and not turn.files_folder:
         turn.files_folder = os.path.dirname(turn.files_selection[0])
-    if not turn.files_rules and not turn.files_selection:
+    if turn.files_open_doc and not turn.files_folder:
+        turn.files_folder = os.path.dirname(turn.files_open_doc)
+    if not turn.files_rules and not turn.files_selection and not turn.files_open_doc:
         # Phase 8 (f): the rules fast path: a clear request is answered by code, with no model call
         # ("open youtube" (F27), "open f1 wikipedia page", "open my Downloads folder", "open reports").
         from .terminal import rules as files_rules

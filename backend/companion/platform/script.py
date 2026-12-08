@@ -53,6 +53,19 @@ def run(code: str, task_id: str, home: str, cwd: str = "", cancel=None) -> dict:
     env = {k: os.environ[k] for k in _ENV_KEEP if k in os.environ}
     env.update(HOME=home, USERPROFILE=home, TMP=str(tmp), TEMP=str(tmp), TMPDIR=str(tmp), PYTHONIOENCODING="utf-8",
                PYTHONDONTWRITEBYTECODE="1")
+    from . import office
+
+    released = []
+    for named in script_policy.paths_named(code):
+        full = os.path.expanduser(str(getattr(named, "text", named)))
+        if str(getattr(named, "text", named)).startswith("~"):
+            full = home + str(getattr(named, "text", named))[1:]
+        if not os.path.isabs(full):
+            full = os.path.join(job["cwd"], full)
+        if office.kind_of(full) and os.path.isfile(full):
+            name = office.release(os.path.normpath(full))  # open in Excel or Word: saved, closed, reopened after
+            if name:
+                released.append(name)
     try:
         p = _start(command(str(work / "job.json")), env)
         start = time.monotonic()
@@ -78,6 +91,8 @@ def run(code: str, task_id: str, home: str, cwd: str = "", cancel=None) -> dict:
         raise FilesError("failed", "I couldn't start the script.") from e
     finally:
         shutil.rmtree(work, ignore_errors=True)
+        for name in released:
+            office.restore(name)
     items = []
     for j in res.get("journal") or []:
         path = j.get("to") or j.get("path")

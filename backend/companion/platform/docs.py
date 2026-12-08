@@ -1,7 +1,8 @@
 """Word documents and spreadsheet charts for Files, on the same rules as every
 other change: the folder is checked right before writing, an existing file is
 backed up first, a new one never overwrites (it becomes "name (2)"), and each
-returns the journal record Undo needs. officefiles.py does the format work."""
+returns the journal record Undo needs. A document open in Excel or Word is
+changed there instead (office.py). officefiles.py does the format work."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ from pathlib import Path
 
 from .. import officefiles as O
 from . import files as F
+from . import office
 from .files import FilesError
 
 
@@ -31,28 +33,50 @@ def _source(path: str, task_id: str) -> Path:
     return p
 
 
+def _target(path: str, task_id: str, copy_to: str) -> Path:
+    """The file to change: itself, or the copy the user asked for (made once, however many changes follow)."""
+    src = _source(path, task_id)
+    if not copy_to:
+        return F._guard(str(src), task_id)
+    out = F._guard(copy_to, task_id)
+    if not out.exists():
+        office.working_copy(str(src), str(out))
+    return out
+
+
 def doc_create(path: str, texts: list[str], task_id: str) -> dict:
     if os.path.splitext(path)[1].lower() != ".docx":
         path = os.path.splitext(path)[0] + ".docx" if os.path.splitext(path)[1].lower() == ".doc" else path + ".docx"
     return _new_file(F._guard(path, task_id), O.docx_bytes(texts), task_id)
 
 
-def doc_append(path: str, texts: list[str], task_id: str) -> dict:
+def append_file(path: str, texts: list[str], task_id: str) -> dict:
+    try:
+        data = O.docx_append(O._read(path), texts)
+    except O.OfficeError as e:
+        raise FilesError("failed", str(e)) from e
+    return F.write_bytes(path, data, task_id)
+
+
+def doc_append(path: str, texts: list[str], task_id: str, copy_to: str = "") -> dict:
     p = F._guard(path, task_id)
     if not p.exists():
         return doc_create(path, texts, task_id)  # "write X in notes.docx" when there is none yet
-    if p.suffix.lower() != ".docx":
+    p = _target(str(p), task_id, copy_to)
+    if office.open_name(str(p)):
+        out = office.append(str(p), texts, task_id)
+    elif p.suffix.lower() != ".docx":
         raise FilesError("not_yet", "I can add to .docx documents; that one is a different kind.")
-    try:
-        data = O.docx_append(O._read(p), texts)
-    except O.OfficeError as e:
-        raise FilesError("failed", str(e)) from e
-    return F.write_bytes(str(p), data, task_id)
+    else:
+        out = append_file(str(p), texts, task_id)
+    if copy_to:
+        out["copy_of"] = path
+        out["requested"] = path
+    return out
 
 
-def sheet_chart(path: str, y: str, x: str, kind: str, task_id: str) -> dict:
-    """A chart in the spreadsheet. A CSV can't hold one, so it becomes an .xlsx beside it (the CSV untouched);
-    an .xlsx gets the chart on its first sheet, with everything else as it was."""
+def chart_file(path: str, y: str, x: str, kind: str, task_id: str, sheet: str = "") -> dict:
+    """A chart in the file itself. A CSV can't hold one, so it becomes an .xlsx beside it (the CSV untouched)."""
     src = _source(path, task_id)
     ext = src.suffix.lower()
     if ext not in (".csv", ".tsv", ".xlsx", ".xlsm"):
@@ -72,13 +96,11 @@ def sheet_chart(path: str, y: str, x: str, kind: str, task_id: str) -> dict:
                 table, plan = O.sample_csv(src, y, x, kind)
             else:
                 plan = O.plan_chart(table, y, x, kind)
-        else:
-            table = O.read_table(src)
-            plan = O.plan_chart(table, y, x, kind)
-        if ext in (".csv", ".tsv"):
             out = _new_file(F._guard(str(src.with_suffix(".xlsx")), task_id), O.xlsx_bytes(table, plan), task_id)
             out["requested"] = str(src)  # "open it" after charting a CSV means the workbook
         else:
+            table = O.read_table(src, sheet)
+            plan = O.plan_chart(table, y, x, kind)
             out = F.write_bytes(str(src), O.chart_into_xlsx(O._read(src), table, plan), task_id)
     except O.OfficeError as e:
         raise FilesError("failed", str(e)) from e
@@ -88,4 +110,28 @@ def sheet_chart(path: str, y: str, x: str, kind: str, task_id: str) -> dict:
                source=str(src))
     if table.get("total"):
         out.update(total=table["total"], sampled=True)
+    return out
+
+
+def sheet_chart(path: str, y: str, x: str, kind: str, task_id: str, sheet: str = "", copy_to: str = "") -> dict:
+    """On the open workbook when it is open (from the sheet's own cells), else in the file."""
+    p = _target(path, task_id, copy_to)
+    if office.open_name(str(p)):
+        out = office.chart(str(p), y, x, kind, sheet, task_id)
+        out["requested"] = str(p)
+    else:
+        out = chart_file(str(p), y, x, kind, task_id, sheet)
+    if copy_to:
+        out["copy_of"] = path
+        out["requested"] = path
+    return out
+
+
+def sheet_edit(path: str, what: str, target: str, values: list[str], task_id: str, sheet: str = "",
+               copy_to: str = "") -> dict:
+    p = _target(path, task_id, copy_to)
+    out = office.edit(str(p), what, target, values, sheet)
+    out["requested"] = path if copy_to else str(p)
+    if copy_to:
+        out["copy_of"] = path
     return out

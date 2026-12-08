@@ -756,6 +756,13 @@ def undo(journal: list[dict], task_id: str) -> dict:
                     os.unlink(bk)
                 else:
                     os.unlink(p)  # it was a new file
+            elif op == "live":  # a change made in Excel or Word: taken back there
+                from . import office
+
+                _guard(j["path"], task_id)
+                if not office.undo(j):
+                    skipped += 1
+                    continue
             elif op in ("app_trash", "run_key", "startup_file", "default_app", "cache_trash"):
                 # Phase 8, P3/P4: put back what lives outside the user's folders (its own module checks where)
                 from . import apps, system

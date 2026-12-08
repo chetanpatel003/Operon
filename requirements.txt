@@ -28,6 +28,8 @@ XlsxWriter>=3.2
 av>=12.0
 # Windows UI Automation (the companion reads real buttons)
 comtypes>=1.4; sys_platform == "win32"
+# Excel and Word as the user has them (platform/office_win.py)
+pywin32>=306; sys_platform == "win32"
 # macOS companion: screen, windows and Accessibility (the Mac's UI Automation)
 pyobjc-framework-Quartz>=10.0; sys_platform == "darwin"
 pyobjc-framework-ApplicationServices>=10.0; sys_platform == "darwin"

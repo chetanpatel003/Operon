@@ -1824,6 +1824,7 @@ pywin32==312 ; sys_platform == 'win32' \
     --hash=sha256:dab4f65ac9c4e48400a2a0530c46c3c579cd5905ecd11b80692373915269208b \
     --hash=sha256:dc90147579a905b8635e1b0ec6514967dcb07e6e0d9c42f1477feef14cac23bb
     # via
+    #   -r requirements.txt
     #   pypiwin32
     #   pyttsx3
 pywin32-ctypes==0.2.3 ; sys_platform == 'win32' \

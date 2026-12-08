@@ -113,6 +113,7 @@ _DOC_FILE = re.compile(r"[\w)\]-]\.(?:pdf|docx?|xlsx?|xlsm|csv|tsv|pptx?|txt|md|
 _ACTION = re.compile(r"\b(?:build|make|create|add|write|put|insert|plot|chart|graph|draw|analy[sz]e|calculate|total|"
                      r"sum|average|count|filter|sort|summari[sz]e|convert|open|rename|move|copy|delete|zip|merge|"
                      r"split|replace|edit|change|update|fix|format|find|read|list|check|compare|extract|generate|save|"
+                     r"set|bold|highlight|fill|insert|append|label|type|"
                      r"export|clean|remove|tidy|print|what|which|how\s+(?:many|much)|show|tell|explain|"
                      r"bana(?:o|\s+do|\s+de))\b", _I)
 # Words that mean something on screen even when a file is named too ("attach report.pdf to this email").
@@ -211,7 +212,8 @@ def asks_contents(text: str) -> bool:
 # Phase 8: the kinds of change the user's own words ask for. A command of one of these kinds in an approved
 # folder counts as asked for (no out-of-scope card); any other change asks first. Tier 3 always asks.
 _CHANGE_WORDS = {
-    "edit": r"\b(?:replace|change|edit|fix|update|add|append|write|put|insert|correct)\b",
+    "edit": r"\b(?:replace|change|edit|fix|update|add|append|write|put|insert|correct|bold|highlight|fill|format|"
+            r"sort|total|sum|calculate|chart|plot|graph|label|type|set\s+[A-Z]{1,2}\d+)\b",
     "make": r"\b(?:make|create|new|add|start|build|write|draw|plot|chart|graph|generate|save|export|"
             r"bana(?:o|\s+do|\s+de)?)\b",
     "zip": r"\b(?:zip|compress|archive)\b",
@@ -227,11 +229,61 @@ _CHANGE_WORDS = {
 _CHANGE_RX = {k: re.compile(v, _I) for k, v in _CHANGE_WORDS.items()}
 _VERB_KIND = {
     "text_replace": "edit", "text_append": "edit", "text_create": "make", "doc_create": "make",
-    "doc_append": "edit", "sheet_chart": "make", "touch": "make", "make_folder": "make",
+    "doc_append": "edit", "sheet_chart": "make", "sheet_edit": "edit", "touch": "make", "make_folder": "make",
     "zip": "zip", "unzip": "unzip", "rename": "rename", "move": "move", "copy": "copy", "trash": "trash",
     "image_convert": "convert", "image_resize": "convert", "image_rotate": "convert", "pdf_merge": "pdf",
     "pdf_split": "pdf",
 }
+
+
+# -- the document in front --------------------------------------------------------------------------------------------
+_DOC_VERB = re.compile(r"\b(?:build|make|create|add|insert|plot|chart|graph|draw|sort|total|sum|calculate|average|"
+                       r"highlight|bold|format|fill|write|type|append|put|delete|remove|rename|filter|label|count|set|"
+                       r"bana(?:o|\s+do|\s+de))\b", _I)
+_DOC_THING = re.compile(r"\b(?:chart|graph|plot|column|columns|row|rows|cell|cells|sheet|spreadsheet|header|headers|"
+                        r"heading|table|formula|total|sum|average|workbook|document|doc|paragraph|line|bold|file|csv|"
+                        r"excel|word|xlsx|docx|[A-Z]{1,2}[1-9]\d{0,4})\b", _I)
+
+
+def edits_document(text: str) -> bool:
+    """"add a total column", "chart qty against stop in this sheet": work on a document, if one is in front."""
+    t = text or ""
+    return bool(not _GUIDE.search(t) and not _ON_SCREEN.search(t) and _DOC_VERB.search(t) and _DOC_THING.search(t))
+
+
+_PATH_IN_WORDS = re.compile(r"""(?:[a-z]:[\\/]|~[\\/]|/(?:users|home|volumes)/)[^"'<>|*?\n]*?\.(?:xlsx|xlsm|xls|"""
+                            r"""csv|tsv|docx|doc|pptx)\b""", _I)
+
+
+def document_paths(text: str, home: str) -> list[str]:
+    """The Office files named by full path in the words."""
+    out = []
+    for m in _PATH_IN_WORDS.finditer(text or ""):
+        p = m.group(0)
+        out.append(home + p[1:] if p.startswith("~") else p)
+    return out
+
+
+_COPY_SAID = re.compile(r"\b(?:copy|copies|duplicate|sandbox(?:ed)?|new\s+(?:file|workbook|document|doc|spreadsheet|"
+                        r"excel)|separate\s+(?:file|workbook)|don'?t\s+(?:touch|change|edit|modify)|"
+                        r"without\s+(?:changing|touching|editing)|keep\s+the\s+original|nay?i\s+file)\b", _I)
+_HERE_SAID = re.compile(r"\b(?:(?:in|into|on|to|of)\s+(?:this|that|the|my|the\s+same|the\s+original|said)\s+"
+                        r"(?:[\w-]+\s+){0,2}(?:file|sheet|document|doc|workbook|spreadsheet|csv|excel)|"
+                        r"(?:in|into|on|to|of)\s+sheet\s*\d+|(?:this|same|original)\s+(?:file|sheet|document|workbook)|"
+                        r"directly|in\s+place|isi\s+(?:file|sheet))\b", _I)
+
+
+def where_said(text: str, names: list[str]) -> str:
+    """"copy", "here" or "" (the words don't say whether to change the file itself)."""
+    t = text or ""
+    if _COPY_SAID.search(t):
+        return "copy"
+    if _HERE_SAID.search(t):
+        return "here"
+    for n in names:  # "add it to budget.xlsx", "bold the header in budget.xlsx"
+        if re.search(r"\b(?:to|in|into|on|of)\s+[^,;]{0,200}?" + re.escape(n), t, _I):
+            return "here"
+    return ""
 
 
 def change_kinds(text: str) -> frozenset:

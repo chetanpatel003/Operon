@@ -659,7 +659,14 @@ def _x_sheet_chart(c, rc, o):
                          else "That matches more than one file; name the one to chart.")
     if not os.path.isfile(hits[0]):
         raise FilesError("missing", f"I couldn't find {os.path.basename(hits[0])}.")
-    _step(o, "sheet_chart", CHANGE, path=hits[0], y=c.args["y"], x=c.args.get("x", ""), kind=c.args.get("kind", ""))
+    _step(o, "sheet_chart", CHANGE, path=hits[0], y=c.args["y"], x=c.args.get("x", ""), kind=c.args.get("kind", ""),
+          sheet=c.args.get("sheet", ""))
+
+
+def _x_sheet_edit(c, rc, o):
+    p = _one(c, rc)
+    _step(o, "sheet_edit", CHANGE, path=p, what=c.args["what"], target=c.args["target"],
+          values=list(c.args.get("values") or []), sheet=c.args.get("sheet", ""))
 
 
 def _x_script(c, rc, o):
@@ -759,7 +766,8 @@ _EXPAND = {
     "read": _x_read, "search_text": _x_search_text, "text_replace": _x_text, "text_append": _x_text,
     "text_create": _x_text, "image_convert": _x_image, "image_resize": _x_image, "image_rotate": _x_image,
     "pdf_merge": _x_pdf_merge, "pdf_split": _x_pdf_split, "duplicates": _x_duplicates,
-    "doc_create": _x_doc, "doc_append": _x_doc, "sheet_chart": _x_sheet_chart, "script": _x_script,
+    "doc_create": _x_doc, "doc_append": _x_doc, "sheet_chart": _x_sheet_chart, "sheet_edit": _x_sheet_edit,
+    "script": _x_script,
     "apps_list": _x_read_only("apps_list"), "launch_app": _x_launch, "launch_app_elsewhere": _x_app("launch", ASK_FIRST),
     "open_with": _x_app("open_with", READ), "quit_app": _x_app("quit", ASK_FIRST),
     "force_quit_app": _x_app("force_quit", ASK_FIRST), "install": _x_app("install", ASK_FIRST),
@@ -867,12 +875,18 @@ def do(step: Step, rc: RunCtx):
         return content.pdf_split(a["path"], a.get("dest"), t)
     if step.op == "duplicates":
         return content.duplicates(a["path"], t)
-    if step.op in ("doc_create", "doc_append", "sheet_chart"):
+    if step.op in ("doc_create", "doc_append", "sheet_chart", "sheet_edit"):
         from ..platform import docs
 
         if step.op == "sheet_chart":
-            return docs.sheet_chart(a["path"], a["y"], a.get("x", ""), a.get("kind", ""), t)
-        return getattr(docs, step.op)(a["path"], a.get("texts") or [], t)
+            return docs.sheet_chart(a["path"], a["y"], a.get("x", ""), a.get("kind", ""), t, a.get("sheet", ""),
+                                    a.get("copy_to", ""))
+        if step.op == "sheet_edit":
+            return docs.sheet_edit(a["path"], a["what"], a["target"], a.get("values") or [], t, a.get("sheet", ""),
+                                   a.get("copy_to", ""))
+        if step.op == "doc_append":
+            return docs.doc_append(a["path"], a.get("texts") or [], t, a.get("copy_to", ""))
+        return docs.doc_create(a["path"], a.get("texts") or [], t)
     if step.op == "script":
         from ..platform import script
 

@@ -7,6 +7,9 @@
 	     can terminate the app) when the backend sidecar starts recording. -->
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Oculiz listens to your voice for push-to-talk requests. Audio is transcribed on this Mac and never uploaded.</string>
+	<!-- Without this macOS refuses Apple events with no prompt: Files could not work in Excel or Word. -->
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Oculiz works in apps like Excel and Word when you ask it to, so changes appear in the document you have open.</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
 </dict>

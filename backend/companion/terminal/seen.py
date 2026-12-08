@@ -27,7 +27,7 @@ _KIND_WORDS = {"image": ("image", "photo", "picture", "pic", "screenshot"), "scr
                "pdf": ("pdf",), "document": ("document", "doc"), "installer": ("installer", "setup", "dmg", "exe"),
                "archive": ("zip", "archive"), "video": ("video", "movie", "clip"), "audio": ("song", "audio", "track")}
 _GENERIC = {"file", "files", "copy", "folder", "with", "from", "this", "that", "them", "final"}
-_EDITS = ("text_replace", "text_append", "doc_append", "sheet_chart")  # these change a file that exists; other makes write new ones
+_EDITS = ("text_replace", "text_append", "doc_append", "sheet_chart", "sheet_edit")  # these change a file that exists; other makes write new ones
 
 
 def _flat(s: str) -> str:
@@ -89,7 +89,8 @@ def mark(turn, st, changes) -> None:
                               *(task.shown() if task is not None else ()),  # F101: shown earlier in this task
                               *(getattr(turn, "files_earlier", None) or []),
                               *(getattr(turn, "files_offered", None) or []),
-                              *(getattr(turn, "files_selection", None) or []), *st.rc.made]}
+                              *(getattr(turn, "files_selection", None) or []), *st.rc.made,
+                              *([turn.files_open_doc] if getattr(turn, "files_open_doc", "") else [])]}  # on screen
     settings = set(intent.settings_named(said))
     try:
         from .. import refs, session

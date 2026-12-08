@@ -72,6 +72,7 @@ class Turn:
     files_texts: dict = field(default_factory=dict)  # phase 7: file text read this task (name -> text)
     files_now: str | None = None     # phase 8: Query/Look's need_files("what"): the turn goes on in Files
     files_selection: list = field(default_factory=list)  # phase 8: Finder/Explorer's selection ("open this file")
+    files_open_doc: str = ""  # the document in the Excel or Word window the user is looking at
     files_rules: Any = None          # phase 8: the rules fast path's answer (terminal/rules.Rules; no model call)
     files_automation: str = ""       # F97: the automation the last request was about
     files_earlier: list = field(default_factory=list)  # T11: what the last Files request opened or changed ("it")

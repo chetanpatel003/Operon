@@ -401,6 +401,8 @@ CASES += [(d, line, v, None) for d in ("b", "p") for v, lines in {
                    "oculiz word append note.docx 'Hello'"),
     "sheet_chart": ('oculiz sheet chart trades.csv "Stop" vs "Qty"', 'oculiz sheet chart a.xlsx Total vs Month line',
                     "oculiz sheet chart 'my trades.csv' 'P&L' vs 'Date' column"),
+    "sheet_edit": ('oculiz sheet set a.xlsx B2 42', 'oculiz sheet bold a.xlsx A1:D1 on Sheet1',
+                   "oculiz sheet sort 'my trades.csv' Qty desc"),
 }.items() for line in lines]
 
 

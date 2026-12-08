@@ -1246,7 +1246,16 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
             return C(verb, path=rest[1], texts=[w.text for w in rest[2:]])
         raise Unsupported('oculiz doc create|append FILE.docx "a paragraph" ["another" …]')
     if sub in ("sheet", "chart"):
-        words = rest[1:] if sub == "sheet" and rest and rest[0].text.lower() == "chart" else (rest if sub == "chart" else [])
+        on = ""
+        if len(rest) > 2 and rest[-2].text.lower() == "on":
+            on, rest = rest[-1].text, rest[:-2]
+        what = rest[0].text.lower() if sub == "sheet" and rest else ""
+        if what in ("set", "fill", "bold", "format", "sort"):
+            if len(rest) < 3:
+                raise Unsupported("oculiz sheet set|fill|bold|format|sort FILE CELL|RANGE|COLUMN …")
+            return C("sheet_edit", path=rest[1], what=what, target=rest[2].text,
+                     values=[w.text for w in rest[3:]], sheet=on)
+        words = rest[1:] if what == "chart" else (rest if sub == "chart" else [])
         if len(words) < 2:
             raise Unsupported('oculiz sheet chart FILE.csv|xlsx "Y column" vs "X column" [scatter|column|bar|line|pie]')
         names = [w.text for w in words[1:]]
@@ -1254,7 +1263,7 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
         names = [n for n in names if n.lower() not in ("vs", "vs.", "v", "versus", "against", "by", "chart")]
         if not 1 <= len(names) <= 2:
             raise Unsupported('oculiz sheet chart: quote each column name, like "Entry Price" vs "Qty"')
-        return C("sheet_chart", path=words[0], y=names[0], x=names[1] if len(names) > 1 else "", kind=kind)
+        return C("sheet_chart", path=words[0], y=names[0], x=names[1] if len(names) > 1 else "", kind=kind, sheet=on)
     if sub == "startup":
         if rest and rest[0].text.lower() == "list" and len(rest) == 1:
             return C("startup_list")

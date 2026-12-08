@@ -124,6 +124,8 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         e = (first.get("entries") or [{}])[0]
         return "", {"name": e.get("name", ""), "kind": fmt.a_kind(e.get("kind", "")).split(" ", 1)[-1],
                     "size": fmt.size(e.get("size")), "when": fmt.when(e.get("mtime"))}
+    if v in ("open", "open_risky") and first.get("front") is False:
+        return "behind", {"name": fmt.name(first.get("path") or s0.get("path", ""))}
     if v in ("open", "open_risky"):
         f["name"] = fmt.name(s0.get("path", ""))
         return ("folder" if first.get("folder") else ""), f
@@ -171,10 +173,17 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
     if v == "text_replace":
         return "", {"old": s0.get("old", ""), "new": s0.get("new", ""), "name": fmt.name(s0.get("path", "")),
                     "count": fmt.plural(first.get("count", 0), "time")}
+    if v == "sheet_edit":
+        p = first.get("path") or s0.get("path", "")
+        return "", {"did": _did_to_sheet(first, s0), "sheet": first.get("sheet", ""), "name": fmt.name(p),
+                    "note": _note(first, rc)}
     if v in ("doc_create", "doc_append", "sheet_chart"):
         p = first.get("path") or s0.get("path", "")
         f = {"name": fmt.name(p), "where": fmt.where(fmt._pm(p).dirname(p), rc.home), "chart": first.get("chart", ""),
              "y": first.get("y", s0.get("y", "")), "x": first.get("x", s0.get("x", "")), "sheet": first.get("sheet", "")}
+        f["note"] = _note(first, rc)
+        if first.get("op") == "live" and v == "sheet_chart":
+            return "live", f
         if first.get("sampled"):
             f.update(points=f"{first.get('rows', 0):,}", total=f"{first.get('total', 0):,}")
             return "sampled", f
@@ -251,6 +260,34 @@ def _bytes(out) -> int:
         return 0
     a = out.get("after")
     return a[0] if isinstance(a, list) and a else 0
+
+
+def _note(out: dict, rc: RunCtx) -> str:
+    """What the user should know about how a change was kept (from what the platform reported)."""
+    parts = []
+    if out.get("op") == "live":
+        if out.get("sampled"):
+            parts.append(f"{out.get('total', 0):,} rows are too many to draw, so it shows {out.get('rows', 0):,} "
+                         "spread across them.")
+        if out.get("saved_as"):
+            parts.append(f"A CSV can't keep that, so it's saved as {fmt.name(out['saved_as'])}; the CSV is unchanged.")
+        elif out.get("saved") is False:
+            key = "Ctrl+S" if rc.os_name == "win" else "Cmd+S"
+            parts.append(f"You had unsaved changes, so I haven't saved: press {key} to keep it.")
+    if out.get("copy_of"):
+        parts.append(f"{fmt.name(out['copy_of'])} is unchanged.")
+    return "".join(" " + p for p in parts)
+
+
+def _did_to_sheet(out: dict, step: dict) -> str:
+    what, span = out.get("what") or step.get("what", ""), out.get("range") or step.get("target", "")
+    if what == "sort":
+        return f"Sorted by {out.get('column', '')}, {out.get('order', '')},"
+    if what == "set":
+        shown = ", ".join(str(v) for v in step.get("values") or [])[:80]
+        return f"Put {shown} in {span}"
+    return {"fill": f"Filled {span}", "bold": f"Made {span} bold", "format": f"Formatted {span}"}.get(
+        what, f"Changed {span}")
 
 
 def fact(o: Outcome, rc: RunCtx) -> str:

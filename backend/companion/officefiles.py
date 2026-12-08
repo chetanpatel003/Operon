@@ -166,6 +166,20 @@ def _sheet_rows(z: zipfile.ZipFile, part: str, shared: list[str]) -> list[tuple[
     return out
 
 
+def _wanted(sheets: list[tuple[str, str]], sheet: str) -> tuple[str, str]:
+    """The sheet named ("sheet 1", "Sheet1", "2"); the first when none is."""
+    if not sheet:
+        return sheets[0]
+    key = re.sub(r"[\s_]+", "", sheet).lower()
+    for name, part in sheets:
+        if re.sub(r"[\s_]+", "", name).lower() == key:
+            return name, part
+    m = re.fullmatch(r"(?:sheet)?(\d{1,3})", key)
+    if m and 1 <= int(m.group(1)) <= len(sheets):
+        return sheets[int(m.group(1)) - 1]
+    raise OfficeError(f"There's no sheet called “{sheet}”. The sheets are: {', '.join(n for n, _ in sheets)[:200]}.")
+
+
 def _header_at(rows: list[list]) -> int:
     """The header: the first row with two or more words in it (a title line above a table is skipped)."""
     for i, r in enumerate(rows[:20]):
@@ -175,7 +189,7 @@ def _header_at(rows: list[list]) -> int:
     return 0
 
 
-def read_table(path) -> dict:
+def read_table(path, sheet: str = "") -> dict:
     """{"sheet", "header", "rows", "header_row" (0-based row of the header in the sheet)}."""
     ext = str(path).rsplit(".", 1)[-1].lower()
     data = _read(path)
@@ -193,10 +207,10 @@ def read_table(path) -> dict:
         sheets = _sheet_parts(z)
         if not sheets:
             raise OfficeError("That workbook has no sheet I can read.")
-        name, part = sheets[0]
+        name, part = _wanted(sheets, sheet)
         numbered = _sheet_rows(z, part, _shared(z))
         if not numbered:
-            raise OfficeError(f"The first sheet, {name}, is empty.")
+            raise OfficeError(f"The sheet {name} is empty.")
         h = _header_at([v for _, v in numbered])
         header_row = numbered[h][0] - 1
         rows, at = [], numbered[h][0]
@@ -524,12 +538,12 @@ _AFTER_DRAWING = ("legacyDrawing", "legacyDrawingHF", "drawingHF", "picture", "o
 
 
 def chart_into_xlsx(data: bytes, table: dict, plan: dict) -> bytes:
-    """The same workbook with a chart on its first sheet. XlsxWriter draws the chart in a scratch workbook that
+    """The same workbook with a chart on the table's sheet. XlsxWriter draws the chart in a scratch workbook that
     mirrors the sheet; only the chart, its drawing and the three lines that link them are added to the real one."""
     from lxml import etree
 
     z = _open_zip(data)
-    sheet, part = _sheet_parts(z)[0]
+    sheet, part = _wanted(_sheet_parts(z), table.get("sheet", ""))
     mirror = {"header": table["header"], "rows": table["rows"], "above": [[]] * table["header_row"]}
     scratch = _open_zip(xlsx_bytes(mirror, dict(plan), sheet))
     names = z.namelist()

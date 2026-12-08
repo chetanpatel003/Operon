@@ -58,7 +58,7 @@ Remove-Item build, dist, "oculiz-backend.spec" -Recurse -Force -ErrorAction Sile
     --collect-all pptx --collect-all av --hidden-import backend.studio_video --hidden-import backend.slides_render --hidden-import backend.site_render --hidden-import backend.site_samples --hidden-import backend.art `
     --collect-data language_tags --collect-data csvw --collect-data segments `
     --hidden-import keyring.backends.Windows `
-    --hidden-import pyttsx3.drivers.sapi5 --hidden-import comtypes.stream `
+    --hidden-import pyttsx3.drivers.sapi5 --hidden-import comtypes.stream --hidden-import win32com.client.dynamic --hidden-import pythoncom --hidden-import backend.companion.platform.office_win `
     run_server.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed" }
 
