@@ -29,3 +29,15 @@ def test_listing_resolves_only_the_links(tmp_path, monkeypatch):
     out = F.list_dir(str(big), "t", anywhere=True)
     assert out["total"] == 300 and "innocent" not in [e["name"] for e in out["entries"]]
     assert len(resolved) < 30, len(resolved)
+
+
+def test_a_list_names_its_shared_folder_once():
+    """F212: only "/" was understood, so every Windows row repeated its folder and older lists fell out of the
+    packet sooner."""
+    from backend.companion import packet
+
+    s = os.sep
+    folder = f"~{s}Downloads{s}"
+    assert packet._common([folder + "a.pdf", folder + "b.txt"]) == (["a.pdf", "b.txt"], folder)
+    rows, pre = packet._common([folder + "a.pdf", f"~{s}Documents{s}b.txt"])
+    assert pre == "" or pre == f"~{s}", (rows, pre)

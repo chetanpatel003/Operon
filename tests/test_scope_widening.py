@@ -5,6 +5,8 @@ the F94 card (whole and protected folders) or the F97 card (a target this task n
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import context_harness as C
 from backend.companion import scope as scope_mod
 from backend.companion import session
@@ -83,7 +85,7 @@ def test_widening_covers_only_folders_this_task_named_or_showed(monkeypatch):
          "answers": ["cancel"]}]}, monkeypatch)
     try:
         folders = {scope_mod.folder_of(r.on) for r in _rules(turns[1]) if r.action == "trash"}
-        assert folders and all(f.endswith("/Desktop") for f in folders), folders
+        assert folders and all(Path(f).name == "Desktop" for f in folders), folders
         assert C.confirms(turns[1]) and C.exists(home, "Documents/contract.pdf")  # F97: never shown here
     finally:
         C.cleanup(home)
