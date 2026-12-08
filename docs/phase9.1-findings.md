@@ -176,3 +176,15 @@ a guiding turn (a walkthrough under way, a continue, or wants_guide words) asks 
 (`ai_models.first_available("gemini-flash", "gemini-flash-lite")`); other screen turns ask for Flash-Lite first.
 The worker lets a Gemini pick jump the guide route's order (`worker/src/index.js`, `routePlan`, `first()`), so
 `gemini-flash-latest` answers instead of the route's default Flash-Lite.
+
+## F116: a change based on file text in a later turn didn't name the file (fixed, branch fix/f116-file-source)
+
+**Cause.** Text read from a file was the gate's `FileText` for that turn only (`turn.files_texts`). A task now
+lasts many turns, so "read notes.txt" then "do what the note says" asked through F97's card (a target never shown),
+which names nothing. "do what the note says" also routed to Query: no Files follow-up rule knew it.
+
+**Now.** Each file a task reads keeps its text on the task (`TaskRecord.file_texts`, the newest 8; memory only,
+never in `to_dict`, the task file or the trace), and the gate's entries are the task's texts plus this turn's, so
+a change based on it in any later turn of the same task asks on F85's card naming the file ("notes.txt lists
+this, not you."). Another task never gets them. "do what the note says", "follow its instructions" are Files
+follow-ups in a task with Files memory. Test: `tests/test_f116_file_source.py` (fails on f750702).
