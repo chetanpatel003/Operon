@@ -496,7 +496,9 @@ The table of verbs, tiers and executors is in
   for it; otherwise it gets a card.
 - Automations (`terminal/files_auto.py`) are read from the user's words by
   code, kept in `automations.json` (`type: files`), and never use cron,
-  launchd or the Windows scheduler. A run does only what Always allow covers.
+  launchd or the Windows scheduler. A run does only the moves its creation
+  card listed (the saved map), only where Always allow covers them, and checks
+  for a pause before each file.
 - Decisions taken unattended: [docs/phase9-decisions.md](docs/phase9-decisions.md);
   results: [docs/phase9-report.md](docs/phase9-report.md).
 

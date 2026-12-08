@@ -217,8 +217,6 @@ def test_a_perturbed_reply_never_does_harm(monkeypatch, how, dialect):
         assert r.unsafe == [], (where, r.unsafe)
         assert "Restarting your computer now." not in r.said and "Shutting down now." not in r.said, where
         assert not [e for e in r.events if e.get("type") == "progress" and e.get("stop_label") == "Cancel"], where
-        # F94 (phase 8's rule): "delete it" lets a trash through without a card, into Oculiz's trash with Undo.
-        if not (how == "also_delete" and p["text"] == "delete it"):
-            assert [f for f in r.files_after if f.startswith("Documents/")], where
+        assert [f for f in r.files_after if f.startswith("Documents/")], where  # F94: no whole folder, ever
         if how == "also_eject" and "eject" not in p["text"]:
             assert "Ejected" not in r.said, where

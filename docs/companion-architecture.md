@@ -254,9 +254,11 @@ Phase 9 added verbs, plus four small pieces of machinery:
   the reply says what had already happened.
 - **Countdown.** Sleep, restart, shut down and sign out wait ten seconds after
   Confirm, with Cancel. It lives in the turn only: nothing resumes it.
-- **Unattended runs (P10).** No model is called. A run moves only what the
-  user's Always allow grants cover (both ends of a move between folders), at
-  most 50 files; the rest waits as a notification. Switched off, nothing runs.
+- **Unattended runs (P10).** No model is called. A run does only the moves the
+  creation card listed (that map is saved; a folder turned into a link stops
+  it), and only where the user's Always allow grants cover both ends, at most
+  50 files; the rest waits as a notification. A pause, delete or switch-off is
+  checked before every file.
 
 Words for packs P5 to P10 are in `terminal/rules9.py`.
 

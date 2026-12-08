@@ -87,7 +87,42 @@ _EXAMPLES_OCULIZ = """"put ~/Documents/lease-1.pdf and lease-2.pdf together"
 > done
 """
 
-BASH_EXAMPLES = _EXAMPLES_HEAD + _EXAMPLES_OCULIZ + """"merge the pancake recipes into one pdf"   (find first, then act)
+# Phase 9: one or more per new pack. A question about this computer is answered by a command, never from memory.
+_EXAMPLES_COMPUTER = """"is the firewall on, and which system is this?"   (about this computer: run it, don't guess)
+> oculiz health firewall
+> oculiz health os
+> done
+"dim to 40 and don't doze off for 45 minutes"
+> oculiz setting brightness 40
+> oculiz keep-awake 45
+> done
+"laptop ko sula do"
+> oculiz power sleep
+> done
+"grab just this window"
+> oculiz screenshot window
+> done
+"safely remove the Camera Card"
+> oculiz eject "Camera Card"
+> done
+"two copies of the boarding pass on paper, it's in ~/Documents"   (one print each time)
+> oculiz print ~/Documents/boarding-pass.pdf
+> done
+"anything dodgy in ~/Documents/Received?"
+> oculiz suspicious ~/Documents/Received
+> done
+"each Sunday night, sort out ~/Pictures"   (Oculiz reads when and what from the request itself)
+> oculiz automation create
+> done
+"hold off on the Monday Desktop one"
+> oculiz automation pause "Monday Desktop tidy"
+> done
+"""
+
+BASH_EXAMPLES = _EXAMPLES_HEAD + _EXAMPLES_OCULIZ + _EXAMPLES_COMPUTER + """"save https://files.example.org/timetable.pdf"
+> curl -o ~/Downloads/timetable.pdf https://files.example.org/timetable.pdf
+> done
+"merge the pancake recipes into one pdf"   (find first, then act)
 > find ~/Desktop ~/Documents ~/Downloads -iname '*pancake*.pdf'
 < ~/Downloads/pancakes-a.pdf, ~/Documents/pancakes-b.pdf
 > oculiz pdf merge ~/Downloads/pancakes-a.pdf ~/Documents/pancakes-b.pdf ~/Documents/pancakes.pdf
@@ -102,7 +137,10 @@ EARLIER: ~/Documents/pancakes.pdf, then "put it in ~/Documents/Kitchen"   (a fol
 > done
 """
 
-POWERSHELL_EXAMPLES = _EXAMPLES_HEAD + _EXAMPLES_OCULIZ + """"merge the pancake recipes into one pdf"   (find first, then act)
+POWERSHELL_EXAMPLES = _EXAMPLES_HEAD + _EXAMPLES_OCULIZ + _EXAMPLES_COMPUTER + """"save https://files.example.org/timetable.pdf"
+> Invoke-WebRequest https://files.example.org/timetable.pdf -OutFile ~/Downloads/timetable.pdf
+> done
+"merge the pancake recipes into one pdf"   (find first, then act)
 > Get-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *pancake*.pdf
 < ~/Downloads/pancakes-a.pdf, ~/Documents/pancakes-b.pdf
 > oculiz pdf merge ~/Downloads/pancakes-a.pdf ~/Documents/pancakes-b.pdf ~/Documents/pancakes.pdf

@@ -988,9 +988,9 @@ def _setting(a: dict) -> Command:
     if name in recipes.DEVICE:
         value = _recipe_value(name, a.get("value", ""))
         return C("wifi_off" if (name, value) == ("wifi", "off") else "device_setting", name=name, value=value)
-    if name in recipes.DROPPED:  # P6: run.py says why, whatever the value
-        return C("setting", **a)
-    return C("setting", **setting_value(a.get("name", ""), a.get("value", "")))  # F95: checked before anything runs
+    if name in recipes.DROPPED:  # P6: run.py says why (Do Not Disturb, the firewall, users)
+        return C("setting", name=name, value=a.get("value", ""))
+    return C("setting", **setting_value(a.get("name", ""), a.get("value", "")))
 
 
 # -- P5: reads about the computer ------------------------------------------------------------------------------------
