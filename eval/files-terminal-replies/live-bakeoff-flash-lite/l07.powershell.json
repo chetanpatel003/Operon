@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *budget*.xlsx\n```",
+  "```powershell\nInvoke-Item ~/Desktop/Budget.xlsx\ndone\n```"
+ ]
+}

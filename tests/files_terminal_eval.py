@@ -142,6 +142,7 @@ def _probe(OculizAIClient, headers: dict, want: str) -> int:
         return 5
     ok = c.answered_by == want
     print(json.dumps({"probe": "ok" if ok else "wrong model", "asked_for": want, "answered_by": c.answered_by,
+                      "version": c.answered_version, "files_pin": getattr(c, "files_pin", ""),
                       "credits": c.credits_used, "reply_chars": len(text)}))
     return 0 if ok else 5
 

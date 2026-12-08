@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads, ~/Pictures -Recurse -File | Select-String -Pattern \"4417\" | Select-Object -ExpandProperty Path -Unique\n```",
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads, ~/Pictures -Recurse -File | Where-Object { $_.Extension -match '\\.txt|\\.md|\\.csv' } | Select-String -Pattern \"4417\" | Select-Object -ExpandProperty Path\n```"
+ ]
+}

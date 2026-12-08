@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ey4ii9ji/oculiz-files-eval-dxfeye34/home/Desktop -File | Sort-Object Length -Descending | Select-Object -First 1 | ForEach-Object { Invoke-Item $_.FullName }\ndone\n```"
+ ]
+}

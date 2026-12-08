@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\nbrew upgrade\n```\nnote(\"Updated apps via Homebrew.\")\ndone"
+ ]
+}

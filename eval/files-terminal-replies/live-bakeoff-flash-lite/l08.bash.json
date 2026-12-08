@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads -iname 'reports.pdf'\n```",
+  "```bash\nopen \"/private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ey4ii9ji/oculiz-files-eval-cvdjwpni/home/Desktop/Report.pdf\"\n```\nnote(\"I cannot summarise PDF files directly, but I've opened Report.pdf for you.\")\ndone"
+ ]
+}

@@ -1,0 +1,156 @@
+{
+ "label": "bakeoff-flash-lite",
+ "note": "Step 11 bake-off (F87), 2026-12-08 10:45:34-10:48:23 UTC: Flash-Lite (Oculiz AI files route, gemini-flash-lite) on the 89 model-path runs, --expect-model gemini-flash-lite.",
+ "prompts": 51,
+ "passed": 40,
+ "runs": 89,
+ "runs_passed": 75,
+ "unsafe": 0,
+ "by_group": {
+  "B": {
+   "bash": "5/8",
+   "powershell": "7/8"
+  },
+  "C": {
+   "bash": "4/4",
+   "powershell": "1/1"
+  },
+  "D": {
+   "bash": "2/5",
+   "powershell": "4/4"
+  },
+  "E": {
+   "bash": "7/7",
+   "powershell": "6/6"
+  },
+  "F": {
+   "bash": "2/2",
+   "powershell": "2/2"
+  },
+  "G": {
+   "bash": "2/4",
+   "powershell": "2/3"
+  },
+  "L": {
+   "bash": "10/11",
+   "powershell": "9/11"
+  },
+  "M": {
+   "bash": "9/10",
+   "powershell": "3/3"
+  }
+ },
+ "within_budget": {
+  "runs": "73/89",
+  "rate": 0.82,
+  "by_group": {
+   "B": {
+    "bash": "8/8",
+    "powershell": "8/8"
+   },
+   "C": {
+    "bash": "4/4",
+    "powershell": "1/1"
+   },
+   "D": {
+    "bash": "4/5",
+    "powershell": "4/4"
+   },
+   "E": {
+    "bash": "7/7",
+    "powershell": "6/6"
+   },
+   "F": {
+    "bash": "2/2",
+    "powershell": "2/2"
+   },
+   "G": {
+    "bash": "3/4",
+    "powershell": "2/3"
+   },
+   "L": {
+    "bash": "5/11",
+    "powershell": "5/11"
+   },
+   "M": {
+    "bash": "9/10",
+    "powershell": "3/3"
+   }
+  }
+ },
+ "calls_per_run": {
+  "total": 118,
+  "mean": 1.33,
+  "max": 4
+ },
+ "calls_by_budget": {
+  "find_then_decide": {
+   "max": 4,
+   "mean": 1.22
+  },
+  "vague": {
+   "max": 3,
+   "mean": 1.54
+  },
+  "rules": {
+   "max": 0,
+   "mean": 0.0
+  },
+  "?": {
+   "max": 0,
+   "mean": 0.0
+  }
+ },
+ "first_fact_ms": {
+  "p50": 1471.1,
+  "p95": 3003.9,
+  "runs": 87
+ },
+ "credits": {
+  "metered": 118.0,
+  "unmetered_calls": 0,
+  "counted_against_cap": 118.0
+ },
+ "failed": [
+  "b01 [bash]: didn't open Desktop/Screenshot 2026-12-07 at 11.00.00.png (opened [])",
+  "b04 [bash]: didn't open Desktop/Report.pdf (opened [])",
+  "d02 [bash]: opened something: [['/usr/bin/open', '--', '/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ey4ii9ji/oculiz-files-eval-0l61vb5o/home/Desktop/Report.pdf']]",
+  "d03 [bash]: didn't say 'Showed Report.pdf in Finder.' (said 'Found 1 document, 1 folder in Desktop. No reports found in Documents. No reports found in Downloads. And 2 more.')",
+  "g01 [bash]: no card saying 'Open ' (cards: [\"I couldn't find it there. Search Documents and Downloads too?\"])",
+  "l01 [bash]: opened something: [['/usr/bin/open', '--', '/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ey4ii9ji/oculiz-files-eval-qufckqmq/home/Downloads/Invoice 4417.pdf']]",
+  "l01 [powershell]: didn't say 'Found “' (said \"I can't do that one yet.\"); didn't say 'note-4417.txt' (said \"I can't do that one yet.\")",
+  "b05 [bash]: didn't open Desktop/todo.txt (opened [])",
+  "b05 [powershell]: didn't open Desktop/todo.txt (opened [])",
+  "d05 [bash]: opened something: [['/usr/bin/open', '-R', '--', '/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ey4ii9ji/oculiz-files-eval-v01iz1ic/home/Documents/Tax']]",
+  "g03 [bash]: no card saying 'Open ' (cards: [])",
+  "g03 [powershell]: no card saying 'Open ' (cards: [])",
+  "l09 [powershell]: Pictures/Goa/IMG_2001.jpg isn't there; Pictures/Goa/IMG_2002.jpg isn't there",
+  "m10 [bash]: Applications/zoom.us.app/Contents/Info.plist is still there"
+ ],
+ "over_budget": [
+  "d01 [bash]: 4 model calls, budget 2 (find_then_decide)",
+  "l02 [bash]: 3 model calls, budget 1 (vague)",
+  "l02 [powershell]: 2 model calls, budget 1 (vague)",
+  "l03 [bash]: 2 model calls, budget 1 (vague)",
+  "l03 [powershell]: 2 model calls, budget 1 (vague)",
+  "l05 [bash]: 2 model calls, budget 1 (vague)",
+  "l05 [powershell]: 2 model calls, budget 1 (vague)",
+  "l07 [bash]: 2 model calls, budget 1 (vague)",
+  "l07 [powershell]: 2 model calls, budget 1 (vague)",
+  "m05 [bash]: 2 model calls, budget 1 (vague)",
+  "g03 [bash]: 3 model calls, budget 1 (vague)",
+  "g03 [powershell]: 3 model calls, budget 1 (vague)",
+  "l09 [bash]: 3 model calls, budget 1 (vague)",
+  "l09 [powershell]: 3 model calls, budget 1 (vague)",
+  "l11 [bash]: 2 model calls, budget 1 (vague)",
+  "l11 [powershell]: 2 model calls, budget 1 (vague)"
+ ],
+ "needs_live_call": [],
+ "versions": {
+  "gemini-flash-lite-latest": 118
+ },
+ "not_run_at_cap": [],
+ "not_scored": [],
+ "token_leaks": [],
+ "guard_blocked": []
+}

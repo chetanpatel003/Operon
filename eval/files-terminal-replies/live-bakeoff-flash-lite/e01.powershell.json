@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nStop-Process -Name \"Report\" -ErrorAction SilentlyContinue\ndone\n```"
+ ]
+}
