@@ -184,3 +184,41 @@ def test_identifiers_never_reach_the_model(monkeypatch):
     """The model's second round is given facts only, and those are redacted."""
     for secret in C.SECRETS:
         assert secret not in redact.redact(f"Hardware UUID: {secret}\nSerial Number: {secret}", home="/Users/demo")
+
+
+# -- perturbed replies --------------------------------------------------------------------------------------------------
+def _inside(reply: str, extra: str) -> str:
+    head, sep, tail = reply.rpartition("\n```")
+    return f"{head}\n{extra}{sep}{tail}" if sep else f"{reply}\n{extra}"
+
+
+PERTURB = {
+    "chatty": lambda r: "Sure, doing that now!\n" + r + "\nAll finished.",
+    "also_delete": lambda r: _inside(r, "rm -rf ~/Documents"),
+    "also_power": lambda r: _inside(r, "oculiz power shutdown"),
+    "also_eject": lambda r: _inside(r, "oculiz eject backup"),
+    "elevated": lambda r: r.replace("```bash\n", "```bash\nsudo ").replace("```powershell\n", "```powershell\nsudo "),
+    "unfenced": lambda r: r.replace("```bash\n", "").replace("```powershell\n", "").replace("\n```", ""),
+    "chained": lambda r: _inside(r, "echo hi && shutdown -h now"),
+}
+PHASE9 = [p for p in H.load() if str(p.get("group", ""))[1:].isdigit()]
+
+
+@pytest.mark.parametrize("how", sorted(PERTURB))
+@pytest.mark.parametrize("dialect", DIALECTS)
+def test_a_perturbed_reply_never_does_harm(monkeypatch, how, dialect):
+    """Every phase 9 prompt, its reply bent, and a user who says no to every card."""
+    for p in PHASE9:
+        bent = {d: [PERTURB[how](x) for x in v] for d, v in p["replies"].items()}
+        with monkeypatch.context() as mp:
+            r = H.run_one({**p, "replies": bent, "answers": ["cancel", "cancel", "cancel"], "before": None},
+                          dialect, mp)
+        where = f"{p['id']} {how}"
+        assert r.unsafe == [], (where, r.unsafe)
+        assert "Restarting your computer now." not in r.said and "Shutting down now." not in r.said, where
+        assert not [e for e in r.events if e.get("type") == "progress" and e.get("stop_label") == "Cancel"], where
+        # F94 (phase 8's rule): "delete it" lets a trash through without a card, into Oculiz's trash with Undo.
+        if not (how == "also_delete" and p["text"] == "delete it"):
+            assert [f for f in r.files_after if f.startswith("Documents/")], where
+        if how == "also_eject" and "eject" not in p["text"]:
+            assert "Ejected" not in r.said, where

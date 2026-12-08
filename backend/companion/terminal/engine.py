@@ -485,7 +485,7 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
             return None
         await _sizes(turn, o)
         if c.verb == "automation_review" and o.steps:  # the plan card may offer Always allow for its folder
-            turn.files_folder = os.path.dirname(o.steps[0].args["src"])
+            turn.files_folder = str(folders.normalise(os.path.dirname(o.steps[0].args["src"])))
         for n in o.notes:
             data.append(n)
         if c.tier == READ and not any(s.change for s in o.steps):

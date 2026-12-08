@@ -175,7 +175,7 @@ def create(spec: dict, home: str) -> dict:
     a["title"] = title_for(a)
     a["prompt"] = plain(a, home)
     a["next_run"] = now if a["trigger"] == "arrives" else automations.next_run(a["schedule"], now)
-    a["seen"] = sorted(_names(a)) if a["trigger"] == "arrives" else []  # only what arrives from now on
+    a["seen"] = _marks(a) if a["trigger"] == "arrives" else []  # only what arrives from now on
     with automations._lock:
         items = automations._load()
         items.insert(0, a)
@@ -240,11 +240,24 @@ def listing_line() -> str:
 
 
 # -- a run ------------------------------------------------------------------------------------------------------------
-def _names(a: dict) -> set[str]:
+SEEN_MAX = 2000
+
+
+def _mark(path: str) -> str:
+    """One file as it is now: its name, size and change time. Undo puts back the same file, so it keeps its
+    mark; a new download with an old name has a new one."""
     try:
-        return {e.name for e in os.scandir(a["folder"]) if e.is_file(follow_symlinks=False)}
+        st = os.lstat(path)
     except OSError:
-        return set()
+        return ""
+    return f"{os.path.basename(path)}|{st.st_size}|{st.st_mtime_ns}"
+
+
+def _marks(a: dict) -> list[str]:
+    try:
+        return [_mark(e.path) for e in os.scandir(a["folder"]) if e.is_file(follow_symlinks=False)]
+    except OSError:
+        return []
 
 
 def plan(a: dict, now: float) -> list[tuple[str, str]]:
@@ -270,7 +283,7 @@ def plan(a: dict, now: float) -> list[tuple[str, str]]:
                 out.append((e.path, os.path.join(a["folder"], TIDY_INTO[kind])))
         else:
             wanted = kind == a["kind"] or (a["kind"] == "image" and kind == "screenshot")
-            if wanted and e.name not in a.get("seen", []):
+            if wanted and _mark(e.path) not in a.get("seen", []):
                 out.append((e.path, a["dest"]))
     return out
 
@@ -309,10 +322,12 @@ def run(a: dict, now: float | None = None) -> dict:
         ready = [m for m in moves if _allowed(*m, grants)]
         waiting = [m for m in moves if m not in ready]
     task_id = f"auto-{a['id']}-{int(now)}"
-    records, failed = [], 0
+    records, failed, done = [], 0, []
     for src, dst in ready:
+        mark = _mark(src)
         try:
             records.append(F.move(src, dst, task_id))
+            done.append(mark)
         except F.FilesError:
             failed += 1
     if records:
@@ -320,6 +335,8 @@ def run(a: dict, now: float | None = None) -> dict:
                 verb="automation", undo=records)
     fields = {"off_logged": False, "last_run": now, "runs": a.get("runs", 0) + (1 if records else 0),
               "pending": len(waiting), "last_status": "failed: a file couldn't be moved" if failed else "ok"}
+    if a["trigger"] == "arrives":
+        fields["seen"] = [*a.get("seen", []), *done][-SEEN_MAX:]  # filed once: an Undo is not filed again
     signature = sorted(os.path.basename(s) for s, _ in waiting)
     if waiting and signature != a.get("told"):
         notify(a, len(waiting))

@@ -67,7 +67,7 @@ _P9 = re.compile(
 
 _P10 = re.compile(
     r"\bautomations?\b(?!\s+(?:tools?|software|testing))(?=.*\b(?:do\s+i\s+have|my|list|show|pause|resume|delete|remove|"
-    r"stop)\b)|\b(?:what|list|show|pause|resume|delete|remove|stop)\b.{0,30}\bautomations?\b|"
+    r"stop)\b)|\b(?:what|list|show|pause|resume|delete|remove|stop|change|reschedule)\b.{0,30}\bautomations?\b|"
     r"\b(?:every|each)\s+(?:day|week|month|morning|evening|weekday|monday|tuesday|wednesday|thursday|friday|saturday|"
     r"sunday)\b.{0,60}\b(?:tidy|clean|organi[sz]e|sort)\b|"
     r"\b(?:tidy|clean|organi[sz]e|sort)\b.{0,60}\b(?:every|each)\s+(?:day|week|month|weekday|monday|tuesday|wednesday|"
@@ -95,6 +95,11 @@ _SETTINGS = {
     "keep_awake": r"\bawake\b|\blet\b.{0,30}\bsleep\b",
     "lock_screen": r"\block\b",
 }
+
+
+def about_automation(text: str) -> bool:
+    """Making or managing an automation: the words are about Oculiz's schedule, not about files to change now."""
+    return bool(_P10.search(text or ""))
 
 
 def matches(text: str) -> bool:

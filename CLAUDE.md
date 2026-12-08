@@ -462,6 +462,32 @@ functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
   a picture convert and a memory read. Manual checks:
   [docs/files-terminal-manual-checks.md](docs/files-terminal-manual-checks.md).
 
+### Files packs P5-P10 (phase 9)
+
+Switches in Settings → What Oculiz can do: **P5** Health and info (reads
+only), **P6** Settings and power, **P7** Internet (download), **P8** Media and
+devices, **P9** Backup and security, **P10** Automations. P1-P4 are phase 8's.
+The table of verbs, tiers and executors is in
+[docs/companion-architecture.md](docs/companion-architecture.md).
+
+- New verbs are `oculiz …` commands (a few native forms map to them). The
+  never-run list is unchanged for the model, except exactly
+  `diskutil eject NAME`.
+- The new executors start programs only through `platform/proc.py`; tests and
+  evals replace it with a fake computer (`tests/p9_fakes.py`, canned output
+  in `tests/p9_canned.py`).
+- **Power actions never run in a test** (T13): `platform/power.py` refuses
+  under pytest, the fake brain or the test clock.
+- Long steps show a progress card with Stop (F84). Power actions count down
+  ten seconds after Confirm.
+- A screenshot or eject runs straight away only when the user's words asked
+  for it; otherwise it gets a card.
+- Automations (`terminal/files_auto.py`) are read from the user's words by
+  code, kept in `automations.json` (`type: files`), and never use cron,
+  launchd or the Windows scheduler. A run does only what Always allow covers.
+- Decisions taken unattended: [docs/phase9-decisions.md](docs/phase9-decisions.md);
+  results: [docs/phase9-report.md](docs/phase9-report.md).
+
 ### Guide eval (phase 6)
 
 `tests/guide_eval.py` runs 30 Guide tasks (`tests/eval/tasks.json`) on the

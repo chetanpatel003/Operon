@@ -226,3 +226,12 @@ def test_these_route_to_files(text):
 @pytest.mark.parametrize("text", ["how do I take a screenshot", "print this page", "pause", "what is this screenshot"])
 def test_these_do_not(text):
     assert words.kind(text) == "", text
+
+
+def test_windows_never_claims_an_eject_that_did_not_happen(monkeypatch, tmp_path):
+    monkeypatch.setattr(media, "_win_drives", lambda: {"Stick": str(tmp_path)})  # still there afterwards
+    monkeypatch.setattr(media, "_holders", lambda mount, os_name: [])
+    monkeypatch.setattr(media, "_win_eject", lambda mount: None)
+    monkeypatch.setattr(media, "EJECT_WAIT_S", 0.2)
+    with pytest.raises(FilesError, match="still connected"):
+        media.eject("stick", "win")

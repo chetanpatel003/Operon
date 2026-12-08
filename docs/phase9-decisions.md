@@ -62,3 +62,16 @@ them and the tests named in the plan say what moves.
   and then said "I won't touch X" about the others without asking. It now asks
   once for each folder. The phase 7 eval's fixture gained the `~/Public`
   folder every real Mac home has.
+
+## Found while building
+
+- **D14. Words about an automation give no permission over files.** "Delete
+  the friday automation" can't be used to trash files, and Review asks before
+  every move.
+- **D15. A screenshot and an eject** run without a card only when the user's
+  own words asked; a model that adds one on its own gets a card.
+- **D16. The progress card lives in `confirm-card.js`**, not a separate file.
+- **D17. `netsh wlan show interfaces`** is the one use of `netsh`, run by code
+  to read the Wi-Fi name on Windows. Typed `netsh` stays refused.
+- **D18. Review offers no separate card of its own**: it uses the phase 7 plan
+  card, which can offer Always allow.

@@ -380,3 +380,42 @@ def test_each_eval_automation_three_times(home, monkeypatch, text, granted):
     else:
         assert moved == 0 and sent
     assert all((h / "Downloads" / f"bill{w}.pdf").exists() for w in range(3))
+
+
+def test_undo_sticks_the_file_is_not_filed_again(home):
+    h, _ = home
+    grants.add_files(str(h / "Downloads"))
+    make(h, "when a pdf arrives in downloads move it to Downloads/Filed")
+    put(h / "Downloads", "bill.pdf")
+    files_auto.tick(FRIDAY)
+    (row,) = [r for r in did._load() if r["undo"]]
+    assert did.undo(row["id"])["ok"]
+    files_auto.tick(FRIDAY + 60)
+    assert (h / "Downloads" / "bill.pdf").exists() and not (h / "Downloads" / "Filed" / "bill.pdf").exists()
+
+
+def test_a_new_file_with_an_old_name_still_counts_as_arriving(home):
+    h, _ = home
+    grants.add_files(str(h / "Downloads"))
+    old = put(h / "Downloads", "bill.pdf")
+    make(h, "when a pdf arrives in downloads move it to Downloads/Filed")
+    old.unlink()
+    put(h / "Downloads", "bill.pdf", age=120)
+    files_auto.tick(FRIDAY)
+    assert (h / "Downloads" / "Filed" / "bill.pdf").exists()
+
+
+@pytest.mark.parametrize("text", ["delete the friday automation", "delete my friday tidy automation",
+                                  "remove all my automations", "every friday tidy my downloads"])
+def test_words_about_an_automation_give_no_permission_over_files(text):
+    from backend.companion import scope
+
+    folder = "/Users/demo/Downloads"
+    assert scope.files_rules(text, folder) == () and scope.terminal_rules(text, folder) == ()
+
+
+@pytest.mark.parametrize("text", ["delete the old zips in downloads", "tidy my downloads"])
+def test_ordinary_file_requests_keep_theirs(text):
+    from backend.companion import scope
+
+    assert scope.files_rules(text, "/Users/demo/Downloads") + scope.terminal_rules(text, "/Users/demo/Downloads")

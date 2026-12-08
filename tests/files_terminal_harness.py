@@ -298,7 +298,7 @@ def _phase9(mp, ran: list) -> None:
 
     mp.setattr(act, "COUNTDOWN_TICK_S", 0.001)
     mp.setattr(health, "_local_ip", lambda: "192.168.1.24")
-    mp.setattr(health, "_boot_time", lambda: health.testclock.now() - 2 * 86400)
+    mp.setattr(health, "_boot_time", lambda: health.testclock.now() - 2 * 86400 - 3600)
     mp.setattr(health, "_charge", lambda: {"percent": 80, "plugged": False})
     mp.setattr(health, "_win_update_dates", lambda: ("2026-12-01", "2026-11-12"))
     mp.setattr(health, "_win_bitlocker", lambda: 1)

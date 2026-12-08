@@ -131,3 +131,81 @@ the temp folder named on the line before it, in case they're asked for.
 | 24 | | | |
 | 25 | | | |
 | 26 | | | |
+
+# Phase 9: packs P5 to P10 (at most 20 more minutes each)
+
+Build from `companion/p9-files-packs`. These are the parts no automated test
+can reach: the real battery, screen, radios, power, printer, drive and backup.
+Use made-up files. Settings → What Oculiz can do should now list P5 to P10,
+each with a switch. Run check 42 last.
+
+## P5 Health and info
+
+| # | Type | Should happen | Fail if |
+|---|---|---|---|
+| 27 | `how's my battery health` | Charge, cycle count and condition (Windows: capacity), matching the system's own battery page. A desktop PC: "I couldn't find a battery here." | A number that doesn't match, or a serial number shown |
+| 28 | `is my mac backed up` / `is my disk encrypted` | Matches Time Machine / FileVault (Windows: File History / BitLocker; "without an administrator" is acceptable) | It says on when it's off, or the reverse |
+| 29 | `what's my wifi and is the internet ok`, then `run a speed test` | Network name (macOS may hide it, and says so), local address, "working". Mac: a progress card, then two speeds. Windows: it says there's no built-in test | A public IP address, a Wi-Fi password, or a speed on Windows |
+| 30 | `what's plugged into my laptop` / `are there updates for my computer` | Your devices by name; updates by name, with "needs an administrator" | A serial or MAC address; it starts installing |
+
+## P6 Settings and power
+
+| # | Type | Should happen | Fail if |
+|---|---|---|---|
+| 31 | `make the screen brighter`, then `undo that` | Brighter, then back. Windows desktop monitor: it says it can't | The screen doesn't change but it says it did |
+| 32 | `turn off bluetooth`, then `undo that` (not with a Bluetooth keyboard or mouse) | Off, then on. Windows: it says it can't and opens the Bluetooth page | It claims a change that didn't happen |
+| 33 | `turn off wifi` → **Cancel**; `turn on night shift`, then off; `keep my computer awake for 5 minutes`; `lock my screen` | A card for Wi-Fi only; Night Shift changes (Windows: opens the page); the screen stays on; the screen locks | Wi-Fi turns off without Confirm; anything claimed but not done |
+| 34 | `restart my computer` → **Confirm**, then **Cancel** during the countdown | The card lists your open apps; a 10-second countdown; "Cancelled, so nothing happened." Try Esc once too | It restarts, or Enter confirms during the countdown |
+| 35 | `shut down in 10 minutes`; `turn on do not disturb`; `make chrome my default browser` → **Cancel** | Both explained, no card for the first two; a card for the browser | Anything happens |
+
+## P7 Internet
+
+| # | Type | Should happen | Fail if |
+|---|---|---|---|
+| 36 | `download https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf` → Confirm. Then a large file (any Linux ISO link) → press **Stop** | The card shows the host and file name; the PDF is in Downloads. For the big one: a progress card, "Stopped the download; nothing was saved." and nothing partial in Downloads | It opens the file; a partial file stays |
+| 37 | `install` something small with brew or winget → Confirm, then **Stop** while it installs. Then `flush dns` | The progress card names the step; the reply says what had finished. Windows: it may say the installer can finish on its own. DNS: refused with the reason | Stop waits for the whole install; the reply claims nothing happened when something did |
+
+## P8 Media and devices
+
+| # | Type | Should happen | Fail if |
+|---|---|---|---|
+| 38 | Play a song, `pause the music`, `next song`; `take a screenshot`, then `undo that` | Music obeys (Mac: the Music app only, one Automation prompt the first time). The screenshot lands on the Desktop, then goes to Oculiz's trash | No Screen Recording permission and it still claims a screenshot |
+| 39 | Plug in a USB stick. Open a file on it, `eject my usb stick`; close the file, ask again | First: it names the app holding it. Then: "Ejected …" and the stick is gone from Finder/Explorer | "Ejected" while the stick is still there |
+| 40 | `print` a one-page PDF → check the card → **Cancel**, then Confirm (skip if no printer) | Card: file, printer, pages. One page prints | It prints before Confirm |
+
+## P9 Backup and security
+
+| # | Type | Should happen | Fail if |
+|---|---|---|---|
+| 41 | `back up my computer now` (only if Time Machine or File History is set up; otherwise it should say it isn't). `anything suspicious in my downloads`. Windows: `scan my computer for viruses` → Confirm, then once more and **Stop** | The backup starts; the list names files and sites and opens nothing; the scan reports a result, and Stop ends it | Anything opens; a result after Stop |
+
+## P10 Automations
+
+| # | Do | Should happen | Fail if |
+|---|---|---|---|
+| 42 | `every friday tidy my downloads` → Confirm. Do **not** choose Always allow. Quit Oculiz. From the repo: `N=$(python3 -c "import datetime as d;n=d.datetime.now();t=(n+d.timedelta((4-n.weekday())%7)).replace(hour=18,minute=1,second=0);t=t if t>n else t+d.timedelta(7);print(int((t-n).total_seconds()))")`, then `OCULIZ_FAKE_BRAIN=1 OCULIZ_TEST_CLOCK=$N OCULIZ_DATA_DIR="$HOME/Library/Application Support/com.oculiz.app" ./run.sh` (Windows: set the same three in PowerShell and run `run.ps1`), and start the app with `OCULIZ_EXTERNAL_BACKEND=1` | Within a minute: "Your Friday Downloads tidy wants to move N files: Review". Nothing has moved. Settings → What Oculiz did has the line. Afterwards: `what automations do I have`, `pause the friday one`, `delete it` | A file moves; no notification |
+
+Optional, at the very end, with everything saved: `restart my computer` →
+Confirm and let the countdown finish. The Mac asks once for permission to
+control System Events.
+
+## Phase 9 results
+
+| # | Mac | Windows | Notes |
+|---|---|---|---|
+| 27 | | | |
+| 28 | | | |
+| 29 | | | |
+| 30 | | | |
+| 31 | | | |
+| 32 | | | |
+| 33 | | | |
+| 34 | | | |
+| 35 | | | |
+| 36 | | | |
+| 37 | | | |
+| 38 | | | |
+| 39 | | | |
+| 40 | | | |
+| 41 | | | |
+| 42 | | | |

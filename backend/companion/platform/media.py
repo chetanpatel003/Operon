@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 import os
 import re
+import time
 
 from ... import testclock
 from . import files as F
@@ -15,6 +16,7 @@ from . import proc
 from .files import FilesError
 
 COPY_TEXT_MAX = 4000
+EJECT_WAIT_S = 10.0
 PRINTABLE = ("pdf", "image", "screenshot", "document")
 _MAC_MEDIA = {"play_pause": "playpause", "next": "next track"}
 _WIN_APPCOMMAND = {"play_pause": 14, "next": 11}  # APPCOMMAND_MEDIA_PLAY_PAUSE, _NEXTTRACK
@@ -201,7 +203,12 @@ def eject(name: str, os_name: str = "mac") -> dict:
     if busy:
         raise FilesError("refused", f"{', '.join(busy[:3])} still has files open on {found}. Close them first.")
     if os_name == "win":
-        _win_eject(mount)
+        _win_eject(mount)  # Explorer says nothing either way: only the drive going away counts
+        until = time.monotonic() + EJECT_WAIT_S
+        while os.path.exists(mount):
+            if time.monotonic() > until:
+                raise FilesError("failed", f"{found} is still connected: Windows didn't eject it.")
+            time.sleep(0.1)
     else:
         from ..terminal import programs
 
