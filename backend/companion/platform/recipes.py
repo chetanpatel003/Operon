@@ -451,10 +451,13 @@ def _win_brightness(value: str | None = None) -> str:
         wmi = proc.com_moniker(r"winmgmts:root\wmi", dynamic=True)
         if value is None:
             for m in wmi.ExecQuery("SELECT CurrentBrightness FROM WmiMonitorBrightness"):
-                return str(int(m.CurrentBrightness))
+                return str(int(proc.wmi_value(m, "CurrentBrightness")))
         else:
             for m in wmi.ExecQuery("SELECT * FROM WmiMonitorBrightnessMethods"):
-                m.WmiSetBrightness(1, int(value))
+                args = m.Methods_("WmiSetBrightness").InParameters.SpawnInstance_()
+                args.Properties_("Timeout").Value = 1
+                args.Properties_("Brightness").Value = int(value)
+                m.ExecMethod_("WmiSetBrightness", args)
                 return value
     except Exception as e:  # noqa: BLE001
         raise RecipeError("failed", "I can't change this screen's brightness.") from e

@@ -192,6 +192,11 @@ def com_moniker(name: str, **kw):
     return comtypes.client.CoGetObject(name, **kw)
 
 
+def wmi_value(item, name: str):
+    """One property of a WMI result. Late binding can't see item.Name on a WMI object (F200); Properties_ can."""
+    return item.Properties_(name).Value
+
+
 def com_running(disp):
     """A late-bound wrapper round an object that is already running (from the Running Object Table). A name is
     refused: Dispatch("Word.Application") would start Word."""

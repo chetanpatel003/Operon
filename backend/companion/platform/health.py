@@ -233,8 +233,9 @@ def _win_devices() -> tuple[list[str], list[str]]:
 
         comtypes.CoInitialize()
         wmi = proc.com_moniker(r"winmgmts:root\cimv2", dynamic=True)
-        names = [str(d.Name) for d in wmi.ExecQuery(
-            "SELECT Name FROM Win32_PnPEntity WHERE PNPDeviceID LIKE 'USB%' OR PNPDeviceID LIKE 'BTHENUM%'") if d.Name]
+        found = wmi.ExecQuery(
+            "SELECT Name FROM Win32_PnPEntity WHERE PNPDeviceID LIKE 'USB%' OR PNPDeviceID LIKE 'BTHENUM%'")
+        names = [str(n) for n in (proc.wmi_value(d, "Name") for d in found) if n]
         drives = [p.mountpoint for p in psutil.disk_partitions() if "removable" in p.opts]
         return names, drives
     except Exception as e:  # noqa: BLE001
