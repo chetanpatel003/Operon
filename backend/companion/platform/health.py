@@ -95,7 +95,7 @@ def _win_update_dates() -> tuple[str, str]:
         import comtypes.client
 
         comtypes.CoInitialize()
-        results = comtypes.client.CreateObject("Microsoft.Update.AutoUpdate", dynamic=True).Results
+        results = proc.com_object("Microsoft.Update.AutoUpdate", dynamic=True).Results
         return tuple(str(x)[:10] if x else "" for x in (results.LastSearchSuccessDate,
                                                         results.LastInstallationSuccessDate))
     except Exception:  # noqa: BLE001
@@ -176,7 +176,7 @@ def _win_bitlocker() -> int | None:
         import comtypes.client
 
         comtypes.CoInitialize()
-        shell = comtypes.client.CreateObject("Shell.Application", dynamic=True)
+        shell = proc.com_object("Shell.Application", dynamic=True)
         drive = os.environ.get("SystemDrive", "C:") + "\\"
         return int(shell.NameSpace(drive).Self.ExtendedProperty("System.Volume.BitLockerProtection"))
     except Exception:  # noqa: BLE001
@@ -232,7 +232,7 @@ def _win_devices() -> tuple[list[str], list[str]]:
         import psutil
 
         comtypes.CoInitialize()
-        wmi = comtypes.client.CoGetObject(r"winmgmts:root\cimv2", dynamic=True)
+        wmi = proc.com_moniker(r"winmgmts:root\cimv2", dynamic=True)
         names = [str(d.Name) for d in wmi.ExecQuery(
             "SELECT Name FROM Win32_PnPEntity WHERE PNPDeviceID LIKE 'USB%' OR PNPDeviceID LIKE 'BTHENUM%'") if d.Name]
         drives = [p.mountpoint for p in psutil.disk_partitions() if "removable" in p.opts]

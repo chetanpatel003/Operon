@@ -103,6 +103,51 @@ STARTS = {
     "asyncio": {"create_subprocess_exec", "create_subprocess_shell"},
     "pty": {"spawn", "fork"},
 }
+# F119: COM starts programs too (Dispatch("Word.Application") starts Word), as do the Win32 calls.
+COM_STARTS = {"CreateObject", "CoCreateInstance", "CoCreateInstanceEx", "CoGetObject", "DispatchEx",
+              "DispatchWithEvents", "EnsureDispatch", "GetActiveObject"}  # these names are COM's alone
+COM_STARTS_FROM = {"Dispatch", "GetObject"}                               # common names: only from a COM library
+COM_LIBRARIES = ("comtypes", "win32com", "pythoncom")
+WIN32_STARTS = {"ShellExecuteA", "ShellExecuteW", "ShellExecuteExA", "ShellExecuteExW", "CreateProcessA",
+                "CreateProcessW", "CreateProcessAsUserW", "CreateProcessWithTokenW", "WinExec"}
+SHELL_VERBS = {"InvokeVerb", "InvokeVerbEx"}  # Shell.Application's items: "open" starts; only "Eject" is let by
+
+
+def _dotted(node: ast.AST, names: dict[str, str]) -> str:
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(names.get(node.id, node.id))
+    return ".".join(reversed(parts))
+
+
+def _com_starts_in(tree: ast.AST) -> list[tuple[int, str]]:
+    names: dict[str, str] = {}  # local name -> what it was imported as
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.asname:
+                    names[a.asname] = a.name
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for a in node.names:
+                names[a.asname or a.name] = f"{node.module}.{a.name}"
+    out = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            full = _dotted(node.func, names)
+            last = full.rsplit(".", 1)[-1]
+            if last in COM_STARTS or (last in COM_STARTS_FROM and full.split(".")[0] in COM_LIBRARIES):
+                out.append((node.lineno, full))
+            if isinstance(node.func, ast.Attribute):
+                eject = [a.value for a in node.args if isinstance(a, ast.Constant)] == ["Eject"] == [
+                    getattr(a, "value", None) for a in node.args]
+                if node.func.attr == "ShellExecute" or (node.func.attr in SHELL_VERBS and not eject):
+                    out.append((node.lineno, f".{node.func.attr}"))
+        if isinstance(node, ast.Attribute) and node.attr in WIN32_STARTS:
+            out.append((node.lineno, _dotted(node, names)))
+    return out
 
 
 def _starts_in(tree: ast.AST) -> list[tuple[int, str]]:
@@ -158,5 +203,5 @@ def direct_starts(roots=ROOTS, base: Path = REPO, allowed=ALLOWED_STARTERS) -> l
         except SyntaxError as e:
             out.append(f"{rel}:{e.lineno}: can't be read ({e.msg})")
             continue
-        out += [f"{rel}:{line}: {what}" for line, what in _starts_in(tree)]
+        out += [f"{rel}:{line}: {what}" for line, what in _starts_in(tree) + _com_starts_in(tree)]
     return sorted(out)

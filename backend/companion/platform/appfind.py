@@ -9,6 +9,8 @@ import re
 import sys
 import time
 
+from . import proc
+
 
 def _norm(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", (name or "").lower().removesuffix(".app").removesuffix(".exe").removesuffix(".lnk"))
@@ -34,7 +36,7 @@ def _shell_apps(fresh: bool = False) -> dict[str, str]:
 
         comtypes.CoInitialize()
         try:
-            items = comtypes.client.CreateObject("Shell.Application", dynamic=True).NameSpace("shell:AppsFolder").Items()
+            items = proc.com_object("Shell.Application", dynamic=True).NameSpace("shell:AppsFolder").Items()
             for i in range(items.Count):
                 it = items.Item(i)
                 name, aid = str(it.Name or ""), str(it.Path or "")

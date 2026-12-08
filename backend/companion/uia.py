@@ -28,6 +28,7 @@ import time
 from collections import deque
 
 from .displays import IS_WINDOWS
+from .platform import proc
 # Shared with every platform (not OS code); kept importable from here.
 from .platform.shared import (MAX_ELEMENTS, _squash, _stem, iou, prioritise, query_words,  # noqa: F401
                               should_snap, name_from_id, timed)
@@ -115,7 +116,7 @@ def _uia():
         from comtypes.gen import UIAutomationClient as UIA  # noqa: N812
 
         _state["mod"] = UIA
-        _state["uia"] = comtypes.client.CreateObject(UIA.CUIAutomation, interface=UIA.IUIAutomation)
+        _state["uia"] = proc.com_object(UIA.CUIAutomation, interface=UIA.IUIAutomation)
     return _state["uia"]
 
 
