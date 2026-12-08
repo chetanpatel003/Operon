@@ -388,11 +388,54 @@
     const drawn = { g, extra: [], anchor: null, box: null };
     const shot = t.shot;
     const pad = 6;
+    // Nothing on screen to point at (the model's numbers were off it): the words stand alone.
+    if (m.source === "none" && (m.kind === "ring" || m.kind === "target" || m.kind === "point")) {
+      t.drawn.push(drawn);
+      return drawn;
+    }
+    if (m.source === "guess" && (m.kind === "ring" || m.kind === "target" || m.kind === "point")) {
+      // Nothing confirms the spot: a soft area that says so, never a sharp ring.
+      const [x, y, w, h] = m.kind === "point"
+        ? (() => { const [px, py] = shotPoint(shot, m.x, m.y); return [px - 16, py - 16, 32, 32]; })()
+        : shotRect(shot, m);
+      const grow = 18;
+      const bx = x - grow, by = y - grow, bw = w + grow * 2, bh = h + grow * 2;
+      g.appendChild(svg("path", { d: rrPath(bx, by, bw, bh, Math.min(22, ringRadius(bw, bh))), class: "guess-area fade-in" }));
+      drawn.box = [bx, by, bw, bh];
+      drawn.anchor = besideBox(bx, by, bw, bh);
+      drawn.target = m.kind === "target";
+      const pill = div("pill-label guess", m.label ? "around here: " + m.label : "around here");
+      drawn.extra.push(pill);
+      placeLabel(pill, drawn.box, by < 60 ? "below" : "above");
+      t.drawn.push(drawn);
+      return drawn;
+    }
+    if (m.source === "choice" && m.choices && (m.kind === "ring" || m.kind === "target")) {
+      // Several controls carry this very name: number each, ring none as "the one".
+      m.choices.forEach((c, i) => {
+        const [x, y, w, h] = shotRect(shot, c);
+        const box = [x - pad, y - pad, w + pad * 2, h + pad * 2];
+        penDraw(svg("path", { d: rrPath(...box, ringRadius(box[2], box[3])), class: "pen thin" }), 520);
+        const badge = div("num-badge", String(i + 1));
+        badge.style.left = box[0] + "px";
+        badge.style.top = box[1] + "px";
+        els.labels.appendChild(badge);
+        drawn.extra.push(badge);
+        placed.push(box);
+        if (!drawn.box) {
+          drawn.box = box;
+          drawn.anchor = besideBox(...box);
+        }
+      });
+      t.drawn.push(drawn);
+      return drawn;
+    }
     if (m.kind === "ring" || m.kind === "target") {
       const [x, y, w, h] = shotRect(shot, m);
       const bx = x - pad, by = y - pad, bw = w + pad * 2, bh = h + pad * 2;
       const r = ringRadius(bw, bh);
       if (m.kind === "target") {
+        drawn.target = true;
         const pulse = svg("path", { d: rrPath(bx, by, bw, bh, r), class: "target-pulse" });
         g.appendChild(pulse);
       }
@@ -815,8 +858,20 @@
       case "target": {
         if (!t.shot) break;
         const [x, y, w, h] = shotRect(t.shot, ev);
-        guide = { kind: "target", rect: [x - 6, y - 6, w + 12, h + 12], screen: ev.screen, label: ev.label, shot: t.shot };
-        lastStepText = `${t.step ? "Step " + t.step.n + (t.step.total ? " of " + t.step.total : "") + " · " : ""}Click ${ev.label || "the highlighted control"}`;
+        const stepNo = t.step ? "Step " + t.step.n + (t.step.total ? " of " + t.step.total : "") + " · " : "";
+        if (ev.source === "none") {
+          // No place on screen to show: the user does the step and presses Done.
+          guide = { kind: "manual", rect: null, label: ev.label, shot: t.shot };
+          lastStepText = `${stepNo}${ev.label ? "Click " + ev.label : "Do this step"}`;
+          break;
+        }
+        // Only a target known to be a real control can be clicked for the user.
+        guide = { kind: "target", rect: [x - 6, y - 6, w + 12, h + 12], screen: ev.screen, screens: ev.screens,
+          anchor: ev.anchor, label: ev.label, shot: t.shot, noDoit: !!ev.source && ev.source !== "control" };
+        const what = ev.label || "the highlighted control";
+        lastStepText = ev.source === "guess" ? `${stepNo}Look around the dashed area for ${what}`
+          : ev.source === "choice" ? `${stepNo}Which ${what}? Click ${ev.choices.length > 2 ? "1, 2 or 3" : "1 or 2"}`
+            : `${stepNo}Click ${what}`;
         break;
       }
       case "wait_user":
@@ -1041,11 +1096,10 @@
     let clicked = null;
     if (clickPhys && g.shot) {
       const [sx, sy] = physToShot(g.shot, clickPhys.x, clickPhys.y);
-      let onTarget = false;
-      if (g.screen) {
-        const [x, y, w, h] = g.screen, tol = 14;
-        onTarget = clickPhys.x >= x - tol && clickPhys.x <= x + w + tol && clickPhys.y >= y - tol && clickPhys.y <= y + h + tol;
-      }
+      const tol = 14;
+      // A ring that was taken down marks an old spot: a click there is not a click on the target.
+      const onTarget = !g.lost && (g.screens || (g.screen ? [g.screen] : [])).some(([x, y, w, h]) =>
+        clickPhys.x >= x - tol && clickPhys.x <= x + w + tol && clickPhys.y >= y - tol && clickPhys.y <= y + h + tol);
       clicked = { x: sx, y: sy, on_target: onTarget };
     }
     clearInk();
@@ -1637,7 +1691,7 @@
   const AWAY_ASK_MS = 3000;
   let awayTimer = 0;
   let awayAskedFor = "";
-  function awayStepKey() { return guide ? `${guide.n || plan.current || 0}:${(guide.screen || []).join(",")}` : ""; }
+  function awayStepKey() { return guide ? `${guide.n || plan.current || 0}:${(guide.home || guide.screen || []).join(",")}` : ""; }
   function setAway(on) {
     if (on === away) return;
     away = on;
@@ -1666,7 +1720,58 @@
       if (f.own || !f.hwnd || watchedWindow() !== w) return; // Oculiz itself, or a new answer meanwhile
       const elsewhere = f.hwnd !== w.hwnd || (BROWSERS.test(w.process || "") && cleanTitle(f.title) !== cleanTitle(w.title));
       setAway(elsewhere);
+      if (!elsewhere) await followTarget();
     } catch (e) { /* backend busy */ }
+  }
+  // The window can move and the page can scroll without the wheel (keyboard, scroll bar, a page that finishes
+  // loading): the ring goes with its target, or comes down when the target is no longer where it can be found.
+  let following = false;
+  async function followTarget() {
+    const g = guide;
+    if (following || !g || g.kind !== "target" || !g.anchor || !turn || !turn.ended) return;
+    following = true;
+    try {
+      const a = await (await post("/api/companion/anchor", g.anchor)).json();
+      if (guide !== g || !g.anchor) return; // answered about a step that's over
+      if (a.state === "moved") {
+        const old = g.home || (g.home = g.anchor.screen);
+        const [ox, oy] = toLocal(old[0], old[1]);
+        const [nx, ny] = toLocal(a.screen[0], a.screen[1]);
+        const [px, py] = toLocal(g.anchor.screen[0], g.anchor.screen[1]);
+        g.anchor = { ...g.anchor, screen: a.screen, window: a.window || g.anchor.window };
+        if (g.screen) g.screen = a.screen;
+        g.rect = [g.rect[0] + nx - px, g.rect[1] + ny - py, g.rect[2], g.rect[3]];
+        g.shift = [nx - ox, ny - oy];
+        g.misses = 0;
+        showTargetInk(g, true);
+        updateRegions();
+      } else if (a.state === "gone") {
+        g.misses = (g.misses || 0) + 1; // twice, so a hover effect or an animation doesn't blink the ring
+        if (g.misses === 2) {
+          showTargetInk(g, false);
+          els.guideText.textContent = "It moved out of sight. Scroll back to it and I'll ring it again.";
+          releaseBuddy();
+        }
+      } else if (a.state === "there") {
+        if (g.misses >= 2) showTargetInk(g, true);
+        g.misses = 0;
+      }
+    } finally {
+      following = false;
+    }
+  }
+  function showTargetInk(g, on) {
+    const wasLost = g.lost;
+    g.lost = !on;
+    const [dx, dy] = g.shift || [0, 0];
+    for (const d of turn.drawn.filter((x) => x.target)) {
+      for (const el of [d.g, ...d.extra]) {
+        el.style.display = on ? "" : "none";
+        el.style.translate = `${dx}px ${dy}px`;
+      }
+    }
+    if (on && wasLost) els.guideText.textContent = lastStepText;
+    if (on) pointBuddyAt(...besideBox(...g.rect));
   }
   function startFocusWatch() {
     if (!focusTimer && watchedWindow()) focusTimer = setInterval(focusTick, 400);
@@ -2240,6 +2345,8 @@
       // again and point at it in its new place.
       clearInk(true);
       guide.screen = null;
+      guide.screens = null;
+      guide.anchor = null;
       els.guideDoit.classList.add("hidden");
       els.guideText.textContent = "Keep scrolling, I'll find it again…";
       clearTimeout(scrollTimer);
