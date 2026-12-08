@@ -850,6 +850,9 @@
         line.marks.forEach((m, i) => setTimeout(() => turn === t && revealMark(t, m, line), i * 160));
         break;
       }
+      case "task":
+        setTaskChip(ev);
+        break;
       case "step":
         t.step = ev;
         setPlanStep(ev.n);
@@ -1932,6 +1935,20 @@
     try { v1Build = !(await (await fetch("/api/edition")).json()).own_keys; } catch (e) { v1Build = true; }
     applyEdition();
   }
+  // F106: the task chip on the answer card: this task's title; "New task" when the resolver starts one; "Back to"
+  // when it went back to an earlier task. Text only (textContent), never HTML.
+  function setTaskChip(ev) {
+    const chip = document.querySelector("#bubble .taskchip");
+    if (!chip) return;
+    const title = String(ev.title || "").trim();
+    const label = ev.new ? "New task" : ev.back ? "Back to" : "";
+    if (!label && !title) { chip.classList.add("hidden"); return; }
+    chip.querySelector(".tlabel").textContent = label;
+    chip.querySelector(".ttitle").textContent = ev.new && title ? "· " + title : title;
+    chip.classList.toggle("new", !!ev.new);
+    chip.classList.remove("hidden");
+  }
+
   async function setModelLabel(text, tool, model) {
     if (v1Build) { text = "Oculiz AI"; tool = ""; model = ""; }
     const seq = ++labelSeq;

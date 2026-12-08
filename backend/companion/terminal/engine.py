@@ -23,6 +23,8 @@ are recorded in the trace with what was used.
 
 from __future__ import annotations
 
+from typing import Any
+
 import asyncio
 import os
 import re
@@ -104,6 +106,7 @@ class TurnState:
     notes: list[str] = field(default_factory=list)
     ended: str = ""
     rewrote: bool = False
+    packet: Any = None  # F105: the task's packet (packet.py)
     asked_for_commands: bool = False  # step 10: a do-request answered in words got its one retry
     max_rounds: int = MAX_ROUNDS
     ran_script: bool = False  # a script ran: words that follow are its answer
@@ -204,6 +207,7 @@ async def run(profile, turn, host, replies=None) -> None:
     st = TurnState(RunCtx(task_id, home, _os(turn), cwd=folder if folder and folder != "front" else home,
                           said=turn.user_text))
     st.calls_before = turn.tinfo.get("calls", 0)
+    st.packet = task_packet(turn, host, home)
     st.clock = Clock(TURN_S, COMMAND_S, STREAM_AFTER_S)
     turn.files_clock, turn.files_timed_out = st.clock, False
     from .rules import Rules
@@ -254,7 +258,9 @@ async def run(profile, turn, host, replies=None) -> None:
             try:
                 # F102: the model call is inside the turn's time limit too (a call that goes quiet after its
                 # first words, or trickles forever, ends here with the timeout line).
-                reply = await asyncio.wait_for(files_loop._ask(turn, system, _user(turn, st, blocks)),
+                user = _user(turn, st, blocks)
+                _trace_context(turn, st, system, user, blocks)
+                reply = await asyncio.wait_for(files_loop._ask(turn, system, user),
                                                timeout=max(0.01, st.clock.left()))
             except asyncio.TimeoutError:
                 turn.tinfo["calls"] = turn.tinfo.get("calls", 0) + 1
@@ -328,8 +334,49 @@ def _automation_earlier(turn) -> list[str]:
     from . import files_auto
 
     names = [a["title"] for a in files_auto.entries() if aid in ("*", a["id"])]
-    return [f'EARLIER (the last Files request, a moment ago): the automation{"s" if len(names) > 1 else ""} '
+    return [f'IT (in this task): the automation{"s" if len(names) > 1 else ""} '
             f'{", ".join(names)}. "it", "that", "them" mean that, never a file.'] if names else []
+
+
+def resolved_lines(turn, home: str) -> list[str]:
+    """What "it" and "the other one" mean in this task, worked out by code (F105; step d adds more)."""
+    auto = _automation_earlier(turn)
+    if auto:
+        return auto
+    earlier = [fmt_home(p, home) for p in (getattr(turn, "files_earlier", None) or [])][:5]
+    offered = [fmt_home(p, home) for p in (getattr(turn, "files_offered", None) or [])][:4]
+    out = [f'IT (what this task opened or changed last; "it" means this): {", ".join(earlier)}'] if earlier else []
+    if offered:
+        out.append(f'THE OTHER ONE (the picker\'s other rows in this task): {", ".join(offered)}')
+    return out
+
+
+def _trace_context(turn, st, system: str, user: str, blocks: list[str]) -> None:
+    """F105: each section's tokens on the Files call (sizes only), like context.build's trace for the others."""
+    from .. import packet as packet_mod
+
+    pk = st.packet
+    sizes = {f"task_{k}": v for k, v in (pk.sizes() if pk is not None else {}).items() if k != "total"}
+    packet_total = pk.sizes()["total"] if pk is not None else 0
+    rounds = sum(packet_mod.tokens(b) for b in blocks[-6:])
+    sys_t, user_t = packet_mod.tokens(system), packet_mod.tokens(user)
+    turn.tr.context({"system": sys_t, "task": packet_total, "rounds": rounds, "request": max(0, user_t - packet_total - rounds),
+                     "total": sys_t + user_t, "packet_cap": packet_mod.FILES_CAP, **sizes,
+                     "trimmed": list(pk.trimmed) if pk is not None else []})
+
+
+def task_packet(turn, host, home: str):
+    """F105: this turn's task packet for the Files prompt (packet.py), under packet.FILES_CAP tokens."""
+    from .. import packet as packet_mod
+
+    store = getattr(getattr(host, "state", None), "tasks", None)
+    from .. import refs
+
+    task = getattr(turn, "task", None)
+    pk = packet_mod.build(task, store, "files", home=home)
+    pk.resolved = resolved_lines(turn, home) + refs.lines(turn.user_text or "", task, lambda p: fmt_home(p, home))
+    pk.fit(packet_mod.BUDGETS["files"])
+    return pk
 
 
 def _user(turn, st: TurnState, blocks: list[str]) -> str:
@@ -337,15 +384,11 @@ def _user(turn, st: TurnState, blocks: list[str]) -> str:
     from .. import folders as folders_mod
 
     approved = [fmt_home(str(folders_mod.normalise(f)), st.rc.home) for f in folders_mod.saved()][:12]
-    earlier = [fmt_home(p, st.rc.home) for p in (getattr(turn, "files_earlier", None) or [])][:5]
-    offered = [fmt_home(p, st.rc.home) for p in (getattr(turn, "files_offered", None) or [])][:4]
+    pk = getattr(st, "packet", None)
     parts = [f"REQUEST (the user's words): {turn.user_text}", f"CURRENT FOLDER: {fmt_home(st.rc.cwd, st.rc.home)}",
              "APPROVED FOLDERS (Oculiz may change things only here; look here first): " +
              (", ".join(approved) if approved else "none yet (a change asks the user for its folder)"),
-             *([f"EARLIER (the last Files request, a moment ago; \"it\" means this): {', '.join(earlier)}" +
-                (f"; its picker also offered (\"the other one\"): {', '.join(offered)}" if offered else "")]
-               if earlier else []),
-             *_automation_earlier(turn),
+             *([pk.render_files()] if pk is not None and pk.render_files() else []),  # F105: the task's packet
              *([("SELECTED in " + ("Explorer" if st.rc.os_name == "win" else "Finder") + " (\"this file\"): " +
                  ", ".join(fmt_home(p, st.rc.home) for p in sel[:10]))] if sel else []),
              *[redact(b, st.rc.home) for b in blocks[-6:]], f"ROUND {st.rounds} of {st.max_rounds}." +
@@ -765,7 +808,11 @@ async def _run_read_steps(turn, host, o: Outcome, st: TurnState, feed) -> bool:
                 await _timed_out(turn, host, st)
                 return False
         if isinstance(out, dict):
-            st.shown = [*getattr(st, "shown", []), *seen.shown_in(out, s.args.get("folder", ""))]  # F97
+            rows = seen.shown_in(out, s.args.get("folder", ""))
+            st.shown = [*getattr(st, "shown", []), *rows]  # F97
+            task = getattr(turn, "task", None)
+            if task is not None and rows and s.op in ("search", "list", "stat_many", "find_dupes", "size"):
+                task.add_list(s.op, rows, out.get("total") if isinstance(out.get("total"), int) else None)  # F101
         if s.op == "read_text" and isinstance(out, dict):
             turn.files_texts[fmt.name(out.get("path", ""))] = out.get("text", "")  # the gate's FileText (this turn only)
         if s.op in ("search", "list", "stat_many") and isinstance(out, dict):
@@ -1244,6 +1291,9 @@ async def _picker_for(turn, host, st: TurnState, paths: list[str], verb: str):
         await _open_one(turn, host, st, rows[0]["path"], verb)
         return None
     shown = rows[:PICKER_ROWS]
+    task = getattr(turn, "task", None)
+    if task is not None:  # F101: the picker's rows were put in front of the user, in this task
+        task.add_list("picker", [r["path"] for r in shown], len(rows))
     cid, fut = act_mod.CONFIRMS.open(PICK_ANSWERS)
     try:
         turn.emit({"type": "confirm", "id": cid, "kind": "picker", "summary": "Which one?",

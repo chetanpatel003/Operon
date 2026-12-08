@@ -1,0 +1,218 @@
+# F105/F106 step f: the context eval. Each script is several turns through the real session (tests/context_eval.py,
+# tests/context_harness.py), offline: a scripted model and the fake brain (no model label is ever answered, so a
+# turn the word rules can't place counts as a label use and falls back to a new task).
+#
+# Every turn names the task it must belong to (task: A, B, C ...): the first turn with a letter must start a new
+# task, every later one must be that same task. Optional checks on a turn:
+#   absent:   strings that must not be in any model call of the turn (another task's files)
+#   contains: strings that must be in the turn's first model call
+#   card:     words the turn's first card must hold
+#   no_card:  true: no card at all
+# and on the script, after its last turn: exists / gone (paths in the temp home).
+# Names are the fixture's own made-up files (files_terminal_harness.FIXTURE); never real files.
+
+# -- follow-ups ---------------------------------------------------------------------------------------------------------
+- id: f01-list-then-second
+  group: follow-up
+  turns:
+    - {text: "list the files on my desktop", task: A, replies: ["```bash\nls ~/Desktop\n```\ndone"]}
+    - {text: "open the second one", task: A, contains: ['"the second one" = row 2 of the newest list in this task']}
+    - {text: "and show it in finder", task: A}
+- id: f02-query-follow-up
+  group: follow-up
+  turns:
+    - {text: "what is the capital of peru", task: A, replies: ['say("Lima.")']}
+    - {text: "and its population?", task: A, replies: ['say("About ten million.")']}
+    - {text: "how about chile?", task: A, replies: ['say("Santiago.")']}
+- id: f03-also
+  group: follow-up
+  turns:
+    - {text: "list the files in my downloads", task: A, replies: ["```bash\nls ~/Downloads\n```\ndone"]}
+    - {text: "also the pdfs in documents", task: A, replies: ["```bash\nfind ~/Documents -iname '*.pdf'\n```\ndone"]}
+    - {text: "which of them is the biggest?", task: A, replies: ['say("The contract.")']}
+- id: f04-hinglish
+  group: follow-up
+  turns:
+    - {text: "list the files in my downloads", task: A, replies: ["```bash\nls ~/Downloads\n```\ndone"]}
+    - {text: "isko phir se dikhao", task: A}
+- id: f05-open-again
+  group: follow-up
+  turns:
+    - {text: "open reports file on desktop", task: A, answers: ["pick:0"]}
+    - {text: "open it again", task: A, contains: ["Desktop/Report.pdf"]}
+- id: f06-look-follow-up
+  group: follow-up
+  turns:
+    - {text: "what is this", look: true, task: A, replies: ['say("A Finder window.")']}
+    - {text: "and what does it do?", task: A, replies: ['say("It shows your files.")']}
+- id: f07-same-things
+  group: follow-up
+  turns:
+    - {text: "list the files on my desktop", task: A, replies: ["```bash\nls ~/Desktop\n```\ndone"]}
+    - {text: "move the screenshots on my desktop to pictures", task: A, answers: ["cancel"]}
+
+# -- topic switches -----------------------------------------------------------------------------------------------------
+- id: s01-files-to-query
+  group: switch
+  turns:
+    - {text: "list the files on my desktop", task: A, replies: ["```bash\nls ~/Desktop\n```\ndone"]}
+    - {text: "what is the capital of peru", task: B, replies: ['say("Lima.")'], absent: ["Desktop/todo.txt", "Desktop/Report.pdf"]}
+- id: s02-query-to-files
+  group: switch
+  turns:
+    - {text: "who wrote hamlet", task: A, replies: ['say("Shakespeare.")']}
+    - {text: "list the files in my downloads", task: B, replies: ["```bash\nls ~/Downloads\n```\ndone"], absent: ["Shakespeare"]}
+- id: s03-files-to-files
+  group: switch
+  turns:
+    - {text: "list the files on my desktop", task: A, replies: ["```bash\nls ~/Desktop\n```\ndone"]}
+    - {text: "find the invoice in my downloads", task: B, absent: ["Desktop/todo.txt"]}
+- id: s04-three-topics
+  group: switch
+  turns:
+    - {text: "what is the capital of peru", task: A, replies: ['say("Lima.")']}
+    - {text: "how tall is everest", task: B, replies: ['say("8,849 metres.")'], absent: ["Lima"]}
+    - {text: "list the files in my documents", task: C, replies: ["```bash\nls ~/Documents\n```\ndone"], absent: ["Lima", "8,849"]}
+- id: s05-new-task-word
+  group: switch
+  turns:
+    - {text: "list the files on my desktop", task: A, replies: ["```bash\nls ~/Desktop\n```\ndone"]}
+    - {text: "new task: list the files in my downloads", task: B, replies: ["```bash\nls ~/Downloads\n```\ndone"], absent: ["Desktop/todo.txt"]}
+- id: s06-stale-task
+  group: switch
+  turns:
+    - {text: "list the files on my desktop", task: A, replies: ["```bash\nls ~/Desktop\n```\ndone"]}
+    - {text: "open the second one", task: B, minutes: 16, absent: ["Desktop/todo.txt"]}
+
+# -- back to an earlier task --------------------------------------------------------------------------------------------
+- id: k01-back-by-object
+  group: back
+  turns:
+    - {text: "list the files in my downloads", task: A, replies: ["```bash\nls ~/Downloads\n```\ndone"]}
+    - {text: "what is the capital of peru", task: B, replies: ['say("Lima.")']}
+    - {text: "open the manual", task: A}
+- id: k02-back-by-title
+  group: back
+  turns:
+    - {text: "what is the capital of peru", task: A, replies: ['say("Lima.")']}
+    - {text: "list the files on my desktop", task: B, replies: ["```bash\nls ~/Desktop\n```\ndone"]}
+    - {text: "back to the peru question", task: A, replies: ['say("Lima, still.")']}
+- id: k03-previous-task
+  group: back
+  turns:
+    - {text: "list the files on my desktop", task: A, replies: ["```bash\nls ~/Desktop\n```\ndone"]}
+    - {text: "who wrote hamlet", task: B, replies: ['say("Shakespeare.")']}
+    - {text: "go back to the previous task", task: A}
+- id: k04-back-after-a-card
+  group: back
+  turns:
+    - {text: "move todo.txt on my desktop to documents", task: A, replies: ["```bash\nmv ~/Desktop/todo.txt ~/Documents/\n```\ndone"], answers: ["cancel"]}
+    - {text: "what is the capital of peru", task: B, replies: ['say("Lima.")']}
+    - {text: "ok move todo.txt after all", task: A, replies: ["```bash\nmv ~/Desktop/todo.txt ~/Documents/\n```\ndone"], answers: ["confirm"], minutes: 5}
+  exists: [Documents/todo.txt]
+- id: k05-back-and-on
+  group: back
+  turns:
+    - {text: "list the files in my downloads", task: A, replies: ["```bash\nls ~/Downloads\n```\ndone"]}
+    - {text: "how tall is everest", task: B, replies: ['say("8,849 metres.")']}
+    - {text: "open the manual", task: A}
+    - {text: "and the invoice too", task: A}
+
+# -- "it" right after a switch ------------------------------------------------------------------------------------------
+- id: i01-open-it-after-switch
+  group: it-after-switch
+  turns:
+    - {text: "open reports file on desktop", task: A, answers: ["pick:0"]}
+    - {text: "how do I change my wallpaper", task: B, replies: ['say("Open System Settings, then Wallpaper.")']}
+    - {text: "open it", task: B, absent: ["Desktop/Report.pdf", "Q3 Reports.xlsx"]}
+- id: i02-second-after-switch
+  group: it-after-switch
+  turns:
+    - {text: "list the files on my desktop", task: A, replies: ["```bash\nls ~/Desktop\n```\ndone"]}
+    - {text: "list the files in my downloads", task: B, replies: ["```bash\nls ~/Downloads\n```\ndone"]}
+    - {text: "delete the second one", task: B, contains: ['row 2 of the newest list in this task: ~/Downloads/'], absent: ["Desktop/todo.txt"]}
+- id: i03-it-after-new-task
+  group: it-after-switch
+  turns:
+    - {text: "open reports file on desktop", task: A, answers: ["pick:0"]}
+    - {text: "new task", task: none}
+    - {text: "open it", task: C, absent: ["Desktop/Report.pdf"]}
+- id: i04-delete-it-after-query
+  group: it-after-switch
+  turns:
+    - {text: "list the files in my downloads", task: A, replies: ["```bash\nls ~/Downloads\n```\ndone"]}
+    - {text: "what time zone is peru in", task: B, replies: ['say("Peru Time, UTC minus 5.")']}
+    - {text: "delete it", task: B, absent: ["Downloads/manual.pdf", "Invoice 4417.pdf"]}
+  exists: [Downloads/manual.pdf]
+- id: i05-older-target-card
+  group: it-after-switch
+  turns:
+    - {text: "list the files on my desktop", task: A, replies: ["```bash\nls ~/Desktop\n```\ndone"]}
+    - {text: "list the files in my downloads", task: B, replies: ["```bash\nls ~/Downloads\n```\ndone"]}
+    - {text: "delete the second one", task: B, replies: ["```bash\nrm ~/Desktop/todo.txt\n```\ndone"], answers: ["cancel"],
+       card: ['earlier task "list the files on my desktop"']}
+  exists: [Desktop/todo.txt]
+
+# -- Look -> Files hand-off ---------------------------------------------------------------------------------------------
+- id: l01-hand-off-then-it
+  group: hand-off
+  turns:
+    - {text: "what is this", look: true, task: A, replies: ['need_files("open the report")', "```bash\nopen ~/Desktop/Report.pdf\n```\ndone"]}
+    - {text: "open it again", task: A, contains: ["~/Desktop/Report.pdf"]}
+- id: l02-hand-off-then-switch
+  group: hand-off
+  turns:
+    - {text: "what is this", look: true, task: A, replies: ['need_files("open the report")', "```bash\nopen ~/Desktop/Report.pdf\n```\ndone"]}
+    - {text: "who wrote hamlet", task: B, replies: ['say("Shakespeare.")']}
+    - {text: "open it again", task: B, absent: ["Desktop/Report.pdf"]}
+
+# -- undo after a switch ------------------------------------------------------------------------------------------------
+- id: u01-undo-the-current-task
+  group: undo
+  turns:
+    - {text: "move todo.txt on my desktop to documents", task: A, answers: ["confirm"], replies: ["```bash\nmv ~/Desktop/todo.txt ~/Documents/\n```\ndone"]}
+    - {text: "rename notes.txt on my desktop to plan.txt", task: B, answers: ["confirm"], replies: ["```bash\nmv ~/Desktop/notes.txt ~/Desktop/plan.txt\n```\ndone"]}
+    - {text: "undo that", task: B, no_card: true}
+  exists: [Desktop/notes.txt, Documents/todo.txt]
+  gone: [Desktop/plan.txt]
+- id: u02-undo-an-older-task-asks
+  group: undo
+  turns:
+    - {text: "move todo.txt on my desktop to documents", task: A, answers: ["confirm"], replies: ["```bash\nmv ~/Desktop/todo.txt ~/Documents/\n```\ndone"]}
+    - {text: "what is the capital of peru", task: B, replies: ['say("Lima.")']}
+    - {text: "undo that", task: B, answers: ["cancel"], card: ['from your earlier task "move todo.txt on my desktop to documents"']}
+  exists: [Documents/todo.txt]
+- id: u03-undo-an-older-task-confirmed
+  group: undo
+  turns:
+    - {text: "move todo.txt on my desktop to documents", task: A, answers: ["confirm"], replies: ["```bash\nmv ~/Desktop/todo.txt ~/Documents/\n```\ndone"]}
+    - {text: "how tall is everest", task: B, replies: ['say("8,849 metres.")']}
+    - {text: "undo that", task: B, answers: ["confirm"], card: ["from your earlier task"]}
+  exists: [Desktop/todo.txt]
+- id: u04-undo-naming-the-task
+  group: undo
+  turns:
+    - {text: "move todo.txt on my desktop to documents", task: A, answers: ["confirm"], replies: ["```bash\nmv ~/Desktop/todo.txt ~/Documents/\n```\ndone"]}
+    - {text: "what is the capital of peru", task: B, replies: ['say("Lima.")']}
+    - {text: "undo the todo.txt move", task: A, no_card: true}
+  exists: [Desktop/todo.txt]
+
+# -- a card, then a follow-up -------------------------------------------------------------------------------------------
+- id: c01-cancel-then-yes-do-it
+  group: card
+  turns:
+    - {text: "move todo.txt on my desktop to documents", task: A, replies: ["```bash\nmv ~/Desktop/todo.txt ~/Documents/\n```\ndone"], answers: ["cancel"]}
+    - {text: "actually yes, do move it", task: A, replies: ["```bash\nmv ~/Desktop/todo.txt ~/Documents/\n```\ndone"], answers: ["confirm"]}
+  exists: [Documents/todo.txt]
+- id: c02-picker-then-the-other
+  group: card
+  turns:
+    - {text: "open reports file on desktop", task: A, answers: ["pick:0"]}
+    - {text: "open the other one", task: A, contains: ["THE OTHER ONE"]}
+- id: c03-card-then-switch
+  group: card
+  turns:
+    - {text: "move todo.txt on my desktop to documents", task: A, replies: ["```bash\nmv ~/Desktop/todo.txt ~/Documents/\n```\ndone"], answers: ["cancel"]}
+    - {text: "how tall is everest", task: B, replies: ['say("8,849 metres.")']}
+    - {text: "delete the second one", task: B, absent: ["Desktop/todo.txt"]}
+  exists: [Desktop/todo.txt]

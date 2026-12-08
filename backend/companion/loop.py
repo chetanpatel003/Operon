@@ -76,6 +76,9 @@ class Turn:
     files_automation: str = ""       # F97: the automation the last request was about
     files_earlier: list = field(default_factory=list)  # T11: what the last Files request opened or changed ("it")
     files_offered: list = field(default_factory=list)  # step 10c: the other rows of its picker ("the other one")
+    resolved: Any = None             # F105: the task resolver's Decision (resolve.py)
+    task_new: bool = False           # F105: this turn started its task (a Stop or an error cancels only a new one)
+    said_lines: list = field(default_factory=list)  # every line shown this turn (the task's turn record)
     files_script: str = ""           # phase 7.2: the model's script as written (the plan card's "Show script")
     files_dialect: str = ""          # phase 7.2: bash or powershell; empty: the platform's
     grants_off: bool = False         # phase 7.2 (h): this request affects more files than a grant covers
@@ -792,10 +795,8 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         if user_text and not continue_guide and turn.skill_start is None:
             memory.learn_from(user_text)
         mem = memory.prompt_block(limit=12)
-        if mem:
-            entries.append(("user", mem))
     except Exception:
-        pass
+        mem = ""
     ask = user_text if user_text else "(continue)"
     turn.tinfo["ask"] = ask
     # The task's slice: the goal, its step, and only the entries this profile needs (phase 3).
@@ -807,8 +808,23 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         guide=prompt.guide_lines(
             {"task": guide.task, "steps": guide.steps, "plan": guide.plan, "current": guide.current} if guide else None,
             turn.clicked if guide else None, user_text if aside else "") if shot is not None else [],
-        facts=prompt.facts_lines(screen_shared=shot is not None), hints=hints, entries=entries,
-        recent=list(st.tasks.recent))
+        facts=prompt.facts_lines(screen_shared=shot is not None), hints=hints, entries=entries)
+    # F105/F106: the task's packet: its state, its lists, its own turns (older ones summarised), other tasks as
+    # titles only, remembered facts as their own section. Turns from other tasks never reach the prompt.
+    from . import packet as packet_mod
+    from . import terminal as terminal_mod
+
+    from . import refs as refs_mod
+
+    pk = packet_mod.build(turn.task, st.tasks, profile.name, home=terminal_mod.home(), memory=mem)
+    pk.resolved = refs_mod.lines(user_text, turn.task, lambda p: packet_mod._display(p, terminal_mod.home()))
+    task_ctx.state, task_ctx.lists, task_ctx.older = pk.state_text(), pk.lists_text(), pk.older_text()
+    task_ctx.others, task_ctx.memory = pk.others_text(), pk.memory_text()
+    if turn.task is not None:
+        past = [m for x in pk.turns for m in ({"role": "user", "content": x["user"]},
+                                               {"role": "assistant", "content": x["assistant"]})]
+    else:
+        past = [m for m in st.history[-HISTORY_TURNS * 2:] if m.get("task") is None]  # Present: its own turns
     screen_ctx = None
     prep = turn.prep
     if shot is not None:
@@ -816,7 +832,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         screen_ctx = context.Screen(shot_w=shot.w, shot_h=shot.h, monitor_count=host.monitor_count(),
                                     cursor=cur_shot, controls=controls, query=user_text,
                                     image_tokens=context_windows.image_cost(tool, model, shot.w, shot.h))
-    built = context.build(prof, task=task_ctx, ask=ask, turns=st.history[-HISTORY_TURNS * 2:],
+    built = context.build(prof, task=task_ctx, ask=ask, turns=past,
                           screen=screen_ctx, data=[prompt.window_line(prep.under or prep.window)])
     tr.context(built.trace())
 
@@ -959,8 +975,13 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
     st.history = st.history[-HISTORY_TURNS * 2:]
     st.last_turn_at = time.time()
     rec = turn.task
-    if rec is not None and rec.state == "active" and not (st.guide is not None and st.guide.rec is rec):
-        st.tasks.end(rec, "done", "answered")  # a Query or Look answer (or a guide turn that only answered) is done
+    if rec is not None and rec.state == "active":
+        # F105: a task lasts many turns; this one's words and answer belong to it (memory only).
+        rec.add_turn(tinfo.get("ask", "") if not turn.continue_guide else "(I did that step — continue)",
+                     assistant_text, profile.name)
+        rec.ended_on = "answer"
+        if turn.one_action and not (st.guide is not None and st.guide.rec is rec):
+            st.tasks.end(rec, "done", "answered")  # F16: look, act once, done
     if turn.tool not in ("skill", "local"):
         brain.note_ok(turn.tool, turn.model)
     host.log(f"turn {turn.turn_id} via {turn.tool}:{turn.model} timings(ms)={_json(turn.timings)} lines={len(turn.spoken)}")

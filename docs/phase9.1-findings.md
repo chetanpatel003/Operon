@@ -90,3 +90,36 @@ starts are covered by the guard's program list.
 **Tests.** `tests/test_home_guard.py` (huggingface.co by socket and by
 urllib, an outside address, localhost still reachable, a live run's one
 host, every eval runner turns it on).
+
+## F105: the companion lost the current task mid-task (fixed, branch companion/task-context)
+
+**Cause.** Every turn outside a walkthrough started a new task (`session._bind_task`), and a Query or Look answer
+ended its task at once, so a task's goal was only this turn's words. Continuity rested on 6 loose recent turns
+(reset after 15 minutes idle) and, for Files (which got no recent turns), on EARLIER: at most 5 paths, filled only
+from files a task opened or changed, never from a listing or a card.
+
+**Now.** The resolver (`resolve.py`) keeps a turn on its task; tasks last many turns; the task's memory (lists
+shown, files, picker rows, automation, its turns) belongs to it whatever profile led; one packet per task
+(`packet.py`) with the goal pinned in the user's words and a state line by code, for every profile, Files under
+2,000 tokens. Tests: `tests/test_task_packet.py` (a 6-turn Files task keeps its goal and lists at turn 6 under the
+cap), `tests/test_task_memory.py` (a Look → Files hand-off keeps the Files memory for the next turn).
+
+## F106: replies drew on the previous task (fixed, branch companion/task-context)
+
+**Cause.** The recent turns sent to the model were the last 6 of any task, unlabelled; the last 3 summaries went in
+every prompt; EARLIER told the Files model that "it" meant the last Files request's files for 10 minutes, whether
+or not the new request was a follow-up; "undo that" took back the latest change of any task.
+
+**Now.** Other tasks reach a prompt as titles only; turns are the task's own; references ("it", "the second one",
+"the other one") are worked out in code against the current task (`refs.py`); a change whose target only an older
+task showed asks on a card naming that task; "undo that" undoes the current task's change, or asks on a card naming
+the older one; the overlay shows a task chip. Tests: `tests/test_task_refs.py` ("open it" right after a switch never
+reaches the old task's file; "undo that" after a switch acts on the current task, or asks naming the old one),
+`tests/test_task_chip.py`, `tests/test_context_eval.py`.
+
+## F101: what counts as already shown (fixed, branch companion/task-context)
+
+"Shown" is task membership, not a time window: `terminal/seen.py` counts every list, picker row and file of the
+current task (`TaskRecord.shown()`). A list from an ended or other task never counts. Tests:
+`tests/test_task_memory.py` (within the same task, after 12 minutes of activity, it still counts; a list from
+another task doesn't).

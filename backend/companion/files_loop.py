@@ -810,6 +810,11 @@ async def show_plan(turn, on_card: list[act_mod.Action], separate: list[act_mod.
         note = "Asks on its own: " + "; ".join(gate.summary(a.kind, a.args) for a in separate[:2])
         if len(separate) > 2:
             note += f"; and {len(separate) - 2} more"
+    older = [(os.path.basename(str(a.args.get("src") or a.args.get("path") or "").rstrip("/\\")), a.older)
+             for a in on_card if a.unseen and getattr(a, "older", "")]
+    if older and not note:  # F106: a change reaching into an older task names it
+        note = act_mod.older_note(", ".join(n for n, _ in older[:3]) + (f" and {len(older) - 3} more" if len(older) > 3
+                                                                         else ""), older[0][1])
     if strangers and not note:  # F97
         more = f" and {len(strangers) - 3} more" if len(strangers) > 3 else ""
         note = f"You didn't name {', '.join(strangers[:3])}{more}."

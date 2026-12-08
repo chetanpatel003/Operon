@@ -465,10 +465,10 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None,
         if p.get("automation_recent"):  # step 9b: the last request was about this automation, a moment ago
             from backend.companion.terminal import files_auto
 
-            session.STATE.tasks.files_at = session.STATE.tasks.clock()
-            session.STATE.tasks.auto_last = files_auto.entries()[0]["id"]
+            # F101: task membership: the active task is a Files request about this automation
+            session.STATE.tasks.start("(an earlier Files request)", "files").automation = files_auto.entries()[0]["id"]
         if p.get("setup_files_recent"):
-            session.STATE.tasks.files_at = session.STATE.tasks.clock()  # a Files task just ended
+            session.STATE.tasks.start("(an earlier Files request)", "files")  # a Files task under way
         if before_turn:  # a follow-up: a real Files request first (rules, no model call), then this one
             asyncio.run(_turn_events(session, before_turn["text"]))
             rec.opened.clear()

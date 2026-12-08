@@ -102,6 +102,7 @@ class Action:
     undoing: bool = False          # this restores an earlier action ("undo that"): no new undo, nothing traced
     way: str = ""                  # phase 5: how a click or set_value is carried out (escalate.WAYS); "" = as before
     unseen: bool = False           # F97: the user neither named this target nor was shown it: always a card
+    older: str = ""                # F106: only an older task showed this target: its title, named on the card
     weight: int = 1                # F94: the files a change touches (a folder: every file inside); the plan card counts it
 
 
@@ -169,7 +170,18 @@ async def check(turn, action: Action, who: str):
                     entries=entries, screen_texts=_screen_texts(turn),
                     user_asked=action.user_asked, source=action.source, grants=_grants_for(turn, who),
                     unseen=action.unseen)
+    if action.older and d.verdict == gate.ASK and d.row == "unseen":
+        import dataclasses
+        import os as _os
+
+        name = _os.path.basename(str(action.args.get("src") or action.args.get("path") or "").rstrip("/\\"))
+        d = dataclasses.replace(d, note=older_note(name, action.older))
     return d, tier
+
+
+def older_note(name: str, title: str) -> str:
+    """F106: the card's words when a change reaches into an older task (code-worded)."""
+    return f'{name or "This"} was in your earlier task "{title}", not this one.'.replace('""', '"')
 
 
 def _grants_for(turn, who: str) -> tuple:

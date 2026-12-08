@@ -93,13 +93,12 @@ def test_it_is_what_the_last_files_request_opened(home, monkeypatch, said, never
     t = turn_for("open my report", home)
     go(t)
     assert str(home / "Desktop" / "Report.pdf") in t.task.files
-    session.STATE.tasks.end(t.task, "done")
-    assert session.STATE.tasks.files_last == [str(home / "Desktop" / "Report.pdf")]
+    assert list(t.task.files) == [str(home / "Desktop" / "Report.pdf")]  # F105: on the task, whatever its state
     calls = script_model(monkeypatch, ["```bash\nopen ~/Desktop/Report.pdf\n```\ndone"])
     t2 = turn_for("open it again", home)
-    t2.files_earlier = list(session.STATE.tasks.files_last)
+    t2.files_earlier = list(t.task.files)
     go(t2)
-    assert "EARLIER" in calls[0]["user"] and os.path.join("~", "Desktop", "Report.pdf") in calls[0]["user"]
+    assert "IT (" in calls[0]["user"] and os.path.join("~", "Desktop", "Report.pdf") in calls[0]["user"]
 
 
 def test_find_or_and_a_pipe_after_several_folders():

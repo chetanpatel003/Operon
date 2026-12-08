@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from backend.companion import session
+from backend.companion import session, tasks
 from companion_replay import Replay, controls_in_prompt
 
 SETTINGS = {"hwnd": 1, "title": "Appearance", "process": "System Settings", "app": "System Settings",
@@ -42,8 +42,9 @@ def test_a_walkthrough_is_in_the_guided_app_not_the_window_under_the_mouse(repla
 def test_other_tasks_take_the_front_app(replay):
     r = replay.run(SNAP, "what is this window?", 'say("It\'s the Appearance settings.")', look=True)
     assert r.trace["profile"] == "look"
-    assert "in System Settings" in session.STATE.tasks.recent[-1]
-    assert "Claude" not in session.STATE.tasks.recent[-1]
+    line = tasks.summary(session.STATE.tasks.active)  # F105: the task is still open after its answer
+    assert "in System Settings" in line
+    assert "Claude" not in line
 
 
 def test_every_control_knows_the_app_it_came_from(replay):

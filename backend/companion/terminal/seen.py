@@ -1,6 +1,7 @@
 """F97: a change runs on its own only when its target is one the user named, or
 one Oculiz showed in this task (a listing, a search, a picker, "it" from the
-last request, the file selected). Anything else gets the code-worded card. A
+last request, the file selected). F101: "this task" is task membership (the resolver's), with no time window:
+a list from an earlier request of the same task counts; one from another task never does. Anything else gets the code-worded card. A
 name from the prompt's worked examples (XX_...) always gets the card.
 
 "Named" is read from the user's own words: the file's name or a telling word
@@ -83,11 +84,19 @@ def mark(turn, st, changes) -> None:
     """Set `unseen` on every change whose target the user neither named nor was shown."""
     said = turn.user_text or ""
     folder = getattr(turn, "files_folder", "") or ""
+    task = getattr(turn, "task", None)
     shown = {_key(p) for p in [*getattr(st, "shown", ()), *st.found,
+                              *(task.shown() if task is not None else ()),  # F101: shown earlier in this task
                               *(getattr(turn, "files_earlier", None) or []),
                               *(getattr(turn, "files_offered", None) or []),
                               *(getattr(turn, "files_selection", None) or []), *st.rc.made]}
     settings = set(intent.settings_named(said))
+    try:
+        from .. import refs, session
+
+        store = session.STATE.tasks
+    except Exception:
+        refs, store = None, None
     for o, acts in changes:
         for s, a in zip(o.steps, acts):
             if example_name(s.args):
@@ -98,3 +107,5 @@ def mark(turn, st, changes) -> None:
                 target = s.args.get("src") or (s.args.get("path") if s.op == "trash" or s.op in _EDITS else "")
                 a.unseen = bool(target) and os.path.lexists(target) and _key(target) not in shown \
                     and not named(target, said, folder)
+                if a.unseen and refs is not None and store is not None:
+                    a.older = refs.older_owner(target, store, task)  # F106: the card names the older task

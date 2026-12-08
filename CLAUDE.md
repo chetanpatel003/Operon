@@ -262,6 +262,26 @@ values and secrets) and restores a task younger than 15 minutes at the first
 turn. Tests never touch the real `data/`: `tests/conftest.py` gives every
 test its own data folder.
 
+**Task resolver and packet (F105, F106; branch companion/task-context).** A
+task lasts many turns. Before routing, `resolve.py` decides in code whether
+a turn continues the active task, starts a new one or goes back to a recent
+one (clicks and cards continue; "it", "the second one", "also", "undo that"
+continue; a new verb with a new object is new; naming a recent task's object
+or title, or "back to …", goes back; "new task" forces one). A light-model
+label only when the rules can't decide (never under the fake brain); the
+trace's `resolver` keeps decision, rule and label. A new task sets the old
+one aside (paused, 3 at most, resumable until 15 minutes idle). Lists shown,
+files opened or changed, picker rows and the automation belong to the task
+(F101: "shown" is task membership). `packet.py` builds one packet per task
+for every profile: pinned goal and state, the task's lists, its own turns
+(older ones summarised), other tasks as titles only, remembered facts;
+budgets and one trim order; Files under 2,000 tokens; each section's tokens
+traced (`task_goal`, `task_lists`, …). `refs.py` works out "the second one"
+and "it" in the current task; a change on a target only an older task showed
+asks on a card naming it; "undo that" undoes the current task's change or
+asks naming the older one. The overlay's answer card shows a task chip.
+Context eval: `tests/context_eval.py` (32 scripts, offline; in the suite).
+
 ### Trust gate (phase 4)
 
 Every action goes through `act()`, which checks it against one table in

@@ -49,11 +49,13 @@ def test_a_fourth_summary_drops_the_oldest():
     assert store.recent == [f'Query: "question {i}" (done: answered)' for i in (1, 2, 3)]
 
 
-def test_one_active_task_a_new_one_cancels_the_old():
+def test_one_active_task_a_new_one_sets_the_old_aside():
+    # F105: the old task is paused, not cancelled: it can be gone back to while under 15 minutes idle.
     store = tasks.Store(Clock())
     a = store.start("first", "look")
     b = store.start("second", "query")
-    assert store.active is b and a.state == "cancelled" and a.end_reason == "replaced"
+    assert store.active is b and a.state == "paused" and store.others == [a]
+    assert store.resume(a) is a and store.active is a and b.state == "paused" and store.others == [b]
 
 
 def test_a_cancelled_task_takes_its_pending_questions_with_it():
@@ -77,20 +79,20 @@ def test_a_walkthrough_summary_has_its_app_and_steps():
 
 
 # -- end to end ------------------------------------------------------------------------------
-def test_three_recent_summaries_reach_the_next_request(replay, monkeypatch):
+def test_three_recent_tasks_stay_resumable_and_older_ones_leave_a_summary(replay, monkeypatch):
     seen = []
     real = router.route
     monkeypatch.setattr(router, "route", lambda req: seen.append(req) or real(req))
-    for i in range(4):
-        r = replay.run(None, f"what is {i} plus {i}", f'say("{i * 2}.")')
-        assert r.calls and r.trace["profile"] == "query"
-    assert session.STATE.tasks.active is None  # each answer ended its task
-    last = replay.run(None, "and what is ten plus ten", 'say("20.")')
-    prompt = last.calls[0]["messages"][-1]["content"]
-    for i in (1, 2, 3):
-        assert f'- Query: "what is {i} plus {i}" (done: answered)' in prompt
-    assert '"what is 0 plus 0"' not in prompt
-    assert seen[-1].recent_tasks == tuple(f'Query: "what is {i} plus {i}" (done: answered)' for i in (1, 2, 3))
+    topics = ["what is the capital of peru", "how tall is everest", "who wrote hamlet", "when did rome fall",
+              "how far away is jupiter"]
+    for i, q in enumerate(topics):
+        r = replay.run(None, q, f'say("{i}.")')
+        assert r.calls and r.trace["profile"] == "query" and r.trace["resolver"]["decision"] == "new"
+    # F105: an answer doesn't end its task; a new one sets it aside, and the 3 most recent stay resumable.
+    store = session.STATE.tasks
+    assert store.active.goal == topics[-1] and [t.goal for t in store.others] == topics[1:4]
+    assert [s for s in store.recent] == [f'Query: "{topics[0]}" (expired: set aside)']
+    assert seen[-1].recent_tasks == ()  # routing came before the fifth task pushed the first out
 
 
 def _walkthrough(replay, snap):
@@ -111,8 +113,8 @@ def test_yes_to_stop_that_cancels_the_task_and_starts_a_new_one(replay):
     assert old.state == "cancelled" and old.end_reason == "new_task"
     new = [s for s in session.STATE.tasks.recent if s.startswith(f'{old.lead.title()}: "{GOAL}"')]
     assert new and new[0].endswith("(cancelled: new task)")
-    # X was its own task, in the front app (F38)
-    assert session.STATE.tasks.recent[-1].endswith('"run youtube" in System Settings (done: answered)')
+    # X is its own task, in the front app (F38), still open (F105)
+    assert session.STATE.tasks.active.goal == "run youtube" and session.STATE.tasks.active.app == "System Settings"
 
 
 def test_an_aside_is_an_entry_on_the_walkthroughs_task(replay):

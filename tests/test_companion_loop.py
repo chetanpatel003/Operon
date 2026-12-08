@@ -53,13 +53,16 @@ def test_query_history_is_trimmed_to_its_cap(replay):
     """Long earlier answers don't push a Query over its 4,096 ceiling."""
     from backend.companion import session
 
-    for i in range(6):
-        session.STATE.history += [{"role": "user", "content": f"question {i} " * 60},
-                                  {"role": "assistant", "content": f"a long answer {i} " * 120}]
+    # F105: the turns are the task's own; long ones are cut, older ones summarised by code.
+    rec = session.STATE.tasks.start("question 0", "query")
+    for i in range(12):
+        rec.add_turn(f"question {i} " * 60, f"a long answer {i} " * 120, "query")
     session.STATE.last_turn_at = __import__("time").time()
     r = replay.run(None, "and one more thing?", 'say("Sure.")')
     ctx = r.trace["context"]
-    assert "turns" in ctx["trimmed"] and ctx["turns"] <= profiles.QUERY.caps.turns and ctx["total"] <= 4096
+    assert r.trace["task_id"] == rec.id
+    assert ctx["turns"] <= profiles.QUERY.caps.turns and ctx["total"] <= 4096 and ctx["task_older"] > 0
+    assert len(r.calls[0]["messages"]) == 2 * 6 + 1  # 6 verbatim turns, then this one
     assert r.calls[0]["messages"][-1]["content"].endswith("User: and one more thing?")
 
 
