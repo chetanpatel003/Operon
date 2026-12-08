@@ -391,6 +391,7 @@ class Store:
         self._undos: list[Undo] = []  # the latest last; in memory only (never in the task file)
         self.files_at = 0.0           # when the last Files task ended (phase 8: follow-ups route to Files)
         self.files_last: list[str] = []  # the paths it opened or changed (memory only)
+        self.files_offered_last: list[str] = []  # the picker's other rows then ("the other one"; memory only)
 
     FILES_RECENT_S = 600
 
@@ -471,6 +472,7 @@ class Store:
         if t.lead == "files":
             self.files_at = self.clock()  # "open it again" right after (phase 8)
             self.files_last = list(t.files)[-5:]  # what it opened or changed: the next request's "it" (T11)
+            self.files_offered_last = list(getattr(t, "files_offered", None) or [])[:5]  # step 10c
         line = summary(t)
         self.recent = [*self.recent, line][-RECENT_MAX:]
         if self.active is t:

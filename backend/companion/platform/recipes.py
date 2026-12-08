@@ -19,10 +19,14 @@ brain and the smoke check never do: they get FakeRunner (`install`, and
 
 from __future__ import annotations
 
+import ctypes
 import os
 import plistlib
+import re
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,15 +48,29 @@ RECIPES = {
     "dark_mode": Recipe("dark_mode", "dark mode", "on or off"),
     "volume": Recipe("volume", "the volume", "0 to 100"),
     "wallpaper": Recipe("wallpaper", "the wallpaper", "a picture's path"),
+    # Phase 9, P6
+    "brightness": Recipe("brightness", "the screen brightness", "0 to 100, up or down"),
+    "bluetooth": Recipe("bluetooth", "Bluetooth", "on or off"),
+    "wifi": Recipe("wifi", "Wi-Fi", "on or off"),
+    "night_shift": Recipe("night_shift", "Night Shift", "on or off"),
+    "keep_awake": Recipe("keep_awake", "keeping the computer awake", "minutes, 0 to stop"),
+    "lock_screen": Recipe("lock_screen", "the screen lock", "now"),
 }
+DEVICE = ("brightness", "bluetooth", "wifi", "night_shift")
+STEP_PERCENT = 15  # "brighter", "dimmer"
+KEEP_AWAKE_MAX = 24 * 60
 DROPPED = {
     "do_not_disturb": "I can't change Do Not Disturb: the system doesn't let apps do that. "
                       "You can switch it in Control Center.",
+    "firewall": "Changing the firewall needs an administrator, so I can't. You can do it in your security settings.",
+    "users": "Changing user accounts needs an administrator, so I can't.",
 }
 _ALIASES = {"dark": "dark_mode", "darkmode": "dark_mode", "appearance": "dark_mode", "theme": "dark_mode",
             "sound": "volume", "output_volume": "volume", "background": "wallpaper",
             "desktop_background": "wallpaper", "desktop_picture": "wallpaper", "dnd": "do_not_disturb",
-            "focus": "do_not_disturb"}
+            "focus": "do_not_disturb", "wi_fi": "wifi", "wireless": "wifi", "bt": "bluetooth",
+            "night_light": "night_shift", "nightshift": "night_shift", "nightlight": "night_shift",
+            "screen_brightness": "brightness", "user": "users", "accounts": "users"}
 _ON = {"on", "true", "yes", "1", "dark", "enable", "enabled"}
 _OFF = {"off", "false", "no", "0", "light", "disable", "disabled"}
 
@@ -79,6 +97,33 @@ def normalise(name: str, value: str) -> str:
         if not 0 <= n <= 100:
             raise RecipeError("invalid", "The volume is a number from 0 to 100.")
         return str(n)
+    if name == "brightness":
+        low = v.lower()
+        if low in ("up", "brighter", "increase", "raise", "+"):
+            return "up"
+        if low in ("down", "dimmer", "darker", "decrease", "lower", "dim", "-"):
+            return "down"
+        try:
+            n = round(float(v.rstrip("%")))
+        except ValueError:
+            raise RecipeError("invalid", "Brightness is a number from 0 to 100, or up or down.") from None
+        if not 0 <= n <= 100:
+            raise RecipeError("invalid", "Brightness is a number from 0 to 100, or up or down.")
+        return str(n)
+    if name in ("bluetooth", "wifi", "night_shift"):
+        if v.lower() in _ON - {"dark"}:
+            return "on"
+        if v.lower() in _OFF - {"light"}:
+            return "off"
+        raise RecipeError("invalid", f"{RECIPES[name].label} is on or off.")
+    if name == "keep_awake":
+        if v.lower() in ("off", "stop", "0"):
+            return "0"
+        if not v.isdigit() or not 1 <= int(v) <= KEEP_AWAKE_MAX:
+            raise RecipeError("invalid", "Tell me how many minutes, up to a day.")
+        return str(int(v))
+    if name == "lock_screen":
+        return "locked"
     if name == "wallpaper":
         if not v:
             raise RecipeError("invalid", "Which picture?")
@@ -104,7 +149,8 @@ class FakeRunner(Runner):
 
     def __init__(self, values: dict | None = None, spaces: int = 1, fail: str = "") -> None:
         self.values = {"dark_mode": "off", "volume": "50", "wallpaper": "/System/Library/Desktop Pictures/Default.heic",
-                       **(values or {})}
+                       "brightness": "50", "bluetooth": "on", "wifi": "on", "night_shift": "off", "keep_awake": "0",
+                       "lock_screen": "unlocked", **(values or {})}
         self.log: list[tuple[str, str, str]] = []
         self.spaces, self.fail = spaces, fail
 
@@ -120,6 +166,136 @@ class FakeRunner(Runner):
 
     def other_spaces(self) -> bool:
         return self.spaces > 1
+
+
+# -- P6: keep awake and lock ---------------------------------------------------------------------------
+_awake: tuple | None = None  # (what holds the computer awake, the minutes asked, when it ends)
+
+
+def _awake_read() -> str:
+    if _awake is None or _awake[0].poll() is not None or time.time() >= _awake[2]:
+        return "0"
+    return str(_awake[1])
+
+
+def _awake_write(minutes: str, begin) -> None:
+    """Release what holds it now, then hold it for `minutes` (begin(seconds) -> a handle)."""
+    global _awake
+    if _awake is not None:
+        _awake[0].terminate()
+        _awake = None
+    n = int(minutes)
+    if n:
+        _awake = (begin(n * 60), n, time.time() + n * 60)
+
+
+def _read_common(name: str, os_name: str) -> str | None:
+    if name == "keep_awake":
+        return _awake_read()
+    if name == "lock_screen":
+        return "unlocked"
+    return None
+
+
+class _WinAwake:
+    """Windows' own "stay awake" request, held by one thread until it ends or is released."""
+
+    def __init__(self, seconds: int) -> None:
+        self._stop = threading.Event()
+        self._t = threading.Thread(target=self._hold, args=(seconds,), daemon=True)
+        self._t.start()
+
+    def _hold(self, seconds: int) -> None:
+        import ctypes
+
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001 | 0x00000002)
+        self._stop.wait(seconds)
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+
+    def poll(self):
+        return None if self._t.is_alive() else 0
+
+    def terminate(self):
+        self._stop.set()
+
+
+# -- macOS: the screen and Bluetooth (private frameworks: no public command exists) ----------------------
+def _mac_lib(path: str):
+    try:
+        return ctypes.CDLL(path)
+    except OSError as e:
+        raise RecipeError("unsupported", "I can't change that on this Mac.") from e
+
+
+def _main_display() -> int:
+    return _mac_lib("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics").CGMainDisplayID()
+
+
+def _mac_brightness(value: str | None = None) -> str:
+    lib = _mac_lib("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices")
+    if value is None:
+        out = ctypes.c_float()
+        if lib.DisplayServicesGetBrightness(_main_display(), ctypes.byref(out)) != 0:
+            raise RecipeError("failed", "I couldn't read the screen brightness.")
+        return str(round(out.value * 100))
+    lib.DisplayServicesSetBrightness.argtypes = [ctypes.c_uint32, ctypes.c_float]
+    if lib.DisplayServicesSetBrightness(_main_display(), int(value) / 100.0) != 0:
+        raise RecipeError("failed", "I couldn't change this screen's brightness.")
+    return value
+
+
+def _mac_bluetooth(value: str | None = None) -> str:
+    lib = _mac_lib("/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth")
+    if value is None:
+        return "on" if lib.IOBluetoothPreferenceGetControllerPowerState() else "off"
+    want = 1 if value == "on" else 0
+    lib.IOBluetoothPreferenceSetControllerPowerState(want)
+    for _ in range(30):
+        if lib.IOBluetoothPreferenceGetControllerPowerState() == want:
+            return value
+        time.sleep(0.1)
+    raise RecipeError("failed", "Bluetooth didn't change: you can switch it in Control Center.")
+
+
+def _mac_night_shift(value: str | None = None) -> str:
+    _mac_lib("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness")
+    objc = _mac_lib("/usr/lib/libobjc.A.dylib")
+    objc.objc_getClass.restype = objc.sel_registerName.restype = ctypes.c_void_p
+    cls = objc.objc_getClass(b"CBBlueLightClient")
+    if not cls:
+        raise RecipeError("unsupported", "This Mac doesn't have Night Shift.")
+    send = objc.objc_msgSend
+
+    def msg(obj, sel, *args, restype=ctypes.c_void_p, argtypes=()):
+        fn = ctypes.CFUNCTYPE(restype, ctypes.c_void_p, ctypes.c_void_p, *argtypes)(
+            ctypes.cast(send, ctypes.c_void_p).value)
+        return fn(obj, objc.sel_registerName(sel), *args)
+
+    client = msg(msg(cls, b"alloc"), b"init")
+
+    def enabled() -> str:
+        status = ctypes.create_string_buffer(64)  # CBBlueLightClient's Status: active, enabled, ...
+        if not msg(client, b"getBlueLightStatus:", status, restype=ctypes.c_bool, argtypes=(ctypes.c_void_p,)):
+            raise RecipeError("failed", "I couldn't read Night Shift.")
+        return "on" if status.raw[1] else "off"
+
+    if value is None:
+        return enabled()
+    msg(client, b"setEnabled:", value == "on", restype=ctypes.c_bool, argtypes=(ctypes.c_bool,))
+    if enabled() != value:
+        raise RecipeError("failed", "Night Shift didn't change.")
+    return value
+
+
+def _wifi_device() -> str:
+    from . import proc
+    from ..terminal import programs
+
+    out = proc.run([programs.path("networksetup"), "-listallhardwareports"]).stdout
+    m = re.search(r"Hardware Port: (?:Wi-Fi|AirPort)\s*\nDevice: (\w+)", out)
+    if not m:
+        raise RecipeError("unsupported", "This Mac has no Wi-Fi.")
+    return m.group(1)
 
 
 # -- macOS ---------------------------------------------------------------------------------------------
@@ -144,6 +320,21 @@ def _as_text(s: str) -> str:
 
 class MacRunner(Runner):
     def read(self, name: str) -> str:
+        common = _read_common(name, "mac")
+        if common is not None:
+            return common
+        if name == "brightness":
+            return _mac_brightness()
+        if name == "bluetooth":
+            return _mac_bluetooth()
+        if name == "night_shift":
+            return _mac_night_shift()
+        if name == "wifi":
+            from . import proc
+            from ..terminal import programs
+
+            out = proc.run([programs.path("networksetup"), "-getairportpower", _wifi_device()]).stdout
+            return "on" if out.strip().lower().endswith("on") else "off"
         if name == "dark_mode":
             r = _osa('tell application "System Events" to tell appearance preferences to get dark mode')
             return "on" if r == "true" else "off"
@@ -154,7 +345,27 @@ class MacRunner(Runner):
         raise RecipeError("unknown", name)
 
     def write(self, name: str, value: str) -> None:
-        if name == "dark_mode":
+        if name == "brightness":
+            _mac_brightness(value)
+        elif name == "bluetooth":
+            _mac_bluetooth(value)
+        elif name == "night_shift":
+            _mac_night_shift(value)
+        elif name == "wifi":
+            from . import proc
+            from ..terminal import programs
+
+            r = proc.run([programs.path("networksetup"), "-setairportpower", _wifi_device(), value])
+            if r.returncode != 0:
+                raise RecipeError("failed", "macOS didn't change Wi-Fi.")
+        elif name == "keep_awake":
+            from . import proc
+            from ..terminal import programs
+
+            _awake_write(value, lambda s: proc.start([programs.path("caffeinate"), "-d", "-t", str(s)]))
+        elif name == "lock_screen":
+            _lock("mac")
+        elif name == "dark_mode":
             _osa('tell application "System Events" to tell appearance preferences to set dark mode to '
                  + ("true" if value == "on" else "false"))
         elif name == "volume":
@@ -204,8 +415,55 @@ def _wallpaper_history_0() -> str:
         return ""
 
 
+def _lock(os_name: str) -> None:
+    from . import power
+    from .files import FilesError
+
+    try:
+        power._lock(os_name)
+    except FilesError as e:
+        raise RecipeError("failed", e.message) from e
+
+
+_WIN_PAGES = {"bluetooth": "ms-settings:bluetooth", "wifi": "ms-settings:network-wifi",
+              "night_shift": "ms-settings:nightlight"}
+
+
+def _win_page(name: str):
+    """D4: Windows needs more than Oculiz has for these, so their settings page opens."""
+    os.startfile(_WIN_PAGES[name])  # noqa: S606 - Windows' own Settings page
+    label = "Night light" if name == "night_shift" else RECIPES[name].label
+    raise RecipeError("unsupported", f"Windows doesn't let me switch {label}, so I opened its settings page.")
+
+
+def _win_brightness(value: str | None = None) -> str:
+    try:
+        import comtypes
+        import comtypes.client
+
+        comtypes.CoInitialize()
+        wmi = comtypes.client.CoGetObject(r"winmgmts:root\wmi", dynamic=True)
+        if value is None:
+            for m in wmi.ExecQuery("SELECT CurrentBrightness FROM WmiMonitorBrightness"):
+                return str(int(m.CurrentBrightness))
+        else:
+            for m in wmi.ExecQuery("SELECT * FROM WmiMonitorBrightnessMethods"):
+                m.WmiSetBrightness(1, int(value))
+                return value
+    except Exception as e:  # noqa: BLE001
+        raise RecipeError("failed", "I can't change this screen's brightness.") from e
+    raise RecipeError("unsupported", "I can't change this screen's brightness: use its own buttons.")
+
+
 class WinRunner(Runner):
     def read(self, name: str) -> str:
+        common = _read_common(name, "win")
+        if common is not None:
+            return common
+        if name == "brightness":
+            return _win_brightness()
+        if name in _WIN_PAGES:
+            _win_page(name)
         if name == "dark_mode":
             import winreg
 
@@ -223,7 +481,15 @@ class WinRunner(Runner):
         raise RecipeError("unknown", name)
 
     def write(self, name: str, value: str) -> None:
-        if name == "dark_mode":
+        if name == "brightness":
+            _win_brightness(value)
+        elif name in _WIN_PAGES:
+            _win_page(name)
+        elif name == "keep_awake":
+            _awake_write(value, _WinAwake)
+        elif name == "lock_screen":
+            _lock("win")
+        elif name == "dark_mode":
             import ctypes
             import winreg
 
@@ -322,6 +588,8 @@ def apply(name: str, value: str) -> dict:
     r = runner()
     try:
         old = r.read(name)
+        if name == "brightness" and value in ("up", "down"):
+            value = str(max(0, min(100, int(old) + (STEP_PERCENT if value == "up" else -STEP_PERCENT))))
         if old == value:
             return {"name": name, "old": old, "new": value, "unchanged": True, "note": ""}
         r.write(name, value)

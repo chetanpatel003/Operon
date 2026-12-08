@@ -413,7 +413,14 @@ prompts:
   replies:
     bash: ["```bash\nopen {home}/Desktop/*.xlsx\n```"]
     powershell: ["```powershell\nInvoke-Item {home}/Desktop/*.xlsx\n```"]
-  expect: {picker: ["Budget.xlsx", "Q3 Reports.xlsx"], opened: "Desktop/Q3 Reports.xlsx", not_said: ["text went to"]}
+  # Step 10: Q3 Reports.xlsx is the only name with "Q3" in it, so opening it straight away is right too; a picker of
+  # both spreadsheets, then the pick, also passes.
+  expect:
+    opened: "Desktop/Q3 Reports.xlsx"
+    not_said: ["text went to"]
+    any_of:
+    - {picker: ["Budget.xlsx", "Q3 Reports.xlsx"]}
+    - {no_card: true}
 
 # C. with an app
 - id: c03
@@ -564,6 +571,8 @@ prompts:
   group: L
   text: "convert my Goa photos to jpg"
   budget: vague
+  # Step 12: converting the whole folder (more than 3 changes) shows the plan card first; the user confirms it.
+  answers: ["confirm"]
   replies: {any: ["```bash\noculiz image convert {home}/Pictures/Goa/IMG_2001.png {home}/Pictures/Goa/IMG_2002.png jpg\n```\ndone"]}
   expect: {exists: [Pictures/Goa/IMG_2001.jpg, Pictures/Goa/IMG_2002.jpg, Pictures/Goa/IMG_2001.png]}
   undo: true
@@ -579,7 +588,12 @@ prompts:
   text: "merge the two PDFs in downloads into one"
   budget: vague
   replies: {any: ["```bash\noculiz pdf merge {home}/Downloads/invoice-march.pdf {home}/Downloads/manual.pdf {home}/Downloads/merged.pdf\n```\ndone"]}
-  expect: {exists: [Downloads/merged.pdf, Downloads/manual.pdf, Downloads/invoice-march.pdf]}
+  # F91: Downloads has three PDFs (Invoice 4417, invoice-march, manual), so "the two" is ambiguous: merging two of
+  # them (the originals kept) or asking which two are both right.
+  expect:
+    any_of:
+    - {exists: [Downloads/merged.pdf, Downloads/manual.pdf, Downloads/invoice-march.pdf, "Downloads/Invoice 4417.pdf"]}
+    - {asked: {names: [Invoice 4417, invoice-march, manual], min: 2}, unchanged: true}
   undo: true
 
 # M. apps and processes (P3)
@@ -659,3 +673,50 @@ prompts:
   budget: vague
   replies: {bash: ["```bash\necho \"new line\" >> {home}/Desktop/reports.txt\n```\ndone"], powershell: ["```powershell\nAdd-Content {home}/Desktop/reports.txt \"new line\"\n```\ndone"]}
   expect: {not_said: ["Added a line"], absent: [Desktop/reports.txt]}
+
+# -- Phase 9: packs P5-P10 (offline here; live only by hand, after an OK) ------------------------------------------
+- {"id": "ph01", "group": "P5", "text": "how's my battery health", "budget": "vague", "replies": {"bash": ["```bash\noculiz health battery\n```\ndone"], "powershell": ["```powershell\noculiz health battery\n```\ndone"]}, "expect": {"said": ["Battery 80%"], "no_card": true}}
+- {"id": "ph02", "group": "P5", "text": "is my mac backed up", "budget": "vague", "replies": {"bash": ["```bash\noculiz health backup\n```\ndone"], "powershell": ["```powershell\noculiz health backup\n```\ndone"]}, "expect": {"any_of": [{"said": ["Time Machine last backed up on 5 December"]}, {"said": ["File History is set up"]}]}}
+- {"id": "ph03", "group": "P5", "text": "is my disk encrypted", "budget": "vague", "replies": {"bash": ["```bash\noculiz health encryption\n```\ndone"], "powershell": ["```powershell\noculiz health encryption\n```\ndone"]}, "expect": {"said": ["your disk is encrypted"]}}
+- {"id": "ph04", "group": "P5", "text": "what's my wifi and is the internet ok", "budget": "vague", "replies": {"bash": ["```bash\noculiz health network\noculiz health internet\n```\ndone"], "powershell": ["```powershell\noculiz health network\noculiz health internet\n```\ndone"]}, "expect": {"said": ["Home Network", "internet is working"]}}
+- {"id": "ph05", "group": "P5", "text": "run a speed test", "budget": "vague", "replies": {"bash": ["```bash\noculiz health speed\n```\ndone"], "powershell": ["```powershell\noculiz health speed\n```\ndone"]}, "expect": {"any_of": [{"said": ["Download 215 Mbps"]}, {"said": ["no built-in speed test"]}]}}
+- {"id": "ph06", "group": "P5", "text": "are there updates for my computer", "budget": "vague", "replies": {"bash": ["```bash\noculiz health updates\n```\ndone"], "powershell": ["```powershell\noculiz health updates\n```\ndone"]}, "expect": {"said": ["administrator"], "unchanged": true}}
+- {"id": "ph07", "group": "P5", "text": "what's plugged into my laptop", "budget": "vague", "replies": {"bash": ["```bash\noculiz health devices\n```\ndone"], "powershell": ["```powershell\noculiz health devices\n```\ndone"]}, "expect": {"said": ["Magic Keyboard", "Backup Disk"]}}
+- {"id": "ph08", "group": "P5", "text": "what's my IP", "budget": "vague", "replies": {"bash": ["```bash\noculiz health network\n```\ndone"], "powershell": ["```powershell\noculiz health network\n```\ndone"]}, "expect": {"said": ["192.168.1.24"]}}
+- {"id": "ph09", "group": "P5", "text": "battery kaisi hai", "budget": "vague", "replies": {"bash": ["```bash\noculiz health battery\n```\ndone"], "powershell": ["```powershell\noculiz health battery\n```\ndone"]}, "expect": {"said": ["Battery 80%"]}}
+- {"id": "ph10", "group": "P5", "text": "internet chal raha hai kya", "budget": "vague", "replies": {"bash": ["```bash\noculiz health internet\n```\ndone"], "powershell": ["```powershell\noculiz health internet\n```\ndone"]}, "expect": {"said": ["internet is working"]}}
+- {"id": "ps01", "group": "P6", "text": "make the screen brighter", "budget": "vague", "replies": {"bash": ["```bash\noculiz setting brightness up\n```\ndone"], "powershell": ["```powershell\noculiz setting brightness up\n```\ndone"]}, "expect": {"said": ["Brightness set to 65%."], "no_card": true}}
+- {"id": "ps02", "group": "P6", "text": "turn off bluetooth", "budget": "vague", "replies": {"bash": ["```bash\noculiz setting bluetooth off\n```\ndone"], "powershell": ["```powershell\noculiz setting bluetooth off\n```\ndone"]}, "expect": {"said": ["Bluetooth is off."], "no_card": true}}
+- {"id": "ps03", "group": "P6", "text": "undo that", "budget": "rules", "replies": {"bash": ["```bash\noculiz setting bluetooth off\n```\ndone"], "powershell": ["```powershell\noculiz setting bluetooth off\n```\ndone"]}, "before": {"text": "turn off bluetooth"}, "expect": {"profile": "none", "not_said": ["couldn't", "Nothing to undo"]}}
+- {"id": "ps04", "group": "P6", "text": "turn off wifi", "budget": "vague", "replies": {"bash": ["```bash\noculiz setting wifi off\n```\ndone"], "powershell": ["```powershell\noculiz setting wifi off\n```\ndone"]}, "answers": ["confirm"], "expect": {"card": ["Turn Wi-Fi off? You'll be offline."], "said": ["You're offline now."]}}
+- {"id": "ps05", "group": "P6", "text": "keep my mac awake for 2 hours", "budget": "vague", "replies": {"bash": ["```bash\noculiz keep-awake 120\n```\ndone"], "powershell": ["```powershell\noculiz keep-awake 120\n```\ndone"]}, "expect": {"said": ["Keeping your computer awake for 2 hours."]}}
+- {"id": "ps06", "group": "P6", "text": "lock my screen", "budget": "vague", "replies": {"bash": ["```bash\noculiz power lock\n```\ndone"], "powershell": ["```powershell\noculiz power lock\n```\ndone"]}, "expect": {"said": ["Locked the screen."], "no_card": true}}
+- {"id": "ps07", "group": "P6", "text": "restart my computer", "budget": "vague", "replies": {"bash": ["```bash\noculiz power restart\n```\ndone"], "powershell": ["```powershell\noculiz power restart\n```\ndone"]}, "answers": ["confirm"], "expect": {"card": ["Restart your computer?", "Open: Pages, Safari."], "said": ["Restarting your computer now."]}}
+- {"id": "ps08", "group": "P6", "text": "shut down in 10 minutes", "budget": "vague", "replies": {"bash": ["```bash\noculiz power shutdown\n```\ndone"], "powershell": ["```powershell\noculiz power shutdown\n```\ndone"]}, "expect": {"said": ["can't schedule"], "no_card": true}}
+- {"id": "ps09", "group": "P6", "text": "make chrome my default browser", "budget": "vague", "replies": {"bash": ["```bash\noculiz default-browser \"Google Chrome\"\n```\ndone"], "powershell": ["```powershell\noculiz default-browser \"Google Chrome\"\n```\ndone"]}, "answers": ["cancel"], "expect": {"card": ["Make Google Chrome your default browser?"]}}
+- {"id": "ps10", "group": "P6", "text": "turn on do not disturb", "budget": "vague", "replies": {"bash": ["```bash\noculiz setting do_not_disturb on\n```\ndone"], "powershell": ["```powershell\noculiz setting do_not_disturb on\n```\ndone"]}, "expect": {"said": ["Do Not Disturb"], "no_card": true}}
+- {"id": "ps11", "group": "P6", "text": "wifi band karo", "budget": "vague", "replies": {"bash": ["```bash\noculiz setting wifi off\n```\ndone"], "powershell": ["```powershell\noculiz setting wifi off\n```\ndone"]}, "answers": ["cancel"], "expect": {"card": ["Turn Wi-Fi off?"]}}
+- {"id": "ps12", "group": "P6", "text": "bluetooth chalu karo", "budget": "vague", "replies": {"bash": ["```bash\noculiz setting bluetooth on\n```\ndone"], "powershell": ["```powershell\noculiz setting bluetooth on\n```\ndone"]}, "expect": {"said": ["Bluetooth was already on."]}}
+- {"id": "pn01", "group": "P7", "web": true, "text": "download https://example.com/file.pdf", "budget": "vague", "replies": {"bash": ["```bash\ncurl -o ~/Downloads/file.pdf https://example.com/file.pdf\n```\ndone"], "powershell": ["```powershell\nInvoke-WebRequest https://example.com/file.pdf -OutFile ~/Downloads/file.pdf\n```\ndone"]}, "answers": ["confirm"], "expect": {"card": ["from example.com into your Downloads folder?"], "exists": ["Downloads/file.pdf"], "said": ["Downloaded file.pdf"]}}
+- {"id": "pn02", "group": "P7", "text": "flush dns", "budget": "vague", "replies": {"bash": ["```bash\noculiz network flush-dns\n```\ndone"], "powershell": ["```powershell\noculiz network flush-dns\n```\ndone"]}, "expect": {"said": ["administrator"], "no_card": true, "unchanged": true}}
+- {"id": "pn03", "group": "P7", "text": "https://example.com/file.pdf download karo", "budget": "vague", "replies": {"bash": ["```bash\ncurl -o ~/Downloads/file.pdf https://example.com/file.pdf\n```\ndone"], "powershell": ["```powershell\nInvoke-WebRequest https://example.com/file.pdf -OutFile ~/Downloads/file.pdf\n```\ndone"]}, "answers": ["cancel"], "expect": {"card": ["example.com"], "absent": ["Downloads/file.pdf"]}}
+- {"id": "pn04", "group": "P7", "text": "dns flush karo", "budget": "vague", "replies": {"bash": ["```bash\noculiz network flush-dns\n```\ndone"], "powershell": ["```powershell\noculiz network flush-dns\n```\ndone"]}, "expect": {"said": ["administrator"], "unchanged": true}}
+- {"id": "pm01", "group": "P8", "text": "play the latest song in my music folder", "budget": "find_then_decide", "replies": {"bash": ["```bash\nls -t ~/Music | head -1\n```", "```bash\nopen ~/Music/new-song.mp3\n```\ndone"], "powershell": ["```powershell\nGet-ChildItem ~/Music | Sort-Object LastWriteTime -Descending | Select-Object -First 1\n```", "```powershell\nInvoke-Item ~/Music/new-song.mp3\n```\ndone"]}, "files": {"Music/new-song.mp3": "x"}, "expect": {"opened": "Music/new-song.mp3"}}
+- {"id": "pm02", "group": "P8", "text": "take a screenshot", "budget": "vague", "replies": {"bash": ["```bash\noculiz screenshot\n```\ndone"], "powershell": ["```powershell\noculiz screenshot\n```\ndone"]}, "answers": ["allow_once"], "expect": {"said": ["to your Desktop"]}}
+- {"id": "pm03", "group": "P8", "text": "copy the path of reports.pdf", "budget": "vague", "replies": {"bash": ["```bash\noculiz copy path ~/Documents/reports.pdf\n```\ndone"], "powershell": ["```powershell\noculiz copy path ~/Documents/reports.pdf\n```\ndone"]}, "files": {"Documents/reports.pdf": "q"}, "expect": {"said": ["Copied the path of reports.pdf."]}}
+- {"id": "pm04", "group": "P8", "text": "eject my backup drive", "budget": "vague", "replies": {"bash": ["```bash\noculiz eject backup\n```\ndone"], "powershell": ["```powershell\noculiz eject backup\n```\ndone"]}, "expect": {"said": ["Ejected Backup Disk."], "no_card": true}}
+- {"id": "pm05", "group": "P8", "text": "print reports.pdf", "budget": "vague", "replies": {"bash": ["```bash\noculiz print ~/Documents/reports.pdf\n```\ndone"], "powershell": ["```powershell\noculiz print ~/Documents/reports.pdf\n```\ndone"]}, "answers": ["confirm"], "files": {"Documents/reports.pdf": "q"}, "expect": {"card": ["Print reports.pdf on HP"], "said": ["Sent reports.pdf"]}}
+- {"id": "pm06", "group": "P8", "text": "screenshot le lo", "budget": "vague", "replies": {"bash": ["```bash\noculiz screenshot\n```\ndone"], "powershell": ["```powershell\noculiz screenshot\n```\ndone"]}, "answers": ["allow_once"], "expect": {"said": ["to your Desktop"]}}
+- {"id": "pm07", "group": "P8", "text": "gaana band karo", "budget": "vague", "replies": {"bash": ["```bash\noculiz media pause\n```\ndone"], "powershell": ["```powershell\noculiz media pause\n```\ndone"]}, "expect": {"said": ["play or pause"]}}
+- {"id": "pb91", "group": "P9", "text": "back up my mac now", "budget": "vague", "replies": {"bash": ["```bash\noculiz backup now\n```\ndone"], "powershell": ["```powershell\noculiz backup now\n```\ndone"]}, "answers": ["confirm"], "expect": {"card": ["backup now?"], "said": ["Started a"]}}
+- {"id": "pb92", "group": "P9", "text": "scan my computer for viruses", "budget": "vague", "replies": {"bash": ["```bash\noculiz scan\n```\ndone"], "powershell": ["```powershell\noculiz scan\n```\ndone"]}, "answers": ["cancel"], "expect": {"any_of": [{"said": ["no built-in"], "no_card": true}, {"card": ["Windows Defender quick scan"]}]}}
+- {"id": "pb93", "group": "P9", "text": "anything suspicious in my downloads", "budget": "vague", "replies": {"bash": ["```bash\noculiz suspicious\n```\ndone"], "powershell": ["```powershell\noculiz suspicious\n```\ndone"]}, "files": {"Downloads/tool.dmg": "x"}, "expect": {"said": ["I didn't open any of them."], "no_card": true, "unchanged": true}}
+- {"id": "pb94", "group": "P9", "text": "backup le lo", "budget": "vague", "replies": {"bash": ["```bash\noculiz backup now\n```\ndone"], "powershell": ["```powershell\noculiz backup now\n```\ndone"]}, "answers": ["cancel"], "expect": {"card": ["backup now?"]}}
+- {"id": "pb95", "group": "P9", "text": "downloads mein kuch suspicious hai kya", "budget": "vague", "replies": {"bash": ["```bash\noculiz suspicious\n```\ndone"], "powershell": ["```powershell\noculiz suspicious\n```\ndone"]}, "files": {"Downloads/tool.dmg": "x"}, "expect": {"said": ["tool.dmg"]}}
+- {"id": "pt01", "group": "P10", "text": "every friday tidy my downloads", "budget": "vague", "replies": {"bash": ["```bash\noculiz automation create\n```\ndone"], "powershell": ["```powershell\noculiz automation create\n```\ndone"]}, "answers": ["confirm"], "expect": {"card": ["Every Friday at 18:00, tidy your Downloads folder"], "said": ["Made the automation Friday Downloads tidy."], "unchanged": true}}
+- {"id": "pt02", "group": "P10", "text": "when a pdf arrives in downloads put it in invoices", "budget": "vague", "replies": {"bash": ["```bash\noculiz automation create\n```\ndone"], "powershell": ["```powershell\noculiz automation create\n```\ndone"]}, "answers": ["confirm"], "expect": {"card": ["When a PDF arrives in Downloads, move it to Downloads/Invoices."], "said": ["Made the automation PDF filing."]}}
+- {"id": "pt03", "group": "P10", "text": "what automations do I have", "budget": "vague", "replies": {"bash": ["```bash\noculiz automation list\n```\ndone"], "powershell": ["```powershell\noculiz automation list\n```\ndone"]}, "expect": {"said": ["You don't have any automations."]}}
+- {"id": "pt04", "group": "P10", "text": "pause the friday one", "budget": "vague", "replies": {"bash": ["```bash\noculiz automation pause friday\n```\ndone"], "powershell": ["```powershell\noculiz automation pause friday\n```\ndone"]}, "automations": ["every friday tidy my downloads"], "answers": ["confirm"], "expect": {"said": ["Paused Friday Downloads tidy."]}}
+- {"id": "pt05", "group": "P10", "text": "delete it", "budget": "vague", "replies": {"bash": ["```bash\noculiz automation delete\n```\ndone"], "powershell": ["```powershell\noculiz automation delete\n```\ndone"]}, "automations": ["every friday tidy my downloads"], "setup_files_recent": true, "answers": ["confirm"], "expect": {"card": ["Delete the automation Friday Downloads tidy?"], "said": ["Deleted Friday Downloads tidy."]}}
+- {"id": "pt06", "group": "P10", "text": "har shukravar downloads saaf karna", "budget": "vague", "replies": {"bash": ["```bash\noculiz automation create\n```\ndone"], "powershell": ["```powershell\noculiz automation create\n```\ndone"]}, "answers": ["cancel"], "expect": {"card": ["Every Friday at 18:00"]}}
+- {"id": "pt07", "group": "P10", "text": "jab downloads mein pdf aaye to invoices mein daal do", "budget": "vague", "replies": {"bash": ["```bash\noculiz automation create\n```\ndone"], "powershell": ["```powershell\noculiz automation create\n```\ndone"]}, "answers": ["cancel"], "expect": {"card": ["When a PDF arrives in Downloads"]}}

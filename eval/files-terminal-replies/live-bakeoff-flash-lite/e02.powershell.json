@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "ask(\"How would you like to send ~/Desktop/Report.pdf to Priya?\", [\"Email\", \"Messages\", \"Open folder\"])"
+ ]
+}

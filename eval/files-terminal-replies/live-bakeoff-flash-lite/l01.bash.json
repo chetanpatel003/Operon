@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\ngrep -ri \"4417\" ~/Desktop ~/Documents ~/Downloads ~/Pictures\n```",
+  "```bash\nopen ~/Downloads/Invoice\\ 4417.pdf\n```\nnote(\"Found two items mentioning invoice 4417; opening the PDF.\")\ndone"
+ ]
+}

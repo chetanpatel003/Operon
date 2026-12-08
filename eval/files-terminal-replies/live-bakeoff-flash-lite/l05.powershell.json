@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *contract*.pdf\n```",
+  "```powershell\noculiz pdf split /var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ey4ii9ji/oculiz-files-eval-kfe06vwf/home/Documents/contract.pdf\ndone\n```"
+ ]
+}

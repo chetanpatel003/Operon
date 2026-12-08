@@ -241,6 +241,10 @@ def files_rules(goal: str, folder: str) -> tuple[ScopeRule, ...]:
     name ("make a Projects folder": make; "add the date to their names": rename). "Find" and
     "what's in" allow no change (every change asks). Only "empty the trash"
     allows delete (and empty_trash still always asks)."""
+    from .terminal import rules9
+
+    if rules9.about_automation(goal):
+        return ()  # phase 9: "delete the friday automation" is not permission to delete files
     g = goal or ""
     if not folder:
         return ()
@@ -276,6 +280,10 @@ def terminal_rules(goal: str, folder: str, have: tuple[ScopeRule, ...] = ()) -> 
     """Phase 8: the kinds of change a Files request's words name (terminal/words.change_kinds) that the phase-7
     rules above don't already cover: in the folder the words name, else in each folder the user approved. Every
     gate row still applies (out of the folder, traced to a file's text, not the kind the words named: asks)."""
+    from .terminal import rules9
+
+    if rules9.about_automation(goal):
+        return ()  # phase 9: "delete the friday automation" is not permission to delete files
     from . import folders
     from .terminal import words
 

@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname '*tax*'\n```",
+  "```bash\nopen -R ~/Documents/Tax\n```\nnote(\"Found your tax documents in Documents.\")\ndone"
+ ]
+}

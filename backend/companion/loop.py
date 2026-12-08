@@ -74,6 +74,7 @@ class Turn:
     files_selection: list = field(default_factory=list)  # phase 8: Finder/Explorer's selection ("open this file")
     files_rules: Any = None          # phase 8: the rules fast path's answer (terminal/rules.Rules; no model call)
     files_earlier: list = field(default_factory=list)  # T11: what the last Files request opened or changed ("it")
+    files_offered: list = field(default_factory=list)  # step 10c: the other rows of its picker ("the other one")
     files_script: str = ""           # phase 7.2: the model's script as written (the plan card's "Show script")
     files_dialect: str = ""          # phase 7.2: bash or powershell; empty: the platform's
     grants_off: bool = False         # phase 7.2 (h): this request affects more files than a grant covers

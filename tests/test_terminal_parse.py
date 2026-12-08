@@ -343,6 +343,54 @@ BOTH = [
     ("oculiz default_app txt 'Sublime Text'", "default_app"),
 ]
 CASES += [(d, line, v, None) for line, v in BOTH for d in ("b", "p")]
+# Phase 9, P6: the same oculiz forms in both dialects.
+P6 = {
+    "device_setting": ("oculiz setting brightness 70", "oculiz setting bluetooth off", "oculiz setting night_light on"),
+    "wifi_off": ("oculiz setting wifi off", "oculiz setting wi-fi off", "oculiz setting wireless disable"),
+    "keep_awake": ("oculiz keep-awake 120", "oculiz keep_awake 5", "oculiz setting keep_awake 30"),
+    "lock_screen": ("oculiz power lock", "oculiz setting lock_screen now", "oculiz POWER Lock"),
+    "sleep": ("oculiz power sleep", "oculiz POWER sleep", "oculiz power SLEEP"),
+    "restart": ("oculiz power restart", "oculiz power reboot", "oculiz power Restart"),
+    "shut_down": ("oculiz power shutdown", "oculiz power shut-down", "oculiz power Shutdown"),
+    "sign_out": ("oculiz power signout", "oculiz power sign-out", "oculiz power logout"),
+    "default_browser": ('oculiz default-browser "Google Chrome"', "oculiz default_browser Safari",
+                        "oculiz default-browser Firefox"),
+}
+CASES += [(d, line, v, None) for v, lines in P6.items() for line in lines for d in ("b", "p")]
+# Phase 9, P10
+P10 = {
+    "automation_create": ("oculiz automation create", "oculiz AUTOMATION create", "oculiz automation CREATE"),
+    "automation_change": ("oculiz automation pause friday", "oculiz automation resume", "oculiz automation change x"),
+    "automation_delete": ("oculiz automation delete", "oculiz automation delete friday", 'oculiz automation delete "a b"'),
+    "automation_list": ("oculiz automation list", "oculiz AUTOMATION list", "oculiz automation LIST"),
+    "automation_review": ("oculiz automation review", "oculiz automation review friday", 'oculiz automation review "a"'),
+}
+CASES += [(d, line, v, None) for v, lines in P10.items() for line in lines for d in ("b", "p")]
+# Phase 9, P9
+P9 = {
+    "backup_now": ("oculiz backup now", "oculiz BACKUP now", "oculiz backup NOW"),
+    "virus_scan": ("oculiz scan", "oculiz SCAN", "oculiz Scan"),
+    "suspicious": ("oculiz suspicious", "oculiz suspicious ~/Downloads", 'oculiz suspicious "My Files"'),
+}
+CASES += [(d, line, v, None) for v, lines in P9.items() for line in lines for d in ("b", "p")]
+# Phase 9, P8
+P8 = {
+    "media_play_pause": ("oculiz media pause", "oculiz media play", "oculiz media resume"),
+    "media_next": ("oculiz media next", "oculiz media skip", "oculiz MEDIA Next"),
+    "screenshot": ("oculiz screenshot", "oculiz screenshot screen", "oculiz screenshot window"),
+    "copy_path": ("oculiz copy path a.pdf", "oculiz copy path ~/b.txt", 'oculiz copy PATH "c d.txt"'),
+    "copy_text": ("oculiz copy text a.txt", "oculiz copy text ~/b.md", 'oculiz copy TEXT "c d.txt"'),
+    "eject": ("oculiz eject Backup", 'oculiz eject "Backup Disk"', "oculiz eject USB STICK"),
+    "print_file": ("oculiz print a.pdf", "oculiz print ~/b.jpg", 'oculiz print "c d.docx"'),
+}
+CASES += [(d, line, v, None) for v, lines in P8.items() for line in lines for d in ("b", "p")]
+# Phase 9, P5
+for _what, _verb in {"battery": "battery_health", "os": "os_status", "updates": "updates",
+                     "update-page": "update_page", "backup": "backup_status", "encryption": "encryption",
+                     "firewall": "firewall", "devices": "devices", "network": "network", "internet": "internet_check",
+                     "speed": "speed_test", "speed-site": "speed_site"}.items():
+    CASES += [(d, line, _verb, None) for line in (f"oculiz health {_what}", f"oculiz HEALTH {_what}",
+                                                  f"oculiz health {_what.upper()}") for d in ("b", "p")]
 
 
 @pytest.mark.parametrize("dialect,line,want,check", CASES, ids=[f"{d}:{l[:50]}" for d, l, _, _ in CASES])

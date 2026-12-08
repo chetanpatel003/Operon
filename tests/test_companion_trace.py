@@ -223,7 +223,8 @@ def test_brain_stream_fills_the_meter(monkeypatch):
     out, meter = asyncio.run(go())
     assert out == ['say("hi")\n']
     assert meter.pop("first_token_limit_s") == brain.FIRST_TOKEN_TIMEOUT_S and meter.pop("first_token_ms") >= 0
-    assert meter == {"answered_by": "gemini-flash", "credits": 2.0, "usage": {"input": 10, "output": 3}}
+    assert meter == {"answered_by": "gemini-flash", "model_version": "", "credits": 2.0,  # F82: none reported here
+                     "usage": {"input": 10, "output": 3}}
 
 
 def test_oculiz_ai_client_keeps_credits_model_and_usage(monkeypatch):

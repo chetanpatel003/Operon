@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -iname '*goa*'\n```",
+  "```bash\nfind /var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ey4ii9ji/oculiz-files-eval-aq6idn34/home/Pictures/Goa -type f\n```",
+  "```bash\noculiz image convert /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ey4ii9ji/oculiz-files-eval-aq6idn34/home/Pictures/Goa/*.png jpg\n```\ndone"
+ ]
+}

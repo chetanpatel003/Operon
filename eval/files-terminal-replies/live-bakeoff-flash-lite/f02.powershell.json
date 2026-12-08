@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Downloads, ~/Documents, ~/Pictures -Recurse -Filter \"*screenshot*\" | Sort-Object LastWriteTime -Descending | Select-Object -First 3 | ForEach-Object { Invoke-Item $_.FullName }\ndone\n```"
+ ]
+}

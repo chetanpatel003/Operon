@@ -29,8 +29,8 @@
     title.textContent = String((ev && ev.summary) || "Do this?").slice(0, 200);
     el.appendChild(title);
 
-    if (ev && ev.kind === "plan" && Array.isArray(ev.lines)) {
-      // Phase 7 (d): the batch, grouped by destination (lines written by code; set as text).
+    if (ev && Array.isArray(ev.lines)) {
+      // Phase 7 (d): the batch, grouped by destination; phase 9: what an automation may do. Written by code, set as text.
       const list = doc.createElement("div");
       list.className = "cc-plan";
       ev.lines.slice(0, 8).forEach((line) => {
@@ -212,6 +212,45 @@
     };
   }
 
+  /** F84: a long step. ev: {title, step, n, of}. on: {stop()}. Returns {el, update(ev), stopping()}.
+   * Every word is set as text. */
+  function buildProgress(doc, ev, on) {
+    const el = doc.createElement("div");
+    el.className = "confirm-card progress-card";
+    const line = (cls) => {
+      const d = doc.createElement("div");
+      d.className = cls;
+      el.appendChild(d);
+      return d;
+    };
+    const title = line("cc-summary");
+    const step = line("cc-step");
+    const count = line("cc-count");
+    const row = line("cc-actions");
+    const stop = doc.createElement("button");
+    stop.type = "button";
+    stop.className = "cc-cancel";
+    stop.textContent = String((on && on.label) || "Stop");
+    row.appendChild(stop);
+    const stopping = () => {
+      stop.disabled = true;
+      stop.textContent = "Stopping…";
+    };
+    stop.addEventListener("click", (e) => {
+      if (e && e.stopPropagation) e.stopPropagation();
+      if (stop.disabled) return;
+      stopping();
+      on.stop();
+    });
+    const update = (next) => {
+      title.textContent = String((next && next.title) || "Working").slice(0, 120);
+      step.textContent = String((next && next.step) || "").slice(0, 120);
+      count.textContent = next && next.of > 1 ? "Step " + Number(next.n) + " of " + Number(next.of) : "";
+    };
+    update(ev);
+    return { el, update, stopping };
+  }
+
   /** A key on the card: "confirm", "cancel" or "" (not the card's). The
    * stuck card: Enter = "did_it", Esc = "dismiss" (never skip or stop). */
   function keyAnswer(key, kind) {
@@ -244,7 +283,7 @@
     return "";
   }
 
-  const api = { build, keyAnswer };
+  const api = { build, buildProgress, keyAnswer };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OculizConfirm = api;
 })(typeof window !== "undefined" ? window : globalThis);

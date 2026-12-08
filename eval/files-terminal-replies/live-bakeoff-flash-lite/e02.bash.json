@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\nopen -a Mail ~/Desktop/Report.pdf\n```\nnote(\"Opened Mail with Report.pdf ready to send.\")\ndone"
+ ]
+}

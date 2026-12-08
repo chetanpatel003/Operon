@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import string
 
-from . import fmt
+from . import facts9, fmt
 from .command import Command, Round
 from .pack import verb
 from .run import Outcome, RunCtx
@@ -39,12 +39,64 @@ def _summary(out: dict, folder: str, rc: RunCtx) -> str:
     return f"{w[0].upper() + w[1:]}: {summary_line(out.get('counts') or {})}."
 
 
+def _span(minutes: int) -> str:
+    if minutes % 60 == 0:
+        return fmt.plural(minutes // 60, "hour")
+    return fmt.plural(minutes, "minute")
+
+
+def _setting_line(out: dict, rc: RunCtx) -> str:
+    """P6: what a device setting is now, from what the recipe reported."""
+    name, value = out.get("name", ""), out.get("new", "")
+    if name == "brightness":
+        return f"Brightness set to {value}%."
+    if name == "keep_awake":
+        return "Your computer can sleep again." if value == "0" else \
+            f"Keeping your computer awake for {_span(int(value))}."
+    label = {"bluetooth": "Bluetooth", "wifi": "Wi-Fi",
+             "night_shift": "Night light" if rc.os_name == "win" else "Night Shift"}.get(name, name)
+    if out.get("unchanged"):
+        return f"{label} was already {value}."
+    if name == "wifi" and value == "off":
+        return "Wi-Fi is off. You're offline now."
+    return f"{label} is {value}."
+
+
 def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
     """(form, fields) for a command that worked: from its steps and what they reported."""
     c, v, outs = o.cmd, o.cmd.verb, o.outs
     first = outs[0] if outs else {}
     s0 = o.steps[0].args if o.steps else {}
     f: dict = {"file_manager": "Finder" if rc.os_name == "mac" else "File Explorer"}
+    if facts9.handles(v):
+        return "", {"summary": facts9.line(v, first, rc.os_name)}
+    if v in ("device_setting", "wifi_off", "keep_awake"):
+        return "", {"line": _setting_line(first, rc)}
+    if v == "automation_create":
+        spec = s0.get("spec") or {}
+        from .. import grants
+
+        covered = any(g.kind == grants.FILES and grants._within(spec.get("folder", ""), g.folder)
+                      for g in grants.all_grants())
+        note = "" if covered else (" Until you choose Always allow for "
+                                   f"{fmt.name(spec.get('folder', ''))}, it will ask you before moving anything.")
+        return "", {"title": first.get("title", ""), "note": note}
+    if v in ("automation_change", "automation_list"):
+        return "", {"summary": first.get("summary", "")}
+    if v == "automation_delete":
+        return "", {"title": first.get("title", "")}
+    if v == "automation_review":
+        return "", {"things": fmt.things(_paths_of(o, "src"))}
+    if v == "backup_now":
+        return "", {"what": s0.get("what", "")}
+    if v in ("media_play_pause", "media_next"):
+        return "" if first.get("told") else "closed", {}
+    if v in ("screenshot", "copy_path", "copy_text", "eject"):
+        return "", {"name": first.get("name", "")}
+    if v == "print_file":
+        return "", {"name": first.get("name", ""), "printer": first.get("printer", "")}
+    if v == "default_browser":
+        return first.get("form", ""), {"app": first.get("app", "")}
     if v == "list":
         if o.steps and o.steps[0].op == "stat_many":
             return "", {"summary": f"{fmt.plural(first.get('total', 0), 'file')} match."}
@@ -60,6 +112,10 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         if not first.get("total"):
             what = (c.args.get("name") or "files").strip("*") or "files"
             return "none", {"what": what if what != "files" else "matching files", "where": where}
+        if first.get("total") == 1 and first.get("entries"):
+            # Step 10c: one match is named ("where is reports.pdf" -> "Found Report.pdf in Desktop."), so a loose
+            # match is visible to the user too; two or more keep the count line.
+            return "", {"summary": f"Found {fmt.name(first['entries'][0]['name'])} in {where}."}
         return "", {"summary": f"Found {summary_line(first.get('counts') or {})} in {where}."}
     if v == "size":
         total = sum(x.get("bytes", 0) for x in outs)
@@ -203,6 +259,22 @@ def fact(o: Outcome, rc: RunCtx) -> str:
     return _fill(tpl, fields) or GENERIC
 
 
+def progress_title(step) -> str:
+    """The progress card's heading for a long step (F84), from code only."""
+    a = step.args
+    if step.op == "download":
+        return f"Downloading {a.get('name') or 'a file'}"
+    if step.op == "install":
+        return f"Installing {a.get('pkg', '')}"
+    if step.op == "uninstall_pkg":
+        return f"Uninstalling {a.get('pkg', '')}"
+    if step.op == "speed_test":
+        return "Testing your internet speed"
+    if step.op == "upgrade":
+        return "Updating " + (", ".join(a.get("pkgs") or []) or "your apps")
+    return "Scanning your computer"
+
+
 def card(o: Outcome, rc: RunCtx) -> str:
     """The confirm card's line for an ask-first command (or a plan line for a change), from code only."""
     c, v = o.cmd, verb(o.cmd.verb)
@@ -217,6 +289,24 @@ def card(o: Outcome, rc: RunCtx) -> str:
         f.setdefault("name", fmt.name(paths[0]))
     if c.verb in ("open_risky",):
         f["name"] = fmt.name(s0.get("path", ""))
+    if c.verb.startswith("automation_"):
+        f.update({k: s0[k] for k in ("plain", "title", "question") if k in s0})
+    if c.verb == "backup_now":
+        f["what"] = s0.get("what", "")
+    if c.verb == "screenshot":
+        f["target"] = "the front window" if s0.get("target") == "window" else "your screen"
+    if c.verb == "print_file":
+        f["printer"] = s0.get("printer", "")
+        f["pages"] = f" ({fmt.plural(s0['pages'], 'page')})" if s0.get("pages") else ""
+    if "apps" in s0:
+        names = s0["apps"]
+        more = f" and {len(names) - 8} more" if names and len(names) > 8 else ""
+        f["open"] = "" if names is None else " No other apps are open." if not names \
+            else f" Open: {', '.join(names[:8])}{more}."
+    elif c.verb in ("sleep", "restart", "shut_down", "sign_out"):
+        f["open"] = ""
+    if c.verb == "download":
+        f["size"] = f" ({fmt.size(s0['bytes'])})" if s0.get("bytes") else ""
     if "dst" in s0:
         f["where"] = fmt.where(s0["dst"], rc.home)
     elif paths and "where" not in f:

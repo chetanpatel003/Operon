@@ -50,7 +50,4 @@ PACK = register(Pack(P, "Apps and processes",
           "settings": "Opened Settings at Default apps: choose {app} for .{ext} there."},
          card="Open .{ext} files with {app} from now on?", undo="journal",
          what="Change which app opens a kind of file (asks first)."),
-    Verb("download", P, ASK_FIRST, f"{APPS}:download", {"": "Downloaded {name} into Downloads ({size})."},
-         card="Download {name} from {host} into your Downloads folder?", undo="journal",
-         what="Download a file into Downloads (asks first)."),
 )))

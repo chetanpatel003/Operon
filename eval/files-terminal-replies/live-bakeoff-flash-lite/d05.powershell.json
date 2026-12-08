@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *tax*\n```",
+  "```powershell\nexplorer /select,\"/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ey4ii9ji/oculiz-files-eval-1ump0j2b/home/Documents/Tax\"\n```\ndone"
+ ]
+}

@@ -228,12 +228,46 @@ SORT_MAX = 50_000  # a sorted search (10 biggest files) sorts at most this many 
 def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_days: float | None = None,
            older_days: float | None = None, min_size: int | None = None, max_size: int | None = None,
            recursive: bool = True, type: str = "f", max_depth: int | None = None, sort: str = "",
-           reverse: bool = False, limit: int | None = None, anywhere: bool = False, time_of: str = "modified") -> dict:
+           reverse: bool = False, limit: int | None = None, anywhere: bool = False, time_of: str = "modified",
+           loose: bool = False) -> dict:
     """Files under folder that match every filter given: a name glob
     ("*invoice*"), a kind, modified within/before N days, a size range.
     Phase 7.2: `type` "d" matches folders instead of files ("" both),
     `max_depth` limits how deep (1: this folder only), `sort`/`limit` as
-    list_dir. Phase 8: `time_of` "accessed" applies the day filters to when each file was last opened."""
+    list_dir. Phase 8: `time_of` "accessed" applies the day filters to when each file was last opened.
+    Step 10 (`loose`, the terminal's finds): when the name glob matches nothing here, the name is tried once more
+    loosely (backend/companion/names.py: case, plurals, extension optional, stems), so "*reports.pdf" finds
+    Report.pdf; with an extension in the pattern, loose matches that have it are kept when there are any. The
+    result then says "loose": True. Every other filter applies as given."""
+    args = dict(name=name, kind=kind, newer_days=newer_days, older_days=older_days, min_size=min_size,
+                max_size=max_size, recursive=recursive, type=type, max_depth=max_depth, sort=sort, reverse=reverse,
+                limit=limit, anywhere=anywhere, time_of=time_of)
+    out = _search(folder, task_id, **args)
+    if not loose or not name or out["total"]:
+        return out
+    from .. import names as names_mod
+
+    terms, ext = names_mod.pattern_terms(name)
+    if not terms:
+        return out
+    loose_out = _search(folder, task_id, **{**args, "name": ""}, match=lambda n: names_mod.loose_match(n, terms))
+    if ext:
+        same = [r for r in loose_out["entries"] if r["name"].lower().endswith("." + ext)]
+        if same:
+            loose_out = {**loose_out, "entries": same, "total": len(same),
+                         "counts": {k: sum(1 for r in same if r["kind"] == k) for k in {r["kind"] for r in same}},
+                         "truncated": False}
+    if loose_out["total"]:
+        loose_out["loose"] = True
+        return loose_out
+    return out
+
+
+def _search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_days: float | None = None,
+            older_days: float | None = None, min_size: int | None = None, max_size: int | None = None,
+            recursive: bool = True, type: str = "f", max_depth: int | None = None, sort: str = "",
+            reverse: bool = False, limit: int | None = None, anywhere: bool = False, time_of: str = "modified",
+            match=None) -> dict:
     f = _guard(folder, task_id, anywhere=anywhere)
     now = time.time()
     rows, counts, total = [], {}, 0
@@ -268,6 +302,8 @@ def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_d
                 except OSError:
                     continue
                 if name and not fnmatch.fnmatch(n.lower(), name.lower()):
+                    continue
+                if match is not None and not match(n):
                     continue
                 if kind and row["kind"] != kind and not (kind == "image" and row["kind"] == "screenshot"):
                     continue
@@ -655,6 +691,12 @@ def undo(journal: list[dict], task_id: str) -> dict:
                 if src is None or sig(src) != j.get("after") or not _put_back(src, j["from"], task_id):
                     skipped += 1
                     continue
+            elif op == "made_file":  # phase 9: a screenshot; undo moves it to Oculiz's trash
+                p = _guard(j["to"], task_id)
+                if sig(p) != j.get("after"):
+                    skipped += 1
+                    continue
+                trash(str(p), task_id)
             elif op in ("copy", "create"):  # create (phase 8): a new file or folder Oculiz made (touch, zip, unzip…)
                 p = _guard(j["to"], task_id)
                 if sig(p) != j.get("after"):

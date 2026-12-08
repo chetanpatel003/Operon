@@ -227,6 +227,39 @@ running a shell.
     (`security.settings_only`; the shell's `settings_key` command, which
     only `capabilities/default.json` allows).
 
+### Packs (phase 8 and 9)
+
+Each pack is a file in `terminal/packs/` and has one switch in Settings. A
+pack turned off refuses its verbs and says where the switch is.
+
+| Pack | Settings switch (What Oculiz can do) | Verbs | Tiers | Executors |
+|---|---|---|---|---|
+| P1 | Files and the web | list, find, open, move, rename, copy, trash, zip, dark mode, volume, wallpaper | 1-3 | `platform/files.py`, `opener.py`, `recipes.py` |
+| P2 | Inside files | read, search text, edit plain text, pictures, PDFs, duplicates | 1-2 | `platform/content.py` |
+| P3 | Apps and processes | open, quit, install, update, uninstall, startup, default apps | 1, 3 | `platform/apps.py`, `system.py` |
+| P4 | Storage | disk space, big folders, caches, system Trash | 1, 3 | `platform/system.py` |
+| P5 | Health and info | battery health, updates, backup, encryption, firewall, devices, Wi-Fi, internet, speed | 1 | `platform/health.py` |
+| P6 | Settings and power | brightness, Bluetooth, Wi-Fi, Night Shift, keep awake, lock; sleep, restart, shut down, sign out; default browser | 2-3 | `platform/recipes.py`, `power.py`, `apps.py` |
+| P7 | Internet | download into Downloads | 3 | `platform/apps.py` |
+| P8 | Media and devices | pause and next, screenshot, copy a path or text, eject, print | 1-3 | `platform/media.py` |
+| P9 | Backup and security | start a backup, Defender quick scan, what's suspicious in Downloads | 1, 3 | `platform/protect.py` |
+| P10 | Automations | make, list, change, delete and review automations | 1-3 | `platform/auto.py`, `terminal/files_auto.py` |
+
+Phase 9 added verbs, plus four small pieces of machinery:
+
+- **Programs.** `platform/proc.py` is the one place the new executors start a
+  program: argument lists from `terminal/programs.py`, never a shell.
+- **Progress and Stop (F84).** A long step (install, download, scan, speed
+  test) shows a card. Stop interrupts the program or aborts the download, and
+  the reply says what had already happened.
+- **Countdown.** Sleep, restart, shut down and sign out wait ten seconds after
+  Confirm, with Cancel. It lives in the turn only: nothing resumes it.
+- **Unattended runs (P10).** No model is called. A run moves only what the
+  user's Always allow grants cover (both ends of a move between folders), at
+  most 50 files; the rest waits as a notification. Switched off, nothing runs.
+
+Words for packs P5 to P10 are in `terminal/rules9.py`.
+
 ## Glossary
 
 - **Lead profile**: the profile the router picked for a request. It owns the

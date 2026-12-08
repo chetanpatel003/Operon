@@ -19,6 +19,11 @@ class OculizAIClient(ModelClient):
     supports_vision = True
     kind = "ask"
     answered_by = ""      # the model key the server reports (empty on older servers)
+    files_pin = ""         # step 11: x-oculiz-files-pin ("applied: <model>" / "ignored: <reason>")
+    answered_version = ""  # F82: the model the provider says answered (a dated id, where an alias was asked for)
+    # Phase 8 step 11: the Files bake-off's x-oculiz-files-model / x-oculiz-files-thinking. Set only by
+    # tests/files_terminal_eval.py, never by the app; the worker honours them only for AI_EVAL_ACCOUNTS.
+    eval_headers: dict = {}
     credits_used = 0.0
 
     async def complete(
@@ -32,6 +37,8 @@ class OculizAIClient(ModelClient):
 
         images = normalize_images(image_b64, images_b64)
         headers = {"x-oculiz-kind": self.kind}
+        if self.kind == "files" and self.eval_headers:
+            headers.update(self.eval_headers)
         if images:
             from .thinking import screen_level
 
@@ -58,13 +65,17 @@ class OculizAIClient(ModelClient):
                                                                          **({"max_tokens": max_tokens} if max_tokens else {}))
             # The server names the model that really answered (it may have had to fall back).
             self.answered_by = raw.headers.get("x-oculiz-model-key") or ""
+            self.files_pin = raw.headers.get("x-oculiz-files-pin") or ""  # step 11: the worker's pin diagnostic
             try:
                 self.credits_used = float(raw.headers.get("x-oculiz-credits") or 0)
             except ValueError:
                 self.credits_used = 0.0
             stream = raw.parse()
             self.usage = None
+            self.answered_version = ""
             async for chunk in stream:
+                if not self.answered_version and getattr(chunk, "model", None):
+                    self.answered_version = str(chunk.model)[:120]  # F82: the provider's own model field
                 if getattr(chunk, "usage", None):
                     self.usage = usage_from(chunk.usage)
                 delta = chunk.choices[0].delta.content if chunk.choices else None
