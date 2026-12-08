@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~/Downloads -name \"*.pdf\" -mmin -720\n```",
+  "```bash\nfind ~/Downloads -name \"*.pdf\" -mtime -1\n```"
+ ]
+}

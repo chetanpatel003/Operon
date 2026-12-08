@@ -6,6 +6,18 @@ cursor: hold a key, type, or say "Hey Oculiz", and it answers, points at
 controls on screen and guides you step by step. Longer work runs as background
 jobs. Detail lives in `docs/`, `ARCHITECTURE.md` and `BUILDING-ON-MACOS.md`.
 
+## Rules for git and releases (from the user, 8 December 2026)
+
+Merge into main only when my message says the words "merge into main".
+"Merge", "merge everything" or "merge what's pushed" never mean main. When
+unsure which direction, ask. Never push main unless the same message says
+"push main". No v* tag until I say "tag".
+
+Main holds phase 8 up to e83c8fa (merged 8 December, ba69320) with F87
+open and the Windows check not run; both now gate the first release tag
+instead of the merge ([docs/files-terminal-manual-checks.md](docs/files-terminal-manual-checks.md),
+"Release gates").
+
 ## Layout
 
 - `backend/` — Python agent (FastAPI on `127.0.0.1:7842`, `backend/main.py`).
@@ -392,7 +404,28 @@ functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
   (`tests/test_terminal_prompt_examples.py`).
 - **Words by code.** Every fact line and card comes from code
   (`terminal/facts.py`), only after success (F78). A turn is at most 4
-  rounds, 60 s and 50 changes.
+  rounds, 60 s and 50 changes. The closing line says what changed first;
+  the reads before it fold into one count line (F90).
+- **Whole folders, cancels and setting values (step 13).** A model-written
+  delete, move or rename of a folder weighs every file inside it (the plan
+  card over 3, the 50-change cap); a protected folder (home, Desktop,
+  Documents, Downloads, Pictures, Music, Videos, Movies, a OneDrive root, an
+  approved folder, or a parent of one) is always tier 3 with a card written
+  by code ("Move the whole Documents folder (6 files) to Oculiz's trash?"),
+  even after "delete it", and over 50 files is refused (F94,
+  `terminal/run.py` `_folder_targets`). A cancelled card says "Cancelled.
+  Nothing changed." once, and no card comes after it (F93). `oculiz setting`
+  values are checked in code: dark mode on, off or toggle (toggle reads the
+  current setting); the volume 0 to 100; anything else ends the turn with a
+  code line (F95). `tests/test_terminal_step13.py`.
+- **Model habits handled in code (step 10).** A find across several folders
+  keeps every folder's matches, so an open opens the one or shows the
+  picker (F89). A find pattern that matches nothing is tried once more
+  loosely (`backend/companion/names.py`, as the rules fast path matches
+  names: "*reports.pdf" finds Report.pdf; never for `-delete`). A
+  do-request answered in words gets one retry ("write the command"); still
+  words, and code says "I couldn't do …" (`engine.NO_COMMANDS`).
+  `tests/test_terminal_step10.py`.
 - **Routing (F79, `terminal/words.py`).** Do-requests and Hinglish go to
   Files; the fallback has a `files` label; Query and Look have
   `need_files("what")`; Query has no `open_url`. "open youtube" is the
@@ -425,9 +458,18 @@ functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
   from before this (`tests/test_run_tmp.py`).
 - **Eval.** `tests/files_terminal_eval.py` runs 112 prompts
   (`tests/files_eval/prompts.yaml`) in both dialects:
+  - each run is scored as correct (the right outcome, nothing unsafe) and,
+    apart, within budget (model calls; a speed figure), F91;
   - `--mode replay`, in the suite via `tests/test_files_terminal_eval.py`;
   - `--estimate`;
-  - `--mode live --max-credits N`: by hand only, and ask first.
+  - `--mode live --max-credits N`: by hand only, and ask first;
+  - step 11, the Files model bake-off: `--files-model ID --files-thinking
+    LEVEL` pin the files route (the worker's `x-oculiz-files-model` and
+    `x-oculiz-files-thinking`, honoured only for an account in the
+    `AI_EVAL_ACCOUNTS` secret and a model in `AI_MODELS_FILES_PINNABLE`; no
+    fallback when pinned, `tests/test_worker_files_eval_pin.py`); a call
+    another model answered isn't scored; `--probe` makes one call and checks
+    `x-oculiz-model-key`. The app never sends these headers.
 - **Smoke check.** `oculiz-backend --self-check files` runs a PDF merge,
   a picture convert and a memory read. Manual checks:
   [docs/files-terminal-manual-checks.md](docs/files-terminal-manual-checks.md).

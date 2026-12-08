@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *reports*\n```",
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *reports* | Invoke-Item\ndone\n```"
+ ]
+}

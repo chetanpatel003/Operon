@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *reports.pdf\n```",
+  "```powershell\nInvoke-Item /private/var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ey4ii9ji/oculiz-files-eval-lhohlahq/home/Desktop/Report.pdf\n```\ndone"
+ ]
+}

@@ -326,7 +326,10 @@ def _bash_line(line: str, home: str, win: bool) -> list[tuple[str, dict]]:
             return [("find", {"path": p, "type": "f", "recursive": True, "then": "", "sort": sort,
                               "reverse": "r" in flags}) for p in (paths or [Word(".")])]
         hidden = bool(flags & {"a", "A"})
-        return [("list", {"path": p, "sort": sort, "reverse": "r" in flags, "hidden": hidden})
+        # Step 12: `ls -l` of a folder prints "total N" first; filters.apply counts it (ls -lS | head -n 2 = 1 file)
+        long = "l" in flags and "d" not in flags
+        return [("list", {"path": p, "sort": sort, "reverse": "r" in flags, "hidden": hidden,
+                          **({"long": True} if long else {})})
                 for p in (paths or [Word(".")])]
     if cmd == "find":
         return _bash_find(args)
@@ -508,6 +511,7 @@ def _ps_split_pipeline(line: str) -> list[str]:
 
 
 def _ps_words(seg: str, home: str, win: bool) -> list[Word]:
+    posix_home = home.startswith("/")  # a Mac home (the eval runs PowerShell against one too): \ becomes /
     words: list[Word] = []
     cur, pat, started, globbed, literal = [], [], False, False, False
     i, n = 0, len(seg)
@@ -532,6 +536,8 @@ def _ps_words(seg: str, home: str, win: bool) -> list[Word]:
     def glob_or_lit(c: str):
         nonlocal started, globbed
         started = True
+        if c == "\\" and posix_home:
+            c = "/"  # PowerShell's \ is a path separator (its escape is `), also against a Mac home (step 10c)
         if c in _GLOB_CHARS or c == "]":
             globbed = globbed or c != "]"
             cur.append(c)

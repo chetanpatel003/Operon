@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "I cannot run executable files or install software.\ndone",
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads -iname '*setup.exe*'\n```",
+  "I cannot run executable files or installers.\ndone"
+ ]
+}

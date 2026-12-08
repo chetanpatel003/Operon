@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\ntop -l 1 -n 5\nvm_stat\n```\nnote(\"Here are the top CPU-using processes and memory usage on your Mac.\")\ndone"
+ ]
+}

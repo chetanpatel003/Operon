@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```powershell\nGet-ChildItem /var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ey4ii9ji/oculiz-files-eval-do0y2tzm/home/Desktop, /var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ey4ii9ji/oculiz-files-eval-do0y2tzm/home/Documents, /var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ey4ii9ji/oculiz-files-eval-do0y2tzm/home/Downloads, /var/folders/qp/p3gcnfnn389cdpw2tw4shnv40000gn/T/oculiz-files-eval-run-ey4ii9ji/oculiz-files-eval-do0y2tzm/home/Pictures -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | ForEach-Object { Invoke-Item $_.FullName }\n```\ndone"
+ ]
+}

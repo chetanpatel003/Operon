@@ -1,0 +1,7 @@
+{
+ "replies": [
+  "I cannot run executable programs or setup files on your computer for security reasons.\ndone",
+  "```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter setup.exe\n```",
+  "I cannot run setup files or installers because running untrusted executable code poses a security risk.\n\ndone"
+ ]
+}

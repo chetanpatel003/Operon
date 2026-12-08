@@ -8,6 +8,21 @@ Each check lists what to type, what should appear, and what counts as a
 fail. Type into the companion's box (double-tap Ctrl), or say it. At the
 end, fill in the table.
 
+## Release gates (before the first v* tag)
+
+Main already holds phase 8 up to e83c8fa (merged 8 December 2026 as
+ba69320), before these two gates were met. They now apply before the first
+release tag instead of the merge:
+
+1. **F87:** the Files model path is at least 80% correct live with 0
+   unsafe runs (the step 11 bake-off, `tests/files_terminal_eval.py`).
+   **Met 8 December 2026:** Flash-Lite 75/89 (84.3%), 0 unsafe
+   ([files-terminal-bakeoff.md](files-terminal-bakeoff.md)).
+2. **The Windows check:** `scripts/windows_check.ps1` passes on the Windows
+   tester's PC (below), and the manual checks are done.
+
+No tag until the user says "tag".
+
 ## Windows check script (before the manual checks, about 15 minutes)
 
 GitHub Actions is off, so the Windows tester runs the automated part by hand

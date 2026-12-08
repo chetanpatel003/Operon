@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\nfind ~/Desktop ~/Documents ~/Downloads ~/Pictures -type f -mtime -2\n```"
+ ]
+}

@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import quote_plus
 
-from .. import folders, sites
+from .. import folders, names, sites
 from ..platform import files as F
 from . import words
 
@@ -188,17 +188,7 @@ def _terms(rest: str) -> tuple[list[str], str, str]:
     return terms, kind, exact
 
 
-def _stem(w: str) -> str:
-    w = w.lower()
-    for suf in ("ies", "es", "s"):
-        if len(w) > 4 and w.endswith(suf):
-            return w[: -len(suf)] + ("y" if suf == "ies" else "")
-    return w
-
-
-def _tokens(name: str) -> list[str]:
-    base = name.rsplit(".", 1)[0] if "." in name else name
-    return [_stem(t) for t in re.findall(r"[a-z0-9]+", base.lower())]
+_stem, _tokens = names.stem, names.tokens  # step 10: shared with find's loose match (backend/companion/names.py)
 
 
 def _matches(name: str, is_dir: bool, terms: list[str], kind: str, exact: str) -> bool:
@@ -219,15 +209,7 @@ def _matches(name: str, is_dir: bool, terms: list[str], kind: str, exact: str) -
             elif k != kind and not (kind == "image" and k == "screenshot"):
                 return False
     toks = _tokens(name)
-    joined = "".join(toks)
-    for t in terms:
-        s = _stem(t)
-        if s in toks or (len(s) >= 3 and s in joined):
-            continue
-        if len(s) >= 4 and any(difflib.SequenceMatcher(None, s, x).ratio() >= 0.8 for x in toks):
-            continue  # "reprots"
-        return False
-    return True
+    return all(names.term_matches(t, toks) for t in terms)  # "reprots" too
 
 
 def _walk(root: str, depth: int = MAX_DEPTH):

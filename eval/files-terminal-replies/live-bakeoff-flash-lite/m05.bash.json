@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\noculiz startup list\n```",
+  "```bash\noculiz startup remove com.slack.helper\n```\ndone"
+ ]
+}

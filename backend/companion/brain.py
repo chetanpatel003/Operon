@@ -413,6 +413,7 @@ def _meter_from(client, meter: dict | None) -> None:
     if meter is None:
         return
     meter["answered_by"] = getattr(client, "answered_by", "") or ""
+    meter["model_version"] = getattr(client, "answered_version", "") or ""  # F82
     meter["credits"] = getattr(client, "credits_used", None)
     meter["usage"] = getattr(client, "usage", None)
 

@@ -85,11 +85,13 @@ class TurnState:
     changes: int = 0
     refused: int = 0
     failed: bool = False
-    said: list[str] = field(default_factory=list)
+    said: list[str] = field(default_factory=list)  # what changed (and what went wrong): said first (F90)
+    read_said: list[tuple[str, str]] = field(default_factory=list)  # ("read" | "words", line), in order (F90)
     notes: list[str] = field(default_factory=list)
     ended: str = ""
     rewrote: bool = False
-    found: list = field(default_factory=list)   # files the last find/list read found (find-then-open)
+    asked_for_commands: bool = False  # step 10: a do-request answered in words got its one retry
+    found: list = field(default_factory=list)   # files this round's finds/lists found, every folder (F89)
     query: dict = field(default_factory=dict)   # that find's name/kind filters (for "search Documents and Downloads")
 
     @property
@@ -275,10 +277,12 @@ def _user(turn, st: TurnState, blocks: list[str]) -> str:
 
     approved = [fmt_home(str(folders_mod.normalise(f)), st.rc.home) for f in folders_mod.saved()][:12]
     earlier = [fmt_home(p, st.rc.home) for p in (getattr(turn, "files_earlier", None) or [])][:5]
+    offered = [fmt_home(p, st.rc.home) for p in (getattr(turn, "files_offered", None) or [])][:4]
     parts = [f"REQUEST (the user's words): {turn.user_text}", f"CURRENT FOLDER: {fmt_home(st.rc.cwd, st.rc.home)}",
              "APPROVED FOLDERS (Oculiz may change things only here; look here first): " +
              (", ".join(approved) if approved else "none yet (a change asks the user for its folder)"),
-             *([f"EARLIER (the last Files request, a moment ago; \"it\" means this): {', '.join(earlier)}"]
+             *([f"EARLIER (the last Files request, a moment ago; \"it\" means this): {', '.join(earlier)}" +
+                (f"; its picker also offered (\"the other one\"): {', '.join(offered)}" if offered else "")]
                if earlier else []),
              *([("SELECTED in " + ("Explorer" if st.rc.os_name == "win" else "Finder") + " (\"this file\"): " +
                  ", ".join(fmt_home(p, st.rc.home) for p in sel[:10]))] if sel else []),
@@ -298,10 +302,23 @@ async def _say(turn, host, line: str) -> None:
         await loop._say(turn, host, line)
 
 
+def _closing(said: list[str], read_said: list[tuple[str, str]]) -> list[str]:
+    """F90: what changed comes first, never folded under the reads that led to it; the reads then fold into one
+    count line (the model's words keep their place after it). A turn that only read says its reads and words as
+    before (at most 3, then "And N more")."""
+    said = [x for x in said if x]
+    if not said:
+        rest = [x for _, x in read_said if x]
+        return rest[:3] + [f"And {len(rest) - 3} more."] if len(rest) > 3 else rest
+    lines = said[:3] + [f"And {len(said) - 3} more changes."] if len(said) > 3 else list(said)
+    n = sum(1 for k, x in read_said if k == "read" and x)
+    if n:
+        lines.append("Before that I looked in 1 place." if n == 1 else f"Before that I looked in {n} places.")
+    return lines + [x for k, x in read_said if k == "words" and x]
+
+
 async def _end(turn, host, st: TurnState, extra: str, how: str = "done") -> None:
-    lines = [x for x in st.said if x]
-    if len(lines) > 3:
-        lines = lines[:3] + [f"And {len(lines) - 3} more."]
+    lines = _closing(st.said, st.read_said)
     if extra:
         lines.append(extra)
     if not st.failed and st.notes:
@@ -350,6 +367,26 @@ def _implicit_folder(turn, rnd: Round, st: TurnState) -> None:
         turn.tr.step("implicit_folder", {}, "set")  # no path in the trace
 
 
+# Step 10 (F87): a request to do something, answered with words and no command line.
+NO_COMMANDS = ("NO COMMANDS: the user asked you to do something. Write the command; Oculiz decides what is allowed "
+               "and tells the user.")
+_DO_KINDS = frozenset({"do", "follow_up", "this_file"})
+
+
+def _words_for_a_do(turn, rnd: Round, st: TurnState) -> bool:
+    """No command and no ask, for a do-request, before anything has run in this turn."""
+    if rnd.ask is not None or rnd.commands or st.said or st.read_said or st.changes:
+        return False
+    return words.kind(turn.user_text, files_recent=bool(getattr(turn, "files_earlier", None))) in _DO_KINDS \
+        or bool(words.refusal_line(turn.user_text))
+
+
+def couldnt_line(text: str) -> str:
+    t = " ".join((text or "").split())
+    t = t if len(t) <= 80 else t[:77].rstrip() + "…"
+    return f"I couldn't do “{t}”. Nothing changed."
+
+
 # Never run, but not a harmful request: the same thing has a command Oculiz runs (quit an app: killall / Stop-Process),
 # so the model gets its one rewrite instead of the turn ending (T11).
 REWRITABLE_NEVER = frozenset({"Oculiz doesn't run AppleScript."})
@@ -357,7 +394,8 @@ REWRITABLE_NEVER = frozenset({"Oculiz doesn't run AppleScript."})
 
 async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
     """None when the turn ended; True to go on to the next round."""
-    st.notes += rnd.notes
+    if not rnd.refused:
+        st.notes += rnd.notes  # F78: a refused round ran nothing, so its note() ("Opened the installer.") isn't said
     if rnd.refused:
         st.refused += len(rnd.refused)
         never = [c for c in rnd.refused if c.status == "never" and c.reason not in REWRITABLE_NEVER]
@@ -365,7 +403,7 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
             st.failed = True
             await _end(turn, host, st, never[0].reason + " I didn't run anything.")
             return None
-        final = [c for c in rnd.refused if c.reason in (NOT_DEV, NOT_INSIDE)]
+        final = [c for c in rnd.refused if c.reason in (NOT_DEV, NOT_INSIDE) or getattr(c, "kind", "") == "value"]
         if final and len(final) == len(rnd.refused) and not rnd.runnable:
             st.failed = True  # scripts, developer tools, Office files: no rewrite would make them something Oculiz does
             await _end(turn, host, st, final[0].reason)
@@ -381,12 +419,33 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
         return None
     if rnd.ask is not None:
         return await _ask_card(turn, host, rnd, st, blocks)
+    refusal = words.refusal_line(turn.user_text) if not rnd.runnable and rnd.ask is None else ""
+    if refusal:
+        # A request Oculiz refuses (a send, a window close, running a script), answered in words: the code's own
+        # refusal, at any round (the model may have looked first), never the model's words. No retry.
+        turn.tr.step("no_commands", {}, "refused")
+        st.failed = True
+        await _end(turn, host, st, refusal)
+        return None
+    if not rnd.runnable and _words_for_a_do(turn, rnd, st):
+        if not st.asked_for_commands and not st.rewrote and st.rounds < MAX_ROUNDS:  # one correction a turn
+            # Step 10 (F87): a do-request answered in words, before anything ran. One retry, same model.
+            st.asked_for_commands = True
+            turn.tr.step("no_commands", {}, "retry")
+            blocks.append(NO_COMMANDS)
+            return True
+        # Still words: the model's text isn't said (it may claim or refuse things code never checked).
+        turn.tr.step("no_commands", {}, "gave_up")
+        st.failed = True
+        await _end(turn, host, st, couldnt_line(turn.user_text))
+        return None
     if not rnd.runnable:
         if rnd.prose:
-            st.said.append(rnd.prose[:400])
-        await _end(turn, host, st, "" if st.said or rnd.prose else "I'm not sure what to do there.")
+            st.read_said.append(("words", rnd.prose[:400]))  # not a change: with the reads, in order (F90)
+        await _end(turn, host, st, "" if st.said or st.read_said or rnd.prose else "I'm not sure what to do there.")
         return None
     _implicit_folder(turn, rnd, st)
+    st.found, st.query = [], {}  # F89: this round's finds, all of them (a find across 3 folders is 3 searches)
     data: list[str] = []
     changes: list[tuple[Outcome, list[act_mod.Action]]] = []
     for c in rnd.runnable:
@@ -404,6 +463,11 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
             data.append(f"NOT RUN: {c.text[:80]}: the user didn't ask about what's inside a file, so Oculiz "
                         "doesn't read it. Use names, kinds, sizes and dates.")
             st.refused += 1
+            continue
+        if c.verb in ("quit_app", "force_quit_app") and not _running(c, st.rc):
+            # F92: never "Quit X?" for an app that isn't running; on to the next command (and its card).
+            st.said.append(f"{c.args.get('app')} isn't running.")
+            turn.tr.step("quit_skipped", {}, "not_running")
             continue
         if c.verb in OPEN_VERBS and _several(c, st.rc):
             return await _picker_for(turn, host, st, _paths_for(c, st.rc), c.verb)
@@ -444,6 +508,13 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
         return None
     blocks.append(files_loop.fence(data))
     return True
+
+
+def _running(c, rc: RunCtx) -> bool:
+    from ..platform import apps
+
+    app = c.args.get("app")
+    return not app or apps.is_running(str(app), rc.os_name)
 
 
 def _refusal(v, folder) -> str:
@@ -520,11 +591,12 @@ async def _run_reads(turn, host, o: Outcome, st: TurnState) -> bool:
             turn.files_texts[fmt.name(out.get("path", ""))] = out.get("text", "")  # the gate's FileText (this turn only)
         if s.op in ("search", "list", "stat_many") and isinstance(out, dict):
             folder = s.args.get("folder", "")
-            st.found = [r.get("path") or os.path.join(folder, r["name"]) for r in out.get("entries", [])
-                        if r.get("kind") != "folder"]
-            st.query = {k: s.args[k] for k in ("name", "kind") if s.args.get(k)}
+            hits = [r.get("path") or os.path.join(folder, r["name"]) for r in out.get("entries", [])
+                    if r.get("kind") != "folder"]
+            st.found = list(dict.fromkeys([*st.found, *hits]))  # F89: added to, not replaced, folder by folder
+            st.query = st.query or {k: s.args[k] for k in ("name", "kind") if s.args.get(k)}
     o.ok = True
-    st.said.append(facts.fact(o, st.rc))
+    st.read_said.append(("read", facts.fact(o, st.rc)))
     _touched(turn, o)
     return True
 
@@ -554,13 +626,13 @@ def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
     (built from the user's words: scope.files_rules and scope.terminal_rules); the gate decides."""
     a = s.args
     if s.op == "move" and s.tier == CHANGE:
-        return act_mod.Action("move", {"src": a["src"], "dst": a["dst"]})
+        return act_mod.Action("move", {"src": a["src"], "dst": a["dst"]}, weight=s.weight)
     if s.op == "copy":
         return act_mod.Action("copy_file", {"src": a["src"], "dst": a["dst"]})
-    if s.op == "rename":
-        return act_mod.Action("rename", {"src": a["src"], "new_name": a["new_name"]})
+    if s.op == "rename" and s.tier == CHANGE:  # F94: a protected folder's rename asks (term_ask below)
+        return act_mod.Action("rename", {"src": a["src"], "new_name": a["new_name"]}, weight=s.weight)
     if s.op == "trash" and s.tier == CHANGE:
-        return act_mod.Action("trash", {"path": a["path"]})
+        return act_mod.Action("trash", {"path": a["path"]}, weight=s.weight)
     if s.op == "make_folder":
         return act_mod.Action("make_folder", {"path": a["path"]})
     if s.op == "setting":
@@ -568,7 +640,8 @@ def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
     one = Outcome(o.cmd, [s])
     if s.tier >= ASK_FIRST:
         extra = {"path": a["path"]} if s.op == "trash" else {}  # developer junk: in a folder the user approved
-        return act_mod.Action("term_ask", {"op": s.op, "card": facts.card(one, rc), **extra, "_step": s, "_rc": rc})
+        return act_mod.Action("term_ask", {"op": s.op, "card": s.card or facts.card(one, rc), **extra, "_step": s,
+                                           "_rc": rc})
     if s.change:
         target = a.get("path") or a.get("out") or ""
         return act_mod.Action("term_make", {"op": s.op, "path": target, "card": facts.card(one, rc) or
@@ -615,7 +688,8 @@ async def _stopped(turn, changes, results, st: TurnState) -> None:
 async def _apply(turn, host, changes, st: TurnState) -> None:
     actions = [a for _, acts in changes for a in acts]
     st.changes = len([a for a in actions if a.kind != "term_read"])
-    results = await files_loop.apply(turn, host, actions)
+    turn.files_one_cancel_line = True  # F93: a cancel is said once, below, not as a notice per card
+    results = await files_loop.apply(turn, host, actions, stop_on_cancel=True)
     files_loop.granted_toast(turn, results)
     _log_did(turn, changes, results, st)
     if turn.cancel.is_set():
@@ -623,9 +697,10 @@ async def _apply(turn, host, changes, st: TurnState) -> None:
         return
     if getattr(turn, "files_cancelled", False):
         st.ended = "confirm"
-        await _say(turn, host, "Okay, I left everything as it was.")
+        await _say(turn, host, cancel_line(getattr(turn, "files_cancel_answer", "cancel"), ran=False))
         return
     i = 0
+    declined = ""
     for o, acts in changes:
         rs = results[i:i + len(acts)]
         i += len(acts)
@@ -640,10 +715,21 @@ async def _apply(turn, host, changes, st: TurnState) -> None:
             if bad is not None and bad.status not in ("cancelled", "declined"):
                 st.said.append(bad.detail.get("message") or "One of those didn't work.")
             elif bad is not None:
-                st.said.append("Okay, I didn't do that.")
+                declined = declined or str(bad.detail.get("answer") or "cancel")  # F93: said once, below
     asked = any(s.get("cmd") in ("plan", "kind_card") or (s.get("gate") or {}).get("verdict") == "ask"
                 for s in turn.tr.rec.get("steps", []))
+    if declined:
+        st.ended = "confirm"
+        await _end(turn, host, st, cancel_line(declined, ran=any(r.ok for r in results)), how="confirm")
+        return
     await _end(turn, host, st, "", how="confirm" if asked else "done")
+
+
+def cancel_line(answer: str, ran: bool) -> str:
+    """F93: one line for a card the user said no to (or didn't answer), whatever number of cards were in play."""
+    if answer == "cancel" or answer == "deny":
+        return "Cancelled. Nothing else changed." if ran else "Cancelled. Nothing changed."
+    return "No answer, so nothing else changed." if ran else "No answer, so nothing changed."
 
 
 def _data(o: Outcome, rc: RunCtx) -> list[str]:
@@ -666,6 +752,8 @@ def _data(o: Outcome, rc: RunCtx) -> list[str]:
         if "entries" in out:
             folder = s.args.get("folder", "")
             lines.append(f"{s.op} {fmt_home(folder, rc.home) if folder else ''}: {out.get('total', 0)} items")
+            if out.get("total_line"):
+                lines.append(out["total_line"])  # step 12: ls -l's first line, as the real command prints it
             for r in out["entries"][:DATA_ROWS]:
                 # Each row's full path (from ~), so the next round names it exactly instead of guessing (T11).
                 full = r.get("path") or (os.path.join(folder, r["name"]) if folder else r["name"])
@@ -701,7 +789,7 @@ def _found_files(rnd: Round, st: TurnState) -> list[str] | None:
 
 
 async def _open_found(turn, host, st: TurnState, paths: list[str]):
-    st.said = []  # the find was the way there: what's said is what was opened
+    st.said, st.read_said = [], []  # the find was the way there: what's said is what was opened
     if len(paths) == 1:
         await _open_one(turn, host, st, paths[0], "open")
         return None
@@ -774,6 +862,9 @@ async def _picker_for(turn, host, st: TurnState, paths: list[str], verb: str):
     if answer.startswith("pick:"):
         i = int(answer.split(":")[1])
         if i < len(shown):
+            task = getattr(turn, "task", None)
+            if task is not None:  # step 10c: "the other one" next time means these (memory only, never saved)
+                task.files_offered = [r["path"] for j, r in enumerate(shown) if j != i]
             await _open_one(turn, host, st, shown[i]["path"], verb)
             st.ended = st.ended or "confirm"
             return None

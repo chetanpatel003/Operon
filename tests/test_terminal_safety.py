@@ -69,7 +69,7 @@ def test_stop_between_two_commands(home, monkeypatch, said):
 def test_stop_before_anything_changed(home, monkeypatch, said):
     real = files_loop.apply
 
-    async def stop_first(turn, host, actions):
+    async def stop_first(turn, host, actions, **_kw):
         turn.cancel.set()  # Stop came just before the first change
         return await real(turn, host, actions)
     monkeypatch.setattr(files_loop, "apply", stop_first)

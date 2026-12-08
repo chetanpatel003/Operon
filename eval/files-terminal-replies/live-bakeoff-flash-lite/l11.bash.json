@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\nfind ~/Downloads -iname '*.pdf'\n```",
+  "ask(\"Which two PDFs would you like to merge?\", [\"Invoice 4417.pdf and invoice-march.pdf\", \"Invoice 4417.pdf and manual.pdf\", \"invoice-march.pdf and manual.pdf\"])"
+ ]
+}
