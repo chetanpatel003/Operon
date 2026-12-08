@@ -320,11 +320,10 @@ def test_the_picker_s_other_rows_go_to_the_next_request_as_the_other_one(home, m
     t = turn_for("open my warranty", home)
     Cards(monkeypatch, answers=["pick:0"])
     go(t)
-    session.STATE.tasks.end(t.task, "done")
-    assert len(session.STATE.tasks.files_offered_last) == 1
+    assert len(t.task.files_offered) == 1  # F105: the picker's other rows belong to the task
     calls = script_model(monkeypatch, ["done"])
     t2 = turn_for("open the other one", home)
-    t2.files_earlier = list(session.STATE.tasks.files_last)
-    t2.files_offered = list(session.STATE.tasks.files_offered_last)
+    t2.files_earlier = list(t.task.files)
+    t2.files_offered = list(t.task.files_offered)
     go(t2)
     assert "also offered" in calls[0]["user"] and "warranty-" in calls[0]["user"].split("also offered")[1]

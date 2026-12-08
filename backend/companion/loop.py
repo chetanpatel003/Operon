@@ -76,6 +76,9 @@ class Turn:
     files_automation: str = ""       # F97: the automation the last request was about
     files_earlier: list = field(default_factory=list)  # T11: what the last Files request opened or changed ("it")
     files_offered: list = field(default_factory=list)  # step 10c: the other rows of its picker ("the other one")
+    resolved: Any = None             # F105: the task resolver's Decision (resolve.py)
+    task_new: bool = False           # F105: this turn started its task (a Stop or an error cancels only a new one)
+    said_lines: list = field(default_factory=list)  # every line shown this turn (the task's turn record)
     files_script: str = ""           # phase 7.2: the model's script as written (the plan card's "Show script")
     files_dialect: str = ""          # phase 7.2: bash or powershell; empty: the platform's
     grants_off: bool = False         # phase 7.2 (h): this request affects more files than a grant covers
@@ -943,8 +946,13 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
     st.history = st.history[-HISTORY_TURNS * 2:]
     st.last_turn_at = time.time()
     rec = turn.task
-    if rec is not None and rec.state == "active" and not (st.guide is not None and st.guide.rec is rec):
-        st.tasks.end(rec, "done", "answered")  # a Query or Look answer (or a guide turn that only answered) is done
+    if rec is not None and rec.state == "active":
+        # F105: a task lasts many turns; this one's words and answer belong to it (memory only).
+        rec.add_turn(tinfo.get("ask", "") if not turn.continue_guide else "(I did that step — continue)",
+                     assistant_text, profile.name)
+        rec.ended_on = "answer"
+        if turn.one_action and not (st.guide is not None and st.guide.rec is rec):
+            st.tasks.end(rec, "done", "answered")  # F16: look, act once, done
     if turn.tool not in ("skill", "local"):
         brain.note_ok(turn.tool, turn.model)
     host.log(f"turn {turn.turn_id} via {turn.tool}:{turn.model} timings(ms)={_json(turn.timings)} lines={len(turn.spoken)}")

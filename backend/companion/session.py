@@ -664,7 +664,11 @@ async def handle(inp: TurnInput):
     tinfo: dict = {"outcome": "", "error": "", "called": False, "prompt_chars": 0, "output_chars": 0,
                    "dropped": 0, "saw": False}
 
+    said_lines: list[str] = []
+
     def emit(ev: dict) -> None:
+        if ev.get("type") == "line" and ev.get("text"):
+            said_lines.append(str(ev["text"]))
         loop.call_soon_threadsafe(q.put_nowait, ev)
 
     def on_voice(kind: str, line_id: str) -> None:
@@ -675,7 +679,8 @@ async def handle(inp: TurnInput):
                            mark_time=mark_time, timings=timings, tr=tr, tinfo=tinfo, meter={}, cancel=cancel,
                            snap_rec=snapshot.Recorder() if snapshot.enabled() else None, reply_parts=[],
                            text=inp.text, continue_guide=inp.continue_guide, clicked=inp.clicked,
-                           present=inp.mode == "present", do_it=inp.do_it, skill_auto=bool(inp.auto))
+                           present=inp.mode == "present", do_it=inp.do_it, skill_auto=bool(inp.auto),
+                           said_lines=said_lines)
 
     async def produce() -> None:
         try:
@@ -731,6 +736,8 @@ def _settle_task(turn: "agent_loop.Turn", outcome: str) -> None:
         return
     if STATE.guide is not None and STATE.guide.rec is rec:
         return
+    if not turn.task_new:
+        return  # F105: a Stop or an error in a later turn of a task leaves the task itself alone
     STATE.tasks.end(rec, "cancelled", "stopped" if outcome == "cancelled" else outcome)
 
 
@@ -750,6 +757,10 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     if heard is None:
         return
     user_text, skill_start = heard
+    # F105/F106: which task this turn belongs to, decided in code before anything is routed.
+    user_text = await _resolve(turn, inp, user_text, skill_start)
+    if user_text is None:
+        return  # "new task" alone: the next request starts it
     shortcut = await _shortcuts(turn, inp, user_text, skill_start)
     if shortcut is None:
         return  # a shortcut answered
@@ -797,8 +808,8 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
                           pending_new_task=pending_task, pending_guide=pending_guide,
                           has_history=bool(STATE.history),
                           since_look_s=time.time() - STATE.last_look_at,
-                          recent_tasks=tuple(STATE.tasks.recent), files_recent=STATE.tasks.files_recent,
-                          files_automation=bool(STATE.tasks.automation_now))
+                          recent_tasks=tuple(STATE.tasks.recent), files_recent=_files_memory(turn),
+                          files_automation=bool(getattr(_resolved_task(turn), "automation", "")))
     route = router.route(req)
     if route.rule == "words:this_file":
         # Phase 8: "open this file": Finder's or Explorer's selection when it is in front (read only),
@@ -820,12 +831,20 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     if route.ends_guide:
         _end_guide(turn, "new_task")  # "yes": the new request replaces the walkthrough
     turn.task = _bind_task(turn, inp, route, sg)
+    if turn.task is not None:
+        # F106: the overlay's task chip: this task's title, and "New task" when one starts.
+        turn.emit({"type": "task", "title": turn.task.title, "new": turn.task_new,
+                   "back": bool(turn.resolved is not None and turn.resolved.action == "back")})
     turn.one_action = route.rule == "words:action_on_screen"  # F16: look, act once, done
     turn.routed_guide = route.rule == "words:wants_send"
     if route.profile == "files":
         await _files_prep(turn, route.text, route.rule)
     if turn.task is not None:
         scope_mod.begin(turn.task)  # phase 4: what the user's words allow, once per task
+        if not turn.task_new and route.text and route.profile != "files" and turn.task.scope.set_at:
+            more = scope_mod.from_rules(route.text)  # F105: a later turn's own words widen it (obvious phrasings)
+            if more:
+                turn.task.add_user_rules(more)
         if not turn.task.app and turn.task.lead in ("look", "query") and turn.prep is not None:
             # F38: a question's task is in the front app (a walkthrough's is the guided app: loop.Output).
             front = turn.prep.window or {}
@@ -849,6 +868,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         return
     if route.profile == "files":
         await agent_loop.run_loop(profiles.FILES, turn, HOST)  # phase 7: no screen; folder card, reads, changes
+        _keep_files_turn(turn)
         return
     if sg is None and not await _screen_model_ok(turn, route.profile == "guide"):
         return  # only a local model is connected: it never gets the screen, and nothing was captured
@@ -861,10 +881,13 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
 async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> None:
     """Phase 7: the folder the words name (or Finder's front window), and what they allow there."""
     turn.files_folder = await _files_folder(text)
-    if STATE.tasks.files_recent:  # a follow-up a moment after a Files request: its files are "it" (T11)
-        turn.files_earlier = list(STATE.tasks.files_last)
-        turn.files_automation = STATE.tasks.auto_last
-        turn.files_offered = list(STATE.tasks.files_offered_last)
+    rec = turn.task
+    if rec is not None and not turn.task_new and rec.files_memory:
+        # F101/F105: "it" is what this task opened or changed, by task membership (no time window); a new task
+        # starts with none of an older task's files.
+        turn.files_automation = rec.automation
+        turn.files_earlier = [] if rec.automation else list(rec.files)[-5:]
+        turn.files_offered = list(rec.files_offered)[:5]
     if turn.files_selection and not turn.files_folder:
         turn.files_folder = os.path.dirname(turn.files_selection[0])
     if not turn.files_rules and not turn.files_selection:
@@ -876,10 +899,13 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
         from . import terminal
 
         turn.files_rules = await asyncio.to_thread(files_rules.answer, text, terminal.home(), win)
-    if turn.task is not None and not turn.task.scope.set_at:
+    if turn.task is not None:
         base = scope_mod.files_rules(text, turn.files_folder) + scope_mod.settings_rules(text)
-        turn.task.set_scope(tasks.Scope(base + scope_mod.terminal_rules(text, turn.files_folder, base),
-                                        set_at=time.time()))
+        rules = base + scope_mod.terminal_rules(text, turn.files_folder, base)
+        if not turn.task.scope.set_at:
+            turn.task.set_scope(tasks.Scope(rules, set_at=time.time()))
+        elif not turn.task_new:
+            turn.task.add_user_rules(rules)  # F105: this turn's own words, in a task that goes on
 
 
 async def _files_now(turn: "agent_loop.Turn") -> None:
@@ -889,10 +915,26 @@ async def _files_now(turn: "agent_loop.Turn") -> None:
     if turn.files_now is None or turn.cancel.is_set():
         return
     if turn.task is not None:
-        turn.task.lead = "files"
+        turn.task.lead = "files"  # F105: the hand-off keeps its Files memory on this task
+        if "files" not in turn.task.profiles:
+            turn.task.profiles.append("files")
     await _files_prep(turn, turn.user_text)
     turn.see, turn.shot = False, None
     await agent_loop.run_loop(profiles.FILES, turn, HOST)
+    _keep_files_turn(turn)
+
+
+def _keep_files_turn(turn: "agent_loop.Turn") -> None:
+    """F105: a Files turn's record on its task (its words and the lines code said), like loop.py's for the others."""
+    rec = turn.task
+    if rec is None or rec.state != "active":
+        return
+    lines = list(turn.said_lines)
+    term = turn.tr.rec.get("terminal") or {}
+    rec.ended_on = str(term.get("ended") or "")
+    rec.add_turn(turn.user_text or "", " ".join(lines)[:600], "files")
+    if lines:
+        rec.outcomes = [*rec.outcomes, lines[-1][:300]][-5:]
 
 
 def _end_guide(turn: "agent_loop.Turn", why: str) -> None:
@@ -956,12 +998,65 @@ def _bind_task(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.Task
             g.rec.add(tasks.Entry("note", route.text, "user", "guide"))
         store.touch(g.rec)
         return g.rec
-    a = store.active
-    if a is not None and a.lead in ("query", "look") and a.goal == route.text:
-        a.lead = route.profile  # the same question again (asked to look first): the same task
-        store.touch(a)
-        return a
+    # F105: the resolver's decision (resolve.py): the active task goes on, a recent one comes back, or a new one.
+    d = turn.resolved
+    t = None if route.ends_guide or d is None else store.find(d.task_id) if d.action in ("continue", "back") else None
+    if t is not None and t.state in ("active", "paused"):
+        if d.action == "back":
+            store.resume(t)
+        store.touch(t)
+        if route.profile == "guide":
+            t.lead = "guide"  # a walkthrough now leads it (only the lead edits the steps)
+        elif route.profile not in t.profiles:
+            t.profiles.append(route.profile)
+        return t
+    turn.task_new = True
     return store.start(route.text, route.profile)
+
+
+def _resolved_task(turn: "agent_loop.Turn") -> tasks.TaskRecord | None:
+    d = turn.resolved
+    if d is None or d.action not in ("continue", "back"):
+        return None
+    return STATE.tasks.find(d.task_id)
+
+
+def _files_memory(turn: "agent_loop.Turn") -> bool:
+    """For routing: the task this turn goes on with has Files memory (F101: membership, not a time window)."""
+    t = _resolved_task(turn)
+    return t is not None and t.files_memory
+
+
+NEW_TASK_LINE = "Okay, a new task."
+
+
+async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_start: dict | None) -> str | None:
+    """The task resolver (resolve.py), traced. Returns the request's words ("new task" taken off), or None when
+    "new task" was all that was said (the active task is set aside; the next request starts the new one)."""
+    from . import resolve
+
+    if turn.present:
+        d = resolve.Decision("none", "present")
+    elif skill_start is not None:
+        d = resolve.Decision("new", "skill")
+    else:
+        click = bool(inp.continue_guide or inp.clicked or inp.do_it)
+        d = await resolve.resolve(text, STATE.tasks, click=click, guide=STATE.guide is not None)
+    turn.resolved = d
+    turn.tr.rec["resolver"] = d.trace()
+    if not d.forced:
+        return text
+    if d.text:
+        return d.text
+    if STATE.guide is not None:
+        _end_guide(turn, "new_task")
+    if STATE.tasks.active is not None:
+        STATE.tasks.park(STATE.tasks.active)
+    turn.tr.set_path("new_task")
+    turn.tr.router(stage=1, profile="none", capture=False, rule="words:new_task")
+    turn.emit({"type": "task", "title": "", "new": True})
+    await _say_once(turn, "new_task", NEW_TASK_LINE, 10)
+    return None
 
 
 def _router_request(inp: TurnInput, text: str, skill_start: dict | None, **kw) -> router.Request:

@@ -29,7 +29,7 @@ KINDS = ("finding", "file", "step", "approval", "note")
 SOURCES = ("user", "model", "screen", "web", "file")
 _TRUST_RANK = {"user": 0, "model": 1, "screen": 2, "web": 2, "file": 2}
 STEP_STATUSES = ("pending", "active", "done", "skipped")
-STATES = ("active", "done", "cancelled", "expired")
+STATES = ("active", "paused", "done", "cancelled", "expired")  # paused: set aside by a new task, resumable (F105)
 
 
 def least_trusted(*sources: str) -> str:
@@ -182,6 +182,16 @@ class TaskRecord:
         self.active_at = now
         self.state = "active"
         self.end_reason = ""
+        # F105: what the task has been through, whatever profile led each turn. Memory only: never in the task
+        # file or the trace (the trace keeps counts).
+        self.title = title_of(goal)           # code-made from the goal: the overlay's chip, other tasks' titles
+        self.turns: list[dict] = []           # {"user", "assistant", "profile"}: this task's turns
+        self.lists: list[dict] = []           # {"label", "paths", "total"}: lists this task put in front of the user
+        self.files_offered: list[str] = []    # the picker's other rows ("the other one")
+        self.automation = ""                  # F97: the automation it is about ("*": several)
+        self.profiles: list[str] = [lead] if lead else []
+        self.ended_on = ""                    # how its last turn ended: card, picker, listing, answer, changes
+        self.outcomes: list[str] = []         # the closing lines code said (F78), newest last
 
     # -- read-only views ---------------------------------------------------
     @property
@@ -217,6 +227,15 @@ class TaskRecord:
             raise TypeError("the scope widens only with the user's approval")
         self.approve(approval)
         self._scope = Scope((*self._scope.rules, rule), self._scope.set_at or time.time())
+
+    def add_user_rules(self, rules) -> int:
+        """F105: a later turn of the task widens its scope with what the user's own words in it allow (as a job's
+        typed follow-up does, F44). Only session.py calls this, with the user's words: nothing read from a
+        screen, page or file ever gets here. Returns how many rules were new."""
+        new = tuple(r for r in rules if r not in self._scope.rules)
+        if new:
+            self._scope = Scope((*self._scope.rules, *new), self._scope.set_at or time.time())
+        return len(new)
 
     @property
     def current(self) -> int:
@@ -266,10 +285,37 @@ class TaskRecord:
         self._lead_only(by)
         self._steps[n - 1] = Step(self._steps[n - 1].text, status)
 
+    # -- F105: memory that belongs to the task --------------------------------
+    TURNS_MAX = 20
+    LISTS_MAX = 5
+    LIST_ROWS = 50
+
+    def add_turn(self, user: str, assistant: str, profile: str) -> None:
+        self.turns = [*self.turns, {"user": user, "assistant": assistant, "profile": profile}][-self.TURNS_MAX:]
+        if profile and profile not in self.profiles:
+            self.profiles.append(profile)
+
+    def add_list(self, label: str, paths: list[str], total: int | None = None) -> None:
+        """A list really put in front of the user (only the rows shown)."""
+        rows = [p for p in dict.fromkeys(paths) if p][:self.LIST_ROWS]
+        if rows:
+            self.lists = [*self.lists, {"label": label, "paths": rows, "total": total or len(rows)}][-self.LISTS_MAX:]
+
+    def shown(self) -> list[str]:
+        """F101: everything this task showed or touched: its lists, the picker's rows, the files it opened or changed."""
+        return list(dict.fromkeys([*(p for lst in self.lists for p in lst["paths"]), *self.files_offered,
+                                   *self._files]))
+
+    @property
+    def files_memory(self) -> bool:
+        """The task has Files memory ("it" can be a file or an automation)."""
+        return bool(self._files or self.lists or self.files_offered or self.automation or self.lead == "files"
+                    or "files" in self.profiles)
+
     def end(self, state: str, reason: str = "", now: float | None = None) -> None:
         if state not in STATES or state == "active":
             raise ValueError(f"a task ends as done, cancelled or expired, not {state!r}")
-        if self.state != "active":
+        if self.state not in ("active", "paused"):
             return
         if state == "done":
             for s in self._steps:
@@ -285,7 +331,7 @@ class TaskRecord:
                 "entries": [e.to_dict() for e in self._entries], "files": list(self._files),
                 "approvals": [a.to_dict() for a in self._approvals], "scope": self.scope.to_dict(),
                 "created_at": self.created_at, "active_at": self.active_at, "state": self.state,
-                "end_reason": self.end_reason}
+                "end_reason": self.end_reason, "title": self.title}
 
     @classmethod
     def from_dict(cls, d: dict) -> "TaskRecord":
@@ -299,8 +345,21 @@ class TaskRecord:
         t._scope = Scope.from_dict(d.get("scope"))
         t.active_at = float(d.get("active_at") or t.created_at)
         t.state = d.get("state", "active") if d.get("state") in STATES else "active"
+        t.title = str(d.get("title") or t.title)
         t.end_reason = d.get("end_reason", "")
         return t
+
+
+TITLE_MAX = 48
+
+
+def title_of(goal: str) -> str:
+    """A short title from the user's words, by code: the chip's text and how other tasks are shown."""
+    g = " ".join((goal or "").split())
+    if len(g) <= TITLE_MAX:
+        return g
+    cut = g[:TITLE_MAX].rsplit(" ", 1)[0] or g[:TITLE_MAX]
+    return cut.rstrip(" ,.;:") + "…"
 
 
 def step_entry(action: dict, by: str = "guide") -> Entry:
@@ -389,27 +448,28 @@ class Store:
         self.on_change = None  # called after every change (task_file.Saver: the debounced save)
         self._saver = None
         self._undos: list[Undo] = []  # the latest last; in memory only (never in the task file)
-        self.files_at = 0.0           # when the last Files task ended (phase 8: follow-ups route to Files)
-        self.files_last: list[str] = []  # the paths it opened or changed (memory only)
-        self.auto_last = ""            # F97: the automation it was about ("*": several), memory only
-        self.files_offered_last: list[str] = []  # the picker's other rows then ("the other one"; memory only)
-
-    FILES_RECENT_S = 600
+        # F105: tasks a new one set aside, the most recent last. Each can be gone back to while it is under
+        # 15 minutes idle; other tasks reach a prompt as titles only (F106). Memory only.
+        self.others: list[TaskRecord] = []
 
     @property
     def automation_now(self) -> str:
-        """F97, for routing: the automation the last Files request was about. Its task may still be open (it
-        ends when the next request starts, after routing)."""
-        if self.active is not None and self.active.lead == "files":
-            return getattr(self.active, "automation", "")
-        return self.auto_last if self.files_recent else ""
+        """F97, for routing: the automation the active task is about (task membership, not a time window)."""
+        return getattr(self.active, "automation", "") if self.active is not None else ""
 
     @property
     def files_recent(self) -> bool:
-        """The last task was a Files task: active now, or ended in the last 10 minutes."""
-        if self.active is not None:
-            return self.active.lead == "files"
-        return bool(self.files_at) and self.clock() - self.files_at < self.FILES_RECENT_S
+        """The active task has Files memory (F101: task membership, not a 10-minute window)."""
+        return self.active is not None and self.active.files_memory
+
+    def find(self, task_id: str) -> TaskRecord | None:
+        if self.active is not None and self.active.id == task_id:
+            return self.active
+        return next((t for t in self.others if t.id == task_id), None)
+
+    def titles(self, limit: int = 3) -> list[str]:
+        """Other tasks, as titles only, the most recent first (F106)."""
+        return [t.title for t in reversed(self.others) if t.title][:limit]
 
     # -- undo (phase 4) ------------------------------------------------------
     def push_undo(self, u: Undo) -> None:
@@ -447,7 +507,7 @@ class Store:
 
     # -- lifetime ----------------------------------------------------------
     def start(self, goal: str, lead: str, app: str = "") -> TaskRecord:
-        """A new task; whatever was active is cancelled (replaced)."""
+        """A new task; whatever was active is set aside (paused), and can be gone back to (F105)."""
         t = TaskRecord(goal, lead, app=app, now=self.clock())
         self.adopt(t)
         return t
@@ -465,28 +525,54 @@ class Store:
         if self.active is t:
             return t
         if self.active is not None:
-            self.end(self.active, "cancelled", "replaced")
+            self.park(self.active)
+        self.others = [x for x in self.others if x is not t]
         self.active = t
         t.touch(self.clock())
         self._event("started", t)
         self._changed()
         return t
 
+    OTHERS_MAX = 3
+
+    def park(self, t: TaskRecord) -> None:
+        """Set the active task aside (a new one starts): paused, resumable while under 15 minutes idle."""
+        if t.state != "active":
+            if self.active is t:
+                self.active = None
+            return
+        t.state = "paused"
+        if self.active is t:
+            self.active = None
+        self.others = [*[x for x in self.others if x is not t], t]
+        self._event("paused", t)
+        while len(self.others) > self.OTHERS_MAX:
+            self.end(self.others[0], "expired", "set_aside")
+        self._changed()
+
+    def resume(self, t: TaskRecord) -> TaskRecord:
+        """Go back to a task set aside (the resolver's "back")."""
+        if self.active is t:
+            return t
+        if self.active is not None:
+            self.park(self.active)
+        self.others = [x for x in self.others if x is not t]
+        t.state = "active"
+        t.touch(self.clock())
+        self.active = t
+        self._event("resumed", t)
+        self._changed()
+        return t
+
     def end(self, t: TaskRecord, state: str, reason: str = "") -> str | None:
         """End `t` (done, cancelled, expired) and keep its summary. A
         cancelled or expired task's pending questions go with it."""
-        if t.state != "active":
+        if t.state not in ("active", "paused"):
             return None
         t.end(state, reason, now=self.clock())
-        if t.lead == "files":
-            self.files_at = self.clock()  # "open it again" right after (phase 8)
-            self.files_last = list(t.files)[-5:]  # what it opened or changed: the next request's "it" (T11)
-            self.auto_last = getattr(t, "automation", "")
-            if self.auto_last:
-                self.files_last = []  # "it" is the automation, not a file
-            self.files_offered_last = list(getattr(t, "files_offered", None) or [])[:5]  # step 10c
         line = summary(t)
         self.recent = [*self.recent, line][-RECENT_MAX:]
+        self.others = [x for x in self.others if x is not t]
         if self.active is t:
             self.active = None
         if state != "done":
@@ -508,6 +594,9 @@ class Store:
     def tick(self) -> bool:
         """At the start of a turn: the active task expires after 15 minutes
         idle. True when it did."""
+        for o in list(self.others):
+            if self.clock() - o.active_at > IDLE_EXPIRE_S:
+                self.end(o, "expired", "idle")
         t = self.active
         if t is not None and self.clock() - t.active_at > IDLE_EXPIRE_S:
             self.end(t, "expired", "idle")
