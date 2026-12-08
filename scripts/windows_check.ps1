@@ -154,6 +154,11 @@ Say ""
 # -- 5. Rust, if installed -----------------------------------------------------------------------------------------
 if (Get-Command cargo -ErrorAction SilentlyContinue) {
     Write-Host "Running cargo test in src-tauri (the first build takes a while)..."
+    # tauri.conf.json bundles ../voice_models, and tauri-build refuses to start when that folder is missing.
+    # The models are downloaded only by the Mac build script, so a fresh Windows checkout doesn't have them.
+    # The tests don't need the models, so an empty folder is enough.
+    $voiceModels = Join-Path $Repo "voice_models"
+    if (-not (Test-Path $voiceModels)) { New-Item -ItemType Directory -Path $voiceModels | Out-Null }
     Push-Location (Join-Path $Repo "src-tauri")
     & cargo test 2>&1 | Out-File (Join-Path $Work "cargo.log") -Encoding UTF8
     $cargoCode = $LASTEXITCODE
