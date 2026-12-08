@@ -141,6 +141,16 @@ def _entry(p: os.DirEntry | Path) -> dict:
             "mtime": st.st_mtime, "link": stat_mod.S_ISLNK(st.st_mode)}
 
 
+def _is_link(entry) -> bool:
+    """A symlink or a Windows junction (a "name surrogate"); a OneDrive file's reparse point isn't one."""
+    try:
+        if entry.is_symlink():
+            return True
+        return bool(getattr(entry.stat(follow_symlinks=False), "st_reparse_tag", 0) & 0x20000000)
+    except OSError:
+        return True
+
+
 # -- read only ---------------------------------------------------------------------------------
 def list_dir(folder: str, task_id: str, sort: str = "", reverse: bool = False, limit: int | None = None,
              hidden: bool = True, anywhere: bool = False) -> dict:
@@ -154,8 +164,9 @@ def list_dir(folder: str, task_id: str, sort: str = "", reverse: bool = False, l
     except OSError as e:
         raise _os(e, f) from e
     rows, counts = [], {}
+    base = folders.normalise(f)
     for it in items:
-        if folders.never(it.path):
+        if folders.never(it.path, real=None if _is_link(it) else base / it.name):
             continue
         try:
             row = _entry(it)
