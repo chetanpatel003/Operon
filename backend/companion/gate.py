@@ -144,6 +144,9 @@ def _needles(kind: str, args: dict, label: str) -> list[str]:
             if v:
                 out += [v, os.path.basename(v.rstrip("/\\")), _tilde(v)]
         return [x for x in dict.fromkeys(out) if len(x) >= 3]
+    if kind == "term_ask" and args.get("op") == "download":
+        url = str(args.get("url") or "")
+        return [x for x in dict.fromkeys((url, (urlsplit(url).hostname or "").lower())) if len(x) >= 4]
     return [label] if len(label or "") >= 3 else []
 
 
@@ -315,7 +318,7 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
     line = summary(kind, args, label, app)
     src = traced_source(kind, args, label, entries, screen_texts) or (source if source in UNTRUSTED else "")
     note = source_note(kind, args, src)
-    if src == "file" and kind in FILE_SCOPE:
+    if src == "file" and (kind in FILE_SCOPE or args.get("op") == "download"):
         named = _file_named(kind, args, label, entries)
         if named:
             note = f"This came from the file {quoted(named, 60)}, not from you."

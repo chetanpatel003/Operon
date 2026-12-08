@@ -23,6 +23,7 @@ are recorded in the trace with what was used.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import time
@@ -36,7 +37,7 @@ from .parse import parse
 from . import did, filters, switches, words
 from .prompt import system as system_prompt
 from .redact import redact
-from .run import Outcome, RunCtx, Step, expand
+from .run import LONG_OPS, Outcome, RunCtx, Step, expand
 
 MAX_ROUNDS = 4
 TURN_S = 60.0
@@ -420,6 +421,7 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
             st.failed = True
             await _end(turn, host, st, o.error)
             return None
+        await _sizes(turn, o)
         for n in o.notes:
             data.append(n)
         if c.tier == READ and not any(s.change for s in o.steps):
@@ -444,6 +446,16 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
         return None
     blocks.append(files_loop.fence(data))
     return True
+
+
+async def _sizes(turn, o: Outcome) -> None:
+    """P7: the size on the download card, when the server says it. Only an address the user typed themselves is
+    asked about before the card: nothing a model or a file made up is fetched."""
+    from ..platform import apps
+
+    for s in o.steps:
+        if s.op == "download" and s.args.get("url", "") in turn.user_text:
+            s.args["bytes"] = await asyncio.to_thread(apps.head_size, s.args["url"])
 
 
 def _refusal(v, folder) -> str:
@@ -570,6 +582,8 @@ def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
     one = Outcome(o.cmd, [s])
     if s.tier >= ASK_FIRST:
         extra = {"path": a["path"]} if s.op == "trash" else {}  # developer junk: in a folder the user approved
+        if s.op == "download":
+            extra = {"url": a["url"]}  # the gate traces where the address came from (P7)
         return act_mod.Action("term_ask", {"op": s.op, "card": facts.card(one, rc), **extra, "_step": s, "_rc": rc})
     if s.change:
         target = a.get("path") or a.get("out") or ""
@@ -608,8 +622,17 @@ async def _stopped(turn, changes, results, st: TurnState) -> None:
         if oks:
             done = Outcome(o.cmd, [s for s, r in zip(o.steps, rs) if r.ok], [r.detail.get("data") for r in oks], ok=True)
             happened.append(facts.fact(done, st.rc))
-    msg = ("Stopped. Before you stopped: " + " ".join(happened) + " Undo takes it back.") if happened else \
-        "Stopped before I changed anything."
+    cut = [r.detail.get("message") for r in results if r.detail.get("code") == "stopped"]  # F84: the step Stop cut off
+    undo = " Undo takes it back." if any(isinstance(d, dict) and d.get("op") not in (None, "none", "empty_trash")
+                                         for d in (r.detail.get("data") for r in results if r.ok)) else ""
+    if cut:
+        msg = " ".join(cut) + ((" Before that: " + " ".join(happened) + undo) if happened else "")
+    else:
+        msg = ("Stopped. Before you stopped: " + " ".join(happened) + undo) if happened else \
+            "Stopped before I changed anything."
+    if cut:  # kept even when the overlay has moved on to the next request
+        did.add(" ".join(cut), task_id=st.rc.task_id, trace_id=str(turn.tr.rec.get("request_id") or ""),
+                verb="stopped", undo=[])
     turn.tr.step("stopped", {}, "after" if happened else "before")
     turn.emit({"type": "notice", "message": msg})
 
@@ -617,6 +640,7 @@ async def _stopped(turn, changes, results, st: TurnState) -> None:
 async def _apply(turn, host, changes, st: TurnState) -> None:
     actions = [a for _, acts in changes for a in acts]
     st.changes = len([a for a in actions if a.kind != "term_read"])
+    st.rc.of = st.rc.n + sum(1 for a in actions if a.args.get("op") in LONG_OPS)
     results = await files_loop.apply(turn, host, actions)
     files_loop.granted_toast(turn, results)
     _log_did(turn, changes, results, st)

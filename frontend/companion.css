@@ -615,6 +615,9 @@ body.menu-open #bubble .pills { opacity: 0; pointer-events: none; }
 
 /* The trust gate's confirm card (phase 4). */
 #confirmHost { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 60; pointer-events: auto; }
+#progressHost { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 55; pointer-events: auto; }
+.confirm-card .cc-step { margin-top: 6px; font-size: 13px; word-break: break-word; }
+.confirm-card .cc-count { margin-top: 2px; color: rgba(255, 255, 255, 0.6); font-size: 12px; }
 .confirm-card { min-width: 300px; max-width: 460px; padding: 14px 16px 12px; border-radius: 14px;
   background: rgba(24, 24, 28, 0.96); color: #fff; box-shadow: 0 10px 34px rgba(0, 0, 0, 0.35);
   font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }

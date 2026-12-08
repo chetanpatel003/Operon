@@ -22,6 +22,7 @@ import urllib.request
 from pathlib import Path
 
 from . import files as F
+from . import proc
 from .files import FilesError
 
 TIMEOUT_S = 10
@@ -203,7 +204,64 @@ def _pkg_ok(pkg: str) -> str:
     return pkg
 
 
-def install(pkg: str, cask: bool = False, os_name: str | None = None) -> dict:
+def _stage(line: str, tool: str, found: list[str]) -> tuple[str, str]:
+    """(the step to show, the name that just finished installing or "") from one line brew or winget printed."""
+    x = line.strip()
+    if tool == "winget":
+        m = re.match(r"^Found (.+?) \[", x)
+        if m:
+            found.append(m.group(1))
+            return f"Found {m.group(1)}", ""
+        if x.startswith("Downloading"):
+            return "Downloading", ""
+        if x.startswith("Starting package"):
+            return "Running the installer", ""
+        if x.startswith("Successfully installed"):
+            name = found[-1] if found else "it"
+            return f"Installed {name}", name
+        return "", ""
+    m = re.match(r"^\U0001F37A\s+(?:\S*/Cellar/([^/]+)/|(\S+) was successfully)", x)
+    if m:
+        name = m.group(1) or m.group(2)
+        return f"Installed {name}", name
+    m = re.match(r"^==>\s+(?:Installing \S+ dependency: |Pouring )([A-Za-z0-9@._+-]+?)(?:--.*)?$", x)
+    if m:
+        return f"Installing {m.group(1)}", ""
+    if x.startswith("==> Downloading"):
+        return "Downloading", ""
+    return (x[4:][:80], "") if x.startswith("==> ") else ("", "")
+
+
+def _long(argv: list[str], tool: str, doing: str, what: str, cancel, progress) -> subprocess.CompletedProcess:
+    """An install, uninstall or update: each stage goes to the progress card, and Stop interrupts the tool."""
+    done: list[str] = []
+    found: list[str] = []
+    stages: list[str] = []
+
+    def line(x: str) -> None:
+        stage, finished = _stage(x, "winget" if tool == "winget" else "brew", found)
+        if finished:
+            done.append(finished)
+        if stage:
+            stages.append(stage)
+            if progress:
+                progress(stage)
+
+    try:
+        return proc.stream(argv, timeout=INSTALL_TIMEOUT_S, cancel=cancel, on_line=line)
+    except proc.Stopped:
+        msg = f"Stopped {doing} {what}."
+        if doing == "uninstalling":
+            msg += " It may be partly removed: check before you rely on it."
+        else:
+            msg += (f" Already installed: {', '.join(dict.fromkeys(done))}." if done
+                    else " Nothing had finished installing.")
+        if tool == "winget" and "Running the installer" in stages:
+            msg += " Windows' installer had already started and may finish on its own."
+        raise FilesError("stopped", msg) from None
+
+
+def install(pkg: str, cask: bool = False, os_name: str | None = None, cancel=None, progress=None) -> dict:
     pkg = _pkg_ok(pkg)
     if _win(os_name):
         argv = [_winget(), "install", "--exact", "--id", pkg, "--scope", "user", "--silent",
@@ -212,25 +270,25 @@ def install(pkg: str, cask: bool = False, os_name: str | None = None) -> dict:
     else:
         argv = [_brew(), "install", *(["--cask"] if cask else []), pkg]
         tool = "Homebrew"
-    r = _run(argv, INSTALL_TIMEOUT_S)
+    r = _long(argv, tool, "installing", pkg, cancel, progress)
     if r.returncode != 0:
         raise FilesError("failed", f"{tool} couldn't install {pkg}.")
     return {"pkg": pkg, "tool": tool}
 
 
-def uninstall_pkg(pkg: str, cask: bool = False, os_name: str | None = None) -> dict:
+def uninstall_pkg(pkg: str, cask: bool = False, os_name: str | None = None, cancel=None, progress=None) -> dict:
     pkg = _pkg_ok(pkg)
     if _win(os_name):
         argv, tool = [_winget(), "uninstall", "--exact", "--id", pkg, "--silent", "--disable-interactivity"], "winget"
     else:
         argv, tool = [_brew(), "uninstall", *(["--cask"] if cask else []), pkg], "Homebrew"
-    r = _run(argv, INSTALL_TIMEOUT_S)
+    r = _long(argv, tool, "uninstalling", pkg, cancel, progress)
     if r.returncode != 0:
         raise FilesError("failed", f"{tool} couldn't uninstall {pkg}.")
     return {"pkg": pkg, "tool": tool}
 
 
-def upgrade(pkgs: list[str] | None = None, os_name: str | None = None) -> dict:
+def upgrade(pkgs: list[str] | None = None, os_name: str | None = None, cancel=None, progress=None) -> dict:
     pkgs = [_pkg_ok(p) for p in (pkgs or [])]
     if _win(os_name):
         argv = [_winget(), "upgrade", *(["--exact", "--id", *pkgs] if pkgs else ["--all"]), "--scope", "user",
@@ -238,7 +296,7 @@ def upgrade(pkgs: list[str] | None = None, os_name: str | None = None) -> dict:
         tool = "winget"
     else:
         argv, tool = [_brew(), "upgrade", *pkgs], "Homebrew"
-    r = _run(argv, INSTALL_TIMEOUT_S)
+    r = _long(argv, tool, "updating", ", ".join(pkgs) or "your apps", cancel, progress)
     if r.returncode != 0:
         raise FilesError("failed", f"{tool} couldn't finish the updates.")
     return {"tool": tool, "what": ", ".join(pkgs) or "your apps"}
@@ -407,31 +465,69 @@ def _ls_set(uti: str, bundle_id: str) -> bool:
 
 
 # -- download ---------------------------------------------------------------------------------------------------------
-def download(url: str, dest: str, name: str, task_id: str) -> dict:
-    """One file over https into Downloads (an approved-folder check like any change). Nothing is opened or run."""
+def head_size(url: str) -> int:
+    """The size the server says a download is, or 0. Asked only for an address the user typed themselves."""
+    if urllib.parse.urlparse(url).scheme != "https":
+        return 0
+    try:
+        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Oculiz"})
+        with urllib.request.urlopen(req, timeout=3) as r:  # noqa: S310 - https checked
+            return max(0, int(r.headers.get("Content-Length") or 0))
+    except (OSError, ValueError, AttributeError):
+        return 0
+
+
+def download(url: str, dest: str, name: str, task_id: str, cancel=None, progress=None) -> dict:
+    """One file over https into Downloads (an approved-folder check like any change). Nothing is opened or run.
+    It is written beside its name as *.oculizpart and renamed when whole, so Stop or a failure leaves nothing."""
     u = urllib.parse.urlparse(url)
     if u.scheme != "https" or not u.hostname:
         raise FilesError("refused", "I download over https only.")
     safe = re.sub(r"[^\w .()-]", "_", name or os.path.basename(u.path) or "download")[:120] or "download"
     out = F.free_name(Path(F._guard(dest, task_id)) / safe)
     F._guard(out, task_id)
+    part = F.free_name(out.with_name(out.name + ".oculizpart"))
     req = urllib.request.Request(url, headers={"User-Agent": "Oculiz"})
     total = 0
-    t0 = time.monotonic()
+    t0 = told = time.monotonic()
     try:
-        with urllib.request.urlopen(req, timeout=30) as r, open(out, "xb") as fh:  # noqa: S310 - https checked
-            while True:
-                chunk = r.read(1 << 20)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > DOWNLOAD_MAX or time.monotonic() - t0 > 1800:
-                    raise FilesError("refused", "That download is too big or too slow, so I stopped it.")
-                fh.write(chunk)
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 - https checked
+            final = getattr(r, "geturl", lambda: url)()
+            if urllib.parse.urlparse(final).scheme != "https":
+                raise FilesError("refused", "That address sends the file without https, so I left it.")
+            try:
+                want = int((getattr(r, "headers", None) or {}).get("Content-Length") or 0)
+            except ValueError:
+                want = 0
+            read = getattr(r, "read1", None) or r.read
+            with open(part, "xb") as fh:
+                while True:
+                    if cancel is not None and cancel.is_set():
+                        raise FilesError("stopped", "Stopped the download; nothing was saved.")
+                    chunk = read(1 << 16)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > DOWNLOAD_MAX or time.monotonic() - t0 > 1800:
+                        raise FilesError("refused", "That download is too big or too slow, so I stopped it.")
+                    fh.write(chunk)
+                    if progress and (total == len(chunk) or time.monotonic() - told > 0.5):
+                        told = time.monotonic()
+                        progress(_so_far(total, want))
+        if want and total < want:
+            raise FilesError("failed", "The download stopped part way, so I removed it.")
+        out = F.free_name(out)
+        os.replace(part, out)
     except FilesError:
-        out.unlink(missing_ok=True)
+        part.unlink(missing_ok=True)
         raise
     except OSError as e:
-        out.unlink(missing_ok=True)
+        part.unlink(missing_ok=True)
         raise FilesError("failed", "The download didn't work.") from e
     return {"op": "create", "to": str(out), "after": F.sig(out), "made": [], "bytes": total, "name": out.name}
+
+
+def _so_far(done: int, want: int) -> str:
+    from ..terminal import fmt
+
+    return f"{fmt.size(done)} of {fmt.size(want)}" if want else f"{fmt.size(done)} so far"

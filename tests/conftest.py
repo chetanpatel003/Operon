@@ -118,6 +118,14 @@ def _temporary_home(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
 
 
+@pytest.fixture(autouse=True)
+def computer(monkeypatch):
+    """Phase 9: the programs behind platform/proc.py are a fake computer in every test (tests/p9_fakes.py)."""
+    from p9_fakes import Computer
+
+    return Computer().install(monkeypatch)
+
+
 OPENED: list[list[str]] = []  # what a test would have opened (never really opened)
 
 

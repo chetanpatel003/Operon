@@ -41,6 +41,10 @@ NEVER_START = frozenset({
     "open", "xdg-open", "gio", "osascript", "say", "afplay", "security", "brew", "winget", "mas",
     "killall", "pkill", "kill", "taskkill", "launchctl", "lsregister", "defaults", "explorer",
     "rundll32", "mshta", "start", "reg", "msiexec", "choco", "scoop",
+    # Phase 9: power, devices, backups, printing, the network and the screen
+    "shutdown", "reboot", "halt", "caffeinate", "pmset", "diskutil", "tmutil", "fdesetup", "socketfilterfw",
+    "softwareupdate", "system_profiler", "networksetup", "networkquality", "ping", "lsof", "lp", "lpstat",
+    "screencapture", "powercfg", "manage-bde", "mpcmdrun", "fhmanagew",
 })
 _SHELL_START = ("start-process", "invoke-item", "start ", "ii ")  # cmd /c start, powershell Start-Process
 

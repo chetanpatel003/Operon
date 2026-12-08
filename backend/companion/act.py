@@ -637,13 +637,18 @@ async def _terminal(turn, action: Action, tier: str) -> Result:
     from .terminal import run as run_mod
 
     step, rc = action.args["_step"], action.args["_rc"]
+    card = _progress(turn, step, rc) if step.op in run_mod.LONG_OPS else ""
     try:
         out = await asyncio.to_thread(run_mod.do, step, rc)
     except files_mod.FilesError as e:
-        s = turn.tr.step(action.kind, {}, f"{'refused' if e.code == 'refused' else 'failed'}:{e.code}", tier=tier)
+        status = {"refused": "refused", "stopped": "cancelled"}.get(e.code, "failed")
+        s = turn.tr.step(action.kind, {}, f"{status}:{e.code}", tier=tier)
         s["files"] = {"op": step.op, "count": 0}
-        return Result("refused" if e.code == "refused" else "failed",
-                      {"code": e.code, "message": e.message, "folder": e.folder})
+        return Result(status, {"code": e.code, "message": e.message, "folder": e.folder})
+    finally:
+        if card:
+            rc.progress = rc.cancel = None
+            turn.emit({"type": "progress_end", "id": card})
     s = turn.tr.step(action.kind, {}, "ok", tier=tier)
     s["files"] = {"op": step.op, "count": (out or {}).get("total", 1) if isinstance(out, dict) else 1}
     if isinstance(out, dict) and out.get("op") not in (None, "none", "empty_trash") and step.change:
@@ -653,6 +658,22 @@ async def _terminal(turn, action: Action, tier: str) -> Result:
             turn.files_journal = journal
         journal.append(out)
     return Result("ok", {"data": out})
+
+
+def _progress(turn, step, rc) -> str:
+    """F84: the progress card for a long step: what is running, which step, and Stop. Returns its id."""
+    from .terminal import facts
+
+    pid = uuid.uuid4().hex[:8]
+    rc.n += 1
+    title, n, of = facts.progress_title(step), rc.n, max(rc.of, rc.n)
+
+    def progress(text: str) -> None:
+        turn.emit({"type": "progress", "id": pid, "title": title, "step": str(text)[:120], "n": n, "of": of})
+
+    rc.progress, rc.cancel = progress, turn.cancel
+    progress("Starting…")
+    return pid
 
 
 async def _setting(turn, action: Action, tier: str) -> Result:

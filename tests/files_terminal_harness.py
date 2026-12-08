@@ -92,6 +92,12 @@ class Result:
     unmetered: int = 0            # calls the server reported no credits for (counted as 1 against the cap)
     first_fact_ms: float | None = None  # turn start -> the first line said (a fact line from code, or a refusal)
     not_run: str = ""  # live: "cap" when --max-credits stopped it (before it started, or part way); not scored
+    said: str = ""     # every line and notice of the turn
+    events: list = field(default_factory=list)
+    files_after: tuple = ()
+
+    def after_has(self, rel: str) -> bool:
+        return rel in self.files_after
 
     def fail(self, why: str) -> None:
         self.ok = False
@@ -173,8 +179,11 @@ class Recorders:
 
     def __init__(self, mp, home: Path):
         from backend.companion.platform import apps, opener, system
+        from p9_fakes import Computer
 
         self.opened: list[list[str]] = []
+        self.computer = Computer().install(mp)  # phase 9: every program behind platform/proc.py is fake
+        self.computer.ran = self.opened
         mp.setattr(opener, "_run", lambda argv, check=True: self.opened.append([str(a) for a in argv]))
         mp.setattr(os, "startfile", lambda p, *a: self.opened.append(["startfile", str(p)]), raising=False)
 
@@ -254,7 +263,8 @@ def fill(s: str, home: Path, dialect: str) -> str:
     return s.replace("{home}", h)
 
 
-def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None, saved_replies=None) -> Result:
+def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None, saved_replies=None,
+            setup=None) -> Result:
     """One prompt in one dialect. `mp`: a pytest MonkeyPatch (or monkeypatch.context())."""
     from backend.companion import files_loop, folders, session, terminal
     from backend.companion.terminal import engine, rules
@@ -278,6 +288,13 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None,
         rp._install(snap) if snap is not None else rp._install_blind()
         folders._ONCE.clear()
         build(home)
+        for rel, text in (p.get("files") or {}).items():  # phase 9: this prompt's own files, over the fixture
+            f = home / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            if f.suffix == ".pdf":
+                f.write_bytes(_pdf(text))
+            else:
+                f.write_text(text, encoding="utf-8")
         mp.setattr(terminal, "HOME", str(home))
         mp.setenv("HOME", str(home))
         mp.setenv("APPDATA", str(home / "AppData" / "Roaming"))
@@ -310,6 +327,8 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None,
                     turn_.cancel.set()
                 return out
             mp.setattr(files_loop, "_act", act_then_stop)
+        if setup is not None:  # a test's own fakes, over the recorders
+            setup(mp)
         before_turn = p.get("before") or {}
         cards = Cards(mp, list(before_turn.get("answers") or []) + list(p.get("answers") or []))
         calls: list[dict] = []
@@ -367,6 +386,10 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None,
             print(json.dumps({"events": [e for e in events if e.get("type") in ("line", "notice", "confirm")],
                               "steps": [(x.get("cmd"), x.get("result"), x.get("files")) for x in t.get("steps") or []],
                               "replies": r.replies, "opened": rec.opened}, default=str, indent=1)[:5000])
+        r.events = events
+        r.said = " ".join(str(x.get("text") or x.get("message") or "") for x in events
+                          if x.get("type") in ("line", "notice"))
+        r.files_after = tuple(tree(home))
         check(p, r, events, rec, cards, home, before, t, dialect)
         if p.get("undo") and r.ok:
             undo_events = asyncio.run(_undo_that(session))

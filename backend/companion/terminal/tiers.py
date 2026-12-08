@@ -87,6 +87,19 @@ NEVER_CMDS = {
     "add-type": "Oculiz never runs text as a command.", "start-job": "Oculiz never runs text as a command.",
 }
 NEVER_CMDS = {k: v for k, v in NEVER_CMDS.items() if v}
+# P7: DNS, proxies and VPNs.
+NETWORK = "That changes this computer's networking and needs an administrator, so Oculiz doesn't do it."
+NEVER_CMDS.update({k: NETWORK for k in (
+    "dscacheutil", "resolvectl", "rasdial", "clear-dnsclientcache", "set-dnsclientserveraddress",
+    "add-vpnconnection", "set-vpnconnection", "remove-vpnconnection", "disable-netadapter", "enable-netadapter",
+    "restart-netadapter", "new-netipaddress", "set-netipinterface", "set-netconnectionprofile")})
+
+
+def b_ipconfig(ws, ctx) -> Command:
+    if any(w.text.lower().lstrip("-/") in ("flushdns", "release", "release6", "renew", "renew6", "registerdns",
+                                           "set", "setclassid", "setclassid6") for w in ws[1:]):
+        raise Never(NETWORK)
+    raise Unsupported("ipconfig isn't supported")
 
 DOWNLOADERS = {"curl", "wget", "invoke-webrequest", "iwr", "invoke-restmethod", "irm", "fetch", "aria2c"}
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "pwsh", "powershell", "cmd", "iex",
@@ -593,7 +606,7 @@ BASH_TABLE = {
     "sw_vers": b_sysinfo, "uname": b_sysinfo, "system_profiler": b_sysinfo, "pmset": b_pmset, "defaults": b_defaults,
     "ps": b_ps, "top": b_top, "memory_pressure": b_mem, "vm_stat": b_mem, "df": b_df,
     "kill": b_kill, "killall": b_kill, "pkill": b_kill, "brew": b_brew, "curl": b_curl, "wget": b_wget,
-    "sed": b_sed, "echo": b_echo, "printf": b_echo, "tee": b_tee, "oculiz": b_oculiz,
+    "sed": b_sed, "echo": b_echo, "printf": b_echo, "tee": b_tee, "oculiz": b_oculiz, "ipconfig": b_ipconfig,
     **{k: b_dev for k in DEV_CMDS}, **{k: b_shell_runner for k in SHELL_RUNNERS},
 }
 # The 7.2 commands, parsed by files_translate exactly as before.
@@ -931,6 +944,7 @@ PS_TABLE = {
     "set-content": p_set_content, "sc": p_set_content, "add-content": p_set_content, "ac": p_set_content,
     "out-file": p_set_content, "clear-recyclebin": p_clear_recycle, "get-startapps": p_get_startapps,
     "write-output": p_write_output, "echo": p_write_output, "write-host": p_write_output, "oculiz": b_oculiz,
+    "ipconfig": b_ipconfig,
     **{k: b_dev for k in DEV_CMDS if k not in ("start",)}, **{k: b_shell_runner for k in SHELL_RUNNERS},
 }
 PS_72 = {"get-childitem", "gci", "dir", "ls", "new-item", "ni", "mkdir", "md", "move-item", "mv", "move", "mi",
@@ -944,6 +958,8 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
         raise Unsupported("oculiz needs a command")
     sub = ws[1].text.lower()
     rest = ws[2:]
+    if sub in ("network", "dns", "vpn", "proxy"):
+        raise Never(NETWORK)
     if sub == "setting" or sub in ("empty-trash", "empty_trash"):
         ops = T._setting(ws)
         kind, a = ops[0]

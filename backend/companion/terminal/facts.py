@@ -203,6 +203,20 @@ def fact(o: Outcome, rc: RunCtx) -> str:
     return _fill(tpl, fields) or GENERIC
 
 
+def progress_title(step) -> str:
+    """The progress card's heading for a long step (F84), from code only."""
+    a = step.args
+    if step.op == "download":
+        return f"Downloading {a.get('name') or 'a file'}"
+    if step.op == "install":
+        return f"Installing {a.get('pkg', '')}"
+    if step.op == "uninstall_pkg":
+        return f"Uninstalling {a.get('pkg', '')}"
+    if step.op == "upgrade":
+        return "Updating " + (", ".join(a.get("pkgs") or []) or "your apps")
+    return "Scanning your computer"
+
+
 def card(o: Outcome, rc: RunCtx) -> str:
     """The confirm card's line for an ask-first command (or a plan line for a change), from code only."""
     c, v = o.cmd, verb(o.cmd.verb)
@@ -217,6 +231,8 @@ def card(o: Outcome, rc: RunCtx) -> str:
         f.setdefault("name", fmt.name(paths[0]))
     if c.verb in ("open_risky",):
         f["name"] = fmt.name(s0.get("path", ""))
+    if c.verb == "download":
+        f["size"] = f" ({fmt.size(s0['bytes'])})" if s0.get("bytes") else ""
     if "dst" in s0:
         f["where"] = fmt.where(s0["dst"], rc.home)
     elif paths and "where" not in f:

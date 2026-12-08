@@ -22,6 +22,7 @@ from ..platform.files import FilesError
 from .command import ASK_FIRST, CHANGE, READ, Command
 
 MAX_CHANGES = 50
+LONG_OPS = ("install", "uninstall_pkg", "upgrade", "download", "virus_scan")  # progress card and Stop (F84)
 NOT_YET = "I can't do that one yet."
 
 
@@ -34,6 +35,11 @@ class RunCtx:
     max_changes: int = MAX_CHANGES
     gone: set = field(default_factory=set)   # paths moved or trashed earlier in this round
     made: set = field(default_factory=set)   # folders made earlier in this round
+    said: str = ""                    # the user's own words
+    cancel: object = None             # Stop (a threading.Event), for the step running now (F84)
+    progress: object = None           # text -> None: the progress card, for a long step (F84)
+    n: int = 0                        # which long step this is ...
+    of: int = 0                       # ... of how many
 
     def __post_init__(self):
         self.cwd = self.cwd or self.home
@@ -535,11 +541,11 @@ def do(step: Step, rc: RunCtx):
     if step.op in ("quit", "force_quit"):
         return apps.quit(a["app"], step.op == "force_quit", rc.os_name)
     if step.op == "install":
-        return apps.install(a["pkg"], bool(a.get("cask")), rc.os_name)
+        return apps.install(a["pkg"], bool(a.get("cask")), rc.os_name, cancel=rc.cancel, progress=rc.progress)
     if step.op == "uninstall_pkg":
-        return apps.uninstall_pkg(a["pkg"], bool(a.get("cask")), rc.os_name)
+        return apps.uninstall_pkg(a["pkg"], bool(a.get("cask")), rc.os_name, cancel=rc.cancel, progress=rc.progress)
     if step.op == "upgrade":
-        return apps.upgrade(list(a.get("pkgs") or []), rc.os_name)
+        return apps.upgrade(list(a.get("pkgs") or []), rc.os_name, cancel=rc.cancel, progress=rc.progress)
     if step.op == "uninstall_app":
         return apps.uninstall_app(a["path"], t, rc.os_name)
     if step.op == "startup_list":
@@ -549,7 +555,7 @@ def do(step: Step, rc: RunCtx):
     if step.op == "default_app":
         return apps.default_app(a["ext"], a["app"], rc.os_name)
     if step.op == "download":
-        return apps.download(a["url"], a["dest"], a.get("name", ""), t)
+        return apps.download(a["url"], a["dest"], a.get("name", ""), t, cancel=rc.cancel, progress=rc.progress)
     if step.op == "cache_trash":
         recs = [system.trash_cache(p, t) for p in a["paths"]]
         return {"op": "batch", "items": recs, "bytes": sum(r.get("bytes", 0) for r in recs)}
