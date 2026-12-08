@@ -669,6 +669,8 @@ def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
         extra = {"path": a["path"]} if s.op == "trash" else {}  # developer junk: in a folder the user approved
         if s.op == "download":
             extra = {"url": a["url"]}  # the gate traces where the address came from (P7)
+        if a.get("lines"):
+            extra["lines"] = a["lines"]  # P10: what a run may do, one line a destination
         return act_mod.Action("term_ask", {"op": s.op, "card": facts.card(one, rc), **extra, "_step": s, "_rc": rc})
     if s.change:
         target = a.get("path") or a.get("out") or ""

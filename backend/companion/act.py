@@ -408,7 +408,8 @@ async def ask(turn, host, action: Action, decision, tier: str) -> Result:
     answer = "timeout"
     try:
         turn.emit({"type": "confirm", "id": cid, "summary": decision.summary, "source": decision.source,
-                   "note": decision.note, "timeout_s": CONFIRM_TIMEOUT_S, **({"always": always} if always else {})})
+                   "note": decision.note, "timeout_s": CONFIRM_TIMEOUT_S, **({"always": always} if always else {}),
+                   **({"lines": list(action.args["lines"])} if action.args.get("lines") else {})})
         deadline = time.monotonic() + CONFIRM_TIMEOUT_S
         while not fut.done():
             if turn.cancel.is_set():

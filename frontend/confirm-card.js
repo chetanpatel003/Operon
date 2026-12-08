@@ -29,8 +29,8 @@
     title.textContent = String((ev && ev.summary) || "Do this?").slice(0, 200);
     el.appendChild(title);
 
-    if (ev && ev.kind === "plan" && Array.isArray(ev.lines)) {
-      // Phase 7 (d): the batch, grouped by destination (lines written by code; set as text).
+    if (ev && Array.isArray(ev.lines)) {
+      // Phase 7 (d): the batch, grouped by destination; phase 9: what an automation may do. Written by code, set as text.
       const list = doc.createElement("div");
       list.className = "cc-plan";
       ev.lines.slice(0, 8).forEach((line) => {

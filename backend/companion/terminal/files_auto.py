@@ -116,10 +116,53 @@ def parse(text: str, home: str) -> dict | None:
     return None
 
 
+# -- what the user approves ----------------------------------------------------------------------------------------
+KIND_PLURAL = {"image": "pictures", "screenshot": "screenshots", "pdf": "PDFs", "document": "documents",
+               "installer": "installers", "archive": "zips and archives", "video": "videos", "audio": "audio"}
+CHANGED = "a folder it uses has changed since you made it. Delete it and make it again."
+
+
+def _real(path: str) -> str:
+    from .. import folders
+
+    return str(folders.normalise(path))
+
+
+def approval(spec: dict) -> dict:
+    """Exactly what a run may do, as shown on the card and saved: each kind of file and the one folder it
+    goes to, with links already followed. A run reads this, never today's code table."""
+    root = _real(spec["folder"])
+    if spec["action"] == "tidy":
+        return {"moves_root": root, "moves": {k: os.path.join(root, name) for k, name in TIDY_INTO.items()}}
+    dest = _real(spec["dest"])
+    kinds = [spec["kind"], *(["screenshot"] if spec["kind"] == "image" else [])]
+    return {"moves_root": root, "dest": dest, "moves": {k: dest for k in kinds}}
+
+
+def card_lines(spec: dict, home: str) -> list[str]:
+    by_dest: dict[str, list[str]] = {}
+    for kind, dest in spec["moves"].items():
+        by_dest.setdefault(dest, []).append(KIND_PLURAL.get(kind, kind))
+    lines = []
+    for dest, kinds in by_dest.items():
+        what = " and ".join(kinds)
+        lines.append(f"{what[0].upper() + what[1:]} → {_under_home(dest, home)}")
+    return [*lines, "Anything else stays where it is"]
+
+
+def changed(a: dict) -> bool:
+    """Has a folder the approval names turned into something else (a link elsewhere)? Then nothing moves."""
+    moves = a.get("moves")
+    if not moves:
+        return True
+    same = lambda x, y: os.path.normcase(x) == os.path.normcase(y)  # noqa: E731
+    return not same(_real(a["folder"]), a["moves_root"]) or any(not same(_real(d), d) for d in set(moves.values()))
+
+
 # -- words about one ------------------------------------------------------------------------------------------------
 def _under_home(path: str, home: str) -> str:
-    rel = os.path.relpath(path, home)
-    return rel.replace(os.sep, "/")
+    rel = os.path.relpath(_real(path), _real(home))
+    return path if rel.startswith("..") else rel.replace(os.sep, "/")
 
 
 def when(a: dict) -> str:
@@ -171,6 +214,8 @@ def create(spec: dict, home: str) -> dict:
     now = testclock.now()
     a = {"type": TYPE, "id": uuid.uuid4().hex[:10], "enabled": True, "created": now, "last_run": 0, "runs": 0,
          "last_status": "", "expert": "", "pending": 0, "home": home, **spec}
+    if "moves" not in a:  # the card path brings the very map it showed
+        a.update(approval(a))
     a.setdefault("schedule", {"kind": "daily", "time": "00:00"})
     a["title"] = title_for(a)
     a["prompt"] = plain(a, home)
@@ -265,6 +310,8 @@ def plan(a: dict, now: float) -> list[tuple[str, str]]:
     from ..platform.files import kind_of
 
     out = []
+    if changed(a):
+        return []
     try:
         found = sorted(os.scandir(a["folder"]), key=lambda e: e.name.lower())
     except OSError:
@@ -277,14 +324,9 @@ def plan(a: dict, now: float) -> list[tuple[str, str]]:
                 continue
         except OSError:
             continue
-        kind = kind_of(e.name)
-        if a["action"] == "tidy":
-            if kind in TIDY_INTO:
-                out.append((e.path, os.path.join(a["folder"], TIDY_INTO[kind])))
-        else:
-            wanted = kind == a["kind"] or (a["kind"] == "image" and kind == "screenshot")
-            if wanted and _mark(e.path) not in a.get("seen", []):
-                out.append((e.path, a["dest"]))
+        dest = a["moves"].get(kind_of(e.name))
+        if dest and (a["trigger"] != "arrives" or _mark(e.path) not in a.get("seen", [])):
+            out.append((e.path, dest))
     return out
 
 
@@ -314,6 +356,11 @@ def run(a: dict, now: float | None = None) -> dict:
                     task_id=f"auto-{a['id']}", trace_id="", verb="automation", undo=[])
             _change(a["id"], off_logged=True)
         return {"moved": 0, "waiting": 0, "off": True}
+    if changed(a):
+        if not a.get("changed_told"):
+            _tell(a, f"{a['title']} didn't run: {CHANGED}", f"Your {a['title']} didn't run: {CHANGED}")
+            _change(a["id"], changed_told=True)
+        return {"moved": 0, "waiting": 0, "changed": True}
     moves = plan(a, now)
     grants = grants_mod.all_grants()
     if len(moves) > grants_mod.GRANT_FILES_MAX:
@@ -322,8 +369,11 @@ def run(a: dict, now: float | None = None) -> dict:
         ready = [m for m in moves if _allowed(*m, grants)]
         waiting = [m for m in moves if m not in ready]
     task_id = f"auto-{a['id']}-{int(now)}"
-    records, failed, done = [], 0, []
+    records, failed, done, stopped = [], 0, [], False
     for src, dst in ready:
+        if _stop_asked(a):
+            stopped = True
+            break
         mark = _mark(src)
         try:
             records.append(F.move(src, dst, task_id))
@@ -331,7 +381,8 @@ def run(a: dict, now: float | None = None) -> dict:
         except F.FilesError:
             failed += 1
     if records:
-        did.add(f"{a['title']} moved {fmt.plural(len(records), 'file')}.", task_id=task_id, trace_id="",
+        then = ", then stopped because you paused or switched it off" if stopped else ""
+        did.add(f"{a['title']} moved {fmt.plural(len(records), 'file')}{then}.", task_id=task_id, trace_id="",
                 verb="automation", undo=records)
     fields = {"off_logged": False, "last_run": now, "runs": a.get("runs", 0) + (1 if records else 0),
               "pending": len(waiting), "last_status": "failed: a file couldn't be moved" if failed else "ok"}
@@ -345,12 +396,23 @@ def run(a: dict, now: float | None = None) -> dict:
     return {"moved": len(records), "waiting": len(waiting)}
 
 
+def _stop_asked(a: dict) -> bool:
+    """Checked before every file: Settings, a pause or a delete ends a run that is under way."""
+    if switches.off() & {"P10", "P1"}:
+        return True
+    now = next((x for x in entries() if x["id"] == a["id"]), None)
+    return now is None or bool(a.get("enabled") and not now.get("enabled"))
+
+
 def notify(a: dict, n: int) -> None:
+    _tell(a, f"{a['title']} is waiting for you: {fmt.plural(n, 'file')} to move.",
+          f"Your {a['title']} wants to move {fmt.plural(n, 'file')}: Review")
+
+
+def _tell(a: dict, logged: str, message: str) -> None:
     from ...agents import jobs
 
-    message = f"Your {a['title']} wants to move {fmt.plural(n, 'file')}: Review"
-    did.add(f"{a['title']} is waiting for you: {fmt.plural(n, 'file')} to move.", task_id=f"auto-{a['id']}",
-            trace_id="", verb="automation", undo=[])
+    did.add(logged, task_id=f"auto-{a['id']}", trace_id="", verb="automation", undo=[])
     jobs.broadcast({"type": "automation_needs_you", "id": a["id"], "title": a["title"], "message": message})
 
 

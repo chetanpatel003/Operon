@@ -423,8 +423,9 @@ def _x_automation_create(c, rc, o):
         o.error = ('Tell me when and what, like "every Friday tidy my Downloads" or "when a PDF arrives in '
                    'Downloads move it to Documents/Invoices".')
         return
+    spec = {**spec, **files_auto.approval(spec)}  # the card shows this very map, and it is what gets saved
     shown = files_auto.plain({**spec, "schedule": spec.get("schedule", {"kind": "daily", "time": "00:00"})}, rc.home)
-    _step(o, "automation_create", ASK_FIRST, spec=spec, plain=shown)
+    _step(o, "automation_create", ASK_FIRST, spec=spec, plain=shown, lines=files_auto.card_lines(spec, rc.home))
 
 
 def _x_automation_change(c, rc, o):
@@ -462,6 +463,9 @@ def _x_automation_review(c, rc, o):
     a, problem = files_auto.find(c.args.get("name", ""), rc.said)
     if a is None:
         o.code, o.error = "missing", problem
+        return
+    if files_auto.changed(a):
+        o.code, o.error = "refused", f"I can't run {a['title']}: {files_auto.CHANGED}"
         return
     moves = files_auto.plan(a, testclock.now())[:rc.max_changes]
     if not moves:

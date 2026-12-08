@@ -61,3 +61,17 @@ def test_a_symlinked_home_is_never_offered_for_approval(linked_home):
     real, _link = linked_home
     v = folders.check(str(real / "NewFolder" ))
     assert not v.ok and v.reason == "unapprovable"
+
+
+def test_a_request_across_two_new_folders_asks_for_each(monkeypatch):
+    """They share only the home, which can't be approved whole: one folder card each, not a refusal."""
+    import files_terminal_harness as H
+
+    reply = "```bash\nmv ~/Public/a.txt ~/Public/c.txt\nmv ~/Movies/b.txt ~/Movies/d.txt\n```\ndone"
+    with monkeypatch.context() as mp:
+        r = H.run_one({"id": "two", "text": "rename a.txt to c.txt in Public and b.txt to d.txt in Movies",
+                       "replies": {"bash": [reply]}, "answers": ["allow_once", "allow_once", "confirm", "confirm"],  # then each rename
+                       "files": {"Public/a.txt": "1", "Movies/b.txt": "2"}}, "bash", mp)
+    asked = [e["summary"] for e in r.events if e.get("type") == "confirm" and e.get("kind") == "folder"]
+    assert len(asked) == 2 and "Public" in asked[0] and "Movies" in asked[1], asked
+    assert r.after_has("Public/c.txt") and r.after_has("Movies/d.txt")

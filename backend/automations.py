@@ -145,8 +145,8 @@ def update(aid: str, **fields) -> dict | None:
                 a["next_run"] = next_run(a["schedule"])
             if fields.get("enabled") is not None:
                 a["enabled"] = bool(fields["enabled"])
-                if a["enabled"]:
-                    a["next_run"] = next_run(a["schedule"])
+                if a["enabled"]:  # a watcher is due at once; it has no time of day
+                    a["next_run"] = time.time() if a.get("trigger") == "arrives" else next_run(a["schedule"])
             _save(items)
             return public(a)
     return None
