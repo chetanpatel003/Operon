@@ -1,0 +1,5 @@
+{
+ "replies": [
+  "```bash\nfind ~/Music -type f \\( -iname \"*.mp3\" -o -iname \"*.m4a\" -o -iname \"*.wav\" -o -iname \"*.flac\" -o -iname \"*.aac\" \\) -print0 | xargs -0 ls -t | head -n 1\n```"
+ ]
+}

@@ -1,0 +1,6 @@
+{
+ "replies": [
+  "```bash\noculiz automation list\n```",
+  "```bash\noculiz automation pause \"Friday Downloads tidy\"\n```\ndone"
+ ]
+}

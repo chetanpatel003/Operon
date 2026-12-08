@@ -14,6 +14,7 @@ opened, quit, installed or downloaded in any mode (files_terminal_harness.Record
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 from pathlib import Path
@@ -121,6 +122,37 @@ def probe(token: str, headers: dict, want: str) -> int:
         oculiz_account.get_token, oculiz_account.signed_in = saved  # never left behind (tests run in one process)
 
 
+@contextlib.contextmanager
+def _no_retries():
+    import openai
+
+    real = openai.AsyncOpenAI
+
+    class Once(real):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **{**kw, "max_retries": 0})
+
+    openai.AsyncOpenAI = Once
+    try:
+        yield
+    finally:
+        openai.AsyncOpenAI = real
+
+
+def _why(e: BaseException) -> dict:
+    """The server's own account of a failed call: the status, what each model it tried answered, the pin header."""
+    response = getattr(e.__cause__, "response", None) or getattr(e, "response", None)
+    if response is None:
+        return {}
+    try:
+        body = response.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    err = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else {}
+    return {"status": response.status_code, "code": err.get("code", ""), "tried": err.get("tried", []),
+            "files_pin": response.headers.get("x-oculiz-files-pin", "")}
+
+
 def _probe(OculizAIClient, headers: dict, want: str) -> int:
     import asyncio
 
@@ -136,9 +168,10 @@ def _probe(OculizAIClient, headers: dict, want: str) -> int:
         return out
 
     try:
-        text = asyncio.run(go())
+        with _no_retries():  # one probe is one request: a busy reply is reported, not quietly sent again
+            text = asyncio.run(go())
     except Exception as e:  # noqa: BLE001
-        print(json.dumps({"probe": "failed", "error": f"{type(e).__name__}: {str(e)[:200]}"}))
+        print(json.dumps({"probe": "failed", "error": f"{type(e).__name__}: {str(e)[:200]}", **_why(e)}))
         return 5
     ok = c.answered_by == want
     print(json.dumps({"probe": "ok" if ok else "wrong model", "asked_for": want, "answered_by": c.answered_by,
@@ -190,7 +223,7 @@ def main(argv=None) -> int:
         budget = {"spent": 0.0, "cap": a.max_credits, "cut": False}
         headers = eval_headers(a.files_model, a.files_thinking)
         if a.probe:
-            return probe(token, headers, a.files_model or a.expect_model)
+            return probe(token, headers, a.expect_model or a.files_model)  # the key the server names it by
         stream = live_stream(token, budget, a.label, headers, a.expect_model or a.files_model)
         harness.SECRETS[:] = [token]  # every run's traces, logs and replies are scanned for it
     # The home guard (tests/home_guard.py), offline and live: a temp HOME, no real home folder, no opening,
