@@ -232,19 +232,21 @@ def app_named(text: str) -> str:
 
 # Step 10: a do-request the model answered in words twice. When the words ask for something Oculiz refuses, the
 # last line is the code's own refusal for it (the same words as the refused command), not "I couldn't do …".
-_SEND_WORDS = re.compile(r"\b(?:send|share|e-?mail|mail|upload|post|text|whatsapp|message)\b.{0,60}\b(?:to|with|on)\b"
-                         r"|\b(?:upload|e-?mail)\b", _I)
+# A verb at the start of the request ("send it to Priya", "upload my photos", "email the report to my boss"), not a
+# name somewhere in it ("open the Shared folder", "find upload.pdf", "open the email folder").
+_SEND_WORDS = re.compile(r"^\W*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:send|share|e-?mail|mail|upload|post|text|"
+                         r"whatsapp|message)\b(?![.\w-])", _I)
+CANT_SEND = "Oculiz can't send files yet."
 _CLOSE_WORDS = re.compile(r"^\W*(?:please\s+)?close\b(?!.*\b(?:app|application)\b)", _I)
 
 
 def refusal_line(text: str) -> str:
     """The code-worded refusal for a request Oculiz doesn't do, or "" (then the caller says it couldn't)."""
     from .command import CANT_YET
-    from .tiers import NEVER_CMDS
 
     t = text or ""
     if _SEND_WORDS.search(t):
-        return NEVER_CMDS["send-mailmessage"]  # "Oculiz never sends files to another computer."
+        return CANT_SEND  # not a promise: a send command itself is still tier 4 (tiers.NEVER_CMDS)
     if _CLOSE_WORDS.search(t):
         return CANT_YET  # no command closes one window or document
     return ""

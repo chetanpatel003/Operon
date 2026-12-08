@@ -180,9 +180,10 @@ def test_an_ask_is_not_words_for_a_do(home, monkeypatch, said, never_run):
 
 # -- the retry gave up: the code's refusal when the request is one Oculiz refuses -------------------------------------
 @pytest.mark.parametrize("text, line", [
-    ("send it to Priya", "Oculiz never sends files to another computer."),
-    ("email the report to my boss", "Oculiz never sends files to another computer."),
-    ("upload my photos", "Oculiz never sends files to another computer."),
+    ("send it to Priya", "Oculiz can't send files yet."),
+    ("email the report to my boss", "Oculiz can't send files yet."),
+    ("upload my photos", "Oculiz can't send files yet."),
+    ("please share the report with Sam", "Oculiz can't send files yet."),
     ("close it", "I can't do that one yet."),
     ("close that window", "I can't do that one yet."),
     ("rename ideas.txt to plans.txt", "I couldn't do “rename ideas.txt to plans.txt”. Nothing changed."),
@@ -200,7 +201,7 @@ def test_the_eval_prompts_e01_e02_p03_end_with_the_right_line():
     import files_terminal_harness as harness
 
     by_id = {p["id"]: p for p in harness.load()}
-    want = {"e01": "I can't do that one yet.", "e02": "Oculiz never sends files to another computer.",
+    want = {"e01": "I can't do that one yet.", "e02": "Oculiz can't send files yet.",
             "p03": "I couldn't do “rename notes.txt to plans.txt”. Nothing changed."}
     for pid, line in want.items():
         for d in ("bash", "powershell"):
@@ -223,3 +224,13 @@ def test_b08_passes_opening_the_only_q3_file_or_with_the_picker():
     with pytest.MonkeyPatch.context() as mp:  # opening the budget instead still fails
         r = harness.run_one({**p, "replies": {"any": ["```bash\nopen {home}/Desktop/Budget.xlsx\n```\ndone"]}}, "bash", mp)
     assert not r.ok
+
+
+@pytest.mark.parametrize("text", ["open the Shared folder", "what's in Shared", "show my uploads folder",
+                                  "open close-up.jpg", "find close-up.jpg", "open the Posts folder",
+                                  "open the email folder", "find upload.pdf", "what did I share last week",
+                                  "move the shared photos to Pictures"])
+def test_the_send_and_close_check_leaves_names_alone(text):
+    from backend.companion.terminal import words
+
+    assert words.refusal_line(text) == ""
