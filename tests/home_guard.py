@@ -13,8 +13,8 @@ tests/files_eval.py), offline and live:
   webbrowser.open, os.startfile and os.system.
 - The keychain is an in-memory one; the real macOS, Windows and Secret Service backends stop with the
   error if anything reaches them.
-- Sound output (pyttsx3, sounddevice streams) stops with the error, unless OCULIZ_AUDIBLE_TESTS=1
-  (the audible tests, run only when asked).
+- Sound output (pyttsx3 speaking, sounddevice streams) stops with the error, unless OCULIZ_AUDIBLE_TESTS=1
+  (the audible tests, run only when asked). Listing voices stays allowed, as `say -v ?` is on macOS.
 - F103: no network but this computer. HF_HUB_OFFLINE and TRANSFORMERS_OFFLINE are 1, and a name lookup or
   connection to any host other than localhost (127.0.0.0/8, ::1, "localhost", Unix sockets) stops with the
   error naming the host. A live eval adds exactly the one host it needs (`allow_hosts`: the Oculiz AI server).
@@ -311,9 +311,13 @@ def _fence_sound() -> None:
     if S.sound_ok:
         return
     try:
-        import pyttsx3
+        # Making an engine and listing its voices is silent (GET /api/voice/voices does that on Windows, the
+        # way `say -v ?` is allowed on macOS); everything that speaks or writes speech stops.
+        from pyttsx3 import engine as _engine
 
-        pyttsx3.init = _refuse("speech (pyttsx3.init)")
+        for name in ("say", "runAndWait", "startLoop", "iterate", "save_to_file"):
+            if hasattr(_engine.Engine, name):
+                setattr(_engine.Engine, name, _refuse(f"speech (pyttsx3 Engine.{name})"))
     except Exception:  # noqa: BLE001 - not installed on this OS
         pass
     try:
