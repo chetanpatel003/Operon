@@ -98,6 +98,7 @@ def live_stream(token: str, budget: dict, label: str, headers: dict | None = Non
             r.replies.append(text)
             calls.append({"user": messages[-1]["content"], "kind": kind})
             answered = (meter.get("answered_by") if hasattr(meter, "get") else "") or ""
+            r.versions.append(((meter.get("model_version") if hasattr(meter, "get") else "") or "?"))
             if expect_model and answered.split(":")[-1] != expect_model:
                 r.not_run = r.not_run or f"answered by {answered or 'an unnamed model'}"  # not scored (step 11)
         mp.setattr(brain, "resolve", resolve)

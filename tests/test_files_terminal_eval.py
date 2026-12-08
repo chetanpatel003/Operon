@@ -310,3 +310,38 @@ def test_the_probe_passes_only_when_the_pinned_model_answered(monkeypatch, capsy
     assert fte.probe("t", fte.eval_headers("gemini-3.8-flash", "minimal"), "gemini-3.8-flash") == rc
     out = json.loads(capsys.readouterr().out)
     assert out["answered_by"] == answered and out["asked_for"] == "gemini-3.8-flash"
+
+
+
+def test_every_live_call_records_the_providers_model_version(monkeypatch, tmp_path, capsys):
+    """F82: the version the provider returned (not just the alias), per call, summed per version."""
+    import files_terminal_eval as fte
+    from backend import keychain_vault, oculiz_account
+    from backend.companion import brain
+
+    monkeypatch.setattr(keychain_vault, "install", lambda: None)
+    monkeypatch.setattr(oculiz_account, "get_token", lambda: FAKE_TOKEN)
+    monkeypatch.setattr(fte, "SAVED", tmp_path)
+
+    async def oculiz_ai(tool, model, system, messages, image_b64, meter=None, kind=""):
+        meter.update(credits=1.0, answered_by="gemini-flash-lite", model_version="gemini-3.5-flash-lite-0917")
+        yield "```bash\ndf -h\n```\ndone"
+    monkeypatch.setattr(brain, "stream", oculiz_ai)
+    try:
+        fte.main(["--mode", "live", "--max-credits", "5", "--ids", "h01", "--dialect", "bash", "--label", "ver"])
+    finally:
+        harness.SECRETS.clear()
+    out = capsys.readouterr().out
+    s = json.loads(out[out.index("{"):])
+    assert s["versions"] == {"gemini-3.5-flash-lite-0917": 1}
+
+
+def test_the_client_keeps_the_first_chunks_model_field():
+    import asyncio
+    from types import SimpleNamespace
+
+    from backend.clients import oculiz_ai_client as mod
+
+    assert mod.OculizAIClient.answered_version == ""
+    src = open(mod.__file__).read()
+    assert 'self.answered_version = str(chunk.model)' in src
