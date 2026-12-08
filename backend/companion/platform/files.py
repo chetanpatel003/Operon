@@ -621,6 +621,31 @@ def write_text(path: str, text: str, task_id: str) -> dict:
     return {"op": "write", "path": str(p), "backup": backup, "after": sig(p)}
 
 
+def write_bytes(path: str, data: bytes, task_id: str) -> dict:
+    """write_text for a document or workbook: the old version (if any) is kept first, for undo."""
+    p = _guard(path, task_id)
+    backup = None
+    try:
+        if os.path.lexists(p):
+            if os.path.islink(p) or not os.path.isfile(p):
+                raise FilesError("refused", "That isn't a plain file, so I left it.")
+            if os.path.getsize(p) > BACKUP_MAX:
+                raise FilesError("refused", f"{p.name} is too big for me to change safely.")
+            b = free_name(_in_trash(p, task_id).with_name(p.name + ".before"))
+            b.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, b, follow_symlinks=False)
+            backup = str(b)
+        _guard(p, task_id)
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW | getattr(os, "O_BINARY", 0), 0o644)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+    except OSError as e:
+        if os.name == "nt" and isinstance(e, PermissionError):  # Excel and Word lock the files they have open
+            raise FilesError("failed", f"{p.name} is open in another program. Close it and ask me again.") from e
+        raise _os(e, p) from e
+    return {"op": "write", "path": str(p), "backup": backup, "after": sig(p)}
+
+
 def empty_trash(task_id: str = "") -> dict:
     """Delete what Files put in its trash (one task's, or all): irreversible."""
     root = trash_root(task_id)

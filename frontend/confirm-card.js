@@ -45,12 +45,12 @@
         const pre = doc.createElement("pre");
         pre.className = "cc-script";
         pre.textContent = String(ev.script).slice(0, 4000);
-        pre.hidden = true;
+        pre.hidden = !ev.show_script; // a script that is about to run is shown at once
         const toggle = doc.createElement("button");
         toggle.type = "button";
         toggle.className = "cc-script-toggle";
-        toggle.textContent = "Show details";
-        toggle.setAttribute("aria-expanded", "false");
+        toggle.textContent = pre.hidden ? "Show details" : "Hide details";
+        toggle.setAttribute("aria-expanded", pre.hidden ? "false" : "true");
         toggle.addEventListener("click", (e) => {
           if (e && e.stopPropagation) e.stopPropagation();
           pre.hidden = !pre.hidden;

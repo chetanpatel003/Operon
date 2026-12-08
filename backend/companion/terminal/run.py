@@ -605,6 +605,25 @@ def _x_text(c, rc, o):
     _step(o, c.verb, CHANGE, path=p, **a)
 
 
+def _x_doc(c, rc, o):
+    _step(o, c.verb, CHANGE, path=abs_path(c.args["path"], rc), texts=list(c.args.get("texts") or []))
+
+
+def _x_sheet_chart(c, rc, o):
+    w = c.args["path"]
+    hits = matches(w, rc, read=True)
+    if len(hits) != 1:
+        raise FilesError("missing", f"I couldn't find {os.path.basename(w.text) or w.text}." if not hits
+                         else "That matches more than one file; name the one to chart.")
+    if not os.path.isfile(hits[0]):
+        raise FilesError("missing", f"I couldn't find {os.path.basename(hits[0])}.")
+    _step(o, "sheet_chart", CHANGE, path=hits[0], y=c.args["y"], x=c.args.get("x", ""), kind=c.args.get("kind", ""))
+
+
+def _x_script(c, rc, o):
+    _step(o, "script", ASK_FIRST, code=c.args["code"])
+
+
 def _x_image(c, rc, o):
     srcs = [p for p in _all(c.args["srcs"], rc, read=True, notes=o.notes) if not _is_folder(p, rc)]
     if not srcs and not o.notes:
@@ -698,6 +717,7 @@ _EXPAND = {
     "read": _x_read, "search_text": _x_search_text, "text_replace": _x_text, "text_append": _x_text,
     "text_create": _x_text, "image_convert": _x_image, "image_resize": _x_image, "image_rotate": _x_image,
     "pdf_merge": _x_pdf_merge, "pdf_split": _x_pdf_split, "duplicates": _x_duplicates,
+    "doc_create": _x_doc, "doc_append": _x_doc, "sheet_chart": _x_sheet_chart, "script": _x_script,
     "apps_list": _x_read_only("apps_list"), "launch_app": _x_launch, "launch_app_elsewhere": _x_app("launch", ASK_FIRST),
     "open_with": _x_app("open_with", READ), "quit_app": _x_app("quit", ASK_FIRST),
     "force_quit_app": _x_app("force_quit", ASK_FIRST), "install": _x_app("install", ASK_FIRST),
@@ -790,6 +810,16 @@ def do(step: Step, rc: RunCtx):
         return content.pdf_split(a["path"], a.get("dest"), t)
     if step.op == "duplicates":
         return content.duplicates(a["path"], t)
+    if step.op in ("doc_create", "doc_append", "sheet_chart"):
+        from ..platform import docs
+
+        if step.op == "sheet_chart":
+            return docs.sheet_chart(a["path"], a["y"], a.get("x", ""), a.get("kind", ""), t)
+        return getattr(docs, step.op)(a["path"], a.get("texts") or [], t)
+    if step.op == "script":
+        from ..platform import script
+
+        return script.run(a["code"], t, rc.home, rc.cwd, cancel=rc.cancel)
     from ..platform import apps
 
     if step.op == "apps_list":

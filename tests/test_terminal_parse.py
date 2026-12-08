@@ -393,6 +393,17 @@ for _what, _verb in {"battery": "battery_health", "os": "os_status", "updates": 
                                                   f"oculiz health {_what.upper()}") for d in ("b", "p")]
 
 
+# Documents and charts
+CASES += [(d, line, v, None) for d in ("b", "p") for v, lines in {
+    "doc_create": ('oculiz doc create letter.docx "Dear Sam"', 'oculiz docx new "My Letter.docx" "One" "Two"',
+                   "oculiz word create note.docx 'Hello'"),
+    "doc_append": ('oculiz doc append letter.docx "PS"', 'oculiz docx add letter.docx "One" "Two"',
+                   "oculiz word append note.docx 'Hello'"),
+    "sheet_chart": ('oculiz sheet chart trades.csv "Stop" vs "Qty"', 'oculiz sheet chart a.xlsx Total vs Month line',
+                    "oculiz sheet chart 'my trades.csv' 'P&L' vs 'Date' column"),
+}.items() for line in lines]
+
+
 @pytest.mark.parametrize("dialect,line,want,check", CASES, ids=[f"{d}:{l[:50]}" for d, l, _, _ in CASES])
 def test_parses(dialect, line, want, check):
     c = one(dialect, line)
@@ -409,7 +420,7 @@ def test_every_verb_has_three_forms_per_dialect():
     mac_only = {"uninstall_app"}
     win_only: set[str] = set()
     for name in [v.name for p_ in packs().values() for v in p_.verbs]:
-        if name == "cd":
+        if name in ("cd", "script"):  # a script is a ```python block (tests/test_files_do_everything.py)
             continue
         for d in ("b", "p"):
             if (d == "p" and name in mac_only) or (d == "b" and name in win_only):

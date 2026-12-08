@@ -46,7 +46,7 @@ _FILE_NOUN = (r"files?|folders?|directory|directories|pdfs?|photos?|pictures?|pi
               r"documents?|docs?|spreadsheets?|sheets?|presentations?|decks?|resumes?|résumés?|cvs?|invoices?|"
               r"reports?|contracts?|receipts?|statements?|letters?|notes|installers?|zips?|archives?|videos?|"
               r"movies?|songs?|music|recordings?|scripts?|shortcuts?|downloads?|attachments?|backups?|"
-              r"duplicates?|caches?|node_modules|trash|recycle bin|budget|thing")
+              r"duplicates?|caches?|node_modules|trash|recycle bin|budget|thing|csv|excel|xlsx|workbooks?")
 _PLACE = (r"desktop|downloads?|documents|pictures|movies|music|onedrive|home folder|finder|explorer|"
           r"file explorer|external drive|usb|projects? folder")
 _SIGNAL = re.compile(r"\b(?:" + _FILE_NOUN + r"|" + _PLACE + r")\b|[\w)\]]" + _EXT + r"|(?:^|\s)(?:~[\\/]|/\w|"
@@ -70,7 +70,8 @@ _NEEDS_SIGNAL = (r"(?:show(?:\s+me)?|display|find|locate|search(?:\s+for)?|look\
                  r"compress|unzip|extract|delete|trash|remove|get\s+rid\s+of|empty|clear|clean(?:\s+up)?|free\s+up|"
                  r"convert|resize|shrink|rotate|merge|combine|join|split|replace|add|append|make|create|"
                  r"download|summari[sz]e|tidy(?:\s+up)?|organi[sz]e|sort|edit|change|check|give\s+me|list|"
-                 r"run|close|send|share|stop|put|duplicate|back\s+up|count)")
+                 r"run|close|send|share|stop|put|duplicate|back\s+up|count|write|build|draw|plot|chart|graph|"
+                 r"generate|save|export|calculate|total|filter|analy[sz]e|format|compare)")
 _DO_START = re.compile(_LEAD + r"(?:" + _OPEN + r"|" + _APP_VERB + r")\b", _I)
 _SIGNAL_START = re.compile(_LEAD + _NEEDS_SIGNAL + r"\b", _I)
 _ASK_START = re.compile(_LEAD + r"(?:where(?:'s|\s+is|\s+are|\s+did)|do\s+i\s+(?:have|still\s+have)|which\s+folder|"
@@ -104,8 +105,40 @@ _FOLLOW_UP = re.compile(
     r"|(?:open|show)\s+(?:it|that)\s+again|again\b|the\s+other\s+one\b)", _I)
 
 
+# A file named outright: a path ("C:\x\trades.csv", "~/Downloads/a.docx", "/Users/me/x") or a name with its ending
+# ("trades.csv"). Then the request is about that file, whatever else it says ("in this file, in sheet 1").
+_LOCAL_PATH = re.compile(r"""(?:^|[\s"'“‘(])(?:~[\\/]|[a-z]:[\\/]|\\\\\w|/(?:users|home|volumes)/)\S""", _I)
+_DOC_FILE = re.compile(r"[\w)\]-]\.(?:pdf|docx?|xlsx?|xlsm|csv|tsv|pptx?|txt|md|rtf|json|pages|numbers|key|zip|png|"
+                       r"jpe?g|heic|webp|mp4|mov|mp3)\b", _I)
+_ACTION = re.compile(r"\b(?:build|make|create|add|write|put|insert|plot|chart|graph|draw|analy[sz]e|calculate|total|"
+                     r"sum|average|count|filter|sort|summari[sz]e|convert|open|rename|move|copy|delete|zip|merge|"
+                     r"split|replace|edit|change|update|fix|format|find|read|list|check|compare|extract|generate|save|"
+                     r"export|clean|remove|tidy|print|what|which|how\s+(?:many|much)|show|tell|explain|"
+                     r"bana(?:o|\s+do|\s+de))\b", _I)
+# Words that mean something on screen even when a file is named too ("attach report.pdf to this email").
+_ON_SCREEN = re.compile(r"\b(?:e-?mails?|inbox|messages?|chats?|button|menu|dialog|popup|screen)\b", _I)
+# "column", "row", "cell" and "slide" are inside a document, not on the screen, when a file on disk is meant.
+_IN_A_FILE = re.compile(r"\b(?:cells?|columns?|rows?|slides?)\b", _I)
+_FILE_ON_DISK = re.compile(r"\b(?:csv|xlsx|workbook|spreadsheet|pdf|docx)\b|"
+                           r"\b(?:in|from)\s+(?:my\s+|the\s+)?(?:downloads|documents|desktop)\b", _I)
+
+
+# "delete the row in sales.xlsx": which row? The one on screen. "row 5" or "the row with NIFTY" says which.
+_POINTED_AT = re.compile(r"\b(?:this|that|the)\s+(?:row|cell)\b(?!\s+(?:with|for|where|of|numbered|named|containing|\d))", _I)
+
+
+def names_file(text: str) -> bool:
+    t = text or ""
+    if _ON_SCREEN.search(t) or _POINTED_AT.search(t):
+        return False
+    return bool(_LOCAL_PATH.search(t) or (_DOC_FILE.search(t) and _ACTION.search(t)))
+
+
 def screen_thing(text: str) -> bool:
-    return bool(_SCREEN_THING.search(text or ""))
+    t = text or ""
+    if _FILE_ON_DISK.search(t) and not _POINTED_AT.search(t) and not _SCREEN_THING.search(_IN_A_FILE.sub(" ", t)):
+        return False
+    return bool(_SCREEN_THING.search(t))
 
 
 def kind(text: str, files_recent: bool = False) -> str:
@@ -120,6 +153,8 @@ def kind(text: str, files_recent: bool = False) -> str:
                         r"save|get)\b", t, _I) \
             and _SITE.search(t) and not _DEICTIC.search(t):
         return "site"
+    if names_file(t):
+        return "do"
     if _THIS_FILE.search(t) and not screen_thing(t):
         return "this_file"
     if files_recent and _FOLLOW_UP.search(t) and not screen_thing(t):
@@ -137,7 +172,22 @@ def kind(text: str, files_recent: bool = False) -> str:
         if _SEARCH_START.search(t) and not _STRONG.search(t):
             return ""  # "search for a romantic song": in the app on screen, not on disk
         return "do"
+    if located_file(t):
+        return "do"
     return ""
+
+
+# "in my downloads, add a summary of the trades csv": the sentence starts with where the file is, not with the verb.
+_LOCATED = re.compile(r"\b(?:in|from|on)\s+(?:my\s+|the\s+)?(?:downloads|documents|desktop)\b|"
+                      r"\b(?:in|from)\s+(?:my|the)\s+(?:[\w-]+\s+){0,3}(?:csv|xlsx|workbook)\b", _I)
+_A_DOCUMENT = re.compile(r"\b(?:csv|xlsx|excel|workbook|spreadsheet|pdf|docx|word\s+(?:file|doc|document))\b", _I)
+
+
+def located_file(text: str) -> bool:
+    t = text or ""
+    if _ON_SCREEN.search(t) or re.search(r"\b(?:this|these|that|those|here)\b", t, _I):
+        return False
+    return bool(_LOCATED.search(t) and _A_DOCUMENT.search(t) and _ACTION.search(t))
 
 
 def _strip_signal(t: str) -> str:
@@ -150,7 +200,8 @@ _CONTENTS = re.compile(
     r"what'?s\s+(?:written|inside)|what\s+is\s+(?:in|inside)\s+(?:the|this|that|my)\s+\S+\.\w{2,4}|contents?|"
     r"mentions?|mentioning|says?|saying|contains?|containing|inside|text\s+of|quote|look\s+inside|search\s+inside|"
     r"replace|change\s+.{1,40}\s+to\s+|add\s+.{1,60}\s+to\s+(?:my\s+|the\s+)?\S+\.\w{2,4}|explain\s+(?:the|my)\s+\S+\.\w{2,4}|"
-    r"padho|padh\s+ke|kya\s+likha)\b", _I)
+    r"padho|padh\s+ke|kya\s+likha|analy[sz]e|analysis|total|average|compare|highest|lowest|"
+    r"how\s+many\s+(?:rows|entries|trades|records|lines)|columns?|rows?)\b", _I)
 
 
 def asks_contents(text: str) -> bool:
@@ -161,7 +212,8 @@ def asks_contents(text: str) -> bool:
 # folder counts as asked for (no out-of-scope card); any other change asks first. Tier 3 always asks.
 _CHANGE_WORDS = {
     "edit": r"\b(?:replace|change|edit|fix|update|add|append|write|put|insert|correct)\b",
-    "make": r"\b(?:make|create|new|add|start|bana(?:o|\s+do|\s+de)?)\b",
+    "make": r"\b(?:make|create|new|add|start|build|write|draw|plot|chart|graph|generate|save|export|"
+            r"bana(?:o|\s+do|\s+de)?)\b",
     "zip": r"\b(?:zip|compress|archive)\b",
     "unzip": r"\b(?:unzip|extract|expand|decompress|open\s+the\s+(?:zip|archive))\b",
     "rename": r"\b(?:rename|call\s+it|name\s+it|renaming)\b",
@@ -174,7 +226,8 @@ _CHANGE_WORDS = {
 }
 _CHANGE_RX = {k: re.compile(v, _I) for k, v in _CHANGE_WORDS.items()}
 _VERB_KIND = {
-    "text_replace": "edit", "text_append": "edit", "text_create": "make", "touch": "make", "make_folder": "make",
+    "text_replace": "edit", "text_append": "edit", "text_create": "make", "doc_create": "make",
+    "doc_append": "edit", "sheet_chart": "make", "touch": "make", "make_folder": "make",
     "zip": "zip", "unzip": "unzip", "rename": "rename", "move": "move", "copy": "copy", "trash": "trash",
     "image_convert": "convert", "image_resize": "convert", "image_rotate": "convert", "pdf_merge": "pdf",
     "pdf_split": "pdf",

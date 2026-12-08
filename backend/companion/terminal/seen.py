@@ -26,7 +26,7 @@ _KIND_WORDS = {"image": ("image", "photo", "picture", "pic", "screenshot"), "scr
                "pdf": ("pdf",), "document": ("document", "doc"), "installer": ("installer", "setup", "dmg", "exe"),
                "archive": ("zip", "archive"), "video": ("video", "movie", "clip"), "audio": ("song", "audio", "track")}
 _GENERIC = {"file", "files", "copy", "folder", "with", "from", "this", "that", "them", "final"}
-_EDITS = ("text_replace", "text_append")  # these change a file that exists; other makes write new ones
+_EDITS = ("text_replace", "text_append", "doc_append", "sheet_chart")  # these change a file that exists; other makes write new ones
 
 
 def _flat(s: str) -> str:

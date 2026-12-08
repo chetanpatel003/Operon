@@ -43,19 +43,35 @@ def _created(p: Path, made: list | None = None) -> dict:
 # -- reading --------------------------------------------------------------------------------------------------------
 def read_text(path: str, task_id: str, head: int | None = None, tail: int | None = None) -> dict:
     """A file's text for the model, capped (files.READ_MAX); only when the user asked about its contents."""
-    if _ext(path) in OFFICE - {"pdf"}:
+    if _ext(path) in OFFICE - {"pdf", "docx", "xlsx", "pptx"}:
         raise FilesError("not_yet", "I can't read inside that kind of file yet.")
     if _ext(path) == "pdf":
         text = _pdf_text(path, task_id)
+    elif _ext(path) in ("docx", "xlsx", "xlsm", "pptx"):
+        text = _office_text(path, task_id)
     else:
         text = F.read_text(path, task_id, anywhere=True)
+    partial = len(text) >= F.READ_MAX and not head and not tail
     lines = text.splitlines()
     if head:
         lines = lines[:head]
     elif tail:
         lines = lines[-tail:]
     text = "\n".join(lines)[:F.READ_MAX]
-    return {"path": str(F._guard(path, task_id, anywhere=True)), "text": text, "chars": len(text)}
+    return {"path": str(F._guard(path, task_id, anywhere=True)), "text": text, "chars": len(text),
+            "truncated": partial}
+
+
+def _office_text(path: str, task_id: str) -> str:
+    from .. import officefiles
+
+    p = F._guard(path, task_id, anywhere=True)
+    try:
+        return officefiles.office_text(p, F.READ_MAX)
+    except officefiles.OfficeError as e:
+        raise FilesError("failed", str(e)) from e
+    except (OSError, KeyError, ValueError, SyntaxError) as e:  # a damaged or password-protected file
+        raise FilesError("failed", f"I couldn't read {p.name}.") from e
 
 
 def _pdf_text(path: str, task_id: str) -> str:

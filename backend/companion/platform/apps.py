@@ -24,6 +24,7 @@ from pathlib import Path
 from . import files as F
 from . import links
 from . import proc
+from .appfind import _NAMES, _SHELL_RETRY_S, _app_path, _norm, _shell_apps, _shell_cache
 from .files import FilesError
 
 TIMEOUT_S = 10
@@ -55,10 +56,6 @@ def _run(argv: list[str], timeout: float = TIMEOUT_S) -> subprocess.CompletedPro
     return subprocess.run(argv, capture_output=True, timeout=timeout, check=False, text=True)
 
 
-def _norm(name: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", (name or "").lower().removesuffix(".app").removesuffix(".exe").removesuffix(".lnk"))
-
-
 # -- what's installed ------------------------------------------------------------------------------------------------
 def _mac_apps() -> dict[str, str]:
     out: dict[str, str] = {}
@@ -79,6 +76,11 @@ def _start_menu_dirs() -> list[str]:
     return [r for r in roots if r and os.path.isdir(r)]
 
 
+def warm() -> None:
+    """Read Windows' app list ahead of the first request (about a second and a half, once)."""
+    _shell_apps()
+
+
 def _win_apps() -> dict[str, str]:
     out: dict[str, str] = {}
     for root in _start_menu_dirs():
@@ -86,35 +88,77 @@ def _win_apps() -> dict[str, str]:
             for n in ns:
                 if n.lower().endswith(".lnk") and "uninstall" not in n.lower():
                     out.setdefault(_norm(n), os.path.join(d, n))
+    for key, target in _shell_apps().items():
+        out.setdefault(key, target)
     return out
+
+
+def app_name(target: str) -> str:
+    """The name to show for what find_app found, on either system."""
+    if target in _NAMES:
+        return _NAMES[target]
+    return re.split(r"[\\/]", target)[-1].rsplit(".", 1)[0]
 
 
 def installed(os_name: str | None = None) -> dict:
     apps = _win_apps() if _win(os_name) else _mac_apps()
-    names = sorted({os.path.basename(p).rsplit(".", 1)[0] for p in apps.values()}, key=str.lower)
+    names = sorted({app_name(p) for p in apps.values()}, key=str.lower)
     return {"apps": names, "total": len(names)}
 
 
-ALIASES = {"chrome": "googlechrome", "vscode": "visualstudiocode", "code": "visualstudiocode", "word": "microsoftword",
-           "excel": "microsoftexcel", "powerpoint": "microsoftpowerpoint", "outlook": "microsoftoutlook",
-           "teams": "microsoftteams", "zoom": "zoomus", "settings": "systemsettings", "edge": "microsoftedge"}
+# The same app under other names: what people say, what the program is called, what the menu shows.
+SAME_APP = (
+    ("word", "microsoftword", "winword", "msword"), ("excel", "microsoftexcel", "msexcel"),
+    ("powerpoint", "microsoftpowerpoint", "powerpnt"), ("outlook", "microsoftoutlook", "outlookclassic"),
+    ("onenote", "microsoftonenote"), ("teams", "microsoftteams", "msteams"), ("edge", "microsoftedge", "msedge"),
+    ("chrome", "googlechrome"), ("firefox", "mozillafirefox"), ("vscode", "visualstudiocode", "code"),
+    ("settings", "systemsettings"), ("zoom", "zoomus", "zoomworkplace"), ("calculator", "calc"),
+    ("paint", "mspaint"), ("fileexplorer", "explorer"), ("snippingtool", "snip", "screensketch"),
+    ("terminal", "windowsterminal", "wt"), ("photos", "microsoftphotos"), ("textedit",), ("notepad",),
+)
+
+
+def also(name: str) -> list[str]:
+    """The normalised names `name` may be listed under, its own first: "the Word app", "winword", "WINWORD.EXE"."""
+    words = (name or "").strip().lower()
+    short = re.sub(r"^(?:the|my)\s+|\s+(?:app|application|program)$", "", words)
+    out = []
+    for n in (_norm(words), _norm(short)):
+        if not n:
+            continue
+        out.append(n)
+        for group in SAME_APP:
+            if n in group:
+                out += list(group)
+    return list(dict.fromkeys(out))
 
 
 def find_app(name: str, os_name: str | None = None) -> str | None:
-    """The installed app a name means ("Spotify", "chrome", "zoom.us"), or None."""
+    """The installed app a name means ("Spotify", "winword", "calc", "zoom.us"), or None."""
     apps = _win_apps() if _win(os_name) else _mac_apps()
-    n = _norm(name)
-    for key in (n, ALIASES.get(n, "")):
-        if key and key in apps:
+    keys = also(name)
+    for key in keys:
+        if key in apps:
             return apps[key]
+    n = keys[0] if keys else ""
     starts = [k for k in apps if k.startswith(n) and len(n) >= 3]
-    return apps[starts[0]] if len(starts) == 1 else None
+    if len(starts) == 1:
+        return apps[starts[0]]
+    if _win(os_name):
+        for key in keys:
+            p = _app_path(key)
+            if p:
+                return p
+        old = _shell_cache["apps"] and time.monotonic() - _shell_cache["at"] > _SHELL_RETRY_S
+        fresh = _shell_apps(fresh=True) if old else {}  # just installed?
+        return next((fresh[k] for k in keys if k in fresh), None)
+    return None
 
 
 def display_name(name: str, os_name: str | None = None) -> str:
     """The app's own name on this computer ("chrome" -> "Google Chrome"), or the word given when there's none."""
     path = find_app(name, os_name)
-    return re.split(r"[\\/]", path)[-1].rsplit(".", 1)[0] if path else name  # either system's path
+    return app_name(path) if path else name
 
 
 # -- open, quit -------------------------------------------------------------------------------------------------------
@@ -128,7 +172,7 @@ def launch(app: str, os_name: str | None = None) -> dict:
         r = _run(["/usr/bin/open", "-a", path])
         if r.returncode != 0:
             raise FilesError("failed", f"{app} didn't open.")
-    return {"app": os.path.basename(path).rsplit(".", 1)[0], "path": path}
+    return {"app": app_name(path), "path": path}
 
 
 def open_with(path: str, app: str, task_id: str, os_name: str | None = None) -> dict:
@@ -147,12 +191,12 @@ def open_with(path: str, app: str, task_id: str, os_name: str | None = None) -> 
 def _mac_running(app: str):
     from AppKit import NSWorkspace
 
-    n = _norm(app)
+    want = set(also(app))
     hits = []
     for a in NSWorkspace.sharedWorkspace().runningApplications():
         names = {_norm(str(a.localizedName() or "")), _norm(os.path.basename(str(a.bundleURL().path() if a.bundleURL()
                                                                                 else "")))}
-        if n in names or ALIASES.get(n, "") in names:
+        if names & want:
             hits.append(a)
     return hits
 
@@ -162,7 +206,7 @@ def is_running(app: str, os_name: str | None = None) -> bool:
     if _win(os_name):
         import psutil
 
-        want = (_norm(app), ALIASES.get(_norm(app), ""))
+        want = set(also(app))
         return any(_norm(p.info.get("name") or "") in want for p in psutil.process_iter(["name"]))
     try:
         return bool(_mac_running(app))
@@ -172,13 +216,13 @@ def is_running(app: str, os_name: str | None = None) -> bool:
 
 def quit(app: str, force: bool = False, os_name: str | None = None) -> dict:
     """Quit an app the user named: politely (it may ask to save), or forced. Never Oculiz itself."""
-    if _norm(app) in ("oculiz", "finder", "explorer", "loginwindow", "windowserver", "dock", "systemuiserver"):
+    if set(also(app)) & {"oculiz", "fileexplorer"} or _norm(app) in ("oculiz", "finder", "explorer", "loginwindow", "windowserver", "dock", "systemuiserver"):
         raise FilesError("refused", f"I don't quit {app}.")
     if _win(os_name):
         import psutil
 
-        procs = [p for p in psutil.process_iter(["name"]) if _norm(p.info.get("name") or "") in
-                 (_norm(app), ALIASES.get(_norm(app), ""))]
+        want = set(also(app))
+        procs = [p for p in psutil.process_iter(["name"]) if _norm(p.info.get("name") or "") in want]
         if not procs:
             raise FilesError("missing", f"{app} isn't running.")
         for p in procs:
@@ -470,8 +514,7 @@ def default_browser(app: str, os_name: str | None = None) -> dict:
         os.startfile("ms-settings:defaultapps")  # noqa: S606 - Windows' own Settings page
         return {"op": "none", "form": "settings", "app": app}
     found = _mac_apps()
-    key = ALIASES.get(_norm(app), _norm(app))
-    path = found.get(key)
+    path = next((found[k] for k in also(app) if k in found), None)
     if not path:
         raise FilesError("missing", f"I can't find an app called {app}.")
     bundle = _ls_ids("html", path)[1]

@@ -171,6 +171,14 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
     if v == "text_replace":
         return "", {"old": s0.get("old", ""), "new": s0.get("new", ""), "name": fmt.name(s0.get("path", "")),
                     "count": fmt.plural(first.get("count", 0), "time")}
+    if v in ("doc_create", "doc_append", "sheet_chart"):
+        p = first.get("path") or s0.get("path", "")
+        f = {"name": fmt.name(p), "where": fmt.where(fmt._pm(p).dirname(p), rc.home), "chart": first.get("chart", ""),
+             "y": first.get("y", s0.get("y", "")), "x": first.get("x", s0.get("x", "")), "sheet": first.get("sheet", "")}
+        if first.get("sampled"):
+            f.update(points=f"{first.get('rows', 0):,}", total=f"{first.get('total', 0):,}")
+            return "sampled", f
+        return ("new" if first.get("op") == "create" and v != "doc_create" else ""), f
     if v in ("text_append", "text_create"):
         p = s0.get("path", "")
         return "", {"name": fmt.name(p), "where": fmt.where(fmt._pm(p).dirname(p), rc.home)}

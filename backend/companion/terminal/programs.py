@@ -1,6 +1,10 @@
 """The only programs Oculiz's executors may start, by name, each with an
 argument list built by code (never a shell, never a command string). The
-T2 never-run test (tests/terminal_guard.py) fails any other process start."""
+T2 never-run test (tests/terminal_guard.py) fails any other process start.
+
+One process is not in these tables: an approved Files script runs in Oculiz's
+own backend again (platform/script.py, "--run-script"), fenced by
+script_child.py, after the user confirms a card that shows all of it."""
 
 from __future__ import annotations
 

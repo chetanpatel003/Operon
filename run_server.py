@@ -19,6 +19,12 @@ if __name__ == "__main__":
     import os
     import sys
 
+    if sys.argv[1:2] == ["--run-script"] and len(sys.argv) == 3:
+        # Files: one approved script, alone in this process, fenced by an audit hook (no server starts).
+        from backend.companion.script_child import run as run_script
+
+        sys.exit(run_script(sys.argv[2]))
+
     if sys.argv[1:3] == ["--self-check", "files"]:
         # Phase 8 smoke check: the bundle has pypdf, Pillow and psutil and they work (a temp folder only;
         # no server starts, nothing is opened). Prints one JSON line; exit 0 when all three worked.

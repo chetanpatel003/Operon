@@ -394,6 +394,19 @@ def _strip_paths(text: str, repl: str) -> str:
 _THIS = re.compile(r"\b(?:this|that|the\s+open|the\s+current)\s+folder\b|\bhere\b|\bthese\b", re.I)
 
 
+# "C:\x\trades.csv, in this file build a chart": the path ends at the file's ending; its folder is what's named.
+_FILE_END = re.compile(r"^(.*?\.(?:pdf|docx?|xlsx?|xlsm|csv|tsv|pptx?|txt|md|rtf|json|zip|png|jpe?g|heic|webp|mp4|mov|"
+                       r"mp3))(?=$|[\s,;:!?\"'”)]|\.(?:\s|$))", re.I)
+
+
+def _folder_of_file(path: str) -> str:
+    m = _FILE_END.match(path)
+    if not m:
+        return path
+    head = re.sub(r"[\\/][^\\/]*$", "", m.group(1))
+    return head or path
+
+
 def files_folder(text: str) -> str:
     """The folder a Files request names: "~/Downloads" (a named one), a path
     ("~/Projects/2026", "/Users/me/x"), "front" ("this folder", "these",
@@ -401,7 +414,7 @@ def files_folder(text: str) -> str:
     t = text or ""
     m = _a_path(t)
     if m:
-        return m.group(1).rstrip(".,;:!?").strip()
+        return _folder_of_file(m.group(1).rstrip(".,;:!?").strip())
     m = _NAMED.search(t)
     if m:
         return _NAMED_FOLDERS[m.group(1).lower()] + (m.group(2) or "").replace("\\", "/").rstrip(".")

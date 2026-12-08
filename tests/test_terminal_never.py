@@ -68,7 +68,7 @@ DEV = [("b", "git status"), ("b", "npm install"), ("b", "pip install requests"),
        ("p", ".\\setup.ps1"), ("p", "python x.py"), ("p", "dotnet build")]
 OFFICE = [("b", "sed -i '' 's/a/b/' report.docx"), ("b", 'echo "x" >> budget.xlsx'),
           ("b", "oculiz text replace deck.pptx a b"), ("b", 'oculiz text append form.pdf "x"'),
-          ("p", 'Add-Content report.docx "x"'), ("p", 'Set-Content notes.pages "x"'),
+          ("p", 'Add-Content report.xlsx "x"'), ("p", 'Set-Content notes.pages "x"'),
           ("p", "oculiz text replace C:\\x\\a.xlsx a b"), ("b", "oculiz text create photo.jpg hi")]
 
 

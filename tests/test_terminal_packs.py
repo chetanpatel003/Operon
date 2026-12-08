@@ -16,9 +16,9 @@ ALL = [v for p in packs().values() for v in p.verbs]
 
 
 def test_packs_p1_to_p4():
-    assert list(packs()) == ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10"]
+    assert list(packs()) == ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10", "P11"]
     assert all(p.default_on for p in packs().values())
-    assert packs()["P3"].always_ask and packs()["P4"].always_ask
+    assert packs()["P3"].always_ask and packs()["P4"].always_ask and packs()["P11"].always_ask  # scripts always ask
     assert not packs()["P1"].always_ask and not packs()["P2"].always_ask
 
 
@@ -63,5 +63,5 @@ def test_register_refuses_bad_verbs():
 def test_every_verb_reachable_from_the_parser():
     import test_terminal_parse as T
 
-    seen = {v for _, _, v, _ in T.CASES} | {"cd"}
+    seen = {v for _, _, v, _ in T.CASES} | {"cd", "script"}  # a script is a ```python block, not a line
     assert {v.name for v in ALL} <= seen

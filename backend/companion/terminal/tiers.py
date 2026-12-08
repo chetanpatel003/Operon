@@ -138,6 +138,7 @@ OFFICE_EXT = {".docx", ".doc", ".xlsx", ".xls", ".xlsm", ".pptx", ".ppt", ".page
 TEXT_EXT = {".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".yaml", ".yml", ".ini", ".cfg", ".conf", ".toml",
             ".log", ".html", ".htm", ".css", ".js", ".ts", ".py", ".xml", ".sh", ".text", ".rst", ".tex", ".env.example",
             ".srt", ".vtt", ".sql", ""}
+CHART_WORDS = ("scatter", "column", "bar", "line", "pie", "xy", "columns", "bars", "histogram")
 IMAGE_FMT = {"jpg": "JPEG", "jpeg": "JPEG", "png": "PNG", "heic": "HEIC", "webp": "WEBP", "gif": "GIF", "tiff": "TIFF",
              "tif": "TIFF", "bmp": "BMP"}
 
@@ -1238,6 +1239,22 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
         if what == "create" and len(rest) in (2, 3):
             return C("text_create", path=rest[1], text=rest[2].text if len(rest) == 3 else "", overwrite=False)
         raise Unsupported("oculiz text replace FILE OLD NEW | append FILE TEXT | create FILE [TEXT]")
+    if sub in ("doc", "docx", "word"):
+        what = rest[0].text.lower() if rest else ""
+        if what in ("create", "new", "append", "add") and len(rest) >= 2:
+            verb = "doc_append" if what in ("append", "add") else "doc_create"
+            return C(verb, path=rest[1], texts=[w.text for w in rest[2:]])
+        raise Unsupported('oculiz doc create|append FILE.docx "a paragraph" ["another" …]')
+    if sub in ("sheet", "chart"):
+        words = rest[1:] if sub == "sheet" and rest and rest[0].text.lower() == "chart" else (rest if sub == "chart" else [])
+        if len(words) < 2:
+            raise Unsupported('oculiz sheet chart FILE.csv|xlsx "Y column" vs "X column" [scatter|column|bar|line|pie]')
+        names = [w.text for w in words[1:]]
+        kind = names.pop().lower() if len(names) > 1 and names[-1].lower() in CHART_WORDS else ""
+        names = [n for n in names if n.lower() not in ("vs", "vs.", "v", "versus", "against", "by", "chart")]
+        if not 1 <= len(names) <= 2:
+            raise Unsupported('oculiz sheet chart: quote each column name, like "Entry Price" vs "Qty"')
+        return C("sheet_chart", path=words[0], y=names[0], x=names[1] if len(names) > 1 else "", kind=kind)
     if sub == "startup":
         if rest and rest[0].text.lower() == "list" and len(rest) == 1:
             return C("startup_list")

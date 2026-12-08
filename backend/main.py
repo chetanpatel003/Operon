@@ -184,6 +184,9 @@ async def _preload_voice_pipeline() -> None:
         from .companion import platform as companion_platform
 
         companion_platform.get().warm_up()
+        from .companion.platform import apps as companion_apps
+
+        companion_apps.warm()
 
     threading.Thread(target=_warm, daemon=True).start()
     threading.Thread(target=_warm_companion, daemon=True).start()

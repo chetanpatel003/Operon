@@ -190,6 +190,9 @@ def _never_open_for_real(monkeypatch):
         OPENED.append([str(a) for a in argv])
         return subprocess.CompletedProcess(argv, 0, "", "")
 
+    # What's installed on this computer is no test's business (tests give their own list).
+    monkeypatch.setattr(apps, "_shell_apps", lambda fresh=False: {})
+    monkeypatch.setattr(apps, "_app_path", lambda exe: None)
     real_apps_run = apps._run
     monkeypatch.setattr(apps, "_run", apps_run)
     monkeypatch.setattr(apps, "_terminate", lambda proc, force: OPENED.append(["terminate", str(proc), str(force)]))
