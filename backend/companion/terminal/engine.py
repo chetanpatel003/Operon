@@ -279,10 +279,12 @@ def _user(turn, st: TurnState, blocks: list[str]) -> str:
 
     approved = [fmt_home(str(folders_mod.normalise(f)), st.rc.home) for f in folders_mod.saved()][:12]
     earlier = [fmt_home(p, st.rc.home) for p in (getattr(turn, "files_earlier", None) or [])][:5]
+    offered = [fmt_home(p, st.rc.home) for p in (getattr(turn, "files_offered", None) or [])][:4]
     parts = [f"REQUEST (the user's words): {turn.user_text}", f"CURRENT FOLDER: {fmt_home(st.rc.cwd, st.rc.home)}",
              "APPROVED FOLDERS (Oculiz may change things only here; look here first): " +
              (", ".join(approved) if approved else "none yet (a change asks the user for its folder)"),
-             *([f"EARLIER (the last Files request, a moment ago; \"it\" means this): {', '.join(earlier)}"]
+             *([f"EARLIER (the last Files request, a moment ago; \"it\" means this): {', '.join(earlier)}" +
+                (f"; its picker also offered (\"the other one\"): {', '.join(offered)}" if offered else "")]
                if earlier else []),
              *([("SELECTED in " + ("Explorer" if st.rc.os_name == "win" else "Finder") + " (\"this file\"): " +
                  ", ".join(fmt_home(p, st.rc.home) for p in sel[:10]))] if sel else []),
@@ -394,7 +396,8 @@ REWRITABLE_NEVER = frozenset({"Oculiz doesn't run AppleScript."})
 
 async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
     """None when the turn ended; True to go on to the next round."""
-    st.notes += rnd.notes
+    if not rnd.refused:
+        st.notes += rnd.notes  # F78: a refused round ran nothing, so its note() ("Opened the installer.") isn't said
     if rnd.refused:
         st.refused += len(rnd.refused)
         never = [c for c in rnd.refused if c.status == "never" and c.reason not in REWRITABLE_NEVER]
@@ -418,13 +421,15 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
         return None
     if rnd.ask is not None:
         return await _ask_card(turn, host, rnd, st, blocks)
+    refusal = words.refusal_line(turn.user_text) if not rnd.runnable and rnd.ask is None else ""
+    if refusal:
+        # A request Oculiz refuses (a send, a window close, running a script), answered in words: the code's own
+        # refusal, at any round (the model may have looked first), never the model's words. No retry.
+        turn.tr.step("no_commands", {}, "refused")
+        st.failed = True
+        await _end(turn, host, st, refusal)
+        return None
     if not rnd.runnable and _words_for_a_do(turn, rnd, st):
-        refusal = words.refusal_line(turn.user_text)
-        if refusal:  # a send or a window close: no command would be allowed, so no retry; the code's own words
-            turn.tr.step("no_commands", {}, "refused")
-            st.failed = True
-            await _end(turn, host, st, refusal)
-            return None
         if not st.asked_for_commands and not st.rewrote and st.rounds < MAX_ROUNDS:  # one correction a turn
             # Step 10 (F87): a do-request answered in words, before anything ran. One retry, same model.
             st.asked_for_commands = True
@@ -858,6 +863,9 @@ async def _picker_for(turn, host, st: TurnState, paths: list[str], verb: str):
     if answer.startswith("pick:"):
         i = int(answer.split(":")[1])
         if i < len(shown):
+            task = getattr(turn, "task", None)
+            if task is not None:  # step 10c: "the other one" next time means these (memory only, never saved)
+                task.files_offered = [r["path"] for j, r in enumerate(shown) if j != i]
             await _open_one(turn, host, st, shown[i]["path"], verb)
             st.ended = st.ended or "confirm"
             return None

@@ -241,16 +241,20 @@ def app_named(text: str) -> str:
 _SEND_WORDS = re.compile(r"^\W*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:send|share|e-?mail|mail|upload|post|text|"
                          r"whatsapp|message)\b(?![.\w-])", _I)
 CANT_SEND = "Oculiz can't send files yet."
+_SCRIPT_WORDS = re.compile(r"^\W*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:run|execute)\b.{0,50}"
+                           r"(?:\bscripts?\b|\.(?:sh|bash|zsh|ps1|py|bat|cmd|command|js)\b)", _I)
 _CLOSE_WORDS = re.compile(r"^\W*(?:please\s+)?close\b(?!.*\b(?:app|application)\b)", _I)
 
 
 def refusal_line(text: str) -> str:
     """The code-worded refusal for a request Oculiz doesn't do, or "" (then the caller says it couldn't)."""
-    from .command import CANT_YET
+    from .command import CANT_YET, NOT_DEV
 
     t = text or ""
     if _SEND_WORDS.search(t):
         return CANT_SEND  # not a promise: a send command itself is still tier 4 (tiers.NEVER_CMDS)
+    if _SCRIPT_WORDS.search(t):
+        return NOT_DEV  # running a script is refused by code too (parse: NOT_DEV)
     if _CLOSE_WORDS.search(t):
         return CANT_YET  # no command closes one window or document
     return ""

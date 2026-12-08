@@ -89,6 +89,10 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         if not first.get("total"):
             what = (c.args.get("name") or "files").strip("*") or "files"
             return "none", {"what": what if what != "files" else "matching files", "where": where}
+        if first.get("total") == 1 and first.get("entries"):
+            # Step 10c: one match is named ("where is reports.pdf" -> "Found Report.pdf in Desktop."), so a loose
+            # match is visible to the user too; two or more keep the count line.
+            return "", {"summary": f"Found {fmt.name(first['entries'][0]['name'])} in {where}."}
         return "", {"summary": f"Found {summary_line(first.get('counts') or {})} in {where}."}
     if v == "size":
         total = sum(x.get("bytes", 0) for x in outs)

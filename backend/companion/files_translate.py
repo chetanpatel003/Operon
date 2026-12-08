@@ -508,6 +508,7 @@ def _ps_split_pipeline(line: str) -> list[str]:
 
 
 def _ps_words(seg: str, home: str, win: bool) -> list[Word]:
+    posix_home = home.startswith("/")  # a Mac home (the eval runs PowerShell against one too): \ becomes /
     words: list[Word] = []
     cur, pat, started, globbed, literal = [], [], False, False, False
     i, n = 0, len(seg)
@@ -532,6 +533,8 @@ def _ps_words(seg: str, home: str, win: bool) -> list[Word]:
     def glob_or_lit(c: str):
         nonlocal started, globbed
         started = True
+        if c == "\\" and posix_home:
+            c = "/"  # PowerShell's \ is a path separator (its escape is `), also against a Mac home (step 10c)
         if c in _GLOB_CHARS or c == "]":
             globbed = globbed or c != "]"
             cur.append(c)
