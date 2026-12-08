@@ -23,9 +23,9 @@ import re
 from . import rules9
 
 _I = re.I
-_LEAD = (r"^\W*(?:(?:hey|hi|ok(?:ay)?|so|now|please|oculiz|yo|and|also|then)\W+)*"
+_LEAD = (r"^\W*(?:(?:hey|hi|ok(?:ay)?|so|now|please|oculiz|yo|and|also|then|actually|yes|yeah|yep|sure|fine)\W+)*"
          r"(?:(?:can|could|would|will) you\s+|i (?:want|need) (?:you )?to\s+|let'?s\s+|go\s+(?:and\s+)?)?"
-         r"(?:please\s+)?(?:quickly\s+|just\s+)?")
+         r"(?:please\s+)?(?:quickly\s+|just\s+)?(?:do\s+)?")  # F105: "actually yes, do move it" after a card
 
 # Learning how, not having it done: Guide. Something on the screen: Look or Guide.
 _GUIDE = re.compile(r"\bhow\s+(?:do|can|could|would|should)\s+(?:i|we|you)\b|\bhow\s+to\b|\bwalk\s+me\b|"

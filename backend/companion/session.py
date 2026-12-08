@@ -1188,6 +1188,7 @@ async def _undo_for_this_task(turn: "agent_loop.Turn") -> tasks.Undo | None:
         t = store.find(cur)
         if t is not None:
             store.resume(t)
+    turn.task = store.find(cur) if cur else None  # the trace's task: the one "undo that" was said in
     u = store.undo_for(cur) if cur else None
     if u is not None:
         return store.take_undo(u)
