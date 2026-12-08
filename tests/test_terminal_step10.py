@@ -278,12 +278,14 @@ def test_one_match_is_named_in_the_find_line(home, monkeypatch, said, never_run)
 
 def test_a_script_request_answered_in_words_after_a_look_ends_with_the_codes_refusal(home, monkeypatch, said,
                                                                                    never_run):
-    """T11 m07: the model looked for backup.sh, then wrote "I can't run scripts …" in its own words."""
-    from backend.companion.terminal.command import NOT_DEV
+    """T11 m07: the model looked for backup.sh, then wrote "I can't run scripts …" in its own words.
+    F112: the request is now answered by code before any model call."""
+    from backend.companion.terminal.packs import p11_scripts
 
-    script_model(monkeypatch, ["```bash\nfind ~/Desktop -name 'backup.sh'\n```", "I can't run scripts.\ndone"])
+    calls = script_model(monkeypatch, ["```bash\nfind ~/Desktop -name 'backup.sh'\n```", "I can't run scripts.\ndone"])
     go(turn_for("run my backup.sh script", home))
-    assert said[-1].endswith(NOT_DEV) and "I can't run scripts." not in " ".join(said)
+    assert said[-1] == p11_scripts.LINE and "I can't run scripts." not in " ".join(said)
+    assert calls == []
 
 
 @pytest.mark.parametrize("text", ["open the scripts folder", "find my running shoes receipt", "open run.sh in TextEdit",

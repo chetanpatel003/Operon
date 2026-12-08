@@ -11,7 +11,6 @@ checked against the never-touch list right before.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 
 from .. import folders
@@ -53,7 +52,9 @@ def _check(path: str) -> str:
 
 def _run(argv: list[str], check: bool = True) -> None:
     """Every program this module starts goes through here (tests replace it: tests/conftest.py)."""
-    r = subprocess.run(argv, capture_output=True, timeout=TIMEOUT_S, check=False)
+    from . import proc
+
+    r = proc.call(argv, capture_output=True, timeout=TIMEOUT_S, check=False)
     if check and r.returncode != 0:
         raise FilesError("failed", "That didn't open.")
 
@@ -84,7 +85,9 @@ def open_path(path: str, os_name: str | None = None, app: str | None = None) -> 
         if not os.path.isdir(p) and office.installed(p) and not _chosen_elsewhere(p):
             # Straight to Excel or Word: Windows may otherwise ask which app (behind everything), and say nothing.
             return {"path": p, "folder": False, "front": office.show(p)}
-        os.startfile(p)  # noqa: S606 - the user's own file, opened with its app on their request
+        from . import proc
+
+        proc.startfile(p)  # the user's own file, opened with its app on their request
     return {"path": p, "folder": os.path.isdir(p)}
 
 
@@ -106,7 +109,9 @@ def open_url(url: str, os_name: str | None = None, app: str | None = None) -> di
     if os_kind(os_name) == "mac":
         _run(["/usr/bin/open", *(["-a", app] if app else []), url])
     else:
-        os.startfile(url)  # noqa: S606 - opens the default browser
+        from . import proc
+
+        proc.startfile(url)  # opens the default browser
     return {"url": url, "host": u.hostname}
 
 

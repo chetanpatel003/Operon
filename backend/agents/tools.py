@@ -172,7 +172,9 @@ def run_command(workspace: Path, command: str, timeout_s: int = 120) -> str:
         args = ["/bin/bash", "-lc", command]
         flags = 0
     try:
-        r = subprocess.run(args, cwd=str(workspace), capture_output=True, timeout=timeout_s, env=env,
+        from backend.companion.platform import proc
+
+        r = proc.call(args, cwd=str(workspace), capture_output=True, timeout=timeout_s, env=env,
                            creationflags=flags, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return f"[timed out after {timeout_s}s]"

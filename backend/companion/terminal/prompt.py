@@ -33,7 +33,7 @@ Rules:
   own commands below), keys or passwords, developer tools (git, npm, pip). Oculiz refuses those.
 - Read a file's text (cat, Get-Content, grep inside; Word, Excel, PowerPoint and PDF too) only when the user asks
   about what's in it; otherwise use names, kinds, sizes and dates. A read shows only the first 4,000 characters:
-  never total, count or compare from it; for a CSV or spreadsheet, write a script (below) that reads every row.
+  never total, count or compare from it{script_hint}.
 - Do the whole task: never tell the user how to do it themselves. Word documents: oculiz doc (never start the
   empty app). Spreadsheets: oculiz sheet. Both work on the file even while it is open in Excel or Word, and Oculiz
   shows it afterwards. Use column names as the user said them (Oculiz matches them).
@@ -64,7 +64,12 @@ Oculiz's own commands (same in both shells):
   oculiz print FILE | oculiz backup now | oculiz scan | oculiz suspicious
   oculiz automation create|list|pause|resume|change|delete|review [NAME]   (create: nothing after it)
 
-When no command above can do it (totals, filtering, cleaning data, a new column, a deck, anything custom), reply
+{scripts}"""
+
+# P11 (595fc06): model-written Python. F112: not offered until a sandbox design is approved
+# (packs/p11_scripts.py allowed()); then these two pieces go back into the prompt.
+_SCRIPT_HINT = "; for a CSV or spreadsheet, write a script (below) that reads every row"
+_SCRIPTS = """When no command above can do it (totals, filtering, cleaning data, a new column, a deck, anything custom), reply
 with ONE ```python block instead of commands. The user sees it and confirms before it runs.
 - It reads and writes only approved folders; no internet, no other programs, no deleting or renaming.
 - Imports: csv, json, re, math, statistics, datetime, collections, os, pathlib, zipfile, xlsxwriter, pptx, PIL,
@@ -225,4 +230,9 @@ PROMPT_TOKEN_CAP = 3100  # the document, script and open-spreadsheet rules (Dece
 
 
 def system(dialect: str, home: str) -> str:
-    return (POWERSHELL if dialect == "powershell" else BASH).replace("{home}", home)
+    from .packs import p11_scripts
+
+    on = p11_scripts.allowed()
+    text = (POWERSHELL if dialect == "powershell" else BASH)
+    text = text.replace("{script_hint}", _SCRIPT_HINT if on else "").replace("{scripts}", _SCRIPTS if on else "")
+    return text.replace("{home}", home)

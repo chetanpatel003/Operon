@@ -30,13 +30,19 @@ def command(job: str) -> list[str]:
 
 def _start(argv: list[str], env: dict) -> subprocess.Popen:
     """The one process a script gets (tests may replace it). An argument list, never a shell."""
+    from . import proc
+
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            creationflags=flags)
+    return proc.spawn(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                      creationflags=flags)
 
 
 def run(code: str, task_id: str, home: str, cwd: str = "", cancel=None) -> dict:
     """{"op": "batch" | "none", "items": [...], "ok", "output", "error", "made", "changed"}."""
+    from ..terminal.packs import p11_scripts
+
+    if not p11_scripts.allowed():  # F112: no process starts until a sandbox design is approved
+        raise FilesError("refused", p11_scripts.LINE)
     problem = script_policy.check(code)
     if problem:
         raise FilesError("refused", f"I didn't run that script: {problem}.")

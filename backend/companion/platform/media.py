@@ -262,7 +262,7 @@ def print_file(path: str, task_id: str, os_name: str = "mac") -> dict:
     p = F._guard(path, task_id, anywhere=True)
     got = print_facts(path, task_id, os_name)  # checked again right before
     if os_name == "win":
-        os.startfile(str(p), "print")  # noqa: S606 - a document or picture, checked above
+        proc.startfile(p, "print")  # a document or picture, checked above
     else:
         from ..terminal import programs
 

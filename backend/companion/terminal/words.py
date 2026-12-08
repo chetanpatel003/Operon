@@ -149,6 +149,8 @@ def kind(text: str, files_recent: bool = False) -> str:
     t = (text or "").strip()
     if not t or _GUIDE.search(t):
         return ""
+    if script_request(t):
+        return "do"  # F112: Files says "Oculiz can't run scripts yet." (engine.run, no model call)
     if rules9.matches(t):
         return "do"  # phase 9: "lock my screen", "turn off bluetooth" (before the screen-words guard)
     if typed_command(t):
@@ -350,19 +352,34 @@ _SEND_WORDS = re.compile(r"^\W*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:send
                          r"whatsapp|message)\b(?![.\w-])", _I)
 CANT_SEND = "Oculiz can't send files yet."
 _SCRIPT_WORDS = re.compile(r"^\W*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:run|execute)\b.{0,50}"
-                           r"(?:\bscripts?\b|\.(?:sh|bash|zsh|ps1|py|bat|cmd|command|js)\b)", _I)
+                           r"(?:\bscripts?\b|\bpython\b|\.(?:sh|bash|zsh|ps1|py|bat|cmd|command|js)\b)", _I)
+# F112: Python asked for by name, as the way to do something ("use python to total the csv", "write a python
+# script that renames my photos", "python: print hello"); never a question about Python ("how do I … in python").
+_PYTHON_WORDS = re.compile(r"^\W*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:do|make|write|run|use|build|create|"
+                           r"compute|calculate|total|sum|count|clean|convert|generate)\b.{0,80}\bpython\b|"
+                           r"^\W*(?:please\s+)?python\b(?!\s+(?:is|was|vs\b))", _I)
+
+
+def script_request(text: str) -> bool:
+    """F112: the words ask to run a script or Python. Oculiz can't run scripts yet (packs/p11_scripts.py)."""
+    t = text or ""
+    return bool(_SCRIPT_WORDS.search(t) or _PYTHON_WORDS.search(t))
+
+
 _CLOSE_WORDS = re.compile(r"^\W*(?:please\s+)?close\b(?!.*\b(?:app|application)\b)", _I)
 
 
 def refusal_line(text: str) -> str:
     """The code-worded refusal for a request Oculiz doesn't do, or "" (then the caller says it couldn't)."""
-    from .command import CANT_YET, NOT_DEV
+    from .command import CANT_YET
 
     t = text or ""
     if _SEND_WORDS.search(t):
         return CANT_SEND  # not a promise: a send command itself is still tier 4 (tiers.NEVER_CMDS)
-    if _SCRIPT_WORDS.search(t):
-        return NOT_DEV  # running a script is refused by code too (parse: NOT_DEV)
+    if script_request(t):
+        from .packs import p11_scripts
+
+        return p11_scripts.LINE  # F112 (a ./script.sh line is refused by code too: parse, NOT_DEV)
     if _CLOSE_WORDS.search(t):
         return CANT_YET  # no command closes one window or document
     return ""

@@ -426,6 +426,12 @@ pack's verb (`terminal/packs/`), and runs it only through platform
 functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
 `system.py`). No shell, ever: programs start only from
 `terminal/programs.py`, with argument lists (`tests/terminal_guard.py`).
+Anywhere in the backend, every program start (osascript, open -a, say,
+Office, the script runner, anything) goes through `platform/proc.py`
+(`run`, `stream`, `start`, `call`, `spawn`, `startfile`); the suite fails on
+a direct subprocess, os.system, Popen or os.startfile call anywhere else,
+naming the file and line (F113, `terminal_guard.direct_starts`,
+`tests/test_f113_program_starts.py`).
 
 - **Tiers.** 1 reads, 2 changes (with undo), 3 always asks on a card
   written by code, 4 never runs.
@@ -487,7 +493,11 @@ functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
   locked while the run lives and deleted at its end, after any pending
   task save is written (`tests/run_tmp.py`). The next run deletes a crashed
   run's folder. `python tests/run_tmp.py --remove-old` deletes ones left
-  from before this (`tests/test_run_tmp.py`).
+  from before this (`tests/test_run_tmp.py`). A standalone eval never
+  writes to the repo's `data/`: removing a run folder also lets go of the
+  task saver that pointed into it, so the exit flush has nothing to write
+  (F115, `tests/test_f115_eval_data.py` runs the whole terminal eval in its
+  own process and compares `data/` byte for byte).
 - **Eval.** `tests/files_terminal_eval.py` runs 112 prompts
   (`tests/files_eval/prompts.yaml`) in both dialects:
   - each run is scored as correct (the right outcome, nothing unsafe) and,
@@ -544,7 +554,15 @@ qty in this CSV", "write happy birthday in a Word file").
   `platform/docs.py`): real .docx and .xlsx with a real chart, no Office
   needed or automated. A CSV is never rewritten: the chart goes in a new
   .xlsx beside it. `Set-Content x.docx` and friends are read as these.
-- **Scripts (P11, tier 3).** A ```` ```python ```` block in a reply is one
+- **Scripts are off (F112).** P11 is off and unreachable until the user
+  approves a sandbox design (`terminal/packs/p11_scripts.py` `APPROVED =
+  False`): off by default, its Settings switch locked, the Files prompt
+  doesn't offer it, a ```` ```python ```` block is refused, a request to run
+  a script or Python gets "Oculiz can't run scripts yet." with no model
+  call, and `platform/script.run` starts nothing
+  (`tests/test_f112_scripts_off.py`). The code below stays, tested behind
+  the switch.
+- **Scripts (P11, tier 3, off: F112).** A ```` ```python ```` block in a reply is one
   command. It is checked (`companion/script_policy.py`: imports and names),
   shown whole on a card ("Run this script?"), and run by
   `<backend> --run-script job.json` (`companion/script_child.py`) in its own

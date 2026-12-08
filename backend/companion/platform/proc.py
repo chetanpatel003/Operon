@@ -1,13 +1,21 @@
-"""Phase 9: the one place the new executors start a program. Argument lists
-only, never a shell; the names are terminal/programs.py's.
+"""The one place Oculiz starts a program (phase 9; F113: all of the backend).
+Argument lists only, never a shell or a command string; the Files
+executors' names are terminal/programs.py's.
 
-run()    a short command: its output, or one plain error.
-stream() a long one (an install, a scan): each line as it comes, and Stop.
-         Stop interrupts the program and whatever it started (SIGINT to its
-         process group; CTRL_BREAK on Windows) so it can clean up, then
-         terminates it if it won't go.
+run()       a short command: its output, or one plain error.
+stream()    a long one (an install, a scan): each line as it comes, and Stop.
+            Stop interrupts the program and whatever it started (SIGINT to its
+            process group; CTRL_BREAK on Windows) so it can clean up, then
+            terminates it if it won't go.
+start()     a program that keeps running (keep awake).
+call()      subprocess.run for the rest of the backend, as it was (its own
+            errors, its own options), with the argument-list check.
+spawn()     subprocess.Popen the same way.
+startfile() Windows' os.startfile (a file, a URL or a Settings page).
 
-Tests replace both (tests/p9_fakes.py).
+tests/terminal_guard.py (`direct_starts`) fails the suite on any program start
+anywhere else in the backend, naming the file and line. Tests replace run and
+stream (tests/p9_fakes.py); conftest records startfile.
 """
 
 from __future__ import annotations
@@ -120,3 +128,34 @@ def stream(argv: list[str], *, timeout: float, cancel: threading.Event | None = 
             on_line(line)
     code = p.wait()
     return subprocess.CompletedProcess(argv, code, "\n".join(lines), "")
+
+
+# -- F113: every other program start in the backend -----------------------------------------------------------
+def _argv(argv) -> list:
+    """An argument list of strings or paths, never a command string."""
+    if isinstance(argv, (str, bytes)) or not isinstance(argv, (list, tuple)) or not argv:
+        raise ValueError("a program starts from an argument list, never a command string")
+    return [a if isinstance(a, (str, bytes)) else os.fspath(a) for a in argv]
+
+
+def call(argv, **kw) -> subprocess.CompletedProcess:
+    """subprocess.run(argv, **kw), never with a shell. Raises what subprocess.run raises."""
+    if kw.pop("shell", False):
+        raise ValueError("never a shell")
+    return subprocess.run(_argv(argv), **kw)
+
+
+def spawn(argv, **kw) -> subprocess.Popen:
+    """subprocess.Popen(argv, **kw), never with a shell. Raises what Popen raises."""
+    if kw.pop("shell", False):
+        raise ValueError("never a shell")
+    return subprocess.Popen(_argv(argv), **kw)
+
+
+def startfile(target, operation: str | None = None) -> None:
+    """Windows: open a file, folder, URL or Settings page with its own app (os.startfile)."""
+    fn = getattr(os, "startfile")
+    if operation:
+        fn(os.fspath(target), operation)
+    else:
+        fn(os.fspath(target))

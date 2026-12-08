@@ -84,7 +84,9 @@ def _default_mac_voice() -> str:
     global _default_voice_cache
     if _default_voice_cache is None:
         try:
-            out = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, timeout=5).stdout
+            from backend.companion.platform import proc
+
+            out = proc.call(["say", "-v", "?"], capture_output=True, text=True, timeout=5).stdout
         except Exception:
             out = ""
         voices = _parse_say_voices(out)
@@ -119,7 +121,9 @@ def _worker_mac() -> None:
         try:
             # Text goes in over stdin rather than argv so a sentence that
             # happens to start with "-" can't be mistaken for an option.
-            proc = subprocess.Popen(
+            from backend.companion.platform import proc as _proc
+
+            proc = _proc.spawn(
                 _say_command(voice_id, rate),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
@@ -283,7 +287,9 @@ def list_voices() -> list[dict]:
     because it's just a property read, not a say()/runAndWait() call, so it
     doesn't hit the per-thread COM apartment issue the worker thread has."""
     if _IS_MAC:
-        out = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, timeout=5).stdout
+        from backend.companion.platform import proc
+
+        out = proc.call(["say", "-v", "?"], capture_output=True, text=True, timeout=5).stdout
         return _parse_say_voices(out)
     try:
         import pythoncom
