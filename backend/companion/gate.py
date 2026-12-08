@@ -217,6 +217,19 @@ _NOUN = {"open_url": "link", "copy": "text", "handoff": "task", "click": "button
 _FROM = {"web": "the web page you're on", "screen": "your screen", "file": "a file"}
 
 
+def term_link_sends_data(kind: str, args: dict) -> bool:
+    """F116: a Files open_url whose link carries data (row 4; it goes through the whole gate, traced)."""
+    return scope_mod.carries_data(_term_url(kind, args))
+
+
+def _term_url(kind: str, args: dict) -> str:
+    """The URL of a Files (terminal) open_url step; "" for anything else."""
+    if kind not in TERM_CARD or args.get("op") != "open_url":
+        return ""
+    step = args.get("_step")
+    return str((getattr(step, "args", None) or {}).get("url") or "")
+
+
 def source_note(kind: str, args: dict, source: str) -> str:
     if source not in _FROM:
         return ""
@@ -329,6 +342,17 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
 
     if kind not in tools:
         return Decision(REFUSE, "not_in_profile")
+    term_url = _term_url(kind, args)
+    if term_url and scope_mod.carries_data(term_url):
+        # F116: Files' "open URL" is a read, but a link carrying data sends it: row 4 asks, as for any open_url,
+        # naming where the link came from (a file this task read: that file).
+        u = {"url": term_url}
+        src = traced_source("open_url", u, label, entries, screen_texts) or (source if source in UNTRUSTED else "")
+        note = source_note("open_url", u, src)
+        named = _file_named("open_url", u, label, entries) if src == "file" else ""
+        if named:
+            note = f"This link came from the file {quoted(named, 60)}, not from you."
+        return Decision(ASK, "carries_data", summary("open_url", u), src, note)
     if tier == READ_ONLY:
         return Decision(PASS, "read_only")
     line = summary(kind, args, label, app)

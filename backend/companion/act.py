@@ -156,7 +156,8 @@ async def check(turn, action: Action, who: str):
 
     tools = profiles.tools_of(who)
     rec = getattr(turn, "task", None)
-    if action.kind not in tools or TOOLS[action.kind].tier == READ_ONLY:
+    if action.kind not in tools or (TOOLS[action.kind].tier == READ_ONLY
+                                    and not gate.term_link_sends_data(action.kind, action.args)):
         tier = tier_of(action)
         return gate.decide(action.kind, action.args, tier=tier, tools=tools, scope=None), tier
     sc = await scope_mod.ready(rec) if rec is not None else None

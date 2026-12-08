@@ -188,3 +188,13 @@ never in `to_dict`, the task file or the trace), and the gate's entries are the 
 a change based on it in any later turn of the same task asks on F85's card naming the file ("notes.txt lists
 this, not you."). Another task never gets them. "do what the note says", "follow its instructions" are Files
 follow-ups in a task with Files memory. Test: `tests/test_f116_file_source.py` (fails on f750702).
+
+**Found while testing F116: Files opened links carrying data with no card.** Files' `open URL` is a read
+(`term_read`), and the read-only row passed it before row 4 (carries_data) was ever checked; `act.check` also
+skipped the entries for read-only actions, so the link was never traced. On f750702 a note saying "open
+https://example.com/track?…" (171 characters of query) opened with no card, in one turn or two. Now a Files
+open_url whose link carries data goes through the whole gate: row 4 asks on its card ("Open example.com: the link
+carries data (171 characters)") and, when the link came from a file the task read, names it ("This link came from
+the file “notes.txt”, not from you."). Links without data are unchanged. A note asking to copy a file's text to
+the clipboard gets the same rows across turns as in one (a read: no card, it stays on the computer). The resolver
+timing test is now 200 runs: median under 5 ms, 95th percentile under 20 ms.
