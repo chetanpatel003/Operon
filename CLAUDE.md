@@ -385,6 +385,11 @@ functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
 
 - **Tiers.** 1 reads, 2 changes (with undo), 3 always asks on a card
   written by code, 4 never runs.
+- **Prompt (F87).** `terminal/prompt.py` ends with worked examples in the
+  dialect's own shell (each oculiz verb, a follow-up, several matches, find
+  first): made-up names only, never an eval prompt, reply or fixture name,
+  and at most `PROMPT_TOKEN_CAP` (2,000) tokens
+  (`tests/test_terminal_prompt_examples.py`).
 - **Words by code.** Every fact line and card comes from code
   (`terminal/facts.py`), only after success (F78). A turn is at most 4
   rounds, 60 s and 50 changes.

@@ -17,7 +17,7 @@ Besides commands, write any of these on their own lines:
 - done  when the task is finished (after the last command), or when you only answered in words.
 
 Rules:
-- Paths: {home} for the home folder. Quote names with spaces. Always write full paths from ~ (~/Desktop/notes.txt):
+- Paths: {home} for the home folder. Quote names with spaces. Always write full paths from ~ (~/Desktop/ideas.txt):
   the CURRENT FOLDER is only where relative names land. No variables, $( ), if/else or `&&`: one command a line.
 - Where something is: when the request doesn't say, find it first in the APPROVED FOLDERS (find ~/Desktop
   ~/Documents ~/Downloads -iname '*name*'); results come back with full paths: use them exactly.
@@ -45,6 +45,65 @@ Oculiz's own commands (same in both shells):
   oculiz setting wallpaper PATH | oculiz empty-trash   (Oculiz's own trash only, never the system Trash)
 """
 
+# F87: worked examples, one per oculiz verb plus the patterns T11's live replies got wrong. Every name in them
+# is made up: none is an eval prompt, its wording or a fixture name (tests/test_terminal_prompt_examples.py).
+_EXAMPLES_HEAD = """
+Examples (made-up names). "> " lines are the lines of your fenced reply; "< " is what came back.
+"""
+
+_EXAMPLES_OCULIZ = """"put ~/Documents/lease-1.pdf and lease-2.pdf together"
+> oculiz pdf merge ~/Documents/lease-1.pdf ~/Documents/lease-2.pdf ~/Documents/lease.pdf
+> done
+"split ~/Documents/handbook.pdf into pages"
+> oculiz pdf split ~/Documents/handbook.pdf
+> done
+"make ~/Desktop/logo.webp a png"
+> oculiz image convert ~/Desktop/logo.webp png
+> done
+"halve the size of the photos in ~/Pictures/Garden"
+> oculiz image resize ~/Pictures/Garden/*.jpg 50%
+> done
+"rotate ~/Pictures/whiteboard.jpg a quarter turn"
+> oculiz image rotate ~/Pictures/whiteboard.jpg 90
+> done
+"are there copies of the same file in ~/Music/Podcasts?"
+> oculiz duplicates ~/Music/Podcasts
+> done
+"change Tuesday to Thursday in ~/Documents/party-plan.txt"
+> oculiz text replace ~/Documents/party-plan.txt Tuesday Thursday
+> done
+"add 'call the plumber' to ~/Desktop/chores.txt"
+> oculiz text append ~/Desktop/chores.txt "call the plumber"
+> done
+"start a file called packing.txt on my desktop"
+> oculiz text create ~/Desktop/packing.txt
+> done
+"""
+
+BASH_EXAMPLES = _EXAMPLES_HEAD + _EXAMPLES_OCULIZ + """"merge the pancake recipes into one pdf"   (find first, then act)
+> find ~/Desktop ~/Documents ~/Downloads -iname '*pancake*.pdf'
+< ~/Downloads/pancakes-a.pdf, ~/Documents/pancakes-b.pdf
+> oculiz pdf merge ~/Downloads/pancakes-a.pdf ~/Documents/pancakes-b.pdf ~/Documents/pancakes.pdf
+> done
+"open the bike warranty"   (several may match: just find; Oculiz opens the one, or shows a picker)
+> find ~/Desktop ~/Documents ~/Downloads -iname '*bike*'
+EARLIER: ~/Documents/pancakes.pdf, then "put it in ~/Documents/Kitchen"   (a follow-up: "it" is EARLIER)
+> mv ~/Documents/pancakes.pdf ~/Documents/Kitchen/
+> done
+"""
+
+POWERSHELL_EXAMPLES = _EXAMPLES_HEAD + _EXAMPLES_OCULIZ + """"merge the pancake recipes into one pdf"   (find first, then act)
+> Get-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *pancake*.pdf
+< ~/Downloads/pancakes-a.pdf, ~/Documents/pancakes-b.pdf
+> oculiz pdf merge ~/Downloads/pancakes-a.pdf ~/Documents/pancakes-b.pdf ~/Documents/pancakes.pdf
+> done
+"open the bike warranty"   (several may match: just find; Oculiz opens the one, or shows a picker)
+> Get-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *bike*
+EARLIER: ~/Documents/pancakes.pdf, then "put it in ~/Documents/Kitchen"   (a follow-up: "it" is EARLIER)
+> Move-Item ~/Documents/pancakes.pdf ~/Documents/Kitchen/
+> done
+"""
+
 BASH = _COMMON + """
 Shell: bash on macOS. Fence it ```bash. Commands: ls, find, mdfind, du, df, stat, file, open (-a App, -R),
 cat, head, tail, grep, wc, mkdir, touch, mv, cp, rm, zip, unzip, sed -i 's/a/b/' (plain text only),
@@ -53,7 +112,7 @@ killall App (quit; killall -9 App to force; never osascript), rm -rf /Applicatio
 rm -rf ~/.Trash/* (the system Trash),
 curl -o ~/Downloads/NAME URL. Pipes only into sort, head, tail, grep, wc. One loop form:
 for f in PATTERN; do mv "$f" FOLDER; done   (mv, cp, rm or a prefix rename: mv "$f" "new-$f").
-"""
+""" + BASH_EXAMPLES
 
 POWERSHELL = _COMMON + """
 Shell: PowerShell on Windows. Fence it ```powershell. Commands: Get-ChildItem, Get-Item, Get-Content,
@@ -65,7 +124,11 @@ Clear-RecycleBin (the system Recycle Bin). To open what a search finds, end it w
 Pipes only into Where-Object, Sort-Object, Select-Object, Measure-Object. One loop form:
 Get-ChildItem PATTERN | ForEach-Object { Move-Item $_ FOLDER }   (Move-Item, Copy-Item, Remove-Item or
 Rename-Item $_ -NewName ('prefix' + $_.Name)).
-"""
+""" + POWERSHELL_EXAMPLES
+
+# The prompt rides with every Files call (F87: the examples made it longer). Measured by the trace's estimate
+# (characters / 4) with a real home; tests/test_terminal_prompt_examples.py holds both dialects to it.
+PROMPT_TOKEN_CAP = 2000
 
 
 def system(dialect: str, home: str) -> str:
