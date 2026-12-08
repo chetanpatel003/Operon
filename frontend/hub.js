@@ -1052,7 +1052,7 @@
           ${a.last_run ? `<span class="au-last ${failed ? "bad" : ""}">${failed ? esc(a.last_status.replace(/^failed: /, "Last run failed: ")) : `Last ran ${esc(when(a.last_run))} · ${a.runs} run${a.runs === 1 ? "" : "s"}`}</span>` : ""}</div>
         <div class="sk-btns">
           <button type="button" class="sk-btn" data-au="run" title="Run it now">${svg("play")}<span>Run now</span></button>
-          <button type="button" class="sk-btn icon" data-au="edit" title="Edit">${svg("pen")}</button>
+          ${a.type === "files" ? "" : `<button type="button" class="sk-btn icon" data-au="edit" title="Edit">${svg("pen")}</button>`}
           <label class="hub-switch" title="${a.enabled ? "On" : "Paused"}"><input type="checkbox" data-au-toggle ${a.enabled ? "checked" : ""} /><span></span></label>
         </div></div>`;
     }).join("") : "") + `<div class="au-ideas"><span class="au-ideas-h">${d.items.length ? "More ideas" : "Start with one of these"}</span>

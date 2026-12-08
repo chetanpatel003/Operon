@@ -2333,6 +2333,7 @@
           const ev = JSON.parse(m.data);
           if (ev.type === "job_done") toast(ev.title || "Job finished", "Done — click to see the result", "ok", () => invoke("show_main_window", {}).then(() => fetch("/api/agents/focus/" + ev.id, { method: "POST" })));
           else if (ev.type === "job_failed") toast(ev.title || "Job stopped", ev.message || "It couldn't finish", "warn", () => invoke("show_main_window", {}));
+          else if (ev.type === "automation_needs_you") toast(ev.title || "An automation is waiting", ev.message || "Review", "warn", () => runTurn({ text: "review my " + ev.title }, { you: "Review my " + ev.title }));
           else if (ev.type === "job_needs_you") toast(ev.title || "A job needs you", ev.message || "It has a question", "warn", () => invoke("show_main_window", {}).then(() => fetch("/api/agents/focus/" + ev.id, { method: "POST" })));
         } catch (e) { /* ignore */ }
       };

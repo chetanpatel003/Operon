@@ -60,7 +60,21 @@ _P9 = re.compile(
     r"\bscan\b.{0,30}\b(?:virus|viruses|malware)\b|\bvirus\s+scan\b|\bscan\s+my\s+(?:computer|pc|laptop|mac)\b|"
     r"\bsuspicious\b.{0,30}\bdownloads?\b|\bdownloads?\b.{0,30}\bsuspicious\b", _I)
 
-ALL = [_P5, _P6, _P8, _P9]  # later packs add theirs
+_P10 = re.compile(
+    r"\bautomations?\b(?!\s+(?:tools?|software|testing))(?=.*\b(?:do\s+i\s+have|my|list|show|pause|resume|delete|remove|"
+    r"stop)\b)|\b(?:what|list|show|pause|resume|delete|remove|stop)\b.{0,30}\bautomations?\b|"
+    r"\b(?:every|each)\s+(?:day|week|month|morning|evening|weekday|monday|tuesday|wednesday|thursday|friday|saturday|"
+    r"sunday)\b.{0,60}\b(?:tidy|clean|organi[sz]e|sort)\b|"
+    r"\b(?:tidy|clean|organi[sz]e|sort)\b.{0,60}\b(?:every|each)\s+(?:day|week|month|weekday|monday|tuesday|wednesday|"
+    r"thursday|friday|saturday|sunday)\b|"
+    r"\bhar\s+(?:din|roz|hafte|mahine|somvar|mangalvar|budhvar|guruvar|shukravar|shanivar|ravivar)\b.{0,60}"
+    r"\b(?:saaf|tidy|clean)\b|"
+    r"\b(?:when(?:ever)?|if)\b.{0,50}\b(?:lands?|arrives?|appears?|shows?\s+up|comes?)\b.{0,30}"
+    r"\b(?:downloads|desktop|documents|pictures)\b|\bjab\b.{0,30}\b(?:downloads|desktop)\b.{0,30}\baa?ye?\b|"
+    r"\b(?:pause|resume|delete|review)\b.{0,20}\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|daily|"
+    r"weekly)\b.{0,20}\b(?:one|tidy|filing|automation)\b|\breview\s+my\b.{0,40}\b(?:tidy|filing)\b", _I)
+
+ALL = [_P5, _P6, _P8, _P9, _P10]  # later packs add theirs
 _ASKED = {"screenshot": _SHOT, "eject": _EJECT}
 
 

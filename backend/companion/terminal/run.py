@@ -18,6 +18,7 @@ import posixpath
 import re
 from dataclasses import dataclass, field
 
+from ... import testclock
 from .. import files_translate as T
 from ..platform.files import FilesError
 from . import facts9
@@ -413,6 +414,63 @@ def _x_print(c, rc, o):
     _step(o, "print_file", ASK_FIRST, path=path, printer=got["printer"], pages=got["pages"])
 
 
+def _x_automation_create(c, rc, o):
+    from . import files_auto
+
+    spec = files_auto.parse(rc.said, rc.home)
+    if spec is None:
+        o.code = "nothing"
+        o.error = ('Tell me when and what, like "every Friday tidy my Downloads" or "when a PDF arrives in '
+                   'Downloads move it to Documents/Invoices".')
+        return
+    shown = files_auto.plain({**spec, "schedule": spec.get("schedule", {"kind": "daily", "time": "00:00"})}, rc.home)
+    _step(o, "automation_create", ASK_FIRST, spec=spec, plain=shown)
+
+
+def _x_automation_change(c, rc, o):
+    from . import files_auto
+
+    a, problem = files_auto.find(c.args.get("name", ""), rc.said)
+    if a is None:
+        o.code, o.error = "missing", problem
+        return
+    how = c.args["how"]
+    if how == "change":
+        new = files_auto._time(rc.said)
+        if not new or a["trigger"] != "schedule":
+            o.code, o.error = "nothing", f"Tell me the new time for {a['title']}, like \"at 7 pm\"."
+            return
+        question = f"Run {a['title']} at {new} from now on?"
+    else:
+        question = f"{how.capitalize()} the automation {a['title']}? {a['prompt']}"
+    _step(o, "automation_change", ASK_FIRST, id=a["id"], how=how, question=question, title=a["title"])
+
+
+def _x_automation_delete(c, rc, o):
+    from . import files_auto
+
+    a, problem = files_auto.find(c.args.get("name", ""), rc.said)
+    if a is None:
+        o.code, o.error = "missing", problem
+        return
+    _step(o, "automation_delete", ASK_FIRST, id=a["id"], title=a["title"], plain=a["prompt"])
+
+
+def _x_automation_review(c, rc, o):
+    from . import files_auto
+
+    a, problem = files_auto.find(c.args.get("name", ""), rc.said)
+    if a is None:
+        o.code, o.error = "missing", problem
+        return
+    moves = files_auto.plan(a, testclock.now())[:rc.max_changes]
+    if not moves:
+        o.code, o.error = "nothing", f"{a['title']} has nothing waiting."
+        return
+    for src, dst in moves:
+        _step(o, "move", CHANGE, src=src, dst=dst)
+
+
 def _x_backup(c, rc, o):
     from ..platform import health
 
@@ -566,6 +624,9 @@ _EXPAND = {
     "media_play_pause": _x_media("play_pause"), "media_next": _x_media("next"), "screenshot": _x_screenshot,
     "copy_path": _x_copy("copy_path"), "copy_text": _x_copy("copy_text"), "eject": _x_eject, "print_file": _x_print,
     "backup_now": _x_backup, "virus_scan": _x_scan, "suspicious": _x_suspicious,
+    "automation_create": _x_automation_create, "automation_change": _x_automation_change,
+    "automation_delete": _x_automation_delete, "automation_review": _x_automation_review,
+    "automation_list": _x_read_only("automation_list"),
 }
 
 
@@ -675,6 +736,16 @@ def do(step: Step, rc: RunCtx):
         if step.op == "eject":
             return media.eject(a["name"], rc.os_name)
         return getattr(media, step.op)(a["path"], t, rc.os_name)
+    if step.op.startswith("automation_"):
+        from ..platform import auto
+
+        if step.op == "automation_create":
+            return auto.create(a["spec"], rc.home)
+        if step.op == "automation_list":
+            return auto.listing()
+        if step.op == "automation_delete":
+            return auto.delete(a["id"], a["title"])
+        return auto.change(a["id"], a["how"], rc.said)
     if step.op in ("backup_now", "virus_scan", "suspicious"):
         from ..platform import protect
 

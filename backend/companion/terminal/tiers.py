@@ -1101,6 +1101,22 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
         if len(rest) != 1:
             raise Unsupported("oculiz print FILE")
         return C("print_file", path=rest[0])
+    if sub == "automation":
+        what = rest[0].text.lower() if rest else ""
+        name = " ".join(w.text for w in rest[1:])[:60]
+        if what == "create":  # when and what come from the user's words, read by code: nothing after "create"
+            if name:
+                raise Unsupported("oculiz automation create (Oculiz reads the details from the request)")
+            return C("automation_create")
+        if what == "list" and not name:
+            return C("automation_list")
+        if what in ("pause", "resume", "change"):
+            return C("automation_change", how=what, name=name)
+        if what == "delete":
+            return C("automation_delete", name=name)
+        if what == "review":
+            return C("automation_review", name=name)
+        raise Unsupported("oculiz automation create|list|pause|resume|change|delete|review [NAME]")
     if sub == "backup":
         if [w.text.lower() for w in rest] != ["now"]:
             raise Unsupported("oculiz backup now")

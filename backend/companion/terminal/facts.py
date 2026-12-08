@@ -72,6 +72,21 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         return "", {"summary": facts9.line(v, first, rc.os_name)}
     if v in ("device_setting", "wifi_off", "keep_awake"):
         return "", {"line": _setting_line(first, rc)}
+    if v == "automation_create":
+        spec = s0.get("spec") or {}
+        from .. import grants
+
+        covered = any(g.kind == grants.FILES and grants._within(spec.get("folder", ""), g.folder)
+                      for g in grants.all_grants())
+        note = "" if covered else (" Until you choose Always allow for "
+                                   f"{fmt.name(spec.get('folder', ''))}, it will ask you before moving anything.")
+        return "", {"title": first.get("title", ""), "note": note}
+    if v in ("automation_change", "automation_list"):
+        return "", {"summary": first.get("summary", "")}
+    if v == "automation_delete":
+        return "", {"title": first.get("title", "")}
+    if v == "automation_review":
+        return "", {"things": fmt.things(_paths_of(o, "src"))}
     if v == "backup_now":
         return "", {"what": s0.get("what", "")}
     if v in ("media_play_pause", "media_next"):
@@ -274,6 +289,8 @@ def card(o: Outcome, rc: RunCtx) -> str:
         f.setdefault("name", fmt.name(paths[0]))
     if c.verb in ("open_risky",):
         f["name"] = fmt.name(s0.get("path", ""))
+    if c.verb.startswith("automation_"):
+        f.update({k: s0[k] for k in ("plain", "title", "question") if k in s0})
     if c.verb == "backup_now":
         f["what"] = s0.get("what", "")
     if c.verb == "screenshot":

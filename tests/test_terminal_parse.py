@@ -357,6 +357,15 @@ P6 = {
                         "oculiz default-browser Firefox"),
 }
 CASES += [(d, line, v, None) for v, lines in P6.items() for line in lines for d in ("b", "p")]
+# Phase 9, P10
+P10 = {
+    "automation_create": ("oculiz automation create", "oculiz AUTOMATION create", "oculiz automation CREATE"),
+    "automation_change": ("oculiz automation pause friday", "oculiz automation resume", "oculiz automation change x"),
+    "automation_delete": ("oculiz automation delete", "oculiz automation delete friday", 'oculiz automation delete "a b"'),
+    "automation_list": ("oculiz automation list", "oculiz AUTOMATION list", "oculiz automation LIST"),
+    "automation_review": ("oculiz automation review", "oculiz automation review friday", 'oculiz automation review "a"'),
+}
+CASES += [(d, line, v, None) for v, lines in P10.items() for line in lines for d in ("b", "p")]
 # Phase 9, P9
 P9 = {
     "backup_now": ("oculiz backup now", "oculiz BACKUP now", "oculiz backup NOW"),

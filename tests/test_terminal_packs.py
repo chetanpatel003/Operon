@@ -16,7 +16,7 @@ ALL = [v for p in packs().values() for v in p.verbs]
 
 
 def test_packs_p1_to_p4():
-    assert list(packs()) == ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9"]
+    assert list(packs()) == ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10"]
     assert all(p.default_on for p in packs().values())
     assert packs()["P3"].always_ask and packs()["P4"].always_ask
     assert not packs()["P1"].always_ask and not packs()["P2"].always_ask
