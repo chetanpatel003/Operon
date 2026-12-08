@@ -11,6 +11,7 @@ import os
 import shutil
 
 from ... import testclock
+from ..platform import links
 
 OLD_DAYS = 30
 SNOOZE_DAYS = 7
@@ -48,7 +49,7 @@ def _when(task_folder: str) -> float:
 
 def _size(path: str) -> tuple[int, int]:
     total = count = 0
-    for dirpath, _dirs, files in os.walk(path, followlinks=False):
+    for dirpath, _dirs, files in links.walk(path):
         for n in files:
             if n == STAMP:
                 continue

@@ -24,6 +24,7 @@ from urllib.parse import quote_plus
 
 from .. import folders, names, sites
 from ..platform import files as F
+from ..platform import links
 from . import words
 
 _I = re.I
@@ -230,7 +231,7 @@ def _walk(root: str, depth: int = MAX_DEPTH):
             is_dir = e.is_dir(follow_symlinks=False)
             yield e.path, e.name, is_dir
             if is_dir and n + 1 < depth and not e.name.lower().endswith((".app", ".photoslibrary")) \
-                    and e.name != "node_modules":
+                    and e.name != "node_modules" and not links.is_junction(e.path):
                 stack.append((e.path, n + 1))
 
 

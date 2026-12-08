@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from ... import testclock
 from .. import files_translate as T
 from .. import folders as folders_mod
+from ..platform import links
 from ..platform.files import FilesError
 from . import facts9
 from .command import ASK_FIRST, CHANGE, READ, Command
@@ -133,7 +134,7 @@ def _deep(full: str, rc: RunCtx, *, read: bool) -> list[str]:
                 continue
             try:
                 for e in os.scandir(r):
-                    if fnmatch.fnmatch(e.name.lower(), part.lower()) and not e.is_symlink() \
+                    if fnmatch.fnmatch(e.name.lower(), part.lower()) and not links.is_link(e.path) \
                             and not folders_mod.never(e.path):
                         nxt.append(e.path)
             except OSError:
@@ -185,7 +186,7 @@ KNOWN_FOLDERS = ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Vide
 def _files_in(p: str, limit: int) -> int:
     """The files under folder p (links not followed), counted up to limit + 1."""
     n = 0
-    for _d, _ds, fs in os.walk(p, followlinks=False):
+    for _d, _ds, fs in links.walk(p):
         n += len(fs)
         if n > limit:
             return n
@@ -875,7 +876,7 @@ def do(step: Step, rc: RunCtx):
 
 def _tree_size(root) -> int:
     total = 0
-    for dirpath, _dirs, files in os.walk(root, followlinks=False):
+    for dirpath, _dirs, files in links.walk(root):
         for n in files:
             try:
                 total += os.lstat(os.path.join(dirpath, n)).st_size

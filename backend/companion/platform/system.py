@@ -10,6 +10,8 @@ import platform as _platform
 import shutil
 import sys
 
+from . import links
+
 ROWS_MAX = 50
 
 
@@ -104,7 +106,7 @@ def trash_cache(path: str, task_id: str) -> dict:
     trash_mod.stamp(F.trash_root(task_id or "no-task"))
     size = F.size(path, task_id, anywhere=True).get("bytes", 0)
     try:
-        shutil.move(path, str(d))
+        links.move(path, d)
     except OSError as e:
         raise F.FilesError("denied", "Something is using that cache, so I left it.") from e
     return {"op": "cache_trash", "from": path, "to": str(d), "bytes": size, "after": [size]}
@@ -118,7 +120,7 @@ def restore_cache(j: dict) -> bool:
         return False
     if os.path.lexists(dst) or not os.path.lexists(src):
         return False
-    shutil.move(src, dst)
+    links.move(src, dst)
     return True
 
 
