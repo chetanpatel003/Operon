@@ -31,6 +31,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))  # backend.keychain_vault, for the in-memory keychain
+if str(REPO / "tests") not in sys.path:
+    sys.path.insert(0, str(REPO / "tests"))  # run_tmp
 _FOLD = sys.platform in ("darwin", "win32")  # case-insensitive file systems
 
 # Programs a test or an eval must never start: they open things, speak, reach the keychain, or install,
@@ -267,7 +269,9 @@ def install(keyring_token: dict | None = None) -> str:
     put in the in-memory keychain (a live eval's sign-in token, read before the guard went on)."""
     global _installed
     if not _installed:
-        S.temp_home = os.path.realpath(tempfile.mkdtemp(prefix="oculiz-test-home-"))  # /var is a link on macOS
+        import run_tmp  # F88: in this run's folder, deleted at exit; a crashed run's, at the next start
+
+        S.temp_home = os.path.realpath(run_tmp.mkdtemp("oculiz-test-home-"))  # /var is a link on macOS
         S.homes = real_homes()
         S.allowed = allowed_roots()
         S.sound_ok = os.environ.get("OCULIZ_AUDIBLE_TESTS") == "1"

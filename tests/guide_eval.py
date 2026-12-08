@@ -42,7 +42,9 @@ for p in (str(ROOT), str(HERE)):
 
 # Before the backend is imported: nothing reaches the real data folder, and
 # "Do it for me" can never reach the real app's shell (it would click the real screen).
-os.environ.setdefault("OCULIZ_DATA_DIR", tempfile.mkdtemp(prefix="oculiz-eval-data-"))
+import run_tmp  # noqa: E402  F88: every temp folder inside this run's folder, deleted at the end
+
+os.environ.setdefault("OCULIZ_DATA_DIR", run_tmp.mkdtemp("oculiz-eval-", "oculiz-eval-data-"))
 os.environ["OCULIZ_SHELL_SOCKET"] = str(HERE / ".no-shell-socket-in-eval")
 
 import pytest  # noqa: E402
@@ -633,7 +635,7 @@ def run_tasks(mode: str, ids: list[str] | None = None, *, pace: float = 0.0, rec
                                status="rate_limited", note="not run: limit reached"))
             continue
         mp = pytest.MonkeyPatch()
-        tmp = Path(tempfile.mkdtemp(prefix=f"oculiz-eval-{task['id']}-"))
+        tmp = Path(run_tmp.mkdtemp("oculiz-eval-", f"oculiz-eval-{task['id']}-"))
         try:
             if mode == "replay":
                 mp.delenv("OCULIZ_FAKE_BRAIN", raising=False)
@@ -659,6 +661,7 @@ def run_tasks(mode: str, ids: list[str] | None = None, *, pace: float = 0.0, rec
                                                             encoding="utf-8")
         finally:
             mp.undo()
+            run_tmp.remove(str(tmp))  # F88: it was never deleted
     return out
 
 

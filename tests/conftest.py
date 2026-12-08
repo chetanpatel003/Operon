@@ -42,7 +42,9 @@ def _home_guard():
 # temporary folder for the whole run. A test that sets its own (isolate_data_dir,
 # monkeypatch.setenv) still wins.
 REAL_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-os.environ["OCULIZ_DATA_DIR"] = tempfile.mkdtemp(prefix="oculiz-test-data-")
+import run_tmp  # noqa: E402  F88: in this run's folder, deleted at exit; a crashed run's, at the next start
+
+os.environ["OCULIZ_DATA_DIR"] = run_tmp.mkdtemp("oculiz-test-data-")
 
 
 @pytest.fixture(autouse=True)

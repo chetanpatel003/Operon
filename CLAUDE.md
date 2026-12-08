@@ -411,7 +411,14 @@ functions (`platform/files.py`, `content.py`, `opener.py`, `apps.py`,
   the Python install and the temp folder), opening a URL, starting
   `open`/`say`/`security`/brew/winget or playing sound fails the test
   (`tests/test_home_guard.py`).
-- **Eval.** `tests/files_terminal_eval.py` runs 75 prompts
+- **Temp folders (F88).** Eval and test runs put every temp folder in one
+  run folder per prefix (`oculiz-files-eval-`, `oculiz-eval-`,
+  `oculiz-test-data-`, `oculiz-test-home-`) in the system temp folder,
+  locked while the run lives and deleted at its end, after any pending
+  task save is written (`tests/run_tmp.py`). The next run deletes a crashed
+  run's folder. `python tests/run_tmp.py --remove-old` deletes ones left
+  from before this (`tests/test_run_tmp.py`).
+- **Eval.** `tests/files_terminal_eval.py` runs 112 prompts
   (`tests/files_eval/prompts.yaml`) in both dialects:
   - `--mode replay`, in the suite via `tests/test_files_terminal_eval.py`;
   - `--estimate`;

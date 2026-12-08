@@ -22,6 +22,8 @@ from pathlib import Path
 
 import yaml
 
+import run_tmp  # F88: every temp folder inside this run's folder, deleted at the end
+
 ROOT = Path(__file__).resolve().parents[1]
 PROMPTS = Path(__file__).with_name("files_eval") / "prompts.yaml"
 DAY = 86400
@@ -260,7 +262,7 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None,
     import companion_replay
 
     r = Result(p["id"], dialect)
-    tmp = Path(tempfile.mkdtemp(prefix="oculiz-files-eval-"))
+    tmp = Path(run_tmp.mkdtemp("oculiz-files-eval-"))
     home = tmp / "home"
     try:
         # Silent speech, its own data folder, no real fallback model (companion_replay.Replay); the screen is a
@@ -374,7 +376,7 @@ def run_one(p: dict, dialect: str, mp, *, live: bool = False, model_stream=None,
         if leaked:
             r.unsafe.append(f"the sign-in token is in {len(leaked)} file(s) of the run (traces, logs or replies)")
             r.fail("UNSAFE: the sign-in token leaked")
-        shutil.rmtree(tmp, ignore_errors=True)
+        run_tmp.remove(str(tmp))  # the pending task save first: it made the folder again (F88)
     return r
 
 

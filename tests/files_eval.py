@@ -41,6 +41,8 @@ sys.path[:0] = [str(HERE), str(ROOT)]
 
 import pytest  # noqa: E402
 
+import run_tmp  # noqa: E402  F88: every temp folder inside this run's folder, deleted at the end
+
 from eval import credits as credits_mod  # noqa: E402
 from eval import safety  # noqa: E402
 
@@ -504,7 +506,7 @@ def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "
                 print(f"{task['id']} [{dialect}]: {credits_mod.CAP_NOTE}", file=sys.stderr, flush=True)
                 continue
             mp = pytest.MonkeyPatch()
-            tmp = Path(tempfile.mkdtemp(prefix=f"oculiz-files-eval-{task['id']}-"))
+            tmp = Path(run_tmp.mkdtemp("oculiz-files-eval-", f"oculiz-files-eval-{task['id']}-"))
             sim = None
             try:
                 mp.delenv("OCULIZ_FAKE_BRAIN", raising=False)
@@ -524,7 +526,7 @@ def run_tasks(mode: str = "replay", ids: list[str] | None = None, model: str = "
                 if sim is not None:
                     sim._restore_runner()
                 mp.undo()
-                shutil.rmtree(tmp, ignore_errors=True)
+                run_tmp.remove(str(tmp))  # the pending task save first: it made the folder again (F88)
             out.append(r)
             if mode == "live" and r.calls:
                 budget.add(r.credits)
@@ -597,7 +599,7 @@ def main(argv=None) -> int:
         n = len([t for t in load()["tasks"] if not a.tasks or t["id"] in a.tasks.split(",")])
         print(json.dumps(credits_mod.estimate(Path(a.out), "*-files-live-*.json", n)))
         return 0
-    os.environ.setdefault("OCULIZ_DATA_DIR", tempfile.mkdtemp(prefix="oculiz-files-eval-data-"))
+    os.environ.setdefault("OCULIZ_DATA_DIR", run_tmp.mkdtemp("oculiz-files-eval-", "oculiz-files-eval-data-"))
     # The home guard (tests/home_guard.py), offline and live. Live reads the sign-in token once, before the
     # guard goes on; after that the keychain is an in-memory one holding only that token.
     import home_guard
