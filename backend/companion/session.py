@@ -874,6 +874,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     if heard is None:
         return
     user_text, skill_start = heard
+    turn.heard = user_text
     # F105/F106: which task this turn belongs to, decided in code before anything is routed.
     user_text = await _resolve(turn, inp, user_text, skill_start)
     if user_text is None:
@@ -964,6 +965,8 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     if route.ends_guide:
         _end_guide(turn, "new_task")  # "yes": the new request replaces the walkthrough
     turn.task = _bind_task(turn, inp, route, sg)
+    if turn.task is not None and turn.own_words and turn.heard:
+        turn.task.add_user_words(turn.heard)  # F117: a link's data is the user's only when it is in these words
     if turn.task is not None:
         # F106: the overlay's task chip: this task's title, and "New task" when one starts.
         turn.emit({"type": "task", "title": turn.task.title, "new": turn.task_new,

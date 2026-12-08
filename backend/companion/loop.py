@@ -81,6 +81,7 @@ class Turn:
     task_new: bool = False           # F105: this turn started its task (a Stop or an error cancels only a new one)
     said_lines: list = field(default_factory=list)  # every line shown this turn (the task's turn record)
     own_words: bool = True           # typed, or heard clearly; not a suggestion pill the model wrote (scope widening)
+    heard: str = ""                  # F117: the words as typed or heard, before any rewriting
     start_plan: bool = False         # F107: this turn starts the plan just shown, at step 1
     files_script: str = ""           # phase 7.2: the model's script as written (the plan card's "Show script")
     files_dialect: str = ""          # phase 7.2: bash or powershell; empty: the platform's

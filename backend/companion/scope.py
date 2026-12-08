@@ -32,7 +32,7 @@ import json
 import os
 import re
 import time
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, unquote_plus, urlsplit
 
 from .tasks import Scope, ScopeRule
 
@@ -551,6 +551,22 @@ def link_has_data(url: str) -> bool:
     if p.query or p.fragment:
         return True
     return any(_PATH_DATA.search(seg) or len(seg) >= PATH_SEGMENT_DATA for seg in p.path.split("/") if seg)
+
+
+def link_values(url: str) -> list[str]:
+    """F117: the words a link's data carries: its query's values, its fragment's, and its data-like path parts
+    (lower case, decoded); never the parameter names ("q", "ref")."""
+    p = urlsplit(url or "")
+    vals = [v for _, v in parse_qsl(p.query, keep_blank_values=True)] if "=" in p.query else [p.query]
+    vals += [v for _, v in parse_qsl(p.fragment, keep_blank_values=True)] if "=" in p.fragment else [p.fragment]
+    vals += [seg for seg in p.path.split("/") if seg and (_PATH_DATA.search(seg) or len(seg) >= PATH_SEGMENT_DATA)]
+    return [t for v in vals for t in re.findall(r"[a-z0-9]+", unquote_plus(v).lower())]
+
+
+def link_data_in(url: str, words) -> bool:
+    """F117: is every word of this link's data in `words` (the user's own words in this task)?"""
+    said = {t for w in words or () for t in re.findall(r"[a-z0-9]+", unquote_plus(str(w)).lower())}
+    return all(t in said for t in link_values(url))
 
 
 def link_data(url: str) -> list[str]:

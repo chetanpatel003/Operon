@@ -227,6 +227,10 @@ async def run(profile, turn, host, replies=None) -> None:
 
     pre = getattr(turn, "files_rules", None)
     fast = pre if isinstance(pre, Rules) else None
+    # F117: links the rules fast path built by code from the user's words ("spider man trailer on youtube", a
+    # sign-in page) are the user's; the model's are checked against the user's own words.
+    turn.code_links = [u.strip("'\"") for line in (fast.lines if fast is not None else ())
+                       for u in re.findall(r"https?://[^\s'\"]+", line)]
     replies = replies or (list(fast.lines) if fast is not None else list(pre or [])) or None
     if fast is not None and fast.open is not None:
         replies = None

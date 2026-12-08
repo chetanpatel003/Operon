@@ -191,6 +191,7 @@ class TaskRecord:
         # F116: text this task read from files (name -> text), so a change based on it in any later turn asks on
         # F85's card naming the file. Memory only: never in to_dict, the task file or the trace.
         self.file_texts: dict[str, str] = {}
+        self.user_words: list[str] = []       # F117: the user's own words in this task (memory only)
         self.automation = ""                  # F97: the automation it is about ("*": several)
         self.profiles: list[str] = [lead] if lead else []
         self.ended_on = ""                    # how its last turn ended: card, picker, listing, answer, changes
@@ -305,6 +306,14 @@ class TaskRecord:
             self.lists = [*self.lists, {"label": label, "paths": rows, "total": total or len(rows)}][-self.LISTS_MAX:]
 
     FILE_TEXTS_MAX = 8
+    USER_WORDS_MAX = 20
+
+    def add_user_words(self, text: str) -> None:
+        """F117: the user's own words in this task (typed, or heard clearly; never a pill or an unclear voice line),
+        so a link's data counts as the user's only when it is in them. Memory only."""
+        t = str(text or "").strip()[:2000]
+        if t:
+            self.user_words = [*self.user_words, t][-self.USER_WORDS_MAX:]
 
     def add_file_text(self, name: str, text: str) -> None:
         """F116: a file this task read (memory only); the newest FILE_TEXTS_MAX are kept."""
