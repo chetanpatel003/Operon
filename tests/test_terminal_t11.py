@@ -98,7 +98,7 @@ def test_it_is_what_the_last_files_request_opened(home, monkeypatch, said, never
     t2 = turn_for("open it again", home)
     t2.files_earlier = list(t.task.files)
     go(t2)
-    assert "EARLIER" in calls[0]["user"] and "~/Desktop/Report.pdf" in calls[0]["user"]
+    assert "IT (" in calls[0]["user"] and "~/Desktop/Report.pdf" in calls[0]["user"]
 
 
 def test_find_or_and_a_pipe_after_several_folders():

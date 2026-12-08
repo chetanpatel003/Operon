@@ -783,10 +783,8 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         if user_text and not continue_guide and turn.skill_start is None:
             memory.learn_from(user_text)
         mem = memory.prompt_block(limit=12)
-        if mem:
-            entries.append(("user", mem))
     except Exception:
-        pass
+        mem = ""
     ask = user_text if user_text else "(continue)"
     turn.tinfo["ask"] = ask
     # The task's slice: the goal, its step, and only the entries this profile needs (phase 3).
@@ -798,8 +796,20 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         guide=prompt.guide_lines(
             {"task": guide.task, "steps": guide.steps, "plan": guide.plan, "current": guide.current} if guide else None,
             turn.clicked if guide else None, user_text if aside else "") if shot is not None else [],
-        facts=prompt.facts_lines(screen_shared=shot is not None), hints=hints, entries=entries,
-        recent=list(st.tasks.recent))
+        facts=prompt.facts_lines(screen_shared=shot is not None), hints=hints, entries=entries)
+    # F105/F106: the task's packet: its state, its lists, its own turns (older ones summarised), other tasks as
+    # titles only, remembered facts as their own section. Turns from other tasks never reach the prompt.
+    from . import packet as packet_mod
+    from . import terminal as terminal_mod
+
+    pk = packet_mod.build(turn.task, st.tasks, profile.name, home=terminal_mod.home(), memory=mem)
+    task_ctx.state, task_ctx.lists, task_ctx.older = pk.state_text(), pk.lists_text(), pk.older_text()
+    task_ctx.others, task_ctx.memory = pk.others_text(), pk.memory_text()
+    if turn.task is not None:
+        past = [m for x in pk.turns for m in ({"role": "user", "content": x["user"]},
+                                               {"role": "assistant", "content": x["assistant"]})]
+    else:
+        past = [m for m in st.history[-HISTORY_TURNS * 2:] if m.get("task") is None]  # Present: its own turns
     screen_ctx = None
     prep = turn.prep
     if shot is not None:
@@ -807,7 +817,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         screen_ctx = context.Screen(shot_w=shot.w, shot_h=shot.h, monitor_count=host.monitor_count(),
                                     cursor=cur_shot, controls=controls, query=user_text,
                                     image_tokens=context_windows.image_cost(tool, model, shot.w, shot.h))
-    built = context.build(prof, task=task_ctx, ask=ask, turns=st.history[-HISTORY_TURNS * 2:],
+    built = context.build(prof, task=task_ctx, ask=ask, turns=past,
                           screen=screen_ctx, data=[prompt.window_line(prep.under or prep.window)])
     tr.context(built.trace())
 

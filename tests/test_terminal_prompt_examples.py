@@ -161,7 +161,7 @@ def test_the_examples_cover_what_was_asked(dialect):
     for verb in ("pdf merge", "pdf split", "image convert", "image resize", "image rotate", "duplicates",
                  "text replace", "text append", "text create"):
         assert f"> oculiz {verb} " in text, verb
-    assert "EARLIER:" in text and '"it" is EARLIER' in text  # a follow-up
+    assert "IT:" in text and '"it" is IT' in text  # a follow-up
     assert "shows a picker" in text  # several matches: find, then the picker
     assert "(find first, then act)" in text
     find = "Get-ChildItem" if dialect == "powershell" else "find "

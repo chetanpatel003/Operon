@@ -326,4 +326,4 @@ def test_the_picker_s_other_rows_go_to_the_next_request_as_the_other_one(home, m
     t2.files_earlier = list(t.task.files)
     t2.files_offered = list(t.task.files_offered)
     go(t2)
-    assert "also offered" in calls[0]["user"] and "warranty-" in calls[0]["user"].split("also offered")[1]
+    assert "THE OTHER ONE" in calls[0]["user"] and "warranty-" in calls[0]["user"].split("THE OTHER ONE")[1]

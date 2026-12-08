@@ -62,6 +62,12 @@ class Task:
     entries: list[tuple[str, str]] = field(default_factory=list)  # (source, text), most important first
     step: str = ""                                    # the task's current step, when no walkthrough lines say it
     recent: list[str] = field(default_factory=list)   # one-line summaries of the last finished tasks, oldest first
+    # F105/F106: the task's packet (packet.py). The goal and state are pinned; the rest is budgeted.
+    state: str = ""                                   # where the task stands, by code
+    lists: str = ""                                   # the lists this task showed (rendered, numbered)
+    older: str = ""                                   # this task's older turns, summarised by code
+    others: str = ""                                  # other tasks, titles only
+    memory: str = ""                                  # remembered facts
 
 
 @dataclass
@@ -122,6 +128,11 @@ class _Parts:
         self.hints = list(task.hints)
         self.entries = list(task.entries)
         self.recent = list(task.recent)
+        self.state = task.state
+        self.lists = task.lists
+        self.older = task.older
+        self.others = task.others
+        self.memory = task.memory
         self.turns = [{"role": m.get("role", "user"), "content": _text_only(m.get("content"))} for m in turns]
         self.screen = screen
         self.controls = list(screen.controls) if screen else []
@@ -139,9 +150,17 @@ class _Parts:
         step = t.step if not t.guide else ""
         plain = [x for s, x in self.entries if s in PLAIN_SOURCES]
         fenced = [f"[{s}] {x}" for s, x in self.entries if s not in PLAIN_SOURCES]
-        blocks = ["\n".join(self.facts), goal, step, recent, "\n".join(t.guide), "\n".join(self.hints),
-                  "\n\n".join(plain), prompt.fence_data(fenced)]
+        blocks = ["\n".join(self.facts), goal, self.state, step, recent, "\n".join(t.guide), "\n".join(self.hints),
+                  self.lists, self.older, self.others, self.memory, "\n\n".join(plain), prompt.fence_data(fenced)]
         return "\n\n".join(b for b in blocks if b)
+
+    def task_sections(self) -> dict:
+        """F105: the packet's sections inside the task section (already counted in "task")."""
+        t = self.task
+        goal = f"Task: {t.goal}" if t.goal and t.goal != self.ask and not t.guide else ""
+        return {"task_goal": tokens(goal), "task_state": tokens(self.state), "task_lists": tokens(self.lists),
+                "task_older": tokens(self.older), "task_others": tokens(self.others),
+                "task_memory": tokens(self.memory)}
 
     def screen_text(self) -> str:
         if self.screen is None:
@@ -168,6 +187,7 @@ class _Parts:
         }
         out["total"] = sum(out.values())
         out["ceiling"] = self.profile.ceiling
+        out.update(self.task_sections())
         return out
 
     # -- trimming ---------------------------------------------------------
@@ -212,7 +232,18 @@ class _Parts:
 
         if size() <= cap:
             return False
-        for pool in (self.entries, self.recent, self.hints, self.facts):  # the goal and the walkthrough stay
+        # F105's fixed order: the older-turns summary, the lists, entries, hints, remembered facts, other tasks'
+        # titles, summaries, then the time and OS lines. The goal, the state and the walkthrough always stay.
+        for name in ("older", "lists"):
+            if size() > cap and getattr(self, name):
+                setattr(self, name, "")
+        for pool in (self.entries, self.hints):
+            while pool and size() > cap:
+                pool.pop()
+        for name in ("memory", "others"):
+            if size() > cap and getattr(self, name):
+                setattr(self, name, "")
+        for pool in (self.recent, self.facts):
             while pool and size() > cap:
                 pool.pop()
         self.trimmed.append("task")
