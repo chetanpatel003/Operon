@@ -49,9 +49,11 @@ def test_a_list_from_another_task_doesnt_count_as_shown(monkeypatch):
 
 
 def test_a_look_to_files_hand_off_keeps_the_files_memory(monkeypatch):
+    # Look answers first, then hands over (as in the traces that showed F105): the Files memory stays on the task.
     script = {"turns": [
         {"text": "what is this", "look": True,
-         "replies": ['need_files("open the report")', "```bash\nopen ~/Desktop/Report.pdf\n```\ndone"]},
+         "replies": ['say("That is your report, opening it.")\nneed_files("open the report")',
+                     "```bash\nopen ~/Desktop/Report.pdf\n```\ndone"]},
         {"text": "open it again", "replies": ["```bash\nopen ~/Desktop/Report.pdf\n```\ndone"]},
     ]}
     turns, home, _ = C.run_script(script, monkeypatch)
