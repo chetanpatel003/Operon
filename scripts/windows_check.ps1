@@ -156,15 +156,22 @@ Say ""
 # -- 5. Rust, if installed -----------------------------------------------------------------------------------------
 if (Get-Command cargo -ErrorAction SilentlyContinue) {
     Write-Host "Running cargo test in src-tauri (the first build takes a while)..."
-    # tauri.conf.json bundles ../voice_models, and tauri-build refuses to start when that folder is missing.
-    # The models are downloaded only by the Mac build script, so a fresh Windows checkout doesn't have them.
-    # The tests don't need the models, so an empty folder is enough.
+    # tauri-build refuses to start when a bundled path is missing. A fresh checkout has none of these (the build
+    # scripts make them), and the tests need none of their contents, so empty stand-ins are enough (F213).
+    # What this makes is removed again afterwards.
+    $made = @()
     $voiceModels = Join-Path $Repo "voice_models"
-    if (-not (Test-Path $voiceModels)) { New-Item -ItemType Directory -Path $voiceModels | Out-Null }
+    $backendBin = Join-Path $Repo "src-tauri\backend-bin"
+    foreach ($path in @($voiceModels, $backendBin)) {
+        if (-not (Test-Path $path)) { New-Item -ItemType Directory -Path $path | Out-Null; $made += $path }
+    }
+    $creds = Join-Path $Repo "backend\oculiz_credentials.json"
+    if (-not (Test-Path $creds)) { Set-Content -Path $creds -Value "{}" -Encoding ASCII; $made += $creds }
     Push-Location (Join-Path $Repo "src-tauri")
     & cargo test 2>&1 | Out-File (Join-Path $Work "cargo.log") -Encoding UTF8
     $cargoCode = $LASTEXITCODE
     Pop-Location
+    foreach ($path in $made) { Remove-Item -Recurse -Force $path }
     $log = Get-Content (Join-Path $Work "cargo.log")
     $p = 0; $fl = 0
     foreach ($l in $log) {
