@@ -79,6 +79,8 @@ class Turn:
     resolved: Any = None             # F105: the task resolver's Decision (resolve.py)
     task_new: bool = False           # F105: this turn started its task (a Stop or an error cancels only a new one)
     said_lines: list = field(default_factory=list)  # every line shown this turn (the task's turn record)
+    own_words: bool = True           # typed, or heard clearly; not a suggestion pill the model wrote (scope widening)
+    start_plan: bool = False         # F107: this turn starts the plan just shown, at step 1
     files_script: str = ""           # phase 7.2: the model's script as written (the plan card's "Show script")
     files_dialect: str = ""          # phase 7.2: bash or powershell; empty: the platform's
     grants_off: bool = False         # phase 7.2 (h): this request affects more files than a grant covers
@@ -753,7 +755,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         guide = None
     # Which of today's branches this is (the trace's path/profile).
     tr.set_path("present" if present else "skill" if sg is not None else "guide_continue" if continue_guide
-                else "guide_aside" if aside else "query" if shot is None
+                else "guide" if turn.start_plan else "guide_aside" if aside else "query" if shot is None
                 else "screen_action" if turn.one_action
                 else "guide" if (turn.routed_guide or intent.wants_guide(user_text)) else "look")
     tr.set_model(tool, model)
@@ -904,6 +906,40 @@ async def _stream(turn: Turn, host, system: str, messages: list[dict], parser, o
                   "label": brain.label(tool, model)})
 
 
+# -- F107: one line by code for each way a turn can fail -----------------------------------
+FAIL_LINES = {
+    "busy": "The AI is busy right now. Try again in a moment.",   # v1 says edition.BUSY (or the server's limit)
+    "timeout": "The AI took too long to answer, so nothing was done. Try again.",
+    "unreadable": "I couldn't read the AI's reply, so nothing was done. Please ask again.",
+    "no_plan": "There's no plan to start from yet. Tell me what you want to do, and I'll make one.",
+}
+PLAN_KEPT = "Your plan is still here, not started: say \"start\" to try again."
+
+
+def plan_waiting(g) -> bool:
+    """A plan shown and not started (the panel shows the plan, no step)."""
+    return g is not None and not getattr(g, "skill", None) and bool(g.plan) and not g.current
+
+
+def silent_line(turn, g, dropped: bool) -> str:
+    """What to say when the model's reply said nothing (F107): what the panel shows, else why."""
+    n = turn.tinfo.get("step_shown")
+    if n and g is not None and 0 < n <= len(g.plan or []):
+        return f"Step {n} of {len(g.plan)}: {guide_text(g.plan[n - 1])}"
+    if turn.start_plan and plan_waiting(g):
+        turn.emit({"type": "plan", "steps": g.plan, "current": 0})
+        return f"{FAIL_LINES['unreadable']} {PLAN_KEPT}"
+    if turn.tinfo.get("plan_shown") and g is not None and g.plan:
+        k = len(g.plan)
+        return f"Here's the plan: {k} step{'s' if k != 1 else ''}. Say \"start\" when you're ready."
+    return FAIL_LINES["unreadable"]
+
+
+def guide_text(text: str) -> str:
+    t = " ".join(str(text).split())
+    return t if not t or t[-1] in ".!?" else t + "."
+
+
 # -- check -------------------------------------------------------------------------
 async def check(profile: Profile, turn: Turn, host) -> bool:
     """Finish the turn (True), or go round again (False; "Do it for me", step f)."""
@@ -934,7 +970,8 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
     if parser.dropped:
         host.log(f"turn {turn.turn_id}: dropped {len(parser.dropped)} unparsable line(s)")
     if not turn.spoken and not turn.cancel.is_set():
-        out.new_line("Sorry, I lost my train of thought there. Could you ask again?")
+        # F107: nothing was said. The line comes from code and agrees with the panel; never a stock line.
+        out.new_line(silent_line(turn, st.guide, bool(parser.dropped)))
     if out.pending_marks and not turn.cancel.is_set():
         out.new_line(" ")
     if st.guide is not None and getattr(st.guide, "step_check", None) is not None:
@@ -1158,7 +1195,8 @@ class Output:
             st.guide = g
             st.tasks.step_changed(g.rec)
             t.guiding_after = True
-            emit({"type": "plan", "steps": g.plan})
+            emit({"type": "plan", "steps": g.plan, "current": g.current})  # F107: the panel shows where it is
+            t.tinfo["plan_shown"] = True
             tr.step("plan", cmd.args, "planned")
             if tr.rec["path"] == "look":
                 tr.set_path("guide")
@@ -1177,6 +1215,7 @@ class Output:
             if g.plan and total and total > len(g.plan):
                 total = max(n, len(g.plan))  # F76: the plan lost its closing step
             emit({"type": "step", "n": n, "total": total})
+            t.tinfo["step_shown"] = n
             if not g.skill and g.repeats >= STEP_REPEATS_HANDOFF:
                 self._hand_off(g, n)
                 tr.step("step", cmd.args, "handed_off")

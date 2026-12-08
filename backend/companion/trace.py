@@ -52,6 +52,7 @@ PROFILE_OF = {
     "teach": "none",
     "shortcut:open_site": "none",
     "shortcut:undo": "none",
+    "no_plan": "none",          # F107: "start" with no plan to start from (a line by code)
     "files": "files",           # phase 7
 }
 

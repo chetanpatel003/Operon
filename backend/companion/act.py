@@ -169,7 +169,7 @@ async def check(turn, action: Action, who: str):
                     entries=entries, screen_texts=_screen_texts(turn),
                     user_asked=action.user_asked, source=action.source, grants=_grants_for(turn, who),
                     unseen=action.unseen)
-    if action.older and d.verdict == gate.ASK and d.row == "unseen":
+    if action.older and d.verdict == gate.ASK and d.row in ("unseen", "out_of_scope"):  # F106: either way it asks
         import dataclasses
         import os as _os
 

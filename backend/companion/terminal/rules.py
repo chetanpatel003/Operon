@@ -114,6 +114,8 @@ def _strip(text: str) -> tuple[str, str]:
 def _site(text: str, win: bool) -> Rules | None:
     hit = sites.open_command(text)
     if hit:
+        if sites.wants_sign_in(text):  # F108: open the sign-in page; the user signs in, nothing is typed
+            return Rules("open_site", [_open_url(hit[1], win) + f"\nnote({sites.SIGN_IN_LINE!r})\ndone"])
         return Rules("open_site", [_open_url(hit[1], win)])
     verb, rest = _strip(text)
     if verb != "open":
