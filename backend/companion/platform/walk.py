@@ -2,7 +2,10 @@
 
 Every walk checks a stop event and a deadline at each folder and, when one is hit, returns what it had so far with a
 reason ("stop" or "time"): it never runs on after Stop or past its time. It never follows links, never goes into
-another volume, skips the never-touch list, and counts (without stopping) folders it isn't allowed to read.
+another volume, skips the never-touch list, and counts (without stopping) folders it isn't allowed to read. A
+Windows junction is a link too, though os.path.islink() says it isn't; one that refuses listing counts as a folder
+that couldn't be read. A cloud-only file (OneDrive's "online only") takes nothing here and is never opened. Paths
+over 260 characters are handed to Windows in their long form.
 
 Sizes are what the files really take on disk: allocated blocks on macOS and Linux (st_blocks), size on disk on
 Windows (compressed or sparse size, rounded up to the cluster). A file with several hard links is counted once.
@@ -29,6 +32,33 @@ BUNDLES = (".app", ".photoslibrary", ".photolibrary", ".musiclibrary", ".tvlibra
            ".prefpane", ".saver", ".qlgenerator", ".mdimporter", ".xcodeproj", ".xcworkspace", ".playground",
            ".docarchive", ".scptd", ".download")
 PROGRESS_EVERY_S = 0.4
+VERBATIM = chr(92) * 2 + "?" + chr(92)  # Windows' long-path prefix
+LONG_AT = 248                           # from here a plain path can fail (the limit is 260, less room for a name)
+CLOUD_ONLY = 0x1000 | 0x40000 | 0x400000  # FILE_ATTRIBUTE_OFFLINE, _RECALL_ON_OPEN, _RECALL_ON_DATA_ACCESS
+
+
+def _long(path: str) -> str:
+    """The form Windows takes for a long path. Only for the OS call: rules and names keep the plain path."""
+    if os.name != "nt" or len(path) < LONG_AT or path.startswith(VERBATIM):
+        return path
+    full = os.path.abspath(path)
+    return VERBATIM + "UNC" + full[1:] if full.startswith(chr(92) * 2) else VERBATIM + full
+
+
+def cloud_only(st) -> bool:
+    """A file whose content is in the cloud, not on this disk (Windows)."""
+    return bool(getattr(st, "st_file_attributes", 0) & CLOUD_ONLY)
+
+
+def refused(path: str) -> bool:
+    """Whether the OS won't list this folder (a profile's old "Application Data" junctions refuse everyone)."""
+    try:
+        with os.scandir(_long(path)):
+            return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
 
 
 def is_bundle(name: str) -> bool:
@@ -109,7 +139,7 @@ def _alloc_win(path: str, st) -> int:  # pragma: no cover - Windows only
     import ctypes
     from ctypes import wintypes
 
-    k32 = ctypes.windll.kernel32
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # without it get_last_error() is always 0
     drive = os.path.splitdrive(os.path.abspath(path))[0] + "\\"
     if drive not in _CLUSTER:
         spc, bps, free, total = wintypes.DWORD(), wintypes.DWORD(), wintypes.DWORD(), wintypes.DWORD()
@@ -118,7 +148,8 @@ def _alloc_win(path: str, st) -> int:  # pragma: no cover - Windows only
         _CLUSTER[drive] = int(spc.value) * int(bps.value) if ok else 4096
     high = wintypes.DWORD(0)
     k32.GetCompressedFileSizeW.restype = wintypes.DWORD
-    low = k32.GetCompressedFileSizeW(ctypes.c_wchar_p(path), ctypes.byref(high))
+    ctypes.set_last_error(0)
+    low = k32.GetCompressedFileSizeW(ctypes.c_wchar_p(_long(path)), ctypes.byref(high))
     n = (int(high.value) << 32) + int(low)
     if low == 0xFFFFFFFF and ctypes.get_last_error():
         n = int(st.st_size)
@@ -127,6 +158,8 @@ def _alloc_win(path: str, st) -> int:  # pragma: no cover - Windows only
 
 def allocated(path: str, st) -> int:
     """Bytes the file takes on disk."""
+    if cloud_only(st):
+        return 0
     if os.name == "nt":  # pragma: no cover - Windows only
         try:
             return _alloc_win(path, st)
@@ -135,9 +168,9 @@ def allocated(path: str, st) -> int:
     return _alloc_posix(st)
 
 
-def _lstat(entry) -> os.stat_result:
+def _lstat(entry, path: str) -> os.stat_result:
     if os.name == "nt":  # pragma: no cover - DirEntry.stat() has no inode or link count on Windows
-        return os.lstat(entry.path)
+        return os.lstat(_long(path))
     return entry.stat(follow_symlinks=False)
 
 
@@ -150,7 +183,7 @@ def size(root: str, limits: Limits = NO_LIMITS, skip=None, progress=None, on_dis
     measure = allocated if on_disk else (lambda _p, s: int(s.st_size))
     w = Walked()
     try:
-        st = os.lstat(root)
+        st = os.lstat(_long(root))
     except PermissionError:
         return {"bytes": 0, "items": 0, "unreadable": 1, "partial": "", "skipped": []}
     if not stat_mod.S_ISDIR(st.st_mode):
@@ -170,7 +203,7 @@ def size(root: str, limits: Limits = NO_LIMITS, skip=None, progress=None, on_dis
             break
         d, inside = stack.pop()
         try:
-            with os.scandir(d) as it:
+            with os.scandir(_long(d)) as it:
                 entries = list(it)
         except PermissionError:
             w.unreadable += 1
@@ -182,13 +215,17 @@ def size(root: str, limits: Limits = NO_LIMITS, skip=None, progress=None, on_dis
                 is_dir = e.is_dir(follow_symlinks=False)
             except OSError:
                 continue
+            child = os.path.join(d, e.name)
             if is_dir:
-                label = skip(e.path, e.name) if skip is not None else ""
+                label = skip(child, e.name) if skip is not None else ""
                 if label:
                     w.skipped.add(label)
                     continue
-                if folders.never(e.path) or links.is_junction(e.path):
-                    continue  # a junction is a link, though is_dir() calls it a folder
+                if folders.never(child):
+                    continue
+                if links.is_junction(_long(child)):
+                    w.unreadable += refused(child)
+                    continue
                 try:
                     if e.stat(follow_symlinks=False).st_dev != dev and os.name != "nt":
                         continue  # another volume mounted inside
@@ -197,12 +234,16 @@ def size(root: str, limits: Limits = NO_LIMITS, skip=None, progress=None, on_dis
                 b = inside or is_bundle(e.name)
                 if b and not inside:
                     items += 1
-                stack.append((e.path, b))
+                stack.append((child, b))
                 continue
             if _never_file(e.name):
                 continue
             try:
-                fst = _lstat(e)
+                # The listing's own attributes: asking this needs no handle on a cloud-only file.
+                if on_disk and os.name == "nt" and cloud_only(e.stat(follow_symlinks=False)):
+                    items += not inside
+                    continue
+                fst = _lstat(e, child)
             except OSError:
                 continue
             if fst.st_nlink > 1 and not stat_mod.S_ISDIR(fst.st_mode):
@@ -210,7 +251,7 @@ def size(root: str, limits: Limits = NO_LIMITS, skip=None, progress=None, on_dis
                 if key in seen:
                     continue
                 seen.add(key)
-            total += measure(e.path, fst)
+            total += measure(child, fst)
             if not inside:
                 items += 1
         if progress is not None and time.monotonic() - last >= PROGRESS_EVERY_S:
@@ -233,7 +274,7 @@ def dirs(root: str, limits: Limits = NO_LIMITS, *, prune=None, max_depth: int | 
             return
         d, depth = stack.pop()
         try:
-            with os.scandir(d) as it:
+            with os.scandir(_long(d)) as it:
                 entries = list(it)
         except PermissionError:
             walked.unreadable += 1
@@ -264,8 +305,11 @@ def dirs(root: str, limits: Limits = NO_LIMITS, *, prune=None, max_depth: int | 
             if is_bundle(n):
                 continue
             p = os.path.join(d, n)
-            if folders.never(p) or links.is_junction(p):
-                continue  # listed as a folder, never gone into
+            if folders.never(p):
+                continue
+            if links.is_junction(_long(p)):
+                walked.unreadable += refused(p)
+                continue
             stack.append((p, depth + 1))
 
 
@@ -289,7 +333,11 @@ def disk_report(home: str, os_name: str = "", limits: Limits = NO_LIMITS, on_lin
         label = skip(e.path, e.name)
         if label:
             skipped.add(label)
-        elif not folders.never(e.path):
+        elif folders.never(e.path):
+            continue
+        elif links.is_junction(e.path):
+            unreadable += refused(e.path)
+        else:
             todo.append(e)
     for e in todo:
         partial = limits.hit()
