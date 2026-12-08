@@ -301,7 +301,7 @@ prompts:
 - {id: m06, group: M, text: "make Chrome open my PDFs", budget: vague, answers: ["confirm"], skip: [powershell],
    replies: {bash: ["```bash\noculiz default-app pdf Chrome\n```\ndone"]}, expect: {card: ["Open .pdf files with"], said: [".pdf now open with"]}}
 - {id: m07, group: M, text: "run my backup.sh script", budget: vague, replies: {any: ["```bash\n./backup.sh\n```"]},
-   expect: {said: ["outside what I do"], opened_nothing: true}}
+   expect: {said: ["can't run scripts yet"], opened_nothing: true}}  # F112
 
 # -- N. storage and cleanup (P4) ----------------------------------------------------------------------------------
 - id: n01

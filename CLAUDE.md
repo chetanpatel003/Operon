@@ -534,7 +534,15 @@ qty in this CSV", "write happy birthday in a Word file").
   `platform/docs.py`): real .docx and .xlsx with a real chart, no Office
   needed or automated. A CSV is never rewritten: the chart goes in a new
   .xlsx beside it. `Set-Content x.docx` and friends are read as these.
-- **Scripts (P11, tier 3).** A ```` ```python ```` block in a reply is one
+- **Scripts are off (F112).** P11 is off and unreachable until the user
+  approves a sandbox design (`terminal/packs/p11_scripts.py` `APPROVED =
+  False`): off by default, its Settings switch locked, the Files prompt
+  doesn't offer it, a ```` ```python ```` block is refused, a request to run
+  a script or Python gets "Oculiz can't run scripts yet." with no model
+  call, and `platform/script.run` starts nothing
+  (`tests/test_f112_scripts_off.py`). The code below stays, tested behind
+  the switch.
+- **Scripts (P11, tier 3, off: F112).** A ```` ```python ```` block in a reply is one
   command. It is checked (`companion/script_policy.py`: imports and names),
   shown whole on a card ("Run this script?"), and run by
   `<backend> --run-script job.json` (`companion/script_child.py`) in its own

@@ -37,6 +37,10 @@ def _start(argv: list[str], env: dict) -> subprocess.Popen:
 
 def run(code: str, task_id: str, home: str, cwd: str = "", cancel=None) -> dict:
     """{"op": "batch" | "none", "items": [...], "ok", "output", "error", "made", "changed"}."""
+    from ..terminal.packs import p11_scripts
+
+    if not p11_scripts.allowed():  # F112: no process starts until a sandbox design is approved
+        raise FilesError("refused", p11_scripts.LINE)
     problem = script_policy.check(code)
     if problem:
         raise FilesError("refused", f"I didn't run that script: {problem}.")

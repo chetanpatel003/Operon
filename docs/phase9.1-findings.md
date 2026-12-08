@@ -123,3 +123,18 @@ reaches the old task's file; "undo that" after a switch acts on the current task
 current task (`TaskRecord.shown()`). A list from an ended or other task never counts. Tests:
 `tests/test_task_memory.py` (within the same task, after 12 minutes of activity, it still counts; a list from
 another task doesn't).
+
+## F112: model-written Python could run (fixed, branch fix/main-safety)
+
+**Cause.** 595fc06 added P11: when no command covers a task the model writes a ```python block, shown on a card
+and run in a separate process of the app. Its only guard inside that process is an audit hook, which is not a
+sandbox, so the card was the whole gate. It came to main without a sandbox design being agreed.
+
+**Now.** Off and unreachable until the user approves a sandbox design. `packs/p11_scripts.py` holds `APPROVED =
+False` and `allowed()` (approved in code and switched on). While it is False: the pack is off by default
+(`default_on=False`; `switches.off()` counts default-off packs) and its Settings switch is locked; the Files
+prompt leaves out the script paragraph and the "write a script" hint; the parser refuses a ```python block with
+"Oculiz can't run scripts yet." and the turn ends there; a request to run a script or Python ("run this python",
+"run my backup.sh script", "use python to …") routes to Files and gets the same line before any model call;
+`engine._run_script` and `platform/script.run` refuse too, so no process starts. The code is kept; the script tests
+in `tests/test_files_do_everything.py` approve it in code to keep it working. Tests: `tests/test_f112_scripts_off.py`.

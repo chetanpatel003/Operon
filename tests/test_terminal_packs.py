@@ -17,7 +17,8 @@ ALL = [v for p in packs().values() for v in p.verbs]
 
 def test_packs_p1_to_p4():
     assert list(packs()) == ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10", "P11"]
-    assert all(p.default_on for p in packs().values())
+    assert all(p.default_on for k, p in packs().items() if k != "P11")
+    assert not packs()["P11"].default_on  # F112: scripts are off until a sandbox design is approved
     assert packs()["P3"].always_ask and packs()["P4"].always_ask and packs()["P11"].always_ask  # scripts always ask
     assert not packs()["P1"].always_ask and not packs()["P2"].always_ask
 

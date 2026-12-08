@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 
 from .. import act as act_mod, folders
 from .. import files_loop, script_policy
+from .packs import p11_scripts
 from . import facts, fmt
 from . import rules9, seen
 from .command import ASK_FIRST, CHANGE, NEVER, NOT_DEV, NOT_INSIDE, READ, Round
@@ -170,6 +171,14 @@ async def run(profile, turn, host, replies=None) -> None:
         await loop._say(turn, host, SETTINGS_LINE)
         tr.rec["terminal"] = {"rounds": 0, "calls": 0, "budget": 0, "budget_kind": "rules", "within_budget": True,
                               "changes": 0, "refused": 1, "ended": "settings", "ms": 0}
+        turn.tinfo["outcome"] = "answered"
+        return
+    if words.script_request(turn.user_text):
+        # F112: "run this script", "run this python": Oculiz can't run scripts yet. Code's line, no model call.
+        await loop._say(turn, host, p11_scripts.LINE)
+        tr.step("scripts_off", {}, "refused")
+        tr.rec["terminal"] = {"rounds": 0, "calls": 0, "budget": 0, "budget_kind": "rules", "within_budget": True,
+                              "changes": 0, "refused": 1, "ended": "refused", "ms": 0}
         turn.tinfo["outcome"] = "answered"
         return
     if never_named(turn.user_text):
@@ -572,7 +581,8 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
             st.failed = True
             await _end(turn, host, st, never[0].reason + " I didn't run anything.")
             return None
-        final = [c for c in rnd.refused if c.reason in (NOT_DEV, NOT_INSIDE) or getattr(c, "kind", "") == "value"]
+        final = [c for c in rnd.refused if c.reason in (NOT_DEV, NOT_INSIDE, p11_scripts.LINE)
+                 or getattr(c, "kind", "") == "value"]
         if final and len(final) == len(rnd.refused) and not rnd.runnable:
             st.failed = True  # scripts, developer tools, Office files: no rewrite would make them something Oculiz does
             await _end(turn, host, st, final[0].reason)
@@ -1171,6 +1181,10 @@ def _script_line(out: dict, rc: RunCtx) -> str:
 
 
 async def _run_script(turn, host, c, rnd: Round, st: TurnState, blocks: list[str], data: list[str], after: list):
+    if not p11_scripts.allowed():  # F112: never reached while scripts are off (parse refuses the block); kept as a stop
+        st.failed = True
+        await _end(turn, host, st, p11_scripts.LINE)
+        return None
     code = c.args["code"]
     for f in _script_folders(turn, code, st.rc):
         v = folders.check(f, st.rc.task_id)
