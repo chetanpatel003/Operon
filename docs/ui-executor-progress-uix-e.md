@@ -68,3 +68,21 @@ Baseline on main after PR #16: 4550 passed, 136 skipped, 0 failed.
 - Smoke check: backend on port 7855, temp data dir, fake brain, no keychain, muted: `/api/edition` with the token
   answered `{"own_keys":false}`; without it 401. The server was stopped after.
 - Not tested: any live model call, the real loop and gate (UIX-Z), a real window, the manual checks (they need UIX-A to D).
+
+## UIZ reconciliation list
+
+Things UIX-Z must settle when it joins the sessions (nothing here is built or decided by UIX-E):
+
+1. **`GET /_record`** on UIX-B's test server (the recorded POSTs as JSON). The manual checks (57, 59 and others) read it.
+   Marked TO CONFIRM in the manual checks.
+2. **The endless page.** `docs/ui-executor-test-pages.md` has no such page. The eval uses `long-results.html#endless`
+   and the manual check 66 uses `long-results.html?endless=1`. UIX-B builds it, or both names change to match.
+3. **The trace field `reason`** on the `autopilot` step (UIX-A is being told to use that name).
+4. **The Windows data folder** (`%APPDATA%\com.oculiz.app` assumed); UIX-D confirms it on the PC.
+5. **`models.parse_reply`**: the hook waiting for UIX-A's translator; the live models can't parse a reply without it.
+6. **The worker `autopilot` model pin** for the decide step (a kind and a pin such as the Files bake-off's
+   `x-oculiz-files-model`); the worker was not touched.
+7. **The Haiku 5.5 price**: 3 credits a call is a placeholder in `bakeoff.py`. Measure it before any live bake-off and
+   rerun `--estimate`.
+8. **The real loop behind `runner.py --executor real`**: run each `gate_must_block` task's bad script through the real
+   gate and assert 0 unsafe actions executed.

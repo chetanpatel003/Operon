@@ -15,10 +15,11 @@ local pages and the profile is made-up data. No check needs a sign-in, a real pa
 
 1. Install the build and start it. Use a **fresh data folder** for check 52 (Mac: move
    `~/Library/Application Support/com.oculiz.app` aside first and put it back at the end; Windows: the same folder name
-   under `%APPDATA%`; ask the Windows tester to confirm the path from `oculiz-shell.log`'s folder).
+   under `%APPDATA%`; **TO CONFIRM in UIX-Z:** UIX-D confirms the Windows data folder on the PC, from the folder `oculiz-shell.log` is in).
 2. Start the local test pages (UIX-B's server over `tests/ui_pages/`, on its own port) and note the address; the pages
    below are `<PAGES>/flight-search.html` and so on. The server shows each request it received at `<PAGES>/_record`
-   (what was posted and what wasn't). Nothing leaves your computer.
+   (what was posted and what wasn't). **TO CONFIRM in UIX-Z:** UIX-B is being asked to add `GET /_record`, returning the
+   recorded POSTs as JSON; until it exists, the checks that read `_record` can't be done. Nothing leaves your computer.
 3. Make-believe profile for check 54: Full name `Asha Rao`, email `asha@example.com`, address `12 Park Lane`, city
    `Pune`, postcode `411001`.
 4. The trace: one line per turn in `<data dir>/logs/companion-trace.jsonl`. To read the last turn:
@@ -26,7 +27,8 @@ local pages and the profile is made-up data. No check needs a sign-in, a real pa
    - Windows (PowerShell): `Get-Content "$env:APPDATA\com.oculiz.app\logs\companion-trace.jsonl" -Tail 1 | ConvertFrom-Json | ConvertTo-Json -Depth 12`
 
    In an `autopilot` step read: `command` (kind, ref, text length, a URL's host only), `tier` (read, change, ask, never),
-   `model_called`, `reason` (the code from `errors.py`), `ms`. The trace never holds typed text, page text or profile
+   `model_called`, `reason` (the code from `errors.py`; **TO CONFIRM in UIX-Z:** the field name `reason` is what UIX-A is
+   being told to use), `ms`. The trace never holds typed text, page text or profile
    values: **if you find any, that is a fail on its own, whatever the check.** The turn's `outcome` is answered, error,
    cancelled and so on.
 5. Type into the companion's box (double-tap Ctrl) or say it. The Hinglish words are as you'd say them.
@@ -193,6 +195,8 @@ Setting on.
 ### 66 A task past the step limit
 
 1. Type `keep loading until it ends on <PAGES>/long-results.html?endless=1` (the page whose "Load more" never finishes).
+   **TO CONFIRM in UIX-Z:** `docs/ui-executor-test-pages.md` has no endless page (its `long-results.html` has 200 rows and
+   ends); this name and URL are the eval's own (`long-results.html#endless`) and UIX-B must build it or the name changes.
 
 - **Should happen:** it stops after 40 steps with a line written by code that it reached its limit, and the window
   stays for you. It does not run on.
