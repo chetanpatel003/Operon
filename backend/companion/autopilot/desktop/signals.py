@@ -1,0 +1,143 @@
+"""Pause and stop for the desktop driver (docs/ui-executor-design.md, "Limits and control").
+
+Stop: Esc (the shell's Esc -> the overlay's oc:escape -> POST /api/companion/stop, which sets the turn's cancel
+event), the driving bar's Stop, or "stop" (the loop calls stop()). Once stopped, it stays stopped.
+
+Pause: the user uses the computer while Oculiz drives.
+  - a click or a key press from the shell's watch (Rust drops Oculiz's own input, tagged OCULIZ_INJECTED; a click
+    at the point Oculiz itself just clicked is ignored as well, in case one ever comes through);
+  - the mouse moved away from where Oculiz left it: the cursor is read every POLL_S seconds and compared with the
+    point Oculiz left it at (its own click's point, or where it was when driving started or carried on). While
+    Oculiz itself is acting (expect()/done_acting()), the cursor is Oculiz's and isn't compared.
+Only carry_on() (the bar's "Carry on", or the user saying it) ends a pause.
+
+pause_requested() and stop_requested() are plain flag reads (the Driver protocol); the polling runs on a thread,
+and tick() does one poll by hand (tests).
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Callable, Optional
+
+POLL_S = 0.25            # how often the cursor is read while driving
+MOVE_TOLERANCE = 6       # logical points the cursor may drift (a touchpad's jitter) before it counts as the user's
+OWN_CLICK_S = 1.0        # a click event this soon after Oculiz's own click, at that point, is Oculiz's
+WATCH_KINDS = ("click", "key_pressed")
+
+
+class Signals:
+    def __init__(self, cursor: Callable[[], tuple], cancel: Optional[threading.Event] = None,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self._cursor = cursor
+        self._cancel = cancel
+        self._clock = clock
+        self._stopped = False
+        self._paused = False
+        self.why = ""                       # what paused it: mouse, click or key (codes only, for the trace)
+        self._ref: Optional[tuple] = None  # where Oculiz left the cursor
+        self._acting = 0
+        self._own_click: Optional[tuple] = None  # (x, y, at)
+        self._lock = threading.Lock()
+        self._thread: Optional[threading.Thread] = None
+        self._halt = threading.Event()
+        self._unwatch: Optional[Callable[[], None]] = None
+
+    # -- the checks (Driver protocol) ------------------------------------------------------------------------------
+    def stop_requested(self) -> bool:
+        return self._stopped or bool(self._cancel is not None and self._cancel.is_set())
+
+    def pause_requested(self) -> bool:
+        return self._paused
+
+    # -- the user ----------------------------------------------------------------------------------------------------
+    def stop(self) -> None:
+        self._stopped = True
+
+    def pause(self, why: str = "user") -> None:
+        with self._lock:
+            if not self._paused:
+                self._paused, self.why = True, why
+
+    def carry_on(self) -> None:
+        with self._lock:
+            self._paused, self.why = False, ""
+            self._ref = self._read()
+
+    # -- Oculiz's own input ---------------------------------------------------------------------------------------
+    def expect(self, x: Optional[float] = None, y: Optional[float] = None) -> None:
+        """Oculiz is about to act (and may click at x, y): the cursor is Oculiz's until done_acting()."""
+        with self._lock:
+            self._acting += 1
+            if x is not None and y is not None:
+                self._own_click = (float(x), float(y), self._clock())
+
+    def done_acting(self) -> None:
+        with self._lock:
+            self._acting = max(0, self._acting - 1)
+            if not self._acting:
+                self._ref = self._read()  # where Oculiz left it
+
+    def on_event(self, ev: dict) -> None:
+        kind = (ev or {}).get("kind")
+        if kind == "click":
+            oc = self._own_click
+            if oc is not None and self._clock() - oc[2] <= OWN_CLICK_S \
+                    and abs(float(ev.get("x", 1e9)) - oc[0]) <= MOVE_TOLERANCE \
+                    and abs(float(ev.get("y", 1e9)) - oc[1]) <= MOVE_TOLERANCE:
+                return
+            self.pause("click")
+        elif kind == "key_pressed":
+            self.pause("key")
+
+    # -- the cursor ----------------------------------------------------------------------------------------------------
+    def _read(self) -> Optional[tuple]:
+        try:
+            x, y = self._cursor()
+            return float(x), float(y)
+        except Exception:
+            return None
+
+    def tick(self) -> None:
+        """One poll: the mouse moved away from where Oculiz left it -> pause."""
+        with self._lock:
+            if self._acting or self._paused:
+                return
+            now = self._read()
+            if now is None:
+                return
+            if self._ref is None:
+                self._ref = now
+                return
+            if abs(now[0] - self._ref[0]) > MOVE_TOLERANCE or abs(now[1] - self._ref[1]) > MOVE_TOLERANCE:
+                self._paused, self.why = True, "mouse"
+
+    def start(self, watch=None, poll: bool = True) -> None:
+        """Start watching: the shell's clicks and keys through `watch(kinds, callback)` (the host's), and the cursor
+        on a thread every POLL_S seconds."""
+        self._ref = self._read()
+        if watch is not None:
+            try:
+                self._unwatch = watch(WATCH_KINDS, self.on_event)
+            except Exception:
+                self._unwatch = None
+        if poll and self._thread is None:
+            def run() -> None:
+                while not self._halt.wait(POLL_S):
+                    self.tick()
+
+            self._thread = threading.Thread(target=run, name="oculiz-driving-pause", daemon=True)
+            self._thread.start()
+
+    def close(self) -> None:
+        self._halt.set()
+        if self._unwatch is not None:
+            try:
+                self._unwatch()
+            except Exception:
+                pass
+            self._unwatch = None
+        t, self._thread = self._thread, None
+        if t is not None and t is not threading.current_thread():
+            t.join(timeout=1.0)

@@ -31,6 +31,7 @@ from ..types import (PROFILE_NAME, ActResult, Command, CommandKind, Control, DRI
                      TaskLimits)
 from . import controls as ctl
 from .look import Scope, WindowHost, gather
+from .signals import Signals
 
 _ON_CONTROL = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT})
 WAIT_POLL_S = 0.5
@@ -61,8 +62,8 @@ class DesktopDriver:
         base = host if host is not None else _host()
         self.scope = Scope.start(window)
         self.host = WindowHost(base, self.scope)
-        self._cancel = getattr(turn, "cancel", None)
-        self._stopped = False
+        self.signals = Signals(lambda: platform.get().cursor(), cancel=getattr(turn, "cancel", None))
+        self.signals.start(watch=getattr(base, "watch", None) if watch else None, poll=poll)
         self._refs = ctl.Refs()
         self._raw: dict[int, dict] = {}
         self._ours: frozenset = frozenset()
@@ -71,13 +72,16 @@ class DesktopDriver:
 
     # -- the user ------------------------------------------------------------------------------------------------
     def pause_requested(self) -> bool:
-        return False  # the user's mouse and keys: next step (signals.py)
+        return self.signals.pause_requested()
 
     def stop_requested(self) -> bool:
-        return self._stopped or bool(self._cancel is not None and self._cancel.is_set())
+        return self.signals.stop_requested()
 
     def stop(self) -> None:
-        self._stopped = True
+        self.signals.stop()
+
+    def carry_on(self) -> None:
+        self.signals.carry_on()
 
     # -- Driver --------------------------------------------------------------------------------------------------
     async def observe(self) -> Observation:
@@ -150,12 +154,18 @@ class DesktopDriver:
         if self.closed:
             return
         self.closed = True
+        self.signals.close()
 
     # -- internals -----------------------------------------------------------------------------------------------
     async def _step(self, raw: dict, kind: str, value: Optional[str], done) -> ActResult:
-        out = await escalate.run_step(self.turn, self.host, fp_mod.fingerprint(raw), kind,
-                                      label=str(raw.get("name") or ""), value=value, user_asked=self.user_asked,
-                                      profile=self.profile, ours=self._ours)
+        x, y, w, h = raw["rect"]
+        self.signals.expect(x + w / 2, y + h / 2)
+        try:
+            out = await escalate.run_step(self.turn, self.host, fp_mod.fingerprint(raw), kind,
+                                          label=str(raw.get("name") or ""), value=value, user_asked=self.user_asked,
+                                          profile=self.profile, ours=self._ours)
+        finally:
+            self.signals.done_acting()
         self.last_outcome = out
         ok, changed, reason = self.result_of(out)
         if ok and changed:

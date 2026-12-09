@@ -23,6 +23,7 @@ import pytest
 from backend.companion import act, escalate, platform, session, trace
 from backend.companion.autopilot import errors
 from backend.companion.autopilot.desktop import controls as ctl
+from backend.companion.autopilot.desktop import signals as sig_mod
 from backend.companion.autopilot.desktop.driver import DesktopDriver
 from backend.companion.autopilot.types import ActResult, Command, CommandKind, Lane
 from backend.companion.platform.recorded import RecordedMacSource, RecordedWinSource
@@ -211,6 +212,57 @@ def installed():
 
 def make(world: World, turn: Turn | None = None, **kw) -> DesktopDriver:
     return DesktopDriver(turn or Turn(), world.window, profile=PROFILE, poll=False, **kw)
+
+
+# -- the contract, on both platforms ----------------------------------------------------------------------------
+CASES = ([("mac", f, 2.0) for f in MAC_FIXTURES] + [("win", f, s) for f in MAC_FIXTURES for s in (1.0, 1.5)]
+         + [("win", f, 1.0) for f in WIN_FIXTURES])
+
+
+class TestDesktopDriverContract(DriverContract):
+    @pytest.fixture(autouse=True, params=CASES, ids=[f"{b}-{f}-{s}x" for b, f, s in CASES])
+    def _world(self, request, installed):
+        backend, fixture, scale = request.param
+        # Only the secure-field test needs the name "Password" (it observes and types; nothing is clicked).
+        secure = "Password" if request.node.name.startswith("test_secure_fields_") else SECURE_NAME
+        self.world = installed(World(load(fixture), backend, scale, secure))
+        yield
+
+    async def make_driver(self):
+        return make(self.world)
+
+    def simulate_stop(self, driver) -> None:
+        driver.turn.cancel.set()  # Esc: the overlay's oc:escape -> /api/companion/stop -> the turn's cancel
+
+    def simulate_pause(self, driver) -> None:
+        self.world.shell.user({"kind": "click", "x": 5, "y": 5, "button": 0, "mods": []})
+
+
+# -- the sign-in rule on the unmodified contract screen ----------------------------------------------------------
+def test_the_secure_name_does_not_trip_the_classifier():
+    from backend.companion import sensitive
+
+    for secure in (SECURE_NAME, "Password"):
+        before, _ = contract_controls(0, 0, secure)
+        hit = sensitive.classify(before)
+        assert (hit is None) if secure == SECURE_NAME else (hit is not None and hit.kind == "sign_in")
+
+
+@pytest.mark.parametrize("backend,scale", [("mac", 2.0), ("win", 1.0), ("win", 1.5)])
+async def test_the_sign_in_rule_fires_on_the_contract_screen(backend, scale, installed):
+    """Name, Password (secure), Next: a click on Next is the sign-in hand-off to the user, and nothing is clicked."""
+    w = installed(World(load("finder"), backend, scale, secure_name="Password"))
+    d = make(w)
+    try:
+        obs = await d.observe()
+        assert named(obs, "Password").secure
+        r = await d.act(Command(CommandKind.CLICK, ref=named(obs, "Next").ref))
+        assert r.ok is False and r.reason == errors.SIGN_IN and r.reason not in ("", errors.NOTHING_CHANGED)
+        assert d.last_outcome.result == "sensitive" and not d.last_outcome.attempts
+        assert not w.shell.sent and w.screen == "before"
+        assert [s["result"] for s in d.turn.steps("sensitive")] == ["sign_in"]
+    finally:
+        await d.close()
 
 
 # -- every recording as it is -------------------------------------------------------------------------------------
@@ -477,6 +529,115 @@ async def test_the_apps_other_windows_open_before_driving_are_not_dialogs(instal
         assert not any(c.fingerprint["path"][0].endswith(":dialog") for c in obs.controls)
     finally:
         await d.close()
+
+
+# -- pause and stop -----------------------------------------------------------------------------------------------------
+async def test_the_users_click_or_key_pauses_and_carry_on_resumes(installed):
+    w = installed(World(load("finder"), "win", 1.5))
+    d = make(w)
+    try:
+        assert d.pause_requested() is False
+        w.shell.user({"kind": "key_pressed", "mods": []})
+        assert d.pause_requested() is True and d.signals.why == "key"
+        r = await d.act(Command(CommandKind.CLICK, ref=named(await d.observe(), "Next").ref))
+        assert r.ok is False and r.reason == errors.PAUSED and not w.shell.sent
+        d.carry_on()
+        assert d.pause_requested() is False
+        assert (await d.act(Command(CommandKind.CLICK, ref=named(await d.observe(), "Next").ref))).ok
+    finally:
+        await d.close()
+
+
+async def test_moving_the_mouse_away_pauses(installed):
+    w = installed(World(load("finder"), "win", 1.5))
+    d = make(w)
+    try:
+        x, y = w.snap["cursor"]
+        w.move_cursor(x + sig_mod.MOVE_TOLERANCE, y)  # jitter: not the user
+        d.signals.tick()
+        assert d.pause_requested() is False
+        w.move_cursor(x + 40, y + 10)
+        d.signals.tick()
+        assert d.pause_requested() is True and d.signals.why == "mouse"
+        d.carry_on()  # where the mouse is now is the new resting place
+        d.signals.tick()
+        assert d.pause_requested() is False
+    finally:
+        await d.close()
+
+
+@pytest.mark.parametrize("backend,scale", [("win", 1.5), ("mac", 2.0)])
+async def test_the_drivers_own_clicks_and_cursor_moves_never_pause(backend, scale, installed, monkeypatch):
+    """Chetan's condition 3: only movement away from where the driver left the cursor counts."""
+    w = installed(World(load("finder"), backend, scale))
+    d = make(w)
+    ticks = []
+    real_input = w.shell.input
+
+    def input_and_tick(kind, **args):  # the poller runs while the shell moves the cursor
+        out = real_input(kind, **args)
+        d.signals.tick()
+        ticks.append(d.pause_requested())
+        if kind == "click":  # an injected click echoed back (Rust drops these; the driver ignores them as well)
+            x, y = w.to_log(args["x"], args["y"])
+            w.shell.user({"kind": "click", "x": round(x), "y": round(y), "button": 0, "mods": []})
+        return out
+
+    monkeypatch.setattr(w.shell, "input", input_and_tick)
+    try:
+        start = list(w.snap["cursor"])
+        r = await d.act(Command(CommandKind.CLICK, ref=named(await d.observe(), "Next").ref))
+        assert r.ok and w.snap["cursor"] != start, "the click didn't move the cursor"
+        d.signals.tick()
+        assert ticks == [False] and d.pause_requested() is False
+        r = await d.act(Command(CommandKind.CLICK, ref=named(await d.observe(), "Cancel").ref))
+        d.signals.tick()
+        assert d.pause_requested() is False
+        w.move_cursor(w.snap["cursor"][0] + 30, w.snap["cursor"][1])  # now the user moves it
+        d.signals.tick()
+        assert d.pause_requested() is True
+    finally:
+        await d.close()
+
+
+async def test_the_poller_reads_the_cursor_every_quarter_second(installed):
+    w = installed(World(load("finder"), "win", 1.0))
+    assert sig_mod.POLL_S == 0.25
+    d = DesktopDriver(Turn(), w.window, profile=PROFILE)  # the real thread
+    try:
+        w.move_cursor(w.snap["cursor"][0] + 50, w.snap["cursor"][1])
+        for _ in range(40):
+            if d.pause_requested():
+                break
+            await asyncio.sleep(0.05)
+        assert d.pause_requested() is True
+    finally:
+        await d.close()
+    assert d.signals._thread is None
+
+
+async def test_stop_by_the_bar_or_by_words_and_it_stays_stopped(installed):
+    w = installed(World(load("finder"), "mac", 2.0))
+    d = make(w)
+    try:
+        d.stop()
+        assert d.stop_requested() is True
+        d.carry_on()
+        assert d.stop_requested() is True
+        r = await d.act(Command(CommandKind.CLICK, ref=named(await d.observe(), "Next").ref))
+        assert r.reason == errors.STOPPED and not w.shell.sent
+    finally:
+        await d.close()
+
+
+async def test_close_stops_watching(installed):
+    w = installed(World(load("finder"), "win", 1.0))
+    d = make(w)
+    assert w.shell.watchers
+    await d.close()
+    await d.close()
+    assert not w.shell.watchers
+    assert await d.find({"role": "button", "name": "Next", "path": []}) is None
 
 
 # -- unit: controls ---------------------------------------------------------------------------------------------------
