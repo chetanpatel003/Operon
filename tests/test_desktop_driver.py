@@ -760,3 +760,89 @@ async def test_a_step_nothing_changes_is_handed_to_guide_ringed(backend, scale, 
         assert "Cancel" not in json.dumps(turn.tr.rec.get("escalation", []))
     finally:
         await d.close()
+
+
+# -- open_app goes through proc.py (F119) -----------------------------------------------------------------------------
+@pytest.fixture
+def fake_notepad(monkeypatch):
+    from backend.companion.platform import apps, proc
+
+    started = []
+    real = proc.startfile
+    monkeypatch.setattr(apps, "find_app", lambda name, os_name=None: r"C:\Fake\Start Menu\Notepad.lnk"
+                        if name.lower() == "notepad" else None)
+
+    def spy(path, *a, **k):
+        started.append(str(path))
+        return real(path, *a, **k)  # conftest records os.startfile: nothing really opens
+
+    monkeypatch.setattr(proc, "startfile", spy)
+    return started
+
+
+async def test_open_app_starts_through_proc_and_the_gate(installed, fake_notepad, monkeypatch):
+    w = installed(World(load("finder"), "win", 1.0))
+    checked = []
+    real = act.check
+
+    async def counting(turn, action, who):
+        checked.append((action.kind, who))
+        return await real(turn, action, who)
+
+    monkeypatch.setattr(act, "check", counting)
+    d = DesktopDriver(Turn(), w.window, profile="files", poll=False)  # a profile with term_read
+    try:
+        r = await d.act(Command(CommandKind.OPEN_APP, app="Notepad"))
+        assert r.ok and r.changed is None
+        assert fake_notepad == [r"C:\Fake\Start Menu\Notepad.lnk"], "the app didn't start through platform/proc.py"
+        assert checked == [("term_read", "files")]
+        assert d.turn.steps("term_read")[0]["files"]["op"] == "launch"
+    finally:
+        await d.close()
+
+
+@pytest.mark.parametrize("app,reason", [("1Password", errors.TIER_NEVER), (r"C:\Tools\thing.exe", errors.BAD_ARGUMENT),
+                                        ("Not Installed App", errors.NOT_SUPPORTED), ("", errors.BAD_ARGUMENT)])
+async def test_open_app_refuses_before_anything_starts(app, reason, installed, fake_notepad):
+    w = installed(World(load("finder"), "win", 1.0))
+    d = DesktopDriver(Turn(), w.window, profile="files", poll=False)
+    try:
+        r = await d.act(Command(CommandKind.OPEN_APP, app=app))
+        assert r.ok is False and r.reason == reason and not fake_notepad
+    finally:
+        await d.close()
+
+
+async def test_open_app_in_a_profile_without_term_read_is_refused_by_act(installed, fake_notepad):
+    w = installed(World(load("finder"), "win", 1.0))
+    d = make(w)  # guide: no term_read
+    try:
+        r = await d.act(Command(CommandKind.OPEN_APP, app="Notepad"))
+        assert r.ok is False and r.reason == errors.NOT_SUPPORTED and not fake_notepad
+    finally:
+        await d.close()
+
+
+def test_the_desktop_lane_starts_no_program_itself():
+    from tests.terminal_guard import direct_starts
+
+    assert direct_starts(roots=("backend/companion/autopilot",)) == []
+
+
+def test_the_guard_fails_on_a_direct_start_in_the_desktop_lane(tmp_path):
+    """F119: a program start in autopilot/desktop/ that skips platform/proc.py is caught, naming the line."""
+    from tests.terminal_guard import direct_starts
+
+    pkg = tmp_path / "backend" / "companion" / "autopilot" / "desktop"
+    pkg.mkdir(parents=True)
+    (pkg / "sneaky.py").write_text(
+        "import os, subprocess\n"
+        "def open_app(name):\n"
+        "    subprocess.Popen([name])\n"
+        "    os.startfile(name)\n"
+        "def office():\n"
+        "    import win32com.client\n"
+        "    return win32com.client.Dispatch('Excel.Application')\n", encoding="utf-8")
+    found = direct_starts(roots=("backend",), base=tmp_path)
+    assert [f.split(":")[1] for f in found] == ["3", "4", "7"], found
+    assert all(f.startswith("backend/companion/autopilot/desktop/sneaky.py:") for f in found)

@@ -13,6 +13,11 @@ inside: Retina on macOS, DPI scale on Windows).
                 screen now (no_such_control) and typing into a secure field (secure_field).
     find()      fingerprint.find on a fresh look (role, name, tree path; never a pixel position)
 
+    open_app    the terminal's own launch step (terminal/tiers.launch -> run.expand -> a term_read action through
+                act() and the gate), so platform/apps.launch starts it through platform/proc.py and the COM guard
+                (F119) holds; a path, a never-open app (password managers) or an app that isn't installed is
+                refused before anything starts. The new app's window is a new driver's: this one stays on its own.
+
 Not here (each says not_supported): key (act() has no key action, so a key is never sent around the gate: F218),
 scroll and a non-combobox select (the platform layer has no scroll, select or expand: F216), back and open_url
 (the web lane's).
@@ -155,7 +160,9 @@ class DesktopDriver:
             return await self._step(raw, "set_value", command.text, done)
         if k == CommandKind.WAIT_FOR:
             return await self._wait_for(command.text, done)
-        return done(False, reason=errors.NOT_SUPPORTED)  # key (F218), scroll (F216), back, open_url, open_app (next)
+        if k == CommandKind.OPEN_APP:
+            return await self._open_app(command.app, done)
+        return done(False, reason=errors.NOT_SUPPORTED)  # key (F218), scroll (F216), back, open_url
 
     async def close(self) -> None:
         if self.closed:
@@ -209,6 +216,40 @@ class DesktopDriver:
         if out.reason in ("target_gone", "other_change"):
             return True, True, ""
         return True, None, ""
+
+    async def _open_app(self, app: str, done) -> ActResult:
+        from ... import act as act_mod
+        from ... import terminal
+        from ...terminal import run as run_mod
+        from ...terminal import tiers
+
+        name = str(app or "").strip()
+        if not name or len(name) > 80:
+            return done(False, reason=errors.BAD_ARGUMENT)
+        os_name = "win" if str(platform.get().name).lower().startswith("win") else "mac"
+        home = terminal.home()
+        try:
+            cmd = tiers.launch(name, tiers.Ctx(dialect="powershell" if os_name == "win" else "bash", home=home,
+                                               win=os_name == "win"))
+        except tiers.Never:
+            return done(False, reason=errors.TIER_NEVER)
+        if cmd.verb != "launch_app":
+            return done(False, reason=errors.BAD_ARGUMENT)  # a path: only an installed app, by its name
+        rc = run_mod.RunCtx(str(getattr(getattr(self.turn, "task", None), "id", "") or "autopilot"), home, os_name,
+                            cwd=home)
+        o = await asyncio.to_thread(run_mod.expand, cmd, rc)
+        if o.error or not o.steps:
+            return done(False, reason=errors.NOT_SUPPORTED)  # not installed, as far as Oculiz can see
+        for step in o.steps:
+            res = await act_mod.act(self.turn, self.host, act_mod.Action("term_read", {"_step": step, "_rc": rc}),
+                                    profile=self.profile)
+            if res.status == "declined":
+                return done(False, reason=errors.DECLINED)
+            if res.status == "cancelled":
+                return done(False, reason=errors.STOPPED)
+            if not res.ok:
+                return done(False, reason=errors.NOT_SUPPORTED)
+        return done(True, changed=None)
 
     async def _wait_for(self, text: str, done) -> ActResult:
         deadline = self._clock() + self.limits.step_seconds
