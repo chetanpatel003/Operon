@@ -1,0 +1,143 @@
+"""DesktopDriver: the desktop lane's Driver (docs/ui-executor-design.md; tests/ui_driver_contract.py).
+
+It drives one app window through the platform layer, in logical points on every OS (each platform converts
+inside: Retina on macOS, DPI scale on Windows).
+
+    observe()   the window's visible controls (platform.snapshot: role, name, state, value, secure, fingerprint)
+                and its text; a dialog the app opened since driving started is listed with it
+    act()       click and type run the escalation ladder (escalate.run_step): the accessibility press or
+                set_value first (Accessibility on macOS, UI Automation on Windows), then a click through the Rust
+                shell (synthetic input tagged OCULIZ_INJECTED), then the keyboard; each way finds the control again
+                by fingerprint, goes through act() and the trust gate, and is checked afterwards. The gate decides;
+                this driver never does. It refuses on its own only what no check may allow: a ref not on the
+                screen now (no_such_control) and typing into a secure field (secure_field).
+    find()      fingerprint.find on a fresh look (role, name, tree path; never a pixel position)
+
+Not here (each says not_supported): key (act() has no key action, so a key is never sent around the gate: F218),
+scroll and a non-combobox select (the platform layer has no scroll, select or expand: F216), back and open_url
+(the web lane's).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Optional
+
+from ... import escalate, platform
+from ...platform import fingerprint as fp_mod
+from .. import errors
+from ..types import (PROFILE_NAME, ActResult, Command, CommandKind, Control, DRIVER_KINDS, Lane, Observation,
+                     TaskLimits)
+from . import controls as ctl
+from .look import Scope, WindowHost, gather
+
+_ON_CONTROL = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT})
+WAIT_POLL_S = 0.5
+NAME_MIN = 0.8  # find(): how close a name must be (fingerprint.name_score) for the same control
+
+
+
+def _host():
+    from ... import session
+
+    return session.HOST
+
+
+class DesktopDriver:
+    lane = Lane.DESKTOP
+
+    def __init__(self, turn, window: dict, host=None, profile: str = PROFILE_NAME,
+                 limits: TaskLimits = TaskLimits(), watch: bool = True, poll: bool = True,
+                 clock=time.monotonic, sleep=asyncio.sleep) -> None:
+        self.turn = turn
+        self.profile = profile
+        self.limits = limits
+        self.user_asked = False  # the loop sets it for a command the user approved (Check, the plan card)
+        self._clock, self._sleep = clock, sleep
+        base = host if host is not None else _host()
+        self.scope = Scope.start(window)
+        self.host = WindowHost(base, self.scope)
+        self._cancel = getattr(turn, "cancel", None)
+        self._stopped = False
+        self._refs = ctl.Refs()
+        self._raw: dict[int, dict] = {}
+        self._ours: frozenset = frozenset()
+        self.closed = False
+        self.last_outcome: Optional[escalate.Outcome] = None  # the ladder's last answer (the trace has its steps)
+
+    # -- the user ------------------------------------------------------------------------------------------------
+    def pause_requested(self) -> bool:
+        return False  # the user's mouse and keys: next step (signals.py)
+
+    def stop_requested(self) -> bool:
+        return self._stopped or bool(self._cancel is not None and self._cancel.is_set())
+
+    def stop(self) -> None:
+        self._stopped = True
+
+    # -- Driver --------------------------------------------------------------------------------------------------
+    async def observe(self) -> Observation:
+        if self.closed:
+            return Observation(lane=self.lane, controls=(), window_id=None, ts=time.time())
+        raw, _look, win = await asyncio.to_thread(gather, self.scope)
+        seen: set = set()
+        out, by_ref = [], {}
+        for c in raw:
+            ref = self._refs.ref(c, seen)
+            by_ref[ref] = c
+            out.append(ctl.to_control(c, ref))
+        self._raw = by_ref
+        title = str(win.get("title") or "")
+        return Observation(lane=self.lane, controls=tuple(out), data_text=ctl.data_text(title, raw), title=title,
+                           where=self.scope.app, window_id=str(self.scope.window.get("hwnd") or "") or None,
+                           ts=time.time())
+
+    async def find(self, fingerprint: dict) -> Optional[Control]:
+        if self.closed:
+            return None
+        obs = await self.observe()
+        refs = list(self._raw)
+        raws = [self._raw[r] for r in refs]
+        hit = fp_mod.find(fingerprint, raws)
+        if hit is None:
+            return None
+        # A gone control's place in a flat list (tag_paths) is taken by its neighbour: the path alone mustn't carry
+        # a control with another name past the threshold. Same role, a close name, then the path.
+        if fp_mod.name_score(str((fingerprint or {}).get("name") or ""), str(hit[0].get("name") or "")) < NAME_MIN:
+            return None
+        return obs.control(refs[raws.index(hit[0])])
+
+    async def act(self, command: Command) -> ActResult:
+        t0 = time.monotonic()
+
+        def done(ok: bool, changed=None, reason: str = "") -> ActResult:
+            return ActResult(ok=ok, changed=changed, reason=reason, ms=int((time.monotonic() - t0) * 1000))
+
+        if self.closed:
+            return done(False, reason=errors.DRIVER_CLOSED)
+        if self.stop_requested():
+            return done(False, reason=errors.STOPPED)
+        if command.kind not in DRIVER_KINDS:
+            return done(False, reason=errors.NOT_SUPPORTED)
+        if self.pause_requested():
+            return done(False, reason=errors.PAUSED)
+        k = command.kind
+        if k in _ON_CONTROL:
+            if command.ref is None:
+                return done(False, reason=errors.NO_SUCH_CONTROL)
+            obs = await self.observe()  # on the screen now, not when the model looked
+            c, raw = obs.control(command.ref), self._raw.get(command.ref)
+            if c is None or raw is None:
+                return done(False, reason=errors.NO_SUCH_CONTROL)
+            if "disabled" in c.state:
+                return done(False, reason=errors.CONTROL_DISABLED)
+            if c.secure and k != CommandKind.CLICK:
+                return done(False, reason=errors.SECURE_FIELD)
+            return done(False, reason=errors.NOT_SUPPORTED)  # acting: next step (escalate.run_step)
+        return done(False, reason=errors.NOT_SUPPORTED)  # key (F218), scroll (F216), back, open_url, open_app (next)
+
+    async def close(self) -> None:
+        if self.closed:
+            return
+        self.closed = True

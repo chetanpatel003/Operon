@@ -1,0 +1,100 @@
+"""What the desktop driver sees: the driven window, plus what its app opened since the driver started.
+
+    Scope(window)       the driven window, and the app's windows that were already open (other documents, never
+                        looked at)
+    gather(scope)       one look: (controls, Look) through platform.get(), visible controls only, every control
+                        with a fingerprint path
+    WindowHost(base)    the host escalate.run_step gets: look() sees only the driven window (so the ladder's find()
+                        and the driver's find() agree); every other call goes to the companion's host
+
+A window of the same app that appeared after the driver started is a dialog of the task (a Save prompt, an alert):
+its controls carry dialog="dialog", so sensitive.classify reports one that wasn't our own action's result. Open
+menus and dropdowns (popups) are listed as they are.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from ... import platform
+from ...escalate import Look
+from ...platform import fingerprint as fp_mod
+from . import controls as ctl
+
+
+def _same_app(w: dict, main: dict) -> bool:
+    if main.get("pid") and w.get("pid"):
+        return int(w["pid"]) == int(main["pid"])
+    a = str(w.get("process") or w.get("app") or "").lower()
+    return bool(a) and a == str(main.get("process") or main.get("app") or "").lower()
+
+
+@dataclass
+class Scope:
+    window: dict
+    already_open: set = field(default_factory=set)  # the app's other windows when the driver started
+    app: str = ""
+
+    @classmethod
+    def start(cls, window: dict) -> "Scope":
+        w = dict(window or {})
+        try:
+            stack = platform.get().windows().stack
+        except Exception:
+            stack = []
+        others = {int(x.get("hwnd") or 0) for x in stack if _same_app(x, w) and x.get("hwnd") != w.get("hwnd")}
+        return cls(window=w, already_open=others, app=str(w.get("app") or w.get("process") or ""))
+
+
+def _tagged(els: list[dict], prefix: str) -> list[dict]:
+    els = [dict(e) for e in els]
+    return fp_mod.tag_paths(els, {"app": prefix})
+
+
+def gather(scope: Scope) -> tuple[list[dict], Look, dict]:
+    """One look at the driven window. Returns its visible controls (platform dicts with paths), the Look the
+    escalation check wants, and the window as it is now ({} when it's gone)."""
+    P = platform.get()
+    wins = P.windows()
+    hwnd = scope.window.get("hwnd")
+    main = next((w for w in wins.stack if w.get("hwnd") == hwnd), None)
+    if main is None and wins.front.get("hwnd") == hwnd:
+        main = wins.front
+    displays = wins.displays
+    out: list[dict] = []
+    if main is not None:
+        out += _tagged(P.snapshot(main, main.get("rect")) or [], scope.app)
+        for w in wins.stack:  # what the app opened since the driver started: a dialog of this task
+            h = int(w.get("hwnd") or 0)
+            if h and h != hwnd and h not in scope.already_open and _same_app(w, main):
+                for c in _tagged(P.snapshot(w, w.get("rect")) or [], f"{scope.app}:dialog"):
+                    c["dialog"] = c.get("dialog") or "dialog"
+                    out.append(c)
+        for w in wins.popups:
+            if not w.get("pid") or _same_app(w, main):
+                out += _tagged(P.snapshot(w, w.get("rect")) or [], f"{scope.app}:popup")
+    shown = [c for c in out if ctl.visible(c, displays)]
+    ids = tuple(int(w.get("hwnd") or 0) for w in [*wins.popups, *wins.stack])
+    try:
+        focused = P.focused()
+    except Exception:
+        focused = None
+    look = Look(controls=shown, windows=ids, front=int(wins.front.get("hwnd") or 0), focused=focused)
+    return shown, look, dict(main) if main is not None else {}
+
+
+class WindowHost:
+    """The companion's host, except that a look sees only the driven window (escalate.run_step's fresh looks)."""
+
+    def __init__(self, base, scope: Scope) -> None:
+        self._base = base
+        self.scope = scope
+
+    def look(self, prep=None) -> Look:
+        try:
+            return gather(self.scope)[1]
+        except Exception:
+            return Look(ok=False)
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
