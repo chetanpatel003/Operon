@@ -36,6 +36,10 @@ from .types import (ActResult, Command, CommandKind, Control, DRIVER_KINDS, Lane
 
 log = logging.getLogger("oculiz.autopilot.loop")
 
+# A loop-level reason (not an errors.py code: the contract is UIX-0's, and UIX-Z may promote it): the model couldn't be
+# reached (none connected, busy, timed out), so Decide gave nothing. Goes in the trace's `reason` and TaskResult.reason.
+DECIDE_FAILED = "decide_failed"
+DECIDE_FAILED_LINE = "I couldn't reach the AI just now, so I stopped here."
 MAX_BAD_REPLIES = 3  # translator refusals or refused commands in a row before the task stops
 VERIFY_KINDS = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT, CommandKind.KEY,
                           CommandKind.OPEN_URL, CommandKind.OPEN_APP, CommandKind.BACK})
@@ -316,12 +320,12 @@ class Autopilot:
             reply = await asyncio.wait_for(
                 self.decider.decide(DecideRequest(self.goal, obs, tuple(self.history[-8:]), self.offered_fields)),
                 timeout=self.limits.step_seconds)
-        except asyncio.TimeoutError:
-            return self._finish(FAILED, errors.STEP_TIMEOUT), None, None, ""
-        except DecideError as e:
-            log.warning("autopilot decide failed: %s", e)
-            await self.host.say("I couldn't reach the AI just now, so I stopped here.")
-            return self._finish(FAILED, ""), None, None, ""
+        except (asyncio.TimeoutError, DecideError) as e:
+            log.warning("autopilot decide failed: %s", type(e).__name__)  # never the message: it may hold prompt text
+            self.n += 1
+            self._trace(None, "decide", Tier.READ, True, reason=DECIDE_FAILED, outcome="decide_failed")
+            await self.host.say(DECIDE_FAILED_LINE)
+            return self._finish(FAILED, DECIDE_FAILED, DECIDE_FAILED_LINE), None, None, ""
         parsed = translate(reply.text)
         if not parsed.ok:
             return None, Tier.READ, reply, parsed.reason

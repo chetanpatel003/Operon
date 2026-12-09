@@ -62,3 +62,43 @@ until F120 is merged; `tests/ui_executor/test_uix_verify_wired.py` (added with t
 ## Waiting
 
 Step 7 (verify wired to F120's own check, stub removed, `test_uix_verify_wired` green, merge main, final full suite, app smoke check, PR) starts when Chetan says F120 is merged. No PR until then.
+
+## Chetan's review answers (applied)
+
+- **Failed Decide call:** loop-level reason `decide_failed` (`loop.DECIDE_FAILED`), in the trace `reason` and `TaskResult.reason`,
+  with the line "I couldn't reach the AI just now, so I stopped here." It is not in `errors.py`; UIX-Z may promote it to the
+  contract. Test: `test_a_failed_decide_call_ends_the_task_with_decide_failed_in_result_and_trace`.
+- **Desktop driver tools:** `escalate.run_step` calls `act()` with only two kinds, `click` and `set_value` (press, click, keyboard
+  ways, type, select and the key press all go through those two). `set_value` is now in the autopilot profile. Still no terminal,
+  file or shell-like tool. Tests: `test_uix_run_step.py` (a click, a type, a select and a key through run_step in the autopilot
+  profile; anything else refused).
+- **Skips 136 to 138:** the two new skips were mine: `test_a_command_is_refused_for_a_profile_without_it[click/open_url]`
+  skipped because Guide already has those two tools. Removed: the test now uses Query, which has neither. No new skips.
+- **Existing profiles unchanged:** `test_uix_existing_profiles_unchanged.py` compares every tool's tier and undo text, `act.KINDS`,
+  each profile's tools and tiers, Guide's one-action profile and the shortcuts with values read from origin/main.
+  (This repo has no separate "Apps" profile: Guide, Look, Query, Files.)
+
+## act.py diff for the PR body (one line of reason per change)
+
+```diff
+```
+(full diff: `git diff origin/main -- backend/companion/act.py`)
+
+- Seven `Tool` rows (type, select, key, open_app, scroll, wait_for, back): `act()` and the gate look every tool up in `TOOLS` for its
+  tier, so the autopilot profile's commands need rows; click, open_url and set_value are shared and unchanged.
+- `AUTOPILOT_KINDS` and the `KINDS` filter: `KINDS` ("the actions act() runs") stays exactly as on main, so the existing
+  `test_gate_tools` equality and everything that reads `KINDS` are untouched.
+- The `run()` branch: a Driver, not the shell or the overlay, carries these out; if one ever reaches `run()` it is refused and
+  traced instead of raising `ValueError`.
+
+## For UIX-Z (requirements before any live use)
+
+- **Worker route for `autopilot_decide` (blocking).** The worker (`worker/src/index.js routePlan`) doesn't know
+  `x-oculiz-kind: autopilot_decide`; it falls into the generic text branch, whose first choice is free OpenRouter models. That
+  branch must not see a page's text. Add a route first (Gemini then paid, zero-data-retention OpenRouter, never free or Workers
+  AI), with a `tests/test_worker_routing.py` case. UIX-A did not touch the worker.
+- Set `router.Request.autopilot` from `settings.autopilot_enabled()` in `session.py` (nothing sets it today).
+- Connect UIX-C's profile switch: `autopilot.switches.connect_profile(profile_data)`.
+- Build the real `Host` (cards, plan card, hand-offs, Guide ring, carry-on) and `DidSink` (`terminal/did.add`); `loop.TurnTraceSink`
+  already writes the trace.
+- Maybe promote `decide_failed` into `errors.py`.

@@ -17,7 +17,7 @@ ARGS = {"click": {"x": 10, "y": 10}, "type": {"ref": 1, "text": "x"}, "select": 
 
 def test_the_profile_is_the_command_language():
     assert profiles.AUTOPILOT.name == t.PROFILE_NAME == "autopilot"
-    assert profiles.AUTOPILOT.tools == frozenset(ACTIONS + OUTPUT)
+    assert profiles.AUTOPILOT.tools == frozenset(ACTIONS + OUTPUT + ["set_value"])  # set_value: escalate.run_step's typing
     assert {k.value for k in CommandKind} == set(ACTIONS + OUTPUT)
     assert profiles.tools_of("autopilot") == profiles.AUTOPILOT.tools
 
@@ -37,15 +37,13 @@ def test_each_command_is_accepted_in_the_autopilot_profile(kind):
 
 @pytest.mark.parametrize("kind", ACTIONS)
 def test_a_command_is_refused_for_a_profile_without_it(kind):
-    if kind in profiles.GUIDE.tools:
-        pytest.skip("Guide has this one already")
     d = gate.decide(kind, ARGS[kind], tier=act.tier_of(act.Action(kind, ARGS[kind])),
-                    tools=profiles.tools_of("look"), scope=scope_mod.Scope())
+                    tools=profiles.tools_of("query"), scope=scope_mod.Scope())  # Query has none of them
     assert d.verdict == gate.REFUSE
 
 
 OUTSIDE = ["move", "rename", "copy_file", "make_folder", "trash", "write_text", "empty_trash", "list", "read_text",
-           "term_read", "term_make", "term_ask", "setting", "files_undo", "set_value", "copy", "handoff", "run_command",
+           "term_read", "term_make", "term_ask", "setting", "files_undo", "copy", "handoff", "run_command",
            "shell", "bash", "exec", "need_files", "need_screen", "point", "plan", "step"]
 
 
@@ -58,7 +56,7 @@ def test_anything_outside_the_tool_list_is_refused(kind):
 def test_the_profile_has_no_terminal_file_or_shell_like_tool():
     tools = profiles.AUTOPILOT.tools
     assert not tools & set(act.FILE_KINDS) and not tools & set(act.TERM_KINDS)
-    assert not tools & {"setting", "files_undo", "handoff", "copy", "set_value", "need_files"}
+    assert not tools & {"setting", "files_undo", "handoff", "copy", "need_files"}
     for name in tools:
         assert not any(w in name for w in ("term", "file", "shell", "bash", "exec", "script", "run", "cmd", "command"))
     assert not tools & profiles.FILES.tools - {"say", "done"}

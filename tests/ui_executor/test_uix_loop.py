@@ -501,3 +501,25 @@ async def test_the_stub_raises_a_clear_error_if_used():
                      enabled=lambda: True)
     with pytest.raises(L.VerifyNotWired, match="F120"):
         await ap.run()
+
+
+# -- a failed Decide call ----------------------------------------------------------------------------------------------
+class FailingDecider:
+    calls = 0
+
+    async def decide(self, request):
+        from backend.companion.autopilot.decide import DecideError
+        self.calls += 1
+        raise DecideError("secret prompt text must not be logged")
+
+
+async def test_a_failed_decide_call_ends_the_task_with_decide_failed_in_result_and_trace(caplog):
+    d = form_driver()
+    dec = FailingDecider()
+    ap, host, trace, did, clock = make(d, dec)
+    res = await ap.run()
+    assert (res.state, res.reason) == (L.FAILED, "decide_failed") and res.line == L.DECIDE_FAILED_LINE
+    assert trace.rows[-1]["reason"] == "decide_failed" and trace.rows[-1]["model_called"] is True
+    assert host.said == [L.DECIDE_FAILED_LINE] and not [c for c in d.calls if c[0] == "act"]
+    assert "secret prompt" not in caplog.text
+    assert "decide_failed" not in errors.ALL  # a loop-level string: the contract is untouched

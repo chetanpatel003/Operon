@@ -153,7 +153,10 @@ FILES = Profile(
 # command allowed: autopilot/tiers.py (Check) and the gate still decide every call. No terminal, file or shell tool.
 # It is NOT in PROFILES below, so no rule, label or fallback can route to it; the router reaches it only while the
 # setting `autopilot_enabled` is on (router_rules).
-AUTOPILOT_ACTIONS = frozenset({"click", "type", "select", "key", "scroll", "open_url", "open_app", "wait_for", "back"})
+# set_value: escalate.run_step (the desktop driver's way to click, type, select and press a key) calls act() with only
+# two kinds, click and set_value; typing, selecting and the key ways (focus, Space/Return) all go through those two.
+AUTOPILOT_ACTIONS = frozenset({"click", "type", "select", "key", "scroll", "open_url", "open_app", "wait_for", "back",
+                               "set_value"})
 AUTOPILOT_OUTPUT = frozenset({"say", "ask", "done"})
 AUTOPILOT = Profile(
     name="autopilot",
