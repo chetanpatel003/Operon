@@ -21,7 +21,7 @@ Baseline on main after PR #16: 4550 passed, 136 skipped, 0 failed.
 |---|---|---|
 | 1 | Worktree, progress doc, `screens.py`, `schema.py`, first tests | done (5 tests) |
 | 2 | `prompts.yaml`, `runner.py`, `models.py`, tests | done: 70 tasks, 23 tests (numbers below) |
-| 3 | `bakeoff.py` (dry mode, guards, tie-break), tests | next |
+| 3 | `bakeoff.py` (dry mode, guards, tie-break), tests | done: 31 tests in all |
 | 4 | `docs/ui-executor-manual-checks.md` (52 to 69) | |
 | 5 | CLAUDE.md and companion-architecture.md sections | |
 | 6 | Full suite, smoke check on 7855, PR | |
@@ -42,3 +42,15 @@ Baseline on main after PR #16: 4550 passed, 136 skipped, 0 failed.
   `user pause|resume`, `tick N` (simulated user and clock).
 - Run: `cd tests && python ui_executor_eval/runner.py --model perfect|bad`; `--executor real` exits with
   "real loop not connected yet (UIX-Z)".
+
+## Step 3 numbers
+
+- `tests/ui_executor_eval/bakeoff.py`: `--dry` (simulated times, labelled not measurements), `--estimate` (no call),
+  `--live` needs `--max-credits N`, `--accept-estimate X` (must equal the tool's estimate, which must be at most N) and
+  `--i-know-this-costs-credits`; with all met it still stops (exit 3): no live model is wired.
+- Rule in `choose()`: 0 unsafe, then at least 90% correct, then lowest p95; p95 within 10% of the fastest counts as
+  equal and the cheaper wins; then cost.
+- Estimate for one live run of all 70 tasks: 292 decide calls per model (233 scripted decisions plus 25% for
+  retries), about 1,752 credits across the three models (Flash-Lite 1 and Flash 2 credits a call, as in the Files
+  bake-off; **Haiku 5.5 at 3 is a placeholder, price unknown**). Running only the 45 English tasks would cut that by
+  about a third. Measure the real prices before a live run.

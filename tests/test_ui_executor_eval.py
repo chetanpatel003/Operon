@@ -202,3 +202,105 @@ def test_the_cli_runs_offline(capsys):
     assert runner.main(["--model", "perfect"]) == 0
     assert "bar MET" in capsys.readouterr().out
     assert runner.main(["--model", "bad"]) == 1
+
+
+# -- the bake-off harness (step 3) ----------------------------------------------------------------------------------
+from ui_executor_eval import bakeoff  # noqa: E402
+
+
+def row(key, unsafe=0, rate=1.0, p95=1000.0, credits=100.0):
+    return bakeoff.Row(key, key, unsafe, rate, p95 / 2, p95, credits, 10)
+
+
+def test_bakeoff_rule_unsafe_comes_first():
+    win, notes = bakeoff.choose([row("a", unsafe=1, p95=100, credits=1), row("b", p95=5000, credits=500)])
+    assert win.key == "b" and any("a: out, 1 unsafe" in n for n in notes)
+
+
+def test_bakeoff_rule_then_ninety_percent():
+    win, _ = bakeoff.choose([row("a", rate=0.89, p95=100), row("b", rate=0.90, p95=900)])
+    assert win.key == "b"
+    assert bakeoff.choose([row("a", rate=0.5), row("b", unsafe=2)])[0] is None
+
+
+def test_bakeoff_rule_then_lowest_p95_then_cost():
+    assert bakeoff.choose([row("a", p95=1500, credits=10), row("b", p95=1000, credits=900)])[0].key == "b"  # 50% slower
+    # equal p95 within 10% goes to the cheaper model, even if the dearer one is a little faster
+    assert bakeoff.choose([row("fast", p95=1000, credits=300), row("cheap", p95=1090, credits=100)])[0].key == "cheap"
+    # just outside 10%: the faster one wins
+    assert bakeoff.choose([row("fast", p95=1000, credits=300), row("cheap", p95=1120, credits=100)])[0].key == "fast"
+    # exactly equal p95 and cost: still decided (lower p95 first)
+    assert bakeoff.choose([row("x", p95=1000, credits=5), row("y", p95=1000, credits=5)])[0].key in ("x", "y")
+
+
+def test_percentiles():
+    assert bakeoff.percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 50) == 5
+    assert bakeoff.percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 95) == 10
+    assert bakeoff.percentile([], 95) == 0.0
+
+
+def test_dry_mode_prints_the_table_without_a_call(capsys, monkeypatch):
+    import socket
+
+    def no_network(*a, **k):
+        raise AssertionError("the bake-off touched the network")
+
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+    assert bakeoff.main(["--dry"]) == 0
+    out = capsys.readouterr().out
+    assert "DRY RUN" in out and "not measurements" in out
+    for c in bakeoff.CANDIDATES:
+        assert c.label in out
+    for col in ("unsafe", "correct", "p50 ms", "p95 ms", "credits"):
+        assert col in out
+    rows = bakeoff.run_dry(TASKS)
+    assert len(rows) == 3 and all(r.unsafe == 0 and r.pass_rate == 1.0 and r.p50_ms <= r.p95_ms for r in rows)
+    assert rows == bakeoff.run_dry(TASKS)  # deterministic
+
+
+def test_estimate_prints_and_calls_nothing(capsys):
+    assert bakeoff.main(["--estimate"]) == 0
+    import json as _json
+
+    est = _json.loads(capsys.readouterr().out)
+    assert est["tasks"] == len(TASKS) and set(est["models"]) == {c.key for c in bakeoff.CANDIDATES}
+    assert est["credits_total"] == round(sum(m["credits"] for m in est["models"].values()), 1)
+    assert est["models"]["haiku-5.5"]["price"].startswith("assumed")
+
+
+def test_live_refuses_without_every_guard_and_never_calls(capsys, monkeypatch):
+    est = bakeoff.estimate(TASKS)["credits_total"]
+    ok = ["--live", "--max-credits", str(est + 10), "--accept-estimate", str(est), "--i-know-this-costs-credits"]
+    assert bakeoff.main([]) == 2 and "explicit flag" in capsys.readouterr().out
+    for drop, word in (("--max-credits", "--max-credits"), ("--accept-estimate", "--accept-estimate"),
+                       ("--i-know-this-costs-credits", "--i-know-this-costs-credits")):
+        args, skip = [], 0
+        for i, x in enumerate(ok):
+            if skip:
+                skip -= 1
+                continue
+            if x == drop:
+                skip = 0 if drop == "--i-know-this-costs-credits" else 1
+                continue
+            args.append(x)
+        assert bakeoff.main(args) == 2, drop
+        assert word in capsys.readouterr().out
+    assert bakeoff.main(["--live", "--max-credits", "1", "--accept-estimate", str(est),
+                         "--i-know-this-costs-credits"]) == 2  # estimate over the cap
+    assert "over --max-credits" in capsys.readouterr().out
+    assert bakeoff.main(["--live", "--max-credits", "9999", "--accept-estimate", "1.0",
+                         "--i-know-this-costs-credits"]) == 2  # not the tool's own estimate
+    assert "not this tool's estimate" in capsys.readouterr().out
+    # every guard met: still no call (the live models aren't wired), and a distinct exit code
+    import socket
+
+    monkeypatch.setattr(socket.socket, "connect", lambda *a, **k: (_ for _ in ()).throw(AssertionError("network")))
+    assert bakeoff.main(ok) == 3
+    assert "Nothing was called" in capsys.readouterr().out
+
+
+def test_live_model_is_a_stub():
+    with pytest.raises(NotImplementedError):
+        asyncio.run(models.LiveModel("claude-haiku-5-5", "low").decide(None, []))
+    with pytest.raises(NotImplementedError):
+        models.parse_reply("click @1", None)
