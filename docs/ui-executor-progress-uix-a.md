@@ -53,3 +53,12 @@ until F120 is merged; `tests/ui_executor/test_uix_verify_wired.py` (added with t
 - A model/Decide failure ends the task with state `failed` and an empty reason: there is no `errors` code for it (UIX-0's).
 - UIX-D: if the desktop driver types through `act()` with `set_value`, that tool isn't in the autopilot profile (the profile is
   the 12 names you listed).
+
+## Proof the tests bite (once)
+
+- Against `origin/main` alone, all 8 new test files fail to import (no translator, tiers, scope, loop).
+- With my branch but the existing-file changes (profiles, router, router_rules, act, settings, trace) put back to main's: 123 tests fail.
+
+## Waiting
+
+Step 7 (verify wired to F120's own check, stub removed, `test_uix_verify_wired` green, merge main, final full suite, app smoke check, PR) starts when Chetan says F120 is merged. No PR until then.
