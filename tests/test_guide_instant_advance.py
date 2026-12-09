@@ -30,6 +30,7 @@ def replay(monkeypatch, tmp_path):
     reset_state()
     monkeypatch.setattr(guide_advance, "CAP_S", 0.05)
     monkeypatch.setattr(guide_advance, "CAP_LONG_S", 0.1)
+    monkeypatch.setattr(guide_advance, "LOADING_WAIT_S", 0.1)
     monkeypatch.setattr(session.HOST, "SETTLE_AFTER_CLICK_S", 0.0, raising=False)
     monkeypatch.setattr("backend.companion.session.CompanionHost.SETTLE_AFTER_CLICK_S", 0.0, raising=False)
     r = Replay(monkeypatch, tmp_path)
@@ -40,10 +41,11 @@ def replay(monkeypatch, tmp_path):
 @pytest.fixture
 def watch(monkeypatch):
     """The step's watch: the test fires events into it."""
-    box = {}
+    box = {"cbs": []}
 
     def w(self, kinds, callback, element=None):
-        box["cb"] = callback
+        box["cb"] = callback          # the latest step's
+        box["cbs"].append(callback)   # every step's, in order
         return lambda: None
 
     monkeypatch.setattr(session.CompanionHost, "watch", w)
@@ -64,8 +66,10 @@ def _start(replay, snap, first_step=SAME, rest=(PURPLE,)):
     return r
 
 
-def _clicks(replay, snap, clicked=ON, text=None, reply=BOOM, **kw):
-    return replay.run(snap, text, reply, continue_guide=text is None, clicked=clicked, **kw)
+def _clicks(replay, snap, clicked=ON, text=None, reply=BOOM, took=True, **kw):
+    """The click, on a screen that shows it took (took=False: the screen is as it was: nothing changed)."""
+    shown = acted_on(snap, "Dark") if took else snap
+    return replay.run(shown, text, reply, continue_guide=text is None, clicked=clicked, **kw)
 
 
 def _says(r):
@@ -107,7 +111,7 @@ def test_done_pressed_takes_the_same_instant_path(replay):
 def test_typed_or_spoken_continue_next_done_take_the_same_instant_path(replay, words):
     snap = replay.fixture("system-settings")
     _start(replay, snap)
-    r = replay.run(snap, words, BOOM)
+    r = replay.run(acted_on(snap, "Dark"), words, BOOM)
     assert r.calls == [] and r.first("step")["n"] == 2 and r.trace["guide_click"]["path"] == "instant"
     assert r.trace["path"] == "guide_continue"
 
@@ -157,12 +161,22 @@ def test_t2_with_nothing_watching_there_is_nothing_to_wait_for(replay, monkeypat
 def test_t3_a_click_outside_the_ring_does_not_advance(replay):
     snap = replay.fixture("system-settings")
     _start(replay, snap)
-    r = _clicks(replay, snap, clicked=OFF)
+    r = _clicks(replay, snap, clicked=OFF, took=False)
     g = session.STATE.guide
     assert g.current == 1 and g.target["label"] == "Dark"
     assert r.calls == [] and r.first("step")["n"] == 1
     assert "guide_click" not in r.trace or r.trace["guide_click"]["path"] == "turn"
     assert _says(r)[0].startswith("That wasn't it.")
+
+
+def test_t3_an_off_ring_click_after_the_step_was_done_another_way_keeps_todays_rule(replay):
+    """Phase 6 (d), unchanged: the screen shows the step done (say, from the keyboard), so the walkthrough moves on.
+    That is the check seeing the result, never the click advancing it: the instant path isn't used."""
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    r = replay.run(acted_on(snap, "Dark"), None, STEP2_REPLY, continue_guide=True, clicked=OFF)
+    assert r.trace["guide_click"]["path"] == "turn" and not any(s["cmd"] == "verify" for s in r.trace["steps"])
+    assert next(s for s in r.trace["steps"] if s["cmd"] == "check").get("another_way") is True
 
 
 @pytest.mark.parametrize("clicked", [{"scrolled": True}, {"away": True}])
@@ -239,3 +253,99 @@ def test_t8_do_it_for_me_never_takes_the_instant_path(replay):
     turn = loop.Turn.__new__(loop.Turn)
     turn.__dict__.update(present=False, do_it=True, continue_guide=True, sg=None, skill_script=None, clicked=None)
     assert guide_advance.plan_instant(turn, session.STATE.guide) is None
+
+
+# -- T4: the background check, by rule, with no model ------------------------------------------------------------------
+FINDER = {"hwnd": 4242, "process": "Finder", "app": "Finder", "title": "Other window"}
+
+
+def _verify(r):
+    return next(s for s in r.trace["steps"] if s["cmd"] == "verify")
+
+
+def test_t4_a_step_that_took_is_checked_in_silence(replay):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    r = replay.run(acted_on(snap, "Dark"), None, BOOM, continue_guide=True, clicked=ON)  # the screen shows it took
+    assert r.calls == [] and _verify(r)["result"] == "matched"
+    assert session.STATE.guide.current == 2 and [e["n"] for e in r.of("step")] == [2]
+    assert r.trace["guide_click"]["verify_ms"] is not None and r.trace["guide_click"]["path"] == "instant"
+
+
+def test_t4_still_loading_waits_then_matches_and_stays_on_the_next_step(replay, watch, monkeypatch):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    real = guide_advance._until
+
+    async def until(cond, cap):  # the change arrives while it waits
+        watch["cbs"][0]({"kind": "value_changed"})  # the step the user did
+        return await real(cond, cap)
+
+    monkeypatch.setattr(guide_advance, "_until", until)
+    r = _clicks(replay, snap, took=False)  # the first look shows nothing yet
+    assert r.calls == [] and _verify(r)["result"] == "matched"
+    assert session.STATE.guide.current == 2 and [e["n"] for e in r.of("step")] == [2]
+
+
+def test_t4_the_same_screen_keeps_the_ring_and_says_try_again(replay):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    r = _clicks(replay, snap, took=False)  # nothing ever changes
+    assert r.calls == [] and _verify(r)["result"] == "retry"
+    g = session.STATE.guide
+    assert g.current == 1 and g.target["label"] == "Dark" and g.target_fp["name"] == "Dark"
+    assert [e["n"] for e in r.of("step")] == [2, 1]                  # the next ring, then back to this one
+    assert _says(r)[-1] == "That didn't seem to work. Try again. Click Dark."
+    assert r.of("target")[-1]["label"] == "Dark"
+    assert r.trace["guide_click"]["path"] == "turn" and r.trace["find_path"] == "fingerprint"
+
+
+def test_t4_a_different_app_in_front_pauses_and_offers_carry_on_or_go_back(replay, monkeypatch):
+    from backend.companion import act
+
+    shown = []
+    real = act.CONFIRMS.open
+
+    def open_(answers=act.ANSWERS):
+        cid, fut = real(answers)
+        if answers == act.AWAY_ANSWERS:
+            shown.append(cid)
+            import asyncio
+
+            asyncio.get_running_loop().call_later(0.01, act.CONFIRMS.answer, cid, "go_back")
+        return cid, fut
+
+    monkeypatch.setattr(act.CONFIRMS, "open", open_)
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    monkeypatch.setattr(session.CompanionHost, "front_window", lambda self: dict(FINDER))
+    r = _clicks(replay, snap, took=False)
+    assert r.calls == [] and _verify(r)["result"] == "away" and len(shown) == 1
+    card = r.first("confirm")
+    assert card["kind"] == "away" and [c["answer"] for c in card["choices"]] == ["carry_on", "go_back"]
+    assert session.STATE.guide.current == 1                          # still on the step, waiting for them
+
+
+def test_t4_a_step_that_expects_no_change_is_not_checked(replay):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap, {"step": "Click Dark", "name": "Dark", "expected_change": "none"})
+    r = _clicks(replay, snap)
+    assert r.calls == [] and _verify(r)["result"] == "skipped" and r.trace["guide_click"]["verify_ms"] is None
+    assert session.STATE.guide.current == 2
+
+
+def test_t4_a_check_that_takes_too_long_says_nothing_and_trusts_the_ring(replay, monkeypatch):
+    import time
+
+    monkeypatch.setattr(guide_advance, "VERIFY_S", 0.05)
+    real_look = session.CompanionHost.look
+
+    def slow(self, prep):
+        time.sleep(0.3)  # the look takes longer than the check may
+        return real_look(self, prep)
+
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    monkeypatch.setattr(session.CompanionHost, "look", slow)
+    r = _clicks(replay, snap, took=False)
+    assert r.calls == [] and _verify(r)["result"] == "matched" and session.STATE.guide.current == 2

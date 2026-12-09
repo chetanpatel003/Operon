@@ -105,6 +105,8 @@ class Turn:
     one_action: bool = False  # F16: "copy that address": Guide looks and acts once, no walkthrough
     routed_guide: bool = False  # the router chose Guide by its words ("reply to Priya", F16)
     instant: Any = None       # F120: guide_advance.Instant when this click takes the instant path
+    verify: Any = None        # F120: the Instant whose step is checked, in check(), after its ring was drawn
+    retry_line: str = ""      # F120: what to say when the same step comes back (guide_advance.TRY_AGAIN)
 
 
 @dataclass
@@ -140,6 +142,9 @@ async def run_loop(profile: Profile, turn: Turn, host) -> None:
             if turn.instant is not None:
                 if turn.skill_script is not None:
                     turn.tr.click_timing(path="instant")
+                    turn.verify = turn.instant
+                    g_ = host.state.guide
+                    turn.instant.check, g_.step_check = g_.step_check, None  # detached: the next step's start() leaves it
                 elif turn.instant.cached:
                     turn.instant = None
                     continue  # the remembered screen didn't give the next step: take the full path (a fresh look)
@@ -635,7 +640,8 @@ async def guide_step_script(turn: Turn, host, obs: Observation) -> None:
             if hit is not None:
                 c, score = hit
                 n = max(1, g.current)
-                say = f"{guide_check.NOT_TAKEN} {guide_find._step_text(g, n) or 'Click ' + guide_find._label(c) + '.'}"
+                say = (f"{turn.retry_line or guide_check.NOT_TAKEN} "
+                       f"{guide_find._step_text(g, n) or 'Click ' + guide_find._label(c) + '.'}")
                 turn.skill_script = guide_find.step_script(n, len(g.plan or []) or n, say, c)
                 turn.find_path = "fingerprint"
                 turn.tr.step("find", {"score": score, "threshold": fingerprint.THRESHOLD}, "found", control=c)
@@ -1038,6 +1044,30 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
         from . import guide_check
 
         await asyncio.to_thread(guide_check.ready, st.guide)  # the shown step's before-look is in
+    if turn.verify is not None and not turn.cancel.is_set():
+        # F120: the step the user did is checked now, by rule, while the next line is being spoken.
+        from . import guide_advance
+
+        inst, turn.verify = turn.verify, None
+        outcome = await guide_advance.verify(turn, host, inst)
+        if outcome != guide_advance.MATCHED and not turn.cancel.is_set():
+            speaker.stop()  # what it began saying was about the next step
+            guide_advance.revert(st.guide, inst)
+            turn.instant = None
+            turn.skill_script = None
+            turn.find_path = ""
+            turn.tr.click_timing(path="turn")
+            if outcome == guide_advance.AWAY:
+                turn.clicked = {"away": True}
+            else:
+                turn.clicked = {"on_target": True}
+                turn.retry_line = guide_advance.TRY_AGAIN
+            return False  # round again: the ordinary turn finds the step again, with no model call
+    elif turn.verify is not None:
+        stop_ = getattr(turn.verify.check, "stop", None)  # cancelled before the check: the watch still stops
+        if stop_ is not None:
+            stop_()
+        turn.verify = None
     speaker.finish()
     emit({"type": "status", "state": "speaking"})
     await asyncio.to_thread(speaker.wait, 180)

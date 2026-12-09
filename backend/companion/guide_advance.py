@@ -121,6 +121,11 @@ class Instant:
     same_window: bool
     expected: str
     cached: bool = False
+    check: object = None    # the step just done: its before-look and watch (detached so the next step's start() leaves it)
+    n: int = 0              # the step just done, and what the walkthrough held before the next one was drawn
+    target: object = None
+    target_fp: object = None
+    steps_len: int = 0
     cap: float = CAP_S      # how long this look waits for the watch
     waited: str = ""        # what the wait ended on: event, cap or none
     retried: bool = False
@@ -172,7 +177,8 @@ def plan_instant(turn, g) -> Instant | None:
         return None
     expected = (meta_for(g, g.current) or {}).get("expected_change", "")
     fresh = time.time() - g.look.at <= SAME_WINDOW_MAX_AGE_S
-    return Instant(same_window=expected in SAME_WINDOW and fresh, expected=expected or "unknown", cap=CAP_S)
+    return Instant(same_window=expected in SAME_WINDOW and fresh, expected=expected or "unknown", cap=CAP_S,
+                   n=g.current, target=g.target, target_fp=g.target_fp, steps_len=len(g.steps))
 
 
 async def wait_for_change(g, cap: float | None = None) -> str:
@@ -187,3 +193,92 @@ async def wait_for_change(g, cap: float | None = None) -> str:
             return "cap"
         await asyncio.sleep(POLL_S)
     return "event"
+
+
+# -- the check after an instant draw (F120 step d) ----------------------------------------------------------------------
+VERIFY_S = 1.5   # how long the check may take, from the click: past this it says nothing and trusts the ring
+LOADING_WAIT_S = 0.5  # a step whose first look shows no change: wait this long for the watch, then look once more
+TRY_AGAIN = "That didn't seem to work. Try again."
+MATCHED, RETRY, AWAY = "matched", "retry", "away"
+
+
+async def verify(turn, host, inst) -> str:
+    """The step the user just did, checked by rule with no model while the next line is spoken (phase 6's check,
+    guide_check.verdict, F24):
+
+    * matched: it took, or can't be told: silent;
+    * still loading (nothing seen yet): wait for the watch up to the time left, then look once more;
+    * retry: nothing changed and the same app is in front: the same step comes back with TRY_AGAIN;
+    * away: nothing changed and another app is in front: the carry-on / go-back card.
+    A step that expects no change (expected_change none) isn't checked."""
+    import types
+
+    from . import guide_check, escalate
+
+    old = inst.check
+    t0 = time.monotonic()
+    try:
+        if old is None or inst.expected == "none" or turn.cancel.is_set():
+            turn.tr.step("verify", {}, "skipped")  # nothing was expected to change, or nothing is being watched
+            return MATCHED
+        shim = types.SimpleNamespace(step_check=old, target_fp=inst.target_fp, handed_step=None)
+
+        async def once():
+            return await asyncio.to_thread(guide_check.verdict, shim, host, turn.prep, turn.clicked, True)
+
+        async def run() -> str:
+            res = await once()
+            if res is not None and res.result == escalate.FAILED and not old.seen:
+                left = min(LOADING_WAIT_S, VERIFY_S - (time.monotonic() - t0))
+                if left > 0.05:
+                    await _until(lambda: bool(old.seen), left)  # still loading? give it a moment
+                    res = await once()
+            if res is None or res.result != escalate.FAILED:
+                return MATCHED
+            guided = ""
+            g = host.state.guide
+            if g is not None and g.app:
+                from .. import apps as apps_mod
+
+                guided = apps_mod.canonical(g.app)
+            front = await asyncio.to_thread(host.front_window)
+            from . import loop as loop_mod
+
+            now = loop_mod._app_of(front)
+            return AWAY if guided and now and now != guided else RETRY
+
+        try:
+            outcome = await asyncio.wait_for(run(), VERIFY_S)
+        except asyncio.TimeoutError:
+            outcome = MATCHED
+        turn.tr.click_timing(verify_ms=round((time.monotonic() - t0) * 1000))
+        turn.tr.step("verify", {"ms": round((time.monotonic() - t0) * 1000)}, outcome)
+        return outcome
+    finally:
+        if old is not None and old.stop is not None:
+            try:
+                old.stop()  # the watch on the step just done
+            except Exception:  # noqa: BLE001
+                pass
+            old.stop = None
+
+
+async def _until(cond, cap: float) -> bool:
+    end = time.monotonic() + cap
+    while not cond():
+        if time.monotonic() >= end:
+            return False
+        await asyncio.sleep(POLL_S)
+    return True
+
+
+def revert(g, inst) -> None:
+    """Back to the step the user did (the check says it didn't take, or they went elsewhere): the walkthrough is on
+    that step again, with its own look and watch, so the ordinary turn can find it by fingerprint."""
+    from . import guide_check
+
+    guide_check.stop(g)               # the next step's check, which has nothing to check yet
+    g.step_check = inst.check
+    g.current = inst.n
+    del g.steps[inst.steps_len:]
+    g.target, g.target_fp = inst.target, inst.target_fp

@@ -2388,7 +2388,8 @@
     }
     if (typeOpen) return;
     if (away) return; // a click in another window or tab: the guide waits for them to come back
-    if (guide && guide.kind === "target" && turn && turn.ended) {
+    // F120: a click on the ring counts while the line is still being spoken: the new turn stops the speech.
+    if (guide && guide.kind === "target" && turn && (turn.ended || turn.speaking)) {
       continueGuide({ x: p.x, y: p.y }, at);
       return;
     }
