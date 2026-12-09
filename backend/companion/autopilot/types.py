@@ -1,0 +1,235 @@
+"""The shared types of the UI executor (docs/ui-executor-design.md, "Types").
+
+Every session (UIX-A to UIX-Z) builds on these. Only UIX-0 changes this file; a session that needs a change asks.
+Plain data only: nothing here touches the OS, a browser or a model.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum, IntEnum
+from typing import Optional, Protocol, runtime_checkable
+
+# ---------------------------------------------------------------------------------------------------------------
+# Reserved names (UIX-0). Nothing reads them yet.
+
+# The setting that turns Autopilot on. Off by default, and only a click in Settings may turn it on (UIX-A adds that
+# row through a click-only route). It is deliberately NOT in backend/settings.py's _DEFAULTS yet, so the generic
+# settings save refuses it and nothing can turn it on before that row exists; a missing key reads as off.
+SETTING_KEY = "autopilot_enabled"
+SETTING_DEFAULT = False
+
+# The profile name. Registered in profiles.RESERVED (so no other profile takes it) but not in profiles.PROFILES, so
+# no router rule or fallback label can reach it until UIX-A/UIX-Z wire it in.
+PROFILE_NAME = "autopilot"
+
+# Trace: one `autopilot` step per command, with exactly these fields (plus the trace's usual ones). `command` is the
+# redacted command (kind, ref, the length of any text, a URL's host only); `tier` is the Tier's lowercase name
+# (read, change, ask, never); `model_called` is True when Decide called a model for this step (False for a recipe
+# or a code-built step); `tokens` and `cost` as the trace already reports them (cost null when unknown); `ms` the
+# step's wall time.
+TRACE_STEP_KIND = "autopilot"
+TRACE_STEP_FIELDS = ("command", "tier", "model_called", "tokens", "cost", "ms")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Enums
+
+
+class Tier(IntEnum):
+    """What a command may do, decided by code (Check), never by the model."""
+    READ = 1  # runs
+    CHANGE = 2  # runs, with undo where there is one, and is logged in "What Oculiz did"
+    ASK = 3  # asks first, on a card worded by code
+    NEVER = 4  # never runs; handed to the user
+
+
+class Lane(str, Enum):
+    WEB = "web"  # Oculiz's own browser window (UIX-B)
+    DESKTOP = "desktop"  # a desktop app through the platform layer (UIX-D)
+
+
+class CommandKind(str, Enum):
+    """The whole command language. The model returns exactly one of these per Decide call."""
+    CLICK = "click"  # click @ref
+    TYPE = "type"  # type @ref "text"
+    SELECT = "select"  # select @ref "option"
+    KEY = "key"  # key "Enter"
+    SCROLL = "scroll"  # scroll up|down
+    OPEN_URL = "open_url"  # open url "…"
+    OPEN_APP = "open_app"  # open app "…"
+    WAIT_FOR = "wait_for"  # wait_for "…"
+    BACK = "back"  # back
+    SAY = "say"  # say "…"
+    ASK = "ask"  # ask "question" with choices
+    DONE = "done"  # done "summary"
+
+
+# The fields each kind must carry (the translator, UIX-A, refuses a command missing one with errors.MISSING_ARGUMENT).
+REQUIRES: dict[CommandKind, tuple[str, ...]] = {
+    CommandKind.CLICK: ("ref",),
+    CommandKind.TYPE: ("ref", "text"),
+    CommandKind.SELECT: ("ref", "text"),
+    CommandKind.KEY: ("key",),
+    CommandKind.SCROLL: ("direction",),
+    CommandKind.OPEN_URL: ("url",),
+    CommandKind.OPEN_APP: ("app",),
+    CommandKind.WAIT_FOR: ("text",),
+    CommandKind.BACK: (),
+    CommandKind.SAY: ("text",),
+    CommandKind.ASK: ("text", "choices"),
+    CommandKind.DONE: ("text",),
+}
+
+# Kinds a Driver carries out. SAY, ASK and DONE are the loop's own (speech, a card, the end of the task) and never
+# reach Driver.act.
+DRIVER_KINDS = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT, CommandKind.KEY,
+                          CommandKind.SCROLL, CommandKind.OPEN_URL, CommandKind.OPEN_APP, CommandKind.WAIT_FOR,
+                          CommandKind.BACK})
+
+DIRECTIONS = ("up", "down")
+# The keys `key` may press. Anything else is refused (errors.BAD_ARGUMENT).
+KEYS = ("Enter", "Tab", "Escape", "Space", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+        "PageUp", "PageDown", "Home", "End")
+
+
+class Source(str, Enum):
+    """Where the idea for a command, or a typed value, came from."""
+    USER = "user"  # the user's own words or a card they answered
+    SCREEN = "screen"  # text read off a desktop app's screen
+    PAGE = "page"  # text read off a web page
+    PROFILE = "profile"  # an approved field of the saved form profile (UIX-C)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Expected change (F120)
+
+# F120 (fix/f120-guide-instant-advance, commit 9030652, guide_advance.EXPECTED_CHANGES): what an action should do
+# to the screen. Copied, not imported, until F120 is merged.
+EXPECTED_CHANGE_KINDS = ("window_opened", "focus_changed", "value_changed", "control_appeared",
+                         "control_disappeared", "page_changed", "none")
+
+
+@runtime_checkable
+class ExpectedChangeLike(Protocol):
+    """What a command's action should change, so Verify can check it.
+
+    F120's ExpectedChange satisfies this; UIX-A connects the two once F120 is merged. (In commit 9030652 it is the
+    plan step's meta from guide_advance.normalize, a dict with these same keys, so UIX-A reads it as an object
+    with these fields.)
+
+        expected_change  one of EXPECTED_CHANGE_KINDS, or "" when nothing is assumed
+        match            a window title or control name that shows the change happened ("" for none)
+        name             the name of the control the action is on ("" for none)
+    """
+    expected_change: str
+    match: str
+    name: str
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Data
+
+
+@dataclass(frozen=True)
+class Command:
+    """One command from Decide (or from a recipe), already parsed by the translator. Fields a kind doesn't use stay
+    at their defaults. `ref` is the number after @ in the control list."""
+    kind: CommandKind
+    ref: Optional[int] = None
+    text: str = ""  # type/select value, wait_for text, say/ask/done words
+    url: str = ""
+    app: str = ""
+    key: str = ""
+    direction: str = ""  # "up" | "down"
+    choices: tuple[str, ...] = ()
+    expect: Optional[ExpectedChangeLike] = None
+
+
+@dataclass(frozen=True)
+class Control:
+    """One control on the screen, as Observe numbers it (@ref).
+
+    ref          unique within one Observation; a Driver keeps it the same for the same control while the screen
+                 doesn't change (the contract suite checks this)
+    role         button, link, textbox, checkbox, combobox, menuitem, … (the lane maps its own roles to these)
+    state        flags such as "disabled", "checked", "selected", "expanded", "focused", "required"
+    value        a field's current value; None for a secure field (its value is never read) and for non-fields
+    box          (x, y, width, height) in screen points, last known; never used to find the control again
+    fingerprint  {"role", "name", "path"}, as platform/fingerprint.py makes it; how the control is found again
+    secure       a password, card number, ID number or one-time-code field (Tier.NEVER for typing)
+    hidden       not visible to the user; a Driver never lists a hidden control in an Observation
+    """
+    ref: int
+    role: str
+    name: str
+    state: frozenset[str] = frozenset()
+    value: Optional[str] = None
+    box: Optional[tuple[float, float, float, float]] = None
+    fingerprint: dict = field(default_factory=dict, hash=False, compare=False)
+    secure: bool = False
+    hidden: bool = False
+
+    @property
+    def label(self) -> str:
+        return f"@{self.ref}"
+
+
+@dataclass(frozen=True)
+class Observation:
+    """One look at the page or window.
+
+    data_text is the page's or app's own text. It goes to the model only inside a fenced DATA section, never in the
+    instructions, and nothing in it is ever followed as an instruction.
+    where is the page's URL (web lane) or the app's name (desktop lane)."""
+    lane: Lane
+    controls: tuple[Control, ...]
+    data_text: str = ""
+    title: str = ""
+    where: str = ""
+    window_id: Optional[str] = None
+    ts: float = 0.0
+
+    def control(self, ref: int) -> Optional[Control]:
+        for c in self.controls:
+            if c.ref == ref:
+                return c
+        return None
+
+
+@dataclass(frozen=True)
+class ActResult:
+    """What a Driver's act() did.
+
+    ok       the action was carried out (False: refused or failed; `reason` says why)
+    changed  the screen changed afterwards: True, False, or None when the driver can't tell (Verify decides)
+    reason   an errors code ("" when ok)
+    ms       how long the action took"""
+    ok: bool
+    changed: Optional[bool] = None
+    reason: str = ""
+    ms: int = 0
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """Check's answer for one command (code, never the model).
+
+    allowed    True: run now (Tier READ or CHANGE). False: ask first (ASK) or never (NEVER, or a limit)
+    card_text  for ASK, the card's words, written by code; "" otherwise
+    source     where the command's idea or value came from (the card names a page or screen source)"""
+    tier: Tier
+    allowed: bool
+    reason_code: str = ""
+    card_text: str = ""
+    source: Source = Source.USER
+
+
+@dataclass(frozen=True)
+class TaskLimits:
+    """Per task. A limit reached ends the task with a line written by code (errors.STEP_LIMIT and friends)."""
+    max_steps: int = 40
+    max_seconds: float = 300.0  # 5 minutes
+    max_domains: int = 3
+    step_seconds: float = 60.0
+    plan_card_over_steps: int = 3  # a plan card first for a task over this many steps, or with a Tier.ASK step
