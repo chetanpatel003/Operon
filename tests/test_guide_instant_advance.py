@@ -208,6 +208,41 @@ def test_t5_a_next_step_that_names_nothing_on_screen_asks_the_model_once(replay)
     assert r.trace["guide_click"]["model_called"] is True and r.trace["guide_click"]["path"] == "turn"
 
 
+# -- step e: the model as the last resort says so in one line ------------------------------------------------------
+def test_e_when_the_instant_path_finds_nothing_one_line_comes_before_the_model(replay):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap, rest=("Click the Magenta swatch",))
+    r = replay.run(acted_on(snap, "Dark"), None, 'say("I do not see it. Try the other swatches.")',
+                   continue_guide=True, clicked=ON)
+    said = _says(r)
+    assert said.count(guide_advance.LOOK_AGAIN) == 1 and said[0] == guide_advance.LOOK_AGAIN
+    assert said[-1] == "I do not see it. Try the other swatches." and len(r.calls) == 1
+
+
+def test_e_a_click_that_draws_the_next_ring_never_says_it(replay):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    r = _clicks(replay, snap)
+    assert r.calls == [] and guide_advance.LOOK_AGAIN not in _says(r)
+
+
+def test_e_a_plan_that_is_used_up_goes_to_the_model_without_it(replay):
+    """No instant attempt was made, so there is nothing to look at again."""
+    snap = replay.fixture("system-settings")
+    _start(replay, snap, {"step": "Click Dark", "name": "Dark", "expected_change": "value_changed"}, rest=())
+    r = replay.run(acted_on(snap, "Dark"), None, DONE_REPLY, continue_guide=True, clicked=ON)
+    assert len(r.calls) == 1 and guide_advance.LOOK_AGAIN not in _says(r)
+
+
+def test_e_with_the_switch_off_today_s_turn_runs_and_says_nothing_extra(replay, monkeypatch):
+    monkeypatch.setattr(guide_advance, "INSTANT", False)
+    snap = replay.fixture("system-settings")
+    _start(replay, snap, rest=("Click the Magenta swatch",))
+    r = replay.run(acted_on(snap, "Dark"), None, 'say("I do not see it. Try the other swatches.")',
+                   continue_guide=True, clicked=ON)
+    assert len(r.calls) == 1 and guide_advance.LOOK_AGAIN not in _says(r)
+
+
 # -- T6: an old plan (strings only) runs through the current path ---------------------------------------------------
 def test_t6_an_old_string_plan_still_runs_and_never_takes_the_same_window_shortcut(replay):
     snap = replay.fixture("system-settings")

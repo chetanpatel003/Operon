@@ -107,6 +107,7 @@ class Turn:
     instant: Any = None       # F120: guide_advance.Instant when this click takes the instant path
     verify: Any = None        # F120: the Instant whose step is checked, in check(), after its ring was drawn
     retry_line: str = ""      # F120: what to say when the same step comes back (guide_advance.TRY_AGAIN)
+    look_again: bool = False  # F120 step e: the instant path found nothing; if the model is next, say so once
 
 
 @dataclass
@@ -147,6 +148,7 @@ async def run_loop(profile: Profile, turn: Turn, host) -> None:
                     turn.instant.check, g_.step_check = g_.step_check, None  # detached: the next step's start() leaves it
                 elif turn.instant.cached:
                     turn.instant = None
+                    turn.look_again = True
                     continue  # the remembered screen didn't give the next step: take the full path (a fresh look)
                 elif turn.instant.waited == "cap" and not turn.instant.retried:
                     # No change seen yet and the look found nothing: give a slow screen the rest of the wait, once.
@@ -157,6 +159,14 @@ async def run_loop(profile: Profile, turn: Turn, host) -> None:
                     continue
                 else:
                     turn.instant = None  # looked afresh already: the model decides, as before
+                    turn.look_again = True
+            if turn.look_again and turn.skill_script is None and not turn.cancel.is_set():
+                # F120 step e: the model is the last resort, and it is slower: say so in one line, once.
+                from . import guide_advance as _ga2
+
+                turn.look_again = False
+                turn.tr.step("say_wait", {"text": _ga2.LOOK_AGAIN}, "model_next")
+                await _say(turn, host, _ga2.LOOK_AGAIN)
         if not await decide(profile, turn, host, obs):
             return
         # act: the decide step's one action runs through act() (step f).

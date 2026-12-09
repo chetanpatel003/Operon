@@ -199,6 +199,7 @@ async def wait_for_change(g, cap: float | None = None) -> str:
 VERIFY_S = 1.5   # how long the check may take, from the click: past this it says nothing and trusts the ring
 LOADING_WAIT_S = 0.5  # a step whose first look shows no change: wait this long for the watch, then look once more
 TRY_AGAIN = "That didn't seem to work. Try again."
+LOOK_AGAIN = "Let me look again."  # step e: the one line before the model, the last resort, is asked
 MATCHED, RETRY, AWAY = "matched", "retry", "away"
 
 
