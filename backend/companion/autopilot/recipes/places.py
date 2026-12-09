@@ -78,6 +78,11 @@ _NOT_PLACES = frozenset("""the a an my me us we i you it this that there here ne
     january february march april may june july august september october november december
     jan feb mar apr jun jul aug sep sept oct nov dec monday tuesday wednesday thursday friday saturday sunday""".split())
 
+from . import dates as _dates
+
+_NOT_PLACES = _NOT_PLACES | frozenset(_dates._WEEKDAYS) | frozenset(_dates._MONTHS) | frozenset(
+    ("tareekh", "tarikh", "taarikh", "tareek", "date", "raat", "subah", "shaam", "din", "week", "weekend"))
+
 _FROM = re.compile(r"\bfrom\s+$")
 _ORIGIN_AFTER = re.compile(r"^\s*se\b")
 _DEST_BEFORE = re.compile(r"\b(?:to|for|towards)\s+$")
