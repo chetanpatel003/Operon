@@ -74,6 +74,11 @@ class WebDriver:
         return self.w.take_events(kinds)
 
     @property
+    def launch_record(self):
+        """How the browser was started (executable, args, time): for the trace."""
+        return self.w.launch_record
+
+    @property
     def domains(self) -> list[str]:
         return list(self.w.domains)
 

@@ -27,17 +27,15 @@ from urllib.parse import urlparse
 from .... import paths
 from .bar_js import BAR_JS
 from .install import configure_env
+from .launch import BrowserMissing, check_executable, launch_browser
 
 IDLE_RELEASE_S = 2.0  # the user has "let go" when they haven't touched the window for this long
+CLOSE_TIMEOUT_S = 10.0  # a browser that won't close in this long is ended
 INPUT_ECHO_S = 0.3  # our own input comes back from the page a moment later: ignore it for this long
 
 
 class ProfilePathError(ValueError):
     """A profile folder outside <data dir>/web-profile."""
-
-
-class BrowserMissing(RuntimeError):
-    """Playwright or its Chromium isn't installed (see install.ensure_browser)."""
 
 
 def profile_root() -> Path:
@@ -60,13 +58,61 @@ def _host(url: str) -> str:
         return ""
 
 
+def _children() -> set[int]:
+    try:
+        import psutil
+
+        return {p.pid for p in psutil.Process().children()}
+    except Exception:
+        return set()
+
+
+def _family(roots: list[int]) -> list:
+    """The processes this window started and everything under them (never anything else on the computer)."""
+    try:
+        import psutil
+    except ImportError:
+        return []
+    out = []
+    for pid in roots:
+        try:
+            p = psutil.Process(pid)
+            out += [p] + p.children(recursive=True)
+        except Exception:
+            continue
+    return out
+
+
+def _end(family: list) -> None:
+    """Whatever of the window's own processes is still alive after a normal close is terminated, then killed."""
+    try:
+        import psutil
+
+        alive = [p for p in family if p.is_running()]
+        for p in alive:
+            with contextlib.suppress(Exception):
+                p.terminate()
+        _gone, alive = psutil.wait_procs(alive, timeout=3)
+        for p in alive:
+            with contextlib.suppress(Exception):
+                p.kill()
+        psutil.wait_procs(alive, timeout=3)
+    except Exception:
+        pass
+
+
 class Window:
     def __init__(self, *, profile_dir=None, headless: bool = False, allow_hosts: Optional[Iterable[str]] = None,
-                 clock: Callable[[], float] = time.monotonic, viewport: Optional[dict] = None) -> None:
+                 clock: Callable[[], float] = time.monotonic, viewport: Optional[dict] = None,
+                 executable: Optional[str] = None, trace: Optional[Callable[[dict], None]] = None) -> None:
         self.profile = check_profile_path(profile_dir if profile_dir is not None else profile_root() / "default")
         self.headless = headless
         self.allow_hosts = None if allow_hosts is None else frozenset(h.lower() for h in allow_hosts)
         self.viewport = viewport
+        self.executable = check_executable(executable)  # None: Oculiz's managed Chromium; else a fixed installed Chrome/Edge (launch.py)
+        self._trace = trace  # called once with the launch record; UIX-A wires it to the turn trace
+        self.launch_record: Optional[dict] = None
+        self._roots: list[int] = []  # the processes this window started (the Playwright driver), to be sure they end
         self._now = clock
         self._token = secrets.token_hex(12)
         self._name = "__oculiz_" + secrets.token_hex(6)
@@ -92,24 +138,21 @@ class Window:
             raise BrowserMissing("Playwright isn't installed.") from e
         self.profile.mkdir(parents=True, exist_ok=True)
         configure_env()
+        before = _children()
         self._pw = await async_playwright().start()
-        args = []
-        kw: dict = dict(user_data_dir=str(self.profile), headless=self.headless, accept_downloads=False,
-                        ignore_default_args=["--enable-automation"])
-        if self.viewport:
-            kw["viewport"] = self.viewport
-        else:
-            kw["no_viewport"] = True  # the real window size: the user can resize it
-        if self.allow_hosts is not None:
-            kw["service_workers"] = "block"
-            rules = ", ".join(["MAP * ~NOTFOUND"] + [f"EXCLUDE {h}" for h in sorted(self.allow_hosts)])
-            args.append(f"--host-resolver-rules={rules}")
-        kw["args"] = args
+        self._roots = sorted(_children() - before)
         try:
-            self.context = await self._pw.chromium.launch_persistent_context(**kw)
-        except Exception as e:
-            await self._stop_pw()
-            raise BrowserMissing(f"Oculiz's browser couldn't start: {type(e).__name__}") from e
+            self.context, self.launch_record = await launch_browser(
+                self._pw, profile=self.profile, headless=self.headless, viewport=self.viewport,
+                allow_hosts=self.allow_hosts, executable=self.executable)
+        except BaseException:
+            await self._shutdown(None)
+            raise
+        if self._trace:
+            try:
+                self._trace(dict(self.launch_record))
+            except Exception:
+                pass
         ctx = self.context
         await ctx.expose_binding(self._name, self._on_signal)
         await ctx.add_init_script(BAR_JS.replace("__NAME__", self._name).replace("__TOKEN__", self._token))
@@ -124,21 +167,24 @@ class Window:
         return self
 
     async def close(self) -> None:
-        if self.closed and self.context is None and self._pw is None:
-            return
+        """Close the window and make sure nothing it started is left running (the Playwright driver and Chromium).
+        Safe to call again, and after an error."""
         self.closed = True
         ctx, self.context = self.context, None
-        if ctx is not None:
-            with contextlib.suppress(Exception):
-                await ctx.close()
-        await self._stop_pw()
+        await self._shutdown(ctx)
         self.pages, self.active = [], None
 
-    async def _stop_pw(self) -> None:
+    async def _shutdown(self, ctx) -> None:
+        roots, self._roots = self._roots, []
+        family = _family(roots)  # taken before closing: Chromium is a child of the driver
+        if ctx is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(ctx.close(), CLOSE_TIMEOUT_S)
         pw, self._pw = self._pw, None
         if pw is not None:
             with contextlib.suppress(Exception):
-                await pw.stop()
+                await asyncio.wait_for(pw.stop(), CLOSE_TIMEOUT_S)
+        _end(family)
 
     def _mark_closed(self) -> None:
         self.closed = True

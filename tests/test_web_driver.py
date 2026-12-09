@@ -720,3 +720,149 @@ async def test_ensure_browser_asks_before_downloading_and_never_otherwise(monkey
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "other"))
     monkeypatch.setattr(install, "_download", lambda: False)
     assert (await ensure_browser(yes)).state == "failed"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# no child processes left behind; one launch function with a fixed executable
+
+
+def _descendants() -> set[int]:
+    import psutil
+
+    return {p.pid for p in psutil.Process().children(recursive=True)}
+
+
+async def _gone(before: set[int], wait: float = 8.0) -> set[int]:
+    left = set()
+    for _ in range(int(wait / 0.1)):
+        left = {p for p in _descendants() - before if _alive(p)}
+        if not left:
+            break
+        await asyncio.sleep(0.1)
+    return left
+
+
+def _alive(pid: int) -> bool:
+    import psutil
+
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+
+
+async def test_close_leaves_no_node_or_chromium_process_behind(pages):
+    before = _descendants()
+    d = await open_driver(pages)
+    started = _descendants() - before
+    names = {__import__("psutil").Process(p).name().lower() for p in started}
+    assert len(started) >= 2 and any("node" in n for n in names) and any("chrom" in n or "headless" in n for n in names), \
+        f"the test can't see the browser's processes: {names}"
+    await d.close()
+    assert await _gone(before) == set(), "processes were left running after close()"
+    await d.close()  # a second close does nothing, and nothing appears
+    assert await _gone(before) == set()
+
+
+async def test_no_processes_left_after_an_exception_mid_task(pages, monkeypatch):
+    before = _descendants()
+    d = await open_driver(pages)
+
+    async def boom(*_a, **_k):
+        raise RuntimeError("the task blew up")
+
+    monkeypatch.setattr(d, "_observe_page", boom)
+    with pytest.raises(RuntimeError):
+        try:
+            await d.observe()
+        finally:
+            await d.close()
+    assert await _gone(before) == set()
+    await d.close()
+    assert await _gone(before) == set()
+
+
+async def test_no_processes_left_when_the_browser_crashed_or_launch_failed(pages, monkeypatch):
+    import psutil
+
+    from backend.companion.autopilot.web import window as window_mod
+
+    before = _descendants()
+    d = await open_driver(pages)
+    for p in list(psutil.Process().children(recursive=True)):  # the browser dies under us
+        if p.pid in _descendants() - before and "node" not in p.name().lower():
+            p.kill()
+    await asyncio.sleep(0.5)
+    await d.close()
+    assert await _gone(before) == set(), "a crashed browser left its driver running"
+
+    async def no_launch(*_a, **_k):
+        raise window_mod.BrowserMissing("it won't start")
+
+    _need_chromium()
+    monkeypatch.setattr(window_mod, "launch_browser", no_launch)
+    with pytest.raises(window_mod.BrowserMissing):
+        await window_mod.Window(headless=True, profile_dir=paths.data_dir() / "web-profile" / "nolaunch").open()
+    assert await _gone(before) == set(), "a failed launch left the Playwright driver running"
+
+
+async def test_the_launch_is_recorded_for_the_trace_and_the_executable_is_fixed(pages):
+    from backend.companion.autopilot.web import WebDriver
+
+    _need_chromium()
+    seen = []
+    d = await WebDriver.open(headless=True, viewport={"width": 800, "height": 600}, allow_hosts=LOCAL,
+                             profile_dir=paths.data_dir() / "web-profile" / "rec", trace=seen.append)
+    try:
+        rec = d.launch_record
+        assert seen == [rec]
+        assert rec["kind"] == "managed" and "chrom" in rec["executable"].lower()
+        assert rec["headless"] is True and isinstance(rec["ms"], int) and rec["ts"] > 0
+        assert any(a.startswith("--host-resolver-rules=") for a in rec["args"])
+        text = repr(rec)
+        assert "web-profile" not in text and "127.0.0.1" not in text.replace("EXCLUDE 127.0.0.1", "")
+    finally:
+        await d.close()
+
+
+def test_only_a_known_installed_browser_or_the_managed_one_may_start(monkeypatch):
+    from backend.companion.autopilot.web import BrowserMissing, Window, installed_browser, known_browsers
+    from backend.companion.autopilot.web import launch
+
+    for bad in ("/bin/sh", "/usr/bin/python3", "../../evil", "chrome", "https://example.com/x", "/tmp/Google Chrome"):
+        with pytest.raises(BrowserMissing):
+            Window(executable=bad)
+    k = known_browsers()[0]
+    with pytest.raises(BrowserMissing):  # a known path that isn't there is not a way to start something else
+        monkeypatch.setattr(launch.os.path, "isfile", lambda p: False)
+        Window(executable=k)
+    monkeypatch.setattr(launch.os.path, "isfile", lambda p: p == k)
+    assert Window(executable=k).executable == k and installed_browser() == k
+    assert Window(executable="managed").executable is None and Window().executable is None
+
+
+def test_nothing_else_in_the_web_package_starts_a_process_or_a_browser():
+    import ast
+
+    web = Path(__file__).resolve().parents[1] / "backend" / "companion" / "autopilot" / "web"
+    launches, starts = [], []
+    banned_imports = {"subprocess", "multiprocessing", "pty", "pexpect", "webbrowser"}
+    for f in sorted(web.glob("*.py")):
+        for node in ast.walk(ast.parse(f.read_text())):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                mods = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+                if any(m.split(".")[0] in banned_imports for m in mods):
+                    starts.append(f"{f.name}:{node.lineno} imports {mods}")
+            if isinstance(node, ast.Call):
+                fn = node.func
+                name = fn.attr if isinstance(fn, ast.Attribute) else fn.id if isinstance(fn, ast.Name) else ""
+                if name in ("launch_persistent_context", "launch", "connect_over_cdp", "connect", "launch_server"):
+                    launches.append(f"{f.name}:{node.lineno} {name}")
+                if name in ("Popen", "system", "popen", "startfile", "spawn", "execv", "execve", "fork", "run",
+                            "create_subprocess_exec", "create_subprocess_shell", "check_output", "call"):
+                    starts.append(f"{f.name}:{node.lineno} {name}")
+    assert [x.split(":")[0] for x in launches] == ["launch.py"] and len(launches) == 1, launches
+    assert launches[0].endswith("launch_persistent_context")
+    assert starts == [], starts  # the one-off browser download is proc.stream in install.py, which isn't in this list
+    install = (web / "install.py").read_text()
+    assert install.count("proc.stream(") == 1

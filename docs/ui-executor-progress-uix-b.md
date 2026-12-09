@@ -17,6 +17,13 @@ Browsers cache: outside the repo (`PLAYWRIGHT_BROWSERS_PATH`). Headless in tests
 8. [done] `docs/ui-executor-web-window-checks.md` (for UIX-E).
 9. [next] PR into main with the comparison table, results, bundle size.
 
+10. [done, after review] `launch.py`: the ONE function that starts the browser (`launch_browser`), executable fixed by
+    code (managed Chromium, or an installed Chrome/Edge only at a `known_browsers()` path); launch record
+    (executable, args, ms) available as `driver.launch_record` and through `trace=` for UIX-A's trace step;
+    `Window.close()` also ends any process the window started (psutil, only its own children). Tests: no node or
+    Chromium process after close (twice), after an exception mid-task, after a browser crash and after a failed
+    launch; the launch record; the executable allow-list; nothing else in the package starts a process.
+
 ## Numbers
 - Baseline main after PR #16: 4550 passed, 136 skipped, 0 failed.
 - This branch, full suite: 4593 passed, 136 skipped, 0 failed (+43: 40 driver tests, 3 page tests).
