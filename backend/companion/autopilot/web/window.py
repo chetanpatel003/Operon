@@ -129,6 +129,8 @@ class Window:
         self._last_user: Optional[float] = None
         self._driving = 0
         self._ignore_until = 0.0
+        self._bar_js = ""
+        self._bridges: dict = {}  # page -> the name of the bridge added to that page itself
         self._release_timer = None  # re-draws the bar when the user's idle release arrives
 
     # -- launch / close -------------------------------------------------------------------------------------
@@ -156,7 +158,8 @@ class Window:
                 pass
         ctx = self.context
         await ctx.expose_binding(self._name, self._on_signal)
-        await ctx.add_init_script(BAR_JS.replace("__NAME__", self._name).replace("__TOKEN__", self._token))
+        self._bar_js = BAR_JS.replace("__NAME__", self._name).replace("__TOKEN__", self._token)
+        await ctx.add_init_script(self._bar_js)
         if self.allow_hosts is not None:
             await ctx.route("**/*", self._route)
         ctx.on("page", self._adopt)
@@ -204,6 +207,8 @@ class Window:
         page.on("filechooser", lambda fc: self.events.append({"kind": "upload"}))
         page.on("dialog", lambda d: asyncio.ensure_future(self._on_dialog(d)))
         page.on("framenavigated", lambda f: self._navigated(page, f))
+        page.on("domcontentloaded", lambda p: asyncio.ensure_future(self._ensure_bar(p)))
+        page.on("load", lambda p: asyncio.ensure_future(self._ensure_bar(p)))
         self._navigated(page, page.main_frame)
 
     def _page_closed(self, page) -> None:
@@ -309,6 +314,21 @@ class Window:
             self._release_timer = None
         if paused and not self._sticky:
             self._release_timer = asyncio.get_running_loop().call_later(IDLE_RELEASE_S + 0.1, self._push_state)
+
+    async def _ensure_bar(self, page) -> None:
+        """See bar_js.py: a window.open() popup keeps its window across its first navigation and the context's
+        bridge never reaches it, so give the page its own bridge and run the bar script again, naming it."""
+        if not self._bar_js or self.closed:
+            return
+        name = self._bridges.get(page)
+        if name is None:
+            name = self._bridges[page] = "__oculiz_" + secrets.token_hex(6)
+            try:
+                await page.expose_binding(name, self._on_signal)
+            except Exception:
+                self._bridges.pop(page, None)
+                return
+        await self._eval_quiet(page, self._bar_js.replace("__BRIDGE__", name), None)
 
     @staticmethod
     async def _eval_quiet(page, js, arg) -> None:

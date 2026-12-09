@@ -37,7 +37,9 @@ Start the pages: `python -c "import sys; sys.path.insert(0,'tests'); from ui_pag
       on nothing (`paused`); about 2 s after you stop, it is False again.
 - [ ] Type in the window, scroll with the wheel or trackpad, click: each pauses.
 - [ ] Esc in the window sets `stop_requested()`. Esc inside a page that uses Esc itself (a modal) still stops.
-- [ ] Mouse, keys and scroll in a second tab or a popup window pause too.
+- [ ] Mouse, keys and scroll in a second tab or a popup window pause too. A popup made by the page with window.open()
+      (popup.html, "Open popup window") must have the bar, and the mouse and keys in it must pause (the first real run
+      found it had no bar; fixed, but pausing from inside that popup is untested headless).
 - [ ] Trackpad momentum scrolling after the driver's own scroll does not pause.
 
 ## Pages and sign-in

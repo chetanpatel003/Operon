@@ -31,6 +31,10 @@ Browsers cache: outside the repo (`PLAYWRIGHT_BROWSERS_PATH`). Headless in tests
     7-10 still to run (see the PR body). Found and fixed: the bar kept saying "You're in control" after the pause
     released by itself (test added). Script: not committed (scratch); the checks are in the window-checks doc.
 
+13. [done] Second supervised run, part 1 (driver only; window 1): popup, download refused, upload refused, 50 presses
+    on endless.html all as designed, except: a window.open() popup had NO bar (fixed: the bar script is re-run after each
+    load and no longer trusts `isConnected`; test added). Cookie restart and the human steps still to run (waiting for Chetan).
+
 ## Numbers
 - Baseline main after PR #16: 4550 passed, 136 skipped, 0 failed.
 - This branch, full suite: 4593 passed, 136 skipped, 0 failed (+43: 40 driver tests, 3 page tests).

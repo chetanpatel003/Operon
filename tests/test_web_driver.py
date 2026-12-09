@@ -907,3 +907,26 @@ async def test_the_bar_goes_back_to_driving_when_the_pause_ends_by_itself(pages,
         assert d.pause_requested() is True and drawn[-1] is True
     finally:
         await d.close()
+
+
+async def test_a_popup_the_page_opened_with_window_open_has_the_bar(pages):
+    """Found in the supervised real-window run: the bar was missing in a window.open() popup (it keeps its window
+    object from about:blank to its page, so the bar built in the old document was gone and nothing rebuilt it)."""
+    d = await open_driver(pages, "popup.html")
+    try:
+        first = d.w.active
+        assert (await press(d, "Open popup window")).ok
+        for _ in range(30):
+            if d.w.active is not first:
+                break
+            await asyncio.sleep(0.1)
+        assert d.w.active is not first
+        await asyncio.sleep(0.5)
+        page = d.w.active
+        bars = "() => Array.from(document.documentElement.children).filter((e) => e.style.zIndex === '2147483647').length"
+        assert await page.evaluate(bars) == 1, "no Oculiz is driving bar in the popup window"
+        assert await page.evaluate("(n) => typeof window[n]", d.w._name) == "undefined", "the bridge is reachable by the page"
+        # (the user's mouse in a headless popup can't be tested: Chromium doesn't route synthetic moves to it until the page
+        # has a listener of its own; that is a check for the real window, see docs/ui-executor-web-window-checks.md)
+    finally:
+        await d.close()
