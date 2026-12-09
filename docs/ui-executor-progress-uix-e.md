@@ -23,7 +23,7 @@ Baseline on main after PR #16: 4550 passed, 136 skipped, 0 failed.
 | 2 | `prompts.yaml`, `runner.py`, `models.py`, tests | done: 70 tasks, 23 tests (numbers below) |
 | 3 | `bakeoff.py` (dry mode, guards, tie-break), tests | done: 31 tests in all |
 | 4 | `docs/ui-executor-manual-checks.md` (52 to 69) | done (test of the numbering and layout) |
-| 5 | CLAUDE.md and companion-architecture.md sections | |
+| 5 | CLAUDE.md and companion-architecture.md sections | done (CLAUDE.md: one 16-line section; architecture: section 12) |
 | 6 | Full suite, smoke check on 7855, PR | |
 
 ## Open points to list at the end
