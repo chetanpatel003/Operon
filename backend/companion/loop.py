@@ -104,6 +104,7 @@ class Turn:
     profile: str = ""         # the profile (or shortcut) acting this turn: act() allows only its tools (F16)
     one_action: bool = False  # F16: "copy that address": Guide looks and acts once, no walkthrough
     routed_guide: bool = False  # the router chose Guide by its words ("reply to Priya", F16)
+    instant: Any = None       # F120: guide_advance.Instant when this click takes the instant path
 
 
 @dataclass
@@ -120,6 +121,12 @@ async def run_loop(profile: Profile, turn: Turn, host) -> None:
 
         await engine.run(profile, turn, host)  # phase 8: the terminal (rounds of command lines; no screen)
         return
+    if profile.name == "guide":
+        from . import guide_advance
+
+        turn.instant = guide_advance.plan_instant(turn, host.state.guide)  # F120
+        if turn.continue_guide and not turn.do_it and "guide_click" not in turn.tr.rec:
+            turn.tr.start_click_timing(turn.clicked)
     while True:
         obs = await observe(profile, turn, host)
         if obs is None:
@@ -130,6 +137,21 @@ async def run_loop(profile: Profile, turn: Turn, host) -> None:
         if profile.name == "guide":
             await skill_step_script(turn, host, obs)
             await guide_step_script(turn, host, obs)
+            if turn.instant is not None:
+                if turn.skill_script is not None:
+                    turn.tr.click_timing(path="instant")
+                elif turn.instant.cached:
+                    turn.instant = None
+                    continue  # the remembered screen didn't give the next step: take the full path (a fresh look)
+                elif turn.instant.waited == "cap" and not turn.instant.retried:
+                    # No change seen yet and the look found nothing: give a slow screen the rest of the wait, once.
+                    from . import guide_advance as _ga
+
+                    turn.instant.retried = True
+                    turn.instant.cap = max(0.0, _ga.CAP_LONG_S - turn.instant.cap)
+                    continue
+                else:
+                    turn.instant = None  # looked afresh already: the model decides, as before
         if not await decide(profile, turn, host, obs):
             return
         # act: the decide step's one action runs through act() (step f).
@@ -145,8 +167,23 @@ async def observe(profile: Profile, turn: Turn, host) -> Observation | None:
     prep, st, emit, tinfo = turn.prep, host.state, turn.emit, turn.tinfo
     shot, controls = None, []
     if profile.looks_at_screen and turn.see:
+        if turn.instant is not None and turn.instant.same_window and st.guide is not None and st.guide.look is not None:
+            # F120: a click that leaves the screen as it is: the next ring comes from the controls kept when this
+            # step was drawn, with no settle, screenshot or new look. (Nothing about the screen is re-read here.)
+            look = st.guide.look
+            turn.instant.cached = True
+            turn.mark_time("controls")
+            emit({"type": "shot", **look.shot.meta(), "window": host.focus_window(prep)})
+            tinfo["saw"] = False
+            return Observation(shot=look.shot, controls=[dict(c) for c in look.controls])
         if turn.continue_guide:
-            await asyncio.sleep(host.SETTLE_AFTER_CLICK_S)
+            if turn.instant is None:
+                await asyncio.sleep(host.SETTLE_AFTER_CLICK_S)
+            else:
+                from . import guide_advance
+
+                turn.instant.waited = await guide_advance.wait_for_change(st.guide, turn.instant.cap)  # F120
+                turn.tr.step("wait", {}, turn.instant.waited)  # event, cap or none
         emit({"type": "status", "state": "looking"})
         if turn.skill_step is not None:
             # Fast path: just the taught app's windows, no screenshot.
@@ -583,7 +620,8 @@ async def guide_step_script(turn: Turn, host, obs: Observation) -> None:
             or st.guide is None or obs.shot is None or turn.do_it):
         return
     g = st.guide
-    v = await asyncio.to_thread(guide_check.verdict, g, host, turn.prep, turn.clicked)
+    v = (await asyncio.to_thread(guide_check.verdict, g, host, turn.prep, turn.clicked)
+         if turn.instant is None else None)  # F120: the instant path checks in the background (step d)
     if v is not None:
         turn.tr.click_timing(verify_ms=v.ms)  # F120
         s = turn.tr.step("check", {"ms": v.ms}, v.result)
@@ -1200,6 +1238,9 @@ class Output:
                 from . import guide_advance
 
                 guide_advance.remember_target(g, g.current, g.target_fp, args.get("label") or "", ev.get("screen"))  # F120
+                guide_advance.derive_expected(g, g.current, ctl)
+                if not (t.instant is not None and t.instant.cached):
+                    guide_advance.remember_look(g, shot, controls)  # a cached draw keeps the look it came from
                 from . import guide_find
 
                 g.items_at_target = guide_find.menu_item_names(controls)  # what a click on it opens is new

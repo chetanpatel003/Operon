@@ -43,7 +43,7 @@ def test_a_replayed_click_turn_carries_the_timings(monkeypatch):
     assert rows, "the task has click turns"
     for r in rows:
         g = r["trace"]
-        assert set(g) == FIELDS and g["path"] == "turn"
+        assert set(g) == FIELDS and g["path"] in ("turn", "instant")
         assert g["model_called"] is r["model_called"]
         if r["first_target_ms"] is None:  # the last click: nothing to ring next
             assert g["detect_to_ring_ms"] is None and g["click_to_ring_ms"] is None

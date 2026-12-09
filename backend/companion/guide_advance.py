@@ -84,3 +84,106 @@ def remember_target(g, n: int, fp: dict | None, name: str, screen) -> None:
     box = [float(v) for v in screen] if isinstance(screen, (list, tuple)) and len(screen) == 4 else None
     meta["target"] = {"fingerprint": fp, "name": _text(name, 80), "box": box}  # box: last known, screen points
     metas[n - 1] = meta
+
+
+# -- the instant path (F120 step c) ---------------------------------------------------------------------------
+import asyncio  # noqa: E402
+import re  # noqa: E402
+import time  # noqa: E402
+from dataclasses import dataclass  # noqa: E402
+
+# The one switch. False: every click takes today's full turn (settle, screenshot, check, find, maybe the model).
+INSTANT = True
+CAP_S = 0.45             # a screen-changing step waits this long for the watch to report the change, then looks
+                         # (today's fixed settle, so a step with no event is never slower than before)
+CAP_LONG_S = 0.8         # ...and only if that look doesn't find the next control, waits up to this long in all, once more
+POLL_S = 0.02
+SAME_WINDOW_MAX_AGE_S = 120.0  # the remembered screen is trusted for a same-window step this long
+# Typed or spoken, alone: the same as pressing Done on the step.
+ADVANCE_WORDS = re.compile(r"^\W*(?:continue|next|next step|done|go on|carry on|i(?:'ve|'m| have| am)? done(?: it| that)?)\W*$",
+                           re.I)
+VALUE_KINDS = frozenset({"checkbox", "radiobutton", "radio", "switch", "toggle", "togglebutton", "slider",
+                         "checkmenuitem"})
+
+
+@dataclass
+class Look:
+    """What the last drawn step's screen looked like: its controls and the shot's geometry, never its pixels."""
+    shot: object
+    controls: list
+    at: float
+
+
+@dataclass
+class Instant:
+    """This turn takes the instant path. same_window: the click leaves the screen as it is, so the next ring is
+    drawn from the remembered controls with no new look. Otherwise it waits for the screen to change first."""
+    same_window: bool
+    expected: str
+    cached: bool = False
+    cap: float = CAP_S      # how long this look waits for the watch
+    waited: str = ""        # what the wait ended on: event, cap or none
+    retried: bool = False
+
+
+def remember_look(g, shot, controls) -> None:
+    """The screen of the step just drawn, kept as controls + geometry only (no screenshot is kept)."""
+    if g is None or shot is None or not controls:
+        return
+    from .platform.base import Shot
+
+    geom = Shot("", shot.w, shot.h, shot.monitor, taken_at=getattr(shot, "taken_at", time.time()))
+    g.look = Look(geom, [dict(c) for c in controls], time.time())
+
+
+def derive_expected(g, n: int, ctl: dict | None) -> None:
+    """The step's expected change from the control it was drawn on, when the model gave none: a checkbox, radio
+    button, switch or slider changes its own value and nothing else. Anything else stays unknown (the next ring then
+    waits for the screen to change)."""
+    kind = str((ctl or {}).get("kind") or "").lower()
+    if kind not in VALUE_KINDS or not (0 < n <= len(getattr(g, "plan", None) or [])):
+        return
+    metas = g.plan_meta
+    while len(metas) < n:
+        metas.append(None)
+    meta = dict(metas[n - 1] or {})
+    if not meta.get("expected_change"):
+        meta["expected_change"] = "value_changed"
+        metas[n - 1] = meta
+
+
+def advance_words(text: str | None) -> bool:
+    return bool(text) and len(text) <= 30 and bool(ADVANCE_WORDS.match(text))
+
+
+def plan_instant(turn, g) -> Instant | None:
+    """Whether this Guide turn can take the instant path (a click on the ring, Done, or "continue/next/done"):
+    the plan has a next step, and nothing in the click asks for a look (off the ring, scrolled, away, "Do it for me")."""
+    if not INSTANT or g is None or turn is None:
+        return None
+    if (turn.present or turn.do_it or not turn.continue_guide or turn.sg is not None or turn.skill_script is not None
+            or getattr(g, "skill", None) or g.handed_step is not None):
+        return None
+    plan = g.plan or []
+    if not plan or not g.current or g.current >= len(plan) or g.target is None or getattr(g, "look", None) is None:
+        return None
+    c = turn.clicked
+    if c is not None and (c.get("away") or c.get("scrolled") or c.get("another_way") or not c.get("on_target")):
+        return None
+    expected = (meta_for(g, g.current) or {}).get("expected_change", "")
+    fresh = time.time() - g.look.at <= SAME_WINDOW_MAX_AGE_S
+    return Instant(same_window=expected in SAME_WINDOW and fresh, expected=expected or "unknown", cap=CAP_S)
+
+
+async def wait_for_change(g, cap: float | None = None) -> str:
+    """Wait for the step's watch to report the screen changing (a window opened, the focus moved, a value changed),
+    at most `cap` seconds. "event", "cap", or "none" (nothing is watching, so there is nothing to wait for)."""
+    c = getattr(g, "step_check", None)
+    if c is None or c.stop is None:
+        return "none"
+    end = time.monotonic() + (CAP_S if cap is None else cap)
+    while not c.seen:
+        if time.monotonic() >= end:
+            return "cap"
+        await asyncio.sleep(POLL_S)
+    return "event"

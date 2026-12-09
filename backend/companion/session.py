@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from .. import paths
 from .. import apps
 from . import anchor, brain, intent, platform, profiles, router, router_fallback, script, snapshot, speech, task_file, tasks, trace
+from . import guide_advance
 from . import loop as agent_loop
 from .terminal import words as files_words
 from . import scope as scope_mod
@@ -85,6 +86,7 @@ class Guide:
         self.skill_on_step = skill_on_step  # the last target was the step's own control (not a detour)
         self.skill_misses = skill_misses
         self.touched_at = time.time() if touched_at is None else touched_at  # last click / Done / Do it for me (F26)
+        self.look = None           # F120: guide_advance.Look of the last drawn step's screen (controls + geometry only)
         self.plan_meta: list = []  # F120: per plan step, what it expects (guide_advance), or None; parallel to plan
         if plan:
             self.plan = plan
@@ -876,6 +878,12 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         return
     user_text, skill_start = heard
     turn.heard = user_text
+    if (not inp.continue_guide and not skill_start and STATE.guide is not None and STATE.guide.target is not None
+            and not turn.present and not inp.skill and guide_advance.advance_words(user_text)):
+        # F120: "continue", "next", "done" alone while a step is showing: the same as pressing Done on it.
+        inp.continue_guide = turn.continue_guide = True
+        inp.text = turn.text = user_text = ""
+        turn.clicked = inp.clicked = None
     # F105/F106: which task this turn belongs to, decided in code before anything is routed.
     user_text = await _resolve(turn, inp, user_text, skill_start)
     if user_text is None:

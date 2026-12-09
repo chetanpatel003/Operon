@@ -1,0 +1,241 @@
+"""F120 step c: the next Guide ring from the plan on the user's own click, with no model call.
+
+The fake model here fails the test if it is called (NEVER) except where a test says one call is expected. Offline
+replays; the watch is the test's own stand-in, and the waits are shortened so no test sleeps for real."""
+
+from __future__ import annotations
+
+import pytest
+
+from backend.companion import guide_advance, session
+from companion_replay import Replay, acted_on, isolate_data_dir, reset_state
+
+GOAL = "walk me through switching to dark mode with a purple accent"
+ON = {"on_target": True, "x": 5, "y": 5}
+OFF = {"on_target": False, "x": 5, "y": 5}
+BOOM = 'say("the model was asked")'
+DONE_REPLY = 'say("That is everything.")' + chr(10) + "done()"
+STEP2_REPLY = "step(2, 2)" + chr(10) + 'say("Now pick purple.")'
+SAME = {"step": "Click Dark", "name": "Dark", "expected_change": "value_changed"}
+PURPLE = {"step": "Click Purple", "name": "Purple", "say": "Now pick purple."}  # step 2's own short line
+
+
+class NeverCalled(AssertionError):
+    pass
+
+
+@pytest.fixture
+def replay(monkeypatch, tmp_path):
+    isolate_data_dir(monkeypatch, tmp_path)
+    reset_state()
+    monkeypatch.setattr(guide_advance, "CAP_S", 0.05)
+    monkeypatch.setattr(guide_advance, "CAP_LONG_S", 0.1)
+    monkeypatch.setattr(session.HOST, "SETTLE_AFTER_CLICK_S", 0.0, raising=False)
+    monkeypatch.setattr("backend.companion.session.CompanionHost.SETTLE_AFTER_CLICK_S", 0.0, raising=False)
+    r = Replay(monkeypatch, tmp_path)
+    yield r
+    reset_state()
+
+
+@pytest.fixture
+def watch(monkeypatch):
+    """The step's watch: the test fires events into it."""
+    box = {}
+
+    def w(self, kinds, callback, element=None):
+        box["cb"] = callback
+        return lambda: None
+
+    monkeypatch.setattr(session.CompanionHost, "watch", w)
+    return box
+
+
+def _start(replay, snap, first_step=SAME, rest=(PURPLE,)):
+    import json
+
+    def first(p):
+        c = next(c for c in replay.controls(snap) if c["name"] == "Dark" and c["kind"] == "button")
+        steps = json.dumps([first_step, *rest])
+        return "\n".join([f"plan({steps})", f"step(1, {1 + len(rest)})", 'say("Click Dark first.")',
+                          f'target(#{c["id"]}, "Dark")'])
+
+    r = replay.run(snap, GOAL, first)
+    assert session.STATE.guide.plan[0] == first_step["step"] if isinstance(first_step, dict) else True
+    return r
+
+
+def _clicks(replay, snap, clicked=ON, text=None, reply=BOOM, **kw):
+    return replay.run(snap, text, reply, continue_guide=text is None, clicked=clicked, **kw)
+
+
+def _says(r):
+    return [e["text"] for e in r.of("line")]
+
+
+# -- T1: the same screen, no model, no new look ----------------------------------------------------------------
+def test_t1_a_click_that_leaves_the_screen_as_it_is_draws_the_next_ring_with_no_look_and_no_model(replay):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    before = replay.captures
+    r = _clicks(replay, snap)
+    assert r.calls == []                              # the model was never asked
+    assert replay.captures == before                  # and nothing was captured: the ring came from the kept screen
+    assert r.first("step")["n"] == 2 and r.first("target")["label"] == "Purple"
+    assert _says(r) == ["Now pick purple."]           # the plan's own short line
+    g = session.STATE.guide
+    assert g.current == 2 and g.target["label"] == "Purple" and g.target_fp["name"] == "Purple"
+    gc = r.trace["guide_click"]
+    assert gc["path"] == "instant" and gc["model_called"] is False and r.trace["find_path"] == "name"
+    assert gc["detect_to_ring_ms"] is not None
+
+
+def test_t1_the_kept_screen_is_geometry_and_controls_only(replay):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    look = session.STATE.guide.look
+    assert look.shot.b64 == "" and look.shot.full is None and look.controls
+
+
+def test_done_pressed_takes_the_same_instant_path(replay):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    r = _clicks(replay, snap, clicked=None)
+    assert r.calls == [] and r.first("step")["n"] == 2 and r.trace["guide_click"]["path"] == "instant"
+
+
+@pytest.mark.parametrize("words", ["continue", "next", "done", "Done.", "next step", "I'm done", "go on"])
+def test_typed_or_spoken_continue_next_done_take_the_same_instant_path(replay, words):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    r = replay.run(snap, words, BOOM)
+    assert r.calls == [] and r.first("step")["n"] == 2 and r.trace["guide_click"]["path"] == "instant"
+    assert r.trace["path"] == "guide_continue"
+
+
+@pytest.mark.parametrize("words", ["next, but first what does dark mode do?", "continue with the purple one please",
+                                   "done with the whole thing", ""])
+def test_longer_or_unclear_words_do_not_take_the_instant_path(replay, words):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    r = replay.run(snap, words, 'say("Dark mode changes the colours.")') if words else None
+    if r is not None:
+        assert "guide_click" not in (r.trace or {})
+    assert guide_advance.advance_words(words) is False
+
+
+# -- T2: a step that changes the screen waits for the change, then draws, no model --------------------------------
+def test_t2_a_screen_changing_step_waits_for_the_watch_then_draws_without_the_model(replay, watch):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap, {"step": "Click Dark", "name": "Dark", "expected_change": "window_opened"})
+    watch["cb"]({"kind": "window_opened", "window": {"hwnd": 1}})  # the change was seen
+    before = replay.captures
+    r = _clicks(replay, snap)
+    assert r.calls == [] and replay.captures == before + 1       # one fresh look, no model
+    assert r.first("step")["n"] == 2 and r.first("target")["label"] == "Purple"
+    wait = next(s for s in r.trace["steps"] if s["cmd"] == "wait")
+    assert wait["result"] == "event"
+    assert r.trace["guide_click"]["path"] == "instant"
+
+
+def test_t2_a_silent_watch_gives_up_waiting_and_looks_anyway(replay, watch):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap, {"step": "Click Dark", "name": "Dark", "expected_change": "page_changed"})
+    r = _clicks(replay, snap)  # nothing fired
+    assert r.calls == [] and r.first("step")["n"] == 2
+    assert next(s for s in r.trace["steps"] if s["cmd"] == "wait")["result"] == "cap"
+
+
+def test_t2_with_nothing_watching_there_is_nothing_to_wait_for(replay, monkeypatch):
+    monkeypatch.setattr(session.CompanionHost, "watch", lambda self, kinds, cb, element=None: None)
+    snap = replay.fixture("system-settings")
+    _start(replay, snap, {"step": "Click Dark", "name": "Dark", "expected_change": "page_changed"})
+    r = _clicks(replay, snap)
+    assert r.calls == [] and next(s for s in r.trace["steps"] if s["cmd"] == "wait")["result"] == "none"
+
+
+# -- T3: a click outside the ring never advances ----------------------------------------------------------------
+def test_t3_a_click_outside_the_ring_does_not_advance(replay):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    r = _clicks(replay, snap, clicked=OFF)
+    g = session.STATE.guide
+    assert g.current == 1 and g.target["label"] == "Dark"
+    assert r.calls == [] and r.first("step")["n"] == 1
+    assert "guide_click" not in r.trace or r.trace["guide_click"]["path"] == "turn"
+    assert _says(r)[0].startswith("That wasn't it.")
+
+
+@pytest.mark.parametrize("clicked", [{"scrolled": True}, {"away": True}])
+def test_a_scroll_or_an_away_turn_is_not_instant(replay, clicked):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    from backend.companion import loop
+
+    turn = loop.Turn.__new__(loop.Turn)
+    turn.__dict__.update(present=False, do_it=False, continue_guide=True, sg=None, skill_script=None, clicked=clicked)
+    assert guide_advance.plan_instant(turn, session.STATE.guide) is None
+
+
+# -- T5: the model is the last resort, and then exactly one call ---------------------------------------------------
+def test_t5_a_plan_that_is_used_up_asks_the_model_once(replay):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap, {"step": "Click Dark", "name": "Dark", "expected_change": "value_changed"}, rest=())
+    r = replay.run(acted_on(snap, "Dark"), None, DONE_REPLY, continue_guide=True, clicked=ON)
+    assert len(r.calls) == 1
+    assert "guide_click" not in r.trace or r.trace["guide_click"]["path"] == "turn"
+
+
+def test_t5_a_next_step_that_names_nothing_on_screen_asks_the_model_once(replay):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap, rest=("Click the Magenta swatch",))
+    r = replay.run(acted_on(snap, "Dark"), None, 'say("I do not see it. Try the other swatches.")',
+                   continue_guide=True, clicked=ON)
+    assert len(r.calls) == 1 and r.trace["find_path"] == "model"
+    assert r.trace["guide_click"]["model_called"] is True and r.trace["guide_click"]["path"] == "turn"
+
+
+# -- T6: an old plan (strings only) runs through the current path ---------------------------------------------------
+def test_t6_an_old_string_plan_still_runs_and_never_takes_the_same_window_shortcut(replay):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap, {"step": "Click Dark"}, rest=("Click Purple",))
+    g = session.STATE.guide
+    assert guide_advance.meta_for(g, 1).get("expected_change") is None  # nothing was promised
+    before = replay.captures
+    r = _clicks(replay, snap)
+    assert r.calls == [] and r.first("step")["n"] == 2
+    assert replay.captures == before + 1                # unknown: it looked, as it always did
+
+
+# -- the switch -----------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("on", [True, False])
+def test_the_switch_turns_the_instant_path_off_and_back_to_todays_full_turn(replay, monkeypatch, on):
+    monkeypatch.setattr(guide_advance, "INSTANT", on)
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    before = replay.captures
+    r = replay.run(acted_on(snap, "Dark"), None, STEP2_REPLY, continue_guide=True, clicked=ON)
+    assert r.first("step")["n"] == 2
+    if on:
+        assert r.calls == [] and replay.captures == before and r.trace["guide_click"]["path"] == "instant"
+    else:
+        assert replay.captures == before + 1 and r.trace["guide_click"]["path"] == "turn"
+        assert any(s["cmd"] == "check" for s in r.trace["steps"])  # today's blocking check ran
+
+
+def test_the_typed_words_follow_the_switch_too(replay, monkeypatch):
+    monkeypatch.setattr(guide_advance, "INSTANT", False)
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    r = replay.run(snap, "next", 'step(2, 2)\nsay("Now pick purple.")')
+    assert r.trace["guide_click"]["path"] == "turn"
+
+
+# -- T8: "Do it for me" is not an advance -----------------------------------------------------------------------------
+def test_t8_do_it_for_me_never_takes_the_instant_path(replay):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    from backend.companion import loop
+
+    turn = loop.Turn.__new__(loop.Turn)
+    turn.__dict__.update(present=False, do_it=True, continue_guide=True, sg=None, skill_script=None, clicked=None)
+    assert guide_advance.plan_instant(turn, session.STATE.guide) is None
