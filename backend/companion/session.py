@@ -85,6 +85,7 @@ class Guide:
         self.skill_on_step = skill_on_step  # the last target was the step's own control (not a detour)
         self.skill_misses = skill_misses
         self.touched_at = time.time() if touched_at is None else touched_at  # last click / Done / Do it for me (F26)
+        self.plan_meta: list = []  # F120: per plan step, what it expects (guide_advance), or None; parallel to plan
         if plan:
             self.plan = plan
         if current:

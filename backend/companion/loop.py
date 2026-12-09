@@ -1197,6 +1197,9 @@ class Output:
                 g.steps.append(args.get("label") or "click")
                 g.target = ev
                 g.target_fp = _target_fingerprint(args, ctl, controls)
+                from . import guide_advance
+
+                guide_advance.remember_target(g, g.current, g.target_fp, args.get("label") or "", ev.get("screen"))  # F120
                 from . import guide_find
 
                 g.items_at_target = guide_find.menu_item_names(controls)  # what a click on it opens is new
@@ -1233,6 +1236,7 @@ class Output:
 
             # F76: no closing/quitting step after the goal unless the request asked for it.
             g.plan = guide_find.drop_closing_step(cmd.args["steps"], t.user_text or g.task or "")
+            g.plan_meta = list(cmd.args.get("meta") or [])[:len(g.plan)]  # F120 (same length as the plan, or empty)
             st.guide = g
             st.tasks.step_changed(g.rec)
             t.guiding_after = True
