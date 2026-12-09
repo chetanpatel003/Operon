@@ -151,8 +151,10 @@ async def run_loop(profile: Profile, turn: Turn, host) -> None:
                     turn.instant = None
                     turn.look_again = True
                     continue  # the remembered screen didn't give the next step: take the full path (a fresh look)
-                elif turn.instant.waited == "cap" and not turn.instant.retried:
+                elif turn.instant.waited == "cap" and not turn.instant.retried and turn.instant.structured:
                     # No change seen yet and the look found nothing: give a slow screen the rest of the wait, once.
+                    # Only for a plan that named its controls (object form); a plain-sentence plan goes to the model
+                    # after today's 0.45 s, so it is never slower than before.
                     from . import guide_advance as _ga
 
                     turn.instant.retried = True
@@ -1323,6 +1325,7 @@ class Output:
             # F76: no closing/quitting step after the goal unless the request asked for it.
             g.plan = guide_find.drop_closing_step(cmd.args["steps"], t.user_text or g.task or "")
             g.plan_meta = list(cmd.args.get("meta") or [])[:len(g.plan)]  # F120 (same length as the plan, or empty)
+            g.plan_structured = any(g.plan_meta)  # F120: plain-sentence plans keep today's 0.45 s wait before the model
             st.guide = g
             st.tasks.step_changed(g.rec)
             t.guiding_after = True

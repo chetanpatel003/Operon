@@ -23,11 +23,20 @@ which the instant path can't use.
 
 With a 1 s model delay: all ring turns 511 / 1516 ms before, 500 / 1903 ms after; same-window steps 29 ms after.
 
-## Recorded replies (old plain-sentence plans), model delay 0
+## Old plain-sentence plans (what every recorded reply and, so far, every live model reply uses)
 
-All 11 ring turns: 499 / 695 ms before, 507 / 883 ms after. 8 of the 9 non-model turns now take the instant path; none
-is faster, because a plain sentence says nothing about whether the screen stays the same, so each waits for the change
-like today.
+Re-measured after the wait was gated (10 Dec): a plain-sentence plan keeps today's 0.45 s wait before the model is
+asked, and only a plan in the object form earns the longer 0.8 s look. All 11 ring turns, p50 / p95:
+
+| Model delay | Before (`--no-instant`) | After | p95 not worse than before? |
+|---|---|---|---|
+| 0 | 482 / 595 ms | 478 / 527 ms | yes (527 against 595; the step a baseline p95 was 633) |
+| 1.0 s | 479 / 1488 ms | 472 / 1472 ms | yes |
+
+The 2 turns that call the model: 480 ms before, 486 ms after (delay 0); 1488 before, 1472 after (delay 1.0 s). Nothing is
+faster for these plans, because a plain sentence says nothing about whether the screen stays the same, so each step
+waits for the change like today. Before the gate the same two turns took 883 ms after (p95 883 against a baseline of 695);
+that regression is what the gate removes.
 
 ## What this shows, and what it doesn't
 
@@ -35,7 +44,8 @@ like today.
 - A screen-changing step is no faster here, only because the harness has no screen events: the wait ends at its
   0.45 s cap, as today's fixed settle did. Real apps report the change sooner; the Mac and Windows manual check
   (`docs/guide-click-manual-check.md`) reads the real numbers.
-- **A cost:** when the instant path tries and the next control isn't found, the turn has waited up to 0.8 s before the
-  model is asked (today 0.45 s). That is the +190 to +370 ms on the 2 model turns above. It is paid only when the model
-  is needed anyway.
+- **A cost, only for plans in the object form:** when the instant path tries and the next control isn't found, the turn
+  waits up to 0.8 s before the model is asked (today 0.45 s). Re-measured with structured plans: the 2 model turns take
+  888 ms against 483 ms (delay 0) and 1861 against 1484 ms (delay 1.0 s). It is paid only when the model is needed
+  anyway, and never by a plain-sentence plan.
 - Nothing here is a real model's speed or a real PC's.

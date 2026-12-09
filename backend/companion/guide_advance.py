@@ -129,6 +129,7 @@ class Instant:
     cap: float = CAP_S      # how long this look waits for the watch
     waited: str = ""        # what the wait ended on: event, cap or none
     retried: bool = False
+    structured: bool = False  # the plan came in the object form: only then does a miss earn the longer wait
 
 
 def remember_look(g, shot, controls) -> None:
@@ -178,7 +179,8 @@ def plan_instant(turn, g) -> Instant | None:
     expected = (meta_for(g, g.current) or {}).get("expected_change", "")
     fresh = time.time() - g.look.at <= SAME_WINDOW_MAX_AGE_S
     return Instant(same_window=expected in SAME_WINDOW and fresh, expected=expected or "unknown", cap=CAP_S,
-                   n=g.current, target=g.target, target_fp=g.target_fp, steps_len=len(g.steps))
+                   n=g.current, target=g.target, target_fp=g.target_fp, steps_len=len(g.steps),
+                   structured=bool(getattr(g, "plan_structured", False)))
 
 
 async def wait_for_change(g, cap: float | None = None) -> str:

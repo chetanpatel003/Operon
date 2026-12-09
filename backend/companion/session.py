@@ -88,6 +88,7 @@ class Guide:
         self.touched_at = time.time() if touched_at is None else touched_at  # last click / Done / Do it for me (F26)
         self.look = None           # F120: guide_advance.Look of the last drawn step's screen (controls + geometry only)
         self.plan_meta: list = []  # F120: per plan step, what it expects (guide_advance), or None; parallel to plan
+        self.plan_structured: bool = False  # F120: the plan came in the object form (the model named controls / changes)
         if plan:
             self.plan = plan
         if current:

@@ -243,6 +243,52 @@ def test_e_with_the_switch_off_today_s_turn_runs_and_says_nothing_extra(replay, 
     assert len(r.calls) == 1 and guide_advance.LOOK_AGAIN not in _says(r)
 
 
+# -- the wait before the model: today's 0.45 s for a plain-sentence plan, the longer one only for the object form ------
+def _waits(r):
+    return [s for s in r.trace["steps"] if s["cmd"] == "wait"]
+
+
+def _missing_next_step(replay, watch, monkeypatch, first_step):
+    """A silent watch and a next step that names nothing on screen: the instant path finds nothing, and the model
+    is next. CAP_S is 0.2 s and CAP_LONG_S 0.6 s here, so a retry is clearly longer than a single wait."""
+    monkeypatch.setattr(guide_advance, "CAP_S", 0.2)
+    monkeypatch.setattr(guide_advance, "CAP_LONG_S", 0.6)
+    snap = replay.fixture("system-settings")
+    _start(replay, snap, first_step, rest=("Click the Magenta swatch",))
+    import time
+
+    t0 = time.monotonic()
+    r = replay.run(acted_on(snap, "Dark"), None, 'say("I do not see it. Try the other swatches.")',
+                   continue_guide=True, clicked=ON)
+    return r, time.monotonic() - t0
+
+
+def test_a_plain_sentence_plan_waits_once_before_the_model_as_it_did_before(replay, watch, monkeypatch):
+    r, took = _missing_next_step(replay, watch, monkeypatch, "Click Dark")
+    assert len(r.calls) == 1 and r.trace["find_path"] == "model"
+    assert [w["result"] for w in _waits(r)] == ["cap"]     # one wait, no second one
+    assert took < 0.55                                      # today's short wait (0.2 s here), not the long one (0.6 s)
+    assert guide_advance.LOOK_AGAIN in _says(r)
+
+
+def test_an_object_plan_gets_the_longer_wait_once_before_the_model(replay, watch, monkeypatch):
+    r, took = _missing_next_step(replay, watch, monkeypatch,
+                                 {"step": "Click Dark", "name": "Dark", "expected_change": "window_opened"})
+    assert len(r.calls) == 1 and r.trace["find_path"] == "model"
+    assert [w["result"] for w in _waits(r)] == ["cap", "cap"]  # the second, longer look
+    assert took >= 0.55                                         # 0.2 s, then up to 0.6 s in all
+    assert guide_advance.LOOK_AGAIN in _says(r)
+
+
+def test_the_plan_form_is_remembered_from_the_plan_not_from_what_the_loop_adds(replay):
+    snap = replay.fixture("system-settings")
+    _start(replay, snap, "Click Dark", rest=("Click Purple",))
+    g = session.STATE.guide
+    assert g.plan_structured is False and guide_advance.meta_for(g, 1) is not None  # the loop added a target, not a form
+    _start(replay, snap, {"step": "Click Dark", "name": "Dark"}, rest=("Click Purple",))
+    assert session.STATE.guide.plan_structured is True
+
+
 # -- T6: an old plan (strings only) runs through the current path ---------------------------------------------------
 def test_t6_an_old_string_plan_still_runs_and_never_takes_the_same_window_shortcut(replay):
     snap = replay.fixture("system-settings")

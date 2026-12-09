@@ -11,8 +11,9 @@ draws the next ring from the plan instead of taking a full model turn:
 
 - **Same-window step** (a toggle, checkbox, radio button, slider, or a step the plan marks `none` or `value_changed`):
   the next ring comes from the controls kept when the step was drawn. No wait, no screenshot, no model.
-- **Screen-changing step** (opens a window, a menu, a page): it waits for the app to show the change (up to 0.45 s,
-  and once more to 0.8 s if the look finds nothing), looks once, and finds the control by name. No model.
+- **Screen-changing step** (opens a window, a menu, a page): it waits for the app to show the change (up to 0.45 s),
+  looks once, and finds the control by name. No model. If the look finds nothing and the plan named its controls
+  (object form), it waits once more, to 0.8 s in all; a plain-sentence plan goes to the model after the 0.45 s, as today.
 - **The check** that the click took runs while the next line is spoken, by rule, with no model:
   it took -> silent; nothing changed and the same app is in front -> the same step comes back with
   "That didn't seem to work. Try again."; another app in front -> the carry-on / go-back card.
