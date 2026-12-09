@@ -26,3 +26,9 @@ def test_check_script_makes_voice_models_before_cargo_test():
     assert made != -1, "windows_check.ps1 must create voice_models before cargo test"
     assert made < cargo
     assert "New-Item -ItemType Directory" in text[made:cargo]
+
+
+def test_check_script_makes_the_backend_folder_before_cargo_test():
+    """F213: tauri-build stops at a missing backend-bin too, so cargo test never ran on a fresh checkout."""
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert -1 < text.find("backend-bin") < text.index("& cargo test")

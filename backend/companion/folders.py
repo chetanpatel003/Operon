@@ -23,6 +23,7 @@ Pure path logic plus settings; it never lists or changes a folder.
 from __future__ import annotations
 
 import fnmatch
+import functools
 import os
 import sys
 from dataclasses import dataclass
@@ -136,9 +137,15 @@ def _parts(p) -> list[str]:
     return [x.casefold() for x in p.parts]
 
 
-def never(path: str | os.PathLike) -> bool:
-    """On the never-touch list (checked on the claimed and the real location)."""
-    for p in {_lexical(path), normalise(path)}:
+def never(path: str | os.PathLike, *, real: Path | None = None) -> bool:
+    """On the never-touch list (checked on the claimed and the real location). `real`: the real location, when
+    the caller knows it (a plain entry of a folder it has resolved): resolving is slow on Windows, and a folder
+    of thousands of files must not resolve each one."""
+    claimed = _lexical(path)
+    if real is None:
+        real = normalise(path)
+    data = _real_data_dir(str(_data_dir()))
+    for p in {claimed, real}:
         parts = _parts(p)
         if any(x in NEVER_NAMES for x in parts):
             return True
@@ -148,10 +155,15 @@ def never(path: str | os.PathLike) -> bool:
             n = len(run)
             if any(tuple(parts[i:i + n]) == run for i in range(len(parts) - n + 1)):
                 return True
-        data = normalise(_data_dir())
-        if within(p, data) or within(normalise(p), data):
+        if within(p, data):
             return True
-    return False
+    # "link/.." folds to another place than it resolves to: that one is checked against the data folder too.
+    return ".." in os.fspath(path) and within(normalise(claimed), data)
+
+
+@functools.lru_cache(maxsize=8)
+def _real_data_dir(spelled: str) -> Path:
+    return normalise(spelled)
 
 
 def _data_dir() -> Path:
