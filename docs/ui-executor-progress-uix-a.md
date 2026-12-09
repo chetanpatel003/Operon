@@ -13,16 +13,19 @@ until F120 is merged; `tests/ui_executor/test_uix_verify_wired.py` (added with t
 |---|---|---|---|
 | 1 | Translator (`autopilot/translator.py`) | done: 85 tests | |
 | 2 | Tiers and scope (`tiers.py`, `scope.py`) | done: 292 tests in `tests/ui_executor` | F19, F117, F118 fixed |
-| 3 | Autopilot profile tools | next | F217 |
-| 4 | Loop | | |
-| 5 | Stop and pause | | |
+| 3 | Autopilot profile tools (`profiles.AUTOPILOT`, `act.TOOLS` rows) | done; full suite 4889 passed, 138 skipped, 0 failed | F217 fixed |
+| 4 | Loop (`loop.py`, `decide.py`, `detect.py`) | done; full suite 4962 passed, 138 skipped, 2 failed (the worker-routing pin, fixed after; `test_uix_verify_wired`, red on purpose until step 7) | |
+| 5 | Stop and pause | done inside `loop.py`; tested in `test_uix_loop.py` (committed with step 4) | |
 | 6 | Router and Settings rows (merge main first: F120 edits routes.py) | | |
 | 7 | Verify wired to F120 (waits on F120) | | F120 reuse |
 
 ## Notes
 
 - Test runner from this worktree: `/Users/chetanpatel/Desktop/Operon/.venv/bin/python -m pytest tests/ui_executor` (no `.venv` here).
-- Existing files edited: none yet.
+- Existing files edited so far: `act.py` (TOOLS rows for type, select, key, open_app, scroll, wait_for, back; `AUTOPILOT_KINDS`;
+  run() refuses them: a Driver carries them out), `profiles.py` (AUTOPILOT, tools_of), `tests/test_autopilot_contract_types.py`
+  (one assertion: the profile now has its tools), `brain.py` (role name `autopilot_decide` in TURN_KINDS), `settings.py`
+  (click-only getter/setter, nothing in `_DEFAULTS`).
 
 ## Decisions in step 2 (for the PR body)
 
@@ -41,3 +44,11 @@ until F120 is merged; `tests/ui_executor/test_uix_verify_wired.py` (added with t
   secure flag cover a lane that sets none): roles `password, otp, card_number, captcha, permission, security_setting, file,
   download, save, apply, submit, default, destructive`; states `submit, default, destructive, save, security, secure`.
 - Sites are compared by registrable domain (`mail.google.com` is `google.com`): coarse on purpose.
+
+## Open points for Chetan (not fixed here)
+
+- The worker doesn't know `x-oculiz-kind: autopilot_decide`: today it falls to the generic text route (free OpenRouter models
+  first). It must get its own route (Gemini then paid zero-retention OpenRouter, never free) before any live use. UIX-E's list.
+- A model/Decide failure ends the task with state `failed` and an empty reason: there is no `errors` code for it (UIX-0's).
+- UIX-D: if the desktop driver types through `act()` with `set_value`, that tool isn't in the autopilot profile (the profile is
+  the 12 names you listed).
