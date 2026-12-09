@@ -90,6 +90,9 @@ def _norm(p) -> str:
     if isinstance(p, bytes):
         p = os.fsdecode(p)
     p = os.path.abspath(os.fspath(p))
+    verbatim = chr(92) * 2 + "?" + chr(92)  # Windows' long-path form names the same file
+    if p.startswith(verbatim):
+        p = chr(92) * 2 + p[8:] if p[4:8].upper() == "UNC" + chr(92) else p[4:]
     return p.lower() if _FOLD else p
 
 
