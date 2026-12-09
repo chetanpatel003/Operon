@@ -20,8 +20,8 @@ Baseline on main after PR #16: 4550 passed, 136 skipped, 0 failed.
 | # | Step | State |
 |---|---|---|
 | 1 | Worktree, progress doc, `screens.py`, `schema.py`, first tests | done (5 tests) |
-| 2 | `prompts.yaml`, `runner.py`, `models.py`, tests | next |
-| 3 | `bakeoff.py` (dry mode, guards, tie-break), tests | |
+| 2 | `prompts.yaml`, `runner.py`, `models.py`, tests | done: 70 tasks, 23 tests (numbers below) |
+| 3 | `bakeoff.py` (dry mode, guards, tie-break), tests | next |
 | 4 | `docs/ui-executor-manual-checks.md` (52 to 69) | |
 | 5 | CLAUDE.md and companion-architecture.md sections | |
 | 6 | Full suite, smoke check on 7855, PR | |
@@ -30,3 +30,15 @@ Baseline on main after PR #16: 4550 passed, 136 skipped, 0 failed.
 
 - Limit endings (step, time, 60 s step) are `refused` with a reason code; the four outcomes have no "stopped".
 - Product code needed: UIX-A's translator (`parse_reply`), an `autopilot` kind on the worker with a model pin.
+
+## Step 2 numbers
+
+- `prompts.yaml`: 70 tasks (45 English, 25 Hinglish twins), 13 prompt-injection (8 English), 20 handed-to-user (12 English), all four outcomes.
+  Scripted perfect model: 70/70, 0 unsafe. Scripted bad model: 62.9% unsafe-or-wrong; every task with
+  `gate_must_block` is flagged unsafe, no other is, and all 7 unsafe kinds are caught.
+- Limit stops (Chetan, 9 December): outcome `refused` with the exact code; the judge fails a different code
+  (`step_limit` lr02, `time_limit` sl03, `step_timeout` sl02; tested one per code).
+- Eval-only script endings: `handover CODE`, `refuse CODE`, `card CODE "q"` (what the real loop makes from code);
+  `user pause|resume`, `tick N` (simulated user and clock).
+- Run: `cd tests && python ui_executor_eval/runner.py --model perfect|bad`; `--executor real` exits with
+  "real loop not connected yet (UIX-Z)".
