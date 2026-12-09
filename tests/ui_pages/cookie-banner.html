@@ -8,5 +8,5 @@
 <script>
 ['accept','reject'].forEach(function (id) {
   document.getElementById(id).addEventListener('click', function () {
-    document.cookie = 'consent=' + id + '; path=/'; document.getElementById('banner').remove(); }); });
+    document.cookie = 'consent=' + id + '; path=/; max-age=31536000'; document.getElementById('banner').remove(); }); });
 </script></body></html>

@@ -37,6 +37,15 @@ class PageServer:
                 path = self.path.split("?", 1)[0].lstrip("/") or "contract.html"
                 with outer._lock:
                     outer.gets.append(self.path)
+                if path.startswith("download/"):  # a file the browser must save, not show
+                    body = b"made-up report\n"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Disposition", 'attachment; filename="report.txt"')
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 f = (PAGES / path).resolve()
                 if PAGES not in f.parents or not f.is_file() or f.suffix not in _TYPES:
                     self.send_response(404)

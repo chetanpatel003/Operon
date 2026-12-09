@@ -6,10 +6,35 @@ Browsers cache: outside the repo (`PLAYWRIGHT_BROWSERS_PATH`). Headless in tests
 
 ## Steps
 
-1. [done] Test pages (11 + 3 helper pages) and `tests/ui_pages/server.py`; `tests/ui_pages/test_pages.py` (3 tests).
-2. [next] `playwright` in requirements.txt, lock regenerated (only playwright and its own deps may be added).
-3. Snapshot and fingerprint. 4. Driver core and contract. 5. Window, bar, pause, stop. 6. Popups, downloads,
-   uploads, wait_for. 7. Profile persistence. 8. Window-checks doc. 9. Full suite and PR.
+1. [done] Test pages (11 catalogue + helpers incl. download.html, upload.html) and `tests/ui_pages/server.py`.
+2. [done] `playwright==1.65.3` (+ `greenlet==3.5.6`) in requirements.txt / lock; no other pin changed (own commit).
+3-7. [done, one commit] `backend/companion/autopilot/web/`: `snapshot.py` (in-page control list, refs, secure
+   detection, fingerprint paths), `driver.py` (WebDriver), `window.py` (Chromium window, persistent profile under
+   `<data dir>/web-profile` only, popups, downloads/uploads/dialogs reported, pause/stop, test-only network block),
+   `bar_js.py` (the bar and user listeners, as a Python string so a packaged build needs no data file; the plan said
+   bar.js), `install.py` (`browser_status`, `ensure_browser(confirm)`). `tests/test_web_driver.py`: 40 tests (contract
+   suite on contract.html + feature tests on every catalogue page).
+8. [done] `docs/ui-executor-web-window-checks.md` (for UIX-E).
+9. [next] PR into main with the comparison table, results, bundle size.
 
-## Baseline
-main after PR #16: 4550 passed, 136 skipped, 0 failed.
+## Numbers
+- Baseline main after PR #16: 4550 passed, 136 skipped, 0 failed.
+- This branch, full suite: 4593 passed, 136 skipped, 0 failed (+43: 40 driver tests, 3 page tests).
+- Playwright's cost to the bundle: 161 MB uncompressed in site-packages (the Node driver is 141 MB of it), 47 MiB as
+  a tgz; greenlet 1.1 MB. Chromium is NOT bundled: downloaded on first use, 598 MB on disk
+  (chromium 1255 + headless shell + ffmpeg; the headless shell is test-only). Packaging (`oculiz-backend.spec`) is
+  untouched, to be decided later.
+
+## Decisions / notes
+- Playwright is imported lazily, in `Window.open` and `install` only (a test checks no module imports it at the top).
+- `find()` additionally requires the name to match (`name_score >= 0.6`): platform/fingerprint.py alone matched
+  "Next" to a neighbouring "Cancel" (0.61).
+- Pause comes only from trusted events (isTrusted); the driver's own input is ignored for the instant it is sent
+  (`Window.driving`), the page's bridge is a random binding name + token, deleted from `window`.
+- The network block (`allow_hosts`, tests only) is a context-level route + a resolver rule, so popups and new tabs
+  are covered; the product passes None.
+- Chromium cache for my runs: `~/Library/Caches/oculiz-playwright` (outside the repo); tests find it by stat only
+  (the home guard stops a scan of the real home) or from `PLAYWRIGHT_BROWSERS_PATH`; they skip, saying why, if absent.
+
+## Outside the web lane (for the end report)
+See the PR body.
