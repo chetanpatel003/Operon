@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import secrets
 import time
 from pathlib import Path
@@ -104,7 +105,8 @@ def _end(family: list) -> None:
 class Window:
     def __init__(self, *, profile_dir=None, headless: bool = False, allow_hosts: Optional[Iterable[str]] = None,
                  clock: Callable[[], float] = time.monotonic, viewport: Optional[dict] = None,
-                 executable: Optional[str] = None, trace: Optional[Callable[[dict], None]] = None) -> None:
+                 executable: Optional[str] = None, trace: Optional[Callable[[dict], None]] = None,
+                 diagnostics: bool = False, on_bar_event: Optional[Callable[[dict], None]] = None) -> None:
         self.profile = check_profile_path(profile_dir if profile_dir is not None else profile_root() / "default")
         self.headless = headless
         self.allow_hosts = None if allow_hosts is None else frozenset(h.lower() for h in allow_hosts)
@@ -130,7 +132,9 @@ class Window:
         self._driving = 0
         self._ignore_until = 0.0
         self._bar_js = ""
-        self._bridges: dict = {}  # page -> the name of the bridge added to that page itself
+        self.diagnostics = diagnostics  # a human run: log every trusted pointer event on the bar (bar_js.py)
+        self._on_bar_event = on_bar_event
+        self.bar_log: list[dict] = []
         self._release_timer = None  # re-draws the bar when the user's idle release arrives
 
     # -- launch / close -------------------------------------------------------------------------------------
@@ -158,7 +162,8 @@ class Window:
                 pass
         ctx = self.context
         await ctx.expose_binding(self._name, self._on_signal)
-        self._bar_js = BAR_JS.replace("__NAME__", self._name).replace("__TOKEN__", self._token)
+        self._bar_js = (BAR_JS.replace("__NAME__", self._name).replace("__TOKEN__", self._token)
+                        .replace("__DIAG__", "1" if self.diagnostics else "0"))
         await ctx.add_init_script(self._bar_js)
         if self.allow_hosts is not None:
             await ctx.route("**/*", self._route)
@@ -265,6 +270,9 @@ class Window:
     def _on_signal(self, _source, token, kind) -> None:
         if token != self._token or self.closed:
             return
+        if kind.startswith("diag:"):
+            self._diag(kind[5:])
+            return
         now = self._now()
         if kind == "stop_button":
             self.stop = True
@@ -279,6 +287,21 @@ class Window:
         elif kind == "user":
             self._last_user = now
             self._push_state()
+
+    def _diag(self, raw: str) -> None:
+        if not self.diagnostics:
+            return
+        try:
+            ev = json.loads(raw)
+        except ValueError:
+            return
+        ev["seen_at"] = time.time()
+        self.bar_log = (self.bar_log + [ev])[-500:]
+        if self._on_bar_event:
+            try:
+                self._on_bar_event(ev)
+            except Exception:
+                pass
 
     def take_over(self) -> None:
         self._sticky = True
@@ -316,19 +339,10 @@ class Window:
             self._release_timer = asyncio.get_running_loop().call_later(IDLE_RELEASE_S + 0.1, self._push_state)
 
     async def _ensure_bar(self, page) -> None:
-        """See bar_js.py: a window.open() popup keeps its window across its first navigation and the context's
-        bridge never reaches it, so give the page its own bridge and run the bar script again, naming it."""
-        if not self._bar_js or self.closed:
-            return
-        name = self._bridges.get(page)
-        if name is None:
-            name = self._bridges[page] = "__oculiz_" + secrets.token_hex(6)
-            try:
-                await page.expose_binding(name, self._on_signal)
-            except Exception:
-                self._bridges.pop(page, None)
-                return
-        await self._eval_quiet(page, self._bar_js.replace("__BRIDGE__", name), None)
+        """See bar_js.py: a window.open() popup keeps its window across its first navigation, so run the bar script
+        again after each load (it only puts the listeners and the bar back)."""
+        if self._bar_js and not self.closed:
+            await self._eval_quiet(page, self._bar_js, None)
 
     @staticmethod
     async def _eval_quiet(page, js, arg) -> None:

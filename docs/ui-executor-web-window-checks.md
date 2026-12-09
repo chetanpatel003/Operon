@@ -24,6 +24,11 @@ Start the pages: `python -c "import sys; sys.path.insert(0,'tests'); from ui_pag
 - [ ] It never hides a page control from a click: with a page that has a button at the top centre, the driver can
       still click it (only the two bar buttons take the pointer).
 - [ ] Stop: sets `stop_requested()` (try it during a `wait_for`), and the next `act` returns `stopped`.
+- [ ] START FROM A CLEAN STATE for the three steps below: wait until the bar says "Oculiz is driving" and nothing is
+      happening, click once on an empty part of the page, then do them in this order: Take over, Carry on, then the
+      mouse-in-popup step (open the popup, wait for "Oculiz is driving" in it, then move the mouse over it).
+      Run the window with `diagnostics=True`: every trusted pointer event on the bar and click on the page is logged
+      (`window.bar_log`), so "not seen" can be told apart from "click never reached the page".
 - [ ] Take over: the bar says "You're in control" with a green Carry on; `pause_requested()` stays True until Carry on
       is pressed (no timer). Carry on puts "Oculiz is driving" back.
 - [ ] The bar's text is not in `data_text`, and it looks right on a dark page, a very wide page and a mobile-width

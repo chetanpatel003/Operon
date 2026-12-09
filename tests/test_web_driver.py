@@ -930,3 +930,153 @@ async def test_a_popup_the_page_opened_with_window_open_has_the_bar(pages):
         # has a listener of its own; that is a check for the real window, see docs/ui-executor-web-window-checks.md)
     finally:
         await d.close()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# the bar's buttons: where they are, that nothing covers them, and that they work with a real click
+
+
+PROBE = "(t) => window['__oculiz_bar_' + t]('probe')"
+
+
+async def probe(d, page=None):
+    return await (page or d.w.active).evaluate(PROBE, d.w._token)
+
+
+def centre(b):
+    return b["x"] + b["w"] / 2, b["y"] + b["h"] / 2
+
+
+async def user_click(page, b):
+    """A user's click: the pointer travels to the button in several moves, then presses."""
+    cx, cy = centre(b)
+    await page.mouse.move(cx - 120, cy + 90)
+    await page.mouse.move(cx - 60, cy + 40, steps=4)
+    await page.mouse.move(cx, cy, steps=4)
+    await page.mouse.down()
+    await page.mouse.up()
+
+
+async def wait_for(cond, timeout=6.0):
+    for _ in range(int(timeout / 0.1)):
+        if cond():
+            return True
+        await asyncio.sleep(0.1)
+    return False
+
+
+def _button(pr, name):
+    return next(b for b in pr["buttons"] if b["name"] == name)
+
+
+async def _bar_checks(d, page):
+    """Take over and Carry on with real clicks on `page`, which is the active page."""
+    pr = await probe(d, page)
+    assert pr["text"] == "Oculiz is driving" and pr["z"] == "2147483647"
+    for name in ("Take over", "Stop"):
+        b = _button(pr, name)
+        assert b["visible"] and b["w"] > 20 and b["h"] > 10, b
+        assert b["hostTop"] and b["buttonTop"], f"{name} is covered by something: {b}"
+        assert b["pointerEvents"] == "auto" and pr["hostPointerEvents"] == "none"
+    assert not _button(pr, "Carry on")["visible"]
+    # the real click, travelling there like a user: on the way the driver pauses by itself (the mouse moved)...
+    await user_click(page, _button(pr, "Take over"))
+    assert await wait_for(lambda: d.w._sticky), "a real click on Take over did not reach the driver"
+    assert d.pause_requested() is True
+    pr2 = await probe(d, page)
+    assert pr2["text"] == "You're in control" and _button(pr2, "Carry on")["visible"]
+    # ...and the buttons did not move under the pointer
+    assert (pr2["buttons"][0]["x"], pr2["buttons"][0]["y"]) == (pr["buttons"][0]["x"], pr["buttons"][0]["y"]) or \
+        _button(pr2, "Take over")["x"] == _button(pr, "Take over")["x"], "Take over moved when the bar changed state"
+    await asyncio.sleep(2.6)  # longer than the idle release: a take-over by button holds until Carry on
+    assert d.pause_requested() is True and d.w._sticky is True
+    assert (await probe(d, page))["text"] == "You're in control"
+    cb = _button(await probe(d, page), "Carry on")
+    assert cb["hostTop"] and cb["buttonTop"], f"Carry on is covered: {cb}"
+    await user_click(page, cb)
+    assert await wait_for(lambda: not d.w._sticky), "a real click on Carry on did not reach the driver"
+    assert await wait_for(lambda: not d.pause_requested(), 5), "the pause did not end after Carry on"
+    await asyncio.sleep(0.4)
+    assert (await probe(d, page))["text"] == "Oculiz is driving", "the bar still shows the paused state"
+    assert not _button(await probe(d, page), "Carry on")["visible"]
+
+
+async def test_take_over_and_carry_on_buttons_work_with_a_real_click_on_the_first_page(pages):
+    d = await open_driver(pages)
+    try:
+        await asyncio.sleep(0.3)
+        await _bar_checks(d, d.w.active)
+    finally:
+        await d.close()
+
+
+async def test_take_over_and_carry_on_buttons_work_with_a_real_click_in_a_window_open_popup(pages):
+    d = await open_driver(pages, "popup.html")
+    try:
+        first = d.w.active
+        assert (await press(d, "Open popup window")).ok
+        for _ in range(30):
+            if d.w.active is not first:
+                break
+            await asyncio.sleep(0.1)
+        await asyncio.sleep(1.0)
+        page = d.w.active
+        # a headless popup gets no synthetic input until the page has a listener of its own (see the test above)
+        await page.evaluate("() => window.addEventListener('mousemove', () => {}, true)")
+        await _bar_checks(d, page)
+    finally:
+        await d.close()
+
+
+async def test_moving_the_mouse_to_the_bar_does_not_move_or_hide_take_over(pages):
+    """The cause of "Take over not seen" in the real runs: the mouse moving toward the bar paused the driver, and the bar
+    swapped Take over for Carry on under the pointer, so the click landed on Carry on (which only resumes)."""
+    d = await open_driver(pages)
+    try:
+        await asyncio.sleep(0.3)
+        page = d.w.active
+        before = _button(await probe(d), "Take over")
+        cx, cy = centre(before)
+        for i in range(8):  # the user's pointer on its way to the button: the driver pauses by itself
+            await page.mouse.move(cx - 200 + 25 * i, cy + 150 - 18 * i)
+        await settle(0.5)
+        assert d.pause_requested() is True and d.w._sticky is False
+        pr = await probe(d)
+        after = _button(pr, "Take over")
+        assert after["visible"] and (after["x"], after["y"], after["w"]) == (before["x"], before["y"], before["w"]), \
+            f"Take over moved or went away when the pause began: {before} -> {after}"
+        assert after["hostTop"] and after["buttonTop"]
+        await user_click(page, after)
+        assert await wait_for(lambda: d.w._sticky), "the click on Take over was taken as something else"
+    finally:
+        await d.close()
+
+
+async def test_diagnostics_log_every_trusted_pointer_event_on_the_bar_and_clicks_on_the_page(pages):
+    seen = []
+    d = await open_driver(pages, diagnostics=True, on_bar_event=seen.append)
+    try:
+        await asyncio.sleep(0.3)
+        page = d.w.active
+        tb = _button(await probe(d), "Take over")
+        await user_click(page, tb)
+        assert await wait_for(lambda: d.w._sticky)
+        await page.mouse.click(300, 400)  # a click on the page, away from the bar
+        await settle()
+        bar = [e for e in seen if e["at"] == "bar"]
+        assert {"pointerdown", "pointerup", "click"} <= {e["ev"] for e in bar}, seen
+        assert all(e["target"] == "Take over" for e in bar if e["ev"] in ("pointerdown", "click")), bar
+        on_page = [e for e in seen if e["at"] == "page" and e["ev"] == "click"]
+        assert any(e["onBar"] for e in on_page) and any(not e["onBar"] and e["target"].startswith(("body", "html", "h1", "div")) for e in on_page), on_page
+        assert all({"t", "x", "y", "target"} <= set(e) for e in seen) and d.w.bar_log == seen[-500:]
+        # off by default: a window without diagnostics records nothing
+    finally:
+        await d.close()
+    d = await open_driver(pages)
+    try:
+        await asyncio.sleep(0.3)
+        await user_click(d.w.active, _button(await probe(d), "Stop"))
+        assert await wait_for(lambda: d.stop_requested())
+        assert d.w.bar_log == []
+    finally:
+        await d.close()

@@ -35,6 +35,12 @@ Browsers cache: outside the repo (`PLAYWRIGHT_BROWSERS_PATH`). Headless in tests
     "You're in control" after the pause released (e1af462); a window.open() popup had no bar (368bfa9).
 13. [done] Headless 3 x 50 presses: min/median/max 331/335/452, 330/335/430, 331/334/386 ms; none over 2 s.
 
+14. [done] Why "Take over not seen" (twice): the mouse moving toward the bar paused the driver, and the bar then hid Take over
+    and showed Carry on in its place, so the click landed on Carry on. Not a covered button: elementFromPoint at each
+    button's centre returns the button, on the first page and in the popup. Fix: the bar's layout never changes (Carry on
+    is invisible, not absent, while driving), plus `diagnostics=True` logging. 4 tests (real clicks on both, popup, the
+    mouse-travel case, diagnostics); the first three fail with the old bar. Suite 4606 passed, 136 skipped.
+
 ## Numbers
 - Baseline main after PR #16: 4550 passed, 136 skipped, 0 failed.
 - This branch, full suite: 4593 passed, 136 skipped, 0 failed (+43: 40 driver tests, 3 page tests).
