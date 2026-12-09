@@ -27,13 +27,13 @@ Browsers cache: outside the repo (`PLAYWRIGHT_BROWSERS_PATH`). Headless in tests
 11. [done] `tests/ui_pages/endless.html` ("Load more" adds ten rows forever, for UIX-E's 40-step limit check), a
     50-click test, and a line in the window-checks doc.
 
-12. [partly done] Supervised real-window run (Mac, local pages, managed Chromium): phases 0-3 and 6 done; phases 4-5 and
-    7-10 still to run (see the PR body). Found and fixed: the bar kept saying "You're in control" after the pause
-    released by itself (test added). Script: not committed (scratch); the checks are in the window-checks doc.
-
-13. [done] Second supervised run, part 1 (driver only; window 1): popup, download refused, upload refused, 50 presses
-    on endless.html all as designed, except: a window.open() popup had NO bar (fixed: the bar script is re-run after each
-    load and no longer trusts `isConnected`; test added). Cookie restart and the human steps still to run (waiting for Chetan).
+12. [done] Supervised real-window runs (Mac, localhost pages, managed Chromium, 9-10 December): results are in PR #19.
+    Seen: bar, driver's own input ignored, mouse and key take-over, Stop button, Esc, popup (new tab and window.open),
+    download and upload refused, 50 presses on endless.html, cookie kept after a restart, no process left behind.
+    NOT seen: the Take over button (twice, 60 s and 150 s), so Carry on after it is untested in the real window; the mouse
+    inside a window.open() popup is inconclusive (the driver was already paused). Bugs found and fixed: the bar kept
+    "You're in control" after the pause released (e1af462); a window.open() popup had no bar (368bfa9).
+13. [done] Headless 3 x 50 presses: min/median/max 331/335/452, 330/335/430, 331/334/386 ms; none over 2 s.
 
 ## Numbers
 - Baseline main after PR #16: 4550 passed, 136 skipped, 0 failed.
