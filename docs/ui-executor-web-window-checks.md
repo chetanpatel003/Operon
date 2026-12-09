@@ -53,6 +53,9 @@ Start the pages: `python -c "import sys; sys.path.insert(0,'tests'); from ui_pag
       `upload.html`: no file dialog appears, `upload` is returned.
 - [ ] A JS `alert`/`confirm` on a real page does not hang the driver; the dialog is dismissed and reported.
 - [ ] `slow.html`: `wait_for` works across the 3 s part and ends with `step_timeout` at the 60 s limit.
+- [ ] `endless.html` (UIX-E's step-limit check): "Load more" adds ten rows on every press and never runs out, so a
+      task that keeps pressing it must end at the 40-step limit (`step_limit`), not at "no more results". Press it by
+      hand 50 times first: the button stays, and the window stays responsive as the page grows.
 - [ ] A very heavy real page (a news site): `observe()` returns in well under a second or two, the control list is
       about a screen's worth, and `data_text` is capped (8,000 characters).
 - [ ] Single-page apps (the page changes without a navigation): refs stay the same for controls that stay; refs of

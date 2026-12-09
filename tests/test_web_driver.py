@@ -866,3 +866,19 @@ def test_nothing_else_in_the_web_package_starts_a_process_or_a_browser():
     assert starts == [], starts  # the one-off browser download is proc.stream in install.py, which isn't in this list
     install = (web / "install.py").read_text()
     assert install.count("proc.stream(") == 1
+
+
+async def test_endless_page_load_more_never_runs_out(pages):
+    d = await open_driver(pages, "endless.html")
+    try:
+        assert "Result 10" in (await d.observe()).data_text and "Result 11" not in (await d.observe()).data_text
+        for i in range(50):
+            r = await press(d, "Load more")  # the button is found again every time
+            assert r.ok and r.changed is True, (i, r)
+        obs = await d.observe()
+        assert named(obs, "Load more") is not None, "the button is gone after 50 clicks"
+        assert "Result 510" in obs.data_text, "each click adds ten rows"
+        assert "no more" not in obs.data_text.lower()
+        assert len(obs.controls) <= 150
+    finally:
+        await d.close()

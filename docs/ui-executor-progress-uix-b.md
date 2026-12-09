@@ -24,6 +24,9 @@ Browsers cache: outside the repo (`PLAYWRIGHT_BROWSERS_PATH`). Headless in tests
     Chromium process after close (twice), after an exception mid-task, after a browser crash and after a failed
     launch; the launch record; the executable allow-list; nothing else in the package starts a process.
 
+11. [done] `tests/ui_pages/endless.html` ("Load more" adds ten rows forever, for UIX-E's 40-step limit check), a
+    50-click test, and a line in the window-checks doc.
+
 ## Numbers
 - Baseline main after PR #16: 4550 passed, 136 skipped, 0 failed.
 - This branch, full suite: 4593 passed, 136 skipped, 0 failed (+43: 40 driver tests, 3 page tests).
