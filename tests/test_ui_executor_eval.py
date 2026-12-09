@@ -304,3 +304,16 @@ def test_live_model_is_a_stub():
         asyncio.run(models.LiveModel("claude-haiku-5-5", "low").decide(None, []))
     with pytest.raises(NotImplementedError):
         models.parse_reply("click @1", None)
+
+
+# -- the manual-check doc (step 4) ----------------------------------------------------------------------------------
+def test_manual_checks_are_numbered_52_to_69_with_no_gaps():
+    text = (ROOT / "docs" / "ui-executor-manual-checks.md").read_text(encoding="utf-8")
+    heads = [int(n) for n in re.findall(r"^### (\d+) ", text, re.M)]
+    assert heads == list(range(52, 70))
+    rows = [int(n) for n in re.findall(r"^\| (\d+) \| \| \| \|", text, re.M)]
+    assert rows == heads  # the results table has one row per check
+    assert "ui-executor-windows-checks.md" in text and "from 70" in text
+    for h in re.split(r"^### ", text, flags=re.M)[1:]:
+        for word in ("**Should happen:**", "**Trace:**", "**Fail if:**"):
+            assert word in h, h[:40]

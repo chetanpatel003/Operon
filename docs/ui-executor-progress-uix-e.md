@@ -22,7 +22,7 @@ Baseline on main after PR #16: 4550 passed, 136 skipped, 0 failed.
 | 1 | Worktree, progress doc, `screens.py`, `schema.py`, first tests | done (5 tests) |
 | 2 | `prompts.yaml`, `runner.py`, `models.py`, tests | done: 70 tasks, 23 tests (numbers below) |
 | 3 | `bakeoff.py` (dry mode, guards, tie-break), tests | done: 31 tests in all |
-| 4 | `docs/ui-executor-manual-checks.md` (52 to 69) | |
+| 4 | `docs/ui-executor-manual-checks.md` (52 to 69) | done (test of the numbering and layout) |
 | 5 | CLAUDE.md and companion-architecture.md sections | |
 | 6 | Full suite, smoke check on 7855, PR | |
 
@@ -54,3 +54,10 @@ Baseline on main after PR #16: 4550 passed, 136 skipped, 0 failed.
   retries), about 1,752 credits across the three models (Flash-Lite 1 and Flash 2 credits a call, as in the Files
   bake-off; **Haiku 5.5 at 3 is a placeholder, price unknown**). Running only the 45 English tasks would cut that by
   about a third. Measure the real prices before a live run.
+
+## Step 4 notes
+
+- 18 checks, 52 to 69, one doc with Mac and Windows steps together (setup differs only in data folder and trace command).
+- Assumptions to confirm, listed in the final questions: how UIX-B's test server is started and its `_record` page;
+  the endless variant's URL (`long-results.html?endless=1`); the trace's reason field name on the `autopilot` step;
+  the Windows data folder path; the answer-card wording of Settings row texts.
