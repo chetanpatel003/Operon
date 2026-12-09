@@ -193,7 +193,7 @@ def _win_eject(mount: str) -> None:
     import comtypes.client
 
     comtypes.CoInitialize()
-    shell = comtypes.client.CreateObject("Shell.Application", dynamic=True)
+    shell = proc.com_object("Shell.Application", dynamic=True)
     shell.NameSpace(17).ParseName(mount).InvokeVerb("Eject")
 
 
