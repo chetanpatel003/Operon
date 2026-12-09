@@ -71,6 +71,47 @@ def _install(delay: float) -> None:
     G.Sim.turn, G.Sim._install_brain = turn, install
 
 
+def _expected(ops: set) -> str:
+    """What a step's click does to the screen, from the effects the task's recording gives it."""
+    if ops <= {"select", "check", "value"}:
+        return "value_changed"
+    if "drop_window" in ops:
+        return "window_opened"
+    if "focus" in ops:
+        return "focus_changed"
+    return "control_appeared"
+
+
+def _structured_plans() -> None:
+    """The reference replies, with the first reply's plan written the way the step-b prompt asks for it: each step an
+    object that names its control. This is what a model that follows the new plan format would send; the recorded
+    replies are all the old format (plain sentences), which the instant path can't use."""
+    import re
+
+    real = G.reference
+
+    def reference(task):
+        r = real(task)
+        calls = r["calls"]
+        names = [c["refs"][0]["name"] for c in calls if c["refs"]]
+        m = re.search(r"plan\((\[.*?\])\)(?=\n)", calls[0]["text"])
+        if m:
+            labels = json.loads(m.group(1))
+            ops = [{e["op"] for e in st.get("effects", [])} for st in G.routes_of(task)[0]["steps"]]
+            objs = []
+            for lab, n, o in zip(labels, names, ops):
+                d = {"step": lab}
+                if n:
+                    d["name"] = n
+                d["expected_change"] = _expected(o)
+                objs.append(d)
+            calls[0]["text"] = calls[0]["text"].replace(m.group(0), "plan(" + json.dumps(objs) + ")", 1)
+        return r
+
+    G.reference = reference
+    G.load_replies = lambda *a, **k: None
+
+
 def _pct(xs, q):
     xs = sorted(x for x in xs if x is not None)
     return round(xs[min(len(xs) - 1, int(q * len(xs)))]) if xs else None
@@ -91,7 +132,16 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model-delay", type=float, default=0.0)
     ap.add_argument("--out", default="")
+    ap.add_argument("--structured-plans", action="store_true",
+                    help="write each reply's plan in the new object format (step + control name), as a model following the prompt would")
+    ap.add_argument("--no-instant", action="store_true", help="switch the instant path off: today's full turn (the 'before')")
     a = ap.parse_args(argv)
+    if a.no_instant:
+        from backend.companion import guide_advance
+
+        guide_advance.INSTANT = False
+    if a.structured_plans:
+        _structured_plans()
     _install(a.model_delay)
     runs = G.run_tasks("replay")
     ok = sum(1 for r in runs if r.status == "ok")

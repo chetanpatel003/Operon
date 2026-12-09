@@ -108,6 +108,7 @@ class Turn:
     verify: Any = None        # F120: the Instant whose step is checked, in check(), after its ring was drawn
     retry_line: str = ""      # F120: what to say when the same step comes back (guide_advance.TRY_AGAIN)
     look_again: bool = False  # F120 step e: the instant path found nothing; if the model is next, say so once
+    say_first: str = ""        # F120 step e: the one line the model's speaker says before its own lines
 
 
 @dataclass
@@ -165,8 +166,7 @@ async def run_loop(profile: Profile, turn: Turn, host) -> None:
                 from . import guide_advance as _ga2
 
                 turn.look_again = False
-                turn.tr.step("say_wait", {"text": _ga2.LOOK_AGAIN}, "model_next")
-                await _say(turn, host, _ga2.LOOK_AGAIN)
+                turn.say_first = _ga2.LOOK_AGAIN  # spoken first by the model's own speaker, so it never waits for it
         if not await decide(profile, turn, host, obs):
             return
         # act: the decide step's one action runs through act() (step f).
@@ -899,6 +899,11 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
 
     turn.speaker = speaker = speech.LineSpeaker(turn.on_voice)
     st.speaker = speaker
+    if turn.say_first:  # F120 step e: queued ahead of the model's lines on the same speaker, so nothing overlaps or waits
+        line, turn.say_first = turn.say_first, ""
+        turn.emit({"type": "line", "id": f"{turn.turn_id}-0", "text": line})
+        tr.step("say", {"text": line}, "spoken")
+        speaker.say(f"{turn.turn_id}-0", line)
     parser = script.ScriptParser(shot.w, shot.h, controls) if shot is not None else script.ScriptParser(1, 1)
     if shot is not None:
         from . import ocr
