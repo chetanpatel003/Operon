@@ -66,6 +66,8 @@ def run_script(script: dict, mp, dialect: str = "bash", setup=None) -> tuple[lis
     H.build(home)
     mp.setattr(terminal, "HOME", str(home))
     mp.setenv("HOME", str(home))
+    mp.setenv("USERPROFILE", str(home))  # Windows: Path.home() and ~ read this, not HOME
+    mp.setattr(folders, "known_folder", lambda n, _h=home: H._known_in(_h, n))
     for d in H.APPROVED:
         folders.allow(home / d, always=True)
     win = dialect == "powershell"
@@ -87,7 +89,11 @@ def run_script(script: dict, mp, dialect: str = "bash", setup=None) -> tuple[lis
         return "scripted", "context-eval"
 
     async def stream(tool, model, system, messages, image_b64, meter=None, kind=""):
-        calls.append({"user": messages[-1]["content"] if messages else "", "messages": messages, "system": system,
+        # Recorded with "/" on every computer: Windows writes these paths with backslashes, and a check for the
+        # forward-slash form would never match there, so an "absent" check could not catch a leak.
+        slashed = [{**m, "content": m["content"].replace(os.sep, "/")} if isinstance(m.get("content"), str) else m
+                   for m in messages]
+        calls.append({"user": slashed[-1]["content"] if slashed else "", "messages": slashed, "system": system,
                       "kind": kind})
         text = queue.pop(0) if queue else ("done" if kind == "files" else 'say("Okay.")')
         for line in text.splitlines():

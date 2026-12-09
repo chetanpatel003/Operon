@@ -165,10 +165,15 @@ def _common(rows: list) -> tuple[list[str], str]:
     rows = [str(r) for r in rows]
     if len(rows) < 2:
         return rows, ""
-    cut = min(r.rfind("/") for r in rows)
+    seps = "/" + (os.sep if os.sep != "/" else "")  # F212: Windows paths use the other slash
+
+    def last(p: str) -> int:
+        return max(p.rfind(s) for s in seps)
+
+    cut = min(last(r) for r in rows)
     pre = rows[0][: cut + 1] if cut > 0 else ""
     while pre and not all(r.startswith(pre) for r in rows):
-        pre = pre[: pre.rstrip("/").rfind("/") + 1]
+        pre = pre[: last(pre.rstrip(seps)) + 1]
     if len(pre) < 3:
         return rows, ""
     return [r[len(pre):] or r for r in rows], pre

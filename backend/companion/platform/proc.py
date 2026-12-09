@@ -12,6 +12,9 @@ call()      subprocess.run for the rest of the backend, as it was (its own
             errors, its own options), with the argument-list check.
 spawn()     subprocess.Popen the same way.
 startfile() Windows' os.startfile (a file, a URL or a Settings page).
+com_object(), com_instance(), com_moniker(), com_running()   COM (F119): making an object can
+            start a program, so only Windows' own listed ones are made, and an
+            Office window already open is only wrapped.
 
 tests/terminal_guard.py (`direct_starts`) fails the suite on any program start
 anywhere else in the backend, naming the file and line. Tests replace run and
@@ -150,6 +153,58 @@ def spawn(argv, **kw) -> subprocess.Popen:
     if kw.pop("shell", False):
         raise ValueError("never a shell")
     return subprocess.Popen(_argv(argv), **kw)
+
+
+# -- F119: COM can start a program too ("Excel.Application" starts Excel), so objects are made only here ------------
+COM_OBJECTS = ("Shell.Application", "Microsoft.Update.AutoUpdate", "CUIAutomation")  # Windows' own; no window opens
+COM_CLASSES = ("{BCDE0395-E52F-467C-8E3D-C4579291692E}",)                            # MMDeviceEnumerator (volume)
+
+
+def com_object(what, **kw):
+    """comtypes.client.CreateObject for the objects in COM_OBJECTS. Anything else is refused: a program, Office
+    included, is started with spawn(), where the guard and the tests see it."""
+    name = what if isinstance(what, str) else getattr(what, "__name__", "")
+    if name not in COM_OBJECTS:
+        raise ValueError(f"not a COM object Oculiz may make: {name or what!r}")
+    import comtypes.client
+
+    return comtypes.client.CreateObject(what, **kw)
+
+
+def com_instance(clsid: str, interface, context):
+    """comtypes.CoCreateInstance for the classes in COM_CLASSES."""
+    if str(clsid).upper() not in COM_CLASSES:
+        raise ValueError(f"not a COM class Oculiz may make: {clsid!r}")
+    import comtypes
+
+    return comtypes.CoCreateInstance(comtypes.GUID(clsid), interface, context)
+
+
+COM_MONIKERS = (r"winmgmts:root\cimv2", r"winmgmts:root\wmi")                           # WMI, read for devices and brightness
+
+
+def com_moniker(name: str, **kw):
+    """comtypes.client.CoGetObject for the names in COM_MONIKERS (a moniker can start a program too)."""
+    if name not in COM_MONIKERS:
+        raise ValueError(f"not a COM name Oculiz may open: {name!r}")
+    import comtypes.client
+
+    return comtypes.client.CoGetObject(name, **kw)
+
+
+def wmi_value(item, name: str):
+    """One property of a WMI result. Late binding can't see item.Name on a WMI object (F200); Properties_ can."""
+    return item.Properties_(name).Value
+
+
+def com_running(disp):
+    """A late-bound wrapper round an object that is already running (from the Running Object Table). A name is
+    refused: Dispatch("Word.Application") would start Word."""
+    if isinstance(disp, (str, bytes)):
+        raise ValueError("an object that is already running, never a name to start")
+    import win32com.client.dynamic
+
+    return win32com.client.dynamic.Dispatch(disp)
 
 
 def startfile(target, operation: str | None = None) -> None:

@@ -51,9 +51,10 @@ def read_windows() -> list[dict]:
     import comtypes.client
 
     from .. import uia
+    from . import proc
 
     uia._com_init()
-    shell = comtypes.client.CreateObject("Shell.Application", dynamic=True)
+    shell = proc.com_object("Shell.Application", dynamic=True)
     out = []
     wins = shell.Windows()
     for i in range(int(wins.Count)):

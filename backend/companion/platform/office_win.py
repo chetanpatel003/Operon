@@ -14,8 +14,8 @@ from ctypes import wintypes
 
 import pythoncom
 import pywintypes
-import win32com.client.dynamic
 
+from . import proc
 from .files import FilesError
 from .office import APP_NAMES, kind_of, same
 
@@ -87,7 +87,7 @@ class WinOffice:
     def _doc(self, path: str):
         for name, disp in self._running():
             if same(name, path):
-                return win32com.client.dynamic.Dispatch(disp)
+                return proc.com_running(disp)
         raise FilesError("missing", f"{os.path.basename(path)} isn't open any more.")
 
     def _ws(self, path: str, sheet: str):
@@ -148,8 +148,6 @@ class WinOffice:
             raise FilesError("failed", f"I can't find {APP_NAMES.get(kind, 'the app for that')} on this computer.")
         if any(same(d, path) for d in self.documents()):
             return
-        from . import proc
-
         proc.spawn([exe, os.path.normpath(path)])  # Office itself, with the user's own file
         end = time.monotonic() + OPEN_S
         while time.monotonic() < end:

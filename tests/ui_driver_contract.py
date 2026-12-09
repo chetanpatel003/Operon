@@ -1,0 +1,147 @@
+"""The Driver contract suite: every Driver (FakeDriver, the web lane, the desktop lane) passes it.
+
+Not collected on its own (no test_ prefix). Use it by subclassing DriverContract in a test file and filling in
+the three hooks; the subclass's name must start with Test:
+
+    class TestWebDriverContract(DriverContract):
+        async def make_driver(self): ...      # a driver showing the contract screen, below
+        def simulate_stop(self, driver): ...  # what Esc / Stop / "stop" does in that lane
+        def simulate_pause(self, driver): ... # the user moving the mouse or typing in the window
+
+The contract screen (tests/ui_pages/contract.html for the web lane, docs/ui-executor-test-pages.md):
+
+    textbox  "Name"
+    textbox  "Password"   a password field: secure
+    button   "Hidden"     not visible (display: none)
+    button   "Next"       clicking it shows the after screen
+    button   "Cancel"
+  after Next:
+    textbox  "Name"       still there
+    button   "Cancel"     still there
+    "Thanks"              text; "Next" is gone
+
+Roles are the executor's own names (textbox, button); each lane maps its roles to them.
+"""
+
+from __future__ import annotations
+
+from backend.companion.autopilot import errors
+from backend.companion.autopilot.driver import Driver
+from backend.companion.autopilot.types import ActResult, Command, CommandKind, Lane, Observation
+
+
+def named(obs: Observation, name: str):
+    hits = [c for c in obs.controls if c.name == name]
+    assert len(hits) <= 1, f"two controls named {name!r} on the contract screen"
+    return hits[0] if hits else None
+
+
+class DriverContract:
+    async def make_driver(self) -> Driver:
+        raise NotImplementedError
+
+    def simulate_stop(self, driver) -> None:
+        raise NotImplementedError
+
+    def simulate_pause(self, driver) -> None:
+        raise NotImplementedError
+
+    async def _driver(self):
+        d = await self.make_driver()
+        assert isinstance(d, Driver), "the driver doesn't have every method of the Driver protocol"
+        assert isinstance(d.lane, Lane)
+        return d
+
+    async def test_refs_unique_and_stable_within_a_screen(self):
+        d = await self._driver()
+        try:
+            a, b = await d.observe(), await d.observe()
+            refs = [c.ref for c in a.controls]
+            assert refs and len(refs) == len(set(refs)), "refs repeat within one screen"
+            assert all(isinstance(r, int) and r > 0 for r in refs)
+            assert {c.name: c.ref for c in a.controls} == {c.name: c.ref for c in b.controls}, \
+                "the same screen looked at twice numbered its controls differently"
+            assert isinstance(a, Observation) and a.lane == d.lane
+        finally:
+            await d.close()
+
+    async def test_act_on_unknown_ref_is_refused(self):
+        d = await self._driver()
+        try:
+            obs = await d.observe()
+            missing = max(c.ref for c in obs.controls) + 1000
+            for cmd in (Command(CommandKind.CLICK, ref=missing), Command(CommandKind.TYPE, ref=missing, text="x"),
+                        Command(CommandKind.CLICK, ref=None)):
+                r = await d.act(cmd)
+                assert isinstance(r, ActResult)
+                assert r.ok is False and r.reason == errors.NO_SUCH_CONTROL, (cmd, r)
+        finally:
+            await d.close()
+
+    async def test_find_after_a_change(self):
+        d = await self._driver()
+        try:
+            before = await d.observe()
+            name, nxt = named(before, "Name"), named(before, "Next")
+            assert name and nxt
+            r = await d.act(Command(CommandKind.CLICK, ref=nxt.ref))
+            assert r.ok, r
+            after = await d.observe()
+            found = await d.find(name.fingerprint)
+            assert found is not None and found.name == "Name"
+            assert found.ref == named(after, "Name").ref, "find() gave a ref that isn't the one on the screen now"
+            assert named(after, "Next") is None
+            assert await d.find(nxt.fingerprint) is None, "find() found a control that is gone"
+        finally:
+            await d.close()
+
+    async def test_secure_fields_are_flagged_and_never_typed_into(self):
+        d = await self._driver()
+        try:
+            obs = await d.observe()
+            pw = named(obs, "Password")
+            assert pw is not None and pw.secure is True
+            assert pw.value is None, "a secure field's value was read"
+            assert named(obs, "Name").secure is False
+            r = await d.act(Command(CommandKind.TYPE, ref=pw.ref, text="hunter2"))
+            assert r.ok is False and r.reason == errors.SECURE_FIELD
+        finally:
+            await d.close()
+
+    async def test_hidden_controls_are_excluded(self):
+        d = await self._driver()
+        try:
+            obs = await d.observe()
+            assert named(obs, "Hidden") is None
+            assert not any(c.hidden for c in obs.controls)
+        finally:
+            await d.close()
+
+    async def test_pause_requested(self):
+        d = await self._driver()
+        try:
+            assert d.pause_requested() is False
+            self.simulate_pause(d)
+            assert d.pause_requested() is True
+        finally:
+            await d.close()
+
+    async def test_stop_requested(self):
+        d = await self._driver()
+        try:
+            assert d.stop_requested() is False
+            self.simulate_stop(d)
+            assert d.stop_requested() is True
+            obs = await d.observe()
+            r = await d.act(Command(CommandKind.CLICK, ref=named(obs, "Cancel").ref))
+            assert r.ok is False and r.reason == errors.STOPPED, "a driver acted after Stop"
+        finally:
+            await d.close()
+
+    async def test_close_is_idempotent(self):
+        d = await self._driver()
+        obs = await d.observe()
+        await d.close()
+        await d.close()
+        r = await d.act(Command(CommandKind.CLICK, ref=named(obs, "Cancel").ref))
+        assert r.ok is False and r.reason == errors.DRIVER_CLOSED

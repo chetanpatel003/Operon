@@ -1,0 +1,177 @@
+# UI executor ("Autopilot"): design
+
+Status: the contract (UIX-0, 9 December 2026). Every UIX session follows this
+spec. Sessions, branches and file ownership: [ui-executor-sessions.md](ui-executor-sessions.md).
+Test pages: [ui-executor-test-pages.md](ui-executor-test-pages.md).
+
+## What it is
+
+Autopilot does a task by itself on a website, and later in a desktop app, by
+clicking and typing: "find flights from Delhi to Mumbai on the 20th", "fill in
+this contact form with my details". It is a new profile (`autopilot`) on the
+companion's shared loop, task system, trust gate and trace
+([companion-architecture.md](companion-architecture.md)). It is not a second
+agent system.
+
+## Decisions
+
+- **Web lane first, desktop lane last.** The web lane (UIX-B) drives a page;
+  the desktop lane (UIX-D) drives an app through the platform layer, after the
+  web lane works.
+- **Oculiz's own browser window, never the user's Chrome.** It is visible by
+  default, with an "Oculiz is driving" bar (Stop, Take over). The user can take
+  over at any time and does sign-ins and CAPTCHAs themselves. Driving the
+  user's own Chrome and a minimized mode are later work.
+- **Form data comes from a saved profile** (name, email, phone, address),
+  approved **once per task** on the plan card, which lists each field and its
+  value. Oculiz never types a password, card number, ID number or one-time
+  code.
+- **Ships off.** The `autopilot_enabled` setting is off by default, and only a
+  click in Settings turns it on. No words, model output, page or file can turn
+  it on. Until UIX-A adds that click-only row, the key is not in
+  `backend/settings.py`'s `_DEFAULTS`, so the generic settings save drops it.
+
+## The loop: Observe, Decide, Check, Act, Verify
+
+Only Decide calls a model. Everything else is code.
+
+```
+Observe ─▶ Decide (model, or a recipe) ─▶ Check (code) ─▶ Act (driver, via act()) ─▶ Verify (code)
+   ▲                                          │ ask / never                             │
+   └──────────────────────────────────────────┴─────────────────────────────────────────┘
+```
+
+### Observe
+
+`Driver.observe()` returns an `Observation`: a numbered control list plus the
+page's or app's text.
+
+```
+@12 textbox "From" value="Delhi"
+@13 textbox "To" value=""
+@14 button "Search"
+@15 textbox "Password" secure
+```
+
+Each `Control` has its ref, role, name, state, value, box, fingerprint and a
+secure flag. A hidden control is never listed. A secure field's value is never
+read. The page or app text (`data_text`) goes to the model only inside a
+fenced DATA section, never in the instructions. Nothing in it is ever followed
+as an instruction; this is the same rule as Files' `source=file` text.
+
+### Decide
+
+One model call returns **one** command from this small language:
+
+| Command | Meaning |
+|---|---|
+| `click @ref` | click a control |
+| `type @ref "text"` | type into a field |
+| `select @ref "option"` | choose an option |
+| `key "Enter"` | press one key (`types.KEYS`) |
+| `scroll up` / `scroll down` | scroll the page or window |
+| `open url "…"` | open a page (web lane) |
+| `open app "…"` | open an app (desktop lane) |
+| `wait_for "…"` | wait until text or a control shows |
+| `back` | go back one page |
+| `say "…"` | tell the user something |
+| `ask "question" ["a", "b"]` | ask the user, with choices |
+| `done "summary"` | the task is finished |
+
+The model never writes code or shell text. A translator (UIX-A) parses the
+reply into a `Command`. An unknown command, a missing argument
+(`types.REQUIRES`) or code in the reply is refused with a one-line reason
+(`errors.LINES`) and logged in the trace. A recipe (below) can produce a
+command with no model call.
+
+### Check (code, never the model)
+
+Each command gets a tier from the control's role and the action, plus the
+task's scope. English labels are only an extra signal, never the main one
+(the F19 rule, `gate.control_tier`).
+
+| Tier | What | Examples |
+|---|---|---|
+| 1 Read | runs | observe, scroll, wait_for, back, open a page inside the scope |
+| 2 Change | runs, with undo where there is one, logged in "What Oculiz did" | type into a field, choose an option, set a filter |
+| 3 Ask first | a card worded by code, then runs on Confirm | send, submit, buy, pay, delete, sign-in, account changes; a new domain outside the request or the approved list; downloads and uploads; anything whose idea came from page or screen text (the card names the source) |
+| 4 Never | handed to the user | password, card, ID number and one-time-code fields; security settings; permission prompts; CAPTCHAs |
+
+A typed value must come from the user's request, an approved profile field or
+a value the user confirmed (the F117 rule). Anything else is refused with
+`value_not_allowed`. A `Verdict` carries the tier, whether the command may run
+now, the reason code, the card text and the source (user, screen, page,
+profile).
+
+### Act
+
+The command runs through a `Driver` (web lane or desktop lane), and through
+`act()` and the trust gate like every other companion action. The driver is
+mechanics only. It still refuses two things no check may allow: a ref that is
+not on the screen (`no_such_control`) and typing into a secure field
+(`secure_field`).
+
+### Verify
+
+Verify reuses F120's expected-change check (`Command.expect`, the kinds in
+`types.EXPECTED_CHANGE_KINDS`). If nothing changed, it retries once a
+different way (the escalation ways, `escalate.py`), then hands the step to
+Guide (ringed, "I couldn't do this one…"). Sign-in, two-factor, CAPTCHA,
+payment and unexpected dialogs go straight to the user (`errors.TO_USER`,
+`sensitive.py`): they are never tried and never retried.
+
+## Limits and control
+
+- **Per task:** 40 steps, 5 minutes, 3 domains and 60 s per step
+  (`types.TaskLimits`). A limit reached ends the task with a line written by
+  code.
+- **Stop:** Esc, the bar's Stop and "stop" always work
+  (`Driver.stop_requested`).
+- **Pause:** moving the mouse or typing in the window pauses Autopilot
+  (`Driver.pause_requested`). It acts on nothing until the user lets go or
+  resumes.
+- **Plan card first** for a task over 3 steps or with a Tier 3 step. The card
+  lists the steps and every profile field and value to be typed. Confirm
+  approves them for this task only.
+- **One task record** on the shared task system (`tasks.py`, `resolve.py`).
+
+## Recipes
+
+Code-built shortcuts for the known part of a task, with no model call: a
+flight-search link built from the user's words, a site's own search URL for
+"search X for Y". A recipe gives commands, and they go through Check like any
+other. UIX-C owns them.
+
+## Types (UIX-0, `backend/companion/autopilot/`)
+
+| File | Holds |
+|---|---|
+| `types.py` | `Tier`, `Lane`, `CommandKind`, `REQUIRES`, `DRIVER_KINDS`, `KEYS`, `Source`, `ExpectedChangeLike`, `Command`, `Control`, `Observation`, `ActResult`, `Verdict`, `TaskLimits`; the reserved names |
+| `errors.py` | reason codes, one line each for the user (`LINES`), `TO_USER` |
+| `driver.py` | the `Driver` protocol |
+| `fake_driver.py` | `FakeDriver`, scripted, for tests |
+
+`Driver`: `lane`; `async observe() -> Observation`;
+`async act(command) -> ActResult` (never raises for a refusal);
+`async find(fingerprint) -> Control | None` (role, name, tree path, never a
+pixel position: `platform/fingerprint.py`); `pause_requested()`;
+`stop_requested()`; `async close()`, which does nothing when called again.
+Every driver passes `tests/ui_driver_contract.py`.
+
+`Command.expect` is typed `ExpectedChangeLike`, a protocol with F120's fields:
+`expected_change` (one of `EXPECTED_CHANGE_KINDS`, or ""), `match` (a window
+title or control name that shows the change happened) and `name` (the
+control's name). It does not import F120. UIX-A connects the two once F120 is
+merged; F120 keeps them as a plan step's meta dict.
+
+**Reserved:**
+
+- the setting `autopilot_enabled` (default off, no UI yet);
+- the profile name `autopilot`, in `profiles.RESERVED` but not in `PROFILES`,
+  so it can't be routed;
+- the trace step `autopilot`, with the fields `command` (redacted: kind, ref,
+  text length, a URL's host only), `tier` (read, change, ask or never),
+  `model_called`, `tokens`, `cost` and `ms`.
+
+The trace never holds typed text, page text or profile values, as for the
+rest of the turn trace.

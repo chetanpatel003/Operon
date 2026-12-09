@@ -150,6 +150,10 @@ FILES = Profile(
 
 PROFILES: dict[str, Profile] = {p.name: p for p in (GUIDE, LOOK, QUERY, FILES)}
 
+# Profile names taken but not routable yet: no rule or fallback label reaches them, and tools_of gives them nothing.
+# "autopilot" is the UI executor's (docs/ui-executor-design.md; UIX-A/UIX-Z make it a profile).
+RESERVED: frozenset[str] = frozenset({"autopilot"})
+
 # Turns that act without a profile's model: each shortcut's own tools.
 SHORTCUT_TOOLS: dict[str, frozenset[str]] = {
     "shortcut:open_site": frozenset({"open_url"}),

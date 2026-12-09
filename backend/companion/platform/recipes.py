@@ -446,13 +446,18 @@ def _win_brightness(value: str | None = None) -> str:
         import comtypes.client
 
         comtypes.CoInitialize()
-        wmi = comtypes.client.CoGetObject(r"winmgmts:root\wmi", dynamic=True)
+        from . import proc
+
+        wmi = proc.com_moniker(r"winmgmts:root\wmi", dynamic=True)
         if value is None:
             for m in wmi.ExecQuery("SELECT CurrentBrightness FROM WmiMonitorBrightness"):
-                return str(int(m.CurrentBrightness))
+                return str(int(proc.wmi_value(m, "CurrentBrightness")))
         else:
             for m in wmi.ExecQuery("SELECT * FROM WmiMonitorBrightnessMethods"):
-                m.WmiSetBrightness(1, int(value))
+                args = m.Methods_("WmiSetBrightness").InParameters.SpawnInstance_()
+                args.Properties_("Timeout").Value = 1
+                args.Properties_("Brightness").Value = int(value)
+                m.ExecMethod_("WmiSetBrightness", args)
                 return value
     except Exception as e:  # noqa: BLE001
         raise RecipeError("failed", "I can't change this screen's brightness.") from e
@@ -552,8 +557,9 @@ def _endpoint_volume():
         ]
 
     comtypes.CoInitialize()
-    enum = comtypes.CoCreateInstance(GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}"), IMMDeviceEnumerator,
-                                     CLSCTX_ALL)
+    from . import proc
+
+    enum = proc.com_instance("{BCDE0395-E52F-467C-8E3D-C4579291692E}", IMMDeviceEnumerator, CLSCTX_ALL)
     device = enum.GetDefaultAudioEndpoint(0, 1)  # eRender, eMultimedia
     unk = device.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
     return unk.QueryInterface(IAudioEndpointVolume)
