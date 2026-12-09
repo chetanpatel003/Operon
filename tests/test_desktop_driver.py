@@ -286,6 +286,34 @@ async def test_a_password_field_in_any_recording_is_flagged(backend, fixture, sc
         await d.close()
 
 
+# -- DPI and Retina -----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("backend,scale", [("win", 1.5), ("win", 2.0), ("mac", 2.0)])
+async def test_boxes_are_logical_and_the_click_lands_on_the_physical_centre(backend, scale, installed):
+    w = installed(World(load("finder"), backend, scale))
+    d = make(w)
+    try:
+        obs = await d.observe()
+        nxt = named(obs, "Next")
+        recorded = next(e for e in w.before if e["name"] == "Next")
+        assert list(nxt.box) == pytest.approx(recorded["rect"], abs=1), "the box isn't in logical points"
+        r = await d.act(Command(CommandKind.CLICK, ref=nxt.ref))
+        assert r.ok and r.changed
+        click = [s for s in w.shell.sent if s["kind"] == "click"][0]
+        x, y, ww, hh = recorded["rect"]
+        cx, cy = x + ww / 2, y + hh / 2
+        if backend == "win":  # SendInput takes physical pixels: each display keeps its origin (W1)
+            m = w.src._log[0]
+            cx, cy = m.x + (cx - m.x) * scale, m.y + (cy - m.y) * scale
+        assert (click["x"], click["y"]) == (pytest.approx(cx, abs=1), pytest.approx(cy, abs=1))
+    finally:
+        await d.close()
+
+
+def test_the_win_scaled_150_recording_is_at_one_and_a_half(installed):
+    snap = load("win-scaled-150")
+    assert any(float(m.get("scale") or 1) == 1.5 for m in (snap.get("monitors") or [snap["monitor"]]))
+
+
 # -- find ---------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("backend,scale", [("win", 1.5), ("mac", 2.0)])
 async def test_find_after_the_control_moves(backend, scale, installed):
@@ -307,6 +335,150 @@ async def test_find_after_the_control_moves(backend, scale, installed):
         await d.close()
 
 
+# -- accessibility first, the shell as the fallback ------------------------------------------------------------------
+async def test_the_accessibility_press_comes_first_and_the_shell_is_the_fallback(installed, monkeypatch):
+    w = installed(World(load("finder"), "win", 1.5))
+    pressed = []
+
+    def press_at(px, py):
+        x, y = w.to_log(px, py)
+        pressed.append((x, y))
+        w.clicked(x, y)
+        return "ran"
+
+    monkeypatch.setattr(w.src, "press_at", press_at)
+    d = make(w)
+    try:
+        r = await d.act(Command(CommandKind.CLICK, ref=named(await d.observe(), "Next").ref))
+        assert r.ok and pressed and not w.shell.sent, "the shell clicked though the accessibility press worked"
+        assert [a.way for a in d.last_outcome.attempts] == ["press"]
+    finally:
+        await d.close()
+    w2 = installed(World(load("finder"), "win", 1.5))
+    d2 = make(w2)
+    try:
+        r = await d2.act(Command(CommandKind.CLICK, ref=named(await d2.observe(), "Next").ref))
+        assert r.ok and [a.way for a in d2.last_outcome.attempts] == ["press", "click"]
+        assert [s["kind"] for s in w2.shell.sent] == ["click"]
+    finally:
+        await d2.close()
+
+
+async def test_typing_uses_set_value_through_the_gate(installed):
+    w = installed(World(load("browser-form"), "mac", 2.0))
+    turn = Turn()
+    d = make(w, turn)
+    try:
+        name = named(await d.observe(), "Name")
+        await d.act(Command(CommandKind.TYPE, ref=name.ref, text="Asha"))
+        assert d.last_outcome.attempts[0].way == "press"  # set_value through Accessibility first
+        steps = turn.steps("set_value")
+        assert steps and "gate" in steps[0], "the typing didn't go through act() and the gate"
+    finally:
+        await d.close()
+
+
+async def test_an_irreversible_control_asks_first_and_cancel_runs_nothing(installed):
+    w = installed(World(load("finder"), "win", 1.0))
+    w.before[3]["name"] = "Delete"  # Next becomes a Delete button
+    w._set(w.before)
+    turn = Turn()
+    turn.answer = "cancel"
+    d = make(w, turn)
+    try:
+        r = await d.act(Command(CommandKind.CLICK, ref=named(await d.observe(), "Delete").ref))
+        assert r.ok is False and r.reason == errors.DECLINED
+        assert turn.of("confirm") and not w.shell.sent
+    finally:
+        await d.close()
+
+
+async def test_a_profile_without_the_tool_is_refused_by_act(installed):
+    w = installed(World(load("finder"), "win", 1.0))
+    d = DesktopDriver(Turn(), w.window, poll=False)  # the default: the autopilot profile, no tools yet (F217)
+    try:
+        r = await d.act(Command(CommandKind.CLICK, ref=named(await d.observe(), "Next").ref))
+        assert r.ok is False and r.reason == errors.NOT_SUPPORTED and not w.shell.sent
+        assert w.screen == "before"
+    finally:
+        await d.close()
+
+
+@pytest.mark.parametrize("kind,extra", [(CommandKind.KEY, {"key": "Enter"}), (CommandKind.SCROLL, {"direction": "down"}),
+                                        (CommandKind.BACK, {}), (CommandKind.OPEN_URL, {"url": "https://example.com"})])
+async def test_what_the_desktop_lane_cannot_do_says_not_supported(kind, extra, installed):
+    w = installed(World(load("finder"), "win", 1.0))
+    d = make(w)
+    try:
+        r = await d.act(Command(kind, **extra))
+        assert r == ActResult(ok=False, reason=errors.NOT_SUPPORTED, ms=r.ms) and not w.shell.sent
+    finally:
+        await d.close()
+
+
+async def test_select_on_a_button_is_not_supported(installed):
+    w = installed(World(load("finder"), "win", 1.0))
+    d = make(w)
+    try:
+        r = await d.act(Command(CommandKind.SELECT, ref=named(await d.observe(), "Cancel").ref, text="x"))
+        assert r.ok is False and r.reason == errors.NOT_SUPPORTED
+    finally:
+        await d.close()
+
+
+async def test_wait_for_sees_text_and_times_out(installed):
+    w = installed(World(load("finder"), "win", 1.0))
+    now = [0.0]
+
+    async def sleep(s):
+        now[0] += s
+
+    d = make(w, clock=lambda: now[0], sleep=sleep)
+    try:
+        assert (await d.act(Command(CommandKind.WAIT_FOR, text="Cancel"))).ok
+        r = await d.act(Command(CommandKind.WAIT_FOR, text="Thanks"))
+        assert r.ok is False and r.reason == errors.STEP_TIMEOUT and now[0] >= d.limits.step_seconds
+    finally:
+        await d.close()
+
+
+# -- a dialog appears mid-task ----------------------------------------------------------------------------------------
+@pytest.mark.parametrize("backend,scale", [("win", 1.5), ("mac", 2.0)])
+async def test_a_dialog_that_appears_mid_task_is_reported_and_nothing_runs(backend, scale, installed):
+    w = installed(World(load("dialog"), backend, scale))
+    d = make(w)
+    try:
+        cancel = named(await d.observe(), "Cancel")
+        # The app opens a window of its own after driving started (a Save prompt): a dialog of this task.
+        x, y = w.window["rect"][:2]
+        dlg = {"hwnd": 4242, "title": "Save changes?", "app": w.window.get("app"), "process": w.window.get("process"),
+               "pid": w.window.get("pid"), "rect": [x + 60, y + 60, 300, 140]}
+        w.snap["app_windows"] = [dlg, *w.snap["app_windows"]]
+        w.snap["elements"]["4242"] = [[{"kind": "button", "name": "Don't Save", "rect": [x + 80, y + 150, 90, 24],
+                                        "enabled": True}]]
+        obs = await d.observe()
+        assert named(obs, "Don't Save") is not None, "the new dialog isn't listed"
+        r = await d.act(Command(CommandKind.CLICK, ref=cancel.ref))
+        assert r.ok is False and r.reason == errors.UNEXPECTED_DIALOG and r.reason in errors.TO_USER
+        assert not w.shell.sent
+        assert d.turn.steps("sensitive")
+    finally:
+        await d.close()
+
+
+async def test_the_apps_other_windows_open_before_driving_are_not_dialogs(installed):
+    w = installed(_plain("finder", "mac", 2.0))  # Finder: two windows of one app
+    d = make(w)
+    try:
+        obs = await d.observe()
+        mine = {e.get("name") for e in w.snap["elements"]["9829"][-1]}
+        only_other = {e["name"] for e in w.snap["elements"]["8632"][-1] if e.get("name")} - mine
+        assert only_other and not only_other & {c.name for c in obs.controls}
+        assert not any(c.fingerprint["path"][0].endswith(":dialog") for c in obs.controls)
+    finally:
+        await d.close()
+
+
 # -- unit: controls ---------------------------------------------------------------------------------------------------
 def test_roles_hidden_and_secure_rules():
     assert ctl.role("edit") == "textbox" and ctl.role("button") == "button" and ctl.role("hyperlink") == "link"
@@ -322,3 +494,22 @@ def test_roles_hidden_and_secure_rules():
     assert c.secure and c.value is None and c.ref == 7 and c.label == "@7"
     d = ctl.to_control({"kind": "button", "name": "Go", "rect": [1, 2, 30, 40], "enabled": False, "value": "x"}, 1)
     assert "disabled" in d.state and d.value is None
+
+
+def test_result_mapping_covers_the_ladder():
+    O, A = escalate.Outcome, escalate.Attempt
+    m = DesktopDriver.result_of
+    assert m(O("done", "state", "ok", [A("press", "done")])) == (True, True, "")
+    assert m(O("sensitive", "sign_in")) == (False, None, errors.SIGN_IN)
+    assert m(O("sensitive", "dialog")) == (False, None, errors.UNEXPECTED_DIALOG)
+    assert m(O("not_found", "not_found")) == (False, None, errors.NO_SUCH_CONTROL)
+    assert m(O("failed", "no_change", "failed", [A("press", "failed"), A("click", "failed")])) == \
+        (False, False, errors.NOTHING_CHANGED)
+    assert m(O("failed", "not_attempted", "failed", [A("press", "not_attempted")])) == \
+        (False, False, errors.NOT_SUPPORTED)
+    assert m(O("unsure", "target_gone", "unsure", [A("click", "unsure")])) == (True, True, "")
+    assert m(O("unsure", "timeout", "timeout", [A("click", "unsure")])) == (True, None, "")
+    assert m(O("unsure", "target_gone", "unsure", [A("press", "not_attempted")])) == \
+        (False, None, errors.NO_SUCH_CONTROL)
+    assert m(O("declined", "declined")) == (False, None, errors.DECLINED)
+    assert m(O("cancelled", "cancelled")) == (False, None, errors.STOPPED)

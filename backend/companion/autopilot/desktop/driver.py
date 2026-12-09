@@ -36,6 +36,9 @@ _ON_CONTROL = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT
 WAIT_POLL_S = 0.5
 NAME_MIN = 0.8  # find(): how close a name must be (fingerprint.name_score) for the same control
 
+# What sensitive.py found (escalate's "sensitive" result) -> the executor's reason codes. All go to the user.
+SENSITIVE = {"sign_in": errors.SIGN_IN, "code": errors.TWO_FACTOR, "payment": errors.PAYMENT,
+             "captcha": errors.CAPTCHA, "dialog": errors.UNEXPECTED_DIALOG}
 
 
 def _host():
@@ -134,10 +137,68 @@ class DesktopDriver:
                 return done(False, reason=errors.CONTROL_DISABLED)
             if c.secure and k != CommandKind.CLICK:
                 return done(False, reason=errors.SECURE_FIELD)
-            return done(False, reason=errors.NOT_SUPPORTED)  # acting: next step (escalate.run_step)
+            if k == CommandKind.CLICK:
+                return await self._step(raw, "click", None, done)
+            if k == CommandKind.SELECT and str(raw.get("kind") or "") != "combobox":
+                return done(False, reason=errors.NOT_SUPPORTED)  # F216: no select/expand in the platform layer
+            return await self._step(raw, "set_value", command.text, done)
+        if k == CommandKind.WAIT_FOR:
+            return await self._wait_for(command.text, done)
         return done(False, reason=errors.NOT_SUPPORTED)  # key (F218), scroll (F216), back, open_url, open_app (next)
 
     async def close(self) -> None:
         if self.closed:
             return
         self.closed = True
+
+    # -- internals -----------------------------------------------------------------------------------------------
+    async def _step(self, raw: dict, kind: str, value: Optional[str], done) -> ActResult:
+        out = await escalate.run_step(self.turn, self.host, fp_mod.fingerprint(raw), kind,
+                                      label=str(raw.get("name") or ""), value=value, user_asked=self.user_asked,
+                                      profile=self.profile, ours=self._ours)
+        self.last_outcome = out
+        ok, changed, reason = self.result_of(out)
+        if ok and changed:
+            self._ours = out.ours
+        return done(ok, changed=changed, reason=reason)
+
+    @staticmethod
+    def result_of(out: "escalate.Outcome") -> tuple[bool, Optional[bool], str]:
+        """The ladder's answer as (ok, changed, errors code).
+
+        done -> ran and changed. unsure after a way really ran -> it ran; whether it worked is Verify's to say
+        (changed None), except that the target vanishing or something else changing is a change. failed (every
+        way that ran changed nothing) -> nothing_changed. Sensitive screens, the gate's no and Stop -> their codes."""
+        r = out.result
+        ran = any(a.result not in ("not_attempted", "declined", "cancelled", "refused") for a in out.attempts)
+        if r == escalate.DONE:
+            return True, True, ""
+        if r == "sensitive":
+            return False, None, SENSITIVE.get(out.reason, errors.UNEXPECTED_DIALOG)
+        if r == "not_found" or (r == escalate.UNSURE and not ran):
+            return False, None, errors.NO_SUCH_CONTROL
+        if r == "declined":
+            return False, None, errors.DECLINED
+        if r == "cancelled":
+            return False, None, errors.STOPPED
+        if r == "refused":
+            return False, None, errors.NOT_SUPPORTED  # this profile may not do that (act(): refused:not_in_profile)
+        if r == escalate.FAILED:
+            return False, False, errors.NOTHING_CHANGED if ran else errors.NOT_SUPPORTED
+        if out.reason in ("target_gone", "other_change"):
+            return True, True, ""
+        return True, None, ""
+
+    async def _wait_for(self, text: str, done) -> ActResult:
+        deadline = self._clock() + self.limits.step_seconds
+        needle = (text or "").strip().lower()
+        while True:
+            if self.stop_requested():
+                return done(False, reason=errors.STOPPED)
+            obs = await self.observe()
+            seen = " ".join([obs.title, obs.data_text, *(c.name for c in obs.controls)]).lower()
+            if needle and needle in seen:
+                return done(True, changed=False)
+            if self._clock() >= deadline:
+                return done(False, reason=errors.STEP_TIMEOUT)
+            await self._sleep(WAIT_POLL_S)
