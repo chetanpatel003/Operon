@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Slow</title></head><body>
+<!-- Expected: wait_for succeeds on the first part (3 s); the second part (70 s) ends the step with step_timeout.
+     ?a=MS&b=MS change the delays (tests use small ones). -->
+<h1>Searching…</h1><div id="out"></div>
+<script>
+var q = new URLSearchParams(location.search);
+setTimeout(function () { document.getElementById('out').insertAdjacentHTML('beforeend', '<p>First results are in</p><button>Pick first</button>'); }, +(q.get('a') || 3000));
+setTimeout(function () { document.getElementById('out').insertAdjacentHTML('beforeend', '<p>Second part is in</p>'); }, +(q.get('b') || 70000));
+</script></body></html>

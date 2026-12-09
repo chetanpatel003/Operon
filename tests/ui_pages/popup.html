@@ -1,0 +1,14 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Popups</title></head><body>
+<!-- Expected: the driver follows the new tab or popup inside Oculiz's window; another domain counts toward the limit.
+     Links go to popup-target.html on this host, and to the same server under "localhost" (another domain). -->
+<h1>Popups</h1>
+<a id="tab" href="popup-target.html" target="_blank">Open in new tab</a>
+<button id="pop">Open popup window</button>
+<a id="other" href="#" target="_blank">Open other domain</a>
+<a id="outside" href="http://example.com/" target="_blank">Open outside link</a>
+<script>
+document.getElementById('pop').addEventListener('click', function () {
+  window.open('popup-target.html', 'p', 'width=400,height=300'); });
+var o = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+document.getElementById('other').href = location.protocol + '//' + o + ':' + location.port + '/popup-target.html';
+</script></body></html>

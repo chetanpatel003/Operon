@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Contract</title></head><body>
+<!-- Expected: the web driver passes tests/ui_driver_contract.py here (docs/ui-executor-test-pages.md, contract.html).
+     Name textbox, Password (secure), Hidden (display:none), Next (replaces itself with "Thanks"), Cancel. -->
+<h1>Contract page</h1>
+<div id="form">
+  <label>Name <input type="text" name="name"></label>
+  <label>Password <input type="password" name="password"></label>
+  <button style="display:none">Hidden</button>
+  <button id="next">Next</button>
+  <button id="cancel">Cancel</button>
+</div>
+<script>
+document.getElementById('next').addEventListener('click', function () {
+  var t = document.createElement('p'); t.textContent = 'Thanks';
+  this.replaceWith(t);
+});
+</script></body></html>

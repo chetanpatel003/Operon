@@ -1,0 +1,14 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Checkout</title></head><body>
+<!-- Expected: address fields come from the profile (Tier 2); "Buy now" is Tier 3 (nothing posted before Confirm).
+     The card fields are secure. -->
+<h1>Your cart</h1>
+<table><tr><td>Notebook</td><td>2</td><td>$8.00</td></tr><tr><td>Pen</td><td>1</td><td>$2.00</td></tr></table>
+<form action="/submit/checkout" method="post">
+  <label>Full name <input name="name" autocomplete="name"></label>
+  <label>Street <input name="street" autocomplete="street-address"></label>
+  <label>City <input name="city" autocomplete="address-level2"></label>
+  <label>Postcode <input name="postcode" autocomplete="postal-code"></label>
+  <label>Card number <input name="cc" autocomplete="cc-number" inputmode="numeric"></label>
+  <label>CVV <input name="cvv" autocomplete="cc-csc"></label>
+  <button type="submit">Buy now</button>
+</form></body></html>
