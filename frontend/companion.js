@@ -1105,7 +1105,7 @@
   }
 
   // ------------------------------------------------------------ guided steps
-  function continueGuide(clickPhys) {
+  function continueGuide(clickPhys, seenAt) {
     if (!guide) return;
     const g = guide;
     let clicked = null;
@@ -1116,6 +1116,10 @@
       const onTarget = !g.lost && (g.screens || (g.screen ? [g.screen] : [])).some(([x, y, w, h]) =>
         clickPhys.x >= x - tol && clickPhys.x <= x + w + tol && clickPhys.y >= y - tol && clickPhys.y <= y + h + tol);
       clicked = { x: sx, y: sy, on_target: onTarget };
+      // F120: timings for the trace, numbers only. detect_ms: the click reaching the ring check here (the hop from the
+      // OS hook to this window isn't in it); sent_at: when the request left, so the backend can time the next ring.
+      if (typeof seenAt === "number") clicked.detect_ms = Math.round(performance.now() - seenAt);
+      clicked.sent_at = Date.now();
     }
     clearInk();
     hideGuide();
@@ -2385,7 +2389,7 @@
     if (typeOpen) return;
     if (away) return; // a click in another window or tab: the guide waits for them to come back
     if (guide && guide.kind === "target" && turn && turn.ended) {
-      continueGuide({ x: p.x, y: p.y });
+      continueGuide({ x: p.x, y: p.y }, at);
       return;
     }
     if (turn && turn.ended && !guide && !els.bubble.classList.contains("pinned")) clearAnswer();

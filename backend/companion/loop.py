@@ -585,6 +585,7 @@ async def guide_step_script(turn: Turn, host, obs: Observation) -> None:
     g = st.guide
     v = await asyncio.to_thread(guide_check.verdict, g, host, turn.prep, turn.clicked)
     if v is not None:
+        turn.tr.click_timing(verify_ms=v.ms)  # F120
         s = turn.tr.step("check", {"ms": v.ms}, v.result)
         s["reason"] = v.reason
         if turn.clicked and not turn.clicked.get("on_target") and v.result == escalate.DONE:
@@ -775,6 +776,8 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     tr.set_model(tool, model)
     if tr.rec["path"] in ("guide", "guide_continue"):
         tr.rec["find_path"] = turn.find_path or "model"
+    if tr.rec["path"] == "guide_continue" and "guide_click" not in tr.rec:
+        tr.start_click_timing(turn.clicked)  # F120
 
     # The prompt, through the one context builder (K1): five sections,
     # each within the profile's cap, the total under its ceiling.
@@ -869,6 +872,7 @@ async def _stream(turn: Turn, host, system: str, messages: list[dict], parser, o
     tried = 0
     if turn.skill_script is None:
         tinfo["called"] = True
+        tr.click_timing(model_called=True)  # F120
         tinfo["prompt_chars"] = len(system) + sum(len(str(m.get("content", ""))) for m in messages)
     while True:
         try:
@@ -1217,6 +1221,7 @@ class Output:
                         g.add_trail({"action": "click", "target": {"name": c["name"], "kind": c.get("kind", "")},
                                      "window": {"title": win.get("title", ""), "process": win.get("process", "")}})
                 emit({"type": "target", **{k: v for k, v in ev.items() if k != "type"}, "line": self.line_id})
+                tr.ring_drawn()  # F120
             if self.line_id:
                 self.marked_lines.add(self.line_id)
                 emit({**ev, "line": self.line_id})

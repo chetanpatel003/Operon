@@ -143,6 +143,11 @@ def estimate_tokens(chars: int) -> int:
     return max(0, round(chars / 4))
 
 
+
+def _ms(x) -> int | None:
+    return max(0, round(x)) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
 # -- one turn ----------------------------------------------------------------
 class Trace:
     def __init__(self, request_id: str, mode: str, voice: bool, t0: float | None = None) -> None:
@@ -185,6 +190,37 @@ class Trace:
     def set_path(self, path: str) -> None:
         self.rec["path"] = path
         self.rec["profile"] = PROFILE_OF.get(path, "none")
+
+    # F120: the time from a click on the ringed control to the next ring. Numbers and a flag only.
+    def start_click_timing(self, clicked: dict | None) -> None:
+        """A Guide turn after the user's click: the five timings, filled in as the turn goes. click_to_detect_ms
+        is the overlay's own (the click reaching the ring check); it is None when the overlay didn't send it
+        (Done, scroll, "Do it for me")."""
+        c = clicked if isinstance(clicked, dict) else {}
+        self.rec["guide_click"] = {
+            "path": "turn",              # "turn" (a full turn) or "instant" (the plan advanced it, F120)
+            "click_to_detect_ms": _ms(c.get("detect_ms")),
+            "detect_to_ring_ms": None,   # the overlay's request -> the next ring's event
+            "verify_ms": None,           # the step's check
+            "model_called": False,
+            "click_to_ring_ms": None,    # click_to_detect_ms + detect_to_ring_ms
+        }
+        self._click_sent_at = c.get("sent_at") if isinstance(c.get("sent_at"), (int, float)) else None
+
+    def click_timing(self, **kw) -> None:
+        g = self.rec.get("guide_click")
+        if g is not None:
+            g.update(kw)
+
+    def ring_drawn(self) -> None:
+        """The first target of the turn went out: the next ring."""
+        g = self.rec.get("guide_click")
+        if g is None or g["detect_to_ring_ms"] is not None:
+            return
+        sent = getattr(self, "_click_sent_at", None)
+        ms = round(time.time() * 1000 - sent) if sent else round((time.perf_counter() - self.t0) * 1000)
+        g["detect_to_ring_ms"] = max(0, ms)
+        g["click_to_ring_ms"] = max(0, ms) + (g["click_to_detect_ms"] or 0)
 
     def set_model(self, tool: str, model: str) -> None:
         self.rec["tool"], self.rec["model"] = tool or "", model or ""
