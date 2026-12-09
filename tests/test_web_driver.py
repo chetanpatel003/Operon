@@ -882,3 +882,28 @@ async def test_endless_page_load_more_never_runs_out(pages):
         assert len(obs.controls) <= 150
     finally:
         await d.close()
+
+
+async def test_the_bar_goes_back_to_driving_when_the_pause_ends_by_itself(pages, monkeypatch):
+    """Found in the supervised real-window run: after the user let go, the pause released but the bar kept saying
+    "You're in control" until the next click."""
+    from backend.companion.autopilot.web import window as window_mod
+
+    monkeypatch.setattr(window_mod, "IDLE_RELEASE_S", 0.4)
+    d = await open_driver(pages)
+    try:
+        drawn = []
+        real = d.w._eval_quiet
+        d.w._eval_quiet = staticmethod(lambda page, js, arg: (drawn.append(arg["p"]), real(page, js, arg))[1])
+        page = d.w.active
+        await page.mouse.move(40, 40)
+        await page.mouse.move(300, 200)
+        await settle(0.3)
+        assert d.pause_requested() is True and drawn[-1] is True
+        await asyncio.sleep(1.0)  # they let go: the pause ends and the bar is drawn "driving" again by itself
+        assert d.pause_requested() is False and drawn[-1] is False, drawn
+        d.take_over()  # a take-over by button has no timer: it stays until Carry on
+        await asyncio.sleep(1.0)
+        assert d.pause_requested() is True and drawn[-1] is True
+    finally:
+        await d.close()

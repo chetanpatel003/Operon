@@ -129,6 +129,7 @@ class Window:
         self._last_user: Optional[float] = None
         self._driving = 0
         self._ignore_until = 0.0
+        self._release_timer = None  # re-draws the bar when the user's idle release arrives
 
     # -- launch / close -------------------------------------------------------------------------------------
     async def open(self) -> "Window":
@@ -175,6 +176,9 @@ class Window:
         self.pages, self.active = [], None
 
     async def _shutdown(self, ctx) -> None:
+        if self._release_timer is not None:
+            self._release_timer.cancel()
+            self._release_timer = None
         roots, self._roots = self._roots, []
         family = _family(roots)  # taken before closing: Chromium is a child of the driver
         if ctx is not None:
@@ -299,6 +303,12 @@ class Window:
         js = ("(t) => window.dispatchEvent(new CustomEvent('__oculiz_state_' + t.k, {detail: {paused: t.p}}))")
         for page in list(self.pages):
             asyncio.ensure_future(self._eval_quiet(page, js, {"k": self._token, "p": paused}))
+        # a pause that ends by itself (the user let go) must change the bar back too, with nobody acting
+        if self._release_timer is not None:
+            self._release_timer.cancel()
+            self._release_timer = None
+        if paused and not self._sticky:
+            self._release_timer = asyncio.get_running_loop().call_later(IDLE_RELEASE_S + 0.1, self._push_state)
 
     @staticmethod
     async def _eval_quiet(page, js, arg) -> None:

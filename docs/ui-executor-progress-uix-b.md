@@ -27,6 +27,10 @@ Browsers cache: outside the repo (`PLAYWRIGHT_BROWSERS_PATH`). Headless in tests
 11. [done] `tests/ui_pages/endless.html` ("Load more" adds ten rows forever, for UIX-E's 40-step limit check), a
     50-click test, and a line in the window-checks doc.
 
+12. [partly done] Supervised real-window run (Mac, local pages, managed Chromium): phases 0-3 and 6 done; phases 4-5 and
+    7-10 still to run (see the PR body). Found and fixed: the bar kept saying "You're in control" after the pause
+    released by itself (test added). Script: not committed (scratch); the checks are in the window-checks doc.
+
 ## Numbers
 - Baseline main after PR #16: 4550 passed, 136 skipped, 0 failed.
 - This branch, full suite: 4593 passed, 136 skipped, 0 failed (+43: 40 driver tests, 3 page tests).
