@@ -20,7 +20,7 @@ Branch `feat/uix-c-data`, worktree `~/Desktop/Operon-uix-c`, test port 7853. Bas
 2. Places, dates, link builder, link ownership (F117): DONE (`recipes/places.py`, `dates.py`, `links.py`, `tests/test_uix_c_links.py`, 75 tests). Notes: "kal" is tomorrow; a month+day with no year within the last 14 days asks "has passed" (older ones roll to next year); a date over a year away asks; `check_link` re-reads a link and compares it with the user's words, it never trusts a label.
 3. Flight recipe and answer card (F121, F122): DONE (`recipes/flight.py`, `answer_card.py`, `tests/test_uix_c_flight.py`, fixtures in `tests/fixtures/uix_c/`, loader `tests/uix_c_pages.py`). The parser is strict: every card with a ₹ price must give airline, times, duration, stops and one price, or the page is "unreadable" (link returned, no guess). Book is offered only when every shown flight has its own button; `book_step` is always Tier ASK and only picks the flight. The results text format is my hand-written guess at Skyscanner's: the real page is untested (manual check below).
 4. Search-site recipe: DONE (`recipes/search_site.py`, `tests/test_uix_c_search_site.py`, 16 tests). Known sites only (`links.SEARCH_SITES`); an unknown site asks. Its card offers only Search again.
-5. Full suite vs baseline, smoke check, PR into main (not merged): next.
+5. Full suite 4738 passed, 136 skipped, 0 failed (baseline 4550/136/0; +188 tests, all UIX-C). Smoke check: backend on port 7853 with the fake brain and a temp data folder answered /api/edition with the token and 401 without. PR opened into main; not merged.
 
 ## For UIX-Z
 - Connect `TaskLog` to tasks.py (entry kind `profile_approval`, fields names only), `UseLog` to the trace/What Oculiz did,
