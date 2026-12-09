@@ -87,6 +87,16 @@ class TraceSink(Protocol):
     def step(self, rec: dict) -> None: ...
 
 
+class TurnTraceSink:
+    """The real TraceSink: the turn's trace (companion/trace.py Trace.autopilot_step)."""
+
+    def __init__(self, tr) -> None:
+        self.tr = tr
+
+    def step(self, rec: dict) -> None:
+        self.tr.autopilot_step(rec)
+
+
 class DidSink(Protocol):
     def add(self, line: str, *, verb: str, task_id: str) -> None: ...
 

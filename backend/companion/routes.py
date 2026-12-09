@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
@@ -311,6 +312,28 @@ def files_packs_set(body: PackBody) -> dict:
     from .terminal import switches
 
     return {"ok": switches.set_pack(body.id, body.on), "packs": switches.listing()}
+
+
+class AutopilotSwitchBody(BaseModel):
+    id: Literal["autopilot", "profile"]
+    on: bool
+
+
+@router.get("/autopilot/settings", dependencies=[Depends(_settings_window)])
+def autopilot_settings() -> dict:
+    """UIX-A: the two Settings rows of the UI executor (both off by default). Read only."""
+    from .autopilot import switches
+
+    return switches.listing()
+
+
+@router.post("/autopilot/settings", dependencies=[Depends(_settings_window)])
+def autopilot_settings_set(body: AutopilotSwitchBody) -> dict:
+    """A click on one of the two switches in Settings: the only way either changes (the generic save drops both)."""
+    from .autopilot import switches
+
+    ok = switches.set_autopilot(body.on) is body.on if body.id == "autopilot" else switches.set_profile(body.on)
+    return {"ok": ok, **switches.listing()}
 
 
 @router.get("/files/did", dependencies=[Depends(_settings_window)])

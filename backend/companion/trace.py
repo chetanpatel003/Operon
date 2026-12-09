@@ -253,6 +253,19 @@ class Trace:
             self._line_steps[line] = s
         return s
 
+    def autopilot_step(self, rec: dict) -> dict:
+        """UIX-A: one `autopilot` step (types.TRACE_STEP_FIELDS, plus `reason`: the errors code of a refused, stopped
+        or handed-over step, "" for one that ran). `command` is already redacted (autopilot/decide.redacted); nothing
+        here holds typed text, page text or profile values. Rows written before this field existed have no `reason`."""
+        s: dict = {"cmd": "autopilot", "args": {}, "result": str(rec.get("outcome", "")),
+                   "command": str(rec.get("command", "")), "tier": str(rec.get("tier", "")),
+                   "model_called": bool(rec.get("model_called")), "tokens": rec.get("tokens"),
+                   "cost": rec.get("cost"), "ms": int(rec.get("ms") or 0), "reason": str(rec.get("reason") or "")}
+        if rec.get("n") is not None:
+            s["n"] = int(rec["n"])
+        self.rec["steps"].append(s)
+        return s
+
     def line_control(self, line: str, control: dict) -> None:
         """A spoken line that names a control (auto-ringed): note which one."""
         s = self._line_steps.get(line)

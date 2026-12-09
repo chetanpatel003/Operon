@@ -16,13 +16,14 @@ until F120 is merged; `tests/ui_executor/test_uix_verify_wired.py` (added with t
 | 3 | Autopilot profile tools (`profiles.AUTOPILOT`, `act.TOOLS` rows) | done; full suite 4889 passed, 138 skipped, 0 failed | F217 fixed |
 | 4 | Loop (`loop.py`, `decide.py`, `detect.py`) | done; full suite 4962 passed, 138 skipped, 2 failed (the worker-routing pin, fixed after; `test_uix_verify_wired`, red on purpose until step 7) | |
 | 5 | Stop and pause | done inside `loop.py`; tested in `test_uix_loop.py` (committed with step 4) | |
-| 6 | Router and Settings rows (merge main first: F120 edits routes.py) | | |
+| 6 | Router and Settings rows, trace `reason` (main had not moved: nothing to merge) | done; full suite 5040 passed, 138 skipped; only `test_uix_verify_wired` red (on purpose) | |
 | 7 | Verify wired to F120 (waits on F120) | | F120 reuse |
 
 ## Notes
 
 - Test runner from this worktree: `/Users/chetanpatel/Desktop/Operon/.venv/bin/python -m pytest tests/ui_executor` (no `.venv` here).
-- Existing files edited so far: `act.py` (TOOLS rows for type, select, key, open_app, scroll, wait_for, back; `AUTOPILOT_KINDS`;
+- Step 6 also edited: `router.py` (Request.autopilot, the autopilot/ask rule), `router_rules.py` (AUTOPILOT, AUTOPILOT_ASK), `routes.py` (two Settings-window routes), `trace.py` (autopilot_step with `reason`), `frontend/index.html` + `app.js` (one row block), `tests/test_get_routes.py` (the new read-only GET listed). `session.py` is not touched: it never sets `Request.autopilot`, so the setting has no effect in the live app until UIX-Z wires it.
+- Existing files edited in steps 3 and 4: `act.py` (TOOLS rows for type, select, key, open_app, scroll, wait_for, back; `AUTOPILOT_KINDS`;
   run() refuses them: a Driver carries them out), `profiles.py` (AUTOPILOT, tools_of), `tests/test_autopilot_contract_types.py`
   (one assertion: the profile now has its tools), `brain.py` (role name `autopilot_decide` in TURN_KINDS), `settings.py`
   (click-only getter/setter, nothing in `_DEFAULTS`).
