@@ -148,10 +148,29 @@ FILES = Profile(
     needs=tasks.Needs(sources=frozenset(tasks.SOURCES) - {"screen"}),
 )
 
+# UIX-A (F217): the UI executor's profile (docs/ui-executor-design.md). Its tools are the command language: the nine
+# commands a Driver carries out, and say, ask and done, which the loop does itself. A tool in this list doesn't make a
+# command allowed: autopilot/tiers.py (Check) and the gate still decide every call. No terminal, file or shell tool.
+# It is NOT in PROFILES below, so no rule, label or fallback can route to it; the router reaches it only while the
+# setting `autopilot_enabled` is on (router_rules).
+AUTOPILOT_ACTIONS = frozenset({"click", "type", "select", "key", "scroll", "open_url", "open_app", "wait_for", "back"})
+AUTOPILOT_OUTPUT = frozenset({"say", "ask", "done"})
+AUTOPILOT = Profile(
+    name="autopilot",
+    instructions="",  # the Decide prompt is written by autopilot/loop.py from the observation
+    tools=AUTOPILOT_ACTIONS | AUTOPILOT_OUTPUT,
+    tiers=frozenset({"read_only", "reversible", "irreversible"}),  # irreversible always asks
+    looks_at_screen=False,  # it reads the driver's control list, not a screenshot
+    model="light",
+    data=DataPolicy(sends=("your request", "the page's or window's control names and text, as data",
+                           "local time and OS"), to=_TO),
+    caps=Caps(system=1500, task=1500, turns=1500, screen=4000, data=3000),
+)
+
 PROFILES: dict[str, Profile] = {p.name: p for p in (GUIDE, LOOK, QUERY, FILES)}
 
-# Profile names taken but not routable yet: no rule or fallback label reaches them, and tools_of gives them nothing.
-# "autopilot" is the UI executor's (docs/ui-executor-design.md; UIX-A/UIX-Z make it a profile).
+# Profile names taken and not in PROFILES: no rule or fallback label reaches them. "autopilot" is the UI executor's
+# (AUTOPILOT above, its tools in tools_of; routable only while its setting is on).
 RESERVED: frozenset[str] = frozenset({"autopilot"})
 
 # Turns that act without a profile's model: each shortcut's own tools.
@@ -165,4 +184,6 @@ def tools_of(name: str) -> frozenset[str]:
     """The tools a profile (or a shortcut) may call; none for anything else."""
     if name in PROFILES:
         return PROFILES[name].tools
+    if name == AUTOPILOT.name:
+        return AUTOPILOT.tools
     return SHORTCUT_TOOLS.get(name, frozenset())
