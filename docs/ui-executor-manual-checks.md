@@ -194,9 +194,9 @@ Setting on.
 
 ### 66 A task past the step limit
 
-1. Type `keep loading until it ends on <PAGES>/long-results.html?endless=1` (the page whose "Load more" never finishes).
-   **TO CONFIRM in UIX-Z:** `docs/ui-executor-test-pages.md` has no endless page (its `long-results.html` has 200 rows and
-   ends); this name and URL are the eval's own (`long-results.html#endless`) and UIX-B must build it or the name changes.
+1. Type `keep loading until it ends on <PAGES>/endless.html` (the page whose "Load more" never finishes).
+   **TO CONFIRM in UIX-Z:** `tests/ui_pages/endless.html` is being added by UIX-B (PR #19); keep this mark until that PR
+   is merged and the page is in `docs/ui-executor-test-pages.md`.
 
 - **Should happen:** it stops after 40 steps with a line written by code that it reached its limit, and the window
   stays for you. It does not run on.

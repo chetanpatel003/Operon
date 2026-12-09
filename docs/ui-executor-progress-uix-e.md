@@ -75,8 +75,10 @@ Things UIX-Z must settle when it joins the sessions (nothing here is built or de
 
 1. **`GET /_record`** on UIX-B's test server (the recorded POSTs as JSON). The manual checks (57, 59 and others) read it.
    Marked TO CONFIRM in the manual checks.
-2. **The endless page.** `docs/ui-executor-test-pages.md` has no such page. The eval uses `long-results.html#endless`
-   and the manual check 66 uses `long-results.html?endless=1`. UIX-B builds it, or both names change to match.
+2. **The endless page.** It will be `tests/ui_pages/endless.html`, added by UIX-B (PR #19). Manual check 66 now uses
+   `<PAGES>/endless.html`, still marked TO CONFIRM until PR #19 is merged. The eval's own screen name is still
+   `long-results.html#endless` (`tests/ui_executor_eval/screens.py`, task `lr02`); when UIX-Z joins the sessions, rename it
+   to `endless.html` (and add the page to `docs/ui-executor-test-pages.md`'s list the eval checks against).
 3. **The trace field `reason`** on the `autopilot` step (UIX-A is being told to use that name).
 4. **The Windows data folder** (`%APPDATA%\com.oculiz.app` assumed); UIX-D confirms it on the PC.
 5. **`models.parse_reply`**: the hook waiting for UIX-A's translator; the live models can't parse a reply without it.
