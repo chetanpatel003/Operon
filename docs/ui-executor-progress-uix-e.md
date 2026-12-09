@@ -24,7 +24,7 @@ Baseline on main after PR #16: 4550 passed, 136 skipped, 0 failed.
 | 3 | `bakeoff.py` (dry mode, guards, tie-break), tests | done: 31 tests in all |
 | 4 | `docs/ui-executor-manual-checks.md` (52 to 69) | done (test of the numbering and layout) |
 | 5 | CLAUDE.md and companion-architecture.md sections | done (CLAUDE.md: one 16-line section; architecture: section 12) |
-| 6 | Full suite, smoke check on 7855, PR | |
+| 6 | Full suite, smoke check on 7855, PR | done: 4582 passed, 136 skipped, 0 failed; smoke check ok; PR open |
 
 ## Open points to list at the end
 
@@ -61,3 +61,10 @@ Baseline on main after PR #16: 4550 passed, 136 skipped, 0 failed.
 - Assumptions to confirm, listed in the final questions: how UIX-B's test server is started and its `_record` page;
   the endless variant's URL (`long-results.html?endless=1`); the trace's reason field name on the `autopilot` step;
   the Windows data folder path; the answer-card wording of Settings row texts.
+
+## Step 6 numbers
+
+- Full suite (worktree, 9 December 2026): 4582 passed, 136 skipped, 0 failed (baseline 4550 + 32 new tests).
+- Smoke check: backend on port 7855, temp data dir, fake brain, no keychain, muted: `/api/edition` with the token
+  answered `{"own_keys":false}`; without it 401. The server was stopped after.
+- Not tested: any live model call, the real loop and gate (UIX-Z), a real window, the manual checks (they need UIX-A to D).
