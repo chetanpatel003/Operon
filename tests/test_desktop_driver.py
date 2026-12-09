@@ -674,3 +674,89 @@ def test_result_mapping_covers_the_ladder():
         (False, None, errors.NO_SUCH_CONTROL)
     assert m(O("declined", "declined")) == (False, None, errors.DECLINED)
     assert m(O("cancelled", "cancelled")) == (False, None, errors.STOPPED)
+
+
+# -- the driving bar and the hand-off to Guide ---------------------------------------------------------------------
+async def _until(pred, n=60):
+    for _ in range(n):
+        if pred():
+            return True
+        await asyncio.sleep(0.02)
+    return pred()
+
+
+def _bar(turn):
+    return [e for e in turn.events if e.get("type") == "driving"]
+
+
+async def test_the_bar_shows_pauses_carries_on_and_stops(installed, monkeypatch):
+    from backend.companion.autopilot.desktop import bar as bar_mod
+
+    monkeypatch.setattr(bar_mod, "FOLLOW_S", 0.01)
+    w = installed(World(load("finder"), "win", 1.5))
+    turn = Turn()
+    d = make(w, turn)
+    try:
+        await d.show_bar()
+        first = _bar(turn)[0]
+        assert first["state"] == "on" and first["id"] and act.CONFIRMS.pending(first["id"])
+        assert "Esc" in first["text"] and first["app"]
+        w.shell.user({"kind": "click", "x": 3, "y": 3, "button": 0, "mods": []})  # the user clicks elsewhere
+        assert await _until(lambda: _bar(turn)[-1]["state"] == "paused")
+        assert act.CONFIRMS.answer(first["id"], "confirm") is False  # the bar takes only its own answers
+        assert act.CONFIRMS.answer(first["id"], "carry_on") is True   # the bar's Carry on
+        assert await _until(lambda: _bar(turn)[-1]["state"] == "on" and not d.pause_requested())
+        again = _bar(turn)[-1]["id"]
+        assert again != first["id"] and act.CONFIRMS.pending(again)
+        assert act.CONFIRMS.answer(again, "stop") is True              # the bar's Stop
+        assert await _until(lambda: _bar(turn)[-1]["state"] == "off")
+        assert d.stop_requested() and not act.CONFIRMS.pending(again)
+    finally:
+        await d.close()
+
+
+async def test_esc_takes_the_bar_away_and_close_does_too(installed, monkeypatch):
+    from backend.companion.autopilot.desktop import bar as bar_mod
+
+    monkeypatch.setattr(bar_mod, "FOLLOW_S", 0.01)
+    w = installed(World(load("finder"), "mac", 2.0))
+    turn = Turn()
+    d = make(w, turn)
+    await d.show_bar()
+    turn.cancel.set()  # Esc -> /api/companion/stop
+    assert await _until(lambda: _bar(turn)[-1]["state"] == "off")
+    assert d.stop_requested()
+    await d.close()
+    t2 = Turn()
+    d2 = make(w, t2)
+    await d2.show_bar()
+    bid = _bar(t2)[0]["id"]
+    await d2.close()
+    await d2.close()
+    assert [e["state"] for e in _bar(t2)] == ["on", "off"] and not act.CONFIRMS.pending(bid)
+
+
+@pytest.mark.parametrize("backend,scale", [("win", 1.5), ("mac", 2.0)])
+async def test_a_step_nothing_changes_is_handed_to_guide_ringed(backend, scale, installed):
+    from backend.companion.loop import HANDOFF_STEP
+
+    w = installed(World(load("finder"), backend, scale))
+    turn = Turn()
+    d = make(w, turn)
+    try:
+        await d.show_bar()
+        cancel = named(await d.observe(), "Cancel")  # clicking it changes nothing in this world
+        r = await d.act(Command(CommandKind.CLICK, ref=cancel.ref))
+        assert r.ok is False and r.reason == errors.HANDED_TO_GUIDE
+        assert [a.result for a in d.last_outcome.attempts if a.result != "not_attempted"] == ["failed"]
+        ring = [e for e in _bar(turn) if e["state"] == "handoff"]
+        assert len(ring) == 1 and ring[0]["text"] == HANDOFF_STEP and ring[0]["label"] == "Cancel"
+        x, y, ww, hh = next(e for e in w.before if e["name"] == "Cancel")["rect"]
+        expect = [x, y, ww, hh]
+        if backend == "win":  # the overlay speaks physical pixels on Windows (to_overlay, W1)
+            expect = [round(v * scale) for v in expect]
+        assert ring[0]["screen"] == pytest.approx(expect, abs=1)
+        assert [i["kind"] for i in turn.tr.rec.get("escalation", [])][-1] == "handoff"
+        assert "Cancel" not in json.dumps(turn.tr.rec.get("escalation", []))
+    finally:
+        await d.close()

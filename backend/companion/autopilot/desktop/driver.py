@@ -30,6 +30,8 @@ from .. import errors
 from ..types import (PROFILE_NAME, ActResult, Command, CommandKind, Control, DRIVER_KINDS, Lane, Observation,
                      TaskLimits)
 from . import controls as ctl
+from . import handoff
+from .bar import DrivingBar
 from .look import Scope, WindowHost, gather
 from .signals import Signals
 
@@ -69,6 +71,11 @@ class DesktopDriver:
         self._ours: frozenset = frozenset()
         self.closed = False
         self.last_outcome: Optional[escalate.Outcome] = None  # the ladder's last answer (the trace has its steps)
+        self.bar = DrivingBar(turn, self)
+
+    async def show_bar(self) -> None:
+        """The "Oculiz is driving" bar on the overlay (Stop; Carry on while paused). close() takes it away."""
+        await self.bar.show()
 
     # -- the user ------------------------------------------------------------------------------------------------
     def pause_requested(self) -> bool:
@@ -155,6 +162,7 @@ class DesktopDriver:
             return
         self.closed = True
         self.signals.close()
+        await self.bar.hide()
 
     # -- internals -----------------------------------------------------------------------------------------------
     async def _step(self, raw: dict, kind: str, value: Optional[str], done) -> ActResult:
@@ -170,6 +178,9 @@ class DesktopDriver:
         ok, changed, reason = self.result_of(out)
         if ok and changed:
             self._ours = out.ours
+        if reason == errors.NOTHING_CHANGED:
+            # Every way that ran changed nothing: the step goes to the user, ringed, as Guide hands it over.
+            reason = handoff.to_guide(self, out.hit or raw, out.reason or "no_change")
         return done(ok, changed=changed, reason=reason)
 
     @staticmethod

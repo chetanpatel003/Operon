@@ -59,9 +59,9 @@ Windows findings from F215. The UI executor ships off.
 | 1 | Controls, observe, find (desktop/controls.py, look.py); every recording observes cleanly, secure fields flagged, find after a move | committed |
 | 2 | act through escalate.run_step (press/set_value, the shell click, the keyboard; act() and the gate); DPI and Retina; a dialog mid-task | committed |
 | 3 | Pause and stop (desktop/signals.py: 0.25 s cursor polling, 6 pt jitter, own clicks never pause); the contract on both platforms; the sign-in rule | committed |
-| 4 | The bar's Python part (desktop/bar.py) and the hand-off to Guide (desktop/handoff.py) | next |
+| 4 | The bar's Python part (desktop/bar.py) and the hand-off to Guide (desktop/handoff.py) | committed |
 | 4b | The bar's frontend (driving-bar.js, CSS, script tag, one companion.js line) | after F120 merges |
-| 5 | open_app through terminal launch -> proc (F119), guard test | written, not committed |
+| 5 | open_app through terminal launch -> proc (F119), guard test | next |
 | 6 | docs/ui-executor-windows-checks.md (70-76), live-check runner, win-* fixtures, live run (ask first) | written, not committed |
 | 7 | windows_check against the baseline, PR into main | |
 
