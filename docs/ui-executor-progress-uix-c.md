@@ -17,8 +17,8 @@ Branch `feat/uix-c-data`, worktree `~/Desktop/Operon-uix-c`, test port 7853. Bas
 
 ## Steps
 1. Profile and approval: DONE (`profile_data.py`, `protocols.py`, `tests/test_uix_c_profile.py`, 72 tests).
-2. Places, dates, link builder, link ownership (F117): next.
-3. Flight recipe and answer card (F121, F122).
+2. Places, dates, link builder, link ownership (F117): DONE (`recipes/places.py`, `dates.py`, `links.py`, `tests/test_uix_c_links.py`, 75 tests). Notes: "kal" is tomorrow; a month+day with no year within the last 14 days asks "has passed" (older ones roll to next year); a date over a year away asks; `check_link` re-reads a link and compares it with the user's words, it never trusts a label.
+3. Flight recipe and answer card (F121, F122): next.
 4. Search-site recipe.
 5. Full suite vs baseline, PR into main (not merged).
 
