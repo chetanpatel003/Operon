@@ -494,15 +494,6 @@ async def test_done_and_cancelled_end_the_task_record():
     assert rec.state == "cancelled" and rec.end_reason == errors.DECLINED
 
 
-# -- verify is a stub until F120 -------------------------------------------------------------------------------------
-async def test_the_stub_raises_a_clear_error_if_used():
-    d = form_driver()
-    ap = L.Autopilot(goal=GOAL, driver=d, decider=ScriptDecider([click("Search")]), host=FakeHost(),
-                     enabled=lambda: True)
-    with pytest.raises(L.VerifyNotWired, match="F120"):
-        await ap.run()
-
-
 # -- a failed Decide call ----------------------------------------------------------------------------------------------
 class FailingDecider:
     calls = 0

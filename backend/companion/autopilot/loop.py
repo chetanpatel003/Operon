@@ -8,7 +8,7 @@ Only Decide calls a model (decide.py); everything else is code. One `Autopilot` 
     check     tiers.check (role, action, scope, source; a recipe's min_tier can only raise it). Tier 3 asks on a card
               written by code; Tier 4 never runs. The gate's tool list is checked too (profiles.tools_of).
     act       Driver.act under the step's time limit.
-    verify    `verify` (see VERIFY below). Nothing changed: one retry a different way, then the step goes to Guide.
+    verify    `verify` (F120's check, verify.py). Nothing changed: one retry a different way, then the step goes to Guide.
 
 Limits (types.TaskLimits): 40 steps, 5 minutes (paused time doesn't count), 3 sites, 60 s a step. Stop (Esc, the bar's
 Stop, "stop": Driver.stop_requested or Autopilot.stop()) is final within the task. A pause (the user is in the window)
@@ -21,6 +21,7 @@ Nothing here touches the OS, a browser or a model: the seams are the Driver, the
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
 from dataclasses import dataclass, field
@@ -29,6 +30,7 @@ from typing import Callable, Optional, Protocol, Sequence
 from .. import profiles
 from .. import tasks as tasks_mod
 from . import detect, errors, scope as scope_mod, tiers
+from . import verify as verify_mod
 from .decide import DecideError, DecideReply, DecideRequest, Decider, history_line, redacted
 from .translator import translate
 from .types import (ActResult, Command, CommandKind, Control, DRIVER_KINDS, Lane, Observation, Source, TaskLimits,
@@ -45,20 +47,8 @@ VERIFY_KINDS = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELEC
                           CommandKind.OPEN_URL, CommandKind.OPEN_APP, CommandKind.BACK})
 
 
-# -- verify (waits on F120) --------------------------------------------------------------------------------------
-class VerifyNotWired(RuntimeError):
-    """verify is still the stub: F120's expected-change check isn't connected yet."""
-
-
-def verify_stub(command: Command, before: Observation, after: Observation, result: ActResult) -> str:
-    """STUB (UIX-A step 7 replaces it). Verify must call F120's own check (guide_advance), never a copy of it.
-    Returns "done", "failed" or "unsure". tests/ui_executor/test_uix_verify_wired.py fails while this is in place."""
-    raise VerifyNotWired("Autopilot's verify step is not wired to F120's expected-change check yet "
-                         "(docs/ui-executor-progress-uix-a.md, step 7).")
-
-
-VERIFY_IS_STUB = True
-DEFAULT_VERIFY: Callable = verify_stub
+# -- verify --------------------------------------------------------------------------------------------------------
+DEFAULT_VERIFY: Callable = verify_mod.check  # F120's own check (autopilot/verify.py hands it the observations)
 
 
 # -- the seams ---------------------------------------------------------------------------------------------------
@@ -229,8 +219,6 @@ class Autopilot:
             if early:
                 return early
             return await self._loop()
-        except VerifyNotWired:
-            raise
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -388,7 +376,7 @@ class Autopilot:
     # -- check, act, verify ------------------------------------------------------------------------------------------
     async def _attempt(self, cmd: Command, min_tier: Tier, obs: Observation, t_start: float,
                        reply: Optional[DecideReply], tag: str, confirmed: bool = False,
-                       check_result: bool = True) -> _Attempt:
+                       check_result: bool = True, target=None) -> _Attempt:
         ctl = obs.control(cmd.ref) if cmd.ref is not None else None
         verdict = tiers.check(cmd, obs, self.scope, min_tier=min_tier, visited=frozenset(self.visited))
         tier = verdict.tier
@@ -457,7 +445,10 @@ class Autopilot:
             after = await self._call(self.driver.observe())
             if after is _TIMEOUT:
                 return _Attempt("timeout", errors.STEP_TIMEOUT, ctl)
-            outcome = self.verify(cmd, obs, after, res)
+            # `target`: the control a key press is meant to press (it names none), so the check can still tell.
+            outcome = self.verify(cmd, obs, after, res, target=ctl or target, look_again=self.driver.observe)
+            if inspect.isawaitable(outcome):
+                outcome = await outcome
             if outcome not in ("done", "failed", "unsure"):
                 outcome = "unsure"
             self._ours = detect.dialog_keys(after) if outcome != "failed" else self._ours
@@ -518,7 +509,7 @@ class Autopilot:
             if o is _TIMEOUT:
                 return _Attempt("timeout", errors.STEP_TIMEOUT)
             a = await self._attempt(c, min_tier if c is cmd else Tier.READ, o, t_start, None, tag=" (2nd way)",
-                                    confirmed=self._confirmed_now,
+                                    target=ctl, confirmed=self._confirmed_now,
                                     check_result=i == len(steps) - 1)  # a focusing click isn't checked
             if a.status in ("stop", "paused", "declined", "user", "limit", "timeout", "fatal"):
                 return a

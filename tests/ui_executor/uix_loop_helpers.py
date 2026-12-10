@@ -109,7 +109,7 @@ class Clock:
         self.t += s
 
 
-def verify_by_change(cmd, before, after, result):
+def verify_by_change(cmd, before, after, result, **_):
     """A test verify: nothing changed -> failed; unknown -> done."""
     return "failed" if result.changed is False else "done"
 

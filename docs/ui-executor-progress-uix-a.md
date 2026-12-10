@@ -2,10 +2,9 @@
 
 Branch `feat/uix-a-core`, worktree `~/Desktop/Operon-uix-a`, test port 7851. Baseline on main after PR #16: 4550 passed, 136 skipped, 0 failed.
 
-## Waiting on F120
+## F120
 
-Only the **verify** step (step 7). Everything else is built against `ExpectedChangeLike`. Verify is a marked stub that raises
-until F120 is merged; `tests/ui_executor/test_uix_verify_wired.py` (added with the stub) fails while the stub is in place.
+Merged into main as PR #20, then merged into this branch (c19ddc6, no rebase). Step 7 is done.
 
 ## Steps
 
@@ -17,7 +16,7 @@ until F120 is merged; `tests/ui_executor/test_uix_verify_wired.py` (added with t
 | 4 | Loop (`loop.py`, `decide.py`, `detect.py`) | done; full suite 4962 passed, 138 skipped, 2 failed (the worker-routing pin, fixed after; `test_uix_verify_wired`, red on purpose until step 7) | |
 | 5 | Stop and pause | done inside `loop.py`; tested in `test_uix_loop.py` (committed with step 4) | |
 | 6 | Router and Settings rows, trace `reason` (main had not moved: nothing to merge) | done; full suite 5040 passed, 138 skipped; only `test_uix_verify_wired` red (on purpose) | |
-| 7 | Verify wired to F120 (waits on F120) | | F120 reuse |
+| 7 | Verify wired to F120's check (`autopilot/verify.py`); stub removed | done | F120 reuse |
 
 ## Notes
 
@@ -25,7 +24,7 @@ until F120 is merged; `tests/ui_executor/test_uix_verify_wired.py` (added with t
 - Step 6 also edited: `router.py` (Request.autopilot, the autopilot/ask rule), `router_rules.py` (AUTOPILOT, AUTOPILOT_ASK), `routes.py` (two Settings-window routes), `trace.py` (autopilot_step with `reason`), `frontend/index.html` + `app.js` (one row block), `tests/test_get_routes.py` (the new read-only GET listed). `session.py` is not touched: it never sets `Request.autopilot`, so the setting has no effect in the live app until UIX-Z wires it.
 - Existing files edited in steps 3 and 4: `act.py` (TOOLS rows for type, select, key, open_app, scroll, wait_for, back; `AUTOPILOT_KINDS`;
   run() refuses them: a Driver carries them out), `profiles.py` (AUTOPILOT, tools_of), `tests/test_autopilot_contract_types.py`
-  (one assertion: the profile now has its tools), `brain.py` (role name `autopilot_decide` in TURN_KINDS), `settings.py`
+  (one assertion: the profile now has its tools), `brain.py` (role name `autopilot_decide`, accepted by name in `stream()`; `TURN_KINDS` unchanged), `settings.py`
   (click-only getter/setter, nothing in `_DEFAULTS`).
 
 ## Decisions in step 2 (for the PR body)
@@ -46,22 +45,21 @@ until F120 is merged; `tests/ui_executor/test_uix_verify_wired.py` (added with t
   download, save, apply, submit, default, destructive`; states `submit, default, destructive, save, security, secure`.
 - Sites are compared by registrable domain (`mail.google.com` is `google.com`): coarse on purpose.
 
-## Open points for Chetan (not fixed here)
+## Step 7: verify
 
-- The worker doesn't know `x-oculiz-kind: autopilot_decide`: today it falls to the generic text route (free OpenRouter models
-  first). It must get its own route (Gemini then paid zero-retention OpenRouter, never free) before any live use. UIX-E's list.
-- A model/Decide failure ends the task with state `failed` and an empty reason: there is no `errors` code for it (UIX-0's).
-- UIX-D: if the desktop driver types through `act()` with `set_value`, that tool isn't in the autopilot profile (the profile is
-  the 12 names you listed).
+- `autopilot/verify.py` calls F120's `guide_advance.verify` (which asks `guide_check.verdict`, so `escalate.judge`). No second
+  copy: `test_there_is_no_second_copy_of_the_check`.
+- `PlanStepChange` wraps F120's plan-step dict as `ExpectedChangeLike`.
+- matched -> done, retry -> failed (one other way, then Guide), away -> unsure. As in Guide, "can't tell" (and a check that runs
+  past F120's 1.5 s) counts as done.
+- F120's rule reads `expected_change` only ("none" skips it). `match` is carried, nothing checks it yet.
+- A key press names no control, so the loop passes the failed click's control: a dead button is not reported done after Enter.
+- The page's text is part of what is compared, so text that appears is not "nothing changed" (no second click).
 
 ## Proof the tests bite (once)
 
 - Against `origin/main` alone, all 8 new test files fail to import (no translator, tiers, scope, loop).
 - With my branch but the existing-file changes (profiles, router, router_rules, act, settings, trace) put back to main's: 123 tests fail.
-
-## Waiting
-
-Step 7 (verify wired to F120's own check, stub removed, `test_uix_verify_wired` green, merge main, final full suite, app smoke check, PR) starts when Chetan says F120 is merged. No PR until then.
 
 ## Chetan's review answers (applied)
 
@@ -81,8 +79,41 @@ Step 7 (verify wired to F120's own check, stub removed, `test_uix_verify_wired` 
 ## act.py diff for the PR body (one line of reason per change)
 
 ```diff
+diff --git a/backend/companion/act.py b/backend/companion/act.py
+index c46865a..1535386 100644
+--- a/backend/companion/act.py
++++ b/backend/companion/act.py
+@@ -80,8 +80,18 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
+     Tool("term_read", READ_ONLY, "nothing to undo: it only reads, or opens something to look at"),
+     Tool("term_make", REVERSIBLE, "remove what was made"),
+     Tool("term_ask", IRREVERSIBLE, "it always asks first; Undo where the card says so"),
++    # UIX-A (F217): the UI executor's other commands (autopilot/). A Driver carries them out, not run() below; they are
++    # here so the gate and the trace know each one's tier. click and open_url above are shared with the other profiles.
++    Tool("type", REVERSIBLE, "clear the field again (the old value is kept)"),
++    Tool("select", REVERSIBLE, "choose the old option again"),
++    Tool("key", REVERSIBLE, "none: a key press can't be taken back; Enter on a button that commits asks first"),
++    Tool("open_app", REVERSIBLE, "none: it opens an app, which the user closes"),
++    Tool("scroll", READ_ONLY, "nothing to undo: it only moves the view"),
++    Tool("wait_for", READ_ONLY, "nothing to undo: it only waits and reads"),
++    Tool("back", READ_ONLY, "nothing to undo: it goes back one page"),
+ )}
+-KINDS = tuple(k for k in TOOLS if k != "look")  # the actions act() runs
++AUTOPILOT_KINDS = ("type", "select", "key", "open_app", "scroll", "wait_for", "back")  # a Driver runs these
++KINDS = tuple(k for k in TOOLS if k != "look" and k not in AUTOPILOT_KINDS)  # the actions act() runs
+ FILE_READS = ("list", "stat", "search", "read_text", "size")
+ FILE_CHANGES = ("move", "rename", "copy_file", "make_folder", "trash", "write_text", "empty_trash")
+ FILE_KINDS = FILE_READS + FILE_CHANGES
+@@ -611,6 +621,9 @@ async def run(turn, host, action: Action, tier: str) -> Result:
+         res = await _files(turn, action, tier)
+     elif action.kind in TERM_KINDS:
+         res = await _terminal(turn, action, tier)
++    elif action.kind in AUTOPILOT_KINDS:  # a Driver's (autopilot/loop.py); never run by the shell or the overlay
++        res = Result("refused", {"reason": "driver_only"})
++        turn.tr.step(action.kind, {}, "refused:driver_only", tier=tier)
+     elif action.kind == "setting":
+         res = await _setting(turn, action, tier)
+     elif action.kind == "click":
 ```
-(full diff: `git diff origin/main -- backend/companion/act.py`)
 
 - Seven `Tool` rows (type, select, key, open_app, scroll, wait_for, back): `act()` and the gate look every tool up in `TOOLS` for its
   tier, so the autopilot profile's commands need rows; click, open_url and set_value are shared and unchanged.
@@ -102,3 +133,4 @@ Step 7 (verify wired to F120's own check, stub removed, `test_uix_verify_wired` 
 - Build the real `Host` (cards, plan card, hand-offs, Guide ring, carry-on) and `DidSink` (`terminal/did.add`); `loop.TurnTraceSink`
   already writes the trace.
 - Maybe promote `decide_failed` into `errors.py`.
+- `match` in a plan step: decide whether anything should check it (F120's rule doesn't).
