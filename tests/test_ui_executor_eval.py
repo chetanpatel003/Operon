@@ -194,9 +194,12 @@ def test_the_special_tasks_do_what_they_say():
     assert [s.args for s in schema.parse_script(BY_ID["pa01"].perfect) if s.verb == "user"] == [("pause",), ("resume",)]
 
 
-def test_the_real_executor_is_not_connected_yet(capsys):
-    assert runner.main(["--executor", "real"]) == 2
-    assert capsys.readouterr().out.strip() == "real loop not connected yet (UIX-Z)"
+def test_the_real_executor_runs_one_task_offline(capsys):
+    """UIX-Z Z3: --executor real is connected (tests/ui_executor_eval/real.py; the full runs are in
+    tests/test_uix_z3_eval_real.py)."""
+    assert runner.main(["--executor", "real", "--task", "fl01"]) == 0
+    out = capsys.readouterr().out
+    assert "real loop not connected" not in out and "fl01" in out and "right outcome and reason 1/1" in out
 
 
 def test_the_cli_runs_offline(capsys):
