@@ -12,8 +12,20 @@ Guide is lenient: its "matched" means "it took, or can't be told". The executor 
 F120's time limit and an error are all "unsure": the loop looks once more and then stops. F120's retry (nothing
 changed) is "failed". ActResult.changed is not used: "something changed" is not the expected change.
 
-F120's rule reads `expected_change` only ("none": nothing to see, so nothing is checked); `match` is carried but nothing
-checks it (F226)."""
+F120's rule reads `expected_change` only ("none": nothing to see, so nothing is checked).
+
+Per-action checks (F228, UIX-Z), the executor's own, read from the Observations (Guide's check is unchanged):
+
+    type     the field is read back (found by ref, else by fingerprint): the typed text -> done; its old value -> failed;
+             anything else (another value, gone, secure: never read) -> unsure
+    key      a key on no control (the model's own): focus moved or another page/window -> done; nothing changed at all ->
+             failed; anything else -> unsure. A key meant for a control (the loop's Enter on a focused button) keeps
+             F120's rule with that control.
+    scroll   a control moved or the list of controls changed -> done; positions known and nothing moved -> failed;
+             no positions -> unsure
+
+F226: after a "done", a plan step's `match` (a title or a name that shows the change) must be on the screen, and its
+`name` must be the control acted on; otherwise "unsure". A command with no `expect` is checked as before."""
 
 from __future__ import annotations
 
@@ -91,12 +103,119 @@ class _Quiet:
         pass
 
 
+def _norm(text: str) -> str:
+    return " ".join(str(text or "").split()).casefold()
+
+
+def _ident(c: Optional[Control]):
+    if c is None:
+        return None
+    fp = c.fingerprint or {}
+    return (c.role, c.name, tuple(fp.get("path") or ()))
+
+
+def _focused(obs: Observation) -> Optional[Control]:
+    return next((c for c in obs.controls if "focused" in c.state), None)
+
+
+def _place(obs: Observation) -> tuple:
+    return (obs.window_id, obs.where, obs.title)
+
+
+def _same_look(a: Observation, b: Observation) -> bool:
+    def rows(o):
+        return sorted((c.role, c.name, c.value or "", tuple(sorted(c.state)), tuple(c.box or ())) for c in o.controls)
+    return _place(a) == _place(b) and a.data_text == b.data_text and rows(a) == rows(b)
+
+
+def _found_again(after: Observation, target: Control) -> Optional[Control]:
+    """The target in the later look: the same ref if it is still the same control, else its fingerprint, else the one
+    control with its role and name. Never a position."""
+    c = after.control(target.ref)
+    if c is not None and c.role == target.role and c.name == target.name:
+        return c
+    want = _ident(target)
+    hits = [c for c in after.controls if _ident(c) == want]
+    if len(hits) == 1:
+        return hits[0]
+    hits = [c for c in after.controls if c.role == target.role and c.name == target.name]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _typed(command: Command, target: Optional[Control], after: Observation) -> str:
+    if target is None or target.secure:
+        return "unsure"  # a secure field's value is never read
+    now = _found_again(after, target)
+    if now is None or now.secure or now.value is None:
+        return "unsure"
+    if now.value.strip() == (command.text or "").strip():
+        return "done"
+    if now.value == (target.value or ""):
+        return "failed"
+    return "unsure"
+
+
+def _key_moved(before: Observation, after: Observation) -> str:
+    if _place(before) != _place(after):
+        return "done"
+    fb, fa = _focused(before), _focused(after)
+    if (fb is not None or fa is not None) and _ident(fb) != _ident(fa):
+        return "done"
+    return "failed" if _same_look(before, after) else "unsure"
+
+
+def _scrolled(before: Observation, after: Observation) -> str:
+    if _place(before) != _place(after):
+        return "unsure"  # a scroll doesn't go to another page: something else happened
+    b = {_ident(c): c.box for c in before.controls}
+    a = {_ident(c): c.box for c in after.controls}
+    if set(a) != set(b):
+        return "done"
+    shared = [k for k in a if a[k] is not None and b.get(k) is not None]
+    if any(tuple(a[k]) != tuple(b[k]) for k in shared):
+        return "done"
+    return "failed" if shared else "unsure"
+
+
+def _matches(command: Command, target: Optional[Control], after: Observation) -> str:
+    """F226: the plan step's name is the control acted on, and its match shows on the screen after."""
+    exp = command.expect
+    if exp is None:
+        return "done"
+    name = _norm(getattr(exp, "name", "") or "")
+    if name and (target is None or _norm(target.name) != name):
+        return "unsure"
+    match = _norm(getattr(exp, "match", "") or "")
+    if match:
+        seen = _norm(" ".join([after.title, after.where, after.data_text, *(c.name for c in after.controls)]))
+        if match not in seen:
+            return "unsure"
+    return "done"
+
+
 async def check(command: Command, before: Observation, after: Observation, result: ActResult, *,
                 target: Optional[Control] = None,
                 look_again: Optional[Callable[[], Awaitable[Observation]]] = None) -> str:
-    """"done" (F120's rule saw the change), "failed" (nothing changed) or "unsure" (anything else) for one action."""
+    """"done" (the change the action should make is seen), "failed" (nothing changed) or "unsure" (anything else)
+    for one action: the per-action checks (F228) where there is one, else F120's rule; then the plan step's match
+    and name (F226)."""
+    named_target = target is not None
     if target is None and command.ref is not None:
         target = before.control(command.ref)
+    if command.kind == CommandKind.TYPE:
+        out = _typed(command, target, after)
+    elif command.kind == CommandKind.KEY and not named_target:
+        out = _key_moved(before, after)
+    elif command.kind == CommandKind.SCROLL:
+        out = _scrolled(before, after)
+    else:
+        out = await _f120(command, before, after, target, look_again)
+    return _matches(command, target, after) if out == "done" else out
+
+
+async def _f120(command: Command, before: Observation, after: Observation, target: Optional[Control],
+                look_again: Optional[Callable[[], Awaitable[Observation]]]) -> str:
+    """F120's own rule, read strictly (F225)."""
     first: Future = Future()
     first.set_result(_look(before))
     step = guide_check.StepCheck(first, _already(command, target))

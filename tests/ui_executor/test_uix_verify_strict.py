@@ -101,10 +101,12 @@ async def test_a_typed_value_is_never_sent_after_an_unverified_step():
     assert d.screens["a"].controls[2].value == ""
 
 
-async def test_nor_after_an_unverified_focusing_click_on_the_second_way():
-    d = Page(("A pop-up opened", HERE), typing_takes=False)  # typing didn't take; the click into the field did something
+async def test_nor_after_typing_that_did_not_take():
+    """F231/F228 (UIX-Z): the field is read back; it still shows its old value, so nothing is clicked or typed again
+    (this used to click the field and could type a second time)."""
+    d = Page(("A pop-up opened", HERE), typing_takes=False)
     res, *_ = await run(d, type_name, goal="type Asha in Name on a.test")
-    assert res.reason == UNKNOWN and d.acts() == ["type", "click"]  # the value is not sent a second time
+    assert res.reason == errors.HANDED_TO_GUIDE and d.acts() == ["type"]
 
 
 # -- errors, every tier, and what is not proof -----------------------------------------------------------------------

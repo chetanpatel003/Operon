@@ -13,9 +13,9 @@ inside: Retina on macOS, DPI scale on Windows).
                 screen now (no_such_control) and typing into a secure field (secure_field).
     find()      fingerprint.find on a fresh look (role, name, tree path; never a pixel position)
 
-    open_app    the terminal's own launch step (terminal/tiers.launch -> run.expand -> a term_read action through
-                act() and the gate), so platform/apps.launch starts it through platform/proc.py and the COM guard
-                (F119) holds; a path, a never-open app (password managers) or an app that isn't installed is
+    open_app    the terminal's own launch step (terminal/tiers.launch -> run.expand), carried by an open_app action
+                through act() and the gate in this driver's own profile (F233: no term_read borrowed), so
+                platform/apps.launch starts it through platform/proc.py and the COM guard (F119) holds; a path, a never-open app (password managers) or an app that isn't installed is
                 refused before anything starts. The new app's window is a new driver's: this one stays on its own.
 
 Not here (each says not_supported): key (act() has no key action, so a key is never sent around the gate: F218),
@@ -241,7 +241,8 @@ class DesktopDriver:
         if o.error or not o.steps:
             return done(False, reason=errors.NOT_SUPPORTED)  # not installed, as far as Oculiz can see
         for step in o.steps:
-            res = await act_mod.act(self.turn, self.host, act_mod.Action("term_read", {"_step": step, "_rc": rc}),
+            res = await act_mod.act(self.turn, self.host,
+                                    act_mod.Action("open_app", {"_step": step, "_rc": rc}, user_asked=self.user_asked),
                                     profile=self.profile)
             if res.status == "declined":
                 return done(False, reason=errors.DECLINED)
