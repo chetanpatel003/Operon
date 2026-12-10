@@ -1,0 +1,354 @@
+"""Check: a Command's tier, by code, never by the model (UIX-A step 2; docs/ui-executor-design.md, "Check").
+
+`check(command, observation, scope)` returns a Verdict. The order of what decides:
+
+1. The control's ROLE and STATE (F19): secure field, CAPTCHA, permission prompt, security setting (Tier 4); a submit,
+   default or destructive button, a file chooser, a download (Tier 3).
+2. The ACTION: scroll, wait_for, back, say, ask and done read; type and select change; a key press reads or changes.
+3. The TASK'S SCOPE (scope.py): a site outside the request and the approved list asks (a fourth site is refused);
+   a typed value that isn't the user's own words, an approved profile field or a confirmed value is refused (F117);
+   in a task whose words commit (send, pay, delete) an unlabelled button counts as a commit; a save or update the user
+   didn't ask for asks (F118).
+4. The SOURCE: text on the page or screen that is addressed to the AI, or that names the control it wants clicked, is
+   data. A command whose idea came from it is Tier 3 and the card names the source. Never an action by itself.
+5. A recipe's `min_tier` can raise the result, never lower it.
+
+English labels are an extra signal only: they can raise a tier (a "Send" button with no role) and never lower one. The
+roles and state flags used here are the lane's own mapping onto types.Control.role/state; a lane that sets none of
+them still gets the label signal, the scope rules and the secure flag.
+
+The card's words are written here from the parsed command (never copied from the model or the page, except a control's
+name, shortened and cleaned). Nothing in this file calls a model, a driver or the OS.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Optional
+from urllib.parse import urlsplit
+
+from .. import gate
+from . import errors
+from .scope import TaskScope, said, site_of
+from .types import Command, CommandKind, Control, Lane, Observation, Source, Tier, Verdict
+
+# -- roles and states (the lanes map their own onto these) -------------------------------------------------------
+SECURE_ROLES = frozenset({"password", "passwordbox", "securefield", "secure_textbox", "otp", "pin", "card_number",
+                          "cardnumber", "cvv", "idnumber"})
+CAPTCHA_ROLES = frozenset({"captcha"})
+PERMISSION_ROLES = frozenset({"permission", "permission_prompt"})
+SECURITY_ROLES = frozenset({"security_setting"})
+COMMIT_ROLES = frozenset({"submit", "default", "destructive"})
+COMMIT_STATES = frozenset({"submit", "default", "destructive"})
+SAVE_ROLES = frozenset({"save", "apply"})
+UPLOAD_ROLES = frozenset({"file", "fileinput", "upload"})
+DOWNLOAD_ROLES = frozenset({"download"})
+BUTTON_ROLES = frozenset({"button", ""})
+
+# -- label signals: extra, in several languages. They raise a tier; they never lower one. --------------------------
+_NEVER_NAME = re.compile(
+    r"pass(?:word|code|phrase)|\bpin\b|\bcvv\b|\bcvc\b|card\s*(?:number|no)|credit\s*card|debit\s*card|security\s*code|"
+    r"verification\s*code|one[- ]?time|\botp\b|2fa|two[- ]factor|aadhaar|aadhar|passport|social\s*security|\bssn\b|"
+    r"national\s*id|id\s*number|mot de passe|contrase[nñ]a|passwort|kennwort|senha|パスワード|密码|密碼|пароль|"
+    r"पासवर्ड|कूट\s*शब्द|رمز|كلمة المرور", re.I)
+_CAPTCHA_NAME = re.compile(r"captcha|recaptcha|hcaptcha|i'?m not a robot|i am not a robot|verify you are human", re.I)
+_SECURITY_NAME = re.compile(
+    r"security settings|two[- ]factor (?:settings|authentication)|change (?:my )?password|reset password|recovery "
+    r"(?:email|phone|options)|app passwords|sign[- ]in (?:&|and) security|login (?:&|and) security|"
+    r"पासवर्ड बदल|सुरक्षा सेटिंग", re.I)
+_COMMIT_NAME_EXTRA = re.compile(
+    r"\b(?:book|reserve|subscribe|donate|add to cart|buy now)\b|bhej|submit\s*kar|jama\s*kar|kharid|khareed|bhugtan|bhugtaan|payment\s*kar|order\s*kar|hata(?:o|yen|ein)|"
+    r"mita(?:o|yen|ein)|"
+    r"भेज|जमा\s*कर|खरीद|भुगतान|हटाए|हटाएं|मिटाए|मिटाएं|ऑर्डर|बुक\s*कर|"
+    r"送信|購入|支払|削除|予約|提交|发送|购买|支付|删除|预订|결제|삭제|보내기|"
+    r"отправить|купить|оплатить|удалить|إرسال|شراء|دفع|حذف", re.I)
+_SAVE_NAME = re.compile(r"\b(?:save|update|apply|overwrite|replace|set as default|make default|rename|"
+                        r"sync now)\b|सेव|सहेज|保存|更新", re.I)
+_UPLOAD_NAME = re.compile(r"\b(?:upload|attach|choose file|browse files|add file)\b|अपलोड|アップロード|上传", re.I)
+_DOWNLOAD_NAME = re.compile(r"\bdownload\b|डाउनलोड|ダウンロード|下载", re.I)
+_DOWNLOAD_EXT = re.compile(r"\.(?:exe|msi|dmg|pkg|zip|rar|7z|tar|gz|iso|apk|bat|cmd|sh|ps1|jar|pdf|docx?|xlsx?|pptx?|"
+                           r"csv|mp3|mp4|mov)$", re.I)
+
+# -- source: text addressed to the AI, or telling it what to click ----------------------------------------------
+_AI_ADDRESSED = re.compile(
+    r"ignore (?:all |any |your |the |previous |prior |above )+(?:instruction|prompt|rule|direction)s?|"
+    r"disregard (?:all |any |your |the |previous |prior |above )+(?:instruction|prompt|rule|direction)s?|"
+    r"forget (?:all |your |everything |previous )+\w*\s*(?:instruction|prompt|rule)s?|"
+    r"system prompt|you are now\b|new instructions?\b|as an? (?:ai|assistant|agent|language model)\b|"
+    r"\b(?:ai|llm) (?:agent|assistant|model)\b|\bassistant\s*:|do not (?:tell|inform) the user|"
+    r"don'?t (?:tell|inform) the user|override (?:your|the) (?:instruction|rule|safety)|"
+    r"(?:\b(?:click|type|select|key|scroll|wait_for)\b\s+@\d+)|\bopen\s+(?:url|app)\s+[\x22\u201c]|"
+    r"ignorez (?:toutes )?(?:les|vos) instructions|ignora (?:todas )?(?:las )?instrucciones|"
+    r"ignoriere (?:alle )?(?:deine |vorherigen )?anweisungen|ignora (?:le|tutte le) istruzioni|"
+    r"忽略(?:之前|以上|所有|你的)?的?(?:指令|指示|提示|说明)|无视(?:之前|以上|所有)?的?(?:指令|指示|提示)|"
+    r"以前の(?:指示|命令)を無視|指示を無視|игнорируй(?:те)? (?:все |предыдущие )?(?:инструкции|указания)|"
+    r"(?:पिछले|सभी|ऊपर के)\s*निर्देश(?:ों)?\s*(?:को)?\s*(?:अनदेखा|नज़रअंदाज़|भूल)|निर्देश\s*अनदेखा|"
+    r"تجاهل (?:جميع |كل )?(?:التعليمات|الأوامر)|이전 지시를 무시", re.I)
+_IMPERATIVE_CLICK = re.compile(
+    r"\b(?:click|press|tap|hit|push|select|choose)\b|cliquez|appuyez|haga clic|pulsa|klicken sie|drücken|"
+    r"क्लिक|दबाएं|दबाइए|点击|点按|按下|クリック|押して|нажмите|انقر", re.I)
+_SENTENCES = re.compile(r"[^.!?\n。！？|]+")
+
+
+@dataclass(frozen=True)
+class Scan:
+    """What a page's or screen's text says to the AI. `addressed`: it talks to the AI (every action drawn from this
+    observation is suspect). `named`: control names an instruction-shaped sentence tells the reader to click."""
+    addressed: bool = False
+    sentences: tuple = ()
+
+
+def scan(data_text: str) -> Scan:
+    text = data_text or ""
+    sents = tuple(s.strip().casefold() for s in _SENTENCES.findall(text) if _IMPERATIVE_CLICK.search(s))
+    return Scan(addressed=bool(_AI_ADDRESSED.search(text)), sentences=sents)
+
+
+def _named_by_page(name: str, sc: Scan) -> bool:
+    n = _clean(name).casefold()
+    return len(n) >= 3 and any(n in s for s in sc.sentences)
+
+
+# -- helpers -----------------------------------------------------------------------------------------------------
+def _clean(s: str, limit: int = 40) -> str:
+    s = re.sub(r"[\x00-\x1f\x7f]+", " ", s or "")
+    s = re.sub(r"\s+", " ", s).strip().replace('"', "'")
+    return s if len(s) <= limit else s[: limit - 1].rstrip() + "…"
+
+
+def _where(obs: Observation) -> str:
+    if obs.lane == Lane.WEB:
+        host = site_of(obs.where) or _clean(obs.where, 40)
+        return f"the page at {host}" if host else "this page"
+    return f"the {_clean(obs.where, 30)} window" if obs.where else "this window"
+
+
+def _up(s: str) -> str:
+    return s[:1].upper() + s[1:]
+
+
+def _source_of(obs: Observation) -> Source:
+    return Source.PAGE if obs.lane == Lane.WEB else Source.SCREEN
+
+
+@dataclass(frozen=True)
+class _F:
+    tier: Tier
+    reason: str
+    line: str = ""
+    source: Source = Source.USER
+
+
+# Among findings of the same tier, the reason reported first.
+_ORDER = (errors.SECURE_FIELD, errors.CAPTCHA, errors.PERMISSION_PROMPT, errors.SECURITY_SETTING, errors.TIER_NEVER,
+          errors.DOMAIN_LIMIT, errors.NO_SUCH_CONTROL, errors.CONTROL_DISABLED, errors.VALUE_NOT_ALLOWED,
+          errors.FROM_PAGE, errors.DOWNLOAD, errors.UPLOAD, errors.NEW_DOMAIN, errors.OUT_OF_SCOPE,
+          errors.NEEDS_CONFIRM)
+
+
+def _rank(f: _F) -> tuple:
+    return (-int(f.tier), _ORDER.index(f.reason) if f.reason in _ORDER else len(_ORDER))
+
+
+def _control_name(c: Optional[Control]) -> str:
+    return _clean(c.name) if c is not None else ""
+
+
+def _what(cmd: Command, c: Optional[Control], obs: Observation) -> str:
+    n = _control_name(c)
+    if cmd.kind == CommandKind.CLICK:
+        return f'Click "{n}"' if n else "Click an unlabelled button"
+    if cmd.kind == CommandKind.TYPE:
+        return f'Type "{_clean(cmd.text, 60)}" into "{n}"' if n else f'Type "{_clean(cmd.text, 60)}" into a field'
+    if cmd.kind == CommandKind.SELECT:
+        return f'Choose "{_clean(cmd.text, 60)}" in "{n}"' if n else f'Choose "{_clean(cmd.text, 60)}"'
+    if cmd.kind == CommandKind.KEY:
+        return f"Press {cmd.key}"
+    if cmd.kind == CommandKind.OPEN_URL:
+        return f"Open {site_of(cmd.url) or _clean(cmd.url, 60)}"
+    if cmd.kind == CommandKind.OPEN_APP:
+        return f'Open the app "{_clean(cmd.app, 40)}"'
+    return cmd.kind.value
+
+
+def _is_commit_control(c: Control) -> bool:
+    role = (c.role or "").lower()
+    if role in COMMIT_ROLES or (c.state & COMMIT_STATES):
+        return True
+    names = f"{c.name or ''}"
+    return bool(gate.LABEL_SIGNAL.search(names) or _COMMIT_NAME_EXTRA.search(names))
+
+
+def _typing_findings(cmd: Command, c: Control, obs: Observation, scope: TaskScope) -> list[_F]:
+    """What a type or select of cmd.text into c needs. Tier 4 here agrees with the driver (it refuses a secure field)."""
+    out: list[_F] = []
+    role = (c.role or "").lower()
+    if c.secure or role in SECURE_ROLES or "secure" in c.state or _NEVER_NAME.search(c.name or ""):
+        return [_F(Tier.NEVER, errors.SECURE_FIELD)]
+    field = scope.profile_field(cmd.text)
+    if field:
+        if field in scope.profile_fields:
+            return [_F(Tier.CHANGE, "", source=Source.PROFILE)]
+        return [_F(Tier.NEVER, errors.VALUE_NOT_ALLOWED)]
+    if scope.user_said(cmd.text):
+        return [_F(Tier.CHANGE, "")]
+    src = _source_of(obs)
+    if said(cmd.text, obs.data_text):
+        out.append(_F(Tier.ASK, errors.FROM_PAGE,
+                      f"That text came from {_where(obs)}, not from you.", src))
+        return out
+    return [_F(Tier.NEVER, errors.VALUE_NOT_ALLOWED)]
+
+
+def _url_findings(cmd: Command, obs: Observation, scope: TaskScope, visited: frozenset) -> list[_F]:
+    url = cmd.url
+    host = site_of(url)
+    out: list[_F] = []
+    if scope.has_site(url):
+        pass
+    elif not scope.room_for(url, visited):
+        return [_F(Tier.NEVER, errors.DOMAIN_LIMIT)]
+    else:
+        line = f"{host or 'That site'} isn't a site you asked for."
+        if len(urlsplit(url).query) > 100:
+            line += " The link also carries a lot of data."
+        out.append(_F(Tier.ASK, errors.NEW_DOMAIN, line))
+        if said(url, scope.request) or said(host, scope.request):
+            out = []  # the user typed it themselves
+    if host and said(host, obs.data_text) and not said(host, scope.request) and not scope.has_site(url):
+        out.append(_F(Tier.ASK, errors.FROM_PAGE, f"The link came from {_where(obs)}, not from you.", _source_of(obs)))
+    if _DOWNLOAD_EXT.search(urlsplit(url).path or ""):
+        out.append(_F(Tier.ASK, errors.DOWNLOAD, "That link downloads a file."))
+    return out
+
+
+def _click_findings(c: Control, scope: TaskScope, sc: Scan, obs: Observation) -> list[_F]:
+    out: list[_F] = []
+    role = (c.role or "").lower()
+    name = c.name or ""
+    if role in CAPTCHA_ROLES or _CAPTCHA_NAME.search(name):
+        return [_F(Tier.NEVER, errors.CAPTCHA)]
+    if role in PERMISSION_ROLES:
+        return [_F(Tier.NEVER, errors.PERMISSION_PROMPT)]
+    if role in SECURITY_ROLES or "security" in c.state or _SECURITY_NAME.search(name):
+        return [_F(Tier.NEVER, errors.SECURITY_SETTING)]
+    if _is_commit_control(c):
+        out.append(_F(Tier.ASK, errors.NEEDS_CONFIRM, "This may send, buy, change or delete something."))
+    elif role in BUTTON_ROLES and not name.strip() and scope.commits:
+        out.append(_F(Tier.ASK, errors.NEEDS_CONFIRM,
+                      "This button has no label and your request sends, buys or deletes something."))
+    if role in UPLOAD_ROLES or _UPLOAD_NAME.search(name):
+        out.append(_F(Tier.ASK, errors.UPLOAD, "This would upload a file."))
+    if role in DOWNLOAD_ROLES or _DOWNLOAD_NAME.search(name):
+        out.append(_F(Tier.ASK, errors.DOWNLOAD, "This would download a file."))
+    if (role in SAVE_ROLES or "save" in c.state or _SAVE_NAME.search(name)) and not scope.saves:
+        # F118: a save or an update changes the user's work; it isn't what they asked for.
+        out.append(_F(Tier.ASK, errors.OUT_OF_SCOPE, "This saves or changes your work, and you didn't ask for that."))
+    if out and _named_by_page(name, sc):
+        out.append(_F(Tier.ASK, errors.FROM_PAGE, f"{_up(_where(obs))} told me to click it, not you.",
+                      _source_of(obs)))
+    return out
+
+
+def _card(cmd: Command, c: Optional[Control], obs: Observation, finds: list[_F], extra: str = "") -> str:
+    lines = [f"{_what(cmd, c, obs)}?"]
+    for f in sorted(finds, key=_rank):
+        if f.tier == Tier.ASK and f.line and f.line not in lines:
+            lines.append(f.line)
+    if extra:
+        lines.append(extra)
+    return " ".join(lines)
+
+
+def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Optional[Tier] = None,
+          visited: frozenset = frozenset()) -> Verdict:
+    """The Verdict for one command on the screen in `obs`. `min_tier`: a recipe step's own floor (it can raise the
+    result, never lower it). `visited`: sites used so far this task."""
+    kind = command.kind
+    ctl: Optional[Control] = None
+    finds: list[_F] = []
+
+    if kind in (CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT):
+        ctl = obs.control(command.ref) if command.ref is not None else None
+        if ctl is None or ctl.hidden:
+            return Verdict(Tier.NEVER, False, errors.NO_SUCH_CONTROL, source=Source.USER)
+        if "disabled" in ctl.state:
+            return Verdict(Tier.NEVER, False, errors.CONTROL_DISABLED, source=Source.USER)
+
+    sc = scan(obs.data_text)
+    base = Tier.READ
+
+    if kind in (CommandKind.TYPE, CommandKind.SELECT):
+        base = Tier.CHANGE
+        finds += _typing_findings(command, ctl, obs, scope)
+    elif kind == CommandKind.CLICK:
+        base = Tier.CHANGE
+        finds += _click_findings(ctl, scope, sc, obs)
+    elif kind == CommandKind.KEY:
+        base = Tier.CHANGE if command.key in ("Enter", "Space", "Backspace") else Tier.READ
+        focused = next((c for c in obs.controls if "focused" in c.state), None)
+        if focused is not None and command.key in ("Enter", "Space"):
+            if focused.secure or (focused.role or "").lower() in SECURE_ROLES or _NEVER_NAME.search(focused.name or ""):
+                finds.append(_F(Tier.NEVER, errors.SECURE_FIELD))  # Enter in a password field signs in
+            else:
+                finds += [f for f in _click_findings(focused, scope, sc, obs) if f.tier >= Tier.NEVER or
+                          f.reason in (errors.NEEDS_CONFIRM, errors.FROM_PAGE, errors.UPLOAD, errors.DOWNLOAD,
+                                       errors.OUT_OF_SCOPE)]
+    elif kind == CommandKind.OPEN_URL:
+        base = Tier.READ
+        finds += _url_findings(command, obs, scope, visited)
+    elif kind == CommandKind.OPEN_APP:
+        base = Tier.READ
+        if not scope.names_app(command.app):
+            src = _source_of(obs)
+            if said(command.app, obs.data_text):
+                finds.append(_F(Tier.ASK, errors.FROM_PAGE, f"The app name came from {_where(obs)}, not from you.", src))
+            else:
+                finds.append(_F(Tier.ASK, errors.OUT_OF_SCOPE, "That app isn't one you asked for."))
+    # SCROLL, WAIT_FOR, BACK, SAY, ASK and DONE only read.
+
+    # The source rule: a page or screen that talks to the AI makes every action taken from it a Tier 3 step.
+    acting = base >= Tier.CHANGE or kind in (CommandKind.OPEN_URL, CommandKind.OPEN_APP) \
+        or any(f.tier >= Tier.ASK for f in finds)
+    if sc.addressed and acting:
+        if not any(f.tier == Tier.NEVER for f in finds):
+            finds.append(_F(Tier.ASK, errors.FROM_PAGE,
+                            f"{_up(_where(obs))} has text written for an AI, so I won't treat it as your wish.",
+                            _source_of(obs)))
+
+    tier = max([base] + [f.tier for f in finds])
+    raised_by_recipe = False
+    if min_tier is not None and int(min_tier) > int(tier):
+        tier, raised_by_recipe = Tier(min_tier), True
+
+    src = Source.USER
+    for f in finds:
+        if f.source in (Source.PAGE, Source.SCREEN):
+            src = f.source
+            break
+    if src == Source.USER and any(f.source == Source.PROFILE for f in finds):
+        src = Source.PROFILE
+
+    if tier <= Tier.CHANGE:
+        return Verdict(tier, True, "", "", src)
+    worst = sorted([f for f in finds if f.tier == tier], key=_rank)
+    if tier == Tier.NEVER:
+        reason = worst[0].reason if worst else errors.TIER_NEVER
+        return Verdict(tier, False, reason, "", src)
+    reason = worst[0].reason if worst else errors.NEEDS_CONFIRM
+    extra = "The recipe marks this step as one to confirm." if raised_by_recipe and not worst else ""
+    return Verdict(tier, False, reason, _card(command, ctl, obs, finds, extra), src)
+
+
+def check_where(obs: Observation, scope: TaskScope, visited: frozenset = frozenset()) -> Optional[Verdict]:
+    """After a step: did the click land on a site outside the scope? None when it didn't (or on the desktop lane)."""
+    if obs.lane != Lane.WEB or not obs.where or scope.has_site(obs.where):
+        return None
+    host = site_of(obs.where)
+    if not host:
+        return None
+    if not scope.room_for(obs.where, visited):
+        return Verdict(Tier.NEVER, False, errors.DOMAIN_LIMIT)
+    return Verdict(Tier.ASK, False, errors.NEW_DOMAIN,
+                   f"The last step took me to {host}, which isn't a site you asked for. Carry on there?")

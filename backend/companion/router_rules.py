@@ -68,6 +68,39 @@ FILES: list[tuple[str, Test]] = [
     ("words:files_do", lambda r: _free(r) and files_words.kind(r.text) == "do"),
 ]
 
+# -- 1c. Autopilot (UIX-A): a task to do on a website, routed only while the setting is on (router.route) ----------
+_AP_VERB = re.compile(
+    r"\b(?:find|search(?:\s+for)?|look\s+for|compare|check|book|reserve|order|buy|purchase|fill\s+(?:in|out)|complete|"
+    r"apply\s+(?:for|to)|register|sign\s+up\s+for|subscribe|submit|track|get\s+me|get\s+a\s+quote|"
+    r"add\b.{0,60}\bto\s+(?:my\s+|the\s+)?(?:cart|basket|wishlist)|"
+    r"dhoond\w*|dhund\w*|khoj\w*|bhar(?:o|na)|book\s+kar\w*|order\s+kar\w*|kharid\w*)\b", re.I)
+_AP_NOUN = re.compile(r"\b(?:flights?|hotels?|train|bus|tickets?|cab|taxi|ride|table\s+for|restaurants?|cart|basket|"
+                      r"checkout|appointment|booking|reservation|quote|prices?|deals?)\b", re.I)
+_AP_FORM = re.compile(r"\b(?:form|application|registration|survey|page|web\s*site|site)\b", re.I)
+_AP_HOW = re.compile(r"^\W*(?:how|what|why|where|which|when|who|is|are|does|do|can\s+i|should\s+i)\b", re.I)
+
+
+def autopilot_kind(text: str) -> str:
+    """"do": a clear task on a website or in an app (a verb, and a named site or a web-task word); "ask": a task on "this
+    form" or "the page" with no site named; "": anything else (how-to questions stay with Guide)."""
+    from .autopilot import scope as ap_scope
+
+    t = text or ""
+    if not _AP_VERB.search(t) or _AP_HOW.match(t) or intent.wants_guide(t):
+        return ""
+    if ap_scope.request_domains(t) or _AP_NOUN.search(t):
+        return "do"
+    return "ask" if _AP_FORM.search(t) else ""
+
+
+AUTOPILOT: list[tuple[str, Test]] = [
+    ("words:autopilot", lambda r: r.autopilot and _free(r) and autopilot_kind(r.text) == "do"),
+]
+AUTOPILOT_ASK: list[tuple[str, Test, str]] = [
+    ("ask:autopilot_where", lambda r: r.autopilot and _free(r) and autopilot_kind(r.text) == "ask",
+     "Which website should I do that on?"),
+]
+
 # -- 2. capture: the first rule that applies decides whether the screen is captured ---------
 NO_CAPTURE: list[tuple[str, Test]] = [
     # A replayed skill with no steps left: nothing to find.

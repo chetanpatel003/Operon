@@ -1072,6 +1072,41 @@ async function loadPacks() {
   }
 }
 
+// UIX-A: the two click-only switches of the UI executor (both off by default). Only this click changes either.
+async function loadAutopilot() {
+  const box = document.getElementById("cmpAutopilot");
+  if (!box) return;
+  let d;
+  try { d = await (await fetch("/api/companion/autopilot/settings", { headers: await settingsHeaders() })).json(); }
+  catch (e) { return; }
+  box.textContent = "";
+  const h = document.createElement("h4");
+  h.textContent = "Tasks on screen";
+  box.appendChild(h);
+  for (const id of ["autopilot", "profile"]) {
+    const p = d[id];
+    if (!p) continue;
+    const row = document.createElement("label");
+    row.className = "muted cmp-pack";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !!p.on;
+    cb.disabled = p.available === false;  // the saved-details switch is connected later
+    cb.addEventListener("change", async () => {
+      cb.disabled = true;
+      await fetch("/api/companion/autopilot/settings", {
+        method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ id, on: cb.checked }),
+      }).catch(() => {});
+      loadAutopilot();
+    });
+    row.appendChild(cb);
+    row.appendChild(document.createTextNode(" " + String(p.title || id) + ": " + String(p.line || "")
+      + (p.available === false ? " (not available yet)" : "")));
+    box.appendChild(row);
+  }
+}
+
 // Step i: What Oculiz did: one line per change, newest first, by day and task, Undo where it still can.
 async function loadDid() {
   const box = document.getElementById("cmpDid");
@@ -2487,6 +2522,7 @@ function renderSettings() {
   loadTrash();
   loadPacks();
   loadDid();
+  loadAutopilot();
 
   // Connect AI: the searchable provider picker, model choice, key check and
   // connected list live in connect.js.

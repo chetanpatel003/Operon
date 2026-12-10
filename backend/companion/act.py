@@ -80,8 +80,18 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
     Tool("term_read", READ_ONLY, "nothing to undo: it only reads, or opens something to look at"),
     Tool("term_make", REVERSIBLE, "remove what was made"),
     Tool("term_ask", IRREVERSIBLE, "it always asks first; Undo where the card says so"),
+    # UIX-A (F217): the UI executor's other commands (autopilot/). A Driver carries them out, not run() below; they are
+    # here so the gate and the trace know each one's tier. click and open_url above are shared with the other profiles.
+    Tool("type", REVERSIBLE, "clear the field again (the old value is kept)"),
+    Tool("select", REVERSIBLE, "choose the old option again"),
+    Tool("key", REVERSIBLE, "none: a key press can't be taken back; Enter on a button that commits asks first"),
+    Tool("open_app", REVERSIBLE, "none: it opens an app, which the user closes"),
+    Tool("scroll", READ_ONLY, "nothing to undo: it only moves the view"),
+    Tool("wait_for", READ_ONLY, "nothing to undo: it only waits and reads"),
+    Tool("back", READ_ONLY, "nothing to undo: it goes back one page"),
 )}
-KINDS = tuple(k for k in TOOLS if k != "look")  # the actions act() runs
+AUTOPILOT_KINDS = ("type", "select", "key", "open_app", "scroll", "wait_for", "back")  # a Driver runs these
+KINDS = tuple(k for k in TOOLS if k != "look" and k not in AUTOPILOT_KINDS)  # the actions act() runs
 FILE_READS = ("list", "stat", "search", "read_text", "size")
 FILE_CHANGES = ("move", "rename", "copy_file", "make_folder", "trash", "write_text", "empty_trash")
 FILE_KINDS = FILE_READS + FILE_CHANGES
@@ -611,6 +621,9 @@ async def run(turn, host, action: Action, tier: str) -> Result:
         res = await _files(turn, action, tier)
     elif action.kind in TERM_KINDS:
         res = await _terminal(turn, action, tier)
+    elif action.kind in AUTOPILOT_KINDS:  # a Driver's (autopilot/loop.py); never run by the shell or the overlay
+        res = Result("refused", {"reason": "driver_only"})
+        turn.tr.step(action.kind, {}, "refused:driver_only", tier=tier)
     elif action.kind == "setting":
         res = await _setting(turn, action, tier)
     elif action.kind == "click":

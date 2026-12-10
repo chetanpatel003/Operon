@@ -132,6 +132,13 @@ def step_script(n: int, total: int, say: str, c: dict) -> str:
             f"target(#{c['id']}, {_q(_label(c))})\n")
 
 
+def _planned_line(g, n: int) -> str:
+    """The line to say for step n: the plan's own short line when it gave one (F120), else the step's sentence."""
+    from . import guide_advance
+
+    return str((guide_advance.meta_for(g, n) or {}).get("say") or "").strip() or _step_text(g, n)
+
+
 def _step_text(g, n: int) -> str:
     text = g.plan[n - 1] if 0 < n <= len(g.plan or []) else ""
     text = " ".join(str(text).split())
@@ -205,4 +212,4 @@ def local_step(g, clicked: dict | None, controls: list[dict]) -> tuple[str, str,
         # F69: a later step names this control too ("Choose Desktop as the save location",
         # then "Click Save"): going to it now could skip the step in between. Ask the model.
         return None
-    return step_script(n, total, _step_text(g, n), c), "name", c, 1.0
+    return step_script(n, total, _planned_line(g, n), c), "name", c, 1.0
