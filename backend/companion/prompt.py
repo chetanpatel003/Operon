@@ -101,7 +101,7 @@ card("title", ["line", ...])    explanation card (lists, steps, comparisons); <=
 target(#id, "label")            GUIDED STEP: the exact control to click now; you then wait for their click
 target(x, y, w, h, "label")     the same for something not in the list
 wait_for_user("what to do")     after a target: what to type/choose there and where to find it; they click Done
-plan(["step", "step", ...])     GUIDING, first reply only: what they asked for as 1-10 short steps (shown as a checklist)
+plan(["step", "step", ...])     GUIDING, first reply only: what they asked for as 1-10 short steps (shown as a checklist). A step may also be {"step": "Click PivotTable", "name": "PivotTable", "expected_change": "window_opened"} (expected_change: window_opened, focus_changed, value_changed, control_appeared, control_disappeared, page_changed or none; name = the control as the app shows it)
 step(n, total)                  which guided step this is
 next(["...", "...", "..."])     2-3 follow-ups the user might want next, as they'd say them (max 6 words each)
 done()                          a guided task is finished
