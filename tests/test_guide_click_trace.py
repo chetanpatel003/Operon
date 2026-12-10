@@ -6,7 +6,10 @@ import time
 
 import guide_click_timing as T
 import guide_eval as G
-from backend.companion import trace
+from backend.companion import session, trace
+
+# What the helper patches, as they are before any test runs (F220).
+ORIGINALS = (session.run_turn, G.Sim.turn, G.Sim._install_brain)
 
 FIELDS = {"path", "click_to_detect_ms", "detect_to_ring_ms", "verify_ms", "model_called", "click_to_ring_ms"}
 
@@ -33,11 +36,8 @@ def test_a_turn_with_no_click_records_nothing():
 
 def test_a_replayed_click_turn_carries_the_timings(monkeypatch):
     T.ROWS.clear()
-    T._install(0.0)
-    try:
-        runs = G.run_tasks("replay", ids=["ss-dark-red"])
-    finally:
-        monkeypatch.undo()
+    T._install(0.0, monkeypatch)  # undone when this test ends (F220)
+    runs = G.run_tasks("replay", ids=["ss-dark-red"])
     assert [r.status for r in runs] == ["ok"]
     rows = [r for r in T.ROWS if r["task"] == "ss-dark-red"]
     assert rows, "the task has click turns"
@@ -50,3 +50,12 @@ def test_a_replayed_click_turn_carries_the_timings(monkeypatch):
         else:
             assert g["click_to_ring_ms"] >= g["detect_to_ring_ms"] >= 0
     assert any(r["first_target_ms"] is not None for r in rows)
+
+
+def test_the_helper_leaves_nothing_patched_after_the_test_that_used_it():
+    """F220: guide_click_timing._install used to assign session.run_turn, Sim.turn and Sim._install_brain for good
+    (monkeypatch.undo() restored nothing), so every later test in the run went through the click-timing wrappers. This
+    runs right after the replay test above, which calls _install: the three must be the originals again."""
+    assert session.run_turn is ORIGINALS[0]
+    assert G.Sim.turn is ORIGINALS[1]
+    assert G.Sim._install_brain is ORIGINALS[2]

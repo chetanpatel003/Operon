@@ -26,8 +26,15 @@ ROWS: list[dict] = []
 _FIRST: list[float | None] = []
 
 
-def _install(delay: float) -> None:
+def _install(delay: float, mp=None) -> None:
+    """Wrap session.run_turn, Sim.turn and Sim._install_brain with the timers. A test passes its `monkeypatch` as `mp`,
+    so all three come back when the test ends (F220: without it they stayed patched for the rest of the run, because
+    these are plain assignments that monkeypatch.undo() doesn't know). The command line passes nothing: the process
+    ends after the run."""
     from backend.companion import brain, session
+
+    def put(obj, name, value):
+        mp.setattr(obj, name, value) if mp is not None else setattr(obj, name, value)
 
     real_run_turn = session.run_turn
 
@@ -42,7 +49,7 @@ def _install(delay: float) -> None:
             _FIRST.append(first)
         return gen()
 
-    session.run_turn = run_turn
+    put(session, "run_turn", run_turn)
     real_turn = G.Sim.turn
     real_install = G.Sim._install_brain
 
@@ -68,7 +75,8 @@ def _install(delay: float) -> None:
                          "tool": (rec or {}).get("tool", ""), "trace": (rec or {}).get("guide_click")})
         return events, rec, calls
 
-    G.Sim.turn, G.Sim._install_brain = turn, install
+    put(G.Sim, "turn", turn)
+    put(G.Sim, "_install_brain", install)
 
 
 def _expected(ops: set) -> str:
