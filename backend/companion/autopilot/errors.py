@@ -1,7 +1,8 @@
 """The UI executor's reason codes: why a command was refused, stopped or handed to the user.
 
 A code goes in ActResult.reason, Verdict.reason_code and the trace. The words the user sees come from LINES (written
-by code, never by the model). Only UIX-0 adds or changes a code; a session that needs one asks.
+by code, never by the model). Only UIX-0 adds or changes a code; a session that needs one asks. UIX-Z added DECIDE_FAILED (Z2, the one contract
+change Chetan allowed): it was a loop-level string in UIX-A.
 """
 
 from __future__ import annotations
@@ -11,6 +12,9 @@ UNKNOWN_COMMAND = "unknown_command"  # not in the command language
 MISSING_ARGUMENT = "missing_argument"  # a field its kind needs is missing (types.REQUIRES)
 BAD_ARGUMENT = "bad_argument"  # a key, direction or URL that isn't allowed, or text too long
 CODE_REFUSED = "code_refused"  # the reply holds code or shell text
+
+# Decide (UIX-Z, Z2): the loop's own; a Driver never returns it
+DECIDE_FAILED = "decide_failed"  # the model couldn't be reached (none connected, busy, timed out): the task stops
 
 # The driver (act on a control)
 NO_SUCH_CONTROL = "no_such_control"  # the ref isn't on the current screen (a hidden control included)
@@ -60,6 +64,7 @@ LINES: dict[str, str] = {
     MISSING_ARGUMENT: "I got a step with something missing, so I skipped it.",
     BAD_ARGUMENT: "I got a step I'm not allowed to do, so I skipped it.",
     CODE_REFUSED: "I got code instead of a step. I don't run code here.",
+    DECIDE_FAILED: "I couldn't reach the AI just now, so I stopped here.",
     NO_SUCH_CONTROL: "That control isn't on the screen any more.",
     CONTROL_DISABLED: "That control can't be used right now.",
     SECURE_FIELD: "That's a password or private field. Please fill it in yourself.",

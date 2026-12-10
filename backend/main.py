@@ -165,6 +165,15 @@ def _flush_companion_task() -> None:
 
 
 @app.on_event("startup")
+def _connect_autopilot_profile() -> None:
+    """UIX-Z Z2: the Settings row "Let Oculiz fill forms from my saved details" works through UIX-C's profile_data.
+    Connecting it reads nothing and turns nothing on: the switch stays off until its own click-only row."""
+    from .companion.autopilot import profile_data, switches
+
+    switches.connect_profile(profile_data)
+
+
+@app.on_event("startup")
 async def _preload_voice_pipeline() -> None:
     """Load the STT model and warm up a TTS engine in the background at
     startup rather than lazily on the first voice turn — otherwise the

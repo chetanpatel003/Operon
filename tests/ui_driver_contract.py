@@ -65,6 +65,21 @@ class DriverContract:
         finally:
             await d.close()
 
+    async def test_every_reason_is_a_contract_code_and_never_decides(self):
+        """A driver's ActResult.reason is "" or an errors code (errors.ALL), and never decide_failed: that is the
+        loop's, when the model can't be reached (UIX-Z Z2)."""
+        d = await self._driver()
+        try:
+            obs = await d.observe()
+            name, missing = named(obs, "Name"), max(c.ref for c in obs.controls) + 1000
+            for cmd in (Command(CommandKind.TYPE, ref=name.ref, text="Asha"), Command(CommandKind.CLICK, ref=missing),
+                        Command(CommandKind.WAIT_FOR, text="Name"), Command(CommandKind.SCROLL, direction="down")):
+                r = await d.act(cmd)
+                assert isinstance(r, ActResult) and (r.reason == "" or r.reason in errors.ALL), (cmd, r)
+                assert r.reason != errors.DECIDE_FAILED, (cmd, r)
+        finally:
+            await d.close()
+
     async def test_act_on_unknown_ref_is_refused(self):
         d = await self._driver()
         try:

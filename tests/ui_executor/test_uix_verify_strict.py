@@ -76,7 +76,7 @@ async def test_cant_tell_twice_stops_with_verify_unknown_and_says_so():
     assert d.acts() == ["click"]  # never clicked again
     assert host.said == [res.line] and "Refresh" in res.line and "couldn't tell" in res.line
     assert trace.rows[-1]["reason"] == UNKNOWN
-    assert UNKNOWN not in errors.ALL  # a loop-level string, like decide_failed: the contract is untouched
+    assert UNKNOWN not in errors.ALL  # a loop-level string: the contract is untouched
 
 
 async def test_a_check_past_the_time_limit_counts_as_cant_tell(monkeypatch):

@@ -406,7 +406,7 @@ def trail_of(t: TaskRecord) -> list[dict]:
 IDLE_EXPIRE_S = 15 * 60   # a task nobody touched for this long expires
 RECENT_MAX = 3            # one-line summaries of the last finished tasks
 GOAL_IN_SUMMARY = 80
-_LEADS = {"guide": "Guide", "look": "Look", "query": "Query", "shortcut": "Shortcut"}
+_LEADS = {"guide": "Guide", "look": "Look", "query": "Query", "shortcut": "Shortcut", "autopilot": "Autopilot"}
 
 
 def summary(t: TaskRecord) -> str:

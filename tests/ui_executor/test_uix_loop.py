@@ -516,4 +516,5 @@ async def test_a_failed_decide_call_ends_the_task_with_decide_failed_in_result_a
     assert trace.rows[-1]["reason"] == "decide_failed" and trace.rows[-1]["model_called"] is True
     assert host.said == [L.DECIDE_FAILED_LINE] and not [c for c in d.calls if c[0] == "act"]
     assert "secret prompt" not in caplog.text
-    assert "decide_failed" not in errors.ALL  # a loop-level string: the contract is untouched
+    assert errors.DECIDE_FAILED == "decide_failed" and "decide_failed" in errors.ALL  # in the contract since UIX-Z Z2
+    assert "decide_failed" not in errors.TO_USER

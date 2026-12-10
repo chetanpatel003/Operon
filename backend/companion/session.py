@@ -941,7 +941,8 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
                           since_look_s=time.time() - STATE.last_look_at,
                           recent_tasks=tuple(STATE.tasks.recent), files_recent=_files_memory(turn),
                           files_automation=bool(getattr(_resolved_task(turn), "automation", "")),
-                          plan_waiting=tuple(STATE.guide.plan) if agent_loop.plan_waiting(STATE.guide) else ())
+                          plan_waiting=tuple(STATE.guide.plan) if agent_loop.plan_waiting(STATE.guide) else (),
+                          autopilot=_autopilot_on())
     route = router.route(req)
     turn.start_plan = route.rule == "words:start_plan"
     if route.rule == "words:this_file":
@@ -1005,6 +1006,12 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         else:
             STATE.pending_look = route.text
         await _say_once(turn, "ask", route.ask, 30)
+        return
+    if route.profile == "autopilot":
+        # UIX-Z Z2: reachable only while the click-only setting is on (the router's rule needs req.autopilot).
+        from .autopilot import turn as autopilot_turn
+
+        await autopilot_turn.run(turn, HOST)
         return
     if route.profile == "query":
         await agent_loop.run_loop(profiles.QUERY, turn, HOST)  # one model call, no screen
@@ -1263,6 +1270,16 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
     turn.emit({"type": "task", "title": "", "new": True})
     await _say_once(turn, "new_task", NEW_TASK_LINE, 10)
     return None
+
+
+def _autopilot_on() -> bool:
+    """UIX-Z Z2: the click-only setting, read at each turn. Never from words, a model, a page or a file."""
+    from .. import settings
+
+    try:
+        return settings.autopilot_enabled() is True
+    except Exception:
+        return False
 
 
 def _router_request(inp: TurnInput, text: str, skill_start: dict | None, **kw) -> router.Request:

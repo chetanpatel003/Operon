@@ -242,7 +242,8 @@ class DesktopDriver:
             return done(False, reason=errors.NOT_SUPPORTED)  # not installed, as far as Oculiz can see
         for step in o.steps:
             res = await act_mod.act(self.turn, self.host,
-                                    act_mod.Action("open_app", {"_step": step, "_rc": rc}, user_asked=self.user_asked),
+                                    act_mod.Action("open_app", {"_step": step, "_rc": rc}, label=name,
+                                                   user_asked=self.user_asked),
                                     profile=self.profile)
             if res.status == "declined":
                 return done(False, reason=errors.DECLINED)
