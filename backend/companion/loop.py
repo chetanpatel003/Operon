@@ -104,6 +104,11 @@ class Turn:
     profile: str = ""         # the profile (or shortcut) acting this turn: act() allows only its tools (F16)
     one_action: bool = False  # F16: "copy that address": Guide looks and acts once, no walkthrough
     routed_guide: bool = False  # the router chose Guide by its words ("reply to Priya", F16)
+    instant: Any = None       # F120: guide_advance.Instant when this click takes the instant path
+    verify: Any = None        # F120: the Instant whose step is checked, in check(), after its ring was drawn
+    retry_line: str = ""      # F120: what to say when the same step comes back (guide_advance.TRY_AGAIN)
+    look_again: bool = False  # F120 step e: the instant path found nothing; if the model is next, say so once
+    say_first: str = ""        # F120 step e: the one line the model's speaker says before its own lines
 
 
 @dataclass
@@ -120,6 +125,12 @@ async def run_loop(profile: Profile, turn: Turn, host) -> None:
 
         await engine.run(profile, turn, host)  # phase 8: the terminal (rounds of command lines; no screen)
         return
+    if profile.name == "guide":
+        from . import guide_advance
+
+        turn.instant = guide_advance.plan_instant(turn, host.state.guide)  # F120
+        if turn.continue_guide and not turn.do_it and "guide_click" not in turn.tr.rec:
+            turn.tr.start_click_timing(turn.clicked)
     while True:
         obs = await observe(profile, turn, host)
         if obs is None:
@@ -130,6 +141,34 @@ async def run_loop(profile: Profile, turn: Turn, host) -> None:
         if profile.name == "guide":
             await skill_step_script(turn, host, obs)
             await guide_step_script(turn, host, obs)
+            if turn.instant is not None:
+                if turn.skill_script is not None:
+                    turn.tr.click_timing(path="instant")
+                    turn.verify = turn.instant
+                    g_ = host.state.guide
+                    turn.instant.check, g_.step_check = g_.step_check, None  # detached: the next step's start() leaves it
+                elif turn.instant.cached:
+                    turn.instant = None
+                    turn.look_again = True
+                    continue  # the remembered screen didn't give the next step: take the full path (a fresh look)
+                elif turn.instant.waited == "cap" and not turn.instant.retried and turn.instant.structured:
+                    # No change seen yet and the look found nothing: give a slow screen the rest of the wait, once.
+                    # Only for a plan that named its controls (object form); a plain-sentence plan goes to the model
+                    # after today's 0.45 s, so it is never slower than before.
+                    from . import guide_advance as _ga
+
+                    turn.instant.retried = True
+                    turn.instant.cap = max(0.0, _ga.CAP_LONG_S - turn.instant.cap)
+                    continue
+                else:
+                    turn.instant = None  # looked afresh already: the model decides, as before
+                    turn.look_again = True
+            if turn.look_again and turn.skill_script is None and not turn.cancel.is_set():
+                # F120 step e: the model is the last resort, and it is slower: say so in one line, once.
+                from . import guide_advance as _ga2
+
+                turn.look_again = False
+                turn.say_first = _ga2.LOOK_AGAIN  # spoken first by the model's own speaker, so it never waits for it
         if not await decide(profile, turn, host, obs):
             return
         # act: the decide step's one action runs through act() (step f).
@@ -145,8 +184,23 @@ async def observe(profile: Profile, turn: Turn, host) -> Observation | None:
     prep, st, emit, tinfo = turn.prep, host.state, turn.emit, turn.tinfo
     shot, controls = None, []
     if profile.looks_at_screen and turn.see:
+        if turn.instant is not None and turn.instant.same_window and st.guide is not None and st.guide.look is not None:
+            # F120: a click that leaves the screen as it is: the next ring comes from the controls kept when this
+            # step was drawn, with no settle, screenshot or new look. (Nothing about the screen is re-read here.)
+            look = st.guide.look
+            turn.instant.cached = True
+            turn.mark_time("controls")
+            emit({"type": "shot", **look.shot.meta(), "window": host.focus_window(prep)})
+            tinfo["saw"] = False
+            return Observation(shot=look.shot, controls=[dict(c) for c in look.controls])
         if turn.continue_guide:
-            await asyncio.sleep(host.SETTLE_AFTER_CLICK_S)
+            if turn.instant is None:
+                await asyncio.sleep(host.SETTLE_AFTER_CLICK_S)
+            else:
+                from . import guide_advance
+
+                turn.instant.waited = await guide_advance.wait_for_change(st.guide, turn.instant.cap)  # F120
+                turn.tr.step("wait", {}, turn.instant.waited)  # event, cap or none
         emit({"type": "status", "state": "looking"})
         if turn.skill_step is not None:
             # Fast path: just the taught app's windows, no screenshot.
@@ -583,8 +637,10 @@ async def guide_step_script(turn: Turn, host, obs: Observation) -> None:
             or st.guide is None or obs.shot is None or turn.do_it):
         return
     g = st.guide
-    v = await asyncio.to_thread(guide_check.verdict, g, host, turn.prep, turn.clicked)
+    v = (await asyncio.to_thread(guide_check.verdict, g, host, turn.prep, turn.clicked)
+         if turn.instant is None else None)  # F120: the instant path checks in the background (step d)
     if v is not None:
+        turn.tr.click_timing(verify_ms=v.ms)  # F120
         s = turn.tr.step("check", {"ms": v.ms}, v.result)
         s["reason"] = v.reason
         if turn.clicked and not turn.clicked.get("on_target") and v.result == escalate.DONE:
@@ -596,7 +652,8 @@ async def guide_step_script(turn: Turn, host, obs: Observation) -> None:
             if hit is not None:
                 c, score = hit
                 n = max(1, g.current)
-                say = f"{guide_check.NOT_TAKEN} {guide_find._step_text(g, n) or 'Click ' + guide_find._label(c) + '.'}"
+                say = (f"{turn.retry_line or guide_check.NOT_TAKEN} "
+                       f"{guide_find._step_text(g, n) or 'Click ' + guide_find._label(c) + '.'}")
                 turn.skill_script = guide_find.step_script(n, len(g.plan or []) or n, say, c)
                 turn.find_path = "fingerprint"
                 turn.tr.step("find", {"score": score, "threshold": fingerprint.THRESHOLD}, "found", control=c)
@@ -775,6 +832,8 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     tr.set_model(tool, model)
     if tr.rec["path"] in ("guide", "guide_continue"):
         tr.rec["find_path"] = turn.find_path or "model"
+    if tr.rec["path"] == "guide_continue" and "guide_click" not in tr.rec:
+        tr.start_click_timing(turn.clicked)  # F120
 
     # The prompt, through the one context builder (K1): five sections,
     # each within the profile's cap, the total under its ceiling.
@@ -842,6 +901,11 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
 
     turn.speaker = speaker = speech.LineSpeaker(turn.on_voice)
     st.speaker = speaker
+    if turn.say_first:  # F120 step e: queued ahead of the model's lines on the same speaker, so nothing overlaps or waits
+        line, turn.say_first = turn.say_first, ""
+        turn.emit({"type": "line", "id": f"{turn.turn_id}-0", "text": line})
+        tr.step("say", {"text": line}, "spoken")
+        speaker.say(f"{turn.turn_id}-0", line)
     parser = script.ScriptParser(shot.w, shot.h, controls) if shot is not None else script.ScriptParser(1, 1)
     if shot is not None:
         from . import ocr
@@ -869,6 +933,7 @@ async def _stream(turn: Turn, host, system: str, messages: list[dict], parser, o
     tried = 0
     if turn.skill_script is None:
         tinfo["called"] = True
+        tr.click_timing(model_called=True)  # F120
         tinfo["prompt_chars"] = len(system) + sum(len(str(m.get("content", ""))) for m in messages)
     while True:
         try:
@@ -996,6 +1061,30 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
         from . import guide_check
 
         await asyncio.to_thread(guide_check.ready, st.guide)  # the shown step's before-look is in
+    if turn.verify is not None and not turn.cancel.is_set():
+        # F120: the step the user did is checked now, by rule, while the next line is being spoken.
+        from . import guide_advance
+
+        inst, turn.verify = turn.verify, None
+        outcome = await guide_advance.verify(turn, host, inst)
+        if outcome != guide_advance.MATCHED and not turn.cancel.is_set():
+            speaker.stop()  # what it began saying was about the next step
+            guide_advance.revert(st.guide, inst)
+            turn.instant = None
+            turn.skill_script = None
+            turn.find_path = ""
+            turn.tr.click_timing(path="turn")
+            if outcome == guide_advance.AWAY:
+                turn.clicked = {"away": True}
+            else:
+                turn.clicked = {"on_target": True}
+                turn.retry_line = guide_advance.TRY_AGAIN
+            return False  # round again: the ordinary turn finds the step again, with no model call
+    elif turn.verify is not None:
+        stop_ = getattr(turn.verify.check, "stop", None)  # cancelled before the check: the watch still stops
+        if stop_ is not None:
+            stop_()
+        turn.verify = None
     speaker.finish()
     emit({"type": "status", "state": "speaking"})
     await asyncio.to_thread(speaker.wait, 180)
@@ -1193,6 +1282,12 @@ class Output:
                 g.steps.append(args.get("label") or "click")
                 g.target = ev
                 g.target_fp = _target_fingerprint(args, ctl, controls)
+                from . import guide_advance
+
+                guide_advance.remember_target(g, g.current, g.target_fp, args.get("label") or "", ev.get("screen"))  # F120
+                guide_advance.derive_expected(g, g.current, ctl)
+                if not (t.instant is not None and t.instant.cached):
+                    guide_advance.remember_look(g, shot, controls)  # a cached draw keeps the look it came from
                 from . import guide_find
 
                 g.items_at_target = guide_find.menu_item_names(controls)  # what a click on it opens is new
@@ -1217,6 +1312,7 @@ class Output:
                         g.add_trail({"action": "click", "target": {"name": c["name"], "kind": c.get("kind", "")},
                                      "window": {"title": win.get("title", ""), "process": win.get("process", "")}})
                 emit({"type": "target", **{k: v for k, v in ev.items() if k != "type"}, "line": self.line_id})
+                tr.ring_drawn()  # F120
             if self.line_id:
                 self.marked_lines.add(self.line_id)
                 emit({**ev, "line": self.line_id})
@@ -1228,6 +1324,8 @@ class Output:
 
             # F76: no closing/quitting step after the goal unless the request asked for it.
             g.plan = guide_find.drop_closing_step(cmd.args["steps"], t.user_text or g.task or "")
+            g.plan_meta = list(cmd.args.get("meta") or [])[:len(g.plan)]  # F120 (same length as the plan, or empty)
+            g.plan_structured = any(g.plan_meta)  # F120: plain-sentence plans keep today's 0.45 s wait before the model
             st.guide = g
             st.tasks.step_changed(g.rec)
             t.guiding_after = True

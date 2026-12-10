@@ -278,13 +278,15 @@ def build(name: str, args: list, kwargs: dict, canvas: Canvas) -> Command | None
         if name == "wait_for_user":
             return Command("wait_for_user", {"label": _text(values.get("label"), 60)})
         if name == "plan":
-            steps = values["steps"]
-            if isinstance(steps, str):
-                steps = [steps]
-            if not isinstance(steps, (list, tuple)):
+            from . import guide_advance
+
+            clean, meta = guide_advance.normalize(values["steps"])  # F120: a step may be a string or an object
+            if not clean:
                 return None
-            clean = [_text(s, 90) for s in steps if _text(s, 90)][:12]
-            return Command("plan", {"steps": clean}) if clean else None
+            args_out = {"steps": clean}
+            if any(meta):
+                args_out["meta"] = meta
+            return Command("plan", args_out)
         if name == "step":
             n = int(_num(values["n"]))
             total = values.get("total")

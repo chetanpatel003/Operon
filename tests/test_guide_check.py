@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from backend.companion import guide_check, session
+from backend.companion import guide_advance, guide_check, session
 from companion_replay import Replay, acted_on, isolate_data_dir, reset_state
 
 GOAL = "walk me through switching to dark mode"
@@ -18,6 +18,9 @@ ON = {"on_target": True}
 
 @pytest.fixture
 def replay(monkeypatch, tmp_path):
+    # F120: these test the full-turn check, the path the click takes with the instant switch off (and for any click
+    # that isn't instant). The instant path's own background check is tests/test_guide_instant_advance.py.
+    monkeypatch.setattr(guide_advance, "INSTANT", False)
     isolate_data_dir(monkeypatch, tmp_path)
     reset_state()
     r = Replay(monkeypatch, tmp_path)

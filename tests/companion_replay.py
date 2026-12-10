@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.companion import brain, session, snapshot, trace
+from backend.companion import brain, guide_check, session, snapshot, trace
 from backend.companion import platform as platform_mod
 from backend.companion.platform.base import NoPlatform
 from backend.companion.platform.fake import FakePlatform
@@ -261,6 +261,7 @@ class _Blind(NoPlatform):
 def reset_state() -> None:
     st = session.STATE
     st.history.clear()
+    guide_check.stop(st.guide)  # F221: dropping the walkthrough doesn't stop its watch thread
     st.guide = None
     st.tasks = session.tasks.Store()  # phase 3: no task, pending question or summary carries over
     session.task_file._reset_for_tests()
