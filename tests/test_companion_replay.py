@@ -21,7 +21,8 @@ from companion_replay import Replay, acted_on, controls_in_prompt, reset_state
 
 @pytest.fixture
 def replay(monkeypatch, tmp_path):
-    return Replay(monkeypatch, tmp_path)
+    yield Replay(monkeypatch, tmp_path)
+    reset_state()  # F221: the last test's walkthrough, and its watch
 
 
 def _find(prompt_text: str, pattern: str, kinds: tuple[str, ...] = (), exclude: tuple[int, ...] = ()) -> dict:

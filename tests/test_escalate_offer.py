@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from backend.companion import act, escalate, loop, session
+from companion_replay import reset_state
 from test_companion_act import NEXT, Overlay, _start_walkthrough, replay  # noqa: F401 (fixture)
 from test_escalate_guide import SKILL
 
@@ -22,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.fixture(autouse=True)
 def _fast(monkeypatch):
     monkeypatch.setattr(escalate, "POLL_AT", (0.01, 0.03))
+    yield
+    reset_state()  # F221: the last test's walkthrough, and its watch
 
 
 class Offer:
