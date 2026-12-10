@@ -35,6 +35,15 @@ MAX_DAILY_CAP = "800"
 # set as a secret, never here: `npx wrangler secret put AI_EVAL_ACCOUNTS`. Unset, nobody can pin.
 AI_MODELS_FILES_PINNABLE = "gemini-3.8-flash,gemini-flash-lite-latest"
 
+# --- UI executor's Decide call (F227, UIX-Z) ----------------------------------------
+# x-oculiz-kind: autopilot_decide carries a page's or an app's text. Gemini direct, then OpenRouter paid with
+# zero data retention, then busy; never a free model, never Workers AI (":free" entries are dropped anyway).
+AI_MODELS_GEMINI_AUTOPILOT = "gemini-flash-lite-latest,gemini-flash-latest"
+AI_MODELS_OR_AUTOPILOT = "google/gemini-3.5-flash-lite,google/gemini-3.8-flash"
+# The Decide bake-off may pin one of these (x-oculiz-autopilot-model), eval accounts only (AI_EVAL_ACCOUNTS).
+# A "/" model is OpenRouter's (zero data retention). The Haiku 5.5 id is a placeholder until its price is measured.
+AI_MODELS_AUTOPILOT_PINNABLE = "gemini-flash-lite-latest,gemini-flash-latest,anthropic/claude-haiku-5.5"
+
 # --- Oculiz AI models -----------------------------------------------------------
 # Free models on OpenRouter first ($0; 1,000/day for the service once $10 bought) ...
 AI_MODELS_FREE = "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free,google/gemma-4-26b-a4b-it:free"

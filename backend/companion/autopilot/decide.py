@@ -3,8 +3,8 @@
 `Decider` is the loop's seam: tests give it a fake that fails when it is called and shouldn't be. `BrainDecider` is the
 real one: it picks a model the way every companion turn does (brain.pick), and makes the call through the existing
 client (brain.stream) with the role "autopilot_decide" (brain.AUTOPILOT_DECIDE, sent as x-oculiz-kind). There is no
-role-to-model table to extend: a role is a per-call name that the Oculiz AI server routes on, and the server's own
-route for this role is later work (UIX-E's list). No test makes a live call.
+role-to-model table to extend: a role is a per-call name that the Oculiz AI server routes on; the worker's route
+for it (F227) sends the page text only to Gemini or a paid zero-retention model. No test makes a live call.
 
 The prompt is written by code. The page's or app's text goes in a fenced DATA section after the instructions and is
 said, in the instructions, to be data; the model's reply goes to translator.translate and nothing else.

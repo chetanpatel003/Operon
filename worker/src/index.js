@@ -305,8 +305,30 @@ function filesPinCheck(env, headers, acct, kind) {
   const header = !asked ? "" : out.model ? "applied: " + out.model : "ignored: model not pinnable";
   return { pin: out.model || out.thinking ? out : null, header };
 }
-/** A pinned eval call: that one Gemini model, no fallback (another model must never answer for it), else busy. */
-function pinnedPlan(env, pin, geminiLeft) {
+/** F227 (UIX-Z): the UI executor's Decide bake-off may pin the autopilot_decide route to one model with
+ * x-oculiz-autopilot-model. Honoured only for kind autopilot_decide, only for an account in AI_EVAL_ACCOUNTS, and only
+ * a model in AI_MODELS_AUTOPILOT_PINNABLE that isn't free. A model with a "/" is OpenRouter's and goes with zero data
+ * retention; any other is Gemini's. Anyone else's header is ignored, not an error. The app never sends it. */
+function autopilotPinCheck(env, headers, acct, kind) {
+  const asked = String(headers.get("x-oculiz-autopilot-model") || "").trim();
+  const ignored = (why) => ({ pin: null, header: asked ? "ignored: " + why : "" });
+  if (kind !== AUTOPILOT_KIND) return ignored("not an autopilot call");
+  if (!acct) return ignored("no account");
+  const allowed = String(env.AI_EVAL_ACCOUNTS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const who = [String(acct.id || ""), String(acct.email || "")].map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if (!allowed.length || !who.some((w) => allowed.includes(w))) return ignored("account not listed");
+  if (!asked) return { pin: null, header: "" };
+  const pinnable = listVar(env.AI_MODELS_AUTOPILOT_PINNABLE || "").filter((m) => !isFreeModel(m));
+  if (!pinnable.includes(asked)) return ignored("model not pinnable");
+  return { pin: { model: asked, thinking: "" }, header: "applied: " + asked };
+}
+/** A pinned eval call: that one model, no fallback (another model must never answer for it), else busy. Gemini's
+ * models directly; an OpenRouter model (autopilot_decide only, a "/" in its name) with zero data retention. */
+function pinnedPlan(env, pin, geminiLeft, orLeft = false) {
+  if (pin.model.includes("/")) {
+    return env.OPENROUTER_API_KEY && orLeft && !isFreeModel(pin.model)
+      ? [{ model: pin.model, via: "or", paid: true, zdr: true, pinned: true }] : [];
+  }
   return env.GEMINI_API_KEY && geminiLeft ? [{ model: pin.model, via: "gemini", paid: true, pinned: true }] : [];
 }
 /** Credits multiplier of a pinned model: Flash-Lite as gemini-flash-lite (1), any other Flash as gemini-flash (2). */
@@ -352,9 +374,14 @@ async function callModel(env, model, body, zdr = false) {
  *                   paid model with zero data retention -> busy. Only this
  *                   route searches (an app's own `plugins` are dropped), and its
  *                   answer carries x-oculiz-search: web.
+ *   autopilot_decide (F227) the UI executor's Decide call, whose prompt carries a page's or an app's text:
+ *                   Gemini direct (AI_MODELS_GEMINI_AUTOPILOT) -> OpenRouter paid, zero data retention
+ *                   (AI_MODELS_OR_AUTOPILOT) -> busy. Never a free model, never Workers AI, never a picked
+ *                   model first, with or without a picture (runPlan refuses free and Workers AI here too).
  *   other text      (main chat, studios) as before: free models, Workers AI, cheap paid
  * OpenRouter's free models never see a screen. Budgets are checked by the caller. */
 const SCREEN_KINDS = ["guide", "look"];
+const AUTOPILOT_KIND = "autopilot_decide";
 const BUSY_MESSAGE = "Oculiz AI is busy; try again in a bit.";
 const DAILY_LIMIT_MESSAGE = "Oculiz AI has used today's allowance. It's back at midnight UTC.";
 
@@ -387,6 +414,9 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
   }
   if (kind === "job") {
     return [...gem(env.AI_MODELS_GEMINI_JOB || geminiScreen), ...orZdr(env.AI_MODELS_OR_JOB || orScreen)];
+  }
+  if (kind === AUTOPILOT_KIND) {  // F227: page text never reaches a free model or Workers AI; no pick jumps it
+    return [...gem(env.AI_MODELS_GEMINI_AUTOPILOT || geminiScreen), ...orZdr(env.AI_MODELS_OR_AUTOPILOT || orScreen)];
   }
   if (image && kind === "guide") return first([...gem(geminiScreen), ...orZdr(orScreen)]);
   if (image) return first([...gem(geminiScreen), ...orZdr(orScreen), ...cf(env.AI_MODELS_CF_VISION || env.AI_MODELS_CF)]);
@@ -463,7 +493,8 @@ async function aiChat(request, env) {
   delete body.plugins;  // F57: only the search route searches the web (it adds the plugin itself)
   if (kind === "search") delete body.tools;
   const baseCost = chatCost(kind, body);
-  const pinCheck = filesPinCheck(env, request.headers, acct, kind);  // step 11: an eval account's pinned Files model
+  const pinCheck = kind === AUTOPILOT_KIND ? autopilotPinCheck(env, request.headers, acct, kind)  // F227: Decide's bake-off
+    : filesPinCheck(env, request.headers, acct, kind);  // step 11: an eval account's pinned Files model
   const pin = pinCheck.pin;
   checkCredits(pre.credits, baseCost * (pin && pin.model ? pinnedMult(pin.model) : wanted ? wanted.mult : 1));
   delete body.model;
@@ -482,7 +513,8 @@ async function aiChat(request, env) {
     paidLeft: paidUsed < num(env.GLOBAL_DAILY_FREE_PAID_ASKS, 7000),
     searchLeft: searchUsed < num(env.GLOBAL_DAILY_SEARCH_ASKS, 0),
   });
-  if (pin && pin.model) plan = pinnedPlan(env, pin, geminiUsed < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000));
+  if (pin && pin.model) plan = pinnedPlan(env, pin, geminiUsed < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000),
+    orScreenUsed < num(env.GLOBAL_DAILY_OR_SCREEN_ASKS, 0));
   if (!plan.length) {
     throw new HttpError(503, BUSY_MESSAGE, "busy");
   }
@@ -501,7 +533,9 @@ async function aiChat(request, env) {
     bump(env, "_service", day(), via === "gemini" || zdr ? counter : (pro ? "ai_pro_" + via : counter), 1),
   ]));
   if (hit.web) res.headers.set("x-oculiz-search", "web");
-  if (pinCheck.header) res.headers.set("x-oculiz-files-pin", pinCheck.header);  // step 11 diagnostics
+  if (pinCheck.header) {
+    res.headers.set(kind === AUTOPILOT_KIND ? "x-oculiz-autopilot-pin" : "x-oculiz-files-pin", pinCheck.header);
+  }
   res.headers.set("cache-control", "no-store");
   res.headers.set("x-oculiz-model", model);
   res.headers.set("x-oculiz-model-key", usedKey);
@@ -515,13 +549,17 @@ async function aiChat(request, env) {
  * retryable statuses move on). Nothing left: 503 busy, or daily_limit when
  * every try was a used-up allowance. */
 async function runPlan(env, plan, body, { kind, image, thinking = "" }) {
-  const routed = image || SCREEN_KINDS.includes(kind) || ["query", "files", "job", "search"].includes(kind);
+  const routed = image || SCREEN_KINDS.includes(kind) || ["query", "files", "job", "search", AUTOPILOT_KIND].includes(kind);
   let last = "";
   const tried = [];
   for (const { model, via, paid, zdr, web } of plan) {
     let res;
     if (via === "or" && (image || SCREEN_KINDS.includes(kind)) && isFreeModel(model)) {
       tried.push(`${model}=free_refused`);  // F46: OpenRouter's free models never see a screen
+      continue;
+    }
+    if (kind === AUTOPILOT_KIND && (via === "cf" || isFreeModel(model) || (via === "or" && !zdr))) {
+      tried.push(`${model}=refused`);  // F227: page text goes only to Gemini or a zero-retention paid model
       continue;
     }
     if (via === "cf") {
@@ -819,7 +857,7 @@ const PLAN_CREDITS = {
   pro: { period: "month", key: "PRO_MONTHLY_CREDITS", dflt: 2000, capKey: "PRO_DAILY_CAP", capDflt: 300 },
   max: { period: "month", key: "MAX_MONTHLY_CREDITS", dflt: 7000, capKey: "MAX_DAILY_CAP", capDflt: 800 },
 };
-const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, files: 1, job: 1, search: 3, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
+const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, files: 1, job: 1, autopilot_decide: 1, search: 3, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
 
 function planOf(acct) {
   return PLAN_CREDITS[acct.plan] ? acct.plan : "free";

@@ -195,8 +195,8 @@ class NoScreenModel(NoModel):
 # 24 GiB VRAM (docs.ollama.com/context-length), too small for a turn.
 LOCAL_ONLY = ("ollama",)
 # What Oculiz AI's server routes on (worker aiChat, F46/F47): the turn's profile.
-# UIX-A: "autopilot_decide" is the UI executor's Decide call (autopilot/decide.py). The worker doesn't know the role
-# yet (UIX-E's list): until it does, the server treats it as plain text. The executor ships off. Not in TURN_KINDS
+# UIX-A: "autopilot_decide" is the UI executor's Decide call (autopilot/decide.py). The worker routes it on its own
+# (F227: Gemini, then paid zero-retention OpenRouter, never a free model or Workers AI). Not in TURN_KINDS
 # (that tuple is the profiles' turns, pinned by tests/test_worker_routing.py); stream() accepts it by name.
 AUTOPILOT_DECIDE = "autopilot_decide"
 TURN_KINDS = ("guide", "look", "query", "files")
