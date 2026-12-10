@@ -45,6 +45,12 @@ F120's verify check. UIX-B, C, D and E do not depend on F120.
 
 Every PR ships with `autopilot_enabled` off, so any order is safe.
 
+**Status, 10 December 2026.** F120 (PR #20) and the watch-thread cleanup
+(F221, PR #22) are in main. UIX-D merged main (d310663) into its branch with a
+merge commit and added the bar's frontend (step 4b), the one part that waited
+for F120. Tests that start a Guide walkthrough call `companion_replay.reset_state()`
+on teardown and leave no `oculiz-watch` thread behind.
+
 ## Rules for every session
 
 - Build against the contract: `Driver`, `Command`, `Observation`, `Verdict`

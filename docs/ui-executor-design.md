@@ -135,6 +135,36 @@ payment and unexpected dialogs go straight to the user (`errors.TO_USER`,
   approves them for this task only.
 - **One task record** on the shared task system (`tasks.py`, `resolve.py`).
 
+## The desktop lane as built (UIX-D, 10 December 2026)
+
+`backend/companion/autopilot/desktop/` is a `Driver` on the platform layer. It
+passes `tests/ui_driver_contract.py` on the five Mac recordings (2x) and on
+the same recordings through `WinPlatform` (1x and 1.5x) until the `win-*`
+fixtures are recorded. It ships off, like the rest of the executor.
+
+- **Act** goes through `escalate.run_step`: the accessibility press or
+  set_value, then the shell's click, then the keyboard; each through `act()`
+  and the gate. `open app` starts programs only through `platform/proc.py`
+  (F119).
+- **Pause and stop** (`desktop/signals.py`): the cursor is polled every
+  0.25 s with 6 points of jitter; the driver's own clicks and cursor moves
+  never pause. Esc, the bar's Stop and close stop.
+- **The bar** (`desktop/bar.py`, events of type `driving`: on, paused,
+  handoff, off) is drawn by `frontend/driving-bar.js`, loaded by one script
+  tag and one `case "driving"` line in `companion.js`. A step it can't do
+  goes to Guide, ringed (`desktop/handoff.py`).
+- **Not supported yet** (each says `not_supported`): `key` (act() has no key
+  action, F218), scroll, select on a non-combobox and expand (F216). The shell
+  sends only Space, Return and Tab (F215).
+- **Sign-in rule.** The contract screen's secure field is named "Password",
+  so `sensitive.classify` hands every click on that screen to the user. The
+  desktop suite runs the contract on a copy whose secure field is named
+  "Nickname" (still secure), and proves the hand-off on the unmodified screen.
+  A later contract change could accept a hand-to-user outcome for click-Next.
+- **Windows live checks 70-76** (`docs/ui-executor-windows-checks.md`) run
+  in-process by hand (`desktop/live_check.py`, `OCULIZ_LIVE_CHECK=yes`) because
+  the shell can't serve a backend on another port (F219).
+
 ## Recipes
 
 Code-built shortcuts for the known part of a task, with no model call: a
