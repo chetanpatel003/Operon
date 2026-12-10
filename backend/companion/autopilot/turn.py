@@ -1,0 +1,192 @@
+"""One routed "autopilot" turn: the Autopilot loop, wired to the companion (UIX-Z, Z2). Ships off.
+
+session.py calls `run(turn, host)` only when the router returned profile "autopilot", which it does only when the
+request's `autopilot` flag is set, and session sets that flag only from `settings.autopilot_enabled()`, read at each
+turn (never from words, a model, a page or a file). `run` reads the setting once more before anything is made.
+
+    driver    DRIVER_FACTORY (tests: a FakeDriver). The default is the web lane's own browser window, and only when
+              the browser is already installed: this never downloads one (install.ensure_browser asks first; that is a
+              turn-on step, docs/ui-executor-turn-on.md).
+    decider   DECIDER_FACTORY (tests: a scripted model). The default is decide.BrainDecider (x-oculiz-kind:
+              autopilot_decide, F227's worker route).
+    host      OverlayHost: the overlay's own cards over act.CONFIRMS (confirm, plan, stuck), speech through the
+              companion's _say, and the driver's pause for "carry on".
+    trace     the turn's trace (loop.TurnTraceSink): redacted, as for every turn.
+    did       "What Oculiz did" (terminal/did.py): one line per change, written by code.
+    activity  one Activity entry per finished task: ids and counts only (task id, state, reason code, steps). Never the
+              request's words, a typed value or page text.
+
+Profile values (UIX-C's profile_data.fill) are not wired into the loop yet: the loop offers the model no saved fields,
+so it can never type a {profile:...} placeholder. That is a turn-on gate (docs/ui-executor-turn-on.md).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Awaitable, Callable, Optional, Sequence
+
+from ... import settings
+from .. import act as act_mod
+from . import errors
+from .decide import BrainDecider
+from .loop import Autopilot, TaskResult, TurnTraceSink
+
+log = logging.getLogger("oculiz.autopilot.turn")
+
+DriverFactory = Callable[[object], Awaitable[object]]
+DRIVER_FACTORY: Optional[DriverFactory] = None  # None: the default (_web_driver)
+DECIDER_FACTORY: Optional[Callable[[], object]] = None  # None: BrainDecider
+CARRY_ON_MAX_S = 300.0  # a pause longer than the task's own limit ends it
+NO_BROWSER_LINE = "Autopilot's browser isn't set up on this computer yet, so I can't do that here."
+CHOICE_IDS = tuple(f"choice_{i}" for i in range(6))
+# The task's end state -> the turn trace's outcome (its usual words; the task's own state and reason are in the
+# Activity entry and the trace's autopilot steps).
+OUTCOME = {"done": "answered", "stopped": "cancelled", "cancelled": "cancelled", "handed_to_guide": "answered",
+           "handed_to_user": "answered"}
+
+
+class NotReady(RuntimeError):
+    """The lane can't start (no browser installed): said in one line, nothing opened."""
+
+
+async def _web_driver(turn):
+    from .web import install
+    from .web.driver import WebDriver
+
+    if not install.browser_status().ready:
+        raise NotReady("browser")
+    return await WebDriver.open()
+
+
+# -- the Host: the overlay's own cards ------------------------------------------------------------------------------
+class OverlayHost:
+    """loop.Host on the overlay. Every card goes through act.CONFIRMS: only an answer naming the card's id counts,
+    and it comes from the user (POST /api/companion/input_result or the voice route), never from a model."""
+
+    def __init__(self, turn, host, driver=None, *, timeout_s: float = act_mod.CONFIRM_TIMEOUT_S) -> None:
+        self.turn, self.host, self.driver, self.timeout_s = turn, host, driver, timeout_s
+        self.said: list[str] = []
+
+    async def _card(self, answers: tuple, event: dict) -> str:
+        cid, fut = act_mod.CONFIRMS.open(answers)
+        try:
+            self.turn.emit({"type": "confirm", "id": cid, "timeout_s": self.timeout_s, **event})
+            answer = await act_mod.CONFIRMS.wait(self.turn, cid, fut, self.timeout_s)
+        finally:
+            act_mod.CONFIRMS.close(cid)
+        self.turn.emit({"type": "confirm_end", "id": cid, "answer": answer})
+        return answer
+
+    async def confirm(self, card_text: str, *, source: str) -> bool:
+        src = source if source in ("page", "screen") else ""
+        return await self._card(act_mod.ANSWERS, {"summary": card_text, "source": src}) == "confirm"
+
+    async def plan_card(self, lines: Sequence[str], fields: Sequence[str]) -> bool:
+        shown = [str(x)[:200] for x in lines][:12]
+        shown += [f"Type your saved {f.replace('_', ' ')}" for f in fields]  # names only, never a value
+        return await self._card(act_mod.ANSWERS, {"kind": "plan", "summary": "Autopilot's plan", "lines": shown}) \
+            == "confirm"
+
+    async def say(self, text: str) -> None:
+        from .. import loop as agent_loop
+
+        self.said.append(text)
+        try:
+            await agent_loop._say(self.turn, self.host, text, 30)
+        except Exception:
+            self.turn.emit({"type": "notice", "message": text})
+
+    async def ask(self, question: str, choices: Sequence[str]) -> Optional[str]:
+        picks = [str(c)[:80] for c in choices][:len(CHOICE_IDS)]
+        ids = CHOICE_IDS[:len(picks)]
+        answer = await self._card((*ids, "dismiss"), {
+            "kind": "offer", "summary": str(question)[:200],
+            "choices": [{"answer": i, "label": c} for i, c in zip(ids, picks)]})
+        return picks[ids.index(answer)] if answer in ids else None
+
+    async def hand_to_user(self, code: str, line: str) -> str:
+        answer = await self._card(act_mod.STUCK_ANSWERS, {
+            "kind": "stuck", "summary": line,
+            "choices": [{"answer": "did_it", "label": "I did it"}, {"answer": "stop", "label": "Stop"}]})
+        return "done" if answer in ("did_it", "skip") else "stop"  # no answer: stop, never carry on unasked
+
+    async def hand_to_guide(self, control, line: str) -> None:
+        self.turn.emit({"type": "notice", "message": line})
+        await self.say(line)
+
+    async def wait_carry_on(self) -> str:
+        d = self.driver
+        end = time.monotonic() + CARRY_ON_MAX_S
+        while time.monotonic() < end:
+            if self.turn.cancel.is_set() or (d is not None and d.stop_requested()):
+                return "stop"
+            if d is None or not d.pause_requested():
+                return "carry_on"
+            await asyncio.sleep(0.25)
+        return "stop"
+
+
+class DidLog:
+    """loop.DidSink on "What Oculiz did" (terminal/did.py): the loop's code-written line, nothing to undo there."""
+
+    def __init__(self, turn) -> None:
+        self.turn = turn
+
+    def add(self, line: str, *, verb: str, task_id: str) -> None:
+        from ..terminal import did
+
+        did.add(line, task_id=task_id, trace_id=str(self.turn.tr.rec.get("request_id") or ""), verb=verb, undo=None)
+
+
+def _activity(turn, res: TaskResult, started: float) -> None:
+    """One Activity entry per task: ids and counts only."""
+    try:
+        from ... import hub
+
+        rec = getattr(turn, "task", None)
+        hub.log_activity("companion", question="(Autopilot task)", tool="autopilot", model="",
+                         status="answered" if res.state == "done" else res.state,
+                         duration_ms=round((time.monotonic() - started) * 1000),
+                         kind="voice" if getattr(turn, "voice", False) else "typed", saw_screen=False,
+                         error=res.reason, extra={"task_id": getattr(rec, "id", "") or "", "state": res.state,
+                                                  "reason": res.reason, "steps": res.steps})
+    except Exception:
+        log.exception("autopilot activity entry failed")
+
+
+async def run(turn, host) -> Optional[TaskResult]:
+    """The routed task, start to end. Nothing is made while the setting is off."""
+    if not settings.autopilot_enabled():
+        return None
+    started = time.monotonic()
+    try:
+        driver = await (DRIVER_FACTORY or _web_driver)(turn)
+    except NotReady:
+        turn.emit({"type": "notice", "message": NO_BROWSER_LINE})
+        await OverlayHost(turn, host).say(NO_BROWSER_LINE)
+        res = TaskResult("failed", errors.NOT_SUPPORTED, NO_BROWSER_LINE, 0)
+        turn.tr.set_path("autopilot")
+        turn.tinfo["outcome"] = "error"
+        _activity(turn, res, started)
+        return res
+    ui = OverlayHost(turn, host, driver)
+    try:
+        ap = Autopilot(goal=str(getattr(turn, "user_text", "") or ""), driver=driver,
+                       decider=(DECIDER_FACTORY or BrainDecider)(), host=ui, trace=TurnTraceSink(turn.tr),
+                       did=DidLog(turn), rec=getattr(turn, "task", None), enabled=settings.autopilot_enabled,
+                       profile_fields=())
+        res = await ap.run()
+    finally:
+        try:
+            await driver.close()
+        except Exception:
+            log.exception("autopilot driver close failed")
+    last = res.line or ("Done." if res.state == "done" else "")
+    if last and last not in ui.said:  # the loop already said some (verify_unknown, decide_failed, hand-offs)
+        await ui.say(last)
+    turn.tr.set_path("autopilot")
+    turn.tinfo["outcome"] = OUTCOME.get(res.state, "error")
+    _activity(turn, res, started)
+    return res
