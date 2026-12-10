@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional, Protocol, Sequence
 
 from .. import profiles
+from .. import scope as gate_scope
 from .. import tasks as tasks_mod
 from . import detect, errors, scope as scope_mod, tiers
 from . import verify as verify_mod
@@ -86,6 +87,11 @@ def _toggle_line(ctl: Control, clicked: bool) -> str:
         return f"I clicked {what}, but it didn't change, so I haven't tried again. Please check it and set it yourself."
     return f"I couldn't click {what}, and I haven't tried another way. Please set it yourself."
 
+
+# F236: the gate's action kinds (act.py) a command reaches when a driver goes through act(), for the task-scope rule a
+# yes on Check's card adds (gate.APPROVABLE).
+GATE_KINDS = {CommandKind.CLICK: ("click",), CommandKind.TYPE: ("set_value",), CommandKind.SELECT: ("set_value",),
+              CommandKind.OPEN_APP: ("open_app",)}
 
 # F231: only a click on one of these is ever tried a second way, and only by a route that lands on the same control
 # (found again at a new place, or Enter while it holds focus). A key the model chose, typed text, a choice in a list,
@@ -247,6 +253,7 @@ class Autopilot:
         self._ours: frozenset = frozenset()
         self._carded = False
         self._confirmed_now = False
+        self._step_tier = Tier.READ
         self._bad = 0
         self._paused_s = 0.0
         self._t0 = 0.0
@@ -464,6 +471,8 @@ class Autopilot:
         verdict = tiers.check(cmd, obs, self.scope, min_tier=min_tier, visited=frozenset(self.visited))
         tier = verdict.tier
         called = reply is not None
+        if not tag:
+            self._step_tier = tier  # the step's own tier (F235), not a second way's
 
         if tier == Tier.NEVER:
             self._trace(t_start, cmd, tier, called, reply=reply, reason=verdict.reason_code, outcome="refused")
@@ -484,7 +493,7 @@ class Autopilot:
             if not ok:
                 self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.DECLINED, outcome="declined")
                 return _Attempt("declined", errors.DECLINED, ctl)
-            self._approve(cmd, verdict)
+            self._approve(cmd, verdict, ctl)
             self._confirmed_now = True
 
         if cmd.kind.value not in profiles.tools_of(profiles.AUTOPILOT.name):
@@ -574,13 +583,31 @@ class Autopilot:
             return "unsure"
         return outcome if outcome in ("done", "failed", "unsure") else "unsure"
 
-    def _approve(self, cmd: Command, verdict: Verdict) -> None:
-        """The user's yes on a card grows the scope, for what the card asked about and nothing more."""
+    def _approve(self, cmd: Command, verdict: Verdict, ctl: Optional[Control] = None) -> None:
+        """The user's yes on a card grows the scope, for what the card asked about and nothing more: the loop's own
+        scope, and (F236) the task's, so the gate in act() doesn't ask a second time for this same step."""
+        self._approve_for_gate(cmd, ctl)
         if verdict.reason_code == errors.NEW_DOMAIN and cmd.url:
             self.scope = self.scope.with_site(cmd.url)
             self._note("approval", "A new site was confirmed", source="user", site=scope_mod.site_of(cmd.url))
         elif verdict.reason_code == errors.FROM_PAGE and cmd.kind in (CommandKind.TYPE, CommandKind.SELECT):
             self.scope = self.scope.with_value(cmd.text)
+
+    def _approve_for_gate(self, cmd: Command, ctl: Optional[Control]) -> None:
+        """F236: one narrow rule in the task's scope (tasks.widen_scope, with the user's Approval): this gate action on
+        this control's or app's name. Never user_asked (F85): the gate still decides every row before scope."""
+        widen = getattr(self.rec, "widen_scope", None)
+        label = (ctl.name if ctl is not None else "") or (cmd.app if cmd.kind == CommandKind.OPEN_APP else "")
+        if not callable(widen) or not label:
+            return
+        for kind in GATE_KINDS.get(cmd.kind, ()):
+            on = gate_scope.approved_on(kind, label)
+            if on:
+                try:
+                    widen(tasks_mod.ScopeRule(gate_scope.APPROVED, on),
+                          tasks_mod.Approval(kind, label, "user"))
+                except Exception:
+                    log.exception("task scope approval failed")
 
     async def _second_way(self, cmd: Command, min_tier: Tier, obs: Observation, t_start: float,
                           first: _Attempt) -> _Attempt:
@@ -592,7 +619,8 @@ class Autopilot:
             return first
         ctl = obs.control(cmd.ref) if cmd.ref is not None else None
         ran = first.reason == errors.NOTHING_CHANGED  # it was carried out and nothing changed
-        if cmd.kind != CommandKind.CLICK:
+        if cmd.kind != CommandKind.CLICK or self._step_tier >= Tier.ASK or self._confirmed_now:
+            # F235: a step the user approved on a card is never repeated (no new click, no Enter, no second card)
             return _Attempt("failed", first.reason, ctl, line=_no_retry_line(cmd, ctl, ran))
         fresh = await self._call(self.driver.observe())
         if fresh is _TIMEOUT:

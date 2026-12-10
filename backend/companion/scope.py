@@ -489,6 +489,23 @@ def within(path: str, folder: str) -> bool:
         return False
 
 
+APPROVED = "approved"  # F236 (UIX-Z): one action on one control or app, from the user's yes on the executor's card
+
+
+def approved_on(kind: str, label: str) -> str:
+    """The `on` of an approved rule: the gate's action kind and the control's (or app's) name, case and spacing
+    ignored. Empty when there is no name: nothing nameless is ever approved this way."""
+    name = " ".join(str(label or "").split()).casefold()
+    return f"{kind}|{name}" if name else ""
+
+
+def approved(scope: Scope, kind: str, label: str) -> bool:
+    """F236: the user said yes to exactly this action on exactly this control or app, earlier in this task (the
+    executor's Check card). Never wider: another control, another kind of action, or a nameless one is not covered."""
+    on = approved_on(kind, label)
+    return bool(on) and any(r.action == APPROVED and r.on == on for r in scope.rules)
+
+
 def covers(scope: Scope, action: str, target: str, app: str = "") -> bool:
     """Does `scope` allow `action` on `target`? `target` is a URL or host for
     open/pay, a recipient (name or address) for send, a path for move/delete,

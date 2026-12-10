@@ -116,6 +116,10 @@ def targets(kind: str, args: dict, app: str = "") -> list[tuple[str, str]]:
     return [(kind, "")]
 
 
+# F236 (UIX-Z): the UI executor's kinds a user's yes on its own card (autopilot/tiers.py) puts in the task's scope, one
+# control or app at a time (scope.approved). Irreversible actions still ask here (row 3 comes first).
+APPROVABLE = frozenset({"click", "set_value", "open_app"})
+
 # Phase 7: the scope action each Files change needs (scope.covers on its paths).
 FILE_SCOPE = {"move": "move", "make_folder": "make", "rename": "rename", "copy_file": "copy",
               "trash": "trash", "write_text": "write", "empty_trash": "delete", "term_make": "make"}
@@ -395,7 +399,8 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
         return Decision(ASK, "traced", line, src, note,
                         origin=traced_name(kind, args, label, entries, screen_texts, src))
     off = "" if user_asked else off_kind(kind, args, scope)
-    covered = not off and all(scope_mod.covers(scope, a, t, app=app) for a, t in pairs)
+    covered = not off and (all(scope_mod.covers(scope, a, t, app=app) for a, t in pairs)
+                           or (kind in APPROVABLE and scope_mod.approved(scope, kind, label)))
     if user_asked or (covered and not unseen):
         return Decision(PASS, "in_scope", line)
     if src:
