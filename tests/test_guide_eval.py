@@ -497,3 +497,22 @@ def test_a_live_recording_is_replayed_without_skipping_replies():
     turn). fi-group-kind passed live with 2 calls; replayed before this, it ran out."""
     [r] = ge.run_tasks("replay", ["fi-group-kind"], replies="live-oculiz-flash-lite-p73")
     assert r.status == "ok", (r.status, r.note)
+
+
+def test_each_click_turn_is_recorded_with_its_path_and_time_to_the_ring(replay_runs, tmp_path):
+    """F120b: a live run reports whether the instant path engaged on each click, and how fast the next ring came."""
+    clicks = [c for r in replay_runs for c in r.guide_clicks]
+    assert clicks and {c["path"] for c in clicks} <= {"turn", "instant"}
+    s = json.loads(ge.write(replay_runs, "replay", "test", tmp_path).read_text())["summary"]["guide_clicks"]
+    assert sum(v["turns"] for v in s.values()) == len(clicks)
+    assert "Click turns (F120b):" in (tmp_path / next(p.name for p in tmp_path.glob("*.md"))).read_text()
+
+
+def test_the_click_summary_splits_instant_from_full_turns():
+    s = ge._click_summary([
+        {"path": "instant", "model_called": False, "detect_to_ring_ms": 25},
+        {"path": "turn", "model_called": True, "detect_to_ring_ms": 900},
+        {"path": "turn", "model_called": False, "detect_to_ring_ms": None},
+    ])
+    assert s == {"instant": {"turns": 1, "model_called": 0, "ring_ms": [25]},
+                 "turn": {"turns": 2, "model_called": 1, "ring_ms": [900]}}

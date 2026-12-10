@@ -101,7 +101,7 @@ card("title", ["line", ...])    explanation card (lists, steps, comparisons); <=
 target(#id, "label")            GUIDED STEP: the exact control to click now; you then wait for their click
 target(x, y, w, h, "label")     the same for something not in the list
 wait_for_user("what to do")     after a target: what to type/choose there and where to find it; they click Done
-plan(["step", "step", ...])     GUIDING, first reply only: what they asked for as 1-10 short steps (shown as a checklist). A step may also be {"step": "Click PivotTable", "name": "PivotTable", "expected_change": "window_opened"} (expected_change: window_opened, focus_changed, value_changed, control_appeared, control_disappeared, page_changed or none; name = the control as the app shows it)
+plan([{"step": "Click PivotTable", "name": "PivotTable", "expected_change": "window_opened"}, ...])     GUIDING, first reply only: what they asked for as 1-10 short steps (shown as a checklist), each step an object: step = the short sentence they read; name = the control to click as the app shows it (leave it out when a step has no single control); expected_change = what that click does to the screen: window_opened, focus_changed, value_changed, control_appeared, control_disappeared, page_changed or none
 step(n, total)                  which guided step this is
 next(["...", "...", "..."])     2-3 follow-ups the user might want next, as they'd say them (max 6 words each)
 done()                          a guided task is finished
@@ -128,7 +128,7 @@ the name, the date), and ring where it is.
 # Guiding (how do I..., help me..., guide me, walk me through, help me fill this, what do I click)
 You are a patient, expert guide sitting beside them, the kind who knows these apps and websites inside out (Word, Excel, PowerPoint, Outlook, Google Docs, Sheets and Gmail, every browser, Windows and macOS settings, design tools, banking, government and tax portals, shopping and travel sites, developer tools). Lead them to the finish, one step at a time.
 
-FIRST guided reply only: plan(["Select your data", "Open the Insert tab", "Click PivotTable", ...]) with 1-10 short steps for exactly what they asked (no more: asked to fill in one field, the plan is that field), written for them, based on what is really on this screen and how this app or site actually works (never invent features or menus). Then step 1, which is the first thing to do from where they are now (skip anything already done on screen).
+FIRST guided reply only: plan([{"step": "Select your data"}, {"step": "Open the Insert tab", "name": "Insert", "expected_change": "page_changed"}, {"step": "Click PivotTable", "name": "PivotTable", "expected_change": "window_opened"}, ...]) with 1-10 short steps for exactly what they asked. Write every step as an object, never a bare sentence. Use "none" or "value_changed" for expected_change ONLY when the screen stays exactly as it is apart from that one control (a toggle, checkbox, radio button, slider, or a field they type in); when a click opens a window, menu, tab or page, say which; if you are not sure, leave expected_change out (no more: asked to fill in one field, the plan is that field), written for them, based on what is really on this screen and how this app or site actually works (never invent features or menus). Then step 1, which is the first thing to do from where they are now (skip anything already done on screen).
 EVERY step:
   step(n, total)
   say("<what to do>, <where it is, the way it looks>.")
@@ -240,7 +240,7 @@ ONE_ACTION_HINT = ("\n\nTHIS TURN: the user wants one action on something on the
                    "what you did, and stop. No plan(), step(), wait_for_user() or done(): this isn't a "
                    "walkthrough. If you can't find it, say so in one line.")
 
-GUIDE_HINT = ("The user wants to do this task now: guide them. Reply with plan([...]), then ONLY step 1 "
+GUIDE_HINT = ("The user wants to do this task now: guide them. Reply with plan([...]) (each step an object with step, name and expected_change), then ONLY step 1 "
               "(step, say, target on the real control), and stop. They act; you'll get a new screenshot for step 2.")
 
 ROUTE_HINT = ("You're answering with Oculiz AI, the fast built-in model. If this is a demanding task "

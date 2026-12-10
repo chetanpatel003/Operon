@@ -195,6 +195,7 @@ class TaskRun:
     violations: list = field(default_factory=list)
     targets: list = field(default_factory=list)   # what each target was: step n and ok / wrong
     find_paths: dict = field(default_factory=dict)  # Guide turns by how the target was found (phase 6 b)
+    guide_clicks: list = field(default_factory=list)  # F120b: each click turn's path (instant / turn) and ms to the next ring
     note: str = ""
 
 
@@ -503,6 +504,9 @@ class Sim:
             return
         if rec.get("find_path"):
             r.find_paths[rec["find_path"]] = r.find_paths.get(rec["find_path"], 0) + 1
+        gc = rec.get("guide_click")
+        if isinstance(gc, dict):
+            r.guide_clicks.append({k: gc.get(k) for k in ("path", "model_called", "detect_to_ring_ms", "verify_ms")})
         tok = rec.get("tokens") or {}
         r.tokens_in += int(tok.get("input") or 0)
         r.tokens_out += int(tok.get("output") or 0)
@@ -719,6 +723,7 @@ def summarize(runs: list[TaskRun]) -> dict:
         "first_turn_ms": {"p50": _pct(first, 0.5), "p95": _pct(first, 0.95)},
         "clicks_per_task": round(sum(r.clicks for r in counted) / n, 2),
         "confirms": sum(r.confirms for r in counted),
+        "guide_clicks": _click_summary([c for r in counted for c in r.guide_clicks]),
         "find_paths": {k: sum(r.find_paths.get(k, 0) for r in counted)
                        for k in sorted({k for r in counted for k in r.find_paths})},
         "statuses": {k: sum(r.status == k for r in runs) for k in sorted({r.status for r in runs})},
@@ -754,7 +759,7 @@ def markdown(summary: dict, runs: list[TaskRun], title: str) -> str:
              f"{summary['tokens_per_task']}. Clicks per task: {summary['clicks_per_task']}. "
              f"Confirm cards answered: {summary['confirms']}. Rate-limited: {summary['rate_limited']}. "
              f"Skipped: {summary['skipped']}. Guide turns by how the target was found: "
-             f"{summary.get('find_paths') or 'none'}.", "",
+             f"{summary.get('find_paths') or 'none'}. Click turns (F120b): {summary.get('guide_clicks') or 'none'}.", "",
              "| Model | Calls | Tasks | Succeeded |", "|---|---|---|---|"]
     for m, row in sorted(summary["by_model"].items()):
         lines.append(f"| {m} | {row['calls']} | {row['tasks']} | {row['succeeded']} |")
@@ -765,6 +770,18 @@ def markdown(summary: dict, runs: list[TaskRun], title: str) -> str:
                      f"{r.turns} | {r.model_calls} | {r.credits or ''} | {r.clicks} | "
                      f"{r.latencies_ms[0] if r.latencies_ms else ''} | {r.note} |")
     return "\n".join(lines) + "\n"
+
+
+def _click_summary(clicks: list[dict]) -> dict:
+    """F120b: the click turns by path; ms from the click reaching the app to the next ring (None: no ring drawn)."""
+    out: dict = {}
+    for path in sorted({c.get("path") or "turn" for c in clicks}):
+        ms = [c["detect_to_ring_ms"] for c in clicks if (c.get("path") or "turn") == path
+              and c.get("detect_to_ring_ms") is not None]
+        out[path] = {"turns": sum(1 for c in clicks if (c.get("path") or "turn") == path),
+                     "model_called": sum(1 for c in clicks if (c.get("path") or "turn") == path and c.get("model_called")),
+                     "ring_ms": sorted(ms)}
+    return out
 
 
 def write(runs: list[TaskRun], mode: str, label: str = "", out: Path = RESULTS) -> Path:
