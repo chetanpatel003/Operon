@@ -40,7 +40,7 @@ DRIVER_FACTORY: Optional[DriverFactory] = None  # None: the default (_web_driver
 DECIDER_FACTORY: Optional[Callable[[], object]] = None  # None: BrainDecider
 CARRY_ON_MAX_S = 300.0  # a pause longer than the task's own limit ends it
 NO_BROWSER_LINE = "Autopilot's browser isn't set up on this computer yet, so I can't do that here."
-CHOICE_IDS = tuple(f"choice_{i}" for i in range(6))
+CHOICE_IDS = tuple(f"choice_{i}" for i in range(5))  # the overlay's choice card shows five at most
 # The task's end state -> the turn trace's outcome (its usual words; the task's own state and reason are in the
 # Activity entry and the trace's autopilot steps).
 OUTCOME = {"done": "answered", "stopped": "cancelled", "cancelled": "cancelled", "handed_to_guide": "answered",
@@ -101,8 +101,8 @@ class OverlayHost:
     async def ask(self, question: str, choices: Sequence[str]) -> Optional[str]:
         picks = [str(c)[:80] for c in choices][:len(CHOICE_IDS)]
         ids = CHOICE_IDS[:len(picks)]
-        answer = await self._card((*ids, "dismiss"), {
-            "kind": "offer", "summary": str(question)[:200],
+        answer = await self._card((*ids, "cancel", "dismiss"), {  # Esc on a choice card is "cancel"
+            "kind": "choice", "summary": str(question)[:200],
             "choices": [{"answer": i, "label": c} for i, c in zip(ids, picks)]})
         return picks[ids.index(answer)] if answer in ids else None
 
