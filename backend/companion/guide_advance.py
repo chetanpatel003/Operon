@@ -143,12 +143,20 @@ def remember_look(g, shot, controls) -> None:
     g.look = Look(geom, [dict(c) for c in controls], time.time())
 
 
+def value_control(ctl: dict | None) -> bool:
+    """A control whose click changes its own value and nothing else: its kind says so, or (F120b) it is a Windows
+    toggle switch, which UI Automation reports as a button with the Toggle pattern (state "on" while it is on; an
+    off switch can't be told from a button here, so it stays unknown)."""
+    c = ctl or {}
+    kind = str(c.get("kind") or "").lower()
+    return kind in VALUE_KINDS or (kind in ("button", "splitbutton") and "on" in (c.get("state") or []))
+
+
 def derive_expected(g, n: int, ctl: dict | None) -> None:
     """The step's expected change from the control it was drawn on, when the model gave none: a checkbox, radio
     button, switch or slider changes its own value and nothing else. Anything else stays unknown (the next ring then
     waits for the screen to change)."""
-    kind = str((ctl or {}).get("kind") or "").lower()
-    if kind not in VALUE_KINDS or not (0 < n <= len(getattr(g, "plan", None) or [])):
+    if not value_control(ctl) or not (0 < n <= len(getattr(g, "plan", None) or [])):
         return
     metas = g.plan_meta
     while len(metas) < n:
