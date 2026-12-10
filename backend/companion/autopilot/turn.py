@@ -51,6 +51,14 @@ class NotReady(RuntimeError):
     """The lane can't start (no browser installed): said in one line, nothing opened."""
 
 
+def attach_gate(driver, turn, host) -> None:
+    """F237: a lane that acts outside act() (the web lane) gets the trust gate (autopilot/gated.py)."""
+    if hasattr(driver, "gate"):
+        from . import gated
+
+        driver.gate = gated.Gate(turn, host)
+
+
 async def _web_driver(turn):
     from .web import install
     from .web.driver import WebDriver
@@ -171,6 +179,7 @@ async def run(turn, host) -> Optional[TaskResult]:
         turn.tinfo["outcome"] = "error"
         _activity(turn, res, started)
         return res
+    attach_gate(driver, turn, host)
     ui = OverlayHost(turn, host, driver)
     try:
         ap = Autopilot(goal=str(getattr(turn, "user_text", "") or ""), driver=driver,

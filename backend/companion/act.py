@@ -429,12 +429,17 @@ NOT_HERE = "I can't do that from here."
 NOT_IN_LOOK = "I can only look and point here. Ask me to copy or open it and I'll do that."
 
 
-async def act(turn, host, action: Action, profile: str | None = None, confirmed: bool = False) -> Result:
+async def act(turn, host, action: Action, profile: str | None = None, confirmed: bool = False,
+              perform=None) -> Result:
     """Run one action for `profile` (the profile or shortcut acting). Records
     it in the trace with its tier. A tool not in that profile's list is
     refused (F16): traced, and the user told in one line. `confirmed`: the
     user already confirmed this same step (escalation's next way, phase 5),
-    so a gate that asks doesn't ask twice; a refusal still refuses."""
+    so a gate that asks doesn't ask twice; a refusal still refuses.
+    `perform` (F237, UIX-Z): `await perform(turn, action, tier) -> Result` carries the action out instead of run(),
+    for a lane that acts somewhere run() can't (the UI executor's web page). The gate, its cards, the approvals and
+    the trace are the same; perform is called only when the gate passed or the user confirmed, and writes its own
+    trace step."""
     who = profile or getattr(turn, "profile", "") or ""
     decision, tier = await check(turn, action, who)
     if decision.verdict == "refuse":
@@ -443,10 +448,10 @@ async def act(turn, host, action: Action, profile: str | None = None, confirmed:
         turn.emit({"type": "notice", "message": NOT_IN_LOOK if who == "look" else NOT_HERE})
         return Result("refused", {"profile": who, "tier": tier})
     if decision.asks and not confirmed:
-        res = await ask(turn, host, action, decision, tier)
+        res = await ask(turn, host, action, decision, tier, perform=perform)
         res.detail.setdefault("tier", tier)
         return res
-    res = await run(turn, host, action, tier)
+    res = await (perform(turn, action, tier) if perform is not None else run(turn, host, action, tier))
     s = turn.tr.rec["steps"][-1] if turn.tr.rec.get("steps") else None
     if s is not None and s.get("cmd") == action.kind:
         s["gate"] = {"row": decision.row, "verdict": decision.verdict}
@@ -456,7 +461,7 @@ async def act(turn, host, action: Action, profile: str | None = None, confirmed:
     return res
 
 
-async def ask(turn, host, action: Action, decision, tier: str) -> Result:
+async def ask(turn, host, action: Action, decision, tier: str, perform=None) -> Result:
     """The gate asks: a confirm card on the overlay (the one-line summary,
     the source if any, Confirm and Cancel). Confirm runs the action once and
     records an Approval on the task; Cancel, Esc, Stop or CONFIRM_TIMEOUT_S
@@ -498,7 +503,7 @@ async def ask(turn, host, action: Action, decision, tier: str) -> Result:
                        else "No answer, so I didn't do that."})
         return Result("declined", {"row": decision.row, "answer": answer})
     _approve(turn, action, decision)
-    res = await run(turn, host, action, tier)
+    res = await (perform(turn, action, tier) if perform is not None else run(turn, host, action, tier))
     res.detail["confirmed"] = True
     return res
 

@@ -93,10 +93,17 @@ async def test_a_select_that_does_not_take_is_not_chosen_again():
     ('wait_for "Results"', "wait for Results on a.test", "wait_for"),
 ])
 async def test_other_actions_that_fail_are_not_repeated(reply, goal, kind):
-    d = Page([FakeControl("button", "Go")], results=[ActResult(False, reason=errors.STEP_TIMEOUT)])
+    d = Page([FakeControl("button", "Go")], results=[ActResult(False, reason=errors.NOT_SUPPORTED)])
     res, host, _ = await run(d, reply, goal=goal)
     assert d.sent() == [kind]
     handed_over(res, host)
+
+
+async def test_a_step_that_runs_out_of_time_ends_the_task_with_step_timeout_and_is_not_repeated():
+    """Z3: a driver's step_timeout (a wait that never showed) stops the task with that reason, not a hand-over."""
+    d = Page([FakeControl("button", "Go")], results=[ActResult(False, reason=errors.STEP_TIMEOUT)])
+    res, host, _ = await run(d, 'wait_for "Results"', goal="wait for Results on a.test")
+    assert d.sent() == ["wait_for"] and (res.state, res.reason) == (L.FAILED, errors.STEP_TIMEOUT) and not host.guides
 
 
 # -- clicks: only a plain button or link, only by another route ---------------------------------------------------------------

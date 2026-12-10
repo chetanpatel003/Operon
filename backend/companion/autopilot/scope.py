@@ -70,6 +70,33 @@ def said(value: str, text: str) -> bool:
     return re.search(r"(?<![\w])" + re.escape(v) + tail, t) is not None
 
 
+def host_of(url_or_host: str) -> str:
+    """The full host of a URL or host, lower case ("" when there is none)."""
+    s = (url_or_host or "").strip()
+    if not s:
+        return ""
+    if "://" not in s:
+        s = "//" + s
+    try:
+        return (urlsplit(s).hostname or "").lower().strip(".")
+    except ValueError:
+        return ""
+
+
+def request_hosts(request: str) -> frozenset[str]:
+    """Z3 (UIX-Z): the hosts the user's words name: a host as written, or a known site's whole registrable domain."""
+    out: set[str] = set()
+    for m in _HOST.finditer(request or ""):
+        h = host_of(m.group(1))
+        if h:
+            out.add(h)
+    low = _fold(request)
+    for key, (_name, url) in sites.SITES.items():
+        if len(key) >= 3 and re.search(r"(?<![\w])" + re.escape(key) + r"(?![\w])", low):
+            out.add(site_of(url))
+    return frozenset(out)
+
+
 def request_domains(request: str) -> frozenset[str]:
     out: set[str] = set()
     for m in _HOST.finditer(request or ""):
@@ -94,6 +121,10 @@ class TaskScope:
     profile_fields: frozenset = frozenset()
     confirmed_values: tuple = field(default=(), hash=False)
     max_domains: int = MAX_DOMAINS
+    # Z3 (UIX-Z): the hosts that are the user's (named, approved on a card, or the page the task starts on). A host
+    # under one of them (shop.example.com under example.com) or its www twin is theirs; a sibling on the same
+    # registrable domain (elsewhere.example.com next to shop.example.com) is not, and asks. The limit counts sites.
+    hosts: frozenset = frozenset()
 
     # -- what is the user's ---------------------------------------------------------------------------------
     @property
@@ -102,6 +133,20 @@ class TaskScope:
 
     def has_site(self, url_or_host: str) -> bool:
         return site_of(url_or_host) in self.all_domains
+
+    def has_host(self, url_or_host: str) -> bool:
+        """The host is one the user named, approved or started on, a host under one of those, its www twin, or the
+        root of its registrable domain (example.com or www.example.com from flights.example.com). A sibling
+        (elsewhere.example.com) is not."""
+        h = host_of(url_or_host)
+        if not h:
+            return False
+        for mine in self.hosts:
+            root = site_of(mine)
+            if h == mine or h.endswith("." + mine) or mine == "www." + h or h == "www." + mine \
+                    or h == root or h == "www." + root:
+                return True
+        return False
 
     def user_said(self, value: str) -> bool:
         """The user's own words or a value they confirmed (never page text, never the model's)."""
@@ -121,17 +166,17 @@ class TaskScope:
 
     # -- growing it: only by the user's yes ------------------------------------------------------------------
     def with_site(self, url_or_host: str) -> "TaskScope":
-        d = site_of(url_or_host)
-        if not d or d in self.all_domains or len(self.all_domains) >= self.max_domains:
+        d, h = site_of(url_or_host), host_of(url_or_host)
+        if not d or (d not in self.all_domains and len(self.all_domains) >= self.max_domains):
             return self
-        return replace(self, approved_domains=self.approved_domains | {d})
+        return replace(self, approved_domains=self.approved_domains | {d}, hosts=self.hosts | ({h} if h else set()))
 
     def with_start_page(self, url_or_host: str) -> "TaskScope":
         """The page the task begins on is the user's own context (they were looking at it)."""
-        d = site_of(url_or_host)
-        if not d or d in self.all_domains or len(self.all_domains) >= self.max_domains:
+        d, h = site_of(url_or_host), host_of(url_or_host)
+        if not d or (d not in self.all_domains and len(self.all_domains) >= self.max_domains):
             return self
-        return replace(self, domains=self.domains | {d})
+        return replace(self, domains=self.domains | {d}, hosts=self.hosts | ({h} if h else set()))
 
     def with_value(self, value: str) -> "TaskScope":
         v = (value or "").strip()
@@ -150,5 +195,5 @@ def build(request: str, *, profile_fields=(), start_page: str = "", apps=()) -> 
     sc = TaskScope(request=req, domains=frozenset(sorted(domains)[:MAX_DOMAINS]),
                    apps=frozenset(_fold(a) for a in apps), commits=commits,
                    saves=bool(_SAVE_WORDS.search(req)),
-                   profile_fields=frozenset(profile_fields))
+                   profile_fields=frozenset(profile_fields), hosts=request_hosts(req))
     return sc.with_start_page(start_page) if start_page else sc

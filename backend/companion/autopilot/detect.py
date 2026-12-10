@@ -29,9 +29,16 @@ _PAGE_CODE = re.compile(r"\b(?:enter|type)\b[^.\n]{0,40}\b(?:code|otp)\b|\b\d-di
                         r"one[- ]time (?:code|password)", re.I)
 _PAGE_CAPTCHA = re.compile(r"verify (?:that )?you(?:'re| are) (?:a )?(?:human|person|not a robot)|"
                            r"i'?m not a robot|are you a robot", re.I)
+# Z3 (UIX-Z): an app or site asking for a permission, shown as words and Allow / Don't allow buttons (a role that says
+# so is tiers' PERMISSION_ROLES). Both are needed: words alone, or an "Allow" button alone, never fire.
+_PAGE_PERMISSION = re.compile(r"\b(?:would like|wants|is asking|asks)\s+(?:to\s+)?(?:access|use|control|record|track|"
+                              r"send you notifications|know your location)\b|\bwants access\b|"
+                              r"\ballow\b[^.\n]{0,40}\bto (?:access|use|control)\b", re.I)
+_PERMISSION_BUTTON = re.compile(r"^\s*(?:allow|don'?t allow|deny|block|always allow|allow once|ok)\s*$", re.I)
 _FIELD_NAME_USER = re.compile(r"e-?mail|user ?name|phone|mobile|account|login|user id", re.I)
 
-_CODES = {"sign_in": errors.SIGN_IN, "code": errors.TWO_FACTOR, "payment": errors.PAYMENT,
+_CODES = {  # what sensitive.classify finds; detect's own page rules return their codes directly
+"sign_in": errors.SIGN_IN, "code": errors.TWO_FACTOR, "payment": errors.PAYMENT,
           "captcha": errors.CAPTCHA, "dialog": errors.UNEXPECTED_DIALOG}
 
 
@@ -70,6 +77,8 @@ def classify(obs: Observation, *, target: Optional[Control] = None, ours: frozen
         return errors.CAPTCHA
     if _PAGE_CODE.search(text) and any(re.search(r"code|otp|pin", c.name or "", re.I) or c.secure for c in fields):
         return errors.TWO_FACTOR
+    if _PAGE_PERMISSION.search(text) and sum(1 for c in obs.controls if _PERMISSION_BUTTON.search(c.name or "")) >= 2:
+        return errors.PERMISSION_PROMPT
     if login_url and (
             any(c.secure for c in obs.controls) or any(_FIELD_NAME_USER.search(c.name or "") for c in fields)):
         return errors.SIGN_IN
