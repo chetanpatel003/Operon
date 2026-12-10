@@ -24,6 +24,13 @@ class NeverCalled(AssertionError):
     pass
 
 
+def _stop_the_steps_watch() -> None:
+    from backend.companion import guide_check
+
+    if session.STATE.guide is not None:
+        guide_check.stop(session.STATE.guide)
+
+
 @pytest.fixture
 def replay(monkeypatch, tmp_path):
     isolate_data_dir(monkeypatch, tmp_path)
@@ -35,6 +42,7 @@ def replay(monkeypatch, tmp_path):
     monkeypatch.setattr("backend.companion.session.CompanionHost.SETTLE_AFTER_CLICK_S", 0.0, raising=False)
     r = Replay(monkeypatch, tmp_path)
     yield r
+    _stop_the_steps_watch()  # F221: reset_state() drops the walkthrough without stopping its watch thread
     reset_state()
 
 
@@ -379,6 +387,57 @@ def test_t4_the_same_screen_keeps_the_ring_and_says_try_again(replay):
     assert _says(r)[-1] == "That didn't seem to work. Try again. Click Dark."
     assert r.of("target")[-1]["label"] == "Dark"
     assert r.trace["guide_click"]["path"] == "turn" and r.trace["find_path"] == "fingerprint"
+
+
+def test_f223_a_step_that_keeps_coming_back_after_instant_clicks_is_handed_to_the_user(replay):
+    """F223: the click that changes nothing, twice in a row, hands the step to the user, as on the full path. The
+    instant draw of step n+1 used to reset g.repeats and revert() didn't give it back, so the count never got past
+    1 and the same ring came back for ever (the fi-search replay in test_guide_stop_at_goal hung on it). The clicks
+    are capped here so a repeat of the bug fails this test instead of hanging it."""
+    from backend.companion import loop
+
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    handed_at = None
+    for click in range(1, loop.STEP_REPEATS_HANDOFF + 3):
+        r = _clicks(replay, snap, took=False)  # nothing ever changes
+        assert r.calls == []                    # no model, all along
+        if session.STATE.guide is None:
+            handed_at = click
+            break
+    assert handed_at == loop.STEP_REPEATS_HANDOFF, f"handed over at click {handed_at}"
+    assert any(st.get("cmd") == "step" and st.get("result") == "handed_off" for st in r.trace["steps"])
+
+
+def _watch_threads() -> int:
+    import threading
+
+    return sum(1 for t in threading.enumerate() if t.name == "oculiz-watch" and t.is_alive())
+
+
+def _settles_at(n: int, seconds: float = 3.0) -> int:
+    """The number of live step watches once a stopped one has had a moment to leave (stop() only sets its event)."""
+    import time
+
+    end = time.monotonic() + seconds
+    while _watch_threads() != n and time.monotonic() < end:
+        time.sleep(0.02)
+    return _watch_threads()
+
+
+def test_f221_an_instant_click_leaves_only_the_new_steps_watch_and_the_end_stops_it(replay):
+    """F221: the real watch (platform/watch.py) of the step just done is stopped when the click is checked, and the
+    next ring has its own: one watch per walkthrough at any time, none after it ends. Counted against what was
+    already running, so a leftover from another test doesn't matter."""
+    base = _watch_threads()
+    snap = replay.fixture("system-settings")
+    _start(replay, snap)
+    assert _settles_at(base + 1) == base + 1          # step 1's watch
+    r = _clicks(replay, snap, took=True)              # one instant click that took: step 2's ring, step 1's check
+    assert r.calls == [] and session.STATE.guide.current == 2
+    assert _settles_at(base + 1) == base + 1          # the step just done was stopped; the new step has one
+    session.STATE.end_guide("cancelled", "test")
+    assert _settles_at(base) == base                  # the walkthrough ended: nothing left running
 
 
 def test_t4_a_different_app_in_front_pauses_and_offers_carry_on_or_go_back(replay, monkeypatch):

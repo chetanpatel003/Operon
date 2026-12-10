@@ -69,6 +69,10 @@ def replay(monkeypatch, tmp_path):
     reset_state()
     r = Replay(monkeypatch, tmp_path)
     yield r
+    from backend.companion import guide_check, session
+
+    if session.STATE.guide is not None:  # F221: reset_state() drops the walkthrough without stopping its watch thread
+        guide_check.stop(session.STATE.guide)
     reset_state()
 
 
