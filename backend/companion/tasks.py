@@ -234,8 +234,10 @@ class TaskRecord:
 
     def add_user_rules(self, rules) -> int:
         """F105: a later turn of the task widens its scope with what the user's own words in it allow (as a job's
-        typed follow-up does, F44). Only session.py calls this, with the user's words: nothing read from a
-        screen, page or file ever gets here. Returns how many rules were new."""
+        typed follow-up does, F44). Only session.py calls this, with the user's words, and (F237, UIX-Z) the UI
+        executor's loop, with click/type/open rules for the sites the user's words name and the page their task
+        starts on (autopilot/scope.py, the same sites its Check treats as the user's): nothing read from a screen,
+        page or file ever gets here. Returns how many rules were new."""
         new = tuple(r for r in rules if r not in self._scope.rules)
         if new:
             self._scope = Scope((*self._scope.rules, *new), self._scope.set_at or time.time())

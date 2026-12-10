@@ -101,6 +101,8 @@ def targets(kind: str, args: dict, app: str = "") -> list[tuple[str, str]]:
         return [("click", app)]
     if kind == "set_value":
         return [("type", app)]
+    if kind == "key":  # F237: a key press in the UI executor's page or app: like typing there
+        return [("type", app)]
     if kind == "handoff":
         return [("handoff", "")]
     if kind == "setting":

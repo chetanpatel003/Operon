@@ -299,6 +299,7 @@ class Autopilot:
         if callable(clear):
             clear()  # a new task starts with Stop cleared; a stop inside this task stays final
         self._t0 = self.clock()
+        self._seed_gate_scope(self.scope.all_domains)
         try:
             early = await self._plan_card_first()
             if early:
@@ -524,6 +525,9 @@ class Autopilot:
             if code == errors.PAUSED:
                 self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.PAUSED, outcome="paused", ms=ms)
                 return _Attempt("paused", errors.PAUSED)
+            if code == errors.DECLINED:  # F237: the user's no on the trust gate's own card (the lane's act())
+                self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.DECLINED, outcome="declined", ms=ms)
+                return _Attempt("declined", errors.DECLINED, ctl)
             if code in errors.TO_USER:
                 self._trace(t_start, cmd, tier, called, reply=reply, reason=code, outcome="handed_to_user", ms=ms)
                 return _Attempt("user", code, ctl)
@@ -589,9 +593,28 @@ class Autopilot:
         self._approve_for_gate(cmd, ctl)
         if verdict.reason_code == errors.NEW_DOMAIN and cmd.url:
             self.scope = self.scope.with_site(cmd.url)
+            self._seed_gate_scope({scope_mod.site_of(cmd.url)}, approved=True)
             self._note("approval", "A new site was confirmed", source="user", site=scope_mod.site_of(cmd.url))
         elif verdict.reason_code == errors.FROM_PAGE and cmd.kind in (CommandKind.TYPE, CommandKind.SELECT):
             self.scope = self.scope.with_value(cmd.text)
+
+    def _seed_gate_scope(self, sites, approved: bool = False) -> None:
+        """F237: the sites the user's words name (and the page the task starts on) are where this task clicks, types
+        and opens pages. The task's scope says so for the trust gate in act(), so an ordinary step there passes the gate
+        as it passes Check. Only rules about those sites, from the user (their words; or `approved`: their yes on a
+        card naming a new site). The gate's other rows (irreversible always asks, traced, not in the profile) still
+        come first."""
+        rules = [tasks_mod.ScopeRule(a, s) for s in sorted(x for x in sites if x) for a in ("click", "type", "open")]
+        if not rules or self.rec is None:
+            return
+        try:
+            if approved and callable(getattr(self.rec, "widen_scope", None)):
+                for r in rules:
+                    self.rec.widen_scope(r, tasks_mod.Approval("open_url", r.on, "user"))
+            elif callable(getattr(self.rec, "add_user_rules", None)):
+                self.rec.add_user_rules(rules)
+        except Exception:
+            log.exception("task scope seed failed")
 
     def _approve_for_gate(self, cmd: Command, ctl: Optional[Control]) -> None:
         """F236: one narrow rule in the task's scope (tasks.widen_scope, with the user's Approval): this gate action on
@@ -704,6 +727,7 @@ class Autopilot:
         site = scope_mod.site_of(obs.where)
         if not self.visited:
             self.scope = self.scope.with_start_page(obs.where)
+            self._seed_gate_scope({site})
         v = tiers.check_where(obs, self.scope, frozenset(self.visited))
         if v is not None:
             if v.tier == Tier.NEVER:

@@ -44,6 +44,8 @@ class WebDriver:
         self.step_seconds = step_seconds
         self._refs = snap.RefTable()
         self._targets: dict[int, tuple] = {}  # ref -> (frame, index in that frame's list, secure)
+        self._last: Optional[Observation] = None  # the last look: the gate names its control and site
+        self.gate = None  # F237 (UIX-Z): autopilot/gated.Gate; autopilot/turn.py always attaches one
 
     @classmethod
     async def open(cls, *, step_seconds: float = 60.0, **window_args) -> "WebDriver":
@@ -125,9 +127,11 @@ class WebDriver:
         self._targets = targets
         text = "\n\n".join(d["text"] for _, _, d in parts if d["text"])[:snap.MAX_TEXT]
         top = parts[0][2]
-        return Observation(lane=Lane.WEB, controls=tuple(controls), data_text=text, title=top["title"],
-                           where=top["url"], window_id=str(self.w.pages.index(page)) if page in self.w.pages else None,
-                           ts=time.time())
+        self._last = Observation(lane=Lane.WEB, controls=tuple(controls), data_text=text, title=top["title"],
+                                 where=top["url"],
+                                 window_id=str(self.w.pages.index(page)) if page in self.w.pages else None,
+                                 ts=time.time())
+        return self._last
 
     async def find(self, fingerprint: dict) -> Optional[Control]:
         if self.w.closed or not fingerprint:
@@ -156,6 +160,15 @@ class WebDriver:
             return res(False, reason=errors.NOT_SUPPORTED)
         if command.kind != CommandKind.WAIT_FOR and self.w.paused():
             return res(False, reason=errors.PAUSED)
+        if self.gate is not None:
+            # F237: the trust gate first (act() with this driver's own perform); the page only if it passes
+            last = self._last
+            ctl = last.control(command.ref) if (last is not None and command.ref is not None) else None
+            return await self.gate.run(command, ctl, last.where if last is not None else "",
+                                       lambda: self._page_step(command, res))
+        return await self._page_step(command, res)
+
+    async def _page_step(self, command: Command, res) -> ActResult:
         self.w.take_events(["download", "upload"])  # anything left over from before this step isn't this step's
         try:
             return await self._act(command, res)
