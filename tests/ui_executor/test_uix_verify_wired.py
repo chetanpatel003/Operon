@@ -105,7 +105,7 @@ async def test_page_text_that_appears_is_not_nothing_changed():
     obs = await d.observe()
     cmd = Command(CommandKind.CLICK, ref=_ref(obs, "Refresh"))
     d.screens["a"].data_text = "Thanks, sent"
-    assert await V.check(cmd, obs, await d.observe(), ActResult(True)) == "done"  # never clicked a second time
+    assert await V.check(cmd, obs, await d.observe(), ActResult(True)) == "unsure"  # not "failed": never clicked again
 
 
 async def test_a_page_that_is_slow_to_change_gets_f120s_second_look():
@@ -113,7 +113,7 @@ async def test_a_page_that_is_slow_to_change_gets_f120s_second_look():
     obs = await d.observe()
     cmd = Command(CommandKind.CLICK, ref=_ref(obs, "Refresh"))
     same = await d.observe()
-    d.screens["a"].data_text = "Loaded"
+    d.screens["a"].where = "https://a.test/loaded"
     looks = []
 
     async def again():

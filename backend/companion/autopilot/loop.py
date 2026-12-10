@@ -42,6 +42,8 @@ log = logging.getLogger("oculiz.autopilot.loop")
 # reached (none connected, busy, timed out), so Decide gave nothing. Goes in the trace's `reason` and TaskResult.reason.
 DECIDE_FAILED = "decide_failed"
 DECIDE_FAILED_LINE = "I couldn't reach the AI just now, so I stopped here."
+# F225: a loop-level reason too. The action ran, but Verify couldn't say it took, even after one more look.
+VERIFY_UNKNOWN = "verify_unknown"
 MAX_BAD_REPLIES = 3  # translator refusals or refused commands in a row before the task stops
 VERIFY_KINDS = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT, CommandKind.KEY,
                           CommandKind.OPEN_URL, CommandKind.OPEN_APP, CommandKind.BACK})
@@ -49,6 +51,17 @@ VERIFY_KINDS = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELEC
 
 # -- verify --------------------------------------------------------------------------------------------------------
 DEFAULT_VERIFY: Callable = verify_mod.check  # F120's own check (autopilot/verify.py hands it the observations)
+
+
+def _unverified_line(cmd: Command, ctl: Optional[Control]) -> str:
+    """What happened, in words written by code (a control's name, never a typed value)."""
+    name = tiers._control_name(ctl)
+    what = {CommandKind.CLICK: f'clicked "{name}"' if name else "clicked a button",
+            CommandKind.TYPE: f'typed in "{name}"' if name else "typed in a field",
+            CommandKind.SELECT: f'chose an option in "{name}"' if name else "chose an option",
+            CommandKind.KEY: f"pressed {cmd.key}", CommandKind.OPEN_URL: "opened a page",
+            CommandKind.OPEN_APP: "opened an app", CommandKind.BACK: "went back"}.get(cmd.kind, "did that step")
+    return f"I {what}, but couldn't tell whether it worked, so I stopped. Check the screen before doing it again."
 
 
 # -- the seams ---------------------------------------------------------------------------------------------------
@@ -350,8 +363,12 @@ class Autopilot:
 
     async def _after(self, a: _Attempt, cmd: Command, obs: Observation) -> Optional[TaskResult]:
         s = a.status
-        if s in ("done", "unsure", "refused"):
+        if s in ("done", "refused"):
             return None
+        if s == "unverified":
+            line = _unverified_line(cmd, a.control)
+            await self.host.say(line)
+            return self._finish(FAILED, VERIFY_UNKNOWN, line)
         if s == "stop":
             return self._finish(STOPPED_STATE, errors.STOPPED)
         if s == "paused":
@@ -441,16 +458,28 @@ class Autopilot:
             return _Attempt("failed", code, ctl)
 
         outcome = "done"
-        if cmd.kind in VERIFY_KINDS and check_result:
+        if cmd.kind in VERIFY_KINDS:
+            # A focusing click (check_result False) may change nothing; anything else it can't explain still stops.
+            fine = ("done",) if check_result else ("done", "failed")
             after = await self._call(self.driver.observe())
             if after is _TIMEOUT:
                 return _Attempt("timeout", errors.STEP_TIMEOUT, ctl)
             # `target`: the control a key press is meant to press (it names none), so the check can still tell.
-            outcome = self.verify(cmd, obs, after, res, target=ctl or target, look_again=self.driver.observe)
-            if inspect.isawaitable(outcome):
-                outcome = await outcome
-            if outcome not in ("done", "failed", "unsure"):
-                outcome = "unsure"
+            outcome = await self._verified(cmd, obs, after, res, ctl or target)
+            if outcome == "unsure":  # F225: one more look, never another action
+                after = await self._call(self.driver.observe())
+                if after is _TIMEOUT:
+                    return _Attempt("timeout", errors.STEP_TIMEOUT, ctl)
+                outcome = await self._verified(cmd, obs, after, res, ctl or target)
+                if outcome not in fine:
+                    outcome = "unsure"
+            if outcome == "unsure":
+                self._trace(t_start, cmd, tier, called, reply=reply, reason=VERIFY_UNKNOWN, outcome="unverified", ms=ms)
+                self.history.append(history_line(self.n, redacted(cmd), "couldn't tell whether it worked"))
+                self._record_done(cmd, ctl, obs, old_value)  # it was sent: listed, and a typed field can be undone
+                return _Attempt("unverified", VERIFY_UNKNOWN, ctl or target)
+            if not check_result:
+                outcome = "done"
             self._ours = detect.dialog_keys(after) if outcome != "failed" else self._ours
             lands = tiers.check_where(after, self.scope, frozenset(self.visited)) if cmd.kind != CommandKind.OPEN_URL \
                 else None
@@ -467,6 +496,17 @@ class Autopilot:
         self.history.append(history_line(self.n, redacted(cmd), outcome))
         self._record_done(cmd, ctl, obs, old_value)
         return _Attempt(outcome, "", ctl)
+
+    async def _verified(self, cmd: Command, before: Observation, after: Observation, res: ActResult, target) -> str:
+        """"done", "failed" or "unsure". An error, or any other answer, is "unsure": never done."""
+        try:
+            outcome = self.verify(cmd, before, after, res, target=target, look_again=self.driver.observe)
+            if inspect.isawaitable(outcome):
+                outcome = await outcome
+        except Exception as e:  # noqa: BLE001
+            log.warning("autopilot verify failed: %s", type(e).__name__)
+            return "unsure"
+        return outcome if outcome in ("done", "failed", "unsure") else "unsure"
 
     def _approve(self, cmd: Command, verdict: Verdict) -> None:
         """The user's yes on a card grows the scope, for what the card asked about and nothing more."""
@@ -511,7 +551,7 @@ class Autopilot:
             a = await self._attempt(c, min_tier if c is cmd else Tier.READ, o, t_start, None, tag=" (2nd way)",
                                     target=ctl, confirmed=self._confirmed_now,
                                     check_result=i == len(steps) - 1)  # a focusing click isn't checked
-            if a.status in ("stop", "paused", "declined", "user", "limit", "timeout", "fatal"):
+            if a.status in ("stop", "paused", "declined", "user", "limit", "timeout", "fatal", "unverified"):
                 return a
             if a.status == "failed" or a.status == "refused":
                 return _Attempt("failed", a.reason or errors.NOTHING_CHANGED, a.control or first.control)

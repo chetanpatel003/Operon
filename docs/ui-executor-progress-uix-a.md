@@ -50,9 +50,15 @@ Merged into main as PR #20, then merged into this branch (c19ddc6, no rebase). S
 - `autopilot/verify.py` calls F120's `guide_advance.verify` (which asks `guide_check.verdict`, so `escalate.judge`). No second
   copy: `test_there_is_no_second_copy_of_the_check`.
 - `PlanStepChange` wraps F120's plan-step dict as `ExpectedChangeLike`.
-- matched -> done, retry -> failed (one other way, then Guide), away -> unsure. As in Guide, "can't tell" (and a check that runs
-  past F120's 1.5 s) counts as done.
-- F120's rule reads `expected_change` only ("none" skips it). `match` is carried, nothing checks it yet.
+- **Strict (F225).** Guide's "matched" means "took, or can't be told", so after it `verify.py` asks the same rule
+  (`guide_check.verdict`) which it was: only DONE is done. Nothing changed -> failed (one other way, then Guide). Can't tell, a
+  check past F120's 1.5 s, or an error -> one more look, then the task stops, `verify_unknown` (a loop-level string, not in
+  `errors.py`), with a line written by code. Every tier. The action is never repeated, and nothing more is typed.
+- `ActResult.changed` is not used: "something changed" is not the expected change. "focused" counts only for a text field.
+- Not checked, as before: `scroll` and `wait_for` (F120's rule has nothing to say about them), and a step expecting "none".
+- Stops now that went on before: a click that only updates the page in place, a bare key press that moves nothing the rule
+  reads, and typing what a field already holds. Guide itself is unchanged (`guide_advance.py` and its tests untouched).
+- F120's rule reads `expected_change` only ("none" skips it). `match` is carried, nothing checks it (F226, UIX-Z).
 - A key press names no control, so the loop passes the failed click's control: a dead button is not reported done after Enter.
 - The page's text is part of what is compared, so text that appears is not "nothing changed" (no second click).
 
@@ -124,7 +130,7 @@ index c46865a..1535386 100644
 
 ## For UIX-Z (requirements before any live use)
 
-- **Worker route for `autopilot_decide` (blocking).** The worker (`worker/src/index.js routePlan`) doesn't know
+- **F227, worker route for `autopilot_decide` (hard gate before live use).** The worker (`worker/src/index.js routePlan`) doesn't know
   `x-oculiz-kind: autopilot_decide`; it falls into the generic text branch, whose first choice is free OpenRouter models. That
   branch must not see a page's text. Add a route first (Gemini then paid, zero-data-retention OpenRouter, never free or Workers
   AI), with a `tests/test_worker_routing.py` case. UIX-A did not touch the worker.

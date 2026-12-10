@@ -1,20 +1,26 @@
-"""Verify: did the action take? F120's own check, never a second copy of it (UIX-A step 7).
+"""Verify: did the action take? F120's own check, never a second copy of it (UIX-A step 7), read strictly (F225).
 
 The rule is guide_advance.verify (F120), which asks guide_check.verdict (phase 6, F24) and so escalate.judge. Nothing
-here judges a screen: this module only hands that function what it reads, built from the Driver's Observations:
+here judges a screen: this module only hands those what they read, built from the Driver's Observations:
 
     the command's `expect`   -> the step's expected change (PlanStepChange wraps F120's plan-step dict)
-    before / after           -> the "looks" it compares; a second look, if it wants one, is a fresh driver.observe()
-    ActResult.changed True   -> what Guide's screen watch would have reported
-    the target control       -> the fingerprint it checks
+    before / after           -> the "looks" they compare; a second look, if wanted, is a fresh driver.observe()
+    the target control       -> the fingerprint they check
 
-Its answers: matched ("it took, or can't be told") -> "done"; retry -> "failed"; away -> "unsure" (never retried).
-F120's rule reads `expected_change` only ("none" skips the check); `match` is carried but nothing checks it yet."""
+Guide is lenient: its "matched" means "it took, or can't be told". The executor clicks and types by itself, so after a
+"matched" this asks the same rule which of the two it was, and only its DONE is "done". "Can't tell", a check past
+F120's time limit and an error are all "unsure": the loop looks once more and then stops. F120's retry (nothing
+changed) is "failed". ActResult.changed is not used: "something changed" is not the expected change.
+
+F120's rule reads `expected_change` only ("none": nothing to see, so nothing is checked); `match` is carried but nothing
+checks it (F226)."""
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
+import time
 from concurrent.futures import Future
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -23,8 +29,12 @@ from typing import Awaitable, Callable, Mapping, Optional
 from .. import escalate, guide_advance, guide_check
 from .types import ActResult, Command, CommandKind, Control, Observation
 
+log = logging.getLogger("oculiz.autopilot.verify")
+
 _SECOND_LOOK_S = 1.0
-_SAW_CHANGE = "window_opened"  # one of the watch events guide_check.verdict takes as "it took"
+# For a command on no control (open a page, go back, a bare key): matches nothing, so the rule can still say DONE for
+# another page or window, and otherwise can't tell.
+_NO_CONTROL = {"role": "", "name": "", "path": []}
 
 
 @dataclass(frozen=True)
@@ -41,15 +51,25 @@ class PlanStepChange:
                    str(m.get("name") or ""))
 
 
+# The check's own word for a text field (escalate.FOCUS_KINDS): only a field's taking focus is a click's result.
+_KINDS = {"textbox": "edit", "searchbox": "edit"}
+
+
 def _look(obs: Observation) -> escalate.Look:
     """An Observation in the shape the check reads. The page's text goes in as one more item, so that text appearing
-    ("Thanks, sent") is never read as "nothing changed" and clicked a second time."""
-    controls = [{"kind": c.role, "name": c.name, "rect": list(c.box or (0, 0, 0, 0)), "state": sorted(c.state),
-                 "enabled": "disabled" not in c.state, "value": c.value,
-                 "path": list((c.fingerprint or {}).get("path") or [])} for c in obs.controls]
+    ("Thanks, sent") is never read as "nothing changed" and clicked a second time. "focused" is the focused element,
+    not a state: a button that merely took focus has not changed."""
+    controls, focused = [], None
+    for c in obs.controls:
+        item = {"kind": _KINDS.get(c.role, c.role), "name": c.name, "rect": list(c.box or (0, 0, 0, 0)),
+                "state": sorted(c.state - {"focused"}), "enabled": "disabled" not in c.state, "value": c.value,
+                "path": list((c.fingerprint or {}).get("path") or [])}
+        controls.append(item)
+        if "focused" in c.state:
+            focused = item
     controls.append({"kind": "page_text", "name": f"{obs.title}\n{obs.data_text}", "rect": [0, 0, 0, 0]})
     where = hash((obs.window_id, obs.where))  # another page or window: the check's "window" answer
-    return escalate.Look(controls=controls, windows=(where,), front=where)
+    return escalate.Look(controls=controls, windows=(where,), front=where, focused=focused)
 
 
 def _already(command: Command, target: Optional[Control]) -> bool:
@@ -74,29 +94,48 @@ class _Quiet:
 async def check(command: Command, before: Observation, after: Observation, result: ActResult, *,
                 target: Optional[Control] = None,
                 look_again: Optional[Callable[[], Awaitable[Observation]]] = None) -> str:
-    """"done", "failed" or "unsure" for one action, as F120's check says."""
+    """"done" (F120's rule saw the change), "failed" (nothing changed) or "unsure" (anything else) for one action."""
     if target is None and command.ref is not None:
         target = before.control(command.ref)
     first: Future = Future()
     first.set_result(_look(before))
     step = guide_check.StepCheck(first, _already(command, target))
-    if result.changed:
-        step.seen.append(_SAW_CHANGE)
     running = asyncio.get_running_loop()
-    looks = [after]
+    unused = [after]
+    seen: list[escalate.Look] = []
 
     def look(_prep) -> escalate.Look:  # called on a worker thread by the check
-        if looks:
-            return _look(looks.pop())
-        if look_again is None:
-            return _look(after)
-        fresh = asyncio.run_coroutine_threadsafe(look_again(), running).result(_SECOND_LOOK_S)
-        return _look(fresh)
+        if unused:
+            got = _look(unused.pop())
+        elif look_again is None:
+            got = _look(after)
+        else:
+            got = _look(asyncio.run_coroutine_threadsafe(look_again(), running).result(_SECOND_LOOK_S))
+        seen.append(got)
+        return got
 
     expected = command.expect.expected_change if command.expect is not None else ""
-    inst = guide_advance.Instant(same_window=False, expected=expected or "unknown", check=step,
-                                 target_fp=dict(target.fingerprint) if target and target.fingerprint else None)
+    fp = dict(target.fingerprint) if target and target.fingerprint else dict(_NO_CONTROL)
+    fp["role"] = _KINDS.get(fp.get("role", ""), fp.get("role", ""))
+    inst = guide_advance.Instant(same_window=False, expected=expected or "unknown", check=step, target_fp=fp)
     turn = SimpleNamespace(cancel=threading.Event(), prep=None, clicked=None, tr=_Quiet())
     host = SimpleNamespace(look=look, front_window=lambda: None, state=SimpleNamespace(guide=None))
-    outcome = await guide_advance.verify(turn, host, inst)
-    return {guide_advance.RETRY: "failed", guide_advance.AWAY: "unsure"}.get(outcome, "done")
+    limit = guide_advance.VERIFY_S
+    t0 = time.monotonic()
+    try:
+        outcome = await guide_advance.verify(turn, host, inst)
+        if outcome == guide_advance.RETRY:
+            return "failed"
+        if outcome != guide_advance.MATCHED or time.monotonic() - t0 >= limit - 0.02:
+            return "unsure"  # F120 says "matched" when its time runs out
+        if inst.expected == "none":
+            return "done"
+        if not seen:
+            return "unsure"
+        last = seen[-1]
+        shim = SimpleNamespace(step_check=step, target_fp=fp, handed_step=None)
+        said = guide_check.verdict(shim, SimpleNamespace(look=lambda _prep: last), None, None, True)
+        return "done" if said is not None and said.result == escalate.DONE else "unsure"
+    except Exception as e:  # noqa: BLE001
+        log.warning("autopilot verify failed: %s", type(e).__name__)  # never the message: it may hold page text
+        return "unsure"
