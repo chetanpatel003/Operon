@@ -238,6 +238,17 @@ about. UIX-D's Windows checks from 70 cover more.
 - **Trace:** the first turn ends cancelled or stopped; the second `reason: setting_off`.
 - **Fail if:** it keeps driving after the click, or the second request runs.
 
+## What changed in UIX-Z (read before running 52 to 69)
+
+- Both lanes act through the trust gate (F237): a step the user approved on Autopilot's own card shows no second
+  card (F236), except an irreversible one, which the gate asks about again (F238).
+- Check 62: "Accept all" on a cookie banner now asks first; "Reject all" doesn't. A link to another host is followed
+  before anything can ask (F241); Autopilot asks as soon as it lands there and does nothing more without a yes.
+- A page with a password, card or code field goes to you at the first look (F242).
+- A permission prompt (words asking for access plus Allow / Don't allow) goes to you.
+- Without an installed browser, Autopilot says so in one line and stops; it never downloads one from a turn (F240).
+- The turn-on checklist and the live plan: [ui-executor-progress-uix-z.md](ui-executor-progress-uix-z.md).
+
 ## Results
 
 | # | Mac | Windows | Notes |
