@@ -9,12 +9,14 @@ list the turn really built, so a re-recorded fixture still works.
 from __future__ import annotations
 
 import json
+import threading
+import time
 
 import pytest
 
 from backend.companion import prompt, session, uia
 from backend.companion import guide_find
-from companion_replay import Replay, acted_on, controls_in_prompt
+from companion_replay import Replay, acted_on, controls_in_prompt, reset_state
 
 
 @pytest.fixture
@@ -36,6 +38,37 @@ def _find(prompt_text: str, pattern: str, kinds: tuple[str, ...] = (), exclude: 
 def _order(r, *kinds) -> list[int]:
     idx = {k: next((i for i, e in enumerate(r.events) if e.get("type") == k), -1) for k in kinds}
     return [idx[k] for k in kinds]
+
+
+def _watch_threads() -> int:
+    """Live step watches (platform/watch.py's threads)."""
+    return sum(1 for t in threading.enumerate() if t.name == "oculiz-watch" and t.is_alive())
+
+
+def _settles_at(n: int, seconds: float = 3.0) -> int:
+    """The count once a stopped watch has had a moment to leave (stop() only sets its event)."""
+    end = time.monotonic() + seconds
+    while _watch_threads() != n and time.monotonic() < end:
+        time.sleep(0.02)
+    return _watch_threads()
+
+
+def test_f221_reset_state_stops_the_walkthroughs_watch_thread(replay):
+    """F221: reset_state() used to drop the walkthrough without stopping its step watch, so each test that left one
+    running added a thread for the rest of the run. Counted against what was already there."""
+    reset_state()
+    time.sleep(0.2)
+    base = _watch_threads()
+    snap = replay.fixture("system-settings")
+
+    def reply(p):
+        c = _find(p, r"^dark$", ("button",))
+        return "\n".join(['plan(["Click Dark"])', "step(1, 1)", 'say("Click Dark.")', f'target(#{c["id"]}, "Dark")'])
+
+    replay.run(snap, "walk me through switching to dark mode", reply)
+    assert session.STATE.guide is not None and _settles_at(base + 1) == base + 1  # the step's watch is running
+    reset_state()
+    assert session.STATE.guide is None and _settles_at(base) == base
 
 
 # -- Guide path ---------------------------------------------------------------
