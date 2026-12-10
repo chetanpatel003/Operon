@@ -926,6 +926,34 @@ def test_the_overlay_loads_the_bar_with_one_line_and_never_writes_html():
     assert len(lines) == 1 and 'case "driving"' in lines[0], lines  # Chetan: ONE line in companion.js
 
 
+# -- the live-check runner is by hand only ------------------------------------------------------------------------------
+def test_the_live_checks_never_run_without_the_ok(monkeypatch, capsys):
+    from backend.companion.autopilot.desktop import live_check
+
+    monkeypatch.delenv("OCULIZ_LIVE_CHECK", raising=False)
+    monkeypatch.setattr(live_check.sys, "platform", "win32")
+    assert live_check.main(["70"]) == 2 and "OCULIZ_LIVE_CHECK=yes" in capsys.readouterr().out
+    monkeypatch.setattr(live_check.sys, "platform", "darwin")
+    monkeypatch.setenv("OCULIZ_LIVE_CHECK", "yes")
+    assert live_check.main(["70"]) == 2
+    monkeypatch.setattr(live_check.sys, "platform", "win32")
+    assert live_check.main(["70", "--run-dir", str(ROOT / "uixd-run")]) == 2  # never outside the temp folder
+    assert "inside" in capsys.readouterr().out and not (ROOT / "uixd-run").exists()
+    assert set(live_check.CHECKS) == {"70", "71", "72", "73", "74", "75"}
+
+
+async def test_a_live_check_turn_answers_every_card_cancel(tmp_path):
+    from backend.companion.autopilot.desktop.live_check import CheckTurn
+
+    t = CheckTurn(tmp_path)
+    cid, fut = act.CONFIRMS.open()
+    t.emit({"type": "confirm", "id": cid, "summary": "Reset this PC?"})
+    assert await asyncio.wait_for(fut, 1) == "cancel"
+    act.CONFIRMS.close(cid)
+    logged = (tmp_path / "events.jsonl").read_text(encoding="utf-8")
+    assert "Reset this PC" not in logged and '"summary_len": 14' in logged
+
+
 # -- last in the file: nothing left running ---------------------------------------------------------------------------
 def test_zz_the_file_leaves_no_step_watch_running():
     """F221: after reset_state(), every test before this one has stopped its oculiz-watch thread."""
