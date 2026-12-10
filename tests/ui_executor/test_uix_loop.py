@@ -236,7 +236,8 @@ async def test_time_limit_by_the_fake_clock():
     ap, host, trace, did, clock = make(d, dec)
     clock_ref["c"] = clock
     res = await ap.run()
-    assert (res.state, res.reason) == (L.LIMIT, errors.TIME_LIMIT) and res.steps == 3
+    # Z3 (UIX-Z): the third command was decided after the five minutes ran out: it is not run (was 3 steps)
+    assert (res.state, res.reason) == (L.LIMIT, errors.TIME_LIMIT) and res.steps == 2
 
 
 async def test_paused_time_does_not_count():

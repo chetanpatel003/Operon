@@ -254,6 +254,7 @@ class Autopilot:
         self._carded = False
         self._confirmed_now = False
         self._step_tier = Tier.READ
+        self._desktop_seeded = False
         self._bad = 0
         self._paused_s = 0.0
         self._t0 = 0.0
@@ -366,6 +367,9 @@ class Autopilot:
             cmd, min_tier, reply, refused = await self._next_command(obs)
             if isinstance(cmd, TaskResult):
                 return cmd
+            if self._limit_hit() == errors.TIME_LIMIT:  # Z3: the time ran out while the model was thinking
+                self._trace(None, "limit", Tier.READ, reply is not None, reason=errors.TIME_LIMIT, outcome="limit")
+                return self._finish(LIMIT, errors.TIME_LIMIT)
             if self._stopped():  # Stop while the model was thinking: nothing is acted on
                 return self._finish(STOPPED_STATE, errors.STOPPED)
             self.n += 1
@@ -525,6 +529,10 @@ class Autopilot:
             if code == errors.PAUSED:
                 self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.PAUSED, outcome="paused", ms=ms)
                 return _Attempt("paused", errors.PAUSED)
+            if code == errors.STEP_TIMEOUT:  # Z3: the driver's own step ran out of time (a wait that never showed)
+                self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.STEP_TIMEOUT, outcome="timeout",
+                            ms=ms)
+                return _Attempt("timeout", errors.STEP_TIMEOUT, ctl)
             if code == errors.DECLINED:  # F237: the user's no on the trust gate's own card (the lane's act())
                 self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.DECLINED, outcome="declined", ms=ms)
                 return _Attempt("declined", errors.DECLINED, ctl)
@@ -613,6 +621,20 @@ class Autopilot:
                     self.rec.widen_scope(r, tasks_mod.Approval("open_url", r.on, "user"))
             elif callable(getattr(self.rec, "add_user_rules", None)):
                 self.rec.add_user_rules(rules)
+        except Exception:
+            log.exception("task scope seed failed")
+
+    def _seed_gate_app(self, app: str) -> None:
+        """Z3: the desktop twin of _seed_gate_scope. The app the task starts in (the window the driver drives) is where
+        its clicks and typing happen: the task's scope says so for the gate (rules "click"/"type" on that app, and the
+        task's app when it has none). Irreversible actions still ask (the gate's row 3)."""
+        name = (app or "").strip()
+        if not name or self.rec is None or not callable(getattr(self.rec, "add_user_rules", None)):
+            return
+        try:
+            self.rec.add_user_rules([tasks_mod.ScopeRule("click", name), tasks_mod.ScopeRule("type", name)])
+            if not getattr(self.rec, "app", ""):
+                self.rec.app = name
         except Exception:
             log.exception("task scope seed failed")
 
@@ -721,7 +743,11 @@ class Autopilot:
         return None
 
     async def _bookkeeping(self, obs: Observation) -> Optional[TaskResult]:
-        """Sites: the page the task starts on is the user's; a page the task lands on outside the scope asks."""
+        """Sites: the page the task starts on is the user's; a page the task lands on outside the scope asks.
+        Desktop (Z3): the app the task starts in is the user's, as the web lane's start page is."""
+        if obs.lane == Lane.DESKTOP and obs.where and not self._desktop_seeded:
+            self._desktop_seeded = True
+            self._seed_gate_app(obs.where)
         if obs.lane != Lane.WEB or not obs.where:
             return None
         site = scope_mod.site_of(obs.where)

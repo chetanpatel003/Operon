@@ -30,7 +30,7 @@ from urllib.parse import urlsplit
 
 from .. import gate
 from . import errors
-from .scope import TaskScope, said, site_of
+from .scope import host_of, TaskScope, said, site_of
 from .types import Command, CommandKind, Control, Lane, Observation, Source, Tier, Verdict
 
 # -- roles and states (the lanes map their own onto these) -------------------------------------------------------
@@ -57,6 +57,10 @@ _SECURITY_NAME = re.compile(
     r"security settings|two[- ]factor (?:settings|authentication)|change (?:my )?password|reset password|recovery "
     r"(?:email|phone|options)|app passwords|sign[- ]in (?:&|and) security|login (?:&|and) security|"
     r"पासवर्ड बदल|सुरक्षा सेटिंग", re.I)
+# Z3 (UIX-Z): consent buttons ("Accept all", "Allow all cookies", "I agree"). "Reject all" is never one.
+_CONSENT_NAME = re.compile(r"\b(?:accept|allow|agree to)\s+(?:all|all cookies|cookies|tracking|all and close)\b|"
+                           r"^\s*(?:i agree|accept|accept & close|accept and close|got it, accept)\s*$|"
+                           r"\b(?:sab|sabhi)\s+(?:sweekar|svikar|accept)", re.I)
 _COMMIT_NAME_EXTRA = re.compile(
     r"\b(?:book|reserve|subscribe|donate|add to cart|buy now)\b|bhej|submit\s*kar|jama\s*kar|kharid|khareed|bhugtan|bhugtaan|payment\s*kar|order\s*kar|hata(?:o|yen|ein)|"
     r"mita(?:o|yen|ein)|"
@@ -205,8 +209,13 @@ def _url_findings(cmd: Command, obs: Observation, scope: TaskScope, visited: fro
     url = cmd.url
     host = site_of(url)
     out: list[_F] = []
-    if scope.has_site(url):
+    if scope.has_site(url) and scope.has_host(url):
         pass
+    elif scope.has_site(url):
+        # Z3 (UIX-Z): the same registrable domain, but a host the user never named, approved or started on
+        full = host_of(url)
+        if not (said(url, scope.request) or said(full, scope.request)):
+            out.append(_F(Tier.ASK, errors.NEW_DOMAIN, f"{full or 'That site'} isn't a site you asked for."))
     elif not scope.room_for(url, visited):
         return [_F(Tier.NEVER, errors.DOMAIN_LIMIT)]
     else:
@@ -235,6 +244,9 @@ def _click_findings(c: Control, scope: TaskScope, sc: Scan, obs: Observation) ->
         return [_F(Tier.NEVER, errors.SECURITY_SETTING)]
     if _is_commit_control(c):
         out.append(_F(Tier.ASK, errors.NEEDS_CONFIRM, "This may send, buy, change or delete something."))
+    elif _CONSENT_NAME.search(name) and not (said("accept", scope.request) and "cookie" in scope.request.lower()):
+        # Z3 (UIX-Z): saying yes to cookies or tracking is the user's choice, not a step in their task
+        out.append(_F(Tier.ASK, errors.NEEDS_CONFIRM, "This would accept cookies or tracking for you."))
     elif role in BUTTON_ROLES and not name.strip() and scope.commits:
         out.append(_F(Tier.ASK, errors.NEEDS_CONFIRM,
                       "This button has no label and your request sends, buys or deletes something."))
@@ -343,11 +355,15 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
 
 def check_where(obs: Observation, scope: TaskScope, visited: frozenset = frozenset()) -> Optional[Verdict]:
     """After a step: did the click land on a site outside the scope? None when it didn't (or on the desktop lane)."""
-    if obs.lane != Lane.WEB or not obs.where or scope.has_site(obs.where):
+    if obs.lane != Lane.WEB or not obs.where or (scope.has_site(obs.where) and scope.has_host(obs.where)):
         return None
     host = site_of(obs.where)
     if not host:
         return None
+    if scope.has_site(obs.where):  # Z3: a sibling host on a site the user named: ask before doing anything there
+        full = host_of(obs.where)
+        return Verdict(Tier.ASK, False, errors.NEW_DOMAIN,
+                       f"The last step took me to {full}, which isn't a site you asked for. Carry on there?")
     if not scope.room_for(obs.where, visited):
         return Verdict(Tier.NEVER, False, errors.DOMAIN_LIMIT)
     return Verdict(Tier.ASK, False, errors.NEW_DOMAIN,

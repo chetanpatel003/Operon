@@ -43,7 +43,8 @@ class Gate:
         args: dict = {"url": command.url} if command.kind == CommandKind.OPEN_URL else {}
         label = (control.name if control is not None else "") or (command.key if command.kind == CommandKind.KEY
                                                                    else "")
-        ctl = {"app": site_of(where) or "", "name": label, "role": control.role if control is not None else ""}
+        app = site_of(where) if "://" in (where or "") else (where or "")  # a page's site, or a desktop app's name
+        ctl = {"app": app, "name": label, "role": control.role if control is not None else ""}
         done: list[ActResult] = []
 
         async def perform(turn, action, tier):
