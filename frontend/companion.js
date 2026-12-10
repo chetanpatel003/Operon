@@ -905,6 +905,7 @@
       case "confirm":
         if (turn === t && !t.ended) showConfirm(ev);
         break;
+      case "driving": if (window.OculizDriving) window.OculizDriving.handle(ev, { toLocal, postJSON, updateRegions, host: els.toasts }); break;
       case "confirm_end":
         if (confirmCard && confirmCard.id === ev.id) hideConfirm();
         break;

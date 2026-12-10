@@ -670,3 +670,16 @@ body.menu-open #bubble .pills { opacity: 0; pointer-events: none; }
 .confirm-card .cc-pick-meta { font-size: 11px; opacity: .7; }
 .confirm-card .cc-more { margin-top: 4px; font-size: 11px; opacity: .7; }
 .confirm-card .cc-choices { flex-wrap: wrap; }
+
+/* ------------------------------------------------------------ the driving bar (UIX-D, driving-bar.js) */
+.toast.driving-bar { width: auto; max-width: 420px; display: flex; align-items: center; gap: 10px; cursor: default; }
+.driving-bar .db-text { flex: 1; color: var(--text); }
+.driving-bar .db-btn { font: 600 12.5px/1 var(--font); padding: 7px 12px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--text); }
+.driving-bar .db-carry_on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.driving-bar[data-state="paused"] { border-color: rgba(255, 200, 90, 0.5); }
+.driving-ring { position: fixed; pointer-events: none; z-index: 29; border-radius: 10px;
+  border: 2px solid var(--accent); box-shadow: 0 0 0 4px rgba(31, 227, 161, 0.18); }
+.driving-ring-tip { position: absolute; left: 0; top: calc(100% + 8px); white-space: nowrap; padding: 6px 10px;
+  border-radius: 10px; background: var(--glass); border: 1px solid var(--line); color: var(--text);
+  font: 400 12.5px/1.3 var(--font); }

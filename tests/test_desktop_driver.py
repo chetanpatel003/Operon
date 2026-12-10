@@ -28,6 +28,7 @@ from backend.companion.autopilot.desktop.driver import DesktopDriver
 from backend.companion.autopilot.types import ActResult, Command, CommandKind, Lane
 from backend.companion.platform.recorded import RecordedMacSource, RecordedWinSource
 from tests.ui_driver_contract import DriverContract, named
+from companion_replay import reset_state
 
 FIXTURES = Path(__file__).parent / "fixtures" / "snapshots"
 MAC_FIXTURES = ["finder", "browser-form", "system-settings", "spreadsheet", "dialog"]
@@ -39,6 +40,8 @@ PROFILE = "guide"  # has click and set_value; the autopilot profile has no tools
 def fast(monkeypatch):
     monkeypatch.setattr(escalate, "POLL_AT", (0.01, 0.02))
     monkeypatch.setattr(escalate, "CHECK_WITHIN_S", 0.05)
+    yield
+    reset_state()  # F221 (PR #22): a hand-off to Guide leaves no walkthrough, and no step watch, behind
 
 
 # -- the world ---------------------------------------------------------------------------------------------------
@@ -846,3 +849,92 @@ def test_the_guard_fails_on_a_direct_start_in_the_desktop_lane(tmp_path):
     found = direct_starts(roots=("backend",), base=tmp_path)
     assert [f.split(":")[1] for f in found] == ["3", "4", "7"], found
     assert all(f.startswith("backend/companion/autopilot/desktop/sneaky.py:") for f in found)
+
+
+# -- the bar's frontend (frontend/driving-bar.js) ------------------------------------------------------------------------
+ROOT = Path(__file__).resolve().parents[1]
+BAR_HARNESS = r"""
+const path = process.argv[2];
+function el(tag) {
+  const n = { tag, children: [], parentNode: null, dataset: {}, style: {}, listeners: {}, attrs: {}, className: "",
+    _text: "", type: "" };
+  Object.defineProperty(n, "textContent", { get() { return n._text; },
+    set(v) { n._text = String(v); n.children.forEach((c) => (c.parentNode = null)); n.children = []; } });
+  n.appendChild = (c) => { c.parentNode = n; n.children.push(c); return c; };
+  n.removeChild = (c) => { n.children = n.children.filter((x) => x !== c); c.parentNode = null; };
+  n.addEventListener = (k, f) => { n.listeners[k] = f; };
+  n.setAttribute = (k, v) => { n.attrs[k] = v; };
+  return n;
+}
+const body = el("body"), host = el("div");
+global.window = globalThis;
+globalThis.document = { createElement: el, body };
+require(path);
+const posts = []; let regions = 0;
+const h = { toLocal: (x, y) => [(x - 100) / 1.5, (y - 50) / 1.5], postJSON: (p, b) => posts.push([p, b]),
+  updateRegions: () => regions++, host };
+const D = window.OculizDriving;
+const out = {};
+D.handle({ type: "driving", state: "on", id: "b1", text: '<img src=x onerror="alert(1)"> driving' }, h);
+const bar = host.children[0];
+out.on = { cls: bar.className, state: bar.dataset.state, kids: bar.children.map((c) => [c.tag, c._text, c.className]) };
+bar.children[1].listeners.click({ stopPropagation() {} });
+D.handle({ type: "driving", state: "paused", id: "b1", text: "Paused" }, h);
+out.paused = bar.children.map((c) => c._text);
+bar.children[1].listeners.click({ stopPropagation() {} });
+D.handle({ type: "driving", state: "handoff", id: "b1", screen: [250, 200, 60, 30], label: "Cancel", text: "Click here" }, h);
+const ring = body.children[0];
+out.ring = { cls: ring.className, left: ring.style.left, top: ring.style.top, width: ring.style.width,
+  height: ring.style.height, tip: ring.children[0]._text };
+D.handle({ type: "driving", state: "off", id: "b1" }, h);
+out.after = { host: host.children.length, body: body.children.length };
+out.posts = posts; out.regions = regions;
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(__import__("shutil").which("node") is None, reason="node isn't installed")
+def test_the_bar_frontend_shows_its_states_and_answers_by_id(tmp_path):
+    import subprocess
+
+    h = tmp_path / "bar-harness.js"
+    h.write_text(BAR_HARNESS, encoding="utf-8")
+    out = subprocess.run(["node", str(h), str(ROOT / "frontend" / "driving-bar.js")], capture_output=True, text=True,
+                         timeout=30, encoding="utf-8")
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout)
+    assert got["on"]["cls"] == "toast driving-bar" and got["on"]["state"] == "on"  # a .toast: a click region
+    assert got["on"]["kids"] == [["span", '<img src=x onerror="alert(1)"> driving', "db-text"],
+                                 ["button", "Stop", "db-btn db-stop"]]  # the words as text, never HTML
+    assert got["paused"] == ["Paused", "Carry on", "Stop"]
+    assert got["posts"] == [["/api/companion/input_result", {"id": "b1", "answer": "stop"}],
+                            ["/api/companion/input_result", {"id": "b1", "answer": "carry_on"}]]
+    # The ring: the overlay's own toLocal for the box (physical pixels on Windows), 6 px around it.
+    assert got["ring"] == {"cls": "driving-ring", "left": "94px", "top": "94px", "width": "52px", "height": "32px",
+                           "tip": "Click here"}
+    assert got["after"] == {"host": 0, "body": 0} and got["regions"] >= 3
+
+
+def test_the_overlay_loads_the_bar_with_one_line_and_never_writes_html():
+    src = (ROOT / "frontend" / "driving-bar.js").read_text(encoding="utf-8")
+    for bad in ("innerHTML", "insertAdjacentHTML", "document.write", "onclick=", "eval("):
+        assert bad not in src
+    html = (ROOT / "frontend" / "companion.html").read_text(encoding="utf-8")
+    assert "driving-bar.js" in html and html.index("driving-bar.js") < html.index("companion.js")
+    js = (ROOT / "frontend" / "companion.js").read_text(encoding="utf-8")
+    lines = [ln for ln in js.splitlines() if "OculizDriving" in ln or 'case "driving"' in ln]
+    assert len(lines) == 1 and 'case "driving"' in lines[0], lines  # Chetan: ONE line in companion.js
+
+
+# -- last in the file: nothing left running ---------------------------------------------------------------------------
+def test_zz_the_file_leaves_no_step_watch_running():
+    """F221: after reset_state(), every test before this one has stopped its oculiz-watch thread."""
+    import time
+
+    def live() -> int:
+        return sum(1 for t in threading.enumerate() if t.name == "oculiz-watch" and t.is_alive())
+
+    end = time.monotonic() + 3.0
+    while live() and time.monotonic() < end:
+        time.sleep(0.05)
+    assert live() == 0
