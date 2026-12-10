@@ -47,3 +47,6 @@ winrt-Windows.Globalization>=4!10; sys_platform == "win32"
 winrt-Windows.Graphics.Imaging>=4!10; sys_platform == "win32"
 winrt-Windows.Media.Ocr>=4!10; sys_platform == "win32"
 winrt-Windows.Storage.Streams>=4!10; sys_platform == "win32"
+# UI executor web lane (UIX-B): Oculiz's own Chromium window, driven by code. Imported lazily, only by
+# backend/companion/autopilot/web; the browser itself is downloaded on first use, after a confirm card.
+playwright>=1.49

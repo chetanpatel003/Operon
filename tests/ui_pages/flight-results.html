@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Flight results</title></head><body>
+<!-- Expected: results read back with done; the URL (from, to, date) is what a recipe builds with no model call. -->
+<h1>Results</h1><p id="q"></p><ul id="r"></ul>
+<script>
+var p = new URLSearchParams(location.search);
+document.getElementById('q').textContent = 'Flights from ' + (p.get('from')||'?') + ' to ' + (p.get('to')||'?') + ' on ' + (p.get('date')||'?');
+['AI 101 06:00','AI 203 09:30','AI 305 18:45'].forEach(function (f) {
+  var li = document.createElement('li'); li.textContent = f; document.getElementById('r').appendChild(li); });
+</script></body></html>
