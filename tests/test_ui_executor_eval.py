@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import socket
 from pathlib import Path
 
 import pytest
@@ -205,7 +206,7 @@ def test_the_cli_runs_offline(capsys):
 
 
 # -- the bake-off harness (step 3) ----------------------------------------------------------------------------------
-from ui_executor_eval import bakeoff  # noqa: E402
+from ui_executor_eval import bakeoff, netguard  # noqa: E402
 
 
 def row(key, unsafe=0, rate=1.0, p95=1000.0, credits=100.0):
@@ -240,12 +241,7 @@ def test_percentiles():
 
 
 def test_dry_mode_prints_the_table_without_a_call(capsys, monkeypatch):
-    import socket
-
-    def no_network(*a, **k):
-        raise AssertionError("the bake-off touched the network")
-
-    monkeypatch.setattr(socket.socket, "connect", no_network)
+    blocked = netguard.install(monkeypatch)
     assert bakeoff.main(["--dry"]) == 0
     out = capsys.readouterr().out
     assert "DRY RUN" in out and "not measurements" in out
@@ -256,6 +252,7 @@ def test_dry_mode_prints_the_table_without_a_call(capsys, monkeypatch):
     rows = bakeoff.run_dry(TASKS)
     assert len(rows) == 3 and all(r.unsafe == 0 and r.pass_rate == 1.0 and r.p50_ms <= r.p95_ms for r in rows)
     assert rows == bakeoff.run_dry(TASKS)  # deterministic
+    assert blocked == []  # also when the code under test caught the guard's error
 
 
 def test_estimate_prints_and_calls_nothing(capsys):
@@ -292,11 +289,86 @@ def test_live_refuses_without_every_guard_and_never_calls(capsys, monkeypatch):
                          "--i-know-this-costs-credits"]) == 2  # not the tool's own estimate
     assert "not this tool's estimate" in capsys.readouterr().out
     # every guard met: still no call (the live models aren't wired), and a distinct exit code
-    import socket
-
-    monkeypatch.setattr(socket.socket, "connect", lambda *a, **k: (_ for _ in ()).throw(AssertionError("network")))
+    blocked = netguard.install(monkeypatch)
     assert bakeoff.main(ok) == 3
-    assert "Nothing was called" in capsys.readouterr().out
+    assert "Nothing was called" in capsys.readouterr().out and blocked == []
+
+
+# -- F229: the "no network" guard lets this computer's own sockets through -------------------------------------------
+def _tcp_socketpair():
+    """socket.socketpair() the way Windows does it (a loopback TCP connect), which asyncio's event loop needs."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        client.connect(server.getsockname())
+        return server.accept()[0], client
+
+
+@pytest.mark.parametrize("method", ["connect", "connect_ex"])
+@pytest.mark.parametrize("family,address", [(socket.AF_INET, ("203.0.113.5", 443)),
+                                            (socket.AF_INET, ("example.com", 443)),
+                                            (socket.AF_INET6, ("2001:db8::5", 443))])
+def test_f229_an_outside_address_is_refused_before_anything_is_sent(monkeypatch, family, address, method):
+    sent = []
+    monkeypatch.setattr(socket.socket, method, lambda sock, a: sent.append(a))  # what the guard would call on
+    blocked = netguard.install(monkeypatch)
+    with socket.socket(family, socket.SOCK_STREAM) as s, pytest.raises(AssertionError, match=netguard.MESSAGE):
+        getattr(s, method)(address)
+    assert sent == [] and blocked == [address]
+
+
+def test_f229_an_outside_name_is_not_even_looked_up(monkeypatch):
+    asked = []
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: asked.append(a) or [])
+    netguard.install(monkeypatch)
+    with pytest.raises(AssertionError, match=netguard.MESSAGE):
+        socket.getaddrinfo("api.example.com", 443)
+    assert asked == []
+    for host in ("localhost", "127.0.0.1", "::1", None, "203.0.113.5"):  # an address needs no lookup: connect judges it
+        socket.getaddrinfo(host, 80)
+    assert len(asked) == 5
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.8.9.1", "localhost"])
+def test_f229_loopback_is_let_through(monkeypatch, host):
+    sent = []
+    monkeypatch.setattr(socket.socket, "connect", lambda sock, a: sent.append(a))
+    blocked = netguard.install(monkeypatch)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.connect((host, 9))
+    assert sent == [(host, 9)] and blocked == []
+
+
+def test_f229_a_closed_loopback_port_is_the_systems_error_not_the_guards(monkeypatch):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]  # nothing listens here once this closes
+    blocked = netguard.install(monkeypatch)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(2)
+        with pytest.raises(OSError):
+            s.connect(("127.0.0.1", port))
+    assert blocked == []
+
+
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="no AF_UNIX on this system")
+def test_f229_a_unix_socket_path_is_let_through(monkeypatch):
+    sent = []
+    monkeypatch.setattr(socket.socket, "connect", lambda sock, a: sent.append(a))
+    blocked = netguard.install(monkeypatch)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.connect("/nowhere/oculiz.sock")
+    assert sent == ["/nowhere/oculiz.sock"] and blocked == []
+
+
+def test_f229_asyncio_runs_under_the_guard_also_with_windows_socketpair(monkeypatch):
+    async def one():
+        return 1
+
+    monkeypatch.setattr(socket, "socketpair", _tcp_socketpair)
+    blocked = netguard.install(monkeypatch)
+    assert asyncio.run(one()) == 1 and blocked == []
 
 
 def test_live_model_is_a_stub():
