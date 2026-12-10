@@ -47,7 +47,7 @@ Windows findings from F215. The UI executor ships off.
 | F119 (finding 1) | The desktop lane's program starts must go through `platform/proc.py` | open_app could bypass the COM guard | step 5 |
 | F215 | The Rust shell sends only Space, Return and Tab | the desktop lane can't press Escape, arrows, Backspace, Page keys | moved to a follow-up (the shell's key set is a Rust change outside UIX-D) |
 | F216 | No scroll, select or expand in the platform layer (`perform`: press, set_value, focus) | scroll and select on a non-combobox say not_supported | moved to a follow-up (new platform-layer actions on both OSes; not_supported until then, tested) |
-| F217 | The `autopilot` profile has no tools (reserved, not in PROFILES) | the driver can't act in that profile's name until UIX-A adds its tools; tests use `guide` | recorded, not fixed |
+| F217 | The `autopilot` profile had no tools (reserved, not in PROFILES) | the driver couldn't act in that profile's name; tests use `guide` | fixed by UIX-A (#21): the profile has its tools |
 | F218 | act() has no key action | the driver refuses `key` (not_supported) rather than send a key around the gate; UIX-A's act.py rows for the driver kinds probably cover it, UIX-Z confirms after both merge | kept: the refusal still holds after the merge (test_what_the_desktop_lane_cannot_do_says_not_supported[key]) |
 | F219 | The app's webviews and capabilities are fixed to 127.0.0.1:7842 and the shell's pipe takes only the app's token | a backend on another port can't draw the bar or hear the shell's Esc, keys and clicks; live checks run in-process (mouse pause only, stop/carry on by control files); for UIX-Z and the app | accepted; moved to a follow-up (the shell and webviews on a free port) |
 

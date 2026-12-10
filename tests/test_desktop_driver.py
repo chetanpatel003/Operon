@@ -450,7 +450,7 @@ async def test_an_irreversible_control_asks_first_and_cancel_runs_nothing(instal
 
 async def test_a_profile_without_the_tool_is_refused_by_act(installed):
     w = installed(World(load("finder"), "win", 1.0))
-    d = DesktopDriver(Turn(), w.window, poll=False)  # the default: the autopilot profile, no tools yet (F217)
+    d = DesktopDriver(Turn(), w.window, profile="look", poll=False)  # look: no click tool (autopilot has tools now, F232)
     try:
         r = await d.act(Command(CommandKind.CLICK, ref=named(await d.observe(), "Next").ref))
         assert r.ok is False and r.reason == errors.NOT_SUPPORTED and not w.shell.sent
