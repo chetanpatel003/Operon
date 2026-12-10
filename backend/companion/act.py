@@ -621,6 +621,11 @@ async def run(turn, host, action: Action, tier: str) -> Result:
         res = await _files(turn, action, tier)
     elif action.kind in TERM_KINDS:
         res = await _terminal(turn, action, tier)
+    elif action.kind == "open_app" and _app_launch(action):
+        # F233 (UIX-Z): the desktop driver's open_app is the terminal's own app launch (terminal/tiers.launch ->
+        # run.expand), run by platform/apps.launch through platform/proc.py (F119). Only that one step: anything else
+        # an open_app carries is refused below, so the autopilot profile gets no terminal tool.
+        res = await _terminal(turn, action, tier)
     elif action.kind in AUTOPILOT_KINDS:  # a Driver's (autopilot/loop.py); never run by the shell or the overlay
         res = Result("refused", {"reason": "driver_only"})
         turn.tr.step(action.kind, {}, "refused:driver_only", tier=tier)
@@ -635,6 +640,14 @@ async def run(turn, host, action: Action, tier: str) -> Result:
     else:
         raise ValueError(action.kind)
     return res
+
+
+def _app_launch(action: Action) -> bool:
+    """An open_app carrying exactly an expanded app launch: a read-tier "launch" step by name, nothing else."""
+    step = action.args.get("_step")
+    return (step is not None and action.args.get("_rc") is not None and getattr(step, "op", "") == "launch"
+            and getattr(step, "verb", "") == "launch_app" and getattr(step, "tier", None) == 1
+            and not getattr(step, "change", True))
 
 
 def _file_counts(kind: str, out) -> dict:

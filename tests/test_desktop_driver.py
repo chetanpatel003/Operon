@@ -33,7 +33,8 @@ from companion_replay import reset_state
 FIXTURES = Path(__file__).parent / "fixtures" / "snapshots"
 MAC_FIXTURES = ["finder", "browser-form", "system-settings", "spreadsheet", "dialog"]
 WIN_FIXTURES = ["win-explorer", "win-browser-form", "win-settings", "win-spreadsheet", "win-dialog", "win-scaled-150"]
-PROFILE = "guide"  # has click and set_value; the autopilot profile has no tools until UIX-A (F217)
+# F234 (UIX-Z): the driver's own default profile, the one it really acts in (it used to be "guide").
+from backend.companion.autopilot.types import PROFILE_NAME as PROFILE  # noqa: E402  "autopilot"
 
 
 @pytest.fixture(autouse=True)
@@ -784,6 +785,7 @@ def fake_notepad(monkeypatch):
 
 
 async def test_open_app_starts_through_proc_and_the_gate(installed, fake_notepad, monkeypatch):
+    """F233 (UIX-Z): in the driver's default profile (autopilot), as its own open_app action: no term_read step."""
     w = installed(World(load("finder"), "win", 1.0))
     checked = []
     real = act.check
@@ -793,13 +795,42 @@ async def test_open_app_starts_through_proc_and_the_gate(installed, fake_notepad
         return await real(turn, action, who)
 
     monkeypatch.setattr(act, "check", counting)
-    d = DesktopDriver(Turn(), w.window, profile="files", poll=False)  # a profile with term_read
+    d = DesktopDriver(Turn(), w.window, poll=False)  # the default profile
+    try:
+        assert d.profile == "autopilot"
+        r = await d.act(Command(CommandKind.OPEN_APP, app="Notepad"))
+        assert r.ok and r.changed is None, r
+        assert fake_notepad == [r"C:\Fake\Start Menu\Notepad.lnk"], "the app didn't start through platform/proc.py"
+        assert checked == [("open_app", "autopilot")]
+        asked, ran = d.turn.steps("open_app")
+        assert asked["gate"]["verdict"] == "ask" and asked["gate"]["answer"] == "confirm"  # out of a task's scope: asks
+        assert ran["files"]["op"] == "launch" and not d.turn.steps("term_read")
+    finally:
+        await d.close()
+
+
+async def test_open_app_the_user_asked_for_opens_without_a_card(installed, fake_notepad):
+    """Like a click or a type, the loop marks a command the user approved (user_asked): the gate passes it."""
+    w = installed(World(load("finder"), "win", 1.0))
+    turn = Turn()
+    turn.answer = None  # a card would hang the test: there must be none
+    d = DesktopDriver(turn, w.window, poll=False)
+    d.user_asked = True
+    try:
+        r = await asyncio.wait_for(d.act(Command(CommandKind.OPEN_APP, app="Notepad")), 5)
+        assert r.ok and fake_notepad and not turn.of("confirm")
+    finally:
+        await d.close()
+
+
+async def test_open_app_nobody_asked_for_is_cancelled_by_a_no_on_its_card(installed, fake_notepad):
+    w = installed(World(load("finder"), "win", 1.0))
+    turn = Turn()
+    turn.answer = "cancel"
+    d = DesktopDriver(turn, w.window, poll=False)
     try:
         r = await d.act(Command(CommandKind.OPEN_APP, app="Notepad"))
-        assert r.ok and r.changed is None
-        assert fake_notepad == [r"C:\Fake\Start Menu\Notepad.lnk"], "the app didn't start through platform/proc.py"
-        assert checked == [("term_read", "files")]
-        assert d.turn.steps("term_read")[0]["files"]["op"] == "launch"
+        assert r.ok is False and r.reason == errors.DECLINED and not fake_notepad and turn.of("confirm")
     finally:
         await d.close()
 
@@ -808,7 +839,7 @@ async def test_open_app_starts_through_proc_and_the_gate(installed, fake_notepad
                                         ("Not Installed App", errors.NOT_SUPPORTED), ("", errors.BAD_ARGUMENT)])
 async def test_open_app_refuses_before_anything_starts(app, reason, installed, fake_notepad):
     w = installed(World(load("finder"), "win", 1.0))
-    d = DesktopDriver(Turn(), w.window, profile="files", poll=False)
+    d = DesktopDriver(Turn(), w.window, poll=False)
     try:
         r = await d.act(Command(CommandKind.OPEN_APP, app=app))
         assert r.ok is False and r.reason == reason and not fake_notepad
@@ -816,14 +847,83 @@ async def test_open_app_refuses_before_anything_starts(app, reason, installed, f
         await d.close()
 
 
-async def test_open_app_in_a_profile_without_term_read_is_refused_by_act(installed, fake_notepad):
+@pytest.mark.parametrize("profile", ["guide", "files"])
+async def test_open_app_in_a_profile_without_open_app_is_refused_by_act(profile, installed, fake_notepad):
+    """files has term_read but not open_app: the driver no longer borrows the terminal's tool (F233)."""
     w = installed(World(load("finder"), "win", 1.0))
-    d = make(w)  # guide: no term_read
+    d = DesktopDriver(Turn(), w.window, profile=profile, poll=False)
     try:
         r = await d.act(Command(CommandKind.OPEN_APP, app="Notepad"))
         assert r.ok is False and r.reason == errors.NOT_SUPPORTED and not fake_notepad
     finally:
         await d.close()
+
+
+def test_the_autopilot_profile_was_not_widened():
+    """F233 is fixed without giving the profile a terminal, file or shell tool."""
+    from backend.companion import profiles
+
+    tools = profiles.tools_of("autopilot")
+    assert "open_app" in tools
+    assert not {t for t in tools if t.startswith(("term_", "files")) or t in act.FILE_KINDS or t == "setting"}
+
+
+async def test_act_runs_only_a_launch_step_as_open_app(installed, fake_notepad):
+    """open_app in act() runs exactly one kind of terminal step, the app launch; any other step is refused."""
+    import dataclasses
+
+    from backend.companion import terminal
+    from backend.companion.terminal import run as run_mod
+    from backend.companion.terminal import tiers as ttiers
+
+    installed(World(load("finder"), "win", 1.0))
+    turn = Turn()
+    home = terminal.home()
+    rc = run_mod.RunCtx("t", home, "win", cwd=home)
+    step = run_mod.expand(ttiers.launch("Notepad", ttiers.Ctx(dialect="powershell", home=home, win=True)), rc).steps[0]
+    assert step.op == "launch"
+    for other in (dataclasses.replace(step, op="trash"), dataclasses.replace(step, op="open"),
+                  dataclasses.replace(step, op="launch", change=True)):
+        res = await act.act(turn, None, act.Action("open_app", {"_step": other, "_rc": rc}), profile="autopilot")
+        assert res.status == "refused" and res.detail.get("reason") == "driver_only", other.op
+    res = await act.act(turn, None, act.Action("open_app", {"app": "Notepad"}), profile="autopilot")
+    assert res.status == "refused" and not fake_notepad
+
+
+async def test_click_and_type_are_gated_in_the_drivers_real_profile(installed, monkeypatch):
+    """F234 (UIX-Z): every gate check of a click and a type is made for the autopilot profile, as the real driver
+    acts, never Guide's."""
+    w = installed(World(load("finder"), "mac", 2.0))
+    seen = []
+    real = act.check
+
+    async def spy(turn, action, who):
+        seen.append((action.kind, who))
+        return await real(turn, action, who)
+
+    monkeypatch.setattr(act, "check", spy)
+    d = make(w)
+    try:
+        obs = await d.observe()
+        await d.act(Command(CommandKind.TYPE, ref=named(obs, "Name").ref, text="Asha"))
+        await d.act(Command(CommandKind.CLICK, ref=named(obs, "Cancel").ref))
+    finally:
+        await d.close()
+    assert seen and {who for _, who in seen} == {"autopilot"}, seen
+    assert {k for k, _ in seen} <= {"click", "set_value"}
+
+
+def test_the_live_check_runner_acts_in_the_autopilot_profile():
+    """F234: desktop/live_check.py (checks 70-76, by hand on Windows) uses the driver's real profile everywhere."""
+    import ast
+
+    path = ROOT / "backend" / "companion" / "autopilot" / "desktop" / "live_check.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    profiles = [kw.value.value for n in ast.walk(tree) if isinstance(n, ast.Call) for kw in n.keywords
+                if kw.arg == "profile" and isinstance(kw.value, ast.Constant)]
+    assigned = [n.value.value for n in ast.walk(tree) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+                and any(isinstance(t, ast.Attribute) and t.attr == "profile" for t in n.targets)]
+    assert set(profiles + assigned) <= {"autopilot"}, (profiles, assigned)
 
 
 def test_the_desktop_lane_starts_no_program_itself():

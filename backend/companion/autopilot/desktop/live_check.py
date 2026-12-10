@@ -43,7 +43,7 @@ class CheckTurn:
         self.prep = None
         self.task = None
         self.controls = []
-        self.profile = "guide"
+        self.profile = "autopilot"  # F234: the driver's real profile
         self.run = run
         self.events: list[dict] = []
         self.turn_id = self.tr.rec.get("request_id", "live")
@@ -117,7 +117,8 @@ async def check_70(turn, run, out) -> None:
     before = _window("notepad.exe")
     out["notepad_already_open"] = bool(before)
     any_win = before or {"hwnd": 0}
-    d = DesktopDriver(turn, any_win, profile="files")  # open_app is a term_read step (F217: no profile has both)
+    d = DesktopDriver(turn, any_win)  # F233: open_app in the default autopilot profile
+    d.user_asked = True  # check 70 is the user's own request to open Notepad (as the loop sets it after Check)
     try:
         if not before:
             r = await d.act(Command(CommandKind.OPEN_APP, app="Notepad"))
@@ -128,7 +129,7 @@ async def check_70(turn, run, out) -> None:
     out["window_found"] = bool(w)
     if not w:
         return
-    d = DesktopDriver(turn, w, profile="guide")
+    d = DesktopDriver(turn, w)
     asyncio.create_task(_files(d, run))
     try:
         await d.show_bar()
@@ -160,7 +161,7 @@ async def check_71(turn, run, out) -> None:
     if not w:
         out["note"] = "Open Settings on System first."
         return
-    d = DesktopDriver(turn, w, profile="guide")
+    d = DesktopDriver(turn, w)
     asyncio.create_task(_files(d, run))
     try:
         await d.show_bar()
@@ -197,7 +198,7 @@ async def _hold(turn, run, out, what: str, seconds: float) -> None:
     if not w:
         out["note"] = "Open Notepad first."
         return
-    d = DesktopDriver(turn, w, profile="guide")
+    d = DesktopDriver(turn, w)
     asyncio.create_task(_files(d, run))
     seen = []
     try:
@@ -242,7 +243,7 @@ async def check_74(turn, run, out) -> None:
     if not w:
         out["note"] = "Open Notepad first."
         return
-    d = DesktopDriver(turn, w, profile="guide")
+    d = DesktopDriver(turn, w)
     asyncio.create_task(_files(d, run))
     try:
         await d.show_bar()

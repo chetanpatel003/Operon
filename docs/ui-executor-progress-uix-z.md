@@ -62,3 +62,24 @@ only `profile_data.fill` copies one through. So F226's check bites on recipe and
 commands an expectation would be a translator and prompt change (more tokens per Decide, and the model's word on what
 should happen), not done here. Checking the name before acting (in Check) would be stricter still; Check already
 refuses a ref that isn't on the screen (`no_such_control`), and the driver re-reads the ref at act time.
+
+### F233: open app in the autopilot profile
+
+The driver now sends its own `open_app` action (a tool the profile already has) carrying the terminal's expanded app
+launch. `act.run` runs an `open_app` only when it carries exactly that step (verb `launch_app`, op `launch`, read
+tier, no change: `act._app_launch`); any other step, or an `open_app` with no step, is still refused
+(`driver_only`). The program still starts only through `platform/apps.launch` → `platform/proc.py` (F119). The
+profile gained nothing: no `term_*`, file or settings tool (`test_the_autopilot_profile_was_not_widened`).
+
+One change in behaviour: `term_read` was read-only and never asked; `open_app` is reversible, so the gate now asks
+(row `out_of_scope`) unless the command is one the user asked for. The driver passes its `user_asked` flag, as it
+already does for clicks and typing (the loop sets it after Check, Z2). `desktop/live_check.py` check 70 sets it,
+since opening Notepad is the request there; its turn still answers every other card with Cancel.
+
+### F234: the desktop tests' profile
+
+`tests/test_desktop_driver.py` runs every click and type test in the driver's default profile (`autopilot`), and
+`test_click_and_type_are_gated_in_the_drivers_real_profile` records that each gate check is made for `autopilot`
+(it fails with the old `PROFILE = "guide"`). `desktop/live_check.py` uses the default profile everywhere
+(`test_the_live_check_runner_acts_in_the_autopilot_profile` reads its source). Nothing else changed in those
+tests: all 193 earlier cases pass in the real profile.
