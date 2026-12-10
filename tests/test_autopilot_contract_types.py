@@ -57,7 +57,8 @@ def test_the_setting_is_reserved_off_and_cannot_be_saved_yet():
 def test_the_profile_name_is_reserved_but_not_routable():
     assert t.PROFILE_NAME in profiles.RESERVED
     assert t.PROFILE_NAME not in profiles.PROFILES
-    assert profiles.tools_of(t.PROFILE_NAME) == frozenset()
+    # UIX-A step 3 (F217): the profile has its tools now (tests/ui_executor/test_uix_profile_tools.py); still not routable.
+    assert profiles.tools_of(t.PROFILE_NAME) == profiles.AUTOPILOT.tools
 
 
 def test_trace_field_names_are_reserved():

@@ -195,6 +195,10 @@ class NoScreenModel(NoModel):
 # 24 GiB VRAM (docs.ollama.com/context-length), too small for a turn.
 LOCAL_ONLY = ("ollama",)
 # What Oculiz AI's server routes on (worker aiChat, F46/F47): the turn's profile.
+# UIX-A: "autopilot_decide" is the UI executor's Decide call (autopilot/decide.py). The worker doesn't know the role
+# yet (UIX-E's list): until it does, the server treats it as plain text. The executor ships off. Not in TURN_KINDS
+# (that tuple is the profiles' turns, pinned by tests/test_worker_routing.py); stream() accepts it by name.
+AUTOPILOT_DECIDE = "autopilot_decide"
 TURN_KINDS = ("guide", "look", "query", "files")
 OLLAMA_QUERY_NUM_CTX = 8192
 SCREEN_NEEDS_A_REAL_AI = ("Screen questions need Oculiz AI or your own AI key. Ollama on this computer answers "
@@ -433,7 +437,7 @@ async def stream(tool: str, model: str, system: str, messages: list[dict], image
             yield chunk
         return
     client = get_client(tool)
-    if kind in TURN_KINDS and hasattr(client, "kind"):
+    if (kind in TURN_KINDS or kind == AUTOPILOT_DECIDE) and hasattr(client, "kind"):
         client.kind = kind
     # Never hang: give up if the model goes quiet (first words within
     # FIRST_TOKEN_TIMEOUT_S, or SCREEN_FIRST_TOKEN_TIMEOUT_S with a

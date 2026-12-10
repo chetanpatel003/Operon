@@ -1,0 +1,704 @@
+"""The loop: observe, decide, check, act, verify (UIX-A step 4; docs/ui-executor-design.md, "The loop").
+
+Only Decide calls a model (decide.py); everything else is code. One `Autopilot` does one task against one Driver:
+
+    observe   Driver.observe(). A screen that goes to the user (detect.py: sign-in, two-factor, CAPTCHA, payment, an
+              unexpected dialog) is handed over before anything is decided, tried or retried.
+    decide    a recipe's next step (no model), or one model call; the reply goes through translator.translate.
+    check     tiers.check (role, action, scope, source; a recipe's min_tier can only raise it). Tier 3 asks on a card
+              written by code; Tier 4 never runs. The gate's tool list is checked too (profiles.tools_of).
+    act       Driver.act under the step's time limit.
+    verify    `verify` (F120's check, verify.py). Nothing changed: one retry a different way, then the step goes to Guide.
+
+Limits (types.TaskLimits): 40 steps, 5 minutes (paused time doesn't count), 3 sites, 60 s a step. Stop (Esc, the bar's
+Stop, "stop": Driver.stop_requested or Autopilot.stop()) is final within the task. A pause (the user is in the window)
+acts on nothing and retries nothing until the Host says carry on. The step count carries across a resume.
+
+Nothing here touches the OS, a browser or a model: the seams are the Driver, the Decider and the Host, and the trace,
+"What Oculiz did" and the task record are given in. No live calls in the suite.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Callable, Optional, Protocol, Sequence
+
+from .. import profiles
+from .. import tasks as tasks_mod
+from . import detect, errors, scope as scope_mod, tiers
+from . import verify as verify_mod
+from .decide import DecideError, DecideReply, DecideRequest, Decider, history_line, redacted
+from .translator import translate
+from .types import (ActResult, Command, CommandKind, Control, DRIVER_KINDS, Lane, Observation, Source, TaskLimits,
+                    Tier, Verdict)
+
+log = logging.getLogger("oculiz.autopilot.loop")
+
+# A loop-level reason (not an errors.py code: the contract is UIX-0's, and UIX-Z may promote it): the model couldn't be
+# reached (none connected, busy, timed out), so Decide gave nothing. Goes in the trace's `reason` and TaskResult.reason.
+DECIDE_FAILED = "decide_failed"
+DECIDE_FAILED_LINE = "I couldn't reach the AI just now, so I stopped here."
+# F225: a loop-level reason too. The action ran, but Verify couldn't say it took, even after one more look.
+VERIFY_UNKNOWN = "verify_unknown"
+MAX_BAD_REPLIES = 3  # translator refusals or refused commands in a row before the task stops
+VERIFY_KINDS = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT, CommandKind.KEY,
+                          CommandKind.OPEN_URL, CommandKind.OPEN_APP, CommandKind.BACK})
+
+
+# -- verify --------------------------------------------------------------------------------------------------------
+DEFAULT_VERIFY: Callable = verify_mod.check  # F120's own check (autopilot/verify.py hands it the observations)
+
+
+def _unverified_line(cmd: Command, ctl: Optional[Control]) -> str:
+    """What happened, in words written by code (a control's name, never a typed value)."""
+    name = tiers._control_name(ctl)
+    what = {CommandKind.CLICK: f'clicked "{name}"' if name else "clicked a button",
+            CommandKind.TYPE: f'typed in "{name}"' if name else "typed in a field",
+            CommandKind.SELECT: f'chose an option in "{name}"' if name else "chose an option",
+            CommandKind.KEY: f"pressed {cmd.key}", CommandKind.OPEN_URL: "opened a page",
+            CommandKind.OPEN_APP: "opened an app", CommandKind.BACK: "went back"}.get(cmd.kind, "did that step")
+    return f"I {what}, but couldn't tell whether it worked, so I stopped. Check the screen before doing it again."
+
+
+# -- the seams ---------------------------------------------------------------------------------------------------
+class Host(Protocol):
+    """What the loop needs from the user's side (the overlay, the cards, speech). A fake in tests."""
+
+    async def confirm(self, card_text: str, *, source: str) -> bool:
+        """A Tier 3 card. True on Confirm; False on Cancel, Esc or 60 s without an answer."""
+
+    async def plan_card(self, lines: Sequence[str], fields: Sequence[str]) -> bool:
+        """The plan card: steps and every saved-profile field to be typed. True on Confirm."""
+
+    async def say(self, text: str) -> None: ...
+
+    async def ask(self, question: str, choices: Sequence[str]) -> Optional[str]:
+        """The user's answer, or None (no answer)."""
+
+    async def hand_to_user(self, code: str, line: str) -> str:
+        """Sign-in, two-factor, CAPTCHA, payment, an unexpected dialog, a private field: waits until the user has done
+        it. "done" or "stop"."""
+
+    async def hand_to_guide(self, control: Optional[Control], line: str) -> None:
+        """Guide rings the control: "I couldn't do this one…"."""
+
+    async def wait_carry_on(self) -> str:
+        """The user is in the window: waits. "carry_on", "stop" or "took_over"."""
+
+
+class TraceSink(Protocol):
+    def step(self, rec: dict) -> None: ...
+
+
+class TurnTraceSink:
+    """The real TraceSink: the turn's trace (companion/trace.py Trace.autopilot_step)."""
+
+    def __init__(self, tr) -> None:
+        self.tr = tr
+
+    def step(self, rec: dict) -> None:
+        self.tr.autopilot_step(rec)
+
+
+class DidSink(Protocol):
+    def add(self, line: str, *, verb: str, task_id: str) -> None: ...
+
+
+class Recipe(Protocol):
+    """UIX-C's recipes, as the loop sees them: a plan (for the plan card) and the next code-built step."""
+
+    def plan(self) -> Sequence["PlanItem"]: ...
+
+    def next(self, obs: Observation, history: Sequence[str]) -> Optional["RecipeStep"]: ...
+
+
+@dataclass(frozen=True)
+class RecipeStep:
+    command: Command
+    min_tier: Tier = Tier.READ  # a recipe can force a higher tier for a step, never a lower one
+
+
+@dataclass(frozen=True)
+class PlanItem:
+    text: str
+    tier: Tier = Tier.CHANGE
+
+
+def needs_plan_card(items: Sequence[PlanItem], limits: TaskLimits, fields: Sequence[str] = ()) -> bool:
+    """A plan card first for a task over limits.plan_card_over_steps steps, one with a Tier 3 step, or one that types
+    saved details (they're approved once, on the card)."""
+    return len(items) > limits.plan_card_over_steps or any(i.tier >= Tier.ASK for i in items) or bool(fields)
+
+
+# -- results -----------------------------------------------------------------------------------------------------
+DONE, STOPPED_STATE, CANCELLED, LIMIT, TO_GUIDE, TO_USER, FAILED, OFF = (
+    "done", "stopped", "cancelled", "limit", "handed_to_guide", "handed_to_user", "failed", "off")
+
+
+@dataclass(frozen=True)
+class TaskResult:
+    state: str
+    reason: str = ""  # an errors code ("" for done)
+    line: str = ""  # what the user is told, written by code
+    steps: int = 0
+
+
+@dataclass
+class _Attempt:
+    status: str  # done, unsure, failed, stop, paused, declined, user, refused, timeout, limit, fatal
+    reason: str = ""
+    control: Optional[Control] = None
+
+
+@dataclass
+class _Undo:
+    fingerprint: dict
+    old_value: str
+    label: str
+
+
+class Autopilot:
+    def __init__(self, *, goal: str, driver, decider: Decider, host: Host, limits: TaskLimits = TaskLimits(),
+                 scope: Optional[scope_mod.TaskScope] = None, clock: Callable[[], float] = time.monotonic,
+                 trace: Optional[TraceSink] = None, did: Optional[DidSink] = None,
+                 rec: Optional[tasks_mod.TaskRecord] = None, recipe: Optional[Recipe] = None,
+                 verify: Optional[Callable] = None, enabled: Optional[Callable[[], bool]] = None,
+                 profile_fields: Sequence[str] = ()):
+        self.goal, self.driver, self.decider, self.host = goal, driver, decider, host
+        self.limits, self.clock, self.trace, self.did, self.rec, self.recipe = limits, clock, trace, did, rec, recipe
+        self.verify = verify or DEFAULT_VERIFY
+        self.enabled = enabled or _setting_on
+        self.offered_fields = tuple(profile_fields)
+        self.scope = scope or scope_mod.build(goal)
+        self.n = 0  # steps so far (carried across a resume)
+        self.visited: set[str] = set()
+        self.history: list[str] = []
+        self.undo_stack: list[_Undo] = []
+        self._stop = False
+        self._ours: frozenset = frozenset()
+        self._carded = False
+        self._confirmed_now = False
+        self._bad = 0
+        self._paused_s = 0.0
+        self._t0 = 0.0
+        if rec is not None:
+            self._restore(rec)
+
+    # -- the user ----------------------------------------------------------------------------------------------
+    def stop(self) -> None:
+        """"stop", Esc or the bar's Stop, from outside the loop: final for this task."""
+        self._stop = True
+
+    def _stopped(self) -> bool:
+        if self._stop:
+            return True
+        try:
+            if self.driver.stop_requested():
+                self._stop = True
+        except Exception:
+            pass
+        return self._stop
+
+    # -- the task record (resumable like Files tasks) -----------------------------------------------------------
+    def _restore(self, rec: tasks_mod.TaskRecord) -> None:
+        for e in rec.entries:
+            if e.by != "autopilot":
+                continue
+            if e.kind == "step":
+                self.n = max(self.n, int(e.ref.get("n", 0) or 0))
+            elif e.kind == "note" and e.ref.get("site"):
+                self.visited.add(str(e.ref["site"]))
+            elif e.kind == "approval" and e.ref.get("site"):
+                self.scope = self.scope.with_site(str(e.ref["site"]))
+
+    def _note(self, kind: str, text: str, source: str = "model", **ref) -> None:
+        if self.rec is not None:
+            self.rec.add(tasks_mod.Entry(kind, text, source, "autopilot", ref=ref))
+
+    # -- the run -------------------------------------------------------------------------------------------------
+    async def run(self) -> TaskResult:
+        if not self.enabled():
+            return self._finish(OFF, errors.SETTING_OFF)  # nothing observed, decided or acted on
+        clear = getattr(self.driver, "clear_stop", None)
+        if callable(clear):
+            clear()  # a new task starts with Stop cleared; a stop inside this task stays final
+        self._t0 = self.clock()
+        try:
+            early = await self._plan_card_first()
+            if early:
+                return early
+            return await self._loop()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("autopilot loop failed")
+            return self._finish(FAILED, "")
+
+    async def _plan_card_first(self) -> Optional[TaskResult]:
+        items = list(self.recipe.plan()) if self.recipe is not None else []
+        fields = self.offered_fields
+        if not needs_plan_card(items, self.limits, fields):
+            return None
+        lines = [i.text for i in items] or [self.goal.strip()[:200]]
+        self._carded = True
+        if not await self.host.plan_card(lines, fields):
+            self._trace(None, "plan", Tier.ASK, False, reason=errors.DECLINED, outcome="plan_declined")
+            return self._finish(CANCELLED, errors.DECLINED)
+        if fields:
+            self.scope = self.scope.with_profile_fields(fields)
+        self._note("approval", "Plan card confirmed", source="user", fields=len(fields))
+        return None
+
+    def _limit_hit(self) -> str:
+        if self.n >= self.limits.max_steps:
+            return errors.STEP_LIMIT
+        if self.clock() - self._t0 - self._paused_s >= self.limits.max_seconds:
+            return errors.TIME_LIMIT
+        return ""
+
+    async def _loop(self) -> TaskResult:
+        while True:
+            if self._stopped():
+                return self._finish(STOPPED_STATE, errors.STOPPED)
+            if self.driver.pause_requested():
+                r = await self._paused()
+                if r:
+                    return r
+                continue
+            hit = self._limit_hit()
+            if hit:
+                self._trace(None, "limit", Tier.READ, False, reason=hit, outcome="limit")
+                return self._finish(LIMIT, hit)
+
+            before = self.clock()
+            obs = await self._call(self.driver.observe())
+            if obs is _TIMEOUT:
+                return self._finish(FAILED, errors.STEP_TIMEOUT)
+            if self._stopped():
+                return self._finish(STOPPED_STATE, errors.STOPPED)
+            r = await self._bookkeeping(obs)
+            if r:
+                return r
+            code = detect.classify(obs, ours=self._ours)
+            if code:
+                r = await self._to_user(code, None)
+                if r:
+                    return r
+                continue
+
+            cmd, min_tier, reply, refused = await self._next_command(obs)
+            if isinstance(cmd, TaskResult):
+                return cmd
+            if self._stopped():  # Stop while the model was thinking: nothing is acted on
+                return self._finish(STOPPED_STATE, errors.STOPPED)
+            self.n += 1
+            if refused:
+                self._bad += 1
+                self._trace(before, "unparsed", Tier.NEVER, reply is not None, reply=reply, reason=refused,
+                            outcome="refused")
+                self.history.append(history_line(self.n, "unparsed reply", f"refused ({refused})"))
+                if self._bad >= MAX_BAD_REPLIES:
+                    return self._finish(FAILED, refused)
+                continue
+            r = await self._run_command(cmd, min_tier, obs, reply, before)
+            if r:
+                return r
+
+    # -- one command -----------------------------------------------------------------------------------------------
+    async def _next_command(self, obs: Observation):
+        """(Command, min_tier, reply, refusal code). A recipe's step first (no model); else one model call."""
+        if self.recipe is not None:
+            step = self.recipe.next(obs, tuple(self.history))
+            if step is not None:
+                return step.command, step.min_tier, None, ""
+        if self._stopped():
+            return TaskResult(STOPPED_STATE, errors.STOPPED, errors.line(errors.STOPPED), self.n), None, None, ""
+        try:
+            reply = await asyncio.wait_for(
+                self.decider.decide(DecideRequest(self.goal, obs, tuple(self.history[-8:]), self.offered_fields)),
+                timeout=self.limits.step_seconds)
+        except (asyncio.TimeoutError, DecideError) as e:
+            log.warning("autopilot decide failed: %s", type(e).__name__)  # never the message: it may hold prompt text
+            self.n += 1
+            self._trace(None, "decide", Tier.READ, True, reason=DECIDE_FAILED, outcome="decide_failed")
+            await self.host.say(DECIDE_FAILED_LINE)
+            return self._finish(FAILED, DECIDE_FAILED, DECIDE_FAILED_LINE), None, None, ""
+        parsed = translate(reply.text)
+        if not parsed.ok:
+            return None, Tier.READ, reply, parsed.reason
+        return parsed.command, Tier.READ, reply, ""
+
+    async def _run_command(self, cmd: Command, min_tier: Tier, obs: Observation, reply: Optional[DecideReply],
+                           t_start: float) -> Optional[TaskResult]:
+        kind = cmd.kind
+        # The loop's own commands: no driver, no tier beyond reading.
+        if kind == CommandKind.SAY:
+            await self.host.say(cmd.text)
+            self._trace(t_start, cmd, Tier.READ, reply is not None, reply=reply, outcome="said")
+            self.history.append(history_line(self.n, redacted(cmd), "said"))
+            return None
+        if kind == CommandKind.ASK:
+            return await self._ask(cmd, reply, t_start)
+        if kind == CommandKind.DONE:
+            self._trace(t_start, cmd, Tier.READ, reply is not None, reply=reply, outcome="done")
+            return self._finish(DONE, "", f"Done: {self.n} step{'s' if self.n != 1 else ''}.")
+        self._bad = 0
+        self._confirmed_now = False
+
+        # Plan card for a task that runs on past the limit with no plan: one go-ahead.
+        if not self._carded and self.n > self.limits.plan_card_over_steps:
+            self._carded = True
+            if not await self.host.plan_card(self.history[-8:] or [self.goal.strip()[:200]], ()):
+                self._trace(t_start, "plan", Tier.ASK, False, reason=errors.DECLINED, outcome="plan_declined")
+                return self._finish(CANCELLED, errors.DECLINED)
+
+        a = await self._attempt(cmd, min_tier, obs, t_start, reply, tag="")
+        if a.status == "failed" and kind in DRIVER_KINDS:
+            a = await self._second_way(cmd, min_tier, obs, t_start, a)
+        return await self._after(a, cmd, obs)
+
+    async def _after(self, a: _Attempt, cmd: Command, obs: Observation) -> Optional[TaskResult]:
+        s = a.status
+        if s in ("done", "refused"):
+            return None
+        if s == "unverified":
+            line = _unverified_line(cmd, a.control)
+            await self.host.say(line)
+            return self._finish(FAILED, VERIFY_UNKNOWN, line)
+        if s == "stop":
+            return self._finish(STOPPED_STATE, errors.STOPPED)
+        if s == "paused":
+            self.n -= 1  # the step didn't happen: no retry, no escalation
+            r = await self._paused()
+            return r
+        if s == "declined":
+            return self._finish(CANCELLED, errors.DECLINED)
+        if s == "limit":
+            return self._finish(LIMIT, a.reason)
+        if s == "timeout":
+            return self._finish(FAILED, errors.STEP_TIMEOUT)
+        if s == "fatal":
+            return self._finish(FAILED, a.reason)
+        if s == "user":
+            return await self._to_user(a.reason, a.control)
+        # failed twice: Guide takes the step
+        self._trace(None, cmd, Tier.READ, False, reason=errors.HANDED_TO_GUIDE, outcome="handed_to_guide")
+        await self.host.hand_to_guide(a.control, errors.line(errors.HANDED_TO_GUIDE))
+        return self._finish(TO_GUIDE, errors.HANDED_TO_GUIDE)
+
+    # -- check, act, verify ------------------------------------------------------------------------------------------
+    async def _attempt(self, cmd: Command, min_tier: Tier, obs: Observation, t_start: float,
+                       reply: Optional[DecideReply], tag: str, confirmed: bool = False,
+                       check_result: bool = True, target=None) -> _Attempt:
+        ctl = obs.control(cmd.ref) if cmd.ref is not None else None
+        verdict = tiers.check(cmd, obs, self.scope, min_tier=min_tier, visited=frozenset(self.visited))
+        tier = verdict.tier
+        called = reply is not None
+
+        if tier == Tier.NEVER:
+            self._trace(t_start, cmd, tier, called, reply=reply, reason=verdict.reason_code, outcome="refused")
+            self.history.append(history_line(self.n, redacted(cmd), f"refused ({verdict.reason_code})"))
+            if verdict.reason_code in errors.TO_USER:
+                return _Attempt("user", verdict.reason_code, ctl)
+            if verdict.reason_code == errors.DOMAIN_LIMIT:
+                return _Attempt("limit", errors.DOMAIN_LIMIT)
+            self._bad += 1
+            if self._bad >= MAX_BAD_REPLIES:
+                return _Attempt("fatal", verdict.reason_code, ctl)
+            return _Attempt("refused", verdict.reason_code, ctl)
+
+        if tier == Tier.ASK and not confirmed:
+            ok = await self.host.confirm(verdict.card_text, source=verdict.source.value)
+            if self._stopped():
+                return _Attempt("stop")
+            if not ok:
+                self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.DECLINED, outcome="declined")
+                return _Attempt("declined", errors.DECLINED, ctl)
+            self._approve(cmd, verdict)
+            self._confirmed_now = True
+
+        if cmd.kind.value not in profiles.tools_of(profiles.AUTOPILOT.name):
+            # the gate's first row (not_in_profile), as defence in depth: a kind outside the profile's tools never
+            # reaches a driver. Tiers, scope and cards are Check's (tiers.py), above.
+            self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.NOT_SUPPORTED, outcome="refused")
+            return _Attempt("refused", errors.NOT_SUPPORTED, ctl)
+
+        if self._stopped():
+            return _Attempt("stop")
+        if self.driver.pause_requested():
+            return _Attempt("paused", errors.PAUSED)
+        old_value = ctl.value if (ctl is not None and cmd.kind in (CommandKind.TYPE, CommandKind.SELECT)
+                                  and not ctl.secure) else None
+        t_act = self.clock()
+        res = await self._call(self.driver.act(cmd))
+        if res is _TIMEOUT:
+            self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.STEP_TIMEOUT, outcome="timeout")
+            return _Attempt("timeout", errors.STEP_TIMEOUT, ctl)
+        ms = round((self.clock() - t_act) * 1000) if res.ms == 0 else res.ms
+
+        if not res.ok:
+            code = res.reason
+            if code == errors.STOPPED:
+                self._stop = True
+                self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.STOPPED, outcome="stopped", ms=ms)
+                return _Attempt("stop", errors.STOPPED)
+            if code == errors.PAUSED:
+                self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.PAUSED, outcome="paused", ms=ms)
+                return _Attempt("paused", errors.PAUSED)
+            if code in errors.TO_USER:
+                self._trace(t_start, cmd, tier, called, reply=reply, reason=code, outcome="handed_to_user", ms=ms)
+                return _Attempt("user", code, ctl)
+            self._trace(t_start, cmd, tier, called, reply=reply, reason=code or errors.NOTHING_CHANGED,
+                        outcome="failed", ms=ms)
+            self.history.append(history_line(self.n, redacted(cmd), f"failed ({code or 'unknown'})"))
+            return _Attempt("failed", code, ctl)
+
+        outcome = "done"
+        if cmd.kind in VERIFY_KINDS:
+            # A focusing click (check_result False) may change nothing; anything else it can't explain still stops.
+            fine = ("done",) if check_result else ("done", "failed")
+            after = await self._call(self.driver.observe())
+            if after is _TIMEOUT:
+                return _Attempt("timeout", errors.STEP_TIMEOUT, ctl)
+            # `target`: the control a key press is meant to press (it names none), so the check can still tell.
+            outcome = await self._verified(cmd, obs, after, res, ctl or target)
+            if outcome == "unsure":  # F225: one more look, never another action
+                after = await self._call(self.driver.observe())
+                if after is _TIMEOUT:
+                    return _Attempt("timeout", errors.STEP_TIMEOUT, ctl)
+                outcome = await self._verified(cmd, obs, after, res, ctl or target)
+                if outcome not in fine:
+                    outcome = "unsure"
+            if outcome == "unsure":
+                self._trace(t_start, cmd, tier, called, reply=reply, reason=VERIFY_UNKNOWN, outcome="unverified", ms=ms)
+                self.history.append(history_line(self.n, redacted(cmd), "couldn't tell whether it worked"))
+                self._record_done(cmd, ctl, obs, old_value)  # it was sent: listed, and a typed field can be undone
+                return _Attempt("unverified", VERIFY_UNKNOWN, ctl or target)
+            if not check_result:
+                outcome = "done"
+            self._ours = detect.dialog_keys(after) if outcome != "failed" else self._ours
+            lands = tiers.check_where(after, self.scope, frozenset(self.visited)) if cmd.kind != CommandKind.OPEN_URL \
+                else None
+            if lands is not None and lands.tier == Tier.NEVER:
+                self._trace(t_start, cmd, tier, called, reply=reply, reason=lands.reason_code, outcome="limit",
+                            ms=ms)
+                return _Attempt("limit", lands.reason_code)
+        if outcome == "failed":
+            self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.NOTHING_CHANGED,
+                        outcome=f"failed{tag}", ms=ms)
+            self.history.append(history_line(self.n, redacted(cmd), "nothing changed"))
+            return _Attempt("failed", errors.NOTHING_CHANGED, ctl)
+        self._trace(t_start, cmd, tier, called, reply=reply, outcome=f"{outcome}{tag}", ms=ms)
+        self.history.append(history_line(self.n, redacted(cmd), outcome))
+        self._record_done(cmd, ctl, obs, old_value)
+        return _Attempt(outcome, "", ctl)
+
+    async def _verified(self, cmd: Command, before: Observation, after: Observation, res: ActResult, target) -> str:
+        """"done", "failed" or "unsure". An error, or any other answer, is "unsure": never done."""
+        try:
+            outcome = self.verify(cmd, before, after, res, target=target, look_again=self.driver.observe)
+            if inspect.isawaitable(outcome):
+                outcome = await outcome
+        except Exception as e:  # noqa: BLE001
+            log.warning("autopilot verify failed: %s", type(e).__name__)
+            return "unsure"
+        return outcome if outcome in ("done", "failed", "unsure") else "unsure"
+
+    def _approve(self, cmd: Command, verdict: Verdict) -> None:
+        """The user's yes on a card grows the scope, for what the card asked about and nothing more."""
+        if verdict.reason_code == errors.NEW_DOMAIN and cmd.url:
+            self.scope = self.scope.with_site(cmd.url)
+            self._note("approval", "A new site was confirmed", source="user", site=scope_mod.site_of(cmd.url))
+        elif verdict.reason_code == errors.FROM_PAGE and cmd.kind in (CommandKind.TYPE, CommandKind.SELECT):
+            self.scope = self.scope.with_value(cmd.text)
+
+    async def _second_way(self, cmd: Command, min_tier: Tier, obs: Observation, t_start: float,
+                          first: _Attempt) -> _Attempt:
+        """One retry, a different way: a fresh look and find() by fingerprint, then the keyboard (a click), or a
+        click on the field first (typing). Only a step that failed (nothing changed) is retried."""
+        if first.reason in errors.TO_USER:
+            return first
+        fresh = await self._call(self.driver.observe())
+        if fresh is _TIMEOUT:
+            return _Attempt("timeout", errors.STEP_TIMEOUT)
+        ctl = obs.control(cmd.ref) if cmd.ref is not None else None
+        found = None
+        if ctl is not None and ctl.fingerprint:
+            found = await self._call(self.driver.find(ctl.fingerprint))
+            if found is _TIMEOUT:
+                return _Attempt("timeout", errors.STEP_TIMEOUT)
+        steps: list[Command] = []
+        if cmd.kind == CommandKind.CLICK:
+            if found is not None and found.ref != cmd.ref:
+                steps = [Command(CommandKind.CLICK, ref=found.ref)]
+            else:
+                steps = [Command(CommandKind.KEY, key="Enter")]
+        elif cmd.kind in (CommandKind.TYPE, CommandKind.SELECT):
+            ref = found.ref if found is not None else cmd.ref
+            steps = [Command(CommandKind.CLICK, ref=ref),
+                     Command(cmd.kind, ref=ref, text=cmd.text)]
+        else:
+            steps = [cmd]
+        a = first
+        for i, c in enumerate(steps):
+            o = fresh if i == 0 else await self._call(self.driver.observe())
+            if o is _TIMEOUT:
+                return _Attempt("timeout", errors.STEP_TIMEOUT)
+            a = await self._attempt(c, min_tier if c is cmd else Tier.READ, o, t_start, None, tag=" (2nd way)",
+                                    target=ctl, confirmed=self._confirmed_now,
+                                    check_result=i == len(steps) - 1)  # a focusing click isn't checked
+            if a.status in ("stop", "paused", "declined", "user", "limit", "timeout", "fatal", "unverified"):
+                return a
+            if a.status == "failed" or a.status == "refused":
+                return _Attempt("failed", a.reason or errors.NOTHING_CHANGED, a.control or first.control)
+        return a
+
+    # -- hand-offs, ask, pause -------------------------------------------------------------------------------------
+    async def _to_user(self, code: str, ctl: Optional[Control]) -> Optional[TaskResult]:
+        """Straight to the user; never tried, never retried. After their "done" the loop looks again."""
+        self._trace(None, "handoff", Tier.NEVER, False, reason=code, outcome="handed_to_user")
+        self._note("note", f"Handed to you: {code}", source="model", reason=code)
+        ans = await self.host.hand_to_user(code, errors.line(code))
+        if ans == "stop" or self._stopped():
+            self._stop = True
+            return self._finish(STOPPED_STATE, errors.STOPPED)
+        self.n += 1  # a hand-over counts as a step, so a screen that never clears still ends the task
+        return None
+
+    async def _ask(self, cmd: Command, reply: Optional[DecideReply], t_start: float) -> Optional[TaskResult]:
+        answer = await self.host.ask(cmd.text, cmd.choices)
+        if self._stopped():
+            return self._finish(STOPPED_STATE, errors.STOPPED)
+        self._trace(t_start, cmd, Tier.READ, reply is not None, reply=reply, outcome="asked")
+        if answer is None:
+            self.history.append(history_line(self.n, redacted(cmd), "no answer"))
+            return self._finish(CANCELLED, errors.DECLINED)
+        # The user's own answer is a value they may have typed: it is confirmed.
+        self.scope = self.scope.with_value(answer)
+        self.history.append(history_line(self.n, redacted(cmd), "answered (the user's words are now usable)"))
+        return None
+
+    async def _paused(self) -> Optional[TaskResult]:
+        t = self.clock()
+        self._trace(None, "pause", Tier.READ, False, reason=errors.PAUSED, outcome="paused")
+        ans = await self.host.wait_carry_on()
+        self._paused_s += self.clock() - t
+        if ans == "stop" or self._stopped():
+            self._stop = True
+            return self._finish(STOPPED_STATE, errors.STOPPED)
+        if ans == "took_over":
+            return self._finish(CANCELLED, errors.USER_TOOK_OVER)
+        return None
+
+    async def _bookkeeping(self, obs: Observation) -> Optional[TaskResult]:
+        """Sites: the page the task starts on is the user's; a page the task lands on outside the scope asks."""
+        if obs.lane != Lane.WEB or not obs.where:
+            return None
+        site = scope_mod.site_of(obs.where)
+        if not self.visited:
+            self.scope = self.scope.with_start_page(obs.where)
+        v = tiers.check_where(obs, self.scope, frozenset(self.visited))
+        if v is not None:
+            if v.tier == Tier.NEVER:
+                self._trace(None, "site", Tier.NEVER, False, reason=v.reason_code, outcome="limit")
+                return self._finish(LIMIT, v.reason_code)
+            if not await self.host.confirm(v.card_text, source="user"):
+                self._trace(None, "site", Tier.ASK, False, reason=errors.DECLINED, outcome="declined")
+                return self._finish(CANCELLED, errors.DECLINED)
+            self.scope = self.scope.with_site(obs.where)
+        if site and site not in self.visited:
+            self.visited.add(site)
+            self._note("note", "Visited a site", source="model", site=site)
+        return None
+
+    # -- helpers -------------------------------------------------------------------------------------------------
+    async def _call(self, awaitable):
+        """One driver call under the step's time limit."""
+        try:
+            return await asyncio.wait_for(awaitable, timeout=self.limits.step_seconds)
+        except asyncio.TimeoutError:
+            return _TIMEOUT
+
+    def _record_done(self, cmd: Command, ctl: Optional[Control], obs: Observation, old_value: Optional[str]) -> None:
+        """"What Oculiz did": one line by code (control name and site, never a typed value), undo where there is one."""
+        host = scope_mod.site_of(obs.where) or obs.where
+        name = tiers._control_name(ctl)
+        line = {
+            CommandKind.CLICK: f'Clicked "{name}"' if name else "Clicked a button",
+            CommandKind.TYPE: f'Typed in "{name}"' if name else "Typed in a field",
+            CommandKind.SELECT: f'Chose an option in "{name}"' if name else "Chose an option",
+            CommandKind.KEY: f"Pressed {cmd.key}",
+            CommandKind.OPEN_URL: f"Opened {scope_mod.site_of(cmd.url)}",
+            CommandKind.OPEN_APP: f"Opened {cmd.app[:40]}",
+            CommandKind.BACK: "Went back a page",
+        }.get(cmd.kind)
+        if line is None or cmd.kind in (CommandKind.SCROLL, CommandKind.WAIT_FOR):
+            return
+        if host and cmd.kind in (CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT):
+            line += f" on {host}"
+        if cmd.kind == CommandKind.TYPE and ctl is not None and not ctl.secure and ctl.fingerprint:
+            self.undo_stack.append(_Undo(dict(ctl.fingerprint), old_value or "", name))
+        if self.did is not None:
+            try:
+                self.did.add(line, verb=cmd.kind.value, task_id=getattr(self.rec, "id", "") or "")
+            except Exception:
+                log.exception("what-oculiz-did entry failed")
+        self._note("step", line, source="model", n=self.n)
+
+    async def undo_last(self) -> bool:
+        """Clear the newest field this task typed (back to the value it had). In memory only; never a secure field."""
+        if not self.undo_stack:
+            return False
+        u = self.undo_stack.pop()
+        c = await self.driver.find(u.fingerprint)
+        if c is None or c.secure:
+            return False
+        res = await self.driver.act(Command(CommandKind.TYPE, ref=c.ref, text=u.old_value))
+        return bool(res.ok)
+
+    async def undo_all(self) -> int:
+        n = 0
+        while self.undo_stack:
+            if await self.undo_last():
+                n += 1
+        return n
+
+    def _finish(self, state: str, reason: str, line: str = "") -> TaskResult:
+        line = line or (errors.line(reason) if reason else "")
+        if self.rec is not None and state != OFF:
+            try:
+                self.rec.end("done" if state == DONE else "cancelled", reason or state)
+            except Exception:
+                log.exception("task end failed")
+        return TaskResult(state, reason, line, self.n)
+
+    def _trace(self, t_start: Optional[float], cmd, tier: Tier, called: bool, *, reply: Optional[DecideReply] = None,
+               reason: str = "", outcome: str = "", ms: Optional[int] = None) -> None:
+        """One `autopilot` trace step: the redacted command, tier, model_called, tokens, cost, ms and `reason`
+        (the code of a refused, stopped or handed-over step). Never typed text, page text or profile values."""
+        if self.trace is None:
+            return
+        command = cmd if isinstance(cmd, str) else redacted(cmd)
+        if ms is None:
+            ms = round((self.clock() - t_start) * 1000) if t_start is not None else 0
+        rec = {"n": self.n, "command": command, "tier": tier.name.lower(), "model_called": bool(called),
+               "tokens": (reply.tokens if reply is not None else None),
+               "cost": (reply.cost if reply is not None else None), "ms": ms, "reason": reason, "outcome": outcome}
+        try:
+            self.trace.step(rec)
+        except Exception:
+            log.exception("trace failed")
+
+
+_TIMEOUT = object()
+
+
+def _setting_on() -> bool:
+    from ... import settings
+
+    fn = getattr(settings, "autopilot_enabled", None)
+    return bool(fn and fn())

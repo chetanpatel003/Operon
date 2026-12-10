@@ -1,0 +1,244 @@
+"""The translator: the model's one-line reply -> one Command, or a refusal with a reason code (UIX-A step 1).
+
+The reply is data. It is split into words by this file's own tokenizer and matched against the command language in
+docs/ui-executor-design.md; it is never run, evaluated or passed to a shell. Anything that isn't exactly one command of
+that language is refused with one of errors' codes (unknown_command, missing_argument, bad_argument, code_refused) and
+logged. Typed text and URLs inside quotes are values for the driver: they are checked for size and shape here, and
+for where they came from in scope.py.
+
+Nothing in this module starts a program (tests/terminal_guard.py still passes).
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass
+from typing import Optional
+from urllib.parse import urlsplit
+
+from . import errors
+from .types import DIRECTIONS, KEYS, REQUIRES, Command, CommandKind
+
+log = logging.getLogger("oculiz.autopilot.translator")
+
+MAX_REPLY = 4000
+MAX_TEXT = 500  # type / select / wait_for
+MAX_WORDS = 400  # say / ask / done
+MAX_URL = 2000
+MAX_REF = 1_000_000
+MAX_CHOICES = 6
+
+# Verbs of the language, and the kind each means. "open" takes a second word (url or app).
+_VERBS = {
+    "click": CommandKind.CLICK, "type": CommandKind.TYPE, "select": CommandKind.SELECT, "key": CommandKind.KEY,
+    "scroll": CommandKind.SCROLL, "wait_for": CommandKind.WAIT_FOR, "back": CommandKind.BACK,
+    "say": CommandKind.SAY, "ask": CommandKind.ASK, "done": CommandKind.DONE,
+    "open_url": CommandKind.OPEN_URL, "open_app": CommandKind.OPEN_APP,
+}
+_KEYS_BY_LOWER = {k.lower(): k for k in KEYS}
+
+# Shell or code shapes outside quotes. A reply with one is code, not a step.
+_CODE_OUTSIDE = re.compile(r"[;|&`<>{}$\\]|\$\(|&&|\|\||\bimport\b|\bdef\b|\bexec\b|\beval\b|\bos\.|\bsubprocess\b")
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+@dataclass(frozen=True)
+class Parsed:
+    """A translation: a Command, or a refusal (`reason` an errors code, `detail` for the log only)."""
+    command: Optional[Command] = None
+    reason: str = ""
+    detail: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.command is not None
+
+
+class _Bad(Exception):
+    def __init__(self, reason: str, detail: str = ""):
+        super().__init__(reason)
+        self.reason = reason
+        self.detail = detail
+
+
+def _tokens(s: str) -> list[tuple[str, str]]:
+    """Words of one line as (kind, value): kind "str" for a "quoted string" (\\" and \\\\ escapes), "word" for a bare
+    word, "[" and "]" and "," for a choice list. Nothing outside quotes may look like code."""
+    out: list[tuple[str, str]] = []
+    i, n = 0, len(s)
+    while i < n:
+        ch = s[i]
+        if ch.isspace():
+            i += 1
+        elif ch == '"':
+            i += 1
+            buf: list[str] = []
+            while True:
+                if i >= n:
+                    raise _Bad(errors.BAD_ARGUMENT, "unterminated string")
+                c = s[i]
+                if c == "\\" and i + 1 < n and s[i + 1] in '"\\':
+                    buf.append(s[i + 1])
+                    i += 2
+                elif c == '"':
+                    i += 1
+                    break
+                else:
+                    buf.append(c)
+                    i += 1
+            out.append(("str", "".join(buf)))
+        elif ch in "[],":
+            out.append((ch, ch))
+            i += 1
+        else:
+            j = i
+            while j < n and not s[j].isspace() and s[j] not in '"[],':
+                j += 1
+            word = s[i:j]
+            if _CODE_OUTSIDE.search(word):
+                raise _Bad(errors.CODE_REFUSED, "code outside quotes")
+            out.append(("word", word))
+            i = j
+    return out
+
+
+def _text(tok: tuple[str, str], limit: int, what: str) -> str:
+    if tok[0] != "str":
+        raise _Bad(errors.BAD_ARGUMENT, f"{what} must be in quotes")
+    v = tok[1]
+    if len(v) > limit or _CONTROL.search(v) or "\n" in v or "\r" in v:
+        raise _Bad(errors.BAD_ARGUMENT, f"{what} too long or has control characters")
+    return v
+
+
+def _ref(tok: tuple[str, str]) -> int:
+    m = re.fullmatch(r"@(\d{1,7})", tok[1]) if tok[0] == "word" else None
+    if not m or int(m.group(1)) > MAX_REF:
+        raise _Bad(errors.BAD_ARGUMENT, "ref must look like @12")
+    return int(m.group(1))
+
+
+def safe_url(url: str) -> bool:
+    """http(s) with a host and no login in it; javascript:, file:, data: and the like are never a page to open."""
+    if not url or len(url) > MAX_URL or _CONTROL.search(url) or any(c.isspace() for c in url):
+        return False
+    try:
+        u = urlsplit(url)
+        host = u.hostname
+        return u.scheme in ("http", "https") and bool(host) and u.username is None and u.password is None
+    except ValueError:
+        return False
+
+
+def _parse(reply: str) -> Command:
+    if not isinstance(reply, str) or not reply.strip():
+        raise _Bad(errors.MISSING_ARGUMENT, "empty reply")
+    if len(reply) > MAX_REPLY:
+        raise _Bad(errors.BAD_ARGUMENT, "reply too long")
+    s = reply.strip()
+    if "```" in s:
+        raise _Bad(errors.CODE_REFUSED, "code fence")
+    if "\n" in s or "\r" in s:
+        raise _Bad(errors.BAD_ARGUMENT, "more than one line")
+    toks = _tokens(s)
+    if not toks:
+        raise _Bad(errors.MISSING_ARGUMENT, "empty reply")
+    head = toks[0]
+    if head[0] != "word":
+        raise _Bad(errors.UNKNOWN_COMMAND, "no verb")
+    verb = head[1].lower()
+    rest = toks[1:]
+    if verb == "open":
+        if not rest or rest[0][0] != "word" or rest[0][1].lower() not in ("url", "app"):
+            raise _Bad(errors.UNKNOWN_COMMAND if rest else errors.MISSING_ARGUMENT, "open what")
+        verb = "open_" + rest[0][1].lower()
+        rest = rest[1:]
+    kind = _VERBS.get(verb)
+    if kind is None:
+        raise _Bad(errors.UNKNOWN_COMMAND, f"verb {verb[:20]!r}")
+
+    def need(count: int) -> None:
+        if len(rest) < count:
+            raise _Bad(errors.MISSING_ARGUMENT, f"{kind.value} needs {count} more")
+
+    def exactly(count: int) -> None:
+        need(count)
+        if len(rest) > count:
+            raise _Bad(errors.BAD_ARGUMENT, "extra words after the command")
+
+    if kind is CommandKind.CLICK:
+        exactly(1)
+        cmd = Command(kind, ref=_ref(rest[0]))
+    elif kind in (CommandKind.TYPE, CommandKind.SELECT):
+        exactly(2)
+        cmd = Command(kind, ref=_ref(rest[0]), text=_text(rest[1], MAX_TEXT, "text"))
+    elif kind is CommandKind.KEY:
+        exactly(1)
+        k = _text(rest[0], 20, "key") if rest[0][0] == "str" else rest[0][1]
+        if k.lower() not in _KEYS_BY_LOWER:
+            raise _Bad(errors.BAD_ARGUMENT, "key not allowed")
+        cmd = Command(kind, key=_KEYS_BY_LOWER[k.lower()])
+    elif kind is CommandKind.SCROLL:
+        exactly(1)
+        d = rest[0][1].lower()
+        if rest[0][0] == "str" or d not in DIRECTIONS:
+            raise _Bad(errors.BAD_ARGUMENT, "direction")
+        cmd = Command(kind, direction=d)
+    elif kind is CommandKind.OPEN_URL:
+        exactly(1)
+        u = _text(rest[0], MAX_URL, "url")
+        if not safe_url(u):
+            raise _Bad(errors.BAD_ARGUMENT, "url not allowed")
+        cmd = Command(kind, url=u)
+    elif kind is CommandKind.OPEN_APP:
+        exactly(1)
+        cmd = Command(kind, app=_text(rest[0], 100, "app"))
+    elif kind is CommandKind.WAIT_FOR:
+        exactly(1)
+        cmd = Command(kind, text=_text(rest[0], MAX_TEXT, "text"))
+    elif kind is CommandKind.BACK:
+        exactly(0)
+        cmd = Command(kind)
+    elif kind in (CommandKind.SAY, CommandKind.DONE):
+        exactly(1)
+        cmd = Command(kind, text=_text(rest[0], MAX_WORDS, "text"))
+    else:  # ASK "question" ["a", "b"]
+        need(2)
+        q = _text(rest[0], MAX_WORDS, "question")
+        body = rest[1:]
+        if body[0][0] != "[" or body[-1][0] != "]":
+            raise _Bad(errors.MISSING_ARGUMENT, "choices")
+        items, expect_str = [], True
+        for t in body[1:-1]:
+            if expect_str:
+                items.append(_text(t, 100, "choice"))
+            elif t[0] != ",":
+                raise _Bad(errors.BAD_ARGUMENT, "choices")
+            expect_str = not expect_str
+        if (items and expect_str) or not items:  # trailing comma, or none
+            raise _Bad(errors.MISSING_ARGUMENT if not items else errors.BAD_ARGUMENT, "choices")
+        if len(items) > MAX_CHOICES:
+            raise _Bad(errors.BAD_ARGUMENT, "too many choices")
+        cmd = Command(kind, text=q, choices=tuple(items))
+
+    # The contract's own list of required fields must hold (defence against this file drifting from types.REQUIRES).
+    for f in REQUIRES[kind]:
+        v = getattr(cmd, f)
+        if v is None or v == "" or v == ():
+            raise _Bad(errors.MISSING_ARGUMENT, f)
+    return cmd
+
+
+def translate(reply: str) -> Parsed:
+    """The reply's one Command, or a refusal. Never raises, never runs anything."""
+    try:
+        cmd = _parse(reply)
+        return Parsed(command=cmd)
+    except _Bad as e:
+        # The log holds the code and the reason only: not the reply (it may hold what the page told the model).
+        log.warning("autopilot translator refused a reply: %s (%s)", e.reason, e.detail)
+        return Parsed(reason=e.reason, detail=e.detail)
+    except Exception:  # a bug here must still be a refusal, never a crash or a run
+        log.exception("autopilot translator failed")
+        return Parsed(reason=errors.BAD_ARGUMENT, detail="internal")

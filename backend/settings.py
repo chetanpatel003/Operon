@@ -91,3 +91,17 @@ def load_all() -> dict:
 def save_raw(partial: dict) -> dict:
     """Write keys that aren't user-facing settings (ids, internal state)."""
     return _write(partial)
+
+
+# UIX-A: the UI executor's switch. Deliberately NOT in _DEFAULTS, so the generic save() drops it: only a click in
+# Settings (its own route, routes.py) turns it on, never words, a model, a page or a file. Missing means off.
+AUTOPILOT_KEY = "autopilot_enabled"
+
+
+def autopilot_enabled() -> bool:
+    return load().get(AUTOPILOT_KEY) is True
+
+
+def set_autopilot_enabled(on: bool) -> bool:
+    save_raw({AUTOPILOT_KEY: bool(on)})
+    return autopilot_enabled()

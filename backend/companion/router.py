@@ -36,6 +36,7 @@ class Request:
     files_automation: bool = False  # F97: ... and it was about an automation ("pause it", "delete that")
     files_recent: bool = False     # the last task was a Files task, a moment ago ("open it again", phase 8)
     plan_waiting: tuple = ()       # F107: a plan shown and not started (its steps), so "start" starts it
+    autopilot: bool = False        # UIX-A: the setting autopilot_enabled is on (UIX-Z sets it from settings); off: no autopilot rule
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,14 @@ def route(req: Request) -> Route:
                          ask=rules.new_task_question(req.guide_goal, req.text))
     text = req.text
     files = next((n for n, t in rules.FILES if t(req)), None)
+    if req.autopilot and files in (None, "words:files_do"):
+        # UIX-A: a task on a website that Files can't do (only while the setting is on); an unclear one asks.
+        ap = next((n for n, t in rules.AUTOPILOT if t(req)), None)
+        if ap:
+            return Route(profile="autopilot", capture=False, rule=ap, capture_rule="none:autopilot", text=text)
+        for name, test, question in rules.AUTOPILOT_ASK:
+            if test(req):
+                return Route(profile="none", capture=False, rule=name, capture_rule="none", text=text, ask=question)
     if files:
         return Route(profile="files", capture=False, rule=files, capture_rule="none:files", text=text)
     capture_rule = "none"

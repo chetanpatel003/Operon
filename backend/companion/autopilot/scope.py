@@ -1,0 +1,154 @@
+"""The task's scope for Check (UIX-A step 2): which sites, apps and typed values are the user's.
+
+Built from the user's own words at task start. It grows only by the user's yes (a card or an answer to `ask`); nothing a
+page, a screen or the model wrote ever adds to it (the F117 rule). Immutable: every `with_*` returns a new scope.
+
+- domains: the sites the request names (a URL, a host, a known site such as "youtube") plus the page the task starts on.
+  A site is its registrable domain ("mail.google.com" and "google.com" are one site).
+- approved_domains: sites the user said yes to on a card. At most `max_domains` sites in all (types.TaskLimits).
+- values: text the user may have typed: in their request, or confirmed (an `ask` answer, a confirmed card).
+- profile_fields: the saved-profile fields approved on the plan card, for this task (UIX-C writes
+  `{profile:email}`; code swaps the value in at typing time).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field, replace
+from urllib.parse import urlsplit
+
+from .. import sites
+
+MAX_DOMAINS = 3
+
+_HOST = re.compile(r"(?<![@\w.-])((?:https?://)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:[/?#][^\s\"'<>]*)?)",
+                   re.I)
+_PROFILE = re.compile(r"^\{profile:([a-z_]+)\}$")
+_SECOND_LEVEL = {"co", "com", "org", "net", "gov", "ac", "edu"}
+
+# Words in the request that make a task one that commits (a send, a purchase, a booking, a delete). They don't allow
+# anything by themselves: a commit still gets a card. They make an unlabelled button count as one.
+_COMMIT_WORDS = {
+    "send": r"send|e-?mail|reply|forward|post|publish|share|message|submit|apply",
+    "pay": r"pay|buy|purchase|order|checkout|check out|book|reserve|subscribe|donate|tip",
+    "delete": r"delete|remove|cancel|unsubscribe|close my account|erase",
+}
+_SAVE_WORDS = re.compile(r"\b(?:save|update|change|edit|rename|apply|overwrite|set|store|remember|add to my)\b", re.I)
+
+
+def site_of(url_or_host: str) -> str:
+    """The registrable domain of a URL or host, lower case, "" when there is none."""
+    s = (url_or_host or "").strip()
+    if not s:
+        return ""
+    if "://" not in s:
+        s = "//" + s
+    try:
+        host = (urlsplit(s).hostname or "").lower().strip(".")
+    except ValueError:
+        return ""
+    if not host or "." not in host:
+        return host  # localhost, an intranet name
+    if re.fullmatch(r"[\d.]+", host):
+        return host
+    labels = host.split(".")
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+
+def _fold(s: str) -> str:
+    return re.sub(r"\s+", " ", (s or "").casefold()).strip()
+
+
+def said(value: str, text: str) -> bool:
+    """`value` appears in `text` as whole words (casefolded, spaces collapsed): "1" is not in "20th"."""
+    v, t = _fold(value), _fold(text)
+    if not v:
+        return False
+    tail = r"(?:st|nd|rd|th)?(?![\w])" if v.isdigit() else r"(?![\w])"  # "20" is in "the 20th"
+    return re.search(r"(?<![\w])" + re.escape(v) + tail, t) is not None
+
+
+def request_domains(request: str) -> frozenset[str]:
+    out: set[str] = set()
+    for m in _HOST.finditer(request or ""):
+        d = site_of(m.group(1))
+        if d:
+            out.add(d)
+    low = _fold(request)
+    for key, (_name, url) in sites.SITES.items():
+        if len(key) >= 3 and re.search(r"(?<![\w])" + re.escape(key) + r"(?![\w])", low):
+            out.add(site_of(url))
+    return frozenset(out)
+
+
+@dataclass(frozen=True)
+class TaskScope:
+    request: str = ""
+    domains: frozenset = frozenset()
+    approved_domains: frozenset = frozenset()
+    apps: frozenset = frozenset()
+    commits: frozenset = frozenset()  # "send", "pay", "delete": what the user's words ask to do
+    saves: bool = False  # the words ask to save, update or change something (F118)
+    profile_fields: frozenset = frozenset()
+    confirmed_values: tuple = field(default=(), hash=False)
+    max_domains: int = MAX_DOMAINS
+
+    # -- what is the user's ---------------------------------------------------------------------------------
+    @property
+    def all_domains(self) -> frozenset:
+        return self.domains | self.approved_domains
+
+    def has_site(self, url_or_host: str) -> bool:
+        return site_of(url_or_host) in self.all_domains
+
+    def user_said(self, value: str) -> bool:
+        """The user's own words or a value they confirmed (never page text, never the model's)."""
+        return said(value, self.request) or any(_fold(value) == _fold(c) for c in self.confirmed_values)
+
+    def profile_field(self, text: str) -> str:
+        """The field name when `text` is exactly `{profile:name}`, else ""."""
+        m = _PROFILE.match(text or "")
+        return m.group(1) if m else ""
+
+    def names_app(self, app: str) -> bool:
+        return bool(app) and (_fold(app) in self.apps or said(app, self.request))
+
+    def room_for(self, url_or_host: str, visited: frozenset = frozenset()) -> bool:
+        """A new site fits under the limit (sites used so far this task, plus the new one)."""
+        return len(set(self.all_domains) | set(visited) | {site_of(url_or_host)}) <= self.max_domains
+
+    # -- growing it: only by the user's yes ------------------------------------------------------------------
+    def with_site(self, url_or_host: str) -> "TaskScope":
+        d = site_of(url_or_host)
+        if not d or d in self.all_domains or len(self.all_domains) >= self.max_domains:
+            return self
+        return replace(self, approved_domains=self.approved_domains | {d})
+
+    def with_start_page(self, url_or_host: str) -> "TaskScope":
+        """The page the task begins on is the user's own context (they were looking at it)."""
+        d = site_of(url_or_host)
+        if not d or d in self.all_domains or len(self.all_domains) >= self.max_domains:
+            return self
+        return replace(self, domains=self.domains | {d})
+
+    def with_value(self, value: str) -> "TaskScope":
+        v = (value or "").strip()
+        return self if not v else replace(self, confirmed_values=self.confirmed_values + (v,))
+
+    def with_profile_fields(self, fields) -> "TaskScope":
+        return replace(self, profile_fields=self.profile_fields | frozenset(fields))
+
+
+def build(request: str, *, profile_fields=(), start_page: str = "", apps=()) -> TaskScope:
+    """The scope from the user's words. `apps`: app names the user named (desktop lane); `start_page`: the URL or
+    app the user was on."""
+    req = request or ""
+    commits = frozenset(k for k, pat in _COMMIT_WORDS.items() if re.search(r"\b(?:" + pat + r")\b", req, re.I))
+    domains = set(request_domains(req))
+    sc = TaskScope(request=req, domains=frozenset(sorted(domains)[:MAX_DOMAINS]),
+                   apps=frozenset(_fold(a) for a in apps), commits=commits,
+                   saves=bool(_SAVE_WORDS.search(req)),
+                   profile_fields=frozenset(profile_fields))
+    return sc.with_start_page(start_page) if start_page else sc
