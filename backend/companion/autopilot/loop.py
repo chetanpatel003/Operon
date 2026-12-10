@@ -64,6 +64,26 @@ def _unverified_line(cmd: Command, ctl: Optional[Control]) -> str:
     return f"I {what}, but couldn't tell whether it worked, so I stopped. Check the screen before doing it again."
 
 
+# F230: a click on one of these is never retried: Enter is the wrong key, can submit a web form, and a second try can
+# undo a click that only landed late. A Windows switch that is on arrives as a button with state "on".
+TOGGLE_ROLES = frozenset({"checkbox", "radio", "radiobutton", "switch", "toggle", "togglebutton"})
+
+
+def _toggle_like(ctl: Optional[Control]) -> bool:
+    if ctl is None:
+        return False
+    role = (ctl.role or "").lower()
+    return role in TOGGLE_ROLES or (role == "button" and "on" in ctl.state)
+
+
+def _toggle_line(ctl: Control, clicked: bool) -> str:
+    name = tiers._control_name(ctl)
+    what = f'"{name}"' if name else "that switch"
+    if clicked:
+        return f"I clicked {what}, but it didn't change, so I haven't tried again. Please check it and set it yourself."
+    return f"I couldn't click {what}, and I haven't tried another way. Please set it yourself."
+
+
 # -- the seams ---------------------------------------------------------------------------------------------------
 class Host(Protocol):
     """What the loop needs from the user's side (the overlay, the cards, speech). A fake in tests."""
@@ -152,6 +172,7 @@ class _Attempt:
     status: str  # done, unsure, failed, stop, paused, declined, user, refused, timeout, limit, fatal
     reason: str = ""
     control: Optional[Control] = None
+    line: str = ""  # what to tell the user on a hand-off to Guide, when the usual line won't do
 
 
 @dataclass
@@ -387,8 +408,9 @@ class Autopilot:
             return await self._to_user(a.reason, a.control)
         # failed twice: Guide takes the step
         self._trace(None, cmd, Tier.READ, False, reason=errors.HANDED_TO_GUIDE, outcome="handed_to_guide")
-        await self.host.hand_to_guide(a.control, errors.line(errors.HANDED_TO_GUIDE))
-        return self._finish(TO_GUIDE, errors.HANDED_TO_GUIDE)
+        line = a.line or errors.line(errors.HANDED_TO_GUIDE)
+        await self.host.hand_to_guide(a.control, line)
+        return self._finish(TO_GUIDE, errors.HANDED_TO_GUIDE, a.line)
 
     # -- check, act, verify ------------------------------------------------------------------------------------------
     async def _attempt(self, cmd: Command, min_tier: Tier, obs: Observation, t_start: float,
@@ -532,6 +554,12 @@ class Autopilot:
             if found is _TIMEOUT:
                 return _Attempt("timeout", errors.STEP_TIMEOUT)
         steps: list[Command] = []
+        if cmd.kind == CommandKind.CLICK and (_toggle_like(ctl) or _toggle_like(found)):
+            moved = found is not None and found.ref != cmd.ref
+            clicked = first.reason == errors.NOTHING_CHANGED
+            if clicked or not moved:  # only a control that moved and was never clicked gets its click (F230)
+                target = ctl or found
+                return _Attempt("failed", first.reason, target, line=_toggle_line(target, clicked))
         if cmd.kind == CommandKind.CLICK:
             if found is not None and found.ref != cmd.ref:
                 steps = [Command(CommandKind.CLICK, ref=found.ref)]
