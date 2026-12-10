@@ -130,6 +130,7 @@ class Instant:
     waited: str = ""        # what the wait ended on: event, cap or none
     retried: bool = False
     structured: bool = False  # the plan came in the object form: only then does a miss earn the longer wait
+    repeats: int = 0          # g.repeats before the next ring was drawn: drawing step n+1 resets it, revert() gives it back
 
 
 def remember_look(g, shot, controls) -> None:
@@ -180,7 +181,7 @@ def plan_instant(turn, g) -> Instant | None:
     fresh = time.time() - g.look.at <= SAME_WINDOW_MAX_AGE_S
     return Instant(same_window=expected in SAME_WINDOW and fresh, expected=expected or "unknown", cap=CAP_S,
                    n=g.current, target=g.target, target_fp=g.target_fp, steps_len=len(g.steps),
-                   structured=bool(getattr(g, "plan_structured", False)))
+                   structured=bool(getattr(g, "plan_structured", False)), repeats=getattr(g, "repeats", 0))
 
 
 async def wait_for_change(g, cap: float | None = None) -> str:
@@ -283,5 +284,6 @@ def revert(g, inst) -> None:
     guide_check.stop(g)               # the next step's check, which has nothing to check yet
     g.step_check = inst.check
     g.current = inst.n
+    g.repeats = inst.repeats  # drawing the next step reset the count of times this one came back; the redraw adds one
     del g.steps[inst.steps_len:]
     g.target, g.target_fp = inst.target, inst.target_fp
