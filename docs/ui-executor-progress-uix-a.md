@@ -54,6 +54,10 @@ Merged into main as PR #20, then merged into this branch (c19ddc6, no rebase). S
   (`guide_check.verdict`) which it was: only DONE is done. Nothing changed -> failed (one other way, then Guide). Can't tell, a
   check past F120's 1.5 s, or an error -> one more look, then the task stops, `verify_unknown` (a loop-level string, not in
   `errors.py`), with a line written by code. Every tier. The action is never repeated, and nothing more is typed.
+- **Toggle-like controls get no other way (F230).** A click that changes nothing on a checkbox, radio button or switch (or a
+  button with state `on`, how a Windows switch that is on can arrive) goes straight to Guide: no Enter, no second click.
+  Enter is the wrong key there, can submit a web form, and a second try can undo a click that landed late. A switch that is
+  off and arrives as a plain button can't be told apart and keeps the Enter retry.
 - `ActResult.changed` is not used: "something changed" is not the expected change. "focused" counts only for a text field.
 - Not checked, as before: `scroll` and `wait_for` (F120's rule has nothing to say about them), and a step expecting "none".
 - Stops now that went on before: a click that only updates the page in place, a bare key press that moves nothing the rule
