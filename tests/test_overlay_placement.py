@@ -13,13 +13,14 @@ import copy
 
 import pytest
 
-from companion_replay import Replay, controls_in_prompt
+from companion_replay import Replay, controls_in_prompt, reset_state
 from test_platform_windows import MIXED
 
 
 @pytest.fixture
 def replay(monkeypatch, tmp_path):
-    return Replay(monkeypatch, tmp_path)
+    yield Replay(monkeypatch, tmp_path)
+    reset_state()  # F221: the last test's walkthrough, and its watch
 
 
 def _walk(replay, display: int, name: str):
