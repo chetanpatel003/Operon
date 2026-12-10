@@ -1,0 +1,22 @@
+{
+ "source": "live",
+ "models": [
+  "oculiz_ai:gemini-flash"
+ ],
+ "calls": [
+  {
+   "text": "plan([\"Select Dark mode\", \"Choose the Red accent colour\"])\nstep(1, 2)\nsay(\"Click Dark to switch your Mac's theme.\")\nsay(\"This immediately switches menus, windows, and apps to dark mode.\")\ntarget(#@0, \"Dark\")",
+   "refs": [
+    {
+     "kind": "button",
+     "name": "Dark",
+     "nth": 0
+    }
+   ]
+  },
+  {
+   "text": "title(\"Dark Mode with Red Accent\")\nsay(\"All set! Your Mac is now in dark mode with a red accent colour.\")\ndone()\nnext([\"Change highlight colour\", \"Adjust sidebar icon size\", \"Switch back to Auto\"])",
+   "refs": []
+  }
+ ]
+}

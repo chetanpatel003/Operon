@@ -71,7 +71,7 @@ def ready(g) -> None:
             pass
 
 
-def verdict(g, host, prep, clicked: dict | None) -> escalate.Check | None:
+def verdict(g, host, prep, clicked: dict | None, keep: bool = False) -> escalate.Check | None:
     """Blocking: done, failed or unsure for the step just acted on, or None
     when there's nothing to check (no target, a scroll, the user away). For
     a click off the target: done only when the step's own control shows it
@@ -79,8 +79,9 @@ def verdict(g, host, prep, clicked: dict | None) -> escalate.Check | None:
     c = getattr(g, "step_check", None)
     if clicked is not None and clicked.get("away"):
         return None  # still on this step: keep the look and the watch
-    stop(g)
-    g.step_check = None
+    if not keep:  # F120: keep=True leaves the watch and the look, so the check can run twice
+        stop(g)
+        g.step_check = None
     if c is None or g.target_fp is None or g.handed_step is not None:
         return None
     if clicked is not None and clicked.get("scrolled"):
