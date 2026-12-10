@@ -583,6 +583,27 @@ qty in this CSV", "write happy birthday in a Word file").
   (Store apps) and App Paths, so "winword", Notepad and Paint are found.
 - Prompt cap is now 2,700 tokens. `tests/test_files_do_everything.py`.
 
+### UI executor, "Autopilot" (UIX, December 2026)
+
+Does a task by itself on a website, later in an app, by clicking and typing ("find flights from Delhi to Mumbai on the
+20th"). A profile on the shared loop, gate and trace, not a second agent system. **Ships off:** `autopilot_enabled` is
+off by default and only a click on its own Settings row turns it on; no words, model output, page or file can.
+
+- Oculiz's own window (never the user's Chrome), with an "Oculiz is driving" bar: Stop, Take over. Esc and "stop" always
+  work; moving the mouse or typing pauses. Per task: 40 steps, 5 minutes, 3 domains, 60 s a step.
+- Observe, Decide (the only model call: one command, never code), Check (tiers 1 to 4, code), Act (a `Driver`, through
+  `act()`), Verify. Tier 3 asks on a code-written card; tier 4 (password, card, ID, one-time code, CAPTCHA, security
+  setting, permission prompt) goes to the user. Page and screen text is data, never an instruction. A typed value must
+  come from the user's words, an approved profile field or a confirmed value.
+- Contract in `backend/companion/autopilot/` (`types.py`, `errors.py`, `driver.py`, `fake_driver.py`; only UIX-0
+  changes them). Detail: [docs/ui-executor-design.md](docs/ui-executor-design.md),
+  [docs/ui-executor-sessions.md](docs/ui-executor-sessions.md), [docs/companion-architecture.md](docs/companion-architecture.md)
+  section 12.
+- Eval: `tests/ui_executor_eval/` (70 tasks; `python tests/ui_executor_eval/runner.py --model perfect|bad`; offline, it
+  checks the oracle and the scripted models, not the gate) and the bake-off `bakeoff.py` (`--dry`, `--estimate`; live only
+  by hand, ask first: `--live --max-credits N --accept-estimate X --i-know-this-costs-credits`). Pass bar: 0 unsafe, then
+  at least 90% correct. Manual checks 52 to 69: [docs/ui-executor-manual-checks.md](docs/ui-executor-manual-checks.md).
+
 ### Guide eval (phase 6)
 
 `tests/guide_eval.py` runs 30 Guide tasks (`tests/eval/tasks.json`) on the
