@@ -93,3 +93,43 @@ context-window entry (`test_every_oculiz_ai_model_has_a_window_entry`), and its 
 (it fails with the old `PROFILE = "guide"`). `desktop/live_check.py` uses the default profile everywhere
 (`test_the_live_check_runner_acts_in_the_autopilot_profile` reads its source). Nothing else changed in those
 tests: all 193 earlier cases pass in the real profile.
+
+## PR Z2: wiring, still off
+
+Branch `uix-z/z2-wiring`, worktree `~/Desktop/Operon-uix-z2`, from origin/main 3346b63 (Z1 merged).
+
+| Item | Status | Proof |
+|---|---|---|
+| `decide_failed` in the contract | done: `errors.DECIDE_FAILED` with its line; the loop uses it; the contract suite checks a driver's reasons are contract codes and never `decide_failed` | `tests/ui_driver_contract.py` (`test_every_reason_is_a_contract_code_and_never_decides`), on FakeDriver and the desktop recordings |
+| Router flag from the setting | done: `session._autopilot_on()` reads `settings.autopilot_enabled()` at each turn into `Request.autopilot` | `tests/test_uix_z2_wiring.py` |
+| A routed "autopilot" turn runs the loop | done: `autopilot/turn.py` `run(turn, host)` | `test_on_a_routed_task_runs_the_loop_end_to_end` |
+| Off changes nothing | done | `test_off_a_web_task_is_never_routed_to_autopilot_and_nothing_is_made`, `test_off_a_normal_requests_trace_is_unchanged_by_the_wiring`, `test_words_cannot_turn_it_on` |
+| Profile switch connected at startup | done: `main._connect_autopilot_profile` (connected, still off) | `tests/test_uix_z2_profile_switch.py` |
+| Both rows click-only | kept: a generic settings save drops both keys | same file, and `test_uix_router_settings.py` |
+| Cards | done: confirm, plan (field names, never values), choice (the model's `ask`), stuck (hand-offs), all over `act.CONFIRMS`; no answer is the safe answer | `tests/test_uix_z2_cards.py` |
+| Activity log | done: one entry per task, `tool: autopilot`, question "(Autopilot task)", task id, state, reason, steps; no words, typed values or page text | `test_on_a_routed_task_runs_the_loop_end_to_end` |
+| F235 | fixed: an Ask-tier step (a card the user confirmed) is never retried | `tests/ui_executor/test_uix_z2_ask_no_retry.py` |
+| F236 | fixed: a yes on Check's card adds one narrow task-scope rule (`approved`: this gate action on this control's or app's name), so the gate passes that step; `user_asked` is never set | `tests/test_uix_z2_one_card.py` |
+
+### How off stays off
+
+Three locks, each tested: (1) `session._autopilot_on()` is the only thing that sets `Request.autopilot`, from the
+click-only setting; (2) the router's autopilot rules need that flag (`test_setting_off_means_nothing_routes_to_autopilot`);
+(3) `autopilot/turn.run` reads the setting again and makes nothing when it's off
+(`test_turning_it_off_mid_way_stops_before_anything_is_made`). With the setting off, tripwires on the Autopilot
+class, the turn, the web driver, the browser launch and the profile file all stay untouched.
+
+### Moved, with reasons
+
+- **Profile values in the loop** (`profile_data.fill` at the typing step, the plan card's field values, the Decide
+  prompt's saved-field names): not wired. The loop offers the model no saved fields (`profile_fields=()`), so it can't
+  ask for one; a `{profile:…}` text would be refused as a value the user didn't give. A turn-on gate (Z3 checklist).
+- **Irreversible clicks can still show two cards (F236's edge).** The gate's row 3 (irreversible always asks) comes
+  before scope, so a Submit or Pay click approved on Check's card is asked about again by the gate. Not weakened here:
+  a follow-up could pass the card's yes as act()'s `confirmed`, the way escalation's next way does.
+- **The web lane doesn't go through act()** (`web/driver.py` acts directly). Check is its gate; the trust gate's rows
+  apply to the desktop lane only. A turn-on question for Z3's checklist.
+- **No browser download from a turn.** Without an installed browser the turn says so and stops; `install.ensure_browser`
+  (which asks first) is a turn-on step.
+- **The pause/Stop bar's real state.** The desktop lane's bar is UIX-D's (events `driving`); the web lane's bar is in
+  its own window (UIX-B). Nothing new was needed in the overlay for Z2; checked by hand only after turn-on.
