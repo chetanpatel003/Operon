@@ -1027,6 +1027,25 @@ def test_the_overlay_loads_the_bar_with_one_line_and_never_writes_html():
 
 
 # -- the live-check runner is by hand only ------------------------------------------------------------------------------
+@pytest.mark.parametrize("file,answer", [(None, "cancel"), ("cancel", "cancel"), ("confirm", "confirm")])
+async def test_the_live_check_runner_never_says_yes_by_itself(file, answer, tmp_path, monkeypatch):
+    """A card in a live check is answered only by the person's control file; no answer in time is Cancel."""
+    from backend.companion.autopilot.desktop import live_check
+
+    monkeypatch.setattr(live_check, "CARD_WAIT_S", 0.5)
+    got = []
+    monkeypatch.setattr(act.CONFIRMS, "answer", lambda cid, a: got.append((cid, a)))
+    turn = live_check.CheckTurn(tmp_path)
+    if file:
+        (tmp_path / file).write_text("", encoding="utf-8")
+    turn.emit({"type": "confirm", "id": "card-1", "summary": "Open Notepad?"})
+    for _ in range(50):
+        if got:
+            break
+        await asyncio.sleep(0.05)
+    assert got == [("card-1", answer)] and not (tmp_path / "confirm").exists()
+
+
 def test_the_live_checks_never_run_without_the_ok(monkeypatch, capsys):
     from backend.companion.autopilot.desktop import live_check
 
@@ -1042,9 +1061,12 @@ def test_the_live_checks_never_run_without_the_ok(monkeypatch, capsys):
     assert set(live_check.CHECKS) == {"70", "71", "72", "73", "74", "75"}
 
 
-async def test_a_live_check_turn_answers_every_card_cancel(tmp_path):
+async def test_a_live_check_turn_answers_every_card_cancel(tmp_path, monkeypatch):
+    """With no answer from the person (no control file), every card is Cancel."""
+    from backend.companion.autopilot.desktop import live_check
     from backend.companion.autopilot.desktop.live_check import CheckTurn
 
+    monkeypatch.setattr(live_check, "CARD_WAIT_S", 0.3)
     t = CheckTurn(tmp_path)
     cid, fut = act.CONFIRMS.open()
     t.emit({"type": "confirm", "id": cid, "summary": "Reset this PC?"})

@@ -4,13 +4,16 @@
 
 Runs one check on the real screen: the real platform layer (UI Automation), act() and the trust gate, no model
 (each check is a fixed list of commands), a temporary data folder, no server. It never answers a permission prompt
-and never touches another app than the one under test. Every confirm card is answered "cancel" (a check never says
-yes to anything irreversible). It needs OCULIZ_LIVE_CHECK=yes (Chetan's OK for that run).
+and never touches another app than the one under test. A confirm card is answered only by the person at the
+computer (a `confirm` file, below); with no answer in 60 s it is "cancel". The runner never says yes by itself. It
+needs OCULIZ_LIVE_CHECK=yes (Chetan's OK for that run).
 
 The person at the computer talks to it through files in the run folder, which must be inside the system temp
 folder (so it can run in the background; only this runner reads them, never the product):
     carry_on   created -> the driver carries on after a pause (what the bar's "Carry on" does)
     stop       created -> the driver stops (what the bar's Stop or Esc does)
+    confirm    created while a card is shown -> its Confirm (check 70's "open Notepad?" card, F233); `cancel` or
+               60 s without a file -> Cancel
 It writes `events.jsonl` (the driver's events, codes only) and `result.json` (what passed) there.
 
 Without the Oculiz app's shell (its pipe answers only the app's own backend on 7842), clicks go by UI Automation
@@ -30,6 +33,7 @@ import time
 from pathlib import Path
 
 NOTEPAD_TEXT = "Hello from Oculiz (UIX-D check 70)."
+CARD_WAIT_S = 60.0
 
 
 class CheckTurn:
@@ -54,7 +58,9 @@ class CheckTurn:
         keep = {k: v for k, v in ev.items() if k in ("type", "state", "kind", "status", "reason", "id", "row")}
         if ev.get("type") == "confirm":
             keep["summary_len"] = len(str(ev.get("summary") or ""))
-            asyncio.get_running_loop().call_soon(act.CONFIRMS.answer, ev["id"], "cancel")  # never yes
+            print(f"card: create the file 'confirm' (or 'cancel') in {self.run} within {CARD_WAIT_S:.0f} s",
+                  flush=True)
+            asyncio.get_running_loop().create_task(self._answer_card(ev["id"]))  # never yes by itself
         self.events.append(keep)
         with open(self.run / "events.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"t": round(time.time(), 2), **keep}) + "\n")
@@ -62,6 +68,25 @@ class CheckTurn:
 
     def on_voice(self, *a, **k) -> None:
         pass
+
+    async def _answer_card(self, card_id: str) -> None:
+        """The person's answer from a control file; none in time is Cancel."""
+        from ... import act
+
+        end = time.monotonic() + CARD_WAIT_S
+        answer = "cancel"
+        while time.monotonic() < end:
+            yes, no = self.run / "confirm", self.run / "cancel"
+            if no.exists():
+                no.unlink()
+                break
+            if yes.exists():
+                yes.unlink()
+                answer = "confirm"
+                break
+            await asyncio.sleep(0.2)
+        print(f"card: {answer}", flush=True)
+        act.CONFIRMS.answer(card_id, answer)
 
 
 def _window(process: str, title: str = "") -> dict | None:
@@ -117,8 +142,7 @@ async def check_70(turn, run, out) -> None:
     before = _window("notepad.exe")
     out["notepad_already_open"] = bool(before)
     any_win = before or {"hwnd": 0}
-    d = DesktopDriver(turn, any_win)  # F233: open_app in the default autopilot profile
-    d.user_asked = True  # check 70 is the user's own request to open Notepad (as the loop sets it after Check)
+    d = DesktopDriver(turn, any_win)  # F233: open_app in the default autopilot profile; its card is the person's
     try:
         if not before:
             r = await d.act(Command(CommandKind.OPEN_APP, app="Notepad"))

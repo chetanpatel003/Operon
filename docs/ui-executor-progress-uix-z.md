@@ -73,8 +73,18 @@ profile gained nothing: no `term_*`, file or settings tool (`test_the_autopilot_
 
 One change in behaviour: `term_read` was read-only and never asked; `open_app` is reversible, so the gate now asks
 (row `out_of_scope`) unless the command is one the user asked for. The driver passes its `user_asked` flag, as it
-already does for clicks and typing (the loop sets it after Check, Z2). `desktop/live_check.py` check 70 sets it,
-since opening Notepad is the request there; its turn still answers every other card with Cancel.
+already does for clicks and typing. `user_asked=True` may be set only where F85's guard allows
+(`tests/test_f85_traced.py`), so neither the loop nor `desktop/live_check.py` sets it: check 70's "open Notepad?" card
+is answered by the person at the computer (a `confirm` file in the run folder; no answer in 60 s is Cancel; the
+runner never says yes by itself, `test_the_live_check_runner_never_says_yes_by_itself`).
+
+**For Z2:** with the loop wired, a command Check already approved still meets the gate in `act()` (the desktop lane's
+`open_app`, and any click or type the gate finds out of the task's scope) and can ask a second time. Z2 must decide
+how the loop's Check and the gate agree (the task scope from the user's words) without setting `user_asked` outside
+F85's list.
+
+The Haiku 5.5 bake-off model is not in `AI_MODELS_AUTOPILOT_PINNABLE` yet: every model in `wrangler.toml` needs a
+context-window entry (`test_every_oculiz_ai_model_has_a_window_entry`), and its OpenRouter id and price are unmeasured.
 
 ### F234: the desktop tests' profile
 

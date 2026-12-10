@@ -41,8 +41,9 @@ AI_MODELS_FILES_PINNABLE = "gemini-3.8-flash,gemini-flash-lite-latest"
 AI_MODELS_GEMINI_AUTOPILOT = "gemini-flash-lite-latest,gemini-flash-latest"
 AI_MODELS_OR_AUTOPILOT = "google/gemini-3.5-flash-lite,google/gemini-3.8-flash"
 # The Decide bake-off may pin one of these (x-oculiz-autopilot-model), eval accounts only (AI_EVAL_ACCOUNTS).
-# A "/" model is OpenRouter's (zero data retention). The Haiku 5.5 id is a placeholder until its price is measured.
-AI_MODELS_AUTOPILOT_PINNABLE = "gemini-flash-lite-latest,gemini-flash-latest,anthropic/claude-haiku-5.5"
+# A "/" model is OpenRouter's (zero data retention). Haiku 5.5 is added here (with its context window in
+# backend/companion/context_windows.py) once its OpenRouter id and price are measured, before the bake-off.
+AI_MODELS_AUTOPILOT_PINNABLE = "gemini-flash-lite-latest,gemini-flash-latest"
 
 # --- Oculiz AI models -----------------------------------------------------------
 # Free models on OpenRouter first ($0; 1,000/day for the service once $10 bought) ...

@@ -9,7 +9,7 @@ answered Cancel by the runner. It never answers a permission prompt and touches 
     .venv\Scripts\python -m backend.companion.autopilot.desktop.live_check 70 --run-dir %TEMP%\uixd-70
 
 The run folder must be inside the system temp folder (the runner refuses any other). The person at the computer steers through files there (whoever runs it creates them on request; nothing in the product reads them):
-`carry_on` (the bar's Carry on) and `stop` (the bar's Stop, or Esc). The runner writes `events.jsonl` (the driver's
+`carry_on` (the bar's Carry on), `stop` (the bar's Stop, or Esc), and `confirm` or `cancel` for a card shown (60 s without one is Cancel). The runner writes `events.jsonl` (the driver's
 and the bar's events, codes only) and `result.json`.
 
 **What these checks can't cover on a free port.** The Oculiz app's webviews and Tauri capabilities are fixed to
@@ -21,7 +21,7 @@ the shell and the shell's click fallback are checked offline (tests/test_desktop
 
 | # | Check | Set up | Pass when |
 |---|---|---|---|
-| 70 | Notepad task | Nothing open (the check opens Notepad through `open_app`, i.e. `platform/proc.py`), or an empty Notepad | Notepad opens; the line `Hello from Oculiz (UIX-D check 70).` is typed into the empty document (set_value through UI Automation, through `act()` and the gate); the document's value holds it. Close Notepad without saving afterwards. |
+| 70 | Notepad task | Nothing open (the check opens Notepad through `open_app`, i.e. `platform/proc.py`), or an empty Notepad | A card asks to open Notepad (F233: `open_app` is gated in the autopilot profile); create the file `confirm` in the run folder within 60 s (no file: Cancel, and the check stops there). Notepad opens; the line `Hello from Oculiz (UIX-D check 70).` is typed into the empty document (set_value through UI Automation, through `act()` and the gate); the document's value holds it. Close Notepad without saving afterwards. |
 | 71 | Settings task that stops before anything irreversible | Settings open on **System** | The driver clicks System, then Recovery; on **Reset this PC** the gate asks (irreversible) and the runner answers Cancel: result `declined`, nothing resets. |
 | 72 | Stop (Esc's path) | An empty Notepad | While driving (a look every second), the `stop` file is created: the driver stops within a second and refuses the next step (`stopped`). |
 | 73 | Mouse pause and carry on | An empty Notepad | Moving the mouse while driving pauses it (`why: mouse`); nothing runs while paused; the `carry_on` file resumes it. |
