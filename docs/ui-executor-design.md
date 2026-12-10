@@ -178,6 +178,7 @@ other. UIX-C owns them.
 |---|---|
 | `types.py` | `Tier`, `Lane`, `CommandKind`, `REQUIRES`, `DRIVER_KINDS`, `KEYS`, `Source`, `ExpectedChangeLike`, `Command`, `Control`, `Observation`, `ActResult`, `Verdict`, `TaskLimits`; the reserved names |
 | `errors.py` | reason codes, one line each for the user (`LINES`), `TO_USER` |
+| (UIX-Z, Z2) | `errors.DECIDE_FAILED` (`decide_failed`): the model couldn't be reached, so the task stops with "I couldn't reach the AI just now, so I stopped here." The loop's own code; a Driver never returns it (`tests/ui_driver_contract.py`, `test_every_reason_is_a_contract_code_and_never_decides`). The one contract change Chetan allowed in Z2. |
 | `driver.py` | the `Driver` protocol |
 | `fake_driver.py` | `FakeDriver`, scripted, for tests |
 

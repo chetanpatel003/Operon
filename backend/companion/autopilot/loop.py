@@ -41,10 +41,10 @@ from .types import (ActResult, Command, CommandKind, Control, DRIVER_KINDS, Lane
 
 log = logging.getLogger("oculiz.autopilot.loop")
 
-# A loop-level reason (not an errors.py code: the contract is UIX-0's, and UIX-Z may promote it): the model couldn't be
-# reached (none connected, busy, timed out), so Decide gave nothing. Goes in the trace's `reason` and TaskResult.reason.
-DECIDE_FAILED = "decide_failed"
-DECIDE_FAILED_LINE = "I couldn't reach the AI just now, so I stopped here."
+# The model couldn't be reached (none connected, busy, timed out), so Decide gave nothing. A contract code since UIX-Z
+# Z2 (errors.DECIDE_FAILED); in the trace's `reason` and TaskResult.reason.
+DECIDE_FAILED = errors.DECIDE_FAILED
+DECIDE_FAILED_LINE = errors.line(errors.DECIDE_FAILED)
 # F225: a loop-level reason too. The action ran, but Verify couldn't say it took, even after one more look.
 VERIFY_UNKNOWN = "verify_unknown"
 MAX_BAD_REPLIES = 3  # translator refusals or refused commands in a row before the task stops
