@@ -83,6 +83,7 @@ def dead_button(text="Nothing to see"):
 
 async def test_a_dead_button_fails_and_so_does_the_enter_retry_then_guide():
     d = dead_button()
+    d.screens["a"].controls[0].state = frozenset({"focused"})  # F231: Enter only while the button holds focus
     host = FakeHost()
     ap = L.Autopilot(goal="click Refresh on a.test", driver=d, decider=ScriptDecider([click("Refresh")]), host=host,
                      enabled=lambda: True)

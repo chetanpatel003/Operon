@@ -8,7 +8,9 @@ Only Decide calls a model (decide.py); everything else is code. One `Autopilot` 
     check     tiers.check (role, action, scope, source; a recipe's min_tier can only raise it). Tier 3 asks on a card
               written by code; Tier 4 never runs. The gate's tool list is checked too (profiles.tools_of).
     act       Driver.act under the step's time limit.
-    verify    `verify` (F120's check, verify.py). Nothing changed: one retry a different way, then the step goes to Guide.
+    verify    `verify` (F120's check plus per-action checks, verify.py). Nothing changed: a click on a plain button or
+              link gets one other route to the same control (F231); anything else, and a second failure, goes to the
+              user (Guide rings the control) with a line written by code. Keys and typed text are never repeated.
 
 Limits (types.TaskLimits): 40 steps, 5 minutes (paused time doesn't count), 3 sites, 60 s a step. Stop (Esc, the bar's
 Stop, "stop": Driver.stop_requested or Autopilot.stop()) is final within the task. A pause (the user is in the window)
@@ -46,7 +48,7 @@ DECIDE_FAILED_LINE = "I couldn't reach the AI just now, so I stopped here."
 VERIFY_UNKNOWN = "verify_unknown"
 MAX_BAD_REPLIES = 3  # translator refusals or refused commands in a row before the task stops
 VERIFY_KINDS = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT, CommandKind.KEY,
-                          CommandKind.OPEN_URL, CommandKind.OPEN_APP, CommandKind.BACK})
+                          CommandKind.SCROLL, CommandKind.OPEN_URL, CommandKind.OPEN_APP, CommandKind.BACK})  # F228
 
 
 # -- verify --------------------------------------------------------------------------------------------------------
@@ -60,7 +62,8 @@ def _unverified_line(cmd: Command, ctl: Optional[Control]) -> str:
             CommandKind.TYPE: f'typed in "{name}"' if name else "typed in a field",
             CommandKind.SELECT: f'chose an option in "{name}"' if name else "chose an option",
             CommandKind.KEY: f"pressed {cmd.key}", CommandKind.OPEN_URL: "opened a page",
-            CommandKind.OPEN_APP: "opened an app", CommandKind.BACK: "went back"}.get(cmd.kind, "did that step")
+            CommandKind.OPEN_APP: "opened an app", CommandKind.BACK: "went back",
+            CommandKind.SCROLL: f"scrolled {cmd.direction}"}.get(cmd.kind, "did that step")
     return f"I {what}, but couldn't tell whether it worked, so I stopped. Check the screen before doing it again."
 
 
@@ -82,6 +85,47 @@ def _toggle_line(ctl: Control, clicked: bool) -> str:
     if clicked:
         return f"I clicked {what}, but it didn't change, so I haven't tried again. Please check it and set it yourself."
     return f"I couldn't click {what}, and I haven't tried another way. Please set it yourself."
+
+
+# F231: only a click on one of these is ever tried a second way, and only by a route that lands on the same control
+# (found again at a new place, or Enter while it holds focus). A key the model chose, typed text, a choice in a list,
+# back, opening a page or an app and waiting are never repeated: the step goes to the user with a plain line.
+PLAIN_CLICK_ROLES = frozenset({"button", "link"})
+
+
+def _plain_click_target(ctl: Optional[Control]) -> bool:
+    return ctl is not None and (ctl.role or "").lower() in PLAIN_CLICK_ROLES and not _toggle_like(ctl)
+
+
+def _no_retry_line(cmd: Command, ctl: Optional[Control], ran: bool) -> str:
+    """What happened and that it won't be tried again, written by code: a control's name or a key, never a typed
+    value or page text."""
+    name = tiers._control_name(ctl)
+    field = f'"{name}"' if name else "the field"
+    k = cmd.kind
+    if k == CommandKind.KEY:
+        if ran:
+            return (f"I pressed {cmd.key}, but nothing changed. I won't press it again: please check the screen and do "
+                    "this step yourself.")
+        return f"I couldn't press {cmd.key}, and I won't try it again. Please do this step yourself."
+    if k == CommandKind.TYPE:
+        if ran:
+            return (f"I typed in {field}, but it didn't show what I typed. I won't type it again: please check "
+                    f"{field} and fill it in yourself.")
+        return f"I couldn't type in {field}, and I won't try again. Please fill it in yourself."
+    if k == CommandKind.SELECT:
+        if ran:
+            return (f"I chose an option in {field}, but it didn't change. I won't choose it again: please set "
+                    f"{field} yourself.")
+        return f"I couldn't choose an option in {field}, and I won't try again. Please set it yourself."
+    if k == CommandKind.CLICK:
+        what = f'"{name}"' if name else "that"
+        if ran:
+            return f"I clicked {what}, but nothing changed, and I haven't tried again. Please do this step yourself."
+        return f"I couldn't click {what}, and I haven't tried another way. Please do this step yourself."
+    what = {CommandKind.BACK: "go back", CommandKind.OPEN_URL: "open that page", CommandKind.OPEN_APP: "open that app",
+            CommandKind.WAIT_FOR: "see what I was waiting for", CommandKind.SCROLL: "scroll"}.get(k, "do that step")
+    return f"I couldn't {what}, and I haven't tried again. Please do this step yourself."
 
 
 # -- the seams ---------------------------------------------------------------------------------------------------
@@ -540,37 +584,40 @@ class Autopilot:
 
     async def _second_way(self, cmd: Command, min_tier: Tier, obs: Observation, t_start: float,
                           first: _Attempt) -> _Attempt:
-        """One retry, a different way: a fresh look and find() by fingerprint, then the keyboard (a click), or a
-        click on the field first (typing). Only a step that failed (nothing changed) is retried."""
+        """At most one retry, and only for a click on a plain button or link (F231), by another route to the same
+        control: clicking it where find() by fingerprint finds it now, or Enter while that button holds focus (Enter
+        goes to whatever has focus, so never otherwise). A key the model chose, typed text, a choice and every other
+        action are never repeated: the step goes to the user with a plain line."""
         if first.reason in errors.TO_USER:
             return first
+        ctl = obs.control(cmd.ref) if cmd.ref is not None else None
+        ran = first.reason == errors.NOTHING_CHANGED  # it was carried out and nothing changed
+        if cmd.kind != CommandKind.CLICK:
+            return _Attempt("failed", first.reason, ctl, line=_no_retry_line(cmd, ctl, ran))
         fresh = await self._call(self.driver.observe())
         if fresh is _TIMEOUT:
             return _Attempt("timeout", errors.STEP_TIMEOUT)
-        ctl = obs.control(cmd.ref) if cmd.ref is not None else None
         found = None
         if ctl is not None and ctl.fingerprint:
             found = await self._call(self.driver.find(ctl.fingerprint))
             if found is _TIMEOUT:
                 return _Attempt("timeout", errors.STEP_TIMEOUT)
         steps: list[Command] = []
-        if cmd.kind == CommandKind.CLICK and (_toggle_like(ctl) or _toggle_like(found)):
+        now = fresh.control(cmd.ref) if cmd.ref is not None else None
+        if _toggle_like(ctl) or _toggle_like(found):
             moved = found is not None and found.ref != cmd.ref
-            clicked = first.reason == errors.NOTHING_CHANGED
-            if clicked or not moved:  # only a control that moved and was never clicked gets its click (F230)
+            if ran or not moved:  # only a control that moved and was never clicked gets its click (F230)
                 target = ctl or found
-                return _Attempt("failed", first.reason, target, line=_toggle_line(target, clicked))
-        if cmd.kind == CommandKind.CLICK:
-            if found is not None and found.ref != cmd.ref:
-                steps = [Command(CommandKind.CLICK, ref=found.ref)]
-            else:
-                steps = [Command(CommandKind.KEY, key="Enter")]
-        elif cmd.kind in (CommandKind.TYPE, CommandKind.SELECT):
-            ref = found.ref if found is not None else cmd.ref
-            steps = [Command(CommandKind.CLICK, ref=ref),
-                     Command(cmd.kind, ref=ref, text=cmd.text)]
+                return _Attempt("failed", first.reason, target, line=_toggle_line(target, ran))
+            steps = [Command(CommandKind.CLICK, ref=found.ref)]
+        elif not _plain_click_target(ctl):
+            return _Attempt("failed", first.reason, ctl or found, line=_no_retry_line(cmd, ctl or found, ran))
+        elif found is not None and found.ref != cmd.ref and _plain_click_target(found):
+            steps = [Command(CommandKind.CLICK, ref=found.ref)]
+        elif now is not None and "focused" in now.state and _plain_click_target(now):
+            steps = [Command(CommandKind.KEY, key="Enter")]  # lands on this button, nothing else
         else:
-            steps = [cmd]
+            return _Attempt("failed", first.reason, ctl, line=_no_retry_line(cmd, ctl, ran))
         a = first
         for i, c in enumerate(steps):
             o = fresh if i == 0 else await self._call(self.driver.observe())
@@ -581,7 +628,7 @@ class Autopilot:
                                     check_result=i == len(steps) - 1)  # a focusing click isn't checked
             if a.status in ("stop", "paused", "declined", "user", "limit", "timeout", "fatal", "unverified"):
                 return a
-            if a.status == "failed" or a.status == "refused":
+            if a.status == "failed" or a.status == "refused":  # tried twice: the contract's own hand-off line
                 return _Attempt("failed", a.reason or errors.NOTHING_CHANGED, a.control or first.control)
         return a
 

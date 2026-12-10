@@ -1,0 +1,64 @@
+# UIX-Z progress (integration)
+
+Branch per PR from the latest origin/main, worktree `~/Desktop/Operon-uix-z`, test port 7856 (never 7842). Three PRs, one
+after the other; each waits for Chetan's merge. The executor ships off in every one.
+
+## PR Z1: safety gates in code (no wiring)
+
+| Finding | What | Status | Proof (each new test failed on the old code first) |
+|---|---|---|---|
+| F227 | The worker had no route for `autopilot_decide`: page text fell into the generic text branch (free OpenRouter models first) | fixed | `tests/test_worker_autopilot_route.py` |
+| F231 | A failed step was retried a second way whatever it was: a key the model chose was pressed again, typed text typed again after a click into the field, a click retried with Enter wherever focus was | fixed | `tests/ui_executor/test_uix_z1_no_retry.py` |
+| F228 | Verify knew only "the screen changed" | fixed: type, key and scroll have their own checks | `tests/ui_executor/test_uix_z1_verify_actions.py` |
+| F226 | A plan step's `match` was carried, never checked | fixed (cheap): see the note below | `tests/ui_executor/test_uix_z1_verify_actions.py` (F226 section) |
+| F233 | The desktop driver's `open app` went through a `term_read` step the autopilot profile doesn't have | fixed without widening the profile | `tests/test_desktop_driver.py` (open_app section) |
+| F234 | The desktop click and type tests ran in the guide profile | moved to the real autopilot profile, and `desktop/live_check.py` too | `tests/test_desktop_driver.py` |
+
+### F227: the worker's route
+
+`x-oculiz-kind: autopilot_decide` → Gemini direct (`AI_MODELS_GEMINI_AUTOPILOT`) → OpenRouter paid with zero data
+retention (`AI_MODELS_OR_AUTOPILOT`) → busy. Never a free model, never Workers AI, never a model picked in the app
+first, with or without a picture. `runPlan` also refuses a free, Workers AI or non-zero-retention OpenRouter model for
+this kind, whatever a plan names (a bad variable, a later edit). The bake-off pin is `x-oculiz-autopilot-model`
+(eval accounts in `AI_EVAL_ACCOUNTS` only, a model in `AI_MODELS_AUTOPILOT_PINNABLE`, never a free one, no fallback;
+a model with a "/" is OpenRouter's, zero data retention). The app never sends it. **Not deployed**: the worker
+deploy (`cd worker && npm run deploy`) is Chetan's; until it is deployed the live worker still routes this kind as
+plain text, so the executor must stay off (turn-on checklist, Z3).
+
+### F231: what is retried
+
+Only a click on a plain button or link, once, by another route to the same control: clicking it where `find()`
+by fingerprint finds it now (a new place), or Enter while that very button holds focus (Enter goes to whatever has
+focus; without focus it could submit a form from a text field). A key the model chose, typed text, a choice in a list,
+back, opening a page or an app and waiting are never repeated. Toggles keep F230's rule. The step goes to the user
+(Guide rings the control) with a line written by code that names the control or the key, never a typed value.
+
+### F228: per-action checks (`autopilot/verify.py`)
+
+- **type:** the field is read back, found by ref or by fingerprint: the typed text → done; its old value → failed
+  (no retry, F231); another value (autocomplete, formatting), the field gone, or a secure field (never read) → can't
+  tell → one more look → `verify_unknown`.
+- **key** (on no control, the model's own): focus moved, or another page or window → done; nothing changed at all →
+  failed; anything else → can't tell. The loop's own Enter on a focused button names the button and keeps F120's rule.
+- **scroll:** a control moved, or the list of controls changed → done; positions known and nothing moved → failed;
+  no positions (a lane that gives no boxes) → can't tell. Scroll is now verified at all (`loop.VERIFY_KINDS`).
+- Guide's own check (`guide_advance.verify`) is unchanged; its tests are untouched.
+
+Cost: a key that only filters a list in place, and typing into a field that formats what it is given, now stop with
+`verify_unknown`. Z3's perfect-model run reports how many tasks that costs.
+
+### F226: design note (does verify confirm the right control was acted on?)
+
+`Command.expect` (F120's `ExpectedChangeLike`) has `expected_change`, `match` and `name`. F120's rule reads only the
+first. Decision: check the other two in the executor's verify, after a "done", because it is cheap and strict:
+
+- `name` set: the control acted on (the ref's control in the look before) must have that name (case and spacing
+  ignored), else "can't tell". This catches a stale ref that now points at another control.
+- `match` set: the text must be on the screen after (title, address, page text or a control's name), else "can't tell".
+- Neither set (every model command today): checked as before.
+
+The gap that stays: nothing gives a model command an `expect` today. The translator builds commands without one, and
+only `profile_data.fill` copies one through. So F226's check bites on recipe and plan steps only. Giving the model's
+commands an expectation would be a translator and prompt change (more tokens per Decide, and the model's word on what
+should happen), not done here. Checking the name before acting (in Check) would be stricter still; Check already
+refuses a ref that isn't on the screen (`no_such_control`), and the driver re-reads the ref at act time.

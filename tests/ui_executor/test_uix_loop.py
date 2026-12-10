@@ -68,6 +68,7 @@ async def test_ok_steps_have_an_empty_reason():
 # -- retry a different way, then Guide ---------------------------------------------------------------------------
 async def test_a_retry_that_works_the_second_way():
     d = form_driver(results=[ActResult(ok=True, changed=False)])  # the first click does nothing
+    d.screens["form"].controls[4].state = frozenset({"focused"})  # F231: Enter only while the button holds focus
     dec = ScriptDecider([click("Search"), 'done "ok"'])
     ap, host, trace, did, clock = make(d, dec)
     res = await ap.run()
@@ -79,16 +80,18 @@ async def test_a_retry_that_works_the_second_way():
     assert trace.rows[0]["reason"] == errors.NOTHING_CHANGED and host.guides == []
 
 
-async def test_a_typing_retry_clicks_the_field_first():
+async def test_typing_that_does_not_take_is_not_retried():
+    """F231 (UIX-Z): typed text is never sent twice (it used to click the field and type again)."""
     d = form_driver(results=[ActResult(ok=True, changed=False)])
     ap, host, trace, did, clock = make(d, ScriptDecider([type_("From", "Delhi"), 'done "ok"']))
     res = await ap.run()
     acts = [c[1].kind.value for c in d.calls if c[0] == "act"]
-    assert res.state == L.DONE and acts == ["type", "click", "type"]
+    assert res.state == L.TO_GUIDE and acts == ["type"] and "Delhi" not in host.guides[0][1]
 
 
 async def test_a_step_that_fails_twice_goes_to_guide():
     d = form_driver(results=[ActResult(ok=True, changed=False), ActResult(ok=True, changed=False)])
+    d.screens["form"].controls[4].state = frozenset({"focused"})  # F231: the second way needs the button focused
     dec = ScriptDecider([click("Search")])
     ap, host, trace, did, clock = make(d, dec)
     res = await ap.run()

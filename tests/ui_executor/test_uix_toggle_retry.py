@@ -21,10 +21,13 @@ TOGGLES = [("checkbox", (), ("checked",)), ("radio", (), ("selected",)), ("radio
 class Page(FakeDriver):
     """One control. A click gives it `after` (None: nothing happens); `late`: only by the time it is found again."""
 
-    def __init__(self, role, before=(), after=None, late=False, **kw):
+    def __init__(self, role, before=(), after=None, late=False, focused=False, **kw):
         super().__init__([Screen("a", [FakeControl(role, NAME, state=frozenset(before))], data_text="Settings",
                                  where="https://a.test/")], **kw)
         self.after, self.late = after, late
+        if focused:
+            c = self.screens["a"].controls[0]
+            c.state = frozenset(c.state) | {"focused"}
 
     def _take(self):
         self.screens["a"].controls[0].state = frozenset(self.after)
@@ -94,14 +97,21 @@ async def test_an_already_set_toggle_stops_with_verify_unknown(role, state):
     assert d.sent() == ["click"] and not host.guides
 
 
-# c. plain buttons and links keep the Enter retry
+# c. plain buttons and links keep the Enter retry, only while they hold focus (F231: Enter goes to whatever has focus)
 @pytest.mark.parametrize("role", ["button", "link"])
 async def test_a_dead_button_or_link_still_gets_the_enter_retry(role):
-    d = Page(role)
+    d = Page(role, focused=True)
     res, host, trace = await run(d)
     assert d.sent() == ["click", "Enter"]
     assert (res.state, res.reason) == (L.TO_GUIDE, errors.HANDED_TO_GUIDE)
     assert host.guides[0][1] == errors.line(errors.HANDED_TO_GUIDE)
+
+
+@pytest.mark.parametrize("role", ["button", "link"])
+async def test_a_dead_button_or_link_without_focus_gets_no_enter(role):
+    d = Page(role)
+    res, host, trace = await run(d)
+    assert d.sent() == ["click"] and (res.state, res.reason) == (L.TO_GUIDE, errors.HANDED_TO_GUIDE)
 
 
 # d. the state changes: done
