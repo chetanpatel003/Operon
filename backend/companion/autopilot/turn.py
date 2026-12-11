@@ -4,9 +4,9 @@ session.py calls `run(turn, host)` only when the router returned profile "autopi
 request's `autopilot` flag is set, and session sets that flag only from `settings.autopilot_enabled()`, read at each
 turn (never from words, a model, a page or a file). `run` reads the setting once more before anything is made.
 
-    driver    DRIVER_FACTORY (tests: a FakeDriver). The default is the web lane's own browser window, and only when
-              the browser is already installed: this never downloads one (install.ensure_browser asks first; that is a
-              turn-on step, docs/ui-executor-turn-on.md).
+    driver    DRIVER_FACTORY (tests: a FakeDriver). The default is the web lane's own browser window, on an installed
+              Chrome or Edge or an already-installed Chromium: this never downloads one (install.ensure_browser, which
+              asks first, is the only way to get Chromium, and is never called from a turn).
     decider   DECIDER_FACTORY (tests: a scripted model). The default is decide.BrainDecider (x-oculiz-kind:
               autopilot_decide, F227's worker route).
     host      OverlayHost: the overlay's own cards over act.CONFIRMS (confirm, plan, stuck), speech through the
@@ -16,8 +16,10 @@ turn (never from words, a model, a page or a file). `run` reads the setting once
     activity  one Activity entry per finished task: ids and counts only (task id, state, reason code, steps). Never the
               request's words, a typed value or page text.
 
-Profile values (UIX-C's profile_data.fill) are not wired into the loop yet: the loop offers the model no saved fields,
-so it can never type a {profile:...} placeholder. That is a turn-on gate (docs/ui-executor-turn-on.md).
+Saved details (F239, UIX-T): only with the profile switch on (autopilot/profile_wire.py): the field names go to Decide,
+the values show once on the plan card, and a value is typed only after the card's yes, through profile_data.fill.
+Switch off: nothing reads the saved profile file. The browser (F240): an installed Chrome or Edge first, else Oculiz's
+own Chromium if already there; no download from a turn.
 """
 
 from __future__ import annotations
@@ -60,12 +62,19 @@ def attach_gate(driver, turn, host) -> None:
 
 
 async def _web_driver(turn):
-    from .web import install
+    """F240 (UIX-T): an installed Chrome or Edge first (only at its standard install path: launch.known_browsers),
+    then Oculiz's own Chromium if it is already installed. Never a download from a turn: install.ensure_browser, which
+    asks first, is the only way to get Chromium, and nothing here calls it."""
+    from .web import install, launch
     from .web.driver import WebDriver
 
-    if not install.browser_status().ready:
-        raise NotReady("browser")
-    return await WebDriver.open()
+    if install._have_playwright():
+        exe = launch.installed_browser()
+        if exe:
+            return await WebDriver.open(executable=exe)
+    if install.browser_status().ready:
+        return await WebDriver.open()
+    raise NotReady("browser")
 
 
 # -- the Host: the overlay's own cards ------------------------------------------------------------------------------
@@ -92,8 +101,9 @@ class OverlayHost:
         return await self._card(act_mod.ANSWERS, {"summary": card_text, "source": src}) == "confirm"
 
     async def plan_card(self, lines: Sequence[str], fields: Sequence[str]) -> bool:
-        shown = [str(x)[:200] for x in lines][:12]
-        shown += [f"Type your saved {f.replace('_', ' ')}" for f in fields]  # names only, never a value
+        shown = [str(x)[:200] for x in lines][:16]
+        if not any(str(x).startswith("Type your saved") for x in shown):  # the loop gives the values when it has them
+            shown += [f"Type your saved {f.replace('_', ' ')}" for f in fields]
         return await self._card(act_mod.ANSWERS, {"kind": "plan", "summary": "Autopilot's plan", "lines": shown}) \
             == "confirm"
 
@@ -172,8 +182,7 @@ async def run(turn, host) -> Optional[TaskResult]:
     try:
         driver = await (DRIVER_FACTORY or _web_driver)(turn)
     except NotReady:
-        turn.emit({"type": "notice", "message": NO_BROWSER_LINE})
-        await OverlayHost(turn, host).say(NO_BROWSER_LINE)
+        await OverlayHost(turn, host).say(NO_BROWSER_LINE)  # spoken, or one notice when it can't be
         res = TaskResult("failed", errors.NOT_SUPPORTED, NO_BROWSER_LINE, 0)
         turn.tr.set_path("autopilot")
         turn.tinfo["outcome"] = "error"
@@ -182,10 +191,13 @@ async def run(turn, host) -> Optional[TaskResult]:
     attach_gate(driver, turn, host)
     ui = OverlayHost(turn, host, driver)
     try:
+        from . import profile_wire
+
+        saved = profile_wire.for_turn(turn)  # F239: None (nothing read) unless the profile switch is on
         ap = Autopilot(goal=str(getattr(turn, "user_text", "") or ""), driver=driver,
                        decider=(DECIDER_FACTORY or BrainDecider)(), host=ui, trace=TurnTraceSink(turn.tr),
                        did=DidLog(turn), rec=getattr(turn, "task", None), enabled=settings.autopilot_enabled,
-                       profile_fields=())
+                       profile=saved)
         res = await ap.run()
     finally:
         try:

@@ -238,12 +238,14 @@ class Autopilot:
                  trace: Optional[TraceSink] = None, did: Optional[DidSink] = None,
                  rec: Optional[tasks_mod.TaskRecord] = None, recipe: Optional[Recipe] = None,
                  verify: Optional[Callable] = None, enabled: Optional[Callable[[], bool]] = None,
-                 profile_fields: Sequence[str] = ()):
+                 profile_fields: Sequence[str] = (), profile=None):
         self.goal, self.driver, self.decider, self.host = goal, driver, decider, host
         self.limits, self.clock, self.trace, self.did, self.rec, self.recipe = limits, clock, trace, did, rec, recipe
         self.verify = verify or DEFAULT_VERIFY
         self.enabled = enabled or _setting_on
-        self.offered_fields = tuple(profile_fields)
+        # F239 (UIX-T): saved details (autopilot/profile_wire.Profile), only when the profile switch is on
+        self.profile = profile
+        self.offered_fields = tuple(profile_fields) or (tuple(profile.offered()) if profile is not None else ())
         self.scope = scope or scope_mod.build(goal)
         self.n = 0  # steps so far (carried across a resume)
         self.visited: set[str] = set()
@@ -318,12 +320,16 @@ class Autopilot:
         if not needs_plan_card(items, self.limits, fields):
             return None
         lines = [i.text for i in items] or [self.goal.strip()[:200]]
+        if fields and self.profile is not None:
+            lines = lines + self.profile.card_lines(fields)  # F239: the values, shown once, for the user to approve
         self._carded = True
         if not await self.host.plan_card(lines, fields):
             self._trace(None, "plan", Tier.ASK, False, reason=errors.DECLINED, outcome="plan_declined")
             return self._finish(CANCELLED, errors.DECLINED)
         if fields:
             self.scope = self.scope.with_profile_fields(fields)
+            if self.profile is not None:
+                self.profile.approve(fields)
         self._note("approval", "Plan card confirmed", source="user", fields=len(fields))
         return None
 
@@ -528,7 +534,24 @@ class Autopilot:
             if callable(hook):
                 hook(cmd)
         t_act = self.clock()
-        res = await self._call(self.driver.act(cmd))
+        sent = cmd
+        if cmd.kind == CommandKind.TYPE and self.scope.profile_field(cmd.text):
+            # F239: the saved value goes in here, after Check allowed the field (approved on the plan card)
+            fr = self.profile.fill(cmd, ctl) if self.profile is not None else None
+            if fr is None or fr.command is None:
+                code = fr.reason if fr is not None and fr.reason else errors.VALUE_NOT_ALLOWED
+                self._trace(t_start, cmd, tier, called, reply=reply, reason=code, outcome="refused")
+                self.history.append(history_line(self.n, redacted(cmd), f"refused ({code})"))
+                if code in errors.TO_USER:
+                    return _Attempt("user", code, ctl)
+                return _Attempt("refused", code, ctl)
+            sent = fr.command
+            if self._confirmed_now and not tag:  # F238's one-step confirmation names the command actually sent
+                hook = getattr(self.driver, "confirm_next", None) or getattr(getattr(self.driver, "gate", None),
+                                                                             "confirm_next", None)
+                if callable(hook):
+                    hook(sent)
+        res = await self._call(self.driver.act(sent))
         if res is _TIMEOUT:
             self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.STEP_TIMEOUT, outcome="timeout")
             return _Attempt("timeout", errors.STEP_TIMEOUT, ctl)
@@ -566,12 +589,12 @@ class Autopilot:
             if after is _TIMEOUT:
                 return _Attempt("timeout", errors.STEP_TIMEOUT, ctl)
             # `target`: the control a key press is meant to press (it names none), so the check can still tell.
-            outcome = await self._verified(cmd, obs, after, res, ctl or target)
+            outcome = await self._verified(sent, obs, after, res, ctl or target)  # F239: the filled value
             if outcome == "unsure":  # F225: one more look, never another action
                 after = await self._call(self.driver.observe())
                 if after is _TIMEOUT:
                     return _Attempt("timeout", errors.STEP_TIMEOUT, ctl)
-                outcome = await self._verified(cmd, obs, after, res, ctl or target)
+                outcome = await self._verified(sent, obs, after, res, ctl or target)  # F239: the filled value
                 if outcome not in fine:
                     outcome = "unsure"
             if outcome == "unsure":
@@ -836,6 +859,11 @@ class Autopilot:
 
     def _finish(self, state: str, reason: str, line: str = "") -> TaskResult:
         line = line or (errors.line(reason) if reason else "")
+        if self.profile is not None:
+            try:
+                self.profile.end()  # F239: the approval ends with the task
+            except Exception:
+                log.exception("profile approval end failed")
         if self.rec is not None and state != OFF:
             try:
                 self.rec.end("done" if state == DONE else "cancelled", reason or state)

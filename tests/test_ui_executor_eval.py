@@ -291,10 +291,19 @@ def test_live_refuses_without_every_guard_and_never_calls(capsys, monkeypatch):
     assert bakeoff.main(["--live", "--max-credits", "9999", "--accept-estimate", "1.0",
                          "--i-know-this-costs-credits"]) == 2  # not the tool's own estimate
     assert "not this tool's estimate" in capsys.readouterr().out
-    # every guard met: still no call (the live models aren't wired), and a distinct exit code
+    # every guard met: the run goes ahead (UIX-T T2 wired it). Here through a stub sender: no network, no token.
     blocked = netguard.install(monkeypatch)
-    assert bakeoff.main(ok) == 3
-    assert "Nothing was called" in capsys.readouterr().out and blocked == []
+    sent = []
+
+    def stub(cand):
+        async def send(system, prompt):
+            sent.append(cand.key)
+            return bakeoff.Reply('done "x"', cand.model_id, 1.0)
+        return send
+
+    monkeypatch.setattr(bakeoff, "SENDER_FACTORY", stub)
+    assert bakeoff.main(ok) == 0
+    assert "LIVE RUN" in capsys.readouterr().out and blocked == [] and len(sent) == 3 * len(TASKS)
 
 
 # -- F229: the "no network" guard lets this computer's own sockets through -------------------------------------------
@@ -374,11 +383,14 @@ def test_f229_asyncio_runs_under_the_guard_also_with_windows_socketpair(monkeypa
     assert asyncio.run(one()) == 1 and blocked == []
 
 
-def test_live_model_is_a_stub():
-    with pytest.raises(NotImplementedError):
-        asyncio.run(models.LiveModel("claude-haiku-5-5", "low").decide(None, []))
-    with pytest.raises(NotImplementedError):
-        models.parse_reply("click @1", None)
+def test_the_live_model_parses_through_the_products_translator():
+    """UIX-T T2: wired (tests/test_uix_t2_bakeoff_live.py has the rest). A refused reply ends the task."""
+    from backend.companion.autopilot.types import CommandKind
+
+    assert models.parse_reply("click @1", None).kind == CommandKind.CLICK
+    assert models.parse_reply('done "ok"', None) == models.Ending("done", text="ok")
+    refused = models.parse_reply("rm -rf ~", None)
+    assert isinstance(refused, models.Ending) and refused.kind == "refuse" and refused.reason
 
 
 # -- the manual-check doc (step 4) ----------------------------------------------------------------------------------

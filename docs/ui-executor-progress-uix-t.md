@@ -66,3 +66,36 @@ Fixtures given the effect a real page or app has:
 
 F244 is the next verify question: a click whose control disappears while the page's own text changes could count as
 done. Not changed here: it is a check, and T1 changes no verify rule.
+
+## T2: saved details, the browser, and live wiring (nothing live)
+
+Branch `uix-t/t2-profile-browser`, worktree `~/Desktop/Operon-uix-t2`, from origin/main 0767cd7 (T1 merged). F245
+was closed in T1 and isn't part of T2.
+
+| ID | Status | What changed | Test (red on main first) |
+|---|---|---|---|
+| F239 | fixed | Saved details, all behind the profile switch (off by default), through `autopilot/profile_wire.py`. **Switch off:** `for_turn` returns None and nothing reads the saved profile file. **Switch on:** the saved fields' names go to Decide; the plan card shows each value once (the only place a value is shown); the plan card's yes approves those fields for this task only (`profile_data.Approvals`); at the typing step, after Check allowed it, `profile_data.fill` puts the value in (never into a secure field, only a matching control, only an approved field); F228's read-back compares the filled value; each use is traced by field name only; the approval ends with the task. The trace never holds a value. | `tests/test_uix_t2_profile_browser.py`: the switch-on fill and the card's no were red on main |
+| F240 | fixed | `turn._web_driver`: an installed Chrome or Edge first, only at its standard install path (`launch.known_browsers`; stricter than Playwright's channel lookup, which searches); then Oculiz's Chromium if it is already installed; else one line and stop. No download from a turn: `install.ensure_browser` (which asks first) is the only way to get Chromium, and the turn never calls it (an AST check). No browser is launched in a test. | same file: the installed-Edge path and the single line were red on main |
+| Live plumbing | wired, not run | `models.parse_reply` goes through the product's translator; `models.LiveModel` builds the product's Decide prompt and asks a sender; `bakeoff.py` has `--probe` (one Decide call on the contract screen: checks the reply parses and `x-oculiz-model-key` names the pinned model) and `--live` (every candidate, or `--model KEY`, on all 70 tasks, stopping once `--max-credits` is spent), both refused without every flag; the sender goes through `OculizAIClient` (kind `autopilot_decide`, eval header `x-oculiz-autopilot-model`, which the client now sends for that kind as it does for files) and reads the account token only on those paths. | `tests/test_uix_t2_bakeoff_live.py`: network blocked, stub sender, red on main (no `--probe`, no sender) |
+
+Notes:
+- The autopilot pin has no thinking header, so "Flash (minimal thinking)" runs at the model's default thinking.
+- Haiku 5.5's OpenRouter id and price are placeholders: it isn't in the worker's `AI_MODELS_AUTOPILOT_PINNABLE`.
+- The estimate rose from 1,752 to 1,962 credits because T1's scripts name more steps.
+
+### Live commands for Chetan (none has run)
+
+Estimates are from `python tests/ui_executor_eval/bakeoff.py --estimate`, with no call made: 327 Decide calls per model
+(the scripted decisions plus 25% for retries).
+
+| Step | Command | Estimate | `--max-credits` |
+|---|---|---|---|
+| 0 | Deploy the worker first (F227's route and pin): `cd worker && npx wrangler deploy --dry-run`, then `npm run deploy`; put the eval account in `AI_EVAL_ACCOUNTS` (`npx wrangler secret put AI_EVAL_ACCOUNTS`) | 0 credits | n/a |
+| 1 | Probe, one Decide call: `python tests/ui_executor_eval/bakeoff.py --probe --model flash-lite --max-credits 5 --accept-estimate 1 --i-know-this-costs-credits` | 1 credit | 5 |
+| 2 | Bake-off, Flash-Lite: `... --live --model flash-lite --max-credits 330 --accept-estimate 327 --i-know-this-costs-credits` | 327 | 330 |
+| 3 | Bake-off, Flash: `... --live --model flash-min --max-credits 660 --accept-estimate 654 --i-know-this-costs-credits` | 654 | 660 |
+| 4 | Bake-off, Haiku 5.5: only after its id and price are measured and it is in `AI_MODELS_AUTOPILOT_PINNABLE` and `context_windows.MODELS`; rerun `--estimate` | 981 (placeholder price) | the new estimate, rounded up |
+| all | All three together: `... --live --max-credits 1970 --accept-estimate 1962 --i-know-this-costs-credits` | 1,962 | 1,970 |
+
+The live judge is the bare runner's (`runner.judge` on the actions the model chose), as the bake-off was designed; the
+real-loop eval stays offline.
