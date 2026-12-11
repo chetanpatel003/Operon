@@ -44,6 +44,9 @@ AI_MODELS_OR_AUTOPILOT = "google/gemini-3.5-flash-lite,google/gemini-3.8-flash"
 # A "/" model is OpenRouter's (zero data retention). Haiku 5.5 is added here (with its context window in
 # backend/companion/context_windows.py) once its OpenRouter id and price are measured, before the bake-off.
 AI_MODELS_AUTOPILOT_PINNABLE = "gemini-flash-lite-latest,gemini-flash-latest"
+# F255: how much Gemini thinks on Decide (none, minimal or low): GEMINI_AUTOPILOT_THINKING. Left UNSET on purpose
+# (the model's own default) until the bake-off measures a level; an eval account may set its own per call with
+# x-oculiz-autopilot-thinking.
 
 # --- Oculiz AI models -----------------------------------------------------------
 # Free models on OpenRouter first ($0; 1,000/day for the service once $10 bought) ...

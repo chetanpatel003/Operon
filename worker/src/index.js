@@ -317,10 +317,26 @@ function autopilotPinCheck(env, headers, acct, kind) {
   const allowed = String(env.AI_EVAL_ACCOUNTS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
   const who = [String(acct.id || ""), String(acct.email || "")].map((x) => x.trim().toLowerCase()).filter(Boolean);
   if (!allowed.length || !who.some((w) => allowed.includes(w))) return ignored("account not listed");
-  if (!asked) return { pin: null, header: "" };
+  // F255 (UIX-R R4): the bake-off also sets how much the model thinks (x-oculiz-autopilot-thinking), eval accounts only
+  const t = String(headers.get("x-oculiz-autopilot-thinking") || "").trim().toLowerCase();
+  const thinking = AUTOPILOT_THINKING_LEVELS.includes(t) ? t : "";
+  if (!asked) return { pin: thinking ? { model: "", thinking } : null, header: "" };
   const pinnable = listVar(env.AI_MODELS_AUTOPILOT_PINNABLE || "").filter((m) => !isFreeModel(m));
   if (!pinnable.includes(asked)) return ignored("model not pinnable");
-  return { pin: { model: asked, thinking: "" }, header: "applied: " + asked };
+  return { pin: { model: asked, thinking }, header: "applied: " + asked };
+}
+/** F255 (UIX-R R4): Decide's thinking levels. The product route's level is the GEMINI_AUTOPILOT_THINKING var (unset:
+ * the model's own default); an eval account's x-oculiz-autopilot-thinking wins for its own calls. */
+const AUTOPILOT_THINKING_LEVELS = ["none", "minimal", "low"];
+/** How much the model thinks on this call: a pin's level, else Decide's var for autopilot_decide, else F49's screen
+ * thinking. "" leaves the model's default. */
+function callThinking(env, request, body, kind, pin) {
+  if (pin && pin.thinking) return pin.thinking;
+  if (kind === AUTOPILOT_KIND) {
+    const v = String(env.GEMINI_AUTOPILOT_THINKING || "").trim().toLowerCase();
+    return AUTOPILOT_THINKING_LEVELS.includes(v) ? v : "";
+  }
+  return screenThinking(env, request, body);
 }
 /** A pinned eval call: that one model, no fallback (another model must never answer for it), else busy. Gemini's
  * models directly; an OpenRouter model (autopilot_decide only, a "/" in its name) with zero data retention. */
@@ -519,8 +535,7 @@ async function aiChat(request, env) {
     throw new HttpError(503, BUSY_MESSAGE, "busy");
   }
 
-  const hit = await runPlan(env, plan, body, { kind, image,
-    thinking: (pin && pin.thinking) || screenThinking(env, request, body) });
+  const hit = await runPlan(env, plan, body, { kind, image, thinking: callThinking(env, request, body, kind, pin) });
   const { res, model, via, paid, zdr } = hit;
   const counter = via === "cf" ? "ai_cf" : via === "gemini" ? "ai_gemini" : hit.web ? "ai_search"
     : zdr ? "ai_or_screen" : paid ? "ai_free_paid" : "ai_free_model";

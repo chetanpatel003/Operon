@@ -209,7 +209,7 @@ def _typing_findings(cmd: Command, c: Control, obs: Observation, scope: TaskScop
         if field in scope.profile_fields:
             return [_F(Tier.CHANGE, "", source=Source.PROFILE)]
         return [_F(Tier.NEVER, errors.VALUE_NOT_ALLOWED)]
-    if scope.user_said(cmd.text):
+    if scope.value_is_users(cmd.text, f"{c.name or ''} {c.value or ''}"):  # F256: the same day counts
         return [_F(Tier.CHANGE, "")]
     src = _source_of(obs)
     if said(cmd.text, obs.data_text):

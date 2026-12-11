@@ -22,6 +22,10 @@ MAX_CONTROLS = 120
 MAX_DATA = 3000
 MAX_HISTORY = 8
 MAX_REPLY_CHARS = 1500
+# F252 (UIX-R R4): Decide's output budget. The product sends none (brain.stream takes no cap, so the worker's own
+# default applies) and stops reading at MAX_REPLY_CHARS. The bake-off sends exactly this, so a model that thinks
+# isn't cut off by an eval-only cap.
+DECIDE_MAX_TOKENS: Optional[int] = None
 FENCE = "=====DATA====="
 
 SYSTEM = f"""You do a task for the user on a web page or in an app, one step at a time. Each turn you see the \
@@ -37,7 +41,7 @@ open app "name"       open an app
 wait_for "text"       wait until the text or a control shows
 back                  go back one page
 say "words"           tell the user something short
-ask "question" ["choice", "choice"]   ask the user (the [choices] list is required: two or more)
+ask "question" ["choice", "choice"]   ask the user (choices optional: without them the card offers Done / Stop)
 done "summary"        the task is finished
 
 Rules:
