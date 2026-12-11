@@ -556,7 +556,7 @@
       if (d === "left") return [clamp(b.right + gap, 16, vw() - w - 16), clamp(b.top, 16, vh() - h - 16)];
       return [clamp(b.left - gap - w, 16, vw() - w - 16), clamp(b.top, 16, vh() - h - 16)];
     }
-    if (m.x != null && m.y != null) {
+    if (m.x != null && m.y != null && t.shot) {
       const [x, y] = shotPoint(t.shot, m.x, m.y);
       return [clamp(x, 16, vw() - w - 16), clamp(y, 16, vh() - h - 16)];
     }
@@ -832,7 +832,8 @@
         const line = t.lines.get(ev.line);
         if (!line) break;
         line.marks.push(ev);
-        if (line.started && t.shot) revealMark(t, ev, line);
+        // A card needs no screenshot: without this, one that arrived after its line began was never drawn.
+        if (line.started && (t.shot || ev.kind === "card")) revealMark(t, ev, line);
         break;
       }
       case "line_start": {

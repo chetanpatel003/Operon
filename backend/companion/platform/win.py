@@ -245,6 +245,13 @@ class WinPlatform:
             out.append(e)
         return out
 
+    def page_lines(self, title_has: tuple[str, ...], needle: str, timeout: float = 3.0) -> list[str]:
+        if not isinstance(self.src, WinSource):
+            return []  # a recorded source: never the real screen
+        from .. import uia
+
+        return uia.page_names(title_has, needle, timeout)
+
     def element_at(self, px: float, py: float, full: bool = False) -> dict | None:
         dm = self._map()
         hit = (self.src.element_detail if full else self.src.clickable_at)(*dm.to_phys(px, py))

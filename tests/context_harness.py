@@ -88,12 +88,12 @@ def run_script(script: dict, mp, dialect: str = "bash", setup=None) -> tuple[lis
     async def resolve_(choice="auto"):
         return "scripted", "context-eval"
 
-    async def stream(tool, model, system, messages, image_b64, meter=None, kind=""):
+    async def stream(tool, model, system, messages, image_b64, meter=None, kind="", max_tokens=None):
         # Recorded with "/" on every computer: Windows writes these paths with backslashes, and a check for the
         # forward-slash form would never match there, so an "absent" check could not catch a leak.
         slashed = [{**m, "content": m["content"].replace(os.sep, "/")} if isinstance(m.get("content"), str) else m
                    for m in messages]
-        calls.append({"user": slashed[-1]["content"] if slashed else "", "messages": slashed, "system": system,
+        calls.append({"max_tokens": max_tokens, "user": slashed[-1]["content"] if slashed else "", "messages": slashed, "system": system,
                       "kind": kind})
         text = queue.pop(0) if queue else ("done" if kind == "files" else 'say("Okay.")')
         for line in text.splitlines():

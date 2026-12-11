@@ -538,12 +538,14 @@ def handed_over(g, reason: str = "", turn: Turn | None = None, host=None, kind: 
         escalate.record(turn, host, kind, reason, source, n=g.handed_step + 1 if g.skill else g.handed_step)
 
 
-async def _say(turn: Turn, host, msg: str, wait_s: float = 30) -> None:
+async def _say(turn: Turn, host, msg: str, wait_s: float = 30, card: dict | None = None) -> None:
     """One spoken line, outside a model's answer."""
     sp = speech.LineSpeaker(turn.on_voice)
     host.state.speaker = turn.speaker = sp
     lid = f"{turn.turn_id}-1"
     turn.emit({"type": "line", "id": lid, "text": msg})
+    if card:  # a card of results code built (flights.py): drawn like the model's card()
+        turn.emit({"type": "mark", "kind": "card", "line": lid, **card})
     turn.tr.step("say", {"text": msg}, "spoken")
     sp.say(lid, msg)
     sp.finish()

@@ -29,6 +29,16 @@ SITES: dict[str, tuple[str, str]] = {
     "notion": ("Notion", "https://www.notion.so"),
     "figma": ("Figma", "https://www.figma.com"),
     "spotify web": ("Spotify", "https://open.spotify.com"),
+    "prime video": ("Prime Video", "https://www.primevideo.com"),
+    "hotstar": ("JioHotstar", "https://www.hotstar.com"),
+    "sony liv": ("Sony LIV", "https://www.sonyliv.com"),
+    "skyscanner": ("Skyscanner", "https://www.skyscanner.co.in"),
+    "flipkart": ("Flipkart", "https://www.flipkart.com"),
+    "myntra": ("Myntra", "https://www.myntra.com"),
+    "snapdeal": ("Snapdeal", "https://www.snapdeal.com"),
+    "blinkit": ("Blinkit", "https://blinkit.com"),
+    "swiggy": ("Swiggy", "https://www.swiggy.com"),
+    "zomato": ("Zomato", "https://www.zomato.com"),
     "irctc": ("IRCTC", "https://www.irctc.co.in"),  # F108: its sign-in is the LOGIN button on this page
 }
 # F108: "open github and log in": the sign-in page, where a site has its own. The user signs in there; Oculiz never
@@ -46,6 +56,8 @@ SIGN_IN_LINE = "Sign in there yourself: I never type passwords, codes or account
 ALIASES = {
     "you tube": "youtube", "google mail": "gmail", "drive": "google drive", "docs": "google docs",
     "calendar": "google calendar", "maps": "google maps", "chat gpt": "chatgpt", "twitter": "x",
+    "amazon prime": "prime video", "amazon prime video": "prime video", "jiohotstar": "hotstar",
+    "jio hotstar": "hotstar", "sonyliv": "sony liv",
     "whatsapp": "whatsapp web", "git hub": "github", "linked in": "linkedin",
 }
 
@@ -76,7 +88,7 @@ def open_command(text: str) -> tuple[str, str] | None:
     if not m:
         return None
     target = re.sub(r"^(?:the|my)\s+", "", m.group("target").strip().lower())
-    target = re.sub(r"\s+(?:account|website|site|page|web ?site|app)$", "", target)
+    target = re.sub(r"\s+(?:account|website|site|page|web ?site|app|link)$", "", target)
     key = ALIASES.get(target, target)
     if key in SITES:
         name, url = SITES[key]

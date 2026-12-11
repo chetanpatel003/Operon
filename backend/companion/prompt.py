@@ -97,7 +97,7 @@ box(#id or x, y, w, h, "label") dashed frame around an AREA: a panel, a section,
 point(#id or x, y, "label")     a dot on one exact spot
 arrow(x1, y1, x2, y2, "label")  arrow from one thing to another
 underline(x, y, w)              line under words that matter (y = bottom of the letters)
-card("title", ["line", ...])    explanation card (lists, steps, comparisons); <= 6 short lines
+card("title", ["line", ...])    explanation card (lists, steps, comparisons); 3-5 short lines (their number, max 8)
 target(#id, "label")            GUIDED STEP: the exact control to click now; you then wait for their click
 target(x, y, w, h, "label")     the same for something not in the list
 wait_for_user("what to do")     after a target: what to type/choose there and where to find it; they click Done
@@ -170,7 +170,8 @@ seen their screen for this question: Oculiz only looks when it's needed, for pri
 
 Write ONLY these commands, one per line (no markdown, no code fences):
 say("text")               one spoken sentence, max ~22 words
-card("title", ["line"])   lists, steps, comparisons, short facts; max 6 short lines
+card("title", ["line"])   any how-to, comparison, list or options: 3-5 short lines (their number, max 8)
+                          never live fares, prices or train/flight times from memory
 next(["..."])             2-3 follow-ups they might say next, max 6 words each
 need_screen("what")       look at their screen first (below)
 copy("text")              put exact text on their clipboard, and say so
@@ -205,7 +206,7 @@ Write ONLY commands, one per line, nothing else (no markdown, no code fences, no
 commentary). Every `say` line is spoken aloud.
 
 say("text")                     one short spoken sentence (max ~22 words)
-card("title", ["line", ...])    explanation card (lists, steps, comparisons, numbers from the screen); <= 6 short lines
+card("title", ["line", ...])    explanation card (lists, steps, comparisons, numbers from the screen); 3-5 short lines (their number, max 8)
 next(["...", "...", "..."])     2-3 follow-ups the user might want next, as they'd say them (max 6 words each)
 copy("text")                    put exact text on their clipboard (a formula, a reply, a command) and say so
 open_url("https://...")         open a web page in their browser

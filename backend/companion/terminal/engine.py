@@ -32,10 +32,10 @@ import time
 from dataclasses import dataclass, field
 
 from .. import act as act_mod, folders
-from .. import files_loop, script_policy
+from .. import files_loop, flights, script_policy
 from .packs import p11_scripts
 from . import facts, fmt
-from . import rules9, seen
+from . import instant, rules9, seen, writing
 from .command import ASK_FIRST, CHANGE, NEVER, NOT_DEV, NOT_INSIDE, READ, Round
 from .parse import parse
 from . import did, filters, switches, words
@@ -234,6 +234,10 @@ async def run(profile, turn, host, replies=None) -> None:
     replies = replies or (list(fast.lines) if fast is not None else list(pre or [])) or None
     if fast is not None and fast.open is not None:
         replies = None
+    if fast is not None and fast.rule == "write_doc":
+        replies = await _document(turn, host, st, fast.query)
+        if replies is None:
+            return
     about = getattr(turn, "files_automation", "") or ""
     how = rules9.automation_follow_up(turn.user_text) if about else ""
     if how:
@@ -252,6 +256,12 @@ async def run(profile, turn, host, replies=None) -> None:
         await _open_found(turn, host, st, list(fast.open))
         queued = []
         st.ended = st.ended or "done"
+    elif fast is not None and fast.rule == "flights":
+        st.rounds, queued = 1, []
+        opening = parse(fast.lines[0], home=home, dialect=dialect, win=st.rc.os_name == "win")
+        if await _round(turn, host, opening, st, blocks) is not None:  # None: it already said why it didn't open
+            await _flight_card(turn, host, st, fast)
+            st.ended = st.ended or "done"
     elif not queued:
         turn.tool, turn.model = await files_loop._pick_model(turn, host)
         tr.set_model(turn.tool, turn.model)
@@ -310,6 +320,64 @@ async def run(profile, turn, host, replies=None) -> None:
     files_loop.keep_undo(turn)
     if st.ended != "stopped":
         await trash_card(turn, host)
+
+
+async def _flight_card(turn, host, st, fast) -> None:
+    """The flights on the page just opened, as a card (flights.py). Read by code: no model call."""
+    q = fast.query
+    turn.emit({"type": "status", "state": "thinking", "model": ""})
+    found = await asyncio.to_thread(flights.read, q["names"], q["day"], turn.cancel.is_set)
+    if turn.cancel.is_set():
+        st.ended = "stopped"
+        return
+    flights.keep(turn.code_links[0])
+    when = f"{q['from']} to {q['to']} on {q['day'].day} {q['day']:%B}"
+    if not found:
+        await _say(turn, host, f"I opened {flights.SOURCE} for {when}, but couldn't read the list. "
+                                   f"The flights are on that page.")
+        return
+    best = found[0]
+    await _say(turn, host, f"Cheapest from {when} is {best.airline} at ₹{best.price:,}, leaving {best.dep}.",
+                   card=flights.card(found, q["from"], q["to"], q["day"], q["rows"]))
+
+
+NO_DOCUMENT = "I couldn't write it this time. Please ask again."
+NO_TOPIC = "What should it be about?"
+
+
+async def _document(turn, host, st, query: dict) -> list[str] | None:
+    """One model call for the words; terminal/writing.py turns them into the commands that make and open the
+    Word file. None: the turn is over (it said why)."""
+    topic, form, count = query.get("topic") or "", query.get("form") or "", query.get("words") or 0
+    if not topic:  # "write that essay in word": the subject is what this task was about
+        earlier = instant.match(getattr(turn.task, "goal", "") or "")
+        topic = earlier.what if earlier and earlier.kind == "write" else (getattr(turn.task, "goal", "") or "")
+        count = count or (earlier.count if earlier and earlier.kind == "write" else 0)
+        if not topic or topic.strip().lower() == turn.user_text.strip().lower():
+            await _say(turn, host, NO_TOPIC)
+            turn.tinfo["outcome"] = "answered"
+            return None
+    turn.tool, turn.model = await files_loop._pick_model(turn, host)
+    turn.tr.set_model(turn.tool, turn.model)
+    turn.emit({"type": "status", "state": "thinking", "model": turn.model})
+    try:
+        reply = await asyncio.wait_for(
+            files_loop._ask(turn, writing.SYSTEM, writing.user_prompt(topic, form, count),
+                            max_tokens=writing.MAX_TOKENS),
+            timeout=max(0.01, st.clock.left()))
+    except asyncio.TimeoutError:
+        await _timed_out(turn, host, st)
+        turn.tinfo["outcome"] = "answered"
+        return None
+    if turn.cancel.is_set():
+        turn.tinfo["outcome"] = "cancelled"
+        return None
+    made = await asyncio.to_thread(writing.lines, reply, count, st.rc.home, st.rc.os_name == "win")
+    if made is None:
+        await _say(turn, host, NO_DOCUMENT)
+        turn.tinfo["outcome"] = "answered"
+        return None
+    return made
 
 
 TRASH_ANSWERS = ("empty", "not_now")
@@ -443,11 +511,11 @@ def fmt_home(p: str, home: str) -> str:
     return "~" + p[len(home):] if p == home or p.startswith(home + os.sep) or p.startswith(home + "/") else p
 
 
-async def _say(turn, host, line: str) -> None:
+async def _say(turn, host, line: str, card: dict | None = None) -> None:
     from .. import loop
 
     if line:
-        await loop._say(turn, host, line)
+        await loop._say(turn, host, line, **({"card": card} if card else {}))
 
 
 def _closing(said: list[str], read_said: list[tuple[str, str]]) -> list[str]:
@@ -1396,6 +1464,7 @@ async def _picker_for(turn, host, st: TurnState, paths: list[str], verb: str):
     task = getattr(turn, "task", None)
     if task is not None:  # F101: the picker's rows were put in front of the user, in this task
         task.add_list("picker", [r["path"] for r in shown], len(rows))
+    flights.clear()  # a list of files now: "open the first one" no longer means a flight
     cid, fut = act_mod.CONFIRMS.open(PICK_ANSWERS)
     try:
         turn.emit({"type": "confirm", "id": cid, "kind": "picker", "summary": "Which one?",

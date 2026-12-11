@@ -192,12 +192,13 @@ async def _pick_model(turn, host) -> tuple[str, str]:
     return tool, model
 
 
-async def _ask(turn, system: str, user: str) -> str:
+async def _ask(turn, system: str, user: str, max_tokens: int | None = None) -> str:
     from . import brain
 
     text = ""
+    long = {"max_tokens": max_tokens} if max_tokens else {}
     async for chunk in brain.stream(turn.tool, turn.model, system, [{"role": "user", "content": user}], None,
-                                    meter=turn.meter, kind="files"):
+                                    meter=turn.meter, kind="files", **long):
         text += chunk
         if turn.cancel.is_set():
             break

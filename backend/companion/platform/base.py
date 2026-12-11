@@ -243,6 +243,7 @@ class Platform(Protocol):
     def cursor(self) -> tuple[int, int]: ...
     def windows(self, area=None, point=None) -> Windows: ...
     def snapshot(self, window: dict, area, timeout: float = 0.9, keep_unnamed: bool = False) -> list[dict]: ...
+    def page_lines(self, title_has: tuple[str, ...], needle: str, timeout: float = 3.0) -> list[str]: ...
     # full=True adds what teach mode records: aid, cls, editable, password (F34).
     def element_at(self, px: float, py: float, full: bool = False) -> dict | None: ...
     def value_of(self, element: dict) -> str | None: ...       # a field's value (undo, phase 4)
@@ -282,6 +283,10 @@ class NoPlatform:
 
     def element_at(self, px, py, full=False) -> dict | None:
         return None
+
+    def page_lines(self, title_has: tuple[str, ...], needle: str, timeout: float = 3.0) -> list[str]:
+        """The full names on the window whose title has all of `title_has` that contain `needle`."""
+        return []
 
     def perform(self, element, action, value=None) -> bool:
         raise NotAttempted("no platform")

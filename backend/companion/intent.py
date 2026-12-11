@@ -347,7 +347,8 @@ _GUIDE_WORDS = re.compile(r"\bhow\s+(?:do|can|could|would|should|to)\b|\bwalk\s+
 _SETTING_VERB = r"(?:turn|switch|set|put|change|make|use|enable|disable|go|lower|raise|mute|unmute)"
 _SETTINGS = {
     "dark_mode": re.compile(r"\b(?:dark|light)\s+(?:mode|theme|appearance)\b", re.I),
-    "volume": re.compile(r"\b(?:the\s+|my\s+)?(?:volume|sound)\b", re.I),
+    "volume": re.compile(r"\b(?:the\s+|my\s+)?(?:volume|sound)\b|\b(?:louder|quieter|softer)\b|"
+                         r"^\W*(?:please\s+)?(?:un)?mute\b", re.I),
     "wallpaper": re.compile(r"\b(?:wallpaper|desktop\s+(?:background|picture)|background\s+(?:picture|image))\b",
                             re.I),
 }

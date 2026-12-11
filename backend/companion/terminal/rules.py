@@ -291,7 +291,15 @@ def disk_request(text: str) -> bool:
 
 def answer(text: str, home: str, win: bool = False) -> Rules | None:
     t = (text or "").strip()
-    if not t or words.screen_thing(t) or words._GUIDE.search(t):
+    from . import instant
+
+    ask = instant.match(t)
+    if ask is not None:
+        built = instant.build(ask, win)
+        if built is not None or ask.kind != "open_result":
+            return built
+    # "Open Skyscanner link" names a known site: the word "link" doesn't make it something on the screen.
+    if not t or (words.screen_thing(t) and not sites.open_command(t)) or words._GUIDE.search(t):
         return None
     if disk_request(t):
         return Rules("disk_report", [f"```{'powershell' if win else 'bash'}\noculiz health disk\n```"], where=[home])

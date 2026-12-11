@@ -185,6 +185,9 @@ class MacPlatform:
         return [{"hwnd": DOCK_HWND, "title": "Dock", "process": "Dock", "surface": "taskbar", "rect": list(rect),
                  "display": display_of(rect, self.displays())}]
 
+    def page_lines(self, title_has: tuple[str, ...], needle: str, timeout: float = 3.0) -> list[str]:
+        return []  # Reading a browser's list is Windows only so far (flights.py).
+
     def snapshot(self, window: dict, area, timeout: float = 0.9, keep_unnamed: bool = False) -> list[dict]:
         if not window or not window.get("hwnd"):
             return []

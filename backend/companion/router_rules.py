@@ -15,6 +15,7 @@ import re
 from typing import Callable
 
 from . import intent, sites
+from .terminal import instant
 from .terminal import words as files_words
 from .terminal import rules9
 
@@ -53,7 +54,18 @@ def _free(r) -> bool:
                 and not r.skill_start and not r.skill)
 
 
+def _instant(r) -> bool:
+    ask = instant.match(r.text)
+    if ask is not None and ask.kind == "open_result":
+        return r.results  # "open it" is about the flights only while their card is recent
+    # With the executor on, flights and shopping are its job.
+    return ask is not None and not (r.autopilot and ask.kind in ("flight", "shop"))
+
+
 FILES: list[tuple[str, Test]] = [
+    # Instant commands (terminal/instant.py): play, volume, brightness, shopping, flights, a document. First,
+    # so they never reach a screenshot or a chat answer. "pause it" after an automation stays that automation's.
+    ("words:instant", lambda r: _free(r) and not r.files_automation and _instant(r)),
     ("words:files", lambda r: _free(r) and intent.files_request(r.text)),
     # Phase 8 (F79): open a known site or a URL (F27's shortcut, folded in: the rules fast path writes
     # "open https://…"), or a web search on a named site ("spider man trailer on youtube").

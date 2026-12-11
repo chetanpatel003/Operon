@@ -1049,7 +1049,10 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
         turn.files_folder = os.path.dirname(turn.files_selection[0])
     if turn.files_open_doc and not turn.files_folder:
         turn.files_folder = os.path.dirname(turn.files_open_doc)
-    if not turn.files_rules and not turn.files_selection and not turn.files_open_doc:
+    from .terminal import instant
+
+    # An instant command stands whatever is selected or open ("pause", with a document in front).
+    if not turn.files_rules and (instant.match(text) or (not turn.files_selection and not turn.files_open_doc)):
         # Phase 8 (f): the rules fast path: a clear request is answered by code, with no model call
         # ("open youtube" (F27), "open f1 wikipedia page", "open my Downloads folder", "open reports").
         from .terminal import rules as files_rules
@@ -1283,8 +1286,11 @@ def _autopilot_on() -> bool:
 
 
 def _router_request(inp: TurnInput, text: str, skill_start: dict | None, **kw) -> router.Request:
+    from . import flights
+
     return router.Request(text=text, voice=inp.voice, present=inp.mode == "present", look=inp.look,
-                          continue_guide=inp.continue_guide, skill_start=skill_start is not None, **kw)
+                          continue_guide=inp.continue_guide, skill_start=skill_start is not None,
+                          results=bool(flights.recent()), **kw)
 
 
 async def _hear(turn: "agent_loop.Turn", inp: TurnInput) -> tuple[str, dict | None] | None:

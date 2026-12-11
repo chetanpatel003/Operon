@@ -10,6 +10,7 @@ provider's vision model. Settings can pin one ("companion_model").
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 import re
@@ -427,7 +428,7 @@ def _meter_from(client, meter: dict | None) -> None:
 
 
 async def stream(tool: str, model: str, system: str, messages: list[dict], image_b64: str | None,
-                 meter: dict | None = None, kind: str = "") -> AsyncIterator[str]:
+                 meter: dict | None = None, kind: str = "", max_tokens: int | None = None) -> AsyncIterator[str]:
     """Stream one model call. `meter`, when given, is filled with the call's
     answered_by / credits / usage (for the turn's trace) as they become known.
     `kind` (guide, look, query) tells Oculiz AI's server which route to take
@@ -448,6 +449,8 @@ async def stream(tool: str, model: str, system: str, messages: list[dict], image
         meter["first_token_limit_s"] = first_limit
     t0 = time.perf_counter()
     extra = {"options": {"num_ctx": OLLAMA_QUERY_NUM_CTX}} if tool == "ollama" else {}  # Query only: see LOCAL_ONLY
+    if max_tokens and "max_tokens" in inspect.signature(client.complete).parameters:
+        extra["max_tokens"] = max_tokens  # a long reply (a document); otherwise the client's own default
     agen = client.complete(model=model, messages=messages, system=system, images_b64=images, **extra).__aiter__()
     first = True
     while True:

@@ -37,6 +37,7 @@ class Request:
     files_recent: bool = False     # the last task was a Files task, a moment ago ("open it again", phase 8)
     plan_waiting: tuple = ()       # F107: a plan shown and not started (its steps), so "start" starts it
     autopilot: bool = False        # UIX-A: the setting autopilot_enabled is on (UIX-Z sets it from settings); off: no autopilot rule
+    results: bool = False          # a card of flights was just shown, so "open it" means that page (flights.py)
 
 
 @dataclass(frozen=True)

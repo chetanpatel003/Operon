@@ -66,6 +66,9 @@ class FakePlatform:
         return Windows(front=self._win(self.snap.get("window")), stack=stack, popups=popups, displays=self.displays(),
                        under=self._win(under) if under else dict(EMPTY_WINDOW))
 
+    def page_lines(self, title_has: tuple[str, ...], needle: str, timeout: float = 3.0) -> list[str]:
+        return []  # No page to read.
+
     def snapshot(self, window: dict, area, timeout: float = 0.9, keep_unnamed: bool = False) -> list[dict]:
         key = str((window or {}).get("hwnd") or 0)
         answers = (self.snap.get("elements") or {}).get(key) or [[]]

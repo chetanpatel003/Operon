@@ -278,6 +278,68 @@ def elements(hwnd: int, bounds: tuple[int, int, int, int], timeout: float = 0.9,
     return out
 
 
+def _window_titled(words: tuple[str, ...]) -> int:
+    """The topmost visible window whose title has every one of `words`, or 0."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    hit: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, _):
+        if not user32.IsWindowVisible(h):
+            return True
+        title = ctypes.create_unicode_buffer(512)
+        user32.GetWindowTextW(h, title, 512)
+        if all(w.lower() in title.value.lower() for w in words):
+            hit.append(int(h))
+            return False
+        return True
+
+    user32.EnumWindows(cb, 0)
+    return hit[0] if hit else 0
+
+
+def _page_names(hwnd: int, needle: str, budget: float) -> list[str]:
+    """Every name in the window that contains `needle`, whole, scrolled out of view or not."""
+    uia = _uia()
+    deadline = time.perf_counter() + budget
+    walker = uia.ControlViewWalker
+    cache = uia.CreateCacheRequest()
+    cache.AddProperty(_P_NAME)
+    out: list[str] = []
+    queue = deque([(uia.ElementFromHandle(hwnd), 0)])
+    visited = 0
+    while queue and visited < 12000 and time.perf_counter() < deadline:
+        el, depth = queue.popleft()
+        try:
+            child = walker.GetFirstChildElementBuildCache(el, cache)
+        except Exception:
+            continue
+        while child and visited < 12000 and time.perf_counter() < deadline:
+            visited += 1
+            try:
+                name = child.CachedName or ""
+            except Exception:
+                name = ""
+            if needle in name:
+                out.append(name[:600])
+            if depth < 60:
+                queue.append((child, depth + 1))
+            try:
+                child = walker.GetNextSiblingElementBuildCache(child, cache)
+            except Exception:
+                break
+    return out
+
+
+def page_names(title_has: tuple[str, ...], needle: str, timeout: float = 3.0) -> list[str]:
+    """page_lines for Windows (flights.py): [] when there is no such window or UIA is unavailable."""
+    hwnd = _window_titled(title_has) if IS_WINDOWS else 0
+    return (_run(lambda: _page_names(hwnd, needle, timeout * 0.8), timeout) or []) if hwnd else []
+
+
 def _clickable_at(px: int, py: int) -> tuple[list[int], str, str] | None:
     import ctypes
 
