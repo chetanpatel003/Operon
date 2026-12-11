@@ -2,7 +2,8 @@
 
 Nothing is deployed, nothing live ran, and the UI executor stays OFF.
 
-Branch `r8/openrouter-pins`, from main e7dc328. R8.5 (EVAL_DAILY_CAP) went first as its own PR, #39 (`r8a/eval-daily-cap`).
+Branch `r8/openrouter-pins`, from main e7dc328, with main 248ae12 merged in. R8.5 (EVAL_DAILY_CAP) went first as its
+own PR, #39 (`r8a/eval-daily-cap`), now merged; its tests are `tests/test_worker_eval_daily_cap.py`.
 
 ## Why
 
@@ -82,7 +83,7 @@ The credit check before the call uses the same price. For example, Sol with 6 cr
   - The estimate uses the pinned model's price.
   - A live run expects the key the worker names the model by: the id itself for OpenRouter, `gemini-flash-lite` for gemini-flash-lite-latest.
 
-## R8.5: eval daily cap (PR #39)
+## R8.5: eval daily cap (PR #39, merged 248ae12; live with 1500)
 
 - `EVAL_DAILY_CAP = ""` (off).
 - When set, an account in `AI_EVAL_ACCOUNTS` on a capped plan uses it instead of `PRO_DAILY_CAP` or `MAX_DAILY_CAP`.
@@ -128,9 +129,24 @@ python files_terminal_eval.py --mode live --dialect powershell --files-model ope
 
 ## wrangler.toml changes (all of R8)
 
-- `EVAL_DAILY_CAP = ""`: new, and also in #39.
+- `EVAL_DAILY_CAP = ""`: from #39, already on main.
 - `OPENROUTER_FOR_USERS = "0"`: new.
 - `AI_MODELS_FILES_PINNABLE`: `gemini-3.8-flash,gemini-flash-lite-latest` becomes `gemini-3.8-flash,gemini-flash-lite-latest,openai/gpt-6.2-sol,openai/gpt-6-luna,anthropic/claude-haiku-5.5`.
 - `AI_MODELS_AUTOPILOT_PINNABLE`: `gemini-flash-lite-latest,gemini-flash-latest` becomes `gemini-flash-lite-latest,gemini-flash-latest,anthropic/claude-haiku-5.5,openai/gpt-6-luna,openai/gpt-6.1-terra`.
 
 **Deploy order:** deploy this branch's worker BEFORE adding `OPENROUTER_API_KEY`. With today's deployed worker, the key alone switches the user fallbacks on.
+
+## Checks
+
+- **Red on main e7dc328:** `tests/test_worker_openrouter_pins.py` and `tests/test_r8_eval_candidates.py` gave 87
+  failed, 2 passed. That run still held the R8.5 cases, which have since moved to #39's file.
+- **After merging main:**
+  - worker and R8 tests: 194 passed;
+  - full suite, run alone: 6,184 passed, 210 skipped;
+  - smoke: free port 59818, temp data dir, fake brain; 200 with the token, 401 without, no traceback.
+- **Other code that changed:** `backend/companion/context_windows.py` gained entries for the four new pinnable
+  OpenRouter ids, because a test requires every worker model to have one. Haiku and Luna copy their OpenRouter
+  windows; Terra and Sol are "unpublished: not checked yet".
+- **Tests changed:**
+  - `tests/test_worker_routing.py`'s harness runs with `OPENROUTER_FOR_USERS = "1"`: it checks the designed routes.
+  - `test_ui_executor_eval.py` counts candidates as `len(CANDIDATES)`.
