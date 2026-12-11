@@ -26,6 +26,7 @@ class OculizAIClient(ModelClient):
     eval_headers: dict = {}
     credits_used = 0.0
     http_status: int | None = None  # F102: the last call's HTTP status (for the Files trace)
+    busy_reason = ""  # UIX-R R5.4: a pinned eval call's x-oculiz-busy-reason (the worker sends it to eval accounts only)
 
     async def complete(
         self, model: str, messages: list[dict], system: str | None = None,
@@ -91,6 +92,8 @@ class OculizAIClient(ModelClient):
                                    retry_after_seconds=_retry_after_seconds(headers)) from e
         except APIError as e:
             self.http_status = getattr(e, "status_code", None)
+            eh = getattr(getattr(e, "response", None), "headers", None)
+            self.busy_reason = str(eh.get("x-oculiz-busy-reason") or "") if eh is not None else ""
             if getattr(e, "status_code", None) == 401:
                 await oculiz_account.on_unauthorized("/ai/v1/chat/completions", _detail(e))
             if getattr(e, "status_code", None) == 503:

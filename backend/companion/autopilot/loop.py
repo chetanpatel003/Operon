@@ -425,7 +425,7 @@ class Autopilot:
             self.history.append(history_line(self.n, redacted(cmd), "said"))
             return None
         if kind == CommandKind.ASK:
-            return await self._ask(cmd, reply, t_start)
+            return await self._ask(cmd, reply, t_start, obs)
         if kind == CommandKind.DONE:
             self._trace(t_start, cmd, Tier.READ, reply is not None, reply=reply, outcome="done")
             return self._finish(DONE, "", f"Done: {self.n} step{'s' if self.n != 1 else ''}.")
@@ -754,8 +754,12 @@ class Autopilot:
         self.n += 1  # a hand-over counts as a step, so a screen that never clears still ends the task
         return None
 
-    async def _ask(self, cmd: Command, reply: Optional[DecideReply], t_start: float) -> Optional[TaskResult]:
-        answer = await self.host.ask(cmd.text, cmd.choices)
+    async def _ask(self, cmd: Command, reply: Optional[DecideReply], t_start: float,
+                   obs: Optional[Observation] = None) -> Optional[TaskResult]:
+        text = cmd.text
+        if text == translator.BARE_ASK:  # R5.1: the code's hand-over question names where, by code
+            text = f"I need you for this step: {_where_name(obs)}. Done, carry on, or Stop?"
+        answer = await self.host.ask(text, cmd.choices)
         if self._stopped():
             return self._finish(STOPPED_STATE, errors.STOPPED)
         self._trace(t_start, cmd, Tier.READ, reply is not None, reply=reply, outcome="asked")
@@ -905,3 +909,16 @@ def _setting_on() -> bool:
 
     fn = getattr(settings, "autopilot_enabled", None)
     return bool(fn and fn())
+
+
+def _where_name(obs: Optional[Observation]) -> str:
+    """R5.1: where the user is needed, for the code-written hand-over question: the page's host (code-read, never the
+    page's words), else the window's title cut short (an app), else "this page"."""
+    from urllib.parse import urlsplit
+
+    where = (getattr(obs, "where", "") or "").strip()
+    host = urlsplit(where).hostname if "://" in where else ""
+    if host:
+        return host
+    title = " ".join((getattr(obs, "title", "") or where).split())[:60]
+    return title or "this page"

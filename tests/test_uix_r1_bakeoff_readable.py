@@ -129,13 +129,13 @@ def test_a_task_that_repeats_one_click_forever_stops_at_its_cap_and_the_next_run
     assert a.correct is False and b.steps == b.cap == 12 and b.ending == "cap"
 
 
-def test_the_step_cap_can_be_set_and_is_never_below_four(stub):
+def test_the_step_cap_can_be_set_and_is_never_below_six(stub):  # R5.2: was four
     stub.reply = lambda p: "click @1"
     rows = asyncio.run(bakeoff.run_live(bakeoff.pick_tasks(TASKS, "fl01"), [FL], bakeoff.Budget(1000), max_steps=3))
     assert rows[0].records[0].steps == 3
     short = next(t for t in TASKS if sum(1 for s in bakeoff.parse_script(t.perfect)
                                          if s.verb not in ("user", "tick")) == 1)
-    assert bakeoff.step_cap(short) == 4
+    assert bakeoff.step_cap(short) == 6 == bakeoff.MIN_STEP_CAP
 
 
 # -- a small paid rerun is possible ---------------------------------------------------------------------------------
