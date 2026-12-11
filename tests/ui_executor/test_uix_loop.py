@@ -240,7 +240,8 @@ async def test_default_limits_are_40_steps_5_minutes_3_sites_60_seconds():
     t = TaskLimits()
     assert (t.max_steps, t.max_seconds, t.max_domains, t.step_seconds) == (40, 300.0, 3, 60.0)
     d = form_driver()
-    ap, host, trace, did, clock = make(d, ScriptDecider(["scroll down"] * 60))
+    # UIX-R R9.3: the same command 4 times in a row now asks (the repeat guard), so the steps here are words only
+    ap, host, trace, did, clock = make(d, ScriptDecider(['say "still looking"'] * 60))
     res = await ap.run()
     assert (res.reason, res.steps) == (errors.STEP_LIMIT, 40)
 
@@ -313,7 +314,7 @@ async def test_stop_at_each_step_acts_on_nothing_more(k):
         n["c"] += 1
         if n["c"] == k:
             d.stop()  # Esc / Stop while the model is thinking
-        return "scroll down"
+        return "scroll down" if n["c"] % 2 else "scroll up"  # R9.3: not one command 4 times in a row
 
     dec = ScriptDecider([step] * 8)
     ap, host, trace, did, clock = make(d, dec)

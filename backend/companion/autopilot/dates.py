@@ -8,8 +8,11 @@ different day, or a date the words don't contain stays refused.
                    "2026-12-20", and day/month numbers that can only be read one way ("20/12/2026", "20-12-2026")
     typed          the same forms, wholly a date (nothing else in the field's text)
     no year        a date without a year (in the words) is the next such day from today
-    ambiguous      "03/04/2026" (day and month both 12 or under) counts only when the field shows its format
-                   ("DD/MM/YYYY", "MM/DD/YYYY" in its name or value); otherwise it is refused
+    ambiguous      "03/04/2026" (day and month both 12 or under): the field's shown format ("DD/MM/YYYY",
+                   "MM/DD/YYYY" in its name or value) decides; with none shown (UIX-R R9.1) it counts only when exactly
+                   one of its two readings is a day the words name
+    R9.1           day, month name and year joined by "-", "/" or "." too ("20-Dec-2026", "20.dec.2026",
+                   "Dec-20-2026"), month names in full or 3 letters, any case; "20.12.2026" as numbers
 """
 
 from __future__ import annotations
@@ -32,8 +35,11 @@ _MON = "|".join(sorted((re.escape(m) for m in MONTHS), key=len, reverse=True))
 _ORD = r"(?:st|nd|rd|th)?"
 _W = r"(?<![\w])"  # not inside a word (works for Devanagari too)
 _E = r"(?![\w])"
-DMY_WORDS = re.compile(_W + r"(\d{1,2})" + _ORD + r"\s+(?:of\s+)?(" + _MON + r")\.?(?:,?\s+(\d{4}))?" + _E, re.I)
-MDY_WORDS = re.compile(_W + r"(" + _MON + r")\.?\s+(\d{1,2})" + _ORD + r"(?:,?\s+(\d{4}))?" + _E, re.I)
+_SEP = r"(?:\s+|\s*[-/.]\s*)"  # R9.1: "20 Dec 2026", "20-Dec-2026", "20/dec/2026", "20.Dec.2026"
+DMY_WORDS = re.compile(_W + r"(\d{1,2})" + _ORD + r"(?:\s+of\s+|" + _SEP + r")(" + _MON + r")\.?"
+                       + r"(?:(?:,?\s+|\s*[-/.]\s*)(\d{4}))?" + _E, re.I)
+MDY_WORDS = re.compile(_W + r"(" + _MON + r")\.?" + _SEP + r"(\d{1,2})" + _ORD
+                       + r"(?:(?:,?\s+|\s*[-/.]\s*)(\d{4}))?" + _E, re.I)
 ISO = re.compile(_W + r"(\d{4})-(\d{1,2})-(\d{1,2})" + _E)
 NUMERIC = re.compile(_W + r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})" + _E)
 _FORMAT_DMY = re.compile(r"\b(?:dd|d)\s*[/.-]\s*(?:mm|m)\b", re.I)
@@ -127,7 +133,21 @@ def typed(value: str, field_hint: str = "") -> Optional[_dt.date]:
     return None
 
 
+def readings(value: str) -> set:
+    """R9.1: both days an ambiguous numeric value could be ("05/06/2026": 5 June or 6 May); empty for anything else."""
+    m = NUMERIC.fullmatch(" ".join((value or "").split()))
+    if not m:
+        return set()
+    a, b, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    return {d for d in (_date(y, b, a), _date(y, a, b)) if d is not None}
+
+
 def same_day(value: str, words: str, field_hint: str = "") -> bool:
-    """The typed value is wholly a date, and that day is one the words name."""
+    """The typed value is wholly a date, and that day is one the words name. An ambiguous numeric value with no format
+    shown (R9.1) counts only when exactly one of its readings is a day the words name."""
+    named = in_words(words)
     day = typed(value, field_hint)
-    return day is not None and day in in_words(words)
+    if day is not None:
+        return day in named
+    shown = _FORMAT_DMY.search(field_hint or "") or _FORMAT_MDY.search(field_hint or "")
+    return not shown and len(readings(value) & named) == 1

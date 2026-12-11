@@ -48,6 +48,31 @@ DECIDE_FAILED_LINE = errors.line(errors.DECIDE_FAILED)
 # F225: a loop-level reason too. The action ran, but Verify couldn't say it took, even after one more look.
 VERIFY_UNKNOWN = "verify_unknown"
 MAX_BAD_REPLIES = 3  # translator refusals or refused commands in a row before the task stops
+# UIX-R R9.3: the model's own commands going round in circles. The same command REPEAT_SAME times in a row, or the
+# same two commands alternating for REPEAT_CYCLE rounds (A,B,A,B,A,B), compared by kind and target (the control's
+# name, a scroll's direction, a URL, a key): the loop doesn't run it and asks, by code (_repeat). A recipe's steps
+# (code, not the model) aren't counted.
+REPEAT_SAME = 4
+REPEAT_CYCLE = 3
+
+
+def _repeat_key(cmd: Command, obs: Observation) -> tuple:
+    ctl = obs.control(cmd.ref) if cmd.ref is not None else None
+    target = ctl.name if ctl is not None else (cmd.direction or cmd.url or cmd.key or cmd.text or "")
+    return (cmd.kind.value, target)
+
+
+def _repeating(keys: list) -> bool:
+    if len(keys) >= REPEAT_SAME and len(set(keys[-REPEAT_SAME:])) == 1:
+        return True
+    last = keys[-REPEAT_CYCLE * 2:]
+    return (len(last) == REPEAT_CYCLE * 2 and last[0] != last[1]
+            and all(k == last[i % 2] for i, k in enumerate(last)))
+
+
+# UIX-R R9.2: read-only moves. Verify that can't tell after one of these doesn't stop the task: the next round looks
+# again (a fresh observation) and decides from what is there. Every other command still stops on "couldn't tell".
+LOOK_KINDS = frozenset({CommandKind.SCROLL, CommandKind.WAIT_FOR})
 VERIFY_KINDS = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT, CommandKind.KEY,
                           CommandKind.SCROLL, CommandKind.OPEN_URL, CommandKind.OPEN_APP, CommandKind.BACK})  # F228
 
@@ -258,6 +283,7 @@ class Autopilot:
         self._step_tier = Tier.READ
         self._desktop_seeded = False
         self._bad = 0
+        self._recent: list[tuple] = []  # R9.3: the model's last commands, as (kind, target)
         self._paused_s = 0.0
         self._t0 = 0.0
         if rec is not None:
@@ -387,9 +413,26 @@ class Autopilot:
                 if self._bad >= MAX_BAD_REPLIES:
                     return self._finish(FAILED, refused)
                 continue
+            if reply is not None and cmd.kind not in (CommandKind.ASK, CommandKind.DONE, CommandKind.SAY):
+                self._recent = (self._recent + [_repeat_key(cmd, obs)])[-REPEAT_CYCLE * 2:]
+                if _repeating(self._recent):
+                    r = await self._repeat(cmd, reply, before, obs)
+                    if r:
+                        return r
+                    continue
             r = await self._run_command(cmd, min_tier, obs, reply, before)
             if r:
                 return r
+
+    async def _repeat(self, cmd: Command, reply: Optional[DecideReply], t_start: float,
+                      obs: Observation) -> Optional[TaskResult]:
+        """R9.3: the model is going round in circles. The command isn't run; the code's hand-over ask (D1's choices)
+        names where. "Done, carry on" goes on with a clean slate; anything else ends the task."""
+        self._trace(t_start, cmd, Tier.READ, True, reply=reply, reason="repeat", outcome="repeat")
+        self.history.append(history_line(self.n, redacted(cmd), "not run: the same steps again and again"))
+        self._recent = []
+        return await self._ask(Command(CommandKind.ASK, text=translator.BARE_ASK,
+                                       choices=(translator.CARRY_ON, translator.STOP_CHOICE)), None, t_start, obs)
 
     # -- one command -----------------------------------------------------------------------------------------------
     async def _next_command(self, obs: Observation):
@@ -597,6 +640,11 @@ class Autopilot:
                 outcome = await self._verified(sent, obs, after, res, ctl or target)  # F239: the filled value
                 if outcome not in fine:
                     outcome = "unsure"
+            if outcome == "unsure" and cmd.kind in LOOK_KINDS:  # R9.2: tier 1, nothing to undo: carry on
+                self._trace(t_start, cmd, tier, called, reply=reply, reason=VERIFY_UNKNOWN, outcome="unverified_go_on",
+                            ms=ms)
+                self.history.append(history_line(self.n, redacted(cmd), "couldn't tell whether it moved; look again"))
+                return _Attempt("done", "", ctl or target)
             if outcome == "unsure":
                 self._trace(t_start, cmd, tier, called, reply=reply, reason=VERIFY_UNKNOWN, outcome="unverified", ms=ms)
                 self.history.append(history_line(self.n, redacted(cmd), "couldn't tell whether it worked"))

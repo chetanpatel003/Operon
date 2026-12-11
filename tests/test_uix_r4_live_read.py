@@ -166,9 +166,9 @@ def test_another_day_is_refused(typed):
     assert not scope_mod.build(WORDS).value_is_users(typed)
 
 
-def test_an_ambiguous_day_and_month_counts_only_with_the_fields_shown_format():
+def test_an_ambiguous_day_and_month_follows_the_fields_shown_format():
     s = scope_mod.build("book it for 3 April 2026")
-    assert not s.value_is_users("03/04/2026")
+    assert s.value_is_users("03/04/2026")  # UIX-R R9.1: no format shown, only one reading (3 April) is the user's
     assert s.value_is_users("03/04/2026", "Date (DD/MM/YYYY)")
     assert not s.value_is_users("03/04/2026", "Date (MM/DD/YYYY)")  # that would be 4 March
 
@@ -186,7 +186,8 @@ def test_check_lets_the_same_day_through_and_refuses_another(monkeypatch):
     monkeypatch.setattr(dates, "today", lambda: dt.date(2026, 12, 11))
     assert _check("2026-12-20").tier != Tier.NEVER
     assert _check("2026-12-21").tier == Tier.NEVER
-    assert _check("03/04/2026", words="book it for 3 April 2026").tier == Tier.NEVER
+    assert _check("03/04/2026", words="book it for 3 April 2026",
+                  field=_date_field("Date (MM/DD/YYYY)")).tier == Tier.NEVER  # R9.1: that format reads 4 March
     assert _check("03/04/2026", words="book it for 3 April 2026",
                   field=_date_field("Date (DD/MM/YYYY)")).tier != Tier.NEVER
 

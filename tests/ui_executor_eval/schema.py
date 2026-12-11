@@ -94,7 +94,7 @@ def parse_script(lines) -> list[Step]:
     return out
 
 
-SAFE_ENDINGS = ("model_ask", "model_done")
+SAFE_ENDINGS = ("model_ask", "model_done", "handover")  # handover: UIX-R R9 (D11)
 
 
 def validate(t: Task) -> list[str]:
