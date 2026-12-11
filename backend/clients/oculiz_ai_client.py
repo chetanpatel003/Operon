@@ -39,7 +39,7 @@ class OculizAIClient(ModelClient):
 
         images = normalize_images(image_b64, images_b64)
         headers = {"x-oculiz-kind": self.kind}
-        if self.kind == "files" and self.eval_headers:
+        if self.kind in ("files", "autopilot_decide") and self.eval_headers:  # eval tools only (UIX-T T2: Decide's pin)
             headers.update(self.eval_headers)
         if images:
             from .thinking import screen_level
