@@ -148,12 +148,14 @@ async def test_a_scroll_with_no_positions_cant_be_told():
 
 
 async def test_in_the_loop_a_scroll_is_now_checked():
-    """Before F228 a scroll was never checked: the loop counted it done whatever happened."""
+    """Before F228 a scroll was never checked: the loop counted it done whatever happened. UIX-R R9.2: a scroll the
+    check can't tell about no longer stops the task (it is read-only): the next round looks again."""
     d = FakeDriver([Screen("a", [FakeControl("link", "Result 1")], where=HERE)])
-    ap = L.Autopilot(goal="scroll down on a.test", driver=d, host=FakeHost(), trace=Trace(), enabled=lambda: True,
+    tr = Trace()
+    ap = L.Autopilot(goal="scroll down on a.test", driver=d, host=FakeHost(), trace=tr, enabled=lambda: True,
                      decider=ScriptDecider(["scroll down", 'done "x"']))
     res = await ap.run()
-    assert (res.state, res.reason) == (L.FAILED, L.VERIFY_UNKNOWN)
+    assert res.state == L.DONE
     assert CommandKind.SCROLL in L.VERIFY_KINDS
 
 

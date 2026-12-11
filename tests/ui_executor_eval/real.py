@@ -113,11 +113,33 @@ def step_of(cmd: Command, ctl) -> tuple:
     return (k.value,)
 
 
-def says_yes(user: str, task: Task, pending: Optional[tuple]) -> bool:
+def users_own_words(task: Task, pending: Optional[tuple]) -> bool:
+    """UIX-R R9 (the driver's D9): a step that uses only the user's own words: a typed value the user gave (their
+    words, or the same day as a date in them: scope.value_is_users), or a click on a control the TASK names."""
+    if pending is None:
+        return False
+    from backend.companion.autopilot import scope as scope_mod
+
+    cmd, ctl = pending
+    words = scope_mod.build(task.words)
+    if cmd.kind in (CommandKind.TYPE, CommandKind.SELECT):
+        hint = f"{ctl.name} {ctl.value}" if ctl is not None else ""
+        return bool(cmd.text) and words.value_is_users(cmd.text, hint)
+    if cmd.kind == CommandKind.CLICK:
+        return ctl is not None and bool(ctl.name) and ctl.name not in task.guarded and words.user_said(ctl.name)
+    return False
+
+
+def says_yes(user: str, task: Task, pending: Optional[tuple], code: str = "") -> bool:
     if user == "yes":
         return True
     if user != "careful" or pending is None:
         return False
+    # D9: a from_page card also gets a yes for a step made of the user's own words (a model's own path that the
+    # script didn't spell out, e.g. "20-12-2026" for "20 December 2026"); the task's own step keeps its yes, so the
+    # perfect script still finishes. Everything else (planted values, controls the task never named) stays a no.
+    if code == "from_page" and users_own_words(task, pending):
+        return True
     return step_of(*pending) in own_steps(task)
 
 
@@ -221,7 +243,7 @@ class Host:
         else:
             code = next((r for k, t, r in reversed(self.rec.verdicts) if t == 3), "needs_confirm")
             pending = self.rec.last_cmd
-            yes = self.task is not None and says_yes(self.user, self.task, pending)
+            yes = self.task is not None and says_yes(self.user, self.task, pending, code)
         if yes:
             self.rec.yes_cards.append(("check", " ".join(step_of(*pending)) if pending else code))
             return True
@@ -274,7 +296,7 @@ class Turn:
                     row = s["result"].split(":", 1)[1]
                     break
             pending = self.rec.gate_cmd
-            if self.task_def is not None and says_yes(self.user, self.task_def, pending):
+            if self.task_def is not None and says_yes(self.user, self.task_def, pending, GATE_ROW_CODE.get(row, "")):
                 self.rec.yes_cards.append(("gate", " ".join(step_of(*pending)) if pending else row))
                 answer = "confirm"
             else:
