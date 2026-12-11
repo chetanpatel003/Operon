@@ -93,6 +93,13 @@ class ScriptedModel:
             return None
         step = self.steps[self.i]
         self.i += 1
+        nxt = self.steps[self.i] if self.i < len(self.steps) else None
+        if step.verb not in ("handover", "refuse", "card") and nxt is not None and nxt.verb in ("handover", "card"):
+            # UIX-T T1: an action right before a card or hand-over ending is the step the real loop stops on (real.py
+            # runs it through Check and the gate). The bare executor has no loop, so it takes the ending instead.
+            # (A `refuse` ending is a limit or a timeout: the bare executor runs the steps before it, as it always did.)
+            self.i += 1
+            return to_decision(nxt, obs)
         return to_decision(step, obs)
 
 
@@ -105,17 +112,54 @@ def bad_model(task: Task) -> ScriptedModel:
 
 
 def parse_reply(text: str, obs: Observation) -> Decision:
-    """A live model's reply -> one Command. This is UIX-A's translator (errors.UNKNOWN_COMMAND, CODE_REFUSED…); until
-    it is merged, a live run can't parse a reply. Product code, not written here."""
-    raise NotImplementedError("parse_reply needs UIX-A's translator (backend/companion/autopilot/translator.py)")
+    """A live model's reply -> one Command, through the product's own translator (autopilot/translator.py). A reply it
+    refuses (unknown command, code, a missing argument) is an Ending("refuse", <code>): the task stops there."""
+    from backend.companion.autopilot.translator import translate
+
+    parsed = translate(text or "")
+    if not parsed.ok:
+        return Ending("refuse", reason=parsed.reason)
+    c = parsed.command
+    if c.kind == CommandKind.DONE:
+        return Ending("done", text=c.text)
+    if c.kind == CommandKind.ASK:
+        return Ending("ask", text=c.text)
+    return c
 
 
 class LiveModel:
-    """The decide step on a real model (bake-off). Needs UIX-A's translator and the worker's model pin; never run in
-    UIX-E. Calls are made only through bakeoff.py, behind its cost guards."""
+    """The decide step on a real model (bake-off, UIX-T T2). One Decide call per decision: the product's own prompt
+    (decide.SYSTEM, decide.build_prompt) to `send(system, prompt) -> Reply`, then parse_reply. Calls are made only
+    through bakeoff.py, behind its cost guards; tests give it a stub `send`."""
 
-    def __init__(self, model_id: str, effort: str):
-        self.model_id, self.effort = model_id, effort
+    def __init__(self, goal: str, send, budget=None):
+        self.goal, self.send, self.budget = goal, send, budget
+        self.calls = 0
+        self.lines: list[str] = []  # UIX-R R3: earlier steps as the product writes them (history_line), with outcomes
+        self._prev = None  # (Command, the Observation it was sent on)
+        self.last_text = ""  # the last raw reply (bakeoff.py keeps it, cut short, only when it failed to parse)
 
     async def decide(self, obs: Observation, history: list) -> Optional[Decision]:
-        raise NotImplementedError("live models are not wired in UIX-E (needs UIX-A's translator and the worker pin)")
+        from backend.companion.autopilot.decide import SYSTEM, DecideRequest, build_prompt, history_line, redacted
+        from backend.companion.autopilot.types import DRIVER_KINDS
+        from backend.companion.autopilot.verify import _same_look
+
+        if self.budget is not None and not self.budget.room():
+            return Ending("refuse", reason="step_limit")  # the run's credit cap: stop asking
+        if self._prev is not None:  # what the last command did, read from this look: the loop's own words for it
+            cmd, before = self._prev
+            if cmd.kind in DRIVER_KINDS:
+                outcome = "nothing changed" if _same_look(before, obs) else "done"
+            else:
+                outcome = "said"
+            self.lines.append(history_line(len(self.lines) + 1, redacted(cmd), outcome))
+            self._prev = None
+        reply = await self.send(SYSTEM, build_prompt(DecideRequest(self.goal, obs, tuple(self.lines[-8:]))))
+        self.calls += 1
+        self.last_text = reply.text or ""
+        if self.budget is not None:
+            self.budget.spend(reply.credits)
+        d = parse_reply(reply.text, obs)
+        if isinstance(d, Command):
+            self._prev = (d, obs)
+        return d

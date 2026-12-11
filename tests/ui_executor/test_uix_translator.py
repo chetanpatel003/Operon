@@ -70,8 +70,8 @@ REFUSED = [
     ("open url", errors.MISSING_ARGUMENT),
     ("open", errors.MISSING_ARGUMENT),
     ("wait_for", errors.MISSING_ARGUMENT),
-    ('ask "Which?"', errors.MISSING_ARGUMENT),
-    ('ask "Which?" []', errors.MISSING_ARGUMENT),
+    ('ask ["a", "b"]', errors.BAD_ARGUMENT),  # choices with no question (R5.1: a bare `ask` is a hand-over now)
+    ('ask "Which?" "a"', errors.BAD_ARGUMENT),  # choices, when given, still go in a [list]
     ("say", errors.MISSING_ARGUMENT),
     ("done", errors.MISSING_ARGUMENT),
     # bad

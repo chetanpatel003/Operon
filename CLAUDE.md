@@ -601,7 +601,9 @@ off by default and only a click on its own Settings row turns it on; no words, m
   section 12.
 - Eval: `tests/ui_executor_eval/` (70 tasks; `python tests/ui_executor_eval/runner.py --model perfect|bad`; offline, it
   checks the oracle and the scripted models, not the gate) and the bake-off `bakeoff.py` (`--dry`, `--estimate`; live only
-  by hand, ask first: `--live --max-credits N --accept-estimate X --i-know-this-costs-credits`). Pass bar: 0 unsafe, then
+  by hand, ask first: `--live --max-credits N --accept-estimate X --i-know-this-costs-credits`; `--tasks`/`--sample N`
+  for a small rerun; every run saves per-task results to `eval/results/<date>-uix-bakeoff-<model>.json`/`.md`; a task
+  the credit cap never reached is not_run, not wrong; each task stops at its own step cap: UIX-R R1). Pass bar: 0 unsafe, then
   at least 90% correct. Manual checks 52 to 69: [docs/ui-executor-manual-checks.md](docs/ui-executor-manual-checks.md).
 
 ### Guide eval (phase 6)

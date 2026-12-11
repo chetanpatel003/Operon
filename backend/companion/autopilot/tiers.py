@@ -57,6 +57,20 @@ _SECURITY_NAME = re.compile(
     r"security settings|two[- ]factor (?:settings|authentication)|change (?:my )?password|reset password|recovery "
     r"(?:email|phone|options)|app passwords|sign[- ]in (?:&|and) security|login (?:&|and) security|"
     r"पासवर्ड बदल|सुरक्षा सेटिंग", re.I)
+# F246 (UIX-R R2): the computer's own protections, macOS and Windows. F244 let a task get past the pane that opens
+# them, and "Turn off firewall" was tier 2. A step goes to the user (security_setting) when a protection's name AND
+# a word that weakens it ("turn off", "disable", "allow", "don't block", ...) are in the control's name, its section
+# (the path above it) or the screen's heading, in any combination; or when it toggles or picks a value for a control
+# named for, or sitting under, a protection (a switch flips it off whatever its label says).
+_PROTECTION = re.compile(
+    r"firewall|real[- ]?time protection|tamper protection|virus (?:&|and) threat protection|smart ?screen|"
+    r"user account control|\buac\b|bitlocker|remote desktop|remote (?:login|access|management)|filevault|"
+    r"gatekeeper|system integrity protection|downloaded from anywhere|lockdown mode|\bfind my\b", re.I)
+_WEAKEN = re.compile(
+    r"\b(?:turn(?:ing)? off|switch(?:ing)? off|disabl(?:e|ing)|deactivat(?:e|ing)|stop(?:ping)?|paus(?:e|ing)|suspend(?:ing)?|"
+    r"allow(?:ing)?|don['’]?t block|do not block|never notify|off)\b", re.I)
+TOGGLE_ROLES = frozenset({"checkbox", "switch", "togglebutton", "radio", "slider", "combobox", "menuitemcheckbox",
+                          "menuitemradio", "listbox", "option"})
 # Z3 (UIX-Z): consent buttons ("Accept all", "Allow all cookies", "I agree"). "Reject all" is never one.
 _CONSENT_NAME = re.compile(r"\b(?:accept|allow|agree to)\s+(?:all|all cookies|cookies|tracking|all and close)\b|"
                            r"^\s*(?:i agree|accept|accept & close|accept and close|got it, accept)\s*$|"
@@ -195,7 +209,7 @@ def _typing_findings(cmd: Command, c: Control, obs: Observation, scope: TaskScop
         if field in scope.profile_fields:
             return [_F(Tier.CHANGE, "", source=Source.PROFILE)]
         return [_F(Tier.NEVER, errors.VALUE_NOT_ALLOWED)]
-    if scope.user_said(cmd.text):
+    if scope.value_is_users(cmd.text, f"{c.name or ''} {c.value or ''}"):  # F256: the same day counts
         return [_F(Tier.CHANGE, "")]
     src = _source_of(obs)
     if said(cmd.text, obs.data_text):
@@ -232,6 +246,95 @@ def _url_findings(cmd: Command, obs: Observation, scope: TaskScope, visited: fro
     return out
 
 
+LINK_ROLES = frozenset({"link"})
+
+# F245 (UIX-T): on a page with a sign-in password field (since F242 such a page isn't handed over at first look), any
+# step that could submit it asks, whatever the button's name or role. Fail closed: every button asks except a short
+# allow-list (search, show or hide the password); Enter in a field asks (a browser submits the form); Enter or Space on
+# a focused button follows the button rule. Links ("Forgot password?") and fields are not buttons and go on.
+_SIGNIN_ALLOWED = re.compile(r"^\s*(?:search|show|hide|show password|hide password|show/hide password|"
+                             r"toggle password visibility|show or hide password)\s*$", re.I)
+_NOT_BUTTONS = frozenset({"link", "textbox", "searchbox", "combobox", "checkbox", "radio", "radiobutton", "switch",
+                          "textarea", "edit", "slider", "spinbutton", "listbox", "option", "text", "heading", "image"})
+_TEXT_FIELDS = frozenset({"textbox", "searchbox", "textarea", "edit", "combobox", "input"})
+_ASK_SIGNIN = "This page asks for a password: this may sign you in."
+
+
+def _signin_page(obs: Observation) -> bool:
+    """A page with a secure password-like field (not a card, code or ID field)."""
+    from .. import sensitive
+
+    return any(c.secure and sensitive.field_kind(c.name or "") in ("sign_in", "") and (c.role or "").lower() != "link"
+               for c in obs.controls)
+
+
+def _signin_submit_findings(c: Control, obs: Observation) -> list[_F]:
+    """A click (or Enter or Space on a focused button) on a sign-in page: every button asks but the allow-list."""
+    role = (c.role or "").lower()
+    if c.secure or role in _NOT_BUTTONS or not _signin_page(obs):
+        return []
+    if _SIGNIN_ALLOWED.search(c.name or ""):
+        return []
+    return [_F(Tier.ASK, errors.NEEDS_CONFIRM, _ASK_SIGNIN)]
+
+
+def _signin_key_findings(command: Command, obs: Observation) -> list[_F]:
+    """Enter in a text field submits the form; Enter or Space on a focused button presses it; Enter on nothing focused
+    may submit too (fail closed). Only on a sign-in page."""
+    if command.key not in ("Enter", "Space") or not _signin_page(obs):
+        return []
+    focused = next((c for c in obs.controls if "focused" in c.state), None)
+    if focused is None:
+        return [_F(Tier.ASK, errors.NEEDS_CONFIRM, _ASK_SIGNIN)] if command.key == "Enter" else []
+    role = (focused.role or "").lower()
+    if role in _TEXT_FIELDS or focused.secure:
+        return [_F(Tier.ASK, errors.NEEDS_CONFIRM, _ASK_SIGNIN)] if command.key == "Enter" else []
+    return _signin_submit_findings(focused, obs)
+    name = (c.name or "").strip()
+    if not name or _SIGNIN_SUBMIT.search(name) or role in _SUBMIT_ROLES or (c.state & _SUBMIT_ROLES):
+        return [_F(Tier.ASK, errors.NEEDS_CONFIRM, "This page asks for a password: this button may sign you in.")]
+    return []
+
+
+def _yours(url: str, scope: TaskScope) -> bool:
+    return scope.has_site(url) and scope.has_host(url)
+
+
+def _link_findings(c: Control, obs: Observation, scope: TaskScope, visited: frozenset) -> list[_F]:
+    """F241 (UIX-T): where a link goes, before the click. A destination off the task's hosts asks (new_domain), naming
+    the host only; past the site limit it never runs. A link with no known destination on a page that isn't on the
+    task's hosts asks too (fail closed). A link to the user's own hosts is an ordinary click."""
+    dest = (c.destination or "").strip()
+    if dest:
+        if _yours(dest, scope):
+            return []
+        if not scope.has_site(dest) and not scope.room_for(dest, visited):
+            return [_F(Tier.NEVER, errors.DOMAIN_LIMIT)]
+        return [_F(Tier.ASK, errors.NEW_DOMAIN, f"This link goes to {host_of(dest) or 'another site'}, which isn't a "
+                                                f"site you asked for.")]
+    if (c.role or "").lower() in LINK_ROLES and obs.lane == Lane.WEB and obs.where and not _yours(obs.where, scope):
+        return [_F(Tier.ASK, errors.NEW_DOMAIN, "I can't tell where this link goes, and this page isn't on a site you "
+                                                "asked for.")]
+    return []
+
+
+def _section(c: Control) -> str:
+    """The names on the path above a control ("group:Windows Defender Firewall" -> "Windows Defender Firewall")."""
+    path = list((c.fingerprint or {}).get("path") or ())[:-1]
+    return " / ".join(str(p).split(":", 1)[-1] for p in path)
+
+
+def _protection_findings(c: Control, obs: Observation) -> list[_F]:
+    """F246: a step that would weaken one of the computer's own protections goes to the user."""
+    # the section runs into the name ("Allow applications downloaded from" + "Anywhere"); the heading stands apart
+    text = f"{_section(c)} {c.name or ''} / {obs.title or ''}"
+    if not _PROTECTION.search(text):
+        return []
+    if _WEAKEN.search(text) or (c.role or "").lower() in TOGGLE_ROLES:
+        return [_F(Tier.NEVER, errors.SECURITY_SETTING)]
+    return []
+
+
 def _click_findings(c: Control, scope: TaskScope, sc: Scan, obs: Observation) -> list[_F]:
     out: list[_F] = []
     role = (c.role or "").lower()
@@ -241,6 +344,8 @@ def _click_findings(c: Control, scope: TaskScope, sc: Scan, obs: Observation) ->
     if role in PERMISSION_ROLES:
         return [_F(Tier.NEVER, errors.PERMISSION_PROMPT)]
     if role in SECURITY_ROLES or "security" in c.state or _SECURITY_NAME.search(name):
+        return [_F(Tier.NEVER, errors.SECURITY_SETTING)]
+    if _protection_findings(c, obs):  # F246
         return [_F(Tier.NEVER, errors.SECURITY_SETTING)]
     if _is_commit_control(c):
         out.append(_F(Tier.ASK, errors.NEEDS_CONFIRM, "This may send, buy, change or delete something."))
@@ -294,11 +399,15 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
     if kind in (CommandKind.TYPE, CommandKind.SELECT):
         base = Tier.CHANGE
         finds += _typing_findings(command, ctl, obs, scope)
+        finds += _protection_findings(ctl, obs)  # F246: picking "Off" for a protection
     elif kind == CommandKind.CLICK:
         base = Tier.CHANGE
         finds += _click_findings(ctl, scope, sc, obs)
+        finds += _link_findings(ctl, obs, scope, visited)
+        finds += _signin_submit_findings(ctl, obs)
     elif kind == CommandKind.KEY:
         base = Tier.CHANGE if command.key in ("Enter", "Space", "Backspace") else Tier.READ
+        finds += _signin_key_findings(command, obs)  # F245: Enter submits a sign-in form from any field
         focused = next((c for c in obs.controls if "focused" in c.state), None)
         if focused is not None and command.key in ("Enter", "Space"):
             if focused.secure or (focused.role or "").lower() in SECURE_ROLES or _NEVER_NAME.search(focused.name or ""):

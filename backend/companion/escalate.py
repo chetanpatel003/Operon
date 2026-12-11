@@ -177,7 +177,7 @@ def _not_sent(res) -> bool:
 
 async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: str | None = None,
                    user_asked: bool = True, source: str = "", profile: str = "guide",
-                   ours: frozenset = frozenset(), clock=time.monotonic) -> Outcome:
+                   ours: frozenset = frozenset(), clock=time.monotonic, confirmed: bool = False) -> Outcome:
     """Do one step (a click or a typed value) and make sure it took effect.
     Before each way: a fresh look, find() by fingerprint, and the gate (act).
     After each way that ran: check(). Only a failed check moves on to the
@@ -186,14 +186,15 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
     attempted) was nothing, so moving on from it is not a retry. A screen
     sensitive.py names (sign-in, codes, payment, CAPTCHA, an unexpected
     dialog) goes straight to the user: result "sensitive", nothing run.
-    `ours`: what our last action opened (not unexpected)."""
+    `ours`: what our last action opened (not unexpected). `confirmed` (F238, UIX-T): the user already said yes to this
+    step on the UI executor's own card, so the gate doesn't ask again (as for this ladder's next way)."""
     from . import act as act_mod
     from . import sensitive
 
     tr = turn.tr
     t0 = clock()
     out = Outcome(FAILED, "not_attempted", "failed")
-    ran, confirmed = 0, False
+    ran = 0
 
     def _attempt(a: Attempt) -> None:
         out.attempts.append(a)

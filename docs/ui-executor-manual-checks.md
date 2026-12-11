@@ -242,9 +242,13 @@ about. UIX-D's Windows checks from 70 cover more.
 
 - Both lanes act through the trust gate (F237): a step the user approved on Autopilot's own card shows no second
   card (F236), except an irreversible one, which the gate asks about again (F238).
-- Check 62: "Accept all" on a cookie banner now asks first; "Reject all" doesn't. A link to another host is followed
-  before anything can ask (F241); Autopilot asks as soon as it lands there and does nothing more without a yes.
-- A page with a password, card or code field goes to you at the first look (F242).
+- Check 62: "Accept all" on a cookie banner now asks first; "Reject all" doesn't. A link to another site asks before
+  the click, naming the site only (F241, UIX-T); a link whose address the page doesn't give asks too when the page
+  itself isn't on a site you named.
+- A page with a password, card or code field no longer ends the task at the first look (F242, UIX-T): the task goes on,
+  and only a step on that field (or any step while an unexpected dialog is up, or on a CAPTCHA or permission prompt)
+  goes to you. Check 57 and 58: expect that.
+- An irreversible step you confirm on Autopilot's own card isn't asked about a second time (F238, UIX-T).
 - A permission prompt (words asking for access plus Allow / Don't allow) goes to you.
 - Without an installed browser, Autopilot says so in one line and stops; it never downloads one from a turn (F240).
 - The turn-on checklist and the live plan: [ui-executor-progress-uix-z.md](ui-executor-progress-uix-z.md).

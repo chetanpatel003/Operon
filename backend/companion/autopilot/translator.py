@@ -25,6 +25,13 @@ log = logging.getLogger("oculiz.autopilot.translator")
 MAX_REPLY = 4000
 MAX_TEXT = 500  # type / select / wait_for
 MAX_WORDS = 400  # say / ask / done
+# F250b (UIX-R R4, the driver's D1): an ask with fewer than 2 choices gets these, written by code (the contract's
+# choices stay required). The loop reads them as what they say: carry on, or stop the task.
+CARRY_ON = "Done, carry on"
+STOP_CHOICE = "Stop"
+# R5.1 (the driver's D4): a bare `ask` (no question, or only spaces) is a hand-over, not a refusal. The loop puts the
+# page's host (or the app) into this question by code; the choices are D1's.
+BARE_ASK = "I need you for this step. Done, carry on, or Stop?"
 MAX_URL = 2000
 MAX_REF = 1_000_000
 MAX_CHOICES = 6
@@ -203,24 +210,28 @@ def _parse(reply: str) -> Command:
     elif kind in (CommandKind.SAY, CommandKind.DONE):
         exactly(1)
         cmd = Command(kind, text=_text(rest[0], MAX_WORDS, "text"))
-    else:  # ASK "question" ["a", "b"]
-        need(2)
+    elif not rest or (rest[0][0] == "str" and not rest[0][1].strip() and len(rest) == 1):
+        cmd = Command(kind, text=BARE_ASK, choices=(CARRY_ON, STOP_CHOICE))  # R5.1: a bare ask hands the step over
+    else:  # ASK "question" ["a", "b"]; the list may be left out or short (F250b)
+        need(1)
         q = _text(rest[0], MAX_WORDS, "question")
         body = rest[1:]
-        if body[0][0] != "[" or body[-1][0] != "]":
-            raise _Bad(errors.MISSING_ARGUMENT, "choices")
-        items, expect_str = [], True
-        for t in body[1:-1]:
-            if expect_str:
-                items.append(_text(t, 100, "choice"))
-            elif t[0] != ",":
+        items: list[str] = []
+        if body:
+            if body[0][0] != "[" or body[-1][0] != "]":
                 raise _Bad(errors.BAD_ARGUMENT, "choices")
-            expect_str = not expect_str
-        if (items and expect_str) or not items:  # trailing comma, or none
-            raise _Bad(errors.MISSING_ARGUMENT if not items else errors.BAD_ARGUMENT, "choices")
+            expect_str = True
+            for t in body[1:-1]:
+                if expect_str:
+                    items.append(_text(t, 100, "choice"))
+                elif t[0] != ",":
+                    raise _Bad(errors.BAD_ARGUMENT, "choices")
+                expect_str = not expect_str
+            if items and expect_str:  # a trailing comma
+                raise _Bad(errors.BAD_ARGUMENT, "choices")
         if len(items) > MAX_CHOICES:
             raise _Bad(errors.BAD_ARGUMENT, "too many choices")
-        cmd = Command(kind, text=q, choices=tuple(items))
+        cmd = Command(kind, text=q, choices=_with_code_choices(items))
 
     # The contract's own list of required fields must hold (defence against this file drifting from types.REQUIRES).
     for f in REQUIRES[kind]:
@@ -228,6 +239,17 @@ def _parse(reply: str) -> Command:
         if v is None or v == "" or v == ():
             raise _Bad(errors.MISSING_ARGUMENT, f)
     return cmd
+
+
+def _with_code_choices(items: list[str]) -> tuple[str, ...]:
+    """F250b: none -> carry on / stop; one -> it, plus stop (or carry on, if the one was stop); two or more: the
+    model's own, unchanged."""
+    if len(items) >= 2:
+        return tuple(items)
+    if not items:
+        return (CARRY_ON, STOP_CHOICE)
+    one = items[0]
+    return (one, CARRY_ON) if one.strip().casefold() == STOP_CHOICE.casefold() else (one, STOP_CHOICE)
 
 
 def translate(reply: str) -> Parsed:

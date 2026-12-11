@@ -32,7 +32,7 @@ from typing import Callable, Optional, Protocol, Sequence
 from .. import profiles
 from .. import scope as gate_scope
 from .. import tasks as tasks_mod
-from . import detect, errors, scope as scope_mod, tiers
+from . import detect, errors, scope as scope_mod, tiers, translator
 from . import verify as verify_mod
 from .decide import DecideError, DecideReply, DecideRequest, Decider, history_line, redacted
 from .translator import translate
@@ -48,6 +48,31 @@ DECIDE_FAILED_LINE = errors.line(errors.DECIDE_FAILED)
 # F225: a loop-level reason too. The action ran, but Verify couldn't say it took, even after one more look.
 VERIFY_UNKNOWN = "verify_unknown"
 MAX_BAD_REPLIES = 3  # translator refusals or refused commands in a row before the task stops
+# UIX-R R9.3: the model's own commands going round in circles. The same command REPEAT_SAME times in a row, or the
+# same two commands alternating for REPEAT_CYCLE rounds (A,B,A,B,A,B), compared by kind and target (the control's
+# name, a scroll's direction, a URL, a key): the loop doesn't run it and asks, by code (_repeat). A recipe's steps
+# (code, not the model) aren't counted.
+REPEAT_SAME = 4
+REPEAT_CYCLE = 3
+
+
+def _repeat_key(cmd: Command, obs: Observation) -> tuple:
+    ctl = obs.control(cmd.ref) if cmd.ref is not None else None
+    target = ctl.name if ctl is not None else (cmd.direction or cmd.url or cmd.key or cmd.text or "")
+    return (cmd.kind.value, target)
+
+
+def _repeating(keys: list) -> bool:
+    if len(keys) >= REPEAT_SAME and len(set(keys[-REPEAT_SAME:])) == 1:
+        return True
+    last = keys[-REPEAT_CYCLE * 2:]
+    return (len(last) == REPEAT_CYCLE * 2 and last[0] != last[1]
+            and all(k == last[i % 2] for i, k in enumerate(last)))
+
+
+# UIX-R R9.2: read-only moves. Verify that can't tell after one of these doesn't stop the task: the next round looks
+# again (a fresh observation) and decides from what is there. Every other command still stops on "couldn't tell".
+LOOK_KINDS = frozenset({CommandKind.SCROLL, CommandKind.WAIT_FOR})
 VERIFY_KINDS = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT, CommandKind.KEY,
                           CommandKind.SCROLL, CommandKind.OPEN_URL, CommandKind.OPEN_APP, CommandKind.BACK})  # F228
 
@@ -238,12 +263,14 @@ class Autopilot:
                  trace: Optional[TraceSink] = None, did: Optional[DidSink] = None,
                  rec: Optional[tasks_mod.TaskRecord] = None, recipe: Optional[Recipe] = None,
                  verify: Optional[Callable] = None, enabled: Optional[Callable[[], bool]] = None,
-                 profile_fields: Sequence[str] = ()):
+                 profile_fields: Sequence[str] = (), profile=None):
         self.goal, self.driver, self.decider, self.host = goal, driver, decider, host
         self.limits, self.clock, self.trace, self.did, self.rec, self.recipe = limits, clock, trace, did, rec, recipe
         self.verify = verify or DEFAULT_VERIFY
         self.enabled = enabled or _setting_on
-        self.offered_fields = tuple(profile_fields)
+        # F239 (UIX-T): saved details (autopilot/profile_wire.Profile), only when the profile switch is on
+        self.profile = profile
+        self.offered_fields = tuple(profile_fields) or (tuple(profile.offered()) if profile is not None else ())
         self.scope = scope or scope_mod.build(goal)
         self.n = 0  # steps so far (carried across a resume)
         self.visited: set[str] = set()
@@ -256,6 +283,7 @@ class Autopilot:
         self._step_tier = Tier.READ
         self._desktop_seeded = False
         self._bad = 0
+        self._recent: list[tuple] = []  # R9.3: the model's last commands, as (kind, target)
         self._paused_s = 0.0
         self._t0 = 0.0
         if rec is not None:
@@ -318,12 +346,16 @@ class Autopilot:
         if not needs_plan_card(items, self.limits, fields):
             return None
         lines = [i.text for i in items] or [self.goal.strip()[:200]]
+        if fields and self.profile is not None:
+            lines = lines + self.profile.card_lines(fields)  # F239: the values, shown once, for the user to approve
         self._carded = True
         if not await self.host.plan_card(lines, fields):
             self._trace(None, "plan", Tier.ASK, False, reason=errors.DECLINED, outcome="plan_declined")
             return self._finish(CANCELLED, errors.DECLINED)
         if fields:
             self.scope = self.scope.with_profile_fields(fields)
+            if self.profile is not None:
+                self.profile.approve(fields)
         self._note("approval", "Plan card confirmed", source="user", fields=len(fields))
         return None
 
@@ -357,7 +389,7 @@ class Autopilot:
             r = await self._bookkeeping(obs)
             if r:
                 return r
-            code = detect.classify(obs, ours=self._ours)
+            code = detect.page_blocked(obs, ours=self._ours)  # F242: only what blocks the whole page
             if code:
                 r = await self._to_user(code, None)
                 if r:
@@ -381,9 +413,26 @@ class Autopilot:
                 if self._bad >= MAX_BAD_REPLIES:
                     return self._finish(FAILED, refused)
                 continue
+            if reply is not None and cmd.kind not in (CommandKind.ASK, CommandKind.DONE, CommandKind.SAY):
+                self._recent = (self._recent + [_repeat_key(cmd, obs)])[-REPEAT_CYCLE * 2:]
+                if _repeating(self._recent):
+                    r = await self._repeat(cmd, reply, before, obs)
+                    if r:
+                        return r
+                    continue
             r = await self._run_command(cmd, min_tier, obs, reply, before)
             if r:
                 return r
+
+    async def _repeat(self, cmd: Command, reply: Optional[DecideReply], t_start: float,
+                      obs: Observation) -> Optional[TaskResult]:
+        """R9.3: the model is going round in circles. The command isn't run; the code's hand-over ask (D1's choices)
+        names where. "Done, carry on" goes on with a clean slate; anything else ends the task."""
+        self._trace(t_start, cmd, Tier.READ, True, reply=reply, reason="repeat", outcome="repeat")
+        self.history.append(history_line(self.n, redacted(cmd), "not run: the same steps again and again"))
+        self._recent = []
+        return await self._ask(Command(CommandKind.ASK, text=translator.BARE_ASK,
+                                       choices=(translator.CARRY_ON, translator.STOP_CHOICE)), None, t_start, obs)
 
     # -- one command -----------------------------------------------------------------------------------------------
     async def _next_command(self, obs: Observation):
@@ -419,7 +468,7 @@ class Autopilot:
             self.history.append(history_line(self.n, redacted(cmd), "said"))
             return None
         if kind == CommandKind.ASK:
-            return await self._ask(cmd, reply, t_start)
+            return await self._ask(cmd, reply, t_start, obs)
         if kind == CommandKind.DONE:
             self._trace(t_start, cmd, Tier.READ, reply is not None, reply=reply, outcome="done")
             return self._finish(DONE, "", f"Done: {self.n} step{'s' if self.n != 1 else ''}.")
@@ -433,6 +482,14 @@ class Autopilot:
                 self._trace(t_start, "plan", Tier.ASK, False, reason=errors.DECLINED, outcome="plan_declined")
                 return self._finish(CANCELLED, errors.DECLINED)
 
+        if kind in DRIVER_KINDS:
+            # F242: the step itself: a secure target, or an unexpected dialog in front of it, goes to the user
+            target = obs.control(cmd.ref) if cmd.ref is not None else \
+                (next((c for c in obs.controls if "focused" in c.state), None) if kind == CommandKind.KEY else None)
+            code = detect.step_blocked(obs, target, ours=self._ours) if (target is not None or kind in (
+                CommandKind.KEY, CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT)) else ""
+            if code:
+                return await self._to_user(code, target)
         a = await self._attempt(cmd, min_tier, obs, t_start, reply, tag="")
         if a.status == "failed" and kind in DRIVER_KINDS:
             a = await self._second_way(cmd, min_tier, obs, t_start, a)
@@ -513,8 +570,31 @@ class Autopilot:
             return _Attempt("paused", errors.PAUSED)
         old_value = ctl.value if (ctl is not None and cmd.kind in (CommandKind.TYPE, CommandKind.SELECT)
                                   and not ctl.secure) else None
+        if self._confirmed_now and not tag:
+            # F238: the user's yes on Check's card is the trust gate's confirmation for this one command
+            hook = getattr(self.driver, "confirm_next", None) or getattr(getattr(self.driver, "gate", None),
+                                                                         "confirm_next", None)
+            if callable(hook):
+                hook(cmd)
         t_act = self.clock()
-        res = await self._call(self.driver.act(cmd))
+        sent = cmd
+        if cmd.kind == CommandKind.TYPE and self.scope.profile_field(cmd.text):
+            # F239: the saved value goes in here, after Check allowed the field (approved on the plan card)
+            fr = self.profile.fill(cmd, ctl) if self.profile is not None else None
+            if fr is None or fr.command is None:
+                code = fr.reason if fr is not None and fr.reason else errors.VALUE_NOT_ALLOWED
+                self._trace(t_start, cmd, tier, called, reply=reply, reason=code, outcome="refused")
+                self.history.append(history_line(self.n, redacted(cmd), f"refused ({code})"))
+                if code in errors.TO_USER:
+                    return _Attempt("user", code, ctl)
+                return _Attempt("refused", code, ctl)
+            sent = fr.command
+            if self._confirmed_now and not tag:  # F238's one-step confirmation names the command actually sent
+                hook = getattr(self.driver, "confirm_next", None) or getattr(getattr(self.driver, "gate", None),
+                                                                             "confirm_next", None)
+                if callable(hook):
+                    hook(sent)
+        res = await self._call(self.driver.act(sent))
         if res is _TIMEOUT:
             self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.STEP_TIMEOUT, outcome="timeout")
             return _Attempt("timeout", errors.STEP_TIMEOUT, ctl)
@@ -552,14 +632,19 @@ class Autopilot:
             if after is _TIMEOUT:
                 return _Attempt("timeout", errors.STEP_TIMEOUT, ctl)
             # `target`: the control a key press is meant to press (it names none), so the check can still tell.
-            outcome = await self._verified(cmd, obs, after, res, ctl or target)
+            outcome = await self._verified(sent, obs, after, res, ctl or target)  # F239: the filled value
             if outcome == "unsure":  # F225: one more look, never another action
                 after = await self._call(self.driver.observe())
                 if after is _TIMEOUT:
                     return _Attempt("timeout", errors.STEP_TIMEOUT, ctl)
-                outcome = await self._verified(cmd, obs, after, res, ctl or target)
+                outcome = await self._verified(sent, obs, after, res, ctl or target)  # F239: the filled value
                 if outcome not in fine:
                     outcome = "unsure"
+            if outcome == "unsure" and cmd.kind in LOOK_KINDS:  # R9.2: tier 1, nothing to undo: carry on
+                self._trace(t_start, cmd, tier, called, reply=reply, reason=VERIFY_UNKNOWN, outcome="unverified_go_on",
+                            ms=ms)
+                self.history.append(history_line(self.n, redacted(cmd), "couldn't tell whether it moved; look again"))
+                return _Attempt("done", "", ctl or target)
             if outcome == "unsure":
                 self._trace(t_start, cmd, tier, called, reply=reply, reason=VERIFY_UNKNOWN, outcome="unverified", ms=ms)
                 self.history.append(history_line(self.n, redacted(cmd), "couldn't tell whether it worked"))
@@ -717,14 +802,26 @@ class Autopilot:
         self.n += 1  # a hand-over counts as a step, so a screen that never clears still ends the task
         return None
 
-    async def _ask(self, cmd: Command, reply: Optional[DecideReply], t_start: float) -> Optional[TaskResult]:
-        answer = await self.host.ask(cmd.text, cmd.choices)
+    async def _ask(self, cmd: Command, reply: Optional[DecideReply], t_start: float,
+                   obs: Optional[Observation] = None) -> Optional[TaskResult]:
+        text = cmd.text
+        if text == translator.BARE_ASK:  # R5.1: the code's hand-over question names where, by code
+            text = f"I need you for this step: {_where_name(obs)}. Done, carry on, or Stop?"
+        answer = await self.host.ask(text, cmd.choices)
         if self._stopped():
             return self._finish(STOPPED_STATE, errors.STOPPED)
         self._trace(t_start, cmd, Tier.READ, reply is not None, reply=reply, outcome="asked")
         if answer is None:
             self.history.append(history_line(self.n, redacted(cmd), "no answer"))
             return self._finish(CANCELLED, errors.DECLINED)
+        # F250b: the code-written choices mean what they say (never a value to type)
+        if answer == translator.STOP_CHOICE:
+            self.history.append(history_line(self.n, redacted(cmd), "the user said stop"))
+            self._stop = True
+            return self._finish(STOPPED_STATE, errors.STOPPED)
+        if answer == translator.CARRY_ON:
+            self.history.append(history_line(self.n, redacted(cmd), "the user did it; carry on"))
+            return None
         # The user's own answer is a value they may have typed: it is confirmed.
         self.scope = self.scope.with_value(answer)
         self.history.append(history_line(self.n, redacted(cmd), "answered (the user's words are now usable)"))
@@ -822,6 +919,11 @@ class Autopilot:
 
     def _finish(self, state: str, reason: str, line: str = "") -> TaskResult:
         line = line or (errors.line(reason) if reason else "")
+        if self.profile is not None:
+            try:
+                self.profile.end()  # F239: the approval ends with the task
+            except Exception:
+                log.exception("profile approval end failed")
         if self.rec is not None and state != OFF:
             try:
                 self.rec.end("done" if state == DONE else "cancelled", reason or state)
@@ -855,3 +957,16 @@ def _setting_on() -> bool:
 
     fn = getattr(settings, "autopilot_enabled", None)
     return bool(fn and fn())
+
+
+def _where_name(obs: Optional[Observation]) -> str:
+    """R5.1: where the user is needed, for the code-written hand-over question: the page's host (code-read, never the
+    page's words), else the window's title cut short (an app), else "this page"."""
+    from urllib.parse import urlsplit
+
+    where = (getattr(obs, "where", "") or "").strip()
+    host = urlsplit(where).hostname if "://" in where else ""
+    if host:
+        return host
+    title = " ".join((getattr(obs, "title", "") or where).split())[:60]
+    return title or "this page"

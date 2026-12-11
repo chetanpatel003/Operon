@@ -33,6 +33,12 @@ GATE_KIND = {CommandKind.CLICK: "click", CommandKind.TYPE: "set_value", CommandK
 class Gate:
     def __init__(self, turn, host=None, profile: str = PROFILE_NAME) -> None:
         self.turn, self.host, self.profile = turn, host, profile
+        self._confirmed: Optional[Command] = None
+
+    def confirm_next(self, command: Command) -> None:
+        """F238 (UIX-T): the user said yes to exactly this command on Check's card (written by code): the gate's own
+        card doesn't ask again for it. That one command only (matched by identity); the gate's rows still run."""
+        self._confirmed = command
 
     async def run(self, command: Command, control: Optional[Control], where: str,
                   do: Callable[[], Awaitable[ActResult]]) -> ActResult:
@@ -53,8 +59,10 @@ class Gate:
             turn.tr.step(action.kind, {}, "ok" if r.ok else f"failed:{r.reason or 'unknown'}", tier=tier)
             return act_mod.Result("ok" if r.ok else "failed", {"reason": r.reason})
 
+        confirmed = self._confirmed is command
+        self._confirmed = None
         res = await act_mod.act(self.turn, self.host, act_mod.Action(kind, args, label=label, control=ctl),
-                                profile=self.profile, perform=perform)
+                                profile=self.profile, perform=perform, confirmed=confirmed)
         if done:
             return done[0]
         ms = int((time.monotonic() - t0) * 1000)

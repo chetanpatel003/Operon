@@ -25,6 +25,7 @@ class HttpError extends Error {
     this.status = status;
     this.code = code;
     this.extra = extra;
+    this.headers = null;  // R5.4: response headers for this error (an eval account's busy reason only)
   }
 }
 
@@ -292,17 +293,17 @@ function filesPinCheck(env, headers, acct, kind) {
   const ignored = (why) => ({ pin: null, header: asked ? "ignored: " + why : "" });
   if (kind !== "files") return ignored("not a files call");
   if (!acct) return ignored("no account");
-  const allowed = String(env.AI_EVAL_ACCOUNTS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
-  const who = [String(acct.id || ""), String(acct.email || "")].map((x) => x.trim().toLowerCase()).filter(Boolean);
-  if (!allowed.length || !who.some((w) => allowed.includes(w))) return ignored("account not listed");
+  if (!isEvalAccount(env, acct)) return ignored("account not listed");
   const model = asked;
   const thinking = String(headers.get("x-oculiz-files-thinking") || "").trim().toLowerCase();
-  const pinnable = listVar(env.AI_MODELS_FILES_PINNABLE || "");
+  const pinnable = listVar(env.AI_MODELS_FILES_PINNABLE || "").filter((m) => !isFreeModel(m));
+  const priced = model && pinnable.includes(model) && PINNED_MULT[model] != null;  // R8.2: never billed at a guess
   const out = {
-    model: model && pinnable.includes(model) ? model : "",
+    model: priced ? model : "",
     thinking: FILES_THINKING_LEVELS.includes(thinking) ? thinking : "",
   };
-  const header = !asked ? "" : out.model ? "applied: " + out.model : "ignored: model not pinnable";
+  const header = !asked ? "" : out.model ? "applied: " + out.model
+    : pinnable.includes(model) ? "ignored: no price" : "ignored: model not pinnable";
   return { pin: out.model || out.thinking ? out : null, header };
 }
 /** F227 (UIX-Z): the UI executor's Decide bake-off may pin the autopilot_decide route to one model with
@@ -314,16 +315,65 @@ function autopilotPinCheck(env, headers, acct, kind) {
   const ignored = (why) => ({ pin: null, header: asked ? "ignored: " + why : "" });
   if (kind !== AUTOPILOT_KIND) return ignored("not an autopilot call");
   if (!acct) return ignored("no account");
-  const allowed = String(env.AI_EVAL_ACCOUNTS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
-  const who = [String(acct.id || ""), String(acct.email || "")].map((x) => x.trim().toLowerCase()).filter(Boolean);
-  if (!allowed.length || !who.some((w) => allowed.includes(w))) return ignored("account not listed");
-  if (!asked) return { pin: null, header: "" };
+  if (!isEvalAccount(env, acct)) return ignored("account not listed");
+  // F255 (UIX-R R4): the bake-off also sets how much the model thinks (x-oculiz-autopilot-thinking), eval accounts only
+  const t = String(headers.get("x-oculiz-autopilot-thinking") || "").trim().toLowerCase();
+  const thinking = AUTOPILOT_THINKING_LEVELS.includes(t) ? t : "";
+  if (!asked) return { pin: thinking ? { model: "", thinking } : null, header: "" };
   const pinnable = listVar(env.AI_MODELS_AUTOPILOT_PINNABLE || "").filter((m) => !isFreeModel(m));
   if (!pinnable.includes(asked)) return ignored("model not pinnable");
-  return { pin: { model: asked, thinking: "" }, header: "applied: " + asked };
+  if (PINNED_MULT[asked] == null) return ignored("no price");  // R8.2: never billed at a guess
+  return { pin: { model: asked, thinking }, header: "applied: " + asked };
+}
+/** F255 (UIX-R R4): Decide's thinking levels. The product route's level is the GEMINI_AUTOPILOT_THINKING var (unset:
+ * the model's own default); an eval account's x-oculiz-autopilot-thinking wins for its own calls. */
+const AUTOPILOT_THINKING_LEVELS = ["none", "minimal", "low"];
+/** How much the model thinks on this call: a pin's level, else Decide's var for autopilot_decide, else F49's screen
+ * thinking. "" leaves the model's default. */
+function callThinking(env, request, body, kind, pin) {
+  if (pin && pin.thinking) return pin.thinking;
+  if (kind === AUTOPILOT_KIND) {
+    const v = String(env.GEMINI_AUTOPILOT_THINKING || "").trim().toLowerCase();
+    return AUTOPILOT_THINKING_LEVELS.includes(v) ? v : "";
+  }
+  return screenThinking(env, request, body);
+}
+/** R5.4 (UIX-R R5): why a pinned eval call came back busy, for the x-oculiz-busy-reason header. Read from runPlan's
+ * `tried` list (the first model's result; a pinned plan has one): upstream_429, upstream_5xx, upstream_4xx (a bad
+ * model id or parameter, e.g. a thinking level the model doesn't take), network; or, with no plan at all, budget (the
+ * service's daily counter for that provider is used up) or other (no provider key). Never a message text. */
+function busyReason(tried, planEmpty = "") {
+  if (planEmpty) return planEmpty;
+  const first = String((tried || [])[0] || "");
+  const m = first.match(/=(\d{3}|network)$/);
+  if (!m) return "other";
+  if (m[1] === "network") return "network";
+  if (m[1] === "429") return "upstream_429";
+  if (m[1][0] === "5") return "upstream_5xx";
+  if (m[1][0] === "4") return "upstream_4xx";
+  return "other";
+}
+/** Only a pinned call carries the reason, and only an eval account can pin (autopilotPinCheck, filesPinCheck). */
+function markBusy(e, pin, planEmpty = "") {
+  if (pin && e instanceof HttpError && e.code === "busy") {
+    e.headers = { "x-oculiz-busy-reason": busyReason(e.extra && e.extra.tried, planEmpty) };
+  }
+  return e;
+}
+/** The response for an HttpError: OpenAI-style body for the AI endpoint, {detail} everywhere else (what the desktop
+ * reads), plus the error's own headers (R5.4). */
+function errorResponse(e, request) {
+  const body = new URL(request.url).pathname.startsWith("/ai/v1/")
+    ? { error: { message: e.message, code: e.code || "error", type: e.code || "error", ...(e.extra || {}) }, detail: e.message }
+    : { detail: e.message, code: e.code || undefined };
+  const r = json(body, e.status);
+  for (const [k, v] of Object.entries(e.headers || {})) r.headers.set(k, v);
+  return r;
 }
 /** A pinned eval call: that one model, no fallback (another model must never answer for it), else busy. Gemini's
- * models directly; an OpenRouter model (autopilot_decide only, a "/" in its name) with zero data retention. */
+ * models directly; an OpenRouter model (a "/" in its name; autopilot_decide and, R8.3, files) paid, never free, with
+ * zero data retention, counted on the same OpenRouter daily counter (ai_or_screen). Needs only the key: the users'
+ * switch (OPENROUTER_FOR_USERS) is about non-pinned calls. */
 function pinnedPlan(env, pin, geminiLeft, orLeft = false) {
   if (pin.model.includes("/")) {
     return env.OPENROUTER_API_KEY && orLeft && !isFreeModel(pin.model)
@@ -331,8 +381,21 @@ function pinnedPlan(env, pin, geminiLeft, orLeft = false) {
   }
   return env.GEMINI_API_KEY && geminiLeft ? [{ model: pin.model, via: "gemini", paid: true, pinned: true }] : [];
 }
-/** Credits multiplier of a pinned model: Flash-Lite as gemini-flash-lite (1), any other Flash as gemini-flash (2). */
-const pinnedMult = (model) => (/lite/i.test(model) ? MODEL_ROUTES["gemini-flash-lite"].mult : MODEL_ROUTES["gemini-flash"].mult);
+/** R8.2: credits multiplier of each pinnable model, relative to Flash-Lite = 1. Gemini direct as before (lite 1, flash
+ * 2). OpenRouter's from its public prices (USD per million tokens, in / out) against Flash-Lite's 0.30 / 2.50 there:
+ * the larger of the two ratios, rounded up, at least 1, so no mix of input and output is billed under cost.
+ *   anthropic/claude-haiku-5.5   0.10 / 0.50   max(0.33, 0.20) -> 1
+ *   openai/gpt-6-luna            0.10 / 0.50   max(0.33, 0.20) -> 1
+ *   openai/gpt-6.1-terra         1.00 / 5.00   max(3.33, 2.00) -> 4
+ *   openai/gpt-6.2-sol           2.00 / 10.00  max(6.67, 4.00) -> 7
+ *   google/gemini-3.5-flash-lite 0.30 / 2.50   max(1.00, 1.00) -> 1
+ * A pinnable model missing here is refused (x-oculiz-*-pin "ignored: no price"), never billed at a guess. */
+const PINNED_MULT = {
+  "gemini-flash-lite-latest": 1, "gemini-flash-latest": 2, "gemini-3.8-flash": 2,
+  "anthropic/claude-haiku-5.5": 1, "openai/gpt-6-luna": 1, "openai/gpt-6.1-terra": 4, "openai/gpt-6.2-sol": 7,
+  "google/gemini-3.5-flash-lite": 1,
+};
+const pinnedMult = (model) => PINNED_MULT[model];
 
 /** Google Gemini through its OpenAI-compatible endpoint (same streaming format). */
 async function callGemini(env, model, body, thinking = "") {
@@ -385,13 +448,20 @@ const AUTOPILOT_KIND = "autopilot_decide";
 const BUSY_MESSAGE = "Oculiz AI is busy; try again in a bit.";
 const DAILY_LIMIT_MESSAGE = "Oculiz AI has used today's allowance. It's back at midnight UTC.";
 
+/** R8.1: may a user's (non-pinned) call use OpenRouter? Only with the key AND OPENROUTER_FOR_USERS = "1". Unset or
+ * "0": every route's OpenRouter step is skipped, as if there were no key, so adding the key for an eval's pinned calls
+ * (pinnedPlan, eval accounts only) never switches on the fallbacks for real users. */
+function orForUsers(env) {
+  return !!env.OPENROUTER_API_KEY && String(env.OPENROUTER_FOR_USERS ?? "0").trim() === "1";
+}
+
 function isFreeModel(model) {
   return /:free$/i.test(String(model)) || /^openrouter\/free/i.test(String(model));
 }
 
 function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, freeLeft, paidLeft, searchLeft }) {
   const gem = (list) => (env.GEMINI_API_KEY && geminiLeft ? listVar(list).map((m) => ({ model: m, via: "gemini", paid: true })) : []);
-  const orZdr = (list) => (env.OPENROUTER_API_KEY && orScreenLeft
+  const orZdr = (list) => (orForUsers(env) && orScreenLeft
     ? listVar(list).filter((m) => !isFreeModel(m)).map((m) => ({ model: m, via: "or", paid: true, zdr: true })) : []);
   const cf = (list) => (env.AI ? listVar(list).map((m) => ({ model: m, via: "cf", paid: false })) : []);
   const geminiScreen = env.AI_MODELS_GEMINI_SCREEN || "gemini-flash-lite-latest,gemini-flash-latest";
@@ -407,7 +477,7 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
     return [{ model: wanted.model, via: wanted.via, paid: wanted.via === "gemini" }, ...plan.filter((p) => p.model !== wanted.model)];
   };
   if (kind === "search") {
-    return env.OPENROUTER_API_KEY && searchLeft
+    return orForUsers(env) && searchLeft
       ? listVar(env.AI_MODELS_OR_SEARCH || "google/gemini-3.5-flash-lite").filter((m) => !isFreeModel(m))
         .map((m) => ({ model: m, via: "or", paid: true, zdr: true, web: true }))
       : [];
@@ -428,7 +498,7 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
       ...gem(env.AI_MODELS_GEMINI_TEXT || "gemini-flash-lite-latest")]);
   }
   // Other text (main chat, studios): as before.
-  const or = !!env.OPENROUTER_API_KEY;
+  const or = orForUsers(env);
   const cfText = cf(env.AI_MODELS_CF_TEXT || env.AI_MODELS_CF);
   const plan = pro
     ? [...(or ? listVar(env.AI_MODELS_PRO).map((m) => ({ model: m, via: "or", paid: true })) : []), ...cfText]
@@ -477,7 +547,7 @@ const routeKey = (model) => Object.keys(MODEL_ROUTES).find((k) => MODEL_ROUTES[k
 
 async function aiChat(request, env) {
   const kind = request.headers.get("x-oculiz-kind") || "ask";
-  const or = !!env.OPENROUTER_API_KEY;
+  const or = orForUsers(env);
   // F59: the body uploads while the one D1 round trip runs; nothing below
   // calls a model until sign-in, credits and budgets have all been checked.
   const bodyRead = readJson(request);
@@ -516,11 +586,17 @@ async function aiChat(request, env) {
   if (pin && pin.model) plan = pinnedPlan(env, pin, geminiUsed < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000),
     orScreenUsed < num(env.GLOBAL_DAILY_OR_SCREEN_ASKS, 0));
   if (!plan.length) {
-    throw new HttpError(503, BUSY_MESSAGE, "busy");
+    const gem = !(pin && pin.model && pin.model.includes("/"));
+    const left = gem ? geminiUsed < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000) : orScreenUsed < num(env.GLOBAL_DAILY_OR_SCREEN_ASKS, 0);
+    throw markBusy(new HttpError(503, BUSY_MESSAGE, "busy"), pin && pin.model ? pin : null, left ? "other" : "budget");
   }
 
-  const hit = await runPlan(env, plan, body, { kind, image,
-    thinking: (pin && pin.thinking) || screenThinking(env, request, body) });
+  let hit;
+  try {
+    hit = await runPlan(env, plan, body, { kind, image, thinking: callThinking(env, request, body, kind, pin) });
+  } catch (e) {
+    throw markBusy(e, pin && pin.model ? pin : null);  // R5.4: an eval account's pinned call says why it was busy
+  }
   const { res, model, via, paid, zdr } = hit;
   const counter = via === "cf" ? "ai_cf" : via === "gemini" ? "ai_gemini" : hit.web ? "ai_search"
     : zdr ? "ai_or_screen" : paid ? "ai_free_paid" : "ai_free_model";
@@ -556,6 +632,10 @@ async function runPlan(env, plan, body, { kind, image, thinking = "" }) {
     let res;
     if (via === "or" && (image || SCREEN_KINDS.includes(kind)) && isFreeModel(model)) {
       tried.push(`${model}=free_refused`);  // F46: OpenRouter's free models never see a screen
+      continue;
+    }
+    if (kind === "files" && image) {
+      tried.push(`${model}=refused`);  // R8.3: a Files call never carries a picture
       continue;
     }
     if (kind === AUTOPILOT_KIND && (via === "cf" || isFreeModel(model) || (via === "or" && !zdr))) {
@@ -877,6 +957,14 @@ async function creditState(env, acct) {
   return creditFrom(env, acct, usedBy);
 }
 
+/** R8.5 (and the pins, R8): is this account listed in AI_EVAL_ACCOUNTS (ids or emails, compared trimmed and lowercased)? */
+function isEvalAccount(env, acct) {
+  if (!acct) return false;
+  const allowed = String(env.AI_EVAL_ACCOUNTS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const who = [String(acct.id || ""), String(acct.email || "")].map((x) => x.trim().toLowerCase()).filter(Boolean);
+  return allowed.length > 0 && who.some((w) => allowed.includes(w));
+}
+
 /** The credit state from this account's credit counts by period ({ "2026-12-06": n, "2026-12": n }). */
 function creditFrom(env, acct, usedBy) {
   const p = PLAN_CREDITS[planOf(acct)];
@@ -889,7 +977,10 @@ function creditFrom(env, acct, usedBy) {
     resets_at: nextReset(p.period),
   };
   if (p.capKey) {
-    const cap = num(env[p.capKey], p.capDflt);
+    // R8.5: EVAL_DAILY_CAP ("" = off: the plan's own cap) for an account in AI_EVAL_ACCOUNTS only; nobody else changes
+    const planCap = num(env[p.capKey], p.capDflt);
+    const evalCap = String(env.EVAL_DAILY_CAP ?? "").trim();
+    const cap = evalCap && isEvalAccount(env, acct) ? num(evalCap, planCap) : planCap;
     const today = usedBy[day()] || 0;
     out.daily_cap = cap;
     out.daily_left = Math.max(0, Math.round((cap - today) * 10) / 10);
@@ -1334,11 +1425,7 @@ export default {
       return await route(request, reqEnv);
     } catch (e) {
       if (e instanceof HttpError) {
-        // OpenAI-style body for the AI endpoint, {detail} everywhere else (what the desktop reads).
-        const body = new URL(request.url).pathname.startsWith("/ai/v1/")
-          ? { error: { message: e.message, code: e.code || "error", type: e.code || "error", ...(e.extra || {}) }, detail: e.message }
-          : { detail: e.message, code: e.code || undefined };
-        const r = json(body, e.status);
+        const r = errorResponse(e, request);
         if (new URL(request.url).pathname === "/waitlist") for (const [k, v] of Object.entries(waitlistCors(request))) r.headers.set(k, v);
         return r;
       }
