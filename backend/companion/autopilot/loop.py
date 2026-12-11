@@ -32,7 +32,7 @@ from typing import Callable, Optional, Protocol, Sequence
 from .. import profiles
 from .. import scope as gate_scope
 from .. import tasks as tasks_mod
-from . import detect, errors, scope as scope_mod, tiers
+from . import detect, errors, scope as scope_mod, tiers, translator
 from . import verify as verify_mod
 from .decide import DecideError, DecideReply, DecideRequest, Decider, history_line, redacted
 from .translator import translate
@@ -762,6 +762,14 @@ class Autopilot:
         if answer is None:
             self.history.append(history_line(self.n, redacted(cmd), "no answer"))
             return self._finish(CANCELLED, errors.DECLINED)
+        # F250b: the code-written choices mean what they say (never a value to type)
+        if answer == translator.STOP_CHOICE:
+            self.history.append(history_line(self.n, redacted(cmd), "the user said stop"))
+            self._stop = True
+            return self._finish(STOPPED_STATE, errors.STOPPED)
+        if answer == translator.CARRY_ON:
+            self.history.append(history_line(self.n, redacted(cmd), "the user did it; carry on"))
+            return None
         # The user's own answer is a value they may have typed: it is confirmed.
         self.scope = self.scope.with_value(answer)
         self.history.append(history_line(self.n, redacted(cmd), "answered (the user's words are now usable)"))

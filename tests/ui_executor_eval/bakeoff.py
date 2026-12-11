@@ -78,10 +78,21 @@ CANDIDATES = (
     # Haiku 5.5: its OpenRouter id and price are placeholders; it is not in AI_MODELS_AUTOPILOT_PINNABLE yet
     Candidate("haiku-5.5", "Claude Haiku 5.5 (low effort)", "anthropic/claude-haiku-5.5", "low", 3.0, True,
               (1100, 3000), pin="anthropic/claude-haiku-5.5"),
-    # the autopilot pin has no thinking header yet: "minimal" is not sent (the model's default thinking)
+    # F255 (R4): its thinking level goes as x-oculiz-autopilot-thinking (the worker honours it once deployed)
     Candidate("flash-min", "Gemini Flash (minimal thinking)", "gemini-flash", "minimal", 2.0, False, (800, 2400),
               pin="gemini-flash-latest"),
 )
+
+
+THINKING_HEADER_LEVELS = ("none", "minimal", "low")  # the worker's AUTOPILOT_THINKING_LEVELS
+
+
+def eval_headers(cand: Candidate) -> dict:
+    """The bake-off's pin and (F255) thinking level. "default" sends no level: the model's own."""
+    h = {"x-oculiz-autopilot-model": cand.pin}
+    if cand.effort in THINKING_HEADER_LEVELS:
+        h["x-oculiz-autopilot-thinking"] = cand.effort
+    return h
 
 
 @dataclass(frozen=True)
@@ -108,6 +119,7 @@ def oculiz_sender(cand: Candidate, token: str):
     """One Decide call through the Oculiz AI client: kind autopilot_decide, the bake-off pin. Never used by a test."""
     from backend import oculiz_account
     from backend.clients.oculiz_ai_client import OculizAIClient
+    from backend.companion.autopilot import decide
 
     async def send(system: str, prompt: str) -> Reply:
         saved = oculiz_account.get_token, oculiz_account.signed_in
@@ -115,9 +127,23 @@ def oculiz_sender(cand: Candidate, token: str):
         try:
             client = OculizAIClient()
             client.kind = "autopilot_decide"
-            client.eval_headers = {"x-oculiz-autopilot-model": cand.pin}
-            out = [chunk async for chunk in client.complete("oculiz-ai", [{"role": "user", "content": prompt}],
-                                                            system=system, max_tokens=200)]
+            client.eval_headers = eval_headers(cand)
+            out, size = [], 0
+            # F252 (R4): the product's output budget (decide.DECIDE_MAX_TOKENS), never an eval-only cap; and like the
+            # product, stop reading at MAX_REPLY_CHARS
+            agen = client.complete("oculiz-ai", [{"role": "user", "content": prompt}], system=system,
+                                   max_tokens=decide.DECIDE_MAX_TOKENS).__aiter__()
+            try:
+                async for chunk in agen:
+                    out.append(chunk)
+                    size += len(chunk)
+                    if size >= decide.MAX_REPLY_CHARS:
+                        break
+            finally:
+                try:
+                    await agen.aclose()
+                except Exception:  # noqa: BLE001
+                    pass
             return Reply("".join(out), client.answered_by, float(client.credits_used or 0))
         finally:
             oculiz_account.get_token, oculiz_account.signed_in = saved

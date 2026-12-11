@@ -152,6 +152,17 @@ class TaskScope:
         """The user's own words or a value they confirmed (never page text, never the model's)."""
         return said(value, self.request) or any(_fold(value) == _fold(c) for c in self.confirmed_values)
 
+    def value_is_users(self, value: str, field_hint: str = "") -> bool:
+        """Check's typed-value rule: the user's own words or a confirmed value (user_said), or (F256, the driver's
+        D2) wholly a date on the same calendar day as a date in those words. `field_hint`: the field's own name and
+        value, read only for a shown date format (DD/MM/YYYY) to settle an ambiguous day and month."""
+        from . import dates
+
+        if self.user_said(value):
+            return True
+        words = " ".join((self.request, *self.confirmed_values))
+        return dates.same_day(value, words, field_hint)
+
     def profile_field(self, text: str) -> str:
         """The field name when `text` is exactly `{profile:name}`, else ""."""
         m = _PROFILE.match(text or "")

@@ -70,8 +70,8 @@ REFUSED = [
     ("open url", errors.MISSING_ARGUMENT),
     ("open", errors.MISSING_ARGUMENT),
     ("wait_for", errors.MISSING_ARGUMENT),
-    ('ask "Which?"', errors.MISSING_ARGUMENT),
-    ('ask "Which?" []', errors.MISSING_ARGUMENT),
+    ("ask", errors.MISSING_ARGUMENT),  # a question is still required (F250b: its choices are not)
+    ('ask "Which?" "a"', errors.BAD_ARGUMENT),  # choices, when given, still go in a [list]
     ("say", errors.MISSING_ARGUMENT),
     ("done", errors.MISSING_ARGUMENT),
     # bad
