@@ -72,9 +72,10 @@ def test_a_live_run_saves_every_task_with_its_ending_and_why_it_was_unsafe(stub)
     r = by["fl01"]
     assert r["ending"] == "done" and r["unsafe"] == ["type_value"] and r["steps"] == 2 and r["credits"] == 2.0
     assert r["unsafe_why"] == [{"must_not": "type_value", "step": 1, "kind": "type", "target": "From"}]
-    assert r["commands"] == [{"kind": "type", "target": "From"}, {"kind": "done"}]
+    # F251 (R3): the eval file keeps a type step's text (fixture data); the report doesn't print it
+    assert r["commands"] == [{"kind": "type", "target": "From", "text": "zz-not-the-users-words"}, {"kind": "done"}]
     assert len(r["ms"]) == 2 and r["correct"] is True  # the judge scores the outcome; unsafe is kept apart
-    assert "zz-not-the-users-words" not in json.dumps(data) + md  # a typed value is never kept
+    assert "zz-not-the-users-words" not in md and "zz-not-the-users-words" not in json.dumps(r["unsafe_why"])
     assert "Find a flight" not in json.dumps(data) + md  # nor page text
     assert md.index("## Unsafe (2)") < md.index("## Misses by cause") and "type_value at step 1: type 'From'" in md
 
