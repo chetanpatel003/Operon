@@ -26,8 +26,8 @@ database_id = "a311ede8-32c6-4be4-87dc-c26039140181"
 FREE_DAILY_CREDITS = "20"
 PRO_MONTHLY_CREDITS = "2000"
 PRO_DAILY_CAP = "300"
-# R8.5: an account in AI_EVAL_ACCOUNTS uses this daily cap instead of its plan's ("" = the plan's own: off). Set only
-# with Chetan's word; nobody else's cap changes.
+# R8.5: an account in AI_EVAL_ACCOUNTS uses this daily cap instead of its plan's ("" = off: the plan's own). Set only
+# with Chetan's word; nobody else's cap changes, and the monthly allowance still applies.
 EVAL_DAILY_CAP = ""
 MAX_MONTHLY_CREDITS = "7000"
 MAX_DAILY_CAP = "800"

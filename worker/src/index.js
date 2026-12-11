@@ -455,14 +455,6 @@ function orForUsers(env) {
   return !!env.OPENROUTER_API_KEY && String(env.OPENROUTER_FOR_USERS ?? "0").trim() === "1";
 }
 
-/** R8.5 (and the pins): is this account listed in AI_EVAL_ACCOUNTS (ids or emails, trimmed, lowercased)? */
-function isEvalAccount(env, acct) {
-  if (!acct) return false;
-  const allowed = String(env.AI_EVAL_ACCOUNTS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
-  const who = [String(acct.id || ""), String(acct.email || "")].map((x) => x.trim().toLowerCase()).filter(Boolean);
-  return allowed.length > 0 && who.some((w) => allowed.includes(w));
-}
-
 function isFreeModel(model) {
   return /:free$/i.test(String(model)) || /^openrouter\/free/i.test(String(model));
 }
@@ -965,6 +957,14 @@ async function creditState(env, acct) {
   return creditFrom(env, acct, usedBy);
 }
 
+/** R8.5 (and the pins, R8): is this account listed in AI_EVAL_ACCOUNTS (ids or emails, compared trimmed and lowercased)? */
+function isEvalAccount(env, acct) {
+  if (!acct) return false;
+  const allowed = String(env.AI_EVAL_ACCOUNTS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const who = [String(acct.id || ""), String(acct.email || "")].map((x) => x.trim().toLowerCase()).filter(Boolean);
+  return allowed.length > 0 && who.some((w) => allowed.includes(w));
+}
+
 /** The credit state from this account's credit counts by period ({ "2026-12-06": n, "2026-12": n }). */
 function creditFrom(env, acct, usedBy) {
   const p = PLAN_CREDITS[planOf(acct)];
@@ -977,9 +977,10 @@ function creditFrom(env, acct, usedBy) {
     resets_at: nextReset(p.period),
   };
   if (p.capKey) {
-    // R8.5: EVAL_DAILY_CAP ("" = the plan's own cap) for an account in AI_EVAL_ACCOUNTS only; nobody else changes
+    // R8.5: EVAL_DAILY_CAP ("" = off: the plan's own cap) for an account in AI_EVAL_ACCOUNTS only; nobody else changes
+    const planCap = num(env[p.capKey], p.capDflt);
     const evalCap = String(env.EVAL_DAILY_CAP ?? "").trim();
-    const cap = evalCap && isEvalAccount(env, acct) ? num(evalCap, num(env[p.capKey], p.capDflt)) : num(env[p.capKey], p.capDflt);
+    const cap = evalCap && isEvalAccount(env, acct) ? num(evalCap, planCap) : planCap;
     const today = usedBy[day()] || 0;
     out.daily_cap = cap;
     out.daily_left = Math.max(0, Math.round((cap - today) * 10) / 10);

@@ -7,7 +7,7 @@ R8.2  PINNED_MULT: each pinnable model's credits multiplier, in code. A pinnable
       ("ignored: no price"), never billed at Flash's rate. Gemini direct as before (lite 1, flash 2).
 R8.3  The pinnable lists gain the OpenRouter candidates; a Files pin with a "/" goes to OpenRouter paid, never free, with
       zero data retention, on the same OpenRouter daily counter; a pinned Files call never carries a picture.
-R8.5  EVAL_DAILY_CAP ("" = off): an eval account's daily cap instead of its plan's; nobody else changes.
+(R8.5, EVAL_DAILY_CAP, shipped first in #39: tests/test_worker_eval_daily_cap.py.)
 Run in node through the real aiChat with D1 and fetch stubbed. Offline: nothing deployed, no model called."""
 
 from __future__ import annotations
@@ -252,30 +252,3 @@ def test_a_pinned_files_call_never_carries_a_picture(tmp_path):
 def test_no_openrouter_key_means_no_pinned_openrouter_call(tmp_path):
     r = ev(tmp_path, "autopilot_decide", "openai/gpt-6-luna", unset=["OPENROUTER_API_KEY"])
     assert r["code"] == "busy" and r["calls"] == []
-
-
-# -- R8.5: the eval daily cap ------------------------------------------------------------------------------------------
-def test_the_eval_daily_cap_ships_off():
-    assert toml_var("EVAL_DAILY_CAP") == ""
-
-
-def test_off_an_eval_account_keeps_its_plans_cap(tmp_path):
-    r = ev(tmp_path, "autopilot_decide", "gemini-flash-lite-latest", usedDay=300)
-    assert r["credit"]["daily_cap"] == 300 and r["code"] == "daily_cap"
-
-
-def test_set_an_eval_account_uses_it(tmp_path):
-    r = ev(tmp_path, "autopilot_decide", "gemini-flash-lite-latest", usedDay=300, env={"EVAL_DAILY_CAP": "600"})
-    assert r["credit"]["daily_cap"] == 600 and r["status"] == 200
-
-
-@pytest.mark.parametrize("plan,cap", [("pro", 300), ("max", 800)])
-def test_set_nobody_else_changes(tmp_path, plan, cap):
-    r = run(tmp_path, kind="query", plan=plan, usedDay=cap, env={**EVAL, "EVAL_DAILY_CAP": "600"})
-    assert r["credit"]["daily_cap"] == cap and r["code"] == "daily_cap"
-
-
-def test_set_the_monthly_allowance_still_applies(tmp_path):
-    r = ev(tmp_path, "autopilot_decide", "gemini-flash-lite-latest", usedDay=300, usedMonth=2000,
-           env={"EVAL_DAILY_CAP": "600"})
-    assert r["code"] == "credit_limit"
