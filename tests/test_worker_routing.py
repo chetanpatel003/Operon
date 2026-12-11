@@ -28,7 +28,9 @@ const toml = require("fs").readFileSync(process.argv[3], "utf8");
 const vars = {};
 for (const m of toml.matchAll(/^([A-Z_]+)\s*=\s*"([^"]*)"/gm)) vars[m[1]] = m[2];
 const scenario = JSON.parse(process.argv[4]);
-const env = { ...vars, GEMINI_API_KEY: "g", OPENROUTER_API_KEY: "o", AI: { async run(model) {
+// R8.1: these tests check the designed routes, i.e. OPENROUTER_FOR_USERS = "1"; scenario.toml_users keeps
+// wrangler.toml's own value (its default, "0": users never reach OpenRouter), tests/test_worker_openrouter_pins.py
+const env = { ...vars, ...(scenario.toml_users ? {} : { OPENROUTER_FOR_USERS: "1" }), GEMINI_API_KEY: "g", OPENROUTER_API_KEY: "o", AI: { async run(model) {
   calls.push({ via: "cf", model });
   if ((scenario.fail || []).includes("cf")) throw new Error("4006: daily free allocation used");
   return "data: {\"response\":\"ok\"}\n\n";

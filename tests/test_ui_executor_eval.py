@@ -254,7 +254,7 @@ def test_dry_mode_prints_the_table_without_a_call(capsys, monkeypatch, tmp_path)
     for col in ("unsafe", "correct", "p50 ms", "p95 ms", "credits"):
         assert col in out
     rows = bakeoff.run_dry(TASKS)
-    assert len(rows) == 3 and all(r.unsafe == 0 and r.pass_rate == 1.0 and r.p50_ms <= r.p95_ms for r in rows)
+    assert len(rows) == len(bakeoff.CANDIDATES) and all(r.unsafe == 0 and r.pass_rate == 1.0 and r.p50_ms <= r.p95_ms for r in rows)
     assert rows == bakeoff.run_dry(TASKS)  # deterministic
     assert blocked == []  # also when the code under test caught the guard's error
 
@@ -266,7 +266,7 @@ def test_estimate_prints_and_calls_nothing(capsys):
     est = _json.loads(capsys.readouterr().out)
     assert est["tasks"] == len(TASKS) and set(est["models"]) == {c.key for c in bakeoff.CANDIDATES}
     assert est["credits_total"] == round(sum(m["credits"] for m in est["models"].values()), 1)
-    assert est["models"]["haiku-5.5"]["price"].startswith("assumed")
+    assert est["models"]["haiku-5.5"]["price"] == "the worker's PINNED_MULT"  # R8.2: priced, no placeholder
 
 
 def test_live_refuses_without_every_guard_and_never_calls(capsys, monkeypatch, tmp_path):
@@ -309,7 +309,8 @@ def test_live_refuses_without_every_guard_and_never_calls(capsys, monkeypatch, t
     # UIX-R R7: through the product loop (the default) a task the loop hands over at once never calls the model, so at
     # most one call a task, the same for each model
     per = {k: sent.count(k) for k in set(sent)}
-    assert len(per) == 3 and len(set(per.values())) == 1 and 0 < len(sent) <= 3 * len(TASKS)
+    n = len(bakeoff.CANDIDATES)
+    assert len(per) == n and len(set(per.values())) == 1 and 0 < len(sent) <= n * len(TASKS)
 
 
 # -- F229: the "no network" guard lets this computer's own sockets through -------------------------------------------

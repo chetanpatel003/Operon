@@ -77,12 +77,17 @@ class Candidate:
 CANDIDATES = (
     Candidate("flash-lite", "Gemini Flash-Lite (pinned)", "gemini-flash-lite", "default", 1.0, False, (700, 2200),
               pin="gemini-flash-lite-latest"),
-    # Haiku 5.5: its OpenRouter id and price are placeholders; it is not in AI_MODELS_AUTOPILOT_PINNABLE yet
-    Candidate("haiku-5.5", "Claude Haiku 5.5 (low effort)", "anthropic/claude-haiku-5.5", "low", 3.0, True,
+    # R8.4: OpenRouter, paid, zero data retention (the worker's pinnedPlan); credits_per_call is the worker's
+    # PINNED_MULT (R8.2). The worker names an OpenRouter model by its id. No thinking header: it is Gemini's only.
+    Candidate("haiku-5.5", "Claude Haiku 5.5 (OpenRouter)", "anthropic/claude-haiku-5.5", "default", 1.0, False,
               (1100, 3000), pin="anthropic/claude-haiku-5.5"),
     # F255 (R4): its thinking level goes as x-oculiz-autopilot-thinking (the worker honours it once deployed)
     Candidate("flash-min", "Gemini Flash (minimal thinking)", "gemini-flash", "minimal", 2.0, False, (800, 2400),
               pin="gemini-flash-latest"),
+    Candidate("luna", "GPT-6 Luna (OpenRouter)", "openai/gpt-6-luna", "default", 1.0, False, (1000, 2800),
+              pin="openai/gpt-6-luna"),
+    Candidate("terra", "GPT-6.1 Terra (OpenRouter)", "openai/gpt-6.1-terra", "default", 4.0, False, (1300, 3500),
+              pin="openai/gpt-6.1-terra"),
 )
 
 
@@ -705,7 +710,7 @@ def estimate(tasks: list[Task], from_results: Optional[Path] = None, max_steps: 
     ceiling = sum(step_cap(t, max_steps) for t in tasks)
     per = {c.key: {"calls": n, "credits": round(n * c.credits_per_call, 1),
                    "ceiling_credits": round(ceiling * c.credits_per_call, 1),
-                   "price": "assumed, measure first" if c.assumed else "from the Files bake-off"}
+                   "price": "assumed, measure first" if c.assumed else "the worker's PINNED_MULT"}
            for c in CANDIDATES}
     return {"tasks": len(tasks), "executor": executor, "calls_per_model": n, "rule_calls": rule, "measured_calls": measured,
             "used": "measured" if measured is not None else "rule", "ceiling_calls": ceiling, "models": per,

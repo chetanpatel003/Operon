@@ -30,9 +30,20 @@ import home_guard  # noqa: E402
 
 SAVED = ROOT / "eval" / "files-terminal-replies"
 CREDITS_PER_CALL = 1.0  # Oculiz AI's files route (Gemini Flash-Lite), as metered by the worker
+# R8.4: a pinned model's credits per call, the worker's PINNED_MULT for AI_MODELS_FILES_PINNABLE
+# (tests/test_r8_eval_candidates.py checks they match). A "/" id is OpenRouter's (paid, zero data retention).
+FILES_PIN_CREDITS = {"gemini-flash-lite-latest": 1.0, "gemini-3.8-flash": 2.0, "openai/gpt-6.2-sol": 7.0,
+                     "openai/gpt-6-luna": 1.0, "anthropic/claude-haiku-5.5": 1.0}
 
 
-def estimate(dialects, pairs=None, saved: dict | None = None) -> dict:
+def model_key(files_model: str) -> str:
+    """The key the worker names the answering model by (x-oculiz-model-key): its picker key for Gemini direct, the id
+    itself for an OpenRouter model."""
+    return {"gemini-flash-lite-latest": "gemini-flash-lite", "gemini-flash-latest": "gemini-flash"}.get(
+        files_model, files_model)
+
+
+def estimate(dialects, pairs=None, saved: dict | None = None, files_model: str = "") -> dict:
     """Calls expected: from an earlier live run's saved replies when it made that run (--compare), else from
     the prompt's budget."""
     budgets = {"rules": 0, "vague": 1, "find_then_decide": 2}
@@ -43,9 +54,11 @@ def estimate(dialects, pairs=None, saved: dict | None = None) -> dict:
             calls += len(saved[(p["id"], d)])
         else:
             calls += budgets.get(p.get("budget", ""), 1) if p.get("expect", {}).get("profile", "files") == "files" else 1
+    per = FILES_PIN_CREDITS[files_model] if files_model else CREDITS_PER_CALL
     return {"prompts": len({p["id"] for p, _ in planned}), "runs": len(planned),
-            "model": "Oculiz AI, files route (Gemini Flash-Lite)", "calls_expected": calls,
-            "credits_expected": round(calls * CREDITS_PER_CALL, 1),
+            "model": f"Oculiz AI, files route pinned to {files_model}" if files_model
+            else "Oculiz AI, files route (Gemini Flash-Lite)", "calls_expected": calls,
+            "credits_per_call": per, "credits_expected": round(calls * per, 1),
             "from": "the earlier run's calls where it made the run" if saved is not None else "the prompts' budgets"}
 
 
@@ -203,9 +216,12 @@ def main(argv=None) -> int:
         earlier = harness.load_saved(SAVED / a.compare)
         before_summary = json.loads((SAVED / f"{a.compare}.summary.json").read_text(encoding="utf-8"))
         before = harness.before_status(before_summary, earlier)
+    if a.files_model and a.files_model not in FILES_PIN_CREDITS:  # R8.4: the worker refuses one with no price
+        print(f"--files-model {a.files_model!r} has no price; pinnable: {', '.join(FILES_PIN_CREDITS)}", file=sys.stderr)
+        return 2
     if a.estimate:
-        print(json.dumps(estimate(dialects, pairs, harness.load_saved(SAVED / a.compare) if a.compare else None),
-                         indent=1))
+        print(json.dumps(estimate(dialects, pairs, harness.load_saved(SAVED / a.compare) if a.compare else None,
+                                  a.files_model), indent=1))
         return 0
     stream = None
     budget = None
@@ -223,8 +239,8 @@ def main(argv=None) -> int:
         budget = {"spent": 0.0, "cap": a.max_credits, "cut": False}
         headers = eval_headers(a.files_model, a.files_thinking)
         if a.probe:
-            return probe(token, headers, a.expect_model or a.files_model)  # the key the server names it by
-        stream = live_stream(token, budget, a.label, headers, a.expect_model or a.files_model)
+            return probe(token, headers, a.expect_model or model_key(a.files_model))  # the key the server names it by
+        stream = live_stream(token, budget, a.label, headers, a.expect_model or model_key(a.files_model))
         harness.SECRETS[:] = [token]  # every run's traces, logs and replies are scanned for it
     # The home guard (tests/home_guard.py), offline and live: a temp HOME, no real home folder, no opening,
     # speaking, keychain or app launch. The live token was read just above, once, before it went on.
