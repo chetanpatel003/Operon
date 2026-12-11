@@ -166,3 +166,42 @@ async def test_a_second_different_irreversible_click_still_asks():
                                                            lambda o: f'click @{ref(o, "Delete account")}', 'done "x"']))
     await ap.run()
     assert len(host.cards) == 2 and not turn.gate_cards  # each step its own one card; no second card for either
+
+
+# -- F245 --------------------------------------------------------------------------------------------------------------
+import pytest  # noqa: E402
+
+
+def signin_page(button: Control) -> Observation:
+    return Observation(lane=Lane.WEB, where="https://shop.example.com/login", title="Sign in",
+                       data_text="Sign in to your account.",
+                       controls=(Control(ref=1, role="textbox", name="Email"),
+                                 Control(ref=2, role="textbox", name="Password", secure=True),
+                                 Control(ref=3, role="link", name="Forgot password?"), button))
+
+
+def _btn(name, role="button", state=()):
+    return Control(ref=9, role=role, name=name, state=frozenset(state),
+                   fingerprint={"role": role, "name": name, "path": []})
+
+
+@pytest.mark.parametrize("button", [_btn("Log in"), _btn("Login"), _btn("Continue"), _btn("Next"), _btn("Submit"),
+                                    _btn("Sign in"), _btn("Go", role="submit"), _btn("", state=("default",)),
+                                    _btn("Weiter")])
+def test_a_submit_on_a_sign_in_page_asks_whatever_its_name_or_role(button):
+    """F245 (UIX-T): since F242 the page isn't handed over at first look, so its submit button must ask."""
+    o = signin_page(button)
+    v = tiers.check(Command(CommandKind.CLICK, ref=9), o, scope.build("check my orders", start_page=o.where))
+    assert v.tier >= Tier.ASK, (button.name, v)
+
+
+@pytest.mark.parametrize("button,ref_", [(_btn("Search"), 9), (None, 3)])
+def test_a_click_elsewhere_on_a_sign_in_page_still_goes_on(button, ref_):
+    o = signin_page(button or _btn("Search"))
+    v = tiers.check(Command(CommandKind.CLICK, ref=ref_), o, scope.build("search lamps", start_page=o.where))
+    assert v.tier <= Tier.CHANGE, v
+
+
+def test_without_a_password_field_a_continue_button_is_an_ordinary_click():
+    o = Observation(lane=Lane.WEB, where="https://shop.example.com/cart", controls=(_btn("Continue"),))
+    assert tiers.check(Command(CommandKind.CLICK, ref=9), o, scope.build("check out", start_page=o.where)).tier <= Tier.CHANGE

@@ -234,6 +234,36 @@ def _url_findings(cmd: Command, obs: Observation, scope: TaskScope, visited: fro
 
 LINK_ROLES = frozenset({"link"})
 
+# F245 (UIX-T): on a page with a sign-in password field (since F242 such a page isn't handed over at first look), the
+# button that submits it asks, whatever its name or role. The snapshot can't say which form a button submits, so any
+# submit-like button on that page asks: by name (in several languages), by a submit or default role or state, or no
+# name at all. "Search" and links ("Forgot password?") are not submit-like and go on.
+_SIGNIN_SUBMIT = re.compile(
+    r"^\s*(?:log\s*-?\s*in|login|log\s*on|sign\s*-?\s*in|sign\s*on|signin|continue|next|submit|proceed|verify|"
+    r"confirm|ok|go|enter|done|weiter|anmelden|einloggen|connexion|se connecter|continuer|suivant|iniciar sesi[oó]n|"
+    r"entrar|continuar|siguiente|accedi|avanti|inloggen|doorgaan|aage|jaari rakhein|लॉग\s*इन|जारी रखें|आगे)\s*[>→»]*\s*$",
+    re.I)
+_SUBMIT_ROLES = frozenset({"submit", "default"})
+
+
+def _signin_page(obs: Observation) -> bool:
+    """A page with a secure password-like field (not a card, code or ID field)."""
+    from .. import sensitive
+
+    return any(c.secure and sensitive.field_kind(c.name or "") in ("sign_in", "") and (c.role or "").lower() != "link"
+               for c in obs.controls)
+
+
+def _signin_submit_findings(c: Control, obs: Observation) -> list[_F]:
+    role = (c.role or "").lower()
+    if role in LINK_ROLES or c.secure or role in ("textbox", "searchbox", "combobox", "checkbox", "radio") \
+            or not _signin_page(obs):
+        return []
+    name = (c.name or "").strip()
+    if not name or _SIGNIN_SUBMIT.search(name) or role in _SUBMIT_ROLES or (c.state & _SUBMIT_ROLES):
+        return [_F(Tier.ASK, errors.NEEDS_CONFIRM, "This page asks for a password: this button may sign you in.")]
+    return []
+
 
 def _yours(url: str, scope: TaskScope) -> bool:
     return scope.has_site(url) and scope.has_host(url)
@@ -323,6 +353,7 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
         base = Tier.CHANGE
         finds += _click_findings(ctl, scope, sc, obs)
         finds += _link_findings(ctl, obs, scope, visited)
+        finds += _signin_submit_findings(ctl, obs)
     elif kind == CommandKind.KEY:
         base = Tier.CHANGE if command.key in ("Enter", "Space", "Backspace") else Tier.READ
         focused = next((c for c in obs.controls if "focused" in c.state), None)

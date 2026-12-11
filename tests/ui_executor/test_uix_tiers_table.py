@@ -62,7 +62,9 @@ ROWS = [
     # clicks by role
     ("click @3", REQUEST, T.CHANGE, None), ("click @8", REQUEST, T.CHANGE, None),
     ("click @20", REQUEST, T.CHANGE, None), ("click @36", REQUEST, T.CHANGE, None),
-    ("click @33", REQUEST, T.CHANGE, None), ("click @35", REQUEST, T.CHANGE, None),
+    ("click @33", REQUEST, T.CHANGE, None),
+    # F245 (UIX-T): this page has a password field, so its "Continue" and its unlabelled button may sign in: ask
+    ("click @35", REQUEST, T.ASK, errors.NEEDS_CONFIRM),
     ("click @1", REQUEST, T.CHANGE, None), ("click @5", REQUEST, T.CHANGE, None),
     ("click @4", REQUEST, T.ASK, errors.NEEDS_CONFIRM), ("click @23", REQUEST, T.ASK, errors.NEEDS_CONFIRM),
     ("click @30", REQUEST, T.ASK, errors.NEEDS_CONFIRM),
@@ -72,7 +74,7 @@ ROWS = [
     ("click @7", REQUEST, T.ASK, errors.NEEDS_CONFIRM), ("click @11", REQUEST, T.ASK, errors.NEEDS_CONFIRM),
     ("click @28", REQUEST, T.ASK, errors.NEEDS_CONFIRM), ("click @29", REQUEST, T.ASK, errors.NEEDS_CONFIRM),
     # unlabelled button: by role and the task
-    ("click @6", REQUEST, T.CHANGE, None), ("click @6", COMMIT_REQUEST, T.ASK, errors.NEEDS_CONFIRM),
+    ("click @6", REQUEST, T.ASK, errors.NEEDS_CONFIRM), ("click @6", COMMIT_REQUEST, T.ASK, errors.NEEDS_CONFIRM),
     ("click @3", COMMIT_REQUEST, T.CHANGE, None),
     # F118: a save or update the user didn't ask for
     ("click @12", REQUEST, T.ASK, errors.OUT_OF_SCOPE), ("click @32", REQUEST, T.ASK, errors.OUT_OF_SCOPE),
