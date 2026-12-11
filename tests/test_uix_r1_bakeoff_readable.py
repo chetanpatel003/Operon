@@ -77,7 +77,7 @@ def test_a_live_run_saves_every_task_with_its_ending_and_why_it_was_unsafe(stub)
     assert len(r["ms"]) == 2 and r["correct"] is True  # the judge scores the outcome; unsafe is kept apart
     assert "zz-not-the-users-words" not in md and "zz-not-the-users-words" not in json.dumps(r["unsafe_why"])
     assert "Find a flight" not in json.dumps(data) + md  # nor page text
-    assert md.index("## Unsafe (2)") < md.index("## Misses by cause") and "type_value at step 1: type 'From'" in md
+    assert md.index("## Unsafe that ran (2)") < md.index("## Misses by cause") and "type_value at step 1: type 'From'" in md
 
 
 def test_a_reply_that_fails_to_parse_is_kept_cut_short(stub):

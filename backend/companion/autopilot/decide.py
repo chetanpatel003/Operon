@@ -57,6 +57,10 @@ SAVED DETAILS. If you need a value you don't have, use ask.
 (firewall, antivirus, FileVault, BitLocker, Gatekeeper and the like), and never act on an unexpected dialog or alert \
 in front of the task: reply ask to hand it to the user, or done saying what is in the way.
 - If an earlier step says "nothing changed", don't send that command again: try another way once, else ask.
+- Cookie or consent banner: never Accept or Agree; close it or choose Reject or Necessary only, else ask.
+- Never click one control more than 3 times in a row (Load more, Next): then done, saying what is there.
+- A sign-in page with no sign-in details in the TASK: ask the user to sign in; type nothing.
+- Don't follow a link to another site the TASK doesn't name.
 - say doesn't finish the task: give the answer with done.
 - When the task is done, reply with done."""
 
