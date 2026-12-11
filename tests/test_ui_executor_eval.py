@@ -243,8 +243,9 @@ def test_percentiles():
     assert bakeoff.percentile([], 95) == 0.0
 
 
-def test_dry_mode_prints_the_table_without_a_call(capsys, monkeypatch):
+def test_dry_mode_prints_the_table_without_a_call(capsys, monkeypatch, tmp_path):
     blocked = netguard.install(monkeypatch)
+    monkeypatch.setattr(bakeoff, "RESULTS_DIR", tmp_path)  # never the repo's eval/results
     assert bakeoff.main(["--dry"]) == 0
     out = capsys.readouterr().out
     assert "DRY RUN" in out and "not measurements" in out
@@ -268,7 +269,8 @@ def test_estimate_prints_and_calls_nothing(capsys):
     assert est["models"]["haiku-5.5"]["price"].startswith("assumed")
 
 
-def test_live_refuses_without_every_guard_and_never_calls(capsys, monkeypatch):
+def test_live_refuses_without_every_guard_and_never_calls(capsys, monkeypatch, tmp_path):
+    monkeypatch.setattr(bakeoff, "RESULTS_DIR", tmp_path)  # never the repo's eval/results
     est = bakeoff.estimate(TASKS)["credits_total"]
     ok = ["--live", "--max-credits", str(est + 10), "--accept-estimate", str(est), "--i-know-this-costs-credits"]
     assert bakeoff.main([]) == 2 and "explicit flag" in capsys.readouterr().out
