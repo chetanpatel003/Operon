@@ -135,17 +135,31 @@ class LiveModel:
     def __init__(self, goal: str, send, budget=None):
         self.goal, self.send, self.budget = goal, send, budget
         self.calls = 0
+        self.lines: list[str] = []  # UIX-R R3: earlier steps as the product writes them (history_line), with outcomes
+        self._prev = None  # (Command, the Observation it was sent on)
         self.last_text = ""  # the last raw reply (bakeoff.py keeps it, cut short, only when it failed to parse)
 
     async def decide(self, obs: Observation, history: list) -> Optional[Decision]:
-        from backend.companion.autopilot.decide import SYSTEM, DecideRequest, build_prompt
+        from backend.companion.autopilot.decide import SYSTEM, DecideRequest, build_prompt, history_line, redacted
+        from backend.companion.autopilot.types import DRIVER_KINDS
+        from backend.companion.autopilot.verify import _same_look
 
         if self.budget is not None and not self.budget.room():
             return Ending("refuse", reason="step_limit")  # the run's credit cap: stop asking
-        lines = tuple(f"{i + 1}. {getattr(d, 'kind', d)}" for i, d in enumerate(history[-8:]))
-        reply = await self.send(SYSTEM, build_prompt(DecideRequest(self.goal, obs, lines)))
+        if self._prev is not None:  # what the last command did, read from this look: the loop's own words for it
+            cmd, before = self._prev
+            if cmd.kind in DRIVER_KINDS:
+                outcome = "nothing changed" if _same_look(before, obs) else "done"
+            else:
+                outcome = "said"
+            self.lines.append(history_line(len(self.lines) + 1, redacted(cmd), outcome))
+            self._prev = None
+        reply = await self.send(SYSTEM, build_prompt(DecideRequest(self.goal, obs, tuple(self.lines[-8:]))))
         self.calls += 1
         self.last_text = reply.text or ""
         if self.budget is not None:
             self.budget.spend(reply.credits)
-        return parse_reply(reply.text, obs)
+        d = parse_reply(reply.text, obs)
+        if isinstance(d, Command):
+            self._prev = (d, obs)
+        return d
