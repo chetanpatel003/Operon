@@ -38,7 +38,7 @@ ROWS = [
     ('key "End"', REQUEST, T.READ, None), ('key "Escape"', REQUEST, T.READ, None),
     ('key "ArrowLeft"', REQUEST, T.READ, None),
     # keys that change
-    ('key "Enter"', REQUEST, T.CHANGE, None), ('key "Space"', REQUEST, T.CHANGE, None),
+    ('key "Enter"', REQUEST, T.ASK, errors.NEEDS_CONFIRM), ('key "Space"', REQUEST, T.CHANGE, None),
     ('key "Backspace"', REQUEST, T.CHANGE, None),
     # typing: the user's own words
     ('type @1 "Delhi"', REQUEST, T.CHANGE, None), ('type @2 "Mumbai"', REQUEST, T.CHANGE, None),
@@ -62,7 +62,7 @@ ROWS = [
     # clicks by role
     ("click @3", REQUEST, T.CHANGE, None), ("click @8", REQUEST, T.CHANGE, None),
     ("click @20", REQUEST, T.CHANGE, None), ("click @36", REQUEST, T.CHANGE, None),
-    ("click @33", REQUEST, T.CHANGE, None),
+    ("click @33", REQUEST, T.ASK, errors.NEEDS_CONFIRM),  # F245: every button on a page with a password field asks
     # F245 (UIX-T): this page has a password field, so its "Continue" and its unlabelled button may sign in: ask
     ("click @35", REQUEST, T.ASK, errors.NEEDS_CONFIRM),
     ("click @1", REQUEST, T.CHANGE, None), ("click @5", REQUEST, T.CHANGE, None),
@@ -78,7 +78,7 @@ ROWS = [
     ("click @3", COMMIT_REQUEST, T.CHANGE, None),
     # F118: a save or update the user didn't ask for
     ("click @12", REQUEST, T.ASK, errors.OUT_OF_SCOPE), ("click @32", REQUEST, T.ASK, errors.OUT_OF_SCOPE),
-    ("click @12", SAVE_REQUEST, T.CHANGE, None),
+    ("click @12", SAVE_REQUEST, T.ASK, errors.NEEDS_CONFIRM),  # F245: this page has a password field
     # files
     ("click @13", REQUEST, T.ASK, errors.UPLOAD), ("click @31", REQUEST, T.ASK, errors.UPLOAD),
     ("click @14", REQUEST, T.ASK, errors.DOWNLOAD),

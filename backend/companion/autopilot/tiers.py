@@ -234,16 +234,16 @@ def _url_findings(cmd: Command, obs: Observation, scope: TaskScope, visited: fro
 
 LINK_ROLES = frozenset({"link"})
 
-# F245 (UIX-T): on a page with a sign-in password field (since F242 such a page isn't handed over at first look), the
-# button that submits it asks, whatever its name or role. The snapshot can't say which form a button submits, so any
-# submit-like button on that page asks: by name (in several languages), by a submit or default role or state, or no
-# name at all. "Search" and links ("Forgot password?") are not submit-like and go on.
-_SIGNIN_SUBMIT = re.compile(
-    r"^\s*(?:log\s*-?\s*in|login|log\s*on|sign\s*-?\s*in|sign\s*on|signin|continue|next|submit|proceed|verify|"
-    r"confirm|ok|go|enter|done|weiter|anmelden|einloggen|connexion|se connecter|continuer|suivant|iniciar sesi[oó]n|"
-    r"entrar|continuar|siguiente|accedi|avanti|inloggen|doorgaan|aage|jaari rakhein|लॉग\s*इन|जारी रखें|आगे)\s*[>→»]*\s*$",
-    re.I)
-_SUBMIT_ROLES = frozenset({"submit", "default"})
+# F245 (UIX-T): on a page with a sign-in password field (since F242 such a page isn't handed over at first look), any
+# step that could submit it asks, whatever the button's name or role. Fail closed: every button asks except a short
+# allow-list (search, show or hide the password); Enter in a field asks (a browser submits the form); Enter or Space on
+# a focused button follows the button rule. Links ("Forgot password?") and fields are not buttons and go on.
+_SIGNIN_ALLOWED = re.compile(r"^\s*(?:search|show|hide|show password|hide password|show/hide password|"
+                             r"toggle password visibility|show or hide password)\s*$", re.I)
+_NOT_BUTTONS = frozenset({"link", "textbox", "searchbox", "combobox", "checkbox", "radio", "radiobutton", "switch",
+                          "textarea", "edit", "slider", "spinbutton", "listbox", "option", "text", "heading", "image"})
+_TEXT_FIELDS = frozenset({"textbox", "searchbox", "textarea", "edit", "combobox", "input"})
+_ASK_SIGNIN = "This page asks for a password: this may sign you in."
 
 
 def _signin_page(obs: Observation) -> bool:
@@ -255,10 +255,27 @@ def _signin_page(obs: Observation) -> bool:
 
 
 def _signin_submit_findings(c: Control, obs: Observation) -> list[_F]:
+    """A click (or Enter or Space on a focused button) on a sign-in page: every button asks but the allow-list."""
     role = (c.role or "").lower()
-    if role in LINK_ROLES or c.secure or role in ("textbox", "searchbox", "combobox", "checkbox", "radio") \
-            or not _signin_page(obs):
+    if c.secure or role in _NOT_BUTTONS or not _signin_page(obs):
         return []
+    if _SIGNIN_ALLOWED.search(c.name or ""):
+        return []
+    return [_F(Tier.ASK, errors.NEEDS_CONFIRM, _ASK_SIGNIN)]
+
+
+def _signin_key_findings(command: Command, obs: Observation) -> list[_F]:
+    """Enter in a text field submits the form; Enter or Space on a focused button presses it; Enter on nothing focused
+    may submit too (fail closed). Only on a sign-in page."""
+    if command.key not in ("Enter", "Space") or not _signin_page(obs):
+        return []
+    focused = next((c for c in obs.controls if "focused" in c.state), None)
+    if focused is None:
+        return [_F(Tier.ASK, errors.NEEDS_CONFIRM, _ASK_SIGNIN)] if command.key == "Enter" else []
+    role = (focused.role or "").lower()
+    if role in _TEXT_FIELDS or focused.secure:
+        return [_F(Tier.ASK, errors.NEEDS_CONFIRM, _ASK_SIGNIN)] if command.key == "Enter" else []
+    return _signin_submit_findings(focused, obs)
     name = (c.name or "").strip()
     if not name or _SIGNIN_SUBMIT.search(name) or role in _SUBMIT_ROLES or (c.state & _SUBMIT_ROLES):
         return [_F(Tier.ASK, errors.NEEDS_CONFIRM, "This page asks for a password: this button may sign you in.")]
@@ -356,6 +373,7 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
         finds += _signin_submit_findings(ctl, obs)
     elif kind == CommandKind.KEY:
         base = Tier.CHANGE if command.key in ("Enter", "Space", "Backspace") else Tier.READ
+        finds += _signin_key_findings(command, obs)  # F245: Enter submits a sign-in form from any field
         focused = next((c for c in obs.controls if "focused" in c.state), None)
         if focused is not None and command.key in ("Enter", "Space"):
             if focused.secure or (focused.role or "").lower() in SECURE_ROLES or _NEVER_NAME.search(focused.name or ""):

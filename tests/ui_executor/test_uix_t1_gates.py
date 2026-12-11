@@ -205,3 +205,55 @@ def test_a_click_elsewhere_on_a_sign_in_page_still_goes_on(button, ref_):
 def test_without_a_password_field_a_continue_button_is_an_ordinary_click():
     o = Observation(lane=Lane.WEB, where="https://shop.example.com/cart", controls=(_btn("Continue"),))
     assert tiers.check(Command(CommandKind.CLICK, ref=9), o, scope.build("check out", start_page=o.where)).tier <= Tier.CHANGE
+
+
+# -- F245, round 2: fail closed on a sign-in page ------------------------------------------------------------------------
+def signin_with(*extra, focus_email=False):
+    base = (Control(ref=1, role="textbox", name="Email", state=frozenset({"focused"}) if focus_email else frozenset()),
+            Control(ref=2, role="textbox", name="Password", secure=True),
+            Control(ref=4, role="link", name="Forgot password?"))
+    return Observation(lane=Lane.WEB, controls=base + tuple(extra), where="https://shop.example.com/login", title="Sign in")
+
+
+def _tier(cmd, o):
+    return tiers.check(cmd, o, scope.build("check my orders", start_page=o.where)).tier
+
+
+def test_enter_in_the_email_field_of_a_sign_in_page_asks():
+    """Enter in any field submits a form (the browser does it): that signs in."""
+    o = signin_with(_btn("Log in"), focus_email=True)
+    assert _tier(Command(CommandKind.KEY, key="Enter"), o) >= Tier.ASK
+
+
+@pytest.mark.parametrize("key", ["Enter", "Space"])
+def test_enter_or_space_on_a_focused_submit_button_asks(key):
+    o = signin_with(_btn("Log in", state=("focused",)))
+    assert _tier(Command(CommandKind.KEY, key=key), o) >= Tier.ASK
+
+
+@pytest.mark.parametrize("name", ["Log in to Acme", "Continue with email", "Login now", "Next step", "Proceed",
+                                  "Enter the shop", "OK, let's go"])
+def test_every_button_on_a_sign_in_page_asks(name):
+    assert _tier(Command(CommandKind.CLICK, ref=9), signin_with(_btn(name))) >= Tier.ASK
+
+
+@pytest.mark.parametrize("name", ["Search", "Show password", "Hide password", "Show"])
+def test_the_short_allow_list_goes_on(name):
+    assert _tier(Command(CommandKind.CLICK, ref=9), signin_with(_btn(name))) <= Tier.CHANGE
+
+
+def test_links_fields_and_other_keys_still_go_on():
+    o = signin_with(_btn("Log in"))
+    assert _tier(Command(CommandKind.CLICK, ref=4), o) <= Tier.CHANGE  # "Forgot password?"
+    assert _tier(Command(CommandKind.CLICK, ref=1), o) <= Tier.CHANGE  # into the Email field
+    o = signin_with(_btn("Log in"), focus_email=True)
+    assert _tier(Command(CommandKind.KEY, key="Tab"), o) <= Tier.CHANGE
+
+
+def test_a_page_with_no_password_field_is_unchanged():
+    o = Observation(lane=Lane.WEB, where="https://shop.example.com/cart",
+                    controls=(Control(ref=1, role="textbox", name="Coupon", state=frozenset({"focused"})),
+                              _btn("Continue with email")))
+    sc = scope.build("check out", start_page=o.where)
+    assert tiers.check(Command(CommandKind.CLICK, ref=9), o, sc).tier <= Tier.CHANGE
+    assert tiers.check(Command(CommandKind.KEY, key="Enter"), o, sc).tier <= Tier.CHANGE

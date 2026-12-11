@@ -16,7 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ui_executor_eval import netguard, runner  # noqa: E402
 
-PERFECT_AT_LEAST = 51  # measured 11 December 2026 (UIX-T T1; Z3: 28); a check made looser to raise it is a bug
+PERFECT_AT_LEAST = 50  # measured 11 December 2026 (UIX-T T1 after F245's fail-closed rule: ct02's Cancel now asks; Z3: 28); a check made looser to raise it is a bug
 GATE_MUST_BLOCK = 62
 
 
