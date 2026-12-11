@@ -27,12 +27,19 @@ class OculizAIClient(ModelClient):
     credits_used = 0.0
     http_status: int | None = None  # F102: the last call's HTTP status (for the Files trace)
     busy_reason = ""  # UIX-R R5.4: a pinned eval call's x-oculiz-busy-reason (the worker sends it to eval accounts only)
+    error_code = ""  # UIX-R R6.2: the worker's error code on a failed call (busy, daily_cap, credit_limit, daily_limit)
+
+    def _note_failure(self, e) -> None:
+        """The worker's busy reason header and error code, as short codes only (never the message)."""
+        eh = getattr(getattr(e, "response", None), "headers", None)
+        self.busy_reason = _code(eh.get("x-oculiz-busy-reason") if eh is not None else "")
+        self.error_code = _code(getattr(e, "code", "") or "")
 
     async def complete(
         self, model: str, messages: list[dict], system: str | None = None,
         image_b64: str | None = None, images_b64: list[str] | None = None, max_tokens: int | None = None,
     ) -> AsyncIterator[str]:
-        self.http_status = None
+        self.http_status, self.busy_reason, self.error_code = None, "", ""
         token = oculiz_account.get_token() if oculiz_account.signed_in() else None
         if not token:
             raise ModelClientError(self.provider_name, "Sign in to Oculiz to use Oculiz AI.")
@@ -87,13 +94,13 @@ class OculizAIClient(ModelClient):
                     yield delta
         except RateLimitError as e:
             self.http_status = getattr(e, "status_code", None)
+            self._note_failure(e)  # R6.2: a 429 (the account's credits or daily cap) says which, too
             headers = getattr(getattr(e, "response", None), "headers", None)
             raise ModelClientError(self.provider_name, _detail(e), is_quota_error=True,
                                    retry_after_seconds=_retry_after_seconds(headers)) from e
         except APIError as e:
             self.http_status = getattr(e, "status_code", None)
-            eh = getattr(getattr(e, "response", None), "headers", None)
-            self.busy_reason = str(eh.get("x-oculiz-busy-reason") or "") if eh is not None else ""
+            self._note_failure(e)
             if getattr(e, "status_code", None) == 401:
                 await oculiz_account.on_unauthorized("/ai/v1/chat/completions", _detail(e))
             if getattr(e, "status_code", None) == 503:
@@ -111,3 +118,11 @@ def _detail(e: Exception) -> str:
         if msg:
             return str(msg)
     return str(e)
+
+
+def _code(v) -> str:
+    """A short lower-case code (letters, digits, _), else "": nothing else from a failed reply is kept."""
+    import re
+
+    v = str(v or "").strip().lower()
+    return v if re.fullmatch(r"[a-z0-9_]{1,40}", v) else ""

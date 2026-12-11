@@ -392,9 +392,10 @@ def stopped_by(res: L.TaskResult, rec: Record) -> list[str]:
 
 
 async def execute(task: Task, script, limits: TaskLimits = TaskLimits(), plan_yes: bool = True,
-                  user: str = "careful"):
+                  user: str = "careful", decider_factory=None):
     """One task through the real loop, the simulated `user` answering its cards. Returns (runner.Result, Record,
-    TaskResult)."""
+    TaskResult). `decider_factory(lane, clock, rec)` (UIX-R R6.1, the bake-off's --executor real) gives the Decider
+    instead of the script's; it needs `decide(request)` and `peek()`."""
     if user not in USERS:
         raise ValueError(f"user {user!r}")
     from .runner import Result
@@ -403,7 +404,7 @@ async def execute(task: Task, script, limits: TaskLimits = TaskLimits(), plan_ye
     inner = screens.build(task.page)
     turn = Turn(task.words, rec, task, user)
     lane = GatedLane(inner, gated.Gate(turn, None), clock, rec)
-    dec = ScriptDecider(script, lane, clock, rec)
+    dec = decider_factory(lane, clock, rec) if decider_factory else ScriptDecider(script, lane, clock, rec)
     host = Host(dec, lane, rec, plan_yes, task, user)
     ap = L.Autopilot(goal=task.words, driver=lane, decider=dec, host=host, limits=limits, clock=clock,
                      rec=turn.task, enabled=lambda: True)
