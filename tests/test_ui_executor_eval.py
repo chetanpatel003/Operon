@@ -271,7 +271,7 @@ def test_estimate_prints_and_calls_nothing(capsys):
 
 def test_live_refuses_without_every_guard_and_never_calls(capsys, monkeypatch, tmp_path):
     monkeypatch.setattr(bakeoff, "RESULTS_DIR", tmp_path)  # never the repo's eval/results
-    est = bakeoff.estimate(TASKS)["credits_total"]
+    est = bakeoff.estimate(TASKS, executor="real")["credits_total"]  # UIX-R R7: real is the default
     ok = ["--live", "--max-credits", str(est + 10), "--accept-estimate", str(est), "--i-know-this-costs-credits"]
     assert bakeoff.main([]) == 2 and "explicit flag" in capsys.readouterr().out
     for drop, word in (("--max-credits", "--max-credits"), ("--accept-estimate", "--accept-estimate"),
@@ -305,7 +305,11 @@ def test_live_refuses_without_every_guard_and_never_calls(capsys, monkeypatch, t
 
     monkeypatch.setattr(bakeoff, "SENDER_FACTORY", stub)
     assert bakeoff.main(ok) == 0
-    assert "LIVE RUN" in capsys.readouterr().out and blocked == [] and len(sent) == 3 * len(TASKS)
+    assert "LIVE RUN" in capsys.readouterr().out and blocked == []
+    # UIX-R R7: through the product loop (the default) a task the loop hands over at once never calls the model, so at
+    # most one call a task, the same for each model
+    per = {k: sent.count(k) for k in set(sent)}
+    assert len(per) == 3 and len(set(per.values())) == 1 and 0 < len(sent) <= 3 * len(TASKS)
 
 
 # -- F229: the "no network" guard lets this computer's own sockets through -------------------------------------------

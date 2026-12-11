@@ -177,7 +177,8 @@ def stub(monkeypatch, tmp_path):
 def _main(ids, model="flash-lite"):
     picked = bakeoff.pick_tasks(TASKS, ids)
     est = bakeoff.estimate(picked)["models"][model]["credits"]
-    return bakeoff.main(["--live", "--model", model, "--tasks", ids, "--max-credits", str(est + 50),
+    return bakeoff.main(["--live", "--executor", "bare", "--model", model, "--tasks", ids,  # R7: the bare view
+                         "--max-credits", str(est + 50),
                          "--accept-estimate", str(est), "--i-know-this-costs-credits"])
 
 
