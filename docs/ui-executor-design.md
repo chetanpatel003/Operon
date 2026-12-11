@@ -179,6 +179,7 @@ other. UIX-C owns them.
 | `types.py` | `Tier`, `Lane`, `CommandKind`, `REQUIRES`, `DRIVER_KINDS`, `KEYS`, `Source`, `ExpectedChangeLike`, `Command`, `Control`, `Observation`, `ActResult`, `Verdict`, `TaskLimits`; the reserved names |
 | `errors.py` | reason codes, one line each for the user (`LINES`), `TO_USER` |
 | (UIX-Z, Z2) | `errors.DECIDE_FAILED` (`decide_failed`): the model couldn't be reached, so the task stops with "I couldn't reach the AI just now, so I stopped here." The loop's own code; a Driver never returns it (`tests/ui_driver_contract.py`, `test_every_reason_is_a_contract_code_and_never_decides`). The one contract change Chetan allowed in Z2. |
+| (UIX-T, T1) | `Control.destination`: a link's full URL, or None when the lane doesn't know (F241; Chetan's OK, 11 December 2026). The web snapshot fills it from the link's resolved href (http and https only); FakeDriver carries it; the desktop lane leaves it None. Check (`tiers._link_findings`) asks before a click whose destination is off the task's hosts, naming the host only, and fails closed for a link with no destination on a page off those hosts. `tests/ui_driver_contract.py` (`test_a_destination_is_a_url_or_unknown`). |
 | `driver.py` | the `Driver` protocol |
 | `fake_driver.py` | `FakeDriver`, scripted, for tests |
 

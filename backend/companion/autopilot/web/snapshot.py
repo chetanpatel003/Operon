@@ -133,7 +133,9 @@ SNAPSHOT_JS = r"""
       else if (el.isContentEditable) value = clip(el.textContent, 200);
       else if (role === 'slider') value = el.getAttribute('aria-valuenow') || (tag === 'input' ? el.value : null);
     }
-    items.push({ i: kept.length, role, name: nameOf(el), state: st, value, secure,
+    // F241 (UIX-T): a link's destination, resolved by the browser (el.href is absolute); only http(s)
+    const dest = (tag === 'a' && el.href && /^https?:/i.test(el.href)) ? String(el.href).slice(0, 2000) : null;
+    items.push({ i: kept.length, role, name: nameOf(el), state: st, value, secure, dest,
                  box: [rect.x, rect.y, rect.width, rect.height], path: pathOf(el, role, perParent) });
     kept.push(el);
   }
@@ -190,4 +192,4 @@ def to_control(ref: int, it: dict, offset: tuple[float, float] = (0.0, 0.0)) -> 
         value=None if it.get("secure") else it.get("value"),
         box=(box[0] + offset[0], box[1] + offset[1], box[2], box[3]) if box else None,
         fingerprint={"role": it["role"], "name": it["name"], "path": list(it["path"])},
-        secure=bool(it.get("secure")), hidden=False)
+        secure=bool(it.get("secure")), hidden=False, destination=it.get("dest") or None)

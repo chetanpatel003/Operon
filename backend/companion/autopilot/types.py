@@ -159,6 +159,8 @@ class Control:
     fingerprint  {"role", "name", "path"}, as platform/fingerprint.py makes it; how the control is found again
     secure       a password, card number, ID number or one-time-code field (Tier.NEVER for typing)
     hidden       not visible to the user; a Driver never lists a hidden control in an Observation
+    destination  (UIX-T, F241; Chetan's OK, 11 December 2026) where a link goes: its full URL, or None when the
+                 lane doesn't know (None is always allowed; Check treats it as unknown and fails closed off-site)
     """
     ref: int
     role: str
@@ -169,6 +171,7 @@ class Control:
     fingerprint: dict = field(default_factory=dict, hash=False, compare=False)
     secure: bool = False
     hidden: bool = False
+    destination: Optional[str] = None
 
     @property
     def label(self) -> str:

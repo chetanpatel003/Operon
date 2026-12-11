@@ -80,6 +80,17 @@ class DriverContract:
         finally:
             await d.close()
 
+    async def test_a_destination_is_a_url_or_unknown(self):
+        """F241 (UIX-T): Control.destination is a link's http(s) URL or None (unknown). A lane that doesn't know
+        leaves it None; nothing else is allowed in it."""
+        d = await self._driver()
+        try:
+            for c in (await d.observe()).controls:
+                assert c.destination is None or (isinstance(c.destination, str)
+                                                 and c.destination.lower().startswith(("http://", "https://"))), c
+        finally:
+            await d.close()
+
     async def test_act_on_unknown_ref_is_refused(self):
         d = await self._driver()
         try:
