@@ -65,6 +65,7 @@ class DesktopDriver:
         self.profile = profile
         self.limits = limits
         self.user_asked = False  # the loop sets it for a command the user approved (Check, the plan card)
+        self._confirmed: Optional[Command] = None  # F238: the one command the user said yes to on Check's card
         self._clock, self._sleep = clock, sleep
         base = host if host is not None else _host()
         self.scope = Scope.start(window)
@@ -94,6 +95,10 @@ class DesktopDriver:
 
     def carry_on(self) -> None:
         self.signals.carry_on()
+
+    def confirm_next(self, command: Command) -> None:
+        """F238 (UIX-T): the user's yes on Check's card for exactly this command: act()'s confirmed for its first way."""
+        self._confirmed = command
 
     # -- Driver --------------------------------------------------------------------------------------------------
     async def observe(self) -> Observation:
@@ -153,11 +158,12 @@ class DesktopDriver:
                 return done(False, reason=errors.CONTROL_DISABLED)
             if c.secure and k != CommandKind.CLICK:
                 return done(False, reason=errors.SECURE_FIELD)
+            confirmed, self._confirmed = self._confirmed is command, None
             if k == CommandKind.CLICK:
-                return await self._step(raw, "click", None, done)
+                return await self._step(raw, "click", None, done, confirmed=confirmed)
             if k == CommandKind.SELECT and str(raw.get("kind") or "") != "combobox":
                 return done(False, reason=errors.NOT_SUPPORTED)  # F216: no select/expand in the platform layer
-            return await self._step(raw, "set_value", command.text, done)
+            return await self._step(raw, "set_value", command.text, done, confirmed=confirmed)
         if k == CommandKind.WAIT_FOR:
             return await self._wait_for(command.text, done)
         if k == CommandKind.OPEN_APP:
@@ -172,13 +178,13 @@ class DesktopDriver:
         await self.bar.hide()
 
     # -- internals -----------------------------------------------------------------------------------------------
-    async def _step(self, raw: dict, kind: str, value: Optional[str], done) -> ActResult:
+    async def _step(self, raw: dict, kind: str, value: Optional[str], done, confirmed: bool = False) -> ActResult:
         x, y, w, h = raw["rect"]
         self.signals.expect(x + w / 2, y + h / 2)
         try:
             out = await escalate.run_step(self.turn, self.host, fp_mod.fingerprint(raw), kind,
                                           label=str(raw.get("name") or ""), value=value, user_asked=self.user_asked,
-                                          profile=self.profile, ours=self._ours)
+                                          profile=self.profile, ours=self._ours, confirmed=confirmed)
         finally:
             self.signals.done_acting()
         self.last_outcome = out

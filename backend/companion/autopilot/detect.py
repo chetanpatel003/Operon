@@ -18,7 +18,7 @@ from typing import Optional
 
 from .. import sensitive
 from . import errors
-from .tiers import CAPTCHA_ROLES, SECURE_ROLES
+from .tiers import CAPTCHA_ROLES, PERMISSION_ROLES, SECURE_ROLES
 from .types import Control, Lane, Observation
 
 _TEXT_ROLES = frozenset({"textbox", "searchbox", "textarea", "edit", "combobox", "input", ""})
@@ -82,4 +82,65 @@ def classify(obs: Observation, *, target: Optional[Control] = None, ours: frozen
     if login_url and (
             any(c.secure for c in obs.controls) or any(_FIELD_NAME_USER.search(c.name or "") for c in fields)):
         return errors.SIGN_IN
+    return ""
+
+
+# -- F242 (UIX-T): the page, and the step -----------------------------------------------------------------------------
+# classify() above judges a whole screen (and its tests stay as they are). The loop now asks two narrower questions, so
+# a secure field or a dialog somewhere on a page no longer ends a task that never touches it:
+#   page_blocked   at the first look: only what blocks the whole page (a CAPTCHA, a permission prompt)
+#   step_blocked   before each step: the step's own target is a secure field (password, card, ID, one-time code), or an
+#                  unexpected dialog is in front of it. Oculiz still never types into a secure field (tiers.py, the driver).
+_PAGE_ONLY = {errors.CAPTCHA, errors.PERMISSION_PROMPT}
+
+
+def page_blocked(obs: Observation, *, ours: frozenset = frozenset()) -> str:
+    """A CAPTCHA or a permission prompt that blocks the whole page: its code, else ""."""
+    if any((c.role or "").lower() in CAPTCHA_ROLES for c in obs.controls):
+        return errors.CAPTCHA
+    if any((c.role or "").lower() in PERMISSION_ROLES for c in obs.controls):
+        return errors.PERMISSION_PROMPT
+    hit = sensitive.classify([_as_dict(c) for c in obs.controls], None, ours)
+    if hit is not None and hit.kind == "captcha":
+        return errors.CAPTCHA
+    text = f"{obs.title}\n{obs.data_text[:2000]}"
+    if _PAGE_CAPTCHA.search(text) and any((c.role or "").lower() == "checkbox" for c in obs.controls):
+        return errors.CAPTCHA
+    if _PAGE_PERMISSION.search(text) and sum(1 for c in obs.controls if _PERMISSION_BUTTON.search(c.name or "")) >= 2:
+        return errors.PERMISSION_PROMPT
+    return ""
+
+
+def _in_dialog(target: Control, dialogs: list) -> bool:
+    if (target.role or "").lower() in _DIALOG_ROLES:
+        return True
+    path = [str(p).lower() for p in ((target.fingerprint or {}).get("path") or [])]
+    names = {(d.name or "").lower() for d in dialogs if d.name}
+    return any(any(r in p for r in _DIALOG_ROLES) or p.split(":", 1)[-1] in names for p in path)
+
+
+def step_blocked(obs: Observation, target: Optional[Control], *, ours: frozenset = frozenset()) -> str:
+    """The step's own reason to go to the user, else "". `target`: the control it acts on (a key: the focused one)."""
+    dialogs = [c for c in obs.controls if (c.role or "").lower() in _DIALOG_ROLES]
+    if dialogs:
+        mine = sensitive.dialogs_of([_as_dict(c) for c in dialogs])
+        alert = any(_DIALOG_ROLES[(c.role or "").lower()] == "alert" for c in dialogs)
+        if (alert or not mine <= ours) and (target is None or not _in_dialog(target, dialogs)):
+            return errors.UNEXPECTED_DIALOG
+    if target is None:
+        return ""
+    hit = sensitive.classify([_as_dict(c) for c in obs.controls], _as_dict(target), ours)
+    if target.secure or (target.role or "").lower() in SECURE_ROLES:
+        if hit is not None and hit.kind in ("sign_in", "code", "payment"):
+            return _CODES[hit.kind]
+        return errors.SECURE_FIELD
+    if _as_dict(target)["kind"] == "edit" and hit is not None:
+        # a plain field the page marks as a one-time code or a card number (sensitive.py's own field rules)
+        if hit.kind == "code" and sensitive._FIELD_CODE.search(target.name or ""):
+            return errors.TWO_FACTOR
+        if hit.kind == "payment" and sensitive._FIELD_CARD.search(target.name or ""):
+            return errors.PAYMENT
+    text = f"{obs.title}\n{obs.data_text[:2000]}"
+    if _as_dict(target)["kind"] == "edit" and _PAGE_CODE.search(text) and re.search(r"code|otp|pin", target.name or "", re.I):
+        return errors.TWO_FACTOR
     return ""

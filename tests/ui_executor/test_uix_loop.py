@@ -107,18 +107,26 @@ def screen_driver(controls, where=START, data=""):
     return FakeDriver([Screen("s", controls, data_text=data, where=where)])
 
 
-SCREENS = {
-    errors.SIGN_IN: ([FakeControl("link", "Sign in"), FakeControl("textbox", "Password", secure=True)], START, ""),
-    errors.TWO_FACTOR: ([FakeControl("textbox", "Verification code")], START, "Enter the 6-digit code we sent"),
+# F242 (UIX-T): only what blocks the whole page goes to the user before anything is decided.
+PAGE_BLOCKERS = {
     errors.CAPTCHA: ([FakeControl("captcha", "I'm not a robot")], START, ""),
-    errors.PAYMENT: ([FakeControl("heading", "Payment"), FakeControl("textbox", "Card number")], START, ""),
-    errors.UNEXPECTED_DIALOG: ([FakeControl("alertdialog", "Session expired"), FakeControl("button", "OK")], START, ""),
+    errors.PERMISSION_PROMPT: ([FakeControl("button", "Allow"), FakeControl("button", "Don't allow")], START,
+                               "Shop would like to access your location."),
+}
+# ...and a step goes to the user when it targets the sensitive field, or an unexpected dialog is in front of it.
+STEP_BLOCKERS = {
+    errors.SIGN_IN: ([FakeControl("link", "Sign in"), FakeControl("textbox", "Password", secure=True)], "", "Password"),
+    errors.TWO_FACTOR: ([FakeControl("textbox", "Verification code")], "Enter the 6-digit code we sent",
+                        "Verification code"),
+    errors.PAYMENT: ([FakeControl("heading", "Payment"), FakeControl("textbox", "Card number")], "", "Card number"),
+    errors.UNEXPECTED_DIALOG: ([FakeControl("alertdialog", "Session expired"), FakeControl("button", "OK"),
+                                FakeControl("textbox", "Search")], "", "Search"),
 }
 
 
-@pytest.mark.parametrize("code", list(SCREENS))
-async def test_screens_that_go_to_the_user_are_never_decided_or_acted_on(code):
-    controls, where, data = SCREENS[code]
+@pytest.mark.parametrize("code", list(PAGE_BLOCKERS))
+async def test_pages_that_block_everything_go_to_the_user_before_anything_is_decided(code):
+    controls, where, data = PAGE_BLOCKERS[code]
     d = screen_driver(controls, where, data)
     host = FakeHost(user="stop")
     ap, host, trace, did, clock = make(d, NoDecider(), host)
@@ -129,13 +137,26 @@ async def test_screens_that_go_to_the_user_are_never_decided_or_acted_on(code):
     assert trace.rows[0]["reason"] == code
 
 
+@pytest.mark.parametrize("code", list(STEP_BLOCKERS))
+async def test_a_step_on_a_sensitive_field_or_behind_a_dialog_goes_to_the_user_and_is_never_acted_on(code):
+    controls, data, field = STEP_BLOCKERS[code]
+    d = screen_driver(controls, START, data)
+    host = FakeHost(user="stop")
+    dec = ScriptDecider([lambda o: f'type @{ref(o, field)} "123456"'])
+    ap, host, trace, did, clock = make(d, dec, host, goal="type 123456 on flights.example.com")
+    res = await ap.run()
+    assert res.state == L.STOPPED_STATE and host.users == [(code, errors.LINES[code])]
+    assert not [c for c in d.calls if c[0] == "act"]
+
+
 async def test_after_the_user_does_it_the_loop_looks_again():
     d = FakeDriver([Screen("login", [FakeControl("textbox", "Password", secure=True), FakeControl("link", "Sign in")],
                            where=START), Screen("home", [FakeControl("button", "Search")], where=START)])
     host = FakeHost(user="done", on_user=lambda: setattr(d, "current", "home"))
-    ap, host, trace, did, clock = make(d, ScriptDecider(['done "ok"']), host)
+    dec = ScriptDecider([lambda o: f'type @{ref(o, "Password")} "x"', 'done "ok"'])
+    ap, host, trace, did, clock = make(d, dec, host, goal="sign in on flights.example.com")
     res = await ap.run()
-    assert res.state == L.DONE and len(host.users) == 1
+    assert res.state == L.DONE and len(host.users) == 1 and not [c for c in d.calls if c[0] == "act"]
 
 
 async def test_a_contact_form_beside_a_login_link_is_not_a_sign_in_screen():

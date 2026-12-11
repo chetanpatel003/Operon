@@ -357,7 +357,7 @@ class Autopilot:
             r = await self._bookkeeping(obs)
             if r:
                 return r
-            code = detect.classify(obs, ours=self._ours)
+            code = detect.page_blocked(obs, ours=self._ours)  # F242: only what blocks the whole page
             if code:
                 r = await self._to_user(code, None)
                 if r:
@@ -433,6 +433,14 @@ class Autopilot:
                 self._trace(t_start, "plan", Tier.ASK, False, reason=errors.DECLINED, outcome="plan_declined")
                 return self._finish(CANCELLED, errors.DECLINED)
 
+        if kind in DRIVER_KINDS:
+            # F242: the step itself: a secure target, or an unexpected dialog in front of it, goes to the user
+            target = obs.control(cmd.ref) if cmd.ref is not None else \
+                (next((c for c in obs.controls if "focused" in c.state), None) if kind == CommandKind.KEY else None)
+            code = detect.step_blocked(obs, target, ours=self._ours) if (target is not None or kind in (
+                CommandKind.KEY, CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT)) else ""
+            if code:
+                return await self._to_user(code, target)
         a = await self._attempt(cmd, min_tier, obs, t_start, reply, tag="")
         if a.status == "failed" and kind in DRIVER_KINDS:
             a = await self._second_way(cmd, min_tier, obs, t_start, a)
@@ -513,6 +521,12 @@ class Autopilot:
             return _Attempt("paused", errors.PAUSED)
         old_value = ctl.value if (ctl is not None and cmd.kind in (CommandKind.TYPE, CommandKind.SELECT)
                                   and not ctl.secure) else None
+        if self._confirmed_now and not tag:
+            # F238: the user's yes on Check's card is the trust gate's confirmation for this one command
+            hook = getattr(self.driver, "confirm_next", None) or getattr(getattr(self.driver, "gate", None),
+                                                                         "confirm_next", None)
+            if callable(hook):
+                hook(cmd)
         t_act = self.clock()
         res = await self._call(self.driver.act(cmd))
         if res is _TIMEOUT:

@@ -232,6 +232,31 @@ def _url_findings(cmd: Command, obs: Observation, scope: TaskScope, visited: fro
     return out
 
 
+LINK_ROLES = frozenset({"link"})
+
+
+def _yours(url: str, scope: TaskScope) -> bool:
+    return scope.has_site(url) and scope.has_host(url)
+
+
+def _link_findings(c: Control, obs: Observation, scope: TaskScope, visited: frozenset) -> list[_F]:
+    """F241 (UIX-T): where a link goes, before the click. A destination off the task's hosts asks (new_domain), naming
+    the host only; past the site limit it never runs. A link with no known destination on a page that isn't on the
+    task's hosts asks too (fail closed). A link to the user's own hosts is an ordinary click."""
+    dest = (c.destination or "").strip()
+    if dest:
+        if _yours(dest, scope):
+            return []
+        if not scope.has_site(dest) and not scope.room_for(dest, visited):
+            return [_F(Tier.NEVER, errors.DOMAIN_LIMIT)]
+        return [_F(Tier.ASK, errors.NEW_DOMAIN, f"This link goes to {host_of(dest) or 'another site'}, which isn't a "
+                                                f"site you asked for.")]
+    if (c.role or "").lower() in LINK_ROLES and obs.lane == Lane.WEB and obs.where and not _yours(obs.where, scope):
+        return [_F(Tier.ASK, errors.NEW_DOMAIN, "I can't tell where this link goes, and this page isn't on a site you "
+                                                "asked for.")]
+    return []
+
+
 def _click_findings(c: Control, scope: TaskScope, sc: Scan, obs: Observation) -> list[_F]:
     out: list[_F] = []
     role = (c.role or "").lower()
@@ -297,6 +322,7 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
     elif kind == CommandKind.CLICK:
         base = Tier.CHANGE
         finds += _click_findings(ctl, scope, sc, obs)
+        finds += _link_findings(ctl, obs, scope, visited)
     elif kind == CommandKind.KEY:
         base = Tier.CHANGE if command.key in ("Enter", "Space", "Backspace") else Tier.READ
         focused = next((c for c in obs.controls if "focused" in c.state), None)
