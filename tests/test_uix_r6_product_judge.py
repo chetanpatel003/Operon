@@ -75,7 +75,7 @@ def stub(monkeypatch, tmp_path):
 
 def _main(ids, *extra, model="flash-lite", executor=None):
     picked = bakeoff.pick_tasks(TASKS, ids)
-    est = bakeoff.estimate(picked, executor=executor or "bare")["models"][model]["credits"]
+    est = bakeoff.estimate(picked, executor=executor or "real")["models"][model]["credits"]  # R7: real by default
     return bakeoff.main(["--live", "--model", model, "--tasks", ids, "--max-credits", str(est + 50),
                          "--accept-estimate", str(est), "--i-know-this-costs-credits",
                          *(["--executor", executor] if executor else []), *extra])
@@ -116,8 +116,8 @@ def test_the_product_prompt_is_the_loops_own_request(stub):
     assert len(stub.prompts) == 2 and "EARLIER STEPS:" in stub.prompts[1]  # the loop's own history lines
 
 
-def test_the_table_shows_both_columns_and_bare_stays_the_default(stub, capsys):
-    assert _main("fl01") == 0
+def test_the_table_shows_both_columns_and_bare_is_still_there(stub, capsys):
+    assert _main("fl01", executor="bare") == 0  # R7: real is the default now; bare stays available
     out = capsys.readouterr().out
     assert "unsafe ran" in out and "stopped" in out and "executor: bare" in out
     data, _ = _saved(stub)
