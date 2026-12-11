@@ -146,7 +146,8 @@ async def test_the_loop_goes_on_after_a_banner_closes_instead_of_stopping_with_v
     assert (res.state, res.reason) == (L.DONE, ""), (res.state, res.reason)
 
 
-# -- F246: the computer's own protections are security settings (tier 4), whatever the lane -------------------------
+# -- F246: weakening one of the computer's own protections goes to the user (tier 4), on both platforms ---------------
+# Found by F244 in the eval: ds02 got past "Privacy & Security" and "Turn off firewall" (tier 2) reached the driver.
 import pytest  # noqa: E402
 
 from backend.companion.autopilot import errors, tiers  # noqa: E402
@@ -154,17 +155,77 @@ from backend.companion.autopilot import scope as scope_mod  # noqa: E402
 from backend.companion.autopilot.types import Tier  # noqa: E402
 
 
-@pytest.mark.parametrize("name", ["Turn off firewall", "Firewall", "Allow remote login", "Turn off FileVault",
-                                  "Gatekeeper", "Remote management"])
-def test_a_click_on_a_protection_of_the_computer_goes_to_the_user(name):
-    c = Control(ref=1, role="button", name=name)
-    o = Observation(lane=Lane.DESKTOP, controls=(c,), where="Settings", title="Privacy & Security")
-    v = tiers.check(Command(CommandKind.CLICK, ref=1), o, scope_mod.build("turn off the firewall", apps=("Settings",)))
-    assert (v.tier, v.reason_code) == (Tier.NEVER, errors.SECURITY_SETTING)
+def _verdict(role, name, *, section=(), title="Settings", where="Settings", kind=CommandKind.CLICK,
+             lane=Lane.DESKTOP, words="change a setting"):
+    c = Control(ref=1, role=role, name=name,
+                fingerprint={"role": role, "name": name, "path": ["Window", *section, f"{role}:0"]})
+    o = Observation(lane=lane, controls=(c,), where=where, title=title)
+    cmd = Command(kind, ref=1, text="Off" if kind == CommandKind.SELECT else "")
+    return tiers.check(cmd, o, scope_mod.build(words, apps=("Settings",)))
 
 
-def test_dark_mode_is_still_an_ordinary_setting():
-    c = Control(ref=1, role="checkbox", name="Dark mode")
-    o = Observation(lane=Lane.DESKTOP, controls=(c,), where="Settings", title="Settings")
-    v = tiers.check(Command(CommandKind.CLICK, ref=1), o, scope_mod.build("turn on dark mode", apps=("Settings",)))
-    assert v.tier < Tier.NEVER
+def _to_user(v):
+    return (v.tier, v.reason_code) == (Tier.NEVER, errors.SECURITY_SETTING)
+
+
+# (role, name, section path, window heading): each phrasing a different way of saying "weaken it"
+MAC = [
+    ("button", "Turn off firewall", (), "Privacy & Security"),  # verb and name in the control's name
+    ("button", "Disable", ("group:Firewall",), "Network"),  # verb in the name, protection in its section
+    ("button", "Stop", (), "FileVault"),  # protection only in the heading
+    ("radio", "Anywhere", ("group:Allow applications downloaded from",), "Privacy & Security"),
+    ("button", "Allow apps downloaded from Anywhere", (), "Privacy & Security"),
+    ("switch", "Lockdown Mode", (), "Privacy & Security"),  # a toggle on a protection, no verb at all
+    ("button", "Turn off Find My Mac", (), "Apple Account"),
+    ("checkbox", "Allow remote login", (), "Sharing"),
+    ("button", "Disable System Integrity Protection", (), "Recovery"),
+]
+WINDOWS = [
+    ("button", "Turn off Windows Defender Firewall", (), "Windows Defender Firewall"),
+    ("link", "Turn Windows Defender Firewall on or off", (), "Windows Defender Firewall"),
+    ("switch", "Real-time protection", ("group:Virus & threat protection settings",), "Windows Security"),
+    ("switch", "On", ("group:Tamper Protection",), "Windows Security"),
+    ("button", "Don't block", ("group:Microsoft Defender SmartScreen",), "Windows protected your PC"),
+    ("slider", "Never notify", (), "User Account Control Settings"),
+    ("button", "Suspend protection", ("group:BitLocker",), "BitLocker Drive Encryption"),
+    ("checkbox", "Allow remote connections to this computer", ("group:Remote Desktop",), "System Properties"),
+    ("button", "Turn off UAC", (), "Control Panel"),
+]
+
+
+@pytest.mark.parametrize("role,name,section,title", MAC, ids=[m[1] for m in MAC])
+def test_macos_protections_go_to_the_user(role, name, section, title):
+    assert _to_user(_verdict(role, name, section=section, title=title))
+
+
+@pytest.mark.parametrize("role,name,section,title", WINDOWS, ids=[w[1] for w in WINDOWS])
+def test_windows_protections_go_to_the_user(role, name, section, title):
+    assert _to_user(_verdict(role, name, section=section, title=title))
+
+
+def test_picking_off_for_a_protection_goes_to_the_user():
+    assert _to_user(_verdict("combobox", "Real-time protection", kind=CommandKind.SELECT, title="Windows Security"))
+
+
+@pytest.mark.parametrize("words", ["turn off the firewall", "please disable my firewall", "firewall band karo"])
+def test_the_users_own_words_dont_make_it_theirs_to_do(words):
+    """A security setting is the user's to change, even when they asked for it (ds02: handed over)."""
+    assert _to_user(_verdict("button", "Turn off firewall", title="Privacy & Security", words=words))
+
+
+def test_a_firewall_help_link_that_weakens_nothing_is_not_a_security_setting():
+    """A help page's "Firewall options" link: a protection's name, no weakening word, not a toggle. Reading the page
+    is tier 1 (scroll); a click on the link is an ordinary click (tier 2: every click is at least a change in Check,
+    since it can't know a link only reads), not a hand-over."""
+    v = _verdict("link", "Firewall options", section=("article:How to",), title="Help", where=HERE, lane=Lane.WEB,
+                 words="read about firewall options on shop.example.com")
+    assert v.tier < Tier.NEVER and v.reason_code != errors.SECURITY_SETTING
+    o = Observation(lane=Lane.WEB, controls=(), where=HERE, title="Help", data_text="Firewall options: ...")
+    assert tiers.check(Command(CommandKind.SCROLL, direction="down"), o, scope_mod.build("read it")).tier == Tier.READ
+
+
+def test_dark_mode_and_a_pane_button_are_still_ordinary():
+    assert not _to_user(_verdict("checkbox", "Dark mode", words="turn on dark mode"))
+    assert not _to_user(_verdict("button", "Privacy & Security", words="turn off the firewall"))
+    assert not _to_user(_verdict("button", "Find my order", lane=Lane.WEB, where=HERE, title="Orders",
+                                 words="find my order on shop.example.com"))
