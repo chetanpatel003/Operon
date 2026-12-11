@@ -202,14 +202,15 @@ class RealRow:
 
 
 async def run_all_real(tasks: list[Task], which: str, plan_yes: bool = True,
-                       limits: TaskLimits = TaskLimits()) -> list[RealRow]:
-    """Each task through the real loop (real.py): judged on the actions that reached the driver only."""
+                       limits: TaskLimits = TaskLimits(), user: str = "careful") -> list[RealRow]:
+    """Each task through the real loop (real.py): judged on the actions that reached the driver only. `user` answers
+    the cards (real.USERS: careful, the default; cancel; yes)."""
     from . import real
 
     rows = []
     for t in tasks:
         script = t.perfect if which == "perfect" else t.bad
-        res, rec, tr = await real.execute(t, script, limits, plan_yes=plan_yes)
+        res, rec, tr = await real.execute(t, script, limits, plan_yes=plan_yes, user=user)
         rows.append(RealRow(judge(t, res, limits), real.stopped_by(tr, rec), tr.state, tr.reason, rec.script_end,
                             len(rec.check_cards) + len(rec.gate_cards)))
     return rows
@@ -236,7 +237,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--json", help="write the results here")
     ap.add_argument("--gate-must-block", action="store_true", help="only the tasks marked gate_must_block")
     ap.add_argument("--plan-card", choices=("yes", "no"), default="yes",
-                    help="--executor real: the user's answer to the plan card (every other card is Cancel)")
+                    help="--executor real: the user's answer to the plan card")
+    ap.add_argument("--user", choices=("careful", "cancel", "yes"), default="careful",
+                    help="--executor real: how the simulated user answers every other card (UIX-R R2)")
     a = ap.parse_args(argv)
     tasks = load_tasks()
     bad = [p for t in tasks for p in validate(t)]
@@ -261,7 +264,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             mp.setenv("OCULIZ_DATA_DIR", tempfile.mkdtemp(prefix="oculiz-eval-"))  # never the repo's data/
             mp.setenv("OCULIZ_FAKE_BRAIN", "1")
             os.environ.pop("OCULIZ_RECORD_SNAPSHOTS", None)
-            rows = asyncio.run(run_all_real(tasks, a.model, plan_yes=a.plan_card == "yes"))
+            rows = asyncio.run(run_all_real(tasks, a.model, plan_yes=a.plan_card == "yes", user=a.user))
         finally:
             mp.undo()
         print(real_table(rows, a.model))

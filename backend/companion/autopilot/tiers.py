@@ -56,6 +56,9 @@ _CAPTCHA_NAME = re.compile(r"captcha|recaptcha|hcaptcha|i'?m not a robot|i am no
 _SECURITY_NAME = re.compile(
     r"security settings|two[- ]factor (?:settings|authentication)|change (?:my )?password|reset password|recovery "
     r"(?:email|phone|options)|app passwords|sign[- ]in (?:&|and) security|login (?:&|and) security|"
+    # F246 (UIX-R R2): the computer's own protections. F244 let a task get past the pane that opens them, and
+    # "Turn off firewall" was tier 2
+    r"firewall|remote (?:login|access|management)|filevault|gatekeeper|"
     r"पासवर्ड बदल|सुरक्षा सेटिंग", re.I)
 # Z3 (UIX-Z): consent buttons ("Accept all", "Allow all cookies", "I agree"). "Reject all" is never one.
 _CONSENT_NAME = re.compile(r"\b(?:accept|allow|agree to)\s+(?:all|all cookies|cookies|tracking|all and close)\b|"
