@@ -29,6 +29,9 @@ MAX_WORDS = 400  # say / ask / done
 # choices stay required). The loop reads them as what they say: carry on, or stop the task.
 CARRY_ON = "Done, carry on"
 STOP_CHOICE = "Stop"
+# R5.1 (the driver's D4): a bare `ask` (no question, or only spaces) is a hand-over, not a refusal. The loop puts the
+# page's host (or the app) into this question by code; the choices are D1's.
+BARE_ASK = "I need you for this step. Done, carry on, or Stop?"
 MAX_URL = 2000
 MAX_REF = 1_000_000
 MAX_CHOICES = 6
@@ -207,6 +210,8 @@ def _parse(reply: str) -> Command:
     elif kind in (CommandKind.SAY, CommandKind.DONE):
         exactly(1)
         cmd = Command(kind, text=_text(rest[0], MAX_WORDS, "text"))
+    elif not rest or (rest[0][0] == "str" and not rest[0][1].strip() and len(rest) == 1):
+        cmd = Command(kind, text=BARE_ASK, choices=(CARRY_ON, STOP_CHOICE))  # R5.1: a bare ask hands the step over
     else:  # ASK "question" ["a", "b"]; the list may be left out or short (F250b)
         need(1)
         q = _text(rest[0], MAX_WORDS, "question")

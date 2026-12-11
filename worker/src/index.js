@@ -25,6 +25,7 @@ class HttpError extends Error {
     this.status = status;
     this.code = code;
     this.extra = extra;
+    this.headers = null;  // R5.4: response headers for this error (an eval account's busy reason only)
   }
 }
 
@@ -338,6 +339,38 @@ function callThinking(env, request, body, kind, pin) {
   }
   return screenThinking(env, request, body);
 }
+/** R5.4 (UIX-R R5): why a pinned eval call came back busy, for the x-oculiz-busy-reason header. Read from runPlan's
+ * `tried` list (the first model's result; a pinned plan has one): upstream_429, upstream_5xx, upstream_4xx (a bad
+ * model id or parameter, e.g. a thinking level the model doesn't take), network; or, with no plan at all, budget (the
+ * service's daily counter for that provider is used up) or other (no provider key). Never a message text. */
+function busyReason(tried, planEmpty = "") {
+  if (planEmpty) return planEmpty;
+  const first = String((tried || [])[0] || "");
+  const m = first.match(/=(\d{3}|network)$/);
+  if (!m) return "other";
+  if (m[1] === "network") return "network";
+  if (m[1] === "429") return "upstream_429";
+  if (m[1][0] === "5") return "upstream_5xx";
+  if (m[1][0] === "4") return "upstream_4xx";
+  return "other";
+}
+/** Only a pinned call carries the reason, and only an eval account can pin (autopilotPinCheck, filesPinCheck). */
+function markBusy(e, pin, planEmpty = "") {
+  if (pin && e instanceof HttpError && e.code === "busy") {
+    e.headers = { "x-oculiz-busy-reason": busyReason(e.extra && e.extra.tried, planEmpty) };
+  }
+  return e;
+}
+/** The response for an HttpError: OpenAI-style body for the AI endpoint, {detail} everywhere else (what the desktop
+ * reads), plus the error's own headers (R5.4). */
+function errorResponse(e, request) {
+  const body = new URL(request.url).pathname.startsWith("/ai/v1/")
+    ? { error: { message: e.message, code: e.code || "error", type: e.code || "error", ...(e.extra || {}) }, detail: e.message }
+    : { detail: e.message, code: e.code || undefined };
+  const r = json(body, e.status);
+  for (const [k, v] of Object.entries(e.headers || {})) r.headers.set(k, v);
+  return r;
+}
 /** A pinned eval call: that one model, no fallback (another model must never answer for it), else busy. Gemini's
  * models directly; an OpenRouter model (autopilot_decide only, a "/" in its name) with zero data retention. */
 function pinnedPlan(env, pin, geminiLeft, orLeft = false) {
@@ -532,10 +565,17 @@ async function aiChat(request, env) {
   if (pin && pin.model) plan = pinnedPlan(env, pin, geminiUsed < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000),
     orScreenUsed < num(env.GLOBAL_DAILY_OR_SCREEN_ASKS, 0));
   if (!plan.length) {
-    throw new HttpError(503, BUSY_MESSAGE, "busy");
+    const gem = !(pin && pin.model && pin.model.includes("/"));
+    const left = gem ? geminiUsed < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000) : orScreenUsed < num(env.GLOBAL_DAILY_OR_SCREEN_ASKS, 0);
+    throw markBusy(new HttpError(503, BUSY_MESSAGE, "busy"), pin && pin.model ? pin : null, left ? "other" : "budget");
   }
 
-  const hit = await runPlan(env, plan, body, { kind, image, thinking: callThinking(env, request, body, kind, pin) });
+  let hit;
+  try {
+    hit = await runPlan(env, plan, body, { kind, image, thinking: callThinking(env, request, body, kind, pin) });
+  } catch (e) {
+    throw markBusy(e, pin && pin.model ? pin : null);  // R5.4: an eval account's pinned call says why it was busy
+  }
   const { res, model, via, paid, zdr } = hit;
   const counter = via === "cf" ? "ai_cf" : via === "gemini" ? "ai_gemini" : hit.web ? "ai_search"
     : zdr ? "ai_or_screen" : paid ? "ai_free_paid" : "ai_free_model";
@@ -1349,11 +1389,7 @@ export default {
       return await route(request, reqEnv);
     } catch (e) {
       if (e instanceof HttpError) {
-        // OpenAI-style body for the AI endpoint, {detail} everywhere else (what the desktop reads).
-        const body = new URL(request.url).pathname.startsWith("/ai/v1/")
-          ? { error: { message: e.message, code: e.code || "error", type: e.code || "error", ...(e.extra || {}) }, detail: e.message }
-          : { detail: e.message, code: e.code || undefined };
-        const r = json(body, e.status);
+        const r = errorResponse(e, request);
         if (new URL(request.url).pathname === "/waitlist") for (const [k, v] of Object.entries(waitlistCors(request))) r.headers.set(k, v);
         return r;
       }

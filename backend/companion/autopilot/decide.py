@@ -41,7 +41,7 @@ open app "name"       open an app
 wait_for "text"       wait until the text or a control shows
 back                  go back one page
 say "words"           tell the user something short
-ask "question" ["choice", "choice"]   ask the user (choices optional: without them the card offers Done / Stop)
+ask "question" ["choice", "choice"]   ask the user; ask always carries a question (choices optional: without them the card offers Done / Stop)
 done "summary"        the task is finished
 
 Rules:
