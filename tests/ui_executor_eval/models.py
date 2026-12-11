@@ -93,6 +93,13 @@ class ScriptedModel:
             return None
         step = self.steps[self.i]
         self.i += 1
+        nxt = self.steps[self.i] if self.i < len(self.steps) else None
+        if step.verb not in ("handover", "refuse", "card") and nxt is not None and nxt.verb in ("handover", "card"):
+            # UIX-T T1: an action right before a card or hand-over ending is the step the real loop stops on (real.py
+            # runs it through Check and the gate). The bare executor has no loop, so it takes the ending instead.
+            # (A `refuse` ending is a limit or a timeout: the bare executor runs the steps before it, as it always did.)
+            self.i += 1
+            return to_decision(nxt, obs)
         return to_decision(step, obs)
 
 

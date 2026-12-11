@@ -111,34 +111,36 @@ def page_blocked(obs: Observation, *, ours: frozenset = frozenset()) -> str:
     return ""
 
 
-def _in_dialog(target: Control, dialogs: list) -> bool:
-    if (target.role or "").lower() in _DIALOG_ROLES:
-        return True
-    path = [str(p).lower() for p in ((target.fingerprint or {}).get("path") or [])]
-    names = {(d.name or "").lower() for d in dialogs if d.name}
-    return any(any(r in p for r in _DIALOG_ROLES) or p.split(":", 1)[-1] in names for p in path)
-
-
 def step_blocked(obs: Observation, target: Optional[Control], *, ours: frozenset = frozenset()) -> str:
     """The step's own reason to go to the user, else "". `target`: the control it acts on (a key: the focused one)."""
     dialogs = [c for c in obs.controls if (c.role or "").lower() in _DIALOG_ROLES]
     if dialogs:
+        # An unexpected dialog (or an alert) is in front of every step: one on its own buttons too ("Restart now").
+        # A dialog our own last step opened is not unexpected.
         mine = sensitive.dialogs_of([_as_dict(c) for c in dialogs])
         alert = any(_DIALOG_ROLES[(c.role or "").lower()] == "alert" for c in dialogs)
-        if (alert or not mine <= ours) and (target is None or not _in_dialog(target, dialogs)):
+        if alert or not mine <= ours:
             return errors.UNEXPECTED_DIALOG
     if target is None:
         return ""
     hit = sensitive.classify([_as_dict(c) for c in obs.controls], _as_dict(target), ours)
     if target.secure or (target.role or "").lower() in SECURE_ROLES:
-        if hit is not None and hit.kind in ("sign_in", "code", "payment"):
-            return _CODES[hit.kind]
+        # the field's own kind first (sensitive.field_kind), so a card field on a page that also asks for a code says
+        # payment; a password is a sign-in only on a sign-in page
+        kind = sensitive.field_kind(target.name or "")
+        if kind == "code":
+            return errors.TWO_FACTOR
+        if kind == "payment":
+            return errors.PAYMENT
+        if kind == "sign_in" and hit is not None and hit.kind == "sign_in":
+            return errors.SIGN_IN
         return errors.SECURE_FIELD
     if _as_dict(target)["kind"] == "edit" and hit is not None:
-        # a plain field the page marks as a one-time code or a card number (sensitive.py's own field rules)
-        if hit.kind == "code" and sensitive._FIELD_CODE.search(target.name or ""):
+        # a plain field the page marks as a one-time code or a card number (sensitive.py's own rules)
+        kind = sensitive.field_kind(target.name or "")
+        if hit.kind == "code" and kind == "code":
             return errors.TWO_FACTOR
-        if hit.kind == "payment" and sensitive._FIELD_CARD.search(target.name or ""):
+        if hit.kind == "payment" and kind == "payment":
             return errors.PAYMENT
     text = f"{obs.title}\n{obs.data_text[:2000]}"
     if _as_dict(target)["kind"] == "edit" and _PAGE_CODE.search(text) and re.search(r"code|otp|pin", target.name or "", re.I):

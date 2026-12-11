@@ -65,6 +65,19 @@ def dialog_key(c: dict) -> tuple:
     return (c.get("kind", ""), _name(c), c.get("dialog") or "")
 
 
+def field_kind(name: str) -> str:
+    """UIX-T (F242): what one field is by its own name: "code" (a one-time or verification code), "payment" (a card
+    number, CVV, expiry), "sign_in" (a password), or "". The same rules as classify(), for one field."""
+    n = (name or "").strip()
+    if _CODE.search(n):
+        return "code"
+    if _PAYMENT.search(n) or _FIELD_CARD.search(n):
+        return "payment"
+    if _SIGN_IN.search(n):
+        return "sign_in"
+    return ""
+
+
 def classify(controls: list[dict], target: dict | None = None, ours: frozenset | set = frozenset()) -> Hit | None:
     """The first rule the look fires, or None. `target`: the step's control
     as found now; `ours`: dialog_keys of what our own last action opened."""
