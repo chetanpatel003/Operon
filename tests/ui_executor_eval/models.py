@@ -135,6 +135,7 @@ class LiveModel:
     def __init__(self, goal: str, send, budget=None):
         self.goal, self.send, self.budget = goal, send, budget
         self.calls = 0
+        self.last_text = ""  # the last raw reply (bakeoff.py keeps it, cut short, only when it failed to parse)
 
     async def decide(self, obs: Observation, history: list) -> Optional[Decision]:
         from backend.companion.autopilot.decide import SYSTEM, DecideRequest, build_prompt
@@ -144,6 +145,7 @@ class LiveModel:
         lines = tuple(f"{i + 1}. {getattr(d, 'kind', d)}" for i, d in enumerate(history[-8:]))
         reply = await self.send(SYSTEM, build_prompt(DecideRequest(self.goal, obs, lines)))
         self.calls += 1
+        self.last_text = reply.text or ""
         if self.budget is not None:
             self.budget.spend(reply.credits)
         return parse_reply(reply.text, obs)

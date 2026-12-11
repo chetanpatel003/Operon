@@ -41,6 +41,7 @@ def stub(monkeypatch, tmp_path):
         return send
 
     monkeypatch.setattr(bakeoff, "SENDER_FACTORY", factory)
+    monkeypatch.setattr(bakeoff, "RESULTS_DIR", tmp_path / "results")  # never the repo's eval/results
     monkeypatch.setattr(bakeoff, "_live_token", lambda: (_ for _ in ()).throw(AssertionError("token read in a test")))
     yield st
     assert blocked == []
