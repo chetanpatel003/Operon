@@ -82,8 +82,8 @@ def test_live_with_every_flag_calls_once_per_decision_through_the_real_parser(st
     calls, made = stub
     tasks = runner.load_tasks()
     est = bakeoff.estimate(tasks)["models"]["flash-lite"]["credits"]
-    rc = bakeoff.main(["--live", "--model", "flash-lite", "--max-credits", str(est), "--accept-estimate", str(est),
-                       "--i-know-this-costs-credits"])
+    rc = bakeoff.main(["--live", "--executor", "bare", "--model", "flash-lite", "--max-credits", str(est),
+                       "--accept-estimate", str(est), "--i-know-this-costs-credits"])  # UIX-R R7: real is the default
     assert rc == 0 and made == ["flash-lite"] and len(calls) == len(tasks)  # 'done' ends each task after one call
 
 
