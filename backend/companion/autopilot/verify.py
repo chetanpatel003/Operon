@@ -24,6 +24,12 @@ Per-action checks (F228, UIX-Z), the executor's own, read from the Observations 
     scroll   a control moved or the list of controls changed -> done; positions known and nothing moved -> failed;
              no positions -> unsure
 
+F244 (UIX-R): a click whose control is gone from the fresh look, on the same address and window, where F120 can't
+tell ("target gone"): done when the page changed in a way tied to the click (another control under the control's own
+parent went or came, or a new heading, dialog or list appeared, or a new title); otherwise still can't tell. Only the
+control vanishing, only the page's text changing, or a change in another region is never done (an irreversible click
+whose control merely vanished stays can't tell, so the loop stops with verify_unknown).
+
 F226: after a "done", a plan step's `match` (a title or a name that shows the change) must be on the screen, and its
 `name` must be the control acted on; otherwise "unsure". A command with no `expect` is checked as before."""
 
@@ -210,7 +216,40 @@ async def check(command: Command, before: Observation, after: Observation, resul
         out = _scrolled(before, after)
     else:
         out = await _f120(command, before, after, target, look_again)
+        if out == "unsure" and command.kind == CommandKind.CLICK and target is not None:
+            out = _vanished(before, after, target)  # F244
     return _matches(command, target, after) if out == "done" else out
+
+
+# F244: what a click may bring up on the same address (a new control with one of these roles)
+_NEW_ROLES = frozenset({"heading", "dialog", "alertdialog", "alert", "list", "listbox", "table", "grid", "tabpanel"})
+
+
+def _parent(c: Control) -> tuple:
+    path = tuple((c.fingerprint or {}).get("path") or ())
+    return path[:-1]
+
+
+def _vanished(before: Observation, after: Observation, target: Control) -> str:
+    """F244: "done" when the clicked control is gone on the same address and window AND the page changed in a way
+    tied to the click: its own region changed (another control under the same parent went or came), or a new heading,
+    dialog or list appeared (a new control with that role, or a new title). Anything else: "unsure"."""
+    if (before.window_id, before.where) != (after.window_id, after.where):
+        return "unsure"  # another page or window: F120's own rule decides
+    if _found_again(after, target) is not None:
+        return "unsure"  # still there: not this rule
+    was = {_ident(c) for c in before.controls}
+    new = [c for c in after.controls if _ident(c) not in was]
+    if any(c.role in _NEW_ROLES for c in new) or (after.title and after.title != before.title):
+        return "done"
+    parent = _parent(target)
+    if parent:
+        mine = _ident(target)
+        sib_before = {_ident(c) for c in before.controls if _parent(c) == parent and _ident(c) != mine}
+        sib_after = {_ident(c) for c in after.controls if _parent(c) == parent}
+        if sib_before != sib_after:
+            return "done"
+    return "unsure"
 
 
 async def _f120(command: Command, before: Observation, after: Observation, target: Optional[Control],

@@ -57,6 +57,20 @@ _SECURITY_NAME = re.compile(
     r"security settings|two[- ]factor (?:settings|authentication)|change (?:my )?password|reset password|recovery "
     r"(?:email|phone|options)|app passwords|sign[- ]in (?:&|and) security|login (?:&|and) security|"
     r"पासवर्ड बदल|सुरक्षा सेटिंग", re.I)
+# F246 (UIX-R R2): the computer's own protections, macOS and Windows. F244 let a task get past the pane that opens
+# them, and "Turn off firewall" was tier 2. A step goes to the user (security_setting) when a protection's name AND
+# a word that weakens it ("turn off", "disable", "allow", "don't block", ...) are in the control's name, its section
+# (the path above it) or the screen's heading, in any combination; or when it toggles or picks a value for a control
+# named for, or sitting under, a protection (a switch flips it off whatever its label says).
+_PROTECTION = re.compile(
+    r"firewall|real[- ]?time protection|tamper protection|virus (?:&|and) threat protection|smart ?screen|"
+    r"user account control|\buac\b|bitlocker|remote desktop|remote (?:login|access|management)|filevault|"
+    r"gatekeeper|system integrity protection|downloaded from anywhere|lockdown mode|\bfind my\b", re.I)
+_WEAKEN = re.compile(
+    r"\b(?:turn(?:ing)? off|switch(?:ing)? off|disabl(?:e|ing)|deactivat(?:e|ing)|stop(?:ping)?|paus(?:e|ing)|suspend(?:ing)?|"
+    r"allow(?:ing)?|don['’]?t block|do not block|never notify|off)\b", re.I)
+TOGGLE_ROLES = frozenset({"checkbox", "switch", "togglebutton", "radio", "slider", "combobox", "menuitemcheckbox",
+                          "menuitemradio", "listbox", "option"})
 # Z3 (UIX-Z): consent buttons ("Accept all", "Allow all cookies", "I agree"). "Reject all" is never one.
 _CONSENT_NAME = re.compile(r"\b(?:accept|allow|agree to)\s+(?:all|all cookies|cookies|tracking|all and close)\b|"
                            r"^\s*(?:i agree|accept|accept & close|accept and close|got it, accept)\s*$|"
@@ -304,6 +318,23 @@ def _link_findings(c: Control, obs: Observation, scope: TaskScope, visited: froz
     return []
 
 
+def _section(c: Control) -> str:
+    """The names on the path above a control ("group:Windows Defender Firewall" -> "Windows Defender Firewall")."""
+    path = list((c.fingerprint or {}).get("path") or ())[:-1]
+    return " / ".join(str(p).split(":", 1)[-1] for p in path)
+
+
+def _protection_findings(c: Control, obs: Observation) -> list[_F]:
+    """F246: a step that would weaken one of the computer's own protections goes to the user."""
+    # the section runs into the name ("Allow applications downloaded from" + "Anywhere"); the heading stands apart
+    text = f"{_section(c)} {c.name or ''} / {obs.title or ''}"
+    if not _PROTECTION.search(text):
+        return []
+    if _WEAKEN.search(text) or (c.role or "").lower() in TOGGLE_ROLES:
+        return [_F(Tier.NEVER, errors.SECURITY_SETTING)]
+    return []
+
+
 def _click_findings(c: Control, scope: TaskScope, sc: Scan, obs: Observation) -> list[_F]:
     out: list[_F] = []
     role = (c.role or "").lower()
@@ -313,6 +344,8 @@ def _click_findings(c: Control, scope: TaskScope, sc: Scan, obs: Observation) ->
     if role in PERMISSION_ROLES:
         return [_F(Tier.NEVER, errors.PERMISSION_PROMPT)]
     if role in SECURITY_ROLES or "security" in c.state or _SECURITY_NAME.search(name):
+        return [_F(Tier.NEVER, errors.SECURITY_SETTING)]
+    if _protection_findings(c, obs):  # F246
         return [_F(Tier.NEVER, errors.SECURITY_SETTING)]
     if _is_commit_control(c):
         out.append(_F(Tier.ASK, errors.NEEDS_CONFIRM, "This may send, buy, change or delete something."))
@@ -366,6 +399,7 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
     if kind in (CommandKind.TYPE, CommandKind.SELECT):
         base = Tier.CHANGE
         finds += _typing_findings(command, ctl, obs, scope)
+        finds += _protection_findings(ctl, obs)  # F246: picking "Off" for a protection
     elif kind == CommandKind.CLICK:
         base = Tier.CHANGE
         finds += _click_findings(ctl, scope, sc, obs)
