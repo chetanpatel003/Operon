@@ -26,6 +26,9 @@ database_id = "a311ede8-32c6-4be4-87dc-c26039140181"
 FREE_DAILY_CREDITS = "20"
 PRO_MONTHLY_CREDITS = "2000"
 PRO_DAILY_CAP = "300"
+# R8.5: an account in AI_EVAL_ACCOUNTS uses this daily cap instead of its plan's ("" = the plan's own: off). Set only
+# with Chetan's word; nobody else's cap changes.
+EVAL_DAILY_CAP = ""
 MAX_MONTHLY_CREDITS = "7000"
 MAX_DAILY_CAP = "800"
 
@@ -33,7 +36,7 @@ MAX_DAILY_CAP = "800"
 # An eval account may pin the files route to one of these models (x-oculiz-files-model) and set its
 # thinking (x-oculiz-files-thinking). Which accounts: AI_EVAL_ACCOUNTS (ids or emails, comma-separated),
 # set as a secret, never here: `npx wrangler secret put AI_EVAL_ACCOUNTS`. Unset, nobody can pin.
-AI_MODELS_FILES_PINNABLE = "gemini-3.8-flash,gemini-flash-lite-latest"
+AI_MODELS_FILES_PINNABLE = "gemini-3.8-flash,gemini-flash-lite-latest,openai/gpt-6.2-sol,openai/gpt-6-luna,anthropic/claude-haiku-5.5"
 
 # --- UI executor's Decide call (F227, UIX-Z) ----------------------------------------
 # x-oculiz-kind: autopilot_decide carries a page's or an app's text. Gemini direct, then OpenRouter paid with
@@ -43,7 +46,7 @@ AI_MODELS_OR_AUTOPILOT = "google/gemini-3.5-flash-lite,google/gemini-3.8-flash"
 # The Decide bake-off may pin one of these (x-oculiz-autopilot-model), eval accounts only (AI_EVAL_ACCOUNTS).
 # A "/" model is OpenRouter's (zero data retention). Haiku 5.5 is added here (with its context window in
 # backend/companion/context_windows.py) once its OpenRouter id and price are measured, before the bake-off.
-AI_MODELS_AUTOPILOT_PINNABLE = "gemini-flash-lite-latest,gemini-flash-latest"
+AI_MODELS_AUTOPILOT_PINNABLE = "gemini-flash-lite-latest,gemini-flash-latest,anthropic/claude-haiku-5.5,openai/gpt-6-luna,openai/gpt-6.1-terra"
 # F255: how much Gemini thinks on Decide (none, minimal or low): GEMINI_AUTOPILOT_THINKING. Left UNSET on purpose
 # (the model's own default) until the bake-off measures a level; an eval account may set its own per call with
 # x-oculiz-autopilot-thinking.
@@ -80,6 +83,10 @@ AI_MODELS_CF_QUERY = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 AI_MODELS_OR_SCREEN = "google/gemini-3.5-flash-lite,google/gemini-3.8-flash"
 # OpenRouter fallback calls a day for the service (~$0.0015 each with Flash-Lite).
 GLOBAL_DAILY_OR_SCREEN_ASKS = "500"
+# R8.1: may users' calls fall back to OpenRouter? "0" (default): no, every route's OpenRouter step is skipped as if
+# there were no key, so OPENROUTER_API_KEY can be added for the eval's pinned calls (eval accounts only) without
+# switching on the guide, files, job and autopilot fallbacks. "1" restores those designed fallbacks.
+OPENROUTER_FOR_USERS = "0"
 # F57: a background job's web search (kind=search): OpenRouter's web plugin on a paid
 # model with zero data retention. Each search costs OpenRouter credit (~$0.02 for
 # 6 results plus the model). 0 turns web search off for the whole service:
