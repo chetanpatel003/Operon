@@ -35,6 +35,7 @@ class FakeControl:
     hidden: bool = False
     options: tuple[str, ...] = ()  # for select
     path: tuple[str, ...] = ()  # "" -> made from the order among same-role controls
+    destination: Optional[str] = None  # a link's URL (UIX-T, F241); None: unknown
 
 
 @dataclass
@@ -178,5 +179,5 @@ class FakeDriver:
             out.append((Control(ref=ref, role=fc.role, name=fc.name, state=frozenset(fc.state),
                                 value=None if fc.secure else fc.value, box=None,
                                 fingerprint={"role": fc.role, "name": fc.name, "path": path},
-                                secure=fc.secure, hidden=False), fc))
+                                secure=fc.secure, hidden=False, destination=fc.destination), fc))
         return out
