@@ -57,6 +57,10 @@ _NEXT = re.compile(
     r"^(?:(?:play )?(?:the )?next (?:song|track)|skip (?:this |the )?(?:song|track)|agla (?:gaana|gana))$",
     _I)
 
+_PREV = re.compile(
+    r"^(?:(?:play )?(?:the )?(?:previous|last) (?:song|track)|(?:go )?back (?:a |one )?(?:song|track)|previous|prev|"
+    r"pichla (?:gaana|gana))$", _I)
+
 _VOL = r"(?:(?:the|my) )?(?:(?:system|computer|laptop|pc) )?(?:volume|sound)"
 _VOL_SET = re.compile(r"^(?:(?:set|change|turn|put|make) )?" + _VOL + r"(?: (?:to|at))? (\d{1,3}) ?(?:%|percent)?$", _I)
 _VOL_UP = re.compile(
@@ -83,6 +87,8 @@ def _device(t: str) -> Ask | None:
         return Ask("media", value="play-pause")
     if _NEXT.match(t):
         return Ask("media", value="next")
+    if _PREV.match(t):
+        return Ask("media", value="previous")
     for rx, value in ((_VOL_UP, "up"), (_VOL_DOWN, "down"), (_MUTE, "mute"), (_UNMUTE, "unmute")):
         if rx.match(t):
             return Ask("volume", value=value)

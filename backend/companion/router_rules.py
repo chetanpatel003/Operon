@@ -78,6 +78,12 @@ FILES: list[tuple[str, Test]] = [
     ("words:files_follow_up", lambda r: _free(r) and files_words.kind(r.text, r.files_recent) == "follow_up"),
     # Any other request to do something on the computer: open, find, move, zip, install, free up space …
     ("words:files_do", lambda r: _free(r) and files_words.kind(r.text) == "do"),
+    # Any order to DO something, whatever its subject ("play something else", "subscribe to ...", "forward the
+    # music"): the lane that can act, never a screenshot (Look only points) or chat (only talks). Last, so every
+    # specific rule above keeps its request; and it is decided from the sentence's shape (terminal/words.command),
+    # not from a list of topics.
+    ("words:command", lambda r: _free(r) and not r.files_automation and bool(files_words.command(r.text))
+                                 and not intent.action_in_words(r.text)),  # "copy 'hello' to my clipboard": Query acts
 ]
 
 # -- 1c. Autopilot (UIX-A): a task to do on a website, routed only while the setting is on (router.route) ----------

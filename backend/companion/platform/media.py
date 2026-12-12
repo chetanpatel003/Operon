@@ -18,24 +18,37 @@ from .files import FilesError
 COPY_TEXT_MAX = 4000
 EJECT_WAIT_S = 10.0
 PRINTABLE = ("pdf", "image", "screenshot", "document")
-_MAC_MEDIA = {"play_pause": "playpause", "next": "next track"}
-_WIN_APPCOMMAND = {"play_pause": 14, "next": 11}  # APPCOMMAND_MEDIA_PLAY_PAUSE, _NEXTTRACK
+_MAC_MEDIA = {"play_pause": "playpause", "next": "next track", "previous": "previous track"}
+_WIN_APPCOMMAND = {"play_pause": 14, "next": 11, "previous": 12}  # APPCOMMAND_MEDIA_PLAY_PAUSE, _NEXTTRACK, _PREVTRACK
+# macOS players that answer AppleScript, in the order they are tried (the first that is running is told).
+_MAC_PLAYERS = ("Spotify", "Music")
 
 
 # -- media control -----------------------------------------------------------------------------------------------------
-def _media(action: str, os_name: str) -> bool:
-    """True when something was told; False when there's nothing to tell (Music isn't open)."""
-    if os_name == "win":
-        import ctypes
+def _mac_script(action: str) -> str:
+    """The AppleScript that tells the first running player (Spotify, then Music) to do `action`."""
+    cmd = _MAC_MEDIA[action]
+    return "".join(f'if application "{p}" is running then\ntell application "{p}" to {cmd}\nreturn "ok"\nend if\n'
+                   for p in _MAC_PLAYERS) + 'return "closed"'
 
-        hwnd = ctypes.windll.user32.GetForegroundWindow()
-        ctypes.windll.user32.SendMessageTimeoutW(hwnd, 0x0319, hwnd, _WIN_APPCOMMAND[action] << 16, 0x0002, 2000, None)
-        return True
+
+def _win_send(action: str) -> bool:
+    """WM_APPCOMMAND to the front window; Windows passes a media command on to whichever player is playing."""
+    import ctypes
+
+    hwnd = ctypes.windll.user32.GetForegroundWindow()
+    ctypes.windll.user32.SendMessageTimeoutW(hwnd, 0x0319, hwnd, _WIN_APPCOMMAND[action] << 16, 0x0002, 2000, None)
+    return True
+
+
+def _media(action: str, os_name: str) -> bool:
+    """True when something was told; False when there's nothing to tell (no music app is open)."""
+    if os_name == "win":
+        return _win_send(action)
     from . import recipes
 
     try:
-        out = recipes._osa('if application "Music" is running then\ntell application "Music" to '
-                           f'{_MAC_MEDIA[action]}\nreturn "ok"\nend if\nreturn "closed"')
+        out = recipes._osa(_mac_script(action))
     except recipes.RecipeError as e:
         raise FilesError("failed", e.message) from e
     return out == "ok"

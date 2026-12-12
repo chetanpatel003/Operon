@@ -145,6 +145,82 @@ def screen_thing(text: str) -> bool:
     return bool(_SCREEN_THING.search(t))
 
 
+# -- an order to DO something (any topic) ------------------------------------------------------------------------------
+# The router used to ask "which topic is this?" and send whatever no topic claimed to a screenshot (which can only
+# point) or to chat (which can only talk). The question that decides whether Oculiz can help is a different one:
+# is the user ordering something done? That is a property of the sentence, not of its subject, so it is read from the
+# sentence's shape: an optional request frame ("can you", "i want you to", "please"), then a verb that changes
+# something in the world. The verbs are a closed set of English; no site, app or product is named here.
+_CMD_LEAD = (r"^\W*(?:(?:hey|hi|ok(?:ay)?|so|now|please|oculiz|yo|and|also|then|actually|yes|yeah|yep|sure|fine|just)\W+)*"
+             r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|i\s+(?:want|need)\s+(?:you\s+)?to\s+|"
+             r"i(?:'d|\s+would)\s+like\s+(?:you\s+)?to\s+|let'?s\s+|go\s+ahead\s+and\s+|you\s+(?:should|can|need\s+to)\s+)?"
+             r"(?:please\s+)?(?:(?:just|quickly|also|now)\s+)*")
+# What the user wants the world to do: play and steer media, open and close things, follow people, buy and book,
+# switch settings, move data. Not here: answering and writing (tell, explain, write, draft, summarise, translate),
+# which chat does; looking things up (find, search, check), which have their own routes; and the verbs that work
+# the screen itself (click, tap, press, scroll, type, select), which belong to Look and Guide.
+_TRANSPORT = ("play", "pause", "resume", "skip", "mute", "unmute", "rewind", "replay", "shuffle", "forward", "stop")
+_DO_VERBS = _TRANSPORT + (
+    "open", "launch", "start", "close", "quit", "watch", "listen", "navigate", "visit", "switch",
+    "subscribe", "unsubscribe", "like", "follow", "unfollow", "share", "post", "invite",
+    "call", "text", "message", "email", "send",
+    "buy", "order", "purchase", "book", "reserve", "pay", "rent", "add",
+    "turn", "set", "enable", "disable", "increase", "decrease", "raise", "lower", "dim", "brighten", "connect",
+    "disconnect", "pair", "restart", "lock",
+    "download", "upload", "save", "delete", "remove", "rename", "move", "copy", "zip", "unzip", "install",
+    "uninstall", "update")  # not make/create/build: "make me a recipe" asks for words, and a file is made by its own rules
+_CMD = re.compile(_CMD_LEAD + r"(?P<verb>" + "|".join(sorted(_DO_VERBS, key=len, reverse=True)) + r")\b", _I)
+# A display is a thing to operate, not a thing the user is pointing at ("switch to the other screen").
+_A_DISPLAY = re.compile(r"\b(?:other|second|another|external|main|primary|next|extra|only)\s+(?:screen|display|monitor)s?\b", _I)
+
+
+_DEVICE_VERBS = ("switch", "turn", "set", "connect", "disconnect", "increase", "decrease", "raise", "lower", "dim",
+                 "brighten", "lock", "restart", "enable", "disable")
+_DISPLAY_WORDS = re.compile(r"\b(?:screens?|displays?|monitors?)\b", _I)
+_POINTS = re.compile(r"\b(?:this|that|these|those)\s+(?!one\b)\w+", _I)  # a determiner + a noun: "this video"
+
+
+def _clause_command(t: str) -> str:
+    m = _CMD.match(t)
+    if not m:
+        return ""
+    verb = m.group("verb").lower()
+    rest = t[m.end():].strip(" .!?,;:-")
+    if not rest and verb not in _TRANSPORT:
+        return ""  # "open." alone is not an order Oculiz can act on
+    if verb == "set" and re.match(r"\s*up\b", t[m.end():], _I):
+        return ""  # "set up two factor": several steps on screen, a walkthrough
+    if verb not in _TRANSPORT and re.match(r"\s*(?:it|them|him|her)\b", t[m.end():], _I):
+        return ""  # "send it to Priya", "rename it": it, but what? That comes from the conversation or the screen
+    if verb in ("watch", "listen") and re.match(r"\s*(?:me|how|what|this\s+is)\b", t[m.end():], _I):
+        return ""  # "watch me" teaches a skill
+    # A display is something to operate ("switch the display to the second screen", "turn off the screen"); every
+    # other screen word means the user is pointing at what is on it (Look or Guide).
+    probe = _DISPLAY_WORDS.sub(" ", _A_DISPLAY.sub(" ", t)) if verb in _DEVICE_VERBS else _A_DISPLAY.sub(" ", t)
+    if screen_thing(probe):
+        return ""
+    if verb not in _TRANSPORT and (_DEICTIC.search(t) or _POINTS.search(t)):
+        return ""  # "open this", "like this video", "delete that": pointed at, not named
+    return verb
+
+
+def command(text: str) -> str:
+    """The verb, when the words order something done (and don't point at something on the screen); else "".
+
+    "play something else", "subscribe to ..." — any subject. People often say the problem first and the order in
+    the next sentence ("I want only the second screen. So can you switch ..."), so each sentence is read. Questions,
+    how-tos, requests for words ("write", "explain") and requests about what is on screen are not commands, so they
+    route as before."""
+    t = (text or "").strip()
+    if not t or len(t.split()) > 60 or _GUIDE.search(t):
+        return ""
+    for clause in re.split(r"(?<=[.!?])\s+|\s*\.{2,}\s*", t):
+        verb = _clause_command(clause.strip())
+        if verb:
+            return verb
+    return ""
+
+
 def kind(text: str, files_recent: bool = False) -> str:
     t = (text or "").strip()
     if not t or _GUIDE.search(t):

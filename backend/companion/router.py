@@ -129,7 +129,7 @@ def route(req: Request) -> Route:
                          ask=rules.new_task_question(req.guide_goal, req.text))
     text = req.text
     files = next((n for n, t in rules.FILES if t(req)), None)
-    if req.autopilot and files in (None, "words:files_do"):
+    if req.autopilot and files in (None, "words:files_do", "words:command"):
         # UIX-A: a task on a website that Files can't do (only while the setting is on); an unclear one asks.
         ap = next((n for n, t in rules.AUTOPILOT if t(req)), None)
         if ap:

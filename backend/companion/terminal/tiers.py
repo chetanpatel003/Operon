@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 from .. import files_translate as T
+from .. import sites
 from .command import CANT_YET, NOT_DEV, NOT_INSIDE, READ, Command, Filter
 
 BASH, POWERSHELL = T.BASH, T.POWERSHELL
@@ -275,7 +276,7 @@ def b_open(ws, ctx) -> Command:
             return C("open_url", url=t.text, app=app.text)
         return C("open_url", url=t.text)
     if re.match(r"^[a-z][a-z0-9+.-]*:", t.text, re.I) and not re.match(r"^[A-Za-z]:[\\/]", t.text):
-        raise Unsupported("open only takes files, folders and web pages (http, https)")
+        return app_address(t.text)
     if reveal:
         return C("reveal", path=t)
     if app is not None:
@@ -292,7 +293,18 @@ def open_target(t: T.Word, ctx: Ctx) -> Command:
     return C("open", path=t)
 
 
+def app_address(text: str) -> Command:
+    """An app's own address ("spotify:search:F1 theme") is neither a program nor a web page: open the page that
+    does the same thing when there is one, otherwise say what Oculiz opens (not "isn't installed")."""
+    url = sites.from_uri(text)
+    if url:
+        return C("open_url", url=url)
+    raise Unsupported("open only takes files, folders, apps by name and web pages (http, https)")
+
+
 def launch(app: str, ctx: Ctx) -> Command:
+    if sites.is_address(app) and not re.match(r"^[A-Za-z]:[\\/]", app):
+        return app_address(app)
     name = re.sub(r"\.(app|exe)$", "", app.strip(), flags=re.I)
     if name.lower() in NEVER_APPS:
         raise Never(f"Oculiz doesn't open {name}.")
@@ -1113,8 +1125,10 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
     rest = ws[2:]
     if sub == "media":
         what = rest[0].text.lower() if len(rest) == 1 else ""
-        if what not in ("play", "pause", "resume", "play-pause", "next", "skip"):
-            raise Unsupported("oculiz media pause|play|next")
+        if what not in ("play", "pause", "resume", "play-pause", "next", "skip", "previous", "prev", "back"):
+            raise Unsupported("oculiz media pause|play|next|previous")
+        if what in ("previous", "prev", "back"):
+            return C("media_previous")
         return C("media_next" if what in ("next", "skip") else "media_play_pause")
     if sub == "screenshot":
         what = rest[0].text.lower() if rest else "screen"

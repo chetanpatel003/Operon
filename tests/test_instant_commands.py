@@ -188,3 +188,28 @@ def test_a_reply_that_is_not_a_document_makes_no_file(monkeypatch):
         assert "couldn't write it" in turn.said and not list(home.rglob("*.docx"))
     finally:
         C.cleanup(home)
+
+
+# -- the Mac's page reader (flights.py): same answer as the Windows one, through Accessibility ---------------------------
+def test_mac_reads_flight_names_from_the_matching_window(monkeypatch):
+    from backend.companion.platform.mac import MacPlatform
+
+    p = object.__new__(MacPlatform)
+    p.src = type("Src", (), {"dock_frame": staticmethod(lambda: None)})()
+    wins = type("W", (), {"stack": [{"hwnd": 1, "title": "Notes", "rect": [0, 0, 5, 5]},
+                                    {"hwnd": 2, "title": "Flights to Mumbai | Google Flights", "rect": [0, 0, 9, 9]}]})()
+    monkeypatch.setattr(p, "windows", lambda *a, **k: wins)
+    monkeypatch.setattr(p, "snapshot", lambda w, area, timeout=0.9, keep_unnamed=False: [
+        {"name": "From 7750 Indian rupees. Nonstop flight with IndiGo. Select flight"}, {"name": "Search"}]
+        if w["hwnd"] == 2 else [{"name": "Select flight"}])
+    assert p.page_lines(("Google Flights", "Mumbai"), "Select flight") == [
+        "From 7750 Indian rupees. Nonstop flight with IndiGo. Select flight"]
+    assert p.page_lines(("Google Flights", "Goa"), "Select flight") == []
+
+
+def test_mac_page_reader_never_reads_a_recorded_source():
+    from backend.companion.platform.mac import MacPlatform
+
+    p = object.__new__(MacPlatform)
+    p.src = object()  # no dock_frame: a recorded source
+    assert p.page_lines(("Google Flights",), "Select flight") == []

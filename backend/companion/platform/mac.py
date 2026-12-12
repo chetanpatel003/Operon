@@ -186,7 +186,18 @@ class MacPlatform:
                  "display": display_of(rect, self.displays())}]
 
     def page_lines(self, title_has: tuple[str, ...], needle: str, timeout: float = 3.0) -> list[str]:
-        return []  # Reading a browser's list is Windows only so far (flights.py).
+        """The full names on the window whose title has all of `title_has` that contain `needle` (flights.py),
+        read through Accessibility like every other control here. Not yet run against a real browser on a Mac:
+        when nothing is read the caller says so and leaves the page open."""
+        if getattr(self.src, "dock_frame", None) is None:
+            return []  # a recorded source: never the real screen
+        want = [w.lower() for w in title_has if w]
+        for w in self.windows().stack:
+            title = str(w.get("title") or "").lower()
+            if want and all(t in title for t in want):
+                names = (str(c.get("name") or "") for c in self.snapshot(w, w.get("rect"), timeout))
+                return [n for n in names if needle.lower() in n.lower()]
+        return []
 
     def snapshot(self, window: dict, area, timeout: float = 0.9, keep_unnamed: bool = False) -> list[dict]:
         if not window or not window.get("hwnd"):

@@ -723,7 +723,15 @@ def _x_launch(c, rc, o):
     from ..platform import apps
 
     if apps.find_app(c.args["app"], rc.os_name) is None:
-        raise FilesError("missing", f"{c.args['app']} isn't installed, as far as I can see.")
+        from .. import sites
+
+        web = sites.web_equivalent(c.args["app"])
+        if web is None:
+            raise FilesError("missing", f"{c.args['app']} isn't installed, as far as I can see.")
+        # Not installed, but it has a web version: do what was asked there, and say so.
+        o.notes.append(f"{web[0]} isn't installed here, so I opened it on the web.")
+        _step(o, "open_url", url=web[1], app=None)
+        return
     _step(o, "launch", READ, app=c.args["app"])
 
 
@@ -782,7 +790,8 @@ _EXPAND = {
     **{v: _x_read_only(v) for v in ("battery_health", "os_status", "updates", "update_page", "backup_status",
                                     "encryption", "firewall", "devices", "network", "internet_check", "speed_test",
                                     "speed_site")},
-    "media_play_pause": _x_media("play_pause"), "media_next": _x_media("next"), "screenshot": _x_screenshot,
+    "media_play_pause": _x_media("play_pause"), "media_next": _x_media("next"),
+    "media_previous": _x_media("previous"), "screenshot": _x_screenshot,
     "copy_path": _x_copy("copy_path"), "copy_text": _x_copy("copy_text"), "eject": _x_eject, "print_file": _x_print,
     "backup_now": _x_backup, "virus_scan": _x_scan, "suspicious": _x_suspicious,
     "automation_create": _x_automation_create, "automation_change": _x_automation_change,
