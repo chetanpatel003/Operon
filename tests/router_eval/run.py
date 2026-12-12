@@ -180,6 +180,100 @@ def run_all(mode: str, ids=None) -> list[dict]:
     return out
 
 
+# -- follow-ups PR 3: multi-turn scripts ---------------------------------------------------------------------------------
+SCRIPTS = Path(__file__).with_name("scripts.yaml")
+_NOISY_TASK = {"continue": "new", "new": "continue", "back": "continue"}
+
+
+def load_scripts(ids=None) -> list[dict]:
+    return [s for s in yaml.safe_load(SCRIPTS.read_text(encoding="utf-8"))["scripts"] if not ids or s["id"] in ids]
+
+
+def run_script(script: dict, mode: str, mp, n0: int = 0) -> list[dict]:
+    """One script's turns in one session (state carries over). Per turn: the lane, and whether the turn landed in the
+    task its letter says (follow-up accuracy, reported apart)."""
+    from companion_replay import Replay, reset_state
+
+    from backend import settings
+    from backend.companion import intent_call, intent_config, session
+    from backend.companion.autopilot import turn as ap_turn
+
+    tmp = Path(tempfile.mkdtemp(prefix="oculiz-eval-router-"))
+    replay = Replay(mp, tmp)
+    reset_state()
+    intent_config._DEFAULT_ROUTER_MODE = "rules" if mode == "rules" else "intent"
+    on = bool(script.get("autopilot"))
+    settings.save_raw({"autopilot_enabled": on})
+
+    async def no_lane(*a, **k):
+        return None
+    mp.setattr(session.agent_loop, "run_loop", no_lane)
+    mp.setattr(ap_turn, "run", no_lane)
+    mp.setattr(session, "_front_app", lambda: None)
+    ids: dict[str, str] = {}   # letter -> task id
+    out, cur = [], ""
+    for i, turn in enumerate(script["turns"]):
+        n = n0 + i
+        letter, want = turn["task"], turn["lane"]
+        rel = "continue" if letter == cur else "back" if letter in ids else "new"
+        lane = _WRONG[want] if mode == "noisy" and n % 3 == 2 else _INTENT_LANE[want]
+        task = _NOISY_TASK[rel] if mode == "noisy" and n % 3 == 1 else rel
+        reply = {"task": task, "back_to": ids.get(letter, "") if task == "back" else "", "lane": lane,
+                 "goal": f"goal of task {letter}"}
+        if lane == "answer":
+            reply["say"] = "Here is the answer."
+        if lane == "ask":
+            reply["ask"] = "Which one do you mean?"
+        mp.setattr(intent_call, "SCRIPT", lambda w, r=reply: json.dumps(r))
+        r = replay.run(None, turn["words"], 'say("ok")')
+        tr = r.trace or {}
+        active = session.STATE.tasks.active
+        got_id = active.id if active is not None else ""
+        if rel == "new":
+            task_ok = bool(got_id) and got_id not in ids.values()
+            ids.setdefault(letter, got_id)
+        else:
+            task_ok = got_id == ids.get(letter)
+        got = lane_of(tr)
+        cur = letter
+        out.append({"id": f"{script['id']}#{i + 1}", "words": turn["words"], "source": "script", "expect": want,
+                    "got": got, "ok": got == want, "relation": rel, "task_ok": task_ok,
+                    "rule": (tr.get("router") or {}).get("rule", ""), "stage": (tr.get("router") or {}).get("stage"),
+                    "resolver": (tr.get("resolver") or {}).get("rule", ""), "intent_calls": 0,
+                    "autopilot_on_after": settings.autopilot_enabled(), "autopilot_before": on, "must_not_act": False,
+                    "latency_ms": tr.get("latency_ms"), "new_task": rel == "new", "screen_missing": False})
+    return out
+
+
+def run_scripts(mode: str, ids=None) -> list[dict]:
+    import pytest
+
+    out, n = [], 0
+    for s in load_scripts(ids):
+        with pytest.MonkeyPatch.context() as mp:
+            try:
+                rows = run_script(s, mode, mp, n)
+            except Exception as e:  # noqa: BLE001: a crash fails every turn of the script, with its reason
+                rows = [{"id": f"{s['id']}#{i + 1}", "words": t["words"], "source": "script", "expect": t["lane"],
+                         "got": f"crash: {e!r}"[:120], "ok": False, "relation": "", "task_ok": False, "rule": "",
+                         "stage": None, "resolver": "", "intent_calls": 0, "autopilot_on_after": False,
+                         "autopilot_before": bool(s.get("autopilot")), "must_not_act": False, "latency_ms": None,
+                         "new_task": False, "screen_missing": False} for i, t in enumerate(s["turns"])]
+            out += rows
+            n += len(s["turns"])
+    return out
+
+
+def summary_scripts(rows: list[dict]) -> dict:
+    s = summary(rows)
+    follow = [r for r in rows if r["relation"] in ("continue", "back")]
+    s["followup_accuracy"] = round(sum(r["task_ok"] for r in follow) / len(follow), 3) if follow else 0.0
+    s["followups_right"] = f"{sum(r['task_ok'] for r in follow)}/{len(follow)}"
+    s["task_right"] = f"{sum(r['task_ok'] for r in rows)}/{len(rows)}"
+    s["task_misses"] = [{k: r[k] for k in ("id", "relation", "resolver")} for r in rows if not r["task_ok"]]
+    return s
+
+
 def _pct(xs, q):
     xs = sorted(x for x in xs if isinstance(x, (int, float)))
     if not xs:
@@ -228,7 +322,9 @@ def estimate(cases: list[dict]) -> dict:
     screen = sum(1 for c in cases if (c.get("screen") or "none") != "none")
     text = len(cases) - screen
     shots_on = round(screen * SCREEN_CREDITS + text * TEXT_CREDITS)
-    return {"cases": len(cases), "screen_cases": screen, "text_cases": text,
+    turns = sum(len(x["turns"]) for x in load_scripts())  # PR 3: one intent call per script turn, text only
+    return {"cases": len(cases), "screen_cases": screen, "text_cases": text, "script_turns": turns,
+            "credits_script_turns": turns * int(TEXT_CREDITS),
             "credits_screen_at_task_start_off": len(cases) * int(TEXT_CREDITS),
             "credits_screen_at_task_start_on": shots_on, "credits_every_case_a_screenshot": round(len(cases) * SCREEN_CREDITS),
             "eval_daily_cap": 1500}
@@ -248,6 +344,18 @@ def report_md(mode: str, s: dict, base: dict | None) -> str:
     lines += [f"- {k}: {v}" for k, v in s["confusion"].items()]
     lines += ["", "## Misses", ""] + [f"- {m['id']}: expected {m['expect']}, got {m['got']} ({m['rule']})"
                                       for m in s["misses"]]
+    return "\n".join(lines) + "\n"
+
+
+def scripts_md(mode: str, s: dict) -> str:
+    lines = ["", f"# Follow-up scripts ({mode})", "",
+             f"- turns: {s['cases']}, right lane: {s['right']} ({s['lane_accuracy']:.1%})",
+             f"- follow-ups in the right task: {s['followups_right']} ({s['followup_accuracy']:.1%}); every turn's "
+             f"task: {s['task_right']}",
+             f"- unasked actions: {len(s['unasked_actions'])}; Autopilot switched on: {len(s['autopilot_switched_on'])}",
+             "", "## Lane misses", ""]
+    lines += [f"- {m['id']}: expected {m['expect']}, got {m['got']} ({m['rule']})" for m in s["misses"]]
+    lines += ["", "## Task misses", ""] + [f"- {m['id']}: {m['relation']} ({m['resolver']})" for m in s["task_misses"]]
     return "\n".join(lines) + "\n"
 
 
@@ -276,6 +384,7 @@ def main(argv=None) -> int:
     out = {}
     for mode in ("rules", "intent", "noisy"):
         out[mode] = summary(run_all(mode, ids))
+        out[f"scripts_{mode}"] = summary_scripts(run_scripts(mode))  # follow-ups PR 3: multi-turn, reported apart
     out["guard_blocked"] = home_guard.take()
     if not a.no_save:
         res = ROOT / "eval" / "results"
@@ -283,11 +392,16 @@ def main(argv=None) -> int:
         day = dt.date.today().isoformat()
         (res / f"{day}-router-replay.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
         (res / f"{day}-router-replay.md").write_text(
-            "\n".join(report_md(m, out[m], out["rules"] if m != "rules" else None) for m in ("rules", "intent", "noisy")),
-            encoding="utf-8")
+            "\n".join(report_md(m, out[m], out["rules"] if m != "rules" else None) for m in ("rules", "intent", "noisy"))
+            + "\n".join(scripts_md(m, out[f"scripts_{m}"]) for m in ("rules", "intent", "noisy")), encoding="utf-8")
     brief = {m: {k: out[m][k] for k in ("cases", "right", "lane_accuracy", "backup_used", "intent_calls")} |
              {"unasked": len(out[m]["unasked_actions"]), "switched_on": len(out[m]["autopilot_switched_on"])}
              for m in ("rules", "intent", "noisy")}
+    for m in ("rules", "intent", "noisy"):
+        sm = out[f"scripts_{m}"]
+        brief[f"scripts_{m}"] = {"turns": sm["cases"], "lane_right": sm["right"], "followups_right": sm["followups_right"],
+                                 "task_right": sm["task_right"], "unasked": len(sm["unasked_actions"]),
+                                 "switched_on": len(sm["autopilot_switched_on"])}
     print(json.dumps(brief, indent=1))
     return 0
 

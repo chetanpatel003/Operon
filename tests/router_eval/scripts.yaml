@@ -1,0 +1,119 @@
+# Follow-ups PR 3: multi-turn scripts through the real session's router (tests/router_eval/run.py --scripts).
+# Each turn: words, the task it belongs to (a letter: its first turn starts that task, a later turn of the same letter
+# continues it, a letter coming back after another task is "back"), and the expected lane (run.py's vocabulary:
+# answer, guide, files, autopilot, autopilot_off, ask). `autopilot` is the setting for the whole script.
+scripts:
+- id: chetan_play_latest_on
+  why: Chetan's two turns (12 Dec 2026), Autopilot on (playing a video needs a click inside the page)
+  autopilot: true
+  turns:
+  - {words: "play spider man trailer on youtube", task: A, lane: autopilot}
+  - {words: "play the latest", task: A, lane: autopilot}
+- id: chetan_play_latest_off
+  why: Chetan's two turns, Autopilot off
+  autopilot: false
+  turns:
+  - {words: "play spider man trailer on youtube", task: A, lane: autopilot_off}
+  - {words: "play the latest", task: A, lane: autopilot_off}
+- id: open_then_act
+  why: Files opens a page, the next turns act inside it
+  autopilot: true
+  turns:
+  - {words: "open amazon", task: A, lane: files}
+  - {words: "search for usb cables there", task: A, lane: autopilot}
+  - {words: "add the cheapest one to my cart", task: A, lane: autopilot}
+- id: open_then_click
+  why: open, then pick a result
+  autopilot: true
+  turns:
+  - {words: "open the wikipedia page for black holes", task: A, lane: files}
+  - {words: "click the first link in the references", task: A, lane: autopilot}
+- id: files_then_files
+  why: a Files list, then its rows
+  autopilot: true
+  turns:
+  - {words: "list the files on my desktop", task: A, lane: files}
+  - {words: "open the second one", task: A, lane: files}
+  - {words: "and show it in finder", task: A, lane: files}
+- id: files_then_autopilot
+  why: Files finds a file, Autopilot uses a site
+  autopilot: true
+  turns:
+  - {words: "find the invoice PDF from last week", task: A, lane: files}
+  - {words: "now pay that invoice on billdesk.example", task: A, lane: autopilot}
+- id: answer_then_act
+  why: a question, then an action towards the same goal
+  autopilot: true
+  turns:
+  - {words: "which is the cheapest flight to Goa on skyscanner.com", task: A, lane: autopilot}
+  - {words: "book it", task: A, lane: autopilot}
+- id: answer_then_new_act
+  why: an answer, then a different goal
+  autopilot: true
+  turns:
+  - {words: "what's the capital of France", task: A, lane: answer}
+  - {words: "tidy my downloads", task: B, lane: files}
+- id: guide_then_act
+  why: a how-to, then "do it for me"
+  autopilot: true
+  turns:
+  - {words: "how do I turn on dark mode", task: A, lane: guide}
+  - {words: "actually just turn it on for me", task: A, lane: files}
+- id: new_task_same_app
+  why: a genuinely new task in the same app
+  autopilot: true
+  turns:
+  - {words: "tidy my downloads", task: A, lane: files}
+  - {words: "what's the weather tomorrow", task: B, lane: answer}
+- id: back_by_words
+  why: back to a paused task by name (code decides)
+  autopilot: true
+  turns:
+  - {words: "find hotels in Goa on booking.com", task: A, lane: autopilot}
+  - {words: "what's 15% of 840", task: B, lane: answer}
+  - {words: "back to the hotels", task: A, lane: autopilot}
+- id: back_by_goal
+  why: back to a paused task without "back to" (the model decides)
+  autopilot: true
+  turns:
+  - {words: "explain how tides work", task: A, lane: answer}
+  - {words: "tidy my desktop", task: B, lane: files}
+  - {words: "and how does the moon cause them", task: A, lane: answer}
+- id: wrong_split_recovered
+  why: a new task in between, then the user returns to the first
+  autopilot: true
+  turns:
+  - {words: "play lofi music on youtube", task: A, lane: autopilot}
+  - {words: "what's 2 plus 2", task: B, lane: answer}
+  - {words: "no, I meant the lofi video, play the second one", task: A, lane: autopilot}
+- id: hinglish_follow_up
+  why: Hinglish follow-up on the page just opened
+  autopilot: true
+  turns:
+  - {words: "youtube pe arijit ke gaane chalao", task: A, lane: autopilot}
+  - {words: "agla wala chalao", task: A, lane: autopilot}
+- id: narrow_then_correct
+  why: a task narrowed, then corrected
+  autopilot: true
+  turns:
+  - {words: "find flights to Goa on skyscanner.com", task: A, lane: autopilot}
+  - {words: "only morning ones", task: A, lane: autopilot}
+  - {words: "no, make it Friday instead", task: A, lane: autopilot}
+- id: files_narrow
+  why: a Files task widened
+  autopilot: true
+  turns:
+  - {words: "tidy my downloads", task: A, lane: files}
+  - {words: "do the desktop too", task: A, lane: files}
+- id: answer_follow_up
+  why: a question and its follow-up
+  autopilot: true
+  turns:
+  - {words: "who wrote Hamlet", task: A, lane: answer}
+  - {words: "and when was it written", task: A, lane: answer}
+- id: ask_then_answer
+  why: unclear, then clarified
+  autopilot: true
+  turns:
+  - {words: "do the thing", task: A, lane: ask}
+  - {words: "tidy my downloads", task: A, lane: files}
