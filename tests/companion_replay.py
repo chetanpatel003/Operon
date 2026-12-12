@@ -269,6 +269,9 @@ def reset_state() -> None:
     st.pending_look = ""
     st.last_look_at = 0.0
     st.last_front = {}  # Part B: the last turn's front app (hashed)
+    from backend.companion import convlog
+
+    convlog.LOG.clear()  # follow-ups PR 1: the conversation log is per process
     st.last_turn_at = 0.0
     st.prepared = None
     st.last_question = ""

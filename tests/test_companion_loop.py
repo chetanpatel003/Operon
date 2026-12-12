@@ -61,8 +61,11 @@ def test_query_history_is_trimmed_to_its_cap(replay):
     r = replay.run(None, "and one more thing?", 'say("Sure.")')
     ctx = r.trace["context"]
     assert r.trace["task_id"] == rec.id
-    assert ctx["turns"] <= profiles.QUERY.caps.turns and ctx["total"] <= 4096 and ctx["task_older"] > 0
-    assert len(r.calls[0]["messages"]) == 2 * 6 + 1  # 6 verbatim turns, then this one
+    assert ctx["turns"] <= profiles.QUERY.caps.turns and ctx["total"] <= 4096
+    # follow-ups PR 1: turns by token budget, newest first (each one's words cut to 300 characters, what was said to
+    # 200), not a count of 6; the latest earlier turn is always there
+    msgs = r.calls[0]["messages"]
+    assert len(msgs) >= 3 and len(msgs) % 2 == 1 and "question 11" in msgs[-3]["content"]
     assert r.calls[0]["messages"][-1]["content"].endswith("User: and one more thing?")
 
 

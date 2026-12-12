@@ -199,6 +199,7 @@ class TaskRecord:
         # Part B (intent-first routing): what was on screen, from the intent call's screenshot. One entry with
         # source "screen", replaced, never appended; screen_seen is the front app then (title hashed, never kept).
         # Memory only: never in to_dict, the task file, the undo journal, did.py or the trace.
+        self.turn_ids: list[str] = []         # follow-ups PR 1: this task's turns in the conversation log (memory only)
         self._screen: Entry | None = None
         self._screen_text = ""                # the note itself (up to 400 characters; an Entry keeps 300)
         self.screen_seen: dict = {}

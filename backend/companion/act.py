@@ -431,6 +431,19 @@ NOT_IN_LOOK = "I can only look and point here. Ask me to copy or open it and I'l
 
 async def act(turn, host, action: Action, profile: str | None = None, confirmed: bool = False,
               perform=None) -> Result:
+    """Every action, through the gate (_act below), and its done record on the turn (convlog: verb, target, result,
+    source; memory only, written into the conversation log once at the end of the turn). An undo records nothing."""
+    res = await _act(turn, host, action, profile, confirmed, perform)
+    if not action.undoing:
+        from . import convlog
+
+        convlog.record(turn, action.kind, action.args, res.status, label=action.label,
+                       source=action.source or ("user" if action.user_asked else "model"))
+    return res
+
+
+async def _act(turn, host, action: Action, profile: str | None = None, confirmed: bool = False,
+               perform=None) -> Result:
     """Run one action for `profile` (the profile or shortcut acting). Records
     it in the trace with its tier. A tool not in that profile's list is
     refused (F16): traced, and the user told in one line. `confirmed`: the

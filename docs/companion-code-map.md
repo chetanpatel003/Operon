@@ -1035,3 +1035,16 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
   exists; the Look button traces `capture.reason = look_button`. The dispatch runs `profiles.ANSWER`.
 - `loop`: path `answer` / `intent:answer` for `turn.answer_lane`; Answer without a screenshot gets the blind prompt
   and no marks; `_kind` sends Answer as the worker's `look` route.
+
+### Follow-ups and task context, PR 1: the conversation log and done records (December 2026)
+
+- `convlog.py`: the conversation log (memory only, the last 50 turns or 30 minutes): one `Entry` per turn (words and
+  their source, lane, `done` records, what was said, lists shown, front app id and title hash). `act()` records a
+  `Done` (verb, target, result, source) for each action it ran (`convlog.record`; Files steps unwrapped from term_*;
+  never a typed value); `session._write_log` is the one writer, in `handle`'s finally (every lane, Autopilot too).
+  A task keeps its `turn_ids`; `working_state(task)` derives the page open and its search, the app, the file, the last
+  list, the step and the screen note from its own turns.
+- `packet.py`: sections `working` (pinned, never cut) and `done` (newest first, budgeted; trimmed after the screen),
+  both fenced as data; turns chosen newest-first by the token budget (the latest never cut; 300 characters of words,
+  200 of what was said); the Files packet's cap is 500 tokens (was 300). The trace keeps `task_working` and
+  `task_done` sizes only. Nothing routes on any of this yet (PR 2).
