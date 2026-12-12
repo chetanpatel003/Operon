@@ -54,6 +54,7 @@ class Route:
     text: str              # the request to answer (a "yes" becomes the question it answered)
     ask: str = ""          # the one short question to ask instead, when unclear
     ends_guide: bool = False  # the walkthrough under way ends first (a "yes" to a new task, F26)
+    line: str = ""            # UIX-R R10: a line written by code, said instead of any model call (setting_off)
     routed: str = ""          # ask:new_task answered yes: the rule that routed the new request
 
 
@@ -127,8 +128,24 @@ def route(req: Request) -> Route:
             return Route(profile="none", capture=False, rule="ask:new_task", capture_rule=why, text=req.text,
                          ask=rules.new_task_question(req.guide_goal, req.text))
     text = req.text
+    # UIX-R R10 (F263): words about the Autopilot switch, whatever the setting: where the switch is, by code.
+    if rules._free(req) and rules.autopilot_switch_words(text):
+        return Route(profile="none", capture=False, rule="words:autopilot_switch", capture_rule="none", text=text,
+                     line=rules.AUTOPILOT_SWITCH_LINE)
     files = next((n for n, t in rules.FILES if t(req)), None)
-    if req.autopilot and files in (None, "words:files_do"):
+    # R10: Files' open_site rule caught "find flights ... on http://host/page" (a task with a URL) before Autopilot,
+    # on and off (F264); a task on a page given by its address (rules.page_task) now goes past it. "open youtube", "open
+    # http://…" and "open X on youtube" still open by rule.
+    ap_files = (None, "words:files_do") if files != "words:open_site" or not rules.page_task(text) else (files,)
+    if not req.autopilot and files in ap_files:
+        # R10 (F262): what the rule below would route to Autopilot if the setting were on: it is off, said by code
+        off = next((n for n, t in rules.AUTOPILOT_OFF if t(req)), None)
+        if off:
+            from .autopilot import errors as ap_errors
+
+            return Route(profile="none", capture=False, rule=off, capture_rule="none", text=text,
+                         line=ap_errors.line(ap_errors.SETTING_OFF))
+    if req.autopilot and files in ap_files:
         # UIX-A: a task on a website that Files can't do (only while the setting is on); an unclear one asks.
         ap = next((n for n, t in rules.AUTOPILOT if t(req)), None)
         if ap:

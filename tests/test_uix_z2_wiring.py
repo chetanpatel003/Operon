@@ -77,9 +77,11 @@ def test_off_by_default_the_setting_reads_false():
 def test_off_a_web_task_is_never_routed_to_autopilot_and_nothing_is_made(replay, tripwires, text):
     r = replay.run(None, text, 'say("Okay.")')
     assert r.trace["profile"] != "autopilot" and r.trace["path"] != "autopilot"
-    assert "autopilot" not in json.dumps(r.trace["router"]).lower()
+    # UIX-R R10 (F262): the code's off line instead (path autopilot_off, rule words:autopilot_off), no model call
+    assert r.trace["path"] == "autopilot_off" and r.trace["router"]["rule"] == "words:autopilot_off" and r.calls == []
     assert tripwires == [] and not profile_data.path().exists()
-    assert not [s for s in r.trace.get("steps", []) if s.get("cmd") == "autopilot"]
+    assert [s for s in r.trace.get("steps", []) if s.get("cmd") == "autopilot"] == [
+        {"cmd": "autopilot", "args": {}, "result": "setting_off"}]
 
 
 def test_off_the_router_request_carries_the_setting_and_nothing_else(monkeypatch, replay, tripwires):

@@ -1121,3 +1121,6 @@ textarea#transcript:focus { outline: none; }
   font-size: 12px;
   color: var(--danger);
 }
+
+/* UIX-R R10 (F261): each Settings switch (What Oculiz can do, Tasks on screen) on its own row */
+.cmp-pack { display: block; margin: 6px 0; }

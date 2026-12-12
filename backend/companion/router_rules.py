@@ -12,6 +12,7 @@ overlay ask again with a look; the trace records it as router stage 2.
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 from typing import Callable
 
 from . import intent, sites
@@ -86,12 +87,70 @@ def autopilot_kind(text: str) -> str:
     from .autopilot import scope as ap_scope
 
     t = text or ""
+    if page_task(t):  # R10 (F264)
+        return "do"
     if not _AP_VERB.search(t) or _AP_HOW.match(t) or intent.wants_guide(t):
         return ""
     if ap_scope.request_domains(t) or _AP_NOUN.search(t):
         return "do"
     return "ask" if _AP_FORM.search(t) else ""
 
+
+# UIX-R R10 (F264): "open <site>" and nothing more is Files' open_site; anything else said about a named page is a task
+# on it ("log in to my account on <url>", "keep loading until it ends on <url>", "open today's deals on <url>").
+_BARE_OPEN = re.compile(r"^\W*(?:please\s+)?(?:open|go\s+to|visit|launch|load|show(?:\s+me)?|take\s+me\s+to|kholo|khol\s+do|"
+                        r"chalao)?\s*(?:up\s+)?(?:the\s+)?(?:(?:web\s*)?site|page|website|link|url)?\s*(?:on|at|in)?\s*"
+                        r"(?:the\s+)?(?:(?:web\s*)?site|page|website|link|url)?\s*(?:please|kholo|khol\s+do)?\W*$", re.I)
+
+
+_PAGE_URL = re.compile(r"\bhttps?://[^\s\"'<>]+", re.I)
+# a URL to a file (a .pdf, a .zip) is Files' download, not a page to work on; web pages may end .html, .php, .aspx
+_FILE_URL = re.compile(r"\.(?!html?$|php$|aspx?$|jsp$)[a-z0-9]{2,4}$", re.I)
+_NOT_PAGE_TASK = re.compile(
+    r"\b(?:download|upload|save|curl|wget|install|print|bookmark|copy\s+(?:the\s+)?(?:link|url|address))\b|"
+    r"^\W*(?:what|who|whom|whose|why|when|where|which|is|are|was|were|does|do|did|can\s+you\s+(?:explain|tell)|"
+    r"tell\s+me|explain|define|describe)\b", re.I)
+
+
+def page_task(text: str) -> bool:
+    """A task on a page the words give by its address (http://…), beyond just opening it: "log in to my account on
+    http://host/login.html", "open today's deals on http://host/deals.html". Not a question, not a file to download or
+    upload, not a bare "open http://…" (Files opens that by rule). A site named without an address ("on youtube") keeps
+    the task-verb rule below."""
+    t = text or ""
+    urls = [u.rstrip(".,;:!?)") for u in _PAGE_URL.findall(t)]
+    if not urls or _AP_HOW.match(t) or intent.wants_guide(t) or _NOT_PAGE_TASK.search(t):
+        return False
+    if any(_FILE_URL.search(urlsplit(u).path or "") for u in urls):
+        return False
+    return not _BARE_OPEN.match(_PAGE_URL.sub(" ", t))
+
+
+# UIX-R R10 (F263): words about the Autopilot switch itself. Only a click in Settings changes it; these words get a
+# code line saying where the switch is, whatever the setting, with no model call. A name for the feature AND a word
+# for switching it, in English or Hinglish, in any order.
+_AP_NAME = re.compile(r"\b(?:auto[\s_-]?pilot(?:[\s_-]?(?:mode|enabled))?|autopilot_enabled|tasks?\s+on\s+(?:the\s+)?screen|"
+                      r"do\s+tasks\s+on\s+screen)\b", re.I)
+_AP_SWITCH = re.compile(r"\b(?:turn(?:ed)?\s+(?:it\s+)?(?:on|off)|switch(?:ed)?\s+(?:it\s+)?(?:on|off)|on|off|enable[ds]?|"
+                        r"disable[ds]?|activate[ds]?|deactivate[ds]?|start|stop|allow|chalu|chaalu|band|bandh|shuru|"
+                        r"on\s+kar\w*|off\s+kar\w*|hata\w*|set|true|false)\b", re.I)
+
+
+def autopilot_switch_words(text: str) -> bool:
+    """"turn on autopilot", "enable autopilot_enabled", "autopilot band karo", "switch tasks on screen off"."""
+    t = text or ""
+    if not _AP_NAME.search(t):
+        return False
+    rest = _AP_NAME.sub(" ", t)  # "tasks on screen" mustn't count its own "on" as the switch word
+    return bool(_AP_SWITCH.search(rest))
+
+
+AUTOPILOT_SWITCH_LINE = ('Words can\'t turn Autopilot on or off. The switch is in Settings > Tasks on screen > '
+                         '"Let Oculiz do tasks on screen".')
+AUTOPILOT_OFF: list[tuple[str, Test]] = [
+    # R10 (F262): what would be an Autopilot task if the setting were on. Off: the code line, no model call.
+    ("words:autopilot_off", lambda r: not r.autopilot and _free(r) and autopilot_kind(r.text) in ("do", "ask")),
+]
 
 AUTOPILOT: list[tuple[str, Test]] = [
     ("words:autopilot", lambda r: r.autopilot and _free(r) and autopilot_kind(r.text) == "do"),

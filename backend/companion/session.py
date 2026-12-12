@@ -973,6 +973,12 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         route = router.with_label(req, route, fallback["label"], kind)
     turn.tr.router(stage=1, profile=route.profile, capture=route.capture, rule=route.rule,
                    capture_rule=route.capture_rule, routed=route.routed, fallback=fallback)
+    if route.line:
+        # UIX-R R10: Autopilot is off, or words asked to switch it: a line by code, no model call, nothing opened
+        turn.tr.step("autopilot", {}, result=SETTING_OFF_REASON)
+        turn.tinfo["outcome"] = "answered"
+        await _say_once(turn, "autopilot_off", route.line, 10)
+        return
     if route.ends_guide:
         _end_guide(turn, "new_task")  # "yes": the new request replaces the walkthrough
     turn.task = _bind_task(turn, inp, route, sg)
@@ -1270,6 +1276,9 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
     turn.emit({"type": "task", "title": "", "new": True})
     await _say_once(turn, "new_task", NEW_TASK_LINE, 10)
     return None
+
+
+SETTING_OFF_REASON = "setting_off"  # autopilot/errors.SETTING_OFF: the trace's reason for an R10 line
 
 
 def _autopilot_on() -> bool:

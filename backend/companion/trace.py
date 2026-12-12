@@ -38,6 +38,7 @@ MAX_BYTES = 10 * 1024 * 1024  # then the file moves to .1 and a new one starts
 # path (today's branch in session.run_turn) -> profile (the design's name for it).
 PROFILE_OF = {
     "autopilot": "autopilot",   # UIX-Z Z2: a routed Autopilot task (only while autopilot_enabled is on)
+    "autopilot_off": "none",    # UIX-R R10: Autopilot is off, or words asked to switch it: a line by code
     "query": "query",
     "look": "look",
     "guide": "guide",
