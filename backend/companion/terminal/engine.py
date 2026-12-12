@@ -428,6 +428,10 @@ def _user(turn, st: TurnState, blocks: list[str]) -> str:
     approved = [fmt_home(str(folders_mod.normalise(f)), st.rc.home) for f in folders_mod.saved()][:12]
     pk = getattr(st, "packet", None)
     note = getattr(turn, "files_note", "") or ""  # Part A (F262): a code-written note (Autopilot is off), never the model's
+    ires = getattr(turn, "intent", None)
+    if ires is not None and getattr(ires, "goal", "") and getattr(ires, "outcome", "") == "label":
+        # Part C: the intent call's reading of the goal; the user's words above decide (scope comes only from them)
+        note = "\n".join(x for x in (note, f"GOAL (the router's reading; the REQUEST decides): {ires.goal}") if x)
     parts = [f"REQUEST (the user's words): {turn.user_text}", *([note] if note else []), f"CURRENT FOLDER: {fmt_home(st.rc.cwd, st.rc.home)}",
              "APPROVED FOLDERS (Oculiz may change things only here; look here first): " +
              (", ".join(approved) if approved else "none yet (a change asks the user for its folder)"),

@@ -199,6 +199,7 @@ LOCAL_ONLY = ("ollama",)
 # (F227: Gemini, then paid zero-retention OpenRouter, never a free model or Workers AI). Not in TURN_KINDS
 # (that tuple is the profiles' turns, pinned by tests/test_worker_routing.py); stream() accepts it by name.
 AUTOPILOT_DECIDE = "autopilot_decide"
+INTENT = "intent"  # Part C: the intent call (intent_call.py); worker: Gemini -> paid zero-retention OpenRouter -> busy
 TURN_KINDS = ("guide", "look", "query", "files")
 OLLAMA_QUERY_NUM_CTX = 8192
 SCREEN_NEEDS_A_REAL_AI = ("Screen questions need Oculiz AI or your own AI key. Ollama on this computer answers "
@@ -437,7 +438,7 @@ async def stream(tool: str, model: str, system: str, messages: list[dict], image
             yield chunk
         return
     client = get_client(tool)
-    if (kind in TURN_KINDS or kind == AUTOPILOT_DECIDE) and hasattr(client, "kind"):
+    if (kind in TURN_KINDS or kind in (AUTOPILOT_DECIDE, INTENT)) and hasattr(client, "kind"):
         client.kind = kind
     # Never hang: give up if the model goes quiet (first words within
     # FIRST_TOKEN_TIMEOUT_S, or SCREEN_FIRST_TOKEN_TIMEOUT_S with a

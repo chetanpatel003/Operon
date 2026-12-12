@@ -74,7 +74,12 @@ class Turn:
     files_selection: list = field(default_factory=list)  # phase 8: Finder/Explorer's selection ("open this file")
     files_open_doc: str = ""  # the document in the Excel or Word window the user is looking at
     front: Any = None  # Part B: the front app read this turn (platform/front.py; memory only, never traced)
-    code_lines: int = 0  # lines said by code this turn (_say), numbered apart from the model's
+    code_lines: int = 0
+    intent: Any = None       # Part C: the intent call's Result (intent_call.py), when it ran
+    intent_shot: Any = None  # Part C: the screenshot taken for the intent call, reused by the lane
+    front_read: bool = False       # Part C: the front app was read for the intent call (Part B reuses it)
+    intent_capture: str = "none"   # Part C: why the intent call got a screenshot (or none)
+    resolver_unsure: bool = False  # Part C: the resolver couldn't tell; the intent call's new_task hint decides  # lines said by code this turn (_say), numbered apart from the model's
     files_note: str = ""  # Part A (F262): a code-written note for the Files model (Autopilot is off), never user text
     files_rules: Any = None          # phase 8: the rules fast path's answer (terminal/rules.Rules; no model call)
     files_automation: str = ""       # F97: the automation the last request was about
@@ -233,7 +238,9 @@ async def observe(profile: Profile, turn: Turn, host) -> Observation | None:
             raw_task = (asyncio.create_task(asyncio.to_thread(host.raw_controls, prep, _controls_query(turn, st),
                                                               turn.snap_rec))
                         if not turn.present else None)
-            shot = await asyncio.to_thread(host.capture, prep.monitor)
+            # Part C: the intent call's screenshot, when it took one, is this turn's (never two captures)
+            shot = turn.intent_shot if turn.intent_shot is not None else await asyncio.to_thread(host.capture,
+                                                                                                 prep.monitor)
             turn.mark_time("captured")
             if shot is not None:
                 st.last_look_at = time.time()

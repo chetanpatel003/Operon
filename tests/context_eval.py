@@ -158,6 +158,8 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     os.environ["OCULIZ_FAKE_BRAIN"] = "1"
     import home_guard
+    from backend.companion import intent_config as _intent_config  # noqa: E402
+    _intent_config._DEFAULT_ROUTER_MODE = "rules"  # Part C: this eval measures the rules router (no intent calls)
 
     home_guard.install()  # F103 too: no host but this computer
     results = run_all([x for x in a.ids.split(",") if x] or None)

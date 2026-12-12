@@ -833,6 +833,8 @@ def main(argv=None) -> int:
         keychain_vault.install()
     # F103: no network but this computer (and, live, the Oculiz AI server only); the model hubs offline.
     import home_guard
+    from backend.companion import intent_config as _intent_config  # noqa: E402
+    _intent_config._DEFAULT_ROUTER_MODE = "rules"  # Part C: this eval measures the rules router (no intent calls)
     from urllib.parse import urlparse
 
     from backend import oculiz_account

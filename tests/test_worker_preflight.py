@@ -99,3 +99,20 @@ def test_no_credits_left_never_reaches_a_model(tmp_path, plan, used):
 def test_ai_status_is_one_round_trip(tmp_path):
     r = run(tmp_path, token="good-token", status=True)
     assert r["status"] == 200 and r["reads_before_model"] == 1
+
+
+# -- Part C: the intent call goes through the same one-round-trip preflight --------------------------------------
+@pytest.mark.parametrize("plan", ["pro", "free"])
+def test_an_intent_call_checks_everything_in_one_round_trip_then_calls_gemini(tmp_path, plan):
+    r = run(tmp_path, token="good-token", plan=plan, kind="intent")
+    assert r["status"] == 200 and r["models"] == ["model:gemini"] and r["reads_before_model"] == 1
+
+
+def test_an_intent_call_with_no_credits_left_never_reaches_a_model(tmp_path):
+    r = run(tmp_path, token="good-token", plan="free", usedDay=20, kind="intent")
+    assert r["status"] == 429 and r["models"] == []
+
+
+def test_an_intent_call_signed_out_never_reaches_a_model(tmp_path):
+    r = run(tmp_path, token=None, kind="intent")
+    assert r["status"] == 401 and r["models"] == []

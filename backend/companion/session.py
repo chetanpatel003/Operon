@@ -966,14 +966,20 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         if turn.files_open_doc and route.profile != "files":
             route = router.Route(profile="files", capture=False, rule="words:open_document",
                                  capture_rule="none:files", text=route.text)
+    from . import intent_config
+
+    if intent_config.intent_on() and _intent_eligible(turn, req, route, sg, pending, pending_task, pending_guide):
+        route = await _intent_route(turn, req, route)
     fallback = None
-    kind = router.wants_fallback(req, route)
+    kind = router.wants_fallback(req, route) if turn.intent is None or turn.intent.outcome != "label" else ""
     if kind:
         # F31: no rule could place it: one light-model label (2 s at most; never a cooldown).
         fallback = await router_fallback.classify(route.text, req.guide_goal if kind == "walkthrough" else "")
         route = router.with_label(req, route, fallback["label"], kind)
     turn.tr.router(stage=1, profile=route.profile, capture=route.capture, rule=route.rule,
                    capture_rule=route.capture_rule, routed=route.routed, fallback=fallback)
+    if turn.intent is not None:
+        _trace_intent(turn)
     if route.line:
         # Part A (F262): Autopilot is off: the code's line first. autopilot_off_mode "line": that's all (no model
         # call, nothing opened); "files": Files then does what opening can do, told so by code.
@@ -987,6 +993,8 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         _end_guide(turn, "new_task")  # "yes": the new request replaces the walkthrough
     turn.task = _bind_task(turn, inp, route, sg)
     await _trace_front(turn)  # Part B: trace only
+    if turn.task is not None and turn.intent is not None and turn.intent.screen_note and turn.intent_shot is not None:
+        turn.task.set_screen_note(turn.intent.screen_note, turn.front)  # Part C: replaced, from the screenshot seen
     if turn.task is not None and turn.own_words and turn.heard:
         turn.task.add_user_words(turn.heard)  # F117: a link's data is the user's only when it is in these words
     if turn.task is not None:
@@ -1008,6 +1016,14 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
             turn.task.app = apps.name(name) or name
     turn.user_text, turn.sg = route.text, sg
     turn.see, turn.skill_step = route.capture, skill_step
+    if route.rule in ("intent:answer", "intent:ask") and turn.intent is not None:
+        # Part C: the intent call answered a plain question (or asks one short question) itself: no second call
+        msg = turn.intent.say if route.rule == "intent:answer" else turn.intent.ask
+        turn.tinfo["outcome"] = "answered"
+        await agent_loop._say(turn, HOST, msg, 30)
+        if turn.task is not None:
+            turn.task.add_turn(turn.user_text or "", msg, "answer")
+        return
     if route.ask:
         # Still unclear: one short question. A "yes" next turn looks (yes_to_look),
         # or, for "Stop that and ... instead?", starts the new request (F26).
@@ -1179,11 +1195,14 @@ async def _trace_front(turn: "agent_loop.Turn") -> None:
     (or, with no note, since the last turn)? The trace keeps {"changed": bool} only: no app names, no titles."""
     from .platform import front as front_mod
 
-    try:
-        f = await asyncio.wait_for(asyncio.to_thread(_front_app), FRONT_TIMEOUT_S)
-    except Exception:
-        f = None
-    turn.front = f
+    if getattr(turn, "front_read", False):
+        f = turn.front  # Part C: read already, for the intent call
+    else:
+        try:
+            f = await asyncio.wait_for(asyncio.to_thread(_front_app), FRONT_TIMEOUT_S)
+        except Exception:
+            f = None
+        turn.front = f
     if f is None:
         return
     task = turn.task
@@ -1195,6 +1214,147 @@ async def _trace_front(turn: "agent_loop.Turn") -> None:
                                   or last.get("window_title_hash") != front_mod.title_hash(f.get("window_title", "")))
     STATE.last_front = {"app_id": f.get("app_id", ""), "window_title_hash": front_mod.title_hash(f.get("window_title", ""))}
     turn.tr.rec["front"] = {"changed": bool(changed)}
+
+
+# -- Part C: the intent call --------------------------------------------------------------------------------------------
+# Rules that stay code in intent mode: walkthrough answers and plans (F26, F107), pending answers.
+_CODE_RULES = ("words:start_plan", "ask:new_task", "ask:new_task:no")
+
+
+def _intent_eligible(turn, req, route, sg, pending, pending_task, pending_guide) -> bool:
+    """Free words (no walkthrough, skill, Present, Look button or click) with nothing pending: the intent call routes
+    them. Code shortcuts already ran (_shortcuts) and never get here."""
+    return bool(router.rules._free(req) and not turn.present and sg is None and not pending and not pending_task
+                and not pending_guide and not turn.start_plan and route.rule not in _CODE_RULES)
+
+
+def _screen_reason(turn) -> str:
+    """Part C: should the intent call get a screenshot? screen_at_task_start off (the default): never (the call gets
+    the words, the front app's name and title, and the task's note). On: by screen_policy."""
+    from . import intent_config
+    from .platform import front as front_mod
+
+    if not intent_config.get("screen_at_task_start"):
+        return "none"
+    policy = intent_config.get("screen_policy")
+    new = turn.resolved is None or turn.resolved.action == "new"
+    if policy == "never":
+        return "none"
+    if policy == "every":
+        return "new_task" if new else "look_again"
+    if new:
+        return "new_task"
+    if policy == "start":
+        return "none"
+    task = _resolved_task(turn)
+    if task is not None and front_mod.stale(task, turn.front):
+        return "app_changed"
+    if turn.resolver_unsure and intent_config.get("resolver_unsure") == "capture":
+        return "resolver_unsure"
+    return "none"
+
+
+def _small(shot) -> tuple[str, list]:
+    """intent_image "small": the longest side 768 px (pending decision 2). The full image when it can't be shrunk."""
+    from . import intent_config
+
+    try:
+        import base64
+        import io
+
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(base64.b64decode(shot.b64)))
+        img.thumbnail((intent_config.SMALL_EDGE, intent_config.SMALL_EDGE))
+        out = io.BytesIO()
+        img.convert("RGB").save(out, "JPEG", quality=80)
+        return base64.b64encode(out.getvalue()).decode("ascii"), [img.width, img.height]
+    except Exception:
+        return shot.b64, [shot.w, shot.h]
+
+
+async def _intent_route(turn, req, rules_route):
+    """Part C: one intent call picks the lane; code checks it. Any failure: the backup rules' route, unchanged."""
+    from . import intent_call, intent_config
+    from . import packet as packet_mod
+    from . import resolve as resolve_mod
+    from . import terminal as terminal_mod
+
+    try:
+        turn.front = await asyncio.wait_for(asyncio.to_thread(_front_app), FRONT_TIMEOUT_S)
+    except Exception:
+        turn.front = None
+    turn.front_read = True
+    reason = _screen_reason(turn)
+    turn.intent_capture = reason
+    b64, px, kind = None, [], "none"
+    if reason != "none" and turn.prep is not None:
+        try:
+            shot = await asyncio.to_thread(HOST.capture, turn.prep.monitor)
+        except Exception:
+            shot = None  # no permission or a failed capture: no image, and the answer says it can't see
+        if shot is not None:
+            turn.intent_shot = shot
+            STATE.last_look_at = time.time()
+            if intent_config.get("intent_image") == "small":
+                b64, px, kind = *_small(shot), "small"
+            else:
+                b64, px, kind = shot.b64, [shot.w, shot.h], "full"
+    task = _resolved_task(turn)
+    try:
+        packet_text = packet_mod.build(task, STATE.tasks, "query", home=terminal_mod.home(), memory="").render_files()
+    except Exception:
+        packet_text = ""
+    res = await intent_call.call(rules_route.text or req.text, front=turn.front,
+                                 note=getattr(task, "screen_note", "") if task is not None else "",
+                                 packet_text=packet_text, autopilot_on=bool(req.autopilot), image_b64=b64,
+                                 image_px=px, image=kind)
+    res = intent_call.checked(res, req.text)
+    turn.intent = res
+    if res.outcome != "label":
+        return rules_route  # the backup rules (Part A)
+    if turn.resolver_unsure and res.new_task is True:
+        turn.resolved = resolve_mod.Decision("new", "intent:new_task_hint", ms=turn.resolved.ms if turn.resolved else 0)
+        turn.tr.rec["resolver"] = turn.resolved.trace()
+    text = rules_route.text or req.text
+    lane = res.lane
+    turn.tr.set_path(f"intent:{lane}")
+    if lane == "answer":
+        if res.look_again and turn.intent_shot is None:
+            turn.tr.step("look_again", {}, "capture")
+            return router.Route(profile="look", capture=True, rule="intent:look_again", capture_rule="look_again",
+                                text=text)
+        if intent_config.get("intent_answers") and res.say:
+            return router.Route(profile="look", capture=False, rule="intent:answer", capture_rule="none", text=text)
+        return router.Route(profile="look" if turn.intent_shot is not None else "query",
+                            capture=turn.intent_shot is not None, rule="intent:answer_call",
+                            capture_rule="intent" if turn.intent_shot is not None else "none", text=text)
+    if lane == "ask":
+        return router.Route(profile="none", capture=False, rule="intent:ask", capture_rule="none", text=text)
+    if lane == "guide":
+        return router.Route(profile="guide", capture=True, rule="intent:guide", capture_rule="intent", text=text)
+    if lane == "files":
+        return router.Route(profile="files", capture=False, rule="intent:files", capture_rule="none:files", text=text)
+    # autopilot: only with the setting on; off, the F262 path (the label never turns it on)
+    if req.autopilot:
+        return router.Route(profile="autopilot", capture=False, rule="intent:autopilot", capture_rule="none:autopilot",
+                            text=text)
+    from .autopilot import errors as ap_errors
+
+    turn.tr.set_path("intent:autopilot_off")  # Autopilot didn't run: the off line, then Files (or the line only)
+    turn.tr.rec["profile"] = "none" if req.autopilot_off == "line" else "files"
+    return router.Route(profile="none" if req.autopilot_off == "line" else "files", capture=False,
+                        rule="intent:autopilot_off", capture_rule="none" if req.autopilot_off == "line" else "none:files",
+                        text=text, line=ap_errors.line(ap_errors.SETTING_OFF))
+
+
+def _trace_intent(turn) -> None:
+    """Part C's trace: the label and numbers, the capture reason, the guard, the router's stage. No words."""
+    res = turn.intent
+    turn.tr.rec["intent"] = res.trace()
+    turn.tr.rec["capture"] = {"reason": getattr(turn, "intent_capture", "none") or "none"}
+    turn.tr.rec["guard"] = {"verdict": res.guard, "row": "words_ask_action"}
+    turn.tr.rec["router"]["stage"] = "intent" if res.outcome == "label" else "backup"
 
 
 def _front_selection() -> list[str]:
@@ -1294,7 +1454,19 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
         d = resolve.Decision("new", "skill")
     else:
         click = bool(inp.continue_guide or inp.clicked or inp.do_it)
-        d = await resolve.resolve(text, STATE.tasks, click=click, guide=STATE.guide is not None)
+        from . import intent_config
+
+        if intent_config.intent_on() and intent_config.get("resolver_unsure") == "capture":
+            # Part C: no label call; when the word rules can't tell, the intent call's new_task hint decides
+            # (null: the task continues). The hint never acts, it only picks new or continue.
+            d = resolve.decide(text, STATE.tasks, click=click, guide=STATE.guide is not None)
+            if d.action == "unclear":
+                active = STATE.tasks.active
+                turn.resolver_unsure = True
+                d = resolve.Decision("continue" if active is not None else "new", "intent:unsure",
+                                     active.id if active is not None else "", ms=d.ms)
+        else:
+            d = await resolve.resolve(text, STATE.tasks, click=click, guide=STATE.guide is not None)
     turn.resolved = d
     turn.tr.rec["resolver"] = d.trace()
     if d.rule == "words:clarify":

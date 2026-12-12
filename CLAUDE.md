@@ -36,7 +36,8 @@ instead of the merge ([docs/files-terminal-manual-checks.md](docs/files-terminal
   the same then Workers AI vision; query Workers AI Llama 3.3 70B → Gemini;
   files Gemini Flash-Lite → OpenRouter paid with zero data retention → busy
   (never Workers AI);
-  job Gemini → OpenRouter (tools); search (a job's web_search, F57)
+  job Gemini → OpenRouter (tools); intent (Part C) Gemini → OpenRouter paid with zero data retention → busy,
+  with or without a screenshot, never Workers AI or a free model; search (a job's web_search, F57)
   OpenRouter's web plugin, paid, zero data retention, `GLOBAL_DAILY_SEARCH_ASKS`
   a day (0 for now: off), marked `x-oculiz-search: web` (only that route searches). OpenRouter
   free models never see a screen (`tests/test_worker_routing.py`).
@@ -152,6 +153,16 @@ Rules from the design: profiles never call OS code (only the platform layer
 does); synthetic input stays in the Rust shell; controls are found again by
 fingerprint, never by saved pixel positions.
 
+### Intent-first routing (Parts A to F, December 2026)
+
+**`router_mode` defaults to `intent`** (Chetan, 12 December 2026). A new turn's free words get one intent call
+(`intent_call.py`, Oculiz AI kind `intent`) that picks the lane (answer, guide, files, autopilot, ask) and answers a
+plain question itself; code shortcuts and walkthrough logic come first, the guard and the Autopilot setting are
+checked in code after, and junk, a timeout or busy falls back to the backup rules below. Settings in
+`intent_config.py` (settings.json only): router_mode, screen_at_task_start (false), screen_policy, intent_image,
+intent_answers, resolver_unsure, autopilot_off_mode. The suite and every eval runner pin `rules`; intent tests are
+`@pytest.mark.intent_mode`. Detail: [docs/intent-router.md](docs/intent-router.md).
+
 ### Backup rules (Part A of intent-first routing)
 
 The rules router is made safe on its own (`router_mode` stays `rules`): "turn on autopilot" and its Hinglish forms
@@ -233,6 +244,9 @@ that wasn't confirmed: the turn stopped and asked). Cancelled turns still write 
   Gemini key through Gemini's OpenAI-compatible endpoint
   (`backend/clients/thinking.py`). `tests/guide_eval.py --screen-thinking`
   sets it for a live run.
+- **Intent (Part C).** `intent` {label, outcome (label, timeout, junk, busy, no_model), ms, image (full,
+  small, none), image_px, note_len, new_task_hint}, `capture` {reason}, `guard` {verdict, row} and
+  `router.stage` (intent or backup); an intent-mode turn's `path` is `intent:<lane>`. No words, goal or note.
 - **Front app (Part B of intent-first routing).** `front` is `{"changed": bool}` only: whether the front
   app or its window title changed since the task's screen note (or, with no note, since the last turn). No
   app names or titles. `context.task_screen` is the screen note's size in tokens; the note's words never

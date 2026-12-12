@@ -1015,3 +1015,13 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
   `context.Sections` traces `task_screen`.
 - `session._trace_front`: reads the front app (0.3 s at most) after the task is bound and traces `front.changed`.
   Nothing routes on it until Part C.
+
+
+### Part C of intent-first routing: the intent call (December 2026)
+
+- `intent_config.py`: the settings (router_mode default intent; the suite pins rules in tests/conftest.py).
+- `intent_call.py`: `user_message`, `call` (Oculiz AI, `brain.INTENT`; scripted under the fake brain or `SCRIPT`),
+  `parse` (strict), `checked` (the guard), `Result.trace` (redacted).
+- `session._intent_route`: front app, screenshot decision (`_screen_reason`), the call, the lane's route; `_trace_intent`.
+  `_resolve` with resolver_unsure = capture marks unsure turns (`intent:unsure`) for the call's new_task hint.
+- `loop.observe` reuses `turn.intent_shot`; `terminal/engine` puts the goal under the user's REQUEST.
