@@ -209,16 +209,22 @@ _ACTION_WORDS = re.compile(
     r"remove|zip|unzip|tidy|clean|sort|organi[sz]e|install|uninstall|download|upload|save|send|email|share|print|"
     r"book|buy|order|reserve|fill|submit|apply|subscribe|turn\s+(?:on|off|up|down)|switch|set|change|make|create|"
     r"write|add|convert|merge|compress|empty|mute|unmute|log\s+in|sign\s+in|get\s+me|give\s+me|show\s+me|"
+    r"list|read|summari[sz]e|wait|keep|accept|reject|press|click|tap|tick|untick|type|enter|pay|refresh|reload|load|"
+    r"scroll|select|choose|pick|fill|batao|padh\w*|likho|likh\s+do|daal\s+do|daalo|bhar\s+do|bharo|sunao|"
     r"kar\s+do|kardo|karo|chala\s+do|chalao|khol\s+do|kholo|dikha\s+do|dikhao|bhej\s+do|bhejo|dhoond\w*|dhund\w*|"
-    r"band\s+karo|chalu\s+karo|hata\s+do|mita\s+do|laga\s+do|bana\s+do|chahiye)\b", re.I)
+    r"band\s+karo|chalu\s+karo|hata\s+do|mita\s+do|laga\s+do|bana\s+do|chahiye|kharid\w*|book\s+kar\w*)\b", re.I)
 
 
 def asks_action(words: str) -> bool:
     """A generous check that the user's own words ask Oculiz to act (English and Hinglish)."""
     from . import router_rules as rules
 
+    from . import intent
+    from .terminal import words as files_words
+
     t = words or ""
-    return bool(_ACTION_WORDS.search(t) or rules.order(t) or rules.page_task(t))
+    return bool(_ACTION_WORDS.search(t) or rules.order(t) or rules.page_task(t) or intent.files_request(t)
+                or files_words.kind(t) in ("do", "site", "follow_up", "this_file"))
 
 
 def checked(res: Result, words: str) -> Result:
