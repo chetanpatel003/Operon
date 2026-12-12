@@ -1048,3 +1048,14 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
   both fenced as data; turns chosen newest-first by the token budget (the latest never cut; 300 characters of words,
   200 of what was said); the Files packet's cap is 500 tokens (was 300). The trace keeps `task_working` and
   `task_done` sizes only. Nothing routes on any of this yet (PR 2).
+
+
+### Follow-ups and task context, PR 2: the intent call decides follow-ups (December 2026)
+
+- `resolve.OBVIOUS`: the decisions code keeps in intent mode. `session._resolve` sends every other turn to the intent
+  call (`turn.followup_open`, provisional `intent:pending` continue) and keeps the word rules' answer
+  (`turn.backup_decision`) for a failed call.
+- `intent_call.SYSTEM` (three steps: which task, which lane by what finishing needs, the goal now), `parse` (`task`,
+  `back_to`), `context_block` (the DATA block, cap and trim order), `user_message(words, context=…)`.
+- `session._apply_followup` (continue, new, back to a real paused task), `_handover_lines`, `STATE.running_autopilot`
+  ("I stopped …"); `TaskRecord.goal_now` and `handover` (memory only); `packet.earlier` (the handover, fenced).

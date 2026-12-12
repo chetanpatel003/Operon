@@ -83,7 +83,11 @@ class Turn:
     front_read: bool = False       # Part C: the front app was read for the intent call (Part B reuses it)
     intent_capture: str = "none"   # Part C: why the intent call got a screenshot (or none)
     resolver_unsure: bool = False
-    answer_lane: bool = False  # Part D: this turn runs intent mode's Answer lane (profiles.ANSWER)  # Part C: the resolver couldn't tell; the intent call's new_task hint decides  # lines said by code this turn (_say), numbered apart from the model's
+    answer_lane: bool = False
+    followup_open: bool = False    # follow-ups PR 2: the intent call decides this turn's task (continue/new/back)
+    backup_decision: Any = None    # the word rules' decision, used only if the intent call fails
+    interrupted: Any = None        # (task id, title) of an Autopilot run this turn interrupted
+    handover_from: Any = None      # follow-ups PR 2: the task a new task set aside (for its handover line)  # Part D: this turn runs intent mode's Answer lane (profiles.ANSWER)  # Part C: the resolver couldn't tell; the intent call's new_task hint decides  # lines said by code this turn (_say), numbered apart from the model's
     files_note: str = ""  # Part A (F262): a code-written note for the Files model (Autopilot is off), never user text
     files_rules: Any = None          # phase 8: the rules fast path's answer (terminal/rules.Rules; no model call)
     files_automation: str = ""       # F97: the automation the last request was about
@@ -910,6 +914,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     task_ctx.others, task_ctx.memory = pk.others_text(), pk.memory_text()
     task_ctx.screen = pk.screen_text()  # Part B: the task's screen note (empty until the intent call writes one)
     task_ctx.working, task_ctx.done = pk.working_text(), pk.done_text()  # follow-ups PR 1 (memory only)
+    task_ctx.earlier = pk.earlier_text()  # PR 2: a new task's handover
     if turn.task is not None:
         past = [m for x in pk.turns for m in ({"role": "user", "content": x["user"]},
                                                {"role": "assistant", "content": x["assistant"]})]

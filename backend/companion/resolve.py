@@ -32,6 +32,9 @@ import re
 import time
 from dataclasses import dataclass
 
+# Follow-ups PR 2 (intent mode): the decisions code takes itself; every other turn's task is the intent call's to decide
+OBVIOUS = frozenset({"present", "click", "click:no_active", "words:new_task", "guide_active", "answer",
+                     "words:names_earlier", "words:back_to", "no_active", "skill"})
 IDLE_S = 15 * 60  # tasks.IDLE_EXPIRE_S: an older task is no longer "the active one" for "it"
 
 REFERENCE = re.compile(

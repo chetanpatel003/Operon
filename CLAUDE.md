@@ -161,7 +161,10 @@ plain question itself; code shortcuts and walkthrough logic come first, the guar
 checked in code after, and junk, a timeout or busy falls back to the backup rules below. Settings in
 `intent_config.py` (settings.json only): router_mode, screen_at_task_start (false), screen_policy, intent_image,
 intent_answers, resolver_unsure, autopilot_off_mode. The suite and every eval runner pin `rules`; intent tests are
-`@pytest.mark.intent_mode`. In intent mode Query is never chosen: Look and Query become the Answer lane
+`@pytest.mark.intent_mode`. Follow-ups (PRs 1-2): the intent call's `task` field (continue, new, back) decides
+which task a turn belongs to on every turn but the obvious ones (`resolve.OBVIOUS`), from a DATA block built from the
+in-memory conversation log (`convlog.py`: every turn's words, lane, what act() ran, what was said; never on disk); the
+word rules decide only when the call fails. In intent mode Query is never chosen: Look and Query become the Answer lane
 (`profiles.ANSWER`, Look with an optional image; Part D). Router eval (Part E): `tests/router_eval/run.py`
 (498 cases; replay in the suite via `tests/test_router_eval.py`; `--estimate`; live by hand only, ask first; screens
 to record: `tests/router_eval/screens.md`). Detail: [docs/intent-router.md](docs/intent-router.md).
@@ -248,7 +251,9 @@ that wasn't confirmed: the turn stopped and asked). Cancelled turns still write 
   (`backend/clients/thinking.py`). `tests/guide_eval.py --screen-thinking`
   sets it for a live run.
 - **Intent (Part C).** `intent` {label, outcome (label, timeout, junk, busy, no_model), ms, image (full,
-  small, none), image_px, note_len, new_task_hint}, `capture` {reason}, `guard` {verdict, row} and
+  small, none), image_px, note_len, task (continue, new, back; follow-ups PR 2)}, `intent_context` (the DATA
+  block's section sizes in tokens), `resolver` (with `stage` intent or backup when the call decided or failed),
+  `context.task_working` / `task_done` / `task_earlier` (sizes), `capture` {reason}, `guard` {verdict, row} and
   `router.stage` (intent or backup); an intent-mode turn's `path` is `intent:<lane>`. No words, goal or note.
 - **Front app (Part B of intent-first routing).** `front` is `{"changed": bool}` only: whether the front
   app or its window title changed since the task's screen note (or, with no note, since the last turn). No

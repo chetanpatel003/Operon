@@ -73,7 +73,8 @@ def test_parse_caps_strings_and_ignores_unknown_keys():
                                                     "ask": "a" * 300, "screen_note": "n" * 500, "approve": True,
                                                     "autopilot_enabled": True, "new_task": "yes"}) + "\n```")
     assert (len(d["say"]), len(d["goal"]), len(d["ask"]), len(d["screen_note"])) == (600, 200, 200, 400)
-    assert "approve" not in d and "autopilot_enabled" not in d and d["new_task"] is None
+    # follow-ups PR 2: no valid "task" (an old reply's junk new_task) reads as continue
+    assert "approve" not in d and "autopilot_enabled" not in d and d["task"] == "continue"
 
 
 def test_the_system_prompt_is_short_and_uses_made_up_names_only():
@@ -109,7 +110,7 @@ def test_a_plain_question_is_answered_by_the_intent_call_itself(replay, script):
     tr = r.trace
     assert tr["path"] == "intent:answer" and tr["router"]["stage"] == "intent"
     assert tr["intent"] == {"label": "answer", "outcome": "label", "ms": tr["intent"]["ms"], "image": "none",
-                            "image_px": [], "note_len": 0, "new_task_hint": None}
+                            "image_px": [], "note_len": 0, "task": "continue"}  # PR 2: the task decision
     assert tr["capture"] == {"reason": "none"} and tr["guard"] == {"verdict": "pass", "row": "words_ask_action"}
     dumped = json.dumps(tr)
     assert "sunny" not in dumped and "weather tomorrow" not in dumped.replace('"ask"', "")  # no words, no goal
@@ -169,18 +170,18 @@ def test_in_rules_mode_the_intent_call_never_runs(replay, script, monkeypatch):
     assert script.seen == [] and "intent" not in r.trace
 
 
-def test_the_resolvers_unsure_turn_takes_the_new_task_hint(replay, script):
-    """resolver_unsure = capture: no label call; the word rules can't tell ("interesting, more"), the intent call's
-    new_task hint decides: true starts a new task, null keeps the current one."""
+def test_the_intent_call_decides_a_turns_task(replay, script):
+    """Follow-ups PR 2 (replaces Part C's new_task hint): a turn the word rules don't settle is the intent call's:
+    "continue" (or can't tell) keeps the task, "new" starts one."""
     script(reply(lane="answer", goal="q", say="One."))
     replay.run(None, "explain how tides work", 'say("x")')
     first = session.STATE.tasks.active
-    script(reply(lane="answer", goal="q", say="Two.", new_task=None))
+    script(reply(lane="answer", goal="q", say="Two.", task="continue"))
     r = replay.run(None, "interesting, more", 'say("x")')
-    assert r.trace["resolver"]["rule"] == "intent:unsure" and session.STATE.tasks.active is first
-    script(reply(lane="answer", goal="q", say="Three.", new_task=True))
+    assert r.trace["resolver"]["rule"] == "intent:continue" and session.STATE.tasks.active is first
+    script(reply(lane="answer", goal="q", say="Three.", task="new"))
     r = replay.run(None, "cool cool", 'say("x")')
-    assert r.trace["resolver"]["rule"] == "intent:new_task_hint" and r.trace["intent"]["new_task_hint"] is True
+    assert r.trace["resolver"]["rule"] == "intent:new" and r.trace["intent"]["task"] == "new"
     assert session.STATE.tasks.active is not first
 
 

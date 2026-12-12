@@ -39,6 +39,19 @@ The router picks **one lead profile per request** and decides whether the
 screen is captured. If the request is unclear it asks the user one short
 question.
 
+**Follow-ups (December 2026, PRs 1-2).** In intent mode the model decides which task a turn belongs to, on every turn
+but the obvious ones: code decides a click on a card, ring, Done or "Do it for me", "new task"/"start over", a
+walkthrough under way, an answer to Oculiz's pending question, "back to …" or naming a paused task, and no active task
+(or idle over 15 minutes) (`resolve.OBVIOUS`). Every other turn continues the active task until the intent call
+answers; its `task` field (continue, new, back with a real paused id; can't tell or junk: continue) then decides. The
+word rules (including `words:new_object`) decide only when the intent call fails. The call's DATA block
+(`intent_call.context_block`, at most about 1,400 tokens) carries the current task (id, goal, age), its working state
+(never cut), its turns newest first by budget (words, done records, said; the latest never cut; older ones in one
+line), up to 3 paused tasks, the last 1-2 turns of other tasks and the front app; remembered facts stay with the
+lanes. A new task pauses the old one, gets a one-line handover fenced as data, and an Autopilot run it interrupted
+says "I stopped …". The conversation log (`convlog.py`, PR 1) records every turn and what act() ran, in memory only.
+Rules mode is unchanged.
+
 **Intent mode (Part C, the default).** One intent call per turn of free words picks the lane, after the code
 shortcuts and walkthrough logic and before the backup rules, which route the turn whenever it fails: see
 [intent-router.md](intent-router.md).
