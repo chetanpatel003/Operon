@@ -42,6 +42,42 @@ SIGN_IN: dict[str, str] = {
     "figma": "https://www.figma.com/login",
     "gmail": "https://accounts.google.com/ServiceLogin?service=mail",
 }
+# Part F (fix/app-address): apps whose web version is a site above ("Spotify isn't installed here, so I opened it on
+# the web"), and the app addresses that have a web equivalent. Any other app address (a custom scheme) can start a
+# program, so it is refused.
+APP_WEB = {"spotify": "spotify web"}
+_SPOTIFY_KINDS = ("search", "track", "album", "artist", "playlist", "show", "episode")
+_SCHEME = re.compile(r"^([a-z][a-z0-9+.-]+):(.*)$", re.I)  # two letters at least: one letter is a drive (C:)
+
+
+def web_for_app(app: str) -> tuple[str, str] | None:
+    """(name, URL) of an app's web version, or None."""
+    key = re.sub(r"\.(?:app|exe)$", "", (app or "").strip(), flags=re.I).lower()
+    site = APP_WEB.get(key)
+    return SITES[site] if site else None
+
+
+def app_address(text: str) -> tuple[str, str | None] | None:
+    """An app address (scheme:rest, not http/https, not a drive): (scheme, its https page or None). None when it
+    isn't one."""
+    m = _SCHEME.match((text or "").strip())
+    if not m or m.group(1).lower() in ("http", "https", "file"):
+        return None
+    scheme, rest = m.group(1).lower(), m.group(2)
+    if scheme == "spotify":
+        from urllib.parse import quote
+
+        parts = rest.split(":")
+        for i in range(len(parts) - 2, -1, -1):  # the last kind:value pair (spotify:user:x:playlist:ID)
+            if parts[i].lower() in _SPOTIFY_KINDS:
+                kind, value = parts[i].lower(), ":".join(parts[i + 1:])
+                if kind == "search":
+                    return scheme, f"https://open.spotify.com/search/{quote(value)}"
+                return scheme, f"https://open.spotify.com/{kind}/{quote(value, safe='')}"
+        return scheme, "https://open.spotify.com" if not rest.strip(":") else None
+    return scheme, None
+
+
 SIGN_IN_LINE = "Sign in there yourself: I never type passwords, codes or account details."
 ALIASES = {
     "you tube": "youtube", "google mail": "gmail", "drive": "google drive", "docs": "google docs",
