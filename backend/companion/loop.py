@@ -87,6 +87,7 @@ class Turn:
     followup_open: bool = False    # follow-ups PR 2: the intent call decides this turn's task (continue/new/back)
     backup_decision: Any = None    # the word rules' decision, used only if the intent call fails
     interrupted: Any = None        # (task id, title) of an Autopilot run this turn interrupted
+    just_ended: Any = None         # F269: the task that just ended, offered to the intent call
     asked_lane: str = ""           # guard (b): the acting lane this turn's own words asked for (added to its task)
     handover_from: Any = None      # follow-ups PR 2: the task a new task set aside (for its handover line)  # Part D: this turn runs intent mode's Answer lane (profiles.ANSWER)  # Part C: the resolver couldn't tell; the intent call's new_task hint decides  # lines said by code this turn (_say), numbered apart from the model's
     files_note: str = ""  # Part A (F262): a code-written note for the Files model (Autopilot is off), never user text

@@ -34,19 +34,24 @@ def cards(turn: Turn, host: FakeHost) -> int:
     return len(host.cards) + len(turn.of("confirm"))
 
 
-async def test_an_approved_open_app_shows_one_card(installed, fake_notepad):
+async def test_open_app_is_never_run_by_autopilot(installed, fake_notepad):
+    """F268 (Chetan, 12 Dec 2026): opening an app is Files' job, never Autopilot's, in every lane. Before PR A an
+    approved open_app showed one card and started Notepad; now it is refused before any card, and the model is told
+    once (tests/test_fix_apps_to_files.py)."""
     w = installed(World(load("finder"), "win", 1.0))
-    turn = task_turn("write a shopping list")  # names no app: Check asks before opening one
+    turn = task_turn("write a shopping list")
     d = DesktopDriver(turn, w.window, poll=False)
     host = FakeHost()
+    decider = ScriptDecider(['open app "Notepad"', 'done "x"'])
     ap = L.Autopilot(goal="write a shopping list", driver=d, host=host, enabled=lambda: True, rec=turn.task,
-                     decider=ScriptDecider(['open app "Notepad"', 'done "x"']))
+                     decider=decider)
     try:
         await ap.run()
     finally:
         await d.close()
-    assert fake_notepad, "Notepad wasn't started"
-    assert len(host.cards) == 1 and cards(turn, host) == 1, (host.cards, turn.of("confirm"))
+    assert not fake_notepad, "Notepad was started"
+    assert len(host.cards) == 0 and cards(turn, host) == 0
+    assert any("That command isn't available here: open_app" in h for h in decider.requests[1].history)
 
 
 class GatedDriver(FakeDriver):

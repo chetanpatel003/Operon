@@ -166,7 +166,8 @@ which task a turn belongs to on every turn but the obvious ones (`resolve.OBVIOU
 in-memory conversation log (`convlog.py`: every turn's words, lane, what act() ran, what was said; never on disk); the
 word rules decide only when the call fails. The guard also passes a follow-up whose task's own earlier user words asked
 for that same acting lane (Chetan's decision (b); row `followup_same_lane`; never from a pill, page, screen, file or
-the model's goal; a new task carries nothing). In intent mode Query is never chosen: Look and Query become the Answer lane
+the model's goal; a new task carries nothing). A task that failed, was cancelled or handed over stays "just ended" for
+5 minutes (F269): the next turn goes to the intent call, and "continue" revives it. In intent mode Query is never chosen: Look and Query become the Answer lane
 (`profiles.ANSWER`, Look with an optional image; Part D). Router eval (Part E): `tests/router_eval/run.py`
 (498 cases; replay in the suite via `tests/test_router_eval.py`; 18 multi-turn follow-up scripts in
 `tests/router_eval/scripts.yaml`, `tests/test_router_eval_followups.py`; `--estimate`; live by hand only, ask first; screens
@@ -628,7 +629,10 @@ Does a task by itself on a website, later in an app, by clicking and typing ("fi
 20th"). A profile on the shared loop, gate and trace, not a second agent system. **Ships off:** `autopilot_enabled` is
 off by default and only a click on its own Settings row turns it on; no words, model output, page or file can.
 
-- Oculiz's own window (never the user's Chrome), with an "Oculiz is driving" bar: Stop, Take over. Esc and "stop" always
+- Oculiz's own window (never the user's Chrome), with an "Oculiz is driving" bar: Stop, Take over. Never opens an app
+  (F268: Files' job; Decide has no `open app`); a command the lane can't do goes back to the model once ("That command
+  isn't available here …"), a second one is handed over; on a blank window code opens the site the words name as
+  step 0 (no model call), else Decide is told to start there or ask. Esc and "stop" always
   work; moving the mouse or typing pauses. Per task: 40 steps, 5 minutes, 3 domains, 60 s a step.
 - Observe, Decide (the only model call: one command, never code), Check (tiers 1 to 4, code), Act (a `Driver`, through
   `act()`), Verify. Tier 3 asks on a code-written card; tier 4 (password, card, ID, one-time code, CAPTCHA, security

@@ -200,6 +200,12 @@ def context_block(store, current, *, front: dict | None = None, front_changed: b
                          + "; ".join(r.split(" | ")[0][8:] for r in rest[-6:]), OLDER_BUDGET * 4)
     else:
         head = ["CURRENT TASK: none"]
+        just = store.just_ended() if hasattr(store, "just_ended") else None
+        if just is not None:  # F269: a task that failed, was cancelled or handed over in the last 5 minutes
+            t, how, _at = just
+            last = next((d.line() for e in reversed(log.of_task(t.id)) for d in e.done), "")
+            head.append(_cut(f"JUST ENDED: {t.id} \"{t.title}\", ended {how}" + (f", last done {last}" if last else ""),
+                             300))
     for t in reversed([x for x in getattr(store, "others", []) or [] if x.state == "paused"][-3:]):
         last = next((d.line() for e in reversed(log.of_task(t.id)) for d in e.done), "") or \
             _cut((getattr(t, "outcomes", None) or [""])[-1], 120)

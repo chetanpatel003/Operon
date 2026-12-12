@@ -71,7 +71,7 @@ One model call returns **one** command from this small language:
 | `key "Enter"` | press one key (`types.KEYS`) |
 | `scroll up` / `scroll down` | scroll the page or window |
 | `open url "…"` | open a page (web lane) |
-| `open app "…"` | open an app (desktop lane) |
+| ~~`open app "…"`~~ | not offered (F268, 12 December 2026): opening an app is Files' job |
 | `wait_for "…"` | wait until text or a control shows |
 | `back` | go back one page |
 | `say "…"` | tell the user something |
@@ -83,6 +83,13 @@ reply into a `Command`. An unknown command, a missing argument
 (`types.REQUIRES`) or code in the reply is refused with a one-line reason
 (`errors.LINES`) and logged in the trace. A recipe (below) can produce a
 command with no model call.
+
+**F268 (PR A, 12 December 2026).** Decide's list has no `open app` in any lane; if a model still sends it, or a driver
+answers `not_supported`, the command goes back to the model **once** with a code line in its history ("That command
+isn't available here: <kind>. Use another command."); a second one takes the usual hand-over (Guide). A website task
+that starts on a blank window: when the user's words name a site (an address, a site in `sites.py`, a bare domain),
+code opens it as step 0 with no model call (`loop.start_url`); otherwise Decide is told by code "No page is open:
+start with open url for the site the task names, or ask."
 
 ### Check (code, never the model)
 

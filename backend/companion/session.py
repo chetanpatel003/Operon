@@ -1411,6 +1411,19 @@ def _apply_followup(turn, res, resolve_mod) -> None:
     continue). Deciding never acts: binding happens after, the guard and the Autopilot check still run."""
     store, active = STATE.tasks, STATE.tasks.active
     ms = turn.resolved.ms if turn.resolved is not None else 0
+    ended = getattr(turn, "just_ended", None)
+    if ended is not None and active is None:
+        # F269: continue (or back naming it) resumes the task that just ended, with its own scope; new leaves it
+        if res.task == "continue" or (res.task == "back" and res.back_to == ended.id):
+            if store.revive(ended) is not None:
+                d = resolve_mod.Decision("back", "intent:resume_ended", ended.id, ms=ms)
+                turn.resolved = d
+                turn.tr.rec["resolver"] = {**d.trace(), "stage": "intent"}
+                return
+        d = resolve_mod.Decision("new", "intent:new", ms=ms)
+        turn.resolved = d
+        turn.tr.rec["resolver"] = {**d.trace(), "stage": "intent"}
+        return
     d = resolve_mod.Decision("continue", "intent:continue", active.id if active is not None else "", ms=ms)
     if res.task == "new":
         d = resolve_mod.Decision("new", "intent:new", ms=ms)
@@ -1574,7 +1587,14 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
             # if the intent call fails (timeout, junk, busy, no model). No label call.
             d = resolve.decide(text, STATE.tasks, click=click, guide=STATE.guide is not None)
             turn.resolver_unsure = d.action == "unclear"  # a screenshot trigger (resolver_unsure = capture)
-            if d.rule not in resolve.OBVIOUS and STATE.tasks.active is not None:
+            just = STATE.tasks.just_ended() if d.rule == "no_active" else None
+            if just is not None:
+                # F269: no active task, but one just ended (failed, cancelled, handed over): the intent call decides
+                # whether these words go on with it (continue / back naming it) or start a new one
+                turn.backup_decision = d
+                turn.followup_open = True
+                turn.just_ended = just[0]
+            elif d.rule not in resolve.OBVIOUS and STATE.tasks.active is not None:
                 turn.backup_decision = d if d.action != "unclear" else resolve.Decision(
                     "continue", "unclear:continue", STATE.tasks.active.id, ms=d.ms)
                 turn.followup_open = True

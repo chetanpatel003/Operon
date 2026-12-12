@@ -80,7 +80,7 @@ def test_open_an_app(home, monkeypatch, said, installed):
 
 def test_an_app_that_isnt_installed(home, monkeypatch, said, installed):
     go("open the photo with Photoshop", home, ["```bash\nopen -a Photoshop\n```"], monkeypatch)
-    assert said == ["Photoshop isn't installed, as far as I can see."] and OPENED == []
+    assert said == ["Photoshop isn't installed."] and OPENED == []  # F268: the spec's line (PR A)
 
 
 @pytest.mark.parametrize("answer", ["confirm", "cancel"])

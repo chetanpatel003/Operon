@@ -52,4 +52,10 @@ def test_lane_floors(results):
     """Floors, so a change that loses lanes shows up. Guard (b) (Chetan, 12 Dec 2026) lets a follow-up carry its task's
     acting lane: 38 -> 41. The one perfect-label miss left is "actually just turn it on for me" after a how-to (the
     task's own words asked for guide, not files)."""
-    assert results["intent"]["right"] >= 41 and results["rules"]["right"] >= 23  # guard (b): 38 -> 41
+    assert results["intent"]["right"] >= 43 and results["rules"]["right"] >= 23  # PR A adds fail_then_try_again
+
+
+def test_try_again_after_a_failed_task_continues_it(results):
+    """PR A (F269): the task fails on step 1; "try again" continues it with perfect labels (rules alone can't)."""
+    rows = {r["id"]: r for r in run.run_scripts("intent", ["fail_then_try_again"])}
+    assert rows["fail_then_try_again#2"]["task_ok"] and rows["fail_then_try_again#2"]["resolver"] == "intent:resume_ended"

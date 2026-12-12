@@ -48,6 +48,32 @@ DECIDE_FAILED_LINE = errors.line(errors.DECIDE_FAILED)
 # F225: a loop-level reason too. The action ran, but Verify couldn't say it took, even after one more look.
 VERIFY_UNKNOWN = "verify_unknown"
 MAX_BAD_REPLIES = 3  # translator refusals or refused commands in a row before the task stops
+
+# F268: a website task that starts on a blank window
+NO_PAGE_LINE = "No page is open: start with open url for the site the task names, or ask."
+
+
+def _blank(obs: Observation) -> bool:
+    w = (obs.where or "").strip().lower()
+    return w in ("", "about:blank", "about:newtab", "chrome://newtab/") or w.startswith("about:")
+
+
+def start_url(goal: str) -> str:
+    """The site the user's words name: an address in them, else a known site (sites.py), else a bare domain. "" when
+    none (the model then starts, or asks)."""
+    import re as _re
+
+    from .. import sites
+
+    m = _re.search(r"https?://[^\s\"'<>]+", goal or "")
+    if m:
+        return m.group(0).rstrip(".,;:!?)")
+    low = (goal or "").lower()
+    for key, (_name, url) in sites.SITES.items():
+        if len(key) >= 3 and _re.search(r"(?<![\w])" + _re.escape(key) + r"(?![\w])", low):
+            return url
+    doms = sorted(scope_mod.request_domains(goal or ""))
+    return f"https://{doms[0]}" if doms else ""
 # UIX-R R9.3: the model's own commands going round in circles. The same command REPEAT_SAME times in a row, or the
 # same two commands alternating for REPEAT_CYCLE rounds (A,B,A,B,A,B), compared by kind and target (the control's
 # name, a scroll's direction, a URL, a key): the loop doesn't run it and asks, by code (_repeat). A recipe's steps
@@ -283,6 +309,8 @@ class Autopilot:
         self._step_tier = Tier.READ
         self._desktop_seeded = False
         self._bad = 0
+        self._unsupported_told = False  # F268: the first command this lane can't do goes back to the model once
+        self._blank_handled = False     # F268: a blank window at the start: code opens the named site (once)
         self._recent: list[tuple] = []  # R9.3: the model's last commands, as (kind, target)
         self._paused_s = 0.0
         self._t0 = 0.0
@@ -437,6 +465,14 @@ class Autopilot:
     # -- one command -----------------------------------------------------------------------------------------------
     async def _next_command(self, obs: Observation):
         """(Command, min_tier, reply, refusal code). A recipe's step first (no model); else one model call."""
+        if not self._blank_handled and obs.lane == Lane.WEB and self.n == 0 and _blank(obs):
+            # F268: a website task on a blank window. The words name a site (an address or one in sites.py): code
+            # opens it as step 0, no model call. Otherwise Decide is told, by code, to start there or ask.
+            self._blank_handled = True
+            url = start_url(self.goal)
+            if url:
+                return Command(CommandKind.OPEN_URL, url=url), Tier.READ, None, ""
+            self.history.append(NO_PAGE_LINE)
         if self.recipe is not None:
             step = self.recipe.next(obs, tuple(self.history))
             if step is not None:
@@ -490,6 +526,9 @@ class Autopilot:
                 CommandKind.KEY, CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT)) else ""
             if code:
                 return await self._to_user(code, target)
+        if kind == CommandKind.OPEN_APP:
+            # F268 (Chetan, 12 Dec 2026): opening an app is Files' job, never Autopilot's, in every lane
+            return await self._after(self._unsupported(cmd, t_start, reply, None), cmd, obs)
         a = await self._attempt(cmd, min_tier, obs, t_start, reply, tag="")
         if a.status == "failed" and kind in DRIVER_KINDS:
             a = await self._second_way(cmd, min_tier, obs, t_start, a)
@@ -561,8 +600,7 @@ class Autopilot:
         if cmd.kind.value not in profiles.tools_of(profiles.AUTOPILOT.name):
             # the gate's first row (not_in_profile), as defence in depth: a kind outside the profile's tools never
             # reaches a driver. Tiers, scope and cards are Check's (tiers.py), above.
-            self._trace(t_start, cmd, tier, called, reply=reply, reason=errors.NOT_SUPPORTED, outcome="refused")
-            return _Attempt("refused", errors.NOT_SUPPORTED, ctl)
+            return self._unsupported(cmd, t_start, reply, ctl, tier)
 
         if self._stopped():
             return _Attempt("stop")
@@ -619,6 +657,10 @@ class Autopilot:
             if code in errors.TO_USER:
                 self._trace(t_start, cmd, tier, called, reply=reply, reason=code, outcome="handed_to_user", ms=ms)
                 return _Attempt("user", code, ctl)
+            if code == errors.NOT_SUPPORTED and cmd.kind not in DRIVER_KINDS:
+                # F268: the lane can't do this kind of command at all: back to the model once. A kind the driver does
+                # (click, key, back …) that it couldn't do on this control keeps the no-retry hand-over (Z1).
+                return self._unsupported(cmd, t_start, reply, ctl, tier)
             self._trace(t_start, cmd, tier, called, reply=reply, reason=code or errors.NOTHING_CHANGED,
                         outcome="failed", ms=ms)
             self.history.append(history_line(self.n, redacted(cmd), f"failed ({code or 'unknown'})"))
@@ -789,6 +831,19 @@ class Autopilot:
             if a.status == "failed" or a.status == "refused":  # tried twice: the contract's own hand-off line
                 return _Attempt("failed", a.reason or errors.NOTHING_CHANGED, a.control or first.control)
         return a
+
+    UNSUPPORTED_LINE = "That command isn't available here: {kind}. Use another command."
+
+    def _unsupported(self, cmd: Command, t_start, reply, ctl, tier=Tier.READ) -> _Attempt:
+        """F268: a command this lane can't do (open app, or a driver's not_supported). The first time it goes back to
+        the model with a code line in the history; the second time it takes today's hand-over (failed)."""
+        self._trace(t_start, cmd, tier, reply is not None, reply=reply, reason=errors.NOT_SUPPORTED, outcome="refused")
+        if not self._unsupported_told:
+            self._unsupported_told = True
+            self.history.append(history_line(self.n, redacted(cmd),
+                                             self.UNSUPPORTED_LINE.format(kind=cmd.kind.value)))
+            return _Attempt("refused", errors.NOT_SUPPORTED, ctl)
+        return _Attempt("failed", errors.NOT_SUPPORTED, ctl)
 
     # -- hand-offs, ask, pause -------------------------------------------------------------------------------------
     async def _to_user(self, code: str, ctl: Optional[Control]) -> Optional[TaskResult]:

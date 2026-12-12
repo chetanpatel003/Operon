@@ -726,12 +726,17 @@ def _x_launch(c, rc, o):
         from .. import sites
 
         web = sites.web_for_app(c.args["app"])
-        if web is not None:  # Part F (fix/app-address): its web version, said so
+        if web is not None:
+            # F268 (Chetan, 12 Dec 2026): the app isn't installed and its website is known: ask, on a card written by
+            # code, before opening the site in the browser (Open / Cancel; 60 s is Cancel)
             name, url = web
-            _step(o, "open_url", url=url)
-            o.notes.append(f"{name} isn't installed here, so I opened it on the web.")
+            from urllib.parse import urlsplit
+
+            host = (urlsplit(url).hostname or url).removeprefix("www.")
+            _step(o, "open_url", ASK_FIRST, url=url)
+            o.steps[-1].card = f"{name} isn't installed as an app. Open {host} in your browser instead?"
             return
-        raise FilesError("missing", f"{c.args['app']} isn't installed, as far as I can see.")
+        raise FilesError("missing", f"{apps.display_name(c.args['app'], rc.os_name) or c.args['app']} isn't installed.")
     _step(o, "launch", READ, app=c.args["app"])
 
 

@@ -508,6 +508,7 @@ class Store:
         # F105: tasks a new one set aside, the most recent last. Each can be gone back to while it is under
         # 15 minutes idle; other tasks reach a prompt as titles only (F106). Memory only.
         self.others: list[TaskRecord] = []
+        self.ended_recently: list[tuple] = []  # F269: (task, how, at): failed, cancelled or handed over (memory only)
         self._titles: dict[str, str] = {}  # task id -> title, for "undo that" naming an older task (memory only)
 
     @property
@@ -647,11 +648,37 @@ class Store:
         self.others = [x for x in self.others if x is not t]
         if self.active is t:
             self.active = None
+        if state == "cancelled":  # F269: failed, cancelled or handed over: "just ended" for JUST_ENDED_S
+            now = self.clock()
+            self.ended_recently = [x for x in self.ended_recently if now - x[2] <= self.JUST_ENDED_S and x[0] is not t]
+            self.ended_recently.append((t, t.end_reason or "cancelled", now))
         if state != "done":
             self.pending = {k: p for k, p in self.pending.items() if p.task_id != t.id}
         self._event("ended", t, state=t.state, reason=t.end_reason)
         self._changed()
         return line
+
+    JUST_ENDED_S = 5 * 60
+
+    def just_ended(self):
+        """F269: the most recent task that ended failed, cancelled or handed over in the last 5 minutes:
+        (task, how, at), or None."""
+        now = self.clock()
+        live = [x for x in self.ended_recently if now - x[2] <= self.JUST_ENDED_S and x[0].state == "cancelled"]
+        self.ended_recently = live
+        return live[-1] if live else None
+
+    def revive(self, t: TaskRecord) -> TaskRecord | None:
+        """F269: a just-ended task comes back (paused, then resumed by the caller), with its own scope and turns."""
+        hit = next((x for x in self.ended_recently if x[0] is t), None)
+        if hit is None or self.clock() - hit[2] > self.JUST_ENDED_S:
+            return None
+        self.ended_recently = [x for x in self.ended_recently if x[0] is not t]
+        t.state, t.end_reason = "paused", ""
+        self.others = [*[x for x in self.others if x is not t], t]
+        self._event("revived", t)
+        self._changed()
+        return t
 
     def touch(self, t: TaskRecord | None = None) -> None:
         t = t or self.active
