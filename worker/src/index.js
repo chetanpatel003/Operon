@@ -1212,18 +1212,38 @@ async function waitlistJoin(request, env) {
   if (flagged) await bump(env, "_service", day(), "waitlist_flagged", 1);
   // The "you're on the list" email. If it can't go now, the scheduled sweep retries it.
   if (created) env.ctx?.waitUntil(sendWelcome(env, { email: row.email, name: row.name, wants: row.wants }).catch(() => {}));
-  if (created && env.WAITLIST_SHEET_URL) {
-    // The team's Google Sheet: same payload the sheet's script already understands.
-    const payload = {
-      email, name: row.name, os: row.wants, source: row.source, platform: row.platform, device: row.device, referrer: row.referrer, campaign: row.campaign,
-      location: { city: row.city, region: row.region, country: row.country, timezone: row.timezone },
-    };
-    env.ctx?.waitUntil(fetch(env.WAITLIST_SHEET_URL, {
-      method: "POST", headers: { "content-type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload), redirect: "follow",
-    }).then((r) => { if (!r.ok) console.log("waitlist: the sheet answered", r.status); })
-      .catch((e) => console.log("waitlist: the sheet could not be reached:", String((e && e.message) || e).slice(0, 80))));
-  }
+  // The team's Google Sheet. If this attempt fails, the scheduled sweep tries again.
+  if (created) env.ctx?.waitUntil(syncToSheet(env, row).catch(() => {}));
   return waitlistReply(request, { ok: true, created });
+}
+
+/** Adds one sign-up to the team's Google Sheet (same payload the sheet's script understands) and marks it done. */
+async function syncToSheet(env, r) {
+  if (!env.WAITLIST_SHEET_URL) return false;
+  const payload = {
+    email: r.email, name: r.name, os: r.wants, source: r.source, platform: r.platform, device: r.device,
+    referrer: r.referrer || "", campaign: r.campaign || "",
+    location: { city: r.city, region: r.region, country: r.country, timezone: r.timezone },
+  };
+  try {
+    const res = await fetch(env.WAITLIST_SHEET_URL, {
+      method: "POST", headers: { "content-type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload), redirect: "follow",
+    });
+    const j = await res.json().catch(() => null);
+    if (!res.ok || !j || j.ok === false) { console.log("waitlist: the sheet answered", res.status); return false; }
+    await env.DB.prepare("UPDATE waitlist SET sheet_synced_at = ? WHERE email = ?").bind(Date.now(), r.email).run();
+    return true;
+  } catch (e) {
+    console.log("waitlist: the sheet could not be reached:", String((e && e.message) || e).slice(0, 80));
+    return false;
+  }
+}
+
+/** Sign-ups the sheet doesn't have yet (a failed attempt, or the script was busy). */
+async function syncPendingToSheet(env, limit = 10) {
+  if (!env.WAITLIST_SHEET_URL) return;
+  const { results } = await env.DB.prepare("SELECT * FROM waitlist WHERE sheet_synced_at IS NULL ORDER BY created_at LIMIT ?").bind(limit).all();
+  for (const r of results || []) await syncToSheet(env, r);
 }
 
 async function route(request, env) {
@@ -1284,5 +1304,6 @@ export default {
   // hasn't had it yet: sign-ups whose email failed, and the backlog.
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(sendPendingWelcomes(env).catch((e) => console.log("welcome sweep failed:", String((e && e.message) || e).slice(0, 120))));
+    ctx.waitUntil(syncPendingToSheet(env).catch((e) => console.log("sheet sweep failed:", String((e && e.message) || e).slice(0, 120))));
   },
 };

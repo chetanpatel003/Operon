@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS waitlist (
   name TEXT, wants TEXT,
   source TEXT, platform TEXT, device TEXT, referrer TEXT, campaign TEXT,
   city TEXT, region TEXT, country TEXT, timezone TEXT,
-  welcomed_at INTEGER, welcome_tries INTEGER DEFAULT 0, welcome_claimed_at INTEGER, welcome_error TEXT
+  welcomed_at INTEGER, welcome_tries INTEGER DEFAULT 0, welcome_claimed_at INTEGER, welcome_error TEXT, sheet_synced_at INTEGER
 );
 
 -- Welcome email (see src/mail.js). Existing databases: the ALTERs below are run once by hand.
@@ -73,3 +73,4 @@ CREATE TABLE IF NOT EXISTS waitlist (
 -- ALTER TABLE waitlist ADD COLUMN welcome_tries INTEGER DEFAULT 0;
 -- ALTER TABLE waitlist ADD COLUMN welcome_claimed_at INTEGER;
 -- ALTER TABLE waitlist ADD COLUMN welcome_error TEXT;
+-- ALTER TABLE waitlist ADD COLUMN sheet_synced_at INTEGER;
