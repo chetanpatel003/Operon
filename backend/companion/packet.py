@@ -292,6 +292,7 @@ def build(t, store, profile: str, *, home: str = "", memory: str | None = None) 
     p.earlier = [x[:300] for x in (getattr(t, "handover", None) or [])][:3]  # PR 2: small, pinned
     now = getattr(t, "goal_now", "") or ""
     if now and now != p.goal:
-        p.state = f"{p.state} Goal now (the router's reading): {_short(now, 200)}"
+        # model text (it can come from a screenshot turn): inside the fenced working state, never plain text
+        p.working = [*p.working, f"Goal now (the router's reading): {_short(now, 200)}"]
     p.screen = getattr(t, "screen_note", "") or ""
     return p.fit(budget)

@@ -193,3 +193,34 @@ def test_the_new_state_never_reaches_disk(env, tmp_path):
     hits = [f.name for f in Path(tmp_path).rglob("*") if f.is_file()
             and any(n in f.read_bytes() for n in (b"zebrafin goal now", b"youtube.com/results", b"Before this:"))]
     assert hits == []
+
+
+def test_goal_now_is_fenced_in_the_lanes_packet_and_never_reaches_scope_the_task_file_or_the_trace(env, monkeypatch,
+                                                                                                   tmp_path):
+    """Review of PR 2: goal_now is the model's text; in a lane's packet it sits inside the fenced working state, and
+    scope.build never sees it (the scope comes only from the user's words)."""
+    from backend.companion import scope as scope_mod
+
+    seen_scope: list[str] = []
+    real_build = scope_mod.build
+
+    def spy(text, *a, **k):
+        seen_scope.append(str(text))
+        return real_build(text, *a, **k)
+    monkeypatch.setattr(scope_mod, "build", spy)
+    env.run("explain how tides work", reply(lane="answer", goal="quokka goal now from a page", say="One."))
+    t = session.STATE.tasks.active
+    assert t.goal_now == "quokka goal now from a page"
+    p = packet.build(t, session.STATE.tasks, "answer", memory="")
+    w = p.working_text()
+    assert "Goal now (the router's reading): quokka goal now from a page" in w
+    body = w.split("<<<", 1)[1].split(">>>", 1)[0]
+    assert "quokka goal now" in body and "quokka" not in p.state_text() and "quokka" not in p.goal_text()
+    r = env.run("and more", reply(task="continue", lane="answer", goal="quokka goal now again", say="Two."))
+    assert not [x for x in seen_scope if "quokka" in x]
+    assert "quokka" not in json.dumps(r.trace)
+    from backend.companion import task_file, trace
+
+    task_file.flush()
+    trace.flush()
+    assert not [f.name for f in Path(tmp_path).rglob("*") if f.is_file() and b"quokka" in f.read_bytes()]

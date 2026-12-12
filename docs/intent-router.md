@@ -14,8 +14,9 @@ never makes intent calls it didn't ask for.
    answers, "Do it for me" clicks and escalation, carry on, the Autopilot switch words (F263). Walkthrough logic stays
    code: F26 (`walkthrough_request`), F107 (`start_plan`), pending answers. Present mode, continue-guide turns, the
    Look button and skills don't reach the intent call.
-2. The resolver (`resolve.py`): word rules. Unsure, with `resolver_unsure = capture`: no label call; the intent
-   call's `new_task` hint picks new or continue (null: continue).
+2. The resolver (`resolve.py`): code decides only the obvious turns (`resolve.OBVIOUS`); every other turn's task is
+   the intent call's `task` field (follow-ups PR 2, below). No label call. `resolver_unsure` now only decides whether
+   an unsure turn is a screenshot trigger (`capture`); in intent mode it no longer labels anything.
 3. The front app (`platform/front.py`, Part B) and `stale()`.
 4. The screenshot: none unless `screen_at_task_start` is on (pending decision 1); then by `screen_policy`. No
    permission or a failed capture: no image (trace `capture.reason` still says why one was wanted).
@@ -69,7 +70,8 @@ right lane, median first words at most 4 s on a new task and 2 s on a follow-up.
 
 ## Settings (`intent_config.py`, settings.json only)
 router_mode (intent, rules), screen_at_task_start (false), screen_policy (proposed), intent_image (full; small is
-768 px), intent_answers (true), resolver_unsure (capture), autopilot_off_mode (files; Part A).
+768 px), intent_answers (true), resolver_unsure (capture: in intent mode only the screenshot trigger),
+autopilot_off_mode (files; Part A).
 
 ## Worker
 Kind `intent`: Gemini (AI_MODELS_GEMINI_INTENT, default the screen list) → OpenRouter paid with zero data retention
