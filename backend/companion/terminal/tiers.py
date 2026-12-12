@@ -1113,8 +1113,10 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
     rest = ws[2:]
     if sub == "media":
         what = rest[0].text.lower() if len(rest) == 1 else ""
-        if what not in ("play", "pause", "resume", "play-pause", "next", "skip"):
-            raise Unsupported("oculiz media pause|play|next")
+        if what not in ("play", "pause", "resume", "play-pause", "next", "skip", "previous", "prev", "back"):
+            raise Unsupported("oculiz media pause|play|next|previous")
+        if what in ("previous", "prev", "back"):
+            return C("media_previous")  # Part F (fix/media-previous)
         return C("media_next" if what in ("next", "skip") else "media_play_pause")
     if sub == "screenshot":
         what = rest[0].text.lower() if rest else "screen"
