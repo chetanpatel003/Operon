@@ -49,6 +49,7 @@ BUDGETS = {
     "files": Budget(lists=150, turns=45, older=20, others=60, memory=25, screen=40, total=FILES_CAP, verbatim=2),
     "query": Budget(lists=500, turns=1800, older=150, others=60, memory=300, verbatim=6),
     "look": Budget(lists=500, turns=4000, older=150, others=60, memory=300, verbatim=6),
+    "answer": Budget(lists=500, turns=4000, older=150, others=60, memory=300, verbatim=6),  # Part D: as Look
     "guide": Budget(lists=300, turns=4000, older=150, others=60, memory=300, verbatim=6),
 }
 

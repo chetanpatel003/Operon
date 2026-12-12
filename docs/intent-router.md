@@ -31,6 +31,16 @@ never makes intent calls it didn't ask for.
    ask (speaks the question).
 8. The task keeps the screen note (replaced) when a screenshot was seen.
 
+## The Answer lane (Part D)
+`profiles.ANSWER` is today's Look with an optional image (plus `need_screen`): with a screenshot it answers and points;
+without one it uses the blind prompt and no marks, and may ask for a look (`look_now`, which the overlay answers with
+the Look button). In intent mode Query is never chosen: the intent call's answer lane, and the backup rules' Query and
+Look routes, run as Answer (path `intent:answer` or `answer`; the worker routes it as `look`). Present mode, skills
+and Guide are unchanged; the rules router keeps Query and Look. "Do it" with nothing to refer to asks "Do you mean
+something on your screen?" only when there is no screenshot and no screen note. The Look button is Answer with a
+capture (`capture.reason = look_button`). Screenshots in intent mode come only from the triggers above, never on a
+follow-up whose front app is unchanged (`tests/test_companion_privacy.py`).
+
 ## Settings (`intent_config.py`, settings.json only)
 router_mode (intent, rules), screen_at_task_start (false), screen_policy (proposed), intent_image (full; small is
 768 px), intent_answers (true), resolver_unsure (capture), autopilot_off_mode (files; Part A).

@@ -213,7 +213,8 @@ def test_the_app_names_its_turns_for_the_worker():
 
     assert brain.TURN_KINDS == ("guide", "look", "query", "files")
     loop = (ROOT / "backend" / "companion" / "loop.py").read_text(encoding="utf-8")
-    assert "kind=_profile_name(tr)" in loop
+    # Part D: the turn's kind comes from its profile, with the Answer lane sent as Look's route
+    assert "kind=_kind(tr)" in loop and 'return "look" if name == "answer" else name' in loop
 
 
 # -- intent (Part C of intent-first routing) ----------------------------------------------------

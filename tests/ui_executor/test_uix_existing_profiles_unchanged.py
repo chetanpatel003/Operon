@@ -73,13 +73,14 @@ def test_the_existing_profiles_have_the_same_tools_and_tiers(name):
 def test_the_one_action_profile_shortcuts_and_registry_are_the_same():
     assert set(profiles.GUIDE_ONE_ACTION.tools) == MAIN_ONE
     assert {k: set(v) for k, v in profiles.SHORTCUT_TOOLS.items()} == MAIN_SHORT
-    assert set(profiles.PROFILES) == {"guide", "look", "query", "files"}
+    # Part D (intent-first routing) adds the Answer lane: Look with an optional image, used in intent mode only
+    assert set(profiles.PROFILES) == {"guide", "look", "query", "files", "answer"}
     assert profiles.tools_of("nobody") == frozenset()
 
 
 def test_a_tool_outside_each_existing_profile_is_still_refused():
     from backend.companion import gate, scope as scope_mod
-    for name in MAIN_PROFILES:
+    for name in (*MAIN_PROFILES, "answer"):  # Part D's Answer too
         for kind in ("type", "select", "key", "scroll", "open_app", "wait_for", "back"):  # only autopilot's
             d = gate.decide(kind, {}, tier="reversible", tools=profiles.tools_of(name), scope=scope_mod.Scope())
             assert d.verdict == gate.REFUSE

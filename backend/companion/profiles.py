@@ -20,7 +20,7 @@ among the models it can reach (context_windows.py).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import replace, dataclass
 
 from . import context_windows, prompt, tasks
 
@@ -170,7 +170,19 @@ AUTOPILOT = Profile(
     caps=Caps(system=1500, task=1500, turns=1500, screen=4000, data=3000),
 )
 
-PROFILES: dict[str, Profile] = {p.name: p for p in (GUIDE, LOOK, QUERY, FILES)}
+# Part D (intent-first routing): the Answer lane. Today's Look with an optional image: with a screenshot it answers and
+# points as Look does; without one it answers in words (the blind prompt, no marks) and may ask for a look
+# (need_screen). In intent mode it replaces both Look and Query; the rules router keeps them. The worker routes it as
+# "look" (screen: Gemini first; text: as Query).
+ANSWER = replace(
+    LOOK, name="answer", tools=LOOK.tools | frozenset({"need_screen"}),
+    data=DataPolicy(sends=("question", "recent turns", "local time and OS", "connected app names",
+                           "active window title", "remembered facts", "the task's screen note",
+                           "a screenshot and controls, only when one was taken"), to=_TO_SCREEN),
+)
+ANSWER_BLIND_TOOLS = SPEECH | frozenset({"need_screen", "need_files"})  # no screenshot: nothing to point at
+
+PROFILES: dict[str, Profile] = {p.name: p for p in (GUIDE, LOOK, QUERY, FILES, ANSWER)}
 
 # Profile names taken and not in PROFILES: no rule or fallback label reaches them. "autopilot" is the UI executor's
 # (AUTOPILOT above, its tools in tools_of; routable only while its setting is on).
