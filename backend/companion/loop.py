@@ -75,6 +75,9 @@ class Turn:
     files_open_doc: str = ""  # the document in the Excel or Word window the user is looking at
     front: Any = None  # Part B: the front app read this turn (platform/front.py; memory only, never traced)
     code_lines: int = 0
+    done: list = field(default_factory=list)  # follow-ups PR 1: what act() ran this turn (convlog.Done), memory only
+    done_more: int = 0                        # actions past convlog.DONE_MAX
+    lists_before: int = 0                     # the task's lists when this turn began (the log keeps the new ones)
     intent: Any = None       # Part C: the intent call's Result (intent_call.py), when it ran
     intent_shot: Any = None  # Part C: the screenshot taken for the intent call, reused by the lane
     front_read: bool = False       # Part C: the front app was read for the intent call (Part B reuses it)
@@ -906,6 +909,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     task_ctx.state, task_ctx.lists, task_ctx.older = pk.state_text(), pk.lists_text(), pk.older_text()
     task_ctx.others, task_ctx.memory = pk.others_text(), pk.memory_text()
     task_ctx.screen = pk.screen_text()  # Part B: the task's screen note (empty until the intent call writes one)
+    task_ctx.working, task_ctx.done = pk.working_text(), pk.done_text()  # follow-ups PR 1 (memory only)
     if turn.task is not None:
         past = [m for x in pk.turns for m in ({"role": "user", "content": x["user"]},
                                                {"role": "assistant", "content": x["assistant"]})]

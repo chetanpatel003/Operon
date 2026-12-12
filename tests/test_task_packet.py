@@ -47,7 +47,8 @@ def test_the_trim_order_is_fixed_and_spares_goal_and_state():
     pk = packet.build(t, store, "files", home="/h", memory="")
     pk.fit(packet.Budget(lists=0, turns=0, older=0, others=0, memory=0, total=1))
     assert pk.goal == LONG_GOAL and pk.state  # over a 1-token total, only the pinned sections are left
-    assert not pk.lists and not pk.turns and not pk.older and not pk.others
+    # follow-ups PR 1: the latest turn is pinned too (never cut); every older one goes
+    assert not pk.lists and len(pk.turns) == 1 and not pk.older and not pk.others
     first = list(dict.fromkeys(pk.trimmed))  # the order each section was first trimmed in
     assert first == [n for n in packet.TRIM_ORDER if n in first], pk.trimmed
 

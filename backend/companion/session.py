@@ -825,6 +825,7 @@ async def handle(inp: TurnInput):
                 turn.speaker.stop()
             try:
                 outcome = "cancelled" if cancel.is_set() else (tinfo["outcome"] or "answered")
+                _write_log(turn, inp, said_lines)  # follow-ups PR 1: the one writer, every lane (memory only)
                 _settle_task(turn, outcome)
                 tr.task(turn.task, STATE.tasks)
                 tr.finish(outcome, timings=timings, meter=turn.meter, prompt_chars=tinfo["prompt_chars"],
@@ -995,6 +996,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         _end_guide(turn, "new_task")  # "yes": the new request replaces the walkthrough
     turn.task = _bind_task(turn, inp, route, sg)
     await _trace_front(turn)  # Part B: trace only
+    turn.lists_before = len(getattr(turn.task, "lists", []) or []) if turn.task is not None else 0
     if turn.task is not None and turn.intent is not None and turn.intent.screen_note and turn.intent_shot is not None:
         turn.task.set_screen_note(turn.intent.screen_note, turn.front)  # Part C: replaced, from the screenshot seen
     if turn.task is not None and turn.own_words and turn.heard:
@@ -1145,6 +1147,20 @@ async def _files_now(turn: "agent_loop.Turn") -> None:
     turn.see, turn.shot = False, None
     await agent_loop.run_loop(profiles.FILES, turn, HOST)
     _keep_files_turn(turn)
+
+
+def _write_log(turn: "agent_loop.Turn", inp: TurnInput, said_lines: list[str]) -> None:
+    """The turn's entry in the conversation log (convlog.py): its words and how they came, the lane, what act() ran,
+    what was said, the lists shown, the front app. Memory only; never fails the turn."""
+    from . import convlog
+
+    try:
+        src = "voice" if inp.voice else "click" if (inp.continue_guide or inp.clicked or inp.do_it) else "typed"
+        convlog.write(turn, words=turn.user_text or (inp.text or ""), source=src,
+                      lane=str(turn.tr.rec.get("path") or (turn.tr.rec.get("router") or {}).get("profile") or ""),
+                      said=list(said_lines), lists_before=turn.lists_before)
+    except Exception as e:  # noqa: BLE001
+        log(f"turn {turn.turn_id}: conversation log not written ({type(e).__name__})")
 
 
 def _keep_files_turn(turn: "agent_loop.Turn") -> None:
