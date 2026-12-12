@@ -20,7 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node isn't installed")
 
 HARNESS = r"""
-const src = require("fs").readFileSync(process.argv[2], "utf8").replace("export default {", "const __default = {");
+const src = require("fs").readFileSync(process.argv[2], "utf8").replace("export default {", "const __default = {")
+  // the welcome-email module (./mail.js) is not under test here: stand-ins for what index.js imports from it
+  .replace(/^import .*from "\.\/mail\.js";/m, "const sendWelcome = async () => {}, sendPendingWelcomes = async () => {};");
 const W = new Function(src + "\nreturn { autopilotPinCheck, callThinking, runPlan };")();
 const sc = JSON.parse(process.argv[3]);
 const env = { GEMINI_API_KEY: "g", OPENROUTER_API_KEY: "o",
