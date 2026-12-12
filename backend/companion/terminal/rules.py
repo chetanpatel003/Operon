@@ -293,6 +293,8 @@ def answer(text: str, home: str, win: bool = False) -> Rules | None:
     t = (text or "").strip()
     if not t or words.screen_thing(t) or words._GUIDE.search(t):
         return None
+    if words.media_previous(t):  # Part F (fix/media-previous): no model call
+        return Rules("media_previous", [f"```{'powershell' if win else 'bash'}\noculiz media previous\n```"])
     if disk_request(t):
         return Rules("disk_report", [f"```{'powershell' if win else 'bash'}\noculiz health disk\n```"], where=[home])
     site = _site(t, win)

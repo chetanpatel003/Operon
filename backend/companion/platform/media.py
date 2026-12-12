@@ -19,7 +19,11 @@ COPY_TEXT_MAX = 4000
 EJECT_WAIT_S = 10.0
 PRINTABLE = ("pdf", "image", "screenshot", "document")
 _MAC_MEDIA = {"play_pause": "playpause", "next": "next track"}
-_WIN_APPCOMMAND = {"play_pause": 14, "next": 11}  # APPCOMMAND_MEDIA_PLAY_PAUSE, _NEXTTRACK
+_WIN_APPCOMMAND = {"play_pause": 14, "next": 11, "previous": 12}  # APPCOMMAND_MEDIA_PLAY_PAUSE, _NEXTTRACK, _PREVIOUSTRACK
+# Part F (fix/media-previous): the previous track goes to the first running player, Spotify then Music
+_MAC_PREVIOUS = ('if application "Spotify" is running then\ntell application "Spotify" to previous track\nreturn "ok"\n'
+                 'end if\nif application "Music" is running then\ntell application "Music" to previous track\n'
+                 'return "ok"\nend if\nreturn "closed"')
 
 
 # -- media control -----------------------------------------------------------------------------------------------------
@@ -34,7 +38,8 @@ def _media(action: str, os_name: str) -> bool:
     from . import recipes
 
     try:
-        out = recipes._osa('if application "Music" is running then\ntell application "Music" to '
+        out = recipes._osa(_MAC_PREVIOUS if action == "previous" else
+                           'if application "Music" is running then\ntell application "Music" to '
                            f'{_MAC_MEDIA[action]}\nreturn "ok"\nend if\nreturn "closed"')
     except recipes.RecipeError as e:
         raise FilesError("failed", e.message) from e

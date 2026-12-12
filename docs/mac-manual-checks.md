@@ -50,6 +50,13 @@ the old value back.
 | M15 | Settings → Companion → Permissions | The grant is listed for Oculiz Demo. Press **Remove**; it's gone. |
 | M16 | Tidy again with more than 3 changes. | The folder card asks again, then the plan card (removing the grant also removed the folder approval it added). |
 
+## Previous track (Part F, fix/media-previous)
+
+| # | Do | Expect |
+|---|---|---|
+| M17 | Play two songs in Spotify (or, with Spotify closed, in Music). Type `previous track`. | The player goes back a track. Oculiz says "Back to the previous track." No model call (trace rule `words:files_do`, the rules fast path). |
+| M18 | Close Spotify and Music. Type `go back a song`. | "No music player is open." Nothing opens. |
+
 ## Start at login (phase 7.6, F28)
 
 On a **signed build** made by `Oculiz_MacOS/build_mac.sh` (a dev build and

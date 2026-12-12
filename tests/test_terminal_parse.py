@@ -377,6 +377,7 @@ CASES += [(d, line, v, None) for v, lines in P9.items() for line in lines for d 
 P8 = {
     "media_play_pause": ("oculiz media pause", "oculiz media play", "oculiz media resume"),
     "media_next": ("oculiz media next", "oculiz media skip", "oculiz MEDIA Next"),
+    "media_previous": ("oculiz media previous", "oculiz media prev", "oculiz MEDIA Back"),  # Part F
     "screenshot": ("oculiz screenshot", "oculiz screenshot screen", "oculiz screenshot window"),
     "copy_path": ("oculiz copy path a.pdf", "oculiz copy path ~/b.txt", 'oculiz copy PATH "c d.txt"'),
     "copy_text": ("oculiz copy text a.txt", "oculiz copy text ~/b.md", 'oculiz copy TEXT "c d.txt"'),

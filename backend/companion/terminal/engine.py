@@ -937,7 +937,7 @@ def _partial_fact(o: Outcome, st: TurnState) -> None:
         o.ok = False
 
 
-ACTS = ("copy_path", "copy_text", "media_play_pause", "media_next", "update_page", "speed_site")
+ACTS = ("copy_path", "copy_text", "media_play_pause", "media_next", "media_previous", "update_page", "speed_site")
 
 
 def _note_automation(turn, o: Outcome) -> None:

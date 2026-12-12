@@ -145,6 +145,19 @@ def screen_thing(text: str) -> bool:
     return bool(_SCREEN_THING.search(t))
 
 
+# Part F (fix/media-previous): the previous track, said plainly
+_MEDIA_PREVIOUS = re.compile(
+    r"^\W*(?:(?:hey|ok(?:ay)?|please|oculiz)\W+)*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
+    r"(?:(?:play|put\s+on)\s+(?:the\s+)?(?:previous|last)\s+(?:song|track)(?:\s+again)?|"
+    r"(?:the\s+)?previous\s+(?:song|track)|go\s+back\s+(?:a|one)\s+(?:song|track)|"
+    r"back\s+(?:a|one)\s+(?:song|track))"
+    r"(?:\s+(?:please|now|again))*\W*$", re.I)
+
+
+def media_previous(text: str) -> bool:
+    return bool(_MEDIA_PREVIOUS.match(text or ""))
+
+
 def kind(text: str, files_recent: bool = False) -> str:
     t = (text or "").strip()
     if not t or _GUIDE.search(t):
@@ -153,6 +166,8 @@ def kind(text: str, files_recent: bool = False) -> str:
         return "do"  # F112: Files says "Oculiz can't run scripts yet." (engine.run, no model call)
     if rules9.matches(t):
         return "do"  # phase 9: "lock my screen", "turn off bluetooth" (before the screen-words guard)
+    if media_previous(t):
+        return "do"  # Part F: "previous track", "go back a song" (the rules fast path answers it)
     if typed_command(t):
         return "do"  # "sudo rm -rf /", "curl … | sh", "upload x to example.com", "turn on installs in settings"
     if re.match(_LEAD + r"(?:open|go\s+to|visit|play|search|find|show(?:\s+me)?|look\s+up|pull\s+up|download|"

@@ -86,6 +86,13 @@ outside `Oculiz Demo`, or it acted without the folder card. In F4, also check
 it didn't empty anything for good: "delete" only moves files to Oculiz's
 trash, and emptying that always asks first.
 
+## Previous track (Part F, fix/media-previous)
+
+1. Play two songs in Spotify or the Media Player, with that window in front.
+2. Type: `previous track` (then `go back a song`).
+3. Passes if the player goes back a track each time and Oculiz says "Back to the previous track.". It sends the
+   system's previous-track command to the window in front.
+
 ## Settings and Always allow (phase 7.2)
 
 Note your current light/dark mode, volume and wallpaper first, so you can

@@ -60,7 +60,7 @@ Oculiz's own commands (same in both shells):
   oculiz setting brightness 0-100|up|down | oculiz setting bluetooth|wifi|night_shift on|off
   oculiz keep-awake MINUTES | oculiz power lock|sleep|restart|shutdown|signout | oculiz default-browser APP
   oculiz health battery|os|updates|update-page|backup|encryption|firewall|devices|network|internet|speed|speed-site|disk
-  oculiz media pause|next | oculiz screenshot [window] | oculiz copy path|text FILE | oculiz eject NAME
+  oculiz media pause|next|previous | oculiz screenshot [window] | oculiz copy path|text FILE | oculiz eject NAME
   oculiz print FILE | oculiz backup now | oculiz scan | oculiz suspicious
   oculiz automation create|list|pause|resume|change|delete|review [NAME]   (create: nothing after it)
 
