@@ -723,6 +723,14 @@ def _x_launch(c, rc, o):
     from ..platform import apps
 
     if apps.find_app(c.args["app"], rc.os_name) is None:
+        from .. import sites
+
+        web = sites.web_for_app(c.args["app"])
+        if web is not None:  # Part F (fix/app-address): its web version, said so
+            name, url = web
+            _step(o, "open_url", url=url)
+            o.notes.append(f"{name} isn't installed here, so I opened it on the web.")
+            return
         raise FilesError("missing", f"{c.args['app']} isn't installed, as far as I can see.")
     _step(o, "launch", READ, app=c.args["app"])
 
