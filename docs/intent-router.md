@@ -74,8 +74,12 @@ the same app, back by words and by goal, a wrong split recovered, Hinglish, narr
 each in one session (lanes stubbed) and reports follow-up accuracy (did each turn land in its task) apart from lanes
 (`tests/test_router_eval_followups.py`). On a136aae: rules 23/42 lanes (it sends "play X on youtube" to Files), follow-ups 9/19; intent with perfect labels
 38/42 lanes, follow-ups 19/19, every turn in its task; noisy 27/42, follow-ups 11/19; 0 unasked actions and 0
-Autopilot switch-ons in every mode. The 4 perfect-label lane misses are follow-ups whose own words hold no action verb
-("only morning ones", "do the desktop too"): the guard judges the turn's words alone and downgrades them to Answer.
+Autopilot switch-ons in every mode. **The guard and follow-ups (Chetan's decision (b), 12 December 2026):** the guard
+also passes when a turn continues, or goes back to, a task whose own earlier user words (typed or heard clearly; never
+a pill, a screen, a page, a file or the model's goal) asked for that same acting lane (`TaskRecord.asked_lanes`,
+memory only; guard row `followup_same_lane`). A new task carries nothing; the scope, the gate, F85/F97 and the cards
+are unchanged; Autopilot off still gives the off line. With it, intent with perfect labels is 41/42 lanes (was 38); the
+one left is "actually just turn it on for me" after a how-to (that task's words asked for guide, not files).
 Live: `--estimate` adds 42 text-only calls (42 credits).
 
 ## Settings (`intent_config.py`, settings.json only)

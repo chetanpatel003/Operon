@@ -89,6 +89,7 @@ class Result:
     image: str = "none"            # full, small, none
     image_px: list = field(default_factory=list)
     guard: str = "pass"            # pass, downgraded
+    guard_row: str = "words_ask_action"  # why it passed: the words ask (words_ask_action) or followup_same_lane
     meter: dict = field(default_factory=dict)
 
     def trace(self) -> dict:
@@ -334,9 +335,15 @@ def asks_action(words: str) -> bool:
                 or files_words.kind(t) in ("do", "site", "follow_up", "this_file"))
 
 
-def checked(res: Result, words: str) -> Result:
-    """The guard, in code: an acting lane the user's words didn't ask for becomes Answer."""
+def checked(res: Result, words: str, carry: frozenset = frozenset()) -> Result:
+    """The guard, in code: an acting lane the user's words didn't ask for becomes Answer. Chetan's decision (b),
+    12 Dec 2026: it also passes when this turn continues (or goes back to) a task whose own earlier user words asked
+    for that same acting lane (`carry`, built by the session from the task's asked_lanes; only the user's own words
+    ever add to it). The gate, the scope and the cards are unchanged after it; Autopilot off still gets the off line."""
     if res.outcome == "label" and res.lane in ACTING and not asks_action(words):
+        if res.lane in carry:
+            res.guard_row = "followup_same_lane"
+            return res
         res.lane, res.guard = "answer", "downgraded"
         if not res.say:
             res.look_again = True  # nothing to say from the label: answer from a look instead

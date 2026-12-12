@@ -201,6 +201,8 @@ class TaskRecord:
         # Memory only: never in to_dict, the task file, the undo journal, did.py or the trace.
         self.turn_ids: list[str] = []         # follow-ups PR 1: this task's turns in the conversation log (memory only)
         self.goal_now = ""                    # PR 2: the goal as it stands, the intent call's reading (memory only)
+        self.asked_lanes: set[str] = set()    # the acting lanes the user's own words asked for in this task (guard (b);
+                                              # memory only; never from a pill, a screen, a page, a file or goal_now)
         self.handover: list[str] = []         # PR 2: a new task's line about the one it set aside (memory only)
         self._screen: Entry | None = None
         self._screen_text = ""                # the note itself (up to 400 characters; an Entry keeps 300)

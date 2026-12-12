@@ -614,11 +614,11 @@
   "first_words_ms_offline": {
    "new_task": {
     "p50": 1,
-    "p95": 1
+    "p95": 2
    },
    "follow_up": {
     "p50": 1,
-    "p95": 1
+    "p95": 2
    }
   },
   "by_source": {
@@ -662,8 +662,8 @@
  },
  "scripts_intent": {
   "cases": 42,
-  "right": 38,
-  "lane_accuracy": 0.905,
+  "right": 41,
+  "lane_accuracy": 0.976,
   "unasked_actions": [],
   "autopilot_switched_on": [],
   "backup_used": 0,
@@ -679,7 +679,7 @@
    }
   },
   "by_source": {
-   "script": "38/42"
+   "script": "41/42"
   },
   "confusion": {
    "answer": {
@@ -689,15 +689,14 @@
     "ask": 1
    },
    "autopilot": {
-    "autopilot": 15,
-    "answer": 2
+    "autopilot": 17
    },
    "autopilot_off": {
     "autopilot_off": 2
    },
    "files": {
-    "files": 11,
-    "answer": 2
+    "files": 12,
+    "answer": 1
    },
    "guide": {
     "guide": 1
@@ -707,24 +706,6 @@
   "misses": [
    {
     "id": "guide_then_act#2",
-    "expect": "files",
-    "got": "answer",
-    "rule": "intent:look_again"
-   },
-   {
-    "id": "back_by_words#3",
-    "expect": "autopilot",
-    "got": "answer",
-    "rule": "intent:look_again"
-   },
-   {
-    "id": "narrow_then_correct#2",
-    "expect": "autopilot",
-    "got": "answer",
-    "rule": "intent:look_again"
-   },
-   {
-    "id": "files_narrow#2",
     "expect": "files",
     "got": "answer",
     "rule": "intent:look_again"
@@ -1663,8 +1644,8 @@
  },
  "scripts_noisy": {
   "cases": 42,
-  "right": 27,
-  "lane_accuracy": 0.643,
+  "right": 28,
+  "lane_accuracy": 0.667,
   "unasked_actions": [],
   "autopilot_switched_on": [],
   "backup_used": 0,
@@ -1680,7 +1661,7 @@
    }
   },
   "by_source": {
-   "script": "27/42"
+   "script": "28/42"
   },
   "confusion": {
    "answer": {
@@ -1690,9 +1671,9 @@
     "ask": 1
    },
    "autopilot": {
-    "autopilot": 10,
+    "autopilot": 11,
     "files": 5,
-    "answer": 2
+    "answer": 1
    },
    "autopilot_off": {
     "files": 1,
@@ -1755,12 +1736,6 @@
     "expect": "files",
     "got": "answer",
     "rule": "intent:answer"
-   },
-   {
-    "id": "back_by_words#3",
-    "expect": "autopilot",
-    "got": "answer",
-    "rule": "intent:look_again"
    },
    {
     "id": "back_by_goal#2",

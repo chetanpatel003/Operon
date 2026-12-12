@@ -49,7 +49,7 @@ def test_no_mode_acts_unasked_or_turns_autopilot_on(results):
 
 
 def test_lane_floors(results):
-    """Floors, so a change that loses lanes shows up. The perfect-label misses are follow-ups the guard downgrades
-    because their own words hold no action verb ("only morning ones", "do the desktop too"): an open question for
-    the driver (PR 3 report), measured here, not changed."""
-    assert results["intent"]["right"] >= 38 and results["rules"]["right"] >= 23
+    """Floors, so a change that loses lanes shows up. Guard (b) (Chetan, 12 Dec 2026) lets a follow-up carry its task's
+    acting lane: 38 -> 41. The one perfect-label miss left is "actually just turn it on for me" after a how-to (the
+    task's own words asked for guide, not files)."""
+    assert results["intent"]["right"] >= 41 and results["rules"]["right"] >= 23  # guard (b): 38 -> 41
