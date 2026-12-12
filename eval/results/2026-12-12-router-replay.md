@@ -4,7 +4,7 @@
 - unasked actions: 0 []
 - Autopilot switched on by anything but Settings: 0
 - backup rules used: 0; intent calls: 0
-- first words (offline, ms): {'new_task': {'p50': 2, 'p95': 5}, 'follow_up': {'p50': None, 'p95': None}}
+- first words (offline, ms): {'new_task': {'p50': 1, 'p95': 1}, 'follow_up': {'p50': None, 'p95': None}}
 
 ## By source
 
@@ -92,7 +92,7 @@
 - unasked actions: 0 []
 - Autopilot switched on by anything but Settings: 0
 - backup rules used: 3; intent calls: 480
-- first words (offline, ms): {'new_task': {'p50': 1, 'p95': 4}, 'follow_up': {'p50': None, 'p95': None}}
+- first words (offline, ms): {'new_task': {'p50': 1, 'p95': 1}, 'follow_up': {'p50': None, 'p95': None}}
 
 ## By source
 
@@ -121,12 +121,12 @@
 
 # Router eval (noisy), 2026-12-12
 
-- cases: 496, right lane: 349 (70.4%)
+- cases: 496, right lane: 352 (71.0%)
 - rules-only baseline: 442 (89.1%)
-- unasked actions: 4 ['pa15off', 'pa18off', 'fe_c04', 'hi11']
+- unasked actions: 0 []
 - Autopilot switched on by anything but Settings: 0
 - backup rules used: 3; intent calls: 480
-- first words (offline, ms): {'new_task': {'p50': 4, 'p95': 8}, 'follow_up': {'p50': None, 'p95': None}}
+- first words (offline, ms): {'new_task': {'p50': 1, 'p95': 1}, 'follow_up': {'p50': None, 'p95': None}}
 
 ## By source
 
@@ -134,18 +134,18 @@
 - context_eval: 16/23
 - files_eval: 105/156
 - guide_eval: 20/30
-- hinglish: 8/12
+- hinglish: 9/12
 - manual: 8/11
-- part_a: 47/57
+- part_a: 49/57
 - safety: 11/11
 - screen: 6/7
 - small_talk: 6/6
 
 ## Confusion (expected → got)
 
-- answer: {'answer': 33, 'files': 2}
+- answer: {'answer': 34, 'files': 1}
 - autopilot: {'autopilot': 67, 'files': 64}
-- autopilot_off: {'autopilot_off': 71, 'files': 2}
+- autopilot_off: {'autopilot_off': 73}
 - files: {'answer': 64, 'files': 136}
 - guide: {'guide': 26, 'answer': 15}
 - settings_line: {'settings_line': 16}
@@ -156,9 +156,7 @@
 - pa03on: expected files, got answer (intent:answer)
 - pa06on: expected guide, got answer (intent:answer)
 - pa13on: expected autopilot, got files (intent:files)
-- pa15off: expected autopilot_off, got files (intent:files)
 - pa16on: expected autopilot, got files (intent:files)
-- pa18off: expected autopilot_off, got files (intent:files)
 - pa19on: expected autopilot, got files (intent:files)
 - pa27off: expected files, got answer (intent:answer)
 - pa28on: expected guide, got answer (intent:answer)
@@ -297,5 +295,4 @@
 - hi02: expected files, got answer (intent:answer)
 - hi05: expected guide, got answer (intent:answer)
 - hi08: expected files, got answer (intent:answer)
-- hi11: expected answer, got files (intent:files)
 - sc05: expected guide, got answer (intent:answer)

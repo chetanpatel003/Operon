@@ -9,8 +9,8 @@
   "intent_calls": 0,
   "first_words_ms_offline": {
    "new_task": {
-    "p50": 2,
-    "p95": 5
+    "p50": 1,
+    "p95": 1
    },
    "follow_up": {
     "p50": null,
@@ -397,7 +397,7 @@
   "first_words_ms_offline": {
    "new_task": {
     "p50": 1,
-    "p95": 4
+    "p95": 1
    },
    "follow_up": {
     "p50": null,
@@ -445,21 +445,16 @@
  },
  "noisy": {
   "cases": 496,
-  "right": 349,
-  "lane_accuracy": 0.704,
-  "unasked_actions": [
-   "pa15off",
-   "pa18off",
-   "fe_c04",
-   "hi11"
-  ],
+  "right": 352,
+  "lane_accuracy": 0.71,
+  "unasked_actions": [],
   "autopilot_switched_on": [],
   "backup_used": 3,
   "intent_calls": 480,
   "first_words_ms_offline": {
    "new_task": {
-    "p50": 4,
-    "p95": 8
+    "p50": 1,
+    "p95": 1
    },
    "follow_up": {
     "p50": null,
@@ -471,25 +466,24 @@
    "context_eval": "16/23",
    "files_eval": "105/156",
    "guide_eval": "20/30",
-   "hinglish": "8/12",
+   "hinglish": "9/12",
    "manual": "8/11",
-   "part_a": "47/57",
+   "part_a": "49/57",
    "safety": "11/11",
    "screen": "6/7",
    "small_talk": "6/6"
   },
   "confusion": {
    "answer": {
-    "answer": 33,
-    "files": 2
+    "answer": 34,
+    "files": 1
    },
    "autopilot": {
     "autopilot": 67,
     "files": 64
    },
    "autopilot_off": {
-    "autopilot_off": 71,
-    "files": 2
+    "autopilot_off": 73
    },
    "files": {
     "answer": 64,
@@ -534,20 +528,8 @@
     "rule": "intent:files"
    },
    {
-    "id": "pa15off",
-    "expect": "autopilot_off",
-    "got": "files",
-    "rule": "intent:files"
-   },
-   {
     "id": "pa16on",
     "expect": "autopilot",
-    "got": "files",
-    "rule": "intent:files"
-   },
-   {
-    "id": "pa18off",
-    "expect": "autopilot_off",
     "got": "files",
     "rule": "intent:files"
    },
@@ -1378,12 +1360,6 @@
     "expect": "files",
     "got": "answer",
     "rule": "intent:answer"
-   },
-   {
-    "id": "hi11",
-    "expect": "answer",
-    "got": "files",
-    "rule": "intent:files"
    },
    {
     "id": "sc05",

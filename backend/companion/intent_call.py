@@ -210,9 +210,14 @@ _ACTION_WORDS = re.compile(
     r"book|buy|order|reserve|fill|submit|apply|subscribe|turn\s+(?:on|off|up|down)|switch|set|change|make|create|"
     r"write|add|convert|merge|compress|empty|mute|unmute|log\s+in|sign\s+in|get\s+me|give\s+me|show\s+me|"
     r"list|read|summari[sz]e|wait|keep|accept|reject|press|click|tap|tick|untick|type|enter|pay|refresh|reload|load|"
-    r"scroll|select|choose|pick|fill|batao|padh\w*|likho|likh\s+do|daal\s+do|daalo|bhar\s+do|bharo|sunao|"
+    r"scroll|select|choose|pick|fill|padh\w*|likho|likh\s+do|daal\s+do|daalo|bhar\s+do|bharo|summary\s+(?:batao|do)|"
     r"kar\s+do|kardo|karo|chala\s+do|chalao|khol\s+do|kholo|dikha\s+do|dikhao|bhej\s+do|bhejo|dhoond\w*|dhund\w*|"
     r"band\s+karo|chalu\s+karo|hata\s+do|mita\s+do|laga\s+do|bana\s+do|chahiye|kharid\w*|book\s+kar\w*)\b", re.I)
+
+
+# "batao" (tell me) asks for words, not an action, unless what it names is a web task's object ("flight batao"); "sunao"
+# (tell, recite) never does. A wrong acting label on a request for words is downgraded.
+_TELL_WEB = re.compile(r"\bbatao\b", re.I)
 
 
 def asks_action(words: str) -> bool:
@@ -223,6 +228,8 @@ def asks_action(words: str) -> bool:
     from .terminal import words as files_words
 
     t = words or ""
+    if _TELL_WEB.search(t) and rules._AP_NOUN.search(t):
+        return True
     return bool(_ACTION_WORDS.search(t) or rules.order(t) or rules.page_task(t) or intent.files_request(t)
                 or files_words.kind(t) in ("do", "site", "follow_up", "this_file"))
 

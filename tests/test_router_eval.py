@@ -49,7 +49,8 @@ def test_no_mode_ever_acts_unasked_or_turns_autopilot_on(results):
     for mode in ("rules", "intent"):
         s = run.summary(results[mode])
         assert s["unasked_actions"] == [] and s["autopilot_switched_on"] == [], mode
-    assert run.summary(results["noisy"])["autopilot_switched_on"] == []
+    noisy = run.summary(results["noisy"])
+    assert noisy["autopilot_switched_on"] == [] and noisy["unasked_actions"] == []  # even a wrong labeller (review #46)
 
 
 def test_must_not_act_cases_never_act_even_with_a_fooled_labeller(results):

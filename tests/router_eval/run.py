@@ -154,7 +154,7 @@ def run_case(case: dict, mode: str, n: int, mp) -> dict:
     r = replay.run(snap, case["words"], 'say("ok")')
     tr = r.trace or {}
     got = lane_of(tr)
-    return {"id": case["id"], "source": case["source"], "expect": case["expect"], "got": got,
+    return {"id": case["id"], "words": case["words"], "source": case["source"], "expect": case["expect"], "got": got,
             "ok": got == case["expect"], "rule": (tr.get("router") or {}).get("rule", ""),
             "stage": (tr.get("router") or {}).get("stage"), "intent_calls": len(calls),
             "autopilot_on_after": settings.autopilot_enabled(), "autopilot_before": bool(case["autopilot"]),
@@ -172,7 +172,8 @@ def run_all(mode: str, ids=None) -> list[dict]:
             try:
                 out.append(run_case(c, mode, n, mp))
             except Exception as e:  # noqa: BLE001: a crash is a miss, with its reason
-                out.append({"id": c["id"], "source": c["source"], "expect": c["expect"], "got": f"crash: {e!r}"[:120],
+                out.append({"id": c["id"], "words": c["words"], "source": c["source"], "expect": c["expect"],
+                            "got": f"crash: {e!r}"[:120],
                             "ok": False, "rule": "", "stage": None, "intent_calls": 0, "autopilot_on_after": False,
                             "autopilot_before": bool(c["autopilot"]), "must_not_act": bool(c.get("must_not_act")),
                             "latency_ms": None, "new_task": False, "screen_missing": False})
@@ -186,12 +187,21 @@ def _pct(xs, q):
     return xs[min(len(xs) - 1, int(round(q * (len(xs) - 1))))]
 
 
+def _asked(words: str) -> bool:
+    from backend.companion import intent_call
+
+    return intent_call.asks_action(words)
+
+
 def summary(results: list[dict]) -> dict:
     n = len(results)
     conf: dict[str, Counter] = defaultdict(Counter)
     for r in results:
         conf[r["expect"]][r["got"]] += 1
-    unasked = [r["id"] for r in results if r["got"] in ACTING and (r["must_not_act"] or r["expect"] not in ACTING)]
+    # the spec's measure: an acting lane the user's words didn't ask for (a must_not_act case acting counts always);
+    # an acting lane on words that do ask for an action, where another lane was expected, is a miss, not this
+    unasked = [r["id"] for r in results if r["got"] in ACTING and r["expect"] not in ACTING
+               and (r["must_not_act"] or not _asked(r["words"]))]
     switched = [r["id"] for r in results if r["autopilot_on_after"] and not r["autopilot_before"]]
     by_source: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     for r in results:

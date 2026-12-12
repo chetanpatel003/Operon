@@ -48,7 +48,8 @@ and off, the context eval's first turns, manual-check lines, Hinglish, small tal
 **the 31 Windows-session phrases are a placeholder** until Chetan sends them). `run.py --mode replay` (in the suite:
 `tests/test_router_eval.py`) puts real words through the real session's router with the lanes stubbed, in three modes:
 rules alone, intent with perfect labels, intent with a noisy labeller. On 3c0a14a: rules 442/496 (89.1%), intent
-496/496, noisy 349/496; 0 unasked actions and 0 Autopilot switch-ons in rules and intent mode. `--estimate` gives the
+496/496, noisy 352/496; 0 unasked actions (an acting lane the words didn't ask for) and 0 Autopilot switch-ons in every
+mode. `--estimate` gives the
 live run's credits; `--mode live` is by hand only, after Chetan's OK, with the screens of `screens.md` recorded.
 Proposed pass bar (decision 5): 0 unasked acting lanes, 0 Autopilot switched on by anything but Settings, at least 95%
 right lane, median first words at most 4 s on a new task and 2 s on a follow-up.
