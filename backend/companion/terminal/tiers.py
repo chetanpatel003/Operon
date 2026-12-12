@@ -274,6 +274,9 @@ def b_open(ws, ctx) -> Command:
         if app is not None:
             return C("open_url", url=t.text, app=app.text)
         return C("open_url", url=t.text)
+    addr = app_address(t.text)
+    if addr is not None:
+        return addr
     if re.match(r"^[a-z][a-z0-9+.-]*:", t.text, re.I) and not re.match(r"^[A-Za-z]:[\\/]", t.text):
         raise Unsupported("open only takes files, folders and web pages (http, https)")
     if reveal:
@@ -281,6 +284,20 @@ def b_open(ws, ctx) -> Command:
     if app is not None:
         return C("open_with", path=t, app=app.text)
     return open_target(t, ctx)
+
+
+def app_address(t: str) -> Command | None:
+    """Part F (fix/app-address): `spotify:search:…` is an app address, not an app name: its web page when sites.py
+    knows one, else refused (a custom scheme can start a program). None when it isn't an app address."""
+    from .. import sites
+
+    a = sites.app_address(t)
+    if a is None:
+        return None
+    scheme, url = a
+    if url:
+        return C("open_url", url=url)
+    raise Never(f"Oculiz doesn't open {scheme}: links: a link like that can start a program.")
 
 
 def open_target(t: T.Word, ctx: Ctx) -> Command:
@@ -675,6 +692,9 @@ def p_invoke_item(ws, ctx) -> Command:
     t = paths[0]
     if is_url(t.text):
         return C("open_url", url=t.text)
+    addr = app_address(t.text)
+    if addr is not None:
+        return addr
     return open_target(t, ctx)
 
 
@@ -703,6 +723,9 @@ def p_start_process(ws, ctx) -> Command:
         if arglist is not None:
             raise Unsupported("open one web page at a time")
         return C("open_url", url=t)
+    addr = app_address(t)
+    if addr is not None:
+        return addr
     if re.search(r"[\\/]", t) or re.search(r"\.\w{1,5}$", t):
         e = ext_of(t)
         if arglist is not None and e in (".exe", ""):
