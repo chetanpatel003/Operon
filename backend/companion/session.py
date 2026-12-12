@@ -152,6 +152,7 @@ class CompanionState:
         self.last_turn_at = 0.0
         self.last_look_at = 0.0  # when a turn last took a screenshot
         self.last_front: dict = {}  # Part B: the front app at the last turn (app id and title hash only)
+        self.running_autopilot = None  # PR 2: (task id, title) while an Autopilot turn runs
         # The shared task context (phase 3): the active task, pending questions, the last 3 summaries.
         self.tasks = tasks.Store()
         self._guide: Guide | None = None
@@ -769,7 +770,8 @@ async def handle(inp: TurnInput):
     def mark_time(name: str) -> None:
         timings[name] = round((time.perf_counter() - t0) * 1000)
 
-    # A new turn interrupts whatever was being said.
+    # A new turn interrupts whatever was being said (and an Autopilot run: PR 2 says so if the turn is a new task).
+    interrupted = STATE.running_autopilot
     STATE.stop()
     STATE.cancel = threading.Event()
     cancel = STATE.cancel
@@ -798,6 +800,7 @@ async def handle(inp: TurnInput):
                            text=inp.text, continue_guide=inp.continue_guide, clicked=inp.clicked,
                            present=inp.mode == "present", do_it=inp.do_it, skill_auto=bool(inp.auto),
                            said_lines=said_lines)
+    turn.interrupted = interrupted
 
     async def produce() -> None:
         try:
@@ -997,6 +1000,10 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     turn.task = _bind_task(turn, inp, route, sg)
     await _trace_front(turn)  # Part B: trace only
     turn.lists_before = len(getattr(turn.task, "lists", []) or []) if turn.task is not None else 0
+    if turn.task is not None and turn.intent is not None and turn.intent.outcome == "label" and turn.intent.goal:
+        turn.task.goal_now = turn.intent.goal  # follow-ups PR 2: the goal as it stands (memory only; first request kept)
+    if turn.task is not None and turn.task_new and getattr(turn, "handover_from", None) is not None:
+        turn.task.handover = _handover_lines(turn.handover_from, turn.task.id)  # fenced as data in its packet
     if turn.task is not None and turn.intent is not None and turn.intent.screen_note and turn.intent_shot is not None:
         turn.task.set_screen_note(turn.intent.screen_note, turn.front)  # Part C: replaced, from the screenshot seen
     if turn.task is not None and turn.own_words and turn.heard:
@@ -1042,7 +1049,11 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         # UIX-Z Z2: reachable only while the click-only setting is on (the router's rule needs req.autopilot).
         from .autopilot import turn as autopilot_turn
 
-        await autopilot_turn.run(turn, HOST)
+        STATE.running_autopilot = (turn.task.id, turn.task.title) if turn.task is not None else ("", "the task")
+        try:
+            await autopilot_turn.run(turn, HOST)
+        finally:
+            STATE.running_autopilot = None
         return
     if route.profile == "answer":
         # Part D: intent mode's Answer lane: Look with an optional image (blind prompt without one)
@@ -1327,21 +1338,29 @@ async def _intent_route(turn, req, rules_route):
             else:
                 b64, px, kind = shot.b64, [shot.w, shot.h], "full"
     task = _resolved_task(turn)
+    from .platform import front as front_mod
+
     try:
-        packet_text = packet_mod.build(task, STATE.tasks, "query", home=terminal_mod.home(), memory="").render_files()
+        changed = front_mod.stale(task, turn.front) if task is not None and getattr(task, "screen_seen", None) else None
+        context, sizes = intent_call.context_block(STATE.tasks, task, front=turn.front, front_changed=changed)
     except Exception:
-        packet_text = ""
-    res = await intent_call.call(rules_route.text or req.text, front=turn.front,
-                                 note=getattr(task, "screen_note", "") if task is not None else "",
-                                 packet_text=packet_text, autopilot_on=bool(req.autopilot), image_b64=b64,
-                                 image_px=px, image=kind)
+        context, sizes = "", {}
+    turn.tr.rec["intent_context"] = sizes  # follow-ups PR 2: the DATA block's section sizes (tokens) only
+    res = await intent_call.call(rules_route.text or req.text, context=context, autopilot_on=bool(req.autopilot),
+                                 image_b64=b64, image_px=px, image=kind)
     res = intent_call.checked(res, req.text)
     turn.intent = res
     if res.outcome != "label":
+        if turn.followup_open and turn.backup_decision is not None:
+            turn.resolved = turn.backup_decision  # the backup word rules decide the task too, only now
+            turn.tr.rec["resolver"] = {**turn.resolved.trace(), "stage": "backup"}
         return rules_route  # the backup rules (Part A)
-    if turn.resolver_unsure and res.new_task is True:
-        turn.resolved = resolve_mod.Decision("new", "intent:new_task_hint", ms=turn.resolved.ms if turn.resolved else 0)
-        turn.tr.rec["resolver"] = turn.resolved.trace()
+    if turn.followup_open:
+        _apply_followup(turn, res, resolve_mod)
+    if turn.resolved is not None and turn.resolved.action == "new" and turn.interrupted:
+        # PR 2: a new task stops what the old one ran first, and says so (the cancel already stopped it; a pending
+        # card was cancelled with it, nothing done)
+        await agent_loop._say(turn, HOST, f"I stopped {turn.interrupted[1]}.", 10)
     text = rules_route.text or req.text
     lane = res.lane
     turn.tr.set_path(f"intent:{lane}")
@@ -1374,6 +1393,37 @@ async def _intent_route(turn, req, rules_route):
     return router.Route(profile="none" if req.autopilot_off == "line" else "files", capture=False,
                         rule="intent:autopilot_off", capture_rule="none" if req.autopilot_off == "line" else "none:files",
                         text=text, line=ap_errors.line(ap_errors.SETTING_OFF))
+
+
+def _apply_followup(turn, res, resolve_mod) -> None:
+    """Follow-ups PR 2: the intent call's "task" decides this turn's task. "back" only to a real paused task (else
+    continue). Deciding never acts: binding happens after, the guard and the Autopilot check still run."""
+    store, active = STATE.tasks, STATE.tasks.active
+    ms = turn.resolved.ms if turn.resolved is not None else 0
+    d = resolve_mod.Decision("continue", "intent:continue", active.id if active is not None else "", ms=ms)
+    if res.task == "new":
+        d = resolve_mod.Decision("new", "intent:new", ms=ms)
+        if active is not None:
+            turn.handover_from = active
+    elif res.task == "back":
+        t = store.find(res.back_to) if res.back_to else None
+        if t is not None and t.state == "paused" and t is not active:
+            d = resolve_mod.Decision("back", "intent:back", t.id, ms=ms)
+    turn.resolved = d
+    turn.tr.rec["resolver"] = {**d.trace(), "stage": "intent"}
+
+
+def _handover_lines(old, new_id: str) -> list[str]:
+    """A new task's one-line handover from the one it set aside, and the last 1-2 log turns of other tasks, marked."""
+    from . import convlog
+
+    last = next((d.line() for e in reversed(convlog.LOG.of_task(old.id)) for d in e.done), "") if old else ""
+    out = [f"Before this: {old.title}" + (f": last done {last}" if last else "") + f" (task {old.id}, paused)"] \
+        if old is not None else []
+    for e in convlog.LOG.others(new_id, 2):
+        did = "; ".join(d.line() for d in e.done[:3])
+        out.append(f"Earlier, another task: \"{e.words[:120]}\"" + (f", did {did}" if did else ""))
+    return out
 
 
 def _answer_lane_route(turn, route, sg):
@@ -1505,22 +1555,28 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
         click = bool(inp.continue_guide or inp.clicked or inp.do_it)
         from . import intent_config
 
-        if intent_config.intent_on() and intent_config.get("resolver_unsure") == "capture":
-            # Part C: no label call; when the word rules can't tell, the intent call's new_task hint decides
-            # (null: the task continues). The hint never acts, it only picks new or continue.
+        if intent_config.intent_on():
+            # Follow-ups PR 2: code decides only the obvious turns (resolve.OBVIOUS: a click, "new task", a
+            # walkthrough, an answer to Oculiz's question, going back by name, no active task or idle). Every other
+            # turn is the intent call's to decide (its "task" field): until it answers, the turn continues the
+            # active task, so the call sees that task's context. The word rules' own answer is kept, and used only
+            # if the intent call fails (timeout, junk, busy, no model). No label call.
             d = resolve.decide(text, STATE.tasks, click=click, guide=STATE.guide is not None)
-            if d.action == "unclear":
-                active = STATE.tasks.active
-                turn.resolver_unsure = True
-                d = resolve.Decision("continue" if active is not None else "new", "intent:unsure",
-                                     active.id if active is not None else "", ms=d.ms)
+            turn.resolver_unsure = d.action == "unclear"  # a screenshot trigger (resolver_unsure = capture)
+            if d.rule not in resolve.OBVIOUS and STATE.tasks.active is not None:
+                turn.backup_decision = d if d.action != "unclear" else resolve.Decision(
+                    "continue", "unclear:continue", STATE.tasks.active.id, ms=d.ms)
+                turn.followup_open = True
+                d = resolve.Decision("continue", "intent:pending", STATE.tasks.active.id, ms=d.ms)
         else:
             d = await resolve.resolve(text, STATE.tasks, click=click, guide=STATE.guide is not None)
     turn.resolved = d
     turn.tr.rec["resolver"] = d.trace()
-    if d.rule == "words:clarify":
+    clar = d if d.rule == "words:clarify" else turn.backup_decision if (
+        turn.followup_open and getattr(turn.backup_decision, "rule", "") == "words:clarify") else None
+    if clar is not None:
         # F108: "on the browser" right after "open my irctc …": the task's last request, with these words.
-        rec = STATE.tasks.find(d.task_id)
+        rec = STATE.tasks.find(clar.task_id)
         last = str(rec.turns[-1].get("user") or "") if rec is not None and rec.turns else ""
         return f"{last} ({text})" if last else text
     if not d.forced:

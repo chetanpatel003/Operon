@@ -14,8 +14,9 @@ never makes intent calls it didn't ask for.
    answers, "Do it for me" clicks and escalation, carry on, the Autopilot switch words (F263). Walkthrough logic stays
    code: F26 (`walkthrough_request`), F107 (`start_plan`), pending answers. Present mode, continue-guide turns, the
    Look button and skills don't reach the intent call.
-2. The resolver (`resolve.py`): word rules. Unsure, with `resolver_unsure = capture`: no label call; the intent
-   call's `new_task` hint picks new or continue (null: continue).
+2. The resolver (`resolve.py`): code decides only the obvious turns (`resolve.OBVIOUS`); every other turn's task is
+   the intent call's `task` field (follow-ups PR 2, below). No label call. `resolver_unsure` now only decides whether
+   an unsure turn is a screenshot trigger (`capture`); in intent mode it no longer labels anything.
 3. The front app (`platform/front.py`, Part B) and `stale()`.
 4. The screenshot: none unless `screen_at_task_start` is on (pending decision 1); then by `screen_policy`. No
    permission or a failed capture: no image (trace `capture.reason` still says why one was wanted).
@@ -30,6 +31,19 @@ never makes intent calls it didn't ask for.
    (reuses the call's screenshot); files (the user's words plus the goal, marked as the router's reading); autopilot;
    ask (speaks the question).
 8. The task keeps the screen note (replaced) when a screenshot was seen.
+
+**Follow-ups (December 2026, PRs 1-2).** In intent mode the model decides which task a turn belongs to, on every turn
+but the obvious ones: code decides a click on a card, ring, Done or "Do it for me", "new task"/"start over", a
+walkthrough under way, an answer to Oculiz's pending question, "back to …" or naming a paused task, and no active task
+(or idle over 15 minutes) (`resolve.OBVIOUS`). Every other turn continues the active task until the intent call
+answers; its `task` field (continue, new, back with a real paused id; can't tell or junk: continue) then decides. The
+word rules (including `words:new_object`) decide only when the intent call fails. The call's DATA block
+(`intent_call.context_block`, at most about 1,400 tokens) carries the current task (id, goal, age), its working state
+(never cut), its turns newest first by budget (words, done records, said; the latest never cut; older ones in one
+line), up to 3 paused tasks, the last 1-2 turns of other tasks and the front app; remembered facts stay with the
+lanes. A new task pauses the old one, gets a one-line handover fenced as data, and an Autopilot run it interrupted
+says "I stopped …". The conversation log (`convlog.py`, PR 1) records every turn and what act() ran, in memory only.
+Rules mode is unchanged.
 
 ## The Answer lane (Part D)
 `profiles.ANSWER` is today's Look with an optional image (plus `need_screen`): with a screenshot it answers and points;
@@ -56,7 +70,8 @@ right lane, median first words at most 4 s on a new task and 2 s on a follow-up.
 
 ## Settings (`intent_config.py`, settings.json only)
 router_mode (intent, rules), screen_at_task_start (false), screen_policy (proposed), intent_image (full; small is
-768 px), intent_answers (true), resolver_unsure (capture), autopilot_off_mode (files; Part A).
+768 px), intent_answers (true), resolver_unsure (capture: in intent mode only the screenshot trigger),
+autopilot_off_mode (files; Part A).
 
 ## Worker
 Kind `intent`: Gemini (AI_MODELS_GEMINI_INTENT, default the screen list) → OpenRouter paid with zero data retention
