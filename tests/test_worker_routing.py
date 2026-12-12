@@ -214,3 +214,36 @@ def test_the_app_names_its_turns_for_the_worker():
     assert brain.TURN_KINDS == ("guide", "look", "query", "files")
     loop = (ROOT / "backend" / "companion" / "loop.py").read_text(encoding="utf-8")
     assert "kind=_profile_name(tr)" in loop
+
+
+# -- intent (Part C of intent-first routing) ----------------------------------------------------
+@pytest.mark.parametrize("image", [True, False])
+def test_the_intent_call_goes_gemini_then_paid_zero_retention_openrouter_then_busy(tmp_path, image):
+    """x-oculiz-kind: intent, with or without a screenshot: Gemini, then OpenRouter paid with zero data retention, then
+    busy. Never Workers AI, never a free model, and a picked model never jumps it."""
+    r = run(tmp_path, kind="intent", image=image)
+    assert r["plan"] == [LITE, FLASH, OR_LITE, OR_FLASH] and r["answered"] == LITE
+    r = run(tmp_path, kind="intent", image=image, fail=["gemini"])
+    assert r["answered"] == OR_LITE and r["calls"][-1]["provider"] == {"zdr": True, "data_collection": "deny"}
+    r = run(tmp_path, kind="intent", image=image, fail=["gemini", "or"])
+    assert r["error"]["code"] == "busy" and not any(c["via"] == "cf" for c in r["calls"])
+    llama = {"via": "cf", "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "mult": 1}
+    assert run(tmp_path, kind="intent", image=image, wanted=llama)["plan"] == [LITE, FLASH, OR_LITE, OR_FLASH]
+
+
+def test_the_intent_call_never_reaches_a_free_model_or_workers_ai_even_when_handed_one(tmp_path):
+    for plan in ([{"model": "google/gemma-4-31b-it:free", "via": "or", "paid": False}],
+                 [{"model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "via": "cf", "paid": False}]):
+        r = run(tmp_path, kind="intent", image=True, plan=plan)
+        assert "answered" not in r and r["calls"] == []
+
+
+def test_users_never_reach_openrouter_for_intent_without_the_switch(tmp_path):
+    r = run(tmp_path, kind="intent", image=True, toml_users=True)
+    assert r["plan"] == [LITE, FLASH]
+
+
+def test_the_cloud_mirror_counts_an_intent_call_as_one_ask():
+    from cloud import ai
+
+    assert ai.WEIGHTS["intent"] == 1.0

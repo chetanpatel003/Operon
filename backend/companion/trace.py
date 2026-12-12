@@ -38,7 +38,13 @@ MAX_BYTES = 10 * 1024 * 1024  # then the file moves to .1 and a new one starts
 # path (today's branch in session.run_turn) -> profile (the design's name for it).
 PROFILE_OF = {
     "autopilot": "autopilot",   # UIX-Z Z2: a routed Autopilot task (only while autopilot_enabled is on)
-    "autopilot_off": "none",    # UIX-R R10: Autopilot is off, or words asked to switch it: a line by code
+    "autopilot_off": "none",
+    "intent:answer": "look",      # Part C: intent mode's lanes (path intent:<lane>)
+    "intent:guide": "guide",
+    "intent:files": "files",
+    "intent:autopilot": "autopilot",
+    "intent:ask": "none",
+    "intent:autopilot_off": "files",  # the F262 path (autopilot_off_mode files; "line": none)    # UIX-R R10: Autopilot is off, or words asked to switch it: a line by code
     "query": "query",
     "look": "look",
     "guide": "guide",
@@ -190,8 +196,10 @@ class Trace:
         self._line_steps: dict[str, dict] = {}
 
     def set_path(self, path: str) -> None:
+        if self.rec.get("path", "").startswith("intent:") and not path.startswith("intent:"):
+            return  # Part C: an intent-mode turn keeps its path, intent:<lane>, whatever runs the lane
         self.rec["path"] = path
-        self.rec["profile"] = PROFILE_OF.get(path, "none")
+        self.rec["profile"] = PROFILE_OF.get(path, PROFILE_OF.get(path.split(":", 1)[-1], "none"))
 
     # F120: the time from a click on the ringed control to the next ring. Numbers and a flag only.
     def start_click_timing(self, clicked: dict | None) -> None:

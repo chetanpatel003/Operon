@@ -22,6 +22,17 @@ os.environ["HF_HUB_OFFLINE"] = "1"  # no model download from a test (the app's s
 
 
 @pytest.fixture(autouse=True)
+def _router_mode_rules(request, monkeypatch):
+    """Part C: router_mode defaults to "intent" (Chetan, 12 Dec 2026); tests written for the rules router pin it to
+    "rules" here. A test of intent mode is marked @pytest.mark.intent_mode."""
+    from backend.companion import intent_config
+
+    # Set both ways: an eval runner imported by an earlier test pins the module-wide default to "rules".
+    monkeypatch.setattr(intent_config, "_DEFAULT_ROUTER_MODE",
+                        "intent" if request.node.get_closest_marker("intent_mode") is not None else "rules")
+
+
+@pytest.fixture(autouse=True)
 def _home_guard():
     import keyring
 

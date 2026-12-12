@@ -39,6 +39,10 @@ The router picks **one lead profile per request** and decides whether the
 screen is captured. If the request is unclear it asks the user one short
 question.
 
+**Intent mode (Part C, the default).** One intent call per turn of free words picks the lane, after the code
+shortcuts and walkthrough logic and before the backup rules, which route the turn whenever it fails: see
+[intent-router.md](intent-router.md).
+
 **Backup rules (Part A of intent-first routing, December 2026).** Today's rules, made safe on their own: they are
 the router while `router_mode` is `rules`, and the fallback whenever the intent call fails. Words about the Autopilot
 switch ("turn on autopilot", "autopilot band karo") are a code shortcut (`autopilot_setting`, trace rule

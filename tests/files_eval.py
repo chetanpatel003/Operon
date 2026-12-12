@@ -603,6 +603,8 @@ def main(argv=None) -> int:
     # The home guard (tests/home_guard.py), offline and live. Live reads the sign-in token once, before the
     # guard goes on; after that the keychain is an in-memory one holding only that token.
     import home_guard
+    from backend.companion import intent_config as _intent_config  # noqa: E402
+    _intent_config._DEFAULT_ROUTER_MODE = "rules"  # Part C: this eval measures the rules router (no intent calls)
 
     secrets = None
     if a.mode == "live":

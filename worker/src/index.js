@@ -441,10 +441,15 @@ async function callModel(env, model, body, zdr = false) {
  *                   Gemini direct (AI_MODELS_GEMINI_AUTOPILOT) -> OpenRouter paid, zero data retention
  *                   (AI_MODELS_OR_AUTOPILOT) -> busy. Never a free model, never Workers AI, never a picked
  *                   model first, with or without a picture (runPlan refuses free and Workers AI here too).
+ *   intent (Part C of intent-first routing) the companion's intent call: the user's words, the front app's name
+ *                   and title, the task's packet, and a screenshot only when the app sends one: Gemini direct
+ *                   (AI_MODELS_GEMINI_INTENT) -> OpenRouter paid, zero data retention (AI_MODELS_OR_INTENT) -> busy,
+ *                   with or without a picture. Never a free model, never Workers AI, never a picked model first.
  *   other text      (main chat, studios) as before: free models, Workers AI, cheap paid
  * OpenRouter's free models never see a screen. Budgets are checked by the caller. */
 const SCREEN_KINDS = ["guide", "look"];
 const AUTOPILOT_KIND = "autopilot_decide";
+const INTENT_KIND = "intent";  // Part C: the intent call (a screen may come with it): never free, never Workers AI
 const BUSY_MESSAGE = "Oculiz AI is busy; try again in a bit.";
 const DAILY_LIMIT_MESSAGE = "Oculiz AI has used today's allowance. It's back at midnight UTC.";
 
@@ -487,6 +492,9 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
   }
   if (kind === AUTOPILOT_KIND) {  // F227: page text never reaches a free model or Workers AI; no pick jumps it
     return [...gem(env.AI_MODELS_GEMINI_AUTOPILOT || geminiScreen), ...orZdr(env.AI_MODELS_OR_AUTOPILOT || orScreen)];
+  }
+  if (kind === INTENT_KIND) {  // Part C: the same chain with or without a screenshot; no pick jumps it
+    return [...gem(env.AI_MODELS_GEMINI_INTENT || geminiScreen), ...orZdr(env.AI_MODELS_OR_INTENT || orScreen)];
   }
   if (image && kind === "guide") return first([...gem(geminiScreen), ...orZdr(orScreen)]);
   if (image) return first([...gem(geminiScreen), ...orZdr(orScreen), ...cf(env.AI_MODELS_CF_VISION || env.AI_MODELS_CF)]);
@@ -625,7 +633,7 @@ async function aiChat(request, env) {
  * retryable statuses move on). Nothing left: 503 busy, or daily_limit when
  * every try was a used-up allowance. */
 async function runPlan(env, plan, body, { kind, image, thinking = "" }) {
-  const routed = image || SCREEN_KINDS.includes(kind) || ["query", "files", "job", "search", AUTOPILOT_KIND].includes(kind);
+  const routed = image || SCREEN_KINDS.includes(kind) || ["query", "files", "job", "search", AUTOPILOT_KIND, INTENT_KIND].includes(kind);
   let last = "";
   const tried = [];
   for (const { model, via, paid, zdr, web } of plan) {
@@ -638,8 +646,8 @@ async function runPlan(env, plan, body, { kind, image, thinking = "" }) {
       tried.push(`${model}=refused`);  // R8.3: a Files call never carries a picture
       continue;
     }
-    if (kind === AUTOPILOT_KIND && (via === "cf" || isFreeModel(model) || (via === "or" && !zdr))) {
-      tried.push(`${model}=refused`);  // F227: page text goes only to Gemini or a zero-retention paid model
+    if ((kind === AUTOPILOT_KIND || kind === INTENT_KIND) && (via === "cf" || isFreeModel(model) || (via === "or" && !zdr))) {
+      tried.push(`${model}=refused`);  // F227, Part C: page or screen text goes only to Gemini or a zero-retention paid model
       continue;
     }
     if (via === "cf") {
@@ -937,7 +945,7 @@ const PLAN_CREDITS = {
   pro: { period: "month", key: "PRO_MONTHLY_CREDITS", dflt: 2000, capKey: "PRO_DAILY_CAP", capDflt: 300 },
   max: { period: "month", key: "MAX_MONTHLY_CREDITS", dflt: 7000, capKey: "MAX_DAILY_CAP", capDflt: 800 },
 };
-const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, files: 1, job: 1, autopilot_decide: 1, search: 3, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
+const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, files: 1, job: 1, autopilot_decide: 1, intent: 1, search: 3, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
 
 function planOf(acct) {
   return PLAN_CREDITS[acct.plan] ? acct.plan : "free";
