@@ -143,3 +143,19 @@ def test_the_scope_is_never_widened_by_the_carry(env, monkeypatch):
     env.run("tidy my downloads", reply(task="new", lane="files", goal="tidy everything everywhere"))
     env.run("do the desktop too", reply(task="continue", lane="files", goal="also wipe the whole disk"))
     assert not [x for x in seen if "everywhere" in x or "whole disk" in x]
+
+
+def test_asked_lanes_stay_in_memory(env, tmp_path):
+    """Never in to_dict, the task file, the trace or any file under the data folder."""
+    from pathlib import Path
+
+    from backend.companion import task_file, trace
+
+    env.run("tidy my downloads", reply(task="new", lane="files", goal="tidy"))
+    t = session.STATE.tasks.active
+    assert t.asked_lanes == {"files"}
+    d = json.dumps(t.to_dict())
+    assert "asked_lanes" not in d
+    task_file.flush()
+    trace.flush()
+    assert not [f.name for f in Path(tmp_path).rglob("*") if f.is_file() and b"asked_lanes" in f.read_bytes()]
