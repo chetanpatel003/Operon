@@ -91,7 +91,8 @@ def test_an_app_that_isnt_installed_but_has_a_site_opens_on_the_web(monkeypatch,
         args = {"app": "Spotify"}
     run_mod._x_launch(Cmd(), rc, o)
     assert [s.op for s in o.steps] == ["open_url"] and o.steps[0].args["url"] == "https://open.spotify.com"
-    assert "Spotify isn't installed here, so I opened it on the web." in o.notes
+    # F268 (Chetan, 12 Dec 2026): it now asks first, on a card written by code (tests/test_fix_apps_to_files.py)
+    assert o.steps[0].card == "Spotify isn't installed as an app. Open open.spotify.com in your browser instead?"
 
 
 def test_an_app_that_isnt_installed_and_has_no_site_still_says_so(monkeypatch):

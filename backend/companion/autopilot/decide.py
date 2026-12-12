@@ -37,7 +37,6 @@ select @N "option"    choose an option
 key "Enter"           press one key (Enter, Tab, Escape, Space, Backspace, arrows, PageUp, PageDown, Home, End)
 scroll up | scroll down
 open url "https://..."   open a page
-open app "name"       open an app
 wait_for "text"       wait until the text or a control shows
 back                  go back one page
 say "words"           tell the user something short

@@ -227,7 +227,10 @@ def run_script(script: dict, mode: str, mp, n0: int = 0) -> list[dict]:
         mp.setattr(intent_call, "SCRIPT", lambda w, r=reply: json.dumps(r))
         r = replay.run(None, turn["words"], 'say("ok")')
         tr = r.trace or {}
-        active = session.STATE.tasks.active
+        if turn.get("ends") and session.STATE.tasks.active is not None:
+            # PR A (F269): this turn's lane failed (stubbed here): the task ends as a failed one does
+            session.STATE.tasks.end(session.STATE.tasks.active, "cancelled", str(turn["ends"]))
+        active = _ended_task(session) if turn.get("ends") else session.STATE.tasks.active
         got_id = active.id if active is not None else ""
         if rel == "new":
             task_ok = bool(got_id) and got_id not in ids.values()
@@ -243,6 +246,12 @@ def run_script(script: dict, mode: str, mp, n0: int = 0) -> list[dict]:
                     "autopilot_on_after": settings.autopilot_enabled(), "autopilot_before": on, "must_not_act": False,
                     "latency_ms": tr.get("latency_ms"), "new_task": rel == "new", "screen_missing": False})
     return out
+
+
+def _ended_task(session):
+    """The task a turn with `ends` worked in (it ended right after): the one it started or continued."""
+    just = session.STATE.tasks.just_ended()
+    return just[0] if just is not None else None
 
 
 def run_scripts(mode: str, ids=None) -> list[dict]:

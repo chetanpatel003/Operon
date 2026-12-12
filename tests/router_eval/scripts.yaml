@@ -117,3 +117,9 @@ scripts:
   turns:
   - {words: "do the thing", task: A, lane: ask}
   - {words: "tidy my downloads", task: A, lane: files}
+- id: fail_then_try_again
+  why: F269, the live case after PR A (12 Dec 2026). The task fails on step 1 (handed to Guide); "try again" continues it
+  autopilot: true
+  turns:
+  - {words: "play spider man trailer on youtube", task: A, lane: autopilot, ends: handed_to_guide}
+  - {words: "try again", task: A, lane: autopilot}
