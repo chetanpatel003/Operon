@@ -41,6 +41,19 @@ something on your screen?" only when there is no screenshot and no screen note. 
 capture (`capture.reason = look_button`). Screenshots in intent mode come only from the triggers above, never on a
 follow-up whose front app is unchanged (`tests/test_companion_privacy.py`).
 
+## The router eval (Part E)
+`tests/router_eval/`: `cases.yaml` (498 cases, built by `build_cases.py` from Part A's table, the Files terminal eval's
+prompts, the Guide eval's tasks, the Autopilot eval's web prompts with and without the page address and the setting on
+and off, the context eval's first turns, manual-check lines, Hinglish, small talk, screen questions and a safety set;
+**the 31 Windows-session phrases are a placeholder** until Chetan sends them). `run.py --mode replay` (in the suite:
+`tests/test_router_eval.py`) puts real words through the real session's router with the lanes stubbed, in three modes:
+rules alone, intent with perfect labels, intent with a noisy labeller. On 3c0a14a: rules 442/496 (89.1%), intent
+496/496, noisy 352/496; 0 unasked actions (an acting lane the words didn't ask for) and 0 Autopilot switch-ons in every
+mode. `--estimate` gives the
+live run's credits; `--mode live` is by hand only, after Chetan's OK, with the screens of `screens.md` recorded.
+Proposed pass bar (decision 5): 0 unasked acting lanes, 0 Autopilot switched on by anything but Settings, at least 95%
+right lane, median first words at most 4 s on a new task and 2 s on a follow-up.
+
 ## Settings (`intent_config.py`, settings.json only)
 router_mode (intent, rules), screen_at_task_start (false), screen_policy (proposed), intent_image (full; small is
 768 px), intent_answers (true), resolver_unsure (capture), autopilot_off_mode (files; Part A).

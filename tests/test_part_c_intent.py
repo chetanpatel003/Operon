@@ -227,3 +227,23 @@ def test_every_eval_runner_pins_the_rules_router():
     root = Path(__file__).resolve().parent
     for name in ("files_terminal_eval.py", "files_eval.py", "guide_eval.py", "context_eval.py"):
         assert '_intent_config._DEFAULT_ROUTER_MODE = "rules"' in (root / name).read_text(encoding="utf-8"), name
+
+
+def test_a_request_for_words_is_never_an_action():
+    """'sunao' (tell, recite) and 'batao' (tell me) ask for words: a wrong acting label is downgraded. 'batao' counts
+    only with a web task's object ('flight batao')."""
+    for words in ("mujhe ek joke sunao", "aaj ka mausam batao", "koi kahani sunao"):
+        r = intent_call.checked(intent_call.Result("label", lane="files"), words)
+        assert (r.lane, r.guard) == ("answer", "downgraded"), words
+    r = intent_call.checked(intent_call.Result("label", lane="autopilot"), "Delhi se Mumbai ki sasti flight batao")
+    assert r.guard == "pass"
+
+
+def test_a_files_label_on_a_web_task_with_autopilot_off_still_says_the_off_line(replay, script):
+    """The model says files for 'find flights to Goa' (Autopilot off): the backup rules would give the off line, so the
+    user hears it first (path intent:autopilot_off), then Files."""
+    script(reply(lane="files", goal="flights to Goa"))
+    r = replay.run(None, "find flights to Goa", "```bash\ndone\n```")
+    said = " ".join(e["text"] for e in r.of("line"))
+    assert said.startswith("Autopilot is off. You can turn it on in Settings.")
+    assert r.trace["router"]["rule"] == "intent:autopilot_off" and r.trace["path"] == "intent:autopilot_off"

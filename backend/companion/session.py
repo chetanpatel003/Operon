@@ -1343,10 +1343,12 @@ async def _intent_route(turn, req, rules_route):
         return router.Route(profile="none", capture=False, rule="intent:ask", capture_rule="none", text=text)
     if lane == "guide":
         return router.Route(profile="guide", capture=True, rule="intent:guide", capture_rule="intent", text=text)
-    if lane == "files":
+    if lane == "files" and not (not req.autopilot and rules_route.rule == "words:autopilot_off"):
         return router.Route(profile="files", capture=False, rule="intent:files", capture_rule="none:files", text=text)
+    # files on words the backup rules send to the off line (a web task, Autopilot off), or autopilot: the off line first,
+    # so the user always hears why it can't drive
     # autopilot: only with the setting on; off, the F262 path (the label never turns it on)
-    if req.autopilot:
+    if req.autopilot and lane == "autopilot":
         return router.Route(profile="autopilot", capture=False, rule="intent:autopilot", capture_rule="none:autopilot",
                             text=text)
     from .autopilot import errors as ap_errors
