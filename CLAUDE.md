@@ -152,6 +152,16 @@ Rules from the design: profiles never call OS code (only the platform layer
 does); synthetic input stays in the Rust shell; controls are found again by
 fingerprint, never by saved pixel positions.
 
+### Backup rules (Part A of intent-first routing)
+
+The rules router is made safe on its own (`router_mode` stays `rules`): "turn on autopilot" and its Hinglish forms
+are a code shortcut (rule `words:autopilot_setting`, nothing changes, F263); with Autopilot off a website task gets the
+code's "Autopilot is off" line (rule `words:autopilot_off`), then `autopilot_off_mode` (settings.json only: `files`,
+the default, runs Files told it may only open pages; `line` stops, F262); a task on a page by its address reaches
+Autopilot before `open_site` (F264); orders never land in Query (`router_rules.order`, rule `words:order`); the 120 s
+follow-up look and the play/find/open verbs need a screen reference. Detail: docs/companion-architecture.md section 3;
+table: `tests/test_part_a_cases.py`.
+
 ### Turn trace (local only)
 
 Every companion turn writes one JSON line to
@@ -159,7 +169,7 @@ Every companion turn writes one JSON line to
 the macOS app the data dir is `~/Library/Application Support/com.oculiz.app`).
 It records: request id, `path` (today's branch: query, look, guide,
 guide_continue, guide_aside, skill, present, model_switch, bye, shortcut:undo,
-teach, ask, do_it, look_now, screen_action, files), `profile` (guide, query, look, files or none), `find_path` (Guide turns: how the
+teach, ask, do_it, look_now, screen_action, files, autopilot, autopilot_off: the code's Autopilot line, Part A), `profile` (guide, query, look, files or none), `find_path` (Guide turns: how the
 step's target was found: fingerprint or name with no model call, or model;
 phase 6 b, `guide_find.py`), `router` (stage 1: the
 profile, capture and the rule from `backend/companion/router_rules.py` that

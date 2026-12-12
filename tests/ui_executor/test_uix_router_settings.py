@@ -54,7 +54,12 @@ def test_an_unclear_one_asks_one_short_question(text):
 @pytest.mark.parametrize("text", CLEAR + ASKS + UNCHANGED)
 def test_setting_off_means_nothing_routes_to_autopilot(text):
     off = router.route(R(text))
-    assert off.profile != "autopilot" and "autopilot" not in off.rule
+    assert off.profile != "autopilot"
+    # UIX-R R10 (F262): what would be an Autopilot task gets the code's "Autopilot is off" line; the rest as before
+    if text in UNCHANGED:
+        assert "autopilot" not in off.rule and not off.line
+    else:
+        assert off.rule == "words:autopilot_off" and off.line == "Autopilot is off. You can turn it on in Settings."
     assert router.route(R(text, autopilot=False)) == off
 
 

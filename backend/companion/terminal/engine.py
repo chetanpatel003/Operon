@@ -427,7 +427,8 @@ def _user(turn, st: TurnState, blocks: list[str]) -> str:
 
     approved = [fmt_home(str(folders_mod.normalise(f)), st.rc.home) for f in folders_mod.saved()][:12]
     pk = getattr(st, "packet", None)
-    parts = [f"REQUEST (the user's words): {turn.user_text}", f"CURRENT FOLDER: {fmt_home(st.rc.cwd, st.rc.home)}",
+    note = getattr(turn, "files_note", "") or ""  # Part A (F262): a code-written note (Autopilot is off), never the model's
+    parts = [f"REQUEST (the user's words): {turn.user_text}", *([note] if note else []), f"CURRENT FOLDER: {fmt_home(st.rc.cwd, st.rc.home)}",
              "APPROVED FOLDERS (Oculiz may change things only here; look here first): " +
              (", ".join(approved) if approved else "none yet (a change asks the user for its folder)"),
              *([pk.render_files()] if pk is not None and pk.render_files() else []),  # F105: the task's packet

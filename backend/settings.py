@@ -102,6 +102,18 @@ def autopilot_enabled() -> bool:
     return load().get(AUTOPILOT_KEY) is True
 
 
+# Part A (F262): with Autopilot off, what a website task gets after the code's "Autopilot is off" line. "files"
+# (default, pending Chetan's decision 4): Files does what it can without clicking inside pages; "line": the line only.
+# Only settings.json changes it: no words, model output, page or file can.
+AUTOPILOT_OFF_MODE_KEY = "autopilot_off_mode"
+AUTOPILOT_OFF_MODES = ("files", "line")
+
+
+def autopilot_off_mode() -> str:
+    v = load().get(AUTOPILOT_OFF_MODE_KEY)
+    return v if v in AUTOPILOT_OFF_MODES else "files"
+
+
 def set_autopilot_enabled(on: bool) -> bool:
     save_raw({AUTOPILOT_KEY: bool(on)})
     return autopilot_enabled()

@@ -21,7 +21,10 @@ from .. import sites
 
 MAX_DOMAINS = 3
 
-_HOST = re.compile(r"(?<![@\w.-])((?:https?://)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:[/?#][^\s\"'<>]*)?)",
+# UIX-R R10: a URL whose host is an IPv4 address or localhost counts too (http://127.0.0.1:7852/login.html: the host
+# 127.0.0.1, not "login.html" from its path); a bare name still needs letters at the end (example.com).
+_HOST = re.compile(r"(?<![@\w.-])((?:https?://(?:\d{1,3}(?:\.\d{1,3}){3}|localhost)(?::\d+)?(?:[/?#][^\s\"'<>]*)?)|"
+                   r"(?:https?://)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:[/?#][^\s\"'<>]*)?)",
                    re.I)
 _PROFILE = re.compile(r"^\{profile:([a-z_]+)\}$")
 _SECOND_LEVEL = {"co", "com", "org", "net", "gov", "ac", "edu"}

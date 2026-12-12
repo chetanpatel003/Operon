@@ -942,7 +942,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
                           recent_tasks=tuple(STATE.tasks.recent), files_recent=_files_memory(turn),
                           files_automation=bool(getattr(_resolved_task(turn), "automation", "")),
                           plan_waiting=tuple(STATE.guide.plan) if agent_loop.plan_waiting(STATE.guide) else (),
-                          autopilot=_autopilot_on())
+                          autopilot=_autopilot_on(), autopilot_off=_autopilot_off_mode())
     route = router.route(req)
     turn.start_plan = route.rule == "words:start_plan"
     if route.rule == "words:this_file":
@@ -973,6 +973,15 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         route = router.with_label(req, route, fallback["label"], kind)
     turn.tr.router(stage=1, profile=route.profile, capture=route.capture, rule=route.rule,
                    capture_rule=route.capture_rule, routed=route.routed, fallback=fallback)
+    if route.line:
+        # Part A (F262): Autopilot is off: the code's line first. autopilot_off_mode "line": that's all (no model
+        # call, nothing opened); "files": Files then does what opening can do, told so by code.
+        turn.tr.step("autopilot", {}, result=SETTING_OFF_REASON)
+        turn.tinfo["outcome"] = "answered"
+        await _say_once(turn, "autopilot_off", route.line, 10)
+        if route.profile != "files":
+            return
+        turn.files_note = router.rules.AUTOPILOT_OFF_FILES_NOTE
     if route.ends_guide:
         _end_guide(turn, "new_task")  # "yes": the new request replaces the walkthrough
     turn.task = _bind_task(turn, inp, route, sg)
@@ -1272,6 +1281,19 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
     return None
 
 
+SETTING_OFF_REASON = "setting_off"  # autopilot/errors.SETTING_OFF: the trace's reason for an R10 line
+
+
+def _autopilot_off_mode() -> str:
+    """Part A (F262): settings.autopilot_off_mode(), "files" or "line"; settings.json only."""
+    from .. import settings
+
+    try:
+        return settings.autopilot_off_mode()
+    except Exception:
+        return "files"
+
+
 def _autopilot_on() -> bool:
     """UIX-Z Z2: the click-only setting, read at each turn. Never from words, a model, a page or a file."""
     from .. import settings
@@ -1347,6 +1369,13 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
         sc = router.shortcut(_router_request(inp, user_text, skill_start, guide_active=STATE.guide is not None,
                                          can_undo=STATE.tasks.can_undo),
                              after="model_switch")
+    if sc is not None and sc.name == "autopilot_setting":
+        # Part A (F263): words can't change the Autopilot switch; say where it is. Nothing changes, no model call.
+        tr.router(stage=1, profile="none", capture=False, rule="words:autopilot_setting")
+        tr.step("autopilot", {}, result=SETTING_OFF_REASON)
+        turn.tinfo["outcome"] = "answered"
+        await _say_once(turn, "autopilot_off", router.rules.AUTOPILOT_SWITCH_LINE, 10)
+        return None
     if sc is not None and sc.name == "bye":
         # "Okay thanks" / "stop" while talking back and forth: end the conversation.
         tr.router(stage=1, profile="none", capture=False, rule="shortcut:bye")

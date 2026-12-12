@@ -182,6 +182,20 @@ order and by name, is in `router_rules.py` (the word patterns stay in
 rule, capture_rule); stage 2 is the Query model's `need_screen`, recorded by
 `loop.check`.
 
+**Backup rules (Part A of intent-first routing, December 2026).** Today's rules, made safe on their own: they are
+the router while `router_mode` is `rules`, and the fallback whenever the intent call fails. Words about the Autopilot
+switch ("turn on autopilot", "autopilot band karo") are a code shortcut (`autopilot_setting`, trace rule
+`words:autopilot_setting`): a line saying where the switch is, nothing changes, no model call (F263). With Autopilot
+off, a website task gets "Autopilot is off. You can turn it on in Settings." (rule `words:autopilot_off`, step
+`autopilot` result `setting_off`); then `autopilot_off_mode` (settings.json only) decides: `files` (default) runs Files
+with a code note that it may only open pages, `line` stops there (F262). A task on a page given by its `http(s)://`
+address goes to Autopilot before Files' `open_site` (`router_rules.page_task`; a bare "open <site>" still opens, F264).
+Orders never land in Query (`router_rules.order`: "give me…", "get me…", "I need <thing> for…", "cheapest flight to
+Patna?", Hinglish "… kar do / dikha do / dhoondo"): one with a web task's object goes to Autopilot or the off line, any
+other to Files (rule `words:order`), one about the screen looks. The 120 s `follow_up` look and the `needs_screen` verbs
+(play, find, open, skip, subscribe) count only with a screen reference ("this", "here", "it", "the second one", "the
+button"). Table: `tests/test_part_a_cases.py`.
+
 During a walkthrough (F26), `router_rules.walkthrough_request` sorts a request
 into an aside (about the step or the screen: stays in the walkthrough) or a new
 task ("run youtube", "open my email", "what's the weather"); a new task, or words

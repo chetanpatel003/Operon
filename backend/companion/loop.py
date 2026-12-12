@@ -73,6 +73,8 @@ class Turn:
     files_now: str | None = None     # phase 8: Query/Look's need_files("what"): the turn goes on in Files
     files_selection: list = field(default_factory=list)  # phase 8: Finder/Explorer's selection ("open this file")
     files_open_doc: str = ""  # the document in the Excel or Word window the user is looking at
+    code_lines: int = 0  # lines said by code this turn (_say), numbered apart from the model's
+    files_note: str = ""  # Part A (F262): a code-written note for the Files model (Autopilot is off), never user text
     files_rules: Any = None          # phase 8: the rules fast path's answer (terminal/rules.Rules; no model call)
     files_automation: str = ""       # F97: the automation the last request was about
     files_earlier: list = field(default_factory=list)  # T11: what the last Files request opened or changed ("it")
@@ -542,7 +544,10 @@ async def _say(turn: Turn, host, msg: str, wait_s: float = 30) -> None:
     """One spoken line, outside a model's answer."""
     sp = speech.LineSpeaker(turn.on_voice)
     host.state.speaker = turn.speaker = sp
-    lid = f"{turn.turn_id}-1"
+    # Part A: a code line can come before a model's answer in the same turn (the "Autopilot is off" line, then Files),
+    # whose lines number from 1: code lines take their own sequence so no two lines share an id in the overlay.
+    turn.code_lines += 1
+    lid = f"{turn.turn_id}-c{turn.code_lines}"
     turn.emit({"type": "line", "id": lid, "text": msg})
     turn.tr.step("say", {"text": msg}, "spoken")
     sp.say(lid, msg)
