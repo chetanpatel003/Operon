@@ -84,7 +84,9 @@ _FOR_ME = re.compile(r"\b(for me|yourself|on your own|automatically|by yourself)
 _DONE = re.compile(
     r"^\s*(?:(?:ok(?:ay)?|alright|all right|cool|great|perfect|nice|awesome|got it|understood|fine|good|right|"
     r"thanks?(?: you)?(?: so much| a lot| very much)?|thank you|cheers|ta|"
-    r"that'?s (?:it|all|enough|great|perfect|helpful|fine)|that will do|that'?ll do|that was (?:it|helpful)|"
+    r"that'?s (?:it|all|enough|great|perfect|helpful|fine|alright|all right|ok(?:ay)?)|that will do|that'?ll do|"
+    r"that was (?:it|helpful)|"
+    r"it'?s (?:alright|all right|fine|ok(?:ay)?)|no worries|no problem|"  # Part F (fix/goodbye-words)
     r"(?:i'?m |we'?re )?(?:done|good|all set|sorted)|"
     r"no(?:pe)?(?:,? that'?s (?:it|all))?|nothing(?: else)?|never ?mind|forget it|"
     r"stop(?: (?:listening|talking))?|shut up|be quiet|quiet|enough|cancel|"
