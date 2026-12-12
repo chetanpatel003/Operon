@@ -68,6 +68,16 @@ live run's credits; `--mode live` is by hand only, after Chetan's OK, with the s
 Proposed pass bar (decision 5): 0 unasked acting lanes, 0 Autopilot switched on by anything but Settings, at least 95%
 right lane, median first words at most 4 s on a new task and 2 s on a follow-up.
 
+**Follow-up scripts (PR 3).** `tests/router_eval/scripts.yaml`: 18 multi-turn scripts, 42 turns (Chetan's two
+turns with Autopilot on and off, open then act, Files then Autopilot, Answer then act, Guide then act, a new task in
+the same app, back by words and by goal, a wrong split recovered, Hinglish, narrowing and correcting). `run.py` plays
+each in one session (lanes stubbed) and reports follow-up accuracy (did each turn land in its task) apart from lanes
+(`tests/test_router_eval_followups.py`). On a136aae: rules 27/42 lanes, follow-ups 9/19; intent with perfect labels
+38/42 lanes, follow-ups 19/19, every turn in its task; noisy 27/42, follow-ups 11/19; 0 unasked actions and 0
+Autopilot switch-ons in every mode. The 4 perfect-label lane misses are follow-ups whose own words hold no action verb
+("only morning ones", "do the desktop too"): the guard judges the turn's words alone and downgrades them to Answer.
+Live: `--estimate` adds 42 text-only calls (42 credits).
+
 ## Settings (`intent_config.py`, settings.json only)
 router_mode (intent, rules), screen_at_task_start (false), screen_policy (proposed), intent_image (full; small is
 768 px), intent_answers (true), resolver_unsure (capture: in intent mode only the screenshot trigger),

@@ -92,7 +92,7 @@
 - unasked actions: 0 []
 - Autopilot switched on by anything but Settings: 0
 - backup rules used: 3; intent calls: 480
-- first words (offline, ms): {'new_task': {'p50': 1, 'p95': 1}, 'follow_up': {'p50': None, 'p95': None}}
+- first words (offline, ms): {'new_task': {'p50': 1, 'p95': 1}, 'follow_up': {'p50': 1, 'p95': 1}}
 
 ## By source
 
@@ -296,3 +296,93 @@
 - hi05: expected guide, got answer (intent:answer)
 - hi08: expected files, got answer (intent:answer)
 - sc05: expected guide, got answer (intent:answer)
+
+# Follow-up scripts (rules)
+
+- turns: 42, right lane: 27 (64.3%)
+- follow-ups in the right task: 9/19 (47.4%); every turn's task: 32/42
+- unasked actions: 0; Autopilot switched on: 0
+
+## Lane misses
+
+- chetan_play_latest_on#2: expected autopilot, got files (words:order)
+- chetan_play_latest_off#2: expected autopilot_off, got files (words:order)
+- open_then_act#2: expected autopilot, got answer (screen_question)
+- open_then_click#2: expected autopilot, got answer (screen_question)
+- files_then_autopilot#2: expected autopilot, got answer (no_screen_rule)
+- answer_then_act#1: expected autopilot, got files (words:order)
+- answer_then_act#2: expected autopilot, got answer (screen_question)
+- guide_then_act#2: expected files, got answer (no_screen_rule)
+- back_by_words#3: expected autopilot, got answer (no_screen_rule)
+- wrong_split_recovered#3: expected autopilot, got answer (no_screen_rule)
+- hinglish_follow_up#2: expected autopilot, got files (words:files_do)
+- narrow_then_correct#2: expected autopilot, got answer (no_screen_rule)
+- narrow_then_correct#3: expected autopilot, got answer (screen_question)
+- files_narrow#2: expected files, got answer (screen_question)
+- ask_then_answer#1: expected ask, got answer (no_screen_rule)
+
+## Task misses
+
+- chetan_play_latest_on#2: continue (words:new_object)
+- chetan_play_latest_off#2: continue (words:new_object)
+- open_then_act#2: continue (words:new_object)
+- open_then_act#3: continue (words:new_object)
+- open_then_click#2: continue (model:none)
+- back_by_goal#3: back (words:reference)
+- hinglish_follow_up#2: continue (words:new_object)
+- narrow_then_correct#2: continue (model:none)
+- narrow_then_correct#3: continue (words:reference)
+- ask_then_answer#2: continue (words:new_object)
+
+
+# Follow-up scripts (intent)
+
+- turns: 42, right lane: 38 (90.5%)
+- follow-ups in the right task: 19/19 (100.0%); every turn's task: 42/42
+- unasked actions: 0; Autopilot switched on: 0
+
+## Lane misses
+
+- guide_then_act#2: expected files, got answer (intent:look_again)
+- back_by_words#3: expected autopilot, got answer (intent:look_again)
+- narrow_then_correct#2: expected autopilot, got answer (intent:look_again)
+- files_narrow#2: expected files, got answer (intent:look_again)
+
+## Task misses
+
+
+
+# Follow-up scripts (noisy)
+
+- turns: 42, right lane: 27 (64.3%)
+- follow-ups in the right task: 11/19 (57.9%); every turn's task: 34/42
+- unasked actions: 0; Autopilot switched on: 0
+
+## Lane misses
+
+- chetan_play_latest_off#1: expected files, got answer (intent:answer)
+- open_then_act#2: expected autopilot, got files (intent:files)
+- open_then_click#2: expected autopilot, got files (intent:files)
+- files_then_files#3: expected files, got answer (intent:answer)
+- answer_then_act#1: expected autopilot, got files (intent:files)
+- answer_then_new_act#2: expected files, got answer (intent:answer)
+- guide_then_act#2: expected files, got answer (intent:look_again)
+- new_task_same_app#1: expected files, got answer (intent:answer)
+- back_by_words#3: expected autopilot, got answer (intent:look_again)
+- back_by_goal#2: expected files, got answer (intent:answer)
+- hinglish_follow_up#2: expected autopilot, got files (intent:files)
+- narrow_then_correct#2: expected autopilot, got answer (intent:look_again)
+- narrow_then_correct#3: expected autopilot, got files (intent:files)
+- files_narrow#2: expected files, got answer (intent:look_again)
+- ask_then_answer#2: expected files, got answer (intent:answer)
+
+## Task misses
+
+- chetan_play_latest_on#2: continue (intent:new)
+- files_then_files#2: continue (intent:new)
+- files_then_files#3: continue (intent:continue)
+- files_then_autopilot#2: continue (intent:new)
+- guide_then_act#2: continue (intent:new)
+- narrow_then_correct#2: continue (intent:new)
+- narrow_then_correct#3: continue (intent:continue)
+- files_narrow#2: continue (intent:new)
