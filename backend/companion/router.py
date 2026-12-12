@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, replace
 
+from . import intent
 from . import router_rules as rules
 
 
@@ -37,6 +38,7 @@ class Request:
     files_recent: bool = False     # the last task was a Files task, a moment ago ("open it again", phase 8)
     plan_waiting: tuple = ()       # F107: a plan shown and not started (its steps), so "start" starts it
     autopilot: bool = False        # UIX-A: the setting autopilot_enabled is on (UIX-Z sets it from settings); off: no autopilot rule
+    autopilot_off: str = "files"  # Part A (F262): settings.autopilot_off_mode(), "files" or "line"
 
 
 @dataclass(frozen=True)
@@ -128,10 +130,6 @@ def route(req: Request) -> Route:
             return Route(profile="none", capture=False, rule="ask:new_task", capture_rule=why, text=req.text,
                          ask=rules.new_task_question(req.guide_goal, req.text))
     text = req.text
-    # UIX-R R10 (F263): words about the Autopilot switch, whatever the setting: where the switch is, by code.
-    if rules._free(req) and rules.autopilot_switch_words(text):
-        return Route(profile="none", capture=False, rule="words:autopilot_switch", capture_rule="none", text=text,
-                     line=rules.AUTOPILOT_SWITCH_LINE)
     files = next((n for n, t in rules.FILES if t(req)), None)
     # R10: Files' open_site rule caught "find flights ... on http://host/page" (a task with a URL) before Autopilot,
     # on and off (F264); a task on a page given by its address (rules.page_task) now goes past it. "open youtube", "open
@@ -143,7 +141,11 @@ def route(req: Request) -> Route:
         if off:
             from .autopilot import errors as ap_errors
 
-            return Route(profile="none", capture=False, rule=off, capture_rule="none", text=text,
+            if req.autopilot_off == "line":
+                return Route(profile="none", capture=False, rule=off, capture_rule="none", text=text,
+                             line=ap_errors.line(ap_errors.SETTING_OFF))
+            # "files" (default): the line, then Files does what opening can do (no clicks inside pages)
+            return Route(profile="files", capture=False, rule=off, capture_rule="none:files", text=text,
                          line=ap_errors.line(ap_errors.SETTING_OFF))
     if req.autopilot and files in ap_files:
         # UIX-A: a task on a website that Files can't do (only while the setting is on); an unclear one asks.
@@ -155,6 +157,11 @@ def route(req: Request) -> Route:
                 return Route(profile="none", capture=False, rule=name, capture_rule="none", text=text, ask=question)
     if files:
         return Route(profile="files", capture=False, rule=files, capture_rule="none:files", text=text)
+    # Part A (item 4): an order ("give me …", "play something else", "… chala do") is never chat only: one about
+    # something not on screen goes to Files; one about the screen ("play this") looks, below.
+    order = rules._free(req) and rules.order(text)
+    if order and not rules.screen_ref(text) and not intent.action_on_screen(text) and not intent.wants_send(text):
+        return Route(profile="files", capture=False, rule="words:order", capture_rule="none:files", text=text)
     capture_rule = "none"
     if not any(test(req) for _, test in rules.NO_CAPTURE):
         for name, test in rules.CAPTURE:
@@ -163,6 +170,8 @@ def route(req: Request) -> Route:
                 break
     else:
         capture_rule = "none:" + next(n for n, t in rules.NO_CAPTURE if t(req))
+    if order and capture_rule == "none":
+        capture_rule = "words:order_on_screen"  # "give me that one": about the screen, so look (never Query)
     capture = not capture_rule.startswith("none")
     if capture_rule == "yes_to_look":
         text = req.pending_look  # "yes, take a look" answers the earlier question

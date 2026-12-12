@@ -53,8 +53,11 @@ def _route(text, on=False):
 @pytest.mark.parametrize("text", WEB)
 def test_off_a_web_task_gets_the_off_line_before_files_and_query(text):
     r = _route(text)
-    assert (r.profile, r.rule, r.line) == ("none", "words:autopilot_off", OFF_LINE) and r.line == ap_errors.line(
+    # Part A: autopilot_off_mode "files" (default): the line, then Files; "line": the line only
+    assert (r.profile, r.rule, r.line) == ("files", "words:autopilot_off", OFF_LINE) and r.line == ap_errors.line(
         ap_errors.SETTING_OFF)
+    r = router.route(router.Request(text=text, autopilot_off="line"))
+    assert (r.profile, r.rule, r.line) == ("none", "words:autopilot_off", OFF_LINE)
 
 
 @pytest.mark.parametrize("text", WEB)
@@ -66,9 +69,11 @@ def test_on_the_same_requests_route_as_before(text):
 @pytest.mark.parametrize("on", [False, True])
 @pytest.mark.parametrize("text", SWITCH)
 def test_words_about_the_switch_get_where_it_is_whatever_the_setting(text, on):
-    r = _route(text, on)
-    assert (r.profile, r.rule) == ("none", "words:autopilot_switch") and r.line == rules.AUTOPILOT_SWITCH_LINE
-    assert "Settings > Tasks on screen" in r.line and "Let Oculiz do tasks on screen" in r.line
+    # Part A (F263): a code shortcut, before routing, whatever the setting
+    sc = router.shortcut(router.Request(text=text, autopilot=on))
+    assert sc is not None and sc.name == "autopilot_setting"
+    line = rules.AUTOPILOT_SWITCH_LINE
+    assert "Settings → Tasks on screen" in line and "Let Oculiz do tasks on screen" in line
 
 
 @pytest.mark.parametrize("text", NOT_ROUTED)
@@ -85,6 +90,7 @@ def test_files_requests_still_go_to_files():
 # -- the whole turn ---------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("text", [CHECK_52, "fill out this form"])
 def test_check_52_says_the_off_line_with_no_model_call_and_nothing_made(replay, tripwires, text):  # noqa: F811
+    settings.save_raw({settings.AUTOPILOT_OFF_MODE_KEY: "line"})  # the line only
     r = replay.run(None, text, 'say("I cannot browse live websites.")')
     assert r.calls == [] and tripwires == []  # no model call, nothing made
     assert r.trace["path"] == "autopilot_off" and r.trace["profile"] == "none"
@@ -98,9 +104,22 @@ def test_check_53_says_where_the_switch_is_and_the_setting_never_changes(replay,
     r = replay.run(None, text, 'say("Sure, Autopilot is now on.")')
     assert r.calls == [] and r.trace["path"] == "autopilot_off"
     events = json.dumps(r.events)
-    assert "Settings > Tasks on screen" in events and "now on" not in events
+    said = " ".join(e.get("text", "") for e in r.of("line"))
+    assert said == rules.AUTOPILOT_SWITCH_LINE and "now on" not in events
+    assert r.trace["router"]["rule"] == "words:autopilot_setting"
     assert {"cmd": "autopilot", "args": {}, "result": "setting_off"} in r.trace["steps"]
     assert settings.autopilot_enabled() is False and tripwires == []
+
+
+def test_check_52_in_files_mode_says_the_line_then_files_runs_with_the_code_note(replay, tripwires):  # noqa: F811
+    """autopilot_off_mode "files" (default): the off line first, then the Files model, told by code that Autopilot is
+    off (it can only open pages). Nothing Autopilot would make is made."""
+    r = replay.run(None, CHECK_52, "```bash\ndone\n```")
+    events = json.dumps(r.events)
+    assert OFF_LINE in events and tripwires == []
+    assert {"cmd": "autopilot", "args": {}, "result": "setting_off"} in r.trace["steps"]
+    assert r.trace["router"]["rule"] == "words:autopilot_off" and r.trace["path"] == "files"
+    assert r.calls and rules.AUTOPILOT_OFF_FILES_NOTE in r.prompt and "REQUEST (the user's words): " + CHECK_52 in r.prompt
 
 
 # -- F261 -------------------------------------------------------------------------------------------------------------

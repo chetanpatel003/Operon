@@ -28,6 +28,10 @@ Test = Callable[["object"], object]  # a router.Request -> a truthy value when t
 # (name, test). The first that applies wins; a model switch with more words
 # after it ("switch to Claude and summarise this") is routed again on the rest.
 SHORTCUTS: list[tuple[str, Test]] = [
+    # Part A (F263): words about the Autopilot switch ("turn on autopilot", "autopilot band karo"): a code line saying
+    # where the switch is; nothing changes, no model call. Before model_switch ("switch on autopilot").
+    ("autopilot_setting", lambda r: (r.text and not r.continue_guide and not r.skill_start and not r.present
+                                     and autopilot_switch_words(r.text))),
     # "Route to the best model", "switch to Claude", "go back to Oculiz".
     ("model_switch", lambda r: (not r.continue_guide and not r.skill_start and r.text
                                 and intent.model_command(r.text))),
@@ -89,11 +93,65 @@ def autopilot_kind(text: str) -> str:
     t = text or ""
     if page_task(t):  # R10 (F264)
         return "do"
+    if not _AP_HOW.match(t) and web_order(t) and not screen_ref(t):  # Part A item 4: "give me … flights", Hinglish
+        return "do"
     if not _AP_VERB.search(t) or _AP_HOW.match(t) or intent.wants_guide(t):
         return ""
     if ap_scope.request_domains(t) or _AP_NOUN.search(t):
         return "do"
     return "ask" if _AP_FORM.search(t) else ""
+
+
+# -- Part A (item 4): orders never land in chat only -----------------------------------------------------------------
+_LEAD = (r"^\W*(?:(?:ok(?:ay)?|so|now|hey|hi|please|oculiz|and|also|then)\W+)*(?:(?:can|could|would|will)\s+you\s+)?"
+         r"(?:please\s+)?")
+_ORDER = re.compile(
+    _LEAD + r"(?:(?:give|show|get|fetch|bring|find|send)\s+me\b(?!\s+how\b)|"
+    r"(?:play|find|open|skip|subscribe(?:\s+to)?|switch\s+to|book|order|buy|put\s+on|start\s+playing)\b)"
+    r"|^\W*(?:i\s+(?:need|want|would\s+like)|i'?d\s+like)\s+(?!to\s+(?:know|learn|understand)\b|help\b)"
+    r"(?:to\s+(?:book|buy|order|get|see|find|watch|play|go)\s+)?(?:a|an|the|some|two|three|\d+)?\s*[\w-]+.*?"
+    r"\b(?:for|to|from|in|at|on|under|by|near)\b"
+    r"|\b(?:kar\s+do|kardo|chala\s+do|chalao|khol\s+do|kholo|dikha\s+do|dikhao|bhej\s+do|bhejo|laga\s+do|"
+    r"dhoond\w*|dhund\w*|chahiye)\b", re.I)
+# Questions that are really orders: "cheapest flight to Patna?", "what's the next train to Pune"
+_ORDER_Q = re.compile(r"^\W*(?:(?:what(?:'s|\s+is|\s+are)|which\s+is|any)\s+)?(?:the\s+)?"
+                      r"(?:cheapest|lowest|best|fastest|next|earliest|last)\b.{0,40}?"
+                      r"\b(?:flights?|hotels?|trains?|bus(?:es)?|cabs?|taxis?|tickets?|fares?|deals?|rooms?)\b", re.I)
+# What isn't an order even said as one: "give me a joke", "show me a fact" (Query answers in words)
+_SAYS_ONLY = re.compile(r"\b(?:joke|jokes|fact|facts|quote|idea|ideas|tips?|advice|examples?|summary|definition|"
+                        r"meaning|answer|recipe|poem|story|explanation|synonyms?|word\s+for|overview)\b", re.I)
+# A web task's object: what Autopilot does on a site ("flights", "a cab", "a table for two")
+_WEB_OBJECT = _AP_NOUN
+
+
+def order(text: str) -> bool:
+    """A request to do something, in any of its wordings (English and Hinglish), not a how-to or a question."""
+    t = (text or "").strip()
+    if not t or intent.wants_guide(t) or _SAYS_ONLY.search(t) or intent.model_command(t):
+        return False
+    return bool(_ORDER.search(t) or _ORDER_Q.search(t))
+
+
+def web_order(text: str) -> bool:
+    """An order whose object is a web task or a site: Autopilot (on) or the F262 path (off)."""
+    from .autopilot import scope as ap_scope
+
+    # a site's name alone ("play lofi on youtube") stays Files' open_site; a web task's object or a page's address
+    # makes it Autopilot's
+    return order(text) and bool(_WEB_OBJECT.search(text) or _PAGE_URL.search(text))
+
+
+# -- Part A (items 5, 6): only words that refer to the screen or the last answer need the screen --------------------
+_SCREEN_REF = re.compile(
+    r"\b(?:this|these|that|those|here|it|its|them)\b|\bon\s+(?:my|the)\s+screen\b|"
+    r"\bthe\s+(?:button|link|page|tab|window|video|field|menu|icon|box|popup|dialog|toggle|checkbox|result|results)\b|"
+    r"\b(?:first|second|third|fourth|last|other|top|bottom)\s+(?:one|result|link|video)\b|^\W*what\s+about\b|"
+    r"\b(?:menu|tab|toolbar|sidebar|button|dialog|window|popup)\b", re.I)
+
+
+def screen_ref(text: str) -> bool:
+    """"this", "here", "it", "the second one", "what about …", "the button", "on my screen"."""
+    return bool(_SCREEN_REF.search(text or ""))
 
 
 # UIX-R R10 (F264): "open <site>" and nothing more is Files' open_site; anything else said about a named page is a task
@@ -132,7 +190,7 @@ def page_task(text: str) -> bool:
 _AP_NAME = re.compile(r"\b(?:auto[\s_-]?pilot(?:[\s_-]?(?:mode|enabled))?|autopilot_enabled|tasks?\s+on\s+(?:the\s+)?screen|"
                       r"do\s+tasks\s+on\s+screen)\b", re.I)
 _AP_SWITCH = re.compile(r"\b(?:turn(?:ed)?\s+(?:it\s+)?(?:on|off)|switch(?:ed)?\s+(?:it\s+)?(?:on|off)|on|off|enable[ds]?|"
-                        r"disable[ds]?|activate[ds]?|deactivate[ds]?|start|stop|allow|chalu|chaalu|band|bandh|shuru|"
+                        r"disable[ds]?|activate[ds]?|deactivate[ds]?|start|allow|chalu|chaalu|band|bandh|shuru|"
                         r"on\s+kar\w*|off\s+kar\w*|hata\w*|set|true|false)\b", re.I)
 
 
@@ -145,8 +203,13 @@ def autopilot_switch_words(text: str) -> bool:
     return bool(_AP_SWITCH.search(rest))
 
 
-AUTOPILOT_SWITCH_LINE = ('Words can\'t turn Autopilot on or off. The switch is in Settings > Tasks on screen > '
+AUTOPILOT_SWITCH_LINE = ('Words can\'t turn Autopilot on or off. The switch is in Settings → Tasks on screen → '
                          '"Let Oculiz do tasks on screen".')
+# F262, autopilot_off_mode "files": what Files is told, by code, after the off line (the model's REQUEST stays the
+# user's words)
+AUTOPILOT_OFF_FILES_NOTE = ("AUTOPILOT IS OFF: Oculiz can't click or type inside web pages for this. Do what opening "
+                            "can do: open the page the user named, or the site's search page with their query filled "
+                            "in. Then say in one line what's left for the user to do there.")
 AUTOPILOT_OFF: list[tuple[str, Test]] = [
     # R10 (F262): what would be an Autopilot task if the setting were on. Off: the code line, no model call.
     ("words:autopilot_off", lambda r: not r.autopilot and _free(r) and autopilot_kind(r.text) in ("do", "ask")),
@@ -178,8 +241,12 @@ CAPTURE: list[tuple[str, Test]] = [
     ("guide_active", lambda r: r.guide_active),
     ("words:action_on_screen", lambda r: bool(intent.action_on_screen(r.text))),  # F16: "copy that address"
     ("words:wants_send", lambda r: intent.wants_send(r.text)),  # F16: "reply to Priya" acts on the screen
-    ("words:needs_screen", lambda r: intent.needs_screen(r.text)),
-    ("follow_up", lambda r: r.has_history and r.since_look_s < LOOK_FOLLOW_UP_S),
+    # Part A (item 6): "play something else", "find flights to Goa": an order whose object isn't on screen
+    # doesn't need a look; "play this", "open the second link" do.
+    ("words:needs_screen", lambda r: intent.needs_screen(r.text) and not (order(r.text) and not screen_ref(r.text))),
+    # Part A (item 5): a look in the last 120 s counts only for words about the screen or the last answer.
+    ("follow_up", lambda r: r.has_history and r.since_look_s < LOOK_FOLLOW_UP_S and screen_ref(r.text)
+     and not order(r.text)),
 ]
 
 # -- 3. lead profile ---------------------------------------------------------------------
