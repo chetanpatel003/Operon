@@ -134,6 +134,14 @@ class FakePlatform:
         copied = [i["text"] for i in self.inputs if i.get("kind") == "clipboard"]
         return copied[-1] if copied else self.clipboard_before
 
+    def front_app(self) -> dict | None:
+        """Part B: as recorded (the snapshot's front window and focused control); a test may set `front_override`."""
+        if getattr(self, "front_override", None) is not None:
+            return dict(self.front_override) or None
+        from . import front
+
+        return front.read(self)
+
     def front_folder(self) -> str | None:
         return self.front_folder_path
 

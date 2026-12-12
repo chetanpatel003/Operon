@@ -260,6 +260,14 @@ class WinPlatform:
         """The clipboard's text, for undo (phase 4); None when unreadable."""
         return self.src.get_clipboard()
 
+    def front_app(self) -> dict | None:
+        """Part B: the front app (platform/front.py): app, title, focused role (UIA); no field values."""
+        from . import front
+
+        if isinstance(self.src, WinSource) and front.real_os_under_test():
+            return None
+        return front.read(self)
+
     def front_folder(self) -> str | None:
         """File Explorer's front folder (F54: Files' "this folder"), read only
         through Shell.Application (win_explorer.py); None when there's no

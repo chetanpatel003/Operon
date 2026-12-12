@@ -250,6 +250,7 @@ class Platform(Protocol):
     def read_clipboard(self) -> str | None: ...                # the clipboard's text (undo, phase 4)
     def front_folder(self) -> str | None: ...                  # the file manager's front folder (Files, phase 7)
     def front_selection(self) -> list[str]: ...                # its selected items, when it is in front (phase 8)
+    def front_app(self) -> dict | None: ...                    # app, window title, focused role (Part B; front.py)
     def perform(self, element: dict, action: str, value: str | None = None) -> bool: ...
     def input(self, kind: str, **args) -> bool: ...
     def watch(self, kinds, callback: Callable[[dict], None]) -> Callable[[], None]: ...
@@ -267,6 +268,9 @@ class NoPlatform:
     """No screen access (Linux CI, or a missing dependency): every read is
     empty, every action refused. The companion still answers questions."""
     name = "none"
+
+    def front_app(self) -> dict | None:
+        return None  # Part B: no screen access, no front app
 
     def displays(self) -> list[Monitor]:
         return [Monitor(0, 0, 0, 1920, 1080, 1.0, True)]

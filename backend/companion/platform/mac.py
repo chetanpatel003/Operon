@@ -223,6 +223,14 @@ class MacPlatform:
         """The clipboard's text, for undo (phase 4); None when unreadable."""
         return self.src.get_clipboard()
 
+    def front_app(self) -> dict | None:
+        """Part B: the front app (platform/front.py): app, title, focused role (AX); no field values."""
+        from . import front
+
+        if isinstance(self.src, MacSource) and front.real_os_under_test():
+            return None
+        return front.read(self)
+
     def front_folder(self) -> str | None:
         """Finder's front window's folder (phase 7, Files: "this folder"), read
         through Accessibility only (its AXDocument, a file URL); None when

@@ -268,6 +268,7 @@ def reset_state() -> None:
     session.scope_mod._reset_for_tests()
     st.pending_look = ""
     st.last_look_at = 0.0
+    st.last_front = {}  # Part B: the last turn's front app (hashed)
     st.last_turn_at = 0.0
     st.prepared = None
     st.last_question = ""
