@@ -73,6 +73,7 @@ class Turn:
     files_now: str | None = None     # phase 8: Query/Look's need_files("what"): the turn goes on in Files
     files_selection: list = field(default_factory=list)  # phase 8: Finder/Explorer's selection ("open this file")
     files_open_doc: str = ""  # the document in the Excel or Word window the user is looking at
+    front: Any = None  # Part B: the front app read this turn (platform/front.py; memory only, never traced)
     code_lines: int = 0  # lines said by code this turn (_say), numbered apart from the model's
     files_note: str = ""  # Part A (F262): a code-written note for the Files model (Autopilot is off), never user text
     files_rules: Any = None          # phase 8: the rules fast path's answer (terminal/rules.Rules; no model call)
@@ -888,6 +889,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     pk.resolved = refs_mod.lines(user_text, turn.task, lambda p: packet_mod._display(p, terminal_mod.home()))
     task_ctx.state, task_ctx.lists, task_ctx.older = pk.state_text(), pk.lists_text(), pk.older_text()
     task_ctx.others, task_ctx.memory = pk.others_text(), pk.memory_text()
+    task_ctx.screen = pk.screen_text()  # Part B: the task's screen note (empty until the intent call writes one)
     if turn.task is not None:
         past = [m for x in pk.turns for m in ({"role": "user", "content": x["user"]},
                                                {"role": "assistant", "content": x["assistant"]})]

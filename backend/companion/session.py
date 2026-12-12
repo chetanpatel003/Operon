@@ -151,6 +151,7 @@ class CompanionState:
         self.history: list[dict] = []
         self.last_turn_at = 0.0
         self.last_look_at = 0.0  # when a turn last took a screenshot
+        self.last_front: dict = {}  # Part B: the front app at the last turn (app id and title hash only)
         # The shared task context (phase 3): the active task, pending questions, the last 3 summaries.
         self.tasks = tasks.Store()
         self._guide: Guide | None = None
@@ -985,6 +986,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     if route.ends_guide:
         _end_guide(turn, "new_task")  # "yes": the new request replaces the walkthrough
     turn.task = _bind_task(turn, inp, route, sg)
+    await _trace_front(turn)  # Part B: trace only
     if turn.task is not None and turn.own_words and turn.heard:
         turn.task.add_user_words(turn.heard)  # F117: a link's data is the user's only when it is in these words
     if turn.task is not None:
@@ -1159,6 +1161,40 @@ def _end_guide(turn: "agent_loop.Turn", why: str) -> None:
     STATE.end_guide("cancelled" if why == "new_task" else "expired", why if why == "new_task" else "guide_idle")
     turn.emit({"type": "guide_end", "reason": why})
     log(f"turn {turn.turn_id}: walkthrough ended ({why})")
+
+
+def _front_app() -> dict | None:
+    """Part B: the front app (platform/front.py): app, window title, focused role; None when it can't be read."""
+    try:
+        return platform.get().front_app()
+    except Exception:
+        return None
+
+
+FRONT_TIMEOUT_S = 0.3  # the read aims for 50 ms; a slow one is dropped, never waited on
+
+
+async def _trace_front(turn: "agent_loop.Turn") -> None:
+    """Part B (trace only, nothing uses it yet): did the front app or its window change since the task's screen note
+    (or, with no note, since the last turn)? The trace keeps {"changed": bool} only: no app names, no titles."""
+    from .platform import front as front_mod
+
+    try:
+        f = await asyncio.wait_for(asyncio.to_thread(_front_app), FRONT_TIMEOUT_S)
+    except Exception:
+        f = None
+    turn.front = f
+    if f is None:
+        return
+    task = turn.task
+    if task is not None and getattr(task, "screen_seen", None):
+        changed = front_mod.stale(task, f)
+    else:
+        last = STATE.last_front
+        changed = bool(last) and (last.get("app_id") != f.get("app_id")
+                                  or last.get("window_title_hash") != front_mod.title_hash(f.get("window_title", "")))
+    STATE.last_front = {"app_id": f.get("app_id", ""), "window_title_hash": front_mod.title_hash(f.get("window_title", ""))}
+    turn.tr.rec["front"] = {"changed": bool(changed)}
 
 
 def _front_selection() -> list[str]:

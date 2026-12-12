@@ -68,6 +68,7 @@ class Task:
     older: str = ""                                   # this task's older turns, summarised by code
     others: str = ""                                  # other tasks, titles only
     memory: str = ""                                  # remembered facts
+    screen: str = ""                                  # Part B: the task's screen note, rendered fenced as data
 
 
 @dataclass
@@ -133,6 +134,7 @@ class _Parts:
         self.older = task.older
         self.others = task.others
         self.memory = task.memory
+        self.screen_note = task.screen
         self.turns = [{"role": m.get("role", "user"), "content": _text_only(m.get("content"))} for m in turns]
         self.screen = screen
         self.controls = list(screen.controls) if screen else []
@@ -151,7 +153,8 @@ class _Parts:
         plain = [x for s, x in self.entries if s in PLAIN_SOURCES]
         fenced = [f"[{s}] {x}" for s, x in self.entries if s not in PLAIN_SOURCES]
         blocks = ["\n".join(self.facts), goal, self.state, step, recent, "\n".join(t.guide), "\n".join(self.hints),
-                  self.lists, self.older, self.others, self.memory, "\n\n".join(plain), prompt.fence_data(fenced)]
+                  self.screen_note, self.lists, self.older, self.others, self.memory, "\n\n".join(plain),
+                  prompt.fence_data(fenced)]
         return "\n\n".join(b for b in blocks if b)
 
     def task_sections(self) -> dict:
@@ -160,7 +163,7 @@ class _Parts:
         goal = f"Task: {t.goal}" if t.goal and t.goal != self.ask and not t.guide else ""
         return {"task_goal": tokens(goal), "task_state": tokens(self.state), "task_lists": tokens(self.lists),
                 "task_older": tokens(self.older), "task_others": tokens(self.others),
-                "task_memory": tokens(self.memory)}
+                "task_memory": tokens(self.memory), "task_screen": tokens(self.screen_note)}
 
     def screen_text(self) -> str:
         if self.screen is None:

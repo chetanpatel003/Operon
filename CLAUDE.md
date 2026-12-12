@@ -233,6 +233,10 @@ that wasn't confirmed: the turn stopped and asked). Cancelled turns still write 
   Gemini key through Gemini's OpenAI-compatible endpoint
   (`backend/clients/thinking.py`). `tests/guide_eval.py --screen-thinking`
   sets it for a live run.
+- **Front app (Part B of intent-first routing).** `front` is `{"changed": bool}` only: whether the front
+  app or its window title changed since the task's screen note (or, with no note, since the last turn). No
+  app names or titles. `context.task_screen` is the screen note's size in tokens; the note's words never
+  reach the trace, the task file, the undo journal or did.py's log (`tests/test_part_b_front_note.py`).
 - **Off the hot path.** A background thread does the writing; the turn never
   waits on it.
 

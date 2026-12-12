@@ -196,6 +196,12 @@ class TaskRecord:
         self.profiles: list[str] = [lead] if lead else []
         self.ended_on = ""                    # how its last turn ended: card, picker, listing, answer, changes
         self.outcomes: list[str] = []         # the closing lines code said (F78), newest last
+        # Part B (intent-first routing): what was on screen, from the intent call's screenshot. One entry with
+        # source "screen", replaced, never appended; screen_seen is the front app then (title hashed, never kept).
+        # Memory only: never in to_dict, the task file, the undo journal, did.py or the trace.
+        self._screen: Entry | None = None
+        self._screen_text = ""                # the note itself (up to 400 characters; an Entry keeps 300)
+        self.screen_seen: dict = {}
 
     # -- read-only views ---------------------------------------------------
     @property
@@ -255,6 +261,28 @@ class TaskRecord:
     def add(self, entry: Entry) -> Entry:
         self._entries.append(entry)
         return entry
+
+    SCREEN_NOTE_MAX = 400
+
+    @property
+    def screen_note(self) -> str:
+        return self._screen_text
+
+    @property
+    def screen_entry(self) -> Entry | None:
+        return self._screen
+
+    def set_screen_note(self, note: str, front: dict | None, now: float | None = None) -> None:
+        """Replace the screen note (at most 400 characters) and the front app it was written for."""
+        from .platform import front as front_mod
+
+        text = " ".join(str(note or "").split())[: self.SCREEN_NOTE_MAX]
+        if not text:
+            self._screen, self._screen_text, self.screen_seen = None, "", {}
+            return
+        self._screen_text = text
+        self._screen = Entry("finding", text, "screen", "intent", time.time() if now is None else now)
+        self.screen_seen = front_mod.seen(front, now)
 
     def add_file(self, path: str) -> None:
         if path and path not in self._files:
