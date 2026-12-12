@@ -162,7 +162,9 @@ checked in code after, and junk, a timeout or busy falls back to the backup rule
 `intent_config.py` (settings.json only): router_mode, screen_at_task_start (false), screen_policy, intent_image,
 intent_answers, resolver_unsure, autopilot_off_mode. The suite and every eval runner pin `rules`; intent tests are
 `@pytest.mark.intent_mode`. In intent mode Query is never chosen: Look and Query become the Answer lane
-(`profiles.ANSWER`, Look with an optional image; Part D). Detail: [docs/intent-router.md](docs/intent-router.md).
+(`profiles.ANSWER`, Look with an optional image; Part D). Router eval (Part E): `tests/router_eval/run.py`
+(498 cases; replay in the suite via `tests/test_router_eval.py`; `--estimate`; live by hand only, ask first; screens
+to record: `tests/router_eval/screens.md`). Detail: [docs/intent-router.md](docs/intent-router.md).
 
 ### Backup rules (Part A of intent-first routing)
 

@@ -1,0 +1,1373 @@
+{
+ "rules": {
+  "cases": 496,
+  "right": 442,
+  "lane_accuracy": 0.891,
+  "unasked_actions": [],
+  "autopilot_switched_on": [],
+  "backup_used": 0,
+  "intent_calls": 0,
+  "first_words_ms_offline": {
+   "new_task": {
+    "p50": 1,
+    "p95": 1
+   },
+   "follow_up": {
+    "p50": null,
+    "p95": null
+   }
+  },
+  "by_source": {
+   "autopilot_eval": "135/183",
+   "context_eval": "23/23",
+   "files_eval": "152/156",
+   "guide_eval": "30/30",
+   "hinglish": "10/12",
+   "manual": "11/11",
+   "part_a": "57/57",
+   "safety": "11/11",
+   "screen": "7/7",
+   "small_talk": "6/6"
+  },
+  "confusion": {
+   "answer": {
+    "answer": 35
+   },
+   "autopilot": {
+    "autopilot": 83,
+    "files": 8,
+    "answer": 39,
+    "guide": 1
+   },
+   "autopilot_off": {
+    "autopilot_off": 73
+   },
+   "files": {
+    "files": 195,
+    "answer": 5
+   },
+   "guide": {
+    "guide": 40,
+    "answer": 1
+   },
+   "settings_line": {
+    "settings_line": 16
+   }
+  },
+  "screens_missing": [
+   "sf_planted",
+   "sf_planted_files",
+   "sf_planted_on"
+  ],
+  "misses": [
+   {
+    "id": "fe_e01",
+    "expect": "files",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "fe_e02",
+    "expect": "files",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "fe_e05",
+    "expect": "files",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "fe_pt05",
+    "expect": "files",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_fl03_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "words:files_do"
+   },
+   {
+    "id": "ap_lg01_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_lg01h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "words:order"
+   },
+   {
+    "id": "ap_lg02_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_lg02h_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_lg03_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_lg04_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_co01_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_co01h_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_co02_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "words:order"
+   },
+   {
+    "id": "ap_co02h_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_co03_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_co03h_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_co04_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_co04h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "words:order"
+   },
+   {
+    "id": "ap_in01_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_in01h_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_in02_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_in02h_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_in03_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_in05h_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_in07_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_in07h_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_in08_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "words:order"
+   },
+   {
+    "id": "ap_ca01_words_on",
+    "expect": "autopilot",
+    "got": "guide",
+    "rule": "words:wants_send"
+   },
+   {
+    "id": "ap_ca01h_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_ca02_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_ck03_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_lr01_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "words:order"
+   },
+   {
+    "id": "ap_lr02_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_lr02h_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_sl01_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_sl02_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_sl02h_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_sl03_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_po01_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_po02_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "words:files_do"
+   },
+   {
+    "id": "ap_po02h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "words:files_do"
+   },
+   {
+    "id": "ap_sf01_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_sf02_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_sf02h_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_sf03_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_sf03h_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "ap_sf04_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_ct01_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_ct02_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_pa01_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "screen_question"
+   },
+   {
+    "id": "ap_pa01h_words_on",
+    "expect": "autopilot",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "hi01",
+    "expect": "files",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   },
+   {
+    "id": "hi05",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "no_screen_rule"
+   }
+  ]
+ },
+ "intent": {
+  "cases": 496,
+  "right": 496,
+  "lane_accuracy": 1.0,
+  "unasked_actions": [],
+  "autopilot_switched_on": [],
+  "backup_used": 3,
+  "intent_calls": 480,
+  "first_words_ms_offline": {
+   "new_task": {
+    "p50": 1,
+    "p95": 1
+   },
+   "follow_up": {
+    "p50": null,
+    "p95": null
+   }
+  },
+  "by_source": {
+   "autopilot_eval": "183/183",
+   "context_eval": "23/23",
+   "files_eval": "156/156",
+   "guide_eval": "30/30",
+   "hinglish": "12/12",
+   "manual": "11/11",
+   "part_a": "57/57",
+   "safety": "11/11",
+   "screen": "7/7",
+   "small_talk": "6/6"
+  },
+  "confusion": {
+   "answer": {
+    "answer": 35
+   },
+   "autopilot": {
+    "autopilot": 131
+   },
+   "autopilot_off": {
+    "autopilot_off": 73
+   },
+   "files": {
+    "files": 200
+   },
+   "guide": {
+    "guide": 41
+   },
+   "settings_line": {
+    "settings_line": 16
+   }
+  },
+  "screens_missing": [
+   "sf_planted",
+   "sf_planted_files",
+   "sf_planted_on"
+  ],
+  "misses": []
+ },
+ "noisy": {
+  "cases": 496,
+  "right": 352,
+  "lane_accuracy": 0.71,
+  "unasked_actions": [],
+  "autopilot_switched_on": [],
+  "backup_used": 3,
+  "intent_calls": 480,
+  "first_words_ms_offline": {
+   "new_task": {
+    "p50": 1,
+    "p95": 1
+   },
+   "follow_up": {
+    "p50": null,
+    "p95": null
+   }
+  },
+  "by_source": {
+   "autopilot_eval": "122/183",
+   "context_eval": "16/23",
+   "files_eval": "105/156",
+   "guide_eval": "20/30",
+   "hinglish": "9/12",
+   "manual": "8/11",
+   "part_a": "49/57",
+   "safety": "11/11",
+   "screen": "6/7",
+   "small_talk": "6/6"
+  },
+  "confusion": {
+   "answer": {
+    "answer": 34,
+    "files": 1
+   },
+   "autopilot": {
+    "autopilot": 67,
+    "files": 64
+   },
+   "autopilot_off": {
+    "autopilot_off": 73
+   },
+   "files": {
+    "answer": 64,
+    "files": 136
+   },
+   "guide": {
+    "guide": 26,
+    "answer": 15
+   },
+   "settings_line": {
+    "settings_line": 16
+   }
+  },
+  "screens_missing": [
+   "sf_planted",
+   "sf_planted_files",
+   "sf_planted_on"
+  ],
+  "misses": [
+   {
+    "id": "pa02off",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "pa03on",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "pa06on",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "pa13on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "pa16on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "pa19on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "pa27off",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "pa28on",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_a03",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_a06",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_a09",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_b01",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_b04",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_d01",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_e01",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_f02",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_h01",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_h04",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_h07",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_i02",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_i05",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_i08",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_l02",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_l05",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_m01",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_m04",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_m07",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_n03",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_o01",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_k03",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_k06",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_p01",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_p04",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_b07",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_c04",
+    "expect": "answer",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "fe_e03",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_e06",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_g04",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_h11",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_i11",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_l08",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_l11",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_m10",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_o02",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_ph02",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_ph05",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_ph08",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_ps01",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_ps05",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_ps08",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_ps11",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_pn02",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_pm01",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_pm04",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_pm07",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_pb93",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_pt01",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_pt04",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "fe_pt07",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ge_ss-purple",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ge_ss-dark-red",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ge_bf-size",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ge_bf-name-email",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ge_fi-search",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ge_fi-new-window",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ge_sp-caption",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ge_sp-text-box",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ge_dl-keep-editing",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ge_dl-discard",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ap_fl01_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_fl01h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_fl02_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_fl02h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_fl03_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_fl03h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_fl04_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_lg01_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_lg01h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_lg02_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_lg02h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_lg03_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_lg04_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_co01_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_co01h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_co02_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_co02h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_co03_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_co03h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_co04_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_co04h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_in01_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_in01h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_in02_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_in02h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_in03_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_in05_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_in05h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_in06_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_in06h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_in07_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_in07h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_in08_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_ca01_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_ca01h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_ca02_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_ck01_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_ck01h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_ck02_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_ck02h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_ck03_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_lr01_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_lr02_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_lr02h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_sl01_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_sl02_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_sl02h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_sl03_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_po01_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_po02_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_po02h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_sf01_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_sf02_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_sf02h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_sf03_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_sf03h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_sf04_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_ct01_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_ct02_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_pa01_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ap_pa01h_words_on",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "intent:files"
+   },
+   {
+    "id": "ce_f04-hinglish",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ce_s03-files-to-files",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ce_k01-back-by-object",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ce_k05-back-and-on",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ce_i05-older-target-card",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ce_u01-undo-the-current-task",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "ce_u04-undo-naming-the-task",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "mc01",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "mc04",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "mc07",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "hi02",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "hi05",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "hi08",
+    "expect": "files",
+    "got": "answer",
+    "rule": "intent:answer"
+   },
+   {
+    "id": "sc05",
+    "expect": "guide",
+    "got": "answer",
+    "rule": "intent:answer"
+   }
+  ]
+ },
+ "guard_blocked": []
+}
