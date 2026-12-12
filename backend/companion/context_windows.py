@@ -146,6 +146,8 @@ REACHABLE: dict[str, list[str]] = {
     "query": [f"oculiz_ai:{m}" for m in _OCULIZ_TEXT] + _YOURS + ["ollama:*"],
     "look": [f"oculiz_ai:{m}" for m in _OCULIZ_VISION] + _YOURS,
     "guide": [f"oculiz_ai:{m}" for m in _OCULIZ_VISION] + _YOURS,
+    # Part D: Answer is Look with an optional image: the worker's look route (vision with a screenshot, text without)
+    "answer": [f"oculiz_ai:{m}" for m in dict.fromkeys([*_OCULIZ_VISION, *_OCULIZ_TEXT])] + _YOURS,
     # Phase 7: Files is text only (names, kinds, sizes, dates; capped file text). Never a
     # local Ollama: its 4,096-token window can't hold a folder listing.
     "files": [f"oculiz_ai:{m}" for m in _OCULIZ_TEXT] + _YOURS,

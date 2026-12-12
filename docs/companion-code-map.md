@@ -1025,3 +1025,13 @@ into the loop (above), the trust gate behind `act.gate` (phase 4), finding
 - `session._intent_route`: front app, screenshot decision (`_screen_reason`), the call, the lane's route; `_trace_intent`.
   `_resolve` with resolver_unsure = capture marks unsure turns (`intent:unsure`) for the call's new_task hint.
 - `loop.observe` reuses `turn.intent_shot`; `terminal/engine` puts the goal under the user's REQUEST.
+
+
+### Part D of intent-first routing: the Answer lane (December 2026)
+
+- `profiles.ANSWER` (Look + need_screen), `ANSWER_BLIND_TOOLS`; `context_windows.REACHABLE["answer"]`;
+  `packet.BUDGETS["answer"]`.
+- `session._answer_lane_route` (intent mode only): query/look → answer; ask:vague answered when a screenshot or a note
+  exists; the Look button traces `capture.reason = look_button`. The dispatch runs `profiles.ANSWER`.
+- `loop`: path `answer` / `intent:answer` for `turn.answer_lane`; Answer without a screenshot gets the blind prompt
+  and no marks; `_kind` sends Answer as the worker's `look` route.

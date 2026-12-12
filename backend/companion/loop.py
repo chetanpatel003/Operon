@@ -79,7 +79,8 @@ class Turn:
     intent_shot: Any = None  # Part C: the screenshot taken for the intent call, reused by the lane
     front_read: bool = False       # Part C: the front app was read for the intent call (Part B reuses it)
     intent_capture: str = "none"   # Part C: why the intent call got a screenshot (or none)
-    resolver_unsure: bool = False  # Part C: the resolver couldn't tell; the intent call's new_task hint decides  # lines said by code this turn (_say), numbered apart from the model's
+    resolver_unsure: bool = False
+    answer_lane: bool = False  # Part D: this turn runs intent mode's Answer lane (profiles.ANSWER)  # Part C: the resolver couldn't tell; the intent call's new_task hint decides  # lines said by code this turn (_say), numbered apart from the model's
     files_note: str = ""  # Part A (F262): a code-written note for the Files model (Autopilot is off), never user text
     files_rules: Any = None          # phase 8: the rules fast path's answer (terminal/rules.Rules; no model call)
     files_automation: str = ""       # F97: the automation the last request was about
@@ -839,7 +840,10 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         guide = None
     # Which of today's branches this is (the trace's path/profile).
     tr.set_path("present" if present else "skill" if sg is not None else "guide_continue" if continue_guide
-                else "guide" if turn.start_plan else "guide_aside" if aside else "query" if shot is None
+                else "guide" if turn.start_plan else "guide_aside" if aside
+                else ("intent:answer" if turn.intent is not None and turn.intent.outcome == "label" else "answer")
+                if turn.answer_lane  # Part D: intent mode's Answer replaces Look and Query
+                else "query" if shot is None
                 else "screen_action" if turn.one_action
                 else "guide" if (turn.routed_guide or intent.wants_guide(user_text)) else "look")
     tr.set_model(tool, model)
@@ -854,6 +858,11 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     turn.profile = prof.name
     if present:
         prof = prof.with_instructions(prompt.SYSTEM_PRESENT)
+    elif prof.name == "answer" and shot is None:
+        # Part D: Answer without a screenshot: the blind prompt, no marks; it may ask for a look (need_screen)
+        from dataclasses import replace as _replace
+
+        prof = _replace(prof.with_instructions(prompt.SYSTEM_BLIND), tools=profiles.ANSWER_BLIND_TOOLS)
     hints = []
     if (shot is not None and not present and not continue_guide and st.guide is None
             and turn.skill_script is None and (turn.routed_guide or intent.wants_guide(user_text))):
@@ -931,6 +940,12 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
     return True
 
 
+def _kind(tr) -> str:
+    """The worker's route for this call (x-oculiz-kind): Answer (Part D) takes Look's."""
+    name = _profile_name(tr)
+    return "look" if name == "answer" else name
+
+
 def _profile_name(tr) -> str:
     from . import trace
 
@@ -954,7 +969,7 @@ async def _stream(turn: Turn, host, system: str, messages: list[dict], parser, o
             meter.clear()
             source = (host.script_stream(turn.skill_script) if turn.skill_script is not None
                       else brain.stream(tool, model, system, messages, turn.shot.b64 if turn.shot is not None else None,
-                                        meter=meter, kind=_profile_name(tr)))
+                                        meter=meter, kind=_kind(tr)))
             async for chunk in source:
                 if turn.cancel.is_set():
                     break
@@ -1105,7 +1120,7 @@ async def check(profile: Profile, turn: Turn, host) -> bool:
     turn.mark_time("spoken")
 
     assistant_text = " ".join(turn.spoken)
-    if profile.name == "look" and not turn.present and prompt.WALK_OFFER.lower() in assistant_text.lower():
+    if profile.name in ("look", "answer") and not turn.present and prompt.WALK_OFFER.lower() in assistant_text.lower():
         # F16: Look offered a walkthrough; a "yes" next turn starts Guide on this question.
         st.tasks.ask("guide", turn.user_text)
     task_id = turn.task.id if turn.task is not None else None

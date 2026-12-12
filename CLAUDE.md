@@ -161,7 +161,8 @@ plain question itself; code shortcuts and walkthrough logic come first, the guar
 checked in code after, and junk, a timeout or busy falls back to the backup rules below. Settings in
 `intent_config.py` (settings.json only): router_mode, screen_at_task_start (false), screen_policy, intent_image,
 intent_answers, resolver_unsure, autopilot_off_mode. The suite and every eval runner pin `rules`; intent tests are
-`@pytest.mark.intent_mode`. Detail: [docs/intent-router.md](docs/intent-router.md).
+`@pytest.mark.intent_mode`. In intent mode Query is never chosen: Look and Query become the Answer lane
+(`profiles.ANSWER`, Look with an optional image; Part D). Detail: [docs/intent-router.md](docs/intent-router.md).
 
 ### Backup rules (Part A of intent-first routing)
 

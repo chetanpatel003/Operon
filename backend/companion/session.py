@@ -970,6 +970,8 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
 
     if intent_config.intent_on() and _intent_eligible(turn, req, route, sg, pending, pending_task, pending_guide):
         route = await _intent_route(turn, req, route)
+    if intent_config.intent_on():
+        route = _answer_lane_route(turn, route, sg)  # Part D: no Query in intent mode; Look becomes Answer
     fallback = None
     kind = router.wants_fallback(req, route) if turn.intent is None or turn.intent.outcome != "label" else ""
     if kind:
@@ -1009,7 +1011,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         scope_mod.begin(turn.task)  # phase 4: what the user's words allow, once per task
         if not turn.task_new and route.text and route.profile != "files" and turn.task.scope.set_at:
             _widen(turn, scope_mod.from_rules(route.text))  # F105: a later turn's own words (obvious phrasings)
-        if not turn.task.app and turn.task.lead in ("look", "query") and turn.prep is not None:
+        if not turn.task.app and turn.task.lead in ("look", "query", "answer") and turn.prep is not None:
             # F38: a question's task is in the front app (a walkthrough's is the guided app: loop.Output).
             front = turn.prep.window or {}
             name = str(front.get("process") or front.get("app") or "")
@@ -1039,6 +1041,14 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         from .autopilot import turn as autopilot_turn
 
         await autopilot_turn.run(turn, HOST)
+        return
+    if route.profile == "answer":
+        # Part D: intent mode's Answer lane: Look with an optional image (blind prompt without one)
+        turn.answer_lane = True
+        if route.capture and not await _screen_model_ok(turn, False):
+            return
+        await agent_loop.run_loop(profiles.ANSWER, turn, HOST)
+        await _files_now(turn)
         return
     if route.profile == "query":
         await agent_loop.run_loop(profiles.QUERY, turn, HOST)  # one model call, no screen
@@ -1346,6 +1356,27 @@ async def _intent_route(turn, req, rules_route):
     return router.Route(profile="none" if req.autopilot_off == "line" else "files", capture=False,
                         rule="intent:autopilot_off", capture_rule="none" if req.autopilot_off == "line" else "none:files",
                         text=text, line=ap_errors.line(ap_errors.SETTING_OFF))
+
+
+def _answer_lane_route(turn, route, sg):
+    """Part D, intent mode only: Query is never chosen and Look becomes Answer (Present mode, skills and Guide are
+    unchanged). "Do it" with nothing to refer to asks "Do you mean your screen?" only when there is no screenshot and no
+    screen note; with either, it is answered. The Look button is Answer with a capture (capture.reason look_button)."""
+    from dataclasses import replace as _replace
+
+    if turn.present or sg is not None:
+        return route
+    if route.rule == "ask:vague":
+        task = _resolved_task(turn) or STATE.tasks.active
+        if turn.intent_shot is not None or (task is not None and getattr(task, "screen_note", "")):
+            return _replace(route, profile="answer", ask="", rule="intent:answer_from_screen",
+                            capture=turn.intent_shot is not None)
+        return route
+    if route.profile not in ("query", "look"):
+        return route
+    if route.capture_rule == "look_button":
+        turn.tr.rec["capture"] = {"reason": "look_button"}
+    return _replace(route, profile="answer")
 
 
 def _trace_intent(turn) -> None:

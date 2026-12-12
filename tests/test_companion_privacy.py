@@ -160,3 +160,30 @@ def test_a_question_mid_walkthrough_keeps_the_step():
     assert "SAME step again" in ctx
     assert "did the manual step" not in ctx
     assert "Active app: Google Chrome" in ctx
+
+
+# -- Part D: intent mode (router_mode = intent). A screenshot only for the triggers: a new task with
+# screen_at_task_start on, the front app changed, the resolver unsure, a look asked for again, the Look button. Never on
+# a follow-up whose front app is unchanged. (The tests above run the rules router: today's assertions still hold.)
+@pytest.mark.intent_mode
+def test_intent_mode_an_ordinary_question_never_captures(turn_env):
+    evs = _run(text="who is rohit sharma?")
+    assert turn_env == [] and any(e["type"] == "line" for e in evs)
+
+
+@pytest.mark.intent_mode
+def test_intent_mode_captures_at_a_new_task_only_with_the_setting_and_never_on_an_unchanged_follow_up(turn_env):
+    from backend import settings
+
+    settings.save_raw({"screen_at_task_start": True})
+    session.STATE.tasks = session.tasks.Store()  # no task left by an earlier test: this one starts a new task
+    _run(text="who is rohit sharma?")
+    assert len(turn_env) == 1  # the new task's trigger
+    _run(text="go on")  # the same task, the same front app (none readable here): no new screenshot
+    assert len(turn_env) == 1
+
+
+@pytest.mark.intent_mode
+def test_intent_mode_the_look_button_captures(turn_env):
+    _run(text="what is this", look=True)
+    assert len(turn_env) == 1

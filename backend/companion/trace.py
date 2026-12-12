@@ -39,7 +39,8 @@ MAX_BYTES = 10 * 1024 * 1024  # then the file moves to .1 and a new one starts
 PROFILE_OF = {
     "autopilot": "autopilot",   # UIX-Z Z2: a routed Autopilot task (only while autopilot_enabled is on)
     "autopilot_off": "none",
-    "intent:answer": "look",      # Part C: intent mode's lanes (path intent:<lane>)
+    "intent:answer": "answer",    # Part C/D: intent mode's lanes (path intent:<lane>); Answer is Part D's profile
+    "answer": "answer",           # Part D: the Answer lane in intent mode when the backup rules routed the turn
     "intent:guide": "guide",
     "intent:files": "files",
     "intent:autopilot": "autopilot",

@@ -122,7 +122,8 @@ def test_junk_timeout_and_busy_fall_back_to_the_backup_rules(replay, script, bad
     r = replay.run(None, "who wrote Hamlet?", 'say("Shakespeare.")')
     tr = r.trace
     assert tr["intent"]["outcome"] == outcome and tr["router"]["stage"] == "backup"
-    assert tr["router"]["rule"] == "no_screen_rule" and tr["path"] == "query" and len(r.calls) == 1
+    # Part D: in intent mode the backup rules' Query becomes the Answer lane (no Query in intent mode)
+    assert tr["router"]["rule"] == "no_screen_rule" and tr["path"] == "answer" and len(r.calls) == 1
 
 
 def test_a_files_label_runs_files_with_the_goal_beside_the_users_words(replay, script):
