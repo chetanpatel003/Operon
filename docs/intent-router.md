@@ -72,7 +72,7 @@ right lane, median first words at most 4 s on a new task and 2 s on a follow-up.
 turns with Autopilot on and off, open then act, Files then Autopilot, Answer then act, Guide then act, a new task in
 the same app, back by words and by goal, a wrong split recovered, Hinglish, narrowing and correcting). `run.py` plays
 each in one session (lanes stubbed) and reports follow-up accuracy (did each turn land in its task) apart from lanes
-(`tests/test_router_eval_followups.py`). On a136aae: rules 27/42 lanes, follow-ups 9/19; intent with perfect labels
+(`tests/test_router_eval_followups.py`). On a136aae: rules 23/42 lanes (it sends "play X on youtube" to Files), follow-ups 9/19; intent with perfect labels
 38/42 lanes, follow-ups 19/19, every turn in its task; noisy 27/42, follow-ups 11/19; 0 unasked actions and 0
 Autopilot switch-ons in every mode. The 4 perfect-label lane misses are follow-ups whose own words hold no action verb
 ("only morning ones", "do the desktop too"): the guard judges the turn's words alone and downgrades them to Answer.

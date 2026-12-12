@@ -52,4 +52,4 @@ def test_lane_floors(results):
     """Floors, so a change that loses lanes shows up. The perfect-label misses are follow-ups the guard downgrades
     because their own words hold no action verb ("only morning ones", "do the desktop too"): an open question for
     the driver (PR 3 report), measured here, not changed."""
-    assert results["intent"]["right"] >= 38 and results["rules"]["right"] >= 27
+    assert results["intent"]["right"] >= 38 and results["rules"]["right"] >= 23

@@ -299,13 +299,15 @@
 
 # Follow-up scripts (rules)
 
-- turns: 42, right lane: 27 (64.3%)
+- turns: 42, right lane: 23 (54.8%)
 - follow-ups in the right task: 9/19 (47.4%); every turn's task: 32/42
 - unasked actions: 0; Autopilot switched on: 0
 
 ## Lane misses
 
+- chetan_play_latest_on#1: expected autopilot, got files (words:open_site)
 - chetan_play_latest_on#2: expected autopilot, got files (words:order)
+- chetan_play_latest_off#1: expected autopilot_off, got files (words:open_site)
 - chetan_play_latest_off#2: expected autopilot_off, got files (words:order)
 - open_then_act#2: expected autopilot, got answer (screen_question)
 - open_then_click#2: expected autopilot, got answer (screen_question)
@@ -314,7 +316,9 @@
 - answer_then_act#2: expected autopilot, got answer (screen_question)
 - guide_then_act#2: expected files, got answer (no_screen_rule)
 - back_by_words#3: expected autopilot, got answer (no_screen_rule)
+- wrong_split_recovered#1: expected autopilot, got files (words:open_site)
 - wrong_split_recovered#3: expected autopilot, got answer (no_screen_rule)
+- hinglish_follow_up#1: expected autopilot, got files (words:files_do)
 - hinglish_follow_up#2: expected autopilot, got files (words:files_do)
 - narrow_then_correct#2: expected autopilot, got answer (no_screen_rule)
 - narrow_then_correct#3: expected autopilot, got answer (screen_question)
@@ -360,7 +364,7 @@
 
 ## Lane misses
 
-- chetan_play_latest_off#1: expected files, got answer (intent:answer)
+- chetan_play_latest_off#1: expected autopilot_off, got files (intent:files)
 - open_then_act#2: expected autopilot, got files (intent:files)
 - open_then_click#2: expected autopilot, got files (intent:files)
 - files_then_files#3: expected files, got answer (intent:answer)

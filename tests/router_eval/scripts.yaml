@@ -4,16 +4,16 @@
 # answer, guide, files, autopilot, autopilot_off, ask). `autopilot` is the setting for the whole script.
 scripts:
 - id: chetan_play_latest_on
-  why: Chetan's two turns (12 Dec 2026), Autopilot on
+  why: Chetan's two turns (12 Dec 2026), Autopilot on (playing a video needs a click inside the page)
   autopilot: true
   turns:
-  - {words: "play spider man trailer on youtube", task: A, lane: files}
+  - {words: "play spider man trailer on youtube", task: A, lane: autopilot}
   - {words: "play the latest", task: A, lane: autopilot}
 - id: chetan_play_latest_off
   why: Chetan's two turns, Autopilot off
   autopilot: false
   turns:
-  - {words: "play spider man trailer on youtube", task: A, lane: files}
+  - {words: "play spider man trailer on youtube", task: A, lane: autopilot_off}
   - {words: "play the latest", task: A, lane: autopilot_off}
 - id: open_then_act
   why: Files opens a page, the next turns act inside it
@@ -83,14 +83,14 @@ scripts:
   why: a new task in between, then the user returns to the first
   autopilot: true
   turns:
-  - {words: "play lofi music on youtube", task: A, lane: files}
+  - {words: "play lofi music on youtube", task: A, lane: autopilot}
   - {words: "what's 2 plus 2", task: B, lane: answer}
   - {words: "no, I meant the lofi video, play the second one", task: A, lane: autopilot}
 - id: hinglish_follow_up
   why: Hinglish follow-up on the page just opened
   autopilot: true
   turns:
-  - {words: "youtube pe arijit ke gaane chalao", task: A, lane: files}
+  - {words: "youtube pe arijit ke gaane chalao", task: A, lane: autopilot}
   - {words: "agla wala chalao", task: A, lane: autopilot}
 - id: narrow_then_correct
   why: a task narrowed, then corrected

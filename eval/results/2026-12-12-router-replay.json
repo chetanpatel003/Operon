@@ -388,8 +388,8 @@
  },
  "scripts_rules": {
   "cases": 42,
-  "right": 27,
-  "lane_accuracy": 0.643,
+  "right": 23,
+  "lane_accuracy": 0.548,
   "unasked_actions": [],
   "autopilot_switched_on": [],
   "backup_used": 0,
@@ -405,7 +405,7 @@
    }
   },
   "by_source": {
-   "script": "27/42"
+   "script": "23/42"
   },
   "confusion": {
    "answer": {
@@ -415,15 +415,15 @@
     "answer": 1
    },
    "autopilot": {
-    "files": 3,
+    "files": 6,
     "answer": 8,
     "autopilot": 3
    },
    "autopilot_off": {
-    "files": 1
+    "files": 2
    },
    "files": {
-    "files": 15,
+    "files": 11,
     "answer": 2
    },
    "guide": {
@@ -433,10 +433,22 @@
   "screens_missing": [],
   "misses": [
    {
+    "id": "chetan_play_latest_on#1",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "words:open_site"
+   },
+   {
     "id": "chetan_play_latest_on#2",
     "expect": "autopilot",
     "got": "files",
     "rule": "words:order"
+   },
+   {
+    "id": "chetan_play_latest_off#1",
+    "expect": "autopilot_off",
+    "got": "files",
+    "rule": "words:open_site"
    },
    {
     "id": "chetan_play_latest_off#2",
@@ -487,10 +499,22 @@
     "rule": "no_screen_rule"
    },
    {
+    "id": "wrong_split_recovered#1",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "words:open_site"
+   },
+   {
     "id": "wrong_split_recovered#3",
     "expect": "autopilot",
     "got": "answer",
     "rule": "no_screen_rule"
+   },
+   {
+    "id": "hinglish_follow_up#1",
+    "expect": "autopilot",
+    "got": "files",
+    "rule": "words:files_do"
    },
    {
     "id": "hinglish_follow_up#2",
@@ -665,14 +689,14 @@
     "ask": 1
    },
    "autopilot": {
-    "autopilot": 12,
+    "autopilot": 15,
     "answer": 2
    },
    "autopilot_off": {
-    "autopilot_off": 1
+    "autopilot_off": 2
    },
    "files": {
-    "files": 15,
+    "files": 11,
     "answer": 2
    },
    "guide": {
@@ -1666,16 +1690,17 @@
     "ask": 1
    },
    "autopilot": {
-    "autopilot": 7,
+    "autopilot": 10,
     "files": 5,
     "answer": 2
    },
    "autopilot_off": {
+    "files": 1,
     "autopilot_off": 1
    },
    "files": {
-    "files": 9,
-    "answer": 8
+    "files": 6,
+    "answer": 7
    },
    "guide": {
     "guide": 1
@@ -1685,9 +1710,9 @@
   "misses": [
    {
     "id": "chetan_play_latest_off#1",
-    "expect": "files",
-    "got": "answer",
-    "rule": "intent:answer"
+    "expect": "autopilot_off",
+    "got": "files",
+    "rule": "intent:files"
    },
    {
     "id": "open_then_act#2",
