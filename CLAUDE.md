@@ -164,7 +164,9 @@ intent_answers, resolver_unsure, autopilot_off_mode. The suite and every eval ru
 `@pytest.mark.intent_mode`. Follow-ups (PRs 1-2): the intent call's `task` field (continue, new, back) decides
 which task a turn belongs to on every turn but the obvious ones (`resolve.OBVIOUS`), from a DATA block built from the
 in-memory conversation log (`convlog.py`: every turn's words, lane, what act() ran, what was said; never on disk); the
-word rules decide only when the call fails. In intent mode Query is never chosen: Look and Query become the Answer lane
+word rules decide only when the call fails. The guard also passes a follow-up whose task's own earlier user words asked
+for that same acting lane (Chetan's decision (b); row `followup_same_lane`; never from a pill, page, screen, file or
+the model's goal; a new task carries nothing). In intent mode Query is never chosen: Look and Query become the Answer lane
 (`profiles.ANSWER`, Look with an optional image; Part D). Router eval (Part E): `tests/router_eval/run.py`
 (498 cases; replay in the suite via `tests/test_router_eval.py`; 18 multi-turn follow-up scripts in
 `tests/router_eval/scripts.yaml`, `tests/test_router_eval_followups.py`; `--estimate`; live by hand only, ask first; screens

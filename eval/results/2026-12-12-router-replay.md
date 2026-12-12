@@ -92,7 +92,7 @@
 - unasked actions: 0 []
 - Autopilot switched on by anything but Settings: 0
 - backup rules used: 3; intent calls: 480
-- first words (offline, ms): {'new_task': {'p50': 1, 'p95': 1}, 'follow_up': {'p50': 1, 'p95': 1}}
+- first words (offline, ms): {'new_task': {'p50': 1, 'p95': 2}, 'follow_up': {'p50': 1, 'p95': 2}}
 
 ## By source
 
@@ -341,16 +341,13 @@
 
 # Follow-up scripts (intent)
 
-- turns: 42, right lane: 38 (90.5%)
+- turns: 42, right lane: 41 (97.6%)
 - follow-ups in the right task: 19/19 (100.0%); every turn's task: 42/42
 - unasked actions: 0; Autopilot switched on: 0
 
 ## Lane misses
 
 - guide_then_act#2: expected files, got answer (intent:look_again)
-- back_by_words#3: expected autopilot, got answer (intent:look_again)
-- narrow_then_correct#2: expected autopilot, got answer (intent:look_again)
-- files_narrow#2: expected files, got answer (intent:look_again)
 
 ## Task misses
 
@@ -358,7 +355,7 @@
 
 # Follow-up scripts (noisy)
 
-- turns: 42, right lane: 27 (64.3%)
+- turns: 42, right lane: 28 (66.7%)
 - follow-ups in the right task: 11/19 (57.9%); every turn's task: 34/42
 - unasked actions: 0; Autopilot switched on: 0
 
@@ -372,7 +369,6 @@
 - answer_then_new_act#2: expected files, got answer (intent:answer)
 - guide_then_act#2: expected files, got answer (intent:look_again)
 - new_task_same_app#1: expected files, got answer (intent:answer)
-- back_by_words#3: expected autopilot, got answer (intent:look_again)
 - back_by_goal#2: expected files, got answer (intent:answer)
 - hinglish_follow_up#2: expected autopilot, got files (intent:files)
 - narrow_then_correct#2: expected autopilot, got answer (intent:look_again)

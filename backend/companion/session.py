@@ -1002,6 +1002,8 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     turn.lists_before = len(getattr(turn.task, "lists", []) or []) if turn.task is not None else 0
     if turn.task is not None and turn.intent is not None and turn.intent.outcome == "label" and turn.intent.goal:
         turn.task.goal_now = turn.intent.goal  # follow-ups PR 2: the goal as it stands (memory only; first request kept)
+    if turn.task is not None and turn.asked_lane:
+        turn.task.asked_lanes.add(turn.asked_lane)  # guard (b): only from the user's own words, memory only
     if turn.task is not None and turn.task_new and getattr(turn, "handover_from", None) is not None:
         turn.task.handover = _handover_lines(turn.handover_from, turn.task.id)  # fenced as data in its packet
     if turn.task is not None and turn.intent is not None and turn.intent.screen_note and turn.intent_shot is not None:
@@ -1348,7 +1350,6 @@ async def _intent_route(turn, req, rules_route):
     turn.tr.rec["intent_context"] = sizes  # follow-ups PR 2: the DATA block's section sizes (tokens) only
     res = await intent_call.call(rules_route.text or req.text, context=context, autopilot_on=bool(req.autopilot),
                                  image_b64=b64, image_px=px, image=kind)
-    res = intent_call.checked(res, req.text)
     turn.intent = res
     if res.outcome != "label":
         if turn.followup_open and turn.backup_decision is not None:
@@ -1357,6 +1358,16 @@ async def _intent_route(turn, req, rules_route):
         return rules_route  # the backup rules (Part A)
     if turn.followup_open:
         _apply_followup(turn, res, resolve_mod)
+    # The guard, after the task is decided (Chetan's decision (b)): a continue or back turn, in the user's own words,
+    # may carry the acting lane their earlier words in that task asked for. A new task carries nothing.
+    carry: frozenset = frozenset()
+    d = turn.resolved
+    if d is not None and d.action in ("continue", "back") and turn.own_words:
+        t = STATE.tasks.find(d.task_id)
+        carry = frozenset(getattr(t, "asked_lanes", set()) or set()) if t is not None else frozenset()
+    res = intent_call.checked(res, req.text, carry)
+    if res.lane in intent_call.ACTING and res.guard_row == "words_ask_action" and turn.own_words:
+        turn.asked_lane = res.lane  # this turn's own words asked for it: its task remembers (after binding)
     if turn.resolved is not None and turn.resolved.action == "new" and turn.interrupted:
         # PR 2: a new task stops what the old one ran first, and says so (the cancel already stopped it; a pending
         # card was cancelled with it, nothing done)
@@ -1452,7 +1463,7 @@ def _trace_intent(turn) -> None:
     res = turn.intent
     turn.tr.rec["intent"] = res.trace()
     turn.tr.rec["capture"] = {"reason": getattr(turn, "intent_capture", "none") or "none"}
-    turn.tr.rec["guard"] = {"verdict": res.guard, "row": "words_ask_action"}
+    turn.tr.rec["guard"] = {"verdict": res.guard, "row": res.guard_row}
     turn.tr.rec["router"]["stage"] = "intent" if res.outcome == "label" else "backup"
 
 
