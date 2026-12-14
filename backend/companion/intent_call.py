@@ -41,10 +41,10 @@ STEP 2 - Which lane can finish it? By what finishing needs, not by the verb.
 - answer: say it in "say" (two or three short sentences, plain words). Needs the screen and none was sent:
   "look_again": true.
 - guide: show the user how, step by step.
-- files: files, folders, opening an app, a file or a web page, settings, media keys. Files CANNOT click or type
-  inside a web page.
-- autopilot: anything needing clicks or typing inside a website: search a site, pick a result, play a video, fill,
-  compare, book, buy. If AUTOPILOT is off, still say "autopilot".
+- files: files, folders, opening an app, a file or a web page, settings, the computer's media keys. Files CANNOT
+  click or press keys inside a web page.
+- autopilot: anything needing clicks, typing or keys inside a website or its player: search a site, pick a result,
+  full screen, pause, skip an ad, captions, fill, compare, book, buy. If AUTOPILOT is off, still say "autopilot".
 - ask: too unclear to place; one short question in "ask".
 STEP 3 - "goal": the task's goal in one line, as it stands after these words.
 STEP 4 - What exactly (only when the words ask for it; else leave them out):
@@ -64,6 +64,7 @@ Current task "watch the Orbix launch video", done: opened the Vidstream search f
  "open": {"what": "email", "by": "from", "text": "Tamsin"}}
 "cheapest train to Lunford tomorrow" -> {"task": "new", "lane": "autopilot", "goal": "find the cheapest train",
  "site": "railvista.example"}
+Same current task, "make it full screen" -> {"task": "continue", "lane": "autopilot", "goal": "watch it full screen"}
 Same current task, "what's 15% of 840" -> {"task": "new", "lane": "answer", "say": "It's 126."}
 Current task "tidy the Zorvex folder", "do the Quill folder too" -> {"task": "continue", "lane": "files"}
 Paused task t2 "find hotels in Valdoria", "back to the hotels" -> {"task": "back", "back_to": "t2", "lane": "autopilot"}
