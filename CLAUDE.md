@@ -42,7 +42,8 @@ instead of the merge ([docs/files-terminal-manual-checks.md](docs/files-terminal
   a day (0 for now: off), marked `x-oculiz-search: web` (only that route searches); play (PR D1,
   `POST /ai/play`) the site's own search API at 0 credits (YouTube Data API, `YOUTUBE_API_KEY`, 95 a day; Spotify
   client credentials, `SPOTIFY_CLIENT_ID`/`_SECRET`), then a play-only paid web search (`GLOBAL_DAILY_PLAY_SEARCH_ASKS`,
-  "0" = off; 3 results, 3 credits only when a cited playable link is found). OpenRouter
+  "0" = off; 3 results, 3 credits only when a cited playable link is found); 30 lookups an account a day, a miss
+  too (`PLAY_PER_ACCOUNT_PER_DAY`; over it 429 "limit"). OpenRouter
   free models never see a screen (`tests/test_worker_routing.py`).
   Before any model call the worker checks sign-in, credits and the budget
   counters in one D1 batch (`preflight`, F59; `tests/test_worker_preflight.py`);

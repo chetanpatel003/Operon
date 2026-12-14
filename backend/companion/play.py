@@ -66,7 +66,8 @@ def spotify_uri(url: str) -> str:
 
 
 async def lookup(site: str, q: str) -> dict:
-    """The worker's /ai/play. Never raises: {"url": "", "reason": signed_out | credits | busy | off | none} on a miss."""
+    """The worker's /ai/play. Never raises: {"url": "", "reason": signed_out | credits | limit | busy | off | none} on a
+    miss."""
     import httpx
 
     from .. import oculiz_account
@@ -83,7 +84,11 @@ async def lookup(site: str, q: str) -> dict:
     if r.status_code == 401:
         return {"url": "", "reason": "signed_out"}
     if r.status_code == 429:
-        return {"url": "", "reason": "credits"}
+        try:
+            why = str(r.json().get("reason") or "")
+        except Exception:
+            why = ""
+        return {"url": "", "reason": "limit" if why == "limit" else "credits"}  # #57: the account's daily lookups
     if r.status_code not in (200, 404):
         return {"url": "", "reason": "busy"}
     try:
@@ -231,7 +236,7 @@ async def run(turn, host) -> None:
             turn.tinfo["outcome"] = "answered"  # Autopilot's own outcome replaces it
             await autopilot_turn.run(turn, host)
         elif res.ok:
-            await _say(turn, host, (BUSY if rec["reason"] in ("busy", "signed_out", "credits") else MISS)
+            await _say(turn, host, (BUSY if rec["reason"] in ("busy", "signed_out", "credits", "limit") else MISS)
                        .format(name=name))
     if not ran_autopilot:
         _record(turn, rec)

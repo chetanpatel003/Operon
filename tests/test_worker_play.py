@@ -26,6 +26,7 @@ const calls = [], bumps = [];
     if (sql.includes("FROM tokens t JOIN accounts")) return args[0] === good ? [{ id: "acc1", plan: "pro", email: "x" }] : [];
     if (sql.includes("FROM usage") && sql.includes("'credits'")) return [{ period: W.day(), count: sc.usedDay || 0 }];
     if (sql.includes("FROM global_usage")) return Object.entries(sc.global || {}).map(([kind, count]) => ({ kind, count }));
+    if (sql.includes("FROM usage WHERE account_id = ? AND period = ? AND kind = ?")) return args[2] === "play" ? [{ count: sc.playUsed || 0 }] : [];
     return [];
   };
   const stmt = (sql) => ({ sql, args: [], bind(...a) { this.args = a; return this; },
@@ -147,3 +148,29 @@ def test_no_credits_left_blocks_the_paid_search_only(tmp_path):
     assert r["status"] == 429 and r["calls"] == []
     r = run(tmp_path, secrets=YT, yt=VID, usedDay=10**6)  # the free API step still works
     assert r["status"] == 200 and r["body"]["via"] == "yt_api"
+
+
+# -- review of #57: a per-account daily limit, a miss counts --------------------------------------------------------
+def plays_counted(r):
+    return sum(b[2] for b in r["bumps"] if b[0] == "acc1" and b[1] == "play")
+
+
+def test_the_31st_request_of_the_day_is_refused_with_no_upstream_call(tmp_path):
+    r = run(tmp_path, secrets=YT, yt=VID, playUsed=30)
+    assert r["status"] == 429 and r["body"]["reason"] == "limit" and r["calls"] == [] and plays_counted(r) == 0
+    r = run(tmp_path, secrets=YT, yt=VID, playUsed=29)
+    assert r["status"] == 200 and plays_counted(r) == 1
+
+
+def test_a_miss_counts_and_nothing_tried_doesnt(tmp_path):
+    r = run(tmp_path, secrets=YT)  # the API found nothing
+    assert r["status"] == 404 and r["body"]["reason"] == "none" and plays_counted(r) == 1
+    r = run(tmp_path, secrets=YT, yt=VID, vars={"GLOBAL_DAILY_PLAY_SEARCH_ASKS": "50"})  # a hit: one count, not two
+    assert plays_counted(r) == 1
+    r = run(tmp_path)  # every step off: no lookup reached
+    assert r["status"] == 404 and plays_counted(r) == 0
+
+
+def test_the_limit_is_a_var(tmp_path):
+    r = run(tmp_path, secrets=YT, yt=VID, playUsed=30, vars={"PLAY_PER_ACCOUNT_PER_DAY": "100"})
+    assert r["status"] == 200

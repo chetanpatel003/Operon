@@ -1111,14 +1111,24 @@ async function aiPlay(request, env) {
   const q = String(body.q || "").replace(/\s+/g, " ").trim().slice(0, 200);
   if (!PLAY_SITES.includes(site) || !q) throw new HttpError(400, "Say what to play.", "bad_request");
   const acct = pre.acct;
+  // Review of #57: one account (a script, a stuck loop) must not use the whole app's daily allowance. Every request
+  // that reaches a lookup counts, a miss too; over the account's daily limit nothing upstream is called.
+  if ((await used(env, acct.id, day(), "play")) >= num(env.PLAY_PER_ACCOUNT_PER_DAY, 30)) {
+    return json({ url: "", via: "", credits: 0, reason: "limit" }, 429, { "cache-control": "no-store", "x-oculiz-credits": "0" });
+  }
   const tried = [];
+  let counted = false;
+  const count = () => {
+    if (!counted) { counted = true; env.ctx?.waitUntil(bump(env, acct.id, day(), "play", 1)); }
+  };
   const done = (url, via, credits) => {
-    env.ctx?.waitUntil(Promise.all([bump(env, acct.id, day(), "play", 1), ...(credits ? [spendCredits(env, acct, credits)] : [])]));
+    if (credits) env.ctx?.waitUntil(spendCredits(env, acct, credits));
     return json({ url, via, credits }, 200, { "cache-control": "no-store", "x-oculiz-credits": String(credits) });
   };
   const ytCap = num(env.GLOBAL_DAILY_YT_SEARCHES, 95);
   if (site === "youtube" && env.YOUTUBE_API_KEY && pre.global("yt_api") < ytCap) {
     tried.push("yt_api");
+    count();
     const hit = await youtubeLookup(env, q).catch(() => ({}));
     // a quota error closes today's YouTube step for everyone (the counter jumps to the cap)
     env.ctx?.waitUntil(bump(env, "_service", day(), "yt_api", hit.quota ? ytCap : 1));
@@ -1127,6 +1137,7 @@ async function aiPlay(request, env) {
   if (site === "spotify" && env.SPOTIFY_CLIENT_ID && env.SPOTIFY_CLIENT_SECRET
       && pre.global("sp_api") < num(env.GLOBAL_DAILY_SPOTIFY_SEARCHES, 1000)) {
     tried.push("sp_api");
+    count();
     const hit = await spotifyLookup(env, q).catch(() => ({}));
     env.ctx?.waitUntil(bump(env, "_service", day(), "sp_api", 1));
     if (hit.url && playable(site, hit.url)) return done(hit.url, "sp_api", 0);
@@ -1134,6 +1145,7 @@ async function aiPlay(request, env) {
   if (orForPlay(env, pre.global("ai_play"))) {
     checkCredits(pre.credits, PLAY_SEARCH_COST);
     tried.push("search");
+    count();
     const hit = await playSearch(env, site, q).catch(() => ({}));
     env.ctx?.waitUntil(bump(env, "_service", day(), "ai_play", 1));
     if (hit.url) return done(hit.url, "search", PLAY_SEARCH_COST);

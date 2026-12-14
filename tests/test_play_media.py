@@ -126,7 +126,7 @@ async def test_a_link_of_another_kind_is_never_opened(monkeypatch, said):
 
 
 @pytest.mark.parametrize("reason,line", [("none", play.MISS), ("off", play.MISS), ("busy", play.BUSY),
-                                         ("signed_out", play.BUSY)])
+                                         ("signed_out", play.BUSY), ("limit", play.BUSY), ("credits", play.BUSY)])
 async def test_not_found_opens_the_results_page_with_a_code_line(monkeypatch, said, reason, line):
     monkeypatch.setattr(play, "LOOKUP", _lookup(reason=reason))
     monkeypatch.setattr(play, "_settings_on", lambda name: False)
@@ -294,3 +294,34 @@ async def test_a_play_key_the_words_didnt_ask_for_asks(monkeypatch, spotify_app)
     turn.answer = None
     res = await act.act(turn, Host(), act.Action("media_play", {"app": "spotify"}), profile="play")
     assert res.status != "ok" and len(turn.of("confirm")) == 1 and spotify_app["played"] == 0
+
+
+
+@pytest.mark.parametrize("body,reason", [({"reason": "limit"}, "limit"), ({}, "credits"), ({"reason": "x"}, "credits")])
+async def test_a_429_from_the_worker_is_the_daily_limit_or_credits(monkeypatch, body, reason):
+    """Review of #57: the worker's per-account daily limit (429 "limit") reads as its own reason (said as BUSY)."""
+    import httpx
+
+    from backend import oculiz_account
+
+    class R:
+        status_code = 429
+
+        def json(self):
+            return body
+
+    class C:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, *a, **k):
+            return R()
+    monkeypatch.setattr(httpx, "AsyncClient", C)
+    monkeypatch.setattr(oculiz_account, "get_token", lambda: "t")
+    assert (await play.lookup("youtube", "x"))["reason"] == reason
