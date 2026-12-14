@@ -265,8 +265,8 @@ class WinPlatform:
         None, so "yours" mode falls back to Oculiz's own window and says so."""
         return None
 
-    def browser_accessibility(self, pid: int, on: bool):
-        return None  # PR B: nothing to switch on Windows
+    def app_accessibility(self, pid: int) -> str:
+        return "not_electron"  # PR F: nothing to switch on Windows
 
     def front_app(self) -> dict | None:
         """Part B: the front app (platform/front.py): app, title, focused role (UIA); no field values."""

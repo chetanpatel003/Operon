@@ -21,10 +21,7 @@ GOAL = "play latest spider man trailer on youtube"
 
 
 class ChromeLike(FakeBrowser):
-    """Chrome: no web area in the Accessibility tree until AXManualAccessibility is on."""
-
-    def browser_page(self, window, enable=False):
-        return super().browser_page(window, enable) if self.accessibility_was else None
+    """Chrome, as the read-only check on Chetan's real one showed (PR F): its page is readable with no switch."""
 
 
 @pytest.fixture
@@ -82,21 +79,19 @@ async def test_a_site_the_words_dont_name_still_asks(chrome):
 
 
 # -- 2. Chrome's page read with AXManualAccessibility on ---------------------------------------------------------------
-async def test_chrome_is_read_with_the_switch_on_and_the_driver_puts_it_back(chrome):
+async def test_chrome_is_read_with_no_switch(chrome):
     turn = _turn()
     d = await _factory(turn, OpenHost(on_open=lambda u: chrome.page.update(url=u)))
-    assert isinstance(d, BrowserDriver) and chrome.accessibility_was is True
+    assert isinstance(d, BrowserDriver)
     await d.close()
-    assert chrome.accessibility_was is False and chrome.manual[-1] is False
-    assert chrome.manual.count(True) == 1  # set once, by the factory; the driver didn't set it again
+    assert chrome.manual == []  # PR F: never switched
 
 
-async def test_not_bound_puts_the_switch_back_and_says_why(chrome):
+async def test_not_bound_says_why(chrome):
     turn = _turn()
     chrome.page = dict(chrome.page, url="https://mybank.example/")  # another site stays in front
     assert await _factory(turn, OpenHost()) is None
-    assert chrome.accessibility_was is False
-    assert turn.tr.rec["browser"]["miss"] == "other_host"
+    assert turn.tr.rec["browser"]["miss"] == "other_host" and chrome.manual == []
 
 
 @pytest.mark.parametrize("setup,code", [
@@ -107,10 +102,10 @@ async def test_the_miss_codes(chrome, setup, code):
     setup(chrome)
     turn = _turn()
     assert await _factory(turn, OpenHost()) is None
-    assert turn.tr.rec["browser"]["miss"] == code and chrome.accessibility_was is False
+    assert turn.tr.rec["browser"]["miss"] == code and chrome.manual == []
 
 
-async def test_put_back_even_when_the_wait_is_cancelled(chrome):
+async def test_a_cancelled_wait_leaves_nothing_behind(chrome):
     turn = _turn()
     chrome.page = dict(chrome.page, url="https://mybank.example/")
     from backend.companion.autopilot import turn as ap_turn
@@ -121,8 +116,7 @@ async def test_put_back_even_when_the_wait_is_cancelled(chrome):
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert chrome.accessibility_was is False
-
+    assert chrome.manual == []
 
 # -- 3. typing into a field that re-renders --------------------------------------------------------------------------
 def _box(ref, path, value="", focused=True, role="combobox", secure=False):

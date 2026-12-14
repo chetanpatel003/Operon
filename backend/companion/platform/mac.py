@@ -42,6 +42,12 @@ class MacSource:
 
         return macos._workspace_front()
 
+    def focused_window_rect(self, pid: int):
+        """PR F: the app's AXFocusedWindow bounds (read only), or None."""
+        from .. import ax
+
+        return ax.focused_window_rect(pid) if pid > 0 else None
+
     def monitors(self) -> list[Monitor]:
         from .. import macos
 
@@ -57,6 +63,11 @@ class MacSource:
 
         if window.get("pid"):
             macos.WINDOW_PID[int(window.get("hwnd") or 0)] = int(window["pid"])
+        if window.get("web_root"):  # PR F: a browser page, walked from its web area
+            hwnd = int(window.get("hwnd") or 0)
+            win = {"hwnd": hwnd, "pid": window.get("pid") or macos.WINDOW_PID.get(hwnd),
+                   "rect": window.get("rect") or macos.WINDOW_RECT.get(hwnd), "popup": False, "web_root": True}
+            return ax.elements(hwnd, area, timeout=timeout, keep_unnamed=keep_unnamed, win=win)
         return ax.elements(window.get("hwnd") or 0, area, timeout=timeout, keep_unnamed=keep_unnamed)
 
     def dock_frame(self) -> list | None:
@@ -159,7 +170,13 @@ class MacPlatform:
         for w in wins:
             w["display"] = display_of(w["rect"], mons)
         has_app_window = any(w["layer"] == 0 for w in wins)
-        front = macos.front_window(wins, (0, "") if has_app_window else self.src.workspace_front())
+        focused = None
+        if has_app_window:  # PR F: the front app's own focused window beats a helper strip in z-order (Chrome)
+            pid = int((self.src.workspace_front() or (0, ""))[0] or 0)
+            read = getattr(self.src, "focused_window_rect", None)
+            rect = read(pid) if callable(read) and pid else None
+            focused = (pid, rect) if rect else None
+        front = macos.front_window(wins, (0, "") if has_app_window else self.src.workspace_front(), focused)
         front["display"] = display_of(front.get("rect"), mons)
         stack = [macos._public(w, display=w["display"]) for w in wins if w["layer"] == 0]
         popups = [macos._public(w, display=w["display"], popup=True) for w in wins if w["layer"] in _POPUP_LAYERS]
@@ -233,14 +250,14 @@ class MacPlatform:
         pid = int((window or {}).get("pid") or 0)
         return ax.browser_page(pid, (window or {}).get("rect")) if pid > 0 else None
 
-    def browser_accessibility(self, pid: int, on: bool):
-        """PR B: AXManualAccessibility on one browser (Chromium needs it to show the page's tree); returns the previous
-        value, for the driver to put back. A recorded source: nothing set."""
+    def app_accessibility(self, pid: int) -> str:
+        """PR F: an Electron app's tree switched on, once per process ("on", "unsupported", "not_electron",
+        "failed"). Never a browser. A recorded source: "not_electron"."""
         if not isinstance(self.src, MacSource) or pid <= 0:
-            return None
+            return "not_electron"
         from .. import ax
 
-        return ax.set_manual_accessibility(pid, on)
+        return ax.electron_accessibility(pid)
 
     def front_app(self) -> dict | None:
         """Part B: the front app (platform/front.py): app, title, focused role (AX); no field values."""

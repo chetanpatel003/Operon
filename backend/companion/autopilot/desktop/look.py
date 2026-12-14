@@ -63,6 +63,8 @@ def gather(scope: Scope) -> tuple[list[dict], Look, dict]:
     displays = wins.displays
     out: list[dict] = []
     if main is not None:
+        if scope.window.get("web_root"):  # PR F: a browser's page, walked from its web area (BrowserDriver)
+            main = {**main, "web_root": True}
         out += _tagged(P.snapshot(main, main.get("rect")) or [], scope.app)
         for w in wins.stack:  # what the app opened since the driver started: a dialog of this task
             h = int(w.get("hwnd") or 0)

@@ -223,33 +223,13 @@ async def test_a_tab_change_without_our_action_pauses_and_ours_does_not(fb):
 
 
 # -- AXManualAccessibility ---------------------------------------------------------------------------------------------
-async def test_accessibility_is_set_on_a_chromium_browser_and_put_back_at_close(fb):
+async def test_a_chromium_browser_is_never_switched(fb):
+    """PR F: Chrome answers AXManualAccessibility with -25205 (unsupported) and its page reads fine without it (checked
+    on Chetan's real Chrome, 15 Dec 2026), so no browser is ever switched, and there's nothing to put back."""
     d = _driver()
-    assert fb.manual == [True]
+    await d.observe()
     await d.close()
-    assert fb.manual == [True, False] and fb.accessibility_was is False
-    await d.close()
-    assert fb.manual == [True, False]  # once
-
-
-async def test_accessibility_is_put_back_even_when_the_driver_raises(fb, monkeypatch):
-    from backend.companion.autopilot import turn as ap_turn
-
-    d = _driver()
-    monkeypatch.setattr(BrowserDriver, "observe", lambda self: (_ for _ in ()).throw(RuntimeError("boom")))
-    turn = Turn()
-    turn.user_text, turn.tinfo = "play it", {}
-    settings.save_raw({"autopilot_enabled": True, "autopilot_browser": "yours"})
-
-    async def factory(t, host=None):
-        return d
-    monkeypatch.setattr(ap_turn, "OWN_BROWSER_FACTORY", factory)
-    monkeypatch.setattr(ap_turn, "DECIDER_FACTORY", lambda: None)
-    try:
-        await ap_turn.run(turn, None)
-    except Exception:
-        pass
-    assert fb.manual[-1] is False and fb.accessibility_was is False
+    assert fb.manual == []
 
 
 async def test_safari_needs_no_accessibility_switch(fb):
