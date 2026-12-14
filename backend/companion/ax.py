@@ -40,6 +40,9 @@ _ATTRS = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXHelp"
           "AXSize", "AXEnabled", "AXSelected", "AXExpanded", "AXIdentifier", "AXChildren"]
 MAX_VISITED = 2200
 MAX_DEPTH = 30
+WEB_VISITED = 6000   # PR F: a page walked from its AXWebArea (a YouTube watch page's player sits deep)
+WEB_DEPTH = 60
+WEB_TIMEOUT_S = 3.0
 
 _executor: concurrent.futures.ThreadPoolExecutor | None = None
 _lock = threading.Lock()
@@ -252,14 +255,15 @@ def _child_label(children: list, depth: int = 3) -> str:
     return ""
 
 
-def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict], root: str = "window") -> None:
+def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict], root: str = "window",
+          max_visited: int = MAX_VISITED, max_depth: int = MAX_DEPTH) -> None:
     bx, by, bw, bh = bounds
     deadline = time.perf_counter() + budget
     # Each entry carries its path from the window (C2 fingerprints): "n:<child index>" per level.
     queue = deque((r, 0, [f"{root}:{i}"]) for i, r in enumerate(roots))
     visited = 0
     labelled = 0
-    while queue and visited < MAX_VISITED and time.perf_counter() < deadline:
+    while queue and visited < max_visited and time.perf_counter() < deadline:
         el, depth, path = queue.popleft()
         visited += 1
         a = _read(el)
@@ -280,7 +284,7 @@ def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict
                     it["path"] = path
                     out.append(it)
         inside = r is None or (r[2] > 0 and r[3] > 0 and r[0] < bx + bw and r[1] < by + bh and r[0] + r[2] > bx and r[1] + r[3] > by)
-        if role not in _SKIP_SUBTREE and depth + 1 < MAX_DEPTH and inside:
+        if role not in _SKIP_SUBTREE and depth + 1 < max_depth and inside:
             for i, c in enumerate(a["children"]):
                 queue.append((c, depth + 1, path + [f"n:{i}"]))
 
@@ -343,6 +347,15 @@ def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]
         _walk(roots, bounds, budget, True, out, root="menu")
         return out
     w = _window_for(app, win.get("rect"))
+    if w is not None and win.get("web_root"):
+        # PR F: a browser driven by Autopilot: walk the page itself (its AXWebArea), deeper and further than a
+        # window walk (Chrome's window is ~2,640 nodes; the tab strip and toolbar would use up a window walk's budget)
+        focus = _attr(app, "AXFocusedUIElement")
+        web = _web_above(focus, _read) if focus is not None else None
+        web = web or walk_page(w, _read)["web"]
+        if web is not None:
+            _walk([web[0]], bounds, budget, keep_unnamed, out, root="web", max_visited=WEB_VISITED, max_depth=WEB_DEPTH)
+            return out
     if w is not None:
         _walk([w], bounds, budget * 0.85, keep_unnamed, out)
         _mark_dialog_buttons(w, out)
@@ -361,6 +374,8 @@ def elements(hwnd: int, bounds: tuple[int, int, int, int], timeout: float = 0.9,
         return []
     win = win or {"hwnd": hwnd, "pid": macos.WINDOW_PID.get(hwnd), "rect": macos.WINDOW_RECT.get(hwnd),
                   "popup": hwnd in macos.POPUP_HWNDS}
+    if win.get("web_root"):
+        timeout = max(timeout, WEB_TIMEOUT_S)
     budget = max(0.2, timeout * 0.8)
     out = _run(lambda: _collect(win, bounds, budget, keep_unnamed), timeout) or []
     out.sort(key=lambda e: (round(e["rect"][1] / 12), e["rect"][0]))
@@ -551,30 +566,73 @@ def focus_at(px: float, py: float, timeout: float = 0.6) -> str:
     return _run(lambda: _act_at(px, py, "focus"), timeout) or "unsupported"
 
 
-# -- PR B (uix/own-browser): the user's own browser's page --------------------------------------------------------------
-# Read only, except AXManualAccessibility, which Chromium browsers need before they show the page's tree: set only on the
-# bound browser while a "yours" task runs, and put back to its previous value when the driver lets go.
+# -- PR B (uix/own-browser): the user's own browser's page, read only ----------------------------------------------------
+# PR F (fix/chrome-read), from a read-only check on Chetan's real Chrome (15 Dec 2026): Chrome's page IS readable with
+# no switch (about 2,640 nodes in the real window, one AXWebArea); the old walk never went below the window (it looked
+# for children under "AXChildren", which _read keeps as "children") and stopped at 600 nodes. Now: the focused element's
+# ancestors first (a fast path), else a depth-first walk of the real window's children, up to PAGE_NODES, skipping the
+# tab strip and toolbar once Back and the address field are found. AXManualAccessibility is never set on a browser.
 _ADDRESS_IDS = ("WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD",)  # Safari
 _ADDRESS_NAMES = ("address and search bar", "address bar", "smart search field", "search or enter address")
 _BACK_NAMES = ("back",)
-PAGE_NODES = 600
+_CHROME_ROLES = ("AXToolbar", "AXTabGroup")  # skipped once Back and the address field are found
+PAGE_NODES = 5000
+PAGE_TIMEOUT_S = 3.0  # the real tree is ~2,640 nodes; the proof run on Chetan's Chrome measures the read
 
 
-def _manual(pid: int, on) -> object:
-    from ApplicationServices import AXUIElementSetAttributeValue
+def walk_page(root, read, max_nodes: int = PAGE_NODES, max_depth: int = 60) -> dict:
+    """The page's parts under `root`: {"web": (el, attrs) | None, "back": dict | None, "address": dict | None,
+    "seen": n}. `read(el)` is _read (attrs with "children"). Pure apart from `read`, so a recorded tree tests it."""
+    web, back, address, seen = None, None, None, 0
+    stack = [(root, 0)]
+    while stack and seen < max_nodes:
+        el, depth = stack.pop()
+        seen += 1
+        a = read(el)
+        if not a:
+            continue
+        role = a.get("AXRole", "")
+        name = _name(a).strip().lower()
+        ident = str(a.get("AXIdentifier") or "")
+        if role == "AXWebArea":
+            if web is None:
+                web = (el, a)
+            if back is not None and address is not None:
+                break
+            continue  # the page's own controls come from the snapshot, filtered by its rect
+        if role == "AXButton" and back is None and name in _BACK_NAMES and a.get("rect"):
+            back = {"kind": "button", "name": _name(a), "rect": a["rect"]}
+        if role in ("AXTextField", "AXComboBox") and address is None and a.get("rect") and (
+                ident in _ADDRESS_IDS or name in _ADDRESS_NAMES):
+            address = {"kind": "edit", "name": _name(a), "rect": a["rect"]}
+        if web is not None and back is not None and address is not None:
+            break
+        if role in _CHROME_ROLES and back is not None and address is not None:
+            continue
+        if depth < max_depth:
+            for ch in reversed(a.get("children") or []):  # depth-first, in screen order
+                stack.append((ch, depth + 1))
+    return {"web": web, "back": back, "address": address, "seen": seen}
 
-    app = _app(pid)
-    prev = _attr(app, "AXManualAccessibility")
-    try:
-        AXUIElementSetAttributeValue(app, "AXManualAccessibility", bool(on))
-    except Exception:
-        pass
-    return prev
+
+def _web_above(focus, read, hops: int = 80):
+    """The fast path: the AXWebArea among the focused element's ancestors, (el, attrs), or None."""
+    cur, n = focus, 0
+    while cur is not None and n < hops:
+        a = read(cur)
+        if a and a.get("AXRole") == "AXWebArea":
+            return cur, a
+        cur, n = _attr(cur, "AXParent"), n + 1
+    return None
 
 
-def set_manual_accessibility(pid: int, on: bool, timeout: float = 0.5):
-    """Set AXManualAccessibility on one app; returns its previous value (None when it had none)."""
-    return _run(lambda: _manual(pid, on), timeout)
+def focused_window_rect(pid: int, timeout: float = 0.3):
+    """PR F: the app's AXFocusedWindow bounds [x, y, w, h] (read only), or None."""
+    def go():
+        w = _attr(_app(pid), "AXFocusedWindow")
+        a = _read(w) if w is not None else None
+        return a.get("rect") if a else None
+    return _run(go, timeout)
 
 
 def _equal(a, b) -> bool:
@@ -601,47 +659,69 @@ def _page(pid: int, rect) -> dict | None:
     win = _window_for(app, rect)
     if win is None:
         return None
-    web, back, address = None, None, None
-    queue, seen = deque([(win, 0)]), 0
-    while queue and seen < PAGE_NODES:
-        el, depth = queue.popleft()
-        seen += 1
-        a = _read(el)
-        if not a:
-            continue
-        role = a.get("AXRole", "")
-        name = _name(a).strip().lower()
-        ident = str(a.get("AXIdentifier") or "")
-        if role == "AXWebArea" and web is None:
-            web = (el, a)
-            continue  # the page itself: its controls come from the snapshot, filtered by its rect
-        if role == "AXButton" and back is None and name in _BACK_NAMES and a.get("rect"):
-            back = {"kind": "button", "name": _name(a), "rect": a["rect"]}
-        if role in ("AXTextField", "AXComboBox") and address is None and a.get("rect") and (
-                ident in _ADDRESS_IDS or name in _ADDRESS_NAMES):
-            address = {"kind": "edit", "name": _name(a), "rect": a["rect"]}
-        if depth < MAX_DEPTH:
-            for ch in a.get("AXChildren") or []:
-                queue.append((ch, depth + 1))
+    focus = _attr(app, "AXFocusedUIElement")
+    fast = _web_above(focus, _read) if focus is not None else None
+    found = walk_page(win, _read)
+    web = found["web"] or fast
     if web is None:
         return None
     el, a = web
-    focus = _attr(app, "AXFocusedUIElement")
     inside, secure = False, False
     if focus is not None:
         f = _read(focus) or {}
         secure = f.get("AXRole") == "AXSecureTextField" or f.get("AXSubrole") == "AXSecureTextField"
         cur, hops = focus, 0
-        while cur is not None and hops < 60:
+        while cur is not None and hops < 80:
             if _equal(cur, el):
                 inside = True
                 break
             cur, hops = _attr(cur, "AXParent"), hops + 1
     return {"url": _url_of(el), "web_rect": a.get("rect"), "focus_in_page": inside, "secure_focus": secure,
-            "back": back, "address": address}
+            "back": found["back"], "address": found["address"], "nodes": found["seen"]}
 
 
-def browser_page(pid: int, rect=None, timeout: float = 0.9) -> dict | None:
-    """A browser window's page: {url, web_rect, focus_in_page, secure_focus, back, address}, or None (no web area
-    readable, or Accessibility isn't allowed). Read only."""
+def browser_page(pid: int, rect=None, timeout: float = PAGE_TIMEOUT_S) -> dict | None:
+    """A browser window's page: {url, web_rect, focus_in_page, secure_focus, back, address, nodes}, or None (no web
+    area readable, or Accessibility isn't allowed). Read only."""
     return _run(lambda: _page(pid, rect), timeout)
+
+
+# -- PR F: AXManualAccessibility, only for Electron apps (they show no tree without it); never a browser -------------------
+_ELECTRON: dict[int, str] = {}  # pid -> "on" | "unsupported" | "not_electron" | "failed": tried once per process
+_ERR_UNSUPPORTED = -25205       # kAXErrorAttributeUnsupported (what Chrome answers)
+
+
+def is_electron(pid: int) -> bool:
+    try:
+        from AppKit import NSRunningApplication
+
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        url = app.bundleURL() if app is not None else None
+        path = str(url.path()) if url is not None else ""
+    except Exception:
+        return False
+    import os
+
+    return bool(path) and os.path.isdir(os.path.join(path, "Contents", "Frameworks", "Electron Framework.framework"))
+
+
+def _electron_on(pid: int) -> str:
+    if not is_electron(pid):
+        return "not_electron"
+    from ApplicationServices import AXUIElementSetAttributeValue
+
+    try:
+        err = AXUIElementSetAttributeValue(_app(pid), "AXManualAccessibility", True)
+    except Exception:
+        return "failed"
+    err = err[0] if isinstance(err, tuple) else err
+    return "on" if not err else "unsupported" if err == _ERR_UNSUPPORTED else "failed"
+
+
+def electron_accessibility(pid: int, timeout: float = 0.5) -> str:
+    """Switch an Electron app's tree on, once per process; the answer is remembered ("unsupported" is never retried)."""
+    if pid <= 0:
+        return "failed"
+    if pid not in _ELECTRON:
+        _ELECTRON[pid] = _run(lambda: _electron_on(pid), timeout) or "failed"
+    return _ELECTRON[pid]

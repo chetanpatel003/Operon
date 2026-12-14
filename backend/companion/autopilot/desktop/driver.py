@@ -78,6 +78,17 @@ class DesktopDriver:
         self.closed = False
         self.last_outcome: Optional[escalate.Outcome] = None  # the ladder's last answer (the trace has its steps)
         self.bar = DrivingBar(turn, self)
+        pid = int((window or {}).get("pid") or 0)
+        if self.lane == Lane.DESKTOP and pid > 0:
+            # PR F: an Electron app (Slack, VS Code, …) shows its tree only with AXManualAccessibility on: tried once
+            # per process; "unsupported" is remembered and never retried. Never a browser (BrowserDriver, lane web).
+            switch = getattr(platform.get(), "app_accessibility", None)
+            state = switch(pid) if callable(switch) else "not_electron"
+            if state in ("on", "unsupported"):
+                try:
+                    turn.tr.step("app_accessibility", {}, state)
+                except Exception:
+                    pass
 
     async def show_bar(self) -> None:
         """The "Oculiz is driving" bar on the overlay (Stop; Carry on while paused). close() takes it away."""

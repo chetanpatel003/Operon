@@ -47,7 +47,6 @@ UNREADABLE_LINE = "I can't tell which site this is, so I've stopped here."
 KEY_MAP = {"Enter": "enter", "Tab": "tab", "Escape": "escape", "Space": "space", "Backspace": "backspace",
            "ArrowUp": "up", "ArrowDown": "down", "ArrowLeft": "left", "ArrowRight": "right", "PageUp": "pageup",
            "PageDown": "pagedown", "Home": "home", "End": "end"}
-_UNSET = object()
 
 
 def supported(bundle: str) -> str:
@@ -75,7 +74,7 @@ def _inside(rect, area) -> bool:
 class BrowserDriver(DesktopDriver):
     lane = Lane.WEB
 
-    def __init__(self, turn, window: dict, *, bundle: str = "", accessibility_was=_UNSET, **kw) -> None:
+    def __init__(self, turn, window: dict, *, bundle: str = "", **kw) -> None:
         super().__init__(turn, window, **kw)
         self.pid = int((window or {}).get("pid") or 0)
         self.bundle = bundle
@@ -85,16 +84,8 @@ class BrowserDriver(DesktopDriver):
         self._last: Optional[tuple] = None   # (front window, title hash, host) at the last look
         self._acted = False                  # an action of ours since that look: a change is ours
         self._away = False
-        self._manual_prev = _UNSET
-        if bundle in CHROMIUM and self.pid > 0:
-            # PR C: the factory may have set it already (to read the page before binding): it hands over the value
-            # from before, and this driver puts that back at close
-            self._manual_prev = accessibility_was if accessibility_was is not _UNSET else \
-                platform.get().browser_accessibility(self.pid, True)
-            try:
-                turn.tr.step("browser_accessibility", {}, "set")
-            except Exception:
-                pass
+        # PR F: no AXManualAccessibility on a browser (Chrome answers -25205, unsupported, and reads fine without it)
+        self.scope.window["web_root"] = True  # the page's controls are read from its web area, not the whole window
 
     # -- the user --------------------------------------------------------------------------------------------------
     def pause_requested(self) -> bool:
@@ -230,17 +221,4 @@ class BrowserDriver(DesktopDriver):
 
     # -- letting go --------------------------------------------------------------------------------------------------
     async def close(self) -> None:
-        try:
-            await super().close()
-        finally:
-            self.restore_accessibility()
-
-    def restore_accessibility(self) -> None:
-        """AXManualAccessibility back to what it was (once; close, a cancel or an exception all come here)."""
-        if self._manual_prev is _UNSET:
-            return
-        prev, self._manual_prev = self._manual_prev, _UNSET
-        try:
-            platform.get().browser_accessibility(self.pid, bool(prev))
-        except Exception:
-            pass
+        await super().close()

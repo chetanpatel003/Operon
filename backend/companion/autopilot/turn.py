@@ -94,7 +94,6 @@ async def _own_browser_driver(turn, host=None, *, sleep=asyncio.sleep, wait_s: f
     from .loop import seed_gate_scope, start_url
 
     P = platform.get()
-    switched: dict[int, object] = {}  # pid -> AXManualAccessibility before we set it (Chromium browsers we looked at)
     miss = ["timeout"]
 
     def bare(host: str) -> str:
@@ -114,11 +113,7 @@ async def _own_browser_driver(turn, host=None, *, sleep=asyncio.sleep, wait_s: f
         if not bdriver.supported(bundle):
             miss[0] = "front_not_supported"
             return None, ""
-        pid = int(front.get("pid") or 0)
-        if bundle in bdriver.CHROMIUM and pid > 0 and pid not in switched:
-            # PR C: Chrome shows its page to Accessibility only with this on, so it goes on BEFORE the read
-            switch = getattr(P, "browser_accessibility", None)
-            switched[pid] = switch(pid, True) if callable(switch) else None
+        # PR F: Chrome's page is readable as it is (checked on Chetan's Chrome); no switch is ever set on a browser
         pg = await asyncio.to_thread(P.browser_page, front)
         url = str((pg or {}).get("url") or "")
         if not pg or not url.lower().startswith(("http://", "https://")):
@@ -131,9 +126,6 @@ async def _own_browser_driver(turn, host=None, *, sleep=asyncio.sleep, wait_s: f
 
     def bind(win, bundle):
         miss[0] = ""
-        pid = int(win.get("pid") or 0)
-        if pid in switched:
-            return bdriver.BrowserDriver(turn, win, bundle=bundle, accessibility_was=switched.pop(pid))
         return bdriver.BrowserDriver(turn, win, bundle=bundle)
 
     try:
@@ -173,11 +165,6 @@ async def _own_browser_driver(turn, host=None, *, sleep=asyncio.sleep, wait_s: f
             await sleep(0.25)
             waited += 0.25
     finally:
-        for pid, prev in switched.items():  # every browser we switched and didn't bind: as it was (a cancel too)
-            try:
-                P.browser_accessibility(pid, bool(prev))
-            except Exception:
-                log.exception("browser accessibility restore failed")
         if miss[0]:
             try:
                 turn.tr.rec.setdefault("browser", {})["miss"] = miss[0]

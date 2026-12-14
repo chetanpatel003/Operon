@@ -132,6 +132,11 @@ class RecordedMacSource:
         w = self.snap.get("window") or {}  # what NSWorkspace said when recorded (stale: F10)
         return int(w.get("pid") or 0), str(w.get("app") or "")
 
+    def focused_window_rect(self, pid: int):
+        """PR F: a recording's AXFocusedWindow bounds when it has them (snap["focused_window"]), else None."""
+        fw = self.snap.get("focused_window") or {}
+        return list(fw["rect"]) if fw.get("rect") and int(fw.get("pid") or 0) == pid else None
+
     def monitors(self) -> list[Monitor]:
         mons = self.snap.get("monitors") or [self.snap["monitor"]]
         return [Monitor.from_dict({**m, "index": i, "scale": self.scale}) for i, m in enumerate(mons)]
