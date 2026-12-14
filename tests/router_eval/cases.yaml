@@ -31,7 +31,7 @@ cases:
   script: null
 - id: pa02off
   words: play F1 theme in spotify
-  expect: code
+  expect: files
   source: part_a
   screen: none
   task: null
@@ -45,7 +45,7 @@ cases:
   script: null
 - id: pa02on
   words: play F1 theme in spotify
-  expect: code
+  expect: files
   source: part_a
   screen: none
   task: null
@@ -6571,7 +6571,7 @@ cases:
   script: null
 - id: hi08
   words: spotify pe arijit ke gaane chalao
-  expect: code
+  expect: files
   source: hinglish
   screen: none
   task: null

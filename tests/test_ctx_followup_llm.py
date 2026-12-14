@@ -68,11 +68,11 @@ def _media_told():
 def test_play_on_youtube_then_play_the_latest_continues_and_never_skips_music(env, ap):
     settings.save_raw({"autopilot_enabled": ap})
     before = len(_media_told())
-    r1 = env.run("play spider man trailer on youtube", reply(task="new", lane="files", goal="play the spider man trailer"),
-                 OPEN_YT)
-    # PR D1: turn 1 is a code turn now (words:play_media, no intent call); the lookup missed (play_stub), so the
-    # results page opened and is the task's page
-    assert r1.trace["router"]["rule"] == "words:play_media"
+    r1 = env.run("play spider man trailer on youtube", reply(task="new", lane="files", goal="play the spider man trailer",
+                                                          play={"what": "spider man trailer", "on": "youtube"}), OPEN_YT)
+    # PR E1: the intent call reads the play request (what, where); the play code runs it. The lookup missed
+    # (play_stub), so the results page opened and is the task's page
+    assert r1.trace["router"]["rule"] == "intent:play"
     first = session.STATE.tasks.active
     assert first is not None
     r = env.run("play the latest", reply(task="continue", lane="autopilot",

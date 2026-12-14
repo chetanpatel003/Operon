@@ -1116,7 +1116,10 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
         turn.files_folder = os.path.dirname(turn.files_selection[0])
     if turn.files_open_doc and not turn.files_folder:
         turn.files_folder = os.path.dirname(turn.files_open_doc)
-    if not turn.files_rules and not turn.files_selection and not turn.files_open_doc:
+    labelled = turn.intent is not None and turn.intent.outcome == "label"
+    if not turn.files_rules and not turn.files_selection and not turn.files_open_doc and not labelled:
+        # PR E1: only when the intent call didn't route the turn (it failed, or rules mode): then the Files model
+        # decides the commands, not word patterns
         # Phase 8 (f): the rules fast path: a clear request is answered by code, with no model call
         # ("open youtube" (F27), "open f1 wikipedia page", "open my Downloads folder", "open reports").
         from .terminal import rules as files_rules
@@ -1272,16 +1275,16 @@ async def _trace_front(turn: "agent_loop.Turn") -> None:
 
 # -- Part C: the intent call --------------------------------------------------------------------------------------------
 # Rules that stay code in intent mode: walkthrough answers and plans (F26, F107), pending answers.
-_CODE_RULES = ("words:start_plan", "ask:new_task", "ask:new_task:no", "words:play_media",  # PR D1: play by code
-               "words:open_connected")  # PR D2: an email or Drive file from the connected account
+_CODE_RULES = ("words:start_plan", "ask:new_task", "ask:new_task:no")
+# PR E1 (Chetan, 15 Dec 2026: "let the LLM decide the intent"): words:play_media and words:open_connected are back-up
+# rules now. The intent call decides play / open / site; they route a turn only when it fails.
 
 
 def _intent_eligible(turn, req, route, sg, pending, pending_task, pending_guide) -> bool:
     """Free words (no walkthrough, skill, Present, Look button or click) with nothing pending: the intent call routes
     them. Code shortcuts already ran (_shortcuts) and never get here."""
     return bool(router.rules._free(req) and not turn.present and sg is None and not pending and not pending_task
-                and not pending_guide and not turn.start_plan
-                and (route.rule not in _CODE_RULES or (route.rule == "words:play_media" and getattr(turn, "retry", False))))
+                and not pending_guide and not turn.start_plan and route.rule not in _CODE_RULES)
 
 
 def _screen_reason(turn) -> str:
@@ -1391,6 +1394,22 @@ async def _intent_route(turn, req, rules_route):
         await agent_loop._say(turn, HOST, f"I stopped {turn.interrupted[1]}.", 10)
     text = rules_route.text or req.text
     lane = res.lane
+    if res.site:
+        turn.intent_site = res.site  # PR E1: where the task happens (Autopilot starts there; checked as a bare host)
+    if res.play and lane in intent_call.ACTING:
+        # PR E1: the model read a play request (what, on which service); code finds it and plays it (play.py)
+        turn.play_req = (res.play["what"], res.play["on"])
+        turn.tr.set_path("intent:play")
+        return router.Route(profile="play", capture=False, rule="intent:play", capture_rule="none:play", text=text)
+    if res.open and lane in intent_call.ACTING:
+        from . import connected as connected_mod
+
+        if connected_mod.ready_cached(res.open["service"]):
+            # PR E1: one email or Drive file, from the connected account (connected.py); not connected: the lane below
+            turn.open_req = res.open
+            turn.tr.set_path("intent:open")
+            return router.Route(profile="connected", capture=False, rule="intent:open", capture_rule="none:connected",
+                                text=text)
     turn.tr.set_path(f"intent:{lane}")
     if lane == "answer":
         if res.look_again and turn.intent_shot is None:
@@ -1706,7 +1725,6 @@ async def _hear(turn: "agent_loop.Turn", inp: TurnInput) -> tuple[str, dict | No
         return None
     if user_text and intent.is_retry(user_text) and STATE.last_question:
         user_text = STATE.last_question  # "try again" → the same question, asked again
-        turn.retry = True  # PR D1: a code route (play) still lets the intent call decide the task (F269's resume)
     elif user_text and not inp.continue_guide and skill_start is None:
         STATE.last_question = user_text
     return user_text, skill_start

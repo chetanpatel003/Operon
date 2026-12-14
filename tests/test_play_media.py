@@ -52,8 +52,8 @@ def test_the_router_sends_play_to_code_and_the_intent_call_is_skipped():
     from backend.companion import session
 
     r = router.route(_req("play spider man trailer on youtube"))
-    assert (r.profile, r.rule, r.capture) == ("play", "words:play_media", False)
-    assert "words:play_media" in session._CODE_RULES
+    assert (r.profile, r.rule, r.capture) == ("play", "words:play_media", False)  # the back-up rule (rules mode)
+    assert "words:play_media" not in session._CODE_RULES  # PR E1: the intent call decides play
     assert router.route(_req("search spider man trailer on youtube")).rule != "words:play_media"  # results, no credits
 
 

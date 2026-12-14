@@ -180,7 +180,8 @@ async def run(turn, host) -> None:
     from .autopilot.loop import seed_gate_scope
 
     turn.tr.set_path("play")
-    got = words.play_request(str(getattr(turn, "user_text", "") or ""))
+    # PR E1: what and where come from the intent call (turn.play_req); the word rule only when it failed
+    got = getattr(turn, "play_req", None) or words.play_request(str(getattr(turn, "user_text", "") or ""))
     if got is None:  # the router sends only what play_request reads; nothing to do otherwise
         turn.tinfo["outcome"] = "error"
         return
@@ -244,6 +245,7 @@ async def run(turn, host) -> None:
 
             rec.update(outcome="autopilot")
             ran_autopilot = True
+            turn.play_results = name  # PR E1: Autopilot carries on in that tab, or stops there; never a second window
             _record(turn, rec)
             turn.tinfo["outcome"] = "answered"  # Autopilot's own outcome replaces it
             await autopilot_turn.run(turn, host)

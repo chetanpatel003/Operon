@@ -46,6 +46,7 @@ NO_BROWSER_LINE = "Autopilot's browser isn't set up on this computer yet, so I c
 OWN_BROWSER_FALLBACK_LINE = ("I can only drive Safari, Chrome, Edge, Arc or Brave in your own browser, so I'll use "
                              "Oculiz's window.")
 OWN_BROWSER_WAIT_S = 5.0
+PLAY_PICK_LINE = "Here are the results on {name}: pick the one you want."
 OWN_BROWSER_FACTORY: Optional[DriverFactory] = None  # tests: a fake BrowserDriver; None: _own_browser_driver
 CHOICE_IDS = tuple(f"choice_{i}" for i in range(5))  # the overlay's choice card shows five at most
 # The task's end state -> the turn trace's outcome (its usual words; the task's own state and reason are in the
@@ -137,13 +138,20 @@ async def _own_browser_driver(turn, host=None, *, sleep=asyncio.sleep, wait_s: f
 
     try:
         page = convlog.working_state(getattr(turn, "task", None)).get("page", "") if getattr(turn, "task", None) else ""
+        # PR E1: a page this very turn opened (play's results page) is in the turn's own done records, not yet in the log
+        for d in reversed(getattr(turn, "done", None) or []):
+            if getattr(d, "verb", "") == "open_url" and getattr(d, "result", "") == "ok" \
+                    and str(getattr(d, "target", "")).startswith("http"):
+                page = str(d.target)
+                break
         if page:
             win, bundle = await look(bdriver.host_of(page))
             if win is not None:
                 return bind(win, bundle)  # the tab the task already opened is in front
         # otherwise code opens the task's page (or the site the words name) and waits for THAT host in front
         goal = str(getattr(turn, "user_text", "") or "")
-        url = page or start_url(goal)
+        site = getattr(turn, "intent_site", "")
+        url = page or (f"https://{site}" if site else start_url(goal))
         if not url:
             miss[0] = "no_page"
             return None
@@ -274,6 +282,14 @@ def _activity(turn, res: TaskResult, started: float) -> None:
         log.exception("autopilot activity entry failed")
 
 
+def _browser_rec(turn, mode: str, driver) -> None:
+    rec_b = turn.tr.rec.setdefault("browser", {})  # PR C: keeps the factory's "miss" code
+    if driver is not None:
+        rec_b.pop("miss", None)
+    rec_b.update({"mode": "yours" if driver is not None else "own", "setting": mode,
+                  "bundle": getattr(driver, "bundle", "") if driver is not None else ""})
+
+
 async def run(turn, host) -> Optional[TaskResult]:
     """The routed task, start to end. Nothing is made while the setting is off."""
     if not settings.autopilot_enabled():
@@ -283,13 +299,15 @@ async def run(turn, host) -> Optional[TaskResult]:
     driver = None
     if mode == "yours" and (DRIVER_FACTORY is None or OWN_BROWSER_FACTORY is not None):
         driver = await (OWN_BROWSER_FACTORY or _own_browser_driver)(turn, host)
-        if driver is None:
+        if driver is None and not getattr(turn, "play_results", ""):
             await OverlayHost(turn, host).say(OWN_BROWSER_FALLBACK_LINE)
-    rec_b = turn.tr.rec.setdefault("browser", {})  # PR C: keeps the factory's "miss" code
-    if driver is not None:
-        rec_b.pop("miss", None)
-    rec_b.update({"mode": "yours" if driver is not None else "own", "setting": mode,
-                  "bundle": getattr(driver, "bundle", "") if driver is not None else ""})
+    _browser_rec(turn, mode, driver)
+    if driver is None and getattr(turn, "play_results", ""):
+        # PR E1: Oculiz's own window is never opened for a play turn (the results page is already in the user's
+        # browser): say so and stop
+        await OverlayHost(turn, host).say(PLAY_PICK_LINE.format(name=turn.play_results))
+        turn.tinfo["outcome"] = "answered"
+        return None
     try:
         driver = driver or await (DRIVER_FACTORY or _web_driver)(turn)
     except NotReady:
@@ -308,7 +326,7 @@ async def run(turn, host) -> Optional[TaskResult]:
         ap = Autopilot(goal=str(getattr(turn, "user_text", "") or ""), driver=driver,
                        decider=(DECIDER_FACTORY or BrainDecider)(), host=ui, trace=TurnTraceSink(turn.tr),
                        did=DidLog(turn), rec=getattr(turn, "task", None), enabled=settings.autopilot_enabled,
-                       profile=saved)
+                       profile=saved, start_site=getattr(turn, "intent_site", ""))
         res = await ap.run()
     finally:
         try:

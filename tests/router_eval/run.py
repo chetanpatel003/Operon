@@ -65,8 +65,8 @@ def lane_of(tr: dict) -> str:
         return "autopilot_off"
     if path.startswith("shortcut") or path in ("bye", "model_switch", "teach", "no_plan"):
         return "code"
-    if prof == "play" or rule == "words:play_media":
-        return "code"  # PR D1: "play X on youtube / spotify" is done by code (play.py), no intent call
+    if prof in ("play", "connected"):
+        return "files"  # PR E1: play / open from the connected account: Files' job, decided by the intent call
     if prof == "autopilot" or path == "intent:autopilot":
         return "autopilot"
     if prof == "files":
