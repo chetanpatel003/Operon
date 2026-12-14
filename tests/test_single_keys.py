@@ -113,3 +113,20 @@ def test_every_char_key_maps_to_the_shell_and_the_shell_list_matches():
     from backend.companion.platform.base import BROWSER_KEYS
 
     assert all(KEY_MAP[c] == c for c in CHAR_KEYS) and set(KEY_MAP.values()) <= set(BROWSER_KEYS)
+
+
+async def test_f_in_a_youtube_task_goes_with_no_card_of_any_kind(fb):  # noqa: F811
+    """The real case: a task play (or Autopilot) started on youtube.com seeds its scope (F237: click/type/open on the
+    site). Key "f" with the player focused is sent with no card at all: not fix 5's, not the gate's."""
+    from backend.companion import tasks
+    from backend.companion.autopilot.loop import seed_gate_scope
+
+    fb.page = dict(fb.page, url="https://www.youtube.com/watch?v=abcdefghijk", focus_role="AXGroup")
+    turn = Turn(answer=None)  # any card would hang unanswered: the test fails on it
+    turn.task = tasks.TaskRecord("play spider man trailer on youtube", "autopilot")
+    seed_gate_scope(turn.task, {"youtube.com"})
+    d = _driver(turn)
+    await d.observe()
+    r = await asyncio.wait_for(d.act(Command(CommandKind.KEY, key="f")), 5)
+    assert r.ok and turn.of("confirm") == [] and fb.inputs[-1]["key"] == "f"
+    await d.close()
