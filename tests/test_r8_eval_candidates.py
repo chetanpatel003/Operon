@@ -22,8 +22,9 @@ TOML = (ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
 
 
 def worker_mult() -> dict:
-    body = re.search(r"const PINNED_MULT = \{(.*?)\};", WORKER, re.S).group(1)
-    return {k: float(v) for k, v in re.findall(r'"([^"]+)":\s*([\d.]+)', body)}
+    """The worker's PINNED_MULT, from AI_MODEL_MULT in wrangler.toml (PR E2: no model in index.js)."""
+    line = re.search(r'^AI_MODEL_MULT\s*=\s*"([^"]*)"', TOML, re.M).group(1)
+    return {k.strip(): float(v) for k, v in (p.split("=", 1) for p in line.split(",") if "=" in p)}
 
 
 def toml_list(name: str) -> list[str]:

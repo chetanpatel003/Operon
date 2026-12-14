@@ -283,12 +283,14 @@ function screenThinking(env, request, body) {
  * Anyone else's headers are ignored, not an error. Returns { model, thinking } or null. */
 const FILES_THINKING_LEVELS = ["minimal", "none", "low", "medium", "high"];
 function filesEvalPin(env, headers, acct, kind) {
+  loadModelConfig(env);  // PR E2: the prices come from wrangler.toml
   return filesPinCheck(env, headers, acct, kind).pin;
 }
 /** The pin and, for a call that asked for one (x-oculiz-files-model), the x-oculiz-files-pin value: "applied:
  * <model>" or "ignored: <reason>". The reason never names the account list or the account. Entries of
  * AI_EVAL_ACCOUNTS and the account's id and email are compared trimmed and lowercased. */
 function filesPinCheck(env, headers, acct, kind) {
+  loadModelConfig(env);  // PR E2: the prices come from wrangler.toml
   const asked = String(headers.get("x-oculiz-files-model") || "").trim();
   const ignored = (why) => ({ pin: null, header: asked ? "ignored: " + why : "" });
   if (kind !== "files") return ignored("not a files call");
@@ -311,6 +313,7 @@ function filesPinCheck(env, headers, acct, kind) {
  * a model in AI_MODELS_AUTOPILOT_PINNABLE that isn't free. A model with a "/" is OpenRouter's and goes with zero data
  * retention; any other is Gemini's. Anyone else's header is ignored, not an error. The app never sends it. */
 function autopilotPinCheck(env, headers, acct, kind) {
+  loadModelConfig(env);  // PR E2: the prices come from wrangler.toml
   const asked = String(headers.get("x-oculiz-autopilot-model") || "").trim();
   const ignored = (why) => ({ pin: null, header: asked ? "ignored: " + why : "" });
   if (kind !== AUTOPILOT_KIND) return ignored("not an autopilot call");
@@ -390,11 +393,7 @@ function pinnedPlan(env, pin, geminiLeft, orLeft = false) {
  *   openai/gpt-6.2-sol           2.00 / 10.00  max(6.67, 4.00) -> 7
  *   google/gemini-3.5-flash-lite 0.30 / 2.50   max(1.00, 1.00) -> 1
  * A pinnable model missing here is refused (x-oculiz-*-pin "ignored: no price"), never billed at a guess. */
-const PINNED_MULT = {
-  "gemini-flash-lite-latest": 1, "gemini-flash-latest": 2, "gemini-3.8-flash": 2,
-  "anthropic/claude-haiku-5.5": 1, "openai/gpt-6-luna": 1, "openai/gpt-6.1-terra": 4, "openai/gpt-6.2-sol": 7,
-  "google/gemini-3.5-flash-lite": 1,
-};
+const PINNED_MULT = {};  // PR E2: filled from AI_MODEL_MULT (wrangler.toml) by loadModelConfig; never a model in code
 const pinnedMult = (model) => PINNED_MULT[model];
 
 /** Google Gemini through its OpenAI-compatible endpoint (same streaming format). */
@@ -469,8 +468,8 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
   const orZdr = (list) => (orForUsers(env) && orScreenLeft
     ? listVar(list).filter((m) => !isFreeModel(m)).map((m) => ({ model: m, via: "or", paid: true, zdr: true })) : []);
   const cf = (list) => (env.AI ? listVar(list).map((m) => ({ model: m, via: "cf", paid: false })) : []);
-  const geminiScreen = env.AI_MODELS_GEMINI_SCREEN || "gemini-flash-lite-latest,gemini-flash-latest";
-  const orScreen = env.AI_MODELS_OR_SCREEN || "google/gemini-3.5-flash-lite,google/gemini-3.8-flash";
+  const geminiScreen = env.AI_MODELS_GEMINI_SCREEN || "";  // PR E2: models only from wrangler.toml
+  const orScreen = env.AI_MODELS_OR_SCREEN || "";
   // A model picked in the app goes first, but only one this route allows.
   const first = (plan) => {
     if (!wanted) return plan;
@@ -483,7 +482,7 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
   };
   if (kind === "search") {
     return orForUsers(env) && searchLeft
-      ? listVar(env.AI_MODELS_OR_SEARCH || "google/gemini-3.5-flash-lite").filter((m) => !isFreeModel(m))
+      ? listVar(env.AI_MODELS_OR_SEARCH || "").filter((m) => !isFreeModel(m))
         .map((m) => ({ model: m, via: "or", paid: true, zdr: true, web: true }))
       : [];
   }
@@ -499,11 +498,10 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
   if (image && kind === "guide") return first([...gem(geminiScreen), ...orZdr(orScreen)]);
   if (image) return first([...gem(geminiScreen), ...orZdr(orScreen), ...cf(env.AI_MODELS_CF_VISION || env.AI_MODELS_CF)]);
   if (kind === "files") {  // names, sizes, dates; file text only when read
-    return [...gem(env.AI_MODELS_GEMINI_FILES || "gemini-flash-lite-latest"), ...orZdr(env.AI_MODELS_OR_FILES || orScreen)];
+    return [...gem(env.AI_MODELS_GEMINI_FILES || env.AI_MODELS_GEMINI_TEXT || ""), ...orZdr(env.AI_MODELS_OR_FILES || orScreen)];
   }
   if (SCREEN_KINDS.includes(kind) || kind === "query") {
-    return first([...cf(env.AI_MODELS_CF_QUERY || "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
-      ...gem(env.AI_MODELS_GEMINI_TEXT || "gemini-flash-lite-latest")]);
+    return first([...cf(env.AI_MODELS_CF_QUERY || ""), ...gem(env.AI_MODELS_GEMINI_TEXT || "")]);
   }
   // Other text (main chat, studios): as before.
   const or = orForUsers(env);
@@ -526,20 +524,32 @@ const RETRYABLE = [402, 404, 408, 429, 500, 502, 503];
  * model that really answered (it may differ if the chosen one was busy).
  * `mult` multiplies the credits a message costs.
  */
-const MODEL_ROUTES = {
-  "llama-3.3-70b": { via: "cf", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", mult: 1 },
-  "llama-4-scout": { via: "cf", model: "@cf/meta/llama-4-scout-17b-16e-instruct", mult: 1, vision: true },
-  "gpt-oss-120b": { via: "cf", model: "@cf/openai/gpt-oss-120b", mult: 3 },
-  "gpt-oss-20b": { via: "cf", model: "@cf/openai/gpt-oss-20b", mult: 1 },
-  "qwen-3.8-27b": { via: "cf", model: "@cf/qwen/qwen3.8-27b", mult: 2, vision: true },
-  "qwen-coder-32b": { via: "cf", model: "@cf/qwen/qwen2.5-coder-32b-instruct", mult: 2 },
-  "mistral-small-3.1": { via: "cf", model: "@cf/mistralai/mistral-small-3.1-24b-instruct", mult: 1, vision: true },
-  "gemini-flash-lite": { via: "gemini", model: "gemini-flash-lite-latest", mult: 1, vision: true },
-  "gemini-flash": { via: "gemini", model: "gemini-flash-latest", mult: 2, vision: true },
-  "granite-micro": { via: "cf", model: "@cf/ibm-granite/granite-4.0-h-micro", mult: 1 },
-};
+const MODEL_ROUTES = {};  // PR E2: filled from AI_PICKER_MODELS (wrangler.toml) by loadModelConfig
+
+/* PR E2 (Chetan, 15 Dec 2026: "do not hardcode the model in any LLM call, make them configurable"): every model id
+ * lives in wrangler.toml's vars, none in this file. AI_PICKER_MODELS: the app's picker, entries "key=via|model|mult"
+ * plus "|vision", separated by ";". AI_MODEL_MULT: "model=mult" pairs, comma-separated (a pinnable model's credits
+ * multiplier). Filled in place on each request (the same objects, so readers keep their reference), re-parsed only
+ * when the text changes. A route whose var is empty has no model: it answers busy, never a built-in model. */
+let modelConfigSeen = null;
+function loadModelConfig(env) {
+  const key = String(env.AI_PICKER_MODELS ?? "") + "\n" + String(env.AI_MODEL_MULT ?? "");
+  if (key === modelConfigSeen) return;
+  modelConfigSeen = key;
+  for (const k of Object.keys(MODEL_ROUTES)) delete MODEL_ROUTES[k];
+  for (const entry of String(env.AI_PICKER_MODELS ?? "").split(";")) {
+    const m = entry.trim().match(/^([\w.-]+)=(cf|gemini|or)\|([^|]+)\|([\d.]+)(\|vision)?$/);
+    if (m) MODEL_ROUTES[m[1]] = { via: m[2], model: m[3].trim(), mult: Number(m[4]), ...(m[5] ? { vision: true } : {}) };
+  }
+  for (const k of Object.keys(PINNED_MULT)) delete PINNED_MULT[k];
+  for (const pair of String(env.AI_MODEL_MULT ?? "").split(",")) {
+    const m = pair.trim().match(/^([^=\s]+)=([\d.]+)$/);
+    if (m) PINNED_MULT[m[1]] = Number(m[2]);
+  }
+}
 /** Which picker models can answer right now, and why not when they can't. */
 async function modelStatus(env) {
+  loadModelConfig(env);
   const cfOut = env.AI ? (await usedGlobal(env, day(), "cf_exhausted").catch(() => 0)) > 0 : true;
   const geminiOk = !!env.GEMINI_API_KEY
     && (await usedGlobal(env, day(), "ai_gemini").catch(() => 0)) < num(env.GLOBAL_DAILY_GEMINI_ASKS, 3000);
@@ -554,6 +564,7 @@ async function modelStatus(env) {
 const routeKey = (model) => Object.keys(MODEL_ROUTES).find((k) => MODEL_ROUTES[k].model === model) || model;
 
 async function aiChat(request, env) {
+  loadModelConfig(env);
   const kind = request.headers.get("x-oculiz-kind") || "ask";
   const or = orForUsers(env);
   // F59: the body uploads while the one D1 round trip runs; nothing below
@@ -1089,7 +1100,7 @@ async function spotifyLookup(env, q) {
 }
 
 async function playSearch(env, site, q) {
-  const model = listVar(env.AI_MODELS_OR_PLAY || env.AI_MODELS_OR_SEARCH || "google/gemini-3.5-flash-lite")
+  const model = listVar(env.AI_MODELS_OR_PLAY || env.AI_MODELS_OR_SEARCH || "")
     .filter((m) => !isFreeModel(m))[0];
   if (!model) return {};
   const host = site === "spotify" ? "open.spotify.com" : "youtube.com";
@@ -1412,7 +1423,9 @@ async function aiImage(request, env) {
   const steps = Math.max(1, Math.min(8, Math.round(num(body.steps, 4))));
   let out;
   try {
-    out = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt, steps });
+    const imageModel = String(env.AI_MODEL_IMAGE || "").trim();  // PR E2: from wrangler.toml
+    if (!imageModel) throw new HttpError(503, "Image Studio is off right now.", "busy");
+    out = await env.AI.run(imageModel, { prompt, steps });
   } catch (e) {
     const msg = String(e && e.message || e);
     if (/nsfw|safety|flagged/i.test(msg)) throw new HttpError(400, "That prompt was blocked by the safety filter. Try describing it differently.", "unsafe");
@@ -1520,6 +1533,7 @@ async function waitlistJoin(request, env) {
 }
 
 async function route(request, env) {
+  loadModelConfig(env);
   const url = new URL(request.url);
   const p = url.pathname;
   const m = request.method;

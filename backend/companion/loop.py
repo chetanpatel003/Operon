@@ -821,8 +821,10 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
             # the server choose ("oculiz-ai"): its free OpenRouter vision
             # models come first. Pinning Cloudflare's Llama 4 Scout made
             # every screen question wait 10 s and then time out.
-            gem = ai_models.first_available(*(("gemini-flash", "gemini-flash-lite") if guiding
-                                              else ("gemini-flash-lite", "gemini-flash")))
+            from .. import model_config  # PR E2: which picker keys a screen turn asks the worker for
+
+            gem = ai_models.first_available(*model_config.get("screen_guide_picks" if guiding
+                                                               else "screen_question_picks"))
             model = ((gem if ai_models.available(gem) else "oculiz-ai")
                      if shot is not None else ai_models.auto_pick(user_text)[0])
         elif shot is not None and not ai_models.MODELS[model]["vision"]:

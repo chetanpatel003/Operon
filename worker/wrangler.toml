@@ -77,6 +77,7 @@ GLOBAL_DAILY_GEMINI_ASKS = "3000"
 #   job (tools):    Gemini -> OpenRouter paid, zero data retention -> busy
 AI_MODELS_GEMINI_SCREEN = "gemini-flash-lite-latest,gemini-flash-latest"
 AI_MODELS_GEMINI_TEXT = "gemini-flash-lite-latest"
+AI_MODELS_GEMINI_FILES = "gemini-flash-lite-latest"
 AI_MODELS_CF_QUERY = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 # Paid, vision and tool-capable, with zero-data-retention endpoints (checked 6 Dec 2026).
 # Free (":free") models are refused for screens whatever this says.
@@ -121,3 +122,11 @@ PRO_MAX_APPS = "10"
 PRO_MONTHLY_APP_ACTIONS = "1000"
 # Whole-service monthly ceiling, kept under Composio's free plan (20,000/month).
 GLOBAL_MONTHLY_APP_ACTIONS = "19000"
+
+# --- PR E2: every model id lives here, none in src/index.js (a route whose var is empty answers busy) ----------
+# The app's model picker: "key=via|model|credits multiplier[|vision]", separated by ";" (via: cf, gemini or or).
+AI_PICKER_MODELS = "llama-3.3-70b=cf|@cf/meta/llama-3.3-70b-instruct-fp8-fast|1;llama-4-scout=cf|@cf/meta/llama-4-scout-17b-16e-instruct|1|vision;gpt-oss-120b=cf|@cf/openai/gpt-oss-120b|3;gpt-oss-20b=cf|@cf/openai/gpt-oss-20b|1;qwen-3.8-27b=cf|@cf/qwen/qwen3.8-27b|2|vision;qwen-coder-32b=cf|@cf/qwen/qwen2.5-coder-32b-instruct|2;mistral-small-3.1=cf|@cf/mistralai/mistral-small-3.1-24b-instruct|1|vision;gemini-flash-lite=gemini|gemini-flash-lite-latest|1|vision;gemini-flash=gemini|gemini-flash-latest|2|vision;granite-micro=cf|@cf/ibm-granite/granite-4.0-h-micro|1"
+# A pinnable model's credits multiplier (R8.2's prices; a pinnable model missing here is refused, never guessed).
+AI_MODEL_MULT = "gemini-flash-lite-latest=1,gemini-flash-latest=2,gemini-3.8-flash=2,anthropic/claude-haiku-5.5=1,openai/gpt-6-luna=1,openai/gpt-6.1-terra=4,openai/gpt-6.2-sol=7,google/gemini-3.5-flash-lite=1"
+# Image Studio's model (Workers AI).
+AI_MODEL_IMAGE = "@cf/black-forest-labs/flux-1-schnell"
