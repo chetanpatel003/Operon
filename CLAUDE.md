@@ -52,6 +52,13 @@ instead of the merge ([docs/files-terminal-manual-checks.md](docs/files-terminal
   `cloud/` is a Python mirror of the same API.
 - `tests/` — pytest suite.
 
+**Models are configuration, never code (PR E2).** The worker names no model in `src/index.js`: every route's list
+is an `AI_MODELS_*` var, the app's picker is `AI_PICKER_MODELS` ("key=via|model|mult[|vision]", ";"-separated),
+pinnable prices are `AI_MODEL_MULT`, Image Studio's model is `AI_MODEL_IMAGE` (all in `worker/wrangler.toml`; an
+empty route var answers busy, never a built-in model). The app's model choices live in `backend/model_config.py`
+(`get(key)`); a `models.json` in the data folder overrides any key (restart to apply). `tests/test_models_config.py`
+fails on a model id written in a call path. `--var` values last one deploy only: put lasting values in wrangler.toml.
+
 **v1 is Oculiz AI only (F51).** `backend/edition.py` `OWN_AI_KEYS = False`:
 no provider key is read, saved or deleted (`config.get_key` returns None),
 only `oculiz_ai` is connected (`registry.is_connected`), Settings hides

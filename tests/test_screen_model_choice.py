@@ -82,9 +82,10 @@ def test_the_app_and_the_worker_call_gemini_only_by_current_aliases():
     app = set(brain.GEMINI_LADDER) | set(registry.TOOL_REGISTRY["gemini"]["models"])
     worker = (ROOT / "worker" / "src" / "index.js").read_text(encoding="utf-8")
     toml = (ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
-    routes = set(re.findall(r'via: "gemini", model: "([^"]+)"', worker))
+    # PR E2: the picker's Gemini models are in wrangler.toml (AI_PICKER_MODELS), and index.js names no model at all
+    routes = set(re.findall(r'=gemini\|([^|;"]+)\|', toml))
     lists = {m.strip() for line in toml.splitlines() if line.startswith("AI_MODELS_GEMINI")
              for m in line.split("=", 1)[1].split("#")[0].strip().strip('"').split(",")}
-    defaults = _gemini_ids(" ".join(re.findall(r'\|\| "(gemini-[^"]+)"', worker)))
-    for ids in (app, routes, lists, defaults):
+    for ids in (app, routes, lists):
         assert ids and all(i.endswith("-latest") for i in ids), ids
+    assert not re.findall(r'"gemini-[^"]+"', worker)

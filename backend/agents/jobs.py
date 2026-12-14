@@ -32,6 +32,7 @@ import uuid
 from pathlib import Path
 
 from .. import capability_registry as registry
+from .. import model_config
 from .. import config
 from .. import paths
 from .. import settings as app_settings
@@ -45,14 +46,9 @@ MAX_STEPS = 80
 MAX_WALL_S = 45 * 60
 MAX_RUNNING = 2
 
-# Cheap, capable tool-using models, best first (OpenRouter ids).
-OPENROUTER_PREFERENCE = (
-    "openai/gpt-6-luna",
-    "anthropic/claude-haiku-5.5",
-    "google/gemini-3.8-flash",
-    "anthropic/claude-sonnet-5.5",
-)
-OPENAI_DIRECT = "gpt-4o-mini"
+# Cheap, capable tool-using models, best first (OpenRouter ids). PR E2: backend/model_config.py.
+OPENROUTER_PREFERENCE = tuple(model_config.get("jobs_openrouter"))
+OPENAI_DIRECT = model_config.get("jobs_openai")
 
 SYSTEM = """\
 You are a background helper that Oculiz started on the user's Windows PC to do one piece of work on \
@@ -352,7 +348,7 @@ async def _web_search(provider: str, query: str) -> str:
     client = _client(provider)
     try:
         r = await client.chat.completions.create(
-            model="openai/gpt-6-luna",
+            model=model_config.get("jobs_web_search_openrouter"),
             messages=[{"role": "user", "content": SEARCH_PROMPT.format(query=query)}],
             extra_body={"plugins": [{"id": "web", "max_results": 6}]},
         )

@@ -55,10 +55,10 @@ def _wrangler_models() -> set[str]:
 
 
 def _worker_routes() -> set[str]:
-    js = (ROOT / "worker" / "src" / "index.js").read_text(encoding="utf-8")
-    block = js[js.index("const MODEL_ROUTES = {"):]
-    block = block[: block.index("};")]
-    return set(re.findall(r'^\s*"([^"]+)":\s*\{', block, re.M))
+    """The worker's picker keys: AI_PICKER_MODELS in wrangler.toml (PR E2: no model in index.js)."""
+    text = (ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
+    line = re.search(r'^AI_PICKER_MODELS\s*=\s*"([^"]*)"', text, re.M).group(1)
+    return {e.split("=", 1)[0].strip() for e in line.split(";") if "=" in e}
 
 
 def test_every_oculiz_ai_model_has_a_window_entry():
