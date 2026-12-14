@@ -48,6 +48,12 @@ def set_autopilot(on: bool) -> bool:
     return settings.set_autopilot_enabled(bool(on))
 
 
+def set_browser(on: bool) -> bool:
+    """PR B: the "use my own browser" row: on is "yours", off is "own" (Oculiz's window)."""
+    want = "yours" if on else "own"
+    return settings.set_autopilot_browser(want) == want
+
+
 def set_profile(on: bool) -> bool:
     """The profile switch, when UIX-C's is connected; False (nothing changed) when it isn't."""
     if _profile is None:
@@ -61,6 +67,9 @@ def listing() -> dict:
         "autopilot": {"on": settings.autopilot_enabled(), "title": "Let Oculiz do tasks on screen",
                       "line": "Oculiz clicks and types on websites for you, in its own window. It asks before it sends, "
                               "buys or changes anything, and never fills in passwords or card numbers."},
+        "browser": {"on": settings.autopilot_browser() == "yours", "title": "Use my own browser for tasks on screen",
+                    "line": "Oculiz works in the tab it opened in your browser (Safari, Chrome, Edge, Arc or Brave), "
+                            "clicking on screen. Off: it uses its own window."},
         "profile": {"on": profile_enabled(), "available": profile_connected(),
                     "title": "Let Oculiz fill forms from my saved details",
                     "line": "Your name, email, phone and address, typed into forms only after you approve each task."},

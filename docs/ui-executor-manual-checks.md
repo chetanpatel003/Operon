@@ -277,3 +277,4 @@ about. UIX-D's Windows checks from 70 cover more.
 | 69 | | | |
 
 Windows-only checks 70 and up: [ui-executor-windows-checks.md](ui-executor-windows-checks.md) (UIX-D).
+Autopilot in your own browser (PR B): [ui-executor-own-browser-checks.md](ui-executor-own-browser-checks.md) (B1 to B7).

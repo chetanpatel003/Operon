@@ -92,6 +92,39 @@ pub const KEYS: [&str; 3] = ["space", "return", "tab"];
 /// The most characters one `type` request may carry.
 pub const TYPE_MAX: usize = 2000;
 
+/// PR B (uix/own-browser): the browser driver's own input op, with its own allowlist. Phase 5's "key" op stays
+/// space, return and tab only. The shell refuses it unless the request's pid is the app in front and no secure
+/// input field is active (main.rs).
+pub const BROWSER_KEYS: [&str; 13] = [
+    "enter", "tab", "space", "escape", "backspace", "up", "down", "left", "right", "pageup", "pagedown", "home", "end",
+];
+pub const SCROLL_MAX: i64 = 10;
+
+#[derive(Debug, PartialEq)]
+pub enum BrowserInput {
+    Key(&'static str),
+    Scroll(i32), // pages: positive scrolls down
+    Back,
+}
+
+/// {"op": "browser_input", "what": "key" | "scroll" | "back", "key": .., "dy": .., "pid": ..} -> (pid, input).
+pub fn browser_input(req: &Value) -> Option<(i64, BrowserInput)> {
+    let pid = req.get("pid").and_then(|v| v.as_i64()).filter(|p| *p > 0)?;
+    let input = match req.get("what").and_then(|v| v.as_str())? {
+        "key" => {
+            let k = req.get("key").and_then(|v| v.as_str())?;
+            BrowserInput::Key(BROWSER_KEYS.iter().copied().find(|x| *x == k)?)
+        }
+        "scroll" => {
+            let dy = req.get("dy").and_then(|v| v.as_i64()).filter(|d| *d != 0 && d.abs() <= SCROLL_MAX)?;
+            BrowserInput::Scroll(dy as i32)
+        }
+        "back" => BrowserInput::Back,
+        _ => return None,
+    };
+    Some((pid, input))
+}
+
 /// The allowed key a request names, or None.
 pub fn allowed_key(req: &Value) -> Option<&'static str> {
     let k = req.get("key").and_then(|v| v.as_str())?;
@@ -413,6 +446,27 @@ mod tests {
             assert_eq!(allowed_key(&json!({ "key": k })), None, "{k}");
         }
         assert_eq!(allowed_key(&json!({})), None);
+    }
+
+    #[test]
+    fn browser_input_has_its_own_allowlist_and_needs_a_pid() {
+        for k in BROWSER_KEYS {
+            assert_eq!(browser_input(&json!({ "what": "key", "key": k, "pid": 42 })), Some((42, BrowserInput::Key(k))));
+        }
+        for k in ["cmd", "delete", "a", "Return", "cmd+q", "f5", "", "cmd+l"] {
+            assert_eq!(browser_input(&json!({ "what": "key", "key": k, "pid": 42 })), None, "{k}");
+        }
+        assert_eq!(browser_input(&json!({ "what": "key", "key": "enter" })), None); // no pid
+        assert_eq!(browser_input(&json!({ "what": "key", "key": "enter", "pid": 0 })), None);
+        assert_eq!(browser_input(&json!({ "what": "scroll", "dy": 1, "pid": 7 })), Some((7, BrowserInput::Scroll(1))));
+        assert_eq!(browser_input(&json!({ "what": "scroll", "dy": -2, "pid": 7 })), Some((7, BrowserInput::Scroll(-2))));
+        for dy in [0, 11, -11] {
+            assert_eq!(browser_input(&json!({ "what": "scroll", "dy": dy, "pid": 7 })), None, "{dy}");
+        }
+        assert_eq!(browser_input(&json!({ "what": "back", "pid": 7 })), Some((7, BrowserInput::Back)));
+        assert_eq!(browser_input(&json!({ "what": "type", "pid": 7 })), None);
+        // phase 5's key op is unchanged
+        assert_eq!(allowed_key(&json!({ "key": "escape" })), None);
     }
 
     #[test]

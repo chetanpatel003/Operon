@@ -629,7 +629,13 @@ Does a task by itself on a website, later in an app, by clicking and typing ("fi
 20th"). A profile on the shared loop, gate and trace, not a second agent system. **Ships off:** `autopilot_enabled` is
 off by default and only a click on its own Settings row turns it on; no words, model output, page or file can.
 
-- Oculiz's own window (never the user's Chrome), with an "Oculiz is driving" bar: Stop, Take over. Never opens an app
+- Oculiz's own window by default; with the click-only setting `autopilot_browser = yours` (PR B, option d; Settings →
+  "Use my own browser for tasks on screen", default own) the user's own Safari, Chrome, Edge, Arc or Brave, in the tab
+  code opened, through the screen (`autopilot/browser/driver.py`: the desktop ladder for click/type, the shell's
+  `browser_input` op for key/scroll/back only while that browser is in front, focus is in its page and no secure field
+  is active; open url sets the address field by Accessibility; an unreadable address hands over every time; another
+  window or tab pauses; AXManualAccessibility set only while driving and put back). Firefox, other browsers and Windows
+  (its UIA page read is a follow-up) fall back to Oculiz's window, said so. An "Oculiz is driving" bar: Stop, Take over. Never opens an app
   (F268: Files' job; Decide has no `open app`); a command the lane can't do goes back to the model once ("That command
   isn't available here …"), a second one is handed over; on a blank window code opens the site the words name as
   step 0 (no model call), else Decide is told to start there or ask. Esc and "stop" always

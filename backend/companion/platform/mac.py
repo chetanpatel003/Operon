@@ -223,6 +223,25 @@ class MacPlatform:
         """The clipboard's text, for undo (phase 4); None when unreadable."""
         return self.src.get_clipboard()
 
+    def browser_page(self, window: dict, enable: bool = False) -> dict | None:
+        """PR B: the page in a browser window (ax.browser_page): url, web_rect, focus_in_page, secure_focus, back,
+        address. Read only. A recorded source: None."""
+        if not isinstance(self.src, MacSource):
+            return None
+        from .. import ax
+
+        pid = int((window or {}).get("pid") or 0)
+        return ax.browser_page(pid, (window or {}).get("rect")) if pid > 0 else None
+
+    def browser_accessibility(self, pid: int, on: bool):
+        """PR B: AXManualAccessibility on one browser (Chromium needs it to show the page's tree); returns the previous
+        value, for the driver to put back. A recorded source: nothing set."""
+        if not isinstance(self.src, MacSource) or pid <= 0:
+            return None
+        from .. import ax
+
+        return ax.set_manual_accessibility(pid, on)
+
     def front_app(self) -> dict | None:
         """Part B: the front app (platform/front.py): app, title, focused role (AX); no field values."""
         from . import front

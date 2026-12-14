@@ -42,6 +42,11 @@ DRIVER_FACTORY: Optional[DriverFactory] = None  # None: the default (_web_driver
 DECIDER_FACTORY: Optional[Callable[[], object]] = None  # None: BrainDecider
 CARRY_ON_MAX_S = 300.0  # a pause longer than the task's own limit ends it
 NO_BROWSER_LINE = "Autopilot's browser isn't set up on this computer yet, so I can't do that here."
+# PR B (uix/own-browser): "yours" mode, and why it may fall back to Oculiz's own window
+OWN_BROWSER_FALLBACK_LINE = ("I can only drive Safari, Chrome, Edge, Arc or Brave in your own browser, so I'll use "
+                             "Oculiz's window.")
+OWN_BROWSER_WAIT_S = 5.0
+OWN_BROWSER_FACTORY: Optional[DriverFactory] = None  # tests: a fake BrowserDriver; None: _own_browser_driver
 CHOICE_IDS = tuple(f"choice_{i}" for i in range(5))  # the overlay's choice card shows five at most
 # The task's end state -> the turn trace's outcome (its usual words; the task's own state and reason are in the
 # Activity entry and the trace's autopilot steps).
@@ -75,6 +80,49 @@ async def _web_driver(turn):
     if install.browser_status().ready:
         return await WebDriver.open()
     raise NotReady("browser")
+
+
+async def _own_browser_driver(turn, host=None, *, sleep=asyncio.sleep, wait_s: float = OWN_BROWSER_WAIT_S):
+    """PR B: the user's own browser. The tab the task already opened (its working state's page, with a supported browser
+    in front), else code opens the task's page, or the site the words name, in the default browser through act() and
+    the gate, and waits for that browser's window. None (Oculiz's own window then) for an unsupported browser, a
+    page Accessibility can't read (Windows until its UIA read is done), or nothing to open."""
+    from .. import convlog, platform
+    from .browser import driver as bdriver
+    from .loop import start_url
+
+    P = platform.get()
+
+    def front_browser():
+        try:
+            front = P.windows().front or {}
+        except Exception:
+            return None, ""
+        bundle = str(front.get("bundle_id") or front.get("process") or "")
+        return (front, bundle) if bdriver.supported(bundle) else (None, bundle)
+
+    page = convlog.working_state(getattr(turn, "task", None)).get("page", "") if getattr(turn, "task", None) else ""
+    win, bundle = front_browser()
+    if not (page and win is not None):
+        url = page or start_url(str(getattr(turn, "user_text", "") or ""))
+        if not url:
+            return None
+        # through the gate as any open (F85: not "user asked": the gate's own rows decide, and may ask on a card)
+        res = await act_mod.act(turn, host, act_mod.Action("open_url", {"url": url}), profile="autopilot")
+        if not res.ok:
+            return None
+        waited = 0.0
+        while True:
+            win, bundle = front_browser()
+            if win is not None and await asyncio.to_thread(P.browser_page, win):
+                break
+            if waited >= wait_s:
+                return None
+            await sleep(0.25)
+            waited += 0.25
+    elif not await asyncio.to_thread(P.browser_page, win):
+        return None
+    return bdriver.BrowserDriver(turn, win, bundle=bundle)
 
 
 # -- the Host: the overlay's own cards ------------------------------------------------------------------------------
@@ -179,8 +227,16 @@ async def run(turn, host) -> Optional[TaskResult]:
     if not settings.autopilot_enabled():
         return None
     started = time.monotonic()
+    mode = settings.autopilot_browser()  # PR B: own | yours (click-only)
+    driver = None
+    if mode == "yours" and (DRIVER_FACTORY is None or OWN_BROWSER_FACTORY is not None):
+        driver = await (OWN_BROWSER_FACTORY or _own_browser_driver)(turn, host)
+        if driver is None:
+            await OverlayHost(turn, host).say(OWN_BROWSER_FALLBACK_LINE)
+    turn.tr.rec["browser"] = {"mode": "yours" if driver is not None else "own", "setting": mode,
+                              "bundle": getattr(driver, "bundle", "") if driver is not None else ""}
     try:
-        driver = await (DRIVER_FACTORY or _web_driver)(turn)
+        driver = driver or await (DRIVER_FACTORY or _web_driver)(turn)
     except NotReady:
         await OverlayHost(turn, host).say(NO_BROWSER_LINE)  # spoken, or one notice when it can't be
         res = TaskResult("failed", errors.NOT_SUPPORTED, NO_BROWSER_LINE, 0)

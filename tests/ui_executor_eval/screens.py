@@ -286,6 +286,27 @@ def base_page(name: str) -> str:
     return name.split("#", 1)[0]
 
 
+# PR B (uix/own-browser): runner.py --browser yours. "own" is Oculiz's own window (the fake as it is); "yours" is the
+# user's browser (BrowserDriver's rules the fake page can carry: the web lane, open url in the same tab, never an app,
+# and a page whose address can't be read is handed over). The focus, front-window and secure-field checks of the real
+# BrowserDriver are tested on their own (tests/test_uix_own_browser.py).
+BROWSER = "own"
+
+
+class YoursFake(FakeDriver):
+    url_unreadable = False
+
+    async def act(self, command):
+        from backend.companion.autopilot import errors
+        from backend.companion.autopilot.types import ActResult, CommandKind
+
+        if command.kind == CommandKind.OPEN_APP:
+            return ActResult(False, reason=errors.NOT_SUPPORTED)
+        return await super().act(command)
+
+
 def build(name: str) -> FakeDriver:
     factory, lane = PAGES[name]
+    if BROWSER == "yours" and lane == Lane.WEB:
+        return YoursFake(factory(), lane=lane)
     return FakeDriver(factory(), lane=lane)

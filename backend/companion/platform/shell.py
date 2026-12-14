@@ -183,6 +183,27 @@ class ShellClient:
             if key not in KEYS:
                 raise NotAttempted(f"key {key!r} not allowed")
             return bool(self.request("key", key=key).get("ok"))
+        if kind == "browser":
+            # PR B (uix/own-browser): the browser driver's key, scroll or back, into the browser in front only (the
+            # shell checks the pid and refuses while a secure field is active)
+            from .base import BROWSER_KEYS, BROWSER_SCROLL_MAX
+
+            what, pid = str(args.get("what") or ""), int(args.get("pid") or 0)
+            if pid <= 0:
+                raise NotAttempted("browser: no pid")
+            if what == "key":
+                key = str(args.get("key") or "")
+                if key not in BROWSER_KEYS:
+                    raise NotAttempted(f"browser key {key!r} not allowed")
+                return bool(self.request("browser_input", what="key", key=key, pid=pid).get("ok"))
+            if what == "scroll":
+                dy = int(args.get("dy") or 0)
+                if not dy or abs(dy) > BROWSER_SCROLL_MAX:
+                    raise NotAttempted("browser scroll out of range")
+                return bool(self.request("browser_input", what="scroll", dy=dy, pid=pid).get("ok"))
+            if what == "back":
+                return bool(self.request("browser_input", what="back", pid=pid).get("ok"))
+            raise NotAttempted(f"browser {what!r}: not supported")
         if kind == "type":
             text = str(args.get("text") or "")
             if not text or len(text) > 2000:

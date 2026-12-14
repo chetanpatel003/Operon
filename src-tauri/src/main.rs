@@ -169,6 +169,24 @@ fn shell_dispatch(op: &str, req: &serde_json::Value) -> bool {
                 false
             }
         }
+        // PR B (uix/own-browser): the browser driver's key, scroll and back, only into the browser in front, never
+        // while a secure input field is active; logged by op name only.
+        "browser_input" => {
+            let Some((pid, input)) = shell_socket::browser_input(req) else { return false };
+            log_line("  shell: browser_input");
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                if companion::front_pid() != pid || companion::secure_input_active() {
+                    return false;
+                }
+                companion::browser_input(&input)
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                let _ = (pid, input);
+                false
+            }
+        }
         "type" => {
             let Some(text) = shell_socket::type_text(req) else { return false };
             #[cfg(any(windows, target_os = "macos"))]
