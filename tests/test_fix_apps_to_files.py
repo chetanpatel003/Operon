@@ -148,7 +148,7 @@ def test_the_data_block_shows_the_just_ended_task():
 
 # -- F269 through the session (intent mode) ------------------------------------------------------------------------------
 @pytest.fixture
-def failing_env(monkeypatch, tmp_path):
+def failing_env(monkeypatch, tmp_path, play_stub):  # PR D1: turn 1 is a play turn (a miss here)
     from companion_replay import Replay
 
     from backend import settings

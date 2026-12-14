@@ -65,6 +65,8 @@ def lane_of(tr: dict) -> str:
         return "autopilot_off"
     if path.startswith("shortcut") or path in ("bye", "model_switch", "teach", "no_plan"):
         return "code"
+    if prof == "play" or rule == "words:play_media":
+        return "code"  # PR D1: "play X on youtube / spotify" is done by code (play.py), no intent call
     if prof == "autopilot" or path == "intent:autopilot":
         return "autopilot"
     if prof == "files":
@@ -125,6 +127,9 @@ def run_case(case: dict, mode: str, n: int, mp) -> dict:
         return None
     mp.setattr(session.agent_loop, "run_loop", no_lane)  # the routing decision only: no lane runs
     mp.setattr(ap_turn, "run", no_lane)
+    import play_stub
+
+    play_stub.install(mp)  # PR D1: a play turn is code; its lookup misses and nothing opens
     calls = []
     script = labeller(case, mode, n)
 
@@ -210,6 +215,9 @@ def run_script(script: dict, mode: str, mp, n0: int = 0) -> list[dict]:
     mp.setattr(session.agent_loop, "run_loop", no_lane)
     mp.setattr(ap_turn, "run", no_lane)
     mp.setattr(session, "_front_app", lambda: None)
+    import play_stub
+
+    play_stub.install(mp)  # PR D1: a play turn is code; its lookup misses and nothing opens
     ids: dict[str, str] = {}   # letter -> task id
     out, cur = [], ""
     for i, turn in enumerate(script["turns"]):

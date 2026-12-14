@@ -43,8 +43,8 @@ def _lane_from_rules(lane: str) -> str:
     """tests/test_part_a_cases.py's expected rules lanes, in this vocabulary."""
     if lane.startswith("SC:autopilot_setting"):
         return "settings_line"
-    if lane.startswith("SC:"):
-        return "code"
+    if lane.startswith("SC:") or lane.startswith("play:"):
+        return "code"  # a shortcut, or PR D1's play turn: done by code
     if "autopilot_off" in lane:
         return "autopilot_off"
     prof = lane.split(":", 1)[0]
@@ -106,7 +106,7 @@ def build() -> list[dict]:
         ("mera downloads folder saaf karo", "files"), ("youtube kholo", "files"), ("dark mode on karo", "files"),
         ("ye button kya karta hai", "answer"), ("excel mein chart kaise banate hain, mujhe sikhao", "guide"),
         ("aaj ka mausam kaisa hai", "answer"), ("kal ki delhi se patna flight dikha do", "autopilot_off"),
-        ("spotify pe arijit ke gaane chalao", "files"), ("autopilot band karo", "settings_line"),
+        ("spotify pe arijit ke gaane chalao", "code"), ("autopilot band karo", "settings_line"),
         ("ye file delete kar do", "files"), ("mujhe ek joke sunao", "answer"), ("photos ko date se rename kar do", "files"),
     ]
     for i, (w, lane) in enumerate(hing, 1):

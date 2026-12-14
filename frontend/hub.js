@@ -974,7 +974,9 @@
   window.__TAURI__?.event?.listen("oc:skills-changed", () => { if (S.rendered.experts) renderExperts(); });
   window.__TAURI__?.event?.listen("oc:open-skill", (e) => { open("experts", { skill: (e.payload || {}).id }); });
   // Phase 8: the overlay's "Open Settings" (a pack turned off): Settings, at What Oculiz can do.
-  window.__TAURI__?.event?.listen("oc:open-settings", () => {
+  // PR D1: "Connect <Service>" (the play nudge) opens Settings at Connected apps.
+  window.__TAURI__?.event?.listen("oc:open-settings", (e) => {
+    if ((e && e.payload || {}).section === "apps") { app()?.openSettings("apps"); return; }
     app()?.openSettings();
     setTimeout(() => document.getElementById("settings-packs")?.scrollIntoView({ block: "center" }), 300);
   });

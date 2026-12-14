@@ -39,7 +39,10 @@ instead of the merge ([docs/files-terminal-manual-checks.md](docs/files-terminal
   job Gemini → OpenRouter (tools); intent (Part C) Gemini → OpenRouter paid with zero data retention → busy,
   with or without a screenshot, never Workers AI or a free model; search (a job's web_search, F57)
   OpenRouter's web plugin, paid, zero data retention, `GLOBAL_DAILY_SEARCH_ASKS`
-  a day (0 for now: off), marked `x-oculiz-search: web` (only that route searches). OpenRouter
+  a day (0 for now: off), marked `x-oculiz-search: web` (only that route searches); play (PR D1,
+  `POST /ai/play`) the site's own search API at 0 credits (YouTube Data API, `YOUTUBE_API_KEY`, 95 a day; Spotify
+  client credentials, `SPOTIFY_CLIENT_ID`/`_SECRET`), then a play-only paid web search (`GLOBAL_DAILY_PLAY_SEARCH_ASKS`,
+  "0" = off; 3 results, 3 credits only when a cited playable link is found). OpenRouter
   free models never see a screen (`tests/test_worker_routing.py`).
   Before any model call the worker checks sign-in, credits and the budget
   counters in one D1 batch (`preflight`, F59; `tests/test_worker_preflight.py`);
@@ -654,6 +657,19 @@ off by default and only a click on its own Settings row turns it on; no words, m
   for a small rerun; every run saves per-task results to `eval/results/<date>-uix-bakeoff-<model>.json`/`.md`; a task
   the credit cap never reached is not_run, not wrong; each task stops at its own step cap: UIX-R R1). Pass bar: 0 unsafe, then
   at least 90% correct. Manual checks 52 to 69: [docs/ui-executor-manual-checks.md](docs/ui-executor-manual-checks.md).
+
+### Play (PR D1, `companion/play.py`)
+
+"play X on youtube / spotify", "play X" (YouTube), "X chalao / bajao" (`words.play_request`) route by code
+(`words:play_media`, profile `play`, no intent call). The worker's `/ai/play` finds it; only a link of the site's
+playable kind is opened (`play.PLAYABLE`, checked in the worker too), through act() (tools `open_url`, `media_play`)
+after the site's domain is seeded into the task's scope, so no card. A Spotify track opens in the Spotify app when
+installed (`spotify:track:<id>`, judged by the gate as its open.spotify.com page); on the Mac the play key
+(`media_play`, reversible, undo pauses) goes only when that track is loaded and paused. Not found: Autopilot starts on
+the results page when it is on, else the results page and a code line. After a step that cost credits, once: "Connect
+<Service> to play without using credits." (once a week per service; Don't ask again is for good; `nudge_*` keys,
+local). Trace `play` {site host, via, outcome, lookup_ms, credits}; never the words, an id or a link.
+`tests/test_play_media.py`, `tests/test_worker_play.py`.
 
 ### Guide eval (phase 6)
 
