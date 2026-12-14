@@ -225,7 +225,10 @@ rest of the turn trace.
 - **Start**: the tab the task already opened (its working state's page, with a supported browser in front), else code
   opens the task's page or the site the words name in the default browser through act() and the gate, and waits for
   its window (5 s). Supported: Safari, Chrome, Edge, Arc, Brave (macOS); Windows Chrome and Edge once the UIA page read
-  exists. Anything else: "I can only drive … so I'll use Oculiz's window." and the own window.
+  exists. Anything else: "I can only drive … so I'll use Oculiz's window." and the own window. It binds only to a
+  window whose page is on the host the task opened (www. ignored): never just any tab in front. A default browser it
+  can't drive (Firefox) gets the page opened there first, then the fallback opens it again in Oculiz's window: two
+  copies, accepted for now.
 - **Observe**: the browser window's controls inside its web area only (`platform.browser_page`: the AXWebArea's rect
   and AXURL; read only) and the page URL as `Observation.where`, so the domain rules, visited sites and the 3-domain cap
   are the web lane's. An unreadable URL hands the task over every time ("I can't tell which site this is, so I've

@@ -101,27 +101,38 @@ async def _own_browser_driver(turn, host=None, *, sleep=asyncio.sleep, wait_s: f
         bundle = str(front.get("bundle_id") or front.get("process") or "")
         return (front, bundle) if bdriver.supported(bundle) else (None, bundle)
 
+    def bare(host: str) -> str:
+        return (host or "").lower().removeprefix("www.")
+
+    async def showing(win, want: str) -> bool:
+        """The front browser window's page is on the host the task opened (never just any tab in front)."""
+        if win is None:
+            return False
+        pg = await asyncio.to_thread(P.browser_page, win)
+        return bool(pg) and bool(want) and bare(bdriver.host_of(str(pg.get("url") or ""))) == bare(want)
+
     page = convlog.working_state(getattr(turn, "task", None)).get("page", "") if getattr(turn, "task", None) else ""
     win, bundle = front_browser()
-    if not (page and win is not None):
-        url = page or start_url(str(getattr(turn, "user_text", "") or ""))
-        if not url:
-            return None
-        # through the gate as any open (F85: not "user asked": the gate's own rows decide, and may ask on a card)
-        res = await act_mod.act(turn, host, act_mod.Action("open_url", {"url": url}), profile="autopilot")
-        if not res.ok:
-            return None
-        waited = 0.0
-        while True:
-            win, bundle = front_browser()
-            if win is not None and await asyncio.to_thread(P.browser_page, win):
-                break
-            if waited >= wait_s:
-                return None
-            await sleep(0.25)
-            waited += 0.25
-    elif not await asyncio.to_thread(P.browser_page, win):
+    if page and await showing(win, bdriver.host_of(page)):
+        return bdriver.BrowserDriver(turn, win, bundle=bundle)  # the tab the task already opened is in front
+    # otherwise code opens the task's page (or the site the words name) and waits for THAT host in front
+    url = page or start_url(str(getattr(turn, "user_text", "") or ""))
+    if not url:
         return None
+    want = bdriver.host_of(url)
+    # through the gate as any open (F85: not "user asked": the gate's own rows decide, and may ask on a card)
+    res = await act_mod.act(turn, host, act_mod.Action("open_url", {"url": url}), profile="autopilot")
+    if not res.ok:
+        return None
+    waited = 0.0
+    while True:
+        win, bundle = front_browser()
+        if await showing(win, want):
+            break
+        if waited >= wait_s:
+            return None  # another host in front, an unsupported browser, or nothing readable: Oculiz's window
+        await sleep(0.25)
+        waited += 0.25
     return bdriver.BrowserDriver(turn, win, bundle=bundle)
 
 

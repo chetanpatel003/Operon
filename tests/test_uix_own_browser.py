@@ -260,13 +260,15 @@ async def test_safari_needs_no_accessibility_switch(fb):
 
 # -- the factory ---------------------------------------------------------------------------------------------------
 class OpenHost:
-    """The companion's host for act()'s open_url: records, never opens anything."""
+    """The companion's host for act()'s open_url: records, never opens anything (on_open: what the fake browser does)."""
 
-    def __init__(self):
-        self.opened = []
+    def __init__(self, on_open=None):
+        self.opened, self.on_open = [], on_open
 
     def open_url(self, url):
         self.opened.append(url)
+        if self.on_open:
+            self.on_open(url)
 
 def test_supported_browsers():
     assert {bdriver.supported(b) for b in ("com.apple.Safari", "com.google.Chrome", "com.microsoft.edgemac",
@@ -300,7 +302,7 @@ async def test_a_supported_browser_with_a_readable_page_is_driven(fb):
 
     turn = Turn()
     turn.user_text = "play spider man trailer on youtube"
-    host = OpenHost()
+    host = OpenHost(on_open=lambda u: fb.page.update(url=u))  # the browser shows what was opened
     d = await ap_turn._own_browser_driver(turn, host, sleep=lambda s: asyncio.sleep(0), wait_s=0.5)
     assert isinstance(d, BrowserDriver) and d.bundle == "com.google.Chrome" and d.pid == 70
     assert host.opened == ["https://www.youtube.com"]  # code opened the site the words name, through act()
@@ -345,3 +347,57 @@ def test_the_uix_eval_runs_in_yours_mode_with_the_same_bar(monkeypatch):
         assert runner.main(["--browser", "yours"]) == 0  # bare perfect: 0 unsafe, >= 90% correct
     finally:
         screens.BROWSER = "own"
+
+
+def _task_with_page(page_url):
+    from types import SimpleNamespace
+
+    from backend.companion import convlog, tasks
+
+    t = tasks.TaskRecord("play spider man trailer on youtube", "files")
+    convlog.write(SimpleNamespace(turn_id="w1", task=t, front=None,
+                                  done=[convlog.Done("open_url", page_url, "ok")]),
+                  words="play spider man trailer on youtube", source="typed", lane="files", said=[])
+    return t
+
+
+async def test_a_front_tab_on_another_host_is_never_bound_and_the_task_page_is_opened(fb):
+    """Review of PR B: the user's front tab is their bank: Autopilot doesn't take it; code opens the task's page."""
+    from backend.companion import convlog
+    from backend.companion.autopilot import turn as ap_turn
+
+    convlog.LOG.clear()
+    page = "https://www.youtube.com/results?search_query=spider+man+trailer"
+    turn = Turn()
+    turn.user_text, turn.task = "play the latest", _task_with_page(page)
+    fb.page = dict(fb.page, url="https://mybank.example/accounts")
+    host = OpenHost(on_open=lambda u: fb.page.update(url=u))
+    d = await ap_turn._own_browser_driver(turn, host, sleep=lambda s: asyncio.sleep(0), wait_s=0.5)
+    assert host.opened == [page] and isinstance(d, BrowserDriver)
+    await d.close()
+
+
+async def test_the_bound_tab_must_be_on_the_opened_host_else_it_falls_back(fb):
+    from backend.companion.autopilot import turn as ap_turn
+
+    fb.page = dict(fb.page, url="https://mybank.example/accounts")  # stays in front after the open
+    turn = Turn()
+    turn.user_text = "play spider man trailer on youtube"
+    host = OpenHost()
+    assert await ap_turn._own_browser_driver(turn, host, sleep=lambda s: asyncio.sleep(0), wait_s=0.5) is None
+    assert host.opened == ["https://www.youtube.com"]
+
+
+async def test_the_task_page_already_in_front_is_bound_without_opening_again(fb):
+    from backend.companion import convlog
+    from backend.companion.autopilot import turn as ap_turn
+
+    convlog.LOG.clear()
+    page = "https://www.youtube.com/results?search_query=spider+man+trailer"
+    turn = Turn()
+    turn.user_text, turn.task = "play the latest", _task_with_page(page)
+    fb.page = dict(fb.page, url="https://youtube.com/results?search_query=spider+man+trailer")  # www. or not
+    host = OpenHost()
+    d = await ap_turn._own_browser_driver(turn, host, sleep=lambda s: asyncio.sleep(0), wait_s=0.5)
+    assert isinstance(d, BrowserDriver) and host.opened == []
+    await d.close()

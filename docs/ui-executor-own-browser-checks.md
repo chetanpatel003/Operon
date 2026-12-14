@@ -1,4 +1,4 @@
-# Manual checks B1 to B7: Autopilot in your own browser (PR B, uix/own-browser)
+# Manual checks B1 to B9: Autopilot in your own browser (PR B, uix/own-browser)
 
 Before: Settings → Tasks on screen → turn on **"Let Oculiz do tasks on screen"** and **"Use my own browser for tasks on
 screen"**. Use made-up content and a test page only (`<PAGES>/…` or a public video site); never a real account.
@@ -13,4 +13,7 @@ screen"**. Use made-up content and a test page only (`<PAGES>/…` or a public v
 | B6 | Safari as the default browser; repeat 70. Then Firefox; repeat 70. | Firefox; repeat 70. | Safari: as 70. Firefox: "I can only drive Safari, Chrome, Edge, Arc or Brave in your own browser, so I'll use Oculiz's window." |
 | B7 | After a run, quit Chrome and reopen it; use a screen reader or VoiceOver for a moment. | — | Chrome behaves as before: Oculiz put AXManualAccessibility back when it let go (the trace says it was set, nothing more). |
 
-Trace for B1 to B7: `browser` {mode yours|own, setting, bundle}; URLs only as their host.
+| B8 | Run a task on a page whose title changes by itself (a Gmail-like unread count or a timer in the tab title). | Same. | Known risk: a title that ticks may pause the task as if you'd switched tabs. Note how often; carry on should go on. |
+| B9 | Mid-task, let a tier-3 card show (e.g. a Buy button on `<PAGES>/checkout.html`). | Same. | The card is Oculiz's own overlay: it must not count as "another window" (no away card). |
+
+Trace for B1 to B9: `browser` {mode yours|own, setting, bundle}; URLs only as their host.
