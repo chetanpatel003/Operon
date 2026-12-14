@@ -148,10 +148,36 @@ def _found_again(after: Observation, target: Control) -> Optional[Control]:
     return hits[0] if len(hits) == 1 else None
 
 
+_FIELD_ROLES = frozenset({"textbox", "searchbox", "textarea", "combobox", "edit"})
+
+
+def _focused_field(after: Observation, target: Control) -> Optional[Control]:
+    """PR C: a field that re-renders as you type (a search box drawing its suggestions) has another ref and path
+    after, so it isn't found again. The control holding focus then, when it is an editable field of the same role, on
+    the observed page (the observation holds only the page's controls) and not secure, is that field."""
+    f = _focused(after)
+    if f is None or f.secure or f.role not in _FIELD_ROLES or f.role != target.role:
+        return None
+    return f
+
+
+def typed_detail(command: Command, target: Optional[Control], after: Observation) -> str:
+    """PR C: why a type step was unsure, as a code for the trace (never a value): not_found_again, value_none,
+    differs; "" when the value reads back as typed."""
+    if target is None or target.secure:
+        return "value_none"
+    now = _found_again(after, target)
+    if now is None:
+        return "not_found_again"
+    if now.secure or now.value is None:
+        return "value_none"
+    return "" if now.value.strip() == (command.text or "").strip() else "differs"
+
+
 def _typed(command: Command, target: Optional[Control], after: Observation) -> str:
     if target is None or target.secure:
         return "unsure"  # a secure field's value is never read
-    now = _found_again(after, target)
+    now = _found_again(after, target) or _focused_field(after, target)
     if now is None or now.secure or now.value is None:
         return "unsure"
     if now.value.strip() == (command.text or "").strip():

@@ -698,7 +698,9 @@ class Autopilot:
                 self.history.append(history_line(self.n, redacted(cmd), "couldn't tell whether it moved; look again"))
                 return _Attempt("done", "", ctl or target)
             if outcome == "unsure":
-                self._trace(t_start, cmd, tier, called, reply=reply, reason=VERIFY_UNKNOWN, outcome="unverified", ms=ms)
+                detail = verify_mod.typed_detail(sent, ctl or target, after) if cmd.kind == CommandKind.TYPE else ""
+                self._trace(t_start, cmd, tier, called, reply=reply, reason=VERIFY_UNKNOWN, outcome="unverified", ms=ms,
+                            detail=detail)
                 self.history.append(history_line(self.n, redacted(cmd), "couldn't tell whether it worked"))
                 self._record_done(cmd, ctl, obs, old_value)  # it was sent: listed, and a typed field can be undone
                 return _Attempt("unverified", VERIFY_UNKNOWN, ctl or target)
@@ -749,17 +751,7 @@ class Autopilot:
         as it passes Check. Only rules about those sites, from the user (their words; or `approved`: their yes on a
         card naming a new site). The gate's other rows (irreversible always asks, traced, not in the profile) still
         come first."""
-        rules = [tasks_mod.ScopeRule(a, s) for s in sorted(x for x in sites if x) for a in ("click", "type", "open")]
-        if not rules or self.rec is None:
-            return
-        try:
-            if approved and callable(getattr(self.rec, "widen_scope", None)):
-                for r in rules:
-                    self.rec.widen_scope(r, tasks_mod.Approval("open_url", r.on, "user"))
-            elif callable(getattr(self.rec, "add_user_rules", None)):
-                self.rec.add_user_rules(rules)
-        except Exception:
-            log.exception("task scope seed failed")
+        seed_gate_scope(self.rec, sites, approved=approved)
 
     def _seed_gate_app(self, app: str) -> None:
         """Z3: the desktop twin of _seed_gate_scope. The app the task starts in (the window the driver drives) is where
@@ -997,7 +989,7 @@ class Autopilot:
         return TaskResult(state, reason, line, self.n)
 
     def _trace(self, t_start: Optional[float], cmd, tier: Tier, called: bool, *, reply: Optional[DecideReply] = None,
-               reason: str = "", outcome: str = "", ms: Optional[int] = None) -> None:
+               reason: str = "", outcome: str = "", ms: Optional[int] = None, detail: str = "") -> None:
         """One `autopilot` trace step: the redacted command, tier, model_called, tokens, cost, ms and `reason`
         (the code of a refused, stopped or handed-over step). Never typed text, page text or profile values."""
         if self.trace is None:
@@ -1008,6 +1000,8 @@ class Autopilot:
         rec = {"n": self.n, "command": command, "tier": tier.name.lower(), "model_called": bool(called),
                "tokens": (reply.tokens if reply is not None else None),
                "cost": (reply.cost if reply is not None else None), "ms": ms, "reason": reason, "outcome": outcome}
+        if detail:
+            rec["detail"] = detail  # PR C: a code only (verify.typed_detail), never a value
         try:
             self.trace.step(rec)
         except Exception:
@@ -1015,6 +1009,24 @@ class Autopilot:
 
 
 _TIMEOUT = object()
+
+
+def seed_gate_scope(rec, sites, approved: bool = False) -> None:
+    """F237: the task's scope gets click/type/open rules on these sites (the user's words' sites, or, `approved`, one
+    their yes on a card named). The loop seeds them when it starts; PR C: the own-browser factory seeds the words'
+    sites the same way before its first open, which comes before the loop. Never user_asked: the gate's other rows
+    (irreversible, carries data, traced, not in the profile) still come first."""
+    rules = [tasks_mod.ScopeRule(a, s) for s in sorted(x for x in sites if x) for a in ("click", "type", "open")]
+    if not rules or rec is None:
+        return
+    try:
+        if approved and callable(getattr(rec, "widen_scope", None)):
+            for r in rules:
+                rec.widen_scope(r, tasks_mod.Approval("open_url", r.on, "user"))
+        elif callable(getattr(rec, "add_user_rules", None)):
+            rec.add_user_rules(rules)
+    except Exception:
+        log.exception("task scope seed failed")
 
 
 def _setting_on() -> bool:

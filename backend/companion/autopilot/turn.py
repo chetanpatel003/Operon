@@ -88,52 +88,93 @@ async def _own_browser_driver(turn, host=None, *, sleep=asyncio.sleep, wait_s: f
     the gate, and waits for that browser's window. None (Oculiz's own window then) for an unsupported browser, a
     page Accessibility can't read (Windows until its UIA read is done), or nothing to open."""
     from .. import convlog, platform
+    from . import scope as ap_scope
     from .browser import driver as bdriver
-    from .loop import start_url
+    from .loop import seed_gate_scope, start_url
 
     P = platform.get()
-
-    def front_browser():
-        try:
-            front = P.windows().front or {}
-        except Exception:
-            return None, ""
-        bundle = str(front.get("bundle_id") or front.get("process") or "")
-        return (front, bundle) if bdriver.supported(bundle) else (None, bundle)
+    switched: dict[int, object] = {}  # pid -> AXManualAccessibility before we set it (Chromium browsers we looked at)
+    miss = ["timeout"]
 
     def bare(host: str) -> str:
         return (host or "").lower().removeprefix("www.")
 
-    async def showing(win, want: str) -> bool:
-        """The front browser window's page is on the host the task opened (never just any tab in front)."""
-        if win is None:
-            return False
-        pg = await asyncio.to_thread(P.browser_page, win)
-        return bool(pg) and bool(want) and bare(bdriver.host_of(str(pg.get("url") or ""))) == bare(want)
+    async def look(want: str):
+        """(window, bundle) when the front window is a supported browser showing `want`'s host, else (None, "") with
+        miss[0] set to why: front_not_supported, page_unreadable, other_host, timeout (nothing in front)."""
+        try:
+            front = P.windows().front or {}
+        except Exception:
+            front = {}
+        if not front:
+            miss[0] = "timeout"
+            return None, ""
+        bundle = str(front.get("bundle_id") or front.get("process") or "")
+        if not bdriver.supported(bundle):
+            miss[0] = "front_not_supported"
+            return None, ""
+        pid = int(front.get("pid") or 0)
+        if bundle in bdriver.CHROMIUM and pid > 0 and pid not in switched:
+            # PR C: Chrome shows its page to Accessibility only with this on, so it goes on BEFORE the read
+            switch = getattr(P, "browser_accessibility", None)
+            switched[pid] = switch(pid, True) if callable(switch) else None
+        pg = await asyncio.to_thread(P.browser_page, front)
+        url = str((pg or {}).get("url") or "")
+        if not pg or not url.lower().startswith(("http://", "https://")):
+            miss[0] = "page_unreadable"
+            return None, ""
+        if not want or bare(bdriver.host_of(url)) != bare(want):
+            miss[0] = "other_host"
+            return None, ""
+        return front, bundle
 
-    page = convlog.working_state(getattr(turn, "task", None)).get("page", "") if getattr(turn, "task", None) else ""
-    win, bundle = front_browser()
-    if page and await showing(win, bdriver.host_of(page)):
-        return bdriver.BrowserDriver(turn, win, bundle=bundle)  # the tab the task already opened is in front
-    # otherwise code opens the task's page (or the site the words name) and waits for THAT host in front
-    url = page or start_url(str(getattr(turn, "user_text", "") or ""))
-    if not url:
-        return None
-    want = bdriver.host_of(url)
-    # through the gate as any open (F85: not "user asked": the gate's own rows decide, and may ask on a card)
-    res = await act_mod.act(turn, host, act_mod.Action("open_url", {"url": url}), profile="autopilot")
-    if not res.ok:
-        return None
-    waited = 0.0
-    while True:
-        win, bundle = front_browser()
-        if await showing(win, want):
-            break
-        if waited >= wait_s:
-            return None  # another host in front, an unsupported browser, or nothing readable: Oculiz's window
-        await sleep(0.25)
-        waited += 0.25
-    return bdriver.BrowserDriver(turn, win, bundle=bundle)
+    def bind(win, bundle):
+        miss[0] = ""
+        pid = int(win.get("pid") or 0)
+        if pid in switched:
+            return bdriver.BrowserDriver(turn, win, bundle=bundle, accessibility_was=switched.pop(pid))
+        return bdriver.BrowserDriver(turn, win, bundle=bundle)
+
+    try:
+        page = convlog.working_state(getattr(turn, "task", None)).get("page", "") if getattr(turn, "task", None) else ""
+        if page:
+            win, bundle = await look(bdriver.host_of(page))
+            if win is not None:
+                return bind(win, bundle)  # the tab the task already opened is in front
+        # otherwise code opens the task's page (or the site the words name) and waits for THAT host in front
+        goal = str(getattr(turn, "user_text", "") or "")
+        url = page or start_url(goal)
+        if not url:
+            miss[0] = "no_page"
+            return None
+        want = bdriver.host_of(url)
+        # PR C: the words' sites go in the task's scope first, as the loop does when it starts (F237), so the open of
+        # the site the words name passes the gate's in_scope row; never "user asked" (F85): the other rows come first
+        seed_gate_scope(getattr(turn, "task", None), ap_scope.build(goal).all_domains)
+        res = await act_mod.act(turn, host, act_mod.Action("open_url", {"url": url}), profile="autopilot")
+        if not res.ok:
+            miss[0] = "not_opened"
+            return None
+        waited = 0.0
+        while True:
+            win, bundle = await look(want)
+            if win is not None:
+                return bind(win, bundle)
+            if waited >= wait_s:
+                return None  # Oculiz's window; miss[0] says why
+            await sleep(0.25)
+            waited += 0.25
+    finally:
+        for pid, prev in switched.items():  # every browser we switched and didn't bind: as it was (a cancel too)
+            try:
+                P.browser_accessibility(pid, bool(prev))
+            except Exception:
+                log.exception("browser accessibility restore failed")
+        if miss[0]:
+            try:
+                turn.tr.rec.setdefault("browser", {})["miss"] = miss[0]
+            except Exception:
+                pass
 
 
 # -- the Host: the overlay's own cards ------------------------------------------------------------------------------
@@ -244,8 +285,11 @@ async def run(turn, host) -> Optional[TaskResult]:
         driver = await (OWN_BROWSER_FACTORY or _own_browser_driver)(turn, host)
         if driver is None:
             await OverlayHost(turn, host).say(OWN_BROWSER_FALLBACK_LINE)
-    turn.tr.rec["browser"] = {"mode": "yours" if driver is not None else "own", "setting": mode,
-                              "bundle": getattr(driver, "bundle", "") if driver is not None else ""}
+    rec_b = turn.tr.rec.setdefault("browser", {})  # PR C: keeps the factory's "miss" code
+    if driver is not None:
+        rec_b.pop("miss", None)
+    rec_b.update({"mode": "yours" if driver is not None else "own", "setting": mode,
+                  "bundle": getattr(driver, "bundle", "") if driver is not None else ""})
     try:
         driver = driver or await (DRIVER_FACTORY or _web_driver)(turn)
     except NotReady:
