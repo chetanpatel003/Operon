@@ -84,6 +84,7 @@ extern "C" {
     fn CGEventCreateMouseEvent(source: *const c_void, t: u32, p: CGPoint, button: u32) -> CGEventRef;
     fn CGEventCreateKeyboardEvent(source: *const c_void, key: u16, down: bool) -> CGEventRef;
     fn CGEventPost(tap: u32, event: CGEventRef);
+    fn CGEventCreateScrollWheelEvent(source: *const c_void, units: u32, wheel_count: u32, wheel1: i32, ...) -> CGEventRef;
     fn CGGetActiveDisplayList(max: u32, ids: *mut u32, count: *mut u32) -> i32;
     fn CGDisplayBounds(id: u32) -> CGRect;
     fn CGMainDisplayID() -> u32;
@@ -637,6 +638,71 @@ pub fn press_key(key: &str) -> bool {
         post_tagged(CGEventCreateKeyboardEvent(std::ptr::null(), code, false));
     }
     true
+}
+
+#[link(name = "Carbon", kind = "framework")]
+extern "C" {
+    fn IsSecureEventInputEnabled() -> bool;
+}
+
+/// PR B: a secure text field (a password box) has keyboard input locked to it: the browser driver sends nothing.
+pub fn secure_input_active() -> bool {
+    unsafe { IsSecureEventInputEnabled() }
+}
+
+fn tap_key(code: u16, flags: u64) {
+    unsafe {
+        let down = CGEventCreateKeyboardEvent(std::ptr::null(), code, true);
+        if !down.is_null() && flags != 0 {
+            CGEventSetFlags(down, flags);
+        }
+        post_tagged(down);
+        std::thread::sleep(Duration::from_millis(20));
+        let up = CGEventCreateKeyboardEvent(std::ptr::null(), code, false);
+        if !up.is_null() && flags != 0 {
+            CGEventSetFlags(up, flags);
+        }
+        post_tagged(up);
+    }
+}
+
+/// PR B (uix/own-browser): the browser driver's key, scroll (pages) and back (cmd+[), tagged OCULIZ_INJECTED.
+/// main.rs has already checked the browser is in front and no secure field is active.
+pub fn browser_input(input: &crate::shell_socket::BrowserInput) -> bool {
+    use crate::shell_socket::BrowserInput;
+    match input {
+        BrowserInput::Key(k) => {
+            let code: u16 = match *k {
+                "enter" => 36,
+                "tab" => 48,
+                "space" => 49,
+                "escape" => 53,
+                "backspace" => 51,
+                "left" => 123,
+                "right" => 124,
+                "down" => 125,
+                "up" => 126,
+                "pageup" => 116,
+                "pagedown" => 121,
+                "home" => 115,
+                "end" => 119,
+                _ => return false,
+            };
+            tap_key(code, 0);
+            true
+        }
+        BrowserInput::Scroll(pages) => {
+            unsafe {
+                // pixel units; a positive wheel value scrolls up, so a page down is negative
+                post_tagged(CGEventCreateScrollWheelEvent(std::ptr::null(), 0, 1, -(*pages) * 400));
+            }
+            true
+        }
+        BrowserInput::Back => {
+            tap_key(33, FLAG_COMMAND); // cmd+[
+            true
+        }
+    }
 }
 
 fn press_cmd_v() {

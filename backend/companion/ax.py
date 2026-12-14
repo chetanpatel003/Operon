@@ -549,3 +549,99 @@ def press_at(px: float, py: float, timeout: float = 0.8) -> str:
 
 def focus_at(px: float, py: float, timeout: float = 0.6) -> str:
     return _run(lambda: _act_at(px, py, "focus"), timeout) or "unsupported"
+
+
+# -- PR B (uix/own-browser): the user's own browser's page --------------------------------------------------------------
+# Read only, except AXManualAccessibility, which Chromium browsers need before they show the page's tree: set only on the
+# bound browser while a "yours" task runs, and put back to its previous value when the driver lets go.
+_ADDRESS_IDS = ("WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD",)  # Safari
+_ADDRESS_NAMES = ("address and search bar", "address bar", "smart search field", "search or enter address")
+_BACK_NAMES = ("back",)
+PAGE_NODES = 600
+
+
+def _manual(pid: int, on) -> object:
+    from ApplicationServices import AXUIElementSetAttributeValue
+
+    app = _app(pid)
+    prev = _attr(app, "AXManualAccessibility")
+    try:
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility", bool(on))
+    except Exception:
+        pass
+    return prev
+
+
+def set_manual_accessibility(pid: int, on: bool, timeout: float = 0.5):
+    """Set AXManualAccessibility on one app; returns its previous value (None when it had none)."""
+    return _run(lambda: _manual(pid, on), timeout)
+
+
+def _equal(a, b) -> bool:
+    try:
+        from CoreFoundation import CFEqual
+
+        return bool(CFEqual(a, b))
+    except Exception:
+        return a is b
+
+
+def _url_of(el) -> str:
+    v = _attr(el, "AXURL")
+    if v is None:
+        return ""
+    try:
+        return str(v.absoluteString())
+    except Exception:
+        return str(v) if isinstance(v, str) else ""
+
+
+def _page(pid: int, rect) -> dict | None:
+    app = _app(pid)
+    win = _window_for(app, rect)
+    if win is None:
+        return None
+    web, back, address = None, None, None
+    queue, seen = deque([(win, 0)]), 0
+    while queue and seen < PAGE_NODES:
+        el, depth = queue.popleft()
+        seen += 1
+        a = _read(el)
+        if not a:
+            continue
+        role = a.get("AXRole", "")
+        name = _name(a).strip().lower()
+        ident = str(a.get("AXIdentifier") or "")
+        if role == "AXWebArea" and web is None:
+            web = (el, a)
+            continue  # the page itself: its controls come from the snapshot, filtered by its rect
+        if role == "AXButton" and back is None and name in _BACK_NAMES and a.get("rect"):
+            back = {"kind": "button", "name": _name(a), "rect": a["rect"]}
+        if role in ("AXTextField", "AXComboBox") and address is None and a.get("rect") and (
+                ident in _ADDRESS_IDS or name in _ADDRESS_NAMES):
+            address = {"kind": "edit", "name": _name(a), "rect": a["rect"]}
+        if depth < MAX_DEPTH:
+            for ch in a.get("AXChildren") or []:
+                queue.append((ch, depth + 1))
+    if web is None:
+        return None
+    el, a = web
+    focus = _attr(app, "AXFocusedUIElement")
+    inside, secure = False, False
+    if focus is not None:
+        f = _read(focus) or {}
+        secure = f.get("AXRole") == "AXSecureTextField" or f.get("AXSubrole") == "AXSecureTextField"
+        cur, hops = focus, 0
+        while cur is not None and hops < 60:
+            if _equal(cur, el):
+                inside = True
+                break
+            cur, hops = _attr(cur, "AXParent"), hops + 1
+    return {"url": _url_of(el), "web_rect": a.get("rect"), "focus_in_page": inside, "secure_focus": secure,
+            "back": back, "address": address}
+
+
+def browser_page(pid: int, rect=None, timeout: float = 0.9) -> dict | None:
+    """A browser window's page: {url, web_rect, focus_in_page, secure_focus, back, address}, or None (no web area
+    readable, or Accessibility isn't allowed). Read only."""
+    return _run(lambda: _page(pid, rect), timeout)

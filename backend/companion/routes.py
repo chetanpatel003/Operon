@@ -315,7 +315,7 @@ def files_packs_set(body: PackBody) -> dict:
 
 
 class AutopilotSwitchBody(BaseModel):
-    id: Literal["autopilot", "profile"]
+    id: Literal["autopilot", "profile", "browser"]
     on: bool
 
 
@@ -332,7 +332,12 @@ def autopilot_settings_set(body: AutopilotSwitchBody) -> dict:
     """A click on one of the two switches in Settings: the only way either changes (the generic save drops both)."""
     from .autopilot import switches
 
-    ok = switches.set_autopilot(body.on) is body.on if body.id == "autopilot" else switches.set_profile(body.on)
+    if body.id == "autopilot":
+        ok = switches.set_autopilot(body.on) is body.on
+    elif body.id == "browser":
+        ok = switches.set_browser(body.on)  # PR B: own | yours, only from this click
+    else:
+        ok = switches.set_profile(body.on)
     return {"ok": ok, **switches.listing()}
 
 

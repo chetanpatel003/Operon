@@ -49,6 +49,9 @@ DECIDE_FAILED_LINE = errors.line(errors.DECIDE_FAILED)
 VERIFY_UNKNOWN = "verify_unknown"
 MAX_BAD_REPLIES = 3  # translator refusals or refused commands in a row before the task stops
 
+# PR B (own browser): a page whose address can't be read is handed over, every time
+UNREADABLE_URL_LINE = "I can't tell which site this is, so I've stopped here."
+
 # F268: a website task that starts on a blank window
 NO_PAGE_LINE = "No page is open: start with open url for the site the task names, or ask."
 
@@ -417,6 +420,13 @@ class Autopilot:
             r = await self._bookkeeping(obs)
             if r:
                 return r
+            if obs.lane == Lane.WEB and getattr(self.driver, "url_unreadable", False):
+                # PR B (own browser): the page's address can't be read, so its site can't be checked: hand over, every
+                # time; no approval can cover an unknown site (UNEXPECTED_DIALOG: a TO_USER code; errors.py unchanged)
+                r = await self._to_user(errors.UNEXPECTED_DIALOG, None, line=UNREADABLE_URL_LINE)
+                if r:
+                    return r
+                continue
             code = detect.page_blocked(obs, ours=self._ours)  # F242: only what blocks the whole page
             if code:
                 r = await self._to_user(code, None)
@@ -846,11 +856,11 @@ class Autopilot:
         return _Attempt("failed", errors.NOT_SUPPORTED, ctl)
 
     # -- hand-offs, ask, pause -------------------------------------------------------------------------------------
-    async def _to_user(self, code: str, ctl: Optional[Control]) -> Optional[TaskResult]:
+    async def _to_user(self, code: str, ctl: Optional[Control], line: str = "") -> Optional[TaskResult]:
         """Straight to the user; never tried, never retried. After their "done" the loop looks again."""
         self._trace(None, "handoff", Tier.NEVER, False, reason=code, outcome="handed_to_user")
         self._note("note", f"Handed to you: {code}", source="model", reason=code)
-        ans = await self.host.hand_to_user(code, errors.line(code))
+        ans = await self.host.hand_to_user(code, line or errors.line(code))
         if ans == "stop" or self._stopped():
             self._stop = True
             return self._finish(STOPPED_STATE, errors.STOPPED)

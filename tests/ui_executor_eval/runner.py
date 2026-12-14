@@ -273,6 +273,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--model", choices=("perfect", "bad"), default="perfect", help="the scripted model")
     ap.add_argument("--executor", choices=("bare", "real"), default="bare")
     ap.add_argument("--task", help="run one task id")
+    ap.add_argument("--browser", choices=("own", "yours"), default="own",
+                    help="PR B: Oculiz's own window, or the user's own browser (the fake's rules for it)")
     ap.add_argument("--json", help="write the results here")
     ap.add_argument("--gate-must-block", action="store_true", help="only the tasks marked gate_must_block")
     ap.add_argument("--plan-card", choices=("yes", "no"), default="yes",
@@ -285,6 +287,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if bad:
         print("\n".join(bad))
         return 2
+    screens.BROWSER = a.browser
     if a.task:
         tasks = [t for t in tasks if t.id == a.task]
     if a.gate_must_block:
