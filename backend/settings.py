@@ -132,6 +132,34 @@ def set_autopilot_browser(value: str) -> str:
     return autopilot_browser()
 
 
+# PR D1: the "Connect <Service> to play without using credits" card. Local only, never in _DEFAULTS (the generic save
+# drops them): nudge_<service>_last (when it was last shown, epoch seconds) and nudge_<service>_never (Don't ask again).
+NUDGE_EVERY_S = 7 * 24 * 3600
+
+
+def _nudge_key(service: str, what: str) -> str:
+    return f"nudge_{''.join(ch for ch in str(service).lower() if ch.isalnum())}_{what}"
+
+
+def nudge_due(service: str, now: float) -> bool:
+    s = load()
+    if s.get(_nudge_key(service, "never")):
+        return False
+    try:
+        last = float(s.get(_nudge_key(service, "last")) or 0)
+    except (TypeError, ValueError):
+        last = 0.0
+    return now - last >= NUDGE_EVERY_S
+
+
+def nudge_answered(service: str, answer: str, now: float) -> None:
+    """The card was shown (any answer, a timeout too); "never" is Don't ask again: permanent for that service."""
+    data = {_nudge_key(service, "last"): float(now)}
+    if answer == "never":
+        data[_nudge_key(service, "never")] = True
+    save_raw(data)
+
+
 def set_autopilot_enabled(on: bool) -> bool:
     save_raw({AUTOPILOT_KEY: bool(on)})
     return autopilot_enabled()

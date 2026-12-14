@@ -1047,6 +1047,12 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
             STATE.pending_look = route.text
         await _say_once(turn, "ask", route.ask, 30)
         return
+    if route.profile == "play":
+        # PR D1: "play X on youtube / spotify": code finds it (the site's own API, else a paid search) and opens it
+        from . import play as play_mod
+
+        await play_mod.run(turn, HOST)
+        return
     if route.profile == "autopilot":
         # UIX-Z Z2: reachable only while the click-only setting is on (the router's rule needs req.autopilot).
         from .autopilot import turn as autopilot_turn
@@ -1257,14 +1263,15 @@ async def _trace_front(turn: "agent_loop.Turn") -> None:
 
 # -- Part C: the intent call --------------------------------------------------------------------------------------------
 # Rules that stay code in intent mode: walkthrough answers and plans (F26, F107), pending answers.
-_CODE_RULES = ("words:start_plan", "ask:new_task", "ask:new_task:no")
+_CODE_RULES = ("words:start_plan", "ask:new_task", "ask:new_task:no", "words:play_media")  # PR D1: play by code
 
 
 def _intent_eligible(turn, req, route, sg, pending, pending_task, pending_guide) -> bool:
     """Free words (no walkthrough, skill, Present, Look button or click) with nothing pending: the intent call routes
     them. Code shortcuts already ran (_shortcuts) and never get here."""
     return bool(router.rules._free(req) and not turn.present and sg is None and not pending and not pending_task
-                and not pending_guide and not turn.start_plan and route.rule not in _CODE_RULES)
+                and not pending_guide and not turn.start_plan
+                and (route.rule not in _CODE_RULES or (route.rule == "words:play_media" and getattr(turn, "retry", False))))
 
 
 def _screen_reason(turn) -> str:
@@ -1689,6 +1696,7 @@ async def _hear(turn: "agent_loop.Turn", inp: TurnInput) -> tuple[str, dict | No
         return None
     if user_text and intent.is_retry(user_text) and STATE.last_question:
         user_text = STATE.last_question  # "try again" → the same question, asked again
+        turn.retry = True  # PR D1: a code route (play) still lets the intent call decide the task (F269's resume)
     elif user_text and not inp.continue_guide and skill_start is None:
         STATE.last_question = user_text
     return user_text, skill_start

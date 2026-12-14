@@ -959,8 +959,10 @@
         if (progressCard && progressCard.id === ev.id) hideProgress();
         break;
       case "settings_link":
+        // PR D1: the user's own click on a card's Connect button: open Settings now (no second click)
+        if (ev.now) { invoke("show_main_window"); emitAll("oc:open-settings", { section: String(ev.section || "") }); break; }
         // Phase 8: a pack turned off, or a switch someone asked to flip: only a click in Settings changes it.
-        toast("What Oculiz can do", String(ev.label || "Open Settings"), "",
+        toast(ev.section === "apps" ? "Connected apps" : "What Oculiz can do", String(ev.label || "Open Settings"), "",
               () => { invoke("show_main_window"); emitAll("oc:open-settings", { section: String(ev.section || "") }); });
         break;
       case "undo_ready":

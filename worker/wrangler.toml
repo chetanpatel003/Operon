@@ -93,6 +93,16 @@ OPENROUTER_FOR_USERS = "0"
 # off for now (not in the demo).
 AI_MODELS_OR_SEARCH = "google/gemini-3.5-flash-lite"
 GLOBAL_DAILY_SEARCH_ASKS = "0"
+# PR D1: "play X on <site>" (POST /ai/play). The site's own search API first, 0 credits: YouTube Data API v3
+# (secret YOUTUBE_API_KEY; 100 quota units a search, 10,000 a day: 95 keeps room) and Spotify's Web API with client
+# credentials (secrets SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET). No key: that step is skipped. Then a paid web search
+# for "play" only (its own switch, not OPENROUTER_FOR_USERS): 3 results, 3 credits charged only when a link is found;
+# "0" is off. Set it to "50" to turn it on.
+GLOBAL_DAILY_YT_SEARCHES = "95"
+GLOBAL_DAILY_SPOTIFY_SEARCHES = "1000"
+GLOBAL_DAILY_PLAY_SEARCH_ASKS = "0"
+# Lookups one account may make a day (a miss counts too); over it: 429 "limit", and the app opens the results page.
+PLAY_PER_ACCOUNT_PER_DAY = "30"
 # Paid plans use better models first.
 AI_MODELS_PRO = "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free"  # pre-launch: free models only
 

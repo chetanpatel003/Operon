@@ -191,7 +191,8 @@ RESERVED: frozenset[str] = frozenset({"autopilot"})
 # Turns that act without a profile's model: each shortcut's own tools.
 SHORTCUT_TOOLS: dict[str, frozenset[str]] = {
     "shortcut:open_site": frozenset({"open_url"}),
-    "shortcut:undo": frozenset({"set_value", "copy", "files_undo", "setting"}),  # files_undo: 7 (e); setting: 7.2 (f)
+    "play": frozenset({"open_url", "media_play"}),  # PR D1: "play X on youtube / spotify" (play.py) opens one page or track
+    "shortcut:undo": frozenset({"set_value", "copy", "files_undo", "setting", "media_play"}),  # files_undo: 7 (e); setting: 7.2 (f)
 }
 
 

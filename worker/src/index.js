@@ -1026,6 +1026,134 @@ function spendCredits(env, acct, cost) {
   env.ctx?.waitUntil(Promise.all(tasks));
 }
 
+// --------------------------------------------------------------------------- PR D1: "play X on <site>"
+/* POST /ai/play {site, q} -> {url, via, credits} (200) or {url: "", via: "", credits: 0, reason} (404).
+ * Order: the site's own search API (0 credits: YouTube Data API v3, Spotify Web API with client credentials),
+ * then a paid web search (OpenRouter's web plugin, max_results 3, zero data retention; a play-only switch, never
+ * OPENROUTER_FOR_USERS; 3 credits, charged only when a link is returned), else nothing (the app opens the site's
+ * results page). A link is only ever one that matches the site's playable pattern below: from an API's id, or from
+ * the search answer's citations (never the model's own words). Every step is off until its key and cap are set. */
+const PLAY_SITES = ["youtube", "spotify"];
+const PLAYABLE = {
+  youtube: [/^https:\/\/(?:www\.|m\.|music\.)?youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}(?:&|$)/,
+    /^https:\/\/youtu\.be\/[A-Za-z0-9_-]{11}(?:\?|$)/],
+  spotify: [/^https:\/\/open\.spotify\.com\/(?:intl-[a-z]{2}(?:-[a-z]{2})?\/)?(?:track|album|playlist|episode)\/[A-Za-z0-9]{22}(?:\?|$)/],
+};
+const PLAY_SEARCH_COST = 3;
+let spotifyToken = null;  // { token, until }: client credentials, about an hour
+
+function playable(site, url) {
+  return (PLAYABLE[site] || []).some((re) => re.test(String(url || "")));
+}
+
+/** May "play" fall back to the paid web search? Its own switch (a cap above 0) and the OpenRouter key. */
+function orForPlay(env, used) {
+  return !!env.OPENROUTER_API_KEY && used < num(env.GLOBAL_DAILY_PLAY_SEARCH_ASKS, 0);
+}
+
+async function youtubeLookup(env, q) {
+  const u = "https://www.googleapis.com/youtube/v3/search?part=id&type=video&maxResults=3&q="
+    + encodeURIComponent(q) + "&key=" + encodeURIComponent(env.YOUTUBE_API_KEY);
+  const r = await fetch(u);
+  if (r.status === 403) {
+    const e = await r.json().catch(() => ({}));
+    const why = ((e.error || {}).errors || [])[0] || {};
+    return /quota/i.test(String(why.reason || "")) ? { quota: true } : {};
+  }
+  if (!r.ok) return {};
+  const d = await r.json().catch(() => ({}));
+  const id = String((((d.items || [])[0] || {}).id || {}).videoId || "");
+  return /^[A-Za-z0-9_-]{11}$/.test(id) ? { url: "https://www.youtube.com/watch?v=" + id } : {};
+}
+
+async function spotifyLookup(env, q) {
+  if (!spotifyToken || spotifyToken.until < now()) {
+    const r = await fetch("https://accounts.spotify.com/api/token", {
+      method: "POST",
+      headers: { authorization: "Basic " + btoa(env.SPOTIFY_CLIENT_ID + ":" + env.SPOTIFY_CLIENT_SECRET),
+        "content-type": "application/x-www-form-urlencoded" },
+      body: "grant_type=client_credentials",
+    });
+    if (!r.ok) return {};
+    const t = await r.json().catch(() => ({}));
+    if (!t.access_token) return {};
+    spotifyToken = { token: t.access_token, until: now() + (num(t.expires_in, 3600) - 60) * 1000 };
+  }
+  const r = await fetch("https://api.spotify.com/v1/search?type=track&limit=1&q=" + encodeURIComponent(q),
+    { headers: { authorization: "Bearer " + spotifyToken.token } });
+  if (r.status === 401) spotifyToken = null;
+  if (!r.ok) return {};
+  const d = await r.json().catch(() => ({}));
+  const id = String((((d.tracks || {}).items || [])[0] || {}).id || "");
+  return /^[A-Za-z0-9]{22}$/.test(id) ? { url: "https://open.spotify.com/track/" + id } : {};
+}
+
+async function playSearch(env, site, q) {
+  const model = listVar(env.AI_MODELS_OR_PLAY || env.AI_MODELS_OR_SEARCH || "google/gemini-3.5-flash-lite")
+    .filter((m) => !isFreeModel(m))[0];
+  if (!model) return {};
+  const host = site === "spotify" ? "open.spotify.com" : "youtube.com";
+  const r = await callModel(env, model, {
+    stream: false, max_tokens: 200, plugins: [{ id: "web", max_results: 3 }],
+    messages: [{ role: "user", content: `Find the ${host} page that plays: ${q}\nAnswer with the link only.` }],
+  }, true);
+  if (!r.ok) return {};
+  const d = await r.json().catch(() => ({}));
+  const notes = (((d.choices || [])[0] || {}).message || {}).annotations || [];
+  const url = notes.map((a) => String(((a || {}).url_citation || {}).url || "")).find((u) => playable(site, u));
+  return url ? { url } : {};  // only a cited link of the playable kind; the model's prose is never used
+}
+
+async function aiPlay(request, env) {
+  const pre = await preflight(request, env, ["yt_api", "sp_api", "ai_play"]);
+  const body = await readJson(request).catch(() => ({}));
+  const site = String(body.site || "").toLowerCase();
+  const q = String(body.q || "").replace(/\s+/g, " ").trim().slice(0, 200);
+  if (!PLAY_SITES.includes(site) || !q) throw new HttpError(400, "Say what to play.", "bad_request");
+  const acct = pre.acct;
+  // Review of #57: one account (a script, a stuck loop) must not use the whole app's daily allowance. Every request
+  // that reaches a lookup counts, a miss too; over the account's daily limit nothing upstream is called.
+  if ((await used(env, acct.id, day(), "play")) >= num(env.PLAY_PER_ACCOUNT_PER_DAY, 30)) {
+    return json({ url: "", via: "", credits: 0, reason: "limit" }, 429, { "cache-control": "no-store", "x-oculiz-credits": "0" });
+  }
+  const tried = [];
+  let counted = false;
+  const count = () => {
+    if (!counted) { counted = true; env.ctx?.waitUntil(bump(env, acct.id, day(), "play", 1)); }
+  };
+  const done = (url, via, credits) => {
+    if (credits) env.ctx?.waitUntil(spendCredits(env, acct, credits));
+    return json({ url, via, credits }, 200, { "cache-control": "no-store", "x-oculiz-credits": String(credits) });
+  };
+  const ytCap = num(env.GLOBAL_DAILY_YT_SEARCHES, 95);
+  if (site === "youtube" && env.YOUTUBE_API_KEY && pre.global("yt_api") < ytCap) {
+    tried.push("yt_api");
+    count();
+    const hit = await youtubeLookup(env, q).catch(() => ({}));
+    // a quota error closes today's YouTube step for everyone (the counter jumps to the cap)
+    env.ctx?.waitUntil(bump(env, "_service", day(), "yt_api", hit.quota ? ytCap : 1));
+    if (hit.url && playable(site, hit.url)) return done(hit.url, "yt_api", 0);
+  }
+  if (site === "spotify" && env.SPOTIFY_CLIENT_ID && env.SPOTIFY_CLIENT_SECRET
+      && pre.global("sp_api") < num(env.GLOBAL_DAILY_SPOTIFY_SEARCHES, 1000)) {
+    tried.push("sp_api");
+    count();
+    const hit = await spotifyLookup(env, q).catch(() => ({}));
+    env.ctx?.waitUntil(bump(env, "_service", day(), "sp_api", 1));
+    if (hit.url && playable(site, hit.url)) return done(hit.url, "sp_api", 0);
+  }
+  if (orForPlay(env, pre.global("ai_play"))) {
+    checkCredits(pre.credits, PLAY_SEARCH_COST);
+    tried.push("search");
+    count();
+    const hit = await playSearch(env, site, q).catch(() => ({}));
+    env.ctx?.waitUntil(bump(env, "_service", day(), "ai_play", 1));
+    if (hit.url) return done(hit.url, "search", PLAY_SEARCH_COST);
+  }
+  return json({ url: "", via: "", credits: 0, reason: tried.length ? "none" : "off" }, 404,
+    { "cache-control": "no-store", "x-oculiz-credits": "0" });
+}
+
 /** What a chat request costs: its kind, but never less than its size. */
 function chatCost(kind, body) {
   const base = CREDIT_COSTS[kind] ?? 1;
@@ -1415,6 +1543,7 @@ async function route(request, env) {
   if (m === "DELETE" && p === "/account") return accountDelete(request, env);
   if (m === "GET" && p === "/ai/v1/models") return json(await modelStatus(env));
   if (m === "POST" && p === "/ai/v1/chat/completions") return aiChat(request, env);
+  if (m === "POST" && p === "/ai/play") return aiPlay(request, env);
   if (m === "GET" && p === "/apps/v1/apps") return appsList(request, url, env);
   if (m === "POST" && p === "/apps/v1/connect") return appsConnect(request, env);
   if (m === "DELETE" && p.startsWith("/apps/v1/connections/")) return appsDisconnect(request, env, decodeURIComponent(p.split("/").pop()));

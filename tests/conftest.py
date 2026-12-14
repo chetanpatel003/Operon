@@ -349,3 +349,14 @@ TestClient.__init__ = _with_token
 
 # T2: no test ever reaches the real app's shell socket.
 os.environ["OCULIZ_SHELL_SOCKET"] = os.path.join(os.path.dirname(__file__), ".no-shell-socket-in-tests")
+
+
+# PR D1: "play X on youtube / spotify" is a code turn (backend/companion/play.py). A test that sends such words gets
+# this: the worker's lookup is a miss (so the results page opens, as the Files turn did before), and the companion's
+# HOST.open_url records instead of opening (the home guard blocks a real one). A test that wants a hit sets
+# play.LOOKUP itself after this fixture.
+@pytest.fixture
+def play_stub(monkeypatch):
+    import play_stub as stub
+
+    yield stub.install(monkeypatch)

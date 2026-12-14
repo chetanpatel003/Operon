@@ -128,11 +128,13 @@ def test_junk_timeout_and_busy_fall_back_to_the_backup_rules(replay, script, bad
 
 
 def test_a_files_label_runs_files_with_the_goal_beside_the_users_words(replay, script):
-    script(reply(lane="files", goal="play the Zorvex theme"))
-    r = replay.run(None, "play F1 theme in spotify", "```bash\ndone\n```")
+    # PR D1: "play F1 theme in spotify" (this test's words before) is now a code turn (words:play_media, no intent
+    # call: test_play_media.py); a Files request keeps the point of this test
+    script(reply(lane="files", goal="find the Zorvex theme"))
+    r = replay.run(None, "find the F1 theme in my music folder", "```bash\ndone\n```")
     assert r.trace["path"] == "intent:files" and r.trace["router"]["rule"] == "intent:files"
-    assert "REQUEST (the user's words): play F1 theme in spotify" in r.prompt
-    assert "GOAL (the router's reading; the REQUEST decides): play the Zorvex theme" in r.prompt
+    assert "REQUEST (the user's words): find the F1 theme in my music folder" in r.prompt
+    assert "GOAL (the router's reading; the REQUEST decides): find the Zorvex theme" in r.prompt
 
 
 def test_an_autopilot_label_with_the_setting_off_takes_the_f262_path_and_never_turns_it_on(replay, script):
