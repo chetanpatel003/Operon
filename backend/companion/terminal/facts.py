@@ -89,6 +89,8 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         return "", {"things": fmt.things(_paths_of(o, "src"))}
     if v == "backup_now":
         return "", {"what": s0.get("what", "")}
+    if v.startswith("tab_") or v == "window_close":
+        return "", {}
     if v in ("media_play_pause", "media_next", "media_previous"):
         return "" if first.get("told") else "closed", {}
     if v in ("screenshot", "copy_path", "copy_text", "eject"):

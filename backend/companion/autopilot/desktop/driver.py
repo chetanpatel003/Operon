@@ -179,7 +179,70 @@ class DesktopDriver:
             return await self._wait_for(command.text, done)
         if k == CommandKind.OPEN_APP:
             return await self._open_app(command.app, done)
-        return done(False, reason=errors.NOT_SUPPORTED)  # key (F218), scroll (F216), back, open_url
+        if k == CommandKind.KEY:
+            return await self._key(command, done)
+        return done(False, reason=errors.NOT_SUPPORTED)  # scroll (F216), back, open_url
+
+    # -- PR G: a key or a shortcut in the front app (Spotify, Keynote, Finder) ------------------------------------
+    async def _key(self, command: Command, done) -> ActResult:
+        """The same rules as the browser (autopilot/keys.py): the app's own window in front, a letter, digit or Space
+        never into a text field (unknown focus: a card), a combination by its tier, never with a secure field focused;
+        then act() and the gate; through the shell (the front-pid and secure-input checks again, in Rust)."""
+        from .. import keys as keys_mod
+        from ..gated import Gate
+
+        name = keys_mod.SHELL_NAME.get(command.key or "")
+        pid = int(self.scope.window.get("pid") or 0)
+        if name is None or pid <= 0:
+            return done(False, reason=errors.NOT_SUPPORTED)
+        if not self._front_is_this_app(pid):
+            return done(False, reason=errors.NOT_SUPPORTED)  # a key goes only to the app the task is in, in front
+        why = await keys_mod.check(command.key or "", self.scope.app, self._focus_kind,
+                                   lambda t: keys_mod.ask_card(self.turn, t), self._unsaved)
+        if why:
+            return done(False, reason=why)
+
+        async def send() -> ActResult:
+            try:
+                ok = await asyncio.to_thread(platform.get().input, "browser", what="key", key=name, pid=pid)
+            except Exception:
+                ok = False
+            return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
+
+        gate = getattr(self, "_key_gate", None) or Gate(self.turn, self.host)
+        self._key_gate = gate
+        r = await gate.run(command, None, self.scope.app, send)
+        if r.ok:
+            keys_mod.keep_undo(self.turn, command.key or "", pid)
+        return r
+
+    def _front_is_this_app(self, pid: int) -> bool:
+        try:
+            front = platform.get().windows().front or {}
+        except Exception:
+            return False
+        return int(front.get("pid") or 0) == pid
+
+    async def _focus_kind(self) -> str:
+        from .. import keys as keys_mod
+
+        try:
+            f = await asyncio.to_thread(platform.get().focused)
+        except Exception:
+            f = None
+        if not f:
+            return keys_mod.UNKNOWN
+        if f.get("password") or f.get("secure"):
+            return keys_mod.SECURE
+        return keys_mod.TEXT if str(f.get("kind") or "") in ("edit", "combobox") else keys_mod.OTHER
+
+    async def _unsaved(self) -> bool:
+        """The window shows unsaved changes: macOS puts "Edited" in a document window's title."""
+        try:
+            front = platform.get().windows().front or {}
+        except Exception:
+            return False
+        return "edited" in str(front.get("title") or "").lower()
 
     async def close(self) -> None:
         if self.closed:

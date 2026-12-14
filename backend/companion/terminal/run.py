@@ -498,6 +498,14 @@ def _x_media(action: str):
     return f
 
 
+def _x_tab(verb: str):
+    """PR G: a tab or window command on the browser in front; closing is a change (undo: the browser reopens it)."""
+    def f(c, rc, o):
+        _step(o, "tab", CHANGE if verb in ("close", "window_close") else READ, verb=verb,
+              target=str(c.args.get("target") or ""))
+    return f
+
+
 def _x_screenshot(c, rc, o):
     _step(o, "screenshot", CHANGE, path=rc.pm.join(rc.home, "Desktop"), target=c.args.get("target", "screen"))
 
@@ -797,6 +805,8 @@ _EXPAND = {
                                     "speed_site")},
     "media_play_pause": _x_media("play_pause"), "media_next": _x_media("next"),
     "media_previous": _x_media("previous"), "screenshot": _x_screenshot,
+    **{f"tab_{v}": _x_tab(v) for v in ("new", "reload", "back", "forward", "next", "prev", "goto")},
+    "tab_close": _x_tab("close"), "window_close": _x_tab("window_close"),
     "copy_path": _x_copy("copy_path"), "copy_text": _x_copy("copy_text"), "eject": _x_eject, "print_file": _x_print,
     "backup_now": _x_backup, "virus_scan": _x_scan, "suspicious": _x_suspicious,
     "automation_create": _x_automation_create, "automation_change": _x_automation_change,
@@ -931,6 +941,10 @@ def do(step: Step, rc: RunCtx):
         return apps.startup_remove(a["name"], t, rc.os_name)
     if step.op == "default_app":
         return apps.default_app(a["ext"], a["app"], rc.os_name)
+    if step.op == "tab":
+        from ..platform import browser_tabs
+
+        return browser_tabs.tab(a["verb"], a.get("target", ""), rc.os_name)
     if step.op in ("media", "screenshot", "copy_path", "copy_text", "eject", "print_file"):
         from ..platform import media
 

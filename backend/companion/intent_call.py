@@ -41,8 +41,8 @@ STEP 2 - Which lane can finish it? By what finishing needs, not by the verb.
 - answer: say it in "say" (two or three short sentences, plain words). Needs the screen and none was sent:
   "look_again": true.
 - guide: show the user how, step by step.
-- files: files, folders, opening an app, a file or a web page, settings, the computer's media keys. Files CANNOT
-  click or press keys inside a web page.
+- files: files, folders, opening an app, a file or a web page, browser tabs and windows (close, new, reload, back,
+  switch), settings, the computer's media keys. Files CANNOT click or press keys inside a web page.
 - autopilot: anything needing clicks, typing or keys inside a website or its player: search a site, pick a result,
   full screen, pause, skip an ad, captions, fill, compare, book, buy. If AUTOPILOT is off, still say "autopilot".
 - ask: too unclear to place; one short question in "ask".

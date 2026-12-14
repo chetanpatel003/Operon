@@ -51,7 +51,7 @@ MAIN_SHORT = {"shortcut:open_site": {"open_url"}, "shortcut:undo": {"copy", "fil
 # PR D1 (feature/play-media) adds one action and one code turn's tools; every entry above stays exactly as it was.
 D1_KINDS = ("media_play", "app_read", "app_play")  # PR D2 adds the last two (connected.py)
 D1_SHORT = {"play": {"open_url", "media_play", "app_read", "app_play"}, "connected": {"app_read", "open_url"},
-            "shortcut:undo": {"media_play", "app_play"}}
+            "shortcut:undo": {"media_play", "app_play", "key"}}  # PR G: a reversible combination's undo
 MAIN_TIERS = {"guide": {"read_only", "reversible"}, "look": {"read_only", "reversible"},
               "query": {"read_only", "reversible"}, "files": {"irreversible", "read_only", "reversible"}}
 
