@@ -176,3 +176,18 @@ def test_a_browser_is_never_switched_and_an_electron_app_is():
         assert p.switched == [88] and t.steps("app_accessibility")[0]["result"] == "on"
     finally:
         platform.install(prev)
+
+
+def test_the_full_screen_button_reaches_decide_as_a_button(monkeypatch):
+    """The proof on Chetan's Chrome printed role None for "Full screen (f)": that is the platform dict's dialog role
+    (default/cancel, set only for a dialog's buttons). Autopilot's Control.role comes from its kind: "button"."""
+    from backend.companion.autopilot.desktop import controls as ctl
+
+    _, web, _ = chrome_window()
+    monkeypatch.setattr(ax, "_read", lambda n: n)
+    out: list = []
+    ax._walk([web], (0, 36, 1470, 920), 5.0, False, out, root="web", max_visited=ax.WEB_VISITED, max_depth=ax.WEB_DEPTH)
+    item = next(e for e in out if e.get("name") == "Full screen (f)")
+    assert item.get("role") is None and item["kind"] == "button"
+    c = ctl.to_control(item, 7)
+    assert c.role == "button" and c.ref == 7 and not c.secure
