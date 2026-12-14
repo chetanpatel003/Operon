@@ -34,7 +34,7 @@ from ...platform import front as front_mod
 from .. import errors
 from ..desktop.driver import DesktopDriver
 from ..gated import Gate
-from ..types import ActResult, Command, CommandKind, Control, Lane, Observation
+from ..types import CHAR_KEYS, ActResult, Command, CommandKind, Control, Lane, Observation
 
 # The browsers "yours" mode drives (macOS bundle ids; Windows process names). Firefox and anything else: Oculiz's own
 # window, said so.
@@ -46,7 +46,10 @@ UNREADABLE_LINE = "I can't tell which site this is, so I've stopped here."
 # Decide's keys (types.KEYS) -> the shell's browser keys (shell_socket::BROWSER_KEYS)
 KEY_MAP = {"Enter": "enter", "Tab": "tab", "Escape": "escape", "Space": "space", "Backspace": "backspace",
            "ArrowUp": "up", "ArrowDown": "down", "ArrowLeft": "left", "ArrowRight": "right", "PageUp": "pageup",
-           "PageDown": "pagedown", "Home": "home", "End": "end"}
+           "PageDown": "pagedown", "Home": "home", "End": "end", **{c: c for c in CHAR_KEYS}}
+# Fix 5: a letter, digit or Space only when the focused element isn't one of these (it would type there instead)
+TEXT_ROLES = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXSecureTextField"})
+PRESS_CARD = "Press {key} in {app}?"
 
 
 def supported(bundle: str) -> str:
@@ -153,6 +156,10 @@ class BrowserDriver(DesktopDriver):
             key = KEY_MAP.get(command.key or "")
             if key is None:
                 return done(False, reason=errors.NOT_SUPPORTED)
+            if command.key in CHAR_KEYS or command.key == "Space":
+                why = await self._char_key_ok(command.key)
+                if why:
+                    return done(False, reason=why)
             return await self.gate.run(command, None, where, lambda: self._shell(done, "key", key=key))
         if k == CommandKind.SCROLL:
             dy = 1 if (command.direction or "down") == "down" else -1
@@ -162,6 +169,32 @@ class BrowserDriver(DesktopDriver):
         if k == CommandKind.OPEN_URL:
             return await self.gate.run(command, None, where, lambda: self._open_url(command.url or "", done))
         return done(False, reason=errors.NOT_SUPPORTED)  # open app (F268), anything else
+
+    async def _char_key_ok(self, key: str) -> str:
+        """Fix 5: "" when a letter, digit or Space may go to the page: the focused element isn't a text field (it would
+        type there), never a secure one. Focus unknown: a code-written card first ("Press f in Google Chrome?")."""
+        page = await asyncio.to_thread(platform.get().browser_page, self.scope.window)
+        role = str((page or {}).get("focus_role") or "")
+        if (page or {}).get("secure_focus") or role == "AXSecureTextField":
+            return errors.SECURE_FIELD
+        if role in TEXT_ROLES:
+            return errors.NOT_SUPPORTED  # the model is told it didn't run; it may click elsewhere first
+        if role:
+            return ""
+        app = str(self.scope.window.get("app") or self.scope.app or "the browser")
+        return "" if await self._ask(PRESS_CARD.format(key=key, app=app)) else errors.DECLINED
+
+    async def _ask(self, summary: str) -> bool:
+        from ... import act as act_mod
+
+        cid, fut = act_mod.CONFIRMS.open(act_mod.ANSWERS)
+        try:
+            self.turn.emit({"type": "confirm", "id": cid, "timeout_s": act_mod.CONFIRM_TIMEOUT_S, "summary": summary})
+            answer = await act_mod.CONFIRMS.wait(self.turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
+        finally:
+            act_mod.CONFIRMS.close(cid)
+        self.turn.emit({"type": "confirm_end", "id": cid, "answer": answer})
+        return answer == "confirm"
 
     async def _ready(self) -> Optional[str]:
         """Why the shell mustn't send a key now (None: it may): this browser in front, focus inside its page, and the

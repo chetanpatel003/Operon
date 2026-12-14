@@ -89,8 +89,11 @@ DRIVER_KINDS = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELEC
 
 DIRECTIONS = ("up", "down")
 # The keys `key` may press. Anything else is refused (errors.BAD_ARGUMENT).
+# Fix 5 (Chetan, 15 Dec 2026): single letters a-z and digits 0-9 too (a site's own shortcuts: YouTube's "f", "k").
+# A letter, digit or Space goes only when the focused element isn't a text field, never a secure one (each Driver).
+CHAR_KEYS = tuple("abcdefghijklmnopqrstuvwxyz0123456789")
 KEYS = ("Enter", "Tab", "Escape", "Space", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-        "PageUp", "PageDown", "Home", "End")
+        "PageUp", "PageDown", "Home", "End") + CHAR_KEYS
 
 
 class Source(str, Enum):

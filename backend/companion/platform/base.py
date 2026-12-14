@@ -234,7 +234,7 @@ INPUT_KINDS = ("click", "type", "key", "clipboard")
 KEYS = ("space", "return", "tab")  # the only keys input("key") sends (phase 5's keyboard way)
 # PR B (uix/own-browser): input("browser", what="key") has its own list (src-tauri shell_socket::BROWSER_KEYS)
 BROWSER_KEYS = ("enter", "tab", "space", "escape", "backspace", "up", "down", "left", "right", "pageup", "pagedown",
-                "home", "end")
+                "home", "end") + tuple("abcdefghijklmnopqrstuvwxyz0123456789")  # fix 5: letters and digits
 BROWSER_SCROLL_MAX = 10
 WATCH_KINDS = ("window_opened", "focus_changed", "value_changed", "user_input")
 

@@ -666,10 +666,11 @@ def _page(pid: int, rect) -> dict | None:
     if web is None:
         return None
     el, a = web
-    inside, secure = False, False
+    inside, secure, focus_role = False, False, ""
     if focus is not None:
         f = _read(focus) or {}
         secure = f.get("AXRole") == "AXSecureTextField" or f.get("AXSubrole") == "AXSecureTextField"
+        focus_role = str(f.get("AXRole") or "")  # fix 5: a letter key never goes into a text field
         cur, hops = focus, 0
         while cur is not None and hops < 80:
             if _equal(cur, el):
@@ -677,7 +678,7 @@ def _page(pid: int, rect) -> dict | None:
                 break
             cur, hops = _attr(cur, "AXParent"), hops + 1
     return {"url": _url_of(el), "web_rect": a.get("rect"), "focus_in_page": inside, "secure_focus": secure,
-            "back": found["back"], "address": found["address"], "nodes": found["seen"]}
+            "back": found["back"], "address": found["address"], "nodes": found["seen"], "focus_role": focus_role}
 
 
 def browser_page(pid: int, rect=None, timeout: float = PAGE_TIMEOUT_S) -> dict | None:

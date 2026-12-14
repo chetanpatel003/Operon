@@ -95,8 +95,11 @@ pub const TYPE_MAX: usize = 2000;
 /// PR B (uix/own-browser): the browser driver's own input op, with its own allowlist. Phase 5's "key" op stays
 /// space, return and tab only. The shell refuses it unless the request's pid is the app in front and no secure
 /// input field is active (main.rs).
-pub const BROWSER_KEYS: [&str; 13] = [
+// Fix 5 (Chetan, 15 Dec 2026): single letters a-z and digits 0-9 too (YouTube's "f", "k"), with the same checks:
+// the request's pid in front, no secure input active (main.rs), and the backend's focus check (never into a text field).
+pub const BROWSER_KEYS: [&str; 49] = [
     "enter", "tab", "space", "escape", "backspace", "up", "down", "left", "right", "pageup", "pagedown", "home", "end",
+    "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
 ];
 pub const SCROLL_MAX: i64 = 10;
 
@@ -453,7 +456,10 @@ mod tests {
         for k in BROWSER_KEYS {
             assert_eq!(browser_input(&json!({ "what": "key", "key": k, "pid": 42 })), Some((42, BrowserInput::Key(k))));
         }
-        for k in ["cmd", "delete", "a", "Return", "cmd+q", "f5", "", "cmd+l"] {
+        for k in ["a", "z", "f", "k", "0", "9"] {
+            assert_eq!(browser_input(&json!({ "what": "key", "key": k, "pid": 42 })), Some((42, BrowserInput::Key(k))), "{k}");
+        }
+        for k in ["cmd", "delete", "A", "F", "ab", "Return", "cmd+q", "f5", "", "cmd+l", "!", "é"] {
             assert_eq!(browser_input(&json!({ "what": "key", "key": k, "pid": 42 })), None, "{k}");
         }
         assert_eq!(browser_input(&json!({ "what": "key", "key": "enter" })), None); // no pid

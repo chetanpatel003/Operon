@@ -443,6 +443,9 @@ pub fn browser_input(input: &crate::shell_socket::BrowserInput) -> bool {
                 "pagedown" => (0x22, true),
                 "home" => (0x24, true),
                 "end" => (0x23, true),
+                // fix 5: a letter's VK is its capital's code (0x41-0x5A); a digit's its own (0x30-0x39)
+                s if s.len() == 1 && s.as_bytes()[0].is_ascii_lowercase() => (s.as_bytes()[0].to_ascii_uppercase() as u16, false),
+                s if s.len() == 1 && s.as_bytes()[0].is_ascii_digit() => (s.as_bytes()[0] as u16, false),
                 _ => return false,
             };
             inject_key_ext(vk, false, ext);
