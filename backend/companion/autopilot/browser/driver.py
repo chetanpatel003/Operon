@@ -75,7 +75,7 @@ def _inside(rect, area) -> bool:
 class BrowserDriver(DesktopDriver):
     lane = Lane.WEB
 
-    def __init__(self, turn, window: dict, *, bundle: str = "", **kw) -> None:
+    def __init__(self, turn, window: dict, *, bundle: str = "", accessibility_was=_UNSET, **kw) -> None:
         super().__init__(turn, window, **kw)
         self.pid = int((window or {}).get("pid") or 0)
         self.bundle = bundle
@@ -87,7 +87,10 @@ class BrowserDriver(DesktopDriver):
         self._away = False
         self._manual_prev = _UNSET
         if bundle in CHROMIUM and self.pid > 0:
-            self._manual_prev = platform.get().browser_accessibility(self.pid, True)
+            # PR C: the factory may have set it already (to read the page before binding): it hands over the value
+            # from before, and this driver puts that back at close
+            self._manual_prev = accessibility_was if accessibility_was is not _UNSET else \
+                platform.get().browser_accessibility(self.pid, True)
             try:
                 turn.tr.step("browser_accessibility", {}, "set")
             except Exception:
