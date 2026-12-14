@@ -10,6 +10,14 @@ scripts:
   turns:
   - {words: "play spider man trailer on youtube", task: A, lane: autopilot}
   - {words: "play the latest", task: A, lane: autopilot}
+- id: play_then_full_screen
+  why: Chetan's live run (15 Dec 2026, 04:07); "make it full screen" after a play went to Files, which can't press a
+    key or click inside a page. A click or key inside a page or its player is Autopilot's
+  autopilot: true
+  turns:
+  - {words: "play spider man trailer on youtube", task: A, lane: autopilot}
+  - {words: "make it full screen", task: A, lane: autopilot}
+  - {words: "pause it", task: A, lane: autopilot}
 - id: chetan_play_latest_off
   why: Chetan's two turns, Autopilot off
   autopilot: false
