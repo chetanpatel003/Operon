@@ -672,6 +672,16 @@ the results page when it is on, else the results page and a code line. After a s
 local). Trace `play` {site host, via, outcome, lookup_ms, credits}; never the words, an id or a link.
 `tests/test_play_media.py`, `tests/test_worker_play.py`.
 
+**Connected account first (PR D2, `companion/connected.py`).** Before D1's lookup, a connected YouTube or Spotify
+account's search (no credits; Pro's app actions). Spotify with an active device plays there (`app_play`, reversible,
+undo pauses; a device that isn't this computer asks on a card naming it; no active device: the track opens as D1).
+"open the email from Sam", "open my budget file on drive" (`words.connected_open`, rule `words:open_connected`, only
+when that account is connected; else as before): Gmail's or Drive's search, the one match opens or a picker card
+lists them. Only `connected.READS` (read-only searches) and `CHANGES` (Spotify play, pause) are ever called, through
+act() (`app_read` read_only, `app_play`); Pro and the connection are checked first; a renamed slug skips that step.
+Subjects and file names go to the picker card only: never a model, the trace or the task file. Gmail opens
+`mail/u/0` (with several Google accounts signed in, maybe another one). `tests/test_connected_first.py`.
+
 ### Guide eval (phase 6)
 
 `tests/guide_eval.py` runs 30 Guide tasks (`tests/eval/tasks.json`) on the
