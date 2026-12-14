@@ -196,7 +196,19 @@ async def run(turn, host) -> None:
         except Exception:
             pass
     t0 = time.monotonic()
-    found = await (LOOKUP or lookup)(site, q)
+    # PR D2: the user's connected account first (no credits); then D1's lookup
+    from . import connected
+
+    mine = await connected.play(turn, host, site, q)
+    if mine is not None and "done" in mine:  # Spotify played on the active device (or the user said no on its card)
+        ms = round((time.monotonic() - t0) * 1000)
+        _record(turn, {"site": SITE_HOST[site], "via": "connected", "lookup_ms": ms, "credits": 0.0, "reason": "",
+                       "outcome": mine["done"]})
+        turn.tinfo["outcome"] = "answered" if mine["done"] == "played" else "cancelled"
+        if mine["done"] == "played":
+            await _say(turn, host, connected.PLAYING_ON)
+        return
+    found = mine if mine is not None else await (LOOKUP or lookup)(site, q)
     ms = round((time.monotonic() - t0) * 1000)
     url = str(found.get("url") or "")
     if url and not playable(site, url):

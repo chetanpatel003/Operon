@@ -219,6 +219,36 @@ def play_request(text: str) -> tuple[str, str] | None:
     return rest, site
 
 
+# PR D2 (feature/connected-first): an email or a Drive file named by its sender, subject or name. Used only when that
+# account is connected (router.route checks); otherwise these words route as before.
+_OPEN_LEAD = (r"^\W*(?:(?:hey|ok(?:ay)?|please|oculiz)\W+)*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
+              r"(?:open|show(?:\s+me)?|pull\s+up|find\s+and\s+open)\s+(?:the\s+|my\s+|that\s+|an?\s+)?(?:latest\s+|last\s+|recent\s+)?")
+_MAIL_FROM = re.compile(_OPEN_LEAD + r"(?:e-?mail|mail|message)\s+from\s+(?P<q>.+?)(?:\s+(?:in|on)\s+gmail)?$", re.I)
+_MAIL_ABOUT = re.compile(_OPEN_LEAD + r"(?:e-?mail|mail|message)\s+(?:about|on|regarding|titled|called|with\s+(?:the\s+)?subject)"
+                         r"\s+(?P<q>.+?)(?:\s+(?:in|on)\s+gmail)?$", re.I)
+_DRIVE = re.compile(_OPEN_LEAD + r"(?P<q>.+?)\s+(?:file|doc|document|sheet|spreadsheet|presentation|slides|deck|pdf)?\s*"
+                    r"(?:on|in|from)\s+(?:my\s+|the\s+)?(?:google\s+)?drive$", re.I)
+
+
+def connected_open(text: str) -> tuple[str, str] | None:
+    """("gmail", "from:Sam") / ("gmail", "subject:invoice") / ("googledrive", "name contains 'budget'"), or None."""
+    t = re.sub(r"(?:\s+(?:please|for\s+me|now))+\W*$", "", (text or "").strip().rstrip(" ?.!"), flags=re.I)
+    m = _MAIL_FROM.match(t)
+    if m:
+        who = m.group("q").strip(" '\"")
+        return ("gmail", f"from:{who}") if who and len(who) <= 80 else None
+    m = _MAIL_ABOUT.match(t)
+    if m:
+        about = re.sub(r"^(?:the|a|an|my)\s+", "", m.group("q").strip(" '\""), flags=re.I).replace('"', "")
+        return ("gmail", f'subject:"{about}"') if about and len(about) <= 80 else None
+    m = _DRIVE.match(t)
+    if m:
+        name = re.sub(r"\s+(?:file|doc|document|sheet|spreadsheet|presentation|slides|deck|pdf)$", "",
+                      m.group("q").strip(" '\""), flags=re.I).replace("'", "")
+        return ("googledrive", f"name contains '{name}'") if name and len(name) <= 80 else None
+    return None
+
+
 def kind(text: str, files_recent: bool = False) -> str:
     t = (text or "").strip()
     if not t or _GUIDE.search(t):

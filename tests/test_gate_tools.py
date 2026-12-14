@@ -20,7 +20,10 @@ def test_every_tool_has_a_tier_and_an_undo_row():
     screen = {"copy", "open_url", "handoff", "set_value", "click"}
     # phase 7 adds the Files tools; 7.2 the settings recipes; phase 8 the terminal steps
     # PR D1: media_play, the play key in the app the words named (undo: pause)
-    assert set(act.KINDS) == screen | set(act.FILE_KINDS) | {"files_undo", "setting", "media_play"} | set(act.TERM_KINDS)
+    # PR D2: app_read (a connected account's allowlisted search) and app_play (Spotify playback, undo: pause)
+    assert set(act.KINDS) == screen | set(act.FILE_KINDS) | {"files_undo", "setting", "media_play", "app_read",
+                                                             "app_play"} | set(act.TERM_KINDS)
+    assert (act.TOOLS["app_read"].tier, act.TOOLS["app_play"].tier) == (act.READ_ONLY, act.REVERSIBLE)
     assert act.TOOLS["media_play"].tier == act.REVERSIBLE and act.TOOLS["media_play"].undo == "pause it again"
     assert (act.TOOLS["term_read"].tier, act.TOOLS["term_make"].tier, act.TOOLS["term_ask"].tier) == \
         (act.READ_ONLY, act.REVERSIBLE, act.IRREVERSIBLE)

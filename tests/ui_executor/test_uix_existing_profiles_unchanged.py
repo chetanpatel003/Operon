@@ -49,8 +49,9 @@ MAIN_ONE = {"arrow", "box", "card", "copy", "next", "note", "num", "open_url", "
             "title", "underline"}
 MAIN_SHORT = {"shortcut:open_site": {"open_url"}, "shortcut:undo": {"copy", "files_undo", "set_value", "setting"}}
 # PR D1 (feature/play-media) adds one action and one code turn's tools; every entry above stays exactly as it was.
-D1_KINDS = ("media_play",)
-D1_SHORT = {"play": {"open_url", "media_play"}, "shortcut:undo": {"media_play"}}
+D1_KINDS = ("media_play", "app_read", "app_play")  # PR D2 adds the last two (connected.py)
+D1_SHORT = {"play": {"open_url", "media_play", "app_read", "app_play"}, "connected": {"app_read", "open_url"},
+            "shortcut:undo": {"media_play", "app_play"}}
 MAIN_TIERS = {"guide": {"read_only", "reversible"}, "look": {"read_only", "reversible"},
               "query": {"read_only", "reversible"}, "files": {"irreversible", "read_only", "reversible"}}
 

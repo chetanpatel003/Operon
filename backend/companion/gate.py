@@ -105,6 +105,8 @@ def targets(kind: str, args: dict, app: str = "") -> list[tuple[str, str]]:
         return [("copy", "")]
     if kind == "media_play":  # PR D1: play in the app the words named ("play", "spotify")
         return [("play", str(args.get("app") or "").lower())]
+    if kind == "app_play":  # PR D2: play on the connected Spotify account, as the words asked
+        return [("play", str(args.get("service") or "").lower())]
     if kind == "click":
         return [("click", app)]
     if kind == "set_value":

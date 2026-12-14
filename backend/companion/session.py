@@ -1047,6 +1047,15 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
             STATE.pending_look = route.text
         await _say_once(turn, "ask", route.ask, 30)
         return
+    if route.profile == "connected":
+        # PR D2: "open the email from Sam", "open my budget file on drive": the connected account's search, by code.
+        # Not connected any more (the router read the last known state): Files, as before.
+        from . import connected as connected_mod
+
+        if not await connected_mod.open_run(turn, HOST):
+            await agent_loop.run_loop(profiles.FILES, turn, HOST)
+            _keep_files_turn(turn)
+        return
     if route.profile == "play":
         # PR D1: "play X on youtube / spotify": code finds it (the site's own API, else a paid search) and opens it
         from . import play as play_mod
@@ -1263,7 +1272,8 @@ async def _trace_front(turn: "agent_loop.Turn") -> None:
 
 # -- Part C: the intent call --------------------------------------------------------------------------------------------
 # Rules that stay code in intent mode: walkthrough answers and plans (F26, F107), pending answers.
-_CODE_RULES = ("words:start_plan", "ask:new_task", "ask:new_task:no", "words:play_media")  # PR D1: play by code
+_CODE_RULES = ("words:start_plan", "ask:new_task", "ask:new_task:no", "words:play_media",  # PR D1: play by code
+               "words:open_connected")  # PR D2: an email or Drive file from the connected account
 
 
 def _intent_eligible(turn, req, route, sg, pending, pending_task, pending_guide) -> bool:
