@@ -292,8 +292,9 @@ class Autopilot:
                  trace: Optional[TraceSink] = None, did: Optional[DidSink] = None,
                  rec: Optional[tasks_mod.TaskRecord] = None, recipe: Optional[Recipe] = None,
                  verify: Optional[Callable] = None, enabled: Optional[Callable[[], bool]] = None,
-                 profile_fields: Sequence[str] = (), profile=None):
+                 profile_fields: Sequence[str] = (), profile=None, start_site: str = ""):
         self.goal, self.driver, self.decider, self.host = goal, driver, decider, host
+        self.start_site = start_site  # PR E1: the intent call's site (a checked bare host); "" = the words' site
         self.limits, self.clock, self.trace, self.did, self.rec, self.recipe = limits, clock, trace, did, rec, recipe
         self.verify = verify or DEFAULT_VERIFY
         self.enabled = enabled or _setting_on
@@ -479,7 +480,7 @@ class Autopilot:
             # F268: a website task on a blank window. The words name a site (an address or one in sites.py): code
             # opens it as step 0, no model call. Otherwise Decide is told, by code, to start there or ask.
             self._blank_handled = True
-            url = start_url(self.goal)
+            url = f"https://{self.start_site}" if self.start_site else start_url(self.goal)
             if url:
                 return Command(CommandKind.OPEN_URL, url=url), Tier.READ, None, ""
             self.history.append(NO_PAGE_LINE)

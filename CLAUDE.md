@@ -661,13 +661,19 @@ off by default and only a click on its own Settings row turns it on; no words, m
 
 ### Play (PR D1, `companion/play.py`)
 
-"play X on youtube / spotify", "play X" (YouTube), "X chalao / bajao" (`words.play_request`) route by code
-(`words:play_media`, profile `play`, no intent call). The worker's `/ai/play` finds it; only a link of the site's
+The intent call decides play (PR E1, Chetan 15 Dec 2026: "let the LLM decide the intent"): its reply's `play`
+{what, on: youtube|spotify} routes to profile `play` (rule `intent:play`), `open` {email|drive_file, by, text} to
+`connected` (`intent:open`, only when connected) and `site` is where Autopilot starts; code checks each (services,
+lengths, a bare host). The word rules (`words.play_request`, `words:play_media`, `words.connected_open`, Files' fast
+path in `terminal/rules.py`, `loop.start_url`) only route a turn when the intent call fails, or in rules mode. The
+guard (`intent_call.checked`) still applies: a play on words with no action word becomes Answer. The worker's `/ai/play` finds it; only a link of the site's
 playable kind is opened (`play.PLAYABLE`, checked in the worker too), through act() (tools `open_url`, `media_play`)
 after the site's domain is seeded into the task's scope, so no card. A Spotify track opens in the Spotify app when
 installed (`spotify:track:<id>`, judged by the gate as its open.spotify.com page); on the Mac the play key
 (`media_play`, reversible, undo pauses) goes only when that track is loaded and paused. Not found: Autopilot starts on
-the results page when it is on, else the results page and a code line. After a step that cost credits, once: "Connect
+the results page when it is on (in the user's own browser, in the tab this turn opened; a play turn never opens
+Oculiz's own window: it stops there with "Here are the results on YouTube: pick the one you want."), else the results
+page and a code line. After a step that cost credits, once: "Connect
 <Service> to play without using credits." (once a week per service; Don't ask again is for good; `nudge_*` keys,
 local). Trace `play` {site host, via, outcome, lookup_ms, credits}; never the words, an id or a link.
 `tests/test_play_media.py`, `tests/test_worker_play.py`.

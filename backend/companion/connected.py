@@ -238,7 +238,8 @@ async def open_run(turn, host, *, ready_fn=None, say=None) -> bool:
     from .autopilot.loop import seed_gate_scope
     from .terminal import words
 
-    got = words.connected_open(str(getattr(turn, "user_text", "") or ""))
+    req = getattr(turn, "open_req", None)  # PR E1: from the intent call; the word rule only when it failed
+    got = query_of(req) if req else words.connected_open(str(getattr(turn, "user_text", "") or ""))
     if got is None:
         return False
     service, q = got
@@ -270,6 +271,16 @@ async def open_run(turn, host, *, ready_fn=None, say=None) -> bool:
     if res.ok:
         await say(turn, host, OPENED[service])
     return True
+
+
+def query_of(req: dict) -> tuple[str, str] | None:
+    """The search, built by code from the intent call's {"service", "by", "text"} (quotes already removed)."""
+    service, by, text = req.get("service"), req.get("by"), str(req.get("text") or "").strip()
+    if not text or service not in OPEN_HOSTS:
+        return None
+    if service == "gmail":
+        return service, (f"from:{text}" if by == "from" else f'subject:"{text}"')
+    return service, f"name contains '{text}'"
 
 
 async def _picker(turn, service: str, items: list[dict]) -> dict | None:
