@@ -92,8 +92,25 @@ DIRECTIONS = ("up", "down")
 # Fix 5 (Chetan, 15 Dec 2026): single letters a-z and digits 0-9 too (a site's own shortcuts: YouTube's "f", "k").
 # A letter, digit or Space goes only when the focused element isn't a text field, never a secure one (each Driver).
 CHAR_KEYS = tuple("abcdefghijklmnopqrstuvwxyz0123456789")
+# PR G (Chetan, 15 Dec 2026; contract change approved in the builder's session): key combinations, from this ONE table,
+# each with its tier. Names are the Mac's ("cmd"); on Windows cmd is ctrl and a few have their own (the shell maps them).
+#   safe        runs (through act() and the gate, like any key)
+#   reversible  runs, with an undo (cmd+w: cmd+shift+t reopens the tab)
+#   asks        a code-written card first, every time
+# Never: force quit, lock, log out, power, screenshots: not in the table, so refused (errors.BAD_ARGUMENT).
+COMBO_SAFE, COMBO_REVERSIBLE, COMBO_ASKS = "safe", "reversible", "asks"
+KEY_COMBOS: dict = {
+    "cmd+t": COMBO_SAFE, "cmd+f": COMBO_SAFE, "cmd+r": COMBO_SAFE, "cmd+l": COMBO_SAFE, "cmd+[": COMBO_SAFE,
+    "cmd+]": COMBO_SAFE, "ctrl+tab": COMBO_SAFE, "ctrl+shift+tab": COMBO_SAFE, "cmd+c": COMBO_SAFE, "cmd+z": COMBO_SAFE,
+    **{f"cmd+{n}": COMBO_SAFE for n in range(1, 10)},
+    "cmd+w": COMBO_REVERSIBLE, "cmd+v": COMBO_REVERSIBLE, "cmd+x": COMBO_REVERSIBLE,
+    "cmd+q": COMBO_ASKS, "cmd+delete": COMBO_ASKS, "cmd+shift+delete": COMBO_ASKS, "cmd+s": COMBO_ASKS,
+    "cmd+p": COMBO_ASKS,
+}
+# A reversible combination's undo (a combination itself)
+COMBO_UNDO = {"cmd+w": "cmd+shift+t", "cmd+v": "cmd+z", "cmd+x": "cmd+z"}
 KEYS = ("Enter", "Tab", "Escape", "Space", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-        "PageUp", "PageDown", "Home", "End") + CHAR_KEYS
+        "PageUp", "PageDown", "Home", "End") + CHAR_KEYS + tuple(KEY_COMBOS)
 
 
 class Source(str, Enum):

@@ -668,11 +668,9 @@ fn tap_key(code: u16, flags: u64) {
 
 /// PR B (uix/own-browser): the browser driver's key, scroll (pages) and back (cmd+[), tagged OCULIZ_INJECTED.
 /// main.rs has already checked the browser is in front and no secure field is active.
-pub fn browser_input(input: &crate::shell_socket::BrowserInput) -> bool {
-    use crate::shell_socket::BrowserInput;
-    match input {
-        BrowserInput::Key(k) => {
-            let code: u16 = match *k {
+/// A key's macOS virtual key code (ANSI layout): the shell's single keys and a combination's last part.
+fn mac_key_code(k: &str) -> Option<u16> {
+    Some(match k {
                 "enter" => 36,
                 "tab" => 48,
                 "space" => 49,
@@ -723,9 +721,35 @@ pub fn browser_input(input: &crate::shell_socket::BrowserInput) -> bool {
                 "x" => 7,
                 "y" => 16,
                 "z" => 6,
-                _ => return false,
+                "[" => 33,
+                "]" => 30,
+                "delete" => 51,
+                _ => return None,
+    })
+}
+
+pub fn browser_input(input: &crate::shell_socket::BrowserInput) -> bool {
+    use crate::shell_socket::BrowserInput;
+    match input {
+        BrowserInput::Key(k) => {
+            // PR G: "cmd+shift+t" -> its modifiers as flags, then the last part's key code
+            let mut flags: u64 = 0;
+            let parts: Vec<&str> = k.split('+').collect();
+            let (mods, base) = parts.split_at(parts.len().saturating_sub(1));
+            for m in mods {
+                flags |= match *m {
+                    "cmd" => FLAG_COMMAND,
+                    "ctrl" => FLAG_CONTROL,
+                    "shift" => FLAG_SHIFT,
+                    "alt" => FLAG_OPTION,
+                    _ => return false,
+                };
+            }
+            let code = match mac_key_code(base.first().copied().unwrap_or("")) {
+                Some(c) => c,
+                None => return false,
             };
-            tap_key(code, 0);
+            tap_key(code, flags);
             true
         }
         BrowserInput::Scroll(pages) => {

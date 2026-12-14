@@ -236,6 +236,11 @@ KEYS = ("space", "return", "tab")  # the only keys input("key") sends (phase 5's
 BROWSER_KEYS = ("enter", "tab", "space", "escape", "backspace", "up", "down", "left", "right", "pageup", "pagedown",
                 "home", "end") + tuple("abcdefghijklmnopqrstuvwxyz0123456789")  # fix 5: letters and digits
 BROWSER_SCROLL_MAX = 10
+# PR G: the key combinations the shell sends (src-tauri shell_socket::KEY_COMBOS): autopilot/types.KEY_COMBOS plus
+# cmd+shift+t (cmd+w's undo). A test checks the three lists agree.
+SHELL_COMBOS = ("cmd+t", "cmd+f", "cmd+r", "cmd+l", "cmd+[", "cmd+]", "ctrl+tab", "ctrl+shift+tab", "cmd+c", "cmd+z",
+                "cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9", "cmd+w", "cmd+v",
+                "cmd+x", "cmd+q", "cmd+delete", "cmd+shift+delete", "cmd+s", "cmd+p", "cmd+shift+t")
 WATCH_KINDS = ("window_opened", "focus_changed", "value_changed", "user_input")
 
 

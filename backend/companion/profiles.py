@@ -193,7 +193,7 @@ SHORTCUT_TOOLS: dict[str, frozenset[str]] = {
     "shortcut:open_site": frozenset({"open_url"}),
     "play": frozenset({"open_url", "media_play", "app_read", "app_play"}),  # PR D1/D2: play.py, connected.py
     "connected": frozenset({"app_read", "open_url"}),  # PR D2: "open the email from Sam": search, then open one
-    "shortcut:undo": frozenset({"set_value", "copy", "files_undo", "setting", "media_play", "app_play"}),  # files_undo: 7 (e); setting: 7.2 (f)
+    "shortcut:undo": frozenset({"set_value", "copy", "files_undo", "setting", "media_play", "app_play", "key"}),  # files_undo: 7 (e); setting: 7.2 (f)
 }
 
 

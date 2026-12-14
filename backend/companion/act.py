@@ -932,6 +932,16 @@ async def _run_undo(turn, host, action: Action, tier: str) -> Result:
         s = turn.tr.step("setting", {}, "undone" if ok else "failed", tier=tier)
         s["undo"], s["setting"] = True, a["name"]
         return Result("ok" if ok else "failed")
+    elif action.kind == "key":
+        # PR G: a reversible key combination's undo (cmd+w -> cmd+shift+t), to the same app, through the shell
+        try:
+            ok = bool(await asyncio.to_thread(host.input, "browser", what="key", key=str(a.get("key") or ""),
+                                              pid=int(a.get("pid") or 0)))
+        except Exception:
+            ok = False
+        s = turn.tr.step("key", {}, "undone" if ok else "failed", tier=tier)
+        s["undo"], s["key"] = True, str(a.get("key") or "")
+        return Result("ok" if ok else "failed")
     elif action.kind == "media_play":
         from .platform import media
         from .platform.opener import os_kind
