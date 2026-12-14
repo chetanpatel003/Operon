@@ -34,7 +34,9 @@ CHANGES: dict[tuple[str, str], str] = {
     ("spotify", "pause"): "SPOTIFY_PAUSE_PLAYBACK",
 }
 NAME = {"youtube": "YouTube", "spotify": "Spotify", "gmail": "Gmail", "googledrive": "Google Drive"}
-OPEN_DOMAIN = {"gmail": "mail.google.com", "googledrive": "google.com"}
+# The hosts an open may reach, exactly (scope.HOST_ONLY): never the rest of google.com (accounts, myaccount, …), which
+# would otherwise stay in the task's scope for its later turns, Autopilot's included.
+OPEN_HOSTS = {"gmail": ("mail.google.com",), "googledrive": ("drive.google.com", "docs.google.com")}
 MAX_PICK = 5
 RUN = None  # tests: async (slug, arguments) -> {"ok", "data", "error"}
 
@@ -245,7 +247,9 @@ async def open_run(turn, host, *, ready_fn=None, say=None) -> bool:
         _not_connected(turn, service)
         return False
     turn.tr.set_path("connected")
-    seed_gate_scope(getattr(turn, "task", None), {OPEN_DOMAIN[service]})
+    from .scope import HOST_ONLY
+
+    seed_gate_scope(getattr(turn, "task", None), {HOST_ONLY + h for h in OPEN_HOSTS[service]})
     items = await read(turn, host, service, "search", q, profile="connected")
     if items is None or not items:
         turn.tinfo["outcome"] = "answered"

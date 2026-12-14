@@ -272,3 +272,29 @@ async def test_a_drive_file_opens_by_its_own_link_only(composio):
 async def test_open_not_connected_hands_back_to_files_with_no_composio_call(composio):
     turn = Turn("open the email from Sam")
     assert await connected.open_run(turn, Host()) is False and composio.calls == []
+
+
+
+# -- review of #58: exactly the hosts an open needs, never the rest of google.com ------------------------------------------
+@pytest.mark.parametrize("service,text,answer", [
+    ("googledrive", "open my budget file on drive",
+     {"ok": True, "data": {"files": [{"name": "Budget", "webViewLink": "https://docs.google.com/spreadsheets/d/y/edit"}]}}),
+    ("gmail", "open the email from Sam", None),
+])
+async def test_an_open_seeds_exact_hosts_and_accounts_google_com_still_asks(composio, service, text, answer):
+    from backend.companion import gate, scope
+
+    composio.connect(service)
+    composio.answers["GOOGLEDRIVE_FIND_FILE" if service == "googledrive" else "GMAIL_FETCH_EMAILS"] = answer or _gmail(1)
+    turn, host = Turn(text, card="cancel"), Host()
+    assert await connected.open_run(turn, host)
+    assert len(host.opened) == 1 and turn.of("confirm") == []  # its own open passed in scope
+    sc = turn.task.scope
+    for url in ("https://accounts.google.com/signin", "https://myaccount.google.com/", "https://www.google.com/search?q=x"):
+        assert not scope.covers(sc, "open", url), url
+    res = await act.act(turn, host, act.Action("open_url", {"url": "https://accounts.google.com/signin"}),
+                        profile="connected")
+    assert res.status != "ok" and len(turn.of("confirm")) == 1 and len(host.opened) == 1  # asked; the user said no
+    ok = "https://drive.google.com/drive/my-drive" if service == "googledrive" else "https://mail.google.com/mail/u/0/"
+    assert scope.covers(sc, "open", ok)
+    assert gate.targets("open_url", {"url": ok}) == [("open", ok)]
