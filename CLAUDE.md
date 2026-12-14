@@ -659,6 +659,16 @@ off by default and only a click on its own Settings row turns it on; no words, m
   (`types.CHAR_KEYS`; Space was already there). A letter, digit or Space goes only when the focused element isn't a
   text field (`browser_page`'s `focus_role`; the own window asks the page), never a secure one; focus unknown: a
   code card "Press <key> in <App>?". The shell's `browser_input` list has them too (front pid, no secure input).
+- Key combinations (PR G, contract change approved by Chetan 15 Dec 2026): one table, `types.KEY_COMBOS`, with a tier
+  each: safe (cmd+t, cmd+f, cmd+r, cmd+l, cmd+[, cmd+], ctrl+tab, ctrl+shift+tab, cmd+1-9, cmd+c, cmd+z), reversible
+  (cmd+w, undo cmd+shift+t; cmd+v, cmd+x), asks (cmd+q, cmd+delete, cmd+shift+delete, cmd+s, cmd+p; cmd+w with unsaved
+  changes). Never (force quit, lock, log out, power, screenshots): not in the table, refused. The rules in one place
+  (`autopilot/keys.py`); the browser and DesktopDriver (any front app: Spotify, Keynote, Finder) use them, through
+  act() and the gate, then the shell (`shell_socket::KEY_COMBOS`; Windows maps cmd to ctrl, back/forward to alt+arrows,
+  cmd+q to alt+F4), only to the app in front, never with a secure field focused.
+- Browser tabs from Files (PR G): `oculiz tab close|new|reload|back|forward|next|prev|goto N|goto HOST`, `oculiz window
+  close` (P3, `platform/browser_tabs.py`): the front browser's own AppleScript through proc.py (Chrome, Edge, Brave,
+  Safari), keys for Arc and Windows; a closed tab or window is journalled (`reopen_tab`), and "undo that" reopens it.
 - Contract in `backend/companion/autopilot/` (`types.py`, `errors.py`, `driver.py`, `fake_driver.py`; only UIX-0
   changes them). Detail: [docs/ui-executor-design.md](docs/ui-executor-design.md),
   [docs/ui-executor-sessions.md](docs/ui-executor-sessions.md), [docs/companion-architecture.md](docs/companion-architecture.md)

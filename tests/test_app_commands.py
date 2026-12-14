@@ -265,3 +265,13 @@ def test_undo_reopens_a_closed_tab(mac, osa):
     mac.front = dict(CHROME)
     out = files.undo([{"op": "reopen_tab", "bundle": "com.google.Chrome", "pid": 70}], "t1")
     assert out["restored"] == 1 and presses(mac) == ["cmd+shift+t"]
+
+
+@pytest.mark.parametrize("line,verb", [("oculiz tab close", "tab_close"), ("oculiz tab previous", "tab_prev"),
+                                       ("oculiz window close", "window_close"), ("oculiz tab goto 3", "tab_goto"),
+                                       ("oculiz tab goto youtube.com", "tab_goto")])
+def test_files_reads_the_tab_commands(line, verb, tmp_path):
+    from backend.companion.terminal import parse
+
+    rnd = parse.parse(f"```bash\n{line}\n```", home=str(tmp_path), log=False)
+    assert rnd.commands and rnd.commands[0].verb == verb, rnd

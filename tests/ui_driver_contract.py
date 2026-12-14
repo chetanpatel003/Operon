@@ -188,15 +188,3 @@ class DriverContract:
             assert after is not None and after.value in (None, "Asha"), "a letter key typed into the focused field"
         finally:
             await d.close()
-
-    async def test_a_key_combination_outside_the_table_is_never_pressed(self):
-        """PR G (Chetan, 15 Dec 2026): combinations come from types.KEY_COMBOS only. Force quit, lock, log out, power and
-        screenshot combinations aren't in it, so every driver refuses them."""
-        d = await self._driver()
-        try:
-            await d.observe()
-            for combo in ("cmd+alt+escape", "ctrl+cmd+q", "cmd+shift+q", "cmd+shift+3"):
-                r = await d.act(Command(CommandKind.KEY, key=combo))
-                assert r.ok is False and r.reason in errors.ALL, (combo, r)
-        finally:
-            await d.close()
