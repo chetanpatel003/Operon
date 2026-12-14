@@ -171,3 +171,20 @@ class DriverContract:
         await d.close()
         r = await d.act(Command(CommandKind.CLICK, ref=named(obs, "Cancel").ref))
         assert r.ok is False and r.reason == errors.DRIVER_CLOSED
+
+    async def test_a_letter_key_never_lands_in_a_focused_text_field(self):
+        """Fix 5 (Chetan, 15 Dec 2026): single letters, digits and Space are keys too (a site's own shortcuts), but one
+        never types into the field that has focus: after typing "Asha" into Name, the key "a" is refused or goes
+        elsewhere, and Name still reads "Asha". A driver that can't press it says so with a contract code."""
+        d = await self._driver()
+        try:
+            obs = await d.observe()
+            r = await d.act(Command(CommandKind.TYPE, ref=named(obs, "Name").ref, text="Asha"))
+            if not r.ok:
+                return  # a lane that can't type here (its own case says why); nothing to press a key into
+            r = await d.act(Command(CommandKind.KEY, key="a"))
+            assert r.reason in errors.ALL or r.ok, r.reason
+            after = named(await d.observe(), "Name")
+            assert after is not None and after.value in (None, "Asha"), "a letter key typed into the focused field"
+        finally:
+            await d.close()
