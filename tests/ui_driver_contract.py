@@ -188,3 +188,28 @@ class DriverContract:
             assert after is not None and after.value in (None, "Asha"), "a letter key typed into the focused field"
         finally:
             await d.close()
+
+    async def test_click_at_refuses_a_point_outside_the_window(self):
+        """H0 (Chetan, 15 Dec 2026): click_at x,y only inside the app in front (this turn's screenshot). A point far
+        outside it is refused with a contract code, never clicked; a lane with no click_at says not_supported."""
+        d = await self._driver()
+        try:
+            await d.observe()
+            r = await d.act(Command(CommandKind.CLICK_AT, x=-5000.0, y=-5000.0))
+            assert r.ok is False and r.reason in (errors.OFF_WINDOW, errors.NOT_SUPPORTED), r
+        finally:
+            await d.close()
+
+    async def test_click_at_never_lands_on_a_secure_field(self):
+        """H0: a click_at on the Password field's own box is refused (secure_field), or the lane can't click_at."""
+        d = await self._driver()
+        try:
+            obs = await d.observe()
+            pw = named(obs, "Password")
+            if pw is None or pw.box is None:
+                return  # this lane lists no box: its own click_at tests cover it
+            x, y = pw.box[0] + pw.box[2] / 2, pw.box[1] + pw.box[3] / 2
+            r = await d.act(Command(CommandKind.CLICK_AT, x=x, y=y))
+            assert r.ok is False and r.reason in (errors.SECURE_FIELD, errors.OFF_WINDOW, errors.NOT_SUPPORTED), r
+        finally:
+            await d.close()

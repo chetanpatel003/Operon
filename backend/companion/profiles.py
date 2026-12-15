@@ -155,8 +155,8 @@ FILES = Profile(
 # setting `autopilot_enabled` is on (router_rules).
 # set_value: escalate.run_step (the desktop driver's way to click, type, select and press a key) calls act() with only
 # two kinds, click and set_value; typing, selecting and the key ways (focus, Space/Return) all go through those two.
-AUTOPILOT_ACTIONS = frozenset({"click", "type", "select", "key", "scroll", "open_url", "open_app", "wait_for", "back",
-                               "set_value"})
+AUTOPILOT_ACTIONS = frozenset({"click", "click_at", "type", "select", "key", "scroll", "open_url", "open_app",
+                               "wait_for", "back", "set_value"})  # click_at: H0 (a point of this turn's screenshot)
 AUTOPILOT_OUTPUT = frozenset({"say", "ask", "done"})
 AUTOPILOT = Profile(
     name="autopilot",

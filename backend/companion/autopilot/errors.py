@@ -20,6 +20,8 @@ DECIDE_FAILED = "decide_failed"  # the model couldn't be reached (none connected
 NO_SUCH_CONTROL = "no_such_control"  # the ref isn't on the current screen (a hidden control included)
 CONTROL_DISABLED = "control_disabled"
 SECURE_FIELD = "secure_field"  # typing into a password, card, ID number or one-time-code field: never
+OFF_WINDOW = "off_window"  # H0: click_at outside the front app's window, or with no screenshot of this turn
+SENSITIVE_REGION = "sensitive_region"  # H0: click_at on a sign-in, payment or other region sensitive.py names
 NOT_SUPPORTED = "not_supported"  # this lane can't do this kind of command
 DRIVER_CLOSED = "driver_closed"
 STEP_TIMEOUT = "step_timeout"  # one step took longer than TaskLimits.step_seconds
@@ -68,6 +70,8 @@ LINES: dict[str, str] = {
     NO_SUCH_CONTROL: "That control isn't on the screen any more.",
     CONTROL_DISABLED: "That control can't be used right now.",
     SECURE_FIELD: "That's a password or private field. Please fill it in yourself.",
+    OFF_WINDOW: "That point isn't in the app in front, so I didn't click it.",
+    SENSITIVE_REGION: "That part of the screen is for you to handle (sign-in, payment or a private field).",
     NOT_SUPPORTED: "I can't do that kind of step here.",
     DRIVER_CLOSED: "The window I was using is closed.",
     STEP_TIMEOUT: "That step took too long, so I stopped it.",
@@ -102,7 +106,7 @@ LINES: dict[str, str] = {
 ALL: frozenset[str] = frozenset(LINES)
 
 # Codes that hand the step straight to the user: never retried, never escalated.
-TO_USER: frozenset[str] = frozenset({SECURE_FIELD, TIER_NEVER, SIGN_IN, TWO_FACTOR, CAPTCHA, PAYMENT,
+TO_USER: frozenset[str] = frozenset({SECURE_FIELD, SENSITIVE_REGION, TIER_NEVER, SIGN_IN, TWO_FACTOR, CAPTCHA, PAYMENT,
                                      PERMISSION_PROMPT, SECURITY_SETTING, UNEXPECTED_DIALOG})
 
 

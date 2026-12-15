@@ -52,6 +52,10 @@ class Lane(str, Enum):
 class CommandKind(str, Enum):
     """The whole command language. The model returns exactly one of these per Decide call."""
     CLICK = "click"  # click @ref
+    # H0 (Chetan, 15 Dec 2026): a click at a point of THIS turn's screenshot, in logical points, when the
+    # Accessibility tree gives no usable control. Only on the app in front, never on a secure field or a sensitive
+    # region, checked by Verify; a point is never saved or reused.
+    CLICK_AT = "click_at"  # click_at x,y
     TYPE = "type"  # type @ref "text"
     SELECT = "select"  # select @ref "option"
     KEY = "key"  # key "Enter"
@@ -68,6 +72,7 @@ class CommandKind(str, Enum):
 # The fields each kind must carry (the translator, UIX-A, refuses a command missing one with errors.MISSING_ARGUMENT).
 REQUIRES: dict[CommandKind, tuple[str, ...]] = {
     CommandKind.CLICK: ("ref",),
+    CommandKind.CLICK_AT: ("x", "y"),
     CommandKind.TYPE: ("ref", "text"),
     CommandKind.SELECT: ("ref", "text"),
     CommandKind.KEY: ("key",),
@@ -83,9 +88,9 @@ REQUIRES: dict[CommandKind, tuple[str, ...]] = {
 
 # Kinds a Driver carries out. SAY, ASK and DONE are the loop's own (speech, a card, the end of the task) and never
 # reach Driver.act.
-DRIVER_KINDS = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT, CommandKind.KEY,
-                          CommandKind.SCROLL, CommandKind.OPEN_URL, CommandKind.OPEN_APP, CommandKind.WAIT_FOR,
-                          CommandKind.BACK})
+DRIVER_KINDS = frozenset({CommandKind.CLICK, CommandKind.CLICK_AT, CommandKind.TYPE, CommandKind.SELECT,
+                          CommandKind.KEY, CommandKind.SCROLL, CommandKind.OPEN_URL, CommandKind.OPEN_APP,
+                          CommandKind.WAIT_FOR, CommandKind.BACK})
 
 DIRECTIONS = ("up", "down")
 # The keys `key` may press. Anything else is refused (errors.BAD_ARGUMENT).
@@ -164,6 +169,8 @@ class Command:
     direction: str = ""  # "up" | "down"
     choices: tuple[str, ...] = ()
     expect: Optional[ExpectedChangeLike] = None
+    x: Optional[float] = None  # H0: click_at, logical points on the screen (from this turn's screenshot only)
+    y: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -199,6 +206,31 @@ class Control:
 
 
 @dataclass(frozen=True)
+class Screenshot:
+    """H0: the front window as an image, when its Accessibility tree gave no usable control. The model may answer with
+    click_at x,y in logical points; a Driver maps them back to its own window and checks them. Never stored, never
+    sent anywhere but the Decide call of this step.
+
+    b64     the image (PNG or JPEG), base64
+    px      (width, height) in pixels
+    origin  (x, y) of the image's top-left corner, in logical screen points
+    scale   pixels per logical point (2.0 on a Retina display)"""
+    b64: str
+    px: tuple[int, int]
+    origin: tuple[float, float]
+    scale: float
+
+    def to_logical(self, ix: float, iy: float) -> tuple[float, float]:
+        """An image pixel to logical screen points."""
+        return self.origin[0] + ix / self.scale, self.origin[1] + iy / self.scale
+
+    def contains(self, x: float, y: float) -> bool:
+        """A logical point inside the image (so inside the window it shows)."""
+        w, h = self.px[0] / self.scale, self.px[1] / self.scale
+        return self.origin[0] <= x < self.origin[0] + w and self.origin[1] <= y < self.origin[1] + h
+
+
+@dataclass(frozen=True)
 class Observation:
     """One look at the page or window.
 
@@ -212,6 +244,7 @@ class Observation:
     where: str = ""
     window_id: Optional[str] = None
     ts: float = 0.0
+    image: Optional[Screenshot] = None  # H0: set only when the tree gave no usable control (observe_via screenshot)
 
     def control(self, ref: int) -> Optional[Control]:
         for c in self.controls:

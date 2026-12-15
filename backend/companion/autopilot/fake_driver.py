@@ -20,7 +20,7 @@ from typing import Iterable, Optional
 
 from ..platform import fingerprint as fp_mod
 from . import errors
-from .types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, Lane, Observation
+from .types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, Lane, Observation, Screenshot
 
 _ON_CONTROL = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT})
 
@@ -36,6 +36,7 @@ class FakeControl:
     options: tuple[str, ...] = ()  # for select
     path: tuple[str, ...] = ()  # "" -> made from the order among same-role controls
     destination: Optional[str] = None  # a link's URL (UIX-T, F241); None: unknown
+    box: Optional[tuple[float, float, float, float]] = None  # H0: where it is on the screen (logical points)
 
 
 @dataclass
@@ -46,6 +47,8 @@ class Screen:
     title: str = ""
     where: str = ""
     on: dict[str, str] = field(default_factory=dict)  # a clicked control's name -> the next screen's name
+    image: Optional[Screenshot] = None  # H0: this screen's screenshot (observe carries it; click_at needs it)
+    sensitive: tuple = ()  # H0: (x, y, w, h) regions sensitive.py would name (sign-in, payment): click_at refused
 
 
 class FakeDriver:
@@ -85,7 +88,7 @@ class FakeDriver:
         self.calls.append(("observe",))
         s = self.screens[self.current]
         return Observation(lane=self.lane, controls=tuple(c for c, _ in self._visible()), data_text=s.data_text,
-                           title=s.title or s.name, where=s.where, window_id="fake", ts=time.time())
+                           title=s.title or s.name, where=s.where, window_id="fake", ts=time.time(), image=s.image)
 
     async def find(self, fingerprint: dict) -> Optional[Control]:
         self.calls.append(("find", dict(fingerprint or {})))
@@ -123,6 +126,8 @@ class FakeDriver:
             return self.results.pop(0)
 
         k = command.kind
+        if k == CommandKind.CLICK_AT:
+            return self._click_at(command, done)
         if k == CommandKind.CLICK:
             nxt = self.screens[self.current].on.get(target.name)
             if nxt:
@@ -164,6 +169,24 @@ class FakeDriver:
         self.history.append(self.current)
         self.current = name
 
+    def _click_at(self, command: Command, done) -> ActResult:
+        """H0: a point of this screen's screenshot: inside it, not on a secure field or a sensitive region."""
+        s = self.screens[self.current]
+        x, y = command.x, command.y
+        if s.image is None or x is None or y is None or not s.image.contains(x, y):
+            return done(False, reason=errors.OFF_WINDOW)
+        if any(rx <= x < rx + rw and ry <= y < ry + rh for rx, ry, rw, rh in s.sensitive):
+            return done(False, reason=errors.SENSITIVE_REGION)
+        hit = next((fc for c, fc in self._visible() if fc.box and fc.box[0] <= x < fc.box[0] + fc.box[2]
+                    and fc.box[1] <= y < fc.box[1] + fc.box[3]), None)
+        if hit is not None and hit.secure:
+            return done(False, reason=errors.SECURE_FIELD)
+        nxt = self.screens[self.current].on.get(hit.name) if hit is not None else None
+        if nxt:
+            self._go(nxt)
+            return done(True, changed=True)
+        return done(True, changed=False)
+
     def _visible(self) -> list[tuple[Control, FakeControl]]:
         s = self.screens[self.current]
         seen: dict[str, int] = {}
@@ -177,7 +200,7 @@ class FakeDriver:
             key = (fc.role, fc.name, tuple(path))
             ref = self._refs.setdefault(key, len(self._refs) + 1)
             out.append((Control(ref=ref, role=fc.role, name=fc.name, state=frozenset(fc.state),
-                                value=None if fc.secure else fc.value, box=None,
+                                value=None if fc.secure else fc.value, box=fc.box,
                                 fingerprint={"role": fc.role, "name": fc.name, "path": path},
                                 secure=fc.secure, hidden=False, destination=fc.destination), fc))
         return out
