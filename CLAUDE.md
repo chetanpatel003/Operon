@@ -649,6 +649,11 @@ off by default and only a click on its own Settings row turns it on; no words, m
   in an app, or a browser whose page can't be read (Firefox, others, Windows), runs in the app in front by the desktop
   driver (its tree; H0's screenshot and `click_at` where the tree gives nothing usable). A supported browser that isn't
   on the task's page is never driven (never another of the user's tabs). Nothing to drive: one line, nothing opened.
+  Any app (H2): where a window's tree gives no usable control, the desktop driver observes its display's screenshot
+  (`types.Screenshot`, this step's Decide call only, never stored or traced; trace `observe_via screenshot`) and Decide
+  may answer `click_at X,Y "label"` in the image's pixels (the loop turns them into points). The driver clicks only in
+  the app in front, inside its window, after Accessibility says what is at the point: never a secure field, never a
+  `sensitive.py` hit, its name agreeing with the label; Check judges the label like any click (H0).
   An "Oculiz is driving" bar: Stop, Take over. Never opens an app
   (F268: Files' job; Decide has no `open app`); a command the lane can't do goes back to the model once ("That command
   isn't available here …"), a second one is handed over; on a blank window code opens the site the words name as
