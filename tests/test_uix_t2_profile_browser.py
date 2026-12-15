@@ -144,39 +144,24 @@ def no_launch(monkeypatch):
     return opened, downloads
 
 
-async def test_an_installed_chrome_or_edge_is_used_before_any_chromium(no_launch, monkeypatch):
-    from backend.companion.autopilot.web import install, launch
-
+async def test_the_turn_never_opens_oculiz_window_or_downloads_a_browser(no_launch, monkeypatch):
+    """H1 (Chetan, 15 Dec 2026): F240's browser choice for Oculiz's own window is gone with the window: a web task
+    runs in the user's own browser, or the turn says one line; nothing is opened or downloaded."""
     opened, downloads = no_launch
-    edge = launch.known_browsers()[-1]
-    monkeypatch.setattr(launch, "installed_browser", lambda: edge)
-    monkeypatch.setattr(install, "_have_playwright", lambda: True)
-    monkeypatch.setattr(install, "browser_status", lambda headless=False: type("S", (), {"ready": False})())
-    await ap_turn.run(Turn("search lamps on shop.example.com"), None)
-    assert opened == [{"executable": edge}] and downloads == []
 
+    async def no_browser(turn, host=None):
+        return None
+    monkeypatch.setattr(ap_turn, "OWN_BROWSER_FACTORY", no_browser)
+    from backend.companion import platform as P
+    from backend.companion.platform.base import NoPlatform
 
-async def test_with_no_browser_the_turn_says_one_line_and_downloads_nothing(no_launch, monkeypatch):
-    from backend.companion.autopilot.web import install, launch
-
-    opened, downloads = no_launch
-    monkeypatch.setattr(launch, "installed_browser", lambda: None)
-    monkeypatch.setattr(install, "browser_status", lambda headless=False: type("S", (), {"ready": False})())
-    turn = Turn("search lamps on shop.example.com")
-    res = await ap_turn.run(turn, None)
-    assert opened == [] and downloads == [] and res.line == ap_turn.NO_BROWSER_LINE
-    assert [e["message"] for e in turn.events if e.get("type") == "notice"] == [ap_turn.NO_BROWSER_LINE]
-
-
-async def test_without_playwright_an_installed_browser_isnt_enough(no_launch, monkeypatch):
-    from backend.companion.autopilot.web import install, launch
-
-    opened, downloads = no_launch
-    monkeypatch.setattr(launch, "installed_browser", lambda: launch.known_browsers()[0])
-    monkeypatch.setattr(install, "_have_playwright", lambda: False)
-    monkeypatch.setattr(install, "browser_status", lambda headless=False: type("S", (), {"ready": False})())
-    res = await ap_turn.run(Turn("search lamps on shop.example.com"), None)
-    assert opened == [] and downloads == [] and res.line == ap_turn.NO_BROWSER_LINE
+    prev = P.install(NoPlatform())  # nothing in front to drive either
+    try:
+        turn = Turn("search lamps on shop.example.com")
+        res = await ap_turn.run(turn, None)
+    finally:
+        P.install(prev)
+    assert opened == [] and downloads == [] and res.line == ap_turn.CANT_HERE_LINE
 
 
 def test_the_turn_never_calls_ensure_browser():

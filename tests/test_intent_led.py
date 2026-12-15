@@ -198,21 +198,19 @@ async def test_a_play_turn_never_opens_oculiz_window(monkeypatch):
     async def no_own(turn, host=None):
         return None
 
-    async def never(turn):
-        raise AssertionError("Oculiz's own window was opened for a play turn")
+    from backend.companion.autopilot.web import driver as web_driver
 
     async def say(self, text):
         said.append(text)
     monkeypatch.setattr(settings, "autopilot_enabled", lambda: True)
     monkeypatch.setattr(ap_turn.OverlayHost, "say", say)
-    monkeypatch.setattr(ap_turn, "DRIVER_FACTORY", never)
-    for mode in ("yours", "own"):
-        monkeypatch.setattr(settings, "autopilot_browser", lambda m=mode: m)
-        monkeypatch.setattr(ap_turn, "OWN_BROWSER_FACTORY", no_own)
-        turn = Turn()
-        turn.user_text, turn.tinfo, turn.play_results = "play spider man trailer", {}, "YouTube"
-        assert await ap_turn.run(turn, Host()) is None
-    assert said == ["Here are the results on YouTube: pick the one you want."] * 2
+    monkeypatch.setattr(web_driver.WebDriver, "open", classmethod(
+        lambda cls, **k: (_ for _ in ()).throw(AssertionError("Oculiz's own window was opened"))))
+    monkeypatch.setattr(ap_turn, "OWN_BROWSER_FACTORY", no_own)  # H1: the user's browser couldn't be bound
+    turn = Turn()
+    turn.user_text, turn.tinfo, turn.play_results = "play spider man trailer", {}, "YouTube"
+    assert await ap_turn.run(turn, Host()) is None
+    assert said == ["Here are the results on YouTube: pick the one you want."]
 
 
 

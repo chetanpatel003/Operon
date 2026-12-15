@@ -1083,7 +1083,7 @@ async function loadAutopilot() {
   const h = document.createElement("h4");
   h.textContent = "Tasks on screen";
   box.appendChild(h);
-  for (const id of ["autopilot", "browser", "profile"]) {
+  for (const id of ["autopilot", "profile"]) {
     const p = d[id];
     if (!p) continue;
     const row = document.createElement("label");
