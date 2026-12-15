@@ -49,6 +49,10 @@ DECIDE_FAILED_LINE = errors.line(errors.DECIDE_FAILED)
 VERIFY_UNKNOWN = "verify_unknown"
 MAX_BAD_REPLIES = 3  # translator refusals or refused commands in a row before the task stops
 REUSE_S = 1.0  # H3: a verify's look this fresh is the next step's look (no second read of the same screen)
+# H3: what may follow the first command of one reply: steps that need no new reading by the model. Never ask, say or
+# done (the model must see where the task stands first), never click_at (its pixels are one screenshot's), never open.
+CHAIN_KINDS = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT, CommandKind.KEY, CommandKind.SCROLL,
+                         CommandKind.WAIT_FOR, CommandKind.BACK})
 
 # PR B (own browser): a page whose address can't be read is handed over, every time
 UNREADABLE_URL_LINE = "I can't tell which site this is, so I've stopped here."
@@ -318,6 +322,7 @@ class Autopilot:
         self._blank_handled = False     # F268: a blank window at the start: code opens the named site (once)
         self._fresh = None              # H3: (observation, when) of the last verify's look, for the next step
         self._phase: dict = {}          # H3: this step's ms per phase (observe, decide, verify) for the trace
+        self._queue: list = []          # H3: the reply's later commands, each with the (role, name) its ref showed
         self._recent: list[tuple] = []  # R9.3: the model's last commands, as (kind, target)
         self._paused_s = 0.0
         self._t0 = 0.0
@@ -417,6 +422,8 @@ class Autopilot:
 
             before = self.clock()
             fresh, self._fresh = self._fresh, None
+            if fresh is None or before - fresh[1] > REUSE_S:
+                self._queue = []  # H3: the last step wasn't verified done a moment ago: the rest of its reply goes
             if fresh is not None and before - fresh[1] <= REUSE_S:
                 obs = fresh[0]  # H3: the verify's look of a moment ago, which ran the driver's own checks
                 self._phase = {"observe": 0, "reused": True}
@@ -499,6 +506,17 @@ class Autopilot:
                 return step.command, step.min_tier, None, ""
         if self._stopped():
             return TaskResult(STOPPED_STATE, errors.STOPPED, errors.line(errors.STOPPED), self.n), None, None, ""
+        while self._queue:
+            # H3: the reply's next command, on the look the last step's verify took; a ref must still show the control
+            # the model saw (same role and name), else the rest goes and the model looks again
+            cmd, seen = self._queue.pop(0)
+            if cmd.ref is not None:
+                now = obs.control(cmd.ref)
+                if now is None or (now.role, now.name) != seen:
+                    self._queue = []
+                    break
+            self._phase["chained"] = True
+            return cmd, Tier.READ, None, ""
         t_dec = self.clock()
         try:
             reply = await asyncio.wait_for(
@@ -511,10 +529,20 @@ class Autopilot:
             self._trace(None, "decide", Tier.READ, True, reason=DECIDE_FAILED, outcome="decide_failed")
             await self.host.say(DECIDE_FAILED_LINE)
             return self._finish(FAILED, DECIDE_FAILED, DECIDE_FAILED_LINE), None, None, ""
-        parsed = translate(reply.text)
+        many = translator.translate_many(reply.text)
+        parsed = many[0]
         if not parsed.ok:
             return None, Tier.READ, reply, parsed.reason
         cmd = parsed.command
+        self._queue = []
+        for p in many[1:]:  # H3: the rest of the reply, while it stays within CHAIN_KINDS
+            c = p.command
+            if c.kind not in CHAIN_KINDS or cmd.kind == CommandKind.CLICK_AT:
+                break
+            ctl = obs.control(c.ref) if c.ref is not None else None
+            if c.ref is not None and ctl is None:
+                break
+            self._queue.append((c, (ctl.role, ctl.name) if ctl is not None else None))
         if cmd.kind == CommandKind.CLICK_AT and obs.image is not None and cmd.x is not None and cmd.y is not None:
             # H2: the model answers in the screenshot's pixels; the contract's click_at is in logical points
             import dataclasses
@@ -1033,7 +1061,7 @@ class Autopilot:
         if detail:
             rec["detail"] = detail  # PR C: a code only (verify.typed_detail), never a value
         if self._phase:
-            rec["phases"] = dict(self._phase)  # H3: ms per phase (observe, decide, verify; reused); no words
+            rec["phases"] = dict(self._phase)  # H3: ms per phase (observe, decide, verify; reused, chained); no words
         try:
             self.trace.step(rec)
         except Exception:

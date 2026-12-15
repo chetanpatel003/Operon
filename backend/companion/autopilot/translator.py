@@ -273,6 +273,34 @@ def _with_code_choices(items: list[str]) -> tuple[str, ...]:
     return (one, CARRY_ON) if one.strip().casefold() == STOP_CHOICE.casefold() else (one, STOP_CHOICE)
 
 
+MAX_CHAIN = 3  # H3: commands in one reply
+
+
+def translate_many(reply: str) -> list:
+    """H3: a reply of up to MAX_CHAIN lines, one command each: their Parsed, in order. The first is the reply as
+    translate() reads it when the reply is one line. A bad later line ends the list there (the lines before it stand);
+    more than MAX_CHAIN lines, or a code fence anywhere, is a refusal of the whole reply."""
+    if not isinstance(reply, str):
+        return [translate(reply)]
+    if "```" in reply:
+        return [translate(reply)]
+    lines = [ln.strip() for ln in reply.replace("\r", "\n").split("\n") if ln.strip()]
+    if len(lines) <= 1:
+        return [translate(reply)]
+    if len(lines) > MAX_CHAIN:
+        log.warning("autopilot translator refused a reply: %s (%s)", errors.BAD_ARGUMENT, "too many lines")
+        return [Parsed(reason=errors.BAD_ARGUMENT, detail="too many lines")]
+    out = []
+    for ln in lines:
+        p = translate(ln)
+        if not p.ok:
+            if not out:
+                return [p]
+            break
+        out.append(p)
+    return out
+
+
 def translate(reply: str) -> Parsed:
     """The reply's one Command, or a refusal. Never raises, never runs anything."""
     try:
