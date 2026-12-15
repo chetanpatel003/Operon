@@ -378,6 +378,12 @@ def _card(cmd: Command, c: Optional[Control], obs: Observation, finds: list[_F],
     return " ".join(lines)
 
 
+def _control_at(obs: Observation, x, y) -> Optional[Control]:
+    """H0: the smallest listed control whose box holds the point (None when none does, or there are no boxes)."""
+    hits = [c for c in obs.controls if c.box and c.box[0] <= x < c.box[0] + c.box[2] and c.box[1] <= y < c.box[1] + c.box[3]]
+    return min(hits, key=lambda c: c.box[2] * c.box[3]) if hits else None
+
+
 def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Optional[Tier] = None,
           visited: frozenset = frozenset()) -> Verdict:
     """The Verdict for one command on the screen in `obs`. `min_tier`: a recipe step's own floor (it can raise the
@@ -393,6 +399,14 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
         if "disabled" in ctl.state:
             return Verdict(Tier.NEVER, False, errors.CONTROL_DISABLED, source=Source.USER)
 
+    if kind == CommandKind.CLICK_AT:
+        # H0: refused before act() with no screenshot of this turn; a label of 1-40 characters
+        if obs.image is None or command.x is None or command.y is None or not obs.image.contains(command.x, command.y):
+            return Verdict(Tier.NEVER, False, errors.OFF_WINDOW, source=Source.USER)
+        label = " ".join((command.text or "").split())
+        if not label or len(label) > 40:
+            return Verdict(Tier.NEVER, False, errors.BAD_ARGUMENT, source=Source.USER)
+
     sc = scan(obs.data_text)
     base = Tier.READ
 
@@ -405,6 +419,18 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
         finds += _click_findings(ctl, scope, sc, obs)
         finds += _link_findings(ctl, obs, scope, visited)
         finds += _signin_submit_findings(ctl, obs)
+    elif kind == CommandKind.CLICK_AT:
+        # H0: judged by its label like a click on a button of that name, and by the control really at the point when
+        # the observation lists one there (the stricter of the two); a secure field there is never clicked
+        base = Tier.CHANGE
+        ctl = Control(ref=-1, role="button", name=" ".join((command.text or "").split()))
+        finds += _click_findings(ctl, scope, sc, obs) + _protection_findings(ctl, obs) + _signin_submit_findings(ctl, obs)
+        under = _control_at(obs, command.x, command.y)
+        if under is not None:
+            if under.secure or (under.role or "").lower() in SECURE_ROLES:
+                return Verdict(Tier.NEVER, False, errors.SECURE_FIELD, source=Source.USER)
+            finds += _click_findings(under, scope, sc, obs) + _protection_findings(under, obs)
+            finds += _link_findings(under, obs, scope, visited) + _signin_submit_findings(under, obs)
     elif kind == CommandKind.KEY:
         base = Tier.CHANGE if command.key in ("Enter", "Space", "Backspace") else Tier.READ
         finds += _signin_key_findings(command, obs)  # F245: Enter submits a sign-in form from any field

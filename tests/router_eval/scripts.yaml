@@ -10,6 +10,19 @@ scripts:
   turns:
   - {words: "play spider man trailer on youtube", task: A, lane: autopilot}
   - {words: "play the latest", task: A, lane: autopilot}
+- id: this_tab
+  why: Chetan's run (15 Dec 2026, 19:42) - "close this tab" was answered with a question twice; "this" is the one in
+    front, Files closes it (oculiz tab close)
+  autopilot: true
+  turns:
+  - {words: "close this tab", task: A, lane: files}
+- id: this_window_and_page
+  why: the same rule for a window, a page and the next tab
+  autopilot: true
+  turns:
+  - {words: "close this window", task: A, lane: files}
+  - {words: "reload this page", task: B, lane: files}
+  - {words: "go to the next tab", task: C, lane: files}
 - id: play_then_full_screen
   why: Chetan's live run (15 Dec 2026, 04:07); "make it full screen" after a play went to Files, which can't press a
     key or click inside a page. A click or key inside a page or its player is Autopilot's

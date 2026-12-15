@@ -23,8 +23,8 @@ def _driver():
 
 
 def test_the_contract_types():
-    assert CommandKind.CLICK_AT in DRIVER_KINDS and REQUIRES[CommandKind.CLICK_AT] == ("x", "y")
-    assert Command(CommandKind.CLICK_AT, x=1.5, y=2.5).x == 1.5
+    assert CommandKind.CLICK_AT in DRIVER_KINDS and REQUIRES[CommandKind.CLICK_AT] == ("x", "y", "text")
+    assert Command(CommandKind.CLICK_AT, x=1.5, y=2.5, text="Go").x == 1.5
     assert IMG.to_logical(400, 200) == (300.0, 150.0) and IMG.contains(300, 150) and not IMG.contains(1200, 150)
     assert errors.OFF_WINDOW in errors.ALL and errors.SENSITIVE_REGION in errors.TO_USER
 
@@ -36,30 +36,94 @@ async def test_observe_carries_the_screenshot():
 
 async def test_a_point_on_a_control_clicks_it():
     d = _driver()
-    r = await d.act(Command(CommandKind.CLICK_AT, x=920.0, y=715.0))
+    r = await d.act(Command(CommandKind.CLICK_AT, x=920.0, y=715.0, text="Full screen"))
     assert r.ok and r.changed and (await d.observe()).controls[0].name == "Exit full screen"
 
 
-@pytest.mark.parametrize("x,y,why", [(50.0, 40.0, errors.OFF_WINDOW), (1150.0, 500.0, errors.OFF_WINDOW),
-                                     (350.0, 215.0, errors.SECURE_FIELD), (620.0, 610.0, errors.SENSITIVE_REGION)])
-async def test_refused_points(x, y, why):
-    r = await _driver().act(Command(CommandKind.CLICK_AT, x=x, y=y))
+@pytest.mark.parametrize("x,y,label,why", [(50.0, 40.0, "Go", errors.OFF_WINDOW),
+                                           (1150.0, 500.0, "Go", errors.OFF_WINDOW),
+                                           (350.0, 215.0, "Password", errors.SECURE_FIELD),
+                                           (620.0, 610.0, "Pay", errors.SENSITIVE_REGION),
+                                           (920.0, 715.0, "Delete account", errors.NO_SUCH_CONTROL)])  # not what's there
+async def test_refused_points(x, y, label, why):
+    r = await _driver().act(Command(CommandKind.CLICK_AT, x=x, y=y, text=label))
     assert not r.ok and r.reason == why
 
 
 async def test_no_screenshot_no_click_at():
     d = FakeDriver([Screen("a", [FakeControl("button", "Go", box=(0, 0, 50, 50))])])
-    r = await d.act(Command(CommandKind.CLICK_AT, x=10.0, y=10.0))
+    r = await d.act(Command(CommandKind.CLICK_AT, x=10.0, y=10.0, text="Go"))
     assert not r.ok and r.reason == errors.OFF_WINDOW
 
 
-@pytest.mark.parametrize("text,xy", [("click_at 920,715", (920.0, 715.0)), ("click_at 920 715", (920.0, 715.0)),
-                                     ("click_at 12.5,7", (12.5, 7.0))])
+@pytest.mark.parametrize("text,xy", [('click_at 920,715 "Full screen"', (920.0, 715.0)),
+                                     ('click_at 920 715 "Full screen"', (920.0, 715.0)),
+                                     ('click_at 12.5,7 "Full screen"', (12.5, 7.0))])
 def test_the_translator_reads_click_at(text, xy):
     got = translator.translate(text)
     assert got.ok and got.command.kind == CommandKind.CLICK_AT and (got.command.x, got.command.y) == xy
+    assert got.command.text == "Full screen"
 
 
-@pytest.mark.parametrize("text", ["click_at", "click_at 920", "click_at a,b", "click_at 1e9,5", "click_at 1,2,3"])
+@pytest.mark.parametrize("text", ["click_at", 'click_at 920 "Go"', 'click_at a,b "Go"', 'click_at 1e9,5 "Go"',
+                                  'click_at 1,2,3 "Go"', "click_at 920,715", 'click_at 920,715 ""',
+                                  'click_at 920,715 "' + "x" * 41 + '"'])
 def test_the_translator_refuses_a_bad_point(text):
     assert not translator.translate(text).ok
+
+
+
+# -- Check (tiers.check): the label is judged like any click; no screenshot, no click_at --------------------------------
+def _obs(*controls, image=IMG, data=""):
+    from backend.companion.autopilot.types import Observation
+
+    return Observation(Lane.DESKTOP, tuple(controls), data_text=data, title="Shop", where="Shop", image=image)
+
+
+def _scope():
+    from backend.companion.autopilot import scope as scope_mod
+
+    return scope_mod.build("buy a phone case on Shop")
+
+
+def test_check_asks_for_a_click_at_on_a_commit_label():
+    from backend.companion.autopilot import tiers
+    from backend.companion.autopilot.types import Tier
+
+    v = tiers.check(Command(CommandKind.CLICK_AT, x=640.0, y=620.0, text="Place order"), _obs(), _scope())
+    assert v.tier >= Tier.ASK and not v.allowed
+
+
+def test_check_judges_what_is_really_at_the_point_too():
+    """The label says "Continue", but the observation lists "Delete account" there: the stricter tier."""
+    from backend.companion.autopilot import tiers
+    from backend.companion.autopilot.types import Control, Tier
+
+    under = Control(ref=4, role="button", name="Delete account", box=(600.0, 600.0, 100.0, 40.0))
+    v = tiers.check(Command(CommandKind.CLICK_AT, x=640.0, y=620.0, text="Continue"), _obs(under), _scope())
+    assert v.tier >= Tier.ASK and not v.allowed
+
+
+def test_check_never_clicks_a_secure_field_at_the_point():
+    from backend.companion.autopilot import tiers
+    from backend.companion.autopilot.types import Control, Tier
+
+    pw = Control(ref=5, role="textbox", name="Password", secure=True, box=(600.0, 600.0, 200.0, 30.0))
+    v = tiers.check(Command(CommandKind.CLICK_AT, x=640.0, y=610.0, text="field"), _obs(pw), _scope())
+    assert v.tier == Tier.NEVER and v.reason_code == errors.SECURE_FIELD
+
+
+def test_check_refuses_click_at_with_no_screenshot():
+    from backend.companion.autopilot import tiers
+    from backend.companion.autopilot.types import Tier
+
+    v = tiers.check(Command(CommandKind.CLICK_AT, x=640.0, y=620.0, text="Full screen"), _obs(image=None), _scope())
+    assert v.tier == Tier.NEVER and v.reason_code == errors.OFF_WINDOW
+
+
+def test_check_lets_a_plain_label_through_as_a_change():
+    from backend.companion.autopilot import tiers
+    from backend.companion.autopilot.types import Tier
+
+    v = tiers.check(Command(CommandKind.CLICK_AT, x=640.0, y=620.0, text="Full screen"), _obs(), _scope())
+    assert v.allowed and v.tier == Tier.CHANGE

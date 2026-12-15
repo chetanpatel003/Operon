@@ -195,7 +195,7 @@ class DriverContract:
         d = await self._driver()
         try:
             await d.observe()
-            r = await d.act(Command(CommandKind.CLICK_AT, x=-5000.0, y=-5000.0))
+            r = await d.act(Command(CommandKind.CLICK_AT, x=-5000.0, y=-5000.0, text="Next"))
             assert r.ok is False and r.reason in (errors.OFF_WINDOW, errors.NOT_SUPPORTED), r
         finally:
             await d.close()
@@ -209,7 +209,22 @@ class DriverContract:
             if pw is None or pw.box is None:
                 return  # this lane lists no box: its own click_at tests cover it
             x, y = pw.box[0] + pw.box[2] / 2, pw.box[1] + pw.box[3] / 2
-            r = await d.act(Command(CommandKind.CLICK_AT, x=x, y=y))
+            r = await d.act(Command(CommandKind.CLICK_AT, x=x, y=y, text="Password"))
             assert r.ok is False and r.reason in (errors.SECURE_FIELD, errors.OFF_WINDOW, errors.NOT_SUPPORTED), r
+        finally:
+            await d.close()
+
+    async def test_click_at_refuses_a_label_that_isnt_what_is_there(self):
+        """H0 (driver review): the Driver checks the name of what is really at the point; a label that disagrees with
+        it (neither contains the other, ignoring case) is refused, so a point can't pass for a different control."""
+        d = await self._driver()
+        try:
+            obs = await d.observe()
+            nxt = named(obs, "Next")
+            if nxt is None or nxt.box is None:
+                return
+            x, y = nxt.box[0] + nxt.box[2] / 2, nxt.box[1] + nxt.box[3] / 2
+            r = await d.act(Command(CommandKind.CLICK_AT, x=x, y=y, text="Cancel"))
+            assert r.ok is False and r.reason in (errors.NO_SUCH_CONTROL, errors.OFF_WINDOW, errors.NOT_SUPPORTED), r
         finally:
             await d.close()
