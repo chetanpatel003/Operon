@@ -117,7 +117,9 @@ def test_the_route_lists_are_in_wrangler_toml_and_name_no_free_model():
 
 # -- the bake-off pin ---------------------------------------------------------------------------------------------------
 PIN_HARNESS = r"""
-const src = require("fs").readFileSync(process.argv[2], "utf8").replace("export default {", "const __default = {");
+const src = require("fs").readFileSync(process.argv[2], "utf8").replace("export default {", "const __default = {")
+  // the welcome-email module (./mail.js) is not under test here: stand-ins for what index.js imports from it
+  .replace(/^import .*from "\.\/mail\.js";/m, "const sendWelcome = async () => {}, sendPendingWelcomes = async () => {};");
 const W = new Function(src + "\nreturn { autopilotPinCheck, filesPinCheck, pinnedPlan, runPlan };")();
 const sc = JSON.parse(process.argv[3]);
 // PR E2: the prices (AI_MODEL_MULT) live in wrangler.toml now, not in index.js

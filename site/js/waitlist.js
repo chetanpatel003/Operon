@@ -97,7 +97,7 @@
   }
 
   /* ---------- Name and platform ---------- */
-  const OS_LABEL = { windows: 'Windows', mac: 'Mac', both: 'Windows and Mac' };
+  const OS_LABEL = { windows: 'Windows', mac: 'Mac' };
   function cleanName(v) { return String(v || '').replace(/\s+/g, ' ').trim(); }
   function nameProblem(name) {
     if (!name) return 'Tell us your name so we know who to invite.';
@@ -115,7 +115,7 @@
   async function submitEmail(email, source, honeypot, name, os) {
     if (MODE === 'remote') {
       const payload = {
-        email, name, os, source, website: honeypot || '',
+        email, name, os, source, hp: honeypot || '',
         location: { timezone: timeZone() }, platform: PLATFORM, device: DEVICE,
         referrer: REFERRER, campaign: CAMPAIGN,
       };
@@ -160,7 +160,7 @@
       if (np) { showError(form, np); nameInput.focus(); return; }
       const problem = validate(email);
       if (problem) { showError(form, problem); input.focus(); return; }
-      if (!os) { showError(form, 'Choose Windows, Mac or Both.'); const r = $('input[name="os"]', form); if (r) r.focus(); return; }
+      if (!os) { showError(form, 'Choose Windows or Mac.');const r = $('input[name="os"]', form); if (r) r.focus(); return; }
       form.classList.remove('is-error'); $('.wl-msg', form).textContent = '';
 
       if (MODE === 'mailto') {
@@ -170,7 +170,9 @@
       }
       form.classList.add('is-busy');
       try {
-        const trap = $('input[name="website"]', form);
+        // The hidden bot trap. Its name means nothing to a browser, so autofill
+        // leaves it alone; and the server keeps a sign-up even if it is filled.
+        const trap = $('input[name="hp_check"]', form);
         await submitEmail(email, slot.dataset.slot || '', trap ? trap.value : '', name, os);
         // both forms (hero and bottom) switch to the confirmation
         $$('.wl-slot').forEach((s) => showDone(s, email, name, os));
