@@ -32,6 +32,7 @@ SYSTEM = f"""You do a task for the user on a web page or in an app, one step at 
 screen's controls, numbered @1, @2 and so on, and you reply with exactly ONE command from this list and nothing else:
 
 click @N              click a control
+click_at X,Y "label"  only with a SCREENSHOT: click the point (the image's pixels) on the thing "label" names
 type @N "text"        type into a field
 select @N "option"    choose an option
 key "Enter"           press one key (Enter, Tab, Escape, Space, Backspace, arrows, PageUp, PageDown, Home, End)
@@ -112,6 +113,11 @@ def build_prompt(req: DecideRequest) -> str:
     lines.append(f"NOW ON: {where} {obs.title}".strip())
     controls = obs.controls[:MAX_CONTROLS]
     lines.append("CONTROLS:\n" + "\n".join(render_control(c) for c in controls))
+    if obs.image is not None:
+        # H2: the window's tree gave no usable control; the model sees its screenshot instead
+        lines.append(f"SCREENSHOT: attached, {obs.image.px[0]} x {obs.image.px[1]} pixels. The controls above are "
+                     "missing or not enough: use click_at X,Y \"label\" with the image's pixels and the name of what "
+                     "you click, or key, scroll, ask or done.")
     if len(obs.controls) > MAX_CONTROLS:
         lines.append(f"({len(obs.controls) - MAX_CONTROLS} more controls not shown; scroll to see more)")
     data = (obs.data_text or "")[:MAX_DATA].replace(FENCE, "")
@@ -137,7 +143,11 @@ class BrainDecider:
         meter: dict = {}
         out: list[str] = []
         size = 0
-        messages = [{"role": "user", "content": build_prompt(request)}]
+        text = build_prompt(request)
+        img = request.observation.image
+        content = text if img is None else [{"type": "text", "text": text}, {
+            "type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img.b64}"}}]  # H2: this step only
+        messages = [{"role": "user", "content": content}]
         try:
             agen = brain.stream(tool, model, SYSTEM, messages, None, meter, kind=brain.AUTOPILOT_DECIDE).__aiter__()
             try:

@@ -503,7 +503,14 @@ class Autopilot:
         parsed = translate(reply.text)
         if not parsed.ok:
             return None, Tier.READ, reply, parsed.reason
-        return parsed.command, Tier.READ, reply, ""
+        cmd = parsed.command
+        if cmd.kind == CommandKind.CLICK_AT and obs.image is not None and cmd.x is not None and cmd.y is not None:
+            # H2: the model answers in the screenshot's pixels; the contract's click_at is in logical points
+            import dataclasses
+
+            x, y = obs.image.to_logical(cmd.x, cmd.y)
+            cmd = dataclasses.replace(cmd, x=x, y=y)
+        return cmd, Tier.READ, reply, ""
 
     async def _run_command(self, cmd: Command, min_tier: Tier, obs: Observation, reply: Optional[DecideReply],
                            t_start: float) -> Optional[TaskResult]:
