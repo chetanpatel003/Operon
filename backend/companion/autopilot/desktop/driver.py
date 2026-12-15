@@ -125,18 +125,40 @@ class DesktopDriver:
         self._raw = by_ref
         title = str(win.get("title") or "")
         image = None
-        if not any(not str((c.get("path") or [""])[0]).startswith("menubar") for c in raw):
-            image = await asyncio.to_thread(self._screenshot)  # H2: the tree gave nothing usable: the window's picture
+        wanted, self._shot_next = getattr(self, "_shot_next", False), False
+        if wanted or not any(not str((c.get("path") or [""])[0]).startswith("menubar") for c in raw):
+            # H2: the tree gave nothing usable, or the last step's target wasn't in it: the window's picture, once
+            image = await asyncio.to_thread(self._screenshot)
         return Observation(lane=self.lane, controls=tuple(out), data_text=ctl.data_text(title, raw), title=title,
                            where=self.scope.app, window_id=str(self.scope.window.get("hwnd") or "") or None,
                            ts=time.time(), image=image)
 
+    def want_screenshot(self) -> None:
+        """H2: the loop's hint after a step failed (no such control, or nothing changed): the next look carries a
+        screenshot even when the tree lists controls, once."""
+        self._shot_next = True
+
     def _screenshot(self):
         """H2: the display the window is on, as types.Screenshot (its pixels, its origin, pixels per point), or None.
-        Kept in memory for this step's Decide call only; never stored or traced."""
+        The same capture as Guide's screen turns (platform.capture: Oculiz's own windows left out). No image when a
+        secure field has focus, or when the intent call's screen_policy is "never". Kept in memory for this step's
+        Decide call only; never stored or traced."""
         from ..types import Screenshot
 
         P = platform.get()
+        try:
+            f = P.focused()
+        except Exception:
+            f = None
+        if f and (f.get("password") or f.get("secure")):
+            return None  # never a picture of a password field being filled
+        try:
+            from ... import intent_config
+
+            if intent_config.get("screen_policy") == "never":
+                return None
+        except Exception:
+            pass
         try:
             wins = P.windows()
             x, y, w, h = self.scope.window.get("rect") or (0, 0, 0, 0)

@@ -177,3 +177,76 @@ async def test_the_loop_turns_the_models_pixels_into_points():
     await ap.run()
     clicks = [c[1] for c in d.calls if c[0] == "act" and c[1].kind == CommandKind.CLICK_AT]
     assert clicks and (clicks[0].x, clicks[0].y) == (920.0, 715.0) and d.current == "b"
+
+
+# -- driver review: a screenshot after a failed step; privacy ---------------------------------------------------------------
+async def test_after_a_failed_step_the_next_look_carries_a_screenshot_once(app):
+    """The tree lists controls, but the target wasn't one of them (a player's overlay): after no_such_control or
+    nothing changed, the next look carries a screenshot; the one after doesn't."""
+    app.controls = [{"kind": "button", "name": "Shuffle", "rect": [500, 700, 40, 40], "state": []}]
+    d = _driver()
+    assert (await d.observe()).image is None
+    d.want_screenshot()
+    assert (await d.observe()).image is not None
+    assert (await d.observe()).image is None
+    await d.close()
+
+
+async def test_the_loop_asks_for_a_screenshot_after_no_such_control():
+    from backend.companion.autopilot import loop as L
+    from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
+    from backend.companion.autopilot.types import Lane
+    from tests.ui_executor.uix_loop_helpers import FakeHost, ScriptDecider
+
+    class Driver(FakeDriver):
+        wanted = 0
+
+        def want_screenshot(self):
+            self.wanted += 1
+
+    d = Driver([Screen("a", [FakeControl("button", "Shuffle")], title="Spotify", where="Spotify")], lane=Lane.DESKTOP)
+    ap = L.Autopilot(goal="play my liked songs", driver=d, decider=ScriptDecider(["click @99", 'done "x"']),
+                     host=FakeHost(), enabled=lambda: True)
+    await ap.run()
+    assert d.wanted == 1
+
+
+async def test_no_screenshot_while_a_secure_field_has_focus(app):
+    app.focused = lambda: {"kind": "edit", "name": "Password", "password": True}
+    d = _driver()
+    assert (await d.observe()).image is None and d.turn.steps("observe_via") == []
+    await d.close()
+
+
+async def test_no_screenshot_when_the_screen_policy_is_never(app, monkeypatch):
+    from backend.companion import intent_config
+
+    real = intent_config.get
+    monkeypatch.setattr(intent_config, "get", lambda k: "never" if k == "screen_policy" else real(k))
+    d = _driver()
+    assert (await d.observe()).image is None
+    await d.close()
+
+
+def test_the_screenshot_is_the_same_capture_as_guides():
+    """platform.capture (session.CompanionHost.capture calls the same): Oculiz's own windows are left out."""
+    import inspect
+
+    from backend.companion import session
+
+    assert "platform.get().capture(monitor)" in inspect.getsource(session.CompanionHost.capture)
+    assert "P.capture(mon)" in inspect.getsource(DesktopDriver._screenshot)
+
+
+def test_the_autopilot_route_only_lists_models_that_take_images():
+    """H2 sends the screenshot on the autopilot kind. The worker's route for it (AI_MODELS_GEMINI_AUTOPILOT, then
+    AI_MODELS_OR_AUTOPILOT) must name only models that read images (Gemini); the routing itself (Gemini, then paid
+    zero-retention OpenRouter, never free or Workers AI, with a picture too) is tests/test_worker_autopilot_route.py::
+    test_decide_with_a_picture_takes_the_same_route."""
+    import re
+    from pathlib import Path
+
+    toml = (Path(__file__).resolve().parents[1] / "worker" / "wrangler.toml").read_text(encoding="utf-8")
+    for var in ("AI_MODELS_GEMINI_AUTOPILOT", "AI_MODELS_OR_AUTOPILOT"):
+        models = re.search(rf'^{var}\s*=\s*"([^"]*)"', toml, re.M).group(1).split(",")
+        assert models and all(re.match(r"^(google/)?gemini-", m.strip()) for m in models), (var, models)

@@ -548,6 +548,12 @@ class Autopilot:
             # F268 (Chetan, 12 Dec 2026): opening an app is Files' job, never Autopilot's, in every lane
             return await self._after(self._unsupported(cmd, t_start, reply, None), cmd, obs)
         a = await self._attempt(cmd, min_tier, obs, t_start, reply, tag="")
+        if a.reason in (errors.NO_SUCH_CONTROL, errors.NOTHING_CHANGED):  # refused by Check, or failed in the driver
+            # H2: the tree may list controls while the target isn't one of them (a player's overlay, a canvas, a
+            # custom-drawn app): the next look carries a screenshot, once (a driver that can)
+            want = getattr(self.driver, "want_screenshot", None)
+            if callable(want):
+                want()
         if a.status == "failed" and kind in DRIVER_KINDS:
             a = await self._second_way(cmd, min_tier, obs, t_start, a)
         return await self._after(a, cmd, obs)
