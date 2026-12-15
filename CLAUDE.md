@@ -255,7 +255,12 @@ that wasn't confirmed: the turn stopped and asked). Cancelled turns still write 
   about 20 Gemini screen turns, set it to their 95th percentile of
   `first_token_ms` × 1.5, rounded up to a whole second. A timeout puts the
   model aside 10 minutes, then 30 at most (`TIMEOUT_COOLDOWN_CAP_S`); quota
-  and daily-limit cooldowns keep their own lengths. Cooldowns survive a
+  and daily-limit cooldowns keep their own lengths. Autopilot's Decide has 15 s
+  (`brain.DECIDE_FIRST_TOKEN_TIMEOUT_S`, 20 with a screenshot) and is asked once more before a task gives up.
+  **Act when whole (16 Dec 2026):** the intent call stops reading when its JSON closes
+  (`intent_call.json_complete`), and Decide when its reply holds a whole command and no word comes for
+  `decide.IDLE_STOP_S` (0.4 s), or at 3 whole lines; the debug log's `model_call.chunks` keeps each piece's
+  arrival (ms, characters). Cooldowns survive a
   restart in `<data dir>/model_cooldown.json`.
 - **Thinking on screen turns (F49).** Off by default: Gemini thinks as
   its model's default. The `screen_thinking` setting (none, low, medium,

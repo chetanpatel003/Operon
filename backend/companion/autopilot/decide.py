@@ -12,6 +12,8 @@ said, in the instructions, to be data; the model's reply goes to translator.tran
 
 from __future__ import annotations
 
+import asyncio
+
 import time
 from dataclasses import dataclass, field
 from typing import Optional, Protocol, Sequence
@@ -127,6 +129,21 @@ def build_prompt(req: DecideRequest) -> str:
     return "\n\n".join(lines)
 
 
+IDLE_STOP_S = 0.4  # with a whole command in hand, this long without a word ends the reading
+
+
+def reply_whole(text: str, lines_only: bool = False) -> bool:
+    """The reply already holds a whole command (its first line parses), or, `lines_only`, MAX_CHAIN finished lines."""
+    from . import translator
+
+    lines = [ln for ln in text.split("\n")]
+    done_lines = [ln for ln in lines[:-1] if ln.strip()]
+    if lines_only:
+        return len(done_lines) >= translator.MAX_CHAIN
+    first = next((ln for ln in lines if ln.strip()), "")
+    return bool(first) and translator.translate(first).ok
+
+
 @dataclass
 class BrainDecider:
     """The real Decide: one call through the companion's own model client. Nothing here runs in the suite."""
@@ -152,11 +169,23 @@ class BrainDecider:
         try:
             agen = brain.stream(tool, model, SYSTEM, messages, None, meter, kind=brain.AUTOPILOT_DECIDE).__aiter__()
             try:
-                async for chunk in agen:
+                while True:
+                    # Once the reply holds a whole command, a pause of IDLE_STOP_S means it has said what it will:
+                    # act now, not when the stream closes (Chetan's 15 Dec run: up to 9 s after the last word)
+                    whole = reply_whole("".join(out))
+                    try:
+                        chunk = await (asyncio.wait_for(agen.__anext__(), IDLE_STOP_S) if whole
+                                       else agen.__anext__())
+                    except StopAsyncIteration:
+                        break
+                    except asyncio.TimeoutError:
+                        break
                     out.append(chunk)
                     size += len(chunk)
                     if size >= MAX_REPLY_CHARS:  # one command is short: stop paying for the rest
                         break
+                    if reply_whole("".join(out), lines_only=True):
+                        break  # MAX_CHAIN whole lines: nothing more can be used
             finally:
                 try:
                     await agen.aclose()

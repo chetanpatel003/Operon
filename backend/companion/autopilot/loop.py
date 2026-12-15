@@ -520,9 +520,16 @@ class Autopilot:
             return cmd, Tier.READ, None, ""
         t_dec = self.clock()
         try:
-            reply = await asyncio.wait_for(
-                self.decider.decide(DecideRequest(self.goal, obs, tuple(self.history[-8:]), self.offered_fields)),
-                timeout=self.limits.step_seconds)
+            req = DecideRequest(self.goal, obs, tuple(self.history[-8:]), self.offered_fields)
+            try:
+                reply = await asyncio.wait_for(self.decider.decide(req), timeout=self.limits.step_seconds)
+            except DecideError:
+                # once: a call that failed (no first word in time, busy) is asked again before the task gives up
+                # (Chetan's 15 Dec run: one slow call ended "play the first video" with the first video on screen)
+                if self._stopped() or self._limit_hit():
+                    raise
+                self._phase["decide_retry"] = True
+                reply = await asyncio.wait_for(self.decider.decide(req), timeout=self.limits.step_seconds)
             self._phase["decide"] = round((self.clock() - t_dec) * 1000)
         except (asyncio.TimeoutError, DecideError) as e:
             log.warning("autopilot decide failed: %s", type(e).__name__)  # never the message: it may hold prompt text

@@ -50,6 +50,9 @@ FIRST_TOKEN_TIMEOUT_S = 6  # no screenshot: a healthy model starts within 1-4 s
 # first_token_ms). After about 20 Gemini screen turns, set it to their
 # 95th percentile x 1.5, rounded up to a whole second.
 SCREEN_FIRST_TOKEN_TIMEOUT_S = 20
+# Autopilot's Decide (Chetan's 15 Dec run: a Decide with no first word in 6 s ended the task while the route took
+# 2-11 s): its own limit. The loop's 60 s step limit still bounds the whole step.
+DECIDE_FIRST_TOKEN_TIMEOUT_S = 15
 GAP_TIMEOUT_S = 20
 TIMEOUT_COOLDOWN_CAP_S = 30 * 60  # a model that hung is skipped at most this long (quota/daily skips aren't capped)
 
@@ -439,7 +442,10 @@ async def stream(tool: str, model: str, system: str, messages: list[dict], image
     # FIRST_TOKEN_TIMEOUT_S, or SCREEN_FIRST_TOKEN_TIMEOUT_S with a
     # screenshot; then no gap longer than GAP_TIMEOUT_S) and move on to the next AI.
     images = [image_b64] if image_b64 else None  # no screenshot unless the question needed one
-    first_limit = SCREEN_FIRST_TOKEN_TIMEOUT_S if image_b64 else FIRST_TOKEN_TIMEOUT_S
+    pictured = bool(image_b64) or any(isinstance(m.get("content"), list) and any(
+        isinstance(p, dict) and p.get("type") == "image_url" for p in m["content"]) for m in messages or [])
+    first_limit = SCREEN_FIRST_TOKEN_TIMEOUT_S if pictured else (
+        DECIDE_FIRST_TOKEN_TIMEOUT_S if kind == AUTOPILOT_DECIDE else FIRST_TOKEN_TIMEOUT_S)
     if meter is not None:
         meter["first_token_limit_s"] = first_limit
     t0 = time.perf_counter()

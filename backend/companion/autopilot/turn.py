@@ -155,15 +155,29 @@ async def _own_browser_driver(turn, host=None, *, sleep=asyncio.sleep, wait_s: f
     try:
         page = convlog.working_state(getattr(turn, "task", None)).get("page", "") if getattr(turn, "task", None) else ""
         # PR E1: a page this very turn opened (play's results page) is in the turn's own done records, not yet in the log
+        opened_now = False
         for d in reversed(getattr(turn, "done", None) or []):
             if getattr(d, "verb", "") == "open_url" and getattr(d, "result", "") == "ok" \
                     and str(getattr(d, "target", "")).startswith("http"):
                 page = str(d.target)
+                opened_now = True
                 break
         if page:
             win, bundle = await look(bdriver.host_of(page))
             if win is not None:
                 return bind(win, bundle)  # the tab the task already opened is in front
+            if opened_now:
+                # this turn opened it a moment ago (play's results page): its tab may not be readable yet. Wait for
+                # it; never open it a second time (Chetan's 15 Dec run: two tabs of the same results page)
+                waited = 0.0
+                while waited < wait_s:
+                    await sleep(0.25)
+                    waited += 0.25
+                    win, bundle = await look(bdriver.host_of(page))
+                    if win is not None:
+                        return bind(win, bundle)
+                miss[0] = "not_in_front"
+                return None
         # otherwise code opens the task's page (or the site the words name) and waits for THAT host in front
         goal = str(getattr(turn, "user_text", "") or "")
         site = getattr(turn, "intent_site", "")
