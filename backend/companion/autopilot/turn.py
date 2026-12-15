@@ -38,13 +38,11 @@ from .loop import Autopilot, TaskResult, TurnTraceSink
 log = logging.getLogger("oculiz.autopilot.turn")
 
 DriverFactory = Callable[[object], Awaitable[object]]
-DRIVER_FACTORY: Optional[DriverFactory] = None  # None: the default (_web_driver)
+DRIVER_FACTORY: Optional[DriverFactory] = None  # tests; None: the user's own screen (_your_screen_driver)
 DECIDER_FACTORY: Optional[Callable[[], object]] = None  # None: BrainDecider
 CARRY_ON_MAX_S = 300.0  # a pause longer than the task's own limit ends it
-NO_BROWSER_LINE = "Autopilot's browser isn't set up on this computer yet, so I can't do that here."
-# PR B (uix/own-browser): "yours" mode, and why it may fall back to Oculiz's own window
-OWN_BROWSER_FALLBACK_LINE = ("I can only drive Safari, Chrome, Edge, Arc or Brave in your own browser, so I'll use "
-                             "Oculiz's window.")
+# H1: Oculiz never opens a window of its own; with nothing on the user's screen it can drive, it says so
+CANT_HERE_LINE = "I can't do that on your screen from here. Open the app or page it's in, then ask me again."
 OWN_BROWSER_WAIT_S = 5.0
 PLAY_PICK_LINE = "Here are the results on {name}: pick the one you want."
 OWN_BROWSER_FACTORY: Optional[DriverFactory] = None  # tests: a fake BrowserDriver; None: _own_browser_driver
@@ -55,10 +53,6 @@ OUTCOME = {"done": "answered", "stopped": "cancelled", "cancelled": "cancelled",
            "handed_to_user": "answered"}
 
 
-class NotReady(RuntimeError):
-    """The lane can't start (no browser installed): said in one line, nothing opened."""
-
-
 def attach_gate(driver, turn, host) -> None:
     """F237: a lane that acts outside act() (the web lane) gets the trust gate (autopilot/gated.py)."""
     if hasattr(driver, "gate"):
@@ -67,20 +61,41 @@ def attach_gate(driver, turn, host) -> None:
         driver.gate = gated.Gate(turn, host)
 
 
-async def _web_driver(turn):
-    """F240 (UIX-T): an installed Chrome or Edge first (only at its standard install path: launch.known_browsers),
-    then Oculiz's own Chromium if it is already installed. Never a download from a turn: install.ensure_browser, which
-    asks first, is the only way to get Chromium, and nothing here calls it."""
-    from .web import install, launch
-    from .web.driver import WebDriver
+async def _your_screen_driver(turn, host=None):
+    """H1: the driver for this task on the user's own screen, or None (said by the caller, nothing opened).
+    1. A web task (the words or the intent name a site, or the task has a page): the user's browser, in the tab this
+       task opened (PR B's _own_browser_driver: Safari, Chrome, Edge, Arc, Brave; it opens the page through act() when
+       needed). A play turn stops there if it can't (its results page stays).
+    2. Otherwise, or a browser Oculiz can't read the page of (Firefox, others, Windows): the app in front, by the
+       desktop driver (its Accessibility tree; H0's screenshot path where the tree gives nothing usable).
+    3. Nothing in front that can be driven: None."""
+    from .. import platform
+    from .browser import driver as bdriver
+    from .desktop.driver import DesktopDriver
+    from .loop import start_url
 
-    if install._have_playwright():
-        exe = launch.installed_browser()
-        if exe:
-            return await WebDriver.open(executable=exe)
-    if install.browser_status().ready:
-        return await WebDriver.open()
-    raise NotReady("browser")
+    goal = str(getattr(turn, "user_text", "") or "")
+    web = bool(getattr(turn, "intent_site", "") or start_url(goal) or _task_page(turn))
+    if web:
+        d = await (OWN_BROWSER_FACTORY or _own_browser_driver)(turn, host)
+        if d is not None or getattr(turn, "play_results", ""):
+            return d
+    try:
+        front = platform.get().windows().front or {}
+    except Exception:
+        front = {}
+    if not front.get("hwnd") or not front.get("pid"):
+        return None
+    if web and bdriver.supported(str(front.get("bundle_id") or front.get("process") or "")):
+        return None  # a browser Oculiz can read, but not on the task's page: never another tab of the user's
+    return DesktopDriver(turn, dict(front))
+
+
+def _task_page(turn) -> str:
+    from .. import convlog
+
+    task = getattr(turn, "task", None)
+    return convlog.working_state(task).get("page", "") if task is not None else ""
 
 
 async def _own_browser_driver(turn, host=None, *, sleep=asyncio.sleep, wait_s: float = OWN_BROWSER_WAIT_S):
@@ -269,12 +284,14 @@ def _activity(turn, res: TaskResult, started: float) -> None:
         log.exception("autopilot activity entry failed")
 
 
-def _browser_rec(turn, mode: str, driver) -> None:
-    rec_b = turn.tr.rec.setdefault("browser", {})  # PR C: keeps the factory's "miss" code
-    if driver is not None:
+def _browser_rec(turn, lane, driver) -> None:
+    """H1: which driver the task got on the user's screen: browser (their browser's page), app (the app in front) or
+    none; the bundle id only. PR C's "miss" code stays when the browser wasn't bound."""
+    rec_b = turn.tr.rec.setdefault("browser", {})
+    if driver is not None and getattr(driver, "bundle", ""):
         rec_b.pop("miss", None)
-    rec_b.update({"mode": "yours" if driver is not None else "own", "setting": mode,
-                  "bundle": getattr(driver, "bundle", "") if driver is not None else ""})
+    kind = "none" if driver is None else "browser" if getattr(driver, "bundle", "") else "app"
+    rec_b.update({"mode": kind, "bundle": getattr(driver, "bundle", "") if driver is not None else ""})
 
 
 async def run(turn, host) -> Optional[TaskResult]:
@@ -282,25 +299,18 @@ async def run(turn, host) -> Optional[TaskResult]:
     if not settings.autopilot_enabled():
         return None
     started = time.monotonic()
-    mode = settings.autopilot_browser()  # PR B: own | yours (click-only)
-    driver = None
-    if mode == "yours" and (DRIVER_FACTORY is None or OWN_BROWSER_FACTORY is not None):
-        driver = await (OWN_BROWSER_FACTORY or _own_browser_driver)(turn, host)
-        if driver is None and not getattr(turn, "play_results", ""):
-            await OverlayHost(turn, host).say(OWN_BROWSER_FALLBACK_LINE)
-    _browser_rec(turn, mode, driver)
-    if driver is None and getattr(turn, "play_results", ""):
-        # PR E1: Oculiz's own window is never opened for a play turn (the results page is already in the user's
-        # browser): say so and stop
-        await OverlayHost(turn, host).say(PLAY_PICK_LINE.format(name=turn.play_results))
-        turn.tinfo["outcome"] = "answered"
-        return None
-    try:
-        driver = driver or await (DRIVER_FACTORY or _web_driver)(turn)
-    except NotReady:
-        await OverlayHost(turn, host).say(NO_BROWSER_LINE)  # spoken, or one notice when it can't be
-        res = TaskResult("failed", errors.NOT_SUPPORTED, NO_BROWSER_LINE, 0)
+    # H1 (Chetan, 15 Dec 2026: "your computer"): a task runs on the user's own screen only: the page this task opened
+    # in their browser, or the app in front. Oculiz never opens a window of its own.
+    driver = await _your_screen_driver(turn, host) if DRIVER_FACTORY is None else await DRIVER_FACTORY(turn)
+    _browser_rec(turn, getattr(driver, "lane", None), driver)
+    if driver is None:
+        line = PLAY_PICK_LINE.format(name=turn.play_results) if getattr(turn, "play_results", "") else CANT_HERE_LINE
+        await OverlayHost(turn, host).say(line)
         turn.tr.set_path("autopilot")
+        if getattr(turn, "play_results", ""):
+            turn.tinfo["outcome"] = "answered"  # PR E1: the results page stays; the user picks
+            return None
+        res = TaskResult("failed", errors.NOT_SUPPORTED, CANT_HERE_LINE, 0)
         turn.tinfo["outcome"] = "error"
         _activity(turn, res, started)
         return res

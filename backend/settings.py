@@ -114,22 +114,7 @@ def autopilot_off_mode() -> str:
     return v if v in AUTOPILOT_OFF_MODES else "files"
 
 
-# PR B (uix/own-browser): which browser Autopilot drives. "own" (Oculiz's own window, the default until Chetan's manual
-# checks pass) or "yours" (the user's default browser, through the screen). Not in _DEFAULTS: the generic save drops
-# it; only its Settings row (switches.set_browser) changes it. No words, model, page or file can.
-AUTOPILOT_BROWSER_KEY = "autopilot_browser"
-AUTOPILOT_BROWSERS = ("own", "yours")
-
-
-def autopilot_browser() -> str:
-    v = load().get(AUTOPILOT_BROWSER_KEY)
-    return v if v in AUTOPILOT_BROWSERS else "own"
-
-
-def set_autopilot_browser(value: str) -> str:
-    if value in AUTOPILOT_BROWSERS:
-        save_raw({AUTOPILOT_BROWSER_KEY: value})
-    return autopilot_browser()
+# H1: Autopilot always works on the user's own screen; the PR B browser setting (autopilot_browser) is gone.
 
 
 # PR D1: the "Connect <Service> to play without using credits" card. Local only, never in _DEFAULTS (the generic save
