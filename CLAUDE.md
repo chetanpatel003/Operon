@@ -654,6 +654,11 @@ off by default and only a click on its own Settings row turns it on; no words, m
   may answer `click_at X,Y "label"` in the image's pixels (the loop turns them into points). The driver clicks only in
   the app in front, inside its window, after Accessibility says what is at the point: never a secure field, never a
   `sensitive.py` hit, its name agreeing with the label; Check judges the label like any click (H0).
+  Speed (H3): a verify's look (at most `loop.REUSE_S`, 1 s, old, verified done) is the next step's look; a Decide
+  reply may hold up to 3 commands (`translator.translate_many`, `loop.CHAIN_KINDS`: no ask, say, done, open or
+  click_at), each through Check, act() and verify, a ref only while it still shows the same role and name. Each
+  trace step has `phases` {observe, decide, verify ms; reused, chained}. No word table sends goals to keys: the
+  model decides.
   An "Oculiz is driving" bar: Stop, Take over. Never opens an app
   (F268: Files' job; Decide has no `open app`); a command the lane can't do goes back to the model once ("That command
   isn't available here …"), a second one is handed over; on a blank window code opens the site the words name as

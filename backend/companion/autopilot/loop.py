@@ -48,6 +48,11 @@ DECIDE_FAILED_LINE = errors.line(errors.DECIDE_FAILED)
 # F225: a loop-level reason too. The action ran, but Verify couldn't say it took, even after one more look.
 VERIFY_UNKNOWN = "verify_unknown"
 MAX_BAD_REPLIES = 3  # translator refusals or refused commands in a row before the task stops
+REUSE_S = 1.0  # H3: a verify's look this fresh is the next step's look (no second read of the same screen)
+# H3: what may follow the first command of one reply: steps that need no new reading by the model. Never ask, say or
+# done (the model must see where the task stands first), never click_at (its pixels are one screenshot's), never open.
+CHAIN_KINDS = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT, CommandKind.KEY, CommandKind.SCROLL,
+                         CommandKind.WAIT_FOR, CommandKind.BACK})
 
 # PR B (own browser): a page whose address can't be read is handed over, every time
 UNREADABLE_URL_LINE = "I can't tell which site this is, so I've stopped here."
@@ -315,6 +320,9 @@ class Autopilot:
         self._bad = 0
         self._unsupported_told = False  # F268: the first command this lane can't do goes back to the model once
         self._blank_handled = False     # F268: a blank window at the start: code opens the named site (once)
+        self._fresh = None              # H3: (observation, when) of the last verify's look, for the next step
+        self._phase: dict = {}          # H3: this step's ms per phase (observe, decide, verify) for the trace
+        self._queue: list = []          # H3: the reply's later commands, each with the (role, name) its ref showed
         self._recent: list[tuple] = []  # R9.3: the model's last commands, as (kind, target)
         self._paused_s = 0.0
         self._t0 = 0.0
@@ -413,9 +421,17 @@ class Autopilot:
                 return self._finish(LIMIT, hit)
 
             before = self.clock()
-            obs = await self._call(self.driver.observe())
-            if obs is _TIMEOUT:
-                return self._finish(FAILED, errors.STEP_TIMEOUT)
+            fresh, self._fresh = self._fresh, None
+            if fresh is None or before - fresh[1] > REUSE_S:
+                self._queue = []  # H3: the last step wasn't verified done a moment ago: the rest of its reply goes
+            if fresh is not None and before - fresh[1] <= REUSE_S:
+                obs = fresh[0]  # H3: the verify's look of a moment ago, which ran the driver's own checks
+                self._phase = {"observe": 0, "reused": True}
+            else:
+                obs = await self._call(self.driver.observe())
+                if obs is _TIMEOUT:
+                    return self._finish(FAILED, errors.STEP_TIMEOUT)
+                self._phase = {"observe": round((self.clock() - before) * 1000)}
             if self._stopped():
                 return self._finish(STOPPED_STATE, errors.STOPPED)
             r = await self._bookkeeping(obs)
@@ -490,20 +506,43 @@ class Autopilot:
                 return step.command, step.min_tier, None, ""
         if self._stopped():
             return TaskResult(STOPPED_STATE, errors.STOPPED, errors.line(errors.STOPPED), self.n), None, None, ""
+        while self._queue:
+            # H3: the reply's next command, on the look the last step's verify took; a ref must still show the control
+            # the model saw (same role and name), else the rest goes and the model looks again
+            cmd, seen = self._queue.pop(0)
+            if cmd.ref is not None:
+                now = obs.control(cmd.ref)
+                if now is None or (now.role, now.name) != seen:
+                    self._queue = []
+                    break
+            self._phase["chained"] = True
+            return cmd, Tier.READ, None, ""
+        t_dec = self.clock()
         try:
             reply = await asyncio.wait_for(
                 self.decider.decide(DecideRequest(self.goal, obs, tuple(self.history[-8:]), self.offered_fields)),
                 timeout=self.limits.step_seconds)
+            self._phase["decide"] = round((self.clock() - t_dec) * 1000)
         except (asyncio.TimeoutError, DecideError) as e:
             log.warning("autopilot decide failed: %s", type(e).__name__)  # never the message: it may hold prompt text
             self.n += 1
             self._trace(None, "decide", Tier.READ, True, reason=DECIDE_FAILED, outcome="decide_failed")
             await self.host.say(DECIDE_FAILED_LINE)
             return self._finish(FAILED, DECIDE_FAILED, DECIDE_FAILED_LINE), None, None, ""
-        parsed = translate(reply.text)
+        many = translator.translate_many(reply.text)
+        parsed = many[0]
         if not parsed.ok:
             return None, Tier.READ, reply, parsed.reason
         cmd = parsed.command
+        self._queue = []
+        for p in many[1:]:  # H3: the rest of the reply, while it stays within CHAIN_KINDS
+            c = p.command
+            if c.kind not in CHAIN_KINDS or cmd.kind == CommandKind.CLICK_AT:
+                break
+            ctl = obs.control(c.ref) if c.ref is not None else None
+            if c.ref is not None and ctl is None:
+                break
+            self._queue.append((c, (ctl.role, ctl.name) if ctl is not None else None))
         if cmd.kind == CommandKind.CLICK_AT and obs.image is not None and cmd.x is not None and cmd.y is not None:
             # H2: the model answers in the screenshot's pixels; the contract's click_at is in logical points
             import dataclasses
@@ -694,6 +733,7 @@ class Autopilot:
         if cmd.kind in VERIFY_KINDS:
             # A focusing click (check_result False) may change nothing; anything else it can't explain still stops.
             fine = ("done",) if check_result else ("done", "failed")
+            t_ver = self.clock()
             after = await self._call(self.driver.observe())
             if after is _TIMEOUT:
                 return _Attempt("timeout", errors.STEP_TIMEOUT, ctl)
@@ -732,6 +772,10 @@ class Autopilot:
                         outcome=f"failed{tag}", ms=ms)
             self.history.append(history_line(self.n, redacted(cmd), "nothing changed"))
             return _Attempt("failed", errors.NOTHING_CHANGED, ctl)
+        if cmd.kind in VERIFY_KINDS and outcome == "done":
+            self._phase["verify"] = round((self.clock() - t_ver) * 1000)
+            if not tag:
+                self._fresh = (after, self.clock())  # H3: the next step starts from this look
         self._trace(t_start, cmd, tier, called, reply=reply, outcome=f"{outcome}{tag}", ms=ms)
         self.history.append(history_line(self.n, redacted(cmd), outcome))
         self._record_done(cmd, ctl, obs, old_value)
@@ -1016,6 +1060,8 @@ class Autopilot:
                "cost": (reply.cost if reply is not None else None), "ms": ms, "reason": reason, "outcome": outcome}
         if detail:
             rec["detail"] = detail  # PR C: a code only (verify.typed_detail), never a value
+        if self._phase:
+            rec["phases"] = dict(self._phase)  # H3: ms per phase (observe, decide, verify; reused, chained); no words
         try:
             self.trace.step(rec)
         except Exception:
