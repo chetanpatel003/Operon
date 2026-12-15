@@ -62,8 +62,29 @@ async def _decide(monkeypatch, pieces, tail_s=30.0):
 
 
 async def test_decide_acts_when_the_command_is_whole(monkeypatch):
-    text, took = await _decide(monkeypatch, ["click @", "22"])
-    assert text == "click @22" and took < decide.IDLE_STOP_S + 1
+    text, took = await _decide(monkeypatch, ["click @", "22\n"])
+    assert text == "click @22\n" and took < decide.IDLE_STOP_S + 1
+    text, took = await _decide(monkeypatch, ["click @22"])  # no newline: the longer quiet time
+    assert text == "click @22" and decide.IDLE_UNENDED_S <= took < decide.IDLE_UNENDED_S + 1
+
+
+async def test_a_number_still_coming_is_waited_for(monkeypatch):
+    """Review (#72): "click @2", a 0.5 s pause, then "2\n": the command is click @22, never click @2."""
+    async def stream(*a, **k):
+        yield "click @2"
+        await asyncio.sleep(0.5)
+        yield "2\n"
+        await asyncio.sleep(30)
+        yield ""
+
+    async def pick():
+        return "oculiz_ai", ""
+    monkeypatch.setattr(brain, "pick", pick)
+    monkeypatch.setattr(brain, "stream", stream)
+    r = await decide.BrainDecider().decide(DecideRequest("g", Observation(Lane.WEB, ())))
+    from backend.companion.autopilot import translator
+
+    assert translator.translate_many(r.text)[0].command.ref == 22
 
 
 async def test_decide_waits_while_a_command_is_half_written(monkeypatch):
@@ -256,3 +277,33 @@ async def test_a_call_cut_off_before_the_server_answers_carries_no_old_credits(m
         async for _ in c.complete("m", []):
             pass
     assert c.credits_used == 0.0 and c.answered_by == ""
+
+
+async def test_another_site_during_the_first_look_pauses_the_task(monkeypatch):
+    """Review (#72): the re-reads of a loading page ignore its own title changes, but the user going to another tab
+    (another site in that window) or another window still pauses."""
+    from backend.companion.autopilot.browser import driver as bd
+    from tests.test_h1_your_screen import CHROME, _turn
+    from tests.test_uix_own_browser import FakeBrowser
+
+    p = FakeBrowser()
+    p.controls = [{"kind": "button", "name": "b", "rect": [100, 300, 60, 24], "state": []}]
+    p.page = dict(p.page, url="https://www.youtube.com/results?search_query=lofi")
+    prev = platform.install(p)
+    monkeypatch.setattr(bd, "SETTLE_POLL_S", 0.01)
+    real = p.browser_page
+    n = {"v": 0}
+
+    def page(*a, **k):
+        n["v"] += 1
+        if n["v"] >= 2:
+            p.page.update(url="https://mail.example.com/inbox", title="Inbox")  # the user went to another tab
+        return real(*a, **k)
+    p.browser_page = page
+    try:
+        d = bd.BrowserDriver(_turn("play the first video"), dict(CHROME), bundle="com.google.Chrome")
+        await d.observe()
+        assert d.pause_requested()
+        await d.close()
+    finally:
+        platform.install(prev)

@@ -122,11 +122,16 @@ class BrowserDriver(DesktopDriver):
             # YouTube results page, so Decide clicked the search box). Look again until the count stops growing.
             self._settled = True
             waited, last = 0.0, len(obs.controls)
-            while last < SETTLE_ENOUGH and waited < SETTLE_MAX_S and not self.url_unreadable:
+            host0 = (self._last or (None, None, ""))[2]
+            while last < SETTLE_ENOUGH and waited < SETTLE_MAX_S and not self.url_unreadable and not self._away:
                 await asyncio.sleep(SETTLE_POLL_S)
                 waited += SETTLE_POLL_S
                 self._acted = True  # the page's own load changes its title: not the user switching tabs
                 again = await self._observe_once()
+                if (self._last or (None, None, ""))[2] != host0:
+                    self._away = True  # another site in that window: the user went to another tab (pause)
+                    obs = again
+                    break
                 if len(again.controls) <= last:
                     obs = again
                     break

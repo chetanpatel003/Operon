@@ -129,19 +129,30 @@ def build_prompt(req: DecideRequest) -> str:
     return "\n\n".join(lines)
 
 
-IDLE_STOP_S = 0.4  # with a whole command in hand, this long without a word ends the reading
+IDLE_STOP_S = 0.4        # a first line a newline has ended: this long without a word ends the reading
+IDLE_UNENDED_S = 1.5     # a first line that parses but no newline has ended yet ("click @2" may become "click @22")
 
 
 def reply_whole(text: str, lines_only: bool = False) -> bool:
-    """The reply already holds a whole command (its first line parses), or, `lines_only`, MAX_CHAIN finished lines."""
+    """The reply's first line is ended by a newline and parses, or, `lines_only`, MAX_CHAIN ended lines."""
     from . import translator
 
-    lines = [ln for ln in text.split("\n")]
+    lines = text.split("\n")
     done_lines = [ln for ln in lines[:-1] if ln.strip()]
     if lines_only:
         return len(done_lines) >= translator.MAX_CHAIN
-    first = next((ln for ln in lines if ln.strip()), "")
-    return bool(first) and translator.translate(first).ok
+    return bool(done_lines) and translator.translate(done_lines[0]).ok
+
+
+def quiet_limit(text: str) -> Optional[float]:
+    """How long a pause ends the reading: IDLE_STOP_S once the first line is ended and parses; IDLE_UNENDED_S when it
+    parses but no newline has ended it (a number may still be coming); None (wait for the stream) otherwise."""
+    from . import translator
+
+    if reply_whole(text):
+        return IDLE_STOP_S
+    first = text.split("\n")[0]
+    return IDLE_UNENDED_S if first.strip() and translator.translate(first).ok else None
 
 
 @dataclass
@@ -172,9 +183,9 @@ class BrainDecider:
                 while True:
                     # Once the reply holds a whole command, a pause of IDLE_STOP_S means it has said what it will:
                     # act now, not when the stream closes (Chetan's 15 Dec run: up to 9 s after the last word)
-                    whole = reply_whole("".join(out))
+                    quiet = quiet_limit("".join(out))
                     try:
-                        chunk = await (asyncio.wait_for(agen.__anext__(), IDLE_STOP_S) if whole
+                        chunk = await (asyncio.wait_for(agen.__anext__(), quiet) if quiet is not None
                                        else agen.__anext__())
                     except StopAsyncIteration:
                         break
