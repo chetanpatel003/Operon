@@ -22,7 +22,10 @@ const src = require("fs").readFileSync(process.argv[2], "utf8").replace("export 
   .replace(/^import .*from "\.\/mail\.js";/m, "const sendWelcome = async () => {}, sendPendingWelcomes = async () => {};");
 const W = new Function(src + "\nreturn { filesEvalPin, filesPinCheck, pinnedPlan, pinnedMult, runPlan, routePlan };")();
 const sc = JSON.parse(process.argv[3]);
-const env = { GEMINI_API_KEY: "g", OPENROUTER_API_KEY: "o", AI_MODELS_FILES_PINNABLE: "gemini-3.8-flash,gemini-flash-lite-latest",
+// PR E2: the prices (AI_MODEL_MULT) live in wrangler.toml now, not in index.js
+const TOML = require("fs").readFileSync(process.argv[2].replace(/src[\\/]index\.js$/, "wrangler.toml"), "utf8");
+const env = { GEMINI_API_KEY: "g", OPENROUTER_API_KEY: "o",
+  AI_MODEL_MULT: (TOML.match(/^AI_MODEL_MULT\s*=\s*"([^"]*)"/m) || [])[1] || "", AI_MODELS_FILES_PINNABLE: "gemini-3.8-flash,gemini-flash-lite-latest",
   ...(sc.env || {}) };
 const headers = new Headers(sc.headers || {});
 const calls = [];

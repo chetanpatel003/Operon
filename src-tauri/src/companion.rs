@@ -400,6 +400,127 @@ pub fn press_key(key: &str) -> bool {
     true
 }
 
+/// PR B: Windows has no secure-input lock to read from here; the backend checks the focused element (UIA) is not a
+/// password field before it asks.
+pub fn secure_input_active() -> bool {
+    false
+}
+
+fn inject_key_ext(vk: u16, up: bool, extended: bool) {
+    const KEYEVENTF_EXTENDEDKEY: u32 = 0x1;
+    let mut flags = if up { KEYEVENTF_KEYUP } else { 0 };
+    if extended {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    let input = Input {
+        kind: INPUT_KEYBOARD,
+        ki: KeybdInput { vk, scan: 0, flags, time: 0, extra_info: OCULIZ_INJECTED },
+        _pad: [0; 8],
+    };
+    unsafe {
+        SendInput(1, &input, std::mem::size_of::<Input>() as i32);
+    }
+}
+
+/// PR B (uix/own-browser): the browser driver's key, scroll (pages) and back (alt+Left), tagged OCULIZ_INJECTED.
+/// main.rs has already checked the browser is in front.
+/// A key's Windows virtual key (and whether it is an extended key): the shell's single keys and a combination's last part.
+fn win_key(k: &str) -> Option<(u16, bool)> {
+    const VK_LEFT: u16 = 0x25;
+    Some(match k {
+                "enter" => (0x0D, false),
+                "tab" => (0x09, false),
+                "space" => (0x20, false),
+                "escape" => (0x1B, false),
+                "backspace" => (0x08, false),
+                "left" => (VK_LEFT, true),
+                "up" => (0x26, true),
+                "right" => (0x27, true),
+                "down" => (0x28, true),
+                "pageup" => (0x21, true),
+                "pagedown" => (0x22, true),
+                "home" => (0x24, true),
+                "end" => (0x23, true),
+                // fix 5: a letter's VK is its capital's code (0x41-0x5A); a digit's its own (0x30-0x39)
+                s if s.len() == 1 && s.as_bytes()[0].is_ascii_lowercase() => (s.as_bytes()[0].to_ascii_uppercase() as u16, false),
+                s if s.len() == 1 && s.as_bytes()[0].is_ascii_digit() => (s.as_bytes()[0] as u16, false),
+                "[" => (0xDB, false),
+                "]" => (0xDD, false),
+                "delete" => (0x2E, true),
+                "f4" => (0x73, false),
+                _ => return None,
+    })
+}
+
+pub fn browser_input(input: &crate::shell_socket::BrowserInput) -> bool {
+    use crate::shell_socket::BrowserInput;
+    const VK_LEFT: u16 = 0x25;
+    match input {
+        BrowserInput::Key(k) => {
+            // PR G: a combination's Windows form. cmd is ctrl; cmd+[ / cmd+] are alt+Left / alt+Right (back,
+            // forward); cmd+q is alt+F4. Modifiers go down first and come up last.
+            const VK_CONTROL: u16 = 0x11;
+            const VK_SHIFT: u16 = 0x10;
+            const VK_MENU: u16 = 0x12;
+            let (mods, base): (Vec<u16>, &str) = match *k {
+                "cmd+[" => (vec![VK_MENU], "left"),
+                "cmd+]" => (vec![VK_MENU], "right"),
+                "cmd+q" => (vec![VK_MENU], "f4"),
+                _ => {
+                    let parts: Vec<&str> = k.split('+').collect();
+                    let (m, b) = parts.split_at(parts.len().saturating_sub(1));
+                    let mut mods = Vec::new();
+                    for x in m {
+                        mods.push(match *x {
+                            "cmd" | "ctrl" => VK_CONTROL,
+                            "shift" => VK_SHIFT,
+                            "alt" => VK_MENU,
+                            _ => return false,
+                        });
+                    }
+                    (mods, b.first().copied().unwrap_or(""))
+                }
+            };
+            let (vk, ext) = match win_key(base) {
+                Some(v) => v,
+                None => return false,
+            };
+            for m in &mods {
+                inject_key_ext(*m, false, false);
+            }
+            inject_key_ext(vk, false, ext);
+            std::thread::sleep(Duration::from_millis(20));
+            inject_key_ext(vk, true, ext);
+            for m in mods.iter().rev() {
+                inject_key_ext(*m, true, false);
+            }
+            true
+        }
+        BrowserInput::Scroll(pages) => {
+            const INPUT_MOUSE: u32 = 0;
+            const MOUSEEVENTF_WHEEL: u32 = 0x0800;
+            let ev = MouseInputEvent {
+                kind: INPUT_MOUSE,
+                mi: MouseInputData { dx: 0, dy: 0, mouse_data: (-(*pages) * 120 * 3) as u32, flags: MOUSEEVENTF_WHEEL,
+                                     time: 0, extra_info: OCULIZ_INJECTED },
+            };
+            unsafe {
+                SendInput(1, &ev as *const MouseInputEvent as *const Input, std::mem::size_of::<MouseInputEvent>() as i32);
+            }
+            true
+        }
+        BrowserInput::Back => {
+            const VK_MENU_U16: u16 = 0x12;
+            inject_key_ext(VK_MENU_U16, false, false);
+            inject_key_ext(VK_LEFT, false, true);
+            std::thread::sleep(Duration::from_millis(20));
+            inject_key_ext(VK_LEFT, true, true);
+            inject_key_ext(VK_MENU_U16, true, false);
+            true
+        }
+    }
+}
+
 fn inject_key(vk: u16, up: bool) {
     let input = Input {
         kind: INPUT_KEYBOARD,

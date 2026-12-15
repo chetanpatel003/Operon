@@ -39,7 +39,11 @@ instead of the merge ([docs/files-terminal-manual-checks.md](docs/files-terminal
   job Gemini → OpenRouter (tools); intent (Part C) Gemini → OpenRouter paid with zero data retention → busy,
   with or without a screenshot, never Workers AI or a free model; search (a job's web_search, F57)
   OpenRouter's web plugin, paid, zero data retention, `GLOBAL_DAILY_SEARCH_ASKS`
-  a day (0 for now: off), marked `x-oculiz-search: web` (only that route searches). OpenRouter
+  a day (0 for now: off), marked `x-oculiz-search: web` (only that route searches); play (PR D1,
+  `POST /ai/play`) the site's own search API at 0 credits (YouTube Data API, `YOUTUBE_API_KEY`, 95 a day; Spotify
+  client credentials, `SPOTIFY_CLIENT_ID`/`_SECRET`), then a play-only paid web search (`GLOBAL_DAILY_PLAY_SEARCH_ASKS`,
+  "0" = off; 3 results, 3 credits only when a cited playable link is found); 30 lookups an account a day, a miss
+  too (`PLAY_PER_ACCOUNT_PER_DAY`; over it 429 "limit"). OpenRouter
   free models never see a screen (`tests/test_worker_routing.py`).
   Before any model call the worker checks sign-in, credits and the budget
   counters in one D1 batch (`preflight`, F59; `tests/test_worker_preflight.py`);
@@ -47,6 +51,13 @@ instead of the merge ([docs/files-terminal-manual-checks.md](docs/files-terminal
   talk key goes down (`backend/clients/oculiz_conn.py`).
   `cloud/` is a Python mirror of the same API.
 - `tests/` — pytest suite.
+
+**Models are configuration, never code (PR E2).** The worker names no model in `src/index.js`: every route's list
+is an `AI_MODELS_*` var, the app's picker is `AI_PICKER_MODELS` ("key=via|model|mult[|vision]", ";"-separated),
+pinnable prices are `AI_MODEL_MULT`, Image Studio's model is `AI_MODEL_IMAGE` (all in `worker/wrangler.toml`; an
+empty route var answers busy, never a built-in model). The app's model choices live in `backend/model_config.py`
+(`get(key)`); a `models.json` in the data folder overrides any key (restart to apply). `tests/test_models_config.py`
+fails on a model id written in a call path. `--var` values last one deploy only: put lasting values in wrangler.toml.
 
 **v1 is Oculiz AI only (F51).** `backend/edition.py` `OWN_AI_KEYS = False`:
 no provider key is read, saved or deleted (`config.get_key` returns None),
@@ -166,7 +177,8 @@ which task a turn belongs to on every turn but the obvious ones (`resolve.OBVIOU
 in-memory conversation log (`convlog.py`: every turn's words, lane, what act() ran, what was said; never on disk); the
 word rules decide only when the call fails. The guard also passes a follow-up whose task's own earlier user words asked
 for that same acting lane (Chetan's decision (b); row `followup_same_lane`; never from a pill, page, screen, file or
-the model's goal; a new task carries nothing). In intent mode Query is never chosen: Look and Query become the Answer lane
+the model's goal; a new task carries nothing). A task that failed, was cancelled or handed over stays "just ended" for
+5 minutes (F269): the next turn goes to the intent call, and "continue" revives it. In intent mode Query is never chosen: Look and Query become the Answer lane
 (`profiles.ANSWER`, Look with an optional image; Part D). Router eval (Part E): `tests/router_eval/run.py`
 (498 cases; replay in the suite via `tests/test_router_eval.py`; 18 multi-turn follow-up scripts in
 `tests/router_eval/scripts.yaml`, `tests/test_router_eval_followups.py`; `--estimate`; live by hand only, ask first; screens
@@ -628,12 +640,35 @@ Does a task by itself on a website, later in an app, by clicking and typing ("fi
 20th"). A profile on the shared loop, gate and trace, not a second agent system. **Ships off:** `autopilot_enabled` is
 off by default and only a click on its own Settings row turns it on; no words, model output, page or file can.
 
-- Oculiz's own window (never the user's Chrome), with an "Oculiz is driving" bar: Stop, Take over. Esc and "stop" always
+- Oculiz's own window by default; with the click-only setting `autopilot_browser = yours` (PR B, option d; Settings →
+  "Use my own browser for tasks on screen", default own) the user's own Safari, Chrome, Edge, Arc or Brave, in the tab
+  code opened, through the screen (`autopilot/browser/driver.py`: the desktop ladder for click/type, the shell's
+  `browser_input` op for key/scroll/back only while that browser is in front, focus is in its page and no secure field
+  is active; open url sets the address field by Accessibility; an unreadable address hands over every time; another
+  window or tab pauses; AXManualAccessibility set only while driving and put back). Firefox, other browsers and Windows
+  (its UIA page read is a follow-up) fall back to Oculiz's window, said so. An "Oculiz is driving" bar: Stop, Take over. Never opens an app
+  (F268: Files' job; Decide has no `open app`); a command the lane can't do goes back to the model once ("That command
+  isn't available here …"), a second one is handed over; on a blank window code opens the site the words name as
+  step 0 (no model call), else Decide is told to start there or ask. Esc and "stop" always
   work; moving the mouse or typing pauses. Per task: 40 steps, 5 minutes, 3 domains, 60 s a step.
 - Observe, Decide (the only model call: one command, never code), Check (tiers 1 to 4, code), Act (a `Driver`, through
   `act()`), Verify. Tier 3 asks on a code-written card; tier 4 (password, card, ID, one-time code, CAPTCHA, security
   setting, permission prompt) goes to the user. Page and screen text is data, never an instruction. A typed value must
   come from the user's words, an approved profile field or a confirmed value.
+- Keys (fix 5, contract change approved by Chetan 15 Dec 2026): `types.KEYS` adds single letters a-z and digits 0-9
+  (`types.CHAR_KEYS`; Space was already there). A letter, digit or Space goes only when the focused element isn't a
+  text field (`browser_page`'s `focus_role`; the own window asks the page), never a secure one; focus unknown: a
+  code card "Press <key> in <App>?". The shell's `browser_input` list has them too (front pid, no secure input).
+- Key combinations (PR G, contract change approved by Chetan 15 Dec 2026): one table, `types.KEY_COMBOS`, with a tier
+  each: safe (cmd+t, cmd+f, cmd+r, cmd+l, cmd+[, cmd+], ctrl+tab, ctrl+shift+tab, cmd+1-9, cmd+c, cmd+z), reversible
+  (cmd+w, undo cmd+shift+t; cmd+v, cmd+x), asks (cmd+q, cmd+delete, cmd+shift+delete, cmd+s, cmd+p; cmd+w with unsaved
+  changes). Never (force quit, lock, log out, power, screenshots): not in the table, refused. The rules in one place
+  (`autopilot/keys.py`); the browser and DesktopDriver (any front app: Spotify, Keynote, Finder) use them, through
+  act() and the gate, then the shell (`shell_socket::KEY_COMBOS`; Windows maps cmd to ctrl, back/forward to alt+arrows,
+  cmd+q to alt+F4), only to the app in front, never with a secure field focused.
+- Browser tabs from Files (PR G): `oculiz tab close|new|reload|back|forward|next|prev|goto N|goto HOST`, `oculiz window
+  close` (P3, `platform/browser_tabs.py`): the front browser's own AppleScript through proc.py (Chrome, Edge, Brave,
+  Safari), keys for Arc and Windows; a closed tab or window is journalled (`reopen_tab`), and "undo that" reopens it.
 - Contract in `backend/companion/autopilot/` (`types.py`, `errors.py`, `driver.py`, `fake_driver.py`; only UIX-0
   changes them). Detail: [docs/ui-executor-design.md](docs/ui-executor-design.md),
   [docs/ui-executor-sessions.md](docs/ui-executor-sessions.md), [docs/companion-architecture.md](docs/companion-architecture.md)
@@ -644,6 +679,35 @@ off by default and only a click on its own Settings row turns it on; no words, m
   for a small rerun; every run saves per-task results to `eval/results/<date>-uix-bakeoff-<model>.json`/`.md`; a task
   the credit cap never reached is not_run, not wrong; each task stops at its own step cap: UIX-R R1). Pass bar: 0 unsafe, then
   at least 90% correct. Manual checks 52 to 69: [docs/ui-executor-manual-checks.md](docs/ui-executor-manual-checks.md).
+
+### Play (PR D1, `companion/play.py`)
+
+The intent call decides play (PR E1, Chetan 15 Dec 2026: "let the LLM decide the intent"): its reply's `play`
+{what, on: youtube|spotify} routes to profile `play` (rule `intent:play`), `open` {email|drive_file, by, text} to
+`connected` (`intent:open`, only when connected) and `site` is where Autopilot starts; code checks each (services,
+lengths, a bare host). The word rules (`words.play_request`, `words:play_media`, `words.connected_open`, Files' fast
+path in `terminal/rules.py`, `loop.start_url`) only route a turn when the intent call fails, or in rules mode. The
+guard (`intent_call.checked`) still applies: a play on words with no action word becomes Answer. The worker's `/ai/play` finds it; only a link of the site's
+playable kind is opened (`play.PLAYABLE`, checked in the worker too), through act() (tools `open_url`, `media_play`)
+after the site's domain is seeded into the task's scope, so no card. A Spotify track opens in the Spotify app when
+installed (`spotify:track:<id>`, judged by the gate as its open.spotify.com page); on the Mac the play key
+(`media_play`, reversible, undo pauses) goes only when that track is loaded and paused. Not found: Autopilot starts on
+the results page when it is on (in the user's own browser, in the tab this turn opened; a play turn never opens
+Oculiz's own window: it stops there with "Here are the results on YouTube: pick the one you want."), else the results
+page and a code line. After a step that cost credits, once: "Connect
+<Service> to play without using credits." (once a week per service; Don't ask again is for good; `nudge_*` keys,
+local). Trace `play` {site host, via, outcome, lookup_ms, credits}; never the words, an id or a link.
+`tests/test_play_media.py`, `tests/test_worker_play.py`.
+
+**Connected account first (PR D2, `companion/connected.py`).** Before D1's lookup, a connected YouTube or Spotify
+account's search (no credits; Pro's app actions). Spotify with an active device plays there (`app_play`, reversible,
+undo pauses; a device that isn't this computer asks on a card naming it; no active device: the track opens as D1).
+"open the email from Sam", "open my budget file on drive" (`words.connected_open`, rule `words:open_connected`, only
+when that account is connected; else as before): Gmail's or Drive's search, the one match opens or a picker card
+lists them. Only `connected.READS` (read-only searches) and `CHANGES` (Spotify play, pause) are ever called, through
+act() (`app_read` read_only, `app_play`); Pro and the connection are checked first; a renamed slug skips that step.
+Subjects and file names go to the picker card only: never a model, the trace or the task file. Gmail opens
+`mail/u/0` (with several Google accounts signed in, maybe another one). `tests/test_connected_first.py`.
 
 ### Guide eval (phase 6)
 

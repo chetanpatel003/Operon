@@ -460,7 +460,8 @@ async def test_a_profile_without_the_tool_is_refused_by_act(installed):
         await d.close()
 
 
-@pytest.mark.parametrize("kind,extra", [(CommandKind.KEY, {"key": "Enter"}), (CommandKind.SCROLL, {"direction": "down"}),
+# PR G: the desktop lane has the key command now (tests/test_app_commands.py); scroll, back and open url it still hasn't
+@pytest.mark.parametrize("kind,extra", [(CommandKind.SCROLL, {"direction": "down"}),
                                         (CommandKind.BACK, {}), (CommandKind.OPEN_URL, {"url": "https://example.com"})])
 async def test_what_the_desktop_lane_cannot_do_says_not_supported(kind, extra, installed):
     w = installed(World(load("finder"), "win", 1.0))

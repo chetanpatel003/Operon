@@ -17,7 +17,7 @@ AP = "autopilot:words:autopilot"
 CASES = [
     # the spec's 15 cases
     ("give me delhi to patna cheapest flights for tomorrow", OFF, AP, {}),                 # 1
-    ("play F1 theme in spotify", "files:words:order", "files:words:order", {}),            # 2
+    ("play F1 theme in spotify", "play:words:play_media", "play:words:play_media", {}),    # 2: the back-up rule (PR D1)
     ("play something else", "files:words:order", "files:words:order", {}),                 # 3
     ("what's the weather tomorrow", "query:no_screen_rule", "query:no_screen_rule", {}),   # 4: no Look after a look
     ("what does this button do", "look:screen_question", "look:screen_question", {}),      # 5

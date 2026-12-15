@@ -45,6 +45,8 @@ def _lane_from_rules(lane: str) -> str:
         return "settings_line"
     if lane.startswith("SC:"):
         return "code"
+    if lane.startswith("play:"):
+        return "files"  # PR E1: a play turn is Files' job
     if "autopilot_off" in lane:
         return "autopilot_off"
     prof = lane.split(":", 1)[0]

@@ -232,6 +232,15 @@ def mark_menu_bar_hidden(elements: list[dict], monitor: Monitor) -> list[dict]:
 PERFORM_ACTIONS = ("press", "set_value", "expand", "select", "focus")
 INPUT_KINDS = ("click", "type", "key", "clipboard")
 KEYS = ("space", "return", "tab")  # the only keys input("key") sends (phase 5's keyboard way)
+# PR B (uix/own-browser): input("browser", what="key") has its own list (src-tauri shell_socket::BROWSER_KEYS)
+BROWSER_KEYS = ("enter", "tab", "space", "escape", "backspace", "up", "down", "left", "right", "pageup", "pagedown",
+                "home", "end") + tuple("abcdefghijklmnopqrstuvwxyz0123456789")  # fix 5: letters and digits
+BROWSER_SCROLL_MAX = 10
+# PR G: the key combinations the shell sends (src-tauri shell_socket::KEY_COMBOS): autopilot/types.KEY_COMBOS plus
+# cmd+shift+t (cmd+w's undo). A test checks the three lists agree.
+SHELL_COMBOS = ("cmd+t", "cmd+f", "cmd+r", "cmd+l", "cmd+[", "cmd+]", "ctrl+tab", "ctrl+shift+tab", "cmd+c", "cmd+z",
+                "cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9", "cmd+w", "cmd+v",
+                "cmd+x", "cmd+q", "cmd+delete", "cmd+shift+delete", "cmd+s", "cmd+p", "cmd+shift+t")
 WATCH_KINDS = ("window_opened", "focus_changed", "value_changed", "user_input")
 
 
@@ -251,6 +260,7 @@ class Platform(Protocol):
     def front_folder(self) -> str | None: ...                  # the file manager's front folder (Files, phase 7)
     def front_selection(self) -> list[str]: ...                # its selected items, when it is in front (phase 8)
     def front_app(self) -> dict | None: ...                    # app, window title, focused role (Part B; front.py)
+    def browser_page(self, window: dict, enable: bool = False) -> dict | None: ...  # PR B: a browser window's page
     def perform(self, element: dict, action: str, value: str | None = None) -> bool: ...
     def input(self, kind: str, **args) -> bool: ...
     def watch(self, kinds, callback: Callable[[dict], None]) -> Callable[[], None]: ...
@@ -271,6 +281,9 @@ class NoPlatform:
 
     def front_app(self) -> dict | None:
         return None  # Part B: no screen access, no front app
+
+    def browser_page(self, window: dict, enable: bool = False) -> dict | None:
+        return None  # PR B: no screen access, no browser page
 
     def displays(self) -> list[Monitor]:
         return [Monitor(0, 0, 0, 1920, 1080, 1.0, True)]

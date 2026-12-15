@@ -49,6 +49,53 @@ def _media(action: str, os_name: str) -> bool:
 def media(action: str, os_name: str = "mac") -> dict:
     return {"op": "none", "told": _media(action, os_name)}
 
+# PR D1: after "play X on spotify" opens a track in the Spotify app. Mac only (Windows has no state to read, so no key
+# is sent there). Read: is that track loaded, and is it playing? Play (the media key's job) only when it is OUR track
+# and paused: a key on any other loaded track would resume the wrong song.
+_SPOTIFY_STATE = ('if application "Spotify" is running then\ntell application "Spotify"\n'
+                  'return (player state as string) & " " & (id of current track as string)\nend tell\nend if\n'
+                  'return "closed"')
+
+
+def spotify_state(os_name: str = "mac") -> tuple[str, str] | None:
+    """(playing | paused | stopped, the loaded track's spotify: id), or None (not running, Windows, no answer)."""
+    if os_name == "win":
+        return None
+    from . import recipes
+
+    try:
+        out = recipes._osa(_SPOTIFY_STATE, timeout=5.0)
+    except recipes.RecipeError:
+        return None
+    parts = (out or "").split()
+    if len(parts) != 2 or parts[0] not in ("playing", "paused", "stopped"):
+        return None
+    return parts[0], parts[1]
+
+
+def spotify_pause(os_name: str = "mac") -> bool:
+    """"Undo that" after the play key: pause Spotify. Mac only."""
+    if os_name == "win":
+        return False
+    from . import recipes
+
+    try:
+        return recipes._osa('tell application "Spotify" to pause\nreturn "ok"', timeout=5.0) == "ok"
+    except recipes.RecipeError:
+        return False
+
+
+def spotify_play(os_name: str = "mac") -> bool:
+    """The play key for Spotify (play, not a toggle). Mac only."""
+    if os_name == "win":
+        return False
+    from . import recipes
+
+    try:
+        return recipes._osa('tell application "Spotify" to play\nreturn "ok"', timeout=5.0) == "ok"
+    except recipes.RecipeError:
+        return False
+
 
 # -- screenshot --------------------------------------------------------------------------------------------------------
 def _front_window_id() -> int:

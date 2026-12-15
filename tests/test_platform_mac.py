@@ -45,7 +45,13 @@ def test_the_front_app_is_the_frontmost_window_not_a_stale_workspace(fixture, fr
     snap = _snap(fixture)
     assert snap["window"]["app"] == "Finder"  # what NSWorkspace (stale) said when this was recorded
     w = MacPlatform(RecordedMacSource(snap)).windows().front
-    assert w["app"] == front and w["hwnd"] == snap["app_windows"][0]["hwnd"]
+    # PR F: the app's frontmost window that isn't a helper strip (Safari keeps a 96 px "Safari" strip in front of the
+    # page window in this recording, as Chrome keeps three; the real window is the user's)
+    from backend.companion import macos
+
+    real = next(a for a in snap["app_windows"] if a.get("app") == front
+                and not macos.is_helper({"rect": a["rect"], "layer": a.get("layer") or 0}))
+    assert w["app"] == front and w["hwnd"] == real["hwnd"]
 
 
 # -- F12 -------------------------------------------------------------------------------

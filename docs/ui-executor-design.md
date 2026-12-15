@@ -71,7 +71,7 @@ One model call returns **one** command from this small language:
 | `key "Enter"` | press one key (`types.KEYS`) |
 | `scroll up` / `scroll down` | scroll the page or window |
 | `open url "…"` | open a page (web lane) |
-| `open app "…"` | open an app (desktop lane) |
+| ~~`open app "…"`~~ | not offered (F268, 12 December 2026): opening an app is Files' job |
 | `wait_for "…"` | wait until text or a control shows |
 | `back` | go back one page |
 | `say "…"` | tell the user something |
@@ -83,6 +83,13 @@ reply into a `Command`. An unknown command, a missing argument
 (`types.REQUIRES`) or code in the reply is refused with a one-line reason
 (`errors.LINES`) and logged in the trace. A recipe (below) can produce a
 command with no model call.
+
+**F268 (PR A, 12 December 2026).** Decide's list has no `open app` in any lane; if a model still sends it, or a driver
+answers `not_supported`, the command goes back to the model **once** with a code line in its history ("That command
+isn't available here: <kind>. Use another command."); a second one takes the usual hand-over (Guide). A website task
+that starts on a blank window: when the user's words name a site (an address, a site in `sites.py`, a bare domain),
+code opens it as step 0 with no model call (`loop.start_url`); otherwise Decide is told by code "No page is open:
+start with open url for the site the task names, or ask."
 
 ### Check (code, never the model)
 
@@ -207,3 +214,33 @@ merged; F120 keeps them as a plan step's meta dict.
 
 The trace never holds typed text, page text or profile values, as for the
 rest of the turn trace.
+
+
+## The user's own browser (PR B, option d, 12 December 2026)
+
+`autopilot_browser` (settings.json, click-only, default `own`): `own` is Oculiz's own browser window (the web lane's
+`WebDriver`); `yours` is the user's default browser, driven through the screen like "Do it for me"
+(`autopilot/browser/driver.py`, `BrowserDriver`). No extension, never remote debugging.
+
+- **Start**: the tab the task already opened (its working state's page, with a supported browser in front), else code
+  opens the task's page or the site the words name in the default browser through act() and the gate, and waits for
+  its window (5 s). Supported: Safari, Chrome, Edge, Arc, Brave (macOS); Windows Chrome and Edge once the UIA page read
+  exists. Anything else: "I can only drive … so I'll use Oculiz's window." and the own window. It binds only to a
+  window whose page is on the host the task opened (www. ignored): never just any tab in front. A default browser it
+  can't drive (Firefox) gets the page opened there first, then the fallback opens it again in Oculiz's window: two
+  copies, accepted for now.
+- **Observe**: the browser window's controls inside its web area only (`platform.browser_page`: the AXWebArea's rect
+  and AXURL; read only) and the page URL as `Observation.where`, so the domain rules, visited sites and the 3-domain cap
+  are the web lane's. An unreadable URL hands the task over every time ("I can't tell which site this is, so I've
+  stopped here."); no approval can cover an unknown site.
+- **Act**: click, type, select, wait_for: the desktop ladder (Accessibility, then the shell's click, then the keyboard;
+  through act() and the gate; verified). key, scroll, back, open url: through act() and the gate (`gated.Gate`), then
+  the Rust shell's `browser_input` op (its own key list; phase 5's `key` op stays space, return and tab), only while
+  that browser is in front, focus is inside its page and no secure input field is active; back presses the browser's
+  own Back button first; open url sets the address field's value by Accessibility, then Enter (no field found:
+  not_supported; never a synthetic cmd+L).
+- **Away**: another window in front, or the tab changing (title, host) without an action of ours, pauses; the loop's
+  away card asks carry on / stop. Moving the mouse or typing pauses; Esc and "stop" stop.
+- **AXManualAccessibility**: Chromium browsers show the page's tree only with it; set on the bound browser while the
+  task runs and put back to its previous value when the driver lets go (a finally: a cancel or an exception too).
+- **Trace**: `browser` {mode, setting, bundle}; URLs only as their host.

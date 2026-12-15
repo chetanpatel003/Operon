@@ -80,6 +80,11 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
     Tool("term_read", READ_ONLY, "nothing to undo: it only reads, or opens something to look at"),
     Tool("term_make", REVERSIBLE, "remove what was made"),
     Tool("term_ask", IRREVERSIBLE, "it always asks first; Undo where the card says so"),
+    # PR D1: the play key for an app the user's words asked to play in (Spotify); its undo pauses it again.
+    Tool("media_play", REVERSIBLE, "pause it again"),
+    # PR D2: the user's connected account (companion/connected.py): its allowlisted searches, and Spotify playback.
+    Tool("app_read", READ_ONLY, "nothing to undo: it only searches your connected account"),
+    Tool("app_play", REVERSIBLE, "pause it again"),
     # UIX-A (F217): the UI executor's other commands (autopilot/). A Driver carries them out, not run() below; they are
     # here so the gate and the trace know each one's tier. click and open_url above are shared with the other profiles.
     Tool("type", REVERSIBLE, "clear the field again (the old value is kept)"),
@@ -649,6 +654,16 @@ async def run(turn, host, action: Action, tier: str) -> Result:
         turn.tr.step(action.kind, {}, "refused:driver_only", tier=tier)
     elif action.kind == "setting":
         res = await _setting(turn, action, tier)
+    elif action.kind == "media_play":
+        res = await _media_play(turn, action, tier)
+    elif action.kind == "app_read":
+        from . import connected
+
+        res = await connected.run_read(turn, action, tier)
+    elif action.kind == "app_play":
+        from . import connected
+
+        res = await connected.run_play(turn, action, tier)
     elif action.kind == "click":
         res = await _click(turn, host, action)
         s = turn.tr.step("click", {"x": action.args["x"], "y": action.args["y"]}, res.status, tier=tier,
@@ -875,6 +890,20 @@ async def _setting(turn, action: Action, tier: str) -> Result:
     return Result("ok", {"data": out})
 
 
+async def _media_play(turn, action: Action, tier: str) -> Result:
+    """PR D1: the play key for the app the user's words named (Spotify only). Undo: pause."""
+    from .platform import media
+    from .platform.opener import os_kind
+
+    app = str(action.args.get("app") or "").lower()
+    ok = app == "spotify" and await asyncio.to_thread(media.spotify_play, os_kind())
+    s = turn.tr.step("media_play", {}, "ok" if ok else "failed", tier=tier)
+    s["app"] = app
+    if ok:
+        _keep_undo(turn, "media_play", {"app": app}, "playing in Spotify", action)
+    return Result("ok" if ok else "failed")
+
+
 async def _secure(host, action: Action) -> bool:
     if (action.control or {}).get("password"):
         return True
@@ -903,6 +932,28 @@ async def _run_undo(turn, host, action: Action, tier: str) -> Result:
         s = turn.tr.step("setting", {}, "undone" if ok else "failed", tier=tier)
         s["undo"], s["setting"] = True, a["name"]
         return Result("ok" if ok else "failed")
+    elif action.kind == "key":
+        # PR G: a reversible key combination's undo (cmd+w -> cmd+shift+t), to the same app, through the shell
+        try:
+            ok = bool(await asyncio.to_thread(host.input, "browser", what="key", key=str(a.get("key") or ""),
+                                              pid=int(a.get("pid") or 0)))
+        except Exception:
+            ok = False
+        s = turn.tr.step("key", {}, "undone" if ok else "failed", tier=tier)
+        s["undo"], s["key"] = True, str(a.get("key") or "")
+        return Result("ok" if ok else "failed")
+    elif action.kind == "media_play":
+        from .platform import media
+        from .platform.opener import os_kind
+
+        ok = await asyncio.to_thread(media.spotify_pause, os_kind())
+        s = turn.tr.step("media_play", {}, "undone" if ok else "failed", tier=tier)
+        s["undo"], s["app"] = True, str(a.get("app") or "")
+        return Result("ok" if ok else "failed")
+    elif action.kind == "app_play":
+        from . import connected
+
+        return await connected.undo_play(turn, action, tier)
     elif action.kind == "files_undo":
         from .platform import files as files_mod
 

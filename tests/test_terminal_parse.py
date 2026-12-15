@@ -385,6 +385,19 @@ P8 = {
     "print_file": ("oculiz print a.pdf", "oculiz print ~/b.jpg", 'oculiz print "c d.docx"'),
 }
 CASES += [(d, line, v, None) for v, lines in P8.items() for line in lines for d in ("b", "p")]
+# PR G: the front browser's tabs and windows
+PG = {
+    "tab_close": ("oculiz tab close", "oculiz TAB close", "oculiz tab CLOSE"),
+    "tab_new": ("oculiz tab new", "oculiz TAB new", "oculiz tab NEW"),
+    "tab_reload": ("oculiz tab reload", "oculiz TAB reload", "oculiz tab RELOAD"),
+    "tab_back": ("oculiz tab back", "oculiz TAB back", "oculiz tab BACK"),
+    "tab_forward": ("oculiz tab forward", "oculiz TAB forward", "oculiz tab FORWARD"),
+    "tab_next": ("oculiz tab next", "oculiz TAB next", "oculiz tab NEXT"),
+    "tab_prev": ("oculiz tab prev", "oculiz tab previous", "oculiz TAB Prev"),
+    "tab_goto": ("oculiz tab goto 3", "oculiz tab goto youtube.com", "oculiz TAB goto 9"),
+    "window_close": ("oculiz window close", "oculiz WINDOW close", "oculiz window CLOSE"),
+}
+CASES += [(d, line, v, None) for v, lines in PG.items() for line in lines for d in ("b", "p")]
 # Phase 9, P5
 for _what, _verb in {"battery": "battery_health", "os": "os_status", "updates": "updates",
                      "update-page": "update_page", "backup": "backup_status", "encryption": "encryption",

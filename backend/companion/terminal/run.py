@@ -498,6 +498,14 @@ def _x_media(action: str):
     return f
 
 
+def _x_tab(verb: str):
+    """PR G: a tab or window command on the browser in front; closing is a change (undo: the browser reopens it)."""
+    def f(c, rc, o):
+        _step(o, "tab", CHANGE if verb in ("close", "window_close") else READ, verb=verb,
+              target=str(c.args.get("target") or ""))
+    return f
+
+
 def _x_screenshot(c, rc, o):
     _step(o, "screenshot", CHANGE, path=rc.pm.join(rc.home, "Desktop"), target=c.args.get("target", "screen"))
 
@@ -726,12 +734,17 @@ def _x_launch(c, rc, o):
         from .. import sites
 
         web = sites.web_for_app(c.args["app"])
-        if web is not None:  # Part F (fix/app-address): its web version, said so
+        if web is not None:
+            # F268 (Chetan, 12 Dec 2026): the app isn't installed and its website is known: ask, on a card written by
+            # code, before opening the site in the browser (Open / Cancel; 60 s is Cancel)
             name, url = web
-            _step(o, "open_url", url=url)
-            o.notes.append(f"{name} isn't installed here, so I opened it on the web.")
+            from urllib.parse import urlsplit
+
+            host = (urlsplit(url).hostname or url).removeprefix("www.")
+            _step(o, "open_url", ASK_FIRST, url=url)
+            o.steps[-1].card = f"{name} isn't installed as an app. Open {host} in your browser instead?"
             return
-        raise FilesError("missing", f"{c.args['app']} isn't installed, as far as I can see.")
+        raise FilesError("missing", f"{apps.display_name(c.args['app'], rc.os_name) or c.args['app']} isn't installed.")
     _step(o, "launch", READ, app=c.args["app"])
 
 
@@ -792,6 +805,8 @@ _EXPAND = {
                                     "speed_site")},
     "media_play_pause": _x_media("play_pause"), "media_next": _x_media("next"),
     "media_previous": _x_media("previous"), "screenshot": _x_screenshot,
+    **{f"tab_{v}": _x_tab(v) for v in ("new", "reload", "back", "forward", "next", "prev", "goto")},
+    "tab_close": _x_tab("close"), "window_close": _x_tab("window_close"),
     "copy_path": _x_copy("copy_path"), "copy_text": _x_copy("copy_text"), "eject": _x_eject, "print_file": _x_print,
     "backup_now": _x_backup, "virus_scan": _x_scan, "suspicious": _x_suspicious,
     "automation_create": _x_automation_create, "automation_change": _x_automation_change,
@@ -926,6 +941,10 @@ def do(step: Step, rc: RunCtx):
         return apps.startup_remove(a["name"], t, rc.os_name)
     if step.op == "default_app":
         return apps.default_app(a["ext"], a["app"], rc.os_name)
+    if step.op == "tab":
+        from ..platform import browser_tabs
+
+        return browser_tabs.tab(a["verb"], a.get("target", ""), rc.os_name)
     if step.op in ("media", "screenshot", "copy_path", "copy_text", "eject", "print_file"):
         from ..platform import media
 

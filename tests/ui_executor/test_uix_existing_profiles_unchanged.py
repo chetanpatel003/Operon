@@ -48,6 +48,10 @@ MAIN_PROFILES = {
 MAIN_ONE = {"arrow", "box", "card", "copy", "next", "note", "num", "open_url", "point", "ring", "say", "target",
             "title", "underline"}
 MAIN_SHORT = {"shortcut:open_site": {"open_url"}, "shortcut:undo": {"copy", "files_undo", "set_value", "setting"}}
+# PR D1 (feature/play-media) adds one action and one code turn's tools; every entry above stays exactly as it was.
+D1_KINDS = ("media_play", "app_read", "app_play")  # PR D2 adds the last two (connected.py)
+D1_SHORT = {"play": {"open_url", "media_play", "app_read", "app_play"}, "connected": {"app_read", "open_url"},
+            "shortcut:undo": {"media_play", "app_play", "key"}}  # PR G: a reversible combination's undo
 MAIN_TIERS = {"guide": {"read_only", "reversible"}, "look": {"read_only", "reversible"},
               "query": {"read_only", "reversible"}, "files": {"irreversible", "read_only", "reversible"}}
 
@@ -60,7 +64,7 @@ def test_every_existing_tool_has_the_same_tier_and_undo(kind):
 
 
 def test_the_actions_act_runs_are_the_same_list():
-    assert act.KINDS == MAIN_KINDS
+    assert act.KINDS == MAIN_KINDS + D1_KINDS
 
 
 @pytest.mark.parametrize("name", list(MAIN_PROFILES))
@@ -72,7 +76,10 @@ def test_the_existing_profiles_have_the_same_tools_and_tiers(name):
 
 def test_the_one_action_profile_shortcuts_and_registry_are_the_same():
     assert set(profiles.GUIDE_ONE_ACTION.tools) == MAIN_ONE
-    assert {k: set(v) for k, v in profiles.SHORTCUT_TOOLS.items()} == MAIN_SHORT
+    want = {k: set(v) for k, v in MAIN_SHORT.items()}
+    for k, v in D1_SHORT.items():
+        want[k] = want.get(k, set()) | v
+    assert {k: set(v) for k, v in profiles.SHORTCUT_TOOLS.items()} == want
     # Part D (intent-first routing) adds the Answer lane: Look with an optional image, used in intent mode only
     assert set(profiles.PROFILES) == {"guide", "look", "query", "files", "answer"}
     assert profiles.tools_of("nobody") == frozenset()

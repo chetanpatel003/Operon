@@ -1,7 +1,8 @@
 # Follow-ups PR 3: multi-turn scripts through the real session's router (tests/router_eval/run.py --scripts).
 # Each turn: words, the task it belongs to (a letter: its first turn starts that task, a later turn of the same letter
 # continues it, a letter coming back after another task is "back"), and the expected lane (run.py's vocabulary:
-# answer, guide, files, autopilot, autopilot_off, ask). `autopilot` is the setting for the whole script.
+# answer, guide, files, autopilot, autopilot_off, ask, code). `autopilot` is the setting for the whole script.
+# PR E1: "play X" is the intent call's to decide again (as before PR D1); the play code runs what it says.
 scripts:
 - id: chetan_play_latest_on
   why: Chetan's two turns (12 Dec 2026), Autopilot on (playing a video needs a click inside the page)
@@ -9,6 +10,14 @@ scripts:
   turns:
   - {words: "play spider man trailer on youtube", task: A, lane: autopilot}
   - {words: "play the latest", task: A, lane: autopilot}
+- id: play_then_full_screen
+  why: Chetan's live run (15 Dec 2026, 04:07); "make it full screen" after a play went to Files, which can't press a
+    key or click inside a page. A click or key inside a page or its player is Autopilot's
+  autopilot: true
+  turns:
+  - {words: "play spider man trailer on youtube", task: A, lane: autopilot}
+  - {words: "make it full screen", task: A, lane: autopilot}
+  - {words: "pause it", task: A, lane: autopilot}
 - id: chetan_play_latest_off
   why: Chetan's two turns, Autopilot off
   autopilot: false
@@ -117,3 +126,9 @@ scripts:
   turns:
   - {words: "do the thing", task: A, lane: ask}
   - {words: "tidy my downloads", task: A, lane: files}
+- id: fail_then_try_again
+  why: F269, the live case after PR A (12 Dec 2026). The task fails on step 1 (handed to Guide); "try again" continues it
+  autopilot: true
+  turns:
+  - {words: "play spider man trailer on youtube", task: A, lane: autopilot, ends: handed_to_guide}
+  - {words: "try again", task: A, lane: autopilot}

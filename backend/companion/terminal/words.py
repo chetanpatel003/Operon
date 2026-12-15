@@ -158,6 +158,97 @@ def media_previous(text: str) -> bool:
     return bool(_MEDIA_PREVIOUS.match(text or ""))
 
 
+# PR D1 (feature/play-media): "play X on youtube", "play X on spotify", "play X" (YouTube), "X chalao / bajao":
+# something to find and play. Not media keys, not "play it" / "play the next one" / "play this" (the screen), not a
+# question, and not a site other than these (those route as before).
+PLAY_SITES = {"youtube": "youtube", "you tube": "youtube", "yt": "youtube", "youtube music": "youtube",
+              "spotify": "spotify"}
+_PLAY_LEAD = (r"^\W*(?:(?:hey|ok(?:ay)?|please|oculiz)\W+)*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
+              r"(?:play|put\s+on|stream|start\s+playing)\s+")
+_PLAY_ON = re.compile(r"\s+(?:on|in|from|using|via)\s+(?:the\s+)?(youtube\s+music|you\s+tube|youtube|yt|spotify)"
+                      r"(?:\s+(?:app|website|site))?$", re.I)
+_PLAY_HINGLISH = re.compile(r"^\W*(?P<q>.+?)\s+(?:(?:youtube|you\s+tube|yt|spotify)\s+(?:pe|par|par\s+se)\s+)?"
+                            r"(?:chala(?:o|do|dena|\s+do)?|bajao|baja\s+do|laga(?:o|\s+do))(?:\s+(?:na|please|yaar))*\W*$", re.I)
+_PLAY_SITE_HI = re.compile(r"\s+(youtube|you\s+tube|yt|spotify)\s+(?:pe|par)$", re.I)
+_PLAY_NOT = re.compile(
+    r"^(?:it|this|that|these|those|them|one|something|anything|some|some\s+music|music|a\s+song|chess|ludo|"
+    r"solitaire|cards|a\s+game|games?|(?:agla|agli|agle|pichla|pichli|pichle|dusra|doosra|dusri|ye|yeh|woh|wo|vo|"
+    r"next|last|first|second)\s+(?:wala|wali|wale|one)|agla|agli|pichla|pichli|(?:koi\s+|ek\s+)?(?:gaana|gaane|gana|song|music)|kuch\s+bhi|kuch|"
+    r"songs?|a\s+video|videos?|"
+    r"(?:the\s+)?(?:next|previous|last|latest|same|other)(?:\s+(?:one|song|track|video|episode))?|again|"
+    r"(?:it|that|this)\s+again|something\s+else|anything\s+else|pause|resume|music\s+please)$", re.I)
+_PLAY_LOCAL = re.compile(r"\.(?:mp3|mp4|m4a|m4v|wav|flac|aac|ogg|mov|mkv|avi|webm|wma|wmv)\b|"
+                         r"\b(?:folder|folders|files?|downloads|desktop|documents|my\s+music\s+(?:folder|library)|"
+                         r"on\s+(?:my\s+|this\s+)?(?:mac|computer|pc|laptop|disk|drive))\b", re.I)
+_PLAY_ASK = re.compile(r"^\W*(?:how|what|why|where|which|when|who|is|are|does|do|can\s+i|should\s+i)\b", re.I)
+
+
+def play_request(text: str) -> tuple[str, str] | None:
+    """(what to play, site: youtube | spotify) for a request to find and play something; None for anything else."""
+    t = (text or "").strip()
+    if not t or _PLAY_ASK.match(t) or media_previous(t) or _DEICTIC.search(t):
+        return None
+    if names_file(t) or _PLAY_LOCAL.search(t):
+        return None  # a file on this computer ("the latest song in my music folder"): Files opens it
+    t = re.sub(r"(?:\s+(?:please|for\s+me|now))+\W*$", "", t.rstrip(" ?.!"), flags=re.I)
+    m = re.match(_PLAY_LEAD + r"(?P<rest>.+)$", t, re.I)
+    if m:
+        rest, site = m.group("rest").strip(), "youtube"
+        on = _PLAY_ON.search(rest)
+        if on:
+            site, rest = PLAY_SITES[re.sub(r"\s+", " ", on.group(1).lower())], rest[:on.start()].strip()
+        elif re.search(r"\s+(?:on|in|from)\s+\S+$", rest, re.I) and not re.search(r"\s+in\s+(?:hd|4k|full)$", rest, re.I):
+            return None  # another site or app ("play X on netflix"): routes as before
+    else:
+        m = _PLAY_HINGLISH.match(t)
+        if not m:
+            return None
+        rest, site = m.group("q").strip(), "youtube"
+        on = _PLAY_SITE_HI.search(rest)
+        if on:
+            site, rest = PLAY_SITES[re.sub(r"\s+", " ", on.group(1).lower())], rest[:on.start()].strip()
+        sp = re.search(r"\b(youtube|spotify)\s+(?:pe|par)\b", t, re.I)
+        if sp:  # "... spotify pe bajao": the site said before the verb
+            site = PLAY_SITES[sp.group(1).lower()]
+        lead = re.match(r"^(youtube|you\s+tube|yt|spotify)\s+(?:pe|par)\s+", rest, re.I)
+        if lead:  # "youtube pe arijit ke gaane chalao": the site first
+            site, rest = PLAY_SITES[re.sub(r"\s+", " ", lead.group(1).lower())], rest[lead.end():].strip()
+    rest = re.sub(r"^(?:the\s+|a\s+|an\s+|me\s+)", "", rest, flags=re.I).strip(" '\"")
+    if not rest or _PLAY_NOT.match(rest) or len(rest) > 120:
+        return None
+    return rest, site
+
+
+# PR D2 (feature/connected-first): an email or a Drive file named by its sender, subject or name. Used only when that
+# account is connected (router.route checks); otherwise these words route as before.
+_OPEN_LEAD = (r"^\W*(?:(?:hey|ok(?:ay)?|please|oculiz)\W+)*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
+              r"(?:open|show(?:\s+me)?|pull\s+up|find\s+and\s+open)\s+(?:the\s+|my\s+|that\s+|an?\s+)?(?:latest\s+|last\s+|recent\s+)?")
+_MAIL_FROM = re.compile(_OPEN_LEAD + r"(?:e-?mail|mail|message)\s+from\s+(?P<q>.+?)(?:\s+(?:in|on)\s+gmail)?$", re.I)
+_MAIL_ABOUT = re.compile(_OPEN_LEAD + r"(?:e-?mail|mail|message)\s+(?:about|on|regarding|titled|called|with\s+(?:the\s+)?subject)"
+                         r"\s+(?P<q>.+?)(?:\s+(?:in|on)\s+gmail)?$", re.I)
+_DRIVE = re.compile(_OPEN_LEAD + r"(?P<q>.+?)\s+(?:file|doc|document|sheet|spreadsheet|presentation|slides|deck|pdf)?\s*"
+                    r"(?:on|in|from)\s+(?:my\s+|the\s+)?(?:google\s+)?drive$", re.I)
+
+
+def connected_open(text: str) -> tuple[str, str] | None:
+    """("gmail", "from:Sam") / ("gmail", "subject:invoice") / ("googledrive", "name contains 'budget'"), or None."""
+    t = re.sub(r"(?:\s+(?:please|for\s+me|now))+\W*$", "", (text or "").strip().rstrip(" ?.!"), flags=re.I)
+    m = _MAIL_FROM.match(t)
+    if m:
+        who = m.group("q").strip(" '\"")
+        return ("gmail", f"from:{who}") if who and len(who) <= 80 else None
+    m = _MAIL_ABOUT.match(t)
+    if m:
+        about = re.sub(r"^(?:the|a|an|my)\s+", "", m.group("q").strip(" '\""), flags=re.I).replace('"', "")
+        return ("gmail", f'subject:"{about}"') if about and len(about) <= 80 else None
+    m = _DRIVE.match(t)
+    if m:
+        name = re.sub(r"\s+(?:file|doc|document|sheet|spreadsheet|presentation|slides|deck|pdf)$", "",
+                      m.group("q").strip(" '\""), flags=re.I).replace("'", "")
+        return ("googledrive", f"name contains '{name}'") if name and len(name) <= 80 else None
+    return None
+
+
 def kind(text: str, files_recent: bool = False) -> str:
     t = (text or "").strip()
     if not t or _GUIDE.search(t):

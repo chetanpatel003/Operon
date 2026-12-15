@@ -1,0 +1,11 @@
+{
+  "why": "PR F: Chetan's real Chrome, 15 Dec 2026 (read-only check by the driver; rects only). CGWindowList order, front first: three helper strips (AXUnknown, no children) then the real window (AXStandardWindow, the AXFocusedWindow).",
+  "pid": 4242,
+  "windows": [
+    {"rect": [0, -73, 1470, 41]},
+    {"rect": [0, -79, 1470, 47]},
+    {"rect": [0, 0, 1470, 36]},
+    {"rect": [0, 36, 1470, 920], "title": "Spider-Man trailer - YouTube"}
+  ],
+  "focused_window": [0, 36, 1470, 920]
+}

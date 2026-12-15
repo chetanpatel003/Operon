@@ -1047,6 +1047,21 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
             STATE.pending_look = route.text
         await _say_once(turn, "ask", route.ask, 30)
         return
+    if route.profile == "connected":
+        # PR D2: "open the email from Sam", "open my budget file on drive": the connected account's search, by code.
+        # Not connected any more (the router read the last known state): Files, as before.
+        from . import connected as connected_mod
+
+        if not await connected_mod.open_run(turn, HOST):
+            await agent_loop.run_loop(profiles.FILES, turn, HOST)
+            _keep_files_turn(turn)
+        return
+    if route.profile == "play":
+        # PR D1: "play X on youtube / spotify": code finds it (the site's own API, else a paid search) and opens it
+        from . import play as play_mod
+
+        await play_mod.run(turn, HOST)
+        return
     if route.profile == "autopilot":
         # UIX-Z Z2: reachable only while the click-only setting is on (the router's rule needs req.autopilot).
         from .autopilot import turn as autopilot_turn
@@ -1101,7 +1116,10 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
         turn.files_folder = os.path.dirname(turn.files_selection[0])
     if turn.files_open_doc and not turn.files_folder:
         turn.files_folder = os.path.dirname(turn.files_open_doc)
-    if not turn.files_rules and not turn.files_selection and not turn.files_open_doc:
+    labelled = turn.intent is not None and turn.intent.outcome == "label"
+    if not turn.files_rules and not turn.files_selection and not turn.files_open_doc and not labelled:
+        # PR E1: only when the intent call didn't route the turn (it failed, or rules mode): then the Files model
+        # decides the commands, not word patterns
         # Phase 8 (f): the rules fast path: a clear request is answered by code, with no model call
         # ("open youtube" (F27), "open f1 wikipedia page", "open my Downloads folder", "open reports").
         from .terminal import rules as files_rules
@@ -1258,6 +1276,8 @@ async def _trace_front(turn: "agent_loop.Turn") -> None:
 # -- Part C: the intent call --------------------------------------------------------------------------------------------
 # Rules that stay code in intent mode: walkthrough answers and plans (F26, F107), pending answers.
 _CODE_RULES = ("words:start_plan", "ask:new_task", "ask:new_task:no")
+# PR E1 (Chetan, 15 Dec 2026: "let the LLM decide the intent"): words:play_media and words:open_connected are back-up
+# rules now. The intent call decides play / open / site; they route a turn only when it fails.
 
 
 def _intent_eligible(turn, req, route, sg, pending, pending_task, pending_guide) -> bool:
@@ -1374,6 +1394,22 @@ async def _intent_route(turn, req, rules_route):
         await agent_loop._say(turn, HOST, f"I stopped {turn.interrupted[1]}.", 10)
     text = rules_route.text or req.text
     lane = res.lane
+    if res.site:
+        turn.intent_site = res.site  # PR E1: where the task happens (Autopilot starts there; checked as a bare host)
+    if res.play and lane in intent_call.ACTING:
+        # PR E1: the model read a play request (what, on which service); code finds it and plays it (play.py)
+        turn.play_req = (res.play["what"], res.play["on"])
+        turn.tr.set_path("intent:play")
+        return router.Route(profile="play", capture=False, rule="intent:play", capture_rule="none:play", text=text)
+    if res.open and lane in intent_call.ACTING:
+        from . import connected as connected_mod
+
+        if connected_mod.ready_cached(res.open["service"]):
+            # PR E1: one email or Drive file, from the connected account (connected.py); not connected: the lane below
+            turn.open_req = res.open
+            turn.tr.set_path("intent:open")
+            return router.Route(profile="connected", capture=False, rule="intent:open", capture_rule="none:connected",
+                                text=text)
     turn.tr.set_path(f"intent:{lane}")
     if lane == "answer":
         if res.look_again and turn.intent_shot is None:
@@ -1411,6 +1447,19 @@ def _apply_followup(turn, res, resolve_mod) -> None:
     continue). Deciding never acts: binding happens after, the guard and the Autopilot check still run."""
     store, active = STATE.tasks, STATE.tasks.active
     ms = turn.resolved.ms if turn.resolved is not None else 0
+    ended = getattr(turn, "just_ended", None)
+    if ended is not None and active is None:
+        # F269: continue (or back naming it) resumes the task that just ended, with its own scope; new leaves it
+        if res.task == "continue" or (res.task == "back" and res.back_to == ended.id):
+            if store.revive(ended) is not None:
+                d = resolve_mod.Decision("back", "intent:resume_ended", ended.id, ms=ms)
+                turn.resolved = d
+                turn.tr.rec["resolver"] = {**d.trace(), "stage": "intent"}
+                return
+        d = resolve_mod.Decision("new", "intent:new", ms=ms)
+        turn.resolved = d
+        turn.tr.rec["resolver"] = {**d.trace(), "stage": "intent"}
+        return
     d = resolve_mod.Decision("continue", "intent:continue", active.id if active is not None else "", ms=ms)
     if res.task == "new":
         d = resolve_mod.Decision("new", "intent:new", ms=ms)
@@ -1574,7 +1623,14 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
             # if the intent call fails (timeout, junk, busy, no model). No label call.
             d = resolve.decide(text, STATE.tasks, click=click, guide=STATE.guide is not None)
             turn.resolver_unsure = d.action == "unclear"  # a screenshot trigger (resolver_unsure = capture)
-            if d.rule not in resolve.OBVIOUS and STATE.tasks.active is not None:
+            just = STATE.tasks.just_ended() if d.rule == "no_active" else None
+            if just is not None:
+                # F269: no active task, but one just ended (failed, cancelled, handed over): the intent call decides
+                # whether these words go on with it (continue / back naming it) or start a new one
+                turn.backup_decision = d
+                turn.followup_open = True
+                turn.just_ended = just[0]
+            elif d.rule not in resolve.OBVIOUS and STATE.tasks.active is not None:
                 turn.backup_decision = d if d.action != "unclear" else resolve.Decision(
                     "continue", "unclear:continue", STATE.tasks.active.id, ms=d.ms)
                 turn.followup_open = True

@@ -260,6 +260,14 @@ class WinPlatform:
         """The clipboard's text, for undo (phase 4); None when unreadable."""
         return self.src.get_clipboard()
 
+    def browser_page(self, window: dict, enable: bool = False) -> dict | None:
+        """PR B: not read on Windows yet (the UIA document's Value pattern is a follow-up for Shahbaz to check):
+        None, so "yours" mode falls back to Oculiz's own window and says so."""
+        return None
+
+    def app_accessibility(self, pid: int) -> str:
+        return "not_electron"  # PR F: nothing to switch on Windows
+
     def front_app(self) -> dict | None:
         """Part B: the front app (platform/front.py): app, title, focused role (UIA); no field values."""
         from . import front

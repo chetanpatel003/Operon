@@ -767,6 +767,12 @@ def undo(journal: list[dict], task_id: str) -> dict:
                     os.unlink(bk)
                 else:
                     os.unlink(p)  # it was a new file
+            elif op == "reopen_tab":  # PR G: a tab or window Oculiz closed: the browser reopens it (cmd+shift+t)
+                from . import browser_tabs
+
+                if not browser_tabs.reopen(str(j.get("bundle") or ""), int(j.get("pid") or 0)):
+                    skipped += 1
+                    continue
             elif op == "live":  # a change made in Excel or Word: taken back there
                 from . import office
 

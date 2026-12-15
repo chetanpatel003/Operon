@@ -173,10 +173,33 @@ def window_at(px: float, py: float) -> dict:
     return {"title": "", "process": "", "rect": None, "hwnd": 0}
 
 
-def front_window(wins: list[dict], fallback: tuple[int, str] = (0, "")) -> dict:
+def is_helper(w: dict) -> bool:
+    """PR F (fix/chrome-read): a window an app keeps for itself, not one the user works in. Chrome keeps three: strips
+    36-47 px tall, two of them above the top of the screen (subrole AXUnknown, no children). Off layer 0, under 100 px
+    tall or 200 px wide, or wholly above the screen."""
+    x, y, ww, hh = w["rect"]
+    return w["layer"] != 0 or hh < 100 or ww < 200 or y + hh <= 0
+
+
+def _same_rect(a, b, slack: int = 4) -> bool:
+    return bool(a and b) and all(abs(int(p) - int(q)) <= slack for p, q in zip(a, b))
+
+
+def front_window(wins: list[dict], fallback: tuple[int, str] = (0, ""), focused: tuple | None = None) -> dict:
     """The user's active window: the frontmost normal window in z-order
     (F10), never Oculiz's own (already left out, F21). `fallback` (pid, name)
-    is used only when no app window is on screen at all."""
+    is used only when no app window is on screen at all.
+
+    PR F: `focused` (pid, rect) is the front app's AXFocusedWindow when it could be read; the CG window with that pid
+    and those bounds wins. Otherwise the frontmost window that isn't a helper (is_helper); only then any layer-0
+    window, as before."""
+    if focused and focused[0] and focused[1]:
+        for w in wins:
+            if w["layer"] == 0 and w["pid"] == focused[0] and _same_rect(w["rect"], focused[1]):
+                return _public(w)
+    for w in wins:
+        if not is_helper(w):
+            return _public(w)
     for w in wins:
         if w["layer"] == 0:
             return _public(w)

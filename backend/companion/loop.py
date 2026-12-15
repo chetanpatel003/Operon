@@ -87,6 +87,7 @@ class Turn:
     followup_open: bool = False    # follow-ups PR 2: the intent call decides this turn's task (continue/new/back)
     backup_decision: Any = None    # the word rules' decision, used only if the intent call fails
     interrupted: Any = None        # (task id, title) of an Autopilot run this turn interrupted
+    just_ended: Any = None         # F269: the task that just ended, offered to the intent call
     asked_lane: str = ""           # guard (b): the acting lane this turn's own words asked for (added to its task)
     handover_from: Any = None      # follow-ups PR 2: the task a new task set aside (for its handover line)  # Part D: this turn runs intent mode's Answer lane (profiles.ANSWER)  # Part C: the resolver couldn't tell; the intent call's new_task hint decides  # lines said by code this turn (_say), numbered apart from the model's
     files_note: str = ""  # Part A (F262): a code-written note for the Files model (Autopilot is off), never user text
@@ -820,8 +821,10 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
             # the server choose ("oculiz-ai"): its free OpenRouter vision
             # models come first. Pinning Cloudflare's Llama 4 Scout made
             # every screen question wait 10 s and then time out.
-            gem = ai_models.first_available(*(("gemini-flash", "gemini-flash-lite") if guiding
-                                              else ("gemini-flash-lite", "gemini-flash")))
+            from .. import model_config  # PR E2: which picker keys a screen turn asks the worker for
+
+            gem = ai_models.first_available(*model_config.get("screen_guide_picks" if guiding
+                                                               else "screen_question_picks"))
             model = ((gem if ai_models.available(gem) else "oculiz-ai")
                      if shot is not None else ai_models.auto_pick(user_text)[0])
         elif shot is not None and not ai_models.MODELS[model]["vision"]:

@@ -21,7 +21,14 @@ from urllib.parse import urlparse
 
 from ...platform import fingerprint as fp_mod
 from .. import errors
-from ..types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, KEYS, Lane, Observation
+from ..types import CHAR_KEYS, ActResult, Command, CommandKind, Control, DRIVER_KINDS, KEYS, Lane, Observation
+
+# Fix 5: what holds focus, for a letter, digit or Space key: "secure", "text" (an input, a textarea, a select, an editable
+# element) or "other" (the page, a button, a player)
+FOCUS_KIND_JS = """() => { const e = document.activeElement; if (!e || e === document.body) return "other";
+  if (e.isContentEditable) return "text"; const t = (e.tagName || "").toUpperCase();
+  if (t === "INPUT") return (e.type || "").toLowerCase() === "password" ? "secure" : "text";
+  return (t === "TEXTAREA" || t === "SELECT") ? "text" : "other"; }"""
 from . import snapshot as snap
 from .window import Window
 
@@ -196,6 +203,13 @@ class WebDriver:
         if k == CommandKind.KEY:
             if c.key not in KEYS:
                 return res(False, reason=errors.BAD_ARGUMENT)
+            if c.key in CHAR_KEYS or c.key == "Space":
+                # fix 5: a letter, digit or Space never goes into a text field (it would type there), never a secure one
+                focus = await self.w.active.evaluate(FOCUS_KIND_JS)
+                if focus == "secure":
+                    return res(False, reason=errors.SECURE_FIELD)
+                if focus == "text":
+                    return res(False, reason=errors.NOT_SUPPORTED)
             with self.w.driving():
                 await self.w.active.keyboard.press(KEY_NAMES.get(c.key, c.key))
         elif k == CommandKind.SCROLL:

@@ -94,9 +94,19 @@ def targets(kind: str, args: dict, app: str = "") -> list[tuple[str, str]]:
         rcpts = scope_mod.mail_recipients(url)
         if url.lower().startswith("mailto:"):
             return [("send", r) for r in rcpts] or [("send", "")]
+        if not url.lower().startswith(("http://", "https://")):
+            from . import sites
+
+            addr = sites.app_address(url)  # PR D1: an app address is judged as its web page (spotify: -> open.spotify.com)
+            if addr and addr[1]:
+                return [("open", addr[1])]
         return [("open", url)]
     if kind == "copy":
         return [("copy", "")]
+    if kind == "media_play":  # PR D1: play in the app the words named ("play", "spotify")
+        return [("play", str(args.get("app") or "").lower())]
+    if kind == "app_play":  # PR D2: play on the connected Spotify account, as the words asked
+        return [("play", str(args.get("service") or "").lower())]
     if kind == "click":
         return [("click", app)]
     if kind == "set_value":

@@ -271,16 +271,13 @@ def _pick_router_backend(connected: list[str]) -> tuple[ToolName | None, str]:
     as Oculiz's built-in router brain if no cloud key at all is configured —
     this is what makes automatic routing work with zero API keys and zero
     cost, not just zero-key *execution* (which Ollama already covered)."""
-    if config.get_key("anthropic"):
-        return "claude", "claude-haiku-4-5-20251001"
-    if config.get_key("openai"):
-        return "gpt4o", "gpt-4o-mini"
-    if config.get_key("google"):
-        return "gemini", "gemini-flash-latest"
-    if config.get_key("mistral"):
-        return "mistral", "mistral-small-latest"
-    if config.get_key("deepseek"):
-        return "deepseek", "deepseek-chat"
+    from . import model_config  # PR E2: the models live in one config
+
+    picks = model_config.get("router_defaults")
+    for key, tool in (("anthropic", "claude"), ("openai", "gpt4o"), ("google", "gemini"), ("mistral", "mistral"),
+                      ("deepseek", "deepseek")):
+        if config.get_key(key) and picks.get(tool):
+            return tool, picks[tool]
     if config.get_key("openrouter"):
         # Its free models classify for nothing, which beats spending a
         # local model's CPU (and accuracy) on the routing decision.

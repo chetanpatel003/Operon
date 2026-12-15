@@ -26,7 +26,7 @@ OPEN_YT = "```bash\nopen 'https://www.youtube.com/results?search_query=spider+ma
 
 
 @pytest.fixture
-def env(monkeypatch, tmp_path):
+def env(monkeypatch, tmp_path, play_stub):
     from backend.companion.autopilot import turn as ap_turn
 
     ran = []
@@ -68,16 +68,22 @@ def _media_told():
 def test_play_on_youtube_then_play_the_latest_continues_and_never_skips_music(env, ap):
     settings.save_raw({"autopilot_enabled": ap})
     before = len(_media_told())
-    env.run("play spider man trailer on youtube", reply(task="new", lane="files", goal="play the spider man trailer"),
-            OPEN_YT)
+    r1 = env.run("play spider man trailer on youtube", reply(task="new", lane="files", goal="play the spider man trailer",
+                                                          play={"what": "spider man trailer", "on": "youtube"}), OPEN_YT)
+    # PR E1: the intent call reads the play request (what, where); the play code runs it. The lookup missed
+    # (play_stub), so the results page opened and is the task's page
+    assert r1.trace["router"]["rule"] == "intent:play"
     first = session.STATE.tasks.active
+    assert first is not None
     r = env.run("play the latest", reply(task="continue", lane="autopilot",
                                          goal="play the latest spider man trailer on youtube"), "```bash\ndone\n```")
     assert session.STATE.tasks.active is first and r.trace["resolver"]["rule"] == "intent:continue"
     ctx = env.seen["ctx"][-1]
     assert "Page open: https://www.youtube.com/results?search_query=spider" in ctx and "play spider man trailer" in ctx
     if ap:
-        assert r.trace["router"]["rule"] == "intent:autopilot" and env.ran == ["play the latest"]
+        # PR D1: with Autopilot on, a miss hands turn 1 to Autopilot on the results page too
+        assert r.trace["router"]["rule"] == "intent:autopilot" and env.ran == ["play spider man trailer on youtube",
+                                                                                 "play the latest"]
     else:
         said = " ".join(e["text"] for e in r.of("line"))
         assert r.trace["router"]["rule"] == "intent:autopilot_off" and said.startswith("Autopilot is off.")

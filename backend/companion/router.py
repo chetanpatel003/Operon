@@ -130,6 +130,18 @@ def route(req: Request) -> Route:
             return Route(profile="none", capture=False, rule="ask:new_task", capture_rule=why, text=req.text,
                          ask=rules.new_task_question(req.guide_goal, req.text))
     text = req.text
+    if rules._free(req) and rules.files_words.play_request(text):
+        # PR D1: "play X on youtube / spotify" (or "play X": YouTube): code finds the thing and plays it (play.py)
+        return Route(profile="play", capture=False, rule="words:play_media", capture_rule="none:play", text=text)
+    if rules._free(req):
+        hit = rules.files_words.connected_open(text)
+        if hit is not None:
+            from . import connected
+
+            if connected.ready_cached(hit[0]):
+                # PR D2: the user's connected Gmail or Drive first (connected.open_run); not connected: as before
+                return Route(profile="connected", capture=False, rule="words:open_connected",
+                             capture_rule="none:connected", text=text)
     files = next((n for n, t in rules.FILES if t(req)), None)
     # R10: Files' open_site rule caught "find flights ... on http://host/page" (a task with a URL) before Autopilot,
     # on and off (F264); a task on a page given by its address (rules.page_task) now goes past it. "open youtube", "open

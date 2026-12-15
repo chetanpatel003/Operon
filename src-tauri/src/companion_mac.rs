@@ -84,6 +84,7 @@ extern "C" {
     fn CGEventCreateMouseEvent(source: *const c_void, t: u32, p: CGPoint, button: u32) -> CGEventRef;
     fn CGEventCreateKeyboardEvent(source: *const c_void, key: u16, down: bool) -> CGEventRef;
     fn CGEventPost(tap: u32, event: CGEventRef);
+    fn CGEventCreateScrollWheelEvent(source: *const c_void, units: u32, wheel_count: u32, wheel1: i32, ...) -> CGEventRef;
     fn CGGetActiveDisplayList(max: u32, ids: *mut u32, count: *mut u32) -> i32;
     fn CGDisplayBounds(id: u32) -> CGRect;
     fn CGMainDisplayID() -> u32;
@@ -637,6 +638,132 @@ pub fn press_key(key: &str) -> bool {
         post_tagged(CGEventCreateKeyboardEvent(std::ptr::null(), code, false));
     }
     true
+}
+
+#[link(name = "Carbon", kind = "framework")]
+extern "C" {
+    fn IsSecureEventInputEnabled() -> bool;
+}
+
+/// PR B: a secure text field (a password box) has keyboard input locked to it: the browser driver sends nothing.
+pub fn secure_input_active() -> bool {
+    unsafe { IsSecureEventInputEnabled() }
+}
+
+fn tap_key(code: u16, flags: u64) {
+    unsafe {
+        let down = CGEventCreateKeyboardEvent(std::ptr::null(), code, true);
+        if !down.is_null() && flags != 0 {
+            CGEventSetFlags(down, flags);
+        }
+        post_tagged(down);
+        std::thread::sleep(Duration::from_millis(20));
+        let up = CGEventCreateKeyboardEvent(std::ptr::null(), code, false);
+        if !up.is_null() && flags != 0 {
+            CGEventSetFlags(up, flags);
+        }
+        post_tagged(up);
+    }
+}
+
+/// PR B (uix/own-browser): the browser driver's key, scroll (pages) and back (cmd+[), tagged OCULIZ_INJECTED.
+/// main.rs has already checked the browser is in front and no secure field is active.
+/// A key's macOS virtual key code (ANSI layout): the shell's single keys and a combination's last part.
+fn mac_key_code(k: &str) -> Option<u16> {
+    Some(match k {
+                "enter" => 36,
+                "tab" => 48,
+                "space" => 49,
+                "escape" => 53,
+                "backspace" => 51,
+                "left" => 123,
+                "right" => 124,
+                "down" => 125,
+                "up" => 126,
+                "pageup" => 116,
+                "pagedown" => 121,
+                "home" => 115,
+                "end" => 119,
+                // fix 5: letters and digits (ANSI virtual key codes)
+                "0" => 29,
+                "1" => 18,
+                "2" => 19,
+                "3" => 20,
+                "4" => 21,
+                "5" => 23,
+                "6" => 22,
+                "7" => 26,
+                "8" => 28,
+                "9" => 25,
+                "a" => 0,
+                "b" => 11,
+                "c" => 8,
+                "d" => 2,
+                "e" => 14,
+                "f" => 3,
+                "g" => 5,
+                "h" => 4,
+                "i" => 34,
+                "j" => 38,
+                "k" => 40,
+                "l" => 37,
+                "m" => 46,
+                "n" => 45,
+                "o" => 31,
+                "p" => 35,
+                "q" => 12,
+                "r" => 15,
+                "s" => 1,
+                "t" => 17,
+                "u" => 32,
+                "v" => 9,
+                "w" => 13,
+                "x" => 7,
+                "y" => 16,
+                "z" => 6,
+                "[" => 33,
+                "]" => 30,
+                "delete" => 51,
+                _ => return None,
+    })
+}
+
+pub fn browser_input(input: &crate::shell_socket::BrowserInput) -> bool {
+    use crate::shell_socket::BrowserInput;
+    match input {
+        BrowserInput::Key(k) => {
+            // PR G: "cmd+shift+t" -> its modifiers as flags, then the last part's key code
+            let mut flags: u64 = 0;
+            let parts: Vec<&str> = k.split('+').collect();
+            let (mods, base) = parts.split_at(parts.len().saturating_sub(1));
+            for m in mods {
+                flags |= match *m {
+                    "cmd" => FLAG_COMMAND,
+                    "ctrl" => FLAG_CONTROL,
+                    "shift" => FLAG_SHIFT,
+                    "alt" => FLAG_OPTION,
+                    _ => return false,
+                };
+            }
+            let code = match mac_key_code(base.first().copied().unwrap_or("")) {
+                Some(c) => c,
+                None => return false,
+            };
+            tap_key(code, flags);
+            true
+        }
+        BrowserInput::Scroll(pages) => {
+            unsafe {
+                // pixel units; a positive wheel value scrolls up, so a page down is negative
+                post_tagged(CGEventCreateScrollWheelEvent(std::ptr::null(), 0, 1, -(*pages) * 400));
+            }
+            true
+        }
+        BrowserInput::Back => {
+            tap_key(33, FLAG_COMMAND); // cmd+[
+            true
+        }
+    }
 }
 
 fn press_cmd_v() {

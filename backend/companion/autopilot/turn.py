@@ -42,6 +42,12 @@ DRIVER_FACTORY: Optional[DriverFactory] = None  # None: the default (_web_driver
 DECIDER_FACTORY: Optional[Callable[[], object]] = None  # None: BrainDecider
 CARRY_ON_MAX_S = 300.0  # a pause longer than the task's own limit ends it
 NO_BROWSER_LINE = "Autopilot's browser isn't set up on this computer yet, so I can't do that here."
+# PR B (uix/own-browser): "yours" mode, and why it may fall back to Oculiz's own window
+OWN_BROWSER_FALLBACK_LINE = ("I can only drive Safari, Chrome, Edge, Arc or Brave in your own browser, so I'll use "
+                             "Oculiz's window.")
+OWN_BROWSER_WAIT_S = 5.0
+PLAY_PICK_LINE = "Here are the results on {name}: pick the one you want."
+OWN_BROWSER_FACTORY: Optional[DriverFactory] = None  # tests: a fake BrowserDriver; None: _own_browser_driver
 CHOICE_IDS = tuple(f"choice_{i}" for i in range(5))  # the overlay's choice card shows five at most
 # The task's end state -> the turn trace's outcome (its usual words; the task's own state and reason are in the
 # Activity entry and the trace's autopilot steps).
@@ -75,6 +81,95 @@ async def _web_driver(turn):
     if install.browser_status().ready:
         return await WebDriver.open()
     raise NotReady("browser")
+
+
+async def _own_browser_driver(turn, host=None, *, sleep=asyncio.sleep, wait_s: float = OWN_BROWSER_WAIT_S):
+    """PR B: the user's own browser. The tab the task already opened (its working state's page, with a supported browser
+    in front), else code opens the task's page, or the site the words name, in the default browser through act() and
+    the gate, and waits for that browser's window. None (Oculiz's own window then) for an unsupported browser, a
+    page Accessibility can't read (Windows until its UIA read is done), or nothing to open."""
+    from .. import convlog, platform
+    from . import scope as ap_scope
+    from .browser import driver as bdriver
+    from .loop import seed_gate_scope, start_url
+
+    P = platform.get()
+    miss = ["timeout"]
+
+    def bare(host: str) -> str:
+        return (host or "").lower().removeprefix("www.")
+
+    async def look(want: str):
+        """(window, bundle) when the front window is a supported browser showing `want`'s host, else (None, "") with
+        miss[0] set to why: front_not_supported, page_unreadable, other_host, timeout (nothing in front)."""
+        try:
+            front = P.windows().front or {}
+        except Exception:
+            front = {}
+        if not front:
+            miss[0] = "timeout"
+            return None, ""
+        bundle = str(front.get("bundle_id") or front.get("process") or "")
+        if not bdriver.supported(bundle):
+            miss[0] = "front_not_supported"
+            return None, ""
+        # PR F: Chrome's page is readable as it is (checked on Chetan's Chrome); no switch is ever set on a browser
+        pg = await asyncio.to_thread(P.browser_page, front)
+        url = str((pg or {}).get("url") or "")
+        if not pg or not url.lower().startswith(("http://", "https://")):
+            miss[0] = "page_unreadable"
+            return None, ""
+        if not want or bare(bdriver.host_of(url)) != bare(want):
+            miss[0] = "other_host"
+            return None, ""
+        return front, bundle
+
+    def bind(win, bundle):
+        miss[0] = ""
+        return bdriver.BrowserDriver(turn, win, bundle=bundle)
+
+    try:
+        page = convlog.working_state(getattr(turn, "task", None)).get("page", "") if getattr(turn, "task", None) else ""
+        # PR E1: a page this very turn opened (play's results page) is in the turn's own done records, not yet in the log
+        for d in reversed(getattr(turn, "done", None) or []):
+            if getattr(d, "verb", "") == "open_url" and getattr(d, "result", "") == "ok" \
+                    and str(getattr(d, "target", "")).startswith("http"):
+                page = str(d.target)
+                break
+        if page:
+            win, bundle = await look(bdriver.host_of(page))
+            if win is not None:
+                return bind(win, bundle)  # the tab the task already opened is in front
+        # otherwise code opens the task's page (or the site the words name) and waits for THAT host in front
+        goal = str(getattr(turn, "user_text", "") or "")
+        site = getattr(turn, "intent_site", "")
+        url = page or (f"https://{site}" if site else start_url(goal))
+        if not url:
+            miss[0] = "no_page"
+            return None
+        want = bdriver.host_of(url)
+        # PR C: the words' sites go in the task's scope first, as the loop does when it starts (F237), so the open of
+        # the site the words name passes the gate's in_scope row; never "user asked" (F85): the other rows come first
+        seed_gate_scope(getattr(turn, "task", None), ap_scope.build(goal).all_domains)
+        res = await act_mod.act(turn, host, act_mod.Action("open_url", {"url": url}), profile="autopilot")
+        if not res.ok:
+            miss[0] = "not_opened"
+            return None
+        waited = 0.0
+        while True:
+            win, bundle = await look(want)
+            if win is not None:
+                return bind(win, bundle)
+            if waited >= wait_s:
+                return None  # Oculiz's window; miss[0] says why
+            await sleep(0.25)
+            waited += 0.25
+    finally:
+        if miss[0]:
+            try:
+                turn.tr.rec.setdefault("browser", {})["miss"] = miss[0]
+            except Exception:
+                pass
 
 
 # -- the Host: the overlay's own cards ------------------------------------------------------------------------------
@@ -174,13 +269,34 @@ def _activity(turn, res: TaskResult, started: float) -> None:
         log.exception("autopilot activity entry failed")
 
 
+def _browser_rec(turn, mode: str, driver) -> None:
+    rec_b = turn.tr.rec.setdefault("browser", {})  # PR C: keeps the factory's "miss" code
+    if driver is not None:
+        rec_b.pop("miss", None)
+    rec_b.update({"mode": "yours" if driver is not None else "own", "setting": mode,
+                  "bundle": getattr(driver, "bundle", "") if driver is not None else ""})
+
+
 async def run(turn, host) -> Optional[TaskResult]:
     """The routed task, start to end. Nothing is made while the setting is off."""
     if not settings.autopilot_enabled():
         return None
     started = time.monotonic()
+    mode = settings.autopilot_browser()  # PR B: own | yours (click-only)
+    driver = None
+    if mode == "yours" and (DRIVER_FACTORY is None or OWN_BROWSER_FACTORY is not None):
+        driver = await (OWN_BROWSER_FACTORY or _own_browser_driver)(turn, host)
+        if driver is None and not getattr(turn, "play_results", ""):
+            await OverlayHost(turn, host).say(OWN_BROWSER_FALLBACK_LINE)
+    _browser_rec(turn, mode, driver)
+    if driver is None and getattr(turn, "play_results", ""):
+        # PR E1: Oculiz's own window is never opened for a play turn (the results page is already in the user's
+        # browser): say so and stop
+        await OverlayHost(turn, host).say(PLAY_PICK_LINE.format(name=turn.play_results))
+        turn.tinfo["outcome"] = "answered"
+        return None
     try:
-        driver = await (DRIVER_FACTORY or _web_driver)(turn)
+        driver = driver or await (DRIVER_FACTORY or _web_driver)(turn)
     except NotReady:
         await OverlayHost(turn, host).say(NO_BROWSER_LINE)  # spoken, or one notice when it can't be
         res = TaskResult("failed", errors.NOT_SUPPORTED, NO_BROWSER_LINE, 0)
@@ -197,7 +313,7 @@ async def run(turn, host) -> Optional[TaskResult]:
         ap = Autopilot(goal=str(getattr(turn, "user_text", "") or ""), driver=driver,
                        decider=(DECIDER_FACTORY or BrainDecider)(), host=ui, trace=TurnTraceSink(turn.tr),
                        did=DidLog(turn), rec=getattr(turn, "task", None), enabled=settings.autopilot_enabled,
-                       profile=saved)
+                       profile=saved, start_site=getattr(turn, "intent_site", ""))
         res = await ap.run()
     finally:
         try:

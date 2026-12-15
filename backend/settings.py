@@ -114,6 +114,52 @@ def autopilot_off_mode() -> str:
     return v if v in AUTOPILOT_OFF_MODES else "files"
 
 
+# PR B (uix/own-browser): which browser Autopilot drives. "own" (Oculiz's own window, the default until Chetan's manual
+# checks pass) or "yours" (the user's default browser, through the screen). Not in _DEFAULTS: the generic save drops
+# it; only its Settings row (switches.set_browser) changes it. No words, model, page or file can.
+AUTOPILOT_BROWSER_KEY = "autopilot_browser"
+AUTOPILOT_BROWSERS = ("own", "yours")
+
+
+def autopilot_browser() -> str:
+    v = load().get(AUTOPILOT_BROWSER_KEY)
+    return v if v in AUTOPILOT_BROWSERS else "own"
+
+
+def set_autopilot_browser(value: str) -> str:
+    if value in AUTOPILOT_BROWSERS:
+        save_raw({AUTOPILOT_BROWSER_KEY: value})
+    return autopilot_browser()
+
+
+# PR D1: the "Connect <Service> to play without using credits" card. Local only, never in _DEFAULTS (the generic save
+# drops them): nudge_<service>_last (when it was last shown, epoch seconds) and nudge_<service>_never (Don't ask again).
+NUDGE_EVERY_S = 7 * 24 * 3600
+
+
+def _nudge_key(service: str, what: str) -> str:
+    return f"nudge_{''.join(ch for ch in str(service).lower() if ch.isalnum())}_{what}"
+
+
+def nudge_due(service: str, now: float) -> bool:
+    s = load()
+    if s.get(_nudge_key(service, "never")):
+        return False
+    try:
+        last = float(s.get(_nudge_key(service, "last")) or 0)
+    except (TypeError, ValueError):
+        last = 0.0
+    return now - last >= NUDGE_EVERY_S
+
+
+def nudge_answered(service: str, answer: str, now: float) -> None:
+    """The card was shown (any answer, a timeout too); "never" is Don't ask again: permanent for that service."""
+    data = {_nudge_key(service, "last"): float(now)}
+    if answer == "never":
+        data[_nudge_key(service, "never")] = True
+    save_raw(data)
+
+
 def set_autopilot_enabled(on: bool) -> bool:
     save_raw({AUTOPILOT_KEY: bool(on)})
     return autopilot_enabled()

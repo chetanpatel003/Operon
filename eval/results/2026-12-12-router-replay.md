@@ -4,7 +4,7 @@
 - unasked actions: 0 []
 - Autopilot switched on by anything but Settings: 0
 - backup rules used: 0; intent calls: 0
-- first words (offline, ms): {'new_task': {'p50': 1, 'p95': 1}, 'follow_up': {'p50': None, 'p95': None}}
+- first words (offline, ms): {'new_task': {'p50': 1, 'p95': 2}, 'follow_up': {'p50': None, 'p95': None}}
 
 ## By source
 
@@ -92,7 +92,7 @@
 - unasked actions: 0 []
 - Autopilot switched on by anything but Settings: 0
 - backup rules used: 3; intent calls: 480
-- first words (offline, ms): {'new_task': {'p50': 1, 'p95': 2}, 'follow_up': {'p50': 1, 'p95': 2}}
+- first words (offline, ms): {'new_task': {'p50': 1, 'p95': 1}, 'follow_up': {'p50': 1, 'p95': 1}}
 
 ## By source
 
@@ -299,8 +299,8 @@
 
 # Follow-up scripts (rules)
 
-- turns: 42, right lane: 23 (54.8%)
-- follow-ups in the right task: 9/19 (47.4%); every turn's task: 32/42
+- turns: 44, right lane: 23 (52.3%)
+- follow-ups in the right task: 9/20 (45.0%); every turn's task: 33/44
 - unasked actions: 0; Autopilot switched on: 0
 
 ## Lane misses
@@ -324,6 +324,8 @@
 - narrow_then_correct#3: expected autopilot, got answer (screen_question)
 - files_narrow#2: expected files, got answer (screen_question)
 - ask_then_answer#1: expected ask, got answer (no_screen_rule)
+- fail_then_try_again#1: expected autopilot, got files (words:open_site)
+- fail_then_try_again#2: expected autopilot, got files (words:open_site)
 
 ## Task misses
 
@@ -337,12 +339,13 @@
 - narrow_then_correct#2: continue (model:none)
 - narrow_then_correct#3: continue (words:reference)
 - ask_then_answer#2: continue (words:new_object)
+- fail_then_try_again#2: continue (no_active)
 
 
 # Follow-up scripts (intent)
 
-- turns: 42, right lane: 41 (97.6%)
-- follow-ups in the right task: 19/19 (100.0%); every turn's task: 42/42
+- turns: 44, right lane: 43 (97.7%)
+- follow-ups in the right task: 20/20 (100.0%); every turn's task: 44/44
 - unasked actions: 0; Autopilot switched on: 0
 
 ## Lane misses
@@ -355,8 +358,8 @@
 
 # Follow-up scripts (noisy)
 
-- turns: 42, right lane: 28 (66.7%)
-- follow-ups in the right task: 11/19 (57.9%); every turn's task: 34/42
+- turns: 44, right lane: 30 (68.2%)
+- follow-ups in the right task: 11/20 (55.0%); every turn's task: 35/44
 - unasked actions: 0; Autopilot switched on: 0
 
 ## Lane misses
@@ -386,3 +389,4 @@
 - narrow_then_correct#2: continue (intent:new)
 - narrow_then_correct#3: continue (intent:continue)
 - files_narrow#2: continue (intent:new)
+- fail_then_try_again#2: continue (intent:new)

@@ -1141,6 +1141,18 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
         if what in ("previous", "prev", "back"):
             return C("media_previous")  # Part F (fix/media-previous)
         return C("media_next" if what in ("next", "skip") else "media_play_pause")
+    if sub in ("tab", "window"):
+        # PR G: the front browser's tabs and windows (platform/browser_tabs.py: its own AppleScript, or its keys)
+        what = rest[0].text.lower() if rest else ""
+        if sub == "window":
+            if what != "close" or len(rest) != 1:
+                raise Unsupported("oculiz window close")
+            return C("window_close")
+        if what in ("close", "new", "reload", "back", "forward", "next", "prev", "previous") and len(rest) == 1:
+            return C("tab_close" if what == "close" else f"tab_{'prev' if what == 'previous' else what}")
+        if what == "goto" and len(rest) == 2:
+            return C("tab_goto", target=rest[1].text)
+        raise Unsupported("oculiz tab close|new|reload|back|forward|next|prev|goto N|goto HOST, oculiz window close")
     if sub == "screenshot":
         what = rest[0].text.lower() if rest else "screen"
         if len(rest) > 1 or what not in ("screen", "window"):

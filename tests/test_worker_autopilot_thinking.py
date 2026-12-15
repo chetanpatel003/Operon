@@ -25,7 +25,10 @@ const src = require("fs").readFileSync(process.argv[2], "utf8").replace("export 
   .replace(/^import .*from "\.\/mail\.js";/m, "const sendWelcome = async () => {}, sendPendingWelcomes = async () => {};");
 const W = new Function(src + "\nreturn { autopilotPinCheck, callThinking, runPlan };")();
 const sc = JSON.parse(process.argv[3]);
+// PR E2: the prices (AI_MODEL_MULT) live in wrangler.toml now, not in index.js
+const TOML = require("fs").readFileSync(process.argv[2].replace(/src[\\/]index\.js$/, "wrangler.toml"), "utf8");
 const env = { GEMINI_API_KEY: "g", OPENROUTER_API_KEY: "o",
+  AI_MODEL_MULT: (TOML.match(/^AI_MODEL_MULT\s*=\s*"([^"]*)"/m) || [])[1] || "",
   AI_MODELS_AUTOPILOT_PINNABLE: "gemini-flash-lite-latest,gemini-flash-latest", ...(sc.env || {}) };
 const request = { headers: new Headers(sc.headers || {}) };
 const calls = [];

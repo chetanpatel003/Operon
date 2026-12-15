@@ -18,25 +18,20 @@ import time
 from typing import AsyncIterator
 
 from .. import capability_registry as registry
+from .. import model_config
 from .. import settings as app_settings
 from ..clients import get_client
 from ..clients.base import ModelClientError
 
-# Fast, cheap vision models that are good at UI grounding, best first.
-OPENROUTER_PREFERENCE = (
-    "anthropic/claude-haiku-5.5",
-    "openai/gpt-6-luna",
-    "google/gemini-3.8-flash",
-    "anthropic/claude-sonnet-5.5",
-    "google/gemini-3.7-flash",
-)
+# Fast, cheap vision models that are good at UI grounding, best first (PR E2: backend/model_config.py).
+OPENROUTER_PREFERENCE = tuple(model_config.get("companion_openrouter"))
 # Tools in the order the companion prefers them when several are connected.
 # The built-in Oculiz AI comes before local Ollama: small local models are
 # slow on most PCs and too weak to read a screen well.
 TOOL_PREFERENCE = ("oculiz_pro", "openrouter", "claude", "gemini", "gpt4o", "grok", "oculiz_ai", "ollama")
 
 # Gemini models in the order the companion tries them.
-GEMINI_LADDER = ("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-pro-latest")
+GEMINI_LADDER = tuple(model_config.get("companion_gemini"))
 
 # Local vision models too small to follow the companion's instructions
 # (they answer with stray labels like "Google Chrome (app)"). Never used.

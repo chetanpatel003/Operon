@@ -506,6 +506,9 @@ def approved(scope: Scope, kind: str, label: str) -> bool:
     return bool(on) and any(r.action == APPROVED and r.on == on for r in scope.rules)
 
 
+HOST_ONLY = "host:"  # a scope rule's "on" that means exactly one host, not its whole registrable domain
+
+
 def covers(scope: Scope, action: str, target: str, app: str = "") -> bool:
     """Does `scope` allow `action` on `target`? `target` is a URL or host for
     open/pay, a recipient (name or address) for send, a path for move/delete,
@@ -515,6 +518,12 @@ def covers(scope: Scope, action: str, target: str, app: str = "") -> bool:
         if r.action != action:
             continue
         on = r.on
+        if action in ("open", "pay") and on.startswith(HOST_ONLY):
+            # PR D2 review: exactly this host (drive.google.com), never the rest of its domain (accounts.google.com)
+            t = (urlsplit(target if "://" in target else "//" + target).hostname or "").lower().rstrip(".")
+            if t and t.removeprefix("www.") == on[len(HOST_ONLY):].lower().removeprefix("www."):
+                return True
+            continue
         if action in ("open", "pay"):
             d = domain_of(target)
             if d and d == domain_of(on):

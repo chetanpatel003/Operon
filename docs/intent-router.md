@@ -80,7 +80,14 @@ a pill, a screen, a page, a file or the model's goal) asked for that same acting
 memory only; guard row `followup_same_lane`). A new task carries nothing; the scope, the gate, F85/F97 and the cards
 are unchanged; Autopilot off still gives the off line. With it, intent with perfect labels is 41/42 lanes (was 38); the
 one left is "actually just turn it on for me" after a how-to (that task's words asked for guide, not files).
-Live: `--estimate` adds 42 text-only calls (42 credits).
+Live: `--estimate` adds one text-only call per script turn (44 turns, 44 credits). PR A (F269) adds
+`fail_then_try_again`: the task fails on step 1, "try again" continues it (intent perfect 43/44 lanes, follow-ups
+20/20; rules 9/20).
+
+**A task that just ended (F269, PR A).** A task that ended failed, cancelled or handed over stays "just ended" for 5
+minutes (`tasks.Store.just_ended`, memory only). While one exists, code's `no_active` rule doesn't settle the turn: the
+intent call's DATA block shows `JUST ENDED: <id> <title>, ended <how>, last done <action>`; "continue", or "back"
+naming it, revives it with its own scope (`intent:resume_ended`); "new" leaves it.
 
 ## Settings (`intent_config.py`, settings.json only)
 router_mode (intent, rules), screen_at_task_start (false), screen_policy (proposed), intent_image (full; small is

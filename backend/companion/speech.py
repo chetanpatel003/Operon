@@ -24,12 +24,12 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .. import config
+from .. import config, model_config
 from .. import settings as app_settings
 from ..voice import natural
 
 OPENAI_TTS_URL = "https://api.openai.com/v1/audio/speech"
-OPENAI_TTS_MODEL = "gpt-4o-mini-tts"
+OPENAI_TTS_MODEL = model_config.get("tts_openai")  # PR E2: backend/model_config.py
 OPENAI_VOICES = ("marin", "cedar", "coral", "sage", "verse", "alloy", "ash", "ballad", "echo", "fable", "nova", "onyx", "shimmer")
 DEFAULT_OPENAI_VOICE = "marin"
 PCM_RATE = 24000

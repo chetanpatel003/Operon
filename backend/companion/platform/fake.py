@@ -134,6 +134,11 @@ class FakePlatform:
         copied = [i["text"] for i in self.inputs if i.get("kind") == "clipboard"]
         return copied[-1] if copied else self.clipboard_before
 
+    def browser_page(self, window: dict, enable: bool = False) -> dict | None:
+        """PR B: as recorded (the snapshot's "browser" dict: url, web_rect, focus_in_page, back, address), or None."""
+        b = self.snap.get("browser")
+        return dict(b) if isinstance(b, dict) else None
+
     def front_app(self) -> dict | None:
         """Part B: as recorded (the snapshot's front window and focused control); a test may set `front_override`."""
         if getattr(self, "front_override", None) is not None:
