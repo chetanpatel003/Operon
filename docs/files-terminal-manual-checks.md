@@ -20,6 +20,12 @@ release tag instead of the merge:
    ([files-terminal-bakeoff.md](files-terminal-bakeoff.md)).
 2. **The Windows check:** `scripts/windows_check.ps1` passes on the Windows
    tester's PC (below), and the manual checks are done.
+3. **The debug log is off by default (PR I).** `debug_trace.DEFAULT_ON` must be
+   `False` before the first v* tag: the debug log (`companion-debug.jsonl`) keeps
+   the user's words, full prompts and replies and screenshots, which is fine on
+   our own Macs before release, not for users. `tests/test_debug_trace.py` fails
+   once a v* tag exists while it is still on, and if a release path (the build
+   scripts, the spec, the shell, CI) names it.
 
 No tag until the user says "tag".
 

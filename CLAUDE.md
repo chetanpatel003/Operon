@@ -276,6 +276,19 @@ that wasn't confirmed: the turn stopped and asked). Cancelled turns still write 
   reach the trace, the task file, the undo journal or did.py's log (`tests/test_part_b_front_note.py`).
 - **Off the hot path.** A background thread does the writing; the turn never
   waits on it.
+- **Debug trace (PR I, Chetan 15 Dec 2026: "no privacy, keep everything", for the dashboard).** A SECOND file,
+  `<data dir>/logs/companion-debug.jsonl` (`backend/companion/debug_trace.py`), user-only (0600), never uploaded or
+  synced, kept 7 days (pruned at the first write of a run). The turn trace above and its redaction are unchanged. One
+  line per event, each with `ts`, `ms`, `request_id`, `task_id`: `turn` (words, input typed|voice|pill|card,
+  front_app, front_title), `model_call` (stage, model, answered_by, system, messages, reply, ms, first_token_ms,
+  tokens, cost, outcome; every client's `complete()` through `clients/base.py`; images as
+  `logs/debug-images/<request_id>-<n>.jpg`, 768 px, 0600), `step` (n, the full command, target role/name/value,
+  tier, gate, result, reason, phases), `said` (text; or card and answer), `end` (outcome, latency_ms). Still
+  scrubbed: the launch token, tickets, the account token, API keys and secret-shaped values, and a secure field's
+  value ("[secure field]"). Setting `debug_trace` (Settings → Debug log, click only; the generic save drops it):
+  `DEFAULT_ON = True` before release. **Release gate 3:** off before the first v* tag
+  (`tests/test_debug_trace.py` checks every tag that has the module, and that no release path names it). Nothing is
+  written under pytest unless a test turns it on.
 
 ### Escalation (phase 5)
 

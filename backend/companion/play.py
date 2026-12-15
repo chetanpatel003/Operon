@@ -67,7 +67,21 @@ def spotify_uri(url: str) -> str:
 
 async def lookup(site: str, q: str) -> dict:
     """The worker's /ai/play. Never raises: {"url": "", "reason": signed_out | credits | limit | busy | off | none} on a
-    miss."""
+    miss. PR I: the request and what came back are a `play` line in the debug trace."""
+    import time as _time
+
+    from . import debug_trace
+
+    t0 = _time.perf_counter()
+    out = await _lookup(site, q)
+    try:
+        debug_trace.lookup_call("play", {"site": site, "q": q}, out, round((_time.perf_counter() - t0) * 1000))
+    except Exception:
+        pass
+    return out
+
+
+async def _lookup(site: str, q: str) -> dict:
     import httpx
 
     from .. import oculiz_account

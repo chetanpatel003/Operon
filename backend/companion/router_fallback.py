@@ -77,18 +77,21 @@ async def _ask(text: str, walkthrough: str) -> str | None:
     client = get_client(tool)
     extra = {"max_tokens": MAX_TOKENS} if "max_tokens" in inspect.signature(client.complete).parameters else {}
     out = ""
+    from . import debug_trace
+
     agen = client.complete(model=model, messages=[{"role": "user", "content": prompt(text, walkthrough)}],
                            system=SYSTEM, **extra).__aiter__()
-    try:
-        async for chunk in agen:
-            out += chunk
-            if len(out) >= MAX_TOKENS * 4:  # a client without max_tokens: stop reading at about 64 tokens
-                break
-    finally:
+    with debug_trace.stage("fallback"):  # PR I: this call's label in the debug trace
         try:
-            await agen.aclose()
-        except Exception:
-            pass
+            async for chunk in agen:
+                out += chunk
+                if len(out) >= MAX_TOKENS * 4:  # a client without max_tokens: stop reading at about 64 tokens
+                    break
+        finally:
+            try:
+                await agen.aclose()
+            except Exception:
+                pass
     return parse(out)
 
 

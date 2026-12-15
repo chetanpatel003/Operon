@@ -12,6 +12,15 @@ from typing import AsyncIterator
 class ModelClient(ABC):
     provider_name: str = "unknown"
 
+    def __init_subclass__(cls, **kw):
+        """PR I: every client's complete() is recorded in the debug trace (companion/debug_trace.py) when it is on."""
+        super().__init_subclass__(**kw)
+        fn = cls.__dict__.get("complete")
+        if fn is not None and not getattr(fn, "_debug_wrapped", False):
+            from ..companion.debug_trace import wrap_complete
+
+            cls.complete = wrap_complete(fn)
+
     supports_vision: bool = False
 
     # Token counts the provider reported for the last complete() call:

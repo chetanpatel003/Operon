@@ -1107,6 +1107,32 @@ async function loadAutopilot() {
   }
 }
 
+// PR I: the debug log's row (on before release; off before the first release tag). Only this click changes it.
+async function loadDebugTrace() {
+  const box = document.getElementById("cmpDebugTrace");
+  if (!box) return;
+  let d;
+  try { d = await (await fetch("/api/companion/debug-trace/settings", { headers: await settingsHeaders() })).json(); }
+  catch (e) { return; }
+  box.textContent = "";
+  const row = document.createElement("label");
+  row.className = "muted cmp-pack";
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.checked = !!d.on;
+  cb.addEventListener("change", async () => {
+    cb.disabled = true;
+    await fetch("/api/companion/debug-trace/settings", {
+      method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ on: cb.checked }),
+    }).catch(() => {});
+    loadDebugTrace();
+  });
+  row.appendChild(cb);
+  row.appendChild(document.createTextNode(" " + String(d.title || "Debug log") + ": " + String(d.line || "")));
+  box.appendChild(row);
+}
+
 // Step i: What Oculiz did: one line per change, newest first, by day and task, Undo where it still can.
 async function loadDid() {
   const box = document.getElementById("cmpDid");
@@ -2523,6 +2549,7 @@ function renderSettings() {
   loadPacks();
   loadDid();
   loadAutopilot();
+  loadDebugTrace();
 
   // Connect AI: the searchable provider picker, model choice, key check and
   // connected list live in connect.js.

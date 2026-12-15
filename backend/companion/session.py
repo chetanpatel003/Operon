@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 
 from .. import paths
 from .. import apps
-from . import anchor, brain, intent, platform, profiles, router, router_fallback, script, snapshot, speech, task_file, tasks, trace
+from . import anchor, brain, debug_trace, intent, platform, profiles, router, router_fallback, script, snapshot, speech, task_file, tasks, trace
 from . import guide_advance
 from . import loop as agent_loop
 from .terminal import words as files_words
@@ -753,6 +753,28 @@ class TurnInput:
     suggested: bool = False        # a follow-up pill the model wrote, clicked: never widens a task's scope
 
 
+def _input_kind(inp: "TurnInput") -> str:
+    """PR I: how the words came: voice, a follow-up pill, a card or a guided step (a click), else typed."""
+    if inp.voice:
+        return "voice"
+    if inp.suggested:
+        return "pill"
+    if inp.continue_guide or inp.do_it or inp.clicked or inp.skill:
+        return "card"
+    return "typed"
+
+
+def _debug_event(turn_id: str, ev: dict) -> None:
+    try:
+        t = ev.get("type")
+        if t in ("line", "error", "toast", "notice") and (ev.get("text") or ev.get("message")):
+            debug_trace.said(str(ev.get("text") or ev.get("message")), request_id=turn_id)
+        elif t == "confirm" and ev.get("id"):
+            debug_trace.card(str(ev["id"]), ev, request_id=turn_id)
+    except Exception:
+        pass
+
+
 async def run_turn(**kw):
     """The same as handle(TurnInput(...)); kept for callers that pass keywords."""
     async for ev in handle(TurnInput(**kw)):
@@ -788,6 +810,7 @@ async def handle(inp: TurnInput):
     def emit(ev: dict) -> None:
         if ev.get("type") == "line" and ev.get("text"):
             said_lines.append(str(ev["text"]))
+        _debug_event(turn_id, ev)  # PR I: lines, errors and cards, in full (debug trace only)
         loop.call_soon_threadsafe(q.put_nowait, ev)
 
     def on_voice(kind: str, line_id: str) -> None:
@@ -801,6 +824,7 @@ async def handle(inp: TurnInput):
                            present=inp.mode == "present", do_it=inp.do_it, skill_auto=bool(inp.auto),
                            said_lines=said_lines)
     turn.interrupted = interrupted
+    debug_trace.begin_turn(turn_id, turn, inp.text or "", _input_kind(inp), t0=t0)  # PR I: the user's exact words
 
     async def produce() -> None:
         try:
@@ -835,6 +859,7 @@ async def handle(inp: TurnInput):
                           output_chars=tinfo["output_chars"], called_model=tinfo["called"],
                           error=tinfo["error"], saw_screen=tinfo["saw"], dropped=tinfo["dropped"])
                 tr.submit()  # queued for the writer thread: never waits on the disk
+                debug_trace.end(turn_id, outcome, tr.rec.get("latency_ms"))
             except Exception:
                 pass
             emit({"type": "end", "guiding": bool(STATE.guide) and turn.guiding_after, "title": turn.title,
@@ -1271,6 +1296,7 @@ async def _trace_front(turn: "agent_loop.Turn") -> None:
                                   or last.get("window_title_hash") != front_mod.title_hash(f.get("window_title", "")))
     STATE.last_front = {"app_id": f.get("app_id", ""), "window_title_hash": front_mod.title_hash(f.get("window_title", ""))}
     turn.tr.rec["front"] = {"changed": bool(changed)}
+    debug_trace.front(turn.turn_id, f)  # PR I: the front app's name and title (debug trace only)
 
 
 # -- Part C: the intent call --------------------------------------------------------------------------------------------
