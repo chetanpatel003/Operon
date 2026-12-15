@@ -43,6 +43,7 @@ DECIDER_FACTORY: Optional[Callable[[], object]] = None  # None: BrainDecider
 CARRY_ON_MAX_S = 300.0  # a pause longer than the task's own limit ends it
 # H1: Oculiz never opens a window of its own; with nothing on the user's screen it can drive, it says so
 CANT_HERE_LINE = "I can't do that on your screen from here. Open the app or page it's in, then ask me again."
+OTHER_TAB_LINE = "I opened the page, but its tab isn't the one in front. Switch to it, then ask me again."
 OWN_BROWSER_WAIT_S = 5.0
 PLAY_PICK_LINE = "Here are the results on {name}: pick the one you want."
 OWN_BROWSER_FACTORY: Optional[DriverFactory] = None  # tests: a fake BrowserDriver; None: _own_browser_driver
@@ -87,8 +88,15 @@ async def _your_screen_driver(turn, host=None):
         front = {}
     if not front.get("hwnd") or not front.get("pid"):
         return None
-    if web and bdriver.supported(str(front.get("bundle_id") or front.get("process") or "")):
-        return None  # a browser Oculiz can read, but not on the task's page: never another tab of the user's
+    bundle = str(front.get("bundle_id") or front.get("process") or "")
+    if bdriver.supported(bundle):
+        if web:
+            # the task's site was opened (or tried) and its tab isn't the one in front: never another tab of the
+            # user's; say what to do
+            turn.screen_line = OTHER_TAB_LINE
+            return None
+        # H1: no page or site for this task ("click the second video" with YouTube in front): the tab in front
+        return bdriver.BrowserDriver(turn, dict(front), bundle=bundle)
     return DesktopDriver(turn, dict(front))
 
 
@@ -164,6 +172,10 @@ async def _own_browser_driver(turn, host=None, *, sleep=asyncio.sleep, wait_s: f
             miss[0] = "no_page"
             return None
         want = bdriver.host_of(url)
+        # H1 (Chetan's 05:19 run): the site is already open in the browser in front: drive that tab, no second open
+        win, bundle = await look(want)
+        if win is not None:
+            return bind(win, bundle)
         # PR C: the words' sites go in the task's scope first, as the loop does when it starts (F237), so the open of
         # the site the words name passes the gate's in_scope row; never "user asked" (F85): the other rows come first
         seed_gate_scope(getattr(turn, "task", None), ap_scope.build(goal).all_domains)
@@ -305,13 +317,14 @@ async def run(turn, host) -> Optional[TaskResult]:
     driver = await _your_screen_driver(turn, host) if DRIVER_FACTORY is None else await DRIVER_FACTORY(turn)
     _browser_rec(turn, getattr(driver, "lane", None), driver)
     if driver is None:
-        line = PLAY_PICK_LINE.format(name=turn.play_results) if getattr(turn, "play_results", "") else CANT_HERE_LINE
+        line = PLAY_PICK_LINE.format(name=turn.play_results) if getattr(turn, "play_results", "") else \
+            (getattr(turn, "screen_line", "") or CANT_HERE_LINE)
         await OverlayHost(turn, host).say(line)
         turn.tr.set_path("autopilot")
         if getattr(turn, "play_results", ""):
             turn.tinfo["outcome"] = "answered"  # PR E1: the results page stays; the user picks
             return None
-        res = TaskResult("failed", errors.NOT_SUPPORTED, CANT_HERE_LINE, 0)
+        res = TaskResult("failed", errors.NOT_SUPPORTED, line, 0)
         turn.tinfo["outcome"] = "error"
         _activity(turn, res, started)
         return res
