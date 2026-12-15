@@ -88,6 +88,8 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
     # UIX-A (F217): the UI executor's other commands (autopilot/). A Driver carries them out, not run() below; they are
     # here so the gate and the trace know each one's tier. click and open_url above are shared with the other profiles.
     Tool("type", REVERSIBLE, "clear the field again (the old value is kept)"),
+    # H0: a click at a point of this turn's screenshot (the gate judges it as a click; a Driver runs it)
+    Tool("click_at", REVERSIBLE, "none: a click can't be taken back, so irreversible ones always ask first"),
     Tool("select", REVERSIBLE, "choose the old option again"),
     Tool("key", REVERSIBLE, "none: a key press can't be taken back; Enter on a button that commits asks first"),
     Tool("open_app", REVERSIBLE, "none: it opens an app, which the user closes"),
@@ -95,7 +97,8 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
     Tool("wait_for", READ_ONLY, "nothing to undo: it only waits and reads"),
     Tool("back", READ_ONLY, "nothing to undo: it goes back one page"),
 )}
-AUTOPILOT_KINDS = ("type", "select", "key", "open_app", "scroll", "wait_for", "back")  # a Driver runs these
+# a Driver runs these (click_at: H0)
+AUTOPILOT_KINDS = ("type", "select", "key", "open_app", "scroll", "wait_for", "back", "click_at")
 KINDS = tuple(k for k in TOOLS if k != "look" and k not in AUTOPILOT_KINDS)  # the actions act() runs
 FILE_READS = ("list", "stat", "search", "read_text", "size")
 FILE_CHANGES = ("move", "rename", "copy_file", "make_folder", "trash", "write_text", "empty_trash")

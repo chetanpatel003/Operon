@@ -38,7 +38,7 @@ MAX_CHOICES = 6
 
 # Verbs of the language, and the kind each means. "open" takes a second word (url or app).
 _VERBS = {
-    "click": CommandKind.CLICK, "type": CommandKind.TYPE, "select": CommandKind.SELECT, "key": CommandKind.KEY,
+    "click": CommandKind.CLICK, "click_at": CommandKind.CLICK_AT, "type": CommandKind.TYPE, "select": CommandKind.SELECT, "key": CommandKind.KEY,
     "scroll": CommandKind.SCROLL, "wait_for": CommandKind.WAIT_FOR, "back": CommandKind.BACK,
     "say": CommandKind.SAY, "ask": CommandKind.ASK, "done": CommandKind.DONE,
     "open_url": CommandKind.OPEN_URL, "open_app": CommandKind.OPEN_APP,
@@ -177,6 +177,27 @@ def _parse(reply: str) -> Command:
     if kind is CommandKind.CLICK:
         exactly(1)
         cmd = Command(kind, ref=_ref(rest[0]))
+    elif kind is CommandKind.CLICK_AT:
+        # H0: "click_at 920,715" or "click_at 920 715": logical points of this turn's screenshot (the Driver checks
+        # they're inside the app in front, not on a secure field or a sensitive region)
+        label_tok = rest[-1] if rest and rest[-1][0] == "str" else None
+        if label_tok is None:
+            raise _Bad(errors.MISSING_ARGUMENT, 'click_at needs x,y "label"')
+        label = " ".join(str(label_tok[1]).split())
+        if not label or len(label) > 40:
+            raise _Bad(errors.BAD_ARGUMENT, "click_at's label is 1-40 characters")
+        rest = rest[:-1]
+        words = "".join(str(t[1]) for t in rest).replace(" ", "")
+        parts = words.split(",") if "," in words else [str(t[1]) for t in rest]
+        if len(parts) != 2:
+            raise _Bad(errors.MISSING_ARGUMENT, "click_at needs x,y")
+        try:
+            x, y = float(parts[0]), float(parts[1])
+        except ValueError:
+            raise _Bad(errors.BAD_ARGUMENT, "click_at x,y must be numbers") from None
+        if not (abs(x) < 100000 and abs(y) < 100000):
+            raise _Bad(errors.BAD_ARGUMENT, "click_at point out of range")
+        cmd = Command(kind, x=x, y=y, text=label)
     elif kind in (CommandKind.TYPE, CommandKind.SELECT):
         exactly(2)
         cmd = Command(kind, ref=_ref(rest[0]), text=_text(rest[1], MAX_TEXT, "text"))

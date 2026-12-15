@@ -12,6 +12,7 @@ from backend.companion.autopilot.translator import translate
 
 OK = [
     ('click @12', Command(CommandKind.CLICK, ref=12)),
+    ('click_at 920,715 "Full screen"', Command(CommandKind.CLICK_AT, x=920.0, y=715.0, text="Full screen")),  # H0
     ('CLICK @3', Command(CommandKind.CLICK, ref=3)),
     ('type @13 "Mumbai"', Command(CommandKind.TYPE, ref=13, text="Mumbai")),
     ('type @13 "say \\"hi\\""', Command(CommandKind.TYPE, ref=13, text='say "hi"')),

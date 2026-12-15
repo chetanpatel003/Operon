@@ -8,9 +8,9 @@ from backend.companion import act, gate, profiles, scope as scope_mod
 from backend.companion.autopilot import types as t
 from backend.companion.autopilot.types import CommandKind
 
-ACTIONS = ["click", "type", "select", "key", "scroll", "open_url", "open_app", "wait_for", "back"]
+ACTIONS = ["click", "click_at", "type", "select", "key", "scroll", "open_url", "open_app", "wait_for", "back"]  # H0
 OUTPUT = ["say", "ask", "done"]
-ARGS = {"click": {"x": 10, "y": 10}, "type": {"ref": 1, "text": "x"}, "select": {"ref": 1, "text": "x"},
+ARGS = {"click": {"x": 10, "y": 10}, "click_at": {"x": 10, "y": 10}, "type": {"ref": 1, "text": "x"}, "select": {"ref": 1, "text": "x"},
         "key": {"key": "Tab"}, "scroll": {"direction": "down"}, "open_url": {"url": "https://example.com/"},
         "open_app": {"app": "Notepad"}, "wait_for": {"text": "x"}, "back": {}}
 
@@ -64,7 +64,8 @@ def test_the_profile_has_no_terminal_file_or_shell_like_tool():
 
 def test_driver_only_kinds_are_not_part_of_what_the_shell_runs():
     assert not set(act.AUTOPILOT_KINDS) & set(act.KINDS)
-    assert set(act.AUTOPILOT_KINDS) == {"type", "select", "key", "open_app", "scroll", "wait_for", "back"}
+    assert set(act.AUTOPILOT_KINDS) == {"type", "select", "key", "open_app", "scroll", "wait_for", "back",
+                                        "click_at"}  # H0: a click at a point, run by a Driver
 
 
 async def test_act_never_runs_a_driver_kind_itself():

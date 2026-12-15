@@ -25,7 +25,7 @@ from . import errors
 from .scope import site_of
 from .types import PROFILE_NAME, ActResult, Command, CommandKind, Control
 
-GATE_KIND = {CommandKind.CLICK: "click", CommandKind.TYPE: "set_value", CommandKind.SELECT: "set_value",
+GATE_KIND = {CommandKind.CLICK: "click", CommandKind.CLICK_AT: "click", CommandKind.TYPE: "set_value", CommandKind.SELECT: "set_value",
              CommandKind.KEY: "key", CommandKind.OPEN_URL: "open_url", CommandKind.OPEN_APP: "open_app",
              CommandKind.SCROLL: "scroll", CommandKind.BACK: "back", CommandKind.WAIT_FOR: "wait_for"}
 

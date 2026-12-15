@@ -193,6 +193,8 @@ class WebDriver:
 
     async def _act(self, c: Command, res) -> ActResult:
         k = c.kind
+        if k == CommandKind.CLICK_AT:
+            return res(False, reason=errors.NOT_SUPPORTED)  # H0: Oculiz's own window is going (H1); no click_at here
         if k == CommandKind.WAIT_FOR:
             return await self._wait_for(c.text, res)
         if k == CommandKind.OPEN_URL:
