@@ -214,3 +214,45 @@ async def test_the_debug_log_keeps_each_pieces_arrival(monkeypatch):
     line = json.loads(D.log_path().read_text().splitlines()[-1])
     assert [c[1] for c in line["chunks"]] == [6, 3] and line["chunks"][1][0] >= line["chunks"][0][0] + 40
     D._reset_for_tests()
+
+
+async def test_the_retry_is_once_per_step_and_traced():
+    from backend.companion.autopilot import loop as L
+    from tests.ui_executor.uix_loop_helpers import form_driver, make
+
+    class FailFirstOfEachStep:
+        calls = 0
+
+        async def decide(self, request):
+            self.calls += 1
+            if self.calls in (1, 3):
+                raise DecideError("no first word")
+            return DecideReply(text='type @1 "Delhi"' if self.calls == 2 else 'done "ok"', tokens=None, cost=None)
+
+    dec = FailFirstOfEachStep()
+    ap, host, trace, did, clock = make(form_driver(), dec, goal='type "Delhi" in From')
+    res = await ap.run()
+    assert res.state == "done" and dec.calls == 4  # two steps, each retried once
+    assert sum(1 for r in trace.rows if (r.get("phases") or {}).get("decide_retry")) == 2
+
+
+async def test_a_call_cut_off_before_the_server_answers_carries_no_old_credits(monkeypatch):
+    from backend.clients.base import ModelClient
+
+    class C(ModelClient):
+        n = 0
+
+        async def complete(self, model, messages, system=None, image_b64=None, images_b64=None):
+            C.n += 1
+            if C.n == 1:
+                self.credits_used, self.answered_by = 2.0, "gemini-x"
+                yield "ok"
+            else:
+                raise TimeoutError
+    c = C()
+    async for _ in c.complete("m", []):
+        pass
+    with pytest.raises(TimeoutError):
+        async for _ in c.complete("m", []):
+            pass
+    assert c.credits_used == 0.0 and c.answered_by == ""

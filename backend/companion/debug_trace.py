@@ -316,6 +316,13 @@ def wrap_complete(fn):
 
     @functools.wraps(fn)  # keeps the client's own signature (callers look for max_tokens and the like)
     async def complete(self, *args, **kwargs):
+        # a call that ends before the server answers must not carry the last call's credits, model or usage
+        for attr, blank in (("credits_used", 0.0), ("answered_by", ""), ("usage", None)):
+            if attr in self.__dict__ or hasattr(type(self), attr):
+                try:
+                    setattr(self, attr, blank)
+                except Exception:
+                    pass
         if not enabled():
             async for chunk in fn(self, *args, **kwargs):
                 yield chunk
