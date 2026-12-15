@@ -264,18 +264,21 @@ async def label(text: str, title: str) -> tuple[str, str]:
         client = get_client(tool)
         extra = {"max_tokens": 8} if "max_tokens" in inspect.signature(client.complete).parameters else {}
         got = ""
+        from . import debug_trace
+
         agen = client.complete(model=model, messages=[{"role": "user", "content": label_prompt(text, title)}],
                                system=SYSTEM, **extra).__aiter__()
-        try:
-            async for chunk in agen:
-                got += chunk
-                if len(got) >= 64:
-                    break
-        finally:
+        with debug_trace.stage("resolver"):  # PR I: this call's label in the debug trace
             try:
-                await agen.aclose()
-            except Exception:
-                pass
+                async for chunk in agen:
+                    got += chunk
+                    if len(got) >= 64:
+                        break
+            finally:
+                try:
+                    await agen.aclose()
+                except Exception:
+                    pass
         return parse(got) or "junk"
 
     try:

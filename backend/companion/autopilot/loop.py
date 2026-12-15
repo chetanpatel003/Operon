@@ -434,6 +434,7 @@ class Autopilot:
                 self._phase = {"observe": round((self.clock() - before) * 1000)}
             if self._stopped():
                 return self._finish(STOPPED_STATE, errors.STOPPED)
+            self._debug_obs = obs  # PR I: the look the step's command refers to (debug trace only)
             r = await self._bookkeeping(obs)
             if r:
                 return r
@@ -1066,6 +1067,31 @@ class Autopilot:
             self.trace.step(rec)
         except Exception:
             log.exception("trace failed")
+        self._debug_step(cmd, tier, reason, outcome, rec.get("phases"))
+
+    def _debug_step(self, cmd, tier: Tier, reason: str, outcome: str, phases) -> None:
+        """PR I: the step in full for the debug trace: the command's text and the control as seen (a secure field's
+        value is never written: debug_trace.step)."""
+        try:
+            from .. import debug_trace
+
+            if not debug_trace.enabled():
+                return
+            from .decide import full_text
+
+            text = cmd if isinstance(cmd, str) else full_text(cmd)
+            target = None
+            obs = getattr(self, "_debug_obs", None)
+            if not isinstance(cmd, str) and cmd.ref is not None and obs is not None:
+                c = obs.control(cmd.ref)
+                if c is not None:
+                    target = {"role": c.role, "name": c.name, "value": getattr(c, "value", None),
+                              "secure": bool(getattr(c, "secure", False))}
+            gate = getattr(getattr(self.driver, "gate", None), "last_row", None)
+            debug_trace.step(n=self.n, command=text, target=target, tier=tier.name.lower(), gate=gate,
+                             result=outcome, reason=reason, phases=phases)
+        except Exception:
+            log.debug("debug trace step failed", exc_info=True)
 
 
 _TIMEOUT = object()

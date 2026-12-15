@@ -176,6 +176,34 @@ def history_line(n: int, what: str, outcome: str) -> str:
     return f"{n}. {what} -> {outcome}"
 
 
+def full_text(cmd) -> str:
+    """PR I: the command in full, for the debug trace only (never the turn trace or the history)."""
+    parts = [cmd.kind.value]
+    if cmd.ref is not None:
+        parts.append(f"@{cmd.ref}")
+    if getattr(cmd, "x", None) is not None and getattr(cmd, "y", None) is not None:
+        parts.append(f"{cmd.x:g},{cmd.y:g}")
+    if cmd.url:
+        parts.append(f'"{cmd.url}"')
+    if cmd.app:
+        parts.append(f'app="{cmd.app}"')
+    if cmd.key:
+        parts.append(f'"{cmd.key}"')
+    if cmd.direction:
+        parts.append(cmd.direction)
+    if cmd.text:
+        parts.append(json_quote(cmd.text))
+    if getattr(cmd, "choices", None):
+        parts.append("[" + ", ".join(json_quote(c) for c in cmd.choices) + "]")
+    return " ".join(parts)
+
+
+def json_quote(s: str) -> str:
+    import json
+
+    return json.dumps(str(s), ensure_ascii=False)
+
+
 def redacted(cmd) -> str:
     """The command as the trace and the history keep it: kind, ref, the length of any text, a URL's host only."""
     from urllib.parse import urlsplit

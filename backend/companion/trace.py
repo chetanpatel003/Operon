@@ -195,6 +195,7 @@ class Trace:
             "outcome": "",
         }
         self._line_steps: dict[str, dict] = {}
+        self._raw: list = []  # PR I: (step, cmd, raw args, control, when) for the debug trace; never in this file
 
     def set_path(self, path: str) -> None:
         if self.rec.get("path", "").startswith("intent:") and not path.startswith("intent:"):
@@ -287,6 +288,7 @@ class Trace:
     def step(self, cmd: str, args: dict | None = None, result: str = "", control: dict | None = None,
              line: str = "", tier: str = "", path: str = "") -> dict:
         s: dict = {"cmd": cmd, "args": redact_args(cmd, args or {}), "result": result}
+        self._raw.append((s, cmd, dict(args or {}), dict(control or {}), time.time()))  # PR I: the debug trace only
         if tier:
             s["tier"] = tier  # an action's permission tier (act.py)
         if path:
@@ -358,7 +360,25 @@ class Trace:
         if self.submitted:
             return
         self.submitted = True
+        self._debug_steps()
         _writer().put(self.rec)
+
+
+    def _debug_steps(self) -> None:
+        """PR I: each step of this turn, unredacted, as debug-trace step lines (the step as it ended: tier, gate,
+        result). Autopilot's steps are written by its loop with the full command."""
+        from . import debug_trace
+
+        if not debug_trace.enabled():
+            return
+        rid = self.rec.get("request_id") or ""
+        for i, (s, cmd, args, control, when) in enumerate(self._raw, 1):
+            if cmd == "autopilot":
+                continue
+            text = cmd + (" " + json.dumps(args, ensure_ascii=False, default=str) if args else "")
+            debug_trace.step(n=i, command=text, target=control or None, tier=str(s.get("tier") or ""),
+                             gate=s.get("gate"), result=str(s.get("result") or ""), reason=str(s.get("reason") or ""),
+                             request_id=rid, ts=when)
 
 
 # -- the writer --------------------------------------------------------------
@@ -368,14 +388,17 @@ class _Writer:
         self.thread = threading.Thread(target=self._run, name="companion-trace", daemon=True)
         self.thread.start()
 
-    def put(self, rec: dict) -> None:
+    def put(self, rec) -> None:
         self.q.put_nowait(rec)
 
     def _run(self) -> None:
         while True:
             rec = self.q.get()
             try:
-                write_line(rec)
+                if callable(rec):
+                    rec()  # PR I: a debug-trace line (debug_trace._write), on this same thread
+                else:
+                    write_line(rec)
             except Exception:
                 pass  # a trace must never break anything
             finally:

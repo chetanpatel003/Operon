@@ -319,6 +319,30 @@ class AutopilotSwitchBody(BaseModel):
     on: bool
 
 
+class DebugTraceBody(BaseModel):
+    on: bool
+
+
+DEBUG_TRACE_LINE = ("Keep a full debug log on this computer: your words, the AI's prompts and replies, screenshots "
+                    "sent to it, each step and card. Kept 7 days, never uploaded. Passwords and keys are left out.")
+
+
+@router.get("/debug-trace/settings", dependencies=[Depends(_settings_window)])
+def debug_trace_settings() -> dict:
+    """PR I: the debug trace's Settings row. Read only."""
+    from . import debug_trace
+
+    return {"on": debug_trace.enabled(), "title": "Debug log", "line": DEBUG_TRACE_LINE}
+
+
+@router.post("/debug-trace/settings", dependencies=[Depends(_settings_window)])
+def debug_trace_settings_set(body: DebugTraceBody) -> dict:
+    """PR I: a click on the row: the only way it changes (no words, model output, page or file can)."""
+    from . import debug_trace
+
+    return {"on": debug_trace.set_enabled(body.on), "title": "Debug log", "line": DEBUG_TRACE_LINE}
+
+
 @router.get("/autopilot/settings", dependencies=[Depends(_settings_window)])
 def autopilot_settings() -> dict:
     """UIX-A: the two Settings rows of the UI executor (both off by default). Read only."""

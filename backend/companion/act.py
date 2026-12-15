@@ -419,14 +419,19 @@ class Confirms:
 
     async def wait(self, turn, cid: str, fut: asyncio.Future, timeout_s: float) -> str:
         """The card's answer: what the user picked, "timeout", or "stopped" (Esc / Stop ended the turn)."""
+        from . import debug_trace
+
         deadline = time.monotonic() + timeout_s
         while not fut.done():
             if turn.cancel.is_set():
+                debug_trace.card_answer(cid, "stopped")
                 return "stopped"
             left = deadline - time.monotonic()
             if left <= 0:
+                debug_trace.card_answer(cid, "timeout")
                 return "timeout"
             await asyncio.wait({fut}, timeout=min(0.1, left))
+        debug_trace.card_answer(cid, str(fut.result()))  # PR I: the card's full text and the user's answer
         return fut.result()
 
 
