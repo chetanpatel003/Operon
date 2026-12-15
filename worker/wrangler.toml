@@ -115,6 +115,10 @@ GUESTS_PER_IP_PER_DAY = "20"
 # Website waitlist: sign-ups are kept in D1 and forwarded to the team's Google Sheet.
 WAITLIST_SHEET_URL = "https://script.google.com/macros/s/AKfycbwkM11nhWtvAfSk344z4cZqiwLek0VZiTy42yt9B2WCiUXu6BY_UFdyDSDem5Wf1W0D/exec"
 WAITLIST_PER_IP_PER_DAY = "12"
+# The "you're on the list" email goes out from this Zoho mailbox. The mailbox's app password is the secret ZOHO_SMTP_PASSWORD (not stored here).
+MAIL_FROM = "hello@oculiz.com"
+ZOHO_SMTP_USER = "hello@oculiz.com"
+ZOHO_SMTP_HOST = "smtp.zoho.in"
 SIGNUPS_PER_IP_PER_DAY = "10"
 
 # --- Connect Apps (Composio) - paid plans only ---------------------------------------
@@ -130,3 +134,7 @@ AI_PICKER_MODELS = "llama-3.3-70b=cf|@cf/meta/llama-3.3-70b-instruct-fp8-fast|1;
 AI_MODEL_MULT = "gemini-flash-lite-latest=1,gemini-flash-latest=2,gemini-3.8-flash=2,anthropic/claude-haiku-5.5=1,openai/gpt-6-luna=1,openai/gpt-6.1-terra=4,openai/gpt-6.2-sol=7,google/gemini-3.5-flash-lite=1"
 # Image Studio's model (Workers AI).
 AI_MODEL_IMAGE = "@cf/black-forest-labs/flux-1-schnell"
+
+# Every 10 minutes: send the waitlist welcome to anyone who has not had it yet.
+[triggers]
+crons = ["*/10 * * * *"]

@@ -1,11 +1,11 @@
 {
   "name": "Oculiz",
   "short_name": "Oculiz",
-  "description": "The desktop AI that sees your screen when you ask, answers out loud and guides you step by step.",
+  "description": "A desktop companion that answers, shows you how, or does it for you.",
   "start_url": "/",
   "display": "browser",
-  "background_color": "#05070a",
-  "theme_color": "#05070a",
+  "background_color": "#070908",
+  "theme_color": "#070908",
   "icons": [
     { "src": "/assets/favicon-64.png", "sizes": "64x64", "type": "image/png" },
     { "src": "/assets/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }

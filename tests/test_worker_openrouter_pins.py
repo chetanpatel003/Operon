@@ -25,7 +25,9 @@ TOML = ROOT / "worker" / "wrangler.toml"
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node isn't installed")
 
 HARNESS = r"""
-const src = require("fs").readFileSync(process.argv[2], "utf8").replace("export default {", "const __default = {");
+const src = require("fs").readFileSync(process.argv[2], "utf8").replace("export default {", "const __default = {")
+  // the welcome-email module (./mail.js) is not under test here: stand-ins for what index.js imports from it
+  .replace(/^import .*from "\.\/mail\.js";/m, "const sendWelcome = async () => {}, sendPendingWelcomes = async () => {};");
 const W = new Function(src + "\nreturn { aiChat, creditFrom, sha256, day, month, PINNED_MULT, pinnedMult };")();
 const toml = require("fs").readFileSync(process.argv[3], "utf8");
 const vars = {};
