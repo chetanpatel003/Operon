@@ -62,7 +62,7 @@ Oculiz's own commands (same in both shells):
   oculiz health battery|os|updates|update-page|backup|encryption|firewall|devices|network|internet|speed|speed-site|disk
   oculiz media pause|next|previous | oculiz screenshot [window] | oculiz copy path|text FILE | oculiz eject NAME
   oculiz tab close|new|reload|back|forward|next|prev|goto N|goto HOST | oculiz window close (the front browser;
-  "close this tab" is `oculiz tab close`: the front tab, never ask which)
+  "this tab/window" is the front one: oculiz tab close / window close, never ask which)
   oculiz print FILE | oculiz backup now | oculiz scan | oculiz suspicious
   oculiz automation create|list|pause|resume|change|delete|review [NAME]   (create: nothing after it)
 

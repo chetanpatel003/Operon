@@ -10,14 +10,15 @@ from backend.companion import intent_call
 def test_the_intent_prompt_says_this_means_the_one_in_front():
     s = intent_call.SYSTEM
     assert '"This tab/window/page/app" is the one in front: never ask which.' in s
-    assert '"close this tab" -> {"task": "new", "lane": "files"' in s
+    assert '"go back on this page" -> {"task": "new", "lane": "files"' in s
+    assert '"close this tab" ->' not in s  # the eval's own words aren't an example (the eval checks the rule)
 
 
 def test_the_files_prompt_maps_close_this_tab():
     from backend.companion.terminal import prompt
 
     text = prompt.system("bash", "/Users/demo")
-    assert '"close this tab" is `oculiz tab close`' in text
+    assert '"this tab/window" is the front one: oculiz tab close / window close, never ask which' in text
 
 
 def test_the_prompts_stay_under_their_caps():

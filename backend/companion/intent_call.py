@@ -69,7 +69,7 @@ Same current task, "make it full screen" -> {"task": "continue", "lane": "autopi
 Same current task, "what's 15% of 840" -> {"task": "new", "lane": "answer", "say": "It's 126."}
 Current task "tidy the Zorvex folder", "do the Quill folder too" -> {"task": "continue", "lane": "files"}
 Paused task t2 "find hotels in Valdoria", "back to the hotels" -> {"task": "back", "back_to": "t2", "lane": "autopilot"}
-"close this tab" -> {"task": "new", "lane": "files", "goal": "close the front tab"}
+"go back on this page" -> {"task": "new", "lane": "files", "goal": "go back"}
 "do the thing" -> {"task": "continue", "lane": "ask", "ask": "Which thing should I do?"}"""
 
 MAX_TOKENS = 500
