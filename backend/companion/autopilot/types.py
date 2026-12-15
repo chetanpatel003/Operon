@@ -53,9 +53,11 @@ class CommandKind(str, Enum):
     """The whole command language. The model returns exactly one of these per Decide call."""
     CLICK = "click"  # click @ref
     # H0 (Chetan, 15 Dec 2026): a click at a point of THIS turn's screenshot, in logical points, when the
-    # Accessibility tree gives no usable control. Only on the app in front, never on a secure field or a sensitive
-    # region, checked by Verify; a point is never saved or reused.
-    CLICK_AT = "click_at"  # click_at x,y
+    # Accessibility tree gives no usable control. It names what it clicks (the label, 1-40 characters): Check judges
+    # it by that name like any click (buy, pay, delete, sign-in), and the Driver checks the name of what is really at
+    # the point. Only on the app in front, never on a secure field or a sensitive region, checked by Verify; a point
+    # is never saved or reused.
+    CLICK_AT = "click_at"  # click_at x,y "label"
     TYPE = "type"  # type @ref "text"
     SELECT = "select"  # select @ref "option"
     KEY = "key"  # key "Enter"
@@ -72,7 +74,7 @@ class CommandKind(str, Enum):
 # The fields each kind must carry (the translator, UIX-A, refuses a command missing one with errors.MISSING_ARGUMENT).
 REQUIRES: dict[CommandKind, tuple[str, ...]] = {
     CommandKind.CLICK: ("ref",),
-    CommandKind.CLICK_AT: ("x", "y"),
+    CommandKind.CLICK_AT: ("x", "y", "text"),  # text: the label of what it clicks
     CommandKind.TYPE: ("ref", "text"),
     CommandKind.SELECT: ("ref", "text"),
     CommandKind.KEY: ("key",),

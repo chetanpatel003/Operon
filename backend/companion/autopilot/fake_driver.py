@@ -51,6 +51,13 @@ class Screen:
     sensitive: tuple = ()  # H0: (x, y, w, h) regions sensitive.py would name (sign-in, payment): click_at refused
 
 
+def names_agree(a: str, b: str) -> bool:
+    """H0: a hit-tested element's name and click_at's label agree when one contains the other, ignoring case (an
+    element with no name agrees with any label: the label's tier applies, and Verify checks)."""
+    a, b = " ".join((a or "").lower().split()), " ".join((b or "").lower().split())
+    return not a or not b or a in b or b in a
+
+
 class FakeDriver:
     def __init__(self, screens: Iterable[Screen], start: str = "", lane: Lane = Lane.WEB,
                  results: Iterable[ActResult] = ()):
@@ -181,6 +188,8 @@ class FakeDriver:
                     and fc.box[1] <= y < fc.box[1] + fc.box[3]), None)
         if hit is not None and hit.secure:
             return done(False, reason=errors.SECURE_FIELD)
+        if hit is not None and not names_agree(hit.name, command.text):
+            return done(False, reason=errors.NO_SUCH_CONTROL)  # what is there isn't what the label says
         nxt = self.screens[self.current].on.get(hit.name) if hit is not None else None
         if nxt:
             self._go(nxt)

@@ -180,6 +180,13 @@ def _parse(reply: str) -> Command:
     elif kind is CommandKind.CLICK_AT:
         # H0: "click_at 920,715" or "click_at 920 715": logical points of this turn's screenshot (the Driver checks
         # they're inside the app in front, not on a secure field or a sensitive region)
+        label_tok = rest[-1] if rest and rest[-1][0] == "str" else None
+        if label_tok is None:
+            raise _Bad(errors.MISSING_ARGUMENT, 'click_at needs x,y "label"')
+        label = " ".join(str(label_tok[1]).split())
+        if not label or len(label) > 40:
+            raise _Bad(errors.BAD_ARGUMENT, "click_at's label is 1-40 characters")
+        rest = rest[:-1]
         words = "".join(str(t[1]) for t in rest).replace(" ", "")
         parts = words.split(",") if "," in words else [str(t[1]) for t in rest]
         if len(parts) != 2:
@@ -190,7 +197,7 @@ def _parse(reply: str) -> Command:
             raise _Bad(errors.BAD_ARGUMENT, "click_at x,y must be numbers") from None
         if not (abs(x) < 100000 and abs(y) < 100000):
             raise _Bad(errors.BAD_ARGUMENT, "click_at point out of range")
-        cmd = Command(kind, x=x, y=y)
+        cmd = Command(kind, x=x, y=y, text=label)
     elif kind in (CommandKind.TYPE, CommandKind.SELECT):
         exactly(2)
         cmd = Command(kind, ref=_ref(rest[0]), text=_text(rest[1], MAX_TEXT, "text"))
