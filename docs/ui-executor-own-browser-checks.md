@@ -1,7 +1,7 @@
 # Manual checks B1 to B9: Autopilot in your own browser (PR B, uix/own-browser)
 
-Before: Settings → Tasks on screen → turn on **"Let Oculiz do tasks on screen"** and **"Use my own browser for tasks on
-screen"**. Use made-up content and a test page only (`<PAGES>/…` or a public video site); never a real account.
+Before: Settings → Tasks on screen → turn on **"Let Oculiz do tasks on screen"** (H1: Autopilot always uses your own
+screen; the "Use my own browser" row is gone). Use made-up content and a test page only (`<PAGES>/…` or a public video site); never a real account.
 
 | # | Mac (Chetan) | Windows (Shahbaz) | Should happen |
 |---|---|---|---|

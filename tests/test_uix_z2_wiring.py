@@ -46,7 +46,7 @@ def tripwires(monkeypatch):
 
     monkeypatch.setattr(L.Autopilot, "__init__", trip("Autopilot"))
     monkeypatch.setattr(ap_turn, "run", trip("autopilot turn"))
-    monkeypatch.setattr(ap_turn, "_web_driver", trip("web driver"))
+    monkeypatch.setattr(ap_turn, "_your_screen_driver", trip("a driver on the user's screen"))
     from backend.companion.autopilot.web import driver as web_driver
 
     monkeypatch.setattr(web_driver.WebDriver, "open", classmethod(lambda cls, **k: trip("browser")()))
@@ -181,15 +181,20 @@ def test_on_a_card_is_a_real_overlay_card_answered_by_its_id(monkeypatch, replay
     assert r.trace["path"] == "autopilot"
 
 
-def test_on_without_a_browser_it_says_so_and_opens_nothing(monkeypatch, replay):
+def test_on_with_nothing_on_screen_to_drive_it_says_so_and_opens_nothing(monkeypatch, replay):
+    """H1: no page of the task in the user's browser and no app in front to drive: one line, nothing opened (Oculiz
+    never opens a window of its own)."""
     settings.set_autopilot_enabled(True)
-    from backend.companion.autopilot.web import install
+    from backend.companion.autopilot.web import driver as web_driver
 
-    monkeypatch.setattr(install, "browser_status", lambda headless=False: type("S", (), {"ready": False})())
-    monkeypatch.setattr(install, "ensure_browser", lambda *a, **k: (_ for _ in ()).throw(AssertionError("download")))
+    async def none(turn, host=None):
+        return None
+    monkeypatch.setattr(ap_turn, "_your_screen_driver", none)
+    monkeypatch.setattr(web_driver.WebDriver, "open", classmethod(
+        lambda cls, **k: (_ for _ in ()).throw(AssertionError("Oculiz's own window was opened"))))
     r = replay.run(None, TASK, 'say("never")')
     assert r.trace["path"] == "autopilot" and r.trace["outcome"] == "error"
-    assert any(ap_turn.NO_BROWSER_LINE in json.dumps(e) for e in r.events)
+    assert any(ap_turn.CANT_HERE_LINE in json.dumps(e) for e in r.events)
 
 
 def test_turning_it_off_mid_way_stops_before_anything_is_made(monkeypatch, replay):

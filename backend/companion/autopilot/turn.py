@@ -75,10 +75,11 @@ async def _your_screen_driver(turn, host=None):
     from .loop import start_url
 
     goal = str(getattr(turn, "user_text", "") or "")
-    web = bool(getattr(turn, "intent_site", "") or start_url(goal) or _task_page(turn))
+    play = bool(getattr(turn, "play_results", ""))  # a play turn's results page is in the user's browser: web
+    web = bool(play or getattr(turn, "intent_site", "") or start_url(goal) or _task_page(turn))
     if web:
         d = await (OWN_BROWSER_FACTORY or _own_browser_driver)(turn, host)
-        if d is not None or getattr(turn, "play_results", ""):
+        if d is not None or play:
             return d
     try:
         front = platform.get().windows().front or {}

@@ -300,18 +300,13 @@ async def test_the_trace_keeps_the_host_only(fb):
 
 
 # -- the setting -----------------------------------------------------------------------------------------------------
-def test_the_browser_setting_is_click_only_and_defaults_to_own(tmp_path, monkeypatch):
-    from companion_replay import isolate_data_dir
-
+def test_the_browser_setting_is_gone(tmp_path, monkeypatch):
+    """H1 (Chetan, 15 Dec 2026): Autopilot always works on the user's own screen; the PR B setting and its Settings row
+    are gone, and Oculiz never opens a window of its own."""
     from backend.companion.autopilot import switches
 
-    isolate_data_dir(monkeypatch, tmp_path)
-    assert settings.autopilot_browser() == "own"
-    settings.save({"autopilot_browser": "yours"})  # the generic save (a page, a form, the model): dropped
-    assert settings.autopilot_browser() == "own"
-    assert switches.set_browser(True) and settings.autopilot_browser() == "yours"
-    assert switches.listing()["browser"]["on"] is True
-    assert switches.set_browser(False) and settings.autopilot_browser() == "own"
+    assert not hasattr(settings, "autopilot_browser") and not hasattr(switches, "set_browser")
+    assert "browser" not in switches.listing()
 
 
 # -- the UIX eval, both modes -------------------------------------------------------------------------------------------

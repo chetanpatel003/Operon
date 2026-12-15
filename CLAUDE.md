@@ -640,13 +640,16 @@ Does a task by itself on a website, later in an app, by clicking and typing ("fi
 20th"). A profile on the shared loop, gate and trace, not a second agent system. **Ships off:** `autopilot_enabled` is
 off by default and only a click on its own Settings row turns it on; no words, model output, page or file can.
 
-- Oculiz's own window by default; with the click-only setting `autopilot_browser = yours` (PR B, option d; Settings →
-  "Use my own browser for tasks on screen", default own) the user's own Safari, Chrome, Edge, Arc or Brave, in the tab
-  code opened, through the screen (`autopilot/browser/driver.py`: the desktop ladder for click/type, the shell's
-  `browser_input` op for key/scroll/back only while that browser is in front, focus is in its page and no secure field
-  is active; open url sets the address field by Accessibility; an unreadable address hands over every time; another
-  window or tab pauses; AXManualAccessibility set only while driving and put back). Firefox, other browsers and Windows
-  (its UIA page read is a follow-up) fall back to Oculiz's window, said so. An "Oculiz is driving" bar: Stop, Take over. Never opens an app
+- Your screen only (H1, Chetan 15 Dec 2026: "your computer"): Oculiz never opens a window of its own, and the PR B
+  `autopilot_browser` setting is gone (`autopilot/turn._your_screen_driver`). A web task (a site named by the words or
+  the intent, or the task's page) runs in the user's own Safari, Chrome, Edge, Arc or Brave, in the tab the task opened
+  (`autopilot/browser/driver.py`: the desktop ladder for click/type, the shell's `browser_input` op for keys, scroll and
+  back only while that browser is in front, focus is in its page and no secure field is active; open url sets the
+  address field by Accessibility; an unreadable address hands over every time; another window or tab pauses). A task
+  in an app, or a browser whose page can't be read (Firefox, others, Windows), runs in the app in front by the desktop
+  driver (its tree; H0's screenshot and `click_at` where the tree gives nothing usable). A supported browser that isn't
+  on the task's page is never driven (never another of the user's tabs). Nothing to drive: one line, nothing opened.
+  An "Oculiz is driving" bar: Stop, Take over. Never opens an app
   (F268: Files' job; Decide has no `open app`); a command the lane can't do goes back to the model once ("That command
   isn't available here …"), a second one is handed over; on a blank window code opens the site the words name as
   step 0 (no model call), else Decide is told to start there or ask. Esc and "stop" always

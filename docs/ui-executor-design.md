@@ -244,3 +244,18 @@ rest of the turn trace.
 - **AXManualAccessibility**: Chromium browsers show the page's tree only with it; set on the bound browser while the
   task runs and put back to its previous value when the driver lets go (a finally: a cancel or an exception too).
 - **Trace**: `browser` {mode, setting, bundle}; URLs only as their host.
+
+
+## Your screen only (H1, 15 December 2026)
+
+Chetan's "your computer" mode: Autopilot works only on the user's own screen, in the apps they already have, and never
+opens a window of its own. Oculiz's own browser window (the web lane's `WebDriver`) is no longer a task target, and the
+`autopilot_browser` setting and its Settings row are gone. The sections above about Oculiz's own window describe the
+past; the `web/` package stays for its own tests until it is removed.
+
+- A web task (a site the words or the intent call name, or the task's page) runs in the user's browser, in the tab the
+  task opened (`BrowserDriver`).
+- A task in an app, or a browser whose page can't be read (Firefox, others, Windows), runs in the app in front
+  (`DesktopDriver`; H0's screenshot and `click_at` where its tree gives nothing usable, H2).
+- A supported browser that isn't on the task's page is never driven. Nothing to drive: one line ("I can't do that on
+  your screen from here …"), nothing opened. A play turn stops on its results page, as before.
