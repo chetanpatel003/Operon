@@ -503,7 +503,14 @@ class Autopilot:
         parsed = translate(reply.text)
         if not parsed.ok:
             return None, Tier.READ, reply, parsed.reason
-        return parsed.command, Tier.READ, reply, ""
+        cmd = parsed.command
+        if cmd.kind == CommandKind.CLICK_AT and obs.image is not None and cmd.x is not None and cmd.y is not None:
+            # H2: the model answers in the screenshot's pixels; the contract's click_at is in logical points
+            import dataclasses
+
+            x, y = obs.image.to_logical(cmd.x, cmd.y)
+            cmd = dataclasses.replace(cmd, x=x, y=y)
+        return cmd, Tier.READ, reply, ""
 
     async def _run_command(self, cmd: Command, min_tier: Tier, obs: Observation, reply: Optional[DecideReply],
                            t_start: float) -> Optional[TaskResult]:
@@ -541,6 +548,12 @@ class Autopilot:
             # F268 (Chetan, 12 Dec 2026): opening an app is Files' job, never Autopilot's, in every lane
             return await self._after(self._unsupported(cmd, t_start, reply, None), cmd, obs)
         a = await self._attempt(cmd, min_tier, obs, t_start, reply, tag="")
+        if a.reason in (errors.NO_SUCH_CONTROL, errors.NOTHING_CHANGED):  # refused by Check, or failed in the driver
+            # H2: the tree may list controls while the target isn't one of them (a player's overlay, a canvas, a
+            # custom-drawn app): the next look carries a screenshot, once (a driver that can)
+            want = getattr(self.driver, "want_screenshot", None)
+            if callable(want):
+                want()
         if a.status == "failed" and kind in DRIVER_KINDS:
             a = await self._second_way(cmd, min_tier, obs, t_start, a)
         return await self._after(a, cmd, obs)

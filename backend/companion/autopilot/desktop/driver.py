@@ -124,9 +124,58 @@ class DesktopDriver:
             out.append(ctl.to_control(c, ref))
         self._raw = by_ref
         title = str(win.get("title") or "")
+        image = None
+        wanted, self._shot_next = getattr(self, "_shot_next", False), False
+        if wanted or not any(not str((c.get("path") or [""])[0]).startswith("menubar") for c in raw):
+            # H2: the tree gave nothing usable, or the last step's target wasn't in it: the window's picture, once
+            image = await asyncio.to_thread(self._screenshot)
         return Observation(lane=self.lane, controls=tuple(out), data_text=ctl.data_text(title, raw), title=title,
                            where=self.scope.app, window_id=str(self.scope.window.get("hwnd") or "") or None,
-                           ts=time.time())
+                           ts=time.time(), image=image)
+
+    def want_screenshot(self) -> None:
+        """H2: the loop's hint after a step failed (no such control, or nothing changed): the next look carries a
+        screenshot even when the tree lists controls, once."""
+        self._shot_next = True
+
+    def _screenshot(self):
+        """H2: the display the window is on, as types.Screenshot (its pixels, its origin, pixels per point), or None.
+        The same capture as Guide's screen turns (platform.capture: Oculiz's own windows left out). No image when a
+        secure field has focus, or when the intent call's screen_policy is "never". Kept in memory for this step's
+        Decide call only; never stored or traced."""
+        from ..types import Screenshot
+
+        P = platform.get()
+        try:
+            f = P.focused()
+        except Exception:
+            f = None
+        if f and (f.get("password") or f.get("secure")):
+            return None  # never a picture of a password field being filled
+        try:
+            from ... import intent_config
+
+            if intent_config.get("screen_policy") == "never":
+                return None
+        except Exception:
+            pass
+        try:
+            wins = P.windows()
+            x, y, w, h = self.scope.window.get("rect") or (0, 0, 0, 0)
+            cx, cy = x + w / 2, y + h / 2
+            mon = next((m for m in wins.displays if m.x <= cx < m.x + m.w and m.y <= cy < m.y + m.h), None) \
+                or (wins.displays[0] if wins.displays else None)
+            shot = P.capture(mon) if mon is not None else None
+        except Exception:
+            return None
+        if shot is None or not getattr(shot, "b64", "") or not mon.w:
+            return None
+        try:
+            self.turn.tr.step("observe_via", {}, "screenshot")
+        except Exception:
+            pass
+        return Screenshot(b64=shot.b64, px=(int(shot.w), int(shot.h)), origin=(float(mon.x), float(mon.y)),
+                          scale=float(shot.w) / float(mon.w))
 
     async def find(self, fingerprint: dict) -> Optional[Control]:
         if self.closed:
@@ -181,6 +230,8 @@ class DesktopDriver:
             return await self._open_app(command.app, done)
         if k == CommandKind.KEY:
             return await self._key(command, done)
+        if k == CommandKind.CLICK_AT:
+            return await self._click_at(command, done)
         return done(False, reason=errors.NOT_SUPPORTED)  # scroll (F216), back, open_url
 
     # -- PR G: a key or a shortcut in the front app (Spotify, Keynote, Finder) ------------------------------------
@@ -215,6 +266,49 @@ class DesktopDriver:
         if r.ok:
             keys_mod.keep_undo(self.turn, command.key or "", pid)
         return r
+
+    # -- H2: a click at a point of this turn's screenshot ----------------------------------------------------------
+    async def _click_at(self, command: Command, done) -> ActResult:
+        """Only the app in front, inside its window; what is really at the point (Accessibility) must not be a secure
+        field or a sensitive region, and its name must agree with the label; then act() and the gate, the shell's
+        click, and Verify like any click."""
+        from ... import sensitive
+        from ..fake_driver import names_agree
+        from ..gated import Gate
+
+        x, y = command.x, command.y
+        pid = int(self.scope.window.get("pid") or 0)
+        if x is None or y is None or pid <= 0 or not self._front_is_this_app(pid):
+            return done(False, reason=errors.OFF_WINDOW)
+        try:
+            front = platform.get().windows().front or {}
+        except Exception:
+            front = {}
+        rx, ry, rw, rh = front.get("rect") or self.scope.window.get("rect") or (0, 0, 0, 0)
+        if not (rx <= x < rx + rw and ry <= y < ry + rh):
+            return done(False, reason=errors.OFF_WINDOW)
+        try:
+            hit = await asyncio.to_thread(platform.get().element_at, x, y, True)
+        except Exception:
+            hit = None
+        if hit:
+            if hit.get("password") or hit.get("secure"):
+                return done(False, reason=errors.SECURE_FIELD)
+            if sensitive.classify(list(self._raw.values()) + [dict(hit)], target=dict(hit)) is not None:
+                return done(False, reason=errors.SENSITIVE_REGION)
+            if not names_agree(str(hit.get("name") or ""), command.text or ""):
+                return done(False, reason=errors.NO_SUCH_CONTROL)
+
+        async def send() -> ActResult:
+            try:
+                ok = await asyncio.to_thread(platform.get().input, "click", x=x, y=y)
+            except Exception:
+                ok = False
+            return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
+
+        gate = getattr(self, "_key_gate", None) or Gate(self.turn, self.host)
+        self._key_gate = gate
+        return await gate.run(command, None, self.scope.app, send)
 
     def _front_is_this_app(self, pid: int) -> bool:
         try:
