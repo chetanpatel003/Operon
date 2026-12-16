@@ -126,13 +126,20 @@ def target_of(cmd: Command, ctl: Optional[Control], what: str) -> Optional[dict]
     return None
 
 
+def _platform_pointer() -> Optional[tuple]:
+    """E7: where the pointer is, through the platform layer (read only)."""
+    from .. import platform
+
+    return tuple(platform.get().cursor())
+
+
 class Engine:
     def __init__(self, *, goal: str, driver, planner, host: Host, mode: "Mode | str | None" = None,
                  actor: Optional[Actor] = None, safety: Optional[Safety] = None,
                  quick: Optional[quick_mod.QuickDecider] = None, limits: EngineLimits = EngineLimits(),
                  task_id: str = "", trace: Optional[EngineTrace] = None, frames: Optional[FrameGate] = None,
                  kill: Optional[KillSwitch] = None, last_task: Optional[dict] = None, live: bool = False,
-                 clock=time.monotonic) -> None:
+                 instant=None, pointer=None, clock=time.monotonic) -> None:
         self.goal = goal
         self.driver, self.planner, self.host = driver, planner, host
         self.mode = modes.effective(mode)  # a fresh profile, or an acting mode without its Settings row: dry-run
@@ -165,6 +172,10 @@ class Engine:
         self.live = bool(live) and modes.acts(self.mode)
         self.credits = 0.0
         self.waits = 0
+        # E7: an instant command matched before any model call (instant.match), and how to read the pointer
+        self.instant = instant
+        self._pointer = pointer
+        self.instant_ran = False
 
     # -- control ---------------------------------------------------------------------------------------------------
 
@@ -227,6 +238,10 @@ class Engine:
 
     async def _run(self) -> EngineResult:
         noop = 0  # looks in a row where nothing happened
+        if self.instant is not None:
+            res = await self._instant()
+            if res is not None:
+                return res
         while True:
             if self.stopped():
                 return self._result(STOPPED, "Stopped.")
@@ -260,6 +275,53 @@ class Engine:
             if noop >= self.limits.noop_looks:
                 self.trace.event("noop", looks=noop)
                 return self._result(FAILED, "I couldn't work out the next step on this screen.")
+
+    async def _instant(self) -> Optional[EngineResult]:
+        """E7: run an instant command on this look with no model call. None: it doesn't fit this screen (no focused
+        field to type into, nothing under the pointer, not a supported browser, an app this lane can't open), so the
+        planner decides as usual."""
+        from . import instant as instant_mod
+
+        inst = self.instant
+        origin = f"instant:{inst.kind}"
+        obs = await self._look()
+        pointer = None
+        if inst.kind == "click":
+            try:
+                pointer = self._pointer() if self._pointer is not None else _platform_pointer()
+            except Exception:
+                pointer = None
+        cmds = instant_mod.bind(inst, obs, pointer)
+        if not cmds:
+            self.trace.event("instant", kind=inst.kind, outcome="to_planner")
+            return None
+        if inst.kind == "click" and self.mode == Mode.BACKGROUND:
+            from .safety import base_rules
+
+            line = base_rules(Command(CommandKind.CLICK_AT, x=0, y=0, text="x"), None, obs, Mode.BACKGROUND).card
+            self.trace.event("instant", kind=inst.kind, outcome="refused", rule="background_no_pointer")
+            self.tasks.add_command("Click under the pointer", "click", tasks_mod.REFUSED, "background_no_pointer")
+            await self.host.say(line)
+            return self._result(REFUSED, line)
+        if inst.kind == "open":
+            self.safety.allow_app(self.goal, inst.text)  # the user named this app: it's in the task's scope
+        self.trace.event("instant", kind=inst.kind, outcome="run", commands=len(cmds))
+        t0 = time.monotonic()
+        try:
+            for cmd in cmds:
+                if self.stopped():
+                    return self._result(STOPPED, "Stopped.")
+                await self._command(cmd, t0, origin=origin, use_model=False)
+        except _Replan:
+            if inst.kind == "open" and self.acted <= 1:
+                self.trace.event("instant", kind=inst.kind, outcome="to_planner")
+                return None  # this lane can't open apps: the planner decides
+            return self._result(FAILED, "That didn't work on this screen.")
+        self.instant_ran = True
+        instant_mod.MEMORY.note(inst, time.monotonic())
+        if self.mode == Mode.DRY_RUN:
+            return await self._show_plan()
+        return self._result(DONE, "")
 
     def _count_credits(self) -> None:
         meter = getattr(self.planner, "last_meter", None) or {}
@@ -447,11 +509,19 @@ class Engine:
             return
         if k not in DRIVER_KINDS:
             return
+        await self._command(cmd, t0)
+
+    async def _command(self, cmd: Command, t0: float, origin: str = "", use_model: bool = True) -> None:
+        """One driver command, from a planner line or (E7) an instant command: safety, then the plan card (dry run)
+        or act(). `origin` marks an instant command in the trace ("instant:<kind>"); its risk check never calls a
+        model (use_model False: the offline check)."""
+        k = cmd.kind
         ctl = await self._target(cmd)
-        verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.goal)
+        verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.goal, use_model=use_model)
         what = describe(cmd, ctl)
+        extra = {"origin": origin} if origin else {}
         self.trace.event("line", **command_fields(cmd), **target_fields(ctl), verdict=verdict.action,
-                         rule=verdict.rule, risk=verdict.risk, risk_by=verdict.source, check_ms=verdict.ms)
+                         rule=verdict.rule, risk=verdict.risk, risk_by=verdict.source, check_ms=verdict.ms, **extra)
         if self.mode == Mode.DRY_RUN:
             state = {ALLOW: tasks_mod.PLANNED, CONFIRM: tasks_mod.ASKED, DENY: tasks_mod.REFUSED}[verdict.action]
             self.tasks.add_command(what, k.value, state, verdict.rule, target_of(cmd, ctl, what))

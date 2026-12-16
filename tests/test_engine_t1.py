@@ -91,8 +91,8 @@ async def test_dry_run_plan_card_marks_what_would_ask_and_what_never_runs():
     from backend.companion.engine.safety import ALLOW, CONFIRM, Safety, Verdict
 
     class AsksOnSend(Safety):
-        async def assess(self, cmd, ctl, obs, mode, goal=""):
-            base = await super().assess(cmd, ctl, obs, mode, goal)
+        async def assess(self, cmd, ctl, obs, mode, goal="", **kw):
+            base = await super().assess(cmd, ctl, obs, mode, goal, **kw)
             if base.action == ALLOW and ctl is not None and ctl.name == "Send":
                 return Verdict(CONFIRM, "test")
             return base

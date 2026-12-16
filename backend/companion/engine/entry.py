@@ -17,7 +17,7 @@ import logging
 import time
 from typing import Optional, Sequence
 
-from . import config, modes
+from . import config, instant as instant_mod, modes
 from .actor import GateActor
 from .killswitch import KillSwitch
 from .loop import ASKED, DECLINED, DONE, FAILED, LIMIT, PLANNED, REFUSED, STOPPED, Engine, EngineResult
@@ -42,6 +42,7 @@ SHOW_S = 0.6  # E2: how long a target is ringed before the action (acting modes)
 PREVIEW_EACH_S = 1.4  # E2: each planned target's turn on the dry-run plan card
 PREVIEW_MAX = 8
 
+POINTER = None  # E7, tests: a stand-in for the platform's pointer read (None: platform.get().cursor())
 RUNNING: Optional[Engine] = None
 LAST_TASK: Optional[dict] = None  # E3: the last finished task ({"goal", "steps"}), in memory only, for `routine save`  # the task in progress, for the stop and Esc routes
 
@@ -242,7 +243,7 @@ async def run(turn, host, words: str) -> Optional[EngineResult]:
     eng = Engine(goal=words, driver=driver, planner=planner, host=ui, mode=mode,
                  actor=GateActor(turn, host, driver) if modes.acts(mode) else None, quick=quick, kill=kill,
                  task_id=f"eng-{getattr(turn, 'turn_id', '') or int(time.time())}", last_task=LAST_TASK,
-                 live=config.live_on())
+                 live=config.live_on(), instant=instant_mod.match(words), pointer=POINTER)
     RUNNING = eng
     try:
         res = await eng.run()

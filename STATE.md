@@ -127,3 +127,15 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
 - The dmg rebuild is dropped (Chetan: he builds it himself once everything is done).
 - The live engine call: not run here. Chetan's OK came only through the driver; my rules need it in this session.
   Handed to the driver, which can run it in its own session.
+
+## Third round (16 Dec, late)
+
+- #83 (E5) and #84 (E6) are merged (main fd4322a).
+- #85, a fix: the context-window test read the engine chain's "or:"/"gemini:" prefix as part of the model name. It
+  now reads entries as the worker does; Haiku already had its entry.
+- E7, instant commands: branch engine/e7-instant. Chetan's exception to "the model decides", for the engine only;
+  CLAUDE.md records it at H3. A grammar in engine/instant.py is matched before any model call, in English plus
+  common Hinglish. A match becomes ordinary commands through safety (offline risk check only), the mode, act() and
+  the gate, and Esc twice. Anything that doesn't fit the screen goes to the planner.
+- Not instant (to the planner): zoom (the contract has no cmd+= or cmd+- key), and double or right click (no
+  contract kind). No contract change.

@@ -169,8 +169,17 @@ class Safety:
             self._scope, self._scope_goal = build_scope(goal), goal
         return self._scope
 
+    def allow_app(self, goal: str, app: str) -> None:
+        """E7: an instant `open <app>`: the user named this app in their own words, so it's in the task's scope."""
+        import dataclasses
+
+        from ..autopilot.scope import _fold
+
+        sc = self.scope(goal)
+        self._scope = dataclasses.replace(sc, apps=frozenset(sc.apps | {_fold(app)}))
+
     async def assess(self, cmd: Command, ctl: Optional[Control], obs: Observation, mode: Mode,
-                     goal: str = "") -> Verdict:
+                     goal: str = "", use_model: bool = True) -> Verdict:
         t0 = time.monotonic()
         v = base_rules(cmd, ctl, obs, mode)
         if v is not None:
@@ -188,7 +197,7 @@ class Safety:
         why = fast_allow(cmd, ctl, scope)
         if why:
             return Verdict(ALLOW, f"fast:{why}")
-        decider = None if mode == Mode.DRY_RUN else self.quick
+        decider = None if mode == Mode.DRY_RUN or not use_model else self.quick
         ans = await quick_mod.ask(decider, quick_mod.RISK, risk_text(cmd, ctl, obs, goal), timeout_s=self.timeout_s)
         ms = int((time.monotonic() - t0) * 1000)
         if ans.value is None:
