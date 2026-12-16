@@ -44,6 +44,49 @@ CARRY_ON_MAX_S = 300.0  # a pause longer than the task's own limit ends it
 # H1: Oculiz never opens a window of its own; with nothing on the user's screen it can drive, it says so
 CANT_HERE_LINE = "I can't do that on your screen from here. Open the app or page it's in, then ask me again."
 OTHER_TAB_LINE = "I opened the page, but its tab isn't the one in front. Switch to it, then ask me again."
+BRING_FRONT_LINE = "Bring your {site} tab to the front in your browser, then ask me again."
+# W1: names a window title uses for a site whose host doesn't say it (Gmail's tab title says "Gmail", not "google")
+SITE_TITLE_NAMES = {"mail.google.com": ("gmail",), "docs.google.com": ("google docs", "docs"),
+                    "drive.google.com": ("google drive", "drive"), "web.whatsapp.com": ("whatsapp",),
+                    "outlook.live.com": ("outlook",),
+                    "outlook.office.com": ("outlook",), "music.youtube.com": ("youtube music",)}
+_GENERIC_LABELS = {"www", "m", "com", "co", "in", "org", "net", "io", "app", "web", "uk", "us", "edu", "gov"}
+
+
+def page_readable(P, window: dict) -> bool:
+    """W1: can this browser window's page address be read (macOS Accessibility today; not on Windows yet)?"""
+    try:
+        pg = P.browser_page(window)
+    except Exception:
+        pg = None
+    return bool(pg) and str((pg or {}).get("url") or "").lower().startswith(("http://", "https://"))
+
+
+def site_names(host: str) -> tuple:
+    """What a window title would say for a site: its known title names, else its own labels (mail.example.com ->
+    "example")."""
+    h = (host or "").lower().removeprefix("www.")
+    if h in SITE_TITLE_NAMES:
+        return SITE_TITLE_NAMES[h]
+    labels = [x for x in h.split(".") if x and x not in _GENERIC_LABELS and len(x) >= 3]
+    return tuple(labels[-1:]) if labels else ()
+
+
+def title_shows(window: dict, host: str) -> bool:
+    """W1: the window's title plausibly shows that site (its name in the title)."""
+    t = f" {str((window or {}).get('title') or '').lower()} "
+    return any(n in t for n in site_names(host))
+
+
+def _wanted_host(turn) -> str:
+    from .browser import driver as bdriver
+    from .loop import start_url
+
+    site = str(getattr(turn, "intent_site", "") or "")
+    if site:
+        return bdriver.host_of(f"https://{site}") or site
+    url = _task_page(turn) or start_url(str(getattr(turn, "user_text", "") or ""))
+    return bdriver.host_of(url) if url else ""
 OWN_BROWSER_WAIT_S = 5.0
 PLAY_PICK_LINE = "Here are the results on {name}: pick the one you want."
 OWN_BROWSER_FACTORY: Optional[DriverFactory] = None  # tests: a fake BrowserDriver; None: _own_browser_driver
@@ -90,6 +133,17 @@ async def _your_screen_driver(turn, host=None):
         return None
     bundle = str(front.get("bundle_id") or front.get("process") or "")
     if bdriver.supported(bundle):
+        P = platform.get()
+        if not page_readable(P, front):
+            # W1 (Shahbaz's Windows run: Gmail in Edge): the page address can't be read (Windows today), so the
+            # window in front runs as an app (its UIA/AX tree; H0's screenshot where the tree gives nothing), never
+            # another tab. A site the words name must plausibly be that window (its title says so); else ask.
+            want = _wanted_host(turn) if web else ""
+            if want and not title_shows(front, want):
+                names = site_names(want)
+                turn.screen_line = BRING_FRONT_LINE.format(site=(names[0].strip(" /").title() if names else want))
+                return None
+            return DesktopDriver(turn, dict(front))
         if web:
             # the task's site was opened (or tried) and its tab isn't the one in front: never another tab of the
             # user's; say what to do
@@ -178,6 +232,16 @@ async def _own_browser_driver(turn, host=None, *, sleep=asyncio.sleep, wait_s: f
                         return bind(win, bundle)
                 miss[0] = "not_in_front"
                 return None
+        # W1: a supported browser in front whose page can't be read (Windows today): never open anything; the caller
+        # decides on the window in front (desktop driver, or ask to bring the site's tab forward)
+        try:
+            front0 = P.windows().front or {}
+        except Exception:
+            front0 = {}
+        if bdriver.supported(str(front0.get("bundle_id") or front0.get("process") or "")) \
+                and not await asyncio.to_thread(page_readable, P, front0):
+            miss[0] = "page_unreadable"
+            return None
         # otherwise code opens the task's page (or the site the words name) and waits for THAT host in front
         goal = str(getattr(turn, "user_text", "") or "")
         site = getattr(turn, "intent_site", "")
