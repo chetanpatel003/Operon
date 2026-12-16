@@ -5,9 +5,9 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
 
 ## Steps
 
-- T1 brain loop: branch engine/t1-brain-loop. Status: PR open.
-- T2 safety: next.
-- T3 models (worker route + bring-your-own-key adapters): not started.
+- T1 brain loop: branch engine/t1-brain-loop, PR #73 (base main).
+- T2 safety: branch engine/t2-safety (base engine/t1-brain-loop). Status: PR open.
+- T3 models (worker route + bring-your-own-key adapters): next.
 - T4 UI (panel, plan card, confirm card, stop, onboarding, Settings rows, disclosure screen) + doctor: not started.
 - T5 builds (unsigned dmg into ~/Desktop/Operon-build, Windows steps doc): not started.
 
@@ -34,3 +34,8 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   settings._DEFAULTS, so the generic save drops them.
 - Frames: the longest edge is 1024 px, and a frame is sent only when a 64 x 64 grey copy differs (mean 2/255 or
   more). Otherwise the planner is told "the screen looks the same".
+- Safety is ordered as: base rules, then hard deny (Autopilot's Check says NEVER, or Oculiz's own window), then
+  always confirm (Check says ASK, a key combination marked "asks", or the risky-name floor), then the risk check.
+  Autopilot's Check stays underneath, so a value the user never gave is refused, as it is for Autopilot.
+- Dry-run uses only the offline risk check, never the model, so a plan costs no extra credits.
+- Taking over the input stops the engine in every mode, Background included.

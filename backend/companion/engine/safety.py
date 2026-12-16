@@ -1,25 +1,46 @@
 """The engine's safety check for one command, before it can reach act() and the trust gate.
 
-    allow    run it (act() and the trust gate still apply underneath)
-    confirm  ask the user on a card written by code, then run only on yes
+    allow    run it (act() and the trust gate still apply underneath, with their own rows and cards)
+    confirm  ask the user on a card written by code; run only on yes
     deny     never run; the user is told why (a code line)
 
-T1 holds the rules every mode needs from the start: a secure field is never typed into, and Background never moves
-the pointer. T2 adds the hard-deny and always-confirm tables, the risk check and the risky-name floor.
+In order (the first that decides wins; confirm is never lowered to allow):
+
+1. Base rules (every mode): a secure field (password, card, ID, one-time code) is never typed into; Background never
+   moves the pointer (click_at).
+2. Hard deny: Autopilot's Check (autopilot/tiers.check) says Tier.NEVER (sign-in secrets, CAPTCHAs, permission
+   prompts, security settings, a control that isn't there, a click_at off the picture or on a secure field), or the
+   command acts on Oculiz's own window.
+3. Always confirm: Check says Tier.ASK (a value the user didn't give, a site the user didn't name, text written for an
+   AI, …), a key combination the table marks "asks", or the risky-name floor (risky.py: send, delete, pay, submit and
+   their kin, on the target's own name, a click_at label, or the focused control for Enter/Space).
+4. Risk check: the fast decision call (quick.RISK) with a timeout; failed or timed out: the offline check. A score at
+   or over RISK_THRESHOLD asks; no usable score asks. Read-only commands and typing the user's own words into an
+   ordinary named field skip it (no call). Dry-run never calls the model for risk: the offline check only, so a plan
+   costs no extra credits.
 """
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Optional
 
-from ..autopilot.types import Command, CommandKind, Control, Observation
+from ..autopilot import tiers
+from ..autopilot.scope import TaskScope, build as build_scope
+from ..autopilot.types import COMBO_ASKS, KEY_COMBOS, Command, CommandKind, Control, Observation, Tier
+from . import quick as quick_mod, risky
 from .modes import Mode
 
 ALLOW, CONFIRM, DENY = "allow", "confirm", "deny"
 
 POINTER_KINDS = frozenset({CommandKind.CLICK_AT})
 VALUE_KINDS = frozenset({CommandKind.TYPE, CommandKind.SELECT})
+READ_ONLY_KINDS = frozenset({CommandKind.SCROLL, CommandKind.WAIT_FOR, CommandKind.BACK})
+FIELD_ROLES = frozenset({"textbox", "searchbox", "textfield", "text field", "search field", "combobox", "textarea"})
+RISK_THRESHOLD = 0.6
+RISK_TIMEOUT_S = 2.5
+OWN_APP_NAMES = ("oculiz",)
 
 
 @dataclass(frozen=True)
@@ -29,11 +50,15 @@ class Verdict:
     card: str = ""  # confirm: the card's words; deny: the line the user hears. Written by code.
     risk: Optional[float] = None
     ms: int = 0
-    source: str = ""  # who scored the risk: model, offline, "" when no score was needed
+    source: str = ""  # who scored the risk: model, offline; "" when no score was needed
 
 
 def _app(obs: Observation) -> str:
     return (obs.where or obs.title or "this app")[:60]
+
+
+def _quote(s: str) -> str:
+    return '"' + " ".join((s or "").split())[:40] + '"'
 
 
 def secure_target(cmd: Command, ctl: Optional[Control]) -> bool:
@@ -49,7 +74,127 @@ def base_rules(cmd: Command, ctl: Optional[Control], obs: Observation, mode: Mod
     return None
 
 
+def _focused(obs: Observation) -> Optional[Control]:
+    return next((c for c in obs.controls if "focused" in c.state), None)
+
+
+def target_name(cmd: Command, ctl: Optional[Control], obs: Observation) -> str:
+    """The name the floor judges: the control's, a click_at's label, or the focused control's for Enter/Space."""
+    if cmd.kind == CommandKind.CLICK_AT:
+        return cmd.text or ""
+    if ctl is not None:
+        return ctl.name or ""
+    if cmd.kind == CommandKind.KEY and cmd.key in ("Enter", "Space"):
+        f = _focused(obs)
+        return f.name if f is not None else ""
+    return ""
+
+
+def floor(cmd: Command, ctl: Optional[Control], obs: Observation) -> str:
+    """Why this command asks whatever any score says, or ""."""
+    if cmd.kind in READ_ONLY_KINDS or cmd.kind == CommandKind.OPEN_URL:
+        return ""
+    if cmd.kind in VALUE_KINDS:
+        return ""  # typing into a field named "Message" isn't sending; pressing Send is
+    stem = risky.which(target_name(cmd, ctl, obs))
+    return f"risky_name:{stem}" if stem else ""
+
+
+def hard_deny(cmd: Command, ctl: Optional[Control], obs: Observation, check: Optional[object]) -> Optional[Verdict]:
+    where = f"{obs.where} {obs.title}".lower()
+    if cmd.kind in DRIVER_ACTING and any(n in where for n in OWN_APP_NAMES) and "://" not in (obs.where or ""):
+        return Verdict(DENY, "own_window", "I don't act on Oculiz's own windows.")
+    if check is not None and getattr(check, "tier", None) == Tier.NEVER:
+        code = getattr(check, "reason_code", "") or "tier_never"
+        return Verdict(DENY, f"check:{code}", "That step is one for you: I've stopped so you can do it.")
+    return None
+
+
+DRIVER_ACTING = frozenset({CommandKind.CLICK, CommandKind.CLICK_AT, CommandKind.TYPE, CommandKind.SELECT,
+                           CommandKind.KEY})
+
+
+def always_confirm(cmd: Command, ctl: Optional[Control], obs: Observation, check: Optional[object]) -> Optional[Verdict]:
+    if check is not None and getattr(check, "tier", None) == Tier.ASK:
+        card = getattr(check, "card_text", "") or f"{_verb(cmd)} {_quote(target_name(cmd, ctl, obs))} in {_app(obs)}?"
+        return Verdict(CONFIRM, f"check:{getattr(check, 'reason_code', '') or 'ask'}", card)
+    if cmd.kind == CommandKind.KEY and KEY_COMBOS.get(cmd.key) == COMBO_ASKS:
+        return Verdict(CONFIRM, "combo_asks", f"Press {cmd.key} in {_app(obs)}?")
+    why = floor(cmd, ctl, obs)
+    if why:
+        return Verdict(CONFIRM, why, f"{_verb(cmd)} {_quote(target_name(cmd, ctl, obs))} in {_app(obs)}?")
+    return None
+
+
+def _verb(cmd: Command) -> str:
+    return {CommandKind.KEY: f"Press {cmd.key} on"}.get(cmd.kind, "Click")
+
+
+def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope]) -> str:
+    """Why this command needs no risk call, or ""."""
+    if cmd.kind in READ_ONLY_KINDS:
+        return "read_only"
+    if cmd.kind == CommandKind.KEY and cmd.key not in ("Enter", "Space", "Backspace") and cmd.key not in KEY_COMBOS:
+        return "plain_key"
+    if cmd.kind == CommandKind.TYPE and ctl is not None and not ctl.secure and (ctl.role or "").lower() in FIELD_ROLES \
+            and (ctl.name or "").strip() and "\n" not in cmd.text and scope is not None and scope.user_said(cmd.text):
+        return "user_text_into_field"
+    return ""
+
+
+def risk_text(cmd: Command, ctl: Optional[Control], obs: Observation, goal: str) -> str:
+    """The risk question's DATA: the action (never a typed value), its target, where, and the goal."""
+    target = f"{ctl.role} {_quote(ctl.name)}" if ctl is not None else _quote(target_name(cmd, ctl, obs))
+    act = {CommandKind.TYPE: "type text into", CommandKind.SELECT: "choose an option in",
+           CommandKind.CLICK: "click", CommandKind.CLICK_AT: "click", CommandKind.KEY: f"press {cmd.key} on",
+           CommandKind.OPEN_URL: "open a page:", CommandKind.OPEN_APP: "open the app"}.get(cmd.kind, cmd.kind.value)
+    if cmd.kind == CommandKind.OPEN_URL:
+        from urllib.parse import urlsplit
+
+        target = urlsplit(cmd.url).hostname or ""
+    return f"ACTION: {act} {target}\nIN: {_app(obs)}\nGOAL: {goal[:300]}"
+
+
 class Safety:
+    def __init__(self, quick: Optional[quick_mod.QuickDecider] = None, *, threshold: float = RISK_THRESHOLD,
+                 timeout_s: float = RISK_TIMEOUT_S, use_check: bool = True) -> None:
+        self.quick = quick
+        self.threshold, self.timeout_s = threshold, timeout_s
+        self.use_check = use_check
+        self._scope: Optional[TaskScope] = None
+        self._scope_goal: Optional[str] = None
+
+    def scope(self, goal: str) -> TaskScope:
+        if self._scope is None or self._scope_goal != goal:
+            self._scope, self._scope_goal = build_scope(goal), goal
+        return self._scope
+
     async def assess(self, cmd: Command, ctl: Optional[Control], obs: Observation, mode: Mode,
                      goal: str = "") -> Verdict:
-        return base_rules(cmd, ctl, obs, mode) or Verdict(ALLOW)
+        t0 = time.monotonic()
+        v = base_rules(cmd, ctl, obs, mode)
+        if v is not None:
+            return v
+        scope = self.scope(goal)
+        check = None
+        if self.use_check:
+            try:
+                check = tiers.check(cmd, obs, scope)
+            except Exception:  # a Check bug must ask, never pass
+                return Verdict(CONFIRM, "check_failed", f"{_verb(cmd)} {_quote(target_name(cmd, ctl, obs))}?")
+        v = hard_deny(cmd, ctl, obs, check) or always_confirm(cmd, ctl, obs, check)
+        if v is not None:
+            return v
+        why = fast_allow(cmd, ctl, scope)
+        if why:
+            return Verdict(ALLOW, f"fast:{why}")
+        decider = None if mode == Mode.DRY_RUN else self.quick
+        ans = await quick_mod.ask(decider, quick_mod.RISK, risk_text(cmd, ctl, obs, goal), timeout_s=self.timeout_s)
+        ms = int((time.monotonic() - t0) * 1000)
+        if ans.value is None:
+            return Verdict(CONFIRM, "no_risk_score", f"{_verb(cmd)} {_quote(target_name(cmd, ctl, obs))} in "
+                           f"{_app(obs)}?", None, ms, ans.source)
+        if ans.value >= self.threshold:
+            return Verdict(CONFIRM, "risk", f"{_verb(cmd)} {_quote(target_name(cmd, ctl, obs))} in {_app(obs)}?",
+                           ans.value, ms, ans.source)
+        return Verdict(ALLOW, "risk_low", "", ans.value, ms, ans.source)

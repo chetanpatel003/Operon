@@ -25,6 +25,7 @@ from ..autopilot import translator
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, Observation
 from . import modes, quick as quick_mod, tasks as tasks_mod
 from .frames import FrameGate
+from .killswitch import KillSwitch
 from .lines import LineReader
 from .modes import Mode
 from .planner import MAX_LINES, PlanRequest, PlannerError
@@ -112,14 +113,15 @@ class Engine:
                  actor: Optional[Actor] = None, safety: Optional[Safety] = None,
                  quick: Optional[quick_mod.QuickDecider] = None, limits: EngineLimits = EngineLimits(),
                  task_id: str = "", trace: Optional[EngineTrace] = None, frames: Optional[FrameGate] = None,
-                 clock=time.monotonic) -> None:
+                 kill: Optional[KillSwitch] = None, clock=time.monotonic) -> None:
         self.goal = goal
         self.driver, self.planner, self.host = driver, planner, host
         self.mode = modes.effective(mode)  # a fresh profile, or an acting mode without its Settings row: dry-run
         if modes.acts(self.mode) and actor is None:
             self.mode = Mode.DRY_RUN  # no way to act was given: never act some other way
         self.actor = actor
-        self.safety = safety or Safety()
+        self.safety = safety or Safety(quick)
+        self.kill = kill or KillSwitch(release=getattr(driver, "release_all", None))
         self.quick = quick
         self.limits = limits
         self.task_id = task_id or f"eng-{uuid.uuid4().hex[:12]}"
@@ -142,13 +144,21 @@ class Engine:
     def stop(self, reason: str = "user") -> None:
         self._stop_reason = self._stop_reason or reason
         self._stop.set()
+        self.kill.trigger(reason)
 
     def stopped(self) -> bool:
         if self._stop.is_set():
             return True
+        if self.kill.stopped():
+            self.stop(self.kill.reason or "kill")
+            return True
         try:
             if self.driver.stop_requested():
                 self.stop("driver")
+                return True
+            # the user took over the mouse or keyboard (the driver's watch): stop, in every mode
+            if modes.acts(self.mode) and self.driver.pause_requested():
+                self.stop("takeover:driver")
                 return True
         except Exception:
             pass
@@ -234,12 +244,14 @@ class Engine:
             while True:
                 try:
                     timeout = self.limits.first_word_s if first else self.limits.max_seconds
-                    chunk = await asyncio.wait_for(agen.__anext__(), timeout)
+                    chunk = await self._next_chunk(agen, timeout)
                 except StopAsyncIteration:
                     break
                 except asyncio.TimeoutError:
                     self.trace.event("planner", outcome="timeout", first=first)
                     return self._result(FAILED, "I couldn't reach the AI in time.")
+                if chunk is None:  # stopped while the planner was writing
+                    return self._result(STOPPED, "Stopped.")
                 if first:
                     first = False
                     self.trace.event("planner", outcome="first_word", ms=int((time.monotonic() - t0) * 1000))
@@ -262,6 +274,36 @@ class Engine:
                 pass
         self.trace.event("planner", outcome="end", ms=int((time.monotonic() - t0) * 1000), lines=n_lines)
         return None
+
+    async def _next_chunk(self, agen, timeout: float) -> Optional[str]:
+        """The planner's next chunk, or None as soon as the task is stopped (Esc twice, Stop, a takeover)."""
+        nxt = asyncio.ensure_future(agen.__anext__())
+        halt = asyncio.ensure_future(self._stop.wait())
+        try:
+            done, _ = await asyncio.wait({nxt, halt}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            halt.cancel()
+        if nxt in done:
+            return nxt.result()
+        nxt.cancel()
+        if halt in done or self.stopped():
+            return None
+        raise asyncio.TimeoutError()
+
+    # -- the user's input (routes and the shell's watch call these) ------------------------------------------------
+
+    def escape(self, at: Optional[float] = None) -> bool:
+        """One Esc press; the second within a second stops everything."""
+        if self.kill.on_escape(at):
+            self.stop(self.kill.reason)
+            return True
+        return False
+
+    def user_input(self, kind: str, key: str = "") -> bool:
+        if self.kill.on_input(kind, key):
+            self.stop(self.kill.reason)
+            return True
+        return False
 
     # -- one line --------------------------------------------------------------------------------------------------
 

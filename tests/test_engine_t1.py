@@ -99,7 +99,7 @@ async def test_dry_run_plan_card_marks_what_would_ask_and_what_never_runs():
 
     host = RecHost()
     plan = ScriptedPlanner(['type @1 "sam@example.com"\ntype @4 "hunter2"\nclick @3\n'])
-    res = await Engine(goal="email sam", driver=mail_driver(), planner=plan, host=host, safety=AsksOnSend()).run()
+    res = await Engine(goal="email sam", driver=mail_driver(password=True), planner=plan, host=host, safety=AsksOnSend()).run()
     assert res.outcome == PLANNED
     card = host.plans[0]
     assert any("Type into \"To\"" in ln and "(" in ln for ln in card)
@@ -128,7 +128,7 @@ async def test_each_line_runs_the_moment_it_is_complete():
             order.append(f"act {cmd.ref}")
             return await super().__call__(cmd, ctl, obs, confirmed)
 
-    res = await Engine(goal="email sam about hello", driver=d, planner=Planner(), host=RecHost(),
+    res = await Engine(goal="email sam@example.com about hello", driver=d, planner=Planner(), host=RecHost(),
                        actor=Actor(d)).run()
     assert res.outcome == DONE
     assert order[:3] == ["act 1", "planner wrote line 2", "act 2"]
@@ -149,7 +149,7 @@ async def test_a_ref_that_moved_after_an_action_makes_the_planner_look_again():
 async def test_secure_field_gets_zero_typed_characters():
     """EN-2: a password field is never typed into, in any mode."""
     allow(Mode.DRIVE)
-    d = mail_driver()
+    d = mail_driver(password=True)
     actor = DirectActor(d)
     host = RecHost()
     res = await Engine(goal="log in", driver=d, planner=ScriptedPlanner(['type @4 "hunter2"\n']), host=host,
@@ -180,7 +180,7 @@ async def test_stop_ends_the_task_before_the_next_act():
     allow(Mode.DRIVE)
     d = mail_driver()
     actor = DirectActor(d)
-    eng = Engine(goal="x", driver=d, planner=ScriptedPlanner(['type @1 "a"\ntype @2 "b"\n']), host=RecHost(),
+    eng = Engine(goal="write a and b", driver=d, planner=ScriptedPlanner(['type @1 "a"\ntype @2 "b"\n']), host=RecHost(),
                  actor=actor)
 
     orig = actor.__call__
@@ -218,7 +218,7 @@ async def test_step_done_check_sends_the_planner_back_when_the_model_says_not_ye
     d = mail_driver()
     qd = quick.ScriptedQuick({quick.STEP_DONE: False})
     plan = ScriptedPlanner(['type @1 "a"\ndone "ok"\n', 'done "really"\n'])
-    eng = Engine(goal="x", driver=d, planner=plan, host=RecHost(), actor=DirectActor(d), quick=qd,
+    eng = Engine(goal="write a", driver=d, planner=plan, host=RecHost(), actor=DirectActor(d), quick=qd,
                  limits=EngineLimits(max_looks=2))
     res = await eng.run()
     assert len(plan.requests) == 2 and qd.asked[0][0] == quick.STEP_DONE
@@ -292,7 +292,7 @@ async def test_planner_is_told_when_the_screen_is_unchanged():
 async def test_trace_is_local_private_and_never_holds_typed_values_or_frames():
     allow(Mode.DRIVE)
     d = mail_driver()
-    eng = Engine(goal="email sam the secret plan", driver=d,
+    eng = Engine(goal="email sam@example.com the secret plan", driver=d,
                  planner=ScriptedPlanner(['type @1 "sam@example.com"\ntype @2 "secret plan"\ndone "sent"\n']),
                  host=RecHost(), actor=DirectActor(d))
     await eng.run()
