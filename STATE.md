@@ -109,7 +109,13 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   - With Oculiz's own window in front, it says so and looks at nothing.
   - A 429 (credits, the engine's daily limit) says the server's own words.
   - engine-first-run.md is rewritten for Haiku, the voice, the rings and routines.
-- E5 (local MCP server, stdio, off by default), E6 (live mode, off by default): next.
+- E4 #82: merged (main 36ac011).
+- E5, a local MCP server: branch engine/e5-mcp. `--mcp` runs over stdio, with JSON-RPC written here (no new
+  dependency) and no port. Tools: plan (always a dry run), run (also a dry run for now: EN-3, the user's stop can't reach this
+  process; mcp.ACTS_HERE = False), status, stop. Each runs the
+  same Engine with GateActor (act() and the gate). A headless turn declines every card. Off by default
+  (engine_mcp_enabled, Settings row only); the disclosure must have been read.
+- E6 (live mode, off by default): next.
 - The dmg rebuild is dropped (Chetan: he builds it himself once everything is done).
 - The live engine call: not run here. Chetan's OK came only through the driver; my rules need it in this session.
   Handed to the driver, which can run it in its own session.

@@ -1186,6 +1186,17 @@ async function loadEngine() {
   leg.appendChild(document.createTextNode(" Use the old companion (Guide, Files, answers) instead of the engine."));
   box.appendChild(leg);
 
+  const mcp = el("label", "muted cmp-pack");
+  const mcb = el("input");
+  mcb.type = "checkbox"; mcb.checked = !!d.mcp;
+  mcb.addEventListener("change", async () => { mcb.disabled = true; await engineRequest("/api/companion/engine/settings", { id: "mcp", on: mcb.checked }).catch(() => {}); loadEngine(); });
+  mcp.appendChild(mcb);
+  mcp.appendChild(document.createTextNode(" Let other apps on this computer use the engine (an MCP server they start "
+    + "themselves; nothing opens a port). For now they can only plan (a dry run): acting needs your stop key wired to them."));
+  box.appendChild(mcp);
+  if (d.mcp) box.appendChild(el("div", "muted", "Command for the other app: oculiz-backend --mcp "
+    + "(in Oculiz.app/Contents/Resources/backend-bin)"));
+
   const doc = el("button", "btn", "Check what the engine needs");
   doc.type = "button";
   const out = el("pre", "eng-doctor");

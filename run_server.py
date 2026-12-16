@@ -32,6 +32,13 @@ if __name__ == "__main__":
 
         sys.exit(files_check())
 
+    if sys.argv[1:2] == ["--mcp"]:
+        # E5: the engine for other agents on this computer, as a local MCP server over stdio. No port is opened;
+        # off until the user turns it on in Settings → Engine.
+        from backend.companion.engine.mcp import main as mcp_main
+
+        sys.exit(mcp_main())
+
     if sys.argv[1:2] == ["--doctor"]:
         # The engine's doctor: permissions, drivers, Oculiz AI, the engine's state, in plain English. Read only: no
         # server starts, nothing is opened or clicked, no model is called.
