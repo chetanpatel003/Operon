@@ -144,3 +144,9 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   worker's own setup and the do_task tool only; per-minute billing; caps; it closes at zero credits). App
   engine/live.py. AI_MODELS_LIVE ships empty, so live talk is busy until Chetan sets a model (e.g. gemini-4-live).
   The worker isn't deployed and no live call was made.
+- #88 (live talk model gemini-4-live) and #89 (the debug log off by default) are merged (main ad75af7). P3 (zoom,
+  double and right click, a contract change) waits for Chetan's word in this session.
+- F1, speech hints: branch engine/f1-stt-hints. Local faster-whisper gets the language, an Indian-locale style line,
+  and a vocabulary from the screen, the open apps and the task. The intent and planner prompts say heard words may be
+  misheard (intent at 899/900 tokens).
+- F2, reuse the tab: branch engine/f2-reuse-tab.

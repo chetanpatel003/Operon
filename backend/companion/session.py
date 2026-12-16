@@ -286,8 +286,12 @@ def transcribe(audio, hint_words: list[str] | None = None) -> str:
     return heard(audio, hint_words)[0]
 
 
-def heard(audio, hint_words: list[str] | None = None) -> tuple[str, bool]:
-    """The words, and whether every segment was heard clearly (task-context: only clear words widen a scope)."""
+def heard(audio, hint_words: list[str] | None = None, style_line: str = "") -> tuple[str, bool]:
+    """The words, and whether every segment was heard clearly (task-context: only clear words widen a scope).
+    F1: `hint_words` (hearing.for_turn: names on screen, open apps, the task's words) and `style_line` (an Indian
+    locale's line) go only to the local speech-to-text, as Whisper's initial_prompt."""
+    from . import hearing
+
     from .. import settings as app_settings
     from ..voice import stt
 
@@ -299,14 +303,11 @@ def heard(audio, hint_words: list[str] | None = None) -> tuple[str, bool]:
     from .. import priority
 
     model = stt._get_model()
-    lang = (app_settings.load().get("companion_language") or "en").strip() or None
-    if lang == "auto":
-        lang = None
-    words = ["Oculiz"] + (hint_words or [])
+    lang = hearing.language(app_settings.load().get("companion_language"))
     with priority.interactive():
         segments, _info = model.transcribe(
             audio, language=lang, vad_filter=True, **stt.FAST,
-            initial_prompt="Vocabulary: " + ", ".join(words) + ".",
+            initial_prompt=hearing.prompt(list(hint_words or []), style_line),
         )
         segs = list(segments)
     clear = bool(segs) and all(getattr(s, "no_speech_prob", 1.0) <= CLEAR_NO_SPEECH
@@ -1724,6 +1725,18 @@ def _router_request(inp: TurnInput, text: str, skill_start: dict | None, **kw) -
                           continue_guide=inp.continue_guide, skill_start=skill_start is not None, **kw)
 
 
+def _hints_for(turn) -> list[str]:
+    """F1: hearing.for_turn with the current task's goal; never raises (no hints is fine)."""
+    from . import hearing
+
+    try:
+        rec = getattr(STATE.tasks, "active", None)
+        goal = str(getattr(rec, "goal", "") or "") if rec is not None and not callable(rec) else ""
+        return hearing.for_turn(getattr(turn, "prep", None), goal)
+    except Exception:
+        return []
+
+
 async def _hear(turn: "agent_loop.Turn", inp: TurnInput) -> tuple[str, dict | None] | None:
     """The request's words (typed, or transcribed after the talk key) and a
     skill started from the app. None when there is nothing to do (the user
@@ -1744,9 +1757,16 @@ async def _hear(turn: "agent_loop.Turn", inp: TurnInput) -> tuple[str, dict | No
         user_text = f"Run my skill: {skill_start['title']}"
     if inp.voice:
         emit({"type": "status", "state": "transcribing"})
-        audio = await asyncio.to_thread(shared_recorder().stop)
+        from .. import settings as app_settings
+        from . import hearing
+
+        # F1: the names this turn's words likely use, read while the mic stops (local only: they go to the local
+        # speech-to-text and nowhere else)
+        audio, hints = await asyncio.gather(asyncio.to_thread(shared_recorder().stop),
+                                            asyncio.to_thread(_hints_for, turn))
         turn.mark_time("mic_stopped")
-        user_text, clear = await asyncio.to_thread(heard, audio)
+        style_line = hearing.style(hearing.os_locale(), app_settings.load().get("companion_language"))
+        user_text, clear = await asyncio.to_thread(heard, audio, hints, style_line)
         turn.own_words = clear and not inp.suggested  # an unclear voice line never widens a task's scope
         turn.mark_time("transcribed")
         if not user_text:
