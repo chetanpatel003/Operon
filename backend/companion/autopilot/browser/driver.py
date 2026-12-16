@@ -72,6 +72,11 @@ def _inside(rect, area) -> bool:
     return ax <= cx <= ax + aw and ay <= cy <= ay + ah
 
 
+SETTLE_ENOUGH = 12   # a first look with this many controls is a loaded page
+SETTLE_POLL_S = 0.4
+SETTLE_MAX_S = 3.0
+
+
 class BrowserDriver(DesktopDriver):
     lane = Lane.WEB
 
@@ -111,6 +116,29 @@ class BrowserDriver(DesktopDriver):
         return int(front.get("pid") or 0) == self.pid > 0
 
     async def observe(self) -> Observation:
+        obs = await self._observe_once()
+        if not getattr(self, "_settled", False) and not self.closed:
+            # the first look of a task: a page still loading shows a few controls (Chetan's 15 Dec run: 3 on a
+            # YouTube results page, so Decide clicked the search box). Look again until the count stops growing.
+            self._settled = True
+            waited, last = 0.0, len(obs.controls)
+            host0 = (self._last or (None, None, ""))[2]
+            while last < SETTLE_ENOUGH and waited < SETTLE_MAX_S and not self.url_unreadable and not self._away:
+                await asyncio.sleep(SETTLE_POLL_S)
+                waited += SETTLE_POLL_S
+                self._acted = True  # the page's own load changes its title: not the user switching tabs
+                again = await self._observe_once()
+                if (self._last or (None, None, ""))[2] != host0:
+                    self._away = True  # another site in that window: the user went to another tab (pause)
+                    obs = again
+                    break
+                if len(again.controls) <= last:
+                    obs = again
+                    break
+                obs, last = again, len(again.controls)
+        return obs
+
+    async def _observe_once(self) -> Observation:
         obs = await super().observe()
         if self.closed:
             return obs

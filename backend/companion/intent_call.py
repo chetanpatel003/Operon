@@ -346,6 +346,8 @@ async def call(words: str, *, context: str = "", autopilot_on: bool = False, ima
                 text += chunk
                 if len(text) > MAX_TOKENS * 6:
                     break
+                if json_complete(text):
+                    break  # the answer is whole: act on it now, not when the stream ends (Chetan's 15 Dec run)
     except brain.ModelTimeout:
         res.outcome = "timeout"
     except Exception:
@@ -365,6 +367,30 @@ async def call(words: str, *, context: str = "", autopilot_on: bool = False, ima
     res.play, res.open, res.site = d["play"], d["open"], d["site"]
     res.screen_note = d["screen_note"] if image_b64 else ""  # a note only from a screenshot actually sent
     return res
+
+
+def json_complete(text: str) -> bool:
+    """The reply's first JSON object has closed (braces balanced outside strings). Only a cue to stop reading:
+    parse() still decides whether it is a good answer."""
+    depth, in_str, esc, seen = 0, False, False, False
+    for ch in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+            seen = True
+        elif ch == "}":
+            depth -= 1
+            if seen and depth == 0:
+                return True
+    return False
 
 
 # -- code checks after the label --------------------------------------------------------------------------------------

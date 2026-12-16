@@ -316,6 +316,13 @@ def wrap_complete(fn):
 
     @functools.wraps(fn)  # keeps the client's own signature (callers look for max_tokens and the like)
     async def complete(self, *args, **kwargs):
+        # a call that ends before the server answers must not carry the last call's credits, model or usage
+        for attr, blank in (("credits_used", 0.0), ("answered_by", ""), ("usage", None)):
+            if attr in self.__dict__ or hasattr(type(self), attr):
+                try:
+                    setattr(self, attr, blank)
+                except Exception:
+                    pass
         if not enabled():
             async for chunk in fn(self, *args, **kwargs):
                 yield chunk
@@ -329,11 +336,14 @@ def wrap_complete(fn):
         t0 = time.perf_counter()
         first_ms = None
         out: list[str] = []
+        chunks: list[list[int]] = []  # [ms since the call started, characters] per piece of the reply
         outcome = "answered"
         try:
             async for chunk in fn(self, *args, **kwargs):
                 if first_ms is None:
                     first_ms = round((time.perf_counter() - t0) * 1000)
+                if len(chunks) < 400:
+                    chunks.append([round((time.perf_counter() - t0) * 1000), len(chunk)])
                 out.append(chunk)
                 yield chunk
         except GeneratorExit:
@@ -345,7 +355,7 @@ def wrap_complete(fn):
         finally:
             try:
                 model_call(self, model, messages, system, image_b64, images_b64, "".join(out),
-                           round((time.perf_counter() - t0) * 1000), first_ms, outcome)
+                           round((time.perf_counter() - t0) * 1000), first_ms, outcome, chunks)
             except Exception:
                 pass
 
@@ -368,7 +378,8 @@ def lookup_call(stage_name: str, request: dict, result: dict, ms: int) -> None:
                    str(result.get("reason") or "none"))})
 
 
-def model_call(client, model, messages, system, image_b64, images_b64, reply, ms, first_ms, outcome) -> None:
+def model_call(client, model, messages, system, image_b64, images_b64, reply, ms, first_ms, outcome,
+               chunks=None) -> None:
     ctx = _ctx()
     if ctx is not None:
         _flush_turn(ctx)
@@ -406,7 +417,7 @@ def model_call(client, model, messages, system, image_b64, images_b64, reply, ms
            "answered_by": str(getattr(client, "answered_by", "") or getattr(client, "provider_name", "") or ""),
            "system": system or "", "messages": msgs, "reply": reply, "ms": ms, "first_token_ms": first_ms,
            "tokens": dict(usage) if isinstance(usage, dict) else None,
-           "cost": getattr(client, "credits_used", None), "outcome": outcome}
+           "cost": getattr(client, "credits_used", None), "outcome": outcome, "chunks": chunks or []}
     t0 = (ctx or {}).get("t0")
     line = {"type": rec.pop("type"), "ts": _iso(time.time()),
             "ms": round((time.perf_counter() - t0) * 1000) if t0 is not None else None,

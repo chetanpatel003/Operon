@@ -1370,6 +1370,7 @@ async def _intent_route(turn, req, rules_route):
     except Exception:
         turn.front = None
     turn.front_read = True
+    debug_trace.front(turn.turn_id, turn.front)  # PR I: before the intent call's line, so the turn line has it
     reason = _screen_reason(turn)
     turn.intent_capture = reason
     b64, px, kind = None, [], "none"
