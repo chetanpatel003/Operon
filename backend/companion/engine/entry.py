@@ -42,6 +42,7 @@ SHOW_S = 0.6  # E2: how long a target is ringed before the action (acting modes)
 PREVIEW_EACH_S = 1.4  # E2: each planned target's turn on the dry-run plan card
 PREVIEW_MAX = 8
 
+PLAYER_FACTORY = None  # E9, tests: (turn, host) -> a player (None: PlayHost)
 POINTER = None  # E7, tests: a stand-in for the platform's pointer read (None: platform.get().cursor())
 RUNNING: Optional[Engine] = None
 LAST_TASK: Optional[dict] = None  # E3: the last finished task ({"goal", "steps"}), in memory only, for `routine save`  # the task in progress, for the stop and Esc routes
@@ -206,6 +207,31 @@ class EngineHost:
         return await self.ui.ask(question, choices)
 
 
+class PlayHost:
+    """E9: the engine's play command through the play lane's own steps (play.prepare, find, open_found, open_results),
+    on this companion turn: act() and the gate, profile "play", the site seeded as the play lane seeds it, the Spotify
+    app when installed, F2's tab reuse. Nothing is copied from the play lane."""
+
+    def __init__(self, turn, host) -> None:
+        self.turn, self.host = turn, host
+
+    async def find(self, site: str, q: str, dry: bool = False) -> dict:
+        from .. import play
+
+        play.prepare(self.turn, site)
+        return await play.find(self.turn, self.host, site, q, dry=dry)
+
+    async def open(self, site: str, url: str) -> dict:
+        from .. import play
+
+        return await play.open_found(self.turn, self.host, site, url)
+
+    async def open_results(self, site: str, q: str) -> str:
+        from .. import play
+
+        return await play.open_results(self.turn, self.host, site, q)
+
+
 def plan_summary(lines: Sequence[str]) -> str:
     """The plan card's spoken line, written by code: how many steps, and that nothing was clicked."""
     steps = [x for x in lines if not str(x).startswith("  ")]
@@ -245,6 +271,12 @@ async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[Eng
         live.report(live_task, "not_allowed", DISCLOSURE_LINE)
         return None
     mode = modes.effective()
+    try:  # E9, fast: the kept-alive connection to Oculiz's server, opened before the first call (F59)
+        from ...clients import oculiz_conn
+
+        oculiz_conn.warm()
+    except Exception:
+        pass
     driver = await _driver(turn, host, mode)
     if driver is None:
         await ui.say(getattr(turn, "screen_line", "") or CANT_HERE_LINE)
@@ -272,7 +304,8 @@ async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[Eng
     eng = Engine(goal=words, driver=driver, planner=planner, host=ui, mode=mode,
                  actor=GateActor(turn, host, driver) if modes.acts(mode) else None, quick=quick, kill=kill,
                  task_id=f"eng-{getattr(turn, 'turn_id', '') or int(time.time())}", last_task=LAST_TASK,
-                 live=config.live_on(), instant=instant_mod.match(words), pointer=POINTER)
+                 live=config.live_on(), instant=instant_mod.match(words), pointer=POINTER,
+                 player=PLAYER_FACTORY(turn, host) if PLAYER_FACTORY is not None else PlayHost(turn, host))
     RUNNING = eng
     try:
         res = await eng.run()

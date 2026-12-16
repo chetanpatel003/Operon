@@ -181,7 +181,7 @@ def _not_connected(turn, service: str) -> None:
 
 
 # -- play ----------------------------------------------------------------------------------------------------------------
-async def play(turn, host, site: str, q: str, *, ready_fn=None) -> dict | None:
+async def play(turn, host, site: str, q: str, *, ready_fn=None, dry: bool = False) -> dict | None:
     """The connected account's turn at "play X on <site>". None: not connected, or nothing found (D1 carries on).
     {"url", "via": "connected"}: open it as D1 opens a found link. {"done": outcome}: Spotify played (or the user said
     no on the device card)."""
@@ -195,6 +195,8 @@ async def play(turn, host, site: str, q: str, *, ready_fn=None) -> dict | None:
         return {"url": f"https://www.youtube.com/watch?v={items[0]['id']}", "via": "connected"}
     track = items[0]["id"]
     url = f"https://open.spotify.com/track/{track}"
+    if dry:  # E9: a dry run acts on nothing: what was found, never played on a device
+        return {"url": url, "via": "connected"}
     devices = await read(turn, host, "spotify", "devices") or []
     device = next((d for d in devices if d.get("active")), None)
     if device is None:

@@ -35,6 +35,7 @@ select @N "option"       pick an option
 key "Enter"              a key or shortcut: Enter, Tab, Escape, arrows, a letter, "cmd+t"
 scroll up | scroll down
 open url "https://…"
+play "what" on youtube   play a song or video (or: on spotify); it's looked up and opened for you, no clicks
 wait_for "text"
 back
 say "short words"

@@ -139,7 +139,7 @@ class Engine:
                  quick: Optional[quick_mod.QuickDecider] = None, limits: EngineLimits = EngineLimits(),
                  task_id: str = "", trace: Optional[EngineTrace] = None, frames: Optional[FrameGate] = None,
                  kill: Optional[KillSwitch] = None, last_task: Optional[dict] = None, live: bool = False,
-                 instant=None, pointer=None, clock=time.monotonic) -> None:
+                 instant=None, pointer=None, player=None, clock=time.monotonic) -> None:
         self.goal = goal
         self.driver, self.planner, self.host = driver, planner, host
         self.mode = modes.effective(mode)  # a fresh profile, or an acting mode without its Settings row: dry-run
@@ -176,6 +176,9 @@ class Engine:
         self.instant = instant
         self._pointer = pointer
         self.instant_ran = False
+        # E9: the play lookup (play.find / open_found / open_results through the companion's turn: entry.PlayHost)
+        self.player = player
+        self._play_task = None
 
     # -- control ---------------------------------------------------------------------------------------------------
 
@@ -238,6 +241,12 @@ class Engine:
 
     async def _run(self) -> EngineResult:
         noop = 0  # looks in a row where nothing happened
+        if self.instant is not None and self.instant.kind == "play" and self.player is not None:
+            # E9, fast: the lookup starts now, in parallel with the first look
+            self._play_task = asyncio.ensure_future(self.player.find(self.instant.site, self.instant.text,
+                                                                     dry=self.mode == Mode.DRY_RUN))
+            self.trace.event("play", phase="start", origin="instant:play")
+            await asyncio.sleep(0)  # let the lookup send its request before the look starts reading the screen
         if self.instant is not None:
             res = await self._instant()
             if res is not None:
@@ -285,6 +294,10 @@ class Engine:
         inst = self.instant
         origin = f"instant:{inst.kind}"
         obs = await self._look()
+        if inst.kind == "play":
+            if self.player is None:
+                return None  # no lookup here (a test, the MCP server): the planner decides
+            return await self._play(inst.site, inst.text, origin, self._play_task)
         pointer = None
         if inst.kind == "click":
             try:
@@ -322,6 +335,64 @@ class Engine:
         if self.mode == Mode.DRY_RUN:
             return await self._show_plan()
         return self._result(DONE, "")
+
+    async def _play(self, site: str, q: str, origin: str, task=None) -> Optional[EngineResult]:
+        """E9: play through the play lane's own steps. A hit opens the playable link through act() (no card, no
+        planner round); a dry run only shows "I'd open …". A miss opens the results page and returns None: the planner
+        carries on there (a dry run shows that step and does nothing). The trace keeps each phase's time, the way it
+        was found and the credits: never what was asked for or a link."""
+        from ..play import SITE_NAME
+
+        name = SITE_NAME.get(site, site)
+        t0 = time.monotonic()
+        if task is None:
+            task = asyncio.ensure_future(self.player.find(site, q, dry=self.mode == Mode.DRY_RUN))
+            self.trace.event("play", phase="start", origin=origin)
+        try:
+            found = await task
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            found = {"url": "", "reason": "busy"}
+        credits = float(found.get("credits") or 0)
+        self.credits += credits
+        self.trace.event("play", phase="lookup", origin=origin, lookup_ms=int(found.get("ms") or (time.monotonic() - t0)
+                                                                              * 1000),
+                         hit=bool(found.get("url")), via=str(found.get("via") or ""), credits=credits,
+                         reason=str(found.get("reason") or ""), done=str(found.get("done") or ""))
+        if "done" in found:  # Spotify already played on the user's active device (never in a dry run)
+            from ..connected import PLAYING_ON
+
+            self.tasks.add_command(f"Play it on {name}", "play", tasks_mod.DONE, origin)
+            return self._result(DONE, PLAYING_ON) if found["done"] == "played" else \
+                self._result(DECLINED, "OK, I didn't play it.")
+        if found.get("url"):
+            if self.mode == Mode.DRY_RUN:
+                self.tasks.add_command(f'I\'d open "{q[:60]}" on {name}', "open_url", tasks_mod.PLANNED, origin)
+                return await self._show_plan()
+            t1 = time.monotonic()
+            r = await self.player.open(site, found["url"])
+            self.acted += 1
+            self.trace.event("play", phase="open", origin=origin, ok=bool(r.get("ok")),
+                             open_ms=int((time.monotonic() - t1) * 1000))
+            if r.get("ok"):
+                self.tasks.add_command(f"Open it on {name}", "open_url", tasks_mod.DONE, origin)
+                return self._result(DONE, str(r.get("line") or "Playing it."))
+            return self._result(DECLINED, "OK, I didn't open it.")
+        if self.mode == Mode.DRY_RUN:
+            self.tasks.add_command(f"Open the {name} results page and pick the first match", "open_url",
+                                   tasks_mod.PLANNED, origin)
+            return await self._show_plan()
+        t1 = time.monotonic()
+        status = await self.player.open_results(site, q)
+        self.acted += 1
+        self.trace.event("play", phase="open", origin=origin, results=True, ok=status == "ok",
+                         open_ms=int((time.monotonic() - t1) * 1000))
+        if status != "ok":
+            return self._result(DECLINED, "OK, I didn't open it.")
+        self.tasks.add_command(f"Open the {name} results page", "open_url", tasks_mod.DONE, origin)
+        self._answers.append(f"THE {name.upper()} RESULTS PAGE IS OPEN: click the first result that matches the goal.")
+        return None
 
     def _count_credits(self) -> None:
         meter = getattr(self.planner, "last_meter", None) or {}
@@ -486,6 +557,16 @@ class Engine:
         if line.lower().startswith("routine "):
             await self._routine(line)
             return
+        if line.lower().startswith("play "):
+            import re as _re
+
+            m = _re.match(r'play\s+"([^"]{1,120})"\s+on\s+(youtube|spotify)\s*$', line.strip(), _re.IGNORECASE)
+            if not m or self.player is None:
+                self._bad += 1
+                self.trace.event("line", ok=False, reason="bad_play" if m is None else "no_player")
+                return
+            res = await self._play(m.group(2).lower(), m.group(1).strip(), "planner")
+            raise _Finish(res) if res is not None else _Replan()
         parsed = translator.translate(line)
         if not parsed.ok:
             self._bad += 1

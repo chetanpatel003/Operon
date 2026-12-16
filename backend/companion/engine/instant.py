@@ -17,6 +17,8 @@ before.
     open <app>                                  open app (the Files launch, through act())    <app> kholo
     again | a little more | another page        within REPEAT_S of a scroll: the same (more: half of it)
                                                 (phir se, thoda aur)
+    play <x> on youtube|spotify                 E9: the play lookup (connected account, then the worker's /ai/play),
+    <x> youtube pe chalao / spotify pe bajao    no planner call; <x> itself has no joiner or punctuation
 
 Not instant (to the planner): zoom, double click and right click (the command contract has no zoom keys and no
 double- or right-click kind); words with a joiner (and, then, to, in, into, on, with, for, from, at, after, before,
@@ -69,6 +71,9 @@ _PRESS = re.compile(r"^(?:press|hit|tap)\s+(?P<k>.+)$", re.I)
 _AGAIN = re.compile(r"^(?:again|once more|one more time|do it again|phir se|fir se|dobara|ek baar aur)$", re.I)
 _MORE = re.compile(r"^(?:a\s+(?:little|bit|tad)\s+more|little\s+more|bit\s+more|thoda\s+(?:aur|or)|thora\s+aur)$",
                    re.I)
+_PLAY = re.compile(r"^play\s+(?P<q>.+?)\s+on\s+(?P<s>youtube|spotify)$", re.I)
+_PLAY_HI = re.compile(r"^(?P<q>.+?)\s+(?P<s>youtube|spotify)\s+(?:pe|par|pr|mein|me|main)\s+"
+                      r"(?:chalao|chala do|chalado|bajao|baja do|bajado|lagao|laga do|play)$", re.I)
 _ANOTHER_PAGE = re.compile(r"^(?:another|one\s+more|next|agla|agle)\s+(?:full\s+)?(?:page|screen)$", re.I)
 
 # Fixed phrases with an answer of their own (checked before the joiner test, since they are whole phrases).
@@ -106,6 +111,7 @@ class Instant:
     count: int = 0
     unit: str = ""  # scroll | page (for again)
     browser_only: bool = False
+    site: str = ""  # E9, play: youtube | spotify
 
 
 @dataclass
@@ -217,6 +223,13 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
     if m:
         nxt = m.group("w").lower() in ("next", "agla", "agle")
         return Instant("tab", (Command(CommandKind.KEY, key="ctrl+tab" if nxt else "ctrl+shift+tab"),))
+
+    m = _PLAY.match(s) or _PLAY_HI.match(s)  # E9: a whole shape (its "on" isn't a joiner); what to play has none
+    if m:
+        what = m.group("q").strip().strip('"').strip()
+        if what and len(what) <= 120 and not _PUNCT.search(what) and not _JOINER.search(what):
+            return Instant("play", text=what, site=m.group("s").lower())
+        return None
 
     # -- a task for the model: punctuation or a joiner ---------------------------------------------------------------
     if _PUNCT.search(s) or _JOINER.search(low):
