@@ -346,7 +346,7 @@ def debug_trace_settings_set(body: DebugTraceBody) -> dict:
 # -- The engine (companion/engine/): Settings rows (a click only), the doctor, and Esc / Stop for a running task --------
 
 class EngineSettingBody(BaseModel):
-    id: str  # "mode" | "consent_background" | "consent_drive" | "legacy" | "mcp"
+    id: str  # "mode" | "consent_background" | "consent_drive" | "legacy" | "mcp" | "live"
     on: bool = False
     value: str = ""  # for "mode": dry_run | background | drive
 
@@ -355,6 +355,7 @@ def _engine_listing() -> dict:
     from .engine import config as engine_config, disclosure, mcp as engine_mcp, modes as engine_modes
 
     return {**engine_modes.listing(), "legacy": engine_config.legacy_on(), "mcp": engine_mcp.enabled(),
+            "live": engine_config.live_on(),
             "disclosure_seen": engine_config.disclosure_seen(), "disclosure": disclosure.as_dict()}
 
 
@@ -379,6 +380,8 @@ def engine_settings_set(body: EngineSettingBody) -> dict:
             ok = engine_modes.set_consent(engine_modes.Mode.DRIVE, body.on)
         elif body.id == "legacy":
             ok = engine_config.set_legacy(body.on) is body.on
+        elif body.id == "live":  # E6: live mode (acting modes only)
+            ok = engine_config.set_live(body.on)
         elif body.id == "mcp":  # E5: other apps on this computer may use the engine (local, stdio)
             from .engine import mcp as engine_mcp
 

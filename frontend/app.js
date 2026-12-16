@@ -1186,6 +1186,15 @@ async function loadEngine() {
   leg.appendChild(document.createTextNode(" Use the old companion (Guide, Files, answers) instead of the engine."));
   box.appendChild(leg);
 
+  const live = el("label", "muted cmp-pack");
+  const lvb = el("input");
+  lvb.type = "checkbox"; lvb.checked = !!d.live;
+  lvb.addEventListener("change", async () => { lvb.disabled = true; await engineRequest("/api/companion/engine/settings", { id: "live", on: lvb.checked }).catch(() => {}); loadEngine(); });
+  live.appendChild(lvb);
+  live.appendChild(document.createTextNode(" Live mode: in Background or Drive, keep watching the screen and plan again "
+    + "when it changes, until the task is done (stops after 2 minutes with no change; Esc twice stops it)."));
+  box.appendChild(live);
+
   const mcp = el("label", "muted cmp-pack");
   const mcb = el("input");
   mcb.type = "checkbox"; mcb.checked = !!d.mcp;
