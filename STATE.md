@@ -139,3 +139,8 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   the gate, and Esc twice. Anything that doesn't fit the screen goes to the planner.
 - Not instant (to the planner): zoom (the contract has no cmd+= or cmd+- key), and double or right click (no
   contract kind). No contract change.
+- #85 and #86 are merged (main 5e02a1b).
+- E8, live talk: branch engine/e8-live-voice. Worker route GET /ai/live (a WebSocket proxy to Gemini Live: the
+  worker's own setup and the do_task tool only; per-minute billing; caps; it closes at zero credits). App
+  engine/live.py. AI_MODELS_LIVE ships empty, so live talk is busy until Chetan sets a model (e.g. gemini-4-live).
+  The worker isn't deployed and no live call was made.

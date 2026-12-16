@@ -777,6 +777,19 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
   doesn't fit the screen. Zoom, double click and right click aren't instant: the contract has no such keys or kinds.
   A match becomes ordinary commands, run through safety (with the offline risk check only), the mode, act() and the
   gate, and Esc twice. Background refuses a click. The trace's `origin` is `instant:<kind>`.
+- **Live talk (E8, `live.py`, worker `GET /ai/live`).** A realtime two-way voice conversation: Gemini Live through the
+  worker, which holds the key, sends the setup (its own system prompt and the one tool, `do_task`) and lets through
+  only the app's audio, `do_task` results and user text.
+  - **Billing and caps:** `LIVE_CREDITS_PER_MIN` per started minute; `LIVE_MINUTES_PER_ACCOUNT_PER_DAY`,
+    `GLOBAL_DAILY_LIVE_MINUTES` and `LIVE_SESSION_MAX_MIN`. It closes at zero credits. `AI_MODELS_LIVE` ships empty,
+    which means busy.
+  - **The model never acts or sees the screen.** `do_task(goal)` reaches the overlay as an ordinary "wake" request,
+    so the engine, its safety and its cards run it. Its lines go back as the tool's result.
+  - **Audio:** the mic and the replies go through `voice/pa`. Barge-in stops playback. Mute keeps the captions.
+  - **Ending:** Esc twice, saying "stop", Stop, or 60 s of quiet.
+  - **Settings:** off by default (`engine_live_talk`, a click only). Turning it on raises the disclosure to version 2
+    (your voice), which must be read again.
+  - **Trace:** counts only (`live-<id>.jsonl`), with no audio and no words.
 - **Naming rule:** `scripts/check_no_reference_name.py` before every commit and push. Resume file: `STATE.md`.
 
 ### Play (PR D1, `companion/play.py`)

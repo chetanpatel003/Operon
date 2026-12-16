@@ -346,16 +346,17 @@ def debug_trace_settings_set(body: DebugTraceBody) -> dict:
 # -- The engine (companion/engine/): Settings rows (a click only), the doctor, and Esc / Stop for a running task --------
 
 class EngineSettingBody(BaseModel):
-    id: str  # "mode" | "consent_background" | "consent_drive" | "legacy" | "mcp" | "live"
+    id: str  # "mode" | "consent_background" | "consent_drive" | "legacy" | "mcp" | "live" | "live_talk"
     on: bool = False
     value: str = ""  # for "mode": dry_run | background | drive
 
 
 def _engine_listing() -> dict:
-    from .engine import config as engine_config, disclosure, mcp as engine_mcp, modes as engine_modes
+    from .engine import config as engine_config, disclosure, live as engine_live, mcp as engine_mcp
+    from .engine import modes as engine_modes
 
     return {**engine_modes.listing(), "legacy": engine_config.legacy_on(), "mcp": engine_mcp.enabled(),
-            "live": engine_config.live_on(),
+            "live": engine_config.live_on(), "live_talk": engine_live.enabled(),
             "disclosure_seen": engine_config.disclosure_seen(), "disclosure": disclosure.as_dict()}
 
 
@@ -380,6 +381,10 @@ def engine_settings_set(body: EngineSettingBody) -> dict:
             ok = engine_modes.set_consent(engine_modes.Mode.DRIVE, body.on)
         elif body.id == "legacy":
             ok = engine_config.set_legacy(body.on) is body.on
+        elif body.id == "live_talk":  # E8: live talk (the disclosure must be read again: it names the audio)
+            from .engine import live as engine_live
+
+            ok = engine_live.set_enabled(body.on)
         elif body.id == "live":  # E6: live mode (acting modes only)
             ok = engine_config.set_live(body.on)
         elif body.id == "mcp":  # E5: other apps on this computer may use the engine (local, stdio)
@@ -413,9 +418,38 @@ def engine_doctor() -> dict:
 @router.post("/engine/escape")
 def engine_escape() -> dict:
     """One Esc press from the overlay or the shell; the second within a second stops the running task."""
-    from .engine import entry as engine_entry
+    from .engine import entry as engine_entry, live as engine_live
 
-    return {"stopped": engine_entry.escape()}
+    talk = engine_live.escape()  # E8: Esc twice ends a live talk too
+    return {"stopped": engine_entry.escape() or talk}
+
+
+class LiveMuteBody(BaseModel):
+    on: bool
+
+
+@router.post("/engine/talk/start")
+async def engine_talk_start() -> dict:
+    """E8: start a live talk (the overlay's or Settings' button). Off unless its Settings row is on and the disclosure
+    (version 2, which names the audio) was read."""
+    from .engine import live as engine_live
+
+    return await engine_live.start()
+
+
+@router.post("/engine/talk/stop")
+def engine_talk_stop() -> dict:
+    from .engine import live as engine_live
+
+    return {"stopped": engine_live.stop("stop")}
+
+
+@router.post("/engine/talk/mute")
+def engine_talk_mute(body: LiveMuteBody) -> dict:
+    """Mute: no audio is played; captions still show."""
+    from .engine import live as engine_live
+
+    return {"muted": engine_live.set_muted(body.on)}
 
 
 @router.get("/autopilot/settings", dependencies=[Depends(_settings_window)])
@@ -532,6 +566,9 @@ def stop(body: StopBody) -> dict:
     from .engine import entry as engine_entry
 
     engine_entry.stop("stop")  # the engine's task too (Esc in the overlay, the bar's Stop)
+    from .engine import live as engine_live
+
+    engine_live.stop("stop")  # E8: and a live talk
     if body.end_guide:
         session.STATE.end_guide("cancelled", "stopped")  # Esc / Stop: the walkthrough and its task
     return {"ok": True}

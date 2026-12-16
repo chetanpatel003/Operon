@@ -125,6 +125,7 @@ class EngineHost:
         self.turn, self.host = turn, host
         self.ui = OverlayHost(turn, host, driver)
         self._preview: list = []
+        self.live_task: Optional[str] = None  # E8: this request is a live session's do_task
 
     # -- E2: show before doing (the driving overlay's ring; driving-bar.js, state "show") ---------------------------
 
@@ -160,11 +161,18 @@ class EngineHost:
 
     async def speak(self, text: str, *, wait_s: float = 30) -> None:
         from .. import loop as agent_loop
+        from . import live
 
         text = " ".join(str(text or "").split())[:300]
         if not text:
             return
         self.ui.said.append(text)
+        if self.live_task is not None or live.active():
+            # E8: live talk speaks for the engine. Its lines show as captions here and go back as do_task's result.
+            live.progress(self.live_task, text)
+            self.turn.emit({"type": "line", "id": f"{getattr(self.turn, 'turn_id', 'e')}-live{len(self.ui.said)}",
+                            "text": text})
+            return
         try:
             await agent_loop._say(self.turn, self.host, text, wait_s)
         except Exception:
@@ -209,24 +217,41 @@ def plan_summary(lines: Sequence[str]) -> str:
 
 
 async def run(turn, host, words: str) -> Optional[EngineResult]:
-    global RUNNING, LAST_TASK
-    started = time.monotonic()
+    from . import live
+
     turn.tr.set_path("engine")
+    live_task = live.claim(words)  # E8: a live session's do_task: its result goes back to the live model
+    try:
+        return await _run(turn, host, words, live_task)
+    except BaseException:
+        live.report(live_task, "error")
+        raise
+
+
+async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[EngineResult]:
+    global RUNNING, LAST_TASK
+    from . import live
+
+    started = time.monotonic()
     ui = EngineHost(turn, host)
+    ui.live_task = live_task
     if not config.disclosure_seen():
         await ui.say(DISCLOSURE_LINE)
         turn.tinfo["outcome"] = "answered"
+        live.report(live_task, "not_allowed", DISCLOSURE_LINE)
         return None
     mode = modes.effective()
     driver = await _driver(turn, host, mode)
     if driver is None:
         await ui.say(getattr(turn, "screen_line", "") or CANT_HERE_LINE)
         turn.tinfo["outcome"] = "error"
+        live.report(live_task, "cant_here", getattr(turn, "screen_line", "") or CANT_HERE_LINE)
         return None
     from ..autopilot.turn import attach_gate
 
     attach_gate(driver, turn, host)
     ui = EngineHost(turn, host, driver)
+    ui.live_task = live_task
     if PLANNER_FACTORY is not None:
         planner = PLANNER_FACTORY()
     else:
@@ -260,6 +285,7 @@ async def run(turn, host, words: str) -> Optional[EngineResult]:
         LAST_TASK = {"goal": eng.goal, "steps": res.tasks.card_lines()}
     if res.outcome != PLANNED and res.line and res.line not in ui.said:
         await ui.say(res.line)
+    live.report(live_task, res.outcome, res.line if res.outcome != PLANNED else plan_summary(res.tasks.card_lines()))
     turn.tinfo["outcome"] = OUTCOME.get(res.outcome, "error")
     turn.tinfo["engine"] = {"mode": res.mode.value, "outcome": res.outcome, "looks": res.looks, "acted": res.acted,
                             "ms": int((time.monotonic() - started) * 1000)}

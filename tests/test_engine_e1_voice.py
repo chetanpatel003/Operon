@@ -99,6 +99,11 @@ def test_no_new_speech_path_in_the_engine():
     """The engine never starts speech itself: no TTS module, no say, no LineSpeaker; only loop._say."""
     for p in (ROOT / "backend" / "companion" / "engine").glob("*.py"):
         src = p.read_text(encoding="utf-8")
+        if p.name == "live.py":
+            # E8: live talk plays the live model's own audio through the existing audio path (voice/pa.py, voice/mute.py,
+            # voice/devices.py), never a TTS: no LineSpeaker, no tts, no say.
+            src = re.sub(r"^\s*from \.\.\.voice(?: import (?:pa|mute)|\.devices import pick_input)\s*$", "", src,
+                         flags=re.M)
         assert not re.search(r"LineSpeaker\(|^\s*(?:from|import)\s+\S*(?:speech|tts|kokoro|pyttsx|voice)\b|/usr/bin/say",
                              src, re.M), p.name
     entry_src = (ROOT / "backend" / "companion" / "engine" / "entry.py").read_text(encoding="utf-8")
