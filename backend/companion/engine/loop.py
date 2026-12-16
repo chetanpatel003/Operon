@@ -23,7 +23,7 @@ from typing import Awaitable, Callable, Optional, Protocol, Sequence
 
 from ..autopilot import translator
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, Observation
-from . import modes, quick as quick_mod, tasks as tasks_mod
+from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod
 from .frames import FrameGate
 from .killswitch import KillSwitch
 from .lines import LineReader
@@ -127,7 +127,8 @@ class Engine:
                  actor: Optional[Actor] = None, safety: Optional[Safety] = None,
                  quick: Optional[quick_mod.QuickDecider] = None, limits: EngineLimits = EngineLimits(),
                  task_id: str = "", trace: Optional[EngineTrace] = None, frames: Optional[FrameGate] = None,
-                 kill: Optional[KillSwitch] = None, clock=time.monotonic) -> None:
+                 kill: Optional[KillSwitch] = None, last_task: Optional[dict] = None,
+                 clock=time.monotonic) -> None:
         self.goal = goal
         self.driver, self.planner, self.host = driver, planner, host
         self.mode = modes.effective(mode)  # a fresh profile, or an acting mode without its Settings row: dry-run
@@ -152,6 +153,9 @@ class Engine:
         self._obs: Optional[Observation] = None
         self._stale = False
         self._answers: list[str] = []
+        self.last_task = last_task  # E3: {"goal", "steps"} of the last finished task, for `routine save`
+        self.routine_action = ""  # E3: "save" or "run" when the planner used a routine line
+        self._again = False  # E3: a dry run that switched to a routine plans once more
 
     # -- control ---------------------------------------------------------------------------------------------------
 
@@ -223,7 +227,23 @@ class Engine:
             if outcome is not None:
                 return outcome
             if self.mode == Mode.DRY_RUN:
+                if self._again:
+                    self._again = False
+                    continue
                 return await self._show_plan()
+
+    def _context(self) -> str:
+        """E3: what the planner may know about routines: names only, and the last finished task's words."""
+        parts = []
+        try:
+            names = routines_mod.names()[:20]
+        except Exception:
+            names = []
+        if names:
+            parts.append("ROUTINES the user saved: " + ", ".join(f'"{n}"' for n in names))
+        if self.last_task and self.last_task.get("goal"):
+            parts.append(f'LAST TASK (finished): "{str(self.last_task["goal"])[:200]}"')
+        return "\n".join(parts)
 
     async def _look(self) -> Observation:
         t0 = time.monotonic()
@@ -246,7 +266,8 @@ class Engine:
         if self._answers:
             history = (history + "\n" if history else "") + "\n".join(self._answers[-3:])
         req = PlanRequest(goal=self.goal, observation=obs, image=image,
-                          screen_unchanged=obs.image is not None and image is None, history=history, turn=self.looks)
+                          screen_unchanged=obs.image is not None and image is None, history=history, turn=self.looks,
+                          context=self._context())
         self.trace.event("plan", look=self.looks, frame_px=list(image.px) if image is not None else None,
                          unchanged=req.screen_unchanged)
         reader = LineReader()
@@ -331,6 +352,9 @@ class Engine:
                 self.tasks.add_step(text)
                 self.trace.event("step", n=len(self.tasks.steps()))
             return
+        if line.lower().startswith("routine "):
+            await self._routine(line)
+            return
         parsed = translator.translate(line)
         if not parsed.ok:
             self._bad += 1
@@ -364,6 +388,44 @@ class Engine:
             self.tasks.add_command(what, k.value, state, verdict.rule, target_of(cmd, ctl, what))
             return
         await self._act(cmd, ctl, verdict, what, t0)
+
+    async def _routine(self, line: str) -> None:
+        """E3: `routine save "name"` / `routine run "name"` (the model decided; these never touch the screen)."""
+        import re as _re
+
+        m = _re.match(r'routine\s+(save|run)\s+"([^"]{1,60})"\s*$', line.strip(), _re.IGNORECASE)
+        if not m:
+            self._bad += 1
+            self.trace.event("line", ok=False, reason="bad_routine")
+            return
+        verb, name = m.group(1).lower(), routines_mod.clean_name(m.group(2))
+        self.trace.event("routine", verb=verb, name_len=len(name))
+        if verb == "save":
+            self.routine_action = "save"
+            last = self.last_task or {}
+            if not last.get("goal"):
+                raise _Finish(self._result(DONE, "There's no finished task to save yet. Do it once, then ask me to "
+                                                 "save it."))
+            rec = routines_mod.save(name, last["goal"], [routines_mod.scrub(x) for x in last.get("steps") or []])
+            if rec is None:
+                raise _Finish(self._result(FAILED, "I couldn't save that routine."))
+            raise _Finish(self._result(DONE, f'Saved as a routine: "{rec["name"]}".'))
+        if self.routine_action == "run":  # one switch per task: a routine never starts another
+            return
+        rec = routines_mod.get(name)
+        if rec is None:
+            raise _Finish(self._result(DONE, f'I don\'t have a routine called "{name}".'))
+        self.routine_action = "run"
+        self.goal = rec["goal"]  # its own words: the scope, the checks and the plan all follow them
+        hint = "; ".join(str(x) for x in (rec.get("steps") or [])[:8])
+        self._answers.append(f'ROUTINE "{rec["name"]}": plan it again on this screen.'
+                             + (f" Last time the plan was: {hint}" if hint else ""))
+        try:
+            routines_mod.ran(rec["name"])
+        except Exception:
+            pass
+        self._again = True
+        raise _Replan()
 
     async def _target(self, cmd: Command) -> Optional[Control]:
         if cmd.ref is None:

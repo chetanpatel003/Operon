@@ -40,7 +40,8 @@ SHOW_S = 0.6  # E2: how long a target is ringed before the action (acting modes)
 PREVIEW_EACH_S = 1.4  # E2: each planned target's turn on the dry-run plan card
 PREVIEW_MAX = 8
 
-RUNNING: Optional[Engine] = None  # the task in progress, for the stop and Esc routes
+RUNNING: Optional[Engine] = None
+LAST_TASK: Optional[dict] = None  # E3: the last finished task ({"goal", "steps"}), in memory only, for `routine save`  # the task in progress, for the stop and Esc routes
 
 
 def takes(turn, inp) -> bool:
@@ -183,7 +184,7 @@ def plan_summary(lines: Sequence[str]) -> str:
 
 
 async def run(turn, host, words: str) -> Optional[EngineResult]:
-    global RUNNING
+    global RUNNING, LAST_TASK
     started = time.monotonic()
     turn.tr.set_path("engine")
     ui = EngineHost(turn, host)
@@ -216,7 +217,7 @@ async def run(turn, host, words: str) -> Optional[EngineResult]:
     kill = KillSwitch(release=getattr(driver, "release_all", None), cancel=getattr(turn, "cancel", None))
     eng = Engine(goal=words, driver=driver, planner=planner, host=ui, mode=mode,
                  actor=GateActor(turn, host, driver) if modes.acts(mode) else None, quick=quick, kill=kill,
-                 task_id=f"eng-{getattr(turn, 'turn_id', '') or int(time.time())}")
+                 task_id=f"eng-{getattr(turn, 'turn_id', '') or int(time.time())}", last_task=LAST_TASK)
     RUNNING = eng
     try:
         res = await eng.run()
@@ -227,6 +228,10 @@ async def run(turn, host, words: str) -> Optional[EngineResult]:
             await driver.close()
         except Exception:
             log.exception("engine driver close failed")
+    if res.outcome in (DONE, PLANNED) and not eng.routine_action and res.tasks.commands():
+        LAST_TASK = {"goal": words, "steps": res.tasks.card_lines()}  # E3: what `routine save` keeps (scrubbed then)
+    elif eng.routine_action == "run" and res.outcome in (DONE, PLANNED):
+        LAST_TASK = {"goal": eng.goal, "steps": res.tasks.card_lines()}
     if res.outcome != PLANNED and res.line and res.line not in ui.said:
         await ui.say(res.line)
     turn.tinfo["outcome"] = OUTCOME.get(res.outcome, "error")

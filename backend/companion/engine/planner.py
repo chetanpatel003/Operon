@@ -40,6 +40,8 @@ back
 say "short words"
 ask "question" ["choice", "choice"]
 done "what you did"
+routine save "name"      save the LAST TASK under that name (when the user asks to keep it)
+routine run "name"       do one of the user's ROUTINES now (when the user asks for it by name)
 
 Rules:
 - Each line runs as soon as you finish it. Write only lines you are sure of from THIS screen; after a command that \
@@ -57,6 +59,7 @@ class PlanRequest:
     image: Optional[Screenshot] = None  # sent only when the screen changed (frames.FrameGate)
     screen_unchanged: bool = False  # a picture was sent before and the screen looks the same
     history: str = ""  # tasks.TaskList.summary(): code-written lines
+    context: str = ""  # E3: the saved routines' names and the last finished task (code-written)
     turn: int = 1
 
 
@@ -72,6 +75,8 @@ class PlannerError(RuntimeError):
 def build_prompt(req: PlanRequest) -> str:
     obs = req.observation
     parts = [f"GOAL (the user's words): {req.goal.strip()[:600]}"]
+    if req.context:
+        parts.append(req.context)
     if req.history:
         parts.append("SO FAR:\n" + req.history)
     parts.append(f"LOOK {req.turn}, NOW ON: {obs.where} {obs.title}".strip())
