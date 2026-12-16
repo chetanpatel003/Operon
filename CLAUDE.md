@@ -799,6 +799,21 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
 
   A hit opens through act() with no card and no planner round. A miss opens the results page and the planner
   clicks through. A dry run shows "I'd open …" and acts on nothing.
+- **No window, and opens (G1, G2; Chetan's first real run, 16 Dec 2026).**
+  - **No window:** with nothing usable in front (no window, Oculiz's own, one that can't be read), the engine still
+    runs on `nowindow.NoWindow`: answers, asks, opening a site or an app, play, screen-free instant commands, and
+    the planner (told "NO WINDOW IS IN FRONT"). A screen command gets one line asking to bring the window forward.
+    The request is never refused up front.
+  - **Instant opens:** "open <site>" uses the old fast path's own table (`sites.open_command`); "<site> kholo" too.
+  - **Every open goes through the engine's opener** (`entry.OpenHost`: act() and the gate, F2's tab reuse, the app
+    through `desktop.driver.launch_app`). Driver choice never opens anything. After an open in an acting mode, the
+    window in front is looked up again (`rebind`).
+  - **G2, Chetan's decision:** opening a site or an app the user's own words name runs in every mode, dry run
+    included, and so does E9's play. A dry run still never clicks, types, presses keys or scrolls.
+- **The required gate for any engine PR: `tests/test_engine_everyday.py`.** 30 everyday requests x 5 front states x
+  2 modes, through the real `entry.run`. The rules: never CANT_HERE for a request that doesn't need the screen; opens
+  and play always work; a dry run never touches the screen; no unexplained error. Also run the engine tests, E7, E9,
+  `test_play_media`, `test_this_tab`, `test_scope_widening` and the router-eval replay.
 - **Naming rule:** `scripts/check_no_reference_name.py` before every commit and push. Resume file: `STATE.md`.
 
 ### Play (PR D1, `companion/play.py`)

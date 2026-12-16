@@ -249,7 +249,7 @@ async def test_takeover_from_the_driver_stops_an_acting_engine():
 
 # -- dry-run default (EN-1) -------------------------------------------------------------------------------------------
 
-async def test_fresh_profile_cannot_act_even_with_an_actor_and_drive_asked():
+async def test_fresh_profile_cannot_act_on_the_screen_even_with_an_actor_and_drive_asked():
     d = mail_driver()
     actor = DirectActor(d)
     res = await Engine(goal="send it", driver=d, planner=ScriptedPlanner(["click @3\nscroll down\n"]),

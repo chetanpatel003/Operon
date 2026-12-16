@@ -232,7 +232,12 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
         return None
 
     # -- a task for the model: punctuation or a joiner ---------------------------------------------------------------
-    if _PUNCT.search(s) or _JOINER.search(low):
+    if _PUNCT.search(s):
+        return None
+    site = _site(s)  # G1: "open youtube", "go to example.com", "youtube kholo": the old fast path's own site table
+    if site is not None:
+        return Instant("open_site", (Command(CommandKind.OPEN_URL, url=site[1]),), text=site[0])
+    if _JOINER.search(low):
         return None
 
     m = _SCROLL.match(low)
@@ -263,7 +268,7 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
         return Instant("type", text=text)
     m = _OPEN.match(s)
     if m:
-        app = (m.group("a") or m.group("b") or "").strip().strip('"')
+        app = re.sub(r"\s+(?:app|application)$", "", (m.group("a") or m.group("b") or "").strip().strip('"'), flags=re.I)
         if (not app or len(app) > MAX_APP or "." in app or "/" in app or ":" in app
                 or re.match(r"^(?:a|an|the|my|some|this|new|website|site|page|file|folder|tab)\b", app, re.I)
                 or not re.match(r"^[\w .'&+-]+$", app)):
@@ -272,9 +277,20 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
     return None
 
 
+def _site(s: str) -> Optional[tuple]:
+    """(name, URL) of a site the words open, by sites.open_command (the old companion's words:open_site table), with
+    the Hinglish "<site> kholo / khol do" read as "open <site>"."""
+    from .. import sites
+
+    hi = re.match(r"^(?P<t>.+?)\s+(?:kholo|khol do|kholdo|chalu karo)$", s, re.I)
+    return sites.open_command(f"open {hi.group('t')}" if hi else s)
+
+
 def bind(inst: Instant, obs: Observation, pointer: Optional[tuple] = None) -> Optional[list]:
     """The instant's Commands on this look, or None (the planner decides): click needs a control under the pointer,
     type needs a focused field, the browser phrases need a supported browser in front."""
+    if inst.kind == "open_site":
+        return list(inst.commands)  # G1: needs no window
     if inst.browser_only and obs.lane != Lane.WEB:
         return None
     if inst.kind == "type":

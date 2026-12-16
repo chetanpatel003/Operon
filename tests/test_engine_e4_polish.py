@@ -81,7 +81,9 @@ def test_own_window(front, own):
 
 
 @pytest.mark.engine_routing
-async def test_oculiz_in_front_says_what_to_do_and_looks_at_nothing(monkeypatch):
+async def test_oculiz_in_front_still_plans_and_a_screen_command_gets_the_own_window_line(monkeypatch):
+    """G1 (Chetan's first real run): Oculiz's own window in front never refuses the request up front. The planner
+    runs (text only, told no window is in front); a screen command then gets the own-window line."""
     from backend.companion import platform
 
     engine_config.set_disclosure_seen()
@@ -100,11 +102,20 @@ async def test_oculiz_in_front_says_what_to_do_and_looks_at_nothing(monkeypatch)
     monkeypatch.setattr(agent_loop, "_say", say)
     monkeypatch.setattr(platform, "get", lambda: P())
     planners = []
-    monkeypatch.setattr(entry, "PLANNER_FACTORY", lambda: planners.append(1) or ScriptedPlanner([]))
+
+    def make():
+        p = ScriptedPlanner(['type @1 "hello"\n'])
+        planners.append(p)
+        return p
+
+    monkeypatch.setattr(entry, "PLANNER_FACTORY", make)
+    monkeypatch.setattr(entry, "QUICK_FACTORY", lambda: None)
     t = Turn()
-    t.tinfo, t.turn_id = {}, "t-e4"
-    assert await entry.run(t, None, "type hello") is None
-    assert said == [entry.OWN_WINDOW_LINE] and planners == []
+    t.tinfo, t.turn_id, t.answer = {}, "t-e4", "dismiss"
+    res = await entry.run(t, None, "write hello in it")
+    assert res.outcome == "refused" and res.line == entry.OWN_WINDOW_LINE and said == [entry.OWN_WINDOW_LINE]
+    assert planners and "NO WINDOW IS IN FRONT" in __import__("backend.companion.engine.planner", fromlist=["x"]
+                                                             ).build_prompt(planners[0].requests[0])
 
 
 # -- the doctor -------------------------------------------------------------------------------------------------------
