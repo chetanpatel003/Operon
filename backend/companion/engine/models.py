@@ -39,6 +39,10 @@ class BrainPlanner:
             tool, model = await brain.pick()
         except brain.NoModel as e:
             raise PlannerError(str(e)) from e
+        if tool == "fake":  # E4: the scripted test model (OCULIZ_FAKE_BRAIN): a short demo plan, no network
+            for chunk in demo_reply(request):
+                yield chunk
+            return
         meter: dict = {}
         messages = [{"role": "user", "content": build_prompt(request)}]
         image = request.image.b64 if request.image is not None else None  # only when the screen changed
@@ -56,11 +60,26 @@ class BrainPlanner:
                     await agen.aclose()
                 except Exception:
                     pass
-        except (brain.ModelTimeout, brain.ModelClientError) as e:
+        except brain.ModelClientError as e:
+            line = str(getattr(e, "detail", "") or "")[:200] if getattr(e, "is_quota_error", False) else ""
+            raise PlannerError(str(e), user_line=line) from e  # E4: "today's credits are used" reaches the user
+        except brain.ModelTimeout as e:
             raise PlannerError(str(e)) from e
         finally:
             self.last_meter = meter
             self.last_ms = int((time.monotonic() - t0) * 1000)
+
+
+def demo_reply(request: PlanRequest) -> list[str]:
+    """The scripted model's plan (OCULIZ_FAKE_BRAIN only): look, point at the first named control, finish. It shows
+    the whole path (plan card, rings, safety) with no key and no network. Written by code."""
+    first = next((c for c in request.observation.controls if (c.name or "").strip() and not c.secure), None)
+    lines = ['step "Look at the screen"\n']
+    if first is not None and request.turn == 1:
+        lines.append(f'step "Point at {first.name[:40].replace(chr(34), chr(39))}"\n')
+        lines.append(f"click @{first.ref}\n")
+    lines.append('done "That was the scripted test model: nothing real was planned."\n')
+    return lines
 
 
 async def quick_complete(prompt: str, system: str, image_b64: Optional[str]) -> str:

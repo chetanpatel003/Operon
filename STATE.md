@@ -101,8 +101,15 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   screen from the routine's own words, through safety, act() and the gate. One routine switch per task. Routines live
   in their own store, <data dir>/engine-routines/ (0600, at most 50), because skills.py holds Guide recordings. Saved:
   the name, the user's words with secrets scrubbed, and the code-written step lines; never a typed value.
-- E4 (doctor and first-run polish), E5 (local MCP server, stdio, off by default), E6 (live mode, off by default):
-  next.
+- E3 #81: merged (main 78cd292).
+- E4, doctor and first-run polish: branch engine/e4-polish.
+  - The doctor shows Oculiz AI's state and credits left (GET /ai/status: no model call, free).
+  - An unread disclosure is now "Next: …", so the doctor never says "All set" under a FIX line.
+  - The fake brain gives a demo engine plan.
+  - With Oculiz's own window in front, it says so and looks at nothing.
+  - A 429 (credits, the engine's daily limit) says the server's own words.
+  - engine-first-run.md is rewritten for Haiku, the voice, the rings and routines.
+- E5 (local MCP server, stdio, off by default), E6 (live mode, off by default): next.
 - The dmg rebuild is dropped (Chetan: he builds it himself once everything is done).
 - The live engine call: not run here. Chetan's OK came only through the driver; my rules need it in this session.
   Handed to the driver, which can run it in its own session.

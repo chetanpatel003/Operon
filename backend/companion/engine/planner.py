@@ -69,7 +69,12 @@ class Planner(Protocol):
 
 
 class PlannerError(RuntimeError):
-    """The planner couldn't be reached (busy, no model, timed out before its first word)."""
+    """The planner couldn't be reached (busy, no model, timed out before its first word). `user_line`: the server's own
+    words when they are for the user (E4: out of credits, the engine's daily limit), else ""."""
+
+    def __init__(self, msg: str = "", user_line: str = "") -> None:
+        super().__init__(msg)
+        self.user_line = user_line
 
 
 def build_prompt(req: PlanRequest) -> str:

@@ -300,8 +300,8 @@ class Engine:
         except _Replan:
             return None
         except PlannerError as e:
-            self.trace.event("planner", outcome="error", error=str(e)[:80])
-            return self._result(FAILED, "I couldn't reach the AI.")
+            self.trace.event("planner", outcome="error", limit=bool(getattr(e, "user_line", "")))
+            return self._result(FAILED, getattr(e, "user_line", "") or "I couldn't reach the AI.")
         finally:
             try:
                 await agen.aclose()

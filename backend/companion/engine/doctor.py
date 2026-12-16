@@ -102,7 +102,33 @@ def route() -> list[dict]:
         signed = False
     if not signed:
         return [_row("oculiz_ai", False, "Not signed in to Oculiz AI. Sign in from Settings.")]
-    return [_row("oculiz_ai", True, "Signed in to Oculiz AI. (No call is made here, so no credits are used.)")]
+    rows = [_row("oculiz_ai", True, "Signed in to Oculiz AI.")]
+    st = _account_status()
+    if st is None:
+        rows.append(_row("oculiz_ai_status", None, "Couldn't reach Oculiz AI's server just now (no model was called)."))
+    elif st.get("offline"):
+        rows.append(_row("oculiz_ai_status", False, "Oculiz AI's server can't be reached. Check the internet "
+                                                   "connection, then run this check again."))
+    elif not st.get("ai_ready"):
+        rows.append(_row("oculiz_ai_status", False, "Your Oculiz sign-in expired. Sign in again in Settings."))
+    else:
+        left = st.get("credits_left", st.get("daily_left"))
+        rows.append(_row("oculiz_ai_status", True if left is None or float(left) > 0 else False,
+                         "Oculiz AI is reachable" + (f": {left:g} credits left." if isinstance(left, (int, float))
+                                                     else ".") + " (No model was called; this check is free.)"))
+    return rows
+
+
+def _account_status() -> Optional[dict]:
+    """Oculiz AI's account status (GET /ai/status: no model call, no credits), or None when it can't be read here."""
+    import asyncio
+
+    try:
+        from ... import oculiz_account
+
+        return asyncio.run(asyncio.wait_for(oculiz_account.status(force=True), 8))
+    except Exception:
+        return None
 
 
 def engine_state() -> list[dict]:
@@ -118,9 +144,9 @@ def engine_state() -> list[dict]:
     if m["chosen"] != eff:
         line += f" ({m['chosen'].replace('_', ' ').capitalize()} is chosen but not allowed in Settings yet.)"
     out.append(_row("mode", True, line))
-    out.append(_row("disclosure", config.disclosure_seen(),
+    out.append(_row("disclosure", True if config.disclosure_seen() else None,
                     "You've read what leaves your computer." if config.disclosure_seen() else
-                    "Read 'What leaves your computer' in Settings → Engine first: until then the engine sends "
+                    "Next: read 'What leaves your computer' in Settings → Engine. Until then the engine sends "
                     "nothing."))
     out.append(_row("legacy", True, "The old companion is on instead of the engine." if config.legacy_on() else
                     "The engine answers new requests (the old companion is parked)."))
@@ -139,7 +165,7 @@ def engine_state() -> list[dict]:
 
 def run() -> dict:
     checks = permissions() + drivers() + route() + engine_state()
-    return {"ok": not any(c["ok"] is False for c in checks if c["check"] != "disclosure"), "checks": checks}
+    return {"ok": not any(c["ok"] is False for c in checks), "checks": checks}
 
 
 def text(result: Optional[dict] = None) -> str:

@@ -28,6 +28,8 @@ log = logging.getLogger("oculiz.engine")
 DISCLOSURE_LINE = ("Before I look at your screen, please read 'What leaves your computer' in Settings, under Engine. "
                    "Nothing was sent.")
 CANT_HERE_LINE = "I can't read the app in front. Bring the window you want to the front and ask again."
+OWN_WINDOW_LINE = ("Oculiz's own window is in front. Click into the app you want me to work in, then ask again from "
+                   "the type box or the talk key.")
 OUTCOME = {DONE: "answered", PLANNED: "answered", ASKED: "answered", STOPPED: "cancelled", DECLINED: "cancelled",
            REFUSED: "answered", FAILED: "error", LIMIT: "error"}
 
@@ -68,10 +70,23 @@ async def _front_driver(turn):
         front = {}
     if not front.get("hwnd") or not front.get("pid"):
         return None
+    if own_window(front):
+        turn.screen_line = OWN_WINDOW_LINE  # E4: the engine never acts on Oculiz itself; say so before looking
+        return None
     bundle = str(front.get("bundle_id") or front.get("process") or "")
     if bdriver.supported(bundle):
         return bdriver.BrowserDriver(turn, dict(front), bundle=bundle)
     return DesktopDriver(turn, dict(front))
+
+
+def own_window(front: dict) -> bool:
+    """Oculiz's own app is in front (its main window, Settings): there's nothing of the user's to work on."""
+    import os
+
+    if front.get("pid") and int(front.get("pid") or 0) in (os.getpid(), os.getppid()):
+        return True
+    names = {str(front.get(k) or "").strip().lower() for k in ("bundle_id", "process", "app")}
+    return bool(names & {"com.oculiz.app", "oculiz", "oculiz.app"})
 
 
 async def _driver(turn, host, mode: Mode):
@@ -79,7 +94,16 @@ async def _driver(turn, host, mode: Mode):
         return await DRIVER_FACTORY(turn, mode)
     if mode == Mode.DRY_RUN:
         return await _front_driver(turn)
+    from .. import platform
     from ..autopilot import turn as ap_turn
+
+    try:
+        front = platform.get().windows().front or {}
+    except Exception:
+        front = {}
+    if front and own_window(front) and not getattr(turn, "intent_site", ""):
+        turn.screen_line = OWN_WINDOW_LINE
+        return None
 
     return await ap_turn._your_screen_driver(turn, host)
 
