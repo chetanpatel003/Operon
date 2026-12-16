@@ -86,13 +86,16 @@ async def _lookup(site: str, q: str) -> dict:
 
     from .. import oculiz_account
 
+    from ..clients import oculiz_conn
+
     token = oculiz_account.get_token() or ""
     if not token:
         return {"url": "", "reason": "signed_out"}
     try:
-        async with httpx.AsyncClient(timeout=LOOKUP_TIMEOUT_S) as c:
-            r = await c.post(oculiz_account.server_url() + "/ai/play", headers={"authorization": "Bearer " + token},
-                             json={"site": site, "q": q})
+        # E9: the shared kept-alive connection (oculiz_conn, F59): no new TLS handshake per lookup
+        r = await oculiz_conn.http_client().post(oculiz_account.server_url() + "/ai/play",
+                                                 headers={"authorization": "Bearer " + token},
+                                                 json={"site": site, "q": q}, timeout=LOOKUP_TIMEOUT_S)
     except Exception:
         return {"url": "", "reason": "busy"}
     if r.status_code == 401:
@@ -190,9 +193,68 @@ async def nudge(turn, host, site: str, *, now=time.time) -> str:
     return answer
 
 
-async def run(turn, host) -> None:
+def prepare(turn, site: str) -> None:
+    """The site the words name (or YouTube, for "play X") is the task's: its open passes the gate's in_scope row; for
+    Spotify, the play key (media_play) is in the task's scope too. The play lane and the engine (E9) both start here."""
     from .autopilot.loop import seed_gate_scope
 
+    seed_gate_scope(getattr(turn, "task", None), {SITE_DOMAIN[site]})
+    if site == "spotify":
+        from . import tasks as tasks_mod
+
+        try:
+            turn.task.add_user_rules([tasks_mod.ScopeRule("play", "spotify")])
+        except Exception:
+            pass
+
+
+async def find(turn, host, site: str, q: str, *, dry: bool = False) -> dict:
+    """The lookup, as the play lane does it: the user's connected account first (PR D2, no credits), then the worker's
+    /ai/play (PR D1). {"done": outcome, "ms"} when Spotify already played on the active device (never in a dry run),
+    else {"url" (playable, or ""), "via", "credits", "reason", "ms"}. Opens nothing."""
+    from . import connected
+
+    t0 = time.monotonic()
+    mine = await connected.play(turn, host, site, q, dry=dry)
+    if mine is not None and "done" in mine:
+        return {"done": mine["done"], "ms": round((time.monotonic() - t0) * 1000)}
+    found = mine if mine is not None else await (LOOKUP or lookup)(site, q)
+    ms = round((time.monotonic() - t0) * 1000)
+    url = str(found.get("url") or "")
+    if url and not playable(site, url):
+        url = ""  # the worker checked it too; a link of any other kind is never opened
+    return {"url": url, "via": str(found.get("via") or "") if url else "results",
+            "credits": float(found.get("credits") or 0) if url else 0.0,
+            "reason": "" if url else str(found.get("reason") or "none"), "ms": ms}
+
+
+async def open_found(turn, host, site: str, url: str) -> dict:
+    """Open a found playable link through act() and the gate (profile "play"): a Spotify track in the Spotify app when
+    it is installed, with the play key only when that track is loaded and paused. {"ok", "status", "app", "key",
+    "line"}: the line to say when it opened."""
+    uri = spotify_uri(url) if site == "spotify" else ""
+    in_app = False
+    if uri:
+        from .platform import apps
+
+        in_app = bool(await asyncio.to_thread(apps.find_app, "Spotify"))
+    res = await act_mod.act(turn, host, act_mod.Action("open_url", {"url": uri if in_app else url}), profile="play")
+    if not res.ok:
+        return {"ok": False, "status": res.status, "app": in_app, "key": "", "line": ""}
+    key = await _spotify_key(turn, host, uri) if in_app else ""
+    line = (OPEN_IN_APP if in_app and key == "unknown" else PLAYING_APP if in_app
+            else PLAYING.format(name=SITE_NAME[site]))
+    return {"ok": True, "status": "ok", "app": in_app, "key": key, "line": line}
+
+
+async def open_results(turn, host, site: str, q: str) -> str:
+    """The site's results page, through act(): it becomes the task's page (Autopilot or the engine carries on there).
+    act()'s status: "ok", or refused / cancelled."""
+    res = await act_mod.act(turn, host, act_mod.Action("open_url", {"url": results_url(site, q)}), profile="play")
+    return "ok" if res.ok else str(res.status)
+
+
+async def run(turn, host) -> None:
     turn.tr.set_path("play")
     # PR E1: what and where come from the intent call (turn.play_req); the word rule only when it failed
     got = getattr(turn, "play_req", None) or words.play_request(str(getattr(turn, "user_text", "") or ""))
@@ -201,60 +263,36 @@ async def run(turn, host) -> None:
         return
     q, site = got
     name = SITE_NAME[site]
-    # the site the words name (or YouTube, for "play X") is the task's: its open passes the gate's in_scope row
-    seed_gate_scope(getattr(turn, "task", None), {SITE_DOMAIN[site]})
-    if site == "spotify":  # the words asked to play there: the play key (media_play) is in the task's scope
-        from . import tasks as tasks_mod
+    prepare(turn, site)
+    found = await find(turn, host, site, q)
+    ms = found["ms"]
+    if "done" in found:  # Spotify played on the active device (or the user said no on its card)
+        from . import connected
 
-        try:
-            turn.task.add_user_rules([tasks_mod.ScopeRule("play", "spotify")])
-        except Exception:
-            pass
-    t0 = time.monotonic()
-    # PR D2: the user's connected account first (no credits); then D1's lookup
-    from . import connected
-
-    mine = await connected.play(turn, host, site, q)
-    if mine is not None and "done" in mine:  # Spotify played on the active device (or the user said no on its card)
-        ms = round((time.monotonic() - t0) * 1000)
         _record(turn, {"site": SITE_HOST[site], "via": "connected", "lookup_ms": ms, "credits": 0.0, "reason": "",
-                       "outcome": mine["done"]})
-        turn.tinfo["outcome"] = "answered" if mine["done"] == "played" else "cancelled"
-        if mine["done"] == "played":
+                       "outcome": found["done"]})
+        turn.tinfo["outcome"] = "answered" if found["done"] == "played" else "cancelled"
+        if found["done"] == "played":
             await _say(turn, host, connected.PLAYING_ON)
         return
-    found = mine if mine is not None else await (LOOKUP or lookup)(site, q)
-    ms = round((time.monotonic() - t0) * 1000)
-    url = str(found.get("url") or "")
-    if url and not playable(site, url):
-        url = ""  # the worker checked it too; a link of any other kind is never opened
-    credits = float(found.get("credits") or 0) if url else 0.0
-    rec = {"site": SITE_HOST[site], "via": str(found.get("via") or "") if url else "results", "lookup_ms": ms,
-           "credits": credits, "reason": "" if url else str(found.get("reason") or "none")}
+    url, credits = found["url"], found["credits"]
+    rec = {"site": SITE_HOST[site], "via": found["via"], "lookup_ms": ms, "credits": credits,
+           "reason": found["reason"]}
     ran_autopilot = False
     if url:
-        uri = spotify_uri(url) if site == "spotify" else ""
-        in_app = False
-        if uri:
-            from .platform import apps
-
-            in_app = bool(await asyncio.to_thread(apps.find_app, "Spotify"))
-        res = await act_mod.act(turn, host, act_mod.Action("open_url", {"url": uri if in_app else url}),
-                                profile="play")
-        if res.ok:
-            key = await _spotify_key(turn, host, uri) if in_app else ""
-            rec.update(outcome="played", app=in_app, key=key)
-            await _say(turn, host, OPEN_IN_APP if in_app and key == "unknown"
-                       else PLAYING_APP if in_app else PLAYING.format(name=name))
+        got_open = await open_found(turn, host, site, url)
+        if got_open["ok"]:
+            rec.update(outcome="played", app=got_open["app"], key=got_open["key"])
+            await _say(turn, host, got_open["line"])
         else:
-            rec.update(outcome=res.status)  # refused or cancelled on a card: act() said so
+            rec.update(outcome=got_open["status"])  # refused or cancelled on a card: act() said so
     else:
-        results = results_url(site, q)
         # the results page, through act() (it becomes the task's page: Autopilot in the user's own browser carries on
         # in that tab; "play the latest" next turn knows it)
-        res = await act_mod.act(turn, host, act_mod.Action("open_url", {"url": results}), profile="play")
-        rec.update(outcome="results" if res.ok else res.status)
-        if res.ok and _settings_on("autopilot_enabled"):
+        status = await open_results(turn, host, site, q)
+        ok = status == "ok"
+        rec.update(outcome="results" if ok else status)
+        if ok and _settings_on("autopilot_enabled"):
             from .autopilot import turn as autopilot_turn
 
             rec.update(outcome="autopilot")
@@ -263,7 +301,7 @@ async def run(turn, host) -> None:
             _record(turn, rec)
             turn.tinfo["outcome"] = "answered"  # Autopilot's own outcome replaces it
             await autopilot_turn.run(turn, host)
-        elif res.ok:
+        elif ok:
             await _say(turn, host, (BUSY if rec["reason"] in ("busy", "signed_out", "credits", "limit") else MISS)
                        .format(name=name))
     if not ran_autopilot:

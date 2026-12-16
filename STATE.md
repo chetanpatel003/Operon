@@ -159,3 +159,9 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   address can't be read (Windows today), the engine and Autopilot drive that window with DesktopDriver, never
   another tab, and open nothing. If the words name a site, its title must show that site; otherwise the user is asked
   to bring that tab to the front.
+- #92 (F1's regressions fixed) and #93 (W1) are merged (main 1bf61bb).
+- E9, the engine's play command: branch engine/e9-play. play.py is split into prepare, find, open_found and
+  open_results; the play lane uses them unchanged and the engine uses them through entry.PlayHost. There's an instant
+  shape ("play X on youtube|spotify", "X youtube pe chalao"), and the planner can write play "X" on youtube. The
+  lookup starts in parallel with the first look and uses the kept-alive connection. A dry run shows "I'd open …" and
+  acts on nothing. The trace records the start, lookup and open phases with their times.

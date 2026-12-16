@@ -791,6 +791,14 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
   - **Settings:** off by default (`engine_live_talk`, a click only). Turning it on raises the disclosure to version 2
     (your voice), which must be read again.
   - **Trace:** counts only (`live-<id>.jsonl`), with no audio and no words.
+- **Play (E9).** The engine reaches the play lane's own lookup: `play.prepare`, `find` (the connected account, then
+  `/ai/play` on the kept-alive connection), `open_found` and `open_results`, through `entry.PlayHost`. Ways in:
+  - the instant shapes "play X on youtube|spotify" and "X youtube pe chalao" (no planner call; the lookup starts in
+    parallel with the first look);
+  - the planner's line `play "X" on youtube`.
+
+  A hit opens through act() with no card and no planner round. A miss opens the results page and the planner
+  clicks through. A dry run shows "I'd open …" and acts on nothing.
 - **Naming rule:** `scripts/check_no_reference_name.py` before every commit and push. Resume file: `STATE.md`.
 
 ### Play (PR D1, `companion/play.py`)
