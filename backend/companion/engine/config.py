@@ -1,0 +1,42 @@
+"""The engine's own settings, each changed only by a click on its Settings row (settings_only routes); none is in
+settings._DEFAULTS, so the generic save drops them, and no words, model output, page or file can change them.
+
+    companion_legacy        the old companion (Guide, Files, Answer, Autopilot routing) instead of the engine for a
+                            new request. OFF by default (Chetan, 16 Dec 2026: the engine replaces the old companion;
+                            nothing is deleted, the old one is parked behind this flag).
+    engine_disclosure_seen  the user read "What leaves your computer". Until then the engine sends nothing: no frame,
+                            no screen text, no model call.
+"""
+
+from __future__ import annotations
+
+from ... import settings
+
+LEGACY_KEY = "companion_legacy"
+DISCLOSURE_KEY = "engine_disclosure_seen"
+DISCLOSURE_VERSION = 1  # a new version of the screen is shown again
+
+# Tests: the suite runs the old companion's tests with the legacy flag on (tests/conftest.py); an engine routing test
+# turns this off. None: read settings.json.
+FORCE_LEGACY = None
+
+
+def legacy_on() -> bool:
+    if FORCE_LEGACY is not None:
+        return bool(FORCE_LEGACY)
+    return settings.load().get(LEGACY_KEY) is True
+
+
+def set_legacy(on: bool) -> bool:
+    settings.save_raw({LEGACY_KEY: bool(on)})
+    return settings.load().get(LEGACY_KEY) is True
+
+
+def disclosure_seen() -> bool:
+    v = settings.load().get(DISCLOSURE_KEY)
+    return isinstance(v, int) and not isinstance(v, bool) and v >= DISCLOSURE_VERSION
+
+
+def set_disclosure_seen() -> bool:
+    settings.save_raw({DISCLOSURE_KEY: DISCLOSURE_VERSION})
+    return disclosure_seen()

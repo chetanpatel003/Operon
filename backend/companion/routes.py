@@ -343,6 +343,74 @@ def debug_trace_settings_set(body: DebugTraceBody) -> dict:
     return {"on": debug_trace.set_enabled(body.on), "title": "Debug log", "line": DEBUG_TRACE_LINE}
 
 
+# -- The engine (companion/engine/): Settings rows (a click only), the doctor, and Esc / Stop for a running task --------
+
+class EngineSettingBody(BaseModel):
+    id: str  # "mode" | "consent_background" | "consent_drive" | "legacy"
+    on: bool = False
+    value: str = ""  # for "mode": dry_run | background | drive
+
+
+def _engine_listing() -> dict:
+    from .engine import config as engine_config, disclosure, modes as engine_modes
+
+    return {**engine_modes.listing(), "legacy": engine_config.legacy_on(),
+            "disclosure_seen": engine_config.disclosure_seen(), "disclosure": disclosure.as_dict()}
+
+
+@router.get("/engine/settings", dependencies=[Depends(_settings_window)])
+def engine_settings() -> dict:
+    """Settings → Engine. Read only."""
+    return _engine_listing()
+
+
+@router.post("/engine/settings", dependencies=[Depends(_settings_window)])
+def engine_settings_set(body: EngineSettingBody) -> dict:
+    """A click on one of the engine's rows: the only way any of them changes (the generic save drops them all)."""
+    from .engine import config as engine_config, modes as engine_modes
+
+    ok = True
+    try:
+        if body.id == "mode":
+            engine_modes.set_mode(body.value)
+        elif body.id == "consent_background":
+            ok = engine_modes.set_consent(engine_modes.Mode.BACKGROUND, body.on)
+        elif body.id == "consent_drive":
+            ok = engine_modes.set_consent(engine_modes.Mode.DRIVE, body.on)
+        elif body.id == "legacy":
+            ok = engine_config.set_legacy(body.on) is body.on
+        else:
+            ok = False
+    except ValueError:
+        ok = False
+    return {"ok": ok, **_engine_listing()}
+
+
+@router.post("/engine/disclosure", dependencies=[Depends(_settings_window)])
+def engine_disclosure_seen() -> dict:
+    """"I've read this" under What leaves your computer: until then the engine sends nothing."""
+    from .engine import config as engine_config
+
+    return {"ok": engine_config.set_disclosure_seen(), **_engine_listing()}
+
+
+@router.get("/engine/doctor", dependencies=[Depends(_settings_window)])
+def engine_doctor() -> dict:
+    """Settings → Engine → Check: permissions, drivers, Oculiz AI, the engine's state. Read only, no model call."""
+    from .engine import doctor
+
+    r = doctor.run()
+    return {**r, "text": doctor.text(r)}
+
+
+@router.post("/engine/escape")
+def engine_escape() -> dict:
+    """One Esc press from the overlay or the shell; the second within a second stops the running task."""
+    from .engine import entry as engine_entry
+
+    return {"stopped": engine_entry.escape()}
+
+
 @router.get("/autopilot/settings", dependencies=[Depends(_settings_window)])
 def autopilot_settings() -> dict:
     """UIX-A: the two Settings rows of the UI executor (both off by default). Read only."""
@@ -454,6 +522,9 @@ async def confirm_voice(body: ConfirmVoiceBody) -> dict:
 @router.post("/stop")
 def stop(body: StopBody) -> dict:
     session.STATE.stop()
+    from .engine import entry as engine_entry
+
+    engine_entry.stop("stop")  # the engine's task too (Esc in the overlay, the bar's Stop)
     if body.end_guide:
         session.STATE.end_guide("cancelled", "stopped")  # Esc / Stop: the walkthrough and its task
     return {"ok": True}

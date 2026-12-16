@@ -1,0 +1,159 @@
+"""The engine's doctor: what the engine needs, checked, in plain English. Read-only: it changes nothing, opens
+nothing, clicks nothing and calls no model (so it costs no credits).
+
+    In the app:  GET /api/companion/engine/doctor (Settings → Engine → Check)
+    From a CLI:  oculiz-backend --doctor   (or: python run_server.py --doctor)
+
+Each check is {"check", "ok": True | False | None (couldn't tell), "line"}. Missing permissions say how to grant them,
+and that a new version of the app needs them granted again.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from typing import Optional
+
+REGRANT = ("After an update, macOS may need it granted again: turn Oculiz off and on in that list, then restart "
+           "Oculiz.")
+PANES = {"screen_recording": "System Settings → Privacy & Security → Screen Recording",
+         "accessibility": "System Settings → Privacy & Security → Accessibility",
+         "microphone": "System Settings → Privacy & Security → Microphone"}
+WHAT_FOR = {"screen_recording": "to see the screen", "accessibility": "to read buttons and fields and to act",
+            "microphone": "for push-to-talk"}
+
+
+def _row(check: str, ok: Optional[bool], line: str) -> dict:
+    return {"check": check, "ok": ok, "line": line}
+
+
+def _microphone() -> Optional[bool]:
+    try:
+        from AVFoundation import AVCaptureDevice, AVMediaTypeAudio  # not always bundled
+
+        return int(AVCaptureDevice.authorizationStatusForMediaType_(AVMediaTypeAudio)) == 3  # authorized
+    except Exception:
+        return None
+
+
+def permissions() -> list[dict]:
+    out: list[dict] = []
+    try:
+        from .. import platform
+
+        P = platform.get()
+    except Exception:
+        return [_row("permissions", None, "Couldn't read this computer's permissions.")]
+    if P.name != "mac":
+        return [_row("permissions", True, "No extra permissions are needed on this computer.")]
+    try:
+        h = P.health() or {}
+    except Exception:
+        h = {}
+    status = {"screen_recording": h.get("screen_recording"), "accessibility": h.get("accessibility"),
+              "microphone": _microphone()}
+    for key, ok in status.items():
+        name = key.replace("_", " ").capitalize()
+        if ok is True:
+            out.append(_row(key, True, f"{name}: allowed."))
+        elif ok is False:
+            out.append(_row(key, False, f"{name} is missing ({WHAT_FOR[key]}). Turn on Oculiz in {PANES[key]}. "
+                                        f"{REGRANT}"))
+        else:
+            out.append(_row(key, None, f"{name}: couldn't tell. If push-to-talk doesn't hear you, check "
+                                       f"{PANES[key]}." if key == "microphone" else
+                            f"{name}: couldn't tell. Check {PANES[key]}."))
+    return out
+
+
+def drivers() -> list[dict]:
+    out: list[dict] = []
+    try:
+        from ..autopilot.desktop.driver import DesktopDriver  # noqa: F401
+        from ..autopilot.browser.driver import BrowserDriver, supported  # noqa: F401
+
+        out.append(_row("drivers", True, "The desktop and browser drivers are installed."))
+    except Exception as e:
+        out.append(_row("drivers", False, f"A driver failed to load ({type(e).__name__}). Reinstall Oculiz."))
+        return out
+    try:
+        from .. import platform
+
+        front = platform.get().windows().front or {}
+        app = str(front.get("app") or front.get("process") or "")
+        if front.get("pid"):
+            out.append(_row("front_app", True, f"The app in front can be read{(': ' + app) if app else ''}."))
+        else:
+            out.append(_row("front_app", None, "No app window is in front right now."))
+    except Exception:
+        out.append(_row("front_app", None, "Couldn't read the app in front (check Accessibility)."))
+    return out
+
+
+def route() -> list[dict]:
+    if os.environ.get("OCULIZ_FAKE_BRAIN") == "1":
+        return [_row("oculiz_ai", None, "Test mode: the scripted model answers; Oculiz AI isn't checked.")]
+    try:
+        from ... import oculiz_account
+
+        signed = oculiz_account.has_token()
+    except Exception:
+        signed = False
+    if not signed:
+        return [_row("oculiz_ai", False, "Not signed in to Oculiz AI. Sign in from Settings.")]
+    return [_row("oculiz_ai", True, "Signed in to Oculiz AI. (No call is made here, so no credits are used.)")]
+
+
+def engine_state() -> list[dict]:
+    from . import config, modes
+    from .trace import trace_dir
+
+    out = []
+    m = modes.listing()
+    eff = m["effective"]
+    line = {"dry_run": "Mode: dry run. It plans and shows the plan; it clicks nothing.",
+            "background": "Mode: Background. It acts without moving your pointer.",
+            "drive": "Mode: Drive. It uses the real mouse and keyboard."}[eff]
+    if m["chosen"] != eff:
+        line += f" ({m['chosen'].replace('_', ' ').capitalize()} is chosen but not allowed in Settings yet.)"
+    out.append(_row("mode", True, line))
+    out.append(_row("disclosure", config.disclosure_seen(),
+                    "You've read what leaves your computer." if config.disclosure_seen() else
+                    "Read 'What leaves your computer' in Settings → Engine first: until then the engine sends "
+                    "nothing."))
+    out.append(_row("legacy", True, "The old companion is on instead of the engine." if config.legacy_on() else
+                    "The engine answers new requests (the old companion is parked)."))
+    try:
+        files = sorted(trace_dir().glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
+        if files:
+            last = [json.loads(x) for x in files[-1].read_text(encoding="utf-8").splitlines() if x.strip()]
+            end = next((r for r in reversed(last) if r.get("event") == "end"), None)
+            if end:
+                out.append(_row("last_task", True, f"Last task: {end.get('outcome')} after {end.get('looks', 0)} "
+                                                   f"look(s), {end.get('acted', 0)} action(s). Log: {files[-1]}"))
+    except Exception:
+        pass
+    return out
+
+
+def run() -> dict:
+    checks = permissions() + drivers() + route() + engine_state()
+    return {"ok": not any(c["ok"] is False for c in checks if c["check"] != "disclosure"), "checks": checks}
+
+
+def text(result: Optional[dict] = None) -> str:
+    r = result or run()
+    mark = {True: "OK  ", False: "FIX ", None: "?   "}
+    lines = ["Oculiz engine doctor"] + [f"{mark[c['ok']]}{c['line']}" for c in r["checks"]]
+    lines.append("All set." if r["ok"] else "Fix the lines marked FIX, then run the doctor again.")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    print(text())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

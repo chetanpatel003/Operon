@@ -33,7 +33,7 @@
       // Phase 7 (d): the batch, grouped by destination; phase 9: what an automation may do. Written by code, set as text.
       const list = doc.createElement("div");
       list.className = "cc-plan";
-      ev.lines.slice(0, 8).forEach((line) => {
+      ev.lines.slice(0, ev.kind === "engine_plan" ? 16 : 8).forEach((line) => {
         const row = doc.createElement("div");
         row.className = "cc-plan-line";
         row.textContent = String(line || "").slice(0, 120);
@@ -136,9 +136,11 @@
       return { el, confirmButton: first, setHint(text) { hint.textContent = String(text || ""); } };
     }
 
-    if (ev && (ev.kind === "stuck" || ev.kind === "offer" || ev.kind === "away" || ev.kind === "folder")
-        && Array.isArray(ev.choices)) {
-      hint.textContent = ev.kind === "stuck" ? "Enter for I did it, Esc to close, or say done, skip or stop."
+    if (ev && (ev.kind === "stuck" || ev.kind === "offer" || ev.kind === "away" || ev.kind === "folder"
+        || ev.kind === "engine_plan") && Array.isArray(ev.choices)) {
+      // The engine's dry-run plan card: what it would do; nothing was clicked. One button, Close.
+      hint.textContent = ev.kind === "engine_plan" ? "Dry run: nothing was clicked. Enter or Esc to close."
+        : ev.kind === "stuck" ? "Enter for I did it, Esc to close, or say done, skip or stop."
         : ev.kind === "away" ? "Enter to carry on from here, Esc to close, or say carry on or go back."
         : ev.kind === "folder" ? "Enter to allow once, Esc for don't allow, or say allow, always or no."
         : "Enter for yes, Esc for no, or say yes or no.";
@@ -269,6 +271,9 @@
       if (key === "Enter") return "did_it";
       if (key === "Escape") return "dismiss";
       return "";
+    }
+    if (kind === "engine_plan") {
+      return key === "Enter" || key === "Escape" ? "dismiss" : "";
     }
     if (kind === "offer") {
       if (key === "Enter") return "yes";

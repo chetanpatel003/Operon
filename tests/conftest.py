@@ -33,6 +33,17 @@ def _router_mode_rules(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _legacy_companion(request, monkeypatch):
+    """The engine replaces the old companion for new requests (legacy flag OFF by default, Chetan 16 Dec 2026). The
+    old companion's tests run with the legacy flag ON (EN-6); a test of the engine's routing is marked
+    @pytest.mark.engine_routing and gets the shipped default (settings.json decides)."""
+    from backend.companion.engine import config as engine_config
+
+    monkeypatch.setattr(engine_config, "FORCE_LEGACY",
+                        None if request.node.get_closest_marker("engine_routing") is not None else True)
+
+
+@pytest.fixture(autouse=True)
 def _home_guard():
     import keyring
 
