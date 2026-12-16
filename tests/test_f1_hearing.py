@@ -61,7 +61,8 @@ def test_heard_sends_the_hints_to_the_local_model_only(monkeypatch):
     from backend.voice import stt
 
     monkeypatch.setattr(stt, "_get_model", lambda: Model())
-    text, clear = session.heard(np.ones(1600, dtype=np.float32) * 0.1, ["Brightline Music"], hearing.STYLE_IN)
+    monkeypatch.setattr(hearing, "os_locale", lambda: "en_IN")  # the style line is worked out inside heard()
+    text, clear = session.heard(np.ones(1600, dtype=np.float32) * 0.1, ["Brightline Music"])
     assert text == "open brightline" and clear
     assert seen["initial_prompt"] == "Vocabulary: Oculiz, Brightline Music. " + hearing.STYLE_IN
     assert seen["language"] == "en"
@@ -115,3 +116,14 @@ def test_the_prompts_say_heard_words_may_be_misheard_within_their_caps():
     assert "may be misheard" in planner.SYSTEM and "Loomin Report" in planner.SYSTEM  # a made-up example
     for words in ("fairytale", "fairy tale", "chatgpt", "charge-gpt", "dog file", "bird file"):
         assert words not in intent_call.SYSTEM.lower() and words not in planner.SYSTEM.lower()
+
+
+def test_heard_keeps_its_two_argument_contract():
+    """Callers and test doubles call heard(audio, hint_words): the style line is worked out inside, never a third
+    argument (the context harness replaces heard with a two-argument stand-in)."""
+    import inspect
+
+    assert list(inspect.signature(session.heard).parameters) == ["audio", "hint_words"]
+    src = inspect.getsource(session._hear)
+    assert "asyncio.to_thread(heard, audio, hints)" in src
+
