@@ -1192,7 +1192,7 @@ async function loadEngine() {
   mcb.addEventListener("change", async () => { mcb.disabled = true; await engineRequest("/api/companion/engine/settings", { id: "mcp", on: mcb.checked }).catch(() => {}); loadEngine(); });
   mcp.appendChild(mcb);
   mcp.appendChild(document.createTextNode(" Let other apps on this computer use the engine (an MCP server they start "
-    + "themselves; nothing opens a port). They get the same mode and checks, and can never confirm a risky step."));
+    + "themselves; nothing opens a port). For now they can only plan (a dry run): acting needs your stop key wired to them."));
   box.appendChild(mcp);
   if (d.mcp) box.appendChild(el("div", "muted", "Command for the other app: oculiz-backend --mcp "
     + "(in Oculiz.app/Contents/Resources/backend-bin)"));

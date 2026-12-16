@@ -111,7 +111,8 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   - engine-first-run.md is rewritten for Haiku, the voice, the rings and routines.
 - E4 #82: merged (main 36ac011).
 - E5, a local MCP server: branch engine/e5-mcp. `--mcp` runs over stdio, with JSON-RPC written here (no new
-  dependency) and no port. Tools: plan (always a dry run), run (modes.effective() only), status, stop. Each runs the
+  dependency) and no port. Tools: plan (always a dry run), run (also a dry run for now: EN-3, the user's stop can't reach this
+  process; mcp.ACTS_HERE = False), status, stop. Each runs the
   same Engine with GateActor (act() and the gate). A headless turn declines every card. Off by default
   (engine_mcp_enabled, Settings row only); the disclosure must have been read.
 - E6 (live mode, off by default): next.

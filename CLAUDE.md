@@ -756,7 +756,8 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
 - **Routines (E3, `routines.py`):** the model writes `routine save|run "name"`. A rerun replans on the fresh screen
   through all the checks. Routines live in `<data dir>/engine-routines/`; no typed values or secrets are kept.
 - **Other agents (E5, `mcp.py`):** `oculiz-backend --mcp`, MCP over stdio only (no port). It has plan (always a dry
-  run), run (the Settings mode only), status and stop. Every card is declined, so an agent can never confirm. Off
+  run), run (a dry run too for now: the user's stop can't reach this process, EN-3, `mcp.ACTS_HERE = False`), status and
+  stop. Every card is declined, so an agent can never confirm. Off
   until the user ticks `engine_mcp_enabled` in Settings → Engine (a click only).
 - **Naming rule:** `scripts/check_no_reference_name.py` before every commit and push. Resume file: `STATE.md`.
 

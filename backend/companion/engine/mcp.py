@@ -9,8 +9,11 @@ written here with no extra dependency.
 Tools
     plan    {goal}  always a dry run: the plan on the real screen, the action of each step, and what safety would say.
                     Nothing is clicked or typed.
-    run     {goal}  in the mode Settings allows (modes.effective()): a fresh profile can only dry-run. No tool or argument
-                    can change a mode or a consent.
+    run     {goal}  a dry run too, for now (EN-3, review of #83): this process is not the app, so the user's stop (Esc
+                    twice, taking over the mouse or keyboard, the driving bar's Stop) can't reach a task it would act
+                    in. Acting through another agent waits until the task runs inside the app with that stop wired
+                    (ACTS_HERE). The result says so, with the mode Settings allows. No tool or argument can change a
+                    mode or a consent.
     status  {}      whether a task is running, the mode, and the last task's outcome
     stop    {}      stops the running task (like Esc twice)
 
@@ -43,6 +46,10 @@ MAX_GOAL = 600
 OFF_LINE = "The engine's access for other apps is off. Turn it on in Oculiz: Settings → Engine."
 DISCLOSURE_LINE = "Open Oculiz and read 'What leaves your computer' in Settings → Engine first."
 BUSY_LINE = "A task is already running. Call stop, or wait for it to finish."
+# EN-3: an acting task needs the user's stop wired to it. This process can't receive it, so it never acts.
+ACTS_HERE = False
+DRY_ONLY_LINE = ("Planned only (a dry run): acting for another app isn't available yet, because the user's stop "
+                 "(Esc twice, moving the mouse) can't reach a task started here. Ask the user to do it in Oculiz.")
 NEEDS_USER_LINE = ("A step needs the user's OK (it may send, delete, pay or submit). Agents can't give that: ask the "
                    "user to do this task in Oculiz itself.")
 
@@ -51,8 +58,8 @@ TOOLS = [
                                     "clicked or typed.",
      "inputSchema": {"type": "object", "properties": {"goal": {"type": "string", "description": "What to do."}},
                      "required": ["goal"]}},
-    {"name": "run", "description": "Do a task on the user's screen in the mode the user allowed in Oculiz's Settings "
-                                   "(a dry run unless they allowed more). Risky steps need the user and stop the task.",
+    {"name": "run", "description": "Do a task on the user's screen. For now this is a dry run too: acting from another "
+                                   "app isn't available yet. Risky steps always need the user.",
      "inputSchema": {"type": "object", "properties": {"goal": {"type": "string", "description": "What to do."}},
                      "required": ["goal"]}},
     {"name": "status", "description": "Whether a task is running, the mode, and the last task's outcome.",
@@ -185,8 +192,14 @@ class Server:
             return _text(DISCLOSURE_LINE, True)
         if self.running:
             return _text(BUSY_LINE, True)
-        mode = Mode.DRY_RUN if name == "plan" else modes.effective()
-        return await self._task(goal, mode)
+        allowed = modes.effective()
+        mode = Mode.DRY_RUN if name == "plan" or not ACTS_HERE else allowed
+        res = await self._task(goal, mode)
+        if name == "run" and mode == Mode.DRY_RUN and modes.acts(allowed) and not res.get("isError"):
+            out = json.loads(res["content"][0]["text"])
+            out["dry_run_only"] = DRY_ONLY_LINE
+            return _text(out)
+        return res
 
     async def _task(self, goal: str, mode: Mode) -> dict:
         from . import entry

@@ -102,7 +102,23 @@ async def test_run_on_a_fresh_profile_is_a_dry_run():
     assert out["mode"] == "dry_run" and not any(c[0] == "act" for c in d.calls)
 
 
-async def test_run_in_an_allowed_mode_acts_through_act_and_the_gate(monkeypatch):
+@pytest.mark.parametrize("mode", [Mode.BACKGROUND, Mode.DRIVE])
+async def test_run_in_an_acting_mode_is_a_dry_run_with_zero_acts_because_the_users_stop_cant_reach_it(mode):
+    """EN-3 (review of #83): Esc twice, a takeover and the driving bar's Stop reach the app's process, never this one.
+    So `run` never acts here, whatever Settings allows, and says why."""
+    on()
+    modes.set_consent(mode, True)
+    modes.set_mode(mode)
+    s, d = server(["click @1\nscroll down\n", 'done "x"\n'])
+    out = body(await s.handle(call("run", {"goal": "click To"})))
+    assert out["mode"] == "dry_run" and out["dry_run_only"] == mcp.DRY_ONLY_LINE
+    assert not any(c[0] == "act" for c in d.calls)
+
+
+async def test_the_acting_path_still_goes_through_act_and_the_gate_once_it_is_wired(monkeypatch):
+    """When ACTS_HERE is turned on (the stop wired to the app), run uses the Settings mode through gated.Gate and the
+    real act(); an agent still can never confirm a risky step, and secure fields are never typed."""
+    monkeypatch.setattr(mcp, "ACTS_HERE", True)
     on()
     modes.set_consent(Mode.DRIVE, True)
     modes.set_mode(Mode.DRIVE)
@@ -119,26 +135,19 @@ async def test_run_in_an_allowed_mode_acts_through_act_and_the_gate(monkeypatch)
     s, d = server(["scroll down\n", 'done "Scrolled."\n'])
     out = body(await s.handle(call("run", {"goal": "scroll down"})))
     assert out["outcome"] == "done" and out["mode"] == "drive" and seen == ["scroll"]
-    assert Path(out["trace"]).parent.name == "engine"  # the same local trace
-
-
-async def test_an_agent_can_never_confirm_a_risky_step():
-    on()
-    modes.set_consent(Mode.DRIVE, True)
-    modes.set_mode(Mode.DRIVE)
+    assert Path(out["trace"]).parent.name == "engine"
     s, d = server(["click @3\n"])
     out = body(await s.handle(call("run", {"goal": "send the message"})))
     assert out["outcome"] == "declined" and out["needs_user"] == mcp.NEEDS_USER_LINE
     assert not any(c[0] == "act" for c in d.calls)
-
-
-async def test_secure_fields_are_still_never_typed():
-    on()
-    modes.set_consent(Mode.DRIVE, True)
-    modes.set_mode(Mode.DRIVE)
     s, d = server(['type @4 "hunter2"\n'], driver=mail_driver(password=True))
     out = body(await s.handle(call("run", {"goal": "log in with hunter2"})))
     assert out["outcome"] == "refused" and not any(c[0] == "act" for c in d.calls)
+
+
+def test_acting_here_ships_off():
+    src = (ROOT / "backend" / "companion" / "engine" / "mcp.py").read_text(encoding="utf-8")
+    assert "\nACTS_HERE = False\n" in src
 
 
 async def test_status_stop_and_busy_while_a_task_runs():
