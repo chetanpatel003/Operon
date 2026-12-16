@@ -76,7 +76,11 @@ async def _front_driver(turn):
         return None
     bundle = str(front.get("bundle_id") or front.get("process") or "")
     if bdriver.supported(bundle):
-        return bdriver.BrowserDriver(turn, dict(front), bundle=bundle)
+        from ..autopilot.turn import page_readable
+
+        if page_readable(platform.get(), front):
+            return bdriver.BrowserDriver(turn, dict(front), bundle=bundle)
+        # W1: its page can't be read (Windows today): that window as an app (its tree), never another tab
     return DesktopDriver(turn, dict(front))
 
 

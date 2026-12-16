@@ -154,3 +154,8 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   opener, a browser tab already on the same page comes to the front instead. macOS reads each browser window's
   page through Accessibility (no AppleScript, so no Automation prompt). Windows can't read the page yet, so it reuses
   the window Oculiz opened while its title is unchanged.
+- F2 #91: merged (main ad9cc85).
+- W1, an unreadable browser: branch engine/w1-unreadable-browser. When a supported browser is in front and its page
+  address can't be read (Windows today), the engine and Autopilot drive that window with DesktopDriver, never
+  another tab, and open nothing. If the words name a site, its title must show that site; otherwise the user is asked
+  to bring that tab to the front.
