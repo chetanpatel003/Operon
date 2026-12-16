@@ -1,0 +1,290 @@
+"""E7, instant commands: a small grammar matched before any model call (no model, no network, no credits).
+
+Chetan, 16 Dec 2026 ("keep … instant commands"): an exception to "the model decides, no word table", for the engine
+only. Autopilot's Decide and the intent router are unchanged. Anything that doesn't match exactly goes to the planner as
+before.
+
+    scroll up|down [N] [times]                  N scrolls (at most 10)        neeche/upar scroll (karo)
+    page up|down, scroll up|down [N] pages      PageUp / PageDown, N times    agla page
+    half a page [up|down]                       one scroll
+    next|previous tab                           ctrl+tab / ctrl+shift+tab      agla tab, pichla tab
+    find, go back, go forward, reload, new tab  cmd+f, back, cmd+], cmd+r, cmd+t: only in a supported browser
+                                                (dhundo, wapas jao, aage jao, reload/refresh karo, naya tab)
+    undo                                        cmd+z (any app)                 undo karo
+    press <key or combination>                  only types.KEYS and types.KEY_COMBOS
+    click                                       the control under the pointer   click karo
+    type <text>                                 into the focused field
+    open <app>                                  open app (the Files launch, through act())    <app> kholo
+    again | a little more | another page        within REPEAT_S of a scroll: the same (more: half of it)
+                                                (phir se, thoda aur)
+
+Not instant (to the planner): zoom, double click and right click (the command contract has no zoom keys and no
+double- or right-click kind); words with a joiner (and, then, to, in, into, on, with, for, from, at, after, before,
+until, that, which, if) or the punctuation , ; : ! ? (a few fixed phrases, "undo that" and "click that", are fine).
+Polite words are stripped first: please, can you, could you, hey Oculiz, and Hinglish karo / kar do / kijiye.
+
+A match is a list of ordinary Commands (autopilot/types.py, the contract unchanged). The engine runs them exactly like
+planner lines: safety, the mode (dry run: the plan card, nothing done; Background: no pointer click), act() and the
+gate, Esc twice. The trace marks them "instant:<kind>", never with typed text.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Optional
+
+from ..autopilot.types import Command, CommandKind, Control, KEY_COMBOS, KEYS, Lane, Observation
+
+REPEAT_S = 15.0
+MAX_SCROLLS = 10
+MAX_PAGES = 10
+MAX_TYPE = 200
+MAX_APP = 40
+
+_NUM = {"a": 1, "an": 1, "one": 1, "once": 1, "two": 2, "twice": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+        "seven": 7, "eight": 8, "nine": 9, "ten": 10, "ek": 1, "do": 2, "teen": 3, "char": 4, "paanch": 5}
+_N = r"(\d{1,2}|" + "|".join(_NUM) + r")"
+
+_POLITE_HEAD = re.compile(r"^(?:(?:please|pls|plz|can you|could you|would you|hey oculiz|oculiz|ok oculiz)[\s,]+)+",
+                          re.I)
+_POLITE_TAIL = re.compile(r"(?:\s+(?:please|pls|plz|karo|kar do|kardo|kijiye|kariye|na|zara))+$", re.I)
+_JOINER = re.compile(r"\b(?:and|then|to|in|into|on|with|for|from|at|after|before|until|that|which|if)\b", re.I)
+_PUNCT = re.compile(r"[,;:!?]")
+
+_DOWN = {"down", "downward", "downwards", "neeche", "niche", "nichay", "neechay"}
+_UP = {"up", "upward", "upwards", "upar", "oopar", "uppar"}
+
+_SCROLL = re.compile(r"^(?:scroll\s+(?P<d1>\w+)|(?P<d2>\w+)\s+scroll)(?:\s+" + _N + r"(?:\s+times?)?)?$", re.I)
+_PAGES = re.compile(r"^(?:scroll\s+(?P<d>\w+)\s+(?:(?P<n>" + _N[1:-1] + r")\s+)?(?:full\s+)?pages?|page\s+(?P<d2>up|down))$",
+                    re.I)
+_HALF = re.compile(r"^(?:scroll\s+(?P<d>\w+)\s+)?half\s+a\s+page(?:\s+(?P<d2>up|down))?$", re.I)
+_TAB = re.compile(r"^(?:(?:go|switch)\s+(?:to\s+)?)?(?:the\s+)?(?P<w>next|previous|prev|agla|agle|pichla|pichhla|"
+                  r"pichle)\s+tab$", re.I)
+_CLICK = re.compile(r"^click(?:\s+(?:here|there|it|that))?$", re.I)
+_TYPE = re.compile(r"^type\s+(?P<t>.+)$", re.I | re.S)
+_OPEN = re.compile(r"^(?:open|launch|start)\s+(?P<a>.+)$|^(?P<b>.+?)\s+(?:kholo|khol do|chalu karo)$", re.I)
+_PRESS = re.compile(r"^(?:press|hit|tap)\s+(?P<k>.+)$", re.I)
+_AGAIN = re.compile(r"^(?:again|once more|one more time|do it again|phir se|fir se|dobara|ek baar aur)$", re.I)
+_MORE = re.compile(r"^(?:a\s+(?:little|bit|tad)\s+more|little\s+more|bit\s+more|thoda\s+(?:aur|or)|thora\s+aur)$",
+                   re.I)
+_ANOTHER_PAGE = re.compile(r"^(?:another|one\s+more|next|agla|agle)\s+(?:full\s+)?(?:page|screen)$", re.I)
+
+# Fixed phrases with an answer of their own (checked before the joiner test, since they are whole phrases).
+_FIXED = {
+    "find": "find", "find bar": "find", "open find": "find", "dhundo": "find", "dhoondo": "find", "dhundho": "find",
+    "back": "back", "go back": "back", "wapas": "back", "wapas jao": "back", "peeche jao": "back", "piche jao": "back",
+    "forward": "forward", "go forward": "forward", "aage jao": "forward", "aage": "forward",
+    "reload": "reload", "refresh": "reload", "reload page": "reload", "reload the page": "reload",
+    "refresh page": "reload", "refresh the page": "reload",
+    "new tab": "new_tab", "open new tab": "new_tab", "open a new tab": "new_tab", "a new tab": "new_tab",
+    "naya tab": "new_tab", "naya tab kholo": "new_tab", "nayi tab": "new_tab",
+    "undo": "undo", "undo that": "undo", "undo it": "undo",
+}
+BROWSER_ONLY = {"find", "back", "forward", "reload", "new_tab"}
+_FIXED_KEYS = {"find": "cmd+f", "forward": "cmd+]", "reload": "cmd+r", "new_tab": "cmd+t", "undo": "cmd+z"}
+
+_KEY_NAMES = {"enter": "Enter", "return": "Enter", "tab": "Tab", "escape": "Escape", "esc": "Escape",
+              "space": "Space", "spacebar": "Space", "backspace": "Backspace", "up": "ArrowUp", "down": "ArrowDown",
+              "left": "ArrowLeft", "right": "ArrowRight", "up arrow": "ArrowUp", "down arrow": "ArrowDown",
+              "left arrow": "ArrowLeft", "right arrow": "ArrowRight", "arrow up": "ArrowUp",
+              "arrow down": "ArrowDown", "arrow left": "ArrowLeft", "arrow right": "ArrowRight",
+              "page up": "PageUp", "page down": "PageDown", "pageup": "PageUp", "pagedown": "PageDown",
+              "home": "Home", "end": "End"}
+_MODS = {"cmd": "cmd", "command": "cmd", "⌘": "cmd", "ctrl": "ctrl", "control": "ctrl", "shift": "shift"}
+_MOD_ORDER = ("cmd", "ctrl", "shift")
+_COMBO_KEYS = {"delete": "delete", "del": "delete", "tab": "tab", "[": "[", "]": "]"}
+
+
+@dataclass(frozen=True)
+class Instant:
+    kind: str  # scroll, page, tab, browser, undo, press, click, type, open, again
+    commands: tuple = ()  # ready Commands; click and type are bound to the look (bind())
+    text: str = ""  # type: the text; open: the app
+    direction: str = ""  # scroll/page: up | down
+    count: int = 0
+    unit: str = ""  # scroll | page (for again)
+    browser_only: bool = False
+
+
+@dataclass
+class Memory:
+    """The last instant scroll, for again / a little more / another page (in memory, per app run)."""
+    at: float = 0.0
+    direction: str = ""
+    count: int = 0
+    unit: str = ""
+    extra: dict = field(default_factory=dict)
+
+    def recent(self, now: float) -> bool:
+        return bool(self.direction) and 0 <= now - self.at <= REPEAT_S
+
+    def note(self, inst: Instant, now: float) -> None:
+        if inst.unit in ("scroll", "page"):
+            self.at, self.direction, self.count, self.unit = now, inst.direction, inst.count, inst.unit
+
+
+MEMORY = Memory()
+
+
+def _num(s: Optional[str], default: int = 1) -> int:
+    if not s:
+        return default
+    s = s.lower()
+    return int(s) if s.isdigit() else _NUM.get(s, default)
+
+
+def _dir(word: Optional[str]) -> str:
+    w = (word or "").lower()
+    return "down" if w in _DOWN else "up" if w in _UP else ""
+
+
+def normalize(words: str) -> str:
+    s = " ".join(str(words or "").split())
+    s = s.rstrip(".").strip()
+    for _ in range(2):
+        s = _POLITE_HEAD.sub("", s).strip()
+        s = _POLITE_TAIL.sub("", s).strip()
+    return s
+
+
+def _scrolls(direction: str, n: int) -> Instant:
+    n = max(1, min(MAX_SCROLLS, n))
+    return Instant("scroll", tuple(Command(CommandKind.SCROLL, direction=direction) for _ in range(n)),
+                   direction=direction, count=n, unit="scroll")
+
+
+def _pages(direction: str, n: int) -> Instant:
+    n = max(1, min(MAX_PAGES, n))
+    key = "PageDown" if direction == "down" else "PageUp"
+    return Instant("page", tuple(Command(CommandKind.KEY, key=key) for _ in range(n)), direction=direction, count=n,
+                   unit="page")
+
+
+def _key(spec: str) -> str:
+    """A key or combination from the user's words, as the contract names it; "" when it isn't in types.KEYS or
+    types.KEY_COMBOS."""
+    s = spec.strip().strip('"').strip("'").lower()
+    if s in _KEY_NAMES:
+        return _KEY_NAMES[s]
+    if len(s) == 1 and s.isalnum():
+        return s if s in KEYS else ""
+    parts = [p for p in re.split(r"\s*\+\s*|\s+|-", s) if p]
+    if len(parts) < 2:
+        return ""
+    mods = [_MODS.get(p) for p in parts[:-1]]
+    if any(m is None for m in mods) or len(set(mods)) != len(mods):
+        return ""
+    last = parts[-1]
+    last = _COMBO_KEYS.get(last, last)
+    combo = "+".join([m for m in _MOD_ORDER if m in mods] + [last])
+    return combo if combo in KEY_COMBOS else ""
+
+
+def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] = None) -> Optional[Instant]:
+    """The instant command these words are, or None (the planner decides)."""
+    now = time.monotonic() if now is None else now
+    mem = MEMORY if memory is None else memory
+    s = normalize(words)
+    if not s or len(s) > 240 or "\n" in s:
+        return None
+    low = s.lower()
+
+    # -- fixed phrases (whole phrases; may contain a word like "that") ---------------------------------------------
+    if low in _FIXED:
+        what = _FIXED[low]
+        if what == "back":
+            return Instant("browser", (Command(CommandKind.BACK),), browser_only=True)
+        if what == "undo":
+            return Instant("undo", (Command(CommandKind.KEY, key="cmd+z"),))
+        return Instant("browser", (Command(CommandKind.KEY, key=_FIXED_KEYS[what]),), browser_only=True)
+    if _CLICK.match(low) or low in ("click karo", "yahan click", "yaha click"):
+        return Instant("click")
+    if _AGAIN.match(low):
+        if not mem.recent(now):
+            return None
+        return _pages(mem.direction, mem.count) if mem.unit == "page" else _scrolls(mem.direction, mem.count)
+    if _MORE.match(low):
+        if not mem.recent(now):
+            return None
+        return _scrolls(mem.direction, max(1, mem.count // 2)) if mem.unit == "scroll" else _scrolls(mem.direction, 1)
+    if _ANOTHER_PAGE.match(low):
+        d = mem.direction if mem.recent(now) and mem.unit == "page" else "down"
+        return _pages(d, 1)
+
+    m = _TAB.match(low)  # a whole fixed phrase too ("go to the next tab")
+    if m:
+        nxt = m.group("w").lower() in ("next", "agla", "agle")
+        return Instant("tab", (Command(CommandKind.KEY, key="ctrl+tab" if nxt else "ctrl+shift+tab"),))
+
+    # -- a task for the model: punctuation or a joiner ---------------------------------------------------------------
+    if _PUNCT.search(s) or _JOINER.search(low):
+        return None
+
+    m = _SCROLL.match(low)
+    if m:
+        d = _dir(m.group("d1") or m.group("d2"))
+        if d:
+            return _scrolls(d, _num(m.group(3)))
+    m = _PAGES.match(low)
+    if m:
+        d = _dir(m.group("d") or m.group("d2"))
+        if d:
+            return _pages(d, _num(m.group("n")))
+    m = _HALF.match(low)
+    if m:
+        d = _dir(m.group("d") or m.group("d2")) or "down"
+        return _scrolls(d, 1)
+    m = _PRESS.match(s)
+    if m:
+        k = _key(m.group("k"))
+        return Instant("press", (Command(CommandKind.KEY, key=k),)) if k else None
+    m = _TYPE.match(s)
+    if m:
+        text = m.group("t").strip()
+        if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+            text = text[1:-1]
+        if not text or len(text) > MAX_TYPE:
+            return None
+        return Instant("type", text=text)
+    m = _OPEN.match(s)
+    if m:
+        app = (m.group("a") or m.group("b") or "").strip().strip('"')
+        if (not app or len(app) > MAX_APP or "." in app or "/" in app or ":" in app
+                or re.match(r"^(?:a|an|the|my|some|this|new|website|site|page|file|folder|tab)\b", app, re.I)
+                or not re.match(r"^[\w .'&+-]+$", app)):
+            return None  # a site, a file, "my …" or "the …": a task for the model
+        return Instant("open", (Command(CommandKind.OPEN_APP, app=app),), text=app)
+    return None
+
+
+def bind(inst: Instant, obs: Observation, pointer: Optional[tuple] = None) -> Optional[list]:
+    """The instant's Commands on this look, or None (the planner decides): click needs a control under the pointer,
+    type needs a focused field, the browser phrases need a supported browser in front."""
+    if inst.browser_only and obs.lane != Lane.WEB:
+        return None
+    if inst.kind == "type":
+        f = focused_field(obs)
+        return [Command(CommandKind.TYPE, ref=f.ref, text=inst.text)] if f is not None else None
+    if inst.kind == "click":
+        c = control_at(obs, pointer)
+        return [Command(CommandKind.CLICK, ref=c.ref)] if c is not None else None
+    return list(inst.commands) or None
+
+
+_FIELD_ROLES = {"textbox", "searchbox", "textfield", "text field", "textarea", "combobox", "search field"}
+
+
+def focused_field(obs: Observation) -> Optional[Control]:
+    return next((c for c in obs.controls if "focused" in c.state and (c.role or "").lower() in _FIELD_ROLES), None)
+
+
+def control_at(obs: Observation, pointer: Optional[tuple]) -> Optional[Control]:
+    """The smallest listed control whose box holds the pointer (boxes and the pointer in the same screen points)."""
+    if not pointer:
+        return None
+    x, y = pointer
+    hits = [c for c in obs.controls if c.box and c.box[0] <= x < c.box[0] + c.box[2]
+            and c.box[1] <= y < c.box[1] + c.box[3]]
+    return min(hits, key=lambda c: c.box[2] * c.box[3]) if hits else None

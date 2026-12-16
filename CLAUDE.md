@@ -676,7 +676,8 @@ off by default and only a click on its own Settings row turns it on; no words, m
   reply may hold up to 3 commands (`translator.translate_many`, `loop.CHAIN_KINDS`: no ask, say, done, open or
   click_at), each through Check, act() and verify, a ref only while it still shows the same role and name. Each
   trace step has `phases` {observe, decide, verify ms; reused, chained}. No word table sends goals to keys: the
-  model decides.
+  model decides. (One exception, Chetan 16 Dec 2026, for the engine only: its instant commands, E7 below. Autopilot's
+  Decide and the intent router are unchanged.)
   An "Oculiz is driving" bar: Stop, Take over. Never opens an app
   (F268: Files' job; Decide has no `open app`); a command the lane can't do goes back to the model once ("That command
   isn't available here …"), a second one is handed over; on a blank window code opens the site the words name as
@@ -763,6 +764,19 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
   the screen to change: it reads the screen every second, free, and the planner runs only on a change. It ends
   done, stopped, after 2 minutes idle, or at a limit. Every mode: `max_credits` 30 per task, and 2 looks in a row
   with nothing done end the task when not live.
+- **Instant commands (E7, `instant.py`). Chetan, 16 Dec 2026: "keep … instant commands", an exception to "the model
+  decides, no word table" for the engine only.** A small grammar is matched before any model call, so a match costs
+  no model call, no network and no credits:
+  - scroll and pages, next and previous tab, undo, `press <key>` (only `types.KEYS` and `KEY_COMBOS`);
+  - in a supported browser only: find, back, forward, reload, new tab;
+  - click under the pointer, `type <text>` into the focused field, `open <app>` (the Files launch through act());
+  - again, a little more and another page, within 15 s of a scroll;
+  - English plus common Hinglish.
+
+  Words with a joiner (and, then, to, in, on, with, …) or with `, ; : ! ?` go to the planner, as does anything that
+  doesn't fit the screen. Zoom, double click and right click aren't instant: the contract has no such keys or kinds.
+  A match becomes ordinary commands, run through safety (with the offline risk check only), the mode, act() and the
+  gate, and Esc twice. Background refuses a click. The trace's `origin` is `instant:<kind>`.
 - **Naming rule:** `scripts/check_no_reference_name.py` before every commit and push. Resume file: `STATE.md`.
 
 ### Play (PR D1, `companion/play.py`)
