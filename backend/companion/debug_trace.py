@@ -16,9 +16,10 @@ Every line has `ts` (ISO time, ms), `ms` (since its turn started), `request_id` 
 Secrets are still scrubbed: this launch's token, tickets, API keys and other secret-shaped values, and anything typed
 into a secure field (written as "[secure field]", never the value).
 
-The setting `debug_trace` (settings.json, a Settings row, click only) is ON by default before release. RELEASE GATE
-(docs/files-terminal-manual-checks.md): DEFAULT_ON must be False before the first v* tag
-(tests/test_debug_trace.py fails otherwise), and no release path may name it.
+The setting `debug_trace` (settings.json, a Settings row, click only) is OFF by default (Chetan, 16 Dec 2026: testers'
+builds record nothing extra; he turns it on for his own Mac in Settings → Debug log). RELEASE GATE
+(docs/files-terminal-manual-checks.md): DEFAULT_ON must be False in every v* tag (tests/test_debug_trace.py fails
+otherwise), and no release path may name it.
 
 Writes go through the turn trace's background writer: the turn never waits on the disk.
 """
@@ -46,8 +47,8 @@ KEEP_DAYS = 7
 IMAGE_EDGE = 768
 SECURE = "[secure field]"
 SETTING = "debug_trace"
-# Pre-release: on. RELEASE GATE: False before the first v* tag (tests/test_debug_trace.py checks it).
-DEFAULT_ON = True
+# Off (Chetan, 16 Dec 2026). RELEASE GATE: False in every v* tag (tests/test_debug_trace.py checks it).
+DEFAULT_ON = False
 
 # Under pytest nothing is written unless a test says so (it then gets its own data folder).
 TESTING_ALLOWED = False

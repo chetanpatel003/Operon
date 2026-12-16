@@ -223,6 +223,7 @@ async def test_the_debug_log_keeps_each_pieces_arrival(monkeypatch):
 
     monkeypatch.setattr(D, "TESTING_ALLOWED", True)
     D._reset_for_tests()
+    D.set_enabled(True)  # it ships off (Chetan, 16 Dec 2026): the Settings row's click
 
     class C(ModelClient):
         async def complete(self, model, messages, system=None, image_b64=None, images_b64=None):
