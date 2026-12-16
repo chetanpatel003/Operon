@@ -1,0 +1,394 @@
+"""The engine's loop: look, plan (streamed), and run each command line the moment it is complete.
+
+    look      driver.observe(): the controls, the screen's text, and a picture when there is one; the picture goes to
+              the planner only when the screen changed (frames.FrameGate)
+    plan      planner.stream(): `step` lines fill the task list; each command line is parsed by Autopilot's translator
+    check     safety.assess(): allow, confirm (a card written by code) or deny
+    act       actor(): in production gated.Gate, so every action goes through act() and the trust gate, then the
+              driver. There is no other path to input.
+
+Dry-run (the default, and the only mode a fresh profile has) plans on the real screen, checks every line and shows the
+plan card; it never calls the actor. In an acting mode, after a command that changed the screen, a later line of the
+same reply runs only while its @ref still names the same control (role and name) on a fresh look; otherwise the
+planner looks again.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Awaitable, Callable, Optional, Protocol, Sequence
+
+from ..autopilot import translator
+from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, Observation
+from . import modes, quick as quick_mod, tasks as tasks_mod
+from .frames import FrameGate
+from .lines import LineReader
+from .modes import Mode
+from .planner import MAX_LINES, PlanRequest, PlannerError
+from .safety import ALLOW, CONFIRM, DENY, Safety, Verdict
+from .trace import EngineTrace, command_fields, target_fields
+
+# Outcomes
+DONE, PLANNED, STOPPED, FAILED, LIMIT, DECLINED, REFUSED, ASKED = (
+    "done", "planned", "stopped", "failed", "limit", "declined", "refused", "asked")
+
+
+@dataclass(frozen=True)
+class EngineLimits:
+    max_looks: int = 15
+    max_commands: int = 40
+    max_seconds: float = 300.0
+    max_bad_lines: int = 3
+    first_word_s: float = 20.0  # the planner's first chunk, per look
+
+
+@dataclass
+class EngineResult:
+    outcome: str
+    line: str  # what the user is told, written by code (or the planner's done words, cut)
+    mode: Mode
+    tasks: tasks_mod.TaskList
+    looks: int = 0
+    acted: int = 0
+    task_id: str = ""
+
+
+class Host(Protocol):
+    async def plan_card(self, lines: Sequence[str]) -> None: ...
+
+    async def confirm(self, card_text: str) -> bool: ...
+
+    async def say(self, text: str) -> None: ...
+
+    async def ask(self, question: str, choices: Sequence[str]) -> Optional[str]: ...
+
+
+Actor = Callable[[Command, Optional[Control], Observation, bool], Awaitable[ActResult]]
+
+
+class _Replan(Exception):
+    """Stop reading this reply; look again."""
+
+
+class _Finish(Exception):
+    def __init__(self, result: EngineResult) -> None:
+        self.result = result
+
+
+def describe(cmd: Command, ctl: Optional[Control]) -> str:
+    """A command as a plan or card line, written by code. Never a typed value."""
+    name = f'"{(ctl.name or ctl.role)[:40]}"' if ctl is not None else ""
+    k = cmd.kind
+    if k == CommandKind.CLICK:
+        return f"Click {name}".strip()
+    if k == CommandKind.CLICK_AT:
+        return f'Click "{cmd.text[:40]}"'
+    if k == CommandKind.TYPE:
+        return f"Type into {name} ({len(cmd.text)} characters)".strip()
+    if k == CommandKind.SELECT:
+        return f"Choose an option in {name}".strip()
+    if k == CommandKind.KEY:
+        return f"Press {cmd.key}"
+    if k == CommandKind.SCROLL:
+        return f"Scroll {cmd.direction}"
+    if k == CommandKind.OPEN_URL:
+        from urllib.parse import urlsplit
+
+        return f"Open {urlsplit(cmd.url).hostname or 'a page'}"
+    if k == CommandKind.OPEN_APP:
+        return f"Open {cmd.app[:40]}"
+    if k == CommandKind.WAIT_FOR:
+        return "Wait for the screen"
+    if k == CommandKind.BACK:
+        return "Go back"
+    return k.value
+
+
+class Engine:
+    def __init__(self, *, goal: str, driver, planner, host: Host, mode: "Mode | str | None" = None,
+                 actor: Optional[Actor] = None, safety: Optional[Safety] = None,
+                 quick: Optional[quick_mod.QuickDecider] = None, limits: EngineLimits = EngineLimits(),
+                 task_id: str = "", trace: Optional[EngineTrace] = None, frames: Optional[FrameGate] = None,
+                 clock=time.monotonic) -> None:
+        self.goal = goal
+        self.driver, self.planner, self.host = driver, planner, host
+        self.mode = modes.effective(mode)  # a fresh profile, or an acting mode without its Settings row: dry-run
+        if modes.acts(self.mode) and actor is None:
+            self.mode = Mode.DRY_RUN  # no way to act was given: never act some other way
+        self.actor = actor
+        self.safety = safety or Safety()
+        self.quick = quick
+        self.limits = limits
+        self.task_id = task_id or f"eng-{uuid.uuid4().hex[:12]}"
+        self.trace = trace or EngineTrace(self.task_id)
+        self.frames = frames or FrameGate()
+        self.tasks = tasks_mod.TaskList(goal=goal)
+        self._clock = clock
+        self._t0 = clock()
+        self._stop = asyncio.Event()
+        self._stop_reason = ""
+        self.looks = 0
+        self.acted = 0
+        self._bad = 0
+        self._obs: Optional[Observation] = None
+        self._stale = False
+        self._answers: list[str] = []
+
+    # -- control ---------------------------------------------------------------------------------------------------
+
+    def stop(self, reason: str = "user") -> None:
+        self._stop_reason = self._stop_reason or reason
+        self._stop.set()
+
+    def stopped(self) -> bool:
+        if self._stop.is_set():
+            return True
+        try:
+            if self.driver.stop_requested():
+                self.stop("driver")
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _result(self, outcome: str, line: str) -> EngineResult:
+        return EngineResult(outcome, line, self.mode, self.tasks, self.looks, self.acted, self.task_id)
+
+    def _limit(self) -> str:
+        if self.looks >= self.limits.max_looks:
+            return "looks"
+        if self.acted >= self.limits.max_commands:
+            return "commands"
+        if self._clock() - self._t0 >= self.limits.max_seconds:
+            return "time"
+        return ""
+
+    # -- run -------------------------------------------------------------------------------------------------------
+
+    async def run(self) -> EngineResult:
+        self.trace.event("start", mode=self.mode.value, goal_len=len(self.goal))
+        try:
+            res = await self._run()
+        except _Finish as f:
+            res = f.result
+        except asyncio.CancelledError:
+            res = self._result(STOPPED, "Stopped.")
+            self.trace.event("end", outcome=res.outcome, reason="cancelled", looks=self.looks, acted=self.acted)
+            raise
+        except Exception as e:  # a bug must end the task, never leave it half-acting
+            res = self._result(FAILED, "Something went wrong, so I stopped.")
+            self.trace.event("error", error=type(e).__name__)
+        self.trace.event("end", outcome=res.outcome, looks=self.looks, acted=self.acted,
+                         reason=self._stop_reason or "", frames_sent=self.frames.sent,
+                         frames_skipped=self.frames.skipped)
+        return res
+
+    async def _run(self) -> EngineResult:
+        while True:
+            if self.stopped():
+                return self._result(STOPPED, "Stopped.")
+            lim = self._limit()
+            if lim:
+                self.trace.event("limit", which=lim)
+                return self._result(LIMIT, "I've stopped here: this is taking longer than it should.")
+            obs = await self._look()
+            outcome = await self._plan_and_run(obs)
+            if outcome is not None:
+                return outcome
+            if self.mode == Mode.DRY_RUN:
+                return await self._show_plan()
+
+    async def _look(self) -> Observation:
+        t0 = time.monotonic()
+        want = getattr(self.driver, "want_screenshot", None)
+        if callable(want):
+            try:
+                want()
+            except Exception:
+                pass
+        obs = await self.driver.observe()
+        self.looks += 1
+        self._obs, self._stale = obs, False
+        self.trace.event("look", n=self.looks, controls=len(obs.controls), picture=obs.image is not None,
+                         ms=int((time.monotonic() - t0) * 1000))
+        return obs
+
+    async def _plan_and_run(self, obs: Observation) -> Optional[EngineResult]:
+        image = self.frames.pick(obs.image)
+        history = self.tasks.summary()
+        if self._answers:
+            history = (history + "\n" if history else "") + "\n".join(self._answers[-3:])
+        req = PlanRequest(goal=self.goal, observation=obs, image=image,
+                          screen_unchanged=obs.image is not None and image is None, history=history, turn=self.looks)
+        self.trace.event("plan", look=self.looks, frame_px=list(image.px) if image is not None else None,
+                         unchanged=req.screen_unchanged)
+        reader = LineReader()
+        t0 = time.monotonic()
+        first = True
+        n_lines = 0
+        agen = self.planner.stream(req)
+        try:
+            while True:
+                try:
+                    timeout = self.limits.first_word_s if first else self.limits.max_seconds
+                    chunk = await asyncio.wait_for(agen.__anext__(), timeout)
+                except StopAsyncIteration:
+                    break
+                except asyncio.TimeoutError:
+                    self.trace.event("planner", outcome="timeout", first=first)
+                    return self._result(FAILED, "I couldn't reach the AI in time.")
+                if first:
+                    first = False
+                    self.trace.event("planner", outcome="first_word", ms=int((time.monotonic() - t0) * 1000))
+                for line in reader.feed(chunk):
+                    n_lines += 1
+                    if n_lines > MAX_LINES:
+                        return None
+                    await self._line(line)
+            for line in reader.flush():
+                await self._line(line)
+        except _Replan:
+            return None
+        except PlannerError as e:
+            self.trace.event("planner", outcome="error", error=str(e)[:80])
+            return self._result(FAILED, "I couldn't reach the AI.")
+        finally:
+            try:
+                await agen.aclose()
+            except Exception:
+                pass
+        self.trace.event("planner", outcome="end", ms=int((time.monotonic() - t0) * 1000), lines=n_lines)
+        return None
+
+    # -- one line --------------------------------------------------------------------------------------------------
+
+    async def _line(self, line: str) -> None:
+        t0 = time.monotonic()
+        if self.stopped():
+            raise _Finish(self._result(STOPPED, "Stopped."))
+        if line.lower().startswith("step "):
+            text = line[5:].strip().strip('"').strip()
+            if text:
+                self.tasks.add_step(text)
+                self.trace.event("step", n=len(self.tasks.steps()))
+            return
+        parsed = translator.translate(line)
+        if not parsed.ok:
+            self._bad += 1
+            self.trace.event("line", ok=False, reason=parsed.reason)
+            if self._bad >= self.limits.max_bad_lines:
+                raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
+            return
+        cmd = parsed.command
+        k = cmd.kind
+        if k == CommandKind.DONE:
+            await self._done(cmd)
+        if k == CommandKind.SAY:
+            self.tasks.add_command("Say a short line", k.value, tasks_mod.DONE if modes.acts(self.mode)
+                                   else tasks_mod.PLANNED)
+            self.trace.event("line", **command_fields(cmd))
+            if modes.acts(self.mode):
+                await self.host.say(cmd.text[:300])
+            return
+        if k == CommandKind.ASK:
+            await self._ask(cmd)
+            return
+        if k not in DRIVER_KINDS:
+            return
+        ctl = await self._target(cmd)
+        verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.goal)
+        what = describe(cmd, ctl)
+        self.trace.event("line", **command_fields(cmd), **target_fields(ctl), verdict=verdict.action,
+                         rule=verdict.rule, risk=verdict.risk, risk_by=verdict.source, check_ms=verdict.ms)
+        if self.mode == Mode.DRY_RUN:
+            state = {ALLOW: tasks_mod.PLANNED, CONFIRM: tasks_mod.ASKED, DENY: tasks_mod.REFUSED}[verdict.action]
+            self.tasks.add_command(what, k.value, state, verdict.rule)
+            return
+        await self._act(cmd, ctl, verdict, what, t0)
+
+    async def _target(self, cmd: Command) -> Optional[Control]:
+        if cmd.ref is None:
+            return None
+        obs = self._obs
+        ctl = obs.control(cmd.ref) if obs is not None else None
+        if ctl is None:
+            self.trace.event("line", **command_fields(cmd), outcome="no_such_control")
+            if self.mode == Mode.DRY_RUN:
+                self.tasks.add_command(f"@{cmd.ref} isn't on the screen", cmd.kind.value, tasks_mod.SKIPPED)
+                return None
+            raise _Replan()
+        if self._stale and modes.acts(self.mode):
+            fresh = await self.driver.observe()
+            again = fresh.control(cmd.ref)
+            if again is None or again.role != ctl.role or again.name != ctl.name:
+                self.trace.event("line", **command_fields(cmd), outcome="ref_moved")
+                raise _Replan()
+            self._obs, self._stale = fresh, False
+            return again
+        return ctl
+
+    async def _act(self, cmd: Command, ctl: Optional[Control], verdict: Verdict, what: str, t0: float) -> None:
+        if verdict.action == DENY:
+            self.tasks.add_command(what, cmd.kind.value, tasks_mod.REFUSED, verdict.rule)
+            await self.host.say(verdict.card)
+            raise _Finish(self._result(REFUSED, verdict.card))
+        confirmed = False
+        if verdict.action == CONFIRM:
+            yes = await self.host.confirm(verdict.card or f"{what}?")
+            self.trace.event("confirm", rule=verdict.rule, answer="yes" if yes else "no")
+            if not yes:
+                self.tasks.add_command(what, cmd.kind.value, tasks_mod.SKIPPED, verdict.rule)
+                raise _Finish(self._result(DECLINED, "OK, I didn't do that. Nothing else changed."))
+            confirmed = True
+        if self.stopped():  # the user may have stopped it while the card was up
+            raise _Finish(self._result(STOPPED, "Stopped."))
+        entry = self.tasks.add_command(what, cmd.kind.value, tasks_mod.RUNNING, verdict.rule)
+        t1 = time.monotonic()
+        res = await self.actor(cmd, ctl, self._obs, confirmed)
+        self.acted += 1
+        entry.state = tasks_mod.DONE if res.ok else tasks_mod.FAILED
+        self.trace.event("act", **command_fields(cmd), ok=res.ok, reason=res.reason, changed=res.changed,
+                         act_ms=int((time.monotonic() - t1) * 1000), line_ms=int((time.monotonic() - t0) * 1000))
+        if self.stopped():
+            raise _Finish(self._result(STOPPED, "Stopped."))
+        if not res.ok:
+            raise _Replan()
+        self._stale = True
+        if self._limit():
+            raise _Replan()
+
+    async def _done(self, cmd: Command) -> None:
+        words = cmd.text.strip()[:300] or "Done."
+        if self.mode == Mode.DRY_RUN:
+            self.tasks.add_command("Finish", "done", tasks_mod.PLANNED)
+            raise _Finish(await self._show_plan())
+        if self.quick is not None and self.acted:
+            obs = await self.driver.observe()
+            ans = await quick_mod.ask(self.quick, quick_mod.STEP_DONE,
+                                      f"GOAL: {self.goal[:400]}\nSCREEN: {(obs.title or '')} {(obs.data_text or '')[:1500]}")
+            self.trace.event("quick", question="step_done", answer=ans.value, by=ans.source, ms=ans.ms)
+            if ans.source == "model" and ans.value is False and not self._limit():
+                self._answers.append("CHECK: the screen does not show the goal done yet.")
+                raise _Replan()
+        self.tasks.add_command("Finish", "done", tasks_mod.DONE)
+        raise _Finish(self._result(DONE, words))
+
+    async def _ask(self, cmd: Command) -> None:
+        if self.mode == Mode.DRY_RUN:
+            self.tasks.add_command("Ask you a question", "ask", tasks_mod.PLANNED)
+            raise _Finish(await self._show_plan())
+        answer = await self.host.ask(cmd.text[:200], cmd.choices)
+        self.trace.event("ask", answered=answer is not None)
+        if answer is None:
+            raise _Finish(self._result(ASKED, "OK, I've stopped."))
+        self._answers.append(f"THE USER ANSWERED: {answer[:200]}")
+        raise _Replan()
+
+    async def _show_plan(self) -> EngineResult:
+        lines = self.tasks.card_lines()
+        await self.host.plan_card(lines)
+        self.trace.event("plan_card", lines=len(lines))
+        return self._result(PLANNED, "Here's what I would do. Nothing was clicked (dry run).")
