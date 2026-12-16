@@ -47,6 +47,17 @@ AI_MODELS_OR_AUTOPILOT = "google/gemini-3.5-flash-lite,google/gemini-3.8-flash"
 # A "/" model is OpenRouter's (zero data retention). Haiku 5.5 is added here (with its context window in
 # backend/companion/context_windows.py) once its OpenRouter id and price are measured, before the bake-off.
 AI_MODELS_AUTOPILOT_PINNABLE = "gemini-flash-lite-latest,gemini-flash-latest,anthropic/claude-haiku-5.5,openai/gpt-6-luna,openai/gpt-6.1-terra"
+# --- The engine (the app's screen-and-voice agent) ------------------------------------------
+# x-oculiz-kind: engine (the planner; the screen's text and, when it changed, a downscaled picture) and engine_quick
+# (bounded decisions: for me? done? risky?). Gemini direct, then OpenRouter paid with zero data retention, then busy;
+# never a free model, never Workers AI, never a model the app picks. Priced per model through AI_MODEL_MULT like any
+# route (base 1 credit a planner call, 0.2 a decision). An empty list answers busy.
+AI_MODELS_GEMINI_ENGINE = "gemini-flash-lite-latest,gemini-flash-latest"
+AI_MODELS_OR_ENGINE = "google/gemini-3.5-flash-lite,google/gemini-3.8-flash"
+AI_MODELS_GEMINI_ENGINE_QUICK = "gemini-flash-lite-latest"
+AI_MODELS_OR_ENGINE_QUICK = "google/gemini-3.5-flash-lite"
+# Engine calls one account may make a day (planner and decisions together); over it: 429 "engine_limit".
+ENGINE_PER_ACCOUNT_PER_DAY = "400"
 # F255: how much Gemini thinks on Decide (none, minimal or low): GEMINI_AUTOPILOT_THINKING. Left UNSET on purpose
 # (the model's own default) until the bake-off measures a level; an eval account may set its own per call with
 # x-oculiz-autopilot-thinking.

@@ -39,7 +39,8 @@ FREE_MODELS = [m.strip() for m in (config._env("OCULIZ_FREE_MODELS") or
                                     "anthropic/claude-haiku-5.5,openai/gpt-6-luna,google/gemini-3.8-flash").split(",")
                if m.strip()]
 FREE_MAX_TOKENS = 2000
-WEIGHTS = {"ask": 1.0, "dictation": 0.25, "agent": 0.2, "intent": 1.0}  # Part C: the intent call counts as one ask
+WEIGHTS = {"ask": 1.0, "dictation": 0.25, "agent": 0.2, "intent": 1.0,  # Part C: the intent call counts as one ask
+           "engine": 1.0, "engine_quick": 0.2}  # the engine's planner and its fast decisions (the worker's prices)
 
 # Tests swap this for an httpx.MockTransport.
 upstream_transport = None
