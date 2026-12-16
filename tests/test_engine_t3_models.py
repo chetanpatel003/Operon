@@ -19,23 +19,42 @@ node = pytest.mark.skipif(shutil.which("node") is None, reason="node isn't insta
 LITE, FLASH, OR_LITE, OR_FLASH = wr.LITE, wr.FLASH, wr.OR_LITE, wr.OR_FLASH
 
 
-# -- routes -------------------------------------------------------------------------------------------------------------
+# -- routes (Chetan, 16 Dec 2026: "we will use haiku": Haiku first, from AI_MODELS_ENGINE_CHAIN) ----------------------
+
+HAIKU = "or:anthropic/claude-haiku-5.5"
+CHAIN = [HAIKU, LITE, OR_LITE]
+
 
 @node
+@pytest.mark.parametrize("kind", ["engine", "engine_quick"])
 @pytest.mark.parametrize("image", [True, False])
-def test_the_engine_planner_goes_gemini_then_paid_zero_retention_then_busy(tmp_path, image):
-    r = wr.run(tmp_path, kind="engine", image=image)
-    assert r["plan"] == [LITE, FLASH, OR_LITE, OR_FLASH] and r["answered"] == LITE
-    r = wr.run(tmp_path, kind="engine", image=image, fail=["gemini"])
+def test_the_engine_tries_haiku_first_then_gemini_then_openrouter_flash_lite_then_busy(tmp_path, kind, image):
+    r = wr.run(tmp_path, kind=kind, image=image)
+    assert r["plan"] == CHAIN and r["answered"] == HAIKU
+    assert r["calls"][0]["provider"] == {"zdr": True, "data_collection": "deny"}  # Haiku with zero data retention
+    r = wr.run(tmp_path, kind=kind, image=image, fail=["anthropic/claude-haiku-5.5"])
+    assert r["answered"] == LITE
+    r = wr.run(tmp_path, kind=kind, image=image, fail=["anthropic/claude-haiku-5.5", "gemini"])
     assert r["answered"] == OR_LITE and r["calls"][-1]["provider"] == {"zdr": True, "data_collection": "deny"}
-    r = wr.run(tmp_path, kind="engine", image=image, fail=["gemini", "or"])
+    r = wr.run(tmp_path, kind=kind, image=image, fail=["gemini", "or"])
     assert r["error"]["code"] == "busy" and not any(c["via"] == "cf" for c in r["calls"])
 
 
 @node
-def test_engine_decisions_use_their_own_list(tmp_path):
-    r = wr.run(tmp_path, kind="engine_quick")
-    assert r["plan"] == [LITE, OR_LITE] and r["answered"] == LITE
+def test_the_order_is_configuration(tmp_path):
+    chain = "gemini:gemini-flash-lite-latest,or:anthropic/claude-haiku-5.5"
+    r = wr.run(tmp_path, kind="engine", env={"AI_MODELS_ENGINE_CHAIN": chain})
+    assert r["plan"] == [LITE, HAIKU] and r["answered"] == LITE
+
+
+@node
+@pytest.mark.parametrize("kind", ["engine", "engine_quick"])
+def test_a_chain_naming_workers_ai_a_free_model_or_junk_never_reaches_them(tmp_path, kind):
+    var = "AI_MODELS_ENGINE_CHAIN" if kind == "engine" else "AI_MODELS_ENGINE_QUICK_CHAIN"
+    chain = ("cf:@cf/meta/llama-3.3-70b-instruct-fp8-fast,or:google/gemma-4-31b-it:free,openrouter/free,"
+             "workers:x,or:,gemini:gemini-flash-lite-latest")
+    r = wr.run(tmp_path, kind=kind, env={var: chain})
+    assert r["plan"] == [LITE] and not any(c["via"] == "cf" for c in r["calls"])
 
 
 @node
@@ -43,7 +62,8 @@ def test_engine_decisions_use_their_own_list(tmp_path):
 def test_the_engine_never_reaches_a_free_model_or_workers_ai_even_when_handed_one(tmp_path, kind):
     for plan in ([{"model": "google/gemma-4-31b-it:free", "via": "or", "paid": False}],
                  [{"model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "via": "cf", "paid": False}],
-                 [{"model": "qwen/qwen3.7-flash", "via": "or", "paid": True}]):  # paid but not zero-retention
+                 [{"model": "anthropic/claude-haiku-5.5", "via": "or", "paid": True}],  # paid but not zero-retention
+                 [{"model": "qwen/qwen3.7-flash", "via": "or", "paid": True}]):
         r = wr.run(tmp_path, kind=kind, image=True, plan=plan)
         assert "answered" not in r and r["calls"] == []
 
@@ -54,37 +74,50 @@ def test_a_picked_model_never_jumps_the_engine_route(tmp_path, kind):
     llama = {"via": "cf", "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "mult": 1}
     gem = {"via": "gemini", "model": "gemini-flash-latest", "mult": 2}
     for wanted in (llama, gem):
-        r = wr.run(tmp_path, kind=kind, wanted=wanted)
-        assert r["plan"][0] == LITE
+        assert wr.run(tmp_path, kind=kind, wanted=wanted)["plan"] == CHAIN
 
 
 @node
-def test_an_empty_engine_list_is_busy_never_a_built_in_model(tmp_path):
-    r = wr.run(tmp_path, kind="engine", env={"AI_MODELS_GEMINI_ENGINE": "", "AI_MODELS_OR_ENGINE": ""})
-    assert r["plan"] == [] or r["error"]["code"] == "busy"
+def test_an_empty_engine_chain_is_busy_never_a_built_in_model(tmp_path):
+    r = wr.run(tmp_path, kind="engine", env={"AI_MODELS_ENGINE_CHAIN": ""})
+    assert r["plan"] == [] and r["error"]["code"] == "busy" and r["calls"] == []
 
 
 @node
-def test_users_never_reach_openrouter_for_the_engine_without_the_switch(tmp_path):
-    assert wr.run(tmp_path, kind="engine", image=True, toml_users=True)["plan"] == [LITE, FLASH]
+def test_users_reach_haiku_only_with_the_openrouter_switch(tmp_path):
+    """wrangler.toml ships OPENROUTER_FOR_USERS = "0": until it is "1", users' engine calls skip every "or:" entry
+    (Haiku too) and start at Gemini Flash-Lite."""
+    assert wr.run(tmp_path, kind="engine", image=True, toml_users=True)["plan"] == [LITE]
 
 
-def test_every_engine_model_in_wrangler_is_paid():
-    toml = (wr.ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
+@node
+def test_autopilot_decide_and_intent_are_unchanged(tmp_path):
+    for kind in ("autopilot_decide", "intent"):
+        assert wr.run(tmp_path, kind=kind)["plan"] == [LITE, FLASH, OR_LITE, OR_FLASH]
+
+
+def test_every_engine_chain_entry_in_wrangler_is_a_paid_gemini_or_openrouter_model():
     import re
 
-    lists = dict(re.findall(r'^(AI_MODELS_(?:GEMINI|OR)_ENGINE(?:_QUICK)?)\s*=\s*"([^"]*)"', toml, re.M))
-    assert set(lists) == {"AI_MODELS_GEMINI_ENGINE", "AI_MODELS_OR_ENGINE", "AI_MODELS_GEMINI_ENGINE_QUICK",
-                          "AI_MODELS_OR_ENGINE_QUICK"}
-    for name, v in lists.items():
-        for m in filter(None, (x.strip() for x in v.split(","))):
-            assert not m.endswith(":free") and not m.startswith("@cf/") and not m.startswith("openrouter/free"), m
+    toml = (wr.ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
+    chains = dict(re.findall(r'^(AI_MODELS_ENGINE(?:_QUICK)?_CHAIN)\s*=\s*"([^"]*)"', toml, re.M))
+    assert set(chains) == {"AI_MODELS_ENGINE_CHAIN", "AI_MODELS_ENGINE_QUICK_CHAIN"}
+    for name, v in chains.items():
+        entries = [x.strip() for x in v.split(",") if x.strip()]
+        assert entries[0] == "or:anthropic/claude-haiku-5.5", name
+        for e in entries:
+            src, _, m = e.partition(":")
+            assert src in ("gemini", "or") and m and not m.endswith(":free") and not m.startswith("@cf/"), e
+    assert not re.search(r"^AI_MODELS_(?:GEMINI|OR)_ENGINE", toml, re.M)  # the old fixed-order vars are gone
+    mult = re.search(r'^AI_MODEL_MULT\s*=\s*"([^"]*)"', toml, re.M).group(1)
+    assert "anthropic/claude-haiku-5.5=1" in mult  # priced per model
     assert re.search(r'^ENGINE_PER_ACCOUNT_PER_DAY\s*=\s*"[1-9]\d*"', toml, re.M)
 
 
 # -- the daily cap, in preflight's one round trip ----------------------------------------------------------------------
 
 CAP_HARNESS = pf.HARNESS.replace(
+    "const env = Object.create({ ...vars,", "const env = Object.create({ ...vars, ...(sc.env || {}),").replace(
     '    if (sql.includes("FROM global_usage")) return [];',
     '    if (sql.includes("FROM global_usage")) return [];\n'
     '    if (sql.includes("FROM usage") && sql.includes("kind IN")) return [{ kind: "engine", count: sc.engineUsed || 0 }];')
@@ -111,6 +144,16 @@ def test_an_engine_call_under_the_cap_is_one_round_trip_then_gemini(tmp_path, ki
 @pytest.mark.parametrize("kind", ["engine", "engine_quick"])
 def test_no_engine_call_over_the_daily_cap_reaches_a_model(tmp_path, kind):
     r = cap_run(tmp_path, token="good-token", kind=kind, engineUsed=400)
+    assert r["status"] == 429 and r["code"] == "engine_limit" and r["models"] == []
+
+
+@node
+@pytest.mark.parametrize("kind", ["engine", "engine_quick"])
+def test_with_the_switch_on_haiku_answers_and_the_cap_still_holds(tmp_path, kind):
+    on = {"OPENROUTER_FOR_USERS": "1"}
+    r = cap_run(tmp_path, token="good-token", kind=kind, engineUsed=10, env=on)
+    assert r["status"] == 200 and r["models"] == ["model:or"] and r["reads_before_model"] == 1
+    r = cap_run(tmp_path, token="good-token", kind=kind, engineUsed=400, env=on)
     assert r["status"] == 429 and r["code"] == "engine_limit" and r["models"] == []
 
 

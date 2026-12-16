@@ -34,7 +34,8 @@ rule fired, but never typed text or pictures.
    app. Re-grant Screen Recording and Accessibility (turn Oculiz off and on in each list), then quit and reopen
    Oculiz. The doctor shows which one is missing.
 2. **"I couldn't reach the AI".** The worker's `engine` route isn't deployed yet. Deploy the worker (it adds the
-   `AI_MODELS_*_ENGINE` vars and `ENGINE_PER_ACCOUNT_PER_DAY`), then try again. Until then every engine request
+   `AI_MODELS_ENGINE_CHAIN` vars and `ENGINE_PER_ACCOUNT_PER_DAY`; Haiku first needs
+   `OPENROUTER_FOR_USERS = "1"`), then try again. Until then every engine request
    fails here, because no model is called.
 3. **"I can't read the app in front".** The window you want wasn't in front, or Accessibility is missing. Click
    into the document first, then ask.
