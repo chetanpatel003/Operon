@@ -749,6 +749,15 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
   words or frames.
 - **Doctor** (`doctor.py`): `oculiz-backend --doctor`, or Settings → Engine → Check
   (`GET /api/companion/engine/doctor`). Read-only, with no model call.
+- **Spoken (E1):** every engine line goes through `loop._say` (caption, voice settings, mute).
+- **Show before doing (E2):** the driving overlay's `show` ring. The plan card rings each target in turn, and an
+  acting mode rings the target for 0.6 s before each action. Targets come from this look's control (by @ref), or
+  click_at's point.
+- **Routines (E3, `routines.py`):** the model writes `routine save|run "name"`. A rerun replans on the fresh screen
+  through all the checks. Routines live in `<data dir>/engine-routines/`; no typed values or secrets are kept.
+- **Other agents (E5, `mcp.py`):** `oculiz-backend --mcp`, MCP over stdio only (no port). It has plan (always a dry
+  run), run (the Settings mode only), status and stop. Every card is declined, so an agent can never confirm. Off
+  until the user ticks `engine_mcp_enabled` in Settings → Engine (a click only).
 - **Naming rule:** `scripts/check_no_reference_name.py` before every commit and push. Resume file: `STATE.md`.
 
 ### Play (PR D1, `companion/play.py`)
