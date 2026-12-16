@@ -286,10 +286,11 @@ def transcribe(audio, hint_words: list[str] | None = None) -> str:
     return heard(audio, hint_words)[0]
 
 
-def heard(audio, hint_words: list[str] | None = None, style_line: str = "") -> tuple[str, bool]:
+def heard(audio, hint_words: list[str] | None = None) -> tuple[str, bool]:
     """The words, and whether every segment was heard clearly (task-context: only clear words widen a scope).
-    F1: `hint_words` (hearing.for_turn: names on screen, open apps, the task's words) and `style_line` (an Indian
-    locale's line) go only to the local speech-to-text, as Whisper's initial_prompt."""
+    F1: `hint_words` (hearing.for_turn: names on screen, open apps, the task's words) and the locale's style line (an
+    Indian locale, worked out here) go only to the local speech-to-text, as Whisper's initial_prompt. The signature is
+    unchanged (audio, hint_words): callers and test doubles keep working."""
     from . import hearing
 
     from .. import settings as app_settings
@@ -303,7 +304,9 @@ def heard(audio, hint_words: list[str] | None = None, style_line: str = "") -> t
     from .. import priority
 
     model = stt._get_model()
-    lang = hearing.language(app_settings.load().get("companion_language"))
+    chosen = app_settings.load().get("companion_language")
+    lang = hearing.language(chosen)
+    style_line = hearing.style(hearing.os_locale(), chosen)
     with priority.interactive():
         segments, _info = model.transcribe(
             audio, language=lang, vad_filter=True, **stt.FAST,
@@ -1757,16 +1760,12 @@ async def _hear(turn: "agent_loop.Turn", inp: TurnInput) -> tuple[str, dict | No
         user_text = f"Run my skill: {skill_start['title']}"
     if inp.voice:
         emit({"type": "status", "state": "transcribing"})
-        from .. import settings as app_settings
-        from . import hearing
-
         # F1: the names this turn's words likely use, read while the mic stops (local only: they go to the local
         # speech-to-text and nowhere else)
         audio, hints = await asyncio.gather(asyncio.to_thread(shared_recorder().stop),
                                             asyncio.to_thread(_hints_for, turn))
         turn.mark_time("mic_stopped")
-        style_line = hearing.style(hearing.os_locale(), app_settings.load().get("companion_language"))
-        user_text, clear = await asyncio.to_thread(heard, audio, hints, style_line)
+        user_text, clear = await asyncio.to_thread(heard, audio, hints)
         turn.own_words = clear and not inp.suggested  # an unclear voice line never widens a task's scope
         turn.mark_time("transcribed")
         if not user_text:
