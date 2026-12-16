@@ -291,7 +291,8 @@ that wasn't confirmed: the turn stopped and asked). Cancelled turns still write 
   tier, gate, result, reason, phases), `said` (text; or card and answer), `end` (outcome, latency_ms). Still
   scrubbed: the launch token, tickets, the account token, API keys and secret-shaped values, and a secure field's
   value ("[secure field]"). Setting `debug_trace` (Settings → Debug log, click only; the generic save drops it):
-  `DEFAULT_ON = True` before release. **Release gate 3:** off before the first v* tag
+  `DEFAULT_ON = False` (Chetan, 16 Dec 2026: testers' builds record nothing extra; he turns it on for his own Mac in
+  Settings → Debug log). **Release gate 3:** off in every v* tag
   (`tests/test_debug_trace.py` checks every tag that has the module, and that no release path names it). Nothing is
   written under pytest unless a test turns it on.
 

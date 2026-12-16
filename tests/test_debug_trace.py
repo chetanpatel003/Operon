@@ -22,12 +22,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
-def on(monkeypatch):
+def allowed(monkeypatch):
+    """Writing is allowed in this test; the setting is still the shipped default (off)."""
     monkeypatch.setattr(D, "TESTING_ALLOWED", True)
     D._reset_for_tests()
     yield
     trace.flush()
     D._reset_for_tests()
+
+
+@pytest.fixture
+def on(allowed):
+    """The Settings row's click turned it on (it ships off, Chetan 16 Dec 2026)."""
+    D.set_enabled(True)
+    yield
 
 
 def lines():
@@ -143,9 +151,12 @@ async def test_off_writes_nothing(on, monkeypatch):
     assert D.enabled()
 
 
-def test_the_default_is_on_before_release_and_the_generic_save_cannot_change_it(on):
+def test_the_default_is_off_and_the_generic_save_cannot_change_it(allowed):
+    """Chetan, 16 Dec 2026: off by default, so testers' builds record nothing extra; only the Settings row's click
+    turns it on."""
     from backend import settings
 
+    assert D.DEFAULT_ON is False
     assert D.enabled() is D.DEFAULT_ON
     settings.save({D.SETTING: False})  # the generic save (Settings' other fields) drops it: only the row's click
     assert D.enabled() is D.DEFAULT_ON
