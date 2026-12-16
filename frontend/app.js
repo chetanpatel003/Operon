@@ -1195,6 +1195,28 @@ async function loadEngine() {
     + "when it changes, until the task is done (stops after 2 minutes with no change; Esc twice stops it)."));
   box.appendChild(live);
 
+  const talk = el("label", "muted cmp-pack");
+  const tkb = el("input");
+  tkb.type = "checkbox"; tkb.checked = !!d.live_talk;
+  tkb.addEventListener("change", async () => { tkb.disabled = true; await engineRequest("/api/companion/engine/settings", { id: "live_talk", on: tkb.checked }).catch(() => {}); loadEngine(); });
+  talk.appendChild(tkb);
+  talk.appendChild(document.createTextNode(" Live talk: a two-way voice conversation (talk while it works, interrupt "
+    + "it). Your voice streams to Oculiz AI and Google while it's on. Turning this on shows 'What leaves your computer' again."));
+  box.appendChild(talk);
+  if (d.live_talk && d.disclosure_seen) {
+    const go = el("button", "btn", "Start live talk");
+    go.type = "button";
+    const said = el("div", "muted");
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      try { const r = await (await fetch("/api/companion/engine/talk/start", { method: "POST" })).json(); said.textContent = String(r.line || ""); }
+      catch (e) { said.textContent = "Couldn't start live talk."; }
+      go.disabled = false;
+    });
+    box.appendChild(go);
+    box.appendChild(said);
+  }
+
   const mcp = el("label", "muted cmp-pack");
   const mcb = el("input");
   mcb.type = "checkbox"; mcb.checked = !!d.mcp;

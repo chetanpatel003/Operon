@@ -41,7 +41,8 @@ def test_every_worker_model_var_the_code_reads_is_set_in_wrangler_toml():
     used = set(re.findall(r"env\.(AI_MODELS?_[A-Z_]+|AI_PICKER_MODELS)", js))
     # optional: each falls back to another var (the route's general list), never to a model in code
     optional = {"AI_MODELS_GEMINI_JOB", "AI_MODELS_OR_JOB", "AI_MODELS_GEMINI_INTENT", "AI_MODELS_OR_INTENT",
-                "AI_MODELS_OR_FILES", "AI_MODELS_OR_PLAY", "AI_MODELS_CF_TEXT", "AI_MODELS_CF_VISION"}
+                "AI_MODELS_OR_FILES", "AI_MODELS_OR_PLAY", "AI_MODELS_CF_TEXT", "AI_MODELS_CF_VISION",
+                "AI_MODELS_LIVE"}  # E8: ships empty on purpose (live talk answers busy until it's set)
     missing = {v for v in used - optional if not re.search(rf'^{v}\s*=\s*"[^"]+"', toml, re.M)}
     assert missing == set(), missing
 

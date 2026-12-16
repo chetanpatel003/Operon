@@ -685,3 +685,8 @@ body.menu-open #bubble .pills { opacity: 0; pointer-events: none; }
 .driving-ring-tip { position: absolute; left: 0; top: calc(100% + 8px); white-space: nowrap; padding: 6px 10px;
   border-radius: 10px; background: var(--glass); border: 1px solid var(--line); color: var(--text);
   font: 400 12.5px/1.3 var(--font); }
+
+/* E8: the live talk chip (the mic is streaming) */
+.live-chip { display: flex; align-items: center; gap: 8px; }
+.live-chip .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff4d5e;
+  box-shadow: 0 0 0 4px rgba(255, 77, 94, 0.2); }

@@ -17,6 +17,7 @@ from ... import settings
 LEGACY_KEY = "companion_legacy"
 DISCLOSURE_KEY = "engine_disclosure_seen"
 DISCLOSURE_VERSION = 1  # a new version of the screen is shown again
+LIVE_DISCLOSURE_VERSION = 2  # E8: with live talk on, the screen names the audio stream: it must be read again
 
 # Tests: the suite runs the old companion's tests with the legacy flag on (tests/conftest.py); an engine routing test
 # turns this off. None: read settings.json.
@@ -34,13 +35,19 @@ def set_legacy(on: bool) -> bool:
     return settings.load().get(LEGACY_KEY) is True
 
 
+def required_disclosure() -> int:
+    from . import live
+
+    return LIVE_DISCLOSURE_VERSION if live.enabled() else DISCLOSURE_VERSION
+
+
 def disclosure_seen() -> bool:
     v = settings.load().get(DISCLOSURE_KEY)
-    return isinstance(v, int) and not isinstance(v, bool) and v >= DISCLOSURE_VERSION
+    return isinstance(v, int) and not isinstance(v, bool) and v >= required_disclosure()
 
 
 def set_disclosure_seen() -> bool:
-    settings.save_raw({DISCLOSURE_KEY: DISCLOSURE_VERSION})
+    settings.save_raw({DISCLOSURE_KEY: required_disclosure()})
     return disclosure_seen()
 
 

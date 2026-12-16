@@ -56,6 +56,14 @@ AI_MODELS_AUTOPILOT_PINNABLE = "gemini-flash-lite-latest,gemini-flash-latest,ant
 # Chetan, 16 Dec 2026: "we will use haiku": Claude Haiku 5.5 first.
 AI_MODELS_ENGINE_CHAIN = "or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite-latest,or:google/gemini-3.5-flash-lite"
 AI_MODELS_ENGINE_QUICK_CHAIN = "or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite-latest,or:google/gemini-3.5-flash-lite"
+# --- E8: live talk (GET /ai/live, a WebSocket to Gemini's Live API) ----------------------------------------------
+# The live model: a Gemini model id (never ":free", "@cf/" or an OpenRouter "/" id). EMPTY = busy: live talk is off
+# until Chetan sets it (e.g. "gemini-4-live"). Billed per started minute; caps per account, per service and per session.
+AI_MODELS_LIVE = ""
+LIVE_CREDITS_PER_MIN = "5"
+LIVE_MINUTES_PER_ACCOUNT_PER_DAY = "30"
+GLOBAL_DAILY_LIVE_MINUTES = "300"
+LIVE_SESSION_MAX_MIN = "10"
 # Engine calls one account may make a day (planner and decisions together); over it: 429 "engine_limit".
 ENGINE_PER_ACCOUNT_PER_DAY = "400"
 # F255: how much Gemini thinks on Decide (none, minimal or low): GEMINI_AUTOPILOT_THINKING. Left UNSET on purpose

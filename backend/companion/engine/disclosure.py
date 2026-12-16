@@ -30,6 +30,14 @@ STOP_LINE = ("Press Esc twice to stop everything. Moving the mouse or typing als
              "sending, deleting, paying or submitting, and never types a password, card number or code.")
 
 
+LIVE_ITEM = ("Your voice, while Live talk is on",
+             "From when you start a live talk until it ends, your voice streams to Oculiz AI, which passes it to "
+             "Google's live voice model to talk back. It never sees your screen. Nothing is recorded or kept by Oculiz.")
+
+
 def as_dict() -> dict:
-    return {"title": TITLE, "items": [{"title": t, "text": x} for t, x in ITEMS],
+    from . import live
+
+    items = ITEMS + ((LIVE_ITEM,) if live.enabled() else ())
+    return {"title": TITLE, "items": [{"title": t, "text": x} for t, x in items],
             "modes": [{"title": t, "text": x} for t, x in MODES], "stop": STOP_LINE}

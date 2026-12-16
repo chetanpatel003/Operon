@@ -1672,6 +1672,51 @@
     if (ev.command) runTurn({ text: ev.command }, { you: ev.command });
     else beginTalk({ handsFree: true, chime: true });
   }
+  // E8, live talk: the "Live" chip (Mute, Stop) while the mic streams, and the conversation's captions. A do_task
+  // arrives as an ordinary "wake" with its command (onWake runs it as a normal request). Text set as text only.
+  let liveChip = null;
+  function onLive(ev) {
+    const [lx, ly] = toLocal(ev.x || 0, ev.y || 0);
+    const here = lx >= 0 && ly >= 0 && lx < vw() && ly < vh();
+    if (ev.type === "live_caption") {
+      if (here && ev.text) showBubble(ev.who === "you" ? { you: ev.text } : { say: ev.text });
+      return;
+    }
+    if (!ev.on) {
+      if (liveChip && liveChip.parentNode) liveChip.parentNode.removeChild(liveChip);
+      liveChip = null;
+      updateRegions();
+      if (here && ev.line) showBubble({ say: ev.line });
+      return;
+    }
+    if (liveChip || !here) return;
+    liveChip = document.createElement("div");
+    liveChip.className = "toast live-chip";
+    liveChip.setAttribute("role", "status");
+    const dot = document.createElement("span");
+    dot.className = "live-dot";
+    const label = document.createElement("span");
+    label.textContent = "Live";
+    const mute = document.createElement("button");
+    mute.type = "button";
+    mute.className = "db-btn";
+    mute.textContent = "Mute";
+    let muted = false;
+    mute.addEventListener("click", (e) => {
+      e.stopPropagation();
+      muted = !muted;
+      mute.textContent = muted ? "Unmute" : "Mute";
+      postJSON("/api/companion/engine/talk/mute", { on: muted });
+    });
+    const stop = document.createElement("button");
+    stop.type = "button";
+    stop.className = "db-btn db-stop";
+    stop.textContent = "Stop";
+    stop.addEventListener("click", (e) => { e.stopPropagation(); postJSON("/api/companion/engine/talk/stop", {}); });
+    liveChip.append(dot, label, mute, stop);
+    els.toasts.appendChild(liveChip);
+    updateRegions();
+  }
   (function connectWake() {
     let es;
     try { es = new EventSource("/api/companion/wake/stream"); } catch (e) { return; }
@@ -1679,6 +1724,7 @@
       try {
         const ev = JSON.parse(m.data);
         if (ev.type === "wake") onWake(ev);
+        else if (ev.type === "live_state" || ev.type === "live_caption") onLive(ev);
       } catch (e) { /* ignore */ }
     };
     es.onerror = () => { es.close(); setTimeout(connectWake, 5000); };
