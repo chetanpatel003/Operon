@@ -276,7 +276,9 @@
     box.innerHTML = `<b class="mp-h">${all ? "macOS permissions: all set" : "Two quick permissions for the companion"}</b>
       ${row("accessibility", "Accessibility", "Lets the companion hear Control+O, see your clicks and point at real buttons.")}
       ${row("screen_recording", "Screen Recording", "Lets it see your screen when you ask about it. Nothing is recorded.")}
-      ${all ? "" : '<p class="mp-note">Turn Oculiz on in each list, then quit and reopen Oculiz (macOS applies it on the next start).</p>'}`;
+      ${row("microphone", "Microphone", "For push-to-talk. macOS asks the first time you hold the talk key; if it doesn't hear you, check this list.")}
+      ${all ? "" : '<p class="mp-note">Turn Oculiz on in each list, then quit and reopen Oculiz (macOS applies it on the next start).</p>'}
+      <p class="mp-note">After an update, macOS may need these again: if Oculiz stops seeing the screen or can't click, turn Oculiz off and on in each list, then reopen Oculiz.</p>`;
     box.querySelectorAll("[data-pane]").forEach((b) => b.addEventListener("click", async () => {
       await fetch("/api/companion/permissions/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: b.dataset.pane }) });
       setTimeout(loadMacPermissions, 4000);

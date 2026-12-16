@@ -78,6 +78,8 @@ READS: dict[str, str] = {
     "/api/companion/files/did": "/api/companion/files/did",
     "/api/companion/autopilot/settings": "/api/companion/autopilot/settings",  # UIX-A: read only, Settings window only
     "/api/companion/debug-trace/settings": "/api/companion/debug-trace/settings",  # PR I: read only, Settings only
+    "/api/companion/engine/settings": "/api/companion/engine/settings",  # the engine: read only, Settings only
+    "/api/companion/engine/doctor": "/api/companion/engine/doctor",  # the engine's doctor: read only, no model call
 }
 
 EXEMPT: dict[str, str] = {

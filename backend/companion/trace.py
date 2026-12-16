@@ -38,6 +38,7 @@ MAX_BYTES = 10 * 1024 * 1024  # then the file moves to .1 and a new one starts
 # path (today's branch in session.run_turn) -> profile (the design's name for it).
 PROFILE_OF = {
     "autopilot": "autopilot",   # UIX-Z Z2: a routed Autopilot task (only while autopilot_enabled is on)
+    "engine": "engine",         # the engine (companion/engine/): a new request while the legacy flag is off
     "autopilot_off": "none",
     "intent:answer": "answer",    # Part C/D: intent mode's lanes (path intent:<lane>); Answer is Part D's profile
     "answer": "answer",           # Part D: the Answer lane in intent mode when the backup rules routed the turn

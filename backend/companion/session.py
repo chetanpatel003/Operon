@@ -924,6 +924,14 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         return  # a shortcut answered
     user_text, skill_start = shortcut
 
+    # The engine (Chetan, 16 Dec 2026): a free new request goes to the engine unless the legacy flag is on (Settings
+    # → Engine). Shortcuts above still run first (stop, undo, model switch); the old companion below is parked.
+    from .engine import entry as engine_entry
+
+    if not skill_start and engine_entry.takes(turn, inp):
+        await engine_entry.run(turn, HOST, user_text)
+        return
+
     # F26: a walkthrough doesn't linger. Acting on it keeps it open; one left
     # alone for GUIDE_IDLE_END_S ends before this request is routed.
     if STATE.guide is not None:

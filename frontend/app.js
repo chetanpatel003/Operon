@@ -1107,6 +1107,99 @@ async function loadAutopilot() {
   }
 }
 
+// The engine (Settings → Engine): what leaves your computer (read first: until then the engine sends nothing), the mode
+// (dry run by default; Background and Drive each need their own consent row), the legacy companion, and the doctor.
+// Only these clicks change any of it. Every line shown is written by the backend's code and set as text.
+async function engineRequest(path, body) {
+  const opts = body === undefined ? { headers: await settingsHeaders() }
+    : { method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body) };
+  return (await fetch(path, opts)).json();
+}
+
+async function loadEngine() {
+  const box = document.getElementById("cmpEngine");
+  if (!box) return;
+  let d;
+  try { d = await engineRequest("/api/companion/engine/settings"); } catch (e) { return; }
+  box.textContent = "";
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = String(text);
+    return n;
+  };
+  box.appendChild(el("h4", "cmp-section", "Engine"));
+  const disc = d.disclosure || {};
+  const sec = el("div", "eng-disclosure");
+  sec.appendChild(el("b", "", disc.title || "What leaves your computer"));
+  (disc.items || []).forEach((it) => {
+    const row = el("div", "eng-item");
+    row.appendChild(el("b", "", it.title + ": "));
+    row.appendChild(document.createTextNode(String(it.text || "")));
+    sec.appendChild(row);
+  });
+  sec.appendChild(el("div", "eng-stop muted", disc.stop || ""));
+  if (!d.disclosure_seen) {
+    const ok = el("button", "btn", "I've read this");
+    ok.type = "button";
+    ok.addEventListener("click", async () => { ok.disabled = true; await engineRequest("/api/companion/engine/disclosure", {}).catch(() => {}); loadEngine(); });
+    sec.appendChild(el("div", "muted", "Until you've read this, the engine sends nothing and does nothing."));
+    sec.appendChild(ok);
+  }
+  box.appendChild(sec);
+
+  const consent = d.consent || {};
+  const modes = el("div", "eng-modes");
+  modes.appendChild(el("b", "", "Mode"));
+  (disc.modes || []).forEach((m, i) => {
+    const id = ["dry_run", "background", "drive"][i];
+    const lab = el("label", "muted cmp-pack");
+    const r = el("input");
+    r.type = "radio"; r.name = "engMode"; r.value = id;
+    r.checked = d.chosen === id;
+    r.disabled = id !== "dry_run" && !consent[id];
+    r.addEventListener("change", async () => { await engineRequest("/api/companion/engine/settings", { id: "mode", value: id }).catch(() => {}); loadEngine(); });
+    lab.appendChild(r);
+    lab.appendChild(document.createTextNode(" " + m.title + ": " + m.text));
+    modes.appendChild(lab);
+  });
+  const allow = (key, mode, text) => {
+    const lab = el("label", "muted cmp-pack");
+    const cb = el("input");
+    cb.type = "checkbox"; cb.checked = !!consent[mode];
+    cb.addEventListener("change", async () => { cb.disabled = true; await engineRequest("/api/companion/engine/settings", { id: key, on: cb.checked }).catch(() => {}); loadEngine(); });
+    lab.appendChild(cb);
+    lab.appendChild(document.createTextNode(" " + text));
+    modes.appendChild(lab);
+  };
+  allow("consent_background", "background", "Allow Background mode: Oculiz may click and type in the app in front, without moving your pointer.");
+  allow("consent_drive", "drive", "Allow Drive mode: Oculiz may use your mouse and keyboard.");
+  modes.appendChild(el("div", "muted", "Now: " + String(d.effective || "dry_run").replace("_", " ")
+    + (d.chosen !== d.effective ? " (the chosen mode isn't allowed yet)" : "")));
+  box.appendChild(modes);
+
+  const leg = el("label", "muted cmp-pack");
+  const lcb = el("input");
+  lcb.type = "checkbox"; lcb.checked = !!d.legacy;
+  lcb.addEventListener("change", async () => { lcb.disabled = true; await engineRequest("/api/companion/engine/settings", { id: "legacy", on: lcb.checked }).catch(() => {}); loadEngine(); });
+  leg.appendChild(lcb);
+  leg.appendChild(document.createTextNode(" Use the old companion (Guide, Files, answers) instead of the engine."));
+  box.appendChild(leg);
+
+  const doc = el("button", "btn", "Check what the engine needs");
+  doc.type = "button";
+  const out = el("pre", "eng-doctor");
+  out.hidden = true;
+  doc.addEventListener("click", async () => {
+    doc.disabled = true;
+    try { const r = await engineRequest("/api/companion/engine/doctor"); out.textContent = String(r.text || ""); out.hidden = false; }
+    catch (e) { out.textContent = "Couldn't run the check."; out.hidden = false; }
+    doc.disabled = false;
+  });
+  box.appendChild(doc);
+  box.appendChild(out);
+}
+
 // PR I: the debug log's row (on before release; off before the first release tag). Only this click changes it.
 async function loadDebugTrace() {
   const box = document.getElementById("cmpDebugTrace");
@@ -2549,6 +2642,7 @@ function renderSettings() {
   loadPacks();
   loadDid();
   loadAutopilot();
+  loadEngine();
   loadDebugTrace();
 
   // Connect AI: the searchable provider picker, model choice, key check and

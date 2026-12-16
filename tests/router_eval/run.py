@@ -121,6 +121,8 @@ def run_case(case: dict, mode: str, n: int, mp) -> dict:
     replay = Replay(mp, tmp)
     reset_state()
     intent_config._DEFAULT_ROUTER_MODE = "rules" if mode == "rules" else "intent"
+    from backend.companion.engine import config as engine_config
+    engine_config.FORCE_LEGACY = True  # the router eval measures the old companion's router
     settings.save_raw({"autopilot_enabled": bool(case["autopilot"])})
 
     async def no_lane(*a, **k):
@@ -207,6 +209,8 @@ def run_script(script: dict, mode: str, mp, n0: int = 0) -> list[dict]:
     replay = Replay(mp, tmp)
     reset_state()
     intent_config._DEFAULT_ROUTER_MODE = "rules" if mode == "rules" else "intent"
+    from backend.companion.engine import config as engine_config
+    engine_config.FORCE_LEGACY = True  # the router eval measures the old companion's router
     on = bool(script.get("autopilot"))
     settings.save_raw({"autopilot_enabled": on})
 

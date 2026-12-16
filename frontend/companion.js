@@ -2355,6 +2355,7 @@
   });
 
   listen("oc:escape", () => {
+    postJSON("/api/companion/engine/escape", {}); // the engine: Esc twice within a second stops everything
     if (confirmCard) { answerConfirm("cancel"); return; } // Esc on the card: Cancel
     if (progressCard) { stopProgress(); return; }         // Esc on the progress card: Stop
     if (orb.open) setOrbOpen(false);

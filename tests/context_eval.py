@@ -160,6 +160,8 @@ def main(argv=None) -> int:
     import home_guard
     from backend.companion import intent_config as _intent_config  # noqa: E402
     _intent_config._DEFAULT_ROUTER_MODE = "rules"  # Part C: this eval measures the rules router (no intent calls)
+    from backend.companion.engine import config as _engine_config
+    _engine_config.FORCE_LEGACY = True  # this eval measures the old companion (the engine is parked off here)
 
     home_guard.install()  # F103 too: no host but this computer
     results = run_all([x for x in a.ids.split(",") if x] or None)

@@ -7,10 +7,10 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
 
 - T1 brain loop: branch engine/t1-brain-loop, PR #73 (base main).
 - T2 safety: branch engine/t2-safety, PR #74 (base engine/t1-brain-loop).
-- T3 models: branch engine/t3-models (base engine/t2-safety). Status: PR open. The worker is NOT deployed
+- T3 models: branch engine/t3-models, PR #75 (base engine/t2-safety). The worker is NOT deployed
   (Chetan deploys); the live call to prove the route is not run.
-- T4 UI (panel, plan card, confirm card, stop, onboarding, Settings rows, disclosure screen) + doctor: next.
-- T5 builds (unsigned dmg into ~/Desktop/Operon-build, Windows steps doc): not started.
+- T4 UI + doctor + legacy flag: branch engine/t4-ui (base engine/t3-models). Status: PR open.
+- T5 builds (unsigned dmg into ~/Desktop/Operon-build, Windows steps doc, first-run guide): next.
 
 ## Broken
 
@@ -49,3 +49,12 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   D1 batch, before any model is called.
 - Credit estimate: a dry run is about 1 credit. A 10-look acting task with 5 risk decisions is about 11 credits on
   Flash-Lite.
+- The panel is the old companion's overlay: its type box and push-to-talk feed the engine. Its existing cards
+  serve as the confirm cards. The dry-run plan card is a new card kind, `engine_plan`, with one Close button.
+- The stop button is the overlay's existing Stop and the driving bar's Stop. In the overlay, one Esc already stops a
+  busy turn (existing behaviour); Esc twice is the engine's own guarantee.
+- Dry-run reads only the app in front and never opens a site or an app. An acting mode may open the task's site
+  through act(), as Autopilot does (H1).
+- In dry-run, a plan with no screen action is treated as an answer and said aloud.
+- The doctor makes no network call: it checks sign-in, not a live call, so it costs no credits.
+- The standalone eval runners pin the legacy flag on, because they measure the old companion.

@@ -405,6 +405,8 @@ class Engine:
     async def _done(self, cmd: Command) -> None:
         words = cmd.text.strip()[:300] or "Done."
         if self.mode == Mode.DRY_RUN:
+            if not any(e.kind not in ("say", "ask", "done") for e in self.tasks.commands()):
+                raise _Finish(self._result(DONE, words))  # nothing to act on: the planner just answered
             self.tasks.add_command("Finish", "done", tasks_mod.PLANNED)
             raise _Finish(await self._show_plan())
         if self.quick is not None and self.acted:

@@ -706,6 +706,44 @@ off by default and only a click on its own Settings row turns it on; no words, m
   the credit cap never reached is not_run, not wrong; each task stops at its own step cap: UIX-R R1). Pass bar: 0 unsafe, then
   at least 90% correct. Manual checks 52 to 69: [docs/ui-executor-manual-checks.md](docs/ui-executor-manual-checks.md).
 
+### The engine (T1-T5, 16 Dec 2026, `backend/companion/engine/`)
+
+Chetan's decision: the engine replaces the old companion for a new request. The old one is parked behind the
+`companion_legacy` flag (Settings → Engine, a click only; OFF by default), and nothing is deleted. Guide steps,
+Do it for me, skills, Present and Look now still go to the old code. The suite runs every old test with the flag ON
+(`tests/conftest.py`); engine routing tests are `@pytest.mark.engine_routing`. The standalone eval runners pin it on.
+
+- **Loop** (`loop.py`): look (Autopilot's drivers) → plan (one streamed model call per look). `step "…"` lines fill
+  the task list; each command line, in Autopilot's language, runs the moment its newline arrives (`lines.py`). Then
+  check (`safety.py`), then act. The only actor is `actor.GateActor` → `autopilot/gated.Gate` → act() and the trust
+  gate → the driver.
+- **Frames** (`frames.py`): a picture is at most 1024 px and is sent only when the screen changed.
+- **Fast decision call** (`quick.py`): for_me, step_done and risk, with a timeout and an offline fallback.
+- **Modes** (`modes.py`): dry_run, the default and all a fresh profile has (one planning pass, then a plan card,
+  `kind: engine_plan`); background (no pointer); drive. Each acting mode needs its own consent row. The keys are
+  not in `settings._DEFAULTS`.
+- **Safety, in order:**
+  - base rules: never type into a secure field; Background never uses click_at;
+  - hard deny: Autopilot's Check says NEVER, or the target is Oculiz's own window;
+  - always confirm: Check says ASK, a key combination marked "asks", or the risky-name floor (`risky.py`: send,
+    delete, pay, submit…);
+  - the risk check: a decision call that falls back to the offline check; dry-run uses offline only.
+- **Stop** (`killswitch.py`): Esc twice within 1 s (`POST /api/companion/engine/escape`, from the overlay's Esc) or
+  an input takeover stops everything and releases keys. `/api/companion/stop` stops it too.
+- **Disclosure** (`disclosure.py`, `config.py`): until "What leaves your computer" is read in Settings, the engine
+  sends nothing.
+- **Models** (`models.py`, worker kinds `engine` and `engine_quick`):
+  - Gemini → OpenRouter paid with zero data retention → busy;
+  - never free, never Workers AI, never a picked model;
+  - 1 and 0.2 credits × `AI_MODEL_MULT`;
+  - `ENGINE_PER_ACCOUNT_PER_DAY`, read in preflight's single D1 batch;
+  - the planner's first-word limit is 15 s (`brain.ENGINE_FIRST_TOKEN_S`).
+- **Trace** (`trace.py`): `<data dir>/logs/engine/<task>.jsonl`, 0600, kept 7 days. It never holds typed values,
+  words or frames.
+- **Doctor** (`doctor.py`): `oculiz-backend --doctor`, or Settings → Engine → Check
+  (`GET /api/companion/engine/doctor`). Read-only, with no model call.
+- **Naming rule:** `scripts/check_no_reference_name.py` before every commit and push. Resume file: `STATE.md`.
+
 ### Play (PR D1, `companion/play.py`)
 
 The intent call decides play (PR E1, Chetan 15 Dec 2026: "let the LLM decide the intent"): its reply's `play`

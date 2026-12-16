@@ -29,6 +29,8 @@ import files_terminal_harness as harness  # noqa: E402
 import home_guard  # noqa: E402
 from backend.companion import intent_config as _intent_config  # noqa: E402
 _intent_config._DEFAULT_ROUTER_MODE = "rules"  # Part C: this eval measures the rules router (no intent calls)
+from backend.companion.engine import config as _engine_config
+_engine_config.FORCE_LEGACY = True  # this eval measures the old companion (the engine is parked off here)
 
 SAVED = ROOT / "eval" / "files-terminal-replies"
 CREDITS_PER_CALL = 1.0  # Oculiz AI's files route (Gemini Flash-Lite), as metered by the worker

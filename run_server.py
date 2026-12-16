@@ -32,6 +32,13 @@ if __name__ == "__main__":
 
         sys.exit(files_check())
 
+    if sys.argv[1:2] == ["--doctor"]:
+        # The engine's doctor: permissions, drivers, Oculiz AI, the engine's state, in plain English. Read only: no
+        # server starts, nothing is opened or clicked, no model is called.
+        from backend.companion.engine.doctor import main as doctor_main
+
+        sys.exit(doctor_main())
+
     import uvicorn
 
     from backend.main import app
