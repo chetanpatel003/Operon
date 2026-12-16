@@ -5,10 +5,10 @@ Which AI answers is brain.pick(): in v1 (edition.OWN_AI_KEYS = False) that is Oc
 priced per model, a daily cap per account). With own keys switched on (a later edition), the same pick reaches the
 user's connected provider: its key lives in the OS keychain (config.get_key / backend.secrets) and its client is one
 of the thin HTTP clients in backend/clients/. Nothing here reads or names a key, and no model id is written here
-(models are configuration: the worker's AI_MODELS_*_ENGINE vars, or the provider the user connected).
+(models are configuration: the worker's AI_MODELS_ENGINE_CHAIN vars, or the provider the user connected).
 
-Credits (the worker's CREDIT_COSTS x the model's AI_MODEL_MULT): a planner call is 1 credit on Flash-Lite (2 on
-Flash), a decision 0.2. A dry run is one planner call. A 10-look task with 5 risk decisions is about 11 credits.
+Credits (the worker's CREDIT_COSTS x the model's AI_MODEL_MULT): a planner call is 1 credit on Haiku 5.5 or
+Flash-Lite, a decision 0.2. A dry run is one planner call. A 10-look task with 5 risk decisions is about 11 credits.
 """
 
 from __future__ import annotations

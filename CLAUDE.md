@@ -738,7 +738,9 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
 - **Disclosure** (`disclosure.py`, `config.py`): until "What leaves your computer" is read in Settings, the engine
   sends nothing.
 - **Models** (`models.py`, worker kinds `engine` and `engine_quick`):
-  - Gemini → OpenRouter paid with zero data retention → busy;
+  - the order is configuration (`AI_MODELS_ENGINE_CHAIN`, `AI_MODELS_ENGINE_QUICK_CHAIN`: `gemini:`/`or:` entries);
+    Chetan, 16 Dec: Claude Haiku 5.5 (OpenRouter, zero data retention) → Gemini Flash-Lite → OpenRouter Flash-Lite →
+    busy. An `or:` entry is used only while `OPENROUTER_FOR_USERS` is "1";
   - never free, never Workers AI, never a picked model;
   - 1 and 0.2 credits × `AI_MODEL_MULT`;
   - `ENGINE_PER_ACCOUNT_PER_DAY`, read in preflight's single D1 batch;

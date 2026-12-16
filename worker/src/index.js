@@ -458,11 +458,12 @@ async function callModel(env, model, body, zdr = false) {
  *                   (AI_MODELS_GEMINI_INTENT) -> OpenRouter paid, zero data retention (AI_MODELS_OR_INTENT) -> busy,
  *                   with or without a picture. Never a free model, never Workers AI, never a picked model first.
  *   engine          the engine's planner (the app's screen-and-voice agent): the screen's text and, when the screen
- *                   changed, a downscaled picture. Gemini direct (AI_MODELS_GEMINI_ENGINE) -> OpenRouter paid, zero
- *                   data retention (AI_MODELS_OR_ENGINE) -> busy. Never a free model, never Workers AI, never a model
- *                   the app picks. An empty var answers busy (models are configuration).
+ *                   changed, a downscaled picture. Its chain is configuration: AI_MODELS_ENGINE_CHAIN lists the models
+ *                   in order, each "gemini:<model>" (Gemini direct) or "or:<model>" (OpenRouter paid, zero data
+ *                   retention, only while OPENROUTER_FOR_USERS is "1"), then busy. Any other source, a free model or
+ *                   Workers AI is never used; never a model the app picks. An empty chain answers busy.
  *   engine_quick    the engine's fast decisions (is this for me, is the step done, is this risky): the same rules on
- *                   AI_MODELS_GEMINI_ENGINE_QUICK -> AI_MODELS_OR_ENGINE_QUICK -> busy.
+ *                   AI_MODELS_ENGINE_QUICK_CHAIN.
  *                   Both engine kinds: at most ENGINE_PER_ACCOUNT_PER_DAY calls an account a day (unset or "0": none),
  *                   over it 429 "engine_limit" before any model is called.
  *   other text      (main chat, studios) as before: free models, Workers AI, cheap paid
@@ -486,6 +487,19 @@ function orForUsers(env) {
 
 function isFreeModel(model) {
   return /:free$/i.test(String(model)) || /^openrouter\/free/i.test(String(model));
+}
+
+/** The engine's chain, in its configured order: "gemini:<model>" goes through gem() (key and budget), "or:<model>"
+ * through orZdr() (paid, zero data retention, users' switch, never ":free"). Any other source is dropped: the engine
+ * never reaches Workers AI or a free model, whatever the var says. */
+function engineChain(list, gem, orZdr) {
+  return listVar(list || "").flatMap((entry) => {
+    const at = entry.indexOf(":");
+    if (at < 0) return [];
+    const src = entry.slice(0, at).trim().toLowerCase(), model = entry.slice(at + 1).trim();
+    if (!model) return [];
+    return src === "gemini" ? gem(model) : src === "or" ? orZdr(model) : [];
+  });
 }
 
 function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, freeLeft, paidLeft, searchLeft }) {
@@ -517,11 +531,8 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
   if (kind === AUTOPILOT_KIND) {  // F227: page text never reaches a free model or Workers AI; no pick jumps it
     return [...gem(env.AI_MODELS_GEMINI_AUTOPILOT || geminiScreen), ...orZdr(env.AI_MODELS_OR_AUTOPILOT || orScreen)];
   }
-  if (kind === ENGINE_KIND) {  // the engine: page and screen text never reach a free model or Workers AI; no pick
-    return [...gem(env.AI_MODELS_GEMINI_ENGINE || ""), ...orZdr(env.AI_MODELS_OR_ENGINE || "")];
-  }
-  if (kind === ENGINE_QUICK_KIND) {
-    return [...gem(env.AI_MODELS_GEMINI_ENGINE_QUICK || ""), ...orZdr(env.AI_MODELS_OR_ENGINE_QUICK || "")];
+  if (ENGINE_KINDS.includes(kind)) {  // the engine: its order is configuration; never free, never Workers AI, no pick
+    return engineChain(kind === ENGINE_KIND ? env.AI_MODELS_ENGINE_CHAIN : env.AI_MODELS_ENGINE_QUICK_CHAIN, gem, orZdr);
   }
   if (kind === INTENT_KIND) {  // Part C: the same chain with or without a screenshot; no pick jumps it
     return [...gem(env.AI_MODELS_GEMINI_INTENT || geminiScreen), ...orZdr(env.AI_MODELS_OR_INTENT || orScreen)];

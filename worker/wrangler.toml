@@ -49,13 +49,13 @@ AI_MODELS_OR_AUTOPILOT = "google/gemini-3.5-flash-lite,google/gemini-3.8-flash"
 AI_MODELS_AUTOPILOT_PINNABLE = "gemini-flash-lite-latest,gemini-flash-latest,anthropic/claude-haiku-5.5,openai/gpt-6-luna,openai/gpt-6.1-terra"
 # --- The engine (the app's screen-and-voice agent) ------------------------------------------
 # x-oculiz-kind: engine (the planner; the screen's text and, when it changed, a downscaled picture) and engine_quick
-# (bounded decisions: for me? done? risky?). Gemini direct, then OpenRouter paid with zero data retention, then busy;
-# never a free model, never Workers AI, never a model the app picks. Priced per model through AI_MODEL_MULT like any
-# route (base 1 credit a planner call, 0.2 a decision). An empty list answers busy.
-AI_MODELS_GEMINI_ENGINE = "gemini-flash-lite-latest,gemini-flash-latest"
-AI_MODELS_OR_ENGINE = "google/gemini-3.5-flash-lite,google/gemini-3.8-flash"
-AI_MODELS_GEMINI_ENGINE_QUICK = "gemini-flash-lite-latest"
-AI_MODELS_OR_ENGINE_QUICK = "google/gemini-3.5-flash-lite"
+# (bounded decisions: for me? done? risky?). Each chain is tried in order, then busy. "gemini:<model>" is Gemini direct;
+# "or:<model>" is OpenRouter paid with zero data retention, used only while OPENROUTER_FOR_USERS = "1" (users' calls
+# never reach OpenRouter otherwise). Never a free model, never Workers AI (any other source is dropped), never a model
+# the app picks. Priced per model through AI_MODEL_MULT (base 1 credit a planner call, 0.2 a decision).
+# Chetan, 16 Dec 2026: "we will use haiku": Claude Haiku 5.5 first.
+AI_MODELS_ENGINE_CHAIN = "or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite-latest,or:google/gemini-3.5-flash-lite"
+AI_MODELS_ENGINE_QUICK_CHAIN = "or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite-latest,or:google/gemini-3.5-flash-lite"
 # Engine calls one account may make a day (planner and decisions together); over it: 429 "engine_limit".
 ENGINE_PER_ACCOUNT_PER_DAY = "400"
 # F255: how much Gemini thinks on Decide (none, minimal or low): GEMINI_AUTOPILOT_THINKING. Left UNSET on purpose
