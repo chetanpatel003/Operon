@@ -781,8 +781,8 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
   worker, which holds the key, sends the setup (its own system prompt and the one tool, `do_task`) and lets through
   only the app's audio, `do_task` results and user text.
   - **Billing and caps:** `LIVE_CREDITS_PER_MIN` per started minute; `LIVE_MINUTES_PER_ACCOUNT_PER_DAY`,
-    `GLOBAL_DAILY_LIVE_MINUTES` and `LIVE_SESSION_MAX_MIN`. It closes at zero credits. `AI_MODELS_LIVE` ships empty,
-    which means busy.
+    `GLOBAL_DAILY_LIVE_MINUTES` and `LIVE_SESSION_MAX_MIN`. It closes at zero credits. `AI_MODELS_LIVE` is
+    `gemini-4-live` (Chetan, 16 Dec 2026); empty means busy.
   - **The model never acts or sees the screen.** `do_task(goal)` reaches the overlay as an ordinary "wake" request,
     so the engine, its safety and its cards run it. Its lines go back as the tool's result.
   - **Audio:** the mic and the replies go through `voice/pa`. Barge-in stops playback. Mute keeps the captions.
