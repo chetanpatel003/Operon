@@ -149,4 +149,8 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
 - F1, speech hints: branch engine/f1-stt-hints. Local faster-whisper gets the language, an Indian-locale style line,
   and a vocabulary from the screen, the open apps and the task. The intent and planner prompts say heard words may be
   misheard (intent at 899/900 tokens).
-- F2, reuse the tab: branch engine/f2-reuse-tab.
+- F1 #90: merged (main 5d9b021).
+- F2, reuse the tab: branch engine/f2-reuse-tab. Before act()'s open_url (the engine, Autopilot, play) and Files'
+  opener, a browser tab already on the same page comes to the front instead. macOS reads each browser window's
+  page through Accessibility (no AppleScript, so no Automation prompt). Windows can't read the page yet, so it reuses
+  the window Oculiz opened while its title is unchanged.

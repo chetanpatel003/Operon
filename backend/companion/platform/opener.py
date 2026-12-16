@@ -106,12 +106,18 @@ def open_url(url: str, os_name: str | None = None, app: str | None = None) -> di
     u = urlparse(url)
     if u.scheme not in ("http", "https") or not u.hostname:
         raise FilesError("refused", "I open web pages only (http and https).")
+    from .. import tab_reuse
+
+    if not app and tab_reuse.reuse(url):  # F2: that page is already open in a tab: show it, don't open another
+        return {"url": url, "host": u.hostname, "reused": True}
     if os_kind(os_name) == "mac":
         _run(["/usr/bin/open", *(["-a", app] if app else []), url])
     else:
         from . import proc
 
         proc.startfile(url)  # opens the default browser
+    if not app:
+        tab_reuse.note_opened(url)
     return {"url": url, "host": u.hostname}
 
 
