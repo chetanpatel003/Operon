@@ -82,7 +82,7 @@ The Windows differences, for every row:
 | 7 | Confirm card (T2) | Ask "close this file" or "delete this" | It asks on a card first; Cancel means nothing happens | Ctrl+W, Alt+F4 and delete always ask |
 | 8 | Secure field (T2) | A login page: "type abc123 in the password box" | It refuses; nothing is typed | Chrome or Edge |
 | 9 | Stop (T2) | During a longer task, press Esc twice quickly | Stops at once: "Stopped." | Through the shell's keyboard hook; also try moving the mouse |
-| 10 | Instant commands (E7) | "scroll down", "page down", "next tab", "undo", "press ctrl+t", "neeche scroll karo" | Happen at once, no thinking pause, no credits used | In Firefox, "reload" goes to the AI planner (row header) |
+| 10 | Instant commands (E7) | "scroll down", "page down", "next tab", "undo", "press ctrl+t", "neeche scroll karo" | Happen at once, no thinking pause, no credits used | In Firefox, "reload" goes to the AI planner (see Browsers above) |
 | 11 | Routines (E3) | After row 6: "save that as hello test", later "do hello test again" | Saved; the rerun plans again on the current screen | |
 | 12 | Live mode (E6) | Allow Drive, tick Live mode, ask "tell me when this page finishes loading" on a slow page | It waits and answers when the page changes; Esc twice stops the wait | |
 | 13 | Other apps (E5) | Tick "Let other apps use the engine". From PowerShell, run `& "C:\Program Files\Oculiz\backend-bin\oculiz-backend.exe" --mcp`, type `{"jsonrpc":"2.0","id":1,"method":"tools/list"}` and press Enter | One line back listing plan, run, status, stop; Ctrl+C ends it. No firewall prompt (it opens no port) | The install folder may differ; search for oculiz-backend.exe |
