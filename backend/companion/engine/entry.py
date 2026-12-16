@@ -241,7 +241,8 @@ async def run(turn, host, words: str) -> Optional[EngineResult]:
     kill = KillSwitch(release=getattr(driver, "release_all", None), cancel=getattr(turn, "cancel", None))
     eng = Engine(goal=words, driver=driver, planner=planner, host=ui, mode=mode,
                  actor=GateActor(turn, host, driver) if modes.acts(mode) else None, quick=quick, kill=kill,
-                 task_id=f"eng-{getattr(turn, 'turn_id', '') or int(time.time())}", last_task=LAST_TASK)
+                 task_id=f"eng-{getattr(turn, 'turn_id', '') or int(time.time())}", last_task=LAST_TASK,
+                 live=config.live_on())
     RUNNING = eng
     try:
         res = await eng.run()

@@ -44,6 +44,10 @@ class EngineLimits:
     max_seconds: float = 300.0
     max_bad_lines: int = 3
     first_word_s: float = 20.0  # the planner's first chunk, per look
+    max_credits: float = 30.0  # E6: the planner's credits a task may spend (the worker's x-oculiz-credits)
+    noop_looks: int = 2  # looks in a row with nothing done: the task ends (not live)
+    live_poll_s: float = 1.0  # E6 live mode: how often the screen is read while waiting for a change
+    live_idle_s: float = 120.0  # E6 live mode: nothing changed this long: stop watching
 
 
 @dataclass
@@ -127,7 +131,7 @@ class Engine:
                  actor: Optional[Actor] = None, safety: Optional[Safety] = None,
                  quick: Optional[quick_mod.QuickDecider] = None, limits: EngineLimits = EngineLimits(),
                  task_id: str = "", trace: Optional[EngineTrace] = None, frames: Optional[FrameGate] = None,
-                 kill: Optional[KillSwitch] = None, last_task: Optional[dict] = None,
+                 kill: Optional[KillSwitch] = None, last_task: Optional[dict] = None, live: bool = False,
                  clock=time.monotonic) -> None:
         self.goal = goal
         self.driver, self.planner, self.host = driver, planner, host
@@ -156,6 +160,11 @@ class Engine:
         self.last_task = last_task  # E3: {"goal", "steps"} of the last finished task, for `routine save`
         self.routine_action = ""  # E3: "save" or "run" when the planner used a routine line
         self._again = False  # E3: a dry run that switched to a routine plans once more
+        # E6, live mode: an acting task keeps watching the front window; with nothing to do, it waits for the screen to
+        # change and plans again. Dry run stays one pass.
+        self.live = bool(live) and modes.acts(self.mode)
+        self.credits = 0.0
+        self.waits = 0
 
     # -- control ---------------------------------------------------------------------------------------------------
 
@@ -186,6 +195,8 @@ class Engine:
         return EngineResult(outcome, line, self.mode, self.tasks, self.looks, self.acted, self.task_id)
 
     def _limit(self) -> str:
+        if self.credits >= self.limits.max_credits:
+            return "credits"
         if self.looks >= self.limits.max_looks:
             return "looks"
         if self.acted >= self.limits.max_commands:
@@ -215,6 +226,7 @@ class Engine:
         return res
 
     async def _run(self) -> EngineResult:
+        noop = 0  # looks in a row where nothing happened
         while True:
             if self.stopped():
                 return self._result(STOPPED, "Stopped.")
@@ -223,7 +235,9 @@ class Engine:
                 self.trace.event("limit", which=lim)
                 return self._result(LIMIT, "I've stopped here: this is taking longer than it should.")
             obs = await self._look()
+            before = (self.acted, len(self._answers), self._again)
             outcome = await self._plan_and_run(obs)
+            self._count_credits()
             if outcome is not None:
                 return outcome
             if self.mode == Mode.DRY_RUN:
@@ -231,6 +245,61 @@ class Engine:
                     self._again = False
                     continue
                 return await self._show_plan()
+            if (self.acted, len(self._answers), self._again) != before:
+                noop = 0
+                continue
+            noop += 1
+            if self.live:
+                if not await self._wait_for_change(obs):
+                    if self.stopped():
+                        return self._result(STOPPED, "Stopped.")
+                    if self._limit():
+                        continue  # the limit check at the top says which
+                    return self._result(LIMIT, "Nothing changed on the screen for a while, so I stopped watching.")
+                continue
+            if noop >= self.limits.noop_looks:
+                self.trace.event("noop", looks=noop)
+                return self._result(FAILED, "I couldn't work out the next step on this screen.")
+
+    def _count_credits(self) -> None:
+        meter = getattr(self.planner, "last_meter", None) or {}
+        try:
+            self.credits += float(meter.get("credits") or 0)
+        except (TypeError, ValueError):
+            pass
+
+    @staticmethod
+    def _signature(obs: Observation) -> tuple:
+        return (obs.title, obs.where, tuple((c.role, c.name, c.value, tuple(sorted(c.state)))
+                                            for c in obs.controls[:300]))
+
+    async def _wait_for_change(self, obs: Observation) -> bool:
+        """E6: read the screen every live_poll_s until it changes (True), or the task is stopped, a limit is hit, or
+        nothing changes for live_idle_s (False). Reading costs no credits; only a change reaches the planner, and its
+        picture only if the picture changed (FrameGate)."""
+        sig = self._signature(obs)
+        shot = obs.image
+        gate = FrameGate()
+        if shot is not None:
+            gate.pick(shot)
+        start = self._clock()
+        self.waits += 1
+        self.trace.event("live_wait", n=self.waits)
+        while True:
+            if self.stopped() or self._limit():
+                return False
+            if self._clock() - start >= self.limits.live_idle_s:
+                self.trace.event("live_idle", s=int(self._clock() - start))
+                return False
+            try:
+                await asyncio.wait_for(self._stop.wait(), self.limits.live_poll_s)
+                return False  # stopped while waiting
+            except asyncio.TimeoutError:
+                pass
+            now = await self.driver.observe()
+            if self._signature(now) != sig or (now.image is not None and gate.changed(now.image)):
+                self.trace.event("live_change", waited_ms=int((self._clock() - start) * 1000))
+                return True
 
     def _context(self) -> str:
         """E3: what the planner may know about routines: names only, and the last finished task's words."""

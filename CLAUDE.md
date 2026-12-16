@@ -759,6 +759,10 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
   run), run (a dry run too for now: the user's stop can't reach this process, EN-3, `mcp.ACTS_HERE = False`), status and
   stop. Every card is declined, so an agent can never confirm. Off
   until the user ticks `engine_mcp_enabled` in Settings → Engine (a click only).
+- **Live mode (E6, `engine_live`, Settings row only, off):** in an acting mode, a look with nothing to do waits for
+  the screen to change: it reads the screen every second, free, and the planner runs only on a change. It ends
+  done, stopped, after 2 minutes idle, or at a limit. Every mode: `max_credits` 30 per task, and 2 looks in a row
+  with nothing done end the task when not live.
 - **Naming rule:** `scripts/check_no_reference_name.py` before every commit and push. Resume file: `STATE.md`.
 
 ### Play (PR D1, `companion/play.py`)

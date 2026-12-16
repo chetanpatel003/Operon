@@ -4,6 +4,8 @@ settings._DEFAULTS, so the generic save drops them, and no words, model output, 
     companion_legacy        the old companion (Guide, Files, Answer, Autopilot routing) instead of the engine for a
                             new request. OFF by default (Chetan, 16 Dec 2026: the engine replaces the old companion;
                             nothing is deleted, the old one is parked behind this flag).
+    engine_live             E6, live mode: an acting task keeps watching the front window and plans again when the screen
+                            changes, until it's done, stopped, idle 2 minutes or at a limit. OFF by default.
     engine_disclosure_seen  the user read "What leaves your computer". Until then the engine sends nothing: no frame,
                             no screen text, no model call.
 """
@@ -40,3 +42,15 @@ def disclosure_seen() -> bool:
 def set_disclosure_seen() -> bool:
     settings.save_raw({DISCLOSURE_KEY: DISCLOSURE_VERSION})
     return disclosure_seen()
+
+
+LIVE_KEY = "engine_live"
+
+
+def live_on() -> bool:
+    return settings.load().get(LIVE_KEY) is True
+
+
+def set_live(on: bool) -> bool:
+    settings.save_raw({LIVE_KEY: bool(on)})
+    return live_on() is bool(on)

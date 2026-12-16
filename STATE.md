@@ -115,7 +115,15 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   process; mcp.ACTS_HERE = False), status, stop. Each runs the
   same Engine with GateActor (act() and the gate). A headless turn declines every card. Off by default
   (engine_mcp_enabled, Settings row only); the disclosure must have been read.
-- E6 (live mode, off by default): next.
+- E6, live mode: branch engine/e6-live (base engine/e5-mcp, since #83 is open). Off by default (engine_live,
+  Settings row only), acting modes only. A look with nothing to do waits for the screen to change: the screen is
+  read every 1 s at no cost, a picture counts only if it changed, and the planner runs only on a change. It ends on
+  done, Esc twice, 2 minutes idle, or any limit. New in every mode: a 30-credit cap per task (the planner's
+  x-oculiz-credits), and 2 looks in a row with nothing done end the task when not live.
+
+## Tonight's PRs (second round)
+#78 Haiku first (merged), #79 E1 (merged), #80 E2 (merged), #81 E3 (merged), #82 E4 (merged), #83 E5 (open), E6
+(open, stacked on #83). The dmg is Chetan's to build.
 - The dmg rebuild is dropped (Chetan: he builds it himself once everything is done).
 - The live engine call: not run here. Chetan's OK came only through the driver; my rules need it in this session.
   Handed to the driver, which can run it in its own session.
