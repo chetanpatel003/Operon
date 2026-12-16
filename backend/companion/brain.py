@@ -195,6 +195,12 @@ LOCAL_ONLY = ("ollama",)
 # (that tuple is the profiles' turns, pinned by tests/test_worker_routing.py); stream() accepts it by name.
 AUTOPILOT_DECIDE = "autopilot_decide"
 INTENT = "intent"  # Part C: the intent call (intent_call.py); worker: Gemini -> paid zero-retention OpenRouter -> busy
+# The engine (companion/engine/): its planner and its fast decisions. The worker routes both on their own (paid, zero
+# retention, never free, never Workers AI, never a picked model). The planner's text-only prompt is long, so it gets
+# its own first-word limit; with a picture the screen limit applies as for every call.
+ENGINE = "engine"
+ENGINE_QUICK = "engine_quick"
+ENGINE_FIRST_TOKEN_S = {ENGINE: 15, ENGINE_QUICK: 6}
 TURN_KINDS = ("guide", "look", "query", "files")
 OLLAMA_QUERY_NUM_CTX = 8192
 SCREEN_NEEDS_A_REAL_AI = ("Screen questions need Oculiz AI or your own AI key. Ollama on this computer answers "
@@ -433,7 +439,7 @@ async def stream(tool: str, model: str, system: str, messages: list[dict], image
             yield chunk
         return
     client = get_client(tool)
-    if (kind in TURN_KINDS or kind in (AUTOPILOT_DECIDE, INTENT)) and hasattr(client, "kind"):
+    if (kind in TURN_KINDS or kind in (AUTOPILOT_DECIDE, INTENT, ENGINE, ENGINE_QUICK)) and hasattr(client, "kind"):
         client.kind = kind
     # Never hang: give up if the model goes quiet (first words within
     # FIRST_TOKEN_TIMEOUT_S, or SCREEN_FIRST_TOKEN_TIMEOUT_S with a
@@ -444,6 +450,10 @@ async def stream(tool: str, model: str, system: str, messages: list[dict], image
         meter["first_token_limit_s"] = first_limit
     t0 = time.perf_counter()
     extra = {"options": {"num_ctx": OLLAMA_QUERY_NUM_CTX}} if tool == "ollama" else {}  # Query only: see LOCAL_ONLY
+    if kind in ENGINE_FIRST_TOKEN_S and not image_b64:  # the engine's own limit (a picture keeps the screen limit)
+        first_limit = ENGINE_FIRST_TOKEN_S[kind]
+        if meter is not None:
+            meter["first_token_limit_s"] = first_limit
     agen = client.complete(model=model, messages=messages, system=system, images_b64=images, **extra).__aiter__()
     first = True
     while True:

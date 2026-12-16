@@ -86,8 +86,9 @@ function touchToken(env, hash) {
 /** F59: sign-in, the account's credits and the service's budget counters in
  * ONE D1 round trip (a batch) instead of four in a row. Every check still
  * happens before any model is called: no token, an unknown token or no
- * credits never reach a model. Returns { acct, credits, global(kind) }. */
-async function preflight(request, env, globalKinds = []) {
+ * credits never reach a model. Returns { acct, credits, global(kind), own(kind) }. `ownKinds`: the account's own
+ * daily counters (the engine's cap), read in the same batch. */
+async function preflight(request, env, globalKinds = [], ownKinds = []) {
   const auth = request.headers.get("authorization") || "";
   if (!auth.startsWith("Bearer ")) throw new HttpError(401, "Sign in to Oculiz first.", "signed_out");
   const hash = await sha256(auth.slice(7).trim());
@@ -101,7 +102,15 @@ async function preflight(request, env, globalKinds = []) {
     stmts.push(env.DB.prepare(`SELECT kind, count FROM global_usage WHERE period = ? AND kind IN (${globalKinds.map(() => "?").join(", ")})`)
       .bind(d, ...globalKinds));
   }
-  const [accts, credits, globals] = await env.DB.batch(stmts);
+  const gi = stmts.length;
+  if (ownKinds.length) {
+    stmts.push(env.DB.prepare("SELECT kind, count FROM usage WHERE account_id = (SELECT account_id FROM tokens WHERE "
+      + `token_hash = ?) AND period = ? AND kind IN (${ownKinds.map(() => "?").join(", ")})`).bind(hash, d, ...ownKinds));
+  }
+  const res = await env.DB.batch(stmts);
+  const [accts, credits] = res;
+  const globals = globalKinds.length ? res[2] : null;
+  const owns = ownKinds.length ? res[gi] : null;
   const acct = (accts && accts.results || [])[0];
   if (!acct) throw new HttpError(401, "Your Oculiz sign-in expired. Sign in again in Settings.", "signed_out");
   touchToken(env, hash);
@@ -109,7 +118,9 @@ async function preflight(request, env, globalKinds = []) {
   for (const r of credits && credits.results || []) usedBy[r.period] = r.count;
   const g = {};
   for (const r of globals && globals.results || []) g[r.kind] = r.count;
-  return { acct, credits: creditFrom(env, acct, usedBy), global: (k) => g[k] || 0 };
+  const o = {};
+  for (const r of owns && owns.results || []) o[r.kind] = r.count;
+  return { acct, credits: creditFrom(env, acct, usedBy), global: (k) => g[k] || 0, own: (k) => o[k] || 0 };
 }
 
 async function bump(env, accountId, period, kind, by = 1) {
@@ -446,11 +457,23 @@ async function callModel(env, model, body, zdr = false) {
  *                   and title, the task's packet, and a screenshot only when the app sends one: Gemini direct
  *                   (AI_MODELS_GEMINI_INTENT) -> OpenRouter paid, zero data retention (AI_MODELS_OR_INTENT) -> busy,
  *                   with or without a picture. Never a free model, never Workers AI, never a picked model first.
+ *   engine          the engine's planner (the app's screen-and-voice agent): the screen's text and, when the screen
+ *                   changed, a downscaled picture. Gemini direct (AI_MODELS_GEMINI_ENGINE) -> OpenRouter paid, zero
+ *                   data retention (AI_MODELS_OR_ENGINE) -> busy. Never a free model, never Workers AI, never a model
+ *                   the app picks. An empty var answers busy (models are configuration).
+ *   engine_quick    the engine's fast decisions (is this for me, is the step done, is this risky): the same rules on
+ *                   AI_MODELS_GEMINI_ENGINE_QUICK -> AI_MODELS_OR_ENGINE_QUICK -> busy.
+ *                   Both engine kinds: at most ENGINE_PER_ACCOUNT_PER_DAY calls an account a day (unset or "0": none),
+ *                   over it 429 "engine_limit" before any model is called.
  *   other text      (main chat, studios) as before: free models, Workers AI, cheap paid
  * OpenRouter's free models never see a screen. Budgets are checked by the caller. */
 const SCREEN_KINDS = ["guide", "look"];
 const AUTOPILOT_KIND = "autopilot_decide";
 const INTENT_KIND = "intent";  // Part C: the intent call (a screen may come with it): never free, never Workers AI
+const ENGINE_KIND = "engine";  // the engine's planner: screen text and pictures; paid, zero retention, never picked
+const ENGINE_QUICK_KIND = "engine_quick";  // the engine's bounded decisions: the same rules
+const ENGINE_KINDS = [ENGINE_KIND, ENGINE_QUICK_KIND];
+const ENGINE_LIMIT_MESSAGE = "You've used today's Oculiz actions. They're back at midnight UTC.";
 const BUSY_MESSAGE = "Oculiz AI is busy; try again in a bit.";
 const DAILY_LIMIT_MESSAGE = "Oculiz AI has used today's allowance. It's back at midnight UTC.";
 
@@ -493,6 +516,12 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
   }
   if (kind === AUTOPILOT_KIND) {  // F227: page text never reaches a free model or Workers AI; no pick jumps it
     return [...gem(env.AI_MODELS_GEMINI_AUTOPILOT || geminiScreen), ...orZdr(env.AI_MODELS_OR_AUTOPILOT || orScreen)];
+  }
+  if (kind === ENGINE_KIND) {  // the engine: page and screen text never reach a free model or Workers AI; no pick
+    return [...gem(env.AI_MODELS_GEMINI_ENGINE || ""), ...orZdr(env.AI_MODELS_OR_ENGINE || "")];
+  }
+  if (kind === ENGINE_QUICK_KIND) {
+    return [...gem(env.AI_MODELS_GEMINI_ENGINE_QUICK || ""), ...orZdr(env.AI_MODELS_OR_ENGINE_QUICK || "")];
   }
   if (kind === INTENT_KIND) {  // Part C: the same chain with or without a screenshot; no pick jumps it
     return [...gem(env.AI_MODELS_GEMINI_INTENT || geminiScreen), ...orZdr(env.AI_MODELS_OR_INTENT || orScreen)];
@@ -574,15 +603,20 @@ async function aiChat(request, env) {
   const bodyRead = readJson(request);
   bodyRead.catch(() => {});
   const pre = await preflight(request, env, ["ai_gemini", "ai_or_screen",
-    ...(or ? ["ai_free_model", "ai_free_paid"] : []), ...(kind === "search" ? ["ai_search"] : [])]);
+    ...(or ? ["ai_free_model", "ai_free_paid"] : []), ...(kind === "search" ? ["ai_search"] : [])],
+  ENGINE_KINDS.includes(kind) ? ["engine"] : []);
   const acct = pre.acct;
   const pro = acct.plan === "pro" || acct.plan === "max";
   const body = await bodyRead;
   // The model the user picked (or Auto picked for them) in the app.
-  const wantedKey = MODEL_ROUTES[String(body.model || "")] ? String(body.model) : "";
+  // The engine's kinds never take a model the app names: the route decides (and prices) it.
+  const wantedKey = !ENGINE_KINDS.includes(kind) && MODEL_ROUTES[String(body.model || "")] ? String(body.model) : "";
   const wanted = wantedKey ? MODEL_ROUTES[wantedKey] : null;
   delete body.plugins;  // F57: only the search route searches the web (it adds the plugin itself)
   if (kind === "search") delete body.tools;
+  if (ENGINE_KINDS.includes(kind) && pre.own("engine") >= num(env.ENGINE_PER_ACCOUNT_PER_DAY, 0)) {
+    throw new HttpError(429, ENGINE_LIMIT_MESSAGE, "engine_limit");  // checked before any model is called
+  }
   const baseCost = chatCost(kind, body);
   const pinCheck = kind === AUTOPILOT_KIND ? autopilotPinCheck(env, request.headers, acct, kind)  // F227: Decide's bake-off
     : filesPinCheck(env, request.headers, acct, kind);  // step 11: an eval account's pinned Files model
@@ -626,6 +660,7 @@ async function aiChat(request, env) {
   const cost = Math.round(baseCost * mult * 10) / 10;
   env.ctx?.waitUntil(Promise.all([
     bump(env, acct.id, day(), "ai_ask", 1),
+    ...(ENGINE_KINDS.includes(kind) ? [bump(env, acct.id, day(), "engine", 1)] : []),
     spendCredits(env, acct, cost),
     bump(env, "_service", day(), via === "gemini" || zdr ? counter : (pro ? "ai_pro_" + via : counter), 1),
   ]));
@@ -646,7 +681,8 @@ async function aiChat(request, env) {
  * retryable statuses move on). Nothing left: 503 busy, or daily_limit when
  * every try was a used-up allowance. */
 async function runPlan(env, plan, body, { kind, image, thinking = "" }) {
-  const routed = image || SCREEN_KINDS.includes(kind) || ["query", "files", "job", "search", AUTOPILOT_KIND, INTENT_KIND].includes(kind);
+  const routed = image || SCREEN_KINDS.includes(kind) || ["query", "files", "job", "search", AUTOPILOT_KIND, INTENT_KIND,
+    ...ENGINE_KINDS].includes(kind);
   let last = "";
   const tried = [];
   for (const { model, via, paid, zdr, web } of plan) {
@@ -659,7 +695,8 @@ async function runPlan(env, plan, body, { kind, image, thinking = "" }) {
       tried.push(`${model}=refused`);  // R8.3: a Files call never carries a picture
       continue;
     }
-    if ((kind === AUTOPILOT_KIND || kind === INTENT_KIND) && (via === "cf" || isFreeModel(model) || (via === "or" && !zdr))) {
+    if ((kind === AUTOPILOT_KIND || kind === INTENT_KIND || ENGINE_KINDS.includes(kind))
+      && (via === "cf" || isFreeModel(model) || (via === "or" && !zdr))) {
       tried.push(`${model}=refused`);  // F227, Part C: page or screen text goes only to Gemini or a zero-retention paid model
       continue;
     }
@@ -958,7 +995,7 @@ const PLAN_CREDITS = {
   pro: { period: "month", key: "PRO_MONTHLY_CREDITS", dflt: 2000, capKey: "PRO_DAILY_CAP", capDflt: 300 },
   max: { period: "month", key: "MAX_MONTHLY_CREDITS", dflt: 7000, capKey: "MAX_DAILY_CAP", capDflt: 800 },
 };
-const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, files: 1, job: 1, autopilot_decide: 1, intent: 1, search: 3, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
+const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, files: 1, job: 1, autopilot_decide: 1, intent: 1, engine: 1, engine_quick: 0.2, search: 3, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
 
 function planOf(acct) {
   return PLAN_CREDITS[acct.plan] ? acct.plan : "free";

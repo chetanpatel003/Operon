@@ -6,9 +6,10 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
 ## Steps
 
 - T1 brain loop: branch engine/t1-brain-loop, PR #73 (base main).
-- T2 safety: branch engine/t2-safety (base engine/t1-brain-loop). Status: PR open.
-- T3 models (worker route + bring-your-own-key adapters): next.
-- T4 UI (panel, plan card, confirm card, stop, onboarding, Settings rows, disclosure screen) + doctor: not started.
+- T2 safety: branch engine/t2-safety, PR #74 (base engine/t1-brain-loop).
+- T3 models: branch engine/t3-models (base engine/t2-safety). Status: PR open. The worker is NOT deployed
+  (Chetan deploys); the live call to prove the route is not run.
+- T4 UI (panel, plan card, confirm card, stop, onboarding, Settings rows, disclosure screen) + doctor: next.
 - T5 builds (unsigned dmg into ~/Desktop/Operon-build, Windows steps doc): not started.
 
 ## Broken
@@ -39,3 +40,12 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   Autopilot's Check stays underneath, so a value the user never gave is refused, as it is for Autopilot.
 - Dry-run uses only the offline risk check, never the model, so a plan costs no extra credits.
 - Taking over the input stops the engine in every mode, Background included.
+- Models: there are no new bring-your-own-key clients. The engine reaches models through brain.pick() and
+  brain.stream(). In v1 that is Oculiz AI only. With own keys on, it reaches the user's connected provider: its
+  client is one of the thin HTTP clients in backend/clients/, and its key is in the keychain (config.get_key).
+- Worker: the new kinds are `engine` and `engine_quick`. Each goes Gemini, then OpenRouter (paid, zero data
+  retention), then busy. They never use a free model or Workers AI, and the app can't pick the model. Prices are
+  1 credit and 0.2 credits, times AI_MODEL_MULT. ENGINE_PER_ACCOUNT_PER_DAY = 400 is checked in preflight's single
+  D1 batch, before any model is called.
+- Credit estimate: a dry run is about 1 credit. A 10-look acting task with 5 risk decisions is about 11 credits on
+  Flash-Lite.
