@@ -12,6 +12,7 @@ opened). Every action goes through GateActor (act() and the trust gate).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Optional, Sequence
@@ -34,6 +35,10 @@ OUTCOME = {DONE: "answered", PLANNED: "answered", ASKED: "answered", STOPPED: "c
 DRIVER_FACTORY = None
 PLANNER_FACTORY = None
 QUICK_FACTORY = None
+
+SHOW_S = 0.6  # E2: how long a target is ringed before the action (acting modes)
+PREVIEW_EACH_S = 1.4  # E2: each planned target's turn on the dry-run plan card
+PREVIEW_MAX = 8
 
 RUNNING: Optional[Engine] = None  # the task in progress, for the stop and Esc routes
 
@@ -93,6 +98,35 @@ class EngineHost:
 
         self.turn, self.host = turn, host
         self.ui = OverlayHost(turn, host, driver)
+        self._preview: list = []
+
+    # -- E2: show before doing (the driving overlay's ring; driving-bar.js, state "show") ---------------------------
+
+    def _ring(self, target: dict, ms: int) -> None:
+        from ..autopilot.desktop.handoff import overlay_rect
+
+        self.turn.emit({"type": "driving", "state": "show", "id": "", "screen": overlay_rect(target["screen"]),
+                        "text": str(target.get("label") or "")[:80], "ms": ms})
+
+    def unring(self) -> None:
+        self.turn.emit({"type": "driving", "state": "show_off", "id": ""})
+
+    async def show(self, target: dict) -> None:
+        """Acting modes: ring the target for SHOW_S, then the action runs (the ring goes when it's done)."""
+        self._ring(target, int(SHOW_S * 1000) + 400)
+        await asyncio.sleep(SHOW_S)
+
+    def preview(self, targets: list) -> None:
+        self._preview = [t for t in targets if t and t.get("screen")][:PREVIEW_MAX]
+
+    async def _cycle(self) -> None:
+        """Dry run: while the plan card is up, ring each planned target in turn, again and again."""
+        if not self._preview:
+            return
+        while True:
+            for t in self._preview:
+                self._ring(t, int(PREVIEW_EACH_S * 1000))
+                await asyncio.sleep(PREVIEW_EACH_S)
 
     @property
     def said(self) -> list[str]:
@@ -113,8 +147,14 @@ class EngineHost:
     async def plan_card(self, lines: Sequence[str]) -> None:
         shown = [str(x)[:120] for x in lines][:16] or ["Nothing to do on this screen."]
         await self.speak(plan_summary(lines), wait_s=0)
-        await self.ui._card(("dismiss",), {"kind": "engine_plan", "summary": "Dry run: what I would do",
-                                           "lines": shown, "choices": [{"answer": "dismiss", "label": "Close"}]})
+        cycler = asyncio.ensure_future(self._cycle())
+        try:
+            await self.ui._card(("dismiss",), {"kind": "engine_plan", "summary": "Dry run: what I would do",
+                                               "lines": shown, "choices": [{"answer": "dismiss", "label": "Close"}]})
+        finally:
+            cycler.cancel()
+            if self._preview:
+                self.unring()
 
     async def confirm(self, card_text: str) -> bool:
         await self.speak(card_text, wait_s=0)
@@ -182,6 +222,7 @@ async def run(turn, host, words: str) -> Optional[EngineResult]:
         res = await eng.run()
     finally:
         RUNNING = None
+        ui.unring()
         try:
             await driver.close()
         except Exception:

@@ -20,6 +20,7 @@ class Entry:
     kind: str  # "step" or a command kind
     state: str = PLANNED
     rule: str = ""  # the safety rule that decided it, when one did
+    target: Optional[dict] = None  # E2: {"screen": [x, y, w, h], "label"}: this look's control, or click_at's point
 
 
 @dataclass
@@ -35,8 +36,9 @@ class TaskList:
         self.entries.append(e)
         return e
 
-    def add_command(self, line: str, kind: str, state: str = PLANNED, rule: str = "") -> Entry:
-        e = Entry(self._next_n(), line[:160], kind, state, rule)
+    def add_command(self, line: str, kind: str, state: str = PLANNED, rule: str = "",
+                    target: Optional[dict] = None) -> Entry:
+        e = Entry(self._next_n(), line[:160], kind, state, rule, target)
         self.entries.append(e)
         return e
 
@@ -64,3 +66,7 @@ class TaskList:
         """For the planner's next prompt: what has happened so far (code-written lines)."""
         rows = [f"{e.n}. {e.text} [{e.state}]" for e in self.entries[-limit:]]
         return "\n".join(rows)
+
+    def targets(self) -> list:
+        """E2: the planned commands' targets, in order (the plan card rings them)."""
+        return [e.target for e in self.commands() if e.target]

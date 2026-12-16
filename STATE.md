@@ -90,5 +90,11 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
 - E1, spoken replies: branch engine/e1-voice. Every engine line goes through loop._say, which shows the caption and
   speaks it with the voice settings and mute applied. Answers, done lines, refusals, stop and limit lines, the plan
   summary, ask questions and confirm questions are spoken; the line before a card doesn't wait for speech to finish.
-- E2 (show before doing), E3 (run it again), E4 (doctor and first-run polish), then the rebuild: next.
-- The live engine call needs Chetan's own OK in this session (a paid call, relayed approval only): not run.
+- E1: PR #79.
+- E2, show before doing: branch engine/e2-show (base E1). The ring is the driving overlay's (driving-bar.js, new
+  states show and show_off, a dashed ring). While the dry-run plan card is up, it rings each planned target in turn,
+  at most 8. In an acting mode it rings the target for 0.6 s before each action; Esc during the ring means no action.
+  Each target comes from this look's control (by its @ref) or from click_at's point. A secure field is never ringed.
+- E3 (run it again), E4 (doctor and first-run polish), then the rebuild: next.
+- The live engine call: not run here. Chetan's OK came only through the driver; my rules need it in this session.
+  Handed to the driver, which can run it in its own session.

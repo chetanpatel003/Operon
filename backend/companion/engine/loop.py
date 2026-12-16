@@ -108,6 +108,20 @@ def describe(cmd: Command, ctl: Optional[Control]) -> str:
     return k.value
 
 
+CLICK_AT_HALF = 12  # E2: a click_at is ringed as a small square around its point (logical points)
+
+
+def target_of(cmd: Command, ctl: Optional[Control], what: str) -> Optional[dict]:
+    """E2: where a command acts, for the ring: this look's control box (found by its @ref on this look, never a saved
+    position), or click_at's own point. None when there is nothing to point at (a key, a scroll)."""
+    if cmd.kind == CommandKind.CLICK_AT and cmd.x is not None and cmd.y is not None:
+        return {"screen": [cmd.x - CLICK_AT_HALF, cmd.y - CLICK_AT_HALF, 2 * CLICK_AT_HALF, 2 * CLICK_AT_HALF],
+                "label": what}
+    if ctl is not None and ctl.box and ctl.box[2] > 0 and ctl.box[3] > 0 and not ctl.secure:
+        return {"screen": list(ctl.box), "label": what}
+    return None
+
+
 class Engine:
     def __init__(self, *, goal: str, driver, planner, host: Host, mode: "Mode | str | None" = None,
                  actor: Optional[Actor] = None, safety: Optional[Safety] = None,
@@ -347,7 +361,7 @@ class Engine:
                          rule=verdict.rule, risk=verdict.risk, risk_by=verdict.source, check_ms=verdict.ms)
         if self.mode == Mode.DRY_RUN:
             state = {ALLOW: tasks_mod.PLANNED, CONFIRM: tasks_mod.ASKED, DENY: tasks_mod.REFUSED}[verdict.action]
-            self.tasks.add_command(what, k.value, state, verdict.rule)
+            self.tasks.add_command(what, k.value, state, verdict.rule, target_of(cmd, ctl, what))
             return
         await self._act(cmd, ctl, verdict, what, t0)
 
@@ -387,7 +401,13 @@ class Engine:
             confirmed = True
         if self.stopped():  # the user may have stopped it while the card was up
             raise _Finish(self._result(STOPPED, "Stopped."))
-        entry = self.tasks.add_command(what, cmd.kind.value, tasks_mod.RUNNING, verdict.rule)
+        target = target_of(cmd, ctl, what)
+        show = getattr(self.host, "show", None)
+        if target is not None and callable(show):
+            await show(target)  # E2: ring the target for a moment, then act
+            if self.stopped():
+                raise _Finish(self._result(STOPPED, "Stopped."))
+        entry = self.tasks.add_command(what, cmd.kind.value, tasks_mod.RUNNING, verdict.rule, target)
         t1 = time.monotonic()
         res = await self.actor(cmd, ctl, self._obs, confirmed)
         self.acted += 1
@@ -433,6 +453,9 @@ class Engine:
 
     async def _show_plan(self) -> EngineResult:
         lines = self.tasks.card_lines()
+        preview = getattr(self.host, "preview", None)
+        if callable(preview):
+            preview(self.tasks.targets())  # E2: the plan card rings each target in turn while it's up
         await self.host.plan_card(lines)
         self.trace.event("plan_card", lines=len(lines))
         return self._result(PLANNED, "Here's what I would do. Nothing was clicked (dry run).")
