@@ -46,12 +46,27 @@ def test_three_profiles_with_their_six_settings():
 
 
 # -- K2: every model the router can reach is in the table -------------------------
+def _model_of(entry: str) -> str:
+    """One list entry as the worker reads it: a chain entry (AI_MODELS_*_CHAIN, "gemini:<model>" or "or:<model>",
+    worker/src/index.js engineChain) is its model without the source; any other entry is the model itself."""
+    src, sep, model = entry.partition(":")
+    return model.strip() if sep and src.strip().lower() in ("gemini", "or") else entry
+
+
 def _wrangler_models() -> set[str]:
     text = (ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
     out: set[str] = set()
     for m in re.finditer(r'^AI_MODELS_\w+\s*=\s*"([^"]*)"', text, re.M):
-        out.update(x.strip() for x in m.group(1).split(",") if x.strip())
+        out.update(_model_of(x.strip()) for x in m.group(1).split(",") if x.strip())
     return out
+
+
+def test_chain_entries_are_read_without_their_source():
+    assert _model_of("or:anthropic/claude-haiku-5.5") == "anthropic/claude-haiku-5.5"
+    assert _model_of("gemini:gemini-flash-lite-latest") == "gemini-flash-lite-latest"
+    assert _model_of("google/gemma-4-31b-it:free") == "google/gemma-4-31b-it:free"  # a ":free" suffix is a model
+    assert "anthropic/claude-haiku-5.5" in _wrangler_models()
+    assert not any(m.startswith(("or:", "gemini:")) for m in _wrangler_models())
 
 
 def _worker_routes() -> set[str]:
