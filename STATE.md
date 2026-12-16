@@ -95,6 +95,14 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   states show and show_off, a dashed ring). While the dry-run plan card is up, it rings each planned target in turn,
   at most 8. In an acting mode it rings the target for 0.6 s before each action; Esc during the ring means no action.
   Each target comes from this look's control (by its @ref) or from click_at's point. A secure field is never ringed.
-- E3 (run it again), E4 (doctor and first-run polish), then the rebuild: next.
+- E1 #79 and E2 #80: merged by the driver (main 8ed4b72).
+- E3, run it again: branch engine/e3-routines. The model writes `routine save "name"` or `routine run "name"`; the
+  planner sees only the saved names and the last finished task (held in memory). A rerun plans again on the fresh
+  screen from the routine's own words, through safety, act() and the gate. One routine switch per task. Routines live
+  in their own store, <data dir>/engine-routines/ (0600, at most 50), because skills.py holds Guide recordings. Saved:
+  the name, the user's words with secrets scrubbed, and the code-written step lines; never a typed value.
+- E4 (doctor and first-run polish), E5 (local MCP server, stdio, off by default), E6 (live mode, off by default):
+  next.
+- The dmg rebuild is dropped (Chetan: he builds it himself once everything is done).
 - The live engine call: not run here. Chetan's OK came only through the driver; my rules need it in this session.
   Handed to the driver, which can run it in its own session.
