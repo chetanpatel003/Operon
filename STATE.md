@@ -9,12 +9,30 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
 - T2 safety: branch engine/t2-safety, PR #74 (base engine/t1-brain-loop).
 - T3 models: branch engine/t3-models, PR #75 (base engine/t2-safety). The worker is NOT deployed
   (Chetan deploys); the live call to prove the route is not run.
-- T4 UI + doctor + legacy flag: branch engine/t4-ui (base engine/t3-models). Status: PR open.
-- T5 builds (unsigned dmg into ~/Desktop/Operon-build, Windows steps doc, first-run guide): next.
+- T4 UI + doctor + legacy flag: branch engine/t4-ui, PR #76 (base engine/t3-models).
+- T5 builds: branch engine/t5-build (base engine/t4-ui). PR #77. Docs: docs/windows-build-steps.md and
+  docs/engine-first-run.md. Info.plist usage text added. The dmg is built from this branch's head (the stack's top,
+  since nothing is merged into main yet) into ~/Desktop/Operon-build.
+
+## Build (16 Dec)
+
+- ~/Desktop/Operon-build/Oculiz_0.11.0_aarch64.dmg (308 MB, sha256 0fa54b87…294f). Built from engine/t5-build
+  12acc1d. It's ad-hoc signed, and codesign --verify --deep --strict passes.
+- The bundled backend's smoke check (port 7893, temp data dir, fake brain): /api/edition returns 200 with the token
+  and 401 without. `--doctor` exits 0.
+- The same smoke check on the source at the stack head also passes.
 
 ## Broken
 
 - Nothing known.
+
+## Not run (needs Chetan)
+
+- Merging #73 to #77, in order.
+- Deploying the worker, then one live engine call (at most 50 credits).
+- Launching the dmg, and the first run on a real screen (docs/engine-first-run.md).
+- Shahbaz's Windows build (docs/windows-build-steps.md).
+- Whether the debug log stays on by default in pre-release builds (an open question from PR I).
 
 ## Checks before every commit and push
 
@@ -58,3 +76,10 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
 - In dry-run, a plan with no screen action is treated as an answer and said aloud.
 - The doctor makes no network call: it checks sign-in, not a live call, so it costs no credits.
 - The standalone eval runners pin the legacy flag on, because they measure the old companion.
+- The dmg is ad-hoc signed (APPLE_SIGNING_IDENTITY="-"), as the brief asks: the build never touches the keychain's
+  signing identity. Because of that, macOS asks for its permissions again after install.
+- The dmg isn't launched, because its backend binds 127.0.0.1:7842 (Chetan's real app). Instead, the bundle is
+  checked: Info.plist, codesign --verify, and the bundled backend's smoke check and doctor on a free port with a temp
+  data dir and the fake brain.
+- Info.plist gets NSScreenCaptureUsageDescription and NSAccessibilityUsageDescription. macOS has no official keys
+  for these, so they're documentation; the onboarding explains in the app. The microphone string was already there.

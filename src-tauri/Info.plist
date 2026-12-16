@@ -10,6 +10,13 @@
 	<!-- Without this macOS refuses Apple events with no prompt: Files could not work in Excel or Word. -->
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Oculiz works in apps like Excel and Word when you ask it to, so changes appear in the document you have open.</string>
+	<!-- The engine (16 Dec 2026). macOS has no official usage-string key for Screen Recording or Accessibility (it
+	     shows its own words, and the app's onboarding explains them); these say the same for anyone reading the
+	     bundle. The microphone string above is the one macOS shows. -->
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Oculiz looks at your screen when you ask it to, so it can plan and show the steps. A smaller picture is sent to Oculiz AI only when the screen changed; nothing is recorded.</string>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>Oculiz reads the buttons and fields of the app you are using, and in the modes you allow it clicks and types for you. It never types into password, card or code fields.</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
 </dict>
