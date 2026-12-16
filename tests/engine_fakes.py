@@ -43,13 +43,13 @@ class DirectActor:
         return await self.driver.act(cmd)
 
 
-def mail_driver(secure_password: bool = True) -> FakeDriver:
-    compose = Screen("compose", [
-        FakeControl("textbox", "To"),
-        FakeControl("textbox", "Subject"),
-        FakeControl("button", "Send"),
-        FakeControl("textbox", "Password", secure=secure_password),
-    ], data_text="New message", title="New message", where="Mail", on={"Send": "sent"})
+def mail_driver(password: bool = False) -> FakeDriver:
+    """@1 To, @2 Subject, @3 Send, and @4 a secure Password field when `password` (it makes the screen a sign-in
+    page for Autopilot's Check)."""
+    controls = [FakeControl("textbox", "To"), FakeControl("textbox", "Subject"), FakeControl("button", "Send")]
+    if password:
+        controls.append(FakeControl("textbox", "Password", secure=True))
+    compose = Screen("compose", controls, data_text="New message", title="New message", where="Mail", on={"Send": "sent"})
     sent = Screen("sent", [FakeControl("button", "New message")], data_text="Message sent", title="Sent",
                   where="Mail")
     return FakeDriver([compose, sent], lane=Lane.DESKTOP)
