@@ -90,9 +90,14 @@ def run(tmp_path, **sc) -> dict:
 ON = {"AI_MODELS_LIVE": "gemini-4-live"}
 
 
-def test_it_ships_busy_with_no_model_set(tmp_path):
-    r = run(tmp_path, token="good-token")
+def test_it_is_busy_with_no_model_set(tmp_path):
+    r = run(tmp_path, token="good-token", env={"AI_MODELS_LIVE": ""})
     assert r["status"] == 503 and r["code"] == "busy" and r["fetched"] == []
+
+
+def test_it_ships_with_gemini_4_live(tmp_path):
+    r = run(tmp_path, token="good-token")
+    assert r["status"] == 101 and r["upstream"][0]["setup"]["model"] == "models/gemini-4-live"
 
 
 @pytest.mark.parametrize("models", ["google/gemma-4-31b-it:free", "@cf/meta/llama-4-scout-17b-16e-instruct",
@@ -168,11 +173,11 @@ def test_the_session_and_daily_caps_close_it(tmp_path, env, ownMin, reason):
     assert r["app"][-1]["oculizLive"]["end"] == reason and r["closed"]["upstream"] == reason
 
 
-def test_wrangler_ships_live_talk_off_with_its_caps():
+def test_wrangler_ships_live_talk_with_its_model_and_caps():
     import re
 
     toml = (pf.ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
-    assert re.search(r'^AI_MODELS_LIVE = ""$', toml, re.M)
+    assert re.search(r'^AI_MODELS_LIVE = "gemini-4-live"$', toml, re.M)  # Chetan, 16 Dec 2026
     for k in ("LIVE_CREDITS_PER_MIN", "LIVE_MINUTES_PER_ACCOUNT_PER_DAY", "GLOBAL_DAILY_LIVE_MINUTES",
               "LIVE_SESSION_MAX_MIN"):
         assert re.search(rf'^{k} = "[1-9]\d*"$', toml, re.M), k
