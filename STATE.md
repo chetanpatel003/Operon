@@ -83,3 +83,12 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   data dir and the fake brain.
 - Info.plist gets NSScreenCaptureUsageDescription and NSAccessibilityUsageDescription. macOS has no official keys
   for these, so they're documentation; the onboarding explains in the app. The microphone string was already there.
+
+## Tonight, second round (16 Dec, the driver's pick; Chetan: "you decide")
+
+- #78 (Haiku first, the model order as configuration): merged by the driver.
+- E1, spoken replies: branch engine/e1-voice. Every engine line goes through loop._say, which shows the caption and
+  speaks it with the voice settings and mute applied. Answers, done lines, refusals, stop and limit lines, the plan
+  summary, ask questions and confirm questions are spoken; the line before a card doesn't wait for speech to finish.
+- E2 (show before doing), E3 (run it again), E4 (doctor and first-run polish), then the rebuild: next.
+- The live engine call needs Chetan's own OK in this session (a paid call, relayed approval only): not run.
