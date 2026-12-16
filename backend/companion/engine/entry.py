@@ -42,6 +42,7 @@ SHOW_S = 0.6  # E2: how long a target is ringed before the action (acting modes)
 PREVIEW_EACH_S = 1.4  # E2: each planned target's turn on the dry-run plan card
 PREVIEW_MAX = 8
 
+OPENER_FACTORY = None  # G1, tests: (turn, host) -> an opener (None: OpenHost)
 PLAYER_FACTORY = None  # E9, tests: (turn, host) -> a player (None: PlayHost)
 POINTER = None  # E7, tests: a stand-in for the platform's pointer read (None: platform.get().cursor())
 RUNNING: Optional[Engine] = None
@@ -96,22 +97,23 @@ def own_window(front: dict) -> bool:
 
 
 async def _driver(turn, host, mode: Mode):
+    """The window in front, read-only until the gate lets an action through, in every mode. G1: the engine never
+    opens a page or an app while choosing its driver (that was Autopilot's _your_screen_driver, which opened the
+    words' site and then the engine opened it again); the engine opens sites and apps through its opener (act(), the
+    gate, F2's tab reuse) and then looks again (rebind)."""
     if DRIVER_FACTORY is not None:
         return await DRIVER_FACTORY(turn, mode)
-    if mode == Mode.DRY_RUN:
-        return await _front_driver(turn)
-    from .. import platform
-    from ..autopilot import turn as ap_turn
+    return await _front_driver(turn)
 
-    try:
-        front = platform.get().windows().front or {}
-    except Exception:
-        front = {}
-    if front and own_window(front) and not getattr(turn, "intent_site", ""):
-        turn.screen_line = OWN_WINDOW_LINE
-        return None
 
-    return await ap_turn._your_screen_driver(turn, host)
+async def _rebind(turn, host, mode: Mode):
+    """G1: the window in front after an open, ready to act on: the web lane's gate attached (act() and the gate)."""
+    d = await _driver(turn, host, mode)
+    if d is not None:
+        from ..autopilot.turn import attach_gate
+
+        attach_gate(d, turn, host)
+    return d
 
 
 class EngineHost:
@@ -232,6 +234,36 @@ class PlayHost:
         return await play.open_results(self.turn, self.host, site, q)
 
 
+class OpenHost:
+    """G1/G2: the engine opens a site or an app without a window to drive: act() and the gate (profile autopilot).
+    A page goes through act()'s open_url (F2's tab reuse); an app through the terminal's own app launch
+    (desktop.driver.launch_app). A site the words named is seeded into the task's scope first, as the play lane does.
+    Returns "ok", or why not."""
+
+    def __init__(self, turn, host) -> None:
+        self.turn, self.host = turn, host
+
+    async def open_url(self, url: str, named: bool = False) -> str:
+        from urllib.parse import urlsplit
+
+        from .. import act as act_mod
+        from ..autopilot.loop import seed_gate_scope
+        from ..autopilot.types import PROFILE_NAME
+
+        host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+        if named and host:
+            seed_gate_scope(getattr(self.turn, "task", None), {host})
+        res = await act_mod.act(self.turn, self.host, act_mod.Action("open_url", {"url": url}), profile=PROFILE_NAME)
+        return "ok" if res.ok else str(res.status)
+
+    async def open_app(self, name: str, named: bool = False) -> str:
+        from ..autopilot.desktop.driver import launch_app
+        from ..autopilot.types import PROFILE_NAME
+
+        reason = await launch_app(self.turn, self.host, name, profile=PROFILE_NAME, user_asked=named)
+        return "ok" if not reason else reason
+
+
 def plan_summary(lines: Sequence[str]) -> str:
     """The plan card's spoken line, written by code: how many steps, and that nothing was clicked."""
     steps = [x for x in lines if not str(x).startswith("  ")]
@@ -279,10 +311,13 @@ async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[Eng
         pass
     driver = await _driver(turn, host, mode)
     if driver is None:
-        await ui.say(getattr(turn, "screen_line", "") or CANT_HERE_LINE)
-        turn.tinfo["outcome"] = "error"
-        live.report(live_task, "cant_here", getattr(turn, "screen_line", "") or CANT_HERE_LINE)
-        return None
+        # G1: nothing usable in front (no window, Oculiz's own, one that can't be read). The request still runs:
+        # answers, asks, opening a site or an app, play and screen-free instant commands; a screen command gets
+        # one line asking to bring the window forward. Never refused up front.
+        from .nowindow import NoWindow
+
+        line = getattr(turn, "screen_line", "") or ""
+        driver = NoWindow(turn, why="own" if line == OWN_WINDOW_LINE else "none", line=line)
     from ..autopilot.turn import attach_gate
 
     attach_gate(driver, turn, host)
@@ -305,7 +340,9 @@ async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[Eng
                  actor=GateActor(turn, host, driver) if modes.acts(mode) else None, quick=quick, kill=kill,
                  task_id=f"eng-{getattr(turn, 'turn_id', '') or int(time.time())}", last_task=LAST_TASK,
                  live=config.live_on(), instant=instant_mod.match(words), pointer=POINTER,
-                 player=PLAYER_FACTORY(turn, host) if PLAYER_FACTORY is not None else PlayHost(turn, host))
+                 player=PLAYER_FACTORY(turn, host) if PLAYER_FACTORY is not None else PlayHost(turn, host),
+                 opener=OPENER_FACTORY(turn, host) if OPENER_FACTORY is not None else OpenHost(turn, host),
+                 rebind=lambda: _rebind(turn, host, mode))
     RUNNING = eng
     try:
         res = await eng.run()
@@ -313,7 +350,7 @@ async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[Eng
         RUNNING = None
         ui.unring()
         try:
-            await driver.close()
+            await eng.driver.close()  # the driver it ended with (G1: a rebind may have changed it)
         except Exception:
             log.exception("engine driver close failed")
     if res.outcome in (DONE, PLANNED) and not eng.routine_action and res.tasks.commands():

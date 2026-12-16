@@ -392,40 +392,8 @@ class DesktopDriver:
         return True, None, ""
 
     async def _open_app(self, app: str, done) -> ActResult:
-        from ... import act as act_mod
-        from ... import terminal
-        from ...terminal import run as run_mod
-        from ...terminal import tiers
-
-        name = str(app or "").strip()
-        if not name or len(name) > 80:
-            return done(False, reason=errors.BAD_ARGUMENT)
-        os_name = "win" if str(platform.get().name).lower().startswith("win") else "mac"
-        home = terminal.home()
-        try:
-            cmd = tiers.launch(name, tiers.Ctx(dialect="powershell" if os_name == "win" else "bash", home=home,
-                                               win=os_name == "win"))
-        except tiers.Never:
-            return done(False, reason=errors.TIER_NEVER)
-        if cmd.verb != "launch_app":
-            return done(False, reason=errors.BAD_ARGUMENT)  # a path: only an installed app, by its name
-        rc = run_mod.RunCtx(str(getattr(getattr(self.turn, "task", None), "id", "") or "autopilot"), home, os_name,
-                            cwd=home)
-        o = await asyncio.to_thread(run_mod.expand, cmd, rc)
-        if o.error or not o.steps:
-            return done(False, reason=errors.NOT_SUPPORTED)  # not installed, as far as Oculiz can see
-        for step in o.steps:
-            res = await act_mod.act(self.turn, self.host,
-                                    act_mod.Action("open_app", {"_step": step, "_rc": rc}, label=name,
-                                                   user_asked=self.user_asked),
-                                    profile=self.profile)
-            if res.status == "declined":
-                return done(False, reason=errors.DECLINED)
-            if res.status == "cancelled":
-                return done(False, reason=errors.STOPPED)
-            if not res.ok:
-                return done(False, reason=errors.NOT_SUPPORTED)
-        return done(True, changed=None)
+        reason = await launch_app(self.turn, self.host, app, profile=self.profile, user_asked=self.user_asked)
+        return done(True, changed=None) if not reason else done(False, reason=reason)
 
     async def _wait_for(self, text: str, done) -> ActResult:
         deadline = self._clock() + self.limits.step_seconds
@@ -440,3 +408,41 @@ class DesktopDriver:
             if self._clock() >= deadline:
                 return done(False, reason=errors.STEP_TIMEOUT)
             await self._sleep(WAIT_POLL_S)
+
+
+async def launch_app(turn, host, app: str, *, profile: str, user_asked: bool = False) -> str:
+    """Open an installed app by its name: the terminal's own app launch (terminal/tiers.launch -> run.expand), each step
+    through act() and the gate (F233). "" when it opened, else an errors code. The desktop driver's open_app and the
+    engine's opener (G1, no window needed) both use it."""
+    from ... import act as act_mod
+    from ... import terminal
+    from ...terminal import run as run_mod
+    from ...terminal import tiers
+
+    name = str(app or "").strip()
+    if not name or len(name) > 80:
+        return errors.BAD_ARGUMENT
+    os_name = "win" if str(platform.get().name).lower().startswith("win") else "mac"
+    home = terminal.home()
+    try:
+        cmd = tiers.launch(name, tiers.Ctx(dialect="powershell" if os_name == "win" else "bash", home=home,
+                                           win=os_name == "win"))
+    except tiers.Never:
+        return errors.TIER_NEVER
+    if cmd.verb != "launch_app":
+        return errors.BAD_ARGUMENT  # a path: only an installed app, by its name
+    rc = run_mod.RunCtx(str(getattr(getattr(turn, "task", None), "id", "") or "autopilot"), home, os_name, cwd=home)
+    o = await asyncio.to_thread(run_mod.expand, cmd, rc)
+    if o.error or not o.steps:
+        return errors.NOT_SUPPORTED  # not installed, as far as Oculiz can see
+    for step in o.steps:
+        res = await act_mod.act(turn, host, act_mod.Action("open_app", {"_step": step, "_rc": rc}, label=name,
+                                                            user_asked=user_asked), profile=profile)
+        if res.status == "declined":
+            return errors.DECLINED
+        if res.status == "cancelled":
+            return errors.STOPPED
+        if not res.ok:
+            return errors.NOT_SUPPORTED
+    return ""
+

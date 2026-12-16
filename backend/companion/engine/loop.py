@@ -112,6 +112,7 @@ def describe(cmd: Command, ctl: Optional[Control]) -> str:
     return k.value
 
 
+REBIND_WAIT_S = 1.0  # G1: after an open, the browser's or app's window takes a moment to come to the front
 CLICK_AT_HALF = 12  # E2: a click_at is ringed as a small square around its point (logical points)
 
 
@@ -139,7 +140,8 @@ class Engine:
                  quick: Optional[quick_mod.QuickDecider] = None, limits: EngineLimits = EngineLimits(),
                  task_id: str = "", trace: Optional[EngineTrace] = None, frames: Optional[FrameGate] = None,
                  kill: Optional[KillSwitch] = None, last_task: Optional[dict] = None, live: bool = False,
-                 instant=None, pointer=None, player=None, clock=time.monotonic) -> None:
+                 instant=None, pointer=None, player=None, opener=None, rebind=None,
+                 clock=time.monotonic) -> None:
         self.goal = goal
         self.driver, self.planner, self.host = driver, planner, host
         self.mode = modes.effective(mode)  # a fresh profile, or an acting mode without its Settings row: dry-run
@@ -179,6 +181,12 @@ class Engine:
         # E9: the play lookup (play.find / open_found / open_results through the companion's turn: entry.PlayHost)
         self.player = player
         self._play_task = None
+        # G1: no usable window in front (nowindow.NoWindow): screen commands get one line, everything else runs.
+        # G2: a site or app the user's own words name opens through the opener (act() and the gate) in every mode.
+        self.opener = opener
+        self.no_window = bool(getattr(driver, "no_window", False))
+        self.no_window_line = str(getattr(driver, "line", "") or "")
+        self._rebind = rebind  # G1: after an open in an acting mode, the window in front is looked up again
 
     # -- control ---------------------------------------------------------------------------------------------------
 
@@ -332,6 +340,9 @@ class Engine:
             return self._result(FAILED, "That didn't work on this screen.")
         self.instant_ran = True
         instant_mod.MEMORY.note(inst, time.monotonic())
+        if inst.kind in ("open", "open_site") and self.tasks.commands() \
+                and all(e.state == tasks_mod.DONE for e in self.tasks.commands()):
+            return self._result(DONE, f"Opened {inst.text}.")  # G2: opened, in any mode
         if self.mode == Mode.DRY_RUN:
             return await self._show_plan()
         return self._result(DONE, "")
@@ -366,10 +377,7 @@ class Engine:
             self.tasks.add_command(f"Play it on {name}", "play", tasks_mod.DONE, origin)
             return self._result(DONE, PLAYING_ON) if found["done"] == "played" else \
                 self._result(DECLINED, "OK, I didn't play it.")
-        if found.get("url"):
-            if self.mode == Mode.DRY_RUN:
-                self.tasks.add_command(f'I\'d open "{q[:60]}" on {name}', "open_url", tasks_mod.PLANNED, origin)
-                return await self._show_plan()
+        if found.get("url"):  # G2: the user's words named it: it opens in every mode, dry run included
             t1 = time.monotonic()
             r = await self.player.open(site, found["url"])
             self.acted += 1
@@ -379,18 +387,19 @@ class Engine:
                 self.tasks.add_command(f"Open it on {name}", "open_url", tasks_mod.DONE, origin)
                 return self._result(DONE, str(r.get("line") or "Playing it."))
             return self._result(DECLINED, "OK, I didn't open it.")
-        if self.mode == Mode.DRY_RUN:
-            self.tasks.add_command(f"Open the {name} results page and pick the first match", "open_url",
-                                   tasks_mod.PLANNED, origin)
-            return await self._show_plan()
         t1 = time.monotonic()
-        status = await self.player.open_results(site, q)
+        status = await self.player.open_results(site, q)  # G2: an open the words named, in every mode
         self.acted += 1
         self.trace.event("play", phase="open", origin=origin, results=True, ok=status == "ok",
                          open_ms=int((time.monotonic() - t1) * 1000))
         if status != "ok":
             return self._result(DECLINED, "OK, I didn't open it.")
         self.tasks.add_command(f"Open the {name} results page", "open_url", tasks_mod.DONE, origin)
+        if self.mode == Mode.DRY_RUN:  # dry run never clicks: the plan shows the pick, and it ends there
+            self.tasks.add_command("Pick the first match", "click", tasks_mod.PLANNED, origin)
+            return await self._show_plan()
+        if self.no_window:
+            return self._result(DONE, f"Here are the results on {name}: pick the one you want.")
         self._answers.append(f"THE {name.upper()} RESULTS PAGE IS OPEN: click the first result that matches the goal.")
         return None
 
@@ -445,6 +454,9 @@ class Engine:
             parts.append("ROUTINES the user saved: " + ", ".join(f'"{n}"' for n in names))
         if self.last_task and self.last_task.get("goal"):
             parts.append(f'LAST TASK (finished): "{str(self.last_task["goal"])[:200]}"')
+        if self.no_window:
+            parts.append("NO WINDOW IS IN FRONT: there is no screen to click, type or scroll in. Answer, ask, open a "
+                         "site (open url) or an app, or play; for anything on the screen, say what to bring forward.")
         return "\n".join(parts)
 
     async def _look(self) -> Observation:
@@ -597,6 +609,13 @@ class Engine:
         or act(). `origin` marks an instant command in the trace ("instant:<kind>"); its risk check never calls a
         model (use_model False: the offline check)."""
         k = cmd.kind
+        if k in (CommandKind.OPEN_URL, CommandKind.OPEN_APP) and self.opener is not None:
+            await self._open(cmd, t0, origin, use_model)
+            return
+        if self.no_window:  # G1: a screen command with nothing to work in: one line, never a refusal up front
+            self.trace.event("line", **command_fields(cmd), outcome="no_window", **({"origin": origin} if origin else {}))
+            self.tasks.add_command(describe(cmd, None), k.value, tasks_mod.SKIPPED, "no_window")
+            raise _Finish(self._result(REFUSED, self.no_window_line or "Click into the app you want, then ask again."))
         ctl = await self._target(cmd)
         verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.goal, use_model=use_model)
         what = describe(cmd, ctl)
@@ -608,6 +627,89 @@ class Engine:
             self.tasks.add_command(what, k.value, state, verdict.rule, target_of(cmd, ctl, what))
             return
         await self._act(cmd, ctl, verdict, what, t0)
+
+    def named(self, cmd: Command) -> bool:
+        """G2: the user's own words name this site or app (so opening it runs in every mode, dry run included)."""
+        from urllib.parse import urlsplit
+
+        goal = " " + " ".join(self.goal.lower().split()) + " "
+        if cmd.kind == CommandKind.OPEN_APP:
+            a = " ".join((cmd.app or "").lower().split())
+            return bool(a) and (f" {a} " in goal or f" {a}." in goal or f" {a}," in goal)
+        host = (urlsplit(cmd.url).hostname or "").lower().removeprefix("www.")
+        if not host:
+            return False
+        if host in goal:
+            return True
+        from .. import sites
+
+        hit = sites.open_command(self.goal)
+        if hit and (urlsplit(hit[1]).hostname or "").lower().removeprefix("www.") == host:
+            return True
+        label = next((x for x in reversed(host.split(".")[:-1]) if len(x) >= 3 and x not in ("www", "com", "co")), "")
+        return bool(label) and f" {label} " in goal.replace(".", " ")
+
+    async def _open(self, cmd: Command, t0: float, origin: str, use_model: bool) -> None:
+        """G1/G2: open a site or an app through the opener: act() and the gate (F2's tab reuse for a page; the
+        terminal's app launch for an app). A site or app the words name opens in every mode, dry run included; one
+        they don't name opens only in an acting mode (dry run: the plan)."""
+        named = self.named(cmd)
+        what = describe(cmd, None)
+        verdict = await self.safety.assess(cmd, None, self._obs, self.mode, self.goal, use_model=use_model)
+        self.trace.event("line", **command_fields(cmd), verdict=verdict.action, rule=verdict.rule, named=named,
+                         via="opener", **({"origin": origin} if origin else {}))
+        if self.mode == Mode.DRY_RUN and not named:
+            state = {ALLOW: tasks_mod.PLANNED, CONFIRM: tasks_mod.ASKED, DENY: tasks_mod.REFUSED}[verdict.action]
+            self.tasks.add_command(what, cmd.kind.value, state, verdict.rule)
+            return
+        if verdict.action == DENY:
+            self.tasks.add_command(what, cmd.kind.value, tasks_mod.REFUSED, verdict.rule)
+            await self.host.say(verdict.card)
+            raise _Finish(self._result(REFUSED, verdict.card))
+        if verdict.action == CONFIRM and not named:
+            if not await self.host.confirm(verdict.card or f"{what}?"):
+                self.tasks.add_command(what, cmd.kind.value, tasks_mod.SKIPPED, verdict.rule)
+                raise _Finish(self._result(DECLINED, "OK, I didn't open it."))
+        if self.stopped():
+            raise _Finish(self._result(STOPPED, "Stopped."))
+        t1 = time.monotonic()
+        if cmd.kind == CommandKind.OPEN_URL:
+            status = await self.opener.open_url(cmd.url, named=named)
+        else:
+            status = await self.opener.open_app(cmd.app, named=named)
+        self.acted += 1
+        ok = status == "ok"
+        self.trace.event("open", kind=cmd.kind.value, named=named, mode=self.mode.value, ok=ok, reason="" if ok else
+                         status, open_ms=int((time.monotonic() - t1) * 1000), **({"origin": origin} if origin else {}))
+        self.tasks.add_command(what, cmd.kind.value, tasks_mod.DONE if ok else tasks_mod.FAILED, verdict.rule)
+        if not ok:
+            if cmd.kind == CommandKind.OPEN_APP and origin.startswith("instant"):
+                raise _Replan()  # an app this computer can't open by that name: the planner decides
+            raise _Finish(self._result(FAILED, "I couldn't open that."))
+        self._stale = True
+        if modes.acts(self.mode) and self._rebind is not None:
+            await self._look_again_after_open()
+
+    async def _look_again_after_open(self) -> None:
+        """G1: what was opened is now (or soon) in front: drive that window from here (the page the task opened, in
+        its own tab; never another of the user's tabs)."""
+        await asyncio.sleep(REBIND_WAIT_S)
+        try:
+            new = await self._rebind()
+        except Exception:
+            return
+        if new is None:
+            return
+        old, self.driver = self.driver, new
+        if hasattr(self.actor, "driver"):
+            self.actor.driver = new  # GateActor: act() and the gate, then THIS window
+        self.no_window = bool(getattr(new, "no_window", False))
+        self.no_window_line = str(getattr(new, "line", "") or "")
+        self.trace.event("rebind", no_window=self.no_window)
+        try:
+            await old.close()
+        except Exception:
+            pass
 
     async def _routine(self, line: str) -> None:
         """E3: `routine save "name"` / `routine run "name"` (the model decided; these never touch the screen)."""
@@ -707,7 +809,8 @@ class Engine:
     async def _done(self, cmd: Command) -> None:
         words = cmd.text.strip()[:300] or "Done."
         if self.mode == Mode.DRY_RUN:
-            if not any(e.kind not in ("say", "ask", "done") for e in self.tasks.commands()):
+            if not any(e.kind not in ("say", "ask", "done") and e.state != tasks_mod.DONE
+                       for e in self.tasks.commands()):  # nothing left to plan (an answer, or a named open, done)
                 raise _Finish(self._result(DONE, words))  # nothing to act on: the planner just answered
             self.tasks.add_command("Finish", "done", tasks_mod.PLANNED)
             raise _Finish(await self._show_plan())

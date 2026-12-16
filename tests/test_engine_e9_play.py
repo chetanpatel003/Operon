@@ -122,22 +122,24 @@ async def test_a_miss_opens_the_results_page_and_the_planner_carries_on_there():
 
 # -- dry run acts on nothing ----------------------------------------------------------------------------------------
 
-async def test_a_dry_run_hit_shows_id_open_and_acts_on_nothing():
+async def test_a_dry_run_hit_opens_what_the_words_named_and_touches_nothing_on_screen():
+    """G2 (Chetan): opening what the user's own words named runs in every mode, dry run included; dry run still never
+    clicks, types, presses keys or scrolls."""
     p = Player({"url": YT})
-    host = RecHost()
-    eng = engine("play lumora dreams on youtube", p, host=host)
+    eng = engine("play lumora dreams on youtube", p)
     res = await eng.run()
-    assert res.outcome == PLANNED and p.opened == [] and p.results == [] and eng.actor.calls == []
-    assert host.plans[0] == ['  I\'d open "lumora dreams" on YouTube']
+    assert res.outcome == DONE and p.opened == [YT] and eng.actor.calls == []
     assert p.finds[0][2] is True  # the lookup knows it's a dry run (never plays on a connected device)
 
 
-async def test_a_dry_run_miss_shows_the_results_step_and_acts_on_nothing():
+async def test_a_dry_run_miss_opens_the_results_page_and_only_plans_the_pick():
     p = Player({"url": "", "reason": "none"})
     host = RecHost()
-    res = await engine("play lumora dreams on youtube", p, host=host).run()
-    assert res.outcome == PLANNED and p.opened == [] and p.results == []
-    assert host.plans[0] == ["  Open the YouTube results page and pick the first match"]
+    eng = engine("play lumora dreams on youtube", p, host=host)
+    res = await eng.run()
+    assert res.outcome == PLANNED and p.opened == [] and p.results == [("youtube", "lumora dreams")]
+    assert host.plans[0] == ["  Open the YouTube results page", "  Pick the first match"]
+    assert eng.actor.calls == []  # the pick is never clicked in a dry run
 
 
 # -- the planner's own play line -------------------------------------------------------------------------------------
@@ -198,5 +200,5 @@ async def test_the_engine_reuses_the_play_lanes_lookup(monkeypatch):
         __import__("backend.companion.act", fromlist=["CONFIRMS"]).CONFIRMS.answer, ev["id"], "dismiss"))
     host = Host()
     res = await entry.run(t, host, "play lumora dreams on youtube")
-    assert lookup.asked == ("youtube", "lumora dreams") and res.outcome == PLANNED and host.opened == []
+    assert lookup.asked == ("youtube", "lumora dreams") and res.outcome == DONE and host.opened == [YT]  # G2
     assert NoPlanner.calls == 0

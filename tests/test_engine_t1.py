@@ -67,7 +67,7 @@ def test_consent_keys_are_not_generic_settings():
         assert key not in settings._DEFAULTS  # the generic save drops them: only their own route sets them
 
 
-async def test_fresh_profile_engine_never_calls_the_actor():
+async def test_fresh_profile_engine_never_acts_on_the_screen():
     d = mail_driver()
     actor = DirectActor(d)
     host = RecHost()

@@ -165,3 +165,11 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   shape ("play X on youtube|spotify", "X youtube pe chalao"), and the planner can write play "X" on youtube. The
   lookup starts in parallel with the first look and uses the kept-alive connection. A dry run shows "I'd open …" and
   acts on nothing. The trace records the start, lookup and open phases with their times.
+- #94 (E9) is merged (main 9d9ffa4).
+- G1/G2/G3: branch engine/g1-no-window, from Chetan's first real run ("open youtube" was refused while Oculiz's own
+  window was in front).
+  - G1: NoWindow, the engine runs without a usable window.
+  - G2: named opens run in every mode.
+  - G3: tests/test_engine_everyday.py, the engine PR gate.
+  - Gap for a decision: Files-type requests (downloads, find a file, dark mode, volume) have no engine command. The
+    planner can only answer them, and the old companion's Files lane is parked.
