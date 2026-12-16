@@ -140,7 +140,7 @@ class Engine:
                  quick: Optional[quick_mod.QuickDecider] = None, limits: EngineLimits = EngineLimits(),
                  task_id: str = "", trace: Optional[EngineTrace] = None, frames: Optional[FrameGate] = None,
                  kill: Optional[KillSwitch] = None, last_task: Optional[dict] = None, live: bool = False,
-                 instant=None, pointer=None, player=None, opener=None, rebind=None,
+                 instant=None, pointer=None, player=None, opener=None, rebind=None, files=None,
                  clock=time.monotonic) -> None:
         self.goal = goal
         self.driver, self.planner, self.host = driver, planner, host
@@ -187,6 +187,7 @@ class Engine:
         self.no_window = bool(getattr(driver, "no_window", False))
         self.no_window_line = str(getattr(driver, "line", "") or "")
         self._rebind = rebind  # G1: after an open in an acting mode, the window in front is looked up again
+        self.files = files  # G4: the Files terminal's hand-off (entry.FilesHost)
 
     # -- control ---------------------------------------------------------------------------------------------------
 
@@ -569,6 +570,9 @@ class Engine:
         if line.lower().startswith("routine "):
             await self._routine(line)
             return
+        if line.lower().startswith("files "):
+            await self._files(line)
+            return
         if line.lower().startswith("play "):
             import re as _re
 
@@ -627,6 +631,33 @@ class Engine:
             self.tasks.add_command(what, k.value, state, verdict.rule, target_of(cmd, ctl, what))
             return
         await self._act(cmd, ctl, verdict, what, t0)
+
+    async def _files(self, line: str) -> None:
+        """G4: `files "<task>"`: the Files terminal does it (files, folders, documents, settings, screenshots, opening
+        a file or folder), with its own gate, cards and undo. It never touches the screen, so it runs in every mode,
+        dry run included, as before the engine. The user's own words go to Files as the request."""
+        import re as _re
+
+        m = _re.match(r'files\s+"([^"]{1,300})"\s*$', line.strip(), _re.IGNORECASE)
+        if not m or self.files is None:
+            self._bad += 1
+            self.trace.event("line", ok=False, reason="bad_files" if m is None else "no_files")
+            return
+        t0 = time.monotonic()
+        self.trace.event("files", phase="start", mode=self.mode.value)
+        try:
+            out = await self.files.run(m.group(1).strip())
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            out = {"outcome": "error", "said": []}
+        ok = out.get("outcome") != "error"
+        self.trace.event("files", phase="end", outcome=str(out.get("outcome") or ""), ended=str(out.get("ended") or ""),
+                         ms=int((time.monotonic() - t0) * 1000))
+        self.tasks.add_command("Hand it to Files", "files", tasks_mod.DONE if ok else tasks_mod.FAILED)
+        if ok:
+            raise _Finish(self._result(DONE, ""))  # Files said its own lines and showed its own cards
+        raise _Finish(self._result(FAILED, "Files couldn't do that."))
 
     def named(self, cmd: Command) -> bool:
         """G2: the user's own words name this site or app (so opening it runs in every mode, dry run included)."""

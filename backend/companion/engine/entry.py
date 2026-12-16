@@ -42,6 +42,7 @@ SHOW_S = 0.6  # E2: how long a target is ringed before the action (acting modes)
 PREVIEW_EACH_S = 1.4  # E2: each planned target's turn on the dry-run plan card
 PREVIEW_MAX = 8
 
+FILES_FACTORY = None  # G4, tests: (turn, host) -> a files hand-off (None: FilesHost)
 OPENER_FACTORY = None  # G1, tests: (turn, host) -> an opener (None: OpenHost)
 PLAYER_FACTORY = None  # E9, tests: (turn, host) -> a player (None: PlayHost)
 POINTER = None  # E7, tests: a stand-in for the platform's pointer read (None: platform.get().cursor())
@@ -234,6 +235,36 @@ class PlayHost:
         return await play.open_results(self.turn, self.host, site, q)
 
 
+class FilesHost:
+    """G4: the engine hands a file or settings task to the Files terminal through the old Files lane's own hand-off,
+    session._files_now: _files_prep (the folder, the task's Files memory, the rules fast path, the scope from the
+    user's words), then the FILES profile's loop: the terminal with approved folders and the folder card, tiers,
+    plan cards, F85/F94/F97 cards, undo, packs P1-P10 and their switches, oculiz doc/sheet, settings, screenshots,
+    opening an app, folder or file. The user's own words stay the request; the model's "what" never widens a scope.
+    Files says its own lines and shows its own cards. Nothing here is copied from it."""
+
+    def __init__(self, turn, host) -> None:
+        self.turn, self.host = turn, host
+
+    async def run(self, what: str) -> dict:
+        from .. import session
+
+        t = self.turn
+        before = len(getattr(t, "said_lines", []) or [])
+        t.files_now = what
+        try:
+            await session._files_now(t)
+        finally:
+            t.files_now = None
+            try:
+                t.tr.set_path("engine")
+            except Exception:
+                pass
+        said = list((getattr(t, "said_lines", []) or [])[before:])
+        term = (t.tr.rec.get("terminal") or {}) if hasattr(t, "tr") else {}
+        return {"outcome": str(t.tinfo.get("outcome") or ""), "said": said, "ended": str(term.get("ended") or "")}
+
+
 class OpenHost:
     """G1/G2: the engine opens a site or an app without a window to drive: act() and the gate (profile autopilot).
     A page goes through act()'s open_url (F2's tab reuse); an app through the terminal's own app launch
@@ -342,7 +373,8 @@ async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[Eng
                  live=config.live_on(), instant=instant_mod.match(words), pointer=POINTER,
                  player=PLAYER_FACTORY(turn, host) if PLAYER_FACTORY is not None else PlayHost(turn, host),
                  opener=OPENER_FACTORY(turn, host) if OPENER_FACTORY is not None else OpenHost(turn, host),
-                 rebind=lambda: _rebind(turn, host, mode))
+                 rebind=lambda: _rebind(turn, host, mode),
+                 files=FILES_FACTORY(turn, host) if FILES_FACTORY is not None else FilesHost(turn, host))
     RUNNING = eng
     try:
         res = await eng.run()
