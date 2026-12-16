@@ -173,3 +173,6 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
   - G3: tests/test_engine_everyday.py, the engine PR gate.
   - Gap for a decision: Files-type requests (downloads, find a file, dark mode, volume) have no engine command. The
     planner can only answer them, and the old companion's Files lane is parked.
+- G4, Files from the engine: branch engine/g4-files (base engine/g1-no-window, since #95 is open). The planner's
+  files "<task>" goes through session._files_now (the old Files lane's own hand-off) in every mode. The everyday
+  suite now has 32 requests.

@@ -8,8 +8,9 @@ entry.run path on the fake platform with a scripted fake model. The rules, for e
 - a screen action with nothing usable in front gets one line asking to bring the window forward (G1);
 - in a dry run, nothing on the screen is clicked, typed, pressed or scrolled;
 - no request ends in an unexplained error (a failure always says why).
-Files-type requests (downloads, find a file, dark mode, volume) have no engine command yet: the planner answers in
-words and nothing is done. Each request's expected outcome is in EXPECT below, by category and front state."""
+File and settings requests (downloads, find a file, dark mode, volume, a Word file, tidy the desktop) go to the Files
+terminal (G4: the planner's files line, the old Files lane's own hand-off), in every mode and front state. Each
+request's expected outcome is checked below, by category and front state."""
 
 from __future__ import annotations
 
@@ -38,13 +39,13 @@ REQUESTS = {
     "play lumora dreams on youtube": "play", "play lumora dreams on spotify": "play", "gaana chalao": "play",
     "what is the capital of France": "answer", "how do I make a folder": "answer", "what's on my screen": "answer",
     "open my downloads": "files", "find the PDF from last week": "files", "turn on dark mode": "files",
-    "volume to 50": "files",
+    "volume to 50": "files", "write an essay about trees in a Word file": "files", "tidy my desktop": "files",
     "write an email to Sam saying hi": "web", "search for lumora headphones": "web",
     "scroll down": "screen", "next tab": "screen", "go back": "screen", "reply to this": "screen",
     "close this tab": "screen", "new tab": "screen", "type hello": "screen", "save this file": "screen",
     "neeche scroll karo": "screen", "refresh karo": "screen", "click the first video": "screen", "page down": "screen",
 }
-assert len(REQUESTS) == 30
+assert len(REQUESTS) == 32
 
 # -- the scripted fake model: what a sensible planner writes for each kind of request -------------------------------------
 WEB_OPEN = {"write an email to Sam saying hi": "https://mail.google.com",
@@ -68,7 +69,7 @@ class Model:
                     f'done "I see {len(req.observation.controls)} controls."\n' if "screen" in self.words else
                     'done "Right-click in Finder and choose New Folder."\n')
         elif cat == "files":
-            text = 'done "That needs the Files helper; the engine can\'t do it yet."\n'
+            text = f'files "{self.words}"\n'
         elif cat == "web":
             text = f'open url "{WEB_OPEN[self.words]}"\n'
         elif cat == "play":
@@ -156,6 +157,17 @@ def world(monkeypatch):
     monkeypatch.setattr(desktop.driver, "launch_app", launch)
     monkeypatch.setattr(tab_reuse, "note_opened", lambda *a, **k: None)
     monkeypatch.setattr(entry, "QUICK_FACTORY", lambda: None)
+    handed: list[str] = []
+
+    class Files:  # G4: the hand-off (FilesHost -> session._files_now) is tested on its own; here: handed and ran
+        def __init__(self, turn, host):
+            pass
+
+        async def run(self, what):
+            handed.append(what)
+            return {"outcome": "answered", "said": ["Done in Files."], "ended": "done"}
+
+    monkeypatch.setattr(entry, "FILES_FACTORY", Files)
     monkeypatch.setattr(entry, "LAST_TASK", None)
     from backend.companion.engine import loop as engine_loop
 
@@ -167,7 +179,7 @@ def world(monkeypatch):
         holder["prev"] = platform.install(w)
         return w
 
-    yield install, said, launched
+    yield install, said, launched, handed
     if "prev" in holder:
         platform.install(holder["prev"])
 
@@ -177,7 +189,7 @@ def world(monkeypatch):
 @pytest.mark.parametrize("state", STATES)
 @pytest.mark.parametrize("words", list(REQUESTS))
 async def test_everyday_request(world, monkeypatch, words, state, mode):
-    install, said, launched = world
+    install, said, launched, handed = world
     w = install(state)
     if mode == Mode.BACKGROUND:
         modes.set_consent(Mode.BACKGROUND, True)
@@ -208,8 +220,10 @@ async def test_everyday_request(world, monkeypatch, words, state, mode):
         assert Model.calls == 0, why
     elif cat == "play":
         assert res.outcome == DONE and host.opened == [YT_HIT if "spotify" not in words else SP_HIT], why
-    elif cat in ("answer", "files"):
+    elif cat == "answer":
         assert res.outcome == DONE and res.line and host.opened == [] and launched == [] and screen_acts == 0, why
+    elif cat == "files":  # G4: handed to Files and ran, in every mode and front state; never the screen
+        assert res.outcome == DONE and handed == [words] and screen_acts == 0, why
     elif cat == "web":
         if mode == Mode.DRY_RUN:
             assert res.outcome == PLANNED and host.opened == [], why  # a site the words didn't name: planned only

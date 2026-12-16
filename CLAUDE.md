@@ -810,6 +810,10 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
     window in front is looked up again (`rebind`).
   - **G2, Chetan's decision:** opening a site or an app the user's own words name runs in every mode, dry run
     included, and so does E9's play. A dry run still never clicks, types, presses keys or scrolls.
+- **Files from the engine (G4).** The planner's `files "<task>"` hands a file or settings task to the Files terminal
+  through the old Files lane's own hand-off (`session._files_now`, via `entry.FilesHost`): approved folders, cards,
+  tiers, undo, packs, documents and settings. Files never touches the screen and has its own gate and cards, so it
+  runs in every mode, dry run included, as before the engine. The user's own words stay the request.
 - **The required gate for any engine PR: `tests/test_engine_everyday.py`.** 30 everyday requests x 5 front states x
   2 modes, through the real `entry.run`. The rules: never CANT_HERE for a request that doesn't need the screen; opens
   and play always work; a dry run never touches the screen; no unexplained error. Also run the engine tests, E7, E9,

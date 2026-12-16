@@ -36,6 +36,9 @@ key "Enter"              a key or shortcut: Enter, Tab, Escape, arrows, a letter
 scroll up | scroll down
 open url "https://…"
 play "what" on youtube   play a song or video (or: on spotify); it's looked up and opened for you, no clicks
+files "the task"         files, folders, documents, system settings (dark mode, volume), screenshots, opening a file
+                         or folder: Oculiz's Files helper does it (made-up: files "tidy the Quarkle folder",
+                         files "chart sales vs month in budget.xlsx", files "turn the volume down")
 wait_for "text"
 back
 say "short words"
