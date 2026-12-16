@@ -240,6 +240,22 @@ class MacPlatform:
         """The clipboard's text, for undo (phase 4); None when unreadable."""
         return self.src.get_clipboard()
 
+    def show_window(self, window: dict) -> bool:
+        """F2 (tab_reuse): bring an app's window to the front by activating its app (tab_reuse only asks for an app's
+        frontmost window). A recorded source: False."""
+        if not isinstance(self.src, MacSource):
+            return False
+        pid = int((window or {}).get("pid") or 0)
+        if pid <= 0:
+            return False
+        try:
+            from AppKit import NSRunningApplication
+
+            app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+            return bool(app is not None and app.activateWithOptions_(2))  # NSApplicationActivateIgnoringOtherApps
+        except Exception:
+            return False
+
     def browser_page(self, window: dict, enable: bool = False) -> dict | None:
         """PR B: the page in a browser window (ax.browser_page): url, web_rect, focus_in_page, secure_focus, back,
         address. Read only. A recorded source: None."""

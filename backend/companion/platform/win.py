@@ -260,6 +260,23 @@ class WinPlatform:
         """The clipboard's text, for undo (phase 4); None when unreadable."""
         return self.src.get_clipboard()
 
+    def show_window(self, window: dict) -> bool:
+        """F2 (tab_reuse): bring a window to the front (restored if minimised). A recorded source: False."""
+        if not isinstance(self.src, WinSource):
+            return False
+        hwnd = int((window or {}).get("hwnd") or 0)
+        if hwnd <= 0:
+            return False
+        try:
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            return bool(user32.SetForegroundWindow(hwnd))
+        except Exception:
+            return False
+
     def browser_page(self, window: dict, enable: bool = False) -> dict | None:
         """PR B: not read on Windows yet (the UIA document's Value pattern is a follow-up for Shahbaz to check):
         None, so "yours" mode falls back to Oculiz's own window and says so."""

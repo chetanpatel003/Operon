@@ -623,10 +623,20 @@ async def run(turn, host, action: Action, tier: str) -> Result:
         if ok and old is not None:
             _keep_undo(turn, "copy", {"text": old}, "the copy", action)
     elif action.kind == "open_url":
-        await asyncio.to_thread(host.open_url, action.args["url"])
-        turn.emit({"type": "notice", "message": "Opened in your browser"})
-        res = Result("ok")
-        turn.tr.step("open_url", action.args, "opened", tier=tier)
+        from . import tab_reuse
+
+        url = action.args["url"]
+        # F2: a tab already showing this page comes to the front instead of a second identical tab (the whole task)
+        if await asyncio.to_thread(tab_reuse.reuse, url):
+            turn.emit({"type": "notice", "message": "Switched to the tab that already shows it"})
+            res = Result("ok", {"reused": True})
+            turn.tr.step("open_url", action.args, "reused_tab", tier=tier)
+        else:
+            await asyncio.to_thread(host.open_url, url)
+            tab_reuse.note_opened(url)
+            turn.emit({"type": "notice", "message": "Opened in your browser"})
+            res = Result("ok")
+            turn.tr.step("open_url", action.args, "opened", tier=tier)
     elif action.kind == "handoff":
         try:
             job = await host.start_job(action.args["task"], action.args.get("title") or "")

@@ -261,6 +261,7 @@ class Platform(Protocol):
     def front_selection(self) -> list[str]: ...                # its selected items, when it is in front (phase 8)
     def front_app(self) -> dict | None: ...                    # app, window title, focused role (Part B; front.py)
     def browser_page(self, window: dict, enable: bool = False) -> dict | None: ...  # PR B: a browser window's page
+    def show_window(self, window: dict) -> bool: ...           # F2: bring a window to the front (tab_reuse)
     def perform(self, element: dict, action: str, value: str | None = None) -> bool: ...
     def input(self, kind: str, **args) -> bool: ...
     def watch(self, kinds, callback: Callable[[dict], None]) -> Callable[[], None]: ...
@@ -284,6 +285,9 @@ class NoPlatform:
 
     def browser_page(self, window: dict, enable: bool = False) -> dict | None:
         return None  # PR B: no screen access, no browser page
+
+    def show_window(self, window: dict) -> bool:
+        return False  # F2: no screen access
 
     def displays(self) -> list[Monitor]:
         return [Monitor(0, 0, 0, 1920, 1080, 1.0, True)]
