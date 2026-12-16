@@ -9,8 +9,10 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
 - T2 safety: branch engine/t2-safety, PR #74 (base engine/t1-brain-loop).
 - T3 models: branch engine/t3-models, PR #75 (base engine/t2-safety). The worker is NOT deployed
   (Chetan deploys); the live call to prove the route is not run.
-- T4 UI + doctor + legacy flag: branch engine/t4-ui (base engine/t3-models). Status: PR open.
-- T5 builds (unsigned dmg into ~/Desktop/Operon-build, Windows steps doc, first-run guide): next.
+- T4 UI + doctor + legacy flag: branch engine/t4-ui, PR #76 (base engine/t3-models).
+- T5 builds: branch engine/t5-build (base engine/t4-ui). Docs: docs/windows-build-steps.md and
+  docs/engine-first-run.md. Info.plist usage text added. The dmg is built from this branch's head (the stack's top,
+  since nothing is merged into main yet) into ~/Desktop/Operon-build.
 
 ## Broken
 
@@ -58,3 +60,10 @@ stacked: each branch is cut from the previous one, and only Chetan merges, in or
 - In dry-run, a plan with no screen action is treated as an answer and said aloud.
 - The doctor makes no network call: it checks sign-in, not a live call, so it costs no credits.
 - The standalone eval runners pin the legacy flag on, because they measure the old companion.
+- The dmg is ad-hoc signed (APPLE_SIGNING_IDENTITY="-"), as the brief asks: the build never touches the keychain's
+  signing identity. Because of that, macOS asks for its permissions again after install.
+- The dmg isn't launched, because its backend binds 127.0.0.1:7842 (Chetan's real app). Instead, the bundle is
+  checked: Info.plist, codesign --verify, and the bundled backend's smoke check and doctor on a free port with a temp
+  data dir and the fake brain.
+- Info.plist gets NSScreenCaptureUsageDescription and NSAccessibilityUsageDescription. macOS has no official keys
+  for these, so they're documentation; the onboarding explains in the app. The microphone string was already there.
