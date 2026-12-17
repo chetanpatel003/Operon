@@ -23,6 +23,8 @@ UNKNOWN = ""        # focus couldn't be read
 SHELL_NAME = {"Enter": "enter", "Tab": "tab", "Escape": "escape", "Space": "space", "Backspace": "backspace",
               "ArrowUp": "up", "ArrowDown": "down", "ArrowLeft": "left", "ArrowRight": "right", "PageUp": "pageup",
               "PageDown": "pagedown", "Home": "home", "End": "end", **{c: c for c in CHAR_KEYS},
+              "MediaPlayPause": "mediaplaypause", "MediaNextTrack": "medianext", "MediaPreviousTrack": "mediaprev",
+              "VolumeUp": "volumeup", "VolumeDown": "volumedown", "VolumeMute": "volumemute",
               **{c: c for c in KEY_COMBOS}}
 TEXT_ROLES = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXSecureTextField"})
 

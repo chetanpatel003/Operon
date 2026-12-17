@@ -240,7 +240,8 @@ POINTER_MAX_CLICKS = 3
 KEYS = ("space", "return", "tab")  # the only keys input("key") sends (phase 5's keyboard way)
 # PR B (uix/own-browser): input("browser", what="key") has its own list (src-tauri shell_socket::BROWSER_KEYS)
 BROWSER_KEYS = ("enter", "tab", "space", "escape", "backspace", "up", "down", "left", "right", "pageup", "pagedown",
-                "home", "end") + tuple("abcdefghijklmnopqrstuvwxyz0123456789")  # fix 5: letters and digits
+                "home", "end") + tuple("abcdefghijklmnopqrstuvwxyz0123456789") \
+    + ("mediaplaypause", "medianext", "mediaprev", "volumeup", "volumedown", "volumemute")  # Jarvis: media
 BROWSER_SCROLL_MAX = 10
 # PR G: the key combinations the shell sends (src-tauri shell_socket::KEY_COMBOS): autopilot/types.KEY_COMBOS plus
 # cmd+shift+t (cmd+w's undo). A test checks the three lists agree.

@@ -316,6 +316,12 @@ async def ensure(turn, folder: str | os.PathLike) -> Verdict:
     if v.ok or v.reason != "not_approved":
         return v
     target = normalise(folder)
+    named = getattr(turn, "files_folder", "") if getattr(turn, "files_folder_named", False) else ""
+    if named and normalise(named) == target and allow(target, always=False, task_id=task_id):
+        # Jarvis (17 Dec 2026): the user's own words named this folder ("save it in my Downloads folder"): that is
+        # the answer, for this task only (Allow once). Folders that can't be approved never get here (check above).
+        turn.tr.step("folder", {}, "named")
+        return check(folder, task_id)
     cid, fut = act.CONFIRMS.open(ANSWERS)
     try:
         turn.emit({"type": "confirm", "id": cid, "kind": "folder", "summary": ask_line(target),

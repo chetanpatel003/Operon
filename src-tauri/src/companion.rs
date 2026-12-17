@@ -450,6 +450,13 @@ fn win_key(k: &str) -> Option<(u16, bool)> {
                 "-" => (0xBD, false), // VK_OEM_MINUS
                 "delete" => (0x2E, true),
                 "f4" => (0x73, false),
+                // Jarvis: media and volume keys (VK_MEDIA_PLAY_PAUSE, NEXT, PREV; VK_VOLUME_UP, DOWN, MUTE)
+                "mediaplaypause" => (0xB3, true),
+                "medianext" => (0xB0, true),
+                "mediaprev" => (0xB1, true),
+                "volumeup" => (0xAF, true),
+                "volumedown" => (0xAE, true),
+                "volumemute" => (0xAD, true),
                 _ => return None,
     })
 }

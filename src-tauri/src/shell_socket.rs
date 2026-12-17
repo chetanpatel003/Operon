@@ -97,9 +97,11 @@ pub const TYPE_MAX: usize = 2000;
 /// input field is active (main.rs).
 // Fix 5 (Chetan, 15 Dec 2026): single letters a-z and digits 0-9 too (YouTube's "f", "k"), with the same checks:
 // the request's pid in front, no secure input active (main.rs), and the backend's focus check (never into a text field).
-pub const BROWSER_KEYS: [&str; 49] = [
+pub const BROWSER_KEYS: [&str; 55] = [
     "enter", "tab", "space", "escape", "backspace", "up", "down", "left", "right", "pageup", "pagedown", "home", "end",
     "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    // Jarvis (17 Dec 2026): media and volume keys, for whatever is playing (an app or a browser player)
+    "mediaplaypause", "medianext", "mediaprev", "volumeup", "volumedown", "volumemute",
 ];
 pub const SCROLL_MAX: i64 = 10;
 // PR G (Chetan, 15 Dec 2026): key combinations, exactly the backend's types.KEY_COMBOS (its safe, reversible and asks

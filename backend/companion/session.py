@@ -945,6 +945,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     from .engine import entry as engine_entry
 
     if not skill_start and engine_entry.takes(turn, inp):
+        await _engine_setup(turn, inp, user_text)
         await engine_entry.run(turn, HOST, user_text)
         return
 
@@ -1182,8 +1183,17 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
         rules = base + scope_mod.terminal_rules(text, turn.files_folder, base)
         if not turn.task.scope.set_at:
             turn.task.set_scope(tasks.Scope(rules, set_at=time.time()))
-        elif not turn.task_new:
+        elif turn.task_new:
+            # Jarvis (17 Dec 2026): this task's own first words, with its scope already started (the engine seeded
+            # the sites they name, or scope.begin set the obvious phrasings): what they allow in files is added, as
+            # set_scope would have. Before, it was dropped, so "save it as a PDF in my Downloads folder" still
+            # showed a "Make … in Downloads" card.
+            turn.task.add_user_rules(rules)
+        else:
             _widen(turn, rules, files_named=bool(intent.files_folder(text)) and bool(turn.files_folder))
+    # the folder these words name, resolved (folders.ensure: allowed once for this task, no card)
+    turn.files_folder_named = bool(turn.files_folder) and intent.files_folder(text) not in ("", "front") \
+        and turn.own_words
 
 
 def _widen(turn: "agent_loop.Turn", rules, *, files_named: bool = False) -> None:
@@ -1593,6 +1603,39 @@ async def _files_folder(text: str) -> str:
 
         named = terminal.home() + named[1:]  # Files' home (tests: a temp folder)
     return named or ""
+
+
+async def _engine_setup(turn: "agent_loop.Turn", inp: TurnInput, user_text: str) -> None:
+    """Jarvis (17 Dec 2026): an engine request gets the same setup every request had before the engine: its task (the
+    resolver's decision: a new one, or the one it goes on), what the user's words allow (scope: a site they named opens
+    without a card), their words kept on the task, the task chip, and turn.user_text, the request every helper the
+    engine hands to reads (Files, play, connected apps, the desktop driver). Without it Files got an empty request and
+    asked "What would you like me to do?", and every open was out of scope and asked."""
+    route = router.Route(profile="engine", capture=False, rule="engine", capture_rule="none:engine",
+                         text=user_text or "")
+    try:
+        turn.task = _bind_task(turn, inp, route, None)
+    except Exception as e:  # noqa: BLE001: never fail the request over its bookkeeping
+        log(f"turn {turn.turn_id}: engine task not bound ({type(e).__name__})")
+        turn.task = None
+    turn.user_text = user_text or ""
+    turn.lists_before = len(getattr(turn.task, "lists", []) or []) if turn.task is not None else 0
+    if turn.task is None:
+        return
+    if turn.own_words and turn.heard:
+        turn.task.add_user_words(turn.heard)
+    turn.emit({"type": "task", "title": turn.task.title, "new": turn.task_new,
+               "back": bool(turn.resolved is not None and turn.resolved.action == "back")})
+    scope_mod.begin(turn.task)
+    if not turn.task_new and user_text and turn.task.scope.set_at:
+        _widen(turn, scope_mod.from_rules(user_text))
+    try:  # the sites the words name ("on Spotify", "youtube.com") are the task's, as Autopilot seeds them (F237)
+        from .autopilot import scope as ap_scope
+        from .autopilot.loop import seed_gate_scope
+
+        seed_gate_scope(turn.task, ap_scope.build(user_text or "").all_domains)
+    except Exception as e:  # noqa: BLE001
+        log(f"turn {turn.turn_id}: engine scope not seeded ({type(e).__name__})")
 
 
 def _bind_task(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.TaskRecord | None:

@@ -147,8 +147,11 @@ KEY_COMBOS: dict = {
 }
 # A reversible combination's undo (a combination itself)
 COMBO_UNDO = {"cmd+w": "cmd+shift+t", "cmd+v": "cmd+z", "cmd+x": "cmd+z"}
+# Jarvis (17 Dec 2026): the media and volume keys. They work on whatever is playing (the Spotify app, a browser
+# player, YouTube, any music or video app): play/pause, next, previous, louder, softer, mute.
+MEDIA_KEYS = ("MediaPlayPause", "MediaNextTrack", "MediaPreviousTrack", "VolumeUp", "VolumeDown", "VolumeMute")
 KEYS = ("Enter", "Tab", "Escape", "Space", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-        "PageUp", "PageDown", "Home", "End") + CHAR_KEYS + tuple(KEY_COMBOS)
+        "PageUp", "PageDown", "Home", "End") + CHAR_KEYS + tuple(KEY_COMBOS) + MEDIA_KEYS
 
 
 class Source(str, Enum):

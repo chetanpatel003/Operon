@@ -106,11 +106,11 @@ async def _front_driver(turn):
         front = wins.front or {}
     except Exception:
         wins, front = None, {}
-    if own_window(front) and wins is not None:
-        # Jarvis: Oculiz's own window (Settings, the main window) is in front: work in the user's app just behind it,
-        # the one they were in, instead of asking them to click it.
+    if not_a_target(front) and wins is not None:
+        # Jarvis: Oculiz's own window (Settings, the main window), or another app's overlay (HeyClicky's, a
+        # recorder's frame), is in front: work in the user's app just behind it, the one they were in.
         behind = next((w for w in (getattr(wins, "stack", None) or []) if isinstance(w, dict) and w.get("hwnd")
-                       and w.get("pid") and not own_window(w)), None)
+                       and w.get("pid") and not not_a_target(w)), None)
         if behind is not None:
             front = behind
             try:  # forward, so the mouse and keys land in it (nothing opens: it's already open)
@@ -122,11 +122,14 @@ async def _front_driver(turn):
     if own_window(front):
         turn.screen_line = OWN_WINDOW_LINE  # E4: the engine never acts on Oculiz itself; say so before looking
         return None
+    if front.get("overlay"):
+        return None  # only an overlay, nothing of the user's behind it
     from . import private
 
     if not private.allows(front):
         turn.screen_line = private.line()  # Freefall parity, Private mode: another app is in front: no look at it
         return None
+    turn.engine_front_hwnd = int(front.get("hwnd") or 0)  # the window worked in (a rebind waits for a new one)
     bundle = str(front.get("bundle_id") or front.get("process") or "")
     if bdriver.supported(bundle):
         from ..autopilot.turn import page_readable
@@ -137,13 +140,18 @@ async def _front_driver(turn):
     return DesktopDriver(turn, dict(front))
 
 
+def not_a_target(w: dict) -> bool:
+    """Oculiz's own window, or another app's overlay or tool window: never the window a task works in."""
+    return own_window(w) or bool(w.get("overlay"))
+
+
 def own_window(front: dict) -> bool:
     """Oculiz's own app is in front (its main window, Settings): there's nothing of the user's to work on."""
     import os
 
     if front.get("pid") and int(front.get("pid") or 0) in (os.getpid(), os.getppid()):
         return True
-    names = {str(front.get(k) or "").strip().lower() for k in ("bundle_id", "process", "app")}
+    names = {str(front.get(k) or "").strip().lower().removesuffix(".exe") for k in ("bundle_id", "process", "app")}
     return bool(names & {"com.oculiz.app", "oculiz", "oculiz.app"})
 
 
@@ -164,8 +172,31 @@ async def _driver(turn, host, mode: Mode):
     return d
 
 
+FRONT_WAIT_S = 4.0
+
+
+async def _wait_for_new_front(before: int, limit_s: float = FRONT_WAIT_S) -> None:
+    from .. import platform
+
+    t_end = time.monotonic() + limit_s
+    while time.monotonic() < t_end:
+        try:
+            front = platform.get().windows().front or {}
+        except Exception:
+            return
+        hwnd = int(front.get("hwnd") or 0)
+        if hwnd and hwnd != before and front.get("pid") and not not_a_target(front):
+            return
+        await asyncio.sleep(0.25)
+
+
 async def _rebind(turn, host, mode: Mode):
-    """G1: the window in front after an open, ready to act on: the web lane's gate attached (act() and the gate)."""
+    """G1: the window in front after an open, ready to act on: the web lane's gate attached (act() and the gate).
+    Jarvis: an app takes a moment to come up (Spotify, Word); until a new usable window is in front (not the one
+    worked in before, not Oculiz's, not another app's overlay), look again, for up to FRONT_WAIT_S."""
+    before = int(getattr(turn, "engine_front_hwnd", 0) or 0)
+    if DRIVER_FACTORY is None and before:
+        await _wait_for_new_front(before)
     d = await _driver(turn, host, mode)
     if d is not None:
         from ..autopilot.turn import attach_gate
@@ -336,6 +367,8 @@ class FilesHost:
         t = self.turn
         before = len(getattr(t, "said_lines", []) or [])
         t.files_now = what
+        if not str(getattr(t, "user_text", "") or "").strip():
+            t.user_text = what  # never an empty REQUEST (session._engine_setup normally gives the user's own words)
         try:
             await session._files_now(t)
         finally:
@@ -387,13 +420,38 @@ class OpenHost:
 
         from . import private
 
-        if not private.allows_pages():
+        app = await self._installed_app_for(url)
+        if app is not None:  # Jarvis: the service's app is on this computer: work there, not in the browser
+            name, address = app
+            if not address:
+                return await self.open_app(name, named)
+            url = address
+        if not private.allows_pages() and app is None:
             return "private"  # Private mode: the shared app isn't a browser, so no page opens
-        host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+        from .. import sites
+
+        addr = sites.app_address(url)  # an app address (spotify:…) is judged as its web page: seed that page's site
+        page = addr[1] if addr and addr[1] else url
+        host = (urlsplit(page).hostname or "").lower().removeprefix("www.")
         if named and host:
             seed_gate_scope(getattr(self.turn, "task", None), {host})
         res = await act_mod.act(self.turn, self.host, act_mod.Action("open_url", {"url": url}), profile=PROFILE_NAME)
         return "ok" if res.ok else str(res.status)
+
+    async def _installed_app_for(self, url: str):
+        """(app name, address) when the page's service has its app installed and the user's words don't ask for the
+        browser; else None."""
+        from .. import sites
+        from ..platform import apps
+
+        got = sites.app_for_web(url, str(getattr(self.turn, "user_text", "") or ""))
+        if got is None:
+            return None
+        try:
+            found = await asyncio.to_thread(apps.find_app, got[0])
+        except Exception:
+            found = None
+        return got if found else None
 
     async def open_app(self, name: str, named: bool = False) -> str:
         from ..autopilot.desktop.driver import launch_app

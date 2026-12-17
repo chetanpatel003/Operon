@@ -75,6 +75,23 @@ class Host(Protocol):
 Actor = Callable[[Command, Optional[Control], Observation, bool], Awaitable[ActResult]]
 
 
+def play_line(line: str, goal: str = "") -> Optional[tuple]:
+    """(site, what) from a planner's play line: `play "x" on spotify`, and the shapes models also write:
+    `play "x on spotify"`, `play x on youtube`, `play "x"` (the site the goal names, else YouTube). None: not a play line."""
+    import re as _re
+
+    m = _re.match(r'play\s+"?(.{1,160}?)"?\s*(?:\bon\s+(youtube|spotify))?\s*$', line.strip(), _re.IGNORECASE)
+    if not m:
+        return None
+    what, site = m.group(1).strip().strip('"').strip(), (m.group(2) or "").lower()
+    inner = _re.match(r"(.+?)\s+on\s+(youtube|spotify)$", what, _re.IGNORECASE)
+    if inner:
+        what, site = inner.group(1).strip(), site or inner.group(2).lower()
+    if not site:
+        site = "spotify" if "spotify" in (goal or "").lower() else "youtube"
+    return (site, what) if what and len(what) <= 120 else None
+
+
 class _Replan(Exception):
     """Stop reading this reply; look again."""
 
@@ -228,6 +245,9 @@ class Engine:
         self.no_window_line = str(getattr(driver, "line", "") or "")
         self._rebind = rebind  # G1: after an open in an acting mode, the window in front is looked up again
         self.files = files  # G4: the Files terminal's hand-off (entry.FilesHost)
+        self._results_open = False  # Jarvis: a play search's results are on the screen (no second search)
+        self._files_runs = 0  # Jarvis: Files ran once; the planner then finishes the job on the screen, or is done
+        self._files_acted: Optional[int] = None  # self.acted right after Files (a done with no screen work says nothing)
         # Freefall parity: Guide mode shows each step (ring, ink, a spoken line) and waits for the user to do it
         self.shown = 0
         self._guide_wait = False
@@ -252,7 +272,17 @@ class Engine:
                 return True
             # the user took over the mouse or keyboard (the driver's watch): stop, in every mode
             if modes.acts(self.mode) and self.driver.pause_requested():
-                self.stop("takeover:driver")
+                sig = getattr(self.driver, "signals", None)
+                why = str(getattr(sig, "why", "") or "")
+                ref = getattr(sig, "_ref", None)
+                try:
+                    now = sig._read() if sig is not None else None
+                except Exception:
+                    now = None
+                self.trace.event("takeover", why=why, ref=list(ref) if ref else None, now=list(now) if now else None,
+                                 tol=getattr(sig, "move_tol", None), acted=self.acted,
+                                 last=getattr(sig, "last_event", None))
+                self.stop(f"takeover:{why or 'driver'}")
                 return True
         except Exception:
             pass
@@ -456,9 +486,16 @@ class Engine:
         if self.mode == Mode.DRY_RUN:  # dry run never clicks: the plan shows the pick, and it ends there
             self.tasks.add_command("Pick the first match", "click", tasks_mod.PLANNED, origin)
             return await self._show_plan()
+        self._stale = True
+        self._results_open = True
+        if modes.acts(self.mode) and self._rebind is not None:
+            await self._look_again_after_open()  # Jarvis: the results page is in front now: work in it
         if self.no_window:
             return self._result(DONE, f"Here are the results on {name}: pick the one you want.")
-        self._answers.append(f"THE {name.upper()} RESULTS PAGE IS OPEN: click the first result that matches the goal.")
+        self._answers.append(f"THE {name.upper()} SEARCH RESULTS FOR \"{q}\" ARE OPEN ON THIS SCREEN. Start the best "
+                             "match PLAYING now: click the Play button on the top result, or double-click the first "
+                             "matching song or video. Then look: when it is playing, write done. Never stop at the "
+                             "results.")
         return None
 
     def _count_credits(self) -> None:
@@ -644,12 +681,19 @@ class Engine:
         if line.lower().startswith("play "):
             import re as _re
 
-            m = _re.match(r'play\s+"([^"]{1,120})"\s+on\s+(youtube|spotify)\s*$', line.strip(), _re.IGNORECASE)
-            if not m or self.player is None:
+            got = play_line(line, self.goal)
+            if got is None or self.player is None:
                 self._bad += 1
-                self.trace.event("line", ok=False, reason="bad_play" if m is None else "no_player")
+                self.trace.event("line", ok=False, reason="bad_play" if got is None else "no_player")
                 return
-            res = await self._play(m.group(2).lower(), m.group(1).strip(), "planner")
+            if self._results_open:
+                # Jarvis: the results are on the screen already: never a second search; start one playing
+                self.trace.event("line", ok=False, reason="play_again")
+                self._answers.append("THE SEARCH RESULTS ARE ALREADY OPEN ON THIS SCREEN: do not write play again. "
+                                     "Click the Play button on the top result (or double-click the first match).")
+                raise _Replan()
+            site, q = got
+            res = await self._play(site, q, "planner")
             raise _Finish(res) if res is not None else _Replan()
         parsed = translator.translate(line)
         if not parsed.ok:
@@ -782,9 +826,24 @@ class Engine:
         self.trace.event("files", phase="end", outcome=str(out.get("outcome") or ""), ended=str(out.get("ended") or ""),
                          ms=int((time.monotonic() - t0) * 1000))
         self.tasks.add_command("Hand it to Files", "files", tasks_mod.DONE if ok else tasks_mod.FAILED)
-        if ok:
+        if not ok:
+            raise _Finish(self._result(FAILED, "Files couldn't do that."))
+        if not modes.acts(self.mode) or self._files_runs >= 1 or out.get("outcome") == "cancelled":
             raise _Finish(self._result(DONE, ""))  # Files said its own lines and showed its own cards
-        raise _Finish(self._result(FAILED, "Files couldn't do that."))
+        # Jarvis: Files may be only part of the job ("open Word and write a letter", "make the sheet, then add a
+        # chart"): look at the screen it left and let the planner finish, or write done. Files already told the user
+        # what it did, so a done straight after it says nothing more.
+        self._files_runs += 1
+        self._files_acted = self.acted = self.acted + 1
+        said = " ".join(str(x) for x in (out.get("said") or []))[:400]
+        self._answers.append(f"FILES HAS DONE ITS PART AND TOLD THE USER: {said or 'done'}. Look at this screen: if the "
+                             "goal needs more on it (typing into the app Files opened, a click, a chart), do that with "
+                             "screen commands now; if the goal is complete, write done \"Finished.\". Never hand the "
+                             "same thing to files again.")
+        self._stale = True
+        if self._rebind is not None:
+            await self._look_again_after_open()
+        raise _Replan()
 
     async def _job(self, line: str) -> None:
         """Jarvis: `job "<task>"`: work that takes many steps off the screen (research on the web, writing and
@@ -876,8 +935,14 @@ class Engine:
                 from . import private
 
                 raise _Finish(self._result(REFUSED, private.line()))
-            if cmd.kind == CommandKind.OPEN_APP and origin.startswith("instant"):
-                raise _Replan()  # an app this computer can't open by that name: the planner decides
+            if cmd.kind == CommandKind.OPEN_APP:
+                if origin.startswith("instant"):
+                    raise _Replan()  # an app this computer can't open by that name: the planner decides
+                if not any(cmd.app.lower() in a.lower() and "ISN'T AN APP" in a for a in self._answers):
+                    # Jarvis: no such app here: its website instead (once), never a dead end
+                    self._answers.append(f'"{cmd.app}" ISN\'T AN APP ON THIS COMPUTER: use its website instead '
+                                         "(open url), then finish the job there.")
+                    raise _Replan()
             raise _Finish(self._result(FAILED, "I couldn't open that."))
         self._stale = True
         if modes.acts(self.mode) and self._rebind is not None:
@@ -1016,6 +1081,8 @@ class Engine:
                 self._answers.append("CHECK: the screen does not show the goal done yet.")
                 raise _Replan()
         self.tasks.add_command("Finish", "done", tasks_mod.DONE)
+        if self._files_acted is not None and self.acted == self._files_acted:
+            words = ""  # nothing done on the screen after Files, which already said what it did
         raise _Finish(self._result(DONE, words))
 
     async def _ask(self, cmd: Command) -> None:

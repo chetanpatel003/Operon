@@ -68,6 +68,7 @@ class Turn:
     skill_auto: bool = False         # "Do it for me" on a replayed skill
     do_it: bool = False              # "Do it for me": click the current step's target first
     files_folder: str = ""           # phase 7: the folder a Files task works in
+    files_folder_named: bool = False  # the user's own words named that folder: allowed once, no card
     files_journal: list | None = None  # phase 7: what this Files task changed (its undo, step e)
     files_texts: dict = field(default_factory=dict)  # phase 7: file text read this task (name -> text)
     files_now: str | None = None     # phase 8: Query/Look's need_files("what"): the turn goes on in Files

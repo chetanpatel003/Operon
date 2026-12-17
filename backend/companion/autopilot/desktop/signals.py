@@ -51,6 +51,7 @@ class Signals:
         self._stopped = False
         self._paused = False
         self.why = ""                       # what paused it: mouse, click or key (codes only, for the trace)
+        self.last_event: Optional[dict] = None  # the event that paused it (kind and point; never which key)
         self._ref: Optional[tuple] = None  # where Oculiz left the cursor
         self._acting = 0
         self._own_click: Optional[tuple] = None  # (x, y, at)
@@ -97,6 +98,7 @@ class Signals:
 
     def on_event(self, ev: dict) -> None:
         kind = (ev or {}).get("kind")
+        self.last_event = {k: (ev or {}).get(k) for k in ("kind", "x", "y")}  # for the trace: never which key
         if kind == "click":
             oc = self._own_click
             if oc is not None and self._clock() - oc[2] <= OWN_CLICK_S \
@@ -128,6 +130,7 @@ class Signals:
                 return
             if abs(now[0] - self._ref[0]) > self.move_tol or abs(now[1] - self._ref[1]) > self.move_tol:
                 self._paused, self.why = True, "mouse"
+                self.last_event = {"kind": "mouse", "from": list(self._ref), "to": list(now)}
 
     def start(self, watch=None, poll: bool = True) -> None:
         """Start watching: the shell's clicks and keys through `watch(kinds, callback)` (the host's), and the cursor
