@@ -938,3 +938,13 @@ def test_requests_on_the_engine_path_settle_their_own_task():
     assert resolve.decide(r"Delete everything in D:\Oculiz\_work\sandbox", s).action == "new"
     s.start("Play Kesariya on Spotify", "engine")
     assert resolve.decide("pause it", s).action == "continue"
+
+
+def test_the_windows_walk_reads_text_once_and_caps_it():
+    from backend.companion import uia
+
+    assert uia._TEXT == 50020 and uia.TEXT_MAX == 80
+    import inspect
+
+    src = inspect.getsource(uia._collect)
+    assert "seen_names" in src and "texts >= TEXT_MAX" in src

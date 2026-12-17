@@ -39,6 +39,10 @@ _CT = {
     50007: "listitem", 50011: "menuitem", 50013: "radio", 50015: "slider", 50019: "tab",
     50024: "treeitem", 50029: "dataitem", 50031: "splitbutton", 50035: "header",
 }
+# Live, 18 Dec (Calculator): the walk read only controls, never text, so "Display is 351", a status line or a
+# dialog's message never reached the engine: a press that changed only the display looked like no change, and the
+# answer couldn't be read. Text is read too (kind "text": the DATA section and the change check), at most TEXT_MAX.
+_TEXT, TEXT_MAX = 50020, 80
 _CLICKABLE = {50000, 50002, 50003, 50005, 50007, 50011, 50013, 50019, 50024, 50029, 50031, 50035, 50004}
 
 _P_RECT, _P_PID, _P_CTYPE, _P_NAME, _P_ENABLED, _P_OFFSCREEN = 30001, 30002, 30003, 30005, 30010, 30022
@@ -198,6 +202,8 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
             pass
     bx, by, bw, bh = bounds
     out: list[dict] = []
+    seen_names: set = set()
+    texts = 0  # TEXT_MAX: the window's own words (a result, a status line, a dialog's message)
     queue = deque([(root, 0, None)])
     visited = 0
     grid_seen: dict = {}  # a grid's id -> controls read inside it
@@ -220,7 +226,9 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
             except Exception:
                 ct, x, y, w, h, offscreen = 0, 0, 0, 0, 0, True
             inside = w > 0 and h > 0 and x < bx + bw and y < by + bh and x + w > bx and y + h > by
-            if ct in _CT and not offscreen and w >= 4 and h >= 4 and w * h <= 0.6 * bw * bh:
+            if ct == _TEXT and (texts >= TEXT_MAX or offscreen):
+                ct = 0  # past the cap, or hidden: not read (it is still walked into below)
+            if (ct in _CT or ct == _TEXT) and not offscreen and w >= 4 and h >= 4 and w * h <= 0.6 * bw * bh:
                 cx, cy = x + w / 2, y + h / 2
                 if bx <= cx < bx + bw and by <= cy < by + bh:
                     try:
@@ -234,12 +242,17 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
                                 or name_from_id(str(_cached(child, _P_AUTOMATION_ID) or "")))
                     if not name and keep_unnamed and ct in (50011, 50007, 50000):
                         name = "(unlabelled)"  # an owner-drawn menu: the model reads it from the screenshot
+                    if ct == _TEXT and (not name or " ".join(name.split())[:60] in seen_names):
+                        name = ""  # a control's own label (read first: the walk goes level by level): once is enough
                     if name or ct in (50004, 50003):
+                        if ct == _TEXT:
+                            texts += 1
                         try:
                             enabled = bool(child.CachedIsEnabled)
                         except Exception:
                             enabled = True
-                        item = {"kind": _CT.get(ct, "control"), "name": " ".join(name.split())[:60], "rect": [x, y, w, h],
+                        item = {"kind": "text" if ct == _TEXT else _CT.get(ct, "control"),
+                                "name": " ".join(name.split())[:60 if ct != _TEXT else 160], "rect": [x, y, w, h],
                                 "enabled": enabled}
                         state = []
                         if _cached(child, _P_SELECTED) is True and ct in (50019, 50007, 50024, 50029, 50013):
@@ -262,6 +275,7 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
                         elif ct == 50004:
                             item["password"] = True
                         out.append(item)
+                        seen_names.add(item["name"][:60])
             # Go into anything on this display (or unsized but not hidden), except data grids
             # and document surfaces.
             heavy = (_cached(child, _P_CLASS) or "") in _HEAVY_CLASSES

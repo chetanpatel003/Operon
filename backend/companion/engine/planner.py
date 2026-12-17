@@ -37,7 +37,8 @@ drag X1,Y1 X2,Y2 "label" only with a PICTURE: press on what is named, move, let 
 hover X,Y "label"        only with a PICTURE: rest the pointer there (a tooltip, a menu that opens on hover)
 type @N "text"           type into a field: the GOAL's words, or writing it asks you to compose
 select @N "option"       pick an option
-key "Enter"              a key or shortcut: Enter, Tab, Escape, arrows, a letter, "cmd+t"; and for whatever is
+key "Enter"              a key or shortcut: Enter, Tab, Escape, arrows, a letter or digit, "cmd+t" (a calculator
+                         takes digits as keys; its operators are buttons: "Multiply by", "Percent", "Equals"); and for whatever is
                          playing (an app or a browser player): "MediaPlayPause", "MediaNextTrack",
                          "MediaPreviousTrack", "VolumeUp", "VolumeDown", "VolumeMute"
 open app "Name"          open an app on this computer (Word, Excel, Spotify, WhatsApp, Notepad, Settings …)
