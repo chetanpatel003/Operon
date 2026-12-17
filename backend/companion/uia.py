@@ -69,13 +69,16 @@ def _cached(el, pid):
 # Containers whose children are data, not controls: a spreadsheet's grid or a
 # big table exposes every cell (thousands), which made Excel time out with
 # nothing at all. Cells are read from the screenshot instead.
-_SKIP_SUBTREE = {50028, 50036}  # DataGrid, Table
+_SKIP_SUBTREE = {50028, 50036}  # DataGrid, Table: walked within GRID_BUDGET (live, 17 Dec: they used to be skipped
+# whole, so Spotify's track rows, an inbox's messages and a file list were never seen; a web app's list is virtualised
+# to what is on screen, and the real sheet surfaces are skipped by class below)
+GRID_BUDGET = 400  # controls read inside one grid or table
 # Window classes of document surfaces (thousands of cells / runs of text);
 # the ribbon, menus and panes around them are what guidance needs.
 _HEAVY_CLASSES = {"EXCEL7", "_WwG", "paneClassDC"}
 _P_CLASS = 30012
-MAX_DEPTH = 28
-MAX_VISITED = 2600
+MAX_DEPTH = 40  # Chromium apps nest deep: Spotify's "Play Perfect" button is 26 levels down
+MAX_VISITED = 4000
 
 
 _executor: concurrent.futures.ThreadPoolExecutor | None = None
@@ -195,16 +198,21 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
             pass
     bx, by, bw, bh = bounds
     out: list[dict] = []
-    queue = deque([(root, 0)])
+    queue = deque([(root, 0, None)])
     visited = 0
+    grid_seen: dict = {}  # a grid's id -> controls read inside it
     while queue and visited < MAX_VISITED and time.perf_counter() < deadline:
-        el, depth = queue.popleft()
+        el, depth, grid = queue.popleft()
+        if grid is not None and grid_seen.get(grid, 0) >= GRID_BUDGET:
+            continue
         try:
             child = walker.GetFirstChildElementBuildCache(el, cache)
         except Exception:
             continue
         while child and visited < MAX_VISITED:
             visited += 1
+            if grid is not None:
+                grid_seen[grid] = grid_seen.get(grid, 0) + 1
             try:
                 ct = child.CachedControlType
                 x, y, w, h = _rect_tuple(child.CachedBoundingRectangle)
@@ -257,8 +265,8 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
             # Go into anything on this display (or unsized but not hidden), except data grids
             # and document surfaces.
             heavy = (_cached(child, _P_CLASS) or "") in _HEAVY_CLASSES
-            if ct not in _SKIP_SUBTREE and not heavy and depth + 1 < MAX_DEPTH and (inside or (w == 0 and h == 0 and not offscreen)):
-                queue.append((child, depth + 1))
+            if not heavy and depth + 1 < MAX_DEPTH and (inside or (w == 0 and h == 0 and not offscreen)):
+                queue.append((child, depth + 1, (visited if grid is None else grid) if ct in _SKIP_SUBTREE else grid))
             try:
                 child = walker.GetNextSiblingElementBuildCache(child, cache)
             except Exception:

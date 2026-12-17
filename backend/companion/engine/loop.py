@@ -75,6 +75,42 @@ class Host(Protocol):
 Actor = Callable[[Command, Optional[Control], Observation, bool], Awaitable[ActResult]]
 
 
+_PLAY_FILLER = {"by", "the", "a", "an", "on", "song", "track", "video", "spotify", "youtube", "music", "official", "of",
+                "and", "feat", "ft"}
+
+
+def play_control(controls, q: str) -> Optional[Control]:
+    """The play button that names what was asked for: a button whose name starts with Play (or Play video, Play
+    song) and holds the query's words (made-up: "Play Lumora Dreams by Quill" for "lumora dreams by quill"). The
+    best match by how many of the query's words it holds; a bare "Play" (the player bar's) never counts."""
+    import re as _re
+
+    def words(text: str) -> set:
+        return {w for w in _re.findall(r"[a-z0-9']+", (text or "").lower()) if w not in _PLAY_FILLER}
+
+    title, _, artist = (q or "").lower().partition(" by ")
+    want, by = words(title), words(artist)
+    if not want:
+        return None
+    best, best_score = None, None
+    for c in controls or ():  # in reading order: the player's own ranking
+        name = str(getattr(c, "name", "") or "")
+        low = name.lower().strip()
+        if not low.startswith("play ") or getattr(c, "role", "") not in ("button", "link", "menuitem", ""):
+            continue
+        if "disabled" in (getattr(c, "state", ()) or ()):
+            continue
+        have = words(low[5:])
+        if not want <= have:
+            continue  # every word of the title
+        extra = have - want
+        # live: "Play Perfect" (the song) over "Play Perfect by Ed Sheeran" (someone's playlist named like the words)
+        score = (len(extra - by), len(extra & by))
+        if best_score is None or score < best_score:
+            best, best_score = c, score
+    return best if best is not None and best_score[0] <= 5 else None
+
+
 def play_line(line: str, goal: str = "") -> Optional[tuple]:
     """(site, what) from a planner's play line: `play "x" on spotify`, and the shapes models also write:
     `play "x on spotify"`, `play x on youtube`, `play "x"` (the site the goal names, else YouTube). None: not a play line."""
@@ -492,12 +528,42 @@ class Engine:
             await self._look_again_after_open()  # Jarvis: the results page is in front now: work in it
         if self.no_window:
             return self._result(DONE, f"Here are the results on {name}: pick the one you want.")
+        pressed = await self._press_play_for(q) if modes.acts(self.mode) else ""
+        if pressed:
+            self._answers.append(f"OCULIZ PRESSED \"{pressed}\" FOR \"{q}\". Look: if that is playing now (the player "
+                                 "bar at the bottom shows it, with Pause), write done. If not, start it: never the "
+                                 "player bar's Play/Pause, which only toggles what's already loaded.")
+            return None
         self._answers.append(f"THE {name.upper()} SEARCH RESULTS FOR \"{q}\" ARE OPEN ON THIS SCREEN. Start the best "
                              "match PLAYING now: click the Play button on the top result, or double-click the first "
                              "matching song or video. Then look: when it is playing, write done. Never stop at the "
                              "results. The search is right as it is (Spotify shows its words joined by +): never "
-                             "clear or retype it.")
+                             "clear or retype it. The player bar's Play/Pause at the bottom only toggles what's "
+                             "already loaded: never use it for this.")
         return None
+
+    async def _press_play_for(self, q: str) -> str:
+        """Jarvis, live 17 Dec: on Spotify's results the planner pressed the player bar's Play (toggling the song
+        already loaded) and aimed click_at at the wrong row, again and again. Players name their play buttons after
+        what they play ("Play Perfect by Ed Sheeran"): press the one that names the song, by code, through the same
+        checks as any click. Returns the button's name, or "" when there's none (the planner then picks)."""
+        try:
+            obs = await self._look()
+        except Exception:
+            return ""
+        ctl = play_control(obs.controls, q)
+        if ctl is None:
+            self.trace.event("play", phase="pick", found=False)
+            return ""
+        acted = self.acted
+        try:
+            await self._command(Command(CommandKind.CLICK, ref=ctl.ref), time.monotonic(), origin="instant:play_pick",
+                                use_model=False)
+        except _Replan:
+            pass
+        self._stale = True
+        self.trace.event("play", phase="pick", found=True, pressed=self.acted > acted)
+        return ctl.name if self.acted > acted else ""
 
     def _count_credits(self) -> None:
         meter = getattr(self.planner, "last_meter", None) or {}

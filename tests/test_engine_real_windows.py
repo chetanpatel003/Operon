@@ -458,3 +458,32 @@ def test_the_engine_setup_gives_the_task_click_and_type():
 
     src = inspect.getsource(session._engine_setup)
     assert 'ScopeRule("click", scope_mod.DRIVEN_WINDOW)' in src and 'ScopeRule("type", scope_mod.DRIVEN_WINDOW)' in src
+
+
+# -- live run 5 (23:18): the planner toggled the player bar's Play; the results rows were never read -----------------
+
+def _btn(name, ref=1, role="button"):
+    from backend.companion.autopilot.types import Control
+
+    return Control(ref=ref, role=role, name=name)
+
+
+def test_the_play_button_that_names_the_song_is_picked():
+    from backend.companion.engine.loop import play_control
+
+    live = [_btn("Play", 1), _btn("Play Perfect Duet (Ed Sheeran & Beyonce)", 2),
+            _btn("Play Perfect by Ed Sheeran", 3), _btn("Play Perfect", 4), _btn("Play Perfect - Live", 5),
+            _btn("Playlists", 6, "link")]
+    assert play_control(live, "Perfect by Ed Sheeran").ref == 4
+    assert play_control(live, "perfect").ref == 4
+    assert play_control(live, "Perfect Duet").ref == 2
+    assert play_control(live, "Shape of You") is None
+    assert play_control([_btn("Play", 1), _btn("Pause", 2)], "anything") is None
+
+
+def test_the_windows_walk_goes_into_grids_and_deep_trees():
+    from backend.companion import uia
+
+    src = open(uia.__file__, encoding="utf-8").read()
+    assert uia.MAX_DEPTH >= 32 and uia.GRID_BUDGET >= 200
+    assert "if ct not in _SKIP_SUBTREE and not heavy" not in src  # grids used to be skipped whole
