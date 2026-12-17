@@ -212,10 +212,19 @@ def _what(cmd: Command, c: Optional[Control], obs: Observation) -> str:
     return cmd.kind.value
 
 
+# Live, 18 Dec: opening the email "Keep your Copilot history: Sign in by ..." asked "This may send, buy, change or
+# delete something": a mail row's, a file's or a cell's name is its content (a subject, a file name), and opening it
+# reads. The words in it say nothing about what the click does. Buttons, links and menu items are still read.
+CONTENT_ROLES = frozenset({"listitem", "treeitem", "row", "dataitem", "gridcell", "cell", "article", "text",
+                           "statictext", "heading", "image", "document"})
+
+
 def _is_commit_control(c: Control) -> bool:
     role = (c.role or "").lower()
     if role in COMMIT_ROLES or (c.state & COMMIT_STATES):
         return True
+    if role in CONTENT_ROLES:
+        return False
     names = f"{c.name or ''}"
     return bool(gate.LABEL_SIGNAL.search(names) or _COMMIT_NAME_EXTRA.search(names))
 

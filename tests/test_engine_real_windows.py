@@ -695,3 +695,92 @@ def test_media_lines_say_what_really_happened():
     assert media_line("next", {**base, "title": "A", "title_before": "A", "ok": True})[0] is False
     done, line = media_line("pause", {**base, "title": "A", "before": "Playing", "status": "Playing"})
     assert not done and "another device" in line
+
+
+def test_a_cards_own_play_button_is_named_by_the_title_before_it():
+    from types import SimpleNamespace as C
+
+    from backend.companion.engine.loop import play_control
+
+    # live, 18 Dec: Spotify's top result is a heading, then a bare "Play"; the rows below name their own buttons
+    controls = [C(name="Kesariya (From \"Brahmastra\")", role="heading", state=()),
+                C(name="Play", role="button", state=()),
+                C(name="Play Kesariya Rangu (From \"Brahmastra (Kannada)\")", role="button", state=()),
+                C(name="Play Kesariya - Dance Mix", role="button", state=())]
+    assert play_control(controls, "Kesariya") is controls[1]
+    # the player bar's Play, with no title just before it, never counts
+    assert play_control([C(name="Play", role="button", state=())], "Kesariya") is None
+
+
+def test_my_email_names_the_mail_app():
+    from backend.companion.engine.loop import kind_named
+
+    assert kind_named(" open my email and summarise the latest one ", app="mail")
+    assert kind_named(" check my inbox ", app="outlook") and kind_named(" check my inbox ", host="mail.google.com")
+    assert kind_named(" make a spreadsheet of my expenses ", app="excel")
+    assert not kind_named(" make a spreadsheet ", app="spotify") and not kind_named(" who is ratan tata ", app="edge")
+
+
+def test_an_opened_app_kept_behind_is_found_by_its_own_window():
+    from backend.companion.engine.entry import app_window
+
+    stack = [{"title": "Operon - Claude", "process": "claude.exe", "app": "claude", "hwnd": 1, "pid": 10},
+             {"title": "Email - Shahbaz Ahmad - Outlook", "process": "olk.exe", "app": "olk", "hwnd": 2, "pid": 11},
+             {"title": "Book1 - Excel", "process": "EXCEL.EXE", "app": "EXCEL", "hwnd": 3, "pid": 12}]
+    assert app_window(stack, "Outlook")["hwnd"] == 2 and app_window(stack, "Mail")["hwnd"] == 2
+    assert app_window(stack, "Excel")["hwnd"] == 3 and app_window(stack, "Word") is None
+
+
+def test_opening_an_email_whose_subject_says_sign_in_does_not_ask():
+    from backend.companion.autopilot.tiers import _is_commit_control
+    from backend.companion.autopilot.types import Control
+
+    row = Control(ref=96, role="listitem", name="Unread Microsoft Keep your Copilot history: Sign in by December")
+    assert not _is_commit_control(row)
+    assert _is_commit_control(Control(ref=3, role="button", name="Send"))
+    assert _is_commit_control(Control(ref=4, role="button", name="Delete"))
+
+
+def test_my_documents_is_the_same_folder_in_onedrive_or_the_home_folder():
+    import os
+
+    from backend.companion.folders import same_folder
+
+    home = os.path.expanduser("~")
+    assert same_folder(os.path.join(home, "Documents"), os.path.join(home, "Documents"))
+    assert not same_folder(os.path.join(home, "Documents"), os.path.join(home, "Downloads"))
+    assert not same_folder(os.path.join(home, "Documents"), r"D:\Elsewhere\Documents")
+    if os.path.isdir(os.path.join(home, "OneDrive")):
+        assert same_folder(os.path.join(home, "OneDrive", "Documents"), os.path.join(home, "Documents"))
+
+
+def test_a_deck_gets_its_transition_and_title_animation_on_every_slide():
+    import io
+    import zipfile
+
+    from backend.companion import deliverables as D
+
+    b = D.pptx_bytes(D.parse(["# EVs", "intro", "## Growth", "- up", "transition: fade", "animate: fade"]))
+    z = zipfile.ZipFile(io.BytesIO(b))
+    slides = [n for n in z.namelist() if n.startswith("ppt/slides/slide") and n.endswith(".xml")]
+    assert len(slides) == 2
+    for n in slides:
+        x = z.read(n).decode()
+        assert "<p:transition" in x and "<p:fade/>" in x and 'presetClass="entr"' in x and "afterEffect" in x
+        assert x.index("<p:transition") < x.index("<p:timing")  # the order PowerPoint reads
+
+
+def test_a_total_sums_the_rows_above_and_stays_out_of_its_chart():
+    import io
+    import re
+    import zipfile
+
+    from backend.companion import deliverables as D
+
+    b = D.xlsx_bytes(D.parse(["## Expenses", "| Category | Amount |", "| Rent | 30000 |", "| Food | 12000 |",
+                              "| Total | =SUM(B9:B18) |", "chart: pie Amount vs Category"]))
+    z = zipfile.ZipFile(io.BytesIO(b))
+    assert "<f>SUM(B2:B3)</f>" in z.read("xl/worksheets/sheet1.xml").decode()
+    chart = z.read([n for n in z.namelist() if n.startswith("xl/charts/chart")][0]).decode()
+    assert re.search(r"\$A\$2:\$A\$3", chart) and "$A$4" not in chart  # the Total row isn't a slice
+    assert D.not_circular("=SUM(B9:B18)", 11, 1) == "=SUM(B2:B11)"

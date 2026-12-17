@@ -201,6 +201,33 @@ async def _wait_for_new_front(before: int, limit_s: float = FRONT_WAIT_S) -> boo
     return False
 
 
+_APP_EXES = {"outlook": ("olk", "outlook"), "outlook (new)": ("olk",), "outlook (classic)": ("outlook",),
+             "mail": ("olk", "hxoutlook"), "word": ("winword",), "excel": ("excel",), "powerpoint": ("powerpnt",),
+             "spotify": ("spotify",), "microsoft edge": ("msedge",), "edge": ("msedge",), "chrome": ("chrome",),
+             "google chrome": ("chrome",), "file explorer": ("explorer",), "notepad": ("notepad",),
+             "whatsapp": ("whatsapp", "whatsapp.root"), "calculator": ("calculatorapp",), "settings": ("systemsettings",),
+             "teams": ("ms-teams", "teams"), "onenote": ("onenote", "onenoteim"), "canva": ("canva",),
+             "acrobat": ("acrobat",), "adobe acrobat": ("acrobat",)}
+
+
+def app_window(stack, app: str):
+    """The app's own top window in the stack (by its process, else a title ending in its name), or None."""
+    a = " ".join(str(app or "").lower().split())
+    if not a:
+        return None
+    exes = _APP_EXES.get(a, (a.replace(" ", ""),))
+    ok = [w for w in stack or () if isinstance(w, dict) and w.get("hwnd") and w.get("pid") and not not_a_target(w)
+          and not w.get("overlay")]
+    for w in ok:
+        if str(w.get("app") or "").lower() in exes or str(w.get("process") or "").lower().removesuffix(".exe") in exes:
+            return w
+    for w in ok:
+        t = str(w.get("title") or "").lower()
+        if t == a or t.endswith(" - " + a) or t.startswith(a + " - "):
+            return w
+    return None
+
+
 def _bring_forward_what_opened(turn) -> None:
     """Nothing new came to the front after an open: the page opened in a browser window behind (or on another
     monitor), whose title changed to the new tab's. Bring that window forward, so the task works there."""
@@ -212,6 +239,20 @@ def _bring_forward_what_opened(turn) -> None:
         stack = P.windows().stack or []
     except Exception:
         return
+    app = str(getattr(turn, "engine_opened_app", "") or "")
+    turn.engine_opened_app = ""
+    if app:
+        # live, 18 Dec: "Open Outlook ..." with Outlook already open: the launch only asked Windows to show it, Windows
+        # kept the Claude app in front, and Outlook was opened three times. The app's own window, forward.
+        w = app_window(stack, app)
+        if w is not None:
+            try:
+                shown = bool(P.show_window(w))
+            except Exception:
+                shown = False
+            turn.engine_opened_hwnd = int(w.get("hwnd") or 0)
+            turn.engine_opened_shown = shown
+            return
     for w in stack:
         h = int(w.get("hwnd") or 0)
         if h and h in titles and str(w.get("title") or "") != titles[h] and w.get("pid") and not not_a_target(w):
@@ -313,7 +354,7 @@ class EngineHost:
         from .. import loop as agent_loop
         from . import live
 
-        text = " ".join(str(text or "").split())[:300]
+        text = " ".join(str(text or "").split())[:2000]  # live: an answer was cut at 300 chars mid-sentence
         if not text:
             return
         self.ui.said.append(text)
@@ -400,6 +441,7 @@ class FilesHost:
 
         t = self.turn
         before = len(getattr(t, "said_lines", []) or [])
+        t.files_refused = False
         t.files_now = what
         if not str(getattr(t, "user_text", "") or "").strip():
             t.user_text = what  # never an empty REQUEST (session._engine_setup normally gives the user's own words)
@@ -413,7 +455,8 @@ class FilesHost:
                 pass
         said = list((getattr(t, "said_lines", []) or [])[before:])
         term = (t.tr.rec.get("terminal") or {}) if hasattr(t, "tr") else {}
-        return {"outcome": str(t.tinfo.get("outcome") or ""), "said": said, "ended": str(term.get("ended") or "")}
+        outcome = "cancelled" if getattr(t, "files_refused", False) else str(t.tinfo.get("outcome") or "")
+        return {"outcome": outcome, "said": said, "ended": str(term.get("ended") or "")}
 
 
 class JobsHost:
@@ -494,6 +537,7 @@ class OpenHost:
 
         if not private.allows_app(name):
             return "private"  # Private mode: only the shared app opens
+        self.turn.engine_opened_app = name  # the rebind finds its window if Windows keeps it behind
         reason = await launch_app(self.turn, self.host, name, profile=PROFILE_NAME, user_asked=named)
         return "ok" if not reason else reason
 

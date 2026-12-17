@@ -50,6 +50,61 @@ _SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
 _CHART = re.compile(r"^\s*chart\s*:\s*(column|bar|line|pie|scatter)\s+(.+?)\s+(?:vs\.?|against|by)\s+(.+?)\s*$", re.I)
 
 
+# A deck's effects, for every slide: "transition: fade" (fade, push, wipe, split, cover, dissolve, zoom, cut) and
+# "animate: fade" (each slide's title comes in: fade, wipe, dissolve, appear). Live, 18 Dec: "a fade transition on
+# every slide and an entrance animation on each title" made a deck with neither.
+_EFFECT = re.compile(r"^(transitions?|animat(?:e|ion|ions))\s*:\s*(fade|push|wipe|split|cover|dissolve|zoom|cut|"
+                     r"appear)\b", re.I)
+_TRANSITIONS = {"fade": "<p:fade/>", "push": '<p:push dir="u"/>', "wipe": '<p:wipe dir="r"/>',
+                "split": '<p:split orient="horz" dir="out"/>', "cover": '<p:cover dir="l"/>',
+                "dissolve": "<p:dissolve/>", "zoom": '<p:zoom dir="in"/>', "cut": "<p:cut/>"}
+_ENTRANCES = {"fade": (10, "fade"), "wipe": (22, "wipe(down)"), "dissolve": (9, "dissolve"), "appear": (1, ""),
+              "zoom": (10, "fade"), "push": (10, "fade"), "split": (10, "fade"), "cover": (10, "fade"),
+              "cut": (1, "")}
+_P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+
+
+def _slide_effects(slide, transition: str, animate: str) -> None:
+    """A transition into the slide and its title's entrance (after the slide comes in, no click), in the slide's
+    own XML: <p:transition> and <p:timing> after <p:clrMapOvr>, as PowerPoint writes them."""
+    from lxml import etree
+
+    root = slide._element
+    for tag in ("transition", "timing"):
+        for old in root.findall(f"{{{_P}}}{tag}"):
+            root.remove(old)
+    after = root.find(f"{{{_P}}}clrMapOvr")
+    at = list(root).index(after) + 1 if after is not None else len(root)
+    if transition in _TRANSITIONS:
+        root.insert(at, etree.fromstring(f'<p:transition xmlns:p="{_P}" spd="med">{_TRANSITIONS[transition]}'
+                                         "</p:transition>"))
+        at += 1
+    title = slide.shapes.title
+    if animate in _ENTRANCES and title is not None:
+        preset, flt = _ENTRANCES[animate]
+        sid = title.shape_id
+        tgt = f'<p:tgtEl><p:spTgt spid="{sid}"/></p:tgtEl>'
+        show = (f'<p:set><p:cBhvr><p:cTn id="6" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+                f"</p:cTn>{tgt}<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>"
+                '<p:to><p:strVal val="visible"/></p:to></p:set>')
+        eff = (f'<p:animEffect transition="in" filter="{flt}"><p:cBhvr><p:cTn id="7" dur="600"/>{tgt}</p:cBhvr>'
+               "</p:animEffect>") if flt else ""
+        xml = (f'<p:timing xmlns:p="{_P}"><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" '
+               'nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" '
+               'nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:stCondLst>'
+               '<p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond></p:stCondLst>'
+               '<p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+               f'<p:childTnLst><p:par><p:cTn id="5" presetID="{preset}" presetClass="entr" presetSubtype="0" '
+               'fill="hold" grpId="0" nodeType="afterEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+               f"<p:childTnLst>{show}{eff}</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>"
+               "</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn>"
+               '<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
+               '<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>'
+               "</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>"
+               f'<p:bldLst><p:bldP spid="{sid}" grpId="0"/></p:bldLst></p:timing>')
+        root.insert(at, etree.fromstring(xml))
+
+
 def parse(texts) -> list[dict]:
     """The blocks the lines mean, in order."""
     blocks: list[dict] = []
@@ -74,6 +129,11 @@ def parse(texts) -> list[dict]:
             continue  # the |---| line under a header
         close_table()
         if not s:
+            continue
+        fx = _EFFECT.match(s)
+        if fx:
+            blocks.append({"kind": "transition" if fx.group(1).lower().startswith("trans") else "animate",
+                           "type": fx.group(2).lower()})
             continue
         m = _CHART.match(s)
         if m:
@@ -319,13 +379,20 @@ def docx_bytes(blocks: list[dict]) -> bytes:
         '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.'
         'wordprocessingml.document.main+xml"/>'
         '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.'
-        'wordprocessingml.styles+xml"/></Types>',
+        'wordprocessingml.styles+xml"/>'
+        '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.'
+        'wordprocessingml.settings+xml"/></Types>',
         "_rels/.rels": f'{head}<Relationships xmlns="{rel}"><Relationship Id="rId1" Type="{odr}/officeDocument" '
         'Target="word/document.xml"/></Relationships>',
         "word/_rels/document.xml.rels": f'{head}<Relationships xmlns="{rel}"><Relationship Id="rId1" '
-        f'Type="{odr}/styles" Target="styles.xml"/></Relationships>',
+        f'Type="{odr}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="{odr}/settings" '
+        'Target="settings.xml"/></Relationships>',
         "word/document.xml": doc,
         "word/styles.xml": styles,
+        # live, 18 Dec: without this Word opened every document in "Compatibility Mode" (an old-format file)
+        "word/settings.xml": f'{head}<w:settings xmlns:w="{_W}"><w:compat><w:compatSetting '
+        'w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>'
+        '</w:compat></w:settings>',
     }
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
@@ -343,6 +410,33 @@ def _sheet_name(name: str, used: set) -> str:
         cand, n = f"{base[:25]} {n}", n + 1
     used.add(cand.lower())
     return cand
+
+
+def not_circular(formula: str, r: int, c: int) -> str:
+    """A formula whose range covers its own cell (row r, column c, 0-based) sums the block above it instead. Live,
+    18 Dec: "Total Expenses" in B12 was written as =SUM(B9:B18) and Excel stopped on a circular-reference warning."""
+    from xlsxwriter.utility import xl_col_to_name
+
+    col, row1 = xl_col_to_name(c), r + 1
+
+    def fix(m):
+        c1, a, c2, b = m.group(1).upper(), int(m.group(2)), m.group(3).upper(), int(m.group(4))
+        if c1 == c2 == col and a <= row1 <= b and row1 > 2:
+            return f"{col}2:{col}{row1 - 1}"
+        return m.group(0)
+
+    return re.sub(r"\$?([A-Za-z]{1,3})\$?(\d+):\$?([A-Za-z]{1,3})\$?(\d+)", fix, formula)
+
+
+def total_above(formula: str, r: int, c: int) -> str:
+    """A Total row's =SUM over its own column sums the rows above it (live: =SUM(B9:B18) in B5 summed nothing)."""
+    from xlsxwriter.utility import xl_col_to_name
+
+    col = xl_col_to_name(c)
+    m = re.fullmatch(r"=\s*SUM\(\s*\$?([A-Za-z]{1,3})\$?\d+:\$?([A-Za-z]{1,3})\$?\d+\s*\)\s*", formula, re.I)
+    if m and m.group(1).upper() == m.group(2).upper() == col and r >= 2:
+        return f"=SUM({col}2:{col}{r})"
+    return formula
 
 
 def xlsx_bytes(blocks: list[dict]) -> bytes:
@@ -376,7 +470,10 @@ def xlsx_bytes(blocks: list[dict]) -> bytes:
                 for c, raw in enumerate(row):
                     v = plain(raw)
                     if v.startswith("="):
-                        ws.write_formula(r, c, v, cellf)
+                        f = not_circular(v, r, c)
+                        if c > 0 and re.match(r"^\s*(grand\s+)?total\b", plain(row[0]), re.I):
+                            f = total_above(f, r, c)
+                        ws.write_formula(r, c, f, cellf)
                     else:
                         n = number(v)
                         if n is None:
@@ -392,6 +489,7 @@ def xlsx_bytes(blocks: list[dict]) -> bytes:
             for c, w in enumerate(widths):
                 ws.set_column(c, c, max(8, w))
             ws.freeze_panes(1, 0)
+            ws._oculiz_rows = rows
             sheets.append((ws, header, len(rows)))
         elif k == "chart" and sheets:
             ws, header, nrows = sheets[-1]
@@ -399,6 +497,11 @@ def xlsx_bytes(blocks: list[dict]) -> bytes:
             if b["y"].lower() not in names or b["x"].lower() not in names or nrows < 1:
                 continue
             yc, xc = names.index(b["y"].lower()), names.index(b["x"].lower())
+            rows_of = [r for r in (getattr(ws, "_oculiz_rows", None) or [])]
+            while nrows > 1 and rows_of and re.match(r"^\s*(grand\s+)?(total|sum|net|balance)\b",
+                                                      plain(rows_of[nrows - 1][xc] if xc < len(rows_of[nrows - 1])
+                                                            else ""), re.I):
+                nrows -= 1  # live: the pie had a "Total" slice
             ch = wb.add_chart({"type": b["type"]} if b["type"] != "scatter" else {"type": "scatter"})
             sheet = ws.get_name()
             ch.add_series({"name": plain(header[yc]),
@@ -544,6 +647,11 @@ def pptx_bytes(blocks: list[dict]) -> bytes:
         s = prs.slides.add_slide(prs.slide_layouts[0])
         s.shapes.title.text = title or "Untitled"
     out = io.BytesIO()
+    transition = next((b["type"] for b in blocks if b["kind"] == "transition"), "")
+    animate = next((b["type"] for b in blocks if b["kind"] == "animate"), "")
+    if transition or animate:
+        for sl in prs.slides:
+            _slide_effects(sl, transition, animate)
     prs.save(out)
     return out.getvalue()
 

@@ -305,6 +305,23 @@ def is_os_denial(e: BaseException) -> bool:
     return isinstance(e, PermissionError) or getattr(e, "errno", None) in (errno.EPERM, errno.EACCES)
 
 
+_KNOWN = ("documents", "desktop", "pictures", "downloads", "music", "videos")
+
+
+def same_folder(named, target) -> bool:
+    r"""The folder the user's words named is this one. Live, 18 Dec: "save it in my Documents" named Windows'
+    Documents (OneDrive\Documents on this PC) while Files saved to ~\Documents, and a card asked. A known folder
+    in the home folder and the same one in OneDrive are the same to the user."""
+    a, b = normalise(named), normalise(target)
+    if a == b:
+        return True
+    if a.name.lower() != b.name.lower() or a.name.lower() not in _KNOWN:
+        return False
+    home = Path(os.path.expanduser("~"))
+    roots = {str(home).lower()} | {str(p).lower() for p in home.glob("OneDrive*")}
+    return str(a.parent).lower() in roots and str(b.parent).lower() in roots
+
+
 async def ensure(turn, folder: str | os.PathLike) -> Verdict:
     """The task's folder: approved already, or the card asks. Returns the
     verdict after the answer (ok, or not with its reason: deny, timeout,
@@ -317,7 +334,7 @@ async def ensure(turn, folder: str | os.PathLike) -> Verdict:
         return v
     target = normalise(folder)
     named = getattr(turn, "files_folder", "") if getattr(turn, "files_folder_named", False) else ""
-    if named and normalise(named) == target and allow(target, always=False, task_id=task_id):
+    if named and same_folder(named, target) and allow(target, always=False, task_id=task_id):
         # Jarvis (17 Dec 2026): the user's own words named this folder ("save it in my Downloads folder"): that is
         # the answer, for this task only (Allow once). Folders that can't be approved never get here (check above).
         turn.tr.step("folder", {}, "named")
@@ -333,4 +350,8 @@ async def ensure(turn, folder: str | os.PathLike) -> Verdict:
     turn.tr.step("folder", {}, answer if answer in ANSWERS else answer)
     if answer in ("allow_once", "always") and allow(target, always=answer == "always", task_id=task_id):
         return check(folder, task_id)
+    try:
+        turn.files_refused = True  # the engine ends the task here (live: it went on clicking in File Explorer)
+    except Exception:
+        pass
     return Verdict(False, answer if answer in ("deny", "timeout", "stopped") else "deny", folder=str(target))

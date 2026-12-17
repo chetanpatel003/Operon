@@ -16,6 +16,7 @@ planner looks again.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -109,6 +110,46 @@ _LOOKUP_SITE = (("wikipedia", "Wikipedia", "https://en.wikipedia.org/w/index.php
 _LOOKUP_VERB = r"(?:search|look\s+(?:it\s+|this\s+|that\s+)?up|check|find\s+(?:it|out))"
 _LOOKUP_NOT = r"\b(?:e-?mails?|mail|inbox|gmail|outlook|book|buy|order|pay|fill|form|apply|send|reply|download|" \
               r"sign\s+(?:in|up)|log\s+in|play|spotify|youtube|file|folder|word|excel|powerpoint|canva|pdf)\b"
+
+
+# Live, 18 Dec: "open my email ..." asked 'Open the app "Mail"? That app isn't one you asked for.' The words name the
+# KIND of app (email, music, a spreadsheet): an app or site of that kind is the one they asked for.
+_KINDS = (
+    (r"e-?mails?|mail|inbox|gmail|outlook", ("outlook", "outlook (new)", "outlook (classic)", "mail", "gmail",
+                                             "thunderbird"), ("mail.google.com", "outlook.live.com",
+                                                              "outlook.office.com", "outlook.office365.com")),
+    (r"music|songs?|playlist|album|podcast|gaana|gaane", ("spotify", "apple music", "media player", "music"),
+     ("open.spotify.com", "music.youtube.com", "youtube.com", "spotify.com")),
+    (r"videos?|youtube", ("youtube",), ("youtube.com",)),
+    (r"browser|web|internet|online|google|search", ("microsoft edge", "edge", "google chrome", "chrome", "firefox",
+                                                    "brave", "opera"), ("google.com", "bing.com")),
+    (r"spreadsheets?|sheets?|excel|workbook|pivot|chart", ("excel",), ()),
+    (r"documents?|docs?|word|letter|essay|report|resume|cv", ("word",), ()),
+    (r"presentations?|slides?|decks?|powerpoint|ppt", ("powerpoint",), ()),
+    (r"notes?|notepad", ("notepad", "onenote", "onenote for windows 10", "sticky notes"), ()),
+    (r"calendar|meetings?|schedule", ("calendar", "outlook", "outlook (new)"), ("calendar.google.com",)),
+    (r"design|poster|canva|banner|flyer|thumbnail", ("canva",), ("canva.com",)),
+    (r"flights?|trains?|tickets?|book(?:ing)?|travel|hotels?", (), ("makemytrip.com", "goibibo.com", "irctc.co.in",
+                                                                    "cleartrip.com", "google.com", "ixigo.com",
+                                                                    "skyscanner.co.in", "booking.com")),
+    (r"pdfs?", ("adobe acrobat", "acrobat", "microsoft edge", "edge"), ()),
+    (r"whatsapp|messages?|chat", ("whatsapp",), ("web.whatsapp.com",)),
+)
+
+
+def kind_named(goal: str, app: str = "", host: str = "") -> bool:
+    """The words name the kind of app or site this is ("my email" → Outlook, Mail, Gmail)."""
+    import re as _re
+
+    low = (goal or "").lower()
+    for words, apps, hosts in _KINDS:
+        if not _re.search(r"\b(?:" + words + r")\b", low):
+            continue
+        if app and app in apps:
+            return True
+        if host and any(host == h or host.endswith("." + h) for h in hosts):
+            return True
+    return False
 
 
 def web_lookup(goal: str) -> Optional[tuple]:
@@ -238,14 +279,23 @@ def play_control(controls, q: str) -> Optional[Control]:
     if not want:
         return None
     best, best_score = None, None
+    label, since = "", 99  # the last title read before a control (live: Spotify's top result is a heading, then "Play")
     for c in controls or ():  # in reading order: the player's own ranking
         name = str(getattr(c, "name", "") or "")
         low = name.lower().strip()
-        if not low.startswith("play ") or getattr(c, "role", "") not in ("button", "link", "menuitem", ""):
+        role = getattr(c, "role", "")
+        since += 1
+        if low == "play" and label and since <= 4 and role in ("button", ""):
+            rest = label  # a card's own Play button: named by the title just before it
+        elif not low.startswith("play ") or role not in ("button", "link", "menuitem", ""):
+            if role not in ("button", "menuitem", "checkbox", "slider") and 2 < len(low) <= 160 \
+                    and not low.startswith(("play", "pause")):
+                label, since = low, 0
             continue
+        else:
+            rest = low[5:]
         if "disabled" in (getattr(c, "state", ()) or ()):
             continue
-        rest = low[5:]
         have = _title_words(rest)
         if not want <= have:
             continue  # every word of the title
@@ -532,6 +582,14 @@ class Engine:
             if lim:
                 self.trace.event("limit", which=lim)
                 return self._result(LIMIT, "I've stopped here: this is taking longer than it should.")
+            want_play = getattr(self, "_play_want", None)
+            if want_play and self.acted > getattr(self, "_play_checked", 0):
+                # live, 18 Dec: the song played after the planner's click, and the model's done check said "no" for
+                # 40 s: the player's media session is asked first (code, no look): playing it is, it's done
+                self._play_checked = self.acted
+                res = await self._playing_now(*want_play)
+                if res is not None:
+                    return res
             obs = await self._look()
             before = (self.acted, len(self._answers), self._again, self.shown)
             outcome = await self._plan_and_run(obs)
@@ -766,6 +824,7 @@ class Engine:
                                     + f" in {got.get('app') or site}.")
             await asyncio.sleep(0.5)
         self.trace.event("play", phase="playing", confirmed=False)
+        self._play_want = (site, q)  # the planner carries on; each of its clicks is checked the same way
         return None
 
     async def _go_home(self) -> None:
@@ -1145,7 +1204,12 @@ class Engine:
             out = await self.files.run(m.group(1).strip())
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as e:  # live, 18 Dec: an xlsx was made and opened, then this said "Files couldn't do that"
+            import traceback
+
+            tb = traceback.extract_tb(e.__traceback__)[-3:]
+            self.trace.event("files", phase="error", error=f"{type(e).__name__}: {str(e)[:200]}",
+                             at=" < ".join(f"{os.path.basename(f.filename)}:{f.lineno}" for f in reversed(tb)))
             out = {"outcome": "error", "said": []}
         ok = out.get("outcome") != "error"
         self.trace.event("files", phase="end", outcome=str(out.get("outcome") or ""), ended=str(out.get("ended") or ""),
@@ -1264,6 +1328,8 @@ class Engine:
         """G1/G2: open a site or an app through the opener: act() and the gate (F2's tab reuse for a page; the
         terminal's app launch for an app). A site or app the words name opens in every mode, dry run included; one
         they don't name opens only in an acting mode (dry run: the plan)."""
+        from urllib.parse import urlsplit
+
         named = self.named(cmd)
         what = describe(cmd, None)
         verdict = await self.safety.assess(cmd, None, self._obs, self.mode, self.goal, use_model=use_model)
@@ -1277,7 +1343,14 @@ class Engine:
             self.tasks.add_command(what, cmd.kind.value, tasks_mod.REFUSED, verdict.rule)
             await self.host.say(verdict.card)
             raise _Finish(self._result(REFUSED, verdict.card))
-        if verdict.action == CONFIRM and not named:
+        # the words name its kind ("open my email" → Outlook, "book a flight" → a booking site): what they asked for,
+        # no card (live, 18 Dec: 'Open the app "Mail"? That app isn't one you asked for.'). A dry run still only
+        # opens what the words name outright.
+        asked = named or kind_named(" " + " ".join(self.goal.lower().split()) + " ",
+                                    app=" ".join((cmd.app or "").lower().split()) if cmd.kind == CommandKind.OPEN_APP
+                                    else "", host="" if cmd.kind == CommandKind.OPEN_APP else
+                                    (urlsplit(cmd.url).hostname or "").lower().removeprefix("www."))
+        if verdict.action == CONFIRM and not asked:
             if not await self.host.confirm(verdict.card or f"{what}?"):
                 self.tasks.add_command(what, cmd.kind.value, tasks_mod.SKIPPED, verdict.rule)
                 raise _Finish(self._result(DECLINED, "OK, I didn't open it."))
@@ -1428,7 +1501,7 @@ class Engine:
             raise _Replan()
 
     async def _done(self, cmd: Command) -> None:
-        words = cmd.text.strip()[:300] or "Done."
+        words = cmd.text.strip()[:2000] or "Done."  # live: a 300-char cap cut an answer mid-sentence
         if self.mode == Mode.DRY_RUN:
             if not any(e.kind not in ("say", "ask", "done") and e.state != tasks_mod.DONE
                        for e in self.tasks.commands()):  # nothing left to plan (an answer, or a named open, done)

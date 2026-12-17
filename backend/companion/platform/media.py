@@ -126,6 +126,13 @@ $pick = $null
 if ($want -eq 'TryPlayAsync') {
   $pick = @($all | Where-Object { $cur -and $_.SourceAppUserModelId -eq $cur.SourceAppUserModelId -and (St $_) -eq 'Paused' })[0]
   if (-not $pick) { $pick = @($all | Where-Object { (St $_) -eq 'Paused' })[0] }
+} elseif ($want -match 'Skip') {
+  # live, 18 Dec: "next song" went to a YouTube live stream (it can't skip) while Spotify sat paused: a player
+  # that can skip, the one playing first, then the one Windows shows, then any
+  $can = @($all | Where-Object { $c = $_.GetPlaybackInfo().Controls; if ($want -eq 'TrySkipNextAsync') { $c.IsNextEnabled } else { $c.IsPreviousEnabled } })
+  $pick = @($can | Where-Object { (St $_) -eq 'Playing' })[0]
+  if (-not $pick -and $cur) { $pick = @($can | Where-Object { $_.SourceAppUserModelId -eq $cur.SourceAppUserModelId })[0] }
+  if (-not $pick) { $pick = @($can)[0] }
 } else {
   $pick = @($all | Where-Object { (St $_) -eq 'Playing' })[0]
 }
