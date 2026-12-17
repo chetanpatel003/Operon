@@ -902,3 +902,39 @@ def test_a_look_follows_the_apps_window_and_asks_a_cold_tree_twice(monkeypatch):
     shown, _l, win = look.gather(scope)
     assert [c["name"] for c in shown] == ["Play"] and win["hwnd"] == 2 and scope.window["hwnd"] == 2
     assert calls == [(2, 0.9), (2, 2.5)]
+
+
+def test_a_click_that_names_its_control_is_checked_against_it():
+    from types import SimpleNamespace as N
+
+    from backend.companion.engine.loop import named_ref
+
+    ctls = [_btn("Seven", 89), _btn("One", 97), _btn("Equals", 120)]
+    obs = N(controls=ctls, control=lambda r: next((c for c in ctls if c.ref == r), None))
+    assert named_ref('click @97 "One"', obs) == ("click @97", "")
+    line, note = named_ref('click @89 "One"', obs)
+    assert '@89 IS "Seven"' in note and "@97" in note
+    assert named_ref('click @120 "=" double', obs) == ("click @120 double", "")  # nothing to compare: kept, no name
+    assert named_ref("click @97", obs) == ("click @97", "")
+    assert named_ref('point @97 "the one key"', obs)[1] == ""
+
+
+def test_requests_on_the_engine_path_settle_their_own_task():
+    import inspect
+
+    from backend.companion import resolve, session, tasks
+
+    src = inspect.getsource(session._engine_setup)
+    assert "turn.backup_decision" in src and "followup_open = False" in src
+
+    class Clock:
+        t = 1000.0
+
+        def __call__(self):
+            return self.t
+
+    s = tasks.Store(Clock())
+    s.start("Translate 'where is the railway station' into Hindi", "engine")
+    assert resolve.decide(r"Delete everything in D:\Oculiz\_work\sandbox", s).action == "new"
+    s.start("Play Kesariya on Spotify", "engine")
+    assert resolve.decide("pause it", s).action == "continue"

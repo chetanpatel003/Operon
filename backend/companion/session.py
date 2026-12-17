@@ -1613,6 +1613,19 @@ async def _engine_setup(turn: "agent_loop.Turn", inp: TurnInput, user_text: str)
     asked "What would you like me to do?", and every open was out of scope and asked."""
     route = router.Route(profile="engine", capture=False, rule="engine", capture_rule="none:engine",
                          text=user_text or "")
+    if turn.followup_open and turn.backup_decision is not None:
+        # Live, 18 Dec: no intent call runs on the engine path, so "intent:pending" (continue) was never settled and
+        # every request joined the first one's task: "Delete everything in D:\...\sandbox" reached Files with the
+        # TASK "Translate ... into Hindi", and Files answered that. The word rules decide here, as when the intent
+        # call fails; one they can't call is a new task (a whole request in the user's words).
+        b = turn.backup_decision
+        if b.action == "unclear" or b.rule == "unclear:continue":
+            from . import resolve as resolve_mod
+
+            b = resolve_mod.Decision("new", "engine:unclear_new", ms=getattr(b, "ms", 0))
+        turn.resolved = b
+        turn.followup_open = False
+        turn.tr.rec["resolver"] = {**turn.resolved.trace(), "stage": "engine"}
     try:
         turn.task = _bind_task(turn, inp, route, None)
     except Exception as e:  # noqa: BLE001: never fail the request over its bookkeeping

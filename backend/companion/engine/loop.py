@@ -433,6 +433,37 @@ def hands_the_request_on(goal: str, value: str, field: str) -> bool:
     return len(have) >= 4 and len(have & asked) >= 0.6 * len(have)
 
 
+def named_ref(line: str, obs: Optional[Observation]) -> tuple:
+    """`click @97 "One"` (and select, point, highlight): models name what they mean to press. Live, 18 Dec (Calculator):
+    every such line was refused ("extra words") and the plan stopped; the refs were also the wrong digits. The name
+    is taken off the line and checked against the control: (line without it, "") when it matches or there's nothing
+    to check, else (line, a note for the planner saying what @N really is)."""
+    import re as _re
+
+    m = _re.match(r'^\s*(click|point|highlight)\s+@(\d+)\s+"([^"]{1,80})"(.*)$', line or "")
+    if not m:
+        return line, ""
+    verb, ref, said, rest = m.group(1), int(m.group(2)), m.group(3), m.group(4)
+    bare = f"{verb} @{ref}{rest}"
+    if verb == "point":
+        return line, ""  # point @N "label" is already a command of its own
+    ctl = obs.control(ref) if obs is not None else None
+    if ctl is None:
+        return bare, ""
+    words = lambda t: {w for w in _re.findall(r"[a-z0-9]+", (t or "").lower())}  # noqa: E731
+    want, have = words(said), words(ctl.name or "")
+    if not want or not have or want <= have or have <= want:
+        return bare, ""
+    best = None
+    for c in getattr(obs, "controls", ()) or ():
+        if want <= words(c.name or ""):
+            best = c
+            break
+    hint = f' The control named "{said[:40]}" is @{best.ref}.' if best is not None else ""
+    return line, (f'@{ref} IS "{(ctl.name or "")[:40]}", NOT "{said[:40]}".{hint} Use the @N of the control you mean '
+                  "(in an app with keys, like Calculator, you may also type with key lines).")
+
+
 def on_screen(cmd: Command, obs: Optional[Observation]) -> Command:
     """The planner answers in the PICTURE's pixels; the drivers, the gate and the overlay work in logical screen
     points. Live, 18 Dec: the engine passed pixels on as points, so on the right-hand monitor (its windows start at
@@ -1141,6 +1172,15 @@ class Engine:
             site, q = got
             res = await self._play(site, q, "planner")
             raise _Finish(res) if res is not None else _Replan()
+        line, wrong = named_ref(line, self._obs)
+        if wrong:
+            # the planner named what it meant to press, and that control is something else: say what it is, look again
+            self._bad += 1
+            self.trace.event("line", ok=False, reason="ref_not_named")
+            self._answers.append(wrong)
+            if self._bad >= self.limits.max_bad_lines:
+                raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
+            raise _Replan()
         parsed = translator.translate(line)
         if not parsed.ok:
             self._bad += 1
