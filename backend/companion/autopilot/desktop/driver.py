@@ -459,8 +459,20 @@ class DesktopDriver:
         return await self._gate().run(command, None, self.scope.app, send)
 
     def _front_is_this_app(self, pid: int) -> bool:
+        """The task's app is in front, so keys and clicks land in it. Live, 17 Dec: when it isn't (a page opened in a
+        browser Windows kept behind, Oculiz's own box still up), bring the task's own window forward first; only if
+        that fails is the step refused."""
+        P = platform.get()
         try:
-            front = platform.get().windows().front or {}
+            front = P.windows().front or {}
+        except Exception:
+            return False
+        if int(front.get("pid") or 0) == pid:
+            return True
+        try:
+            if not P.show_window(self.scope.window):
+                return False
+            front = P.windows().front or {}
         except Exception:
             return False
         return int(front.get("pid") or 0) == pid

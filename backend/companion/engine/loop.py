@@ -75,6 +75,32 @@ class Host(Protocol):
 Actor = Callable[[Command, Optional[Control], Observation, bool], Awaitable[ActResult]]
 
 
+def control_names(obs: Optional[Observation]) -> list:
+    """The screen's buttons and fields by name (and state): what "done" can be read from when the text doesn't change."""
+    out = []
+    for c in (obs.controls if obs is not None else ()) or ():
+        name = str(getattr(c, "name", "") or "").strip()
+        if name:
+            state = ",".join(getattr(c, "state", ()) or ())
+            out.append(f"{getattr(c, 'role', '')} \"{name[:60]}\"" + (f" [{state}]" if state else ""))
+    return out
+
+
+def changed_controls(before: Optional[list], now: list, most: int = 16) -> str:
+    """Live, 17 Dec: "Pause the music" paused Spotify, but the done check read only the page's text, saw nothing
+    change, said no, and the planner pressed play again: on and off until the time limit. What changed on the screen's
+    controls since the task began (a Pause that's now Play, a box now checked, a new Send button) is the evidence."""
+    if before is None:
+        return ""
+    b, n = set(before), set(now)
+    gone = [x for x in before if x not in n][:most]
+    new = [x for x in now if x not in b][:most]
+    if not gone and not new:
+        return "\nCONTROLS: none changed since the task began."
+    return ("\nCONTROLS SINCE THE TASK BEGAN (gone -> new): " + "; ".join(gone or ["nothing"]) + " -> "
+            + "; ".join(new or ["nothing"]))
+
+
 _PLAY_FILLER = {"by", "the", "a", "an", "on", "song", "track", "video", "spotify", "youtube", "music", "official", "of",
                 "and", "feat", "ft"}
 
@@ -257,6 +283,7 @@ class Engine:
         self.acted = 0
         self._bad = 0
         self._obs: Optional[Observation] = None
+        self._before: Optional[list] = None  # the controls before Oculiz acted (the done check compares)
         self._stale = False
         self._answers: list[str] = []
         self.last_task = last_task  # E3: {"goal", "steps"} of the last finished task, for `routine save`
@@ -640,6 +667,8 @@ class Engine:
         obs = await self.driver.observe()
         self.looks += 1
         self._obs, self._stale = obs, False
+        if self._before is None or not self.acted:
+            self._before = control_names(obs)  # the screen before Oculiz did anything: what "done" is checked against
         self.trace.event("look", n=self.looks, controls=len(obs.controls), picture=obs.image is not None,
                          ms=int((time.monotonic() - t0) * 1000))
         return obs
@@ -756,6 +785,10 @@ class Engine:
             if self._results_open:
                 # Jarvis: the results are on the screen already: never a second search; start one playing
                 self.trace.event("line", ok=False, reason="play_again")
+                self._play_again = getattr(self, "_play_again", 0) + 1
+                if self._play_again >= 3:  # live: 11 in a row while the results were behind another window
+                    raise _Finish(self._result(FAILED, "The results are open, but I couldn't get to them on the "
+                                                       "screen. Click on them and ask me again."))
                 self._answers.append("THE SEARCH RESULTS ARE ALREADY OPEN ON THIS SCREEN: do not write play again. "
                                      "Click the Play button on the top result (or double-click the first match).")
                 raise _Replan()
@@ -1142,7 +1175,8 @@ class Engine:
         if self.quick is not None and self.acted:
             obs = await self.driver.observe()
             ans = await quick_mod.ask(self.quick, quick_mod.STEP_DONE,
-                                      f"GOAL: {self.goal[:400]}\nSCREEN: {(obs.title or '')} {(obs.data_text or '')[:1500]}")
+                                      f"GOAL: {self.goal[:400]}\nSCREEN: {(obs.title or '')} {(obs.data_text or '')[:1500]}"
+                                      + changed_controls(self._before, control_names(obs)))
             self.trace.event("quick", question="step_done", answer=ans.value, by=ans.source, ms=ans.ms)
             if ans.source == "model" and ans.value is False and not self._limit():
                 self._answers.append("CHECK: the screen does not show the goal done yet.")

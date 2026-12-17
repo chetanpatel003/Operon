@@ -106,6 +106,12 @@ async def _front_driver(turn):
         front = wins.front or {}
     except Exception:
         wins, front = None, {}
+    opened = int(getattr(turn, "engine_opened_hwnd", 0) or 0)
+    if opened and wins is not None:
+        # the window that opened the page (its title changed), even if Windows kept it behind: never the one in front
+        turn.engine_opened_hwnd = 0
+        front = next((w for w in (getattr(wins, "stack", None) or []) if isinstance(w, dict)
+                      and int(w.get("hwnd") or 0) == opened), front)
     if not_a_target(front) and wins is not None:
         # Jarvis: Oculiz's own window (Settings, the main window), or another app's overlay (HeyClicky's, a
         # recorder's frame), is in front: work in the user's app just behind it, the one they were in.
@@ -210,9 +216,11 @@ def _bring_forward_what_opened(turn) -> None:
         h = int(w.get("hwnd") or 0)
         if h and h in titles and str(w.get("title") or "") != titles[h] and w.get("pid") and not not_a_target(w):
             try:
-                P.show_window(w)
+                shown = bool(P.show_window(w))
             except Exception:
-                pass
+                shown = False
+            turn.engine_opened_hwnd = h  # the window to work in, even if Windows kept it behind (_front_driver)
+            turn.engine_opened_shown = shown
             return
 
 

@@ -487,3 +487,65 @@ def test_the_windows_walk_goes_into_grids_and_deep_trees():
     src = open(uia.__file__, encoding="utf-8").read()
     assert uia.MAX_DEPTH >= 32 and uia.GRID_BUDGET >= 200
     assert "if ct not in _SKIP_SUBTREE and not heavy" not in src  # grids used to be skipped whole
+
+
+def test_the_done_check_sees_a_pause_that_became_play():
+    from types import SimpleNamespace
+    from backend.companion.engine.loop import changed_controls, control_names
+
+    before = control_names(SimpleNamespace(controls=[_btn("Previous", 1), _btn("Pause", 2), _btn("Next", 3)]))
+    after = control_names(SimpleNamespace(controls=[_btn("Previous", 1), _btn("Play", 2), _btn("Next", 3)]))
+    said = changed_controls(before, after)
+    assert 'button "Pause"' in said and 'button "Play"' in said and said.index("Pause") < said.index("Play")
+    assert "none changed" in changed_controls(before, before)
+    assert changed_controls(None, after) == ""
+
+
+def test_a_key_or_click_brings_the_tasks_own_window_forward_first(monkeypatch):
+    from types import SimpleNamespace
+    from backend.companion import platform
+    from backend.companion.autopilot.desktop.driver import DesktopDriver
+
+    state = {"front": {"pid": 7, "hwnd": 70}, "shown": []}
+
+    class P:
+        def windows(self):
+            return SimpleNamespace(front=state["front"], stack=[])
+
+        def show_window(self, w):
+            state["shown"].append(w["hwnd"])
+            if w["hwnd"] == 50:
+                state["front"] = {"pid": 5, "hwnd": 50}
+                return True
+            return False
+
+    monkeypatch.setattr(platform, "get", lambda: P())
+    d = DesktopDriver.__new__(DesktopDriver)
+    d.scope = SimpleNamespace(window={"pid": 5, "hwnd": 50}, app="Edge")
+    assert d._front_is_this_app(5) and state["shown"] == [50]
+    d.scope = SimpleNamespace(window={"pid": 9, "hwnd": 90}, app="X")
+    assert not d._front_is_this_app(9)  # Windows kept it behind: refused, never typed into the wrong window
+
+
+def test_the_rebind_works_in_the_window_that_opened_the_page(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from backend.companion import platform
+    from backend.companion.engine import entry
+
+    claude = {"hwnd": 1, "pid": 11, "app": "claude", "title": "chat"}
+    edge = {"hwnd": 2, "pid": 22, "app": "msedge", "title": "lofi - YouTube"}
+
+    class P:
+        def windows(self):
+            return SimpleNamespace(front=claude, stack=[claude, edge])
+
+        def show_window(self, w):
+            return False  # Windows refused
+
+    monkeypatch.setattr(platform, "get", lambda: P())
+    turn = SimpleNamespace(engine_titles={1: "chat", 2: "New tab"})
+    entry._bring_forward_what_opened(turn)
+    assert turn.engine_opened_hwnd == 2 and turn.engine_opened_shown is False
+    d = asyncio.run(entry._front_driver(turn))
+    assert d is not None and int(d.scope.window["hwnd"]) == 2

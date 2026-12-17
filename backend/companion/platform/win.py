@@ -268,12 +268,7 @@ class WinPlatform:
         if hwnd <= 0:
             return False
         try:
-            import ctypes
-
-            user32 = ctypes.windll.user32
-            if user32.IsIconic(hwnd):
-                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-            return bool(user32.SetForegroundWindow(hwnd))
+            return _to_front(hwnd)
         except Exception:
             return False
 
@@ -439,3 +434,46 @@ class WinPlatform:
 
     def warm_up(self) -> None:
         self.src.warm_up()
+
+
+def _to_front(hwnd: int) -> bool:
+    """Bring a window to the front and say whether it really is. Live, 17 Dec: the backend runs behind Oculiz's own
+    window, and Windows ignores SetForegroundWindow from a process that isn't in front: YouTube's results opened in Edge
+    behind the Claude app, and the task read the Claude app instead. The standard ways round it, in order: plain;
+    joined to the front window's input (AttachThreadInput), which Windows lets bring a window forward; then
+    SwitchToThisWindow, what Alt+Tab uses. Each is checked by asking Windows what is in front."""
+    import ctypes
+    import time as _t
+
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    if user32.GetForegroundWindow() == hwnd:
+        return True
+
+    def front(wait: float = 0.15) -> bool:
+        t_end = _t.monotonic() + wait
+        while True:
+            if user32.GetForegroundWindow() == hwnd:
+                return True
+            if _t.monotonic() >= t_end:
+                return False
+            _t.sleep(0.03)
+
+    user32.SetForegroundWindow(hwnd)
+    if front():
+        return True
+    me = kernel32.GetCurrentThreadId()
+    fg_thread = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+    to_thread = user32.GetWindowThreadProcessId(hwnd, None)
+    joined = [t for t in {fg_thread, to_thread} if t and t != me and user32.AttachThreadInput(me, t, True)]
+    try:
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    finally:
+        for t in joined:
+            user32.AttachThreadInput(me, t, False)
+    if front():
+        return True
+    user32.SwitchToThisWindow(hwnd, True)
+    return front(0.4)
