@@ -94,22 +94,37 @@
       cursor = doc.createElementNS(SVG, "svg");
       cursor.setAttribute("class", "oculiz-pointer");
       cursor.setAttribute("aria-hidden", "true");
-      cursor.setAttribute("width", "28");
-      cursor.setAttribute("height", "28");
-      cursor.setAttribute("viewBox", "0 0 28 28");
+      cursor.setAttribute("width", "30");
+      cursor.setAttribute("height", "30");
+      cursor.setAttribute("viewBox", "0 0 30 30");
+      // the user, 18 Dec: an arrow like HeyClicky's, in Oculiz's blended green and black. A sleek arrowhead, its tip
+      // at (3, 3): Oculiz green at the tip, fading to near-black at the tail, a thin green edge so it reads on dark
+      // screens, and a soft glow (companion.css).
+      const defs = doc.createElementNS(SVG, "defs");
+      const grad = doc.createElementNS(SVG, "linearGradient");
+      grad.setAttribute("id", "oculiz-arrow-fill");
+      grad.setAttribute("x1", "0"); grad.setAttribute("y1", "0"); grad.setAttribute("x2", "1"); grad.setAttribute("y2", "1");
+      [["0", "#3dffc0"], ["0.3", "#14b582"], ["0.6", "#073b29"], ["1", "#010604"]].forEach(([at, colour]) => {
+        const stop = doc.createElementNS(SVG, "stop");
+        stop.setAttribute("offset", at);
+        stop.setAttribute("stop-color", colour);
+        grad.appendChild(stop);
+      });
+      defs.appendChild(grad);
+      cursor.appendChild(defs);
       const p = doc.createElementNS(SVG, "path");
-      p.setAttribute("d", "M3 2 L3 22 L8.5 17 L12.5 26 L16 24.5 L12 15.5 L20 15.5 Z");
+      p.setAttribute("d", "M3 3 L26.5 11.5 L15.5 15.5 L11.5 26.5 Z");
       cursor.appendChild(p);
-      const dot = doc.createElementNS(SVG, "circle");
-      dot.setAttribute("cx", "3"); dot.setAttribute("cy", "2"); dot.setAttribute("r", "2");
-      dot.setAttribute("class", "oculiz-pointer-dot");
-      cursor.appendChild(dot);
+      const shine = doc.createElementNS(SVG, "path");
+      shine.setAttribute("d", "M5.5 5.5 L18 10.2");
+      shine.setAttribute("class", "oculiz-pointer-shine");
+      cursor.appendChild(shine);
       cursor.style.transform = "translate(" + (x - 3) + "px," + (y + 60) + "px)";
       doc.body.appendChild(cursor);
       void cursor.getBoundingClientRect();  // start the glide from just below the target
     }
     cursor.classList.add("on");
-    cursor.style.transform = "translate(" + (x - 3) + "px," + (y - 2) + "px)";
+    cursor.style.transform = "translate(" + (x - 3) + "px," + (y - 3) + "px)";
     if (cursorTimer) clearTimeout(cursorTimer);
     cursorTimer = setTimeout(hidePointer, 4000);
   }
