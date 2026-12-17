@@ -67,6 +67,8 @@ Oculiz's own commands (same in both shells):
   oculiz default-app EXT APP | oculiz setting dark_mode on|off | oculiz setting volume 0-100
   oculiz setting wallpaper PATH | oculiz empty-trash   (Oculiz's own trash only, never the system Trash)
   oculiz setting brightness 0-100|up|down | oculiz setting bluetooth|wifi|night_shift on|off
+  oculiz setting display pc_only|duplicate|extend|second_only   (which screens show the desktop: "only my monitor,
+                                                                  not the laptop" is second_only)
   oculiz keep-awake MINUTES | oculiz power lock|sleep|restart|shutdown|signout | oculiz default-browser APP
   oculiz health battery|os|updates|update-page|backup|encryption|firewall|devices|network|internet|speed|speed-site|disk
   oculiz media pause|next|previous | oculiz screenshot [window] | oculiz copy path|text FILE | oculiz eject NAME

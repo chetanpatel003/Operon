@@ -1274,8 +1274,6 @@ async function loadEngine() {
   more.appendChild(el("summary", "", "More"));
   box.appendChild(more);
   const moreToggle = (title, text, on, onChange) => { const cb = toggle(title, text, on, onChange); more.appendChild(cb.parentNode); };
-  moreToggle("Use the old companion", "Guide, Files and answers the way Oculiz worked before.", !!d.legacy,
-    (on) => setting({ id: "legacy", on }));
   moreToggle("Let other apps on this computer use Oculiz", "An MCP server they start themselves; nothing opens a port. "
     + "They can only plan for now.", !!d.mcp, (on) => setting({ id: "mcp", on }));
   if (d.mcp) more.appendChild(el("div", "muted", "Command for the other app: oculiz-backend --mcp "

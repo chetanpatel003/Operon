@@ -25,8 +25,39 @@ from .modes import Mode
 
 log = logging.getLogger("oculiz.engine")
 
-DISCLOSURE_LINE = ("Before I look at your screen, please read 'What leaves your computer' in Settings, under Engine. "
-                   "Nothing was sent.")
+DISCLOSURE_LINE = ("Okay, I won't look at your screen. Nothing was sent. Ask again whenever you're ready, or read "
+                   "'What leaves your computer' in Settings, under Engine.")
+# Jarvis: the first request asks once, on the orb, in one card: what leaves the computer, and the hands. "Go ahead"
+# (the user's click, Enter or their spoken yes on this card; never a page's or a model's words) is both consents.
+HANDS_CARD = ("To do things for you I look at the window in front and use your mouse and keyboard, with an Oculiz "
+              "pointer showing where. What's on the screen and what you ask go to the AI you picked; Oculiz keeps "
+              "none of it. Move your mouse or press Esc and I stop. Go ahead?")
+HANDS_CARD_LIVE = HANDS_CARD.replace("what you ask go", "what you ask (in live talk, your voice too) go")
+
+
+def hands_unanswered() -> bool:
+    """Drive's consent was never answered (not on, not switched off in Settings), and the user didn't pick Teach me."""
+    from ... import settings
+
+    return settings.load().get(modes.CONSENT_KEYS[Mode.DRIVE]) is None and modes.chosen() != Mode.GUIDE
+
+
+def grant_hands() -> Mode:
+    """The user said yes on the orb: Oculiz may use the mouse and keyboard from now on (Settings switches it off)."""
+    modes.set_consent(Mode.DRIVE, True)
+    if modes.chosen() != Mode.GUIDE:
+        modes.set_mode(Mode.DRIVE)
+    return modes.effective()
+
+
+async def _first_card(ui) -> bool:
+    from . import live
+
+    text = HANDS_CARD_LIVE if live.enabled() else HANDS_CARD
+    answer = await ui.ui._card(("yes", "no", "dismiss"), {
+        "kind": "offer", "summary": text,
+        "choices": [{"answer": "yes", "label": "Go ahead"}, {"answer": "no", "label": "Not now"}]})
+    return answer == "yes"
 CANT_HERE_LINE = "I can't read the app in front. Bring the window you want to the front and ask again."
 OWN_WINDOW_LINE = ("Oculiz's own window is in front. Click into the app you want me to work in, then ask again from "
                    "the type box or the talk key.")
@@ -71,9 +102,21 @@ async def _front_driver(turn):
     from ..autopilot.desktop.driver import DesktopDriver
 
     try:
-        front = platform.get().windows().front or {}
+        wins = platform.get().windows()
+        front = wins.front or {}
     except Exception:
-        front = {}
+        wins, front = None, {}
+    if own_window(front) and wins is not None:
+        # Jarvis: Oculiz's own window (Settings, the main window) is in front: work in the user's app just behind it,
+        # the one they were in, instead of asking them to click it.
+        behind = next((w for w in (getattr(wins, "stack", None) or []) if isinstance(w, dict) and w.get("hwnd")
+                       and w.get("pid") and not own_window(w)), None)
+        if behind is not None:
+            front = behind
+            try:  # forward, so the mouse and keys land in it (nothing opens: it's already open)
+                platform.get().show_window(behind)
+            except Exception:
+                pass
     if not front.get("hwnd") or not front.get("pid"):
         return None
     if own_window(front):
@@ -148,6 +191,7 @@ class EngineHost:
         self.ui = OverlayHost(turn, host, driver)
         self._preview: list = []
         self.live_task: Optional[str] = None  # E8: this request is a live session's do_task
+        self.go = False  # Jarvis: the user clicked "Do it for me" on the dry-run plan card
 
     # -- E2: show before doing (the driving overlay's ring; driving-bar.js, state "show") ---------------------------
 
@@ -223,9 +267,16 @@ class EngineHost:
         shown = [str(x)[:120] for x in lines][:16] or ["Nothing to do on this screen."]
         await self.speak(plan_summary(lines), wait_s=0)
         cycler = asyncio.ensure_future(self._cycle())
+        offer = hands_unanswered() and any(str(x).startswith("  ") for x in lines)
+        choices = ([{"answer": "do_it", "label": "Do it for me"}] if offer else []) + \
+            [{"answer": "dismiss", "label": "Close"}]
         try:
-            await self.ui._card(("dismiss",), {"kind": "engine_plan", "summary": "Dry run: what I would do",
-                                               "lines": shown, "choices": [{"answer": "dismiss", "label": "Close"}]})
+            answer = await self.ui._card(("do_it", "dismiss") if offer else ("dismiss",),
+                                         {"kind": "engine_plan", "summary": "Dry run: what I would do",
+                                          "lines": shown, "choices": choices})
+            # Jarvis: the user's own click on "Do it for me" is the consent (a card answer, never words from a page
+            # or a model); entry._run then does the task for real.
+            self.go = answer == "do_it"
         finally:
             cycler.cancel()
             if self._preview:
@@ -381,7 +432,7 @@ async def run(turn, host, words: str) -> Optional[EngineResult]:
         raise
 
 
-async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[EngineResult]:
+async def _run(turn, host, words: str, live_task: Optional[str], again: bool = False) -> Optional[EngineResult]:
     global RUNNING, LAST_TASK
     from . import live
 
@@ -400,10 +451,13 @@ async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[Eng
         live.report(live_task, "done", switched)
         return None
     if not config.disclosure_seen():
-        await ui.say(DISCLOSURE_LINE)
-        turn.tinfo["outcome"] = "answered"
-        live.report(live_task, "not_allowed", DISCLOSURE_LINE)
-        return None
+        if not await _first_card(ui):
+            await ui.say(DISCLOSURE_LINE)
+            turn.tinfo["outcome"] = "answered"
+            live.report(live_task, "not_allowed", DISCLOSURE_LINE)
+            return None
+        config.set_disclosure_seen()
+        grant_hands()
     mode = modes.effective()
     try:  # E9, fast: the kept-alive connection to Oculiz's server, opened before the first call (F59)
         from ...clients import oculiz_conn
@@ -457,6 +511,8 @@ async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[Eng
             await eng.driver.close()  # the driver it ended with (G1: a rebind may have changed it)
         except Exception:
             log.exception("engine driver close failed")
+    if ui.go and res.outcome == PLANNED and not again and grant_hands() == Mode.DRIVE:
+        return await _run(turn, host, words, live_task, again=True)  # "Do it for me": the same request, done for real
     if res.outcome in (DONE, PLANNED) and not eng.routine_action and res.tasks.commands():
         LAST_TASK = {"goal": words, "steps": res.tasks.card_lines()}  # E3: what `routine save` keeps (scrubbed then)
     elif eng.routine_action == "run" and res.outcome in (DONE, PLANNED):

@@ -43,7 +43,8 @@ point @N "label"         show the user where something is (ink on the screen; no
 highlight @N             mark a control (or highlight X,Y W,H); circle X,Y R; arrow X1,Y1 X2,Y2; clear
 open url "https://…"
 play "what" on youtube   play a song or video (or: on spotify); it's looked up and opened for you, no clicks
-files "the task"         files, folders, system settings (dark mode, volume), screenshots, opening a file or folder,
+files "the task"         files, folders, system settings (dark mode, volume, brightness, Wi-Fi, which screens or
+                         monitors show the desktop), screenshots, opening a file or folder,
                          and MAKING a finished file from what you know (an essay, letter, report, CV, table, budget,
                          deck) as Word, PDF, Excel, PowerPoint or a web page, saved where they said and opened:
                          Oculiz's Files helper does it all (made-up: files "tidy the Quarkle folder", files "write

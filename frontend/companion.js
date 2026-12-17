@@ -2204,9 +2204,11 @@
     typeOpen = false;
     const text = els.typeinput.value.trim();
     els.typebox.classList.add("hidden");
-    invoke("companion_focus", { focus: false });
+    // Jarvis: focus goes back to the user's app BEFORE the request leaves, so the engine reads their window in front
+    // (not the orb's type box) and acts there.
+    const back = Promise.resolve(invoke("companion_focus", { focus: false })).catch(() => {});
     updateRegions();
-    if (send && text) runTurn({ text, look: present.on }, { you: text });
+    if (send && text) back.then(() => runTurn({ text, look: present.on }, { you: text }));
     else {
       setState("idle");
       recomputeBusy();

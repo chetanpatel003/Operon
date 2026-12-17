@@ -55,8 +55,20 @@ RECIPES = {
     "night_shift": Recipe("night_shift", "Night Shift", "on or off"),
     "keep_awake": Recipe("keep_awake", "keeping the computer awake", "minutes, 0 to stop"),
     "lock_screen": Recipe("lock_screen", "the screen lock", "now"),
+    # Jarvis: which screens show the desktop (Windows' Win+P choices), through SetDisplayConfig
+    "display": Recipe("display", "which screens are used",
+                      "pc_only (this screen only), duplicate, extend, or second_only (the other monitor only)"),
 }
-DEVICE = ("brightness", "bluetooth", "wifi", "night_shift")
+DEVICE = ("brightness", "bluetooth", "wifi", "night_shift", "display")
+DISPLAY_MODES = {"pc_only": 0x1, "duplicate": 0x2, "extend": 0x4, "second_only": 0x8}  # SDC_TOPOLOGY_*
+_DISPLAY_WORDS = {
+    "pc_only": ("pc_only", "pc", "internal", "laptop", "laptop_only", "this_screen", "main_only", "built_in",
+                "pc_screen_only", "only_laptop"),
+    "duplicate": ("duplicate", "clone", "mirror", "same"),
+    "extend": ("extend", "extended", "both", "two", "dual"),
+    "second_only": ("second_only", "second", "external", "monitor", "monitor_only", "external_only",
+                    "second_screen_only", "projector", "projector_only", "tv", "only_monitor", "other"),
+}
 STEP_PERCENT = 15  # "brighter", "dimmer"
 KEEP_AWAKE_MAX = 24 * 60
 DROPPED = {
@@ -70,7 +82,9 @@ _ALIASES = {"dark": "dark_mode", "darkmode": "dark_mode", "appearance": "dark_mo
             "desktop_background": "wallpaper", "desktop_picture": "wallpaper", "dnd": "do_not_disturb",
             "focus": "do_not_disturb", "wi_fi": "wifi", "wireless": "wifi", "bt": "bluetooth",
             "night_light": "night_shift", "nightshift": "night_shift", "nightlight": "night_shift",
-            "screen_brightness": "brightness", "user": "users", "accounts": "users"}
+            "screen_brightness": "brightness", "user": "users", "accounts": "users",
+            "displays": "display", "screens": "display", "monitors": "display", "projection": "display",
+            "project": "display", "display_mode": "display"}
 _ON = {"on", "true", "yes", "1", "dark", "enable", "enabled"}
 _OFF = {"off", "false", "no", "0", "light", "disable", "disabled"}
 
@@ -124,6 +138,12 @@ def normalise(name: str, value: str) -> str:
         return str(int(v))
     if name == "lock_screen":
         return "locked"
+    if name == "display":
+        w = v.lower().replace("-", "_").replace(" ", "_")
+        for mode, words in _DISPLAY_WORDS.items():
+            if w in words:
+                return mode
+        raise RecipeError("invalid", "Displays: this screen only, duplicate, extend, or the other monitor only.")
     if name == "wallpaper":
         if not v:
             raise RecipeError("invalid", "Which picture?")
@@ -150,7 +170,7 @@ class FakeRunner(Runner):
     def __init__(self, values: dict | None = None, spaces: int = 1, fail: str = "") -> None:
         self.values = {"dark_mode": "off", "volume": "50", "wallpaper": "/System/Library/Desktop Pictures/Default.heic",
                        "brightness": "50", "bluetooth": "on", "wifi": "on", "night_shift": "off", "keep_awake": "0",
-                       "lock_screen": "unlocked", **(values or {})}
+                       "lock_screen": "unlocked", "display": "extend", **(values or {})}
         self.log: list[tuple[str, str, str]] = []
         self.spaces, self.fail = spaces, fail
 
@@ -325,6 +345,9 @@ class MacRunner(Runner):
         common = _read_common(name, "mac")
         if common is not None:
             return common
+        if name == "display":
+            raise RecipeError("unsupported", "On a Mac I can't switch screens this way yet: use System Settings, "
+                                             "Displays.")
         if name == "brightness":
             return _mac_brightness()
         if name == "bluetooth":
@@ -440,6 +463,43 @@ def _win_page(name: str):
     raise RecipeError("unsupported", f"Windows doesn't let me switch {label}, so I opened its settings page.")
 
 
+_QDC_DATABASE_CURRENT = 0x4
+_SDC_APPLY = 0x80
+_PATH_INFO_SIZE, _MODE_INFO_SIZE = 72, 64  # sizeof(DISPLAYCONFIG_PATH_INFO), sizeof(DISPLAYCONFIG_MODE_INFO)
+
+
+def _win_display_read() -> str:
+    """Which of Win+P's four choices is in use (QueryDisplayConfig's current topology)."""
+    import ctypes
+    from ctypes import wintypes
+
+    u = ctypes.windll.user32
+    n_path, n_mode = wintypes.UINT(0), wintypes.UINT(0)
+    if u.GetDisplayConfigBufferSizes(_QDC_DATABASE_CURRENT, ctypes.byref(n_path), ctypes.byref(n_mode)):
+        raise RecipeError("failed", "I couldn't read how your screens are set up.")
+    paths = ctypes.create_string_buffer(max(1, n_path.value) * _PATH_INFO_SIZE)
+    modes_ = ctypes.create_string_buffer(max(1, n_mode.value) * _MODE_INFO_SIZE)
+    topology = wintypes.UINT(0)
+    if u.QueryDisplayConfig(_QDC_DATABASE_CURRENT, ctypes.byref(n_path), paths, ctypes.byref(n_mode), modes_,
+                            ctypes.byref(topology)):
+        raise RecipeError("failed", "I couldn't read how your screens are set up.")
+    for mode, flag in DISPLAY_MODES.items():
+        if topology.value == flag:
+            return mode
+    return "extend"
+
+
+def _win_display_write(value: str) -> None:
+    """Win+P's choice, applied the way Windows' own projection menu does (SetDisplayConfig with a topology)."""
+    import ctypes
+
+    err = ctypes.windll.user32.SetDisplayConfig(0, None, 0, None, _SDC_APPLY | DISPLAY_MODES[value])
+    if err:
+        if value in ("second_only", "duplicate", "extend"):
+            raise RecipeError("failed", "Windows didn't switch: is the other monitor plugged in and on?")
+        raise RecipeError("failed", "Windows didn't switch the screens.")
+
+
 def _win_brightness(value: str | None = None) -> str:
     try:
         import comtypes
@@ -471,6 +531,8 @@ class WinRunner(Runner):
             return common
         if name == "brightness":
             return _win_brightness()
+        if name == "display":
+            return _win_display_read()
         if name in _WIN_PAGES:
             _win_page(name)
         if name == "dark_mode":
@@ -492,6 +554,8 @@ class WinRunner(Runner):
     def write(self, name: str, value: str) -> None:
         if name == "brightness":
             _win_brightness(value)
+        elif name == "display":
+            _win_display_write(value)
         elif name in _WIN_PAGES:
             _win_page(name)
         elif name == "keep_awake":

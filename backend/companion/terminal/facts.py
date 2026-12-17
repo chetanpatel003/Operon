@@ -53,6 +53,10 @@ def _setting_line(out: dict, rc: RunCtx) -> str:
     if name == "keep_awake":
         return "Your computer can sleep again." if value == "0" else \
             f"Keeping your computer awake for {_span(int(value))}."
+    if name == "display":
+        said = {"pc_only": "only this screen", "duplicate": "both screens showing the same thing",
+                "extend": "both screens, extended", "second_only": "only the other monitor"}.get(value, value)
+        return f"You were already on {said}." if out.get("unchanged") else f"Done: you're on {said} now."
     label = {"bluetooth": "Bluetooth", "wifi": "Wi-Fi",
              "night_shift": "Night light" if rc.os_name == "win" else "Night Shift"}.get(name, name)
     if out.get("unchanged"):
