@@ -549,3 +549,53 @@ def test_the_rebind_works_in_the_window_that_opened_the_page(monkeypatch):
     assert turn.engine_opened_hwnd == 2 and turn.engine_opened_shown is False
     d = asyncio.run(entry._front_driver(turn))
     assert d is not None and int(d.scope.window["hwnd"]) == 2
+
+
+# -- live 18 Dec: "can things like this happen in the background?" ------------------------------------------------------
+
+def test_player_controls_are_instant_media_commands():
+    from backend.companion.engine.instant import match
+
+    said = {"pause": ("pause", ""), "Pause the music": ("pause", ""), "pause the song on spotify": ("pause", "spotify"),
+            "stop the music": ("pause", ""), "gaana roko": ("pause", ""), "resume": ("play", ""),
+            "play music on spotify": ("play", "spotify"), "next song": ("next", ""), "skip this song": ("next", ""),
+            "agla gaana": ("next", ""), "previous song": ("previous", ""), "go back a song": ("previous", ""),
+            "play the next video on youtube": ("next", "youtube")}
+    for words, want in said.items():
+        m = match(words)
+        assert m is not None and m.kind == "media" and (m.text, m.site) == want, words
+    assert match("stop") is None or match("stop").kind != "media"  # "stop" is Oculiz's own stop
+    assert match("Play Tum Hi Ho on Spotify").kind == "play" and match("next tab").kind == "tab"
+
+
+def _media_engine(monkeypatch, got, words="pause"):
+    import asyncio
+    from backend.companion.engine import loop as L
+    from backend.companion.engine.instant import match
+
+    calls = []
+    monkeypatch.setattr(L, "MEDIA", lambda a, app: calls.append((a, app)) or got)
+    monkeypatch.setattr(L.sys if hasattr(L, "sys") else __import__("sys"), "platform", "win32")
+    eng = L.Engine.__new__(L.Engine)
+    eng.instant, eng.mode = match(words), L.Mode.DRIVE
+    eng.trace = type("T", (), {"event": lambda *a, **k: None})()
+    eng._result = lambda outcome, text: (outcome, text)
+    return asyncio.run(eng._media(eng.instant)), calls
+
+
+def test_pause_goes_to_the_player_and_says_what_paused(monkeypatch):
+    res, calls = _media_engine(monkeypatch, {"found": True, "app": "Spotify", "before": "Playing", "status": "Paused",
+                                             "ok": True, "title": "Tum Hi Ho", "artist": "Arijit Singh"})
+    assert calls == [("pause", "")] and res[0] == "done" and res[1] == "Paused Tum Hi Ho by Arijit Singh."
+
+
+def test_play_with_nothing_to_resume_goes_to_the_planner(monkeypatch):
+    res, calls = _media_engine(monkeypatch, {"found": False}, words="play music on spotify")
+    assert calls == [("play", "spotify")] and res is None
+
+
+def test_the_title_words_ignore_artist_and_brackets():
+    from backend.companion.engine.loop import _title_words
+
+    assert _title_words("Tum Hi Ho by Arijit Singh") <= _title_words("Tum Hi Ho")
+    assert _title_words("bohemian rhapsody") <= _title_words("Bohemian Rhapsody (Remastered 2011)")

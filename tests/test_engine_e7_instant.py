@@ -256,7 +256,7 @@ def test_the_entry_matches_before_the_planner():
     from pathlib import Path
 
     src = (Path(__file__).resolve().parents[1] / "backend" / "companion" / "engine" / "entry.py").read_text()
-    assert "instant=instant_mod.match(words)" in src
+    assert "inst = instant_mod.match(words)" in src and "instant=inst," in src
 
 
 def test_the_exception_is_engine_only():

@@ -557,7 +557,9 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
         oculiz_conn.warm()
     except Exception:
         pass
-    driver = await _driver(turn, host, mode)
+    inst = instant_mod.match(words)
+    # a player's own controls (pause, next...) need no window: never choose or bring one forward for them
+    driver = None if inst is not None and inst.kind == "media" else await _driver(turn, host, mode)
     if driver is None:
         # G1: nothing usable in front (no window, Oculiz's own, one that can't be read). The request still runs:
         # answers, asks, opening a site or an app, play and screen-free instant commands; a screen command gets
@@ -587,7 +589,7 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
     eng = Engine(goal=words, driver=driver, planner=planner, host=ui, mode=mode,
                  actor=GateActor(turn, host, driver) if modes.acts(mode) else None, quick=quick, kill=kill,
                  task_id=f"eng-{getattr(turn, 'turn_id', '') or int(time.time())}", last_task=LAST_TASK,
-                 live=config.live_on(), instant=instant_mod.match(words), pointer=POINTER,
+                 live=config.live_on(), instant=inst, pointer=POINTER,
                  player=PLAYER_FACTORY(turn, host) if PLAYER_FACTORY is not None else PlayHost(turn, host),
                  opener=OPENER_FACTORY(turn, host) if OPENER_FACTORY is not None else OpenHost(turn, host),
                  rebind=lambda: _rebind(turn, host, mode),

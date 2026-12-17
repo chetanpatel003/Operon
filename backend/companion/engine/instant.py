@@ -112,6 +112,37 @@ _MOD_ORDER = ("cmd", "ctrl", "shift")
 _COMBO_KEYS = {"delete": "delete", "del": "delete", "tab": "tab", "[": "[", "]": "]"}
 
 
+# Live, 18 Dec ("can things like this happen in the background?"): pause, play, next and previous go to the player's
+# own media controls (platform/media.win_sessions): no window comes forward, the pointer never moves.
+_M_APP = r"(?:\s+(?:on|in)\s+(?:the\s+)?(?P<app>spotify|youtube|browser|edge|chrome))?"
+_M_THING = r"(?:\s+(?:the|my|this|that))?(?:\s+(?:music|song|songs|track|video|playback|audio|podcast|gaana|gana|it|" \
+           r"spotify|youtube))?"
+_MEDIA = (
+    ("pause", re.compile(r"^(?:pause|hold)" + _M_THING + _M_APP + r"$")),
+    ("pause", re.compile(r"^stop\s+(?:the\s+|my\s+|this\s+)?(?:music|song|track|video|playback|audio|podcast|spotify|"
+                         r"youtube)" + _M_APP + r"$")),
+    ("pause", re.compile(r"^(?:(?:music|gaana|gana|song)\s+)?(?:roko|rok\s+do|pause)$|^(?:music|gaana|gana|song)\s+band$")),
+    ("play", re.compile(r"^(?:resume|unpause|continue|play)" + _M_THING + r"(?:\s+again)?" + _M_APP + r"$")),
+    ("next", re.compile(r"^(?:(?:play\s+)?(?:the\s+)?next|skip)(?:\s+(?:the|this))?(?:\s+(?:song|track|video|one|gaana))?"
+                        + _M_APP + r"$")),
+    ("next", re.compile(r"^(?:agla|agle|next)\s+(?:gaana|gana|song)$")),
+    ("previous", re.compile(r"^(?:(?:play|go\s+to)\s+)?(?:the\s+)?(?:previous|prev|last)(?:\s+(?:song|track|video|one))?"
+                            r"(?:\s+again)?" + _M_APP + r"$")),
+    ("previous", re.compile(r"^(?:go\s+)?back\s+(?:a|one)\s+(?:song|track)$|^(?:pichla|pichhla|pichli)\s+(?:gaana|gana|song)$")),
+)
+
+
+def media_words(low: str) -> Optional[tuple]:
+    """(action, app) for words that are a player's control ("pause", "next song on spotify", "gaana roko"), else None.
+    app: spotify | youtube | browser | "" (the one playing)."""
+    for action, rx in _MEDIA:
+        m = rx.match(low)
+        if m:
+            app = (m.groupdict().get("app") or "").lower()
+            return action, {"edge": "browser", "chrome": "browser"}.get(app, app)
+    return None
+
+
 @dataclass(frozen=True)
 class Instant:
     kind: str  # scroll, page, tab, browser, undo, press, click, type, open, again
@@ -238,6 +269,10 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
     if m:
         nxt = m.group("w").lower() in ("next", "agla", "agle")
         return Instant("tab", (Command(CommandKind.KEY, key="ctrl+tab" if nxt else "ctrl+shift+tab"),))
+
+    got = media_words(low)  # the player's own controls, in the background (no window, no pointer)
+    if got is not None:
+        return Instant("media", text=got[0], site=got[1])
 
     m = _PLAY.match(s) or _PLAY_HI.match(s)  # E9: a whole shape (its "on" isn't a joiner); what to play has none
     if m:

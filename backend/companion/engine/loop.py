@@ -101,6 +101,57 @@ def changed_controls(before: Optional[list], now: list, most: int = 16) -> str:
             + "; ".join(new or ["nothing"]))
 
 
+def _win_media(action: str, app: str) -> dict:
+    from ..platform.media import win_sessions
+
+    return win_sessions(action, app)
+
+
+MEDIA = _win_media  # tests swap it
+
+
+def _title_words(text: str) -> set:
+    """The words of a title (before " by "), without filler: "Tum Hi Ho by Arijit Singh" -> {tum, hi, ho}."""
+    import re as _re
+
+    title = (text or "").lower().partition(" by ")[0]
+    title = _re.sub(r"\(.*?\)|\[.*?\]|\s-\s.*$", " ", title)  # "(from Aashiqui 2)", " - Live"
+    return {w for w in _re.findall(r"[a-z0-9']+", title) if w not in _PLAY_FILLER}
+
+
+def screen_home():
+    """(the user's window, the pointer) before a play opens anything; None off Windows."""
+    import sys
+
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    from .. import platform
+    from .entry import not_a_target
+
+    try:
+        wins = platform.get().windows()
+        front = next((w for w in [wins.front, *(wins.stack or [])] if isinstance(w, dict) and w.get("hwnd")
+                      and w.get("pid") and not not_a_target(w)), None)
+    except Exception:
+        front = None
+    pt = (ctypes.c_long * 2)()
+    ctypes.windll.user32.GetCursorPos(pt)
+    return front, (pt[0], pt[1])
+
+
+def restore_home(home) -> None:
+    import ctypes
+
+    from .. import platform
+
+    front, (x, y) = home
+    if front:
+        platform.get().show_window(front)
+    ctypes.windll.user32.SetCursorPos(int(x), int(y))
+
+
 _PLAY_FILLER = {"by", "the", "a", "an", "on", "song", "track", "video", "spotify", "youtube", "music", "official", "of",
                 "and", "feat", "ft"}
 
@@ -283,6 +334,7 @@ class Engine:
         self.acted = 0
         self._bad = 0
         self._obs: Optional[Observation] = None
+        self._home = None  # (the user's window, the pointer) before a play opened its app
         self._before: Optional[list] = None  # the controls before Oculiz acted (the done check compares)
         self._stale = False
         self._answers: list[str] = []
@@ -452,6 +504,8 @@ class Engine:
 
         inst = self.instant
         origin = f"instant:{inst.kind}"
+        if inst.kind == "media":
+            return await self._media(inst)
         obs = await self._look()
         if inst.kind == "play":
             if self.player is None:
@@ -498,6 +552,26 @@ class Engine:
             return await self._show_plan()
         return self._result(DONE, "")
 
+    async def _media(self, inst) -> Optional[EngineResult]:
+        """A player's own controls, in the background: Windows' media sessions (platform/media.win_sessions). No
+        window comes forward and the pointer never moves; what plays after is read back and said. None (the planner
+        decides, as before): not Windows, or nothing to play when asked to play."""
+        import sys
+
+        if sys.platform != "win32" or MEDIA is None:
+            return None
+        if self.mode == Mode.DRY_RUN:
+            return self._result(PLANNED, f"I would {inst.text} the music, without touching the screen.")
+        got = await asyncio.to_thread(MEDIA, inst.text, inst.site)
+        from ..platform.media import media_line
+
+        done, line = media_line(inst.text, got)
+        self.trace.event("media", action=inst.text, app=inst.site or "", found=bool(got.get("found")),
+                         before=got.get("before") or "", status=got.get("status") or "", done=done)
+        if not got.get("found") and inst.text == "play":
+            return None  # nothing paused to resume: the planner opens a player
+        return self._result(DONE if done else FAILED, line)
+
     async def _play(self, site: str, q: str, origin: str, task=None) -> Optional[EngineResult]:
         """E9: play through the play lane's own steps. A hit opens the playable link through act() (no card, no
         planner round); a dry run only shows "I'd open …". A miss opens the results page and returns None: the planner
@@ -507,6 +581,8 @@ class Engine:
 
         name = SITE_NAME.get(site, site)
         t0 = time.monotonic()
+        if self._home is None and modes.acts(self.mode):
+            self._home = await asyncio.to_thread(screen_home)  # where the user was, put back once it plays
         if task is None:
             task = asyncio.ensure_future(self.player.find(site, q, dry=self.mode == Mode.DRY_RUN))
             self.trace.event("play", phase="start", origin=origin)
@@ -557,6 +633,9 @@ class Engine:
             return self._result(DONE, f"Here are the results on {name}: pick the one you want.")
         pressed = await self._press_play_for(q) if modes.acts(self.mode) else ""
         if pressed:
+            res = await self._playing_now(site, q)
+            if res is not None:
+                return res
             self._answers.append(f"OCULIZ PRESSED \"{pressed}\" FOR \"{q}\". Look: if that is playing now (the player "
                                  "bar at the bottom shows it, with Pause), write done. If not, start it: never the "
                                  "player bar's Play/Pause, which only toggles what's already loaded.")
@@ -568,6 +647,45 @@ class Engine:
                              "clear or retype it. The player bar's Play/Pause at the bottom only toggles what's "
                              "already loaded: never use it for this.")
         return None
+
+    async def _playing_now(self, site: str, q: str) -> Optional[EngineResult]:
+        """Live, 18 Dec ("screen doesn't change unless I do so or ask"): after pressing the song's Play, ask the
+        player's media session (no look, no model) whether that song is playing. It is: put back the window the user
+        was in and the pointer where it was, and say what's playing. None: not sure (the planner looks, as before)."""
+        import sys
+
+        if sys.platform != "win32" or MEDIA is None:
+            return None
+        want = _title_words(q)
+        for _ in range(3):
+            got = await asyncio.to_thread(MEDIA, "", site)
+            if got.get("found") and got.get("status") == "Playing" and want <= _title_words(got.get("title") or ""):
+                self.trace.event("play", phase="playing", confirmed=True)
+                await self._go_home()
+                what = got.get("title") or q
+                return self._result(DONE, f"Playing {what}" + (f" by {got['artist']}" if got.get("artist") else "")
+                                    + f" in {got.get('app') or site}.")
+            await asyncio.sleep(0.5)
+        self.trace.event("play", phase="playing", confirmed=False)
+        return None
+
+    async def _go_home(self) -> None:
+        home, self._home = self._home, None
+        if not home:
+            return
+        sig = getattr(self.driver, "signals", None)
+        try:
+            if sig is not None:
+                sig.expect()  # Oculiz's own move: never a takeover
+            await asyncio.to_thread(restore_home, home)
+        except Exception:
+            pass
+        finally:
+            if sig is not None:
+                try:
+                    sig.done_acting()
+                except Exception:
+                    pass
 
     async def _press_play_for(self, q: str) -> str:
         """Jarvis, live 17 Dec: on Spotify's results the planner pressed the player bar's Play (toggling the song

@@ -97,6 +97,107 @@ def spotify_play(os_name: str = "mac") -> bool:
         return False
 
 
+# -- the players' own controls, in the background (Windows) ----------------------------------------------------------
+# Live, 18 Dec: "pause" made Oculiz move the mouse to the other screen and click Spotify's Pause. The user: "Can things
+# like this happen in the background?" They can. Windows keeps a media session for every player (Spotify, a YouTube tab
+# in Edge or Chrome, the Media Player): the same controls as the volume flyout. Through them: pause, play, next and
+# previous for one player, by name or the one playing, and what is playing after. No window moves, nothing is clicked.
+# Read through Windows PowerShell's own WinRT bridge (part of Windows: no package to add).
+MEDIA_ACTIONS = {"pause": "TryPauseAsync", "play": "TryPlayAsync", "next": "TrySkipNextAsync",
+                 "previous": "TrySkipPreviousAsync"}
+MEDIA_APPS = {"spotify": "spotify", "youtube": "msedge|chrome|firefox|brave|opera",
+              "browser": "msedge|chrome|firefox|brave|opera", "media player": "zunemusic|media"}
+_SESSIONS_PS = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$m1 = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' }
+$asTask = @($m1)[0]
+function Await($op, [Type]$t) { $k = $asTask.MakeGenericMethod($t).Invoke($null, @($op)); [void]$k.Wait(3000); $k.Result }
+[void][Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
+$T = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]
+$P = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]
+$mgr = Await ($T::RequestAsync()) $T
+$all = @($mgr.GetSessions())
+if ('__APP__') { $all = @($all | Where-Object { $_.SourceAppUserModelId -match '__APP__' }) }
+$cur = $mgr.GetCurrentSession()
+function St($x) { $x.GetPlaybackInfo().PlaybackStatus.ToString() }
+$want = '__DO__'
+$pick = $null
+if ($want -eq 'TryPlayAsync') {
+  $pick = @($all | Where-Object { $cur -and $_.SourceAppUserModelId -eq $cur.SourceAppUserModelId -and (St $_) -eq 'Paused' })[0]
+  if (-not $pick) { $pick = @($all | Where-Object { (St $_) -eq 'Paused' })[0] }
+} else {
+  $pick = @($all | Where-Object { (St $_) -eq 'Playing' })[0]
+}
+if (-not $pick -and $cur) { $pick = @($all | Where-Object { $_.SourceAppUserModelId -eq $cur.SourceAppUserModelId })[0] }
+if (-not $pick) { $pick = @($all)[0] }
+if (-not $pick) { '{"found": false}'; exit }
+$before = St $pick
+$ok = $true
+if ($want -and -not ($want -eq 'TryPauseAsync' -and $before -ne 'Playing') -and -not ($want -eq 'TryPlayAsync' -and $before -eq 'Playing')) {
+  $ok = Await ($pick.$want()) ([bool])
+  Start-Sleep -Milliseconds 700
+}
+$p = Await ($pick.TryGetMediaPropertiesAsync()) $P
+[pscustomobject]@{found=$true; app=$pick.SourceAppUserModelId; before=$before; status=(St $pick); ok=[bool]$ok;
+  title=[string]$p.Title; artist=[string]$p.Artist} | ConvertTo-Json -Compress
+"""
+
+
+def _media_app_name(aumid: str) -> str:
+    a = (aumid or "").lower()
+    for word, name in (("spotify", "Spotify"), ("msedge", "Edge"), ("chrome", "Chrome"), ("firefox", "Firefox"),
+                       ("brave", "Brave"), ("opera", "Opera"), ("zunemusic", "Media Player")):
+        if word in a:
+            return name
+    return (aumid or "the player").split("!")[-1].split("_")[0] or "the player"
+
+
+def win_sessions(action: str = "", app: str = "") -> dict:
+    """One player's controls, in the background: action is pause | play | next | previous, or "" (just read what is
+    playing). app: a MEDIA_APPS word, or "" (the one playing; for play, the one paused last). Returns found, app (its
+    name), before, status (Playing | Paused | ...), ok, title, artist. Never raises: {"found": False, "error": ...}."""
+    import base64
+    import json
+
+    if action and action not in MEDIA_ACTIONS:
+        return {"found": False, "error": "unknown action"}
+    script = (_SESSIONS_PS.replace("__DO__", MEDIA_ACTIONS.get(action, ""))
+              .replace("__APP__", MEDIA_APPS.get((app or "").lower(), "")))
+    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0",
+                       "powershell.exe")
+    try:
+        out = proc.run([exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
+                        base64.b64encode(script.encode("utf-16-le")).decode("ascii")], timeout=15)
+        got = json.loads((out.stdout or "").strip().splitlines()[-1])
+    except (FilesError, ValueError, IndexError) as e:
+        return {"found": False, "error": type(e).__name__}
+    if got.get("found"):
+        got["app"] = _media_app_name(str(got.get("app") or ""))
+    return got
+
+
+def media_line(action: str, got: dict) -> tuple[bool, str]:
+    """(done, what to say) after win_sessions: what really happened, read back from the player."""
+    if not got.get("found"):
+        return False, "Nothing is playing music or video right now."
+    what = got.get("title") or "it"
+    if got.get("artist"):
+        what += f" by {got['artist']}"
+    app, status, before = got.get("app") or "the player", got.get("status"), got.get("before")
+    if action == "pause":
+        if before != "Playing":
+            return True, f"Nothing was playing: {what} is already paused in {app}."
+        return (True, f"Paused {what}.") if status != "Playing" else (False, f"{app} didn't pause.")
+    if action == "play":
+        if status == "Playing":
+            return True, (f"{what} is already playing in {app}." if before == "Playing" else f"Playing {what}.")
+        return False, f"{app} didn't start playing."
+    if action in ("next", "previous"):
+        return (True, f"Now playing {what}.") if got.get("ok") else (False, f"{app} wouldn't skip.")
+    return True, (f"{app} is playing {what}." if status == "Playing" else f"Nothing is playing. {app} has {what} paused.")
+
+
 # -- screenshot --------------------------------------------------------------------------------------------------------
 def _front_window_id() -> int:
     from Quartz import (CGWindowListCopyWindowInfo, kCGNullWindowID, kCGWindowListExcludeDesktopElements,
