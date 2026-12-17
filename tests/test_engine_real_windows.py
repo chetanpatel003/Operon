@@ -474,8 +474,13 @@ def test_the_play_button_that_names_the_song_is_picked():
     live = [_btn("Play", 1), _btn("Play Perfect Duet (Ed Sheeran & Beyonce)", 2),
             _btn("Play Perfect by Ed Sheeran", 3), _btn("Play Perfect", 4), _btn("Play Perfect - Live", 5),
             _btn("Playlists", 6, "link")]
-    assert play_control(live, "Perfect by Ed Sheeran").ref == 4
-    assert play_control(live, "perfect").ref == 4
+    assert play_control(live, "Perfect by Ed Sheeran").ref == 3  # a track's button: "Play <title> by <artist>"
+    assert play_control(live, "perfect").ref == 3
+    kes = [_btn("Play Kesariya Rap Mix", 1),
+           _btn('Play Kesariya (From "Brahmastra") by Pritam, Arijit Singh, Amitabh Bhattacharya', 2),
+           _btn("Play Kesariya Rap Mix by DJ Lumora", 3)]
+    assert play_control(kes, "Kesariya").ref == 2  # live 18 Dec: the film and the artists aren't extra title words
+    assert play_control(kes, "kesariya by arijit singh").ref == 2
     assert play_control(live, "Perfect Duet").ref == 2
     assert play_control(live, "Shape of You") is None
     assert play_control([_btn("Play", 1), _btn("Pause", 2)], "anything") is None

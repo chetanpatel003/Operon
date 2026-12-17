@@ -157,16 +157,17 @@ _PLAY_FILLER = {"by", "the", "a", "an", "on", "song", "track", "video", "spotify
 
 
 def play_control(controls, q: str) -> Optional[Control]:
-    """The play button that names what was asked for: a button whose name starts with Play (or Play video, Play
-    song) and holds the query's words (made-up: "Play Lumora Dreams by Quill" for "lumora dreams by quill"). The
-    best match by how many of the query's words it holds; a bare "Play" (the player bar's) never counts."""
+    """The play button that names what was asked for. Players name a track's button "Play <title> by <artists>"
+    (Spotify: "Play Kesariya (From "Brahmastra") by Pritam, Arijit Singh"); a playlist's or album's is "Play <name>".
+    Only the title part is compared (no "(From ...)", "- Live" or "by ..."): it must hold every word of the asked
+    title, with as few others as can be. Then the artist asked for, then a track over a playlist named like it, then
+    reading order (the player's own ranking). A bare "Play" (the player bar's) never counts."""
     import re as _re
 
     def words(text: str) -> set:
         return {w for w in _re.findall(r"[a-z0-9']+", (text or "").lower()) if w not in _PLAY_FILLER}
 
-    title, _, artist = (q or "").lower().partition(" by ")
-    want, by = words(title), words(artist)
+    want, by = _title_words(q), words((q or "").lower().partition(" by ")[2])
     if not want:
         return None
     best, best_score = None, None
@@ -177,15 +178,15 @@ def play_control(controls, q: str) -> Optional[Control]:
             continue
         if "disabled" in (getattr(c, "state", ()) or ()):
             continue
-        have = words(low[5:])
+        rest = low[5:]
+        have = _title_words(rest)
         if not want <= have:
             continue  # every word of the title
-        extra = have - want
-        # live: "Play Perfect" (the song) over "Play Perfect by Ed Sheeran" (someone's playlist named like the words)
-        score = (len(extra - by), len(extra & by))
+        artists = words(rest.partition(" by ")[2])
+        score = (len(have - want), -len(by & artists), 0 if " by " in rest else 1)
         if best_score is None or score < best_score:
             best, best_score = c, score
-    return best if best is not None and best_score[0] <= 5 else None
+    return best if best is not None and best_score[0] <= 3 else None
 
 
 def play_line(line: str, goal: str = "") -> Optional[tuple]:
@@ -692,11 +693,16 @@ class Engine:
         already loaded) and aimed click_at at the wrong row, again and again. Players name their play buttons after
         what they play ("Play Perfect by Ed Sheeran"): press the one that names the song, by code, through the same
         checks as any click. Returns the button's name, or "" when there's none (the planner then picks)."""
-        try:
-            obs = await self._look()
-        except Exception:
-            return ""
-        ctl = play_control(obs.controls, q)
+        ctl = None
+        for attempt in range(3):  # live: the results were still loading on the first look
+            try:
+                obs = await self._look()
+            except Exception:
+                return ""
+            ctl = play_control(obs.controls, q)
+            if ctl is not None:
+                break
+            await asyncio.sleep(0.8)
         if ctl is None:
             self.trace.event("play", phase="pick", found=False)
             return ""

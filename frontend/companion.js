@@ -2175,6 +2175,10 @@
   // ------------------------------------------------------------ type box
   async function openTypeBox(opts) {
     if (!cfg.enabled && !present.on) return;
+    // Live, 18 Dec: the orb's click starts listening; choosing Type left that listening open, and when it gave up
+    // (7 s of silence: "I couldn't hear anything") or ended (30 s), it cleared the answer and aborted the typed task
+    // running by then. Typing ends the listening first, quietly.
+    if (listening === "talk") cancelTalk(true);
     const reply = !!(opts && opts.reply) && !els.bubble.classList.contains("hidden");
     if (!reply) clearAnswer(true);
     typeOpen = true;
