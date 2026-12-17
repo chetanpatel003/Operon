@@ -1089,3 +1089,27 @@ def test_zz_the_file_leaves_no_step_watch_running():
     while live() and time.monotonic() < end:
         time.sleep(0.05)
     assert live() == 0
+
+
+# -- Jarvis, live 17 Dec: Spotify's Play button that no accessibility way could press ------------------------------
+@pytest.mark.parametrize("drive", [True, False])
+async def test_a_click_no_way_could_do_is_a_real_click_at_its_middle_in_drive(drive, installed, monkeypatch):
+    w = installed(World(load("finder"), "win", 1.5))
+    d = make(w)
+    d.drive = drive
+
+    async def no_way(*a, **k):
+        return escalate.Outcome(result="refused", reason="not_in_profile")
+
+    monkeypatch.setattr(escalate, "run_step", no_way)
+    monkeypatch.setattr(d, "_point_check", lambda *a, **k: asyncio.sleep(0, result=""))
+    try:
+        nxt = named(await d.observe(), "Next")
+        r = await d.act(Command(CommandKind.CLICK, ref=nxt.ref))
+        clicks = [s for s in w.shell.sent if s["kind"] == "click"]
+        if drive:
+            assert r.ok and len(clicks) == 1
+        else:
+            assert not r.ok and r.reason == errors.NOT_SUPPORTED and not clicks
+    finally:
+        await d.close()

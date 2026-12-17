@@ -1641,7 +1641,10 @@ async def _engine_setup(turn: "agent_loop.Turn", inp: TurnInput, user_text: str)
     # task click in the app it works in. Clicking and typing in the window the task works in IS what the user asked
     # Oculiz to do. What can't be undone (send, pay, submit, delete) is the irreversible tier, which the gate asks
     # about before scope is looked at, so it still asks; so do a link carrying data and anything read off a file.
-    turn.task.add_user_rules((scope_mod.ScopeRule("click", ""), scope_mod.ScopeRule("type", "")))
+    # The window it drives, whatever app that is (a control isn't always tagged with its app's name: live, the
+    # "Play Perfect By: Ed Sheeran" button had none, and a rule for "the task's app" then matched nothing).
+    turn.task.add_user_rules((scope_mod.ScopeRule("click", scope_mod.DRIVEN_WINDOW),
+                              scope_mod.ScopeRule("type", scope_mod.DRIVEN_WINDOW)))
 
 
 def _bind_task(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.TaskRecord | None:

@@ -436,14 +436,16 @@ def test_a_plain_click_in_the_tasks_app_passes_and_commits_still_ask():
     that sends, pays, uploads, books or deletes is still the irreversible tier, which asks before scope counts."""
     from backend.companion import gate, scope as scope_mod
 
-    sc = scope_mod.Scope((scope_mod.ScopeRule("click", ""), scope_mod.ScopeRule("type", "")), 1.0)
+    sc = scope_mod.Scope((scope_mod.ScopeRule("click", scope_mod.DRIVEN_WINDOW),
+                          scope_mod.ScopeRule("type", scope_mod.DRIVEN_WINDOW)), 1.0)
     tools = {"click"}
 
-    def verdict(label):
+    def verdict(label, app="Spotify"):
         tier = gate.control_tier("click", {"role": "button", "name": label}, label, sc)
-        return gate.decide("click", {}, tier=tier, tools=tools, scope=sc, app="Spotify", label=label).verdict
+        return gate.decide("click", {}, tier=tier, tools=tools, scope=sc, app=app, label=label).verdict
 
     assert verdict("Clear search field") == gate.PASS
+    assert verdict("Play Perfect By: Ed Sheeran", app="") == gate.PASS  # live: a control with no app name
     assert verdict("Search flights") == gate.PASS
     for label in ("Send", "Pay now", "Upload", "Attach file", "Book now", "Delete", "Place order", "Submit"):
         assert verdict(label) == gate.ASK, label
@@ -455,4 +457,4 @@ def test_the_engine_setup_gives_the_task_click_and_type():
     from backend.companion import session
 
     src = inspect.getsource(session._engine_setup)
-    assert 'ScopeRule("click", "")' in src and 'ScopeRule("type", "")' in src
+    assert 'ScopeRule("click", scope_mod.DRIVEN_WINDOW)' in src and 'ScopeRule("type", scope_mod.DRIVEN_WINDOW)' in src

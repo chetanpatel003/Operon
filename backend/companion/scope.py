@@ -509,6 +509,9 @@ def approved(scope: Scope, kind: str, label: str) -> bool:
 HOST_ONLY = "host:"  # a scope rule's "on" that means exactly one host, not its whole registrable domain
 
 
+DRIVEN_WINDOW = "the window the task drives"  # Jarvis: an engine task's click/type rule (session._engine_setup)
+
+
 def covers(scope: Scope, action: str, target: str, app: str = "") -> bool:
     """Does `scope` allow `action` on `target`? `target` is a URL or host for
     open/pay, a recipient (name or address) for send, a path for move/delete,
@@ -546,6 +549,8 @@ def covers(scope: Scope, action: str, target: str, app: str = "") -> bool:
             if on and on == target:
                 return True
         else:  # click, type, submit: in an app
+            if on == DRIVEN_WINDOW and action in ("click", "type"):
+                return True  # an engine task: whatever window it drives (its driver acts in no other)
             where = (on or app or "").strip().lower()
             if where and where == (target or "").strip().lower():
                 return True

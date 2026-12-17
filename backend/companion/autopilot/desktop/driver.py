@@ -241,7 +241,15 @@ class DesktopDriver:
                 return done(False, reason=errors.SECURE_FIELD)
             confirmed, self._confirmed = self._confirmed is command, None
             if k == CommandKind.CLICK:
-                return await self._step(raw, "click", None, done, confirmed=confirmed)
+                res = await self._step(raw, "click", None, done, confirmed=confirmed)
+                if not res.ok and res.reason == errors.NOT_SUPPORTED and raw.get("rect") and getattr(self, "drive", False):
+                    # Live, 17 Dec: Spotify's "Play" button: no accessibility way could press it ("I can't do that
+                    # kind of step here") and the task stalled. In Drive, a real click at its middle, as Freefall
+                    # clicks; the user's yes to this command (if they gave one) still counts, so no second card.
+                    if confirmed:
+                        self._gate().confirm_next(command)
+                    return await self._pointer_click_ref(command, done)
+                return res
             if k == CommandKind.SELECT and str(raw.get("kind") or "") != "combobox":
                 return done(False, reason=errors.NOT_SUPPORTED)  # F216: no select/expand in the platform layer
             return await self._step(raw, "set_value", command.text, done, confirmed=confirmed)
@@ -400,6 +408,9 @@ class DesktopDriver:
         if why:
             return done(False, reason=why)
         self._confirmed = None
+        if not command.pointer():  # a plain left click (the fallback above): the shell's plain click op
+            send = self._sender_click(done, cx, cy)
+            return await self._gate().run(command, c, self.scope.app, send)
         send = self._sender("click", done, x=cx, y=cy, button=command.button, count=command.count,
                             mods=list(command.mods), pid=pid)
         return await self._gate().run(command, c, self.scope.app, send)
