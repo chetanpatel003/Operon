@@ -1636,6 +1636,12 @@ async def _engine_setup(turn: "agent_loop.Turn", inp: TurnInput, user_text: str)
         seed_gate_scope(turn.task, ap_scope.build(user_text or "").all_domains)
     except Exception as e:  # noqa: BLE001
         log(f"turn {turn.turn_id}: engine scope not seeded ({type(e).__name__})")
+    # Live, 17 Dec: "Play Shape of You on Spotify" asked "Click 'Clear search field' in Spotify — Confirm?": the
+    # engine had judged the click (its own check: low risk) and then the gate asked again, because no rule let the
+    # task click in the app it works in. Clicking and typing in the window the task works in IS what the user asked
+    # Oculiz to do. What can't be undone (send, pay, submit, delete) is the irreversible tier, which the gate asks
+    # about before scope is looked at, so it still asks; so do a link carrying data and anything read off a file.
+    turn.task.add_user_rules((scope_mod.ScopeRule("click", ""), scope_mod.ScopeRule("type", "")))
 
 
 def _bind_task(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.TaskRecord | None:

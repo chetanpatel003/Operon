@@ -52,7 +52,8 @@ files "the task"         files, folders, system settings (dark mode, volume, bri
                          deck) as Word, PDF, Excel, PowerPoint or a web page, saved where they said and opened:
                          Oculiz's Files helper does it all (made-up: files "tidy the Quarkle folder", files "write
                          an essay on Quarkle birds as a PDF in my downloads", files "turn the volume down")
-job "the whole task"     work of many steps off the screen: research on the web, then a finished file; comparing,
+job "the whole task"     work of many steps off the screen (never one question one page answers, and never what
+                         the user says to open or do on the screen): research on the web, then a finished file; comparing,
                          collecting or calculating things; working through many files; the user's email, calendar
                          and other connected apps. A background helper does it, asks if it must, and says when
                          it's done. Write the whole task with every detail the user gave (made-up: job "find the 5

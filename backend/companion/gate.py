@@ -435,6 +435,7 @@ COMMITS = {"send", "submit", "pay", "delete"}  # scope actions that make a task'
 LABEL_SIGNAL = re.compile(
     r"\b(send|submit|pay|purchase|buy|order|place order|checkout|check out|delete|remove|erase|discard|"
     r"don'?t save|empty trash|confirm|transfer|post|publish|sign|unsubscribe|cancel subscription|"
+    r"upload|attach|share|book|reserve|proceed to pay|make payment|"
     r"senden|absenden|abschicken|bezahlen|kaufen|bestellen|löschen|entfernen|"
     r"envoyer|payer|acheter|commander|supprimer|"
     r"enviar|pagar|comprar|eliminar|borrar|"

@@ -427,3 +427,32 @@ async def test_a_page_opened_behind_or_on_another_monitor_is_brought_forward(mon
     assert await entry._wait_for_new_front(66, limit_s=0.01) is False
     entry._bring_forward_what_opened(t)
     assert shown == [77]
+
+
+# -- live run 4 (21:33): "Click 'Clear search field' in Spotify — Confirm?" -------------------------------------------
+
+def test_a_plain_click_in_the_tasks_app_passes_and_commits_still_ask():
+    """The engine task's scope lets it click and type in the window it works in (session._engine_setup); a button
+    that sends, pays, uploads, books or deletes is still the irreversible tier, which asks before scope counts."""
+    from backend.companion import gate, scope as scope_mod
+
+    sc = scope_mod.Scope((scope_mod.ScopeRule("click", ""), scope_mod.ScopeRule("type", "")), 1.0)
+    tools = {"click"}
+
+    def verdict(label):
+        tier = gate.control_tier("click", {"role": "button", "name": label}, label, sc)
+        return gate.decide("click", {}, tier=tier, tools=tools, scope=sc, app="Spotify", label=label).verdict
+
+    assert verdict("Clear search field") == gate.PASS
+    assert verdict("Search flights") == gate.PASS
+    for label in ("Send", "Pay now", "Upload", "Attach file", "Book now", "Delete", "Place order", "Submit"):
+        assert verdict(label) == gate.ASK, label
+
+
+def test_the_engine_setup_gives_the_task_click_and_type():
+    import inspect
+
+    from backend.companion import session
+
+    src = inspect.getsource(session._engine_setup)
+    assert 'ScopeRule("click", "")' in src and 'ScopeRule("type", "")' in src

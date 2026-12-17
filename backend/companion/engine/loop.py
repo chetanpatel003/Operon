@@ -495,7 +495,8 @@ class Engine:
         self._answers.append(f"THE {name.upper()} SEARCH RESULTS FOR \"{q}\" ARE OPEN ON THIS SCREEN. Start the best "
                              "match PLAYING now: click the Play button on the top result, or double-click the first "
                              "matching song or video. Then look: when it is playing, write done. Never stop at the "
-                             "results.")
+                             "results. The search is right as it is (Spotify shows its words joined by +): never "
+                             "clear or retype it.")
         return None
 
     def _count_credits(self) -> None:
