@@ -443,6 +443,19 @@ LABEL_SIGNAL = re.compile(
     r"verzenden|betalen|kopen|verwijderen)\b", re.I)
 
 
+# Live, 18 Dec: filling a pizza form ("... email test@example.com ... Don't submit it": a task that sends), the click
+# on the "Large" radio asked "can't be taken back": the engine's controls carry a role and no kind, and no kind meant
+# a button. Choosing an option, ticking a box, a tab, a field or a list row never sends; an unknown role still does.
+_NOT_BUTTONS = frozenset({"radio", "radiobutton", "checkbox", "option", "listitem", "treeitem", "tab", "tabitem",
+                          "edit", "textbox", "text", "combobox", "searchbox", "slider", "spinbutton", "cell",
+                          "gridcell", "row", "dataitem", "switch", "menuitemradio", "menuitemcheckbox", "heading",
+                          "image", "statictext", "document"})
+
+
+def _kind_of_role(role: str) -> str:
+    return "control" if (role or "").lower().replace(" ", "") in _NOT_BUTTONS else "button"
+
+
 def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
     """irreversible or reversible for a click or set_value. The control's
     role decides first (a dialog's default button, a form's submit button:
@@ -458,7 +471,7 @@ def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
             return REVERSIBLE
         if role in ("default", "submit"):
             return IRREVERSIBLE
-        if scope is not None and c and str(c.get("kind") or "button") == "button" \
+        if scope is not None and c and str(c.get("kind") or _kind_of_role(role)) == "button" \
                 and any(r.action in COMMITS for r in scope.rules):
             return IRREVERSIBLE
     if LABEL_SIGNAL.search(label or "") or LABEL_SIGNAL.search(str(c.get("name") or "")):

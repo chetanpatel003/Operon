@@ -784,3 +784,21 @@ def test_a_total_sums_the_rows_above_and_stays_out_of_its_chart():
     chart = z.read([n for n in z.namelist() if n.startswith("xl/charts/chart")][0]).decode()
     assert re.search(r"\$A\$2:\$A\$3", chart) and "$A$4" not in chart  # the Total row isn't a slice
     assert D.not_circular("=SUM(B9:B18)", 11, 1) == "=SUM(B2:B11)"
+
+
+def test_choosing_a_form_option_in_a_task_that_sends_does_not_ask():
+    from types import SimpleNamespace as N
+
+    from backend.companion import gate
+
+    scope = N(rules=[N(action="send"), N(action="click")])
+    assert gate.control_tier("click", {"app": "httpbin.org", "name": "Large", "role": "radio"}, "Large",
+                             scope) == "reversible"
+    assert gate.control_tier("click", {"app": "httpbin.org", "name": "Bacon", "role": "checkbox"}, "Bacon",
+                             scope) == "reversible"
+    # a button in a task that sends still asks, and so does one whose role isn't known
+    assert gate.control_tier("click", {"app": "x", "name": "Next", "role": "button"}, "Next", scope) == "irreversible"
+    assert gate.control_tier("click", {"app": "x", "name": "Next", "role": ""}, "Next", scope) == "irreversible"
+    # a radio named like a commit still asks
+    assert gate.control_tier("click", {"app": "x", "name": "Pay now", "role": "radio"}, "Pay now", scope) == \
+        "irreversible"
