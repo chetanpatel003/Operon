@@ -220,7 +220,7 @@ async def test_a_value_from_nowhere_is_refused_asked_for_and_then_allowed():
 
 async def test_refused_replies_are_traced_with_their_code_and_three_in_a_row_stop_the_task():
     d = form_driver()
-    ap, host, trace, did, clock = make(d, ScriptDecider(["```rm -rf ~```", "hover @3", "click"]))
+    ap, host, trace, did, clock = make(d, ScriptDecider(["```rm -rf ~```", "wiggle @3", "click"]))
     res = await ap.run()
     assert res.state == L.FAILED and res.reason == errors.MISSING_ARGUMENT
     assert [r["reason"] for r in trace.rows] == [errors.CODE_REFUSED, errors.UNKNOWN_COMMAND, errors.MISSING_ARGUMENT]

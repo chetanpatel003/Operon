@@ -63,6 +63,12 @@ ALLOWED = {
     ("frontend/models.js", "Your own key: your account's models and limits"): "rows for connected own AIs only; v1 connects only Oculiz AI",
     ("frontend/onboarding.js", "Add a free Google Gemini key"): "the boost step: reached only when oculizOwnKeys (goals → ready in v1; boost() returns)",
     ("frontend/onboarding.js", "Paste your key (it starts with AIza…)"): "the same step",
+    # Freefall parity (engine/freefall-parity; the user's strategy decision 3, 15 Dec 2026: bring your own keys)
+    ("frontend/app.js", " Use my own AI keys (OpenAI, Claude, Gemini, OpenRouter, a local model): "):
+        "the opt-in row itself (Settings → Engine): shown in v1 so the user can turn own keys on; off by default",
+    ("backend/companion/engine/disclosure.py", 'OWN_KEYS_ITEM = ("Where it goes, with your own keys",'):
+        "disclosure.as_dict lists it only when edition.own_keys()",
+    ("backend/companion/engine/disclosure.py", "You turned on your own AI keys"): "the same item",
 }
 
 

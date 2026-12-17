@@ -4,6 +4,9 @@
     background  acts through Accessibility (press, set value, keys to the app in front); the pointer never moves, so
                 a command that needs it (click_at) is refused.
     drive       the real mouse and keyboard (click_at too), through the same act() and gate.
+    guide       (Freefall parity) shows the user each step on the real screen (a ring, a pointer, ink) and says it;
+                acts on nothing, so it needs no consent row. It watches the screen and shows the next step after the
+                user has done this one.
 
 A fresh profile can only dry-run. An acting mode needs BOTH its consent switch (a click on its own Settings row:
 settings_only route, never words, a model, a page or a file) and the chosen mode set to it. The keys are deliberately
@@ -21,6 +24,7 @@ class Mode(str, Enum):
     DRY_RUN = "dry_run"
     BACKGROUND = "background"
     DRIVE = "drive"
+    GUIDE = "guide"
 
 
 MODE_KEY = "engine_mode"
@@ -29,7 +33,7 @@ DEFAULT = Mode.DRY_RUN
 
 
 def consented(mode: Mode) -> bool:
-    if mode == Mode.DRY_RUN:
+    if mode in (Mode.DRY_RUN, Mode.GUIDE):
         return True
     return settings.load().get(CONSENT_KEYS[mode]) is True
 
@@ -58,7 +62,7 @@ def set_consent(mode: "Mode | str", on: bool) -> bool:
     """Settings row only (its route checks the Settings window's key). Turning consent off also drops the chosen mode
     back to dry-run when it was that mode."""
     m = Mode(mode)
-    if m == Mode.DRY_RUN:
+    if m in (Mode.DRY_RUN, Mode.GUIDE):
         return True
     data = {CONSENT_KEYS[m]: bool(on)}
     if not on and chosen() == m:

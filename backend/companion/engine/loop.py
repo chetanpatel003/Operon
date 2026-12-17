@@ -22,7 +22,8 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional, Protocol, Sequence
 
 from ..autopilot import translator
-from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, Observation
+from ..autopilot.tiers import click_verb
+from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Observation
 from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod
 from .frames import FrameGate
 from .killswitch import KillSwitch
@@ -88,9 +89,13 @@ def describe(cmd: Command, ctl: Optional[Control]) -> str:
     name = f'"{(ctl.name or ctl.role)[:40]}"' if ctl is not None else ""
     k = cmd.kind
     if k == CommandKind.CLICK:
-        return f"Click {name}".strip()
+        return f"{click_verb(cmd)} {name}".strip()
     if k == CommandKind.CLICK_AT:
-        return f'Click "{cmd.text[:40]}"'
+        return f'{click_verb(cmd)} "{cmd.text[:40]}"'
+    if k == CommandKind.DRAG:
+        return f'Drag "{cmd.text[:40]}"'
+    if k == CommandKind.HOVER:
+        return f'Point at "{cmd.text[:40]}"'
     if k == CommandKind.TYPE:
         return f"Type into {name} ({len(cmd.text)} characters)".strip()
     if k == CommandKind.SELECT:
@@ -98,7 +103,7 @@ def describe(cmd: Command, ctl: Optional[Control]) -> str:
     if k == CommandKind.KEY:
         return f"Press {cmd.key}"
     if k == CommandKind.SCROLL:
-        return f"Scroll {cmd.direction}"
+        return f"Scroll {cmd.direction}" + (f" {cmd.amount}" if cmd.amount else "")
     if k == CommandKind.OPEN_URL:
         from urllib.parse import urlsplit
 
@@ -119,12 +124,46 @@ CLICK_AT_HALF = 12  # E2: a click_at is ringed as a small square around its poin
 def target_of(cmd: Command, ctl: Optional[Control], what: str) -> Optional[dict]:
     """E2: where a command acts, for the ring: this look's control box (found by its @ref on this look, never a saved
     position), or click_at's own point. None when there is nothing to point at (a key, a scroll)."""
-    if cmd.kind == CommandKind.CLICK_AT and cmd.x is not None and cmd.y is not None:
+    if cmd.kind in (CommandKind.CLICK_AT, CommandKind.DRAG, CommandKind.HOVER) and cmd.x is not None \
+            and cmd.y is not None:
+        return {"screen": [cmd.x - CLICK_AT_HALF, cmd.y - CLICK_AT_HALF, 2 * CLICK_AT_HALF, 2 * CLICK_AT_HALF],
+                "label": what}
+    if cmd.kind == CommandKind.SCROLL and cmd.x is not None and cmd.y is not None:
         return {"screen": [cmd.x - CLICK_AT_HALF, cmd.y - CLICK_AT_HALF, 2 * CLICK_AT_HALF, 2 * CLICK_AT_HALF],
                 "label": what}
     if ctl is not None and ctl.box and ctl.box[2] > 0 and ctl.box[3] > 0 and not ctl.secure:
         return {"screen": list(ctl.box), "label": what}
     return None
+
+
+POINT_HALF = 14  # Guide ink: a point's ring (logical points)
+
+
+def ink_shape(cmd: Command, obs: Optional[Observation]) -> Optional[dict]:
+    """Freefall parity, Guide ink: the shape a point, circle, arrow or highlight line draws, in logical screen points.
+    A point or highlight by @N uses this look's box for that control (never a secure field). None: nothing to draw (a
+    control that isn't on this look, or a clear)."""
+    k = cmd.kind
+    if cmd.ref is not None:
+        ctl = obs.control(cmd.ref) if obs is not None else None
+        if ctl is None or ctl.secure or not ctl.box or ctl.box[2] <= 0 or ctl.box[3] <= 0:
+            return None
+        return {"kind": "highlight" if k == CommandKind.HIGHLIGHT else "box", "screen": list(ctl.box),
+                "text": cmd.text[:80]}
+    if k == CommandKind.POINT:
+        return {"kind": "point", "screen": [cmd.x - POINT_HALF, cmd.y - POINT_HALF, 2 * POINT_HALF, 2 * POINT_HALF],
+                "text": cmd.text[:80]}
+    if k == CommandKind.CIRCLE:
+        return {"kind": "circle", "screen": [cmd.x - cmd.r, cmd.y - cmd.r, 2 * cmd.r, 2 * cmd.r], "text": ""}
+    if k == CommandKind.ARROW:
+        return {"kind": "arrow", "a": [cmd.x, cmd.y], "b": [cmd.x2, cmd.y2], "text": ""}
+    if k == CommandKind.HIGHLIGHT:
+        return {"kind": "highlight", "screen": [cmd.x, cmd.y, cmd.w, cmd.h], "text": ""}
+    return None
+
+
+GUIDE_NEXT = "When you've done it, I'll show you the next step."
+GUIDE_END = "I'll stop guiding here. Ask me again when you want the next step."
 
 
 def _platform_pointer() -> Optional[tuple]:
@@ -188,6 +227,10 @@ class Engine:
         self.no_window_line = str(getattr(driver, "line", "") or "")
         self._rebind = rebind  # G1: after an open in an acting mode, the window in front is looked up again
         self.files = files  # G4: the Files terminal's hand-off (entry.FilesHost)
+        # Freefall parity: Guide mode shows each step (ring, ink, a spoken line) and waits for the user to do it
+        self.shown = 0
+        self._guide_wait = False
+        self.inked = 0
 
     # -- control ---------------------------------------------------------------------------------------------------
 
@@ -268,17 +311,30 @@ class Engine:
                 self.trace.event("limit", which=lim)
                 return self._result(LIMIT, "I've stopped here: this is taking longer than it should.")
             obs = await self._look()
-            before = (self.acted, len(self._answers), self._again)
+            before = (self.acted, len(self._answers), self._again, self.shown)
             outcome = await self._plan_and_run(obs)
             self._count_credits()
             if outcome is not None:
                 return outcome
+            if self.mode == Mode.GUIDE and self._guide_wait:
+                # Guide: the step is shown; the user does it. Look again when the screen changes.
+                self._guide_wait = False
+                changed = await self._wait_for_change(obs)
+                self._clear_ink()
+                if self.stopped():
+                    return self._result(STOPPED, "Stopped.")
+                if not changed:
+                    if self._limit():
+                        continue  # the limit check at the top says which
+                    return self._result(DONE, GUIDE_END)
+                noop = 0
+                continue
             if self.mode == Mode.DRY_RUN:
                 if self._again:
                     self._again = False
                     continue
                 return await self._show_plan()
-            if (self.acted, len(self._answers), self._again) != before:
+            if (self.acted, len(self._answers), self._again, self.shown) != before:
                 noop = 0
                 continue
             noop += 1
@@ -308,7 +364,7 @@ class Engine:
                 return None  # no lookup here (a test, the MCP server): the planner decides
             return await self._play(inst.site, inst.text, origin, self._play_task)
         pointer = None
-        if inst.kind == "click":
+        if inst.kind in ("click", "sideways"):
             try:
                 pointer = self._pointer() if self._pointer is not None else _platform_pointer()
             except Exception:
@@ -317,7 +373,7 @@ class Engine:
         if not cmds:
             self.trace.event("instant", kind=inst.kind, outcome="to_planner")
             return None
-        if inst.kind == "click" and self.mode == Mode.BACKGROUND:
+        if inst.kind in ("click", "sideways") and self.mode == Mode.BACKGROUND:
             from .safety import base_rules
 
             line = base_rules(Command(CommandKind.CLICK_AT, x=0, y=0, text="x"), None, obs, Mode.BACKGROUND).card
@@ -455,6 +511,14 @@ class Engine:
             parts.append("ROUTINES the user saved: " + ", ".join(f'"{n}"' for n in names))
         if self.last_task and self.last_task.get("goal"):
             parts.append(f'LAST TASK (finished): "{str(self.last_task["goal"])[:200]}"')
+        if self.mode == Mode.BACKGROUND:
+            parts.append("BACKGROUND MODE: the pointer never moves, so click_at, drag, hover, a double, right or "
+                         "held-key click and a scroll at a place are refused: use @N controls and keys.")
+        if self.mode == Mode.GUIDE:
+            parts.append("GUIDE MODE: the user wants to be SHOWN how, not to have it done. Nothing you write is "
+                         "carried out: write the ONE next step (click, type, key …) and it is pointed at and said for "
+                         "the user to do; you may add point, circle, arrow or highlight lines and a say line. Then "
+                         "stop: you look again after the user has done it. When the goal is reached, write done.")
         if self.no_window:
             parts.append("NO WINDOW IS IN FRONT: there is no screen to click, type or scroll in. Answer, ask, open a "
                          "site (open url) or an app, or play; for anything on the screen, say what to bring forward.")
@@ -595,11 +659,14 @@ class Engine:
         if k == CommandKind.DONE:
             await self._done(cmd)
         if k == CommandKind.SAY:
-            self.tasks.add_command("Say a short line", k.value, tasks_mod.DONE if modes.acts(self.mode)
-                                   else tasks_mod.PLANNED)
+            speaks = modes.acts(self.mode) or self.mode == Mode.GUIDE
+            self.tasks.add_command("Say a short line", k.value, tasks_mod.DONE if speaks else tasks_mod.PLANNED)
             self.trace.event("line", **command_fields(cmd))
-            if modes.acts(self.mode):
+            if speaks:
                 await self.host.say(cmd.text[:300])
+            return
+        if k in INK_KINDS:
+            await self._ink(cmd)
             return
         if k == CommandKind.ASK:
             await self._ask(cmd)
@@ -630,7 +697,63 @@ class Engine:
             state = {ALLOW: tasks_mod.PLANNED, CONFIRM: tasks_mod.ASKED, DENY: tasks_mod.REFUSED}[verdict.action]
             self.tasks.add_command(what, k.value, state, verdict.rule, target_of(cmd, ctl, what))
             return
+        if self.mode == Mode.GUIDE:
+            await self._guide(cmd, ctl, verdict, what)
+            return
         await self._act(cmd, ctl, verdict, what, t0)
+
+    async def _guide(self, cmd: Command, ctl: Optional[Control], verdict: Verdict, what: str) -> None:
+        """Freefall parity, Guide: show the step (its ring, a point, the step said aloud) and let the user do it.
+        Nothing is clicked or typed, so the rules about what Oculiz may do don't stop a step the user does; only Oculiz's
+        own window is refused (there is nothing of the user's there). A typed value is never said."""
+        if verdict.action == DENY and verdict.rule == "own_window":
+            self.tasks.add_command(what, cmd.kind.value, tasks_mod.REFUSED, verdict.rule)
+            await self.host.say(verdict.card)
+            raise _Finish(self._result(REFUSED, verdict.card))
+        target = target_of(cmd, ctl, what)
+        if target is not None:
+            shape = {"kind": "box", "screen": list(target["screen"]), "text": what}
+            await self._draw(shape)
+        self.tasks.add_command(what, cmd.kind.value, tasks_mod.PLANNED, "guide", target)
+        self.trace.event("guide", **command_fields(cmd), **target_fields(ctl), shown=target is not None)
+        self.shown += 1
+        line = what + ("." if not what.endswith(".") else "")
+        if verdict.action == CONFIRM and verdict.card:
+            line += " Careful: " + verdict.card
+        await self.host.say(line + (" " + GUIDE_NEXT if self.shown == 1 else ""))
+        self._guide_wait = True
+        raise _Replan()
+
+    async def _ink(self, cmd: Command) -> None:
+        """Freefall parity: a point, circle, arrow, highlight or clear line draws on the overlay (every mode: it acts on
+        nothing). The plan card doesn't list ink; the trace counts it."""
+        if cmd.kind == CommandKind.CLEAR:
+            self._clear_ink()
+            self.trace.event("ink", kind="clear")
+            return
+        shape = ink_shape(cmd, self._obs)
+        self.trace.event("ink", kind=cmd.kind.value, drawn=shape is not None)
+        if shape is not None:
+            await self._draw(shape)
+
+    async def _draw(self, shape: dict) -> None:
+        draw = getattr(self.host, "ink", None)
+        if callable(draw):
+            try:
+                r = draw(shape)
+                if asyncio.iscoroutine(r):
+                    await r
+                self.inked += 1
+            except Exception:
+                pass
+
+    def _clear_ink(self) -> None:
+        clear = getattr(self.host, "clear_ink", None)
+        if callable(clear) and self.inked:
+            try:
+                clear()
+            except Exception:
+                pass
 
     async def _files(self, line: str) -> None:
         """G4: `files "<task>"`: the Files terminal does it (files, folders, documents, settings, screenshots, opening
@@ -714,6 +837,10 @@ class Engine:
                          status, open_ms=int((time.monotonic() - t1) * 1000), **({"origin": origin} if origin else {}))
         self.tasks.add_command(what, cmd.kind.value, tasks_mod.DONE if ok else tasks_mod.FAILED, verdict.rule)
         if not ok:
+            if status == "private":  # Freefall parity: Private mode opens only the shared app
+                from . import private
+
+                raise _Finish(self._result(REFUSED, private.line()))
             if cmd.kind == CommandKind.OPEN_APP and origin.startswith("instant"):
                 raise _Replan()  # an app this computer can't open by that name: the planner decides
             raise _Finish(self._result(FAILED, "I couldn't open that."))
@@ -781,7 +908,7 @@ class Engine:
         raise _Replan()
 
     async def _target(self, cmd: Command) -> Optional[Control]:
-        if cmd.ref is None:
+        if cmd.ref is None or cmd.kind in INK_KINDS:
             return None
         obs = self._obs
         ctl = obs.control(cmd.ref) if obs is not None else None

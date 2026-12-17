@@ -20,8 +20,13 @@ before.
     play <x> on youtube|spotify                 E9: the play lookup (connected account, then the worker's /ai/play),
     <x> youtube pe chalao / spotify pe bajao    no planner call; <x> itself has no joiner or punctuation
 
-Not instant (to the planner): zoom, double click and right click (the command contract has no zoom keys and no
-double- or right-click kind); words with a joiner (and, then, to, in, into, on, with, for, from, at, after, before,
+Freefall parity (engine/freefall-parity):
+    double click | right click [here|it|that]   the control under the pointer, double- or right-clicked (Drive only:
+                                                the pointer; Background refuses it as any pointer click)
+    scroll left|right [N]                       N sideways scrolls at the pointer's control (Drive only)
+    zoom in | zoom out | reset zoom             cmd+= / cmd+- / cmd+0 (ctrl on Windows)
+
+Not instant (to the planner): words with a joiner (and, then, to, in, into, on, with, for, from, at, after, before,
 until, that, which, if) or the punctuation , ; : ! ? (a few fixed phrases, "undo that" and "click that", are fine).
 Polite words are stripped first: please, can you, could you, hey Oculiz, and Hinglish karo / kar do / kijiye.
 
@@ -37,7 +42,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-from ..autopilot.types import Command, CommandKind, Control, KEY_COMBOS, KEYS, Lane, Observation
+from ..autopilot.types import Command, CommandKind, Control, KEY_COMBOS, KEYS, Lane, MAX_SCROLL, Observation
 
 REPEAT_S = 15.0
 MAX_SCROLLS = 10
@@ -55,6 +60,8 @@ _POLITE_TAIL = re.compile(r"(?:\s+(?:please|pls|plz|karo|kar do|kardo|kijiye|kar
 _JOINER = re.compile(r"\b(?:and|then|to|in|into|on|with|for|from|at|after|before|until|that|which|if)\b", re.I)
 _PUNCT = re.compile(r"[,;:!?]")
 
+_LEFT = {"left", "leftward", "leftwards", "baayein", "baaye"}
+_RIGHT = {"right", "rightward", "rightwards", "daayein", "daaye"}
 _DOWN = {"down", "downward", "downwards", "neeche", "niche", "nichay", "neechay"}
 _UP = {"up", "upward", "upwards", "upar", "oopar", "uppar"}
 
@@ -65,6 +72,9 @@ _HALF = re.compile(r"^(?:scroll\s+(?P<d>\w+)\s+)?half\s+a\s+page(?:\s+(?P<d2>up|
 _TAB = re.compile(r"^(?:(?:go|switch)\s+(?:to\s+)?)?(?:the\s+)?(?P<w>next|previous|prev|agla|agle|pichla|pichhla|"
                   r"pichle)\s+tab$", re.I)
 _CLICK = re.compile(r"^click(?:\s+(?:here|there|it|that))?$", re.I)
+_CLICK2 = re.compile(r"^(?P<k>double|right)[\s-]?click(?:\s+(?:here|there|it|that))?$", re.I)
+_ZOOM = {"zoom in": "cmd+=", "zoom out": "cmd+-", "reset zoom": "cmd+0", "actual size": "cmd+0",
+         "zoom reset": "cmd+0"}
 _TYPE = re.compile(r"^type\s+(?P<t>.+)$", re.I | re.S)
 _OPEN = re.compile(r"^(?:open|launch|start)\s+(?P<a>.+)$|^(?P<b>.+?)\s+(?:kholo|khol do|chalu karo)$", re.I)
 _PRESS = re.compile(r"^(?:press|hit|tap)\s+(?P<k>.+)$", re.I)
@@ -207,6 +217,11 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
         return Instant("browser", (Command(CommandKind.KEY, key=_FIXED_KEYS[what]),), browser_only=True)
     if _CLICK.match(low) or low in ("click karo", "yahan click", "yaha click"):
         return Instant("click")
+    m = _CLICK2.match(low)
+    if m:
+        return Instant("click", text=m.group("k").lower())  # Freefall parity: double / right
+    if low in _ZOOM:
+        return Instant("press", (Command(CommandKind.KEY, key=_ZOOM[low]),))
     if _AGAIN.match(low):
         if not mem.recent(now):
             return None
@@ -242,9 +257,13 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
 
     m = _SCROLL.match(low)
     if m:
-        d = _dir(m.group("d1") or m.group("d2"))
+        word = (m.group("d1") or m.group("d2") or "").lower()
+        d = _dir(word)
         if d:
             return _scrolls(d, _num(m.group(3)))
+        if word in _LEFT or word in _RIGHT:  # Freefall parity: sideways, at the pointer (bind())
+            n = max(1, min(MAX_SCROLLS, _num(m.group(3))))
+            return Instant("sideways", direction="left" if word in _LEFT else "right", count=n)
     m = _PAGES.match(low)
     if m:
         d = _dir(m.group("d") or m.group("d2"))
@@ -298,7 +317,19 @@ def bind(inst: Instant, obs: Observation, pointer: Optional[tuple] = None) -> Op
         return [Command(CommandKind.TYPE, ref=f.ref, text=inst.text)] if f is not None else None
     if inst.kind == "click":
         c = control_at(obs, pointer)
-        return [Command(CommandKind.CLICK, ref=c.ref)] if c is not None else None
+        if c is None:
+            return None
+        if inst.text == "double":
+            return [Command(CommandKind.CLICK, ref=c.ref, count=2)]
+        if inst.text == "right":
+            return [Command(CommandKind.CLICK, ref=c.ref, button="right")]
+        return [Command(CommandKind.CLICK, ref=c.ref)]
+    if inst.kind == "sideways":
+        if not pointer:
+            return None
+        x, y = int(pointer[0]), int(pointer[1])
+        return [Command(CommandKind.SCROLL, direction=inst.direction, amount=min(MAX_SCROLL, 3 * inst.count), x=x,
+                        y=y)]
     return list(inst.commands) or None
 
 

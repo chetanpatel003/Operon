@@ -27,7 +27,8 @@ from .types import PROFILE_NAME, ActResult, Command, CommandKind, Control
 
 GATE_KIND = {CommandKind.CLICK: "click", CommandKind.CLICK_AT: "click", CommandKind.TYPE: "set_value", CommandKind.SELECT: "set_value",
              CommandKind.KEY: "key", CommandKind.OPEN_URL: "open_url", CommandKind.OPEN_APP: "open_app",
-             CommandKind.SCROLL: "scroll", CommandKind.BACK: "back", CommandKind.WAIT_FOR: "wait_for"}
+             CommandKind.SCROLL: "scroll", CommandKind.BACK: "back", CommandKind.WAIT_FOR: "wait_for",
+             CommandKind.DRAG: "drag", CommandKind.HOVER: "hover"}  # Freefall parity
 
 
 class Gate:
@@ -49,6 +50,8 @@ class Gate:
         args: dict = {"url": command.url} if command.kind == CommandKind.OPEN_URL else {}
         label = (control.name if control is not None else "") or (command.key if command.kind == CommandKind.KEY
                                                                    else "")
+        if not label and command.kind in (CommandKind.DRAG, CommandKind.HOVER):
+            label = command.text  # Freefall parity: the gate judges a drag by the name of what it picks up
         app = site_of(where) if "://" in (where or "") else (where or "")  # a page's site, or a desktop app's name
         ctl = {"app": app, "name": label, "role": control.role if control is not None else ""}
         done: list[ActResult] = []

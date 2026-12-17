@@ -105,8 +105,10 @@ pub const SCROLL_MAX: i64 = 10;
 // PR G (Chetan, 15 Dec 2026): key combinations, exactly the backend's types.KEY_COMBOS (its safe, reversible and asks
 // rows; the backend asks first for "asks") plus cmd+shift+t (cmd+w's undo). Mac names; Windows maps cmd to ctrl.
 // Force quit, lock, log out, power and screenshot combinations are not here: never sent.
-pub const KEY_COMBOS: [&str; 28] = [
+// Freefall parity: cmd+= / cmd+- / cmd+0 (zoom in, zoom out, actual size), safe.
+pub const KEY_COMBOS: [&str; 31] = [
     "cmd+t", "cmd+f", "cmd+r", "cmd+l", "cmd+[", "cmd+]", "ctrl+tab", "ctrl+shift+tab", "cmd+c", "cmd+z", "cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9", "cmd+w", "cmd+v", "cmd+x", "cmd+q", "cmd+delete", "cmd+shift+delete", "cmd+s", "cmd+p", "cmd+shift+t",
+    "cmd+=", "cmd+-", "cmd+0",
 ];
 
 #[derive(Debug, PartialEq)]
@@ -129,6 +131,100 @@ pub fn browser_input(req: &Value) -> Option<(i64, BrowserInput)> {
             BrowserInput::Scroll(dy as i32)
         }
         "back" => BrowserInput::Back,
+        _ => return None,
+    };
+    Some((pid, input))
+}
+
+// Freefall parity (engine/freefall-parity): the engine's pointer commands in Drive mode, with their own allowlist.
+// Like browser_input, main.rs refuses one unless the request's pid is the app in front. Points are physical pixels on
+// Windows and points on macOS (the backend's platform layer converts).
+pub const POINTER_SCROLL_MAX: i64 = 20;
+pub const POINTER_MAX_CLICKS: i64 = 3;
+pub const POINTER_COORD_MAX: f64 = 100_000.0;
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Button {
+    Left,
+    Right,
+    Middle,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy, Default)]
+pub struct Mods {
+    pub shift: bool,
+    pub ctrl: bool, // cmd is ctrl on Windows
+    pub alt: bool,
+    pub cmd: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum PointerInput {
+    Click { x: i32, y: i32, button: Button, count: u32, mods: Mods },
+    Drag { x: i32, y: i32, x2: i32, y2: i32, mods: Mods },
+    Move { x: i32, y: i32 },
+    // notches: positive dy scrolls down, positive dx scrolls right; a point moves the pointer there first
+    Scroll { at: Option<(i32, i32)>, dx: i32, dy: i32 },
+}
+
+fn coord(req: &Value, key: &str) -> Option<i32> {
+    let v = req.get(key).and_then(|v| v.as_f64())?;
+    (v.is_finite() && v.abs() < POINTER_COORD_MAX).then(|| v.round() as i32)
+}
+
+fn mods_of(req: &Value) -> Option<Mods> {
+    let mut m = Mods::default();
+    let Some(list) = req.get("mods") else { return Some(m) };
+    for v in list.as_array()? {
+        match v.as_str()? {
+            "shift" => m.shift = true,
+            "ctrl" => m.ctrl = true,
+            "alt" => m.alt = true,
+            "cmd" => m.cmd = true,
+            _ => return None,
+        }
+    }
+    Some(m)
+}
+
+/// {"op": "pointer", "what": "click" | "drag" | "move" | "scroll", "pid": .., ...} -> (pid, input). Anything out of
+/// the allowlist (a button, a count, a modifier, a point or a scroll amount) is None: nothing is sent.
+pub fn pointer_input(req: &Value) -> Option<(i64, PointerInput)> {
+    let pid = req.get("pid").and_then(|v| v.as_i64()).filter(|p| *p > 0)?;
+    let input = match req.get("what").and_then(|v| v.as_str())? {
+        "click" => {
+            let button = match req.get("button").and_then(|v| v.as_str()).unwrap_or("left") {
+                "left" => Button::Left,
+                "right" => Button::Right,
+                "middle" => Button::Middle,
+                _ => return None,
+            };
+            let count = req.get("count").and_then(|v| v.as_i64()).unwrap_or(1);
+            if !(1..=POINTER_MAX_CLICKS).contains(&count) {
+                return None;
+            }
+            PointerInput::Click { x: coord(req, "x")?, y: coord(req, "y")?, button, count: count as u32, mods: mods_of(req)? }
+        }
+        "drag" => PointerInput::Drag {
+            x: coord(req, "x")?,
+            y: coord(req, "y")?,
+            x2: coord(req, "x2")?,
+            y2: coord(req, "y2")?,
+            mods: mods_of(req)?,
+        },
+        "move" => PointerInput::Move { x: coord(req, "x")?, y: coord(req, "y")? },
+        "scroll" => {
+            let dx = req.get("dx").and_then(|v| v.as_i64()).unwrap_or(0);
+            let dy = req.get("dy").and_then(|v| v.as_i64()).unwrap_or(0);
+            if (dx == 0 && dy == 0) || dx.abs() > POINTER_SCROLL_MAX || dy.abs() > POINTER_SCROLL_MAX {
+                return None;
+            }
+            let at = match (req.get("x"), req.get("y")) {
+                (None, None) => None,
+                _ => Some((coord(req, "x")?, coord(req, "y")?)),
+            };
+            PointerInput::Scroll { at, dx: dx as i32, dy: dy as i32 }
+        }
         _ => return None,
     };
     Some((pid, input))
@@ -435,6 +531,44 @@ pub fn listen(name: String, token: String, dispatch: Dispatch) -> std::io::Resul
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn pointer_input_allowlist() {
+        let m = Mods::default();
+        assert_eq!(
+            pointer_input(&json!({"what": "click", "x": 10.4, "y": 20.6, "pid": 7})),
+            Some((7, PointerInput::Click { x: 10, y: 21, button: Button::Left, count: 1, mods: m }))
+        );
+        assert_eq!(
+            pointer_input(&json!({"what": "click", "x": 1, "y": 2, "button": "right", "count": 2, "mods": ["shift", "ctrl"], "pid": 7})),
+            Some((7, PointerInput::Click { x: 1, y: 2, button: Button::Right, count: 2, mods: Mods { shift: true, ctrl: true, ..m } }))
+        );
+        assert_eq!(
+            pointer_input(&json!({"what": "drag", "x": 1, "y": 2, "x2": 30, "y2": 40, "pid": 7})),
+            Some((7, PointerInput::Drag { x: 1, y: 2, x2: 30, y2: 40, mods: m }))
+        );
+        assert_eq!(pointer_input(&json!({"what": "move", "x": 5, "y": 6, "pid": 7})), Some((7, PointerInput::Move { x: 5, y: 6 })));
+        assert_eq!(
+            pointer_input(&json!({"what": "scroll", "dy": 3, "pid": 7})),
+            Some((7, PointerInput::Scroll { at: None, dx: 0, dy: 3 }))
+        );
+        assert_eq!(
+            pointer_input(&json!({"what": "scroll", "dx": -2, "x": 5, "y": 6, "pid": 7})),
+            Some((7, PointerInput::Scroll { at: Some((5, 6)), dx: -2, dy: 0 }))
+        );
+        // refused: no pid, an unknown what, button, count, modifier, a point out of range, no or too much scroll
+        assert_eq!(pointer_input(&json!({"what": "click", "x": 1, "y": 2})), None);
+        assert_eq!(pointer_input(&json!({"what": "teleport", "x": 1, "y": 2, "pid": 7})), None);
+        assert_eq!(pointer_input(&json!({"what": "click", "x": 1, "y": 2, "button": "back", "pid": 7})), None);
+        assert_eq!(pointer_input(&json!({"what": "click", "x": 1, "y": 2, "count": 4, "pid": 7})), None);
+        assert_eq!(pointer_input(&json!({"what": "click", "x": 1, "y": 2, "count": 0, "pid": 7})), None);
+        assert_eq!(pointer_input(&json!({"what": "click", "x": 1, "y": 2, "mods": ["win"], "pid": 7})), None);
+        assert_eq!(pointer_input(&json!({"what": "click", "x": 1e9, "y": 2, "pid": 7})), None);
+        assert_eq!(pointer_input(&json!({"what": "drag", "x": 1, "y": 2, "pid": 7})), None);
+        assert_eq!(pointer_input(&json!({"what": "scroll", "pid": 7})), None);
+        assert_eq!(pointer_input(&json!({"what": "scroll", "dy": 21, "pid": 7})), None);
+        assert_eq!(pointer_input(&json!({"what": "scroll", "dy": 1, "x": 5, "pid": 7})), None);
+    }
 
     fn no_op(_: &str, _: &Value) -> bool {
         true

@@ -230,7 +230,13 @@ def mark_menu_bar_hidden(elements: list[dict], monitor: Monitor) -> list[dict]:
 
 # -- the interface ---------------------------------------------------------------
 PERFORM_ACTIONS = ("press", "set_value", "expand", "select", "focus")
-INPUT_KINDS = ("click", "type", "key", "clipboard")
+INPUT_KINDS = ("click", "type", "key", "clipboard", "pointer")
+# Freefall parity: input("pointer", what=...) for the engine's Drive mode (src-tauri shell_socket::pointer_input)
+POINTER_WHATS = ("click", "drag", "move", "scroll")
+POINTER_BUTTONS = ("left", "right", "middle")
+POINTER_MODS = ("shift", "ctrl", "alt", "cmd")
+POINTER_SCROLL_MAX = 20
+POINTER_MAX_CLICKS = 3
 KEYS = ("space", "return", "tab")  # the only keys input("key") sends (phase 5's keyboard way)
 # PR B (uix/own-browser): input("browser", what="key") has its own list (src-tauri shell_socket::BROWSER_KEYS)
 BROWSER_KEYS = ("enter", "tab", "space", "escape", "backspace", "up", "down", "left", "right", "pageup", "pagedown",
@@ -240,7 +246,8 @@ BROWSER_SCROLL_MAX = 10
 # cmd+shift+t (cmd+w's undo). A test checks the three lists agree.
 SHELL_COMBOS = ("cmd+t", "cmd+f", "cmd+r", "cmd+l", "cmd+[", "cmd+]", "ctrl+tab", "ctrl+shift+tab", "cmd+c", "cmd+z",
                 "cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9", "cmd+w", "cmd+v",
-                "cmd+x", "cmd+q", "cmd+delete", "cmd+shift+delete", "cmd+s", "cmd+p", "cmd+shift+t")
+                "cmd+x", "cmd+q", "cmd+delete", "cmd+shift+delete", "cmd+s", "cmd+p", "cmd+shift+t",
+                "cmd+=", "cmd+-", "cmd+0")  # Freefall parity: zoom
 WATCH_KINDS = ("window_opened", "focus_changed", "value_changed", "user_input")
 
 

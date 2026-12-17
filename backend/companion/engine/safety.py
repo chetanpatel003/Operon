@@ -34,9 +34,9 @@ from .modes import Mode
 
 ALLOW, CONFIRM, DENY = "allow", "confirm", "deny"
 
-POINTER_KINDS = frozenset({CommandKind.CLICK_AT})
+POINTER_KINDS = frozenset({CommandKind.CLICK_AT, CommandKind.DRAG, CommandKind.HOVER})  # and Command.pointer()
 VALUE_KINDS = frozenset({CommandKind.TYPE, CommandKind.SELECT})
-READ_ONLY_KINDS = frozenset({CommandKind.SCROLL, CommandKind.WAIT_FOR, CommandKind.BACK})
+READ_ONLY_KINDS = frozenset({CommandKind.SCROLL, CommandKind.WAIT_FOR, CommandKind.BACK, CommandKind.HOVER})
 FIELD_ROLES = frozenset({"textbox", "searchbox", "textfield", "text field", "search field", "combobox", "textarea"})
 RISK_THRESHOLD = 0.6
 RISK_TIMEOUT_S = 2.5
@@ -68,7 +68,7 @@ def secure_target(cmd: Command, ctl: Optional[Control]) -> bool:
 def base_rules(cmd: Command, ctl: Optional[Control], obs: Observation, mode: Mode) -> Optional[Verdict]:
     if secure_target(cmd, ctl):
         return Verdict(DENY, "secure_field", "That field is for a password or code. Please fill it in yourself.")
-    if mode == Mode.BACKGROUND and cmd.kind in POINTER_KINDS:
+    if mode == Mode.BACKGROUND and (cmd.kind in POINTER_KINDS or cmd.pointer()):
         return Verdict(DENY, "background_no_pointer",
                        "That needs the pointer, and Background mode never moves it. Switch to Drive in Settings.")
     return None
@@ -80,7 +80,7 @@ def _focused(obs: Observation) -> Optional[Control]:
 
 def target_name(cmd: Command, ctl: Optional[Control], obs: Observation) -> str:
     """The name the floor judges: the control's, a click_at's label, or the focused control's for Enter/Space."""
-    if cmd.kind == CommandKind.CLICK_AT:
+    if cmd.kind in (CommandKind.CLICK_AT, CommandKind.DRAG, CommandKind.HOVER):
         return cmd.text or ""
     if ctl is not None:
         return ctl.name or ""
@@ -97,7 +97,15 @@ def floor(cmd: Command, ctl: Optional[Control], obs: Observation) -> str:
     if cmd.kind in VALUE_KINDS:
         return ""  # typing into a field named "Message" isn't sending; pressing Send is
     stem = risky.which(target_name(cmd, ctl, obs))
+    if not stem and cmd.kind == CommandKind.DRAG and cmd.x2 is not None and cmd.y2 is not None:
+        drop = _control_at(obs, cmd.x2, cmd.y2)  # Freefall parity: where a drag lets go (Trash, Send, Delete)
+        stem = risky.which(drop.name or "") if drop is not None else ""
     return f"risky_name:{stem}" if stem else ""
+
+
+def _control_at(obs: Observation, x: float, y: float) -> Optional[Control]:
+    hits = [c for c in obs.controls if c.box and c.box[0] <= x < c.box[0] + c.box[2] and c.box[1] <= y < c.box[1] + c.box[3]]
+    return min(hits, key=lambda c: c.box[2] * c.box[3]) if hits else None
 
 
 def hard_deny(cmd: Command, ctl: Optional[Control], obs: Observation, check: Optional[object]) -> Optional[Verdict]:
@@ -111,7 +119,7 @@ def hard_deny(cmd: Command, ctl: Optional[Control], obs: Observation, check: Opt
 
 
 DRIVER_ACTING = frozenset({CommandKind.CLICK, CommandKind.CLICK_AT, CommandKind.TYPE, CommandKind.SELECT,
-                           CommandKind.KEY})
+                           CommandKind.KEY, CommandKind.DRAG, CommandKind.HOVER})
 
 
 def always_confirm(cmd: Command, ctl: Optional[Control], obs: Observation, check: Optional[object]) -> Optional[Verdict]:
@@ -127,7 +135,13 @@ def always_confirm(cmd: Command, ctl: Optional[Control], obs: Observation, check
 
 
 def _verb(cmd: Command) -> str:
-    return {CommandKind.KEY: f"Press {cmd.key} on"}.get(cmd.kind, "Click")
+    if cmd.kind == CommandKind.KEY:
+        return f"Press {cmd.key} on"
+    if cmd.kind == CommandKind.DRAG:
+        return "Drag"
+    if cmd.kind == CommandKind.HOVER:
+        return "Point at"
+    return tiers.click_verb(cmd)
 
 
 def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope]) -> str:
@@ -146,13 +160,18 @@ def risk_text(cmd: Command, ctl: Optional[Control], obs: Observation, goal: str)
     """The risk question's DATA: the action (never a typed value), its target, where, and the goal."""
     target = f"{ctl.role} {_quote(ctl.name)}" if ctl is not None else _quote(target_name(cmd, ctl, obs))
     act = {CommandKind.TYPE: "type text into", CommandKind.SELECT: "choose an option in",
-           CommandKind.CLICK: "click", CommandKind.CLICK_AT: "click", CommandKind.KEY: f"press {cmd.key} on",
+           CommandKind.CLICK: tiers.click_verb(cmd).lower(), CommandKind.CLICK_AT: tiers.click_verb(cmd).lower(),
+           CommandKind.DRAG: "drag", CommandKind.HOVER: "point at", CommandKind.KEY: f"press {cmd.key} on",
            CommandKind.OPEN_URL: "open a page:", CommandKind.OPEN_APP: "open the app"}.get(cmd.kind, cmd.kind.value)
     if cmd.kind == CommandKind.OPEN_URL:
         from urllib.parse import urlsplit
 
         target = urlsplit(cmd.url).hostname or ""
-    return f"ACTION: {act} {target}\nIN: {_app(obs)}\nGOAL: {goal[:300]}"
+    drop = ""
+    if cmd.kind == CommandKind.DRAG and cmd.x2 is not None and cmd.y2 is not None:
+        under = _control_at(obs, cmd.x2, cmd.y2)
+        drop = f"\nDROP ON: {_quote(under.name) if under is not None else 'an empty place'}"
+    return f"ACTION: {act} {target}{drop}\nIN: {_app(obs)}\nGOAL: {goal[:300]}"
 
 
 class Safety:
@@ -197,7 +216,7 @@ class Safety:
         why = fast_allow(cmd, ctl, scope)
         if why:
             return Verdict(ALLOW, f"fast:{why}")
-        decider = None if mode == Mode.DRY_RUN or not use_model else self.quick
+        decider = None if mode in (Mode.DRY_RUN, Mode.GUIDE) or not use_model else self.quick
         ans = await quick_mod.ask(decider, quick_mod.RISK, risk_text(cmd, ctl, obs, goal), timeout_s=self.timeout_s)
         ms = int((time.monotonic() - t0) * 1000)
         if ans.value is None:

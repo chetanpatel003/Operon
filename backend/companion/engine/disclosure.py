@@ -23,8 +23,10 @@ ITEMS = (
 MODES = (
     ("Dry run (default)", "Plans on your real screen and shows the plan. Clicks and types nothing."),
     ("Background", "Acts in the app in front through Accessibility. Your pointer never moves."),
-    ("Drive", "Uses the real mouse and keyboard."),
+    ("Drive", "Uses the real mouse and keyboard: clicks (double and right clicks too), drags, scrolls and keys."),
+    ("Guide", "Shows you each step on your screen (it points and draws) and says it. You do it; it clicks nothing."),
 )
+MODE_IDS = ("dry_run", "background", "drive", "guide")
 
 STOP_LINE = ("Press Esc twice to stop everything. Moving the mouse or typing also stops it. It always asks before "
              "sending, deleting, paying or submitting, and never types a password, card number or code.")
@@ -35,9 +37,26 @@ LIVE_ITEM = ("Your voice, while Live talk is on",
              "Google's live voice model to talk back. It never sees your screen. Nothing is recorded or kept by Oculiz.")
 
 
-def as_dict() -> dict:
-    from . import live
+OWN_KEYS_ITEM = ("Where it goes, with your own keys",
+                 "You turned on your own AI keys: your request, the screen's text and pictures go to the AI you "
+                 "connected (its own rules on keeping data apply), or to Oculiz AI when none is connected.")
 
-    items = ITEMS + ((LIVE_ITEM,) if live.enabled() else ())
+
+def private_item() -> tuple:
+    from . import private
+
+    s = private.shared()
+    return ("Private mode is on",
+            f"The engine reads and works only in {s['name'] if s else 'the app you shared'}. In every picture of the "
+            "screen, everything else is blacked out before it leaves this computer. (The old companion, if you turn it "
+            "on, still reads the names of buttons in the app in front.)")
+
+
+def as_dict() -> dict:
+    from ... import edition
+    from . import live, private
+
+    items = ITEMS + ((OWN_KEYS_ITEM,) if edition.own_keys() else ()) + ((LIVE_ITEM,) if live.enabled() else ()) \
+        + ((private_item(),) if private.on() else ())
     return {"title": TITLE, "items": [{"title": t, "text": x} for t, x in items],
-            "modes": [{"title": t, "text": x} for t, x in MODES], "stop": STOP_LINE}
+            "modes": [{"title": t, "text": x, "id": i} for (t, x), i in zip(MODES, MODE_IDS)], "stop": STOP_LINE}

@@ -29,11 +29,18 @@ step "what this step does"
 
 Then commands:
 click @N                 press a control
-click_at X,Y "label"     only with a PICTURE: its pixels and the name of what is there
+click @N double          a double-click (open a file, select a word); also right (its menu), middle, triple, and
+                         held keys: shift, ctrl, alt, cmd (click @N ctrl = add to a selection)
+click_at X,Y "label"     only with a PICTURE: its pixels and the name of what is there (the same words may follow:
+                         click_at 120,340 "Q3 report.xlsx" double)
+drag X1,Y1 X2,Y2 "label" only with a PICTURE: press on what is named, move, let go (a file onto a folder, a slider)
+hover X,Y "label"        only with a PICTURE: rest the pointer there (a tooltip, a menu that opens on hover)
 type @N "text"           type into a field (only text the GOAL gives you)
 select @N "option"       pick an option
 key "Enter"              a key or shortcut: Enter, Tab, Escape, arrows, a letter, "cmd+t"
-scroll up | scroll down
+scroll up | scroll down  also left and right, a count of 1-20 notches, and a place: scroll down 5 at X,Y
+point @N "label"         show the user where something is (ink on the screen; nothing is clicked); or point X,Y
+highlight @N             mark a control (or highlight X,Y W,H); circle X,Y R; arrow X1,Y1 X2,Y2; clear
 open url "https://…"
 play "what" on youtube   play a song or video (or: on spotify); it's looked up and opened for you, no clicks
 files "the task"         files, folders, documents, system settings (dark mode, volume), screenshots, opening a file

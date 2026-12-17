@@ -39,6 +39,7 @@ PLANNER_FACTORY = None
 QUICK_FACTORY = None
 
 SHOW_S = 0.6  # E2: how long a target is ringed before the action (acting modes)
+INK_MS = 20000  # Freefall parity: how long a Guide drawing stays without a clear
 PREVIEW_EACH_S = 1.4  # E2: each planned target's turn on the dry-run plan card
 PREVIEW_MAX = 8
 
@@ -77,6 +78,11 @@ async def _front_driver(turn):
     if own_window(front):
         turn.screen_line = OWN_WINDOW_LINE  # E4: the engine never acts on Oculiz itself; say so before looking
         return None
+    from . import private
+
+    if not private.allows(front):
+        turn.screen_line = private.line()  # Freefall parity, Private mode: another app is in front: no look at it
+        return None
     bundle = str(front.get("bundle_id") or front.get("process") or "")
     if bdriver.supported(bundle):
         from ..autopilot.turn import page_readable
@@ -103,8 +109,15 @@ async def _driver(turn, host, mode: Mode):
     words' site and then the engine opened it again); the engine opens sites and apps through its opener (act(), the
     gate, F2's tab reuse) and then looks again (rebind)."""
     if DRIVER_FACTORY is not None:
-        return await DRIVER_FACTORY(turn, mode)
-    return await _front_driver(turn)
+        d = await DRIVER_FACTORY(turn, mode)
+    else:
+        d = await _front_driver(turn)
+    if d is not None:
+        try:
+            d.drive = mode == Mode.DRIVE  # Freefall parity: only Drive may move the pointer for a plain scroll
+        except Exception:
+            pass
+    return d
 
 
 async def _rebind(turn, host, mode: Mode):
@@ -145,6 +158,25 @@ class EngineHost:
 
     def unring(self) -> None:
         self.turn.emit({"type": "driving", "state": "show_off", "id": ""})
+
+    # -- Freefall parity: Guide ink (driving-bar.js, state "ink" / "ink_off") ----------------------------------------
+
+    def ink(self, shape: dict) -> None:
+        """Draw one shape (loop.ink_shape: point, box, circle, arrow, highlight) on the overlay, in its own pixels.
+        It stays until a clear line, the next Guide step, or INK_MS."""
+        from ..autopilot.desktop.handoff import overlay_rect
+
+        out = {"kind": str(shape.get("kind") or "box"), "text": str(shape.get("text") or "")[:80]}
+        if shape.get("screen"):
+            out["screen"] = overlay_rect(shape["screen"])
+        if shape.get("a") and shape.get("b"):
+            a = overlay_rect([shape["a"][0], shape["a"][1], 1, 1])
+            b = overlay_rect([shape["b"][0], shape["b"][1], 1, 1])
+            out["a"], out["b"] = a[:2], b[:2]
+        self.turn.emit({"type": "driving", "state": "ink", "id": "", "shape": out, "ms": INK_MS})
+
+    def clear_ink(self) -> None:
+        self.turn.emit({"type": "driving", "state": "ink_off", "id": ""})
 
     async def show(self, target: dict) -> None:
         """Acting modes: ring the target for SHOW_S, then the action runs (the ring goes when it's done)."""
@@ -281,6 +313,10 @@ class OpenHost:
         from ..autopilot.loop import seed_gate_scope
         from ..autopilot.types import PROFILE_NAME
 
+        from . import private
+
+        if not private.allows_pages():
+            return "private"  # Private mode: the shared app isn't a browser, so no page opens
         host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
         if named and host:
             seed_gate_scope(getattr(self.turn, "task", None), {host})
@@ -290,7 +326,10 @@ class OpenHost:
     async def open_app(self, name: str, named: bool = False) -> str:
         from ..autopilot.desktop.driver import launch_app
         from ..autopilot.types import PROFILE_NAME
+        from . import private
 
+        if not private.allows_app(name):
+            return "private"  # Private mode: only the shared app opens
         reason = await launch_app(self.turn, self.host, name, profile=PROFILE_NAME, user_asked=named)
         return "ok" if not reason else reason
 

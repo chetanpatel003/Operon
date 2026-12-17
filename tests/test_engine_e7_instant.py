@@ -80,7 +80,7 @@ def test_type_and_click_are_bound_to_the_look(words, kind, text):
     "scroll down to the bottom", "open the settings and turn on dark mode", "type a reply to Anna",  # G1: sites below
     "type hello, world", "scroll down!", "next tab then reload", "open Notes with my list", "press enter after typing",
     "go back to the home page", "open my mail", "open https://x.y",
-    "zoom in", "zoom out", "double click", "right click", "press cmd+shift+q", "press alt+f4", "what is this",
+    "zoom to fit", "triple click", "press cmd+shift+q", "press alt+f4", "what is this",
     "scroll sideways", "type " + "x" * 300, "", "find the cheapest flight",
 ])
 def test_tasks_and_unknowns_go_to_the_planner(words):

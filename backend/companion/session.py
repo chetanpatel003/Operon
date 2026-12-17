@@ -332,7 +332,9 @@ def prepare(monitor: dict | None, cursor: list | None, with_shot: bool = False) 
     except Exception:
         prep = Prepared(window={}, monitor=mon, cursor=cur)
     if with_shot:
-        prep.shot = P.capture(mon)
+        from .engine import private
+
+        prep.shot = private.shield(P.capture(mon), prep.window)  # Freefall parity: Private mode
     STATE.prepared = prep
     return prep
 
@@ -1993,7 +1995,12 @@ class CompanionHost:
         return _raw_controls(prep, query, rec)
 
     def capture(self, monitor):
-        return platform.get().capture(monitor)
+        from .engine import private
+
+        if not private.on():
+            return platform.get().capture(monitor)
+        prep = STATE.prepared  # Freefall parity, Private mode: only the shared app's window, the rest blacked out
+        return private.shield(platform.get().capture(monitor), getattr(prep, "window", None) if prep else None)
 
     def follow_guided(self, prep, guide):
         return _follow_guided(prep, guide)

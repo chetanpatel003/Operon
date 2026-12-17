@@ -173,10 +173,32 @@ def _control_name(c: Optional[Control]) -> str:
     return _clean(c.name) if c is not None else ""
 
 
+_DROP_RISK = re.compile(r"\b(?:trash|bin|recycle|delete|remove|send|share|upload|outbox)\b", re.I)
+_PRESS_VERB = {(1, "left"): "Click", (2, "left"): "Double-click", (3, "left"): "Triple-click"}
+
+
+def click_verb(cmd: Command) -> str:
+    """Freefall parity: "Click", "Double-click", "Right-click", "Shift+click"… for a card or plan line (code)."""
+    verb = _PRESS_VERB.get((cmd.count, cmd.button)) or {"right": "Right-click", "middle": "Middle-click"}.get(
+        cmd.button, "Click")
+    if cmd.button != "left" and cmd.count > 1:
+        verb = f"{verb} ({cmd.count} times)"
+    if cmd.mods:
+        verb = "+".join(m.capitalize() for m in cmd.mods) + "+" + verb.lower()
+    return verb
+
+
 def _what(cmd: Command, c: Optional[Control], obs: Observation) -> str:
     n = _control_name(c)
-    if cmd.kind == CommandKind.CLICK:
-        return f'Click "{n}"' if n else "Click an unlabelled button"
+    if cmd.kind in (CommandKind.CLICK, CommandKind.CLICK_AT):
+        verb = click_verb(cmd)
+        if cmd.kind == CommandKind.CLICK_AT and not n:
+            n = _clean(cmd.text)
+        return f'{verb} "{n}"' if n else f"{verb} an unlabelled button"
+    if cmd.kind == CommandKind.DRAG:
+        return f'Drag "{_clean(cmd.text)}"'
+    if cmd.kind == CommandKind.HOVER:
+        return f'Point at "{_clean(cmd.text)}"'
     if cmd.kind == CommandKind.TYPE:
         return f'Type "{_clean(cmd.text, 60)}" into "{n}"' if n else f'Type "{_clean(cmd.text, 60)}" into a field'
     if cmd.kind == CommandKind.SELECT:
@@ -399,13 +421,18 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
         if "disabled" in ctl.state:
             return Verdict(Tier.NEVER, False, errors.CONTROL_DISABLED, source=Source.USER)
 
-    if kind == CommandKind.CLICK_AT:
-        # H0: refused before act() with no screenshot of this turn; a label of 1-40 characters
-        if obs.image is None or command.x is None or command.y is None or not obs.image.contains(command.x, command.y):
+    if kind in (CommandKind.CLICK_AT, CommandKind.DRAG, CommandKind.HOVER):
+        # H0: refused before act() with no screenshot of this turn; a label of 1-40 characters. Freefall parity: a
+        # drag's both ends and a hover's point are held to the same picture.
+        pts = [(command.x, command.y)] + ([(command.x2, command.y2)] if kind == CommandKind.DRAG else [])
+        if obs.image is None or any(px is None or py is None or not obs.image.contains(px, py) for px, py in pts):
             return Verdict(Tier.NEVER, False, errors.OFF_WINDOW, source=Source.USER)
         label = " ".join((command.text or "").split())
         if not label or len(label) > 40:
             return Verdict(Tier.NEVER, False, errors.BAD_ARGUMENT, source=Source.USER)
+    if kind == CommandKind.SCROLL and command.x is not None and command.y is not None:
+        if obs.image is None or not obs.image.contains(command.x, command.y):
+            return Verdict(Tier.NEVER, False, errors.OFF_WINDOW, source=Source.USER)
 
     sc = scan(obs.data_text)
     base = Tier.READ
@@ -431,6 +458,23 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
                 return Verdict(Tier.NEVER, False, errors.SECURE_FIELD, source=Source.USER)
             finds += _click_findings(under, scope, sc, obs) + _protection_findings(under, obs)
             finds += _link_findings(under, obs, scope, visited) + _signin_submit_findings(under, obs)
+    elif kind == CommandKind.DRAG:
+        # Freefall parity: a drag moves what it picks up (a file, a card, a slider). Judged like a click on what it
+        # picks up, and on where it lets go: dropping onto the Trash, a Delete or a Send target asks first.
+        base = Tier.CHANGE
+        ctl = Control(ref=-1, role="button", name=" ".join((command.text or "").split()))
+        finds += _click_findings(ctl, scope, sc, obs) + _protection_findings(ctl, obs)
+        for px, py in ((command.x, command.y), (command.x2, command.y2)):
+            under = _control_at(obs, px, py)
+            if under is None:
+                continue
+            if under.secure or (under.role or "").lower() in SECURE_ROLES:
+                return Verdict(Tier.NEVER, False, errors.SECURE_FIELD, source=Source.USER)
+            finds += _click_findings(under, scope, sc, obs) + _protection_findings(under, obs)
+        if _DROP_RISK.search(" ".join(c.name or "" for c in [_control_at(obs, command.x2, command.y2)] if c)):
+            finds.append(_F(Tier.ASK, errors.NEEDS_CONFIRM, "This drops it where it may be deleted or sent."))
+    elif kind == CommandKind.HOVER:
+        base = Tier.READ  # it only moves the pointer: a tooltip or a hover menu shows
     elif kind == CommandKind.KEY:
         base = Tier.CHANGE if command.key in ("Enter", "Space", "Backspace") else Tier.READ
         finds += _signin_key_findings(command, obs)  # F245: Enter submits a sign-in form from any field

@@ -18,9 +18,12 @@ inside: Retina on macOS, DPI scale on Windows).
                 platform/apps.launch starts it through platform/proc.py and the COM guard (F119) holds; a path, a never-open app (password managers) or an app that isn't installed is
                 refused before anything starts. The new app's window is a new driver's: this one stays on its own.
 
-Not here (each says not_supported): key (act() has no key action, so a key is never sent around the gate: F218),
-scroll and a non-combobox select (the platform layer has no scroll, select or expand: F216), back and open_url
-(the web lane's).
+    Freefall parity (Drive mode, through the shell's pointer op, act() and the gate): click @N or click_at with another
+    button, more presses or held keys; drag; hover; scroll at a point, or at the window's middle when the driver is
+    told it may move the pointer (`drive`, set by the engine in Drive mode).
+
+Not here (each says not_supported): a non-combobox select (the platform layer has no select or expand: F216), a
+scroll without Drive (the wheel goes where the pointer is), back and open_url (the web lane's).
 """
 
 from __future__ import annotations
@@ -42,6 +45,7 @@ from .signals import Signals
 
 _ON_CONTROL = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT})
 WAIT_POLL_S = 0.5
+SCROLL_NOTCHES = 3  # Freefall parity: a scroll with no count moves this many wheel notches
 NAME_MIN = 0.8  # find(): how close a name must be (fingerprint.name_score) for the same control
 
 # What sensitive.py found (escalate's "sensitive" result) -> the executor's reason codes. All go to the user.
@@ -76,6 +80,7 @@ class DesktopDriver:
         self._raw: dict[int, dict] = {}
         self._ours: frozenset = frozenset()
         self.closed = False
+        self.drive = False  # Freefall parity: the engine's Drive mode; only then may a plain scroll move the pointer
         self.last_outcome: Optional[escalate.Outcome] = None  # the ladder's last answer (the trace has its steps)
         self.bar = DrivingBar(turn, self)
         pid = int((window or {}).get("pid") or 0)
@@ -170,11 +175,25 @@ class DesktopDriver:
             return None
         if shot is None or not getattr(shot, "b64", "") or not mon.w:
             return None
+        b64 = shot.b64
+        try:
+            from ...engine import private
+        except Exception:
+            return None  # fail closed: no picture when Private mode can't be checked
+        if private.on():
+            # Freefall parity, Private mode: everything outside the shared window is black before the picture goes
+            # anywhere; no picture at all when that can't be done
+            if not private.allows(self.scope.window):
+                return None
+            b64 = private.mask(b64, (float(mon.x), float(mon.y)), float(shot.w) / float(mon.w),
+                               self.scope.window.get("rect") or (0, 0, 0, 0))
+            if not b64:
+                return None
         try:
             self.turn.tr.step("observe_via", {}, "screenshot")
         except Exception:
             pass
-        return Screenshot(b64=shot.b64, px=(int(shot.w), int(shot.h)), origin=(float(mon.x), float(mon.y)),
+        return Screenshot(b64=b64, px=(int(shot.w), int(shot.h)), origin=(float(mon.x), float(mon.y)),
                           scale=float(shot.w) / float(mon.w))
 
     async def find(self, fingerprint: dict) -> Optional[Control]:
@@ -207,6 +226,8 @@ class DesktopDriver:
         if self.pause_requested():
             return done(False, reason=errors.PAUSED)
         k = command.kind
+        if k == CommandKind.CLICK and command.pointer():
+            return await self._pointer_click_ref(command, done)
         if k in _ON_CONTROL:
             if command.ref is None:
                 return done(False, reason=errors.NO_SUCH_CONTROL)
@@ -232,7 +253,13 @@ class DesktopDriver:
             return await self._key(command, done)
         if k == CommandKind.CLICK_AT:
             return await self._click_at(command, done)
-        return done(False, reason=errors.NOT_SUPPORTED)  # scroll (F216), back, open_url
+        if k == CommandKind.DRAG:
+            return await self._drag(command, done)
+        if k == CommandKind.HOVER:
+            return await self._hover(command, done)
+        if k == CommandKind.SCROLL:
+            return await self._scroll(command, done)
+        return done(False, reason=errors.NOT_SUPPORTED)  # back, open_url
 
     # -- PR G: a key or a shortcut in the front app (Spotify, Keynote, Finder) ------------------------------------
     async def _key(self, command: Command, done) -> ActResult:
@@ -272,43 +299,153 @@ class DesktopDriver:
         """Only the app in front, inside its window; what is really at the point (Accessibility) must not be a secure
         field or a sensitive region, and its name must agree with the label; then act() and the gate, the shell's
         click, and Verify like any click."""
-        from ... import sensitive
-        from ..fake_driver import names_agree
-        from ..gated import Gate
-
         x, y = command.x, command.y
         pid = int(self.scope.window.get("pid") or 0)
-        if x is None or y is None or pid <= 0 or not self._front_is_this_app(pid):
+        if x is None or y is None or pid <= 0 or not self._front_is_this_app(pid) or not self._in_window(x, y):
             return done(False, reason=errors.OFF_WINDOW)
+        why = await self._point_check(x, y, command.text or "")
+        if why:
+            return done(False, reason=why)
+        if command.pointer() and (command.button != "left" or command.count != 1 or command.mods):
+            # Freefall parity: another button, more presses or held keys go through the shell's pointer op
+            send = self._sender("click", done, x=x, y=y, button=command.button, count=command.count,
+                                mods=list(command.mods), pid=pid)
+        else:
+            send = self._sender_click(done, x, y)
+        return await self._gate().run(command, None, self.scope.app, send)
+
+    # -- Freefall parity: Drive mode's other pointer commands -------------------------------------------------------
+    def _gate(self):
+        from ..gated import Gate
+
+        gate = getattr(self, "_key_gate", None) or Gate(self.turn, self.host)
+        self._key_gate = gate
+        return gate
+
+    def _in_window(self, x: float, y: float) -> bool:
         try:
             front = platform.get().windows().front or {}
         except Exception:
             front = {}
         rx, ry, rw, rh = front.get("rect") or self.scope.window.get("rect") or (0, 0, 0, 0)
-        if not (rx <= x < rx + rw and ry <= y < ry + rh):
-            return done(False, reason=errors.OFF_WINDOW)
+        return rx <= x < rx + rw and ry <= y < ry + rh
+
+    async def _point_check(self, x: float, y: float, label: str, *, need_name: bool = True) -> str:
+        """What is really at the point (Accessibility): never a secure field or a sensitive region, and (need_name) its
+        name agrees with the label. "" when it may go on, else an errors code."""
+        from ... import sensitive
+        from ..fake_driver import names_agree
+
         try:
             hit = await asyncio.to_thread(platform.get().element_at, x, y, True)
         except Exception:
             hit = None
-        if hit:
-            if hit.get("password") or hit.get("secure"):
-                return done(False, reason=errors.SECURE_FIELD)
-            if sensitive.classify(list(self._raw.values()) + [dict(hit)], target=dict(hit)) is not None:
-                return done(False, reason=errors.SENSITIVE_REGION)
-            if not names_agree(str(hit.get("name") or ""), command.text or ""):
-                return done(False, reason=errors.NO_SUCH_CONTROL)
+        if not hit:
+            return ""
+        if hit.get("password") or hit.get("secure"):
+            return errors.SECURE_FIELD
+        if sensitive.classify(list(self._raw.values()) + [dict(hit)], target=dict(hit)) is not None:
+            return errors.SENSITIVE_REGION
+        if need_name and not names_agree(str(hit.get("name") or ""), label):
+            return errors.NO_SUCH_CONTROL
+        return ""
 
+    def _sender_click(self, done, x: float, y: float):
+        """H0's plain click (the shell's click op), as Oculiz's own input: the pointer watch expects it."""
         async def send() -> ActResult:
+            self.signals.expect(x, y)
             try:
                 ok = await asyncio.to_thread(platform.get().input, "click", x=x, y=y)
             except Exception:
                 ok = False
+            finally:
+                self.signals.done_acting()
             return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
 
-        gate = getattr(self, "_key_gate", None) or Gate(self.turn, self.host)
-        self._key_gate = gate
-        return await gate.run(command, None, self.scope.app, send)
+        return send
+
+    def _sender(self, what: str, done, **args):
+        """One shell pointer op, as Oculiz's own input (the watch doesn't take it for the user's)."""
+        async def send() -> ActResult:
+            self.signals.expect(args.get("x"), args.get("y"))
+            try:
+                ok = await asyncio.to_thread(platform.get().input, "pointer", what=what, **args)
+            except Exception:
+                ok = False
+            finally:
+                self.signals.done_acting()
+            return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
+
+        return send
+
+    async def _pointer_click_ref(self, command: Command, done) -> ActResult:
+        """click @N with another button, more presses or held keys: at the middle of that control on a fresh look,
+        with the same checks as a click_at (the control's own name is the label)."""
+        if command.ref is None:
+            return done(False, reason=errors.NO_SUCH_CONTROL)
+        obs = await self.observe()
+        c, raw = obs.control(command.ref), self._raw.get(command.ref)
+        if c is None or raw is None or not raw.get("rect"):
+            return done(False, reason=errors.NO_SUCH_CONTROL)
+        if "disabled" in c.state:
+            return done(False, reason=errors.CONTROL_DISABLED)
+        if c.secure:
+            return done(False, reason=errors.SECURE_FIELD)
+        x, y, w, h = raw["rect"]
+        cx, cy = x + w / 2, y + h / 2
+        pid = int(self.scope.window.get("pid") or 0)
+        if pid <= 0 or not self._front_is_this_app(pid) or not self._in_window(cx, cy):
+            return done(False, reason=errors.OFF_WINDOW)
+        why = await self._point_check(cx, cy, c.name or "", need_name=False)
+        if why:
+            return done(False, reason=why)
+        self._confirmed = None
+        send = self._sender("click", done, x=cx, y=cy, button=command.button, count=command.count,
+                            mods=list(command.mods), pid=pid)
+        return await self._gate().run(command, c, self.scope.app, send)
+
+    async def _drag(self, command: Command, done) -> ActResult:
+        """Press on what is named at the first point, move, let go at the second. Both points inside the app in front;
+        what it picks up is checked like a click_at; it never lets go on a secure field or a sensitive region."""
+        pid = int(self.scope.window.get("pid") or 0)
+        pts = (command.x, command.y, command.x2, command.y2)
+        if any(v is None for v in pts) or pid <= 0 or not self._front_is_this_app(pid) \
+                or not self._in_window(command.x, command.y) or not self._in_window(command.x2, command.y2):
+            return done(False, reason=errors.OFF_WINDOW)
+        why = await self._point_check(command.x, command.y, command.text or "") \
+            or await self._point_check(command.x2, command.y2, "", need_name=False)
+        if why:
+            return done(False, reason=why)
+        send = self._sender("drag", done, x=command.x, y=command.y, x2=command.x2, y2=command.y2,
+                            mods=list(command.mods), pid=pid)
+        return await self._gate().run(command, None, self.scope.app, send)
+
+    async def _hover(self, command: Command, done) -> ActResult:
+        pid = int(self.scope.window.get("pid") or 0)
+        if command.x is None or command.y is None or pid <= 0 or not self._front_is_this_app(pid) \
+                or not self._in_window(command.x, command.y):
+            return done(False, reason=errors.OFF_WINDOW)
+        send = self._sender("move", done, x=command.x, y=command.y, pid=pid)
+        return await self._gate().run(command, None, self.scope.app, send)
+
+    async def _scroll(self, command: Command, done) -> ActResult:
+        """A scroll at a point (Drive), or, in Drive mode, at the middle of the window. The wheel goes to what is under
+        the pointer, so without Drive (Background never moves the pointer) it stays not_supported, as before (F216)."""
+        pid = int(self.scope.window.get("pid") or 0)
+        if command.x is not None and command.y is not None:
+            x, y = command.x, command.y
+        elif getattr(self, "drive", False):
+            rx, ry, rw, rh = self.scope.window.get("rect") or (0, 0, 0, 0)
+            x, y = rx + rw / 2, ry + rh / 2
+        else:
+            return done(False, reason=errors.NOT_SUPPORTED)
+        if pid <= 0 or not self._front_is_this_app(pid) or not self._in_window(x, y):
+            return done(False, reason=errors.OFF_WINDOW)
+        n = command.amount or SCROLL_NOTCHES
+        dx = {"left": -n, "right": n}.get(command.direction, 0)
+        dy = {"up": -n, "down": n}.get(command.direction, 0)
+        send = self._sender("scroll", done, x=x, y=y, dx=dx, dy=dy, pid=pid)
+        return await self._gate().run(command, None, self.scope.app, send)
 
     def _front_is_this_app(self, pid: int) -> bool:
         try:

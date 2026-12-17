@@ -80,9 +80,101 @@
     doc.body.appendChild(ring);
   }
 
+  /* Freefall parity, Guide ink (engine/entry.EngineHost.ink): "ink" adds one shape, in the overlay's own pixels
+   * (ev.shape.screen [x, y, w, h], or an arrow's a and b); "ink_off" clears them all. Each goes after ev.ms. Shapes
+   * are SVG drawn with createElementNS; labels are set as text, never as HTML. Nothing here takes a click. */
+  const SVG = "http://www.w3.org/2000/svg";
+  let inkLayer = null;
+  const inkTimers = [];
+
+  function inkRoot(doc) {
+    if (inkLayer && inkLayer.parentNode) return inkLayer;
+    inkLayer = doc.createElementNS(SVG, "svg");
+    inkLayer.setAttribute("class", "driving-ink");
+    inkLayer.setAttribute("aria-hidden", "true");
+    const defs = doc.createElementNS(SVG, "defs");
+    const marker = doc.createElementNS(SVG, "marker");
+    marker.setAttribute("id", "driving-ink-head");
+    marker.setAttribute("viewBox", "0 0 10 10");
+    marker.setAttribute("refX", "8");
+    marker.setAttribute("refY", "5");
+    marker.setAttribute("markerWidth", "7");
+    marker.setAttribute("markerHeight", "7");
+    marker.setAttribute("orient", "auto-start-reverse");
+    const tip = doc.createElementNS(SVG, "path");
+    tip.setAttribute("d", "M0,0 L10,5 L0,10 z");
+    tip.setAttribute("class", "driving-ink-head");
+    marker.appendChild(tip);
+    defs.appendChild(marker);
+    inkLayer.appendChild(defs);
+    doc.body.appendChild(inkLayer);
+    return inkLayer;
+  }
+
+  function clearInk() {
+    while (inkTimers.length) clearTimeout(inkTimers.pop());
+    if (inkLayer && inkLayer.parentNode) inkLayer.parentNode.removeChild(inkLayer);
+    inkLayer = null;
+  }
+
+  function finite(...v) { return v.every((n) => typeof n === "number" && isFinite(n)); }
+
+  function drawInk(doc, ev, h) {
+    const s = ev.shape || {};
+    const layer = inkRoot(doc);
+    const g = doc.createElementNS(SVG, "g");
+    g.setAttribute("class", "driving-ink-" + String(s.kind || "box").replace(/[^a-z]/g, ""));
+    let labelAt = null;
+    if (s.kind === "arrow") {
+      const a = s.a || [], b = s.b || [];
+      if (!finite(a[0], a[1], b[0], b[1])) return;
+      const [ax, ay] = h.toLocal(a[0], a[1]);
+      const [bx, by] = h.toLocal(b[0], b[1]);
+      const line = doc.createElementNS(SVG, "line");
+      line.setAttribute("x1", ax); line.setAttribute("y1", ay);
+      line.setAttribute("x2", bx); line.setAttribute("y2", by);
+      line.setAttribute("marker-end", "url(#driving-ink-head)");
+      g.appendChild(line);
+    } else {
+      const r = s.screen || [];
+      if (r.length !== 4 || !finite(r[0], r[1], r[2], r[3]) || !(r[2] > 0) || !(r[3] > 0)) return;
+      const [x1, y1] = h.toLocal(r[0], r[1]);
+      const [x2, y2] = h.toLocal(r[0] + r[2], r[1] + r[3]);
+      let el;
+      if (s.kind === "circle" || s.kind === "point") {
+        el = doc.createElementNS(SVG, "ellipse");
+        el.setAttribute("cx", (x1 + x2) / 2); el.setAttribute("cy", (y1 + y2) / 2);
+        el.setAttribute("rx", Math.max(4, (x2 - x1) / 2)); el.setAttribute("ry", Math.max(4, (y2 - y1) / 2));
+      } else {
+        el = doc.createElementNS(SVG, "rect");
+        el.setAttribute("x", x1 - 4); el.setAttribute("y", y1 - 4);
+        el.setAttribute("width", x2 - x1 + 8); el.setAttribute("height", y2 - y1 + 8);
+        el.setAttribute("rx", 8);
+      }
+      g.appendChild(el);
+      labelAt = [x1, y2 + 22];
+    }
+    const text = String(s.text || "").slice(0, 80);
+    if (text && labelAt) {
+      const t = doc.createElementNS(SVG, "text");
+      t.setAttribute("x", labelAt[0]); t.setAttribute("y", labelAt[1]);
+      t.setAttribute("class", "driving-ink-label");
+      t.textContent = text;
+      g.appendChild(t);
+    }
+    layer.appendChild(g);
+    const ms = Math.max(500, Math.min(60000, Number(ev.ms) || 20000));
+    inkTimers.push(setTimeout(() => {
+      if (g.parentNode) g.parentNode.removeChild(g);
+      if (inkLayer && inkLayer.childNodes.length <= 1) clearInk();
+    }, ms));
+  }
+
   function handle(ev, h) {
     const doc = (h && h.doc) || root.document;
     if (!ev || !doc) return;
+    if (ev.state === "ink") { drawInk(doc, ev, h); return; }
+    if (ev.state === "ink_off") { clearInk(); return; }
     if (ev.state === "off") { clear(h); return; }
     if (ev.state === "handoff") { showRing(doc, ev, h); return; }
     if (ev.state === "show") {

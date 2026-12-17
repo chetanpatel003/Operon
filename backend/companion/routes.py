@@ -347,23 +347,57 @@ def debug_trace_settings_set(body: DebugTraceBody) -> dict:
 
 class EngineSettingBody(BaseModel):
     id: str  # "mode" | "consent_background" | "consent_drive" | "legacy" | "mcp" | "live" | "live_talk"
+    #          Freefall parity: "private" | "tolerance" | "own_keys"
     on: bool = False
-    value: str = ""  # for "mode": dry_run | background | drive
+    value: str = ""  # for "mode": dry_run | background | drive | guide; "private": the app's id ("" = off);
+    #                  "tolerance": normal | assistive
+    name: str = ""  # for "private": the app's name as the user saw it
 
 
 def _engine_listing() -> dict:
     from .engine import config as engine_config, disclosure, live as engine_live, mcp as engine_mcp
     from .engine import modes as engine_modes
 
+    from .. import edition, settings as app_settings
+    from .autopilot.desktop import signals as sig
+    from .engine import private as engine_private
+
     return {**engine_modes.listing(), "legacy": engine_config.legacy_on(), "mcp": engine_mcp.enabled(),
             "live": engine_config.live_on(), "live_talk": engine_live.enabled(),
-            "disclosure_seen": engine_config.disclosure_seen(), "disclosure": disclosure.as_dict()}
+            "disclosure_seen": engine_config.disclosure_seen(), "disclosure": disclosure.as_dict(),
+            # Freefall parity
+            "private": engine_private.shared(), "own_keys": edition.own_keys(),
+            "own_keys_built_in": bool(edition.OWN_AI_KEYS),
+            "tolerance": "assistive" if app_settings.load().get(sig.TOLERANCE_KEY) == "assistive" else "normal"}
 
 
 @router.get("/engine/settings", dependencies=[Depends(_settings_window)])
 def engine_settings() -> dict:
     """Settings → Engine. Read only."""
     return _engine_listing()
+
+
+@router.get("/engine/apps", dependencies=[Depends(_settings_window)])
+def engine_apps() -> dict:
+    """Freefall parity, Private mode's picker: the apps with a window open now (never Oculiz's own), by name and
+    identity. Read only; nothing is shared until the user picks one on the Settings row."""
+    from . import platform
+    from .engine import entry as engine_entry, private as engine_private
+
+    seen: dict = {}
+    try:
+        w = platform.get().windows()
+        wins = [w.front] + list(w.stack or [])
+    except Exception:
+        wins = []
+    for win in wins:
+        if not win or engine_entry.own_window(win):
+            continue
+        ident = engine_private.identity(win)
+        name = str(win.get("app") or win.get("process") or ident).strip()
+        if ident and ident not in seen:
+            seen[ident] = name.removesuffix(".exe")[:60]
+    return {"apps": [{"id": k, "name": v} for k, v in sorted(seen.items(), key=lambda kv: kv[1].lower())][:40]}
 
 
 @router.post("/engine/settings", dependencies=[Depends(_settings_window)])
@@ -391,6 +425,22 @@ def engine_settings_set(body: EngineSettingBody) -> dict:
             from .engine import mcp as engine_mcp
 
             ok = engine_mcp.set_enabled(body.on)
+        elif body.id == "private":  # Freefall parity: only the one app the user picked is read and pictured
+            from .engine import private as engine_private
+
+            got = engine_private.set_shared(body.value, body.name)
+            ok = (got is None) if not body.value.strip() else got is not None
+        elif body.id == "tolerance":  # Freefall parity: an assistive pointer's drift isn't taking over
+            from .. import settings as app_settings
+            from .autopilot.desktop import signals as sig
+
+            if body.value not in sig.TOLERANCES:
+                raise ValueError(body.value)
+            app_settings.save_raw({sig.TOLERANCE_KEY: body.value})
+        elif body.id == "own_keys":  # Freefall parity: the user's own provider keys (the disclosure is read again)
+            from .. import edition
+
+            ok = edition.set_own_keys(body.on)
         else:
             ok = False
     except ValueError:

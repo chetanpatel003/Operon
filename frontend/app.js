@@ -1152,12 +1152,12 @@ async function loadEngine() {
   const modes = el("div", "eng-modes");
   modes.appendChild(el("b", "", "Mode"));
   (disc.modes || []).forEach((m, i) => {
-    const id = ["dry_run", "background", "drive"][i];
+    const id = m.id || ["dry_run", "background", "drive", "guide"][i];
     const lab = el("label", "muted cmp-pack");
     const r = el("input");
     r.type = "radio"; r.name = "engMode"; r.value = id;
     r.checked = d.chosen === id;
-    r.disabled = id !== "dry_run" && !consent[id];
+    r.disabled = (id === "background" || id === "drive") && !consent[id];  // dry run and guide act on nothing
     r.addEventListener("change", async () => { await engineRequest("/api/companion/engine/settings", { id: "mode", value: id }).catch(() => {}); loadEngine(); });
     lab.appendChild(r);
     lab.appendChild(document.createTextNode(" " + m.title + ": " + m.text));
@@ -1177,6 +1177,69 @@ async function loadEngine() {
   modes.appendChild(el("div", "muted", "Now: " + String(d.effective || "dry_run").replace("_", " ")
     + (d.chosen !== d.effective ? " (the chosen mode isn't allowed yet)" : "")));
   box.appendChild(modes);
+
+  // Freefall parity: Private mode (one app), the pointer's tolerance, and your own AI keys. Each a click on its row.
+  const setting = (body) => engineRequest("/api/companion/engine/settings", body).catch(() => {});
+  const priv = el("div", "eng-private");
+  priv.appendChild(el("b", "", "Private mode"));
+  priv.appendChild(el("div", "muted", "Share only one app with Oculiz: it reads and pictures that app alone, blacks out "
+    + "the rest of the screen in every picture, and won't work anywhere else."));
+  const psel = el("select", "eng-select");
+  const off = el("option", "", "Off: the app in front");
+  off.value = "";
+  psel.appendChild(off);
+  const cur = d.private || null;
+  if (cur) { const o = el("option", "", cur.name); o.value = cur.id; o.dataset.name = cur.name; psel.appendChild(o); }
+  psel.value = cur ? cur.id : "";
+  const fill = el("button", "btn", "Show my open apps");
+  fill.type = "button";
+  fill.addEventListener("click", async () => {
+    fill.disabled = true;
+    let r = { apps: [] };
+    try { r = await engineRequest("/api/companion/engine/apps"); } catch (e) {}
+    (r.apps || []).forEach((a) => {
+      if ([...psel.options].some((o) => o.value === a.id)) return;
+      const o = el("option", "", a.name);
+      o.value = a.id; o.dataset.name = a.name;
+      psel.appendChild(o);
+    });
+    fill.disabled = false;
+  });
+  psel.addEventListener("change", async () => {
+    psel.disabled = true;
+    const o = psel.options[psel.selectedIndex];
+    await setting({ id: "private", value: psel.value, name: (o && o.dataset.name) || "" });
+    loadEngine();
+  });
+  priv.appendChild(psel);
+  priv.appendChild(fill);
+  box.appendChild(priv);
+
+  const tol = el("label", "muted cmp-pack");
+  const tcb = el("input");
+  tcb.type = "checkbox"; tcb.checked = d.tolerance === "assistive";
+  tcb.addEventListener("change", async () => { tcb.disabled = true; await setting({ id: "tolerance", value: tcb.checked ? "assistive" : "normal" }); loadEngine(); });
+  tol.appendChild(tcb);
+  tol.appendChild(document.createTextNode(" Assistive pointer: with a head pointer, eye tracker, gamepad or a shaky hand, "
+    + "small pointer drift doesn't stop Oculiz. A real move, a click or a key still does."));
+  box.appendChild(tol);
+
+  if (!d.own_keys_built_in) {
+    const own = el("label", "muted cmp-pack");
+    const ocb = el("input");
+    ocb.type = "checkbox"; ocb.checked = !!d.own_keys;
+    ocb.addEventListener("change", async () => {
+      ocb.disabled = true;
+      await setting({ id: "own_keys", on: ocb.checked });
+      if (typeof loadEdition === "function") await loadEdition();
+      loadEngine();
+    });
+    own.appendChild(ocb);
+    own.appendChild(document.createTextNode(" Use my own AI keys (OpenAI, Claude, Gemini, OpenRouter, a local model): "
+      + "connect them under AI. Your screen then goes to the AI you connect. Turning this on shows 'What leaves your "
+      + "computer' again."));
+    box.appendChild(own);
+  }
 
   const leg = el("label", "muted cmp-pack");
   const lcb = el("input");

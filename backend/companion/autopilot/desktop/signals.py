@@ -23,6 +23,21 @@ from typing import Callable, Optional
 
 POLL_S = 0.25            # how often the cursor is read while driving
 MOVE_TOLERANCE = 6       # logical points the cursor may drift (a touchpad's jitter) before it counts as the user's
+# Freefall parity: Settings → Engine → Pointer tolerance "Assistive" (a head pointer, an eye tracker, a gamepad or a
+# shaky hand): drift this far is not taking over; a deliberate move past it, a click or a key still is. Only a click
+# on its Settings row sets it (settings_only route); not in settings._DEFAULTS, so the generic save drops it.
+TOLERANCE_KEY = "engine_pointer_tolerance"
+TOLERANCES = ("normal", "assistive")
+ASSISTIVE_TOLERANCE = 80
+
+
+def move_tolerance() -> float:
+    try:
+        from .... import settings
+
+        return ASSISTIVE_TOLERANCE if settings.load().get(TOLERANCE_KEY) == "assistive" else MOVE_TOLERANCE
+    except Exception:
+        return MOVE_TOLERANCE
 OWN_CLICK_S = 1.0        # a click event this soon after Oculiz's own click, at that point, is Oculiz's
 WATCH_KINDS = ("click", "key_pressed")
 
@@ -43,6 +58,7 @@ class Signals:
         self._thread: Optional[threading.Thread] = None
         self._halt = threading.Event()
         self._unwatch: Optional[Callable[[], None]] = None
+        self.move_tol = move_tolerance()  # read once, when driving starts
 
     # -- the checks (Driver protocol) ------------------------------------------------------------------------------
     def stop_requested(self) -> bool:
@@ -110,7 +126,7 @@ class Signals:
             if self._ref is None:
                 self._ref = now
                 return
-            if abs(now[0] - self._ref[0]) > MOVE_TOLERANCE or abs(now[1] - self._ref[1]) > MOVE_TOLERANCE:
+            if abs(now[0] - self._ref[0]) > self.move_tol or abs(now[1] - self._ref[1]) > self.move_tol:
                 self._paused, self.why = True, "mouse"
 
     def start(self, watch=None, poll: bool = True) -> None:

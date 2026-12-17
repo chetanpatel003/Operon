@@ -446,6 +446,8 @@ fn win_key(k: &str) -> Option<(u16, bool)> {
                 s if s.len() == 1 && s.as_bytes()[0].is_ascii_digit() => (s.as_bytes()[0] as u16, false),
                 "[" => (0xDB, false),
                 "]" => (0xDD, false),
+                "=" => (0xBB, false), // VK_OEM_PLUS (the = / + key)
+                "-" => (0xBD, false), // VK_OEM_MINUS
                 "delete" => (0x2E, true),
                 "f4" => (0x73, false),
                 _ => return None,
@@ -568,6 +570,129 @@ pub fn click_at(x: i32, y: i32) {
             };
             SendInput(1, &ev as *const MouseInputEvent as *const Input, std::mem::size_of::<MouseInputEvent>() as i32);
             std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
+
+fn send_mouse(flags: u32, mouse_data: u32) {
+    const INPUT_MOUSE: u32 = 0;
+    let ev = MouseInputEvent {
+        kind: INPUT_MOUSE,
+        mi: MouseInputData { dx: 0, dy: 0, mouse_data, flags, time: 0, extra_info: OCULIZ_INJECTED },
+    };
+    unsafe {
+        SendInput(1, &ev as *const MouseInputEvent as *const Input, std::mem::size_of::<MouseInputEvent>() as i32);
+    }
+}
+
+fn set_cursor(x: i32, y: i32) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetCursorPos(x: i32, y: i32) -> i32;
+    }
+    unsafe {
+        SetCursorPos(x, y);
+    }
+}
+
+/// The modifier keys a pointer command holds, as virtual keys (cmd is ctrl on Windows; each once).
+fn mod_keys(m: &crate::shell_socket::Mods) -> Vec<u16> {
+    const VK_SHIFT: u16 = 0x10;
+    const VK_CONTROL: u16 = 0x11;
+    const VK_MENU: u16 = 0x12;
+    let mut out = Vec::new();
+    if m.shift {
+        out.push(VK_SHIFT);
+    }
+    if m.ctrl || m.cmd {
+        out.push(VK_CONTROL);
+    }
+    if m.alt {
+        out.push(VK_MENU);
+    }
+    out
+}
+
+/// Freefall parity: the engine's pointer commands in Drive mode (physical pixels), tagged OCULIZ_INJECTED so the
+/// watch never takes them for the user's own. main.rs has already checked the request's pid is the app in front.
+/// Held modifiers always come up again, last, whatever happened.
+pub fn pointer(input: &crate::shell_socket::PointerInput) -> bool {
+    use crate::shell_socket::{Button, PointerInput};
+    const LEFTDOWN: u32 = 0x0002;
+    const LEFTUP: u32 = 0x0004;
+    const RIGHTDOWN: u32 = 0x0008;
+    const RIGHTUP: u32 = 0x0010;
+    const MIDDLEDOWN: u32 = 0x0020;
+    const MIDDLEUP: u32 = 0x0040;
+    const WHEEL: u32 = 0x0800;
+    const HWHEEL: u32 = 0x1000;
+    const NOTCH: i32 = 120;
+    match input {
+        PointerInput::Click { x, y, button, count, mods } => {
+            let (down, up) = match button {
+                Button::Left => (LEFTDOWN, LEFTUP),
+                Button::Right => (RIGHTDOWN, RIGHTUP),
+                Button::Middle => (MIDDLEDOWN, MIDDLEUP),
+            };
+            let held = mod_keys(mods);
+            set_cursor(*x, *y);
+            std::thread::sleep(Duration::from_millis(40));
+            for k in &held {
+                inject_key(*k, false);
+            }
+            for i in 0..*count {
+                if i > 0 {
+                    std::thread::sleep(Duration::from_millis(45)); // well inside the double-click time
+                }
+                send_mouse(down, 0);
+                std::thread::sleep(Duration::from_millis(25));
+                send_mouse(up, 0);
+            }
+            for k in held.iter().rev() {
+                inject_key(*k, true);
+            }
+            true
+        }
+        PointerInput::Drag { x, y, x2, y2, mods } => {
+            let held = mod_keys(mods);
+            set_cursor(*x, *y);
+            std::thread::sleep(Duration::from_millis(40));
+            for k in &held {
+                inject_key(*k, false);
+            }
+            send_mouse(LEFTDOWN, 0);
+            std::thread::sleep(Duration::from_millis(80));
+            // in steps, so the app sees a drag start and the drop target sees the pointer arrive
+            const STEPS: i32 = 16;
+            for s in 1..=STEPS {
+                let px = x + (x2 - x) * s / STEPS;
+                let py = y + (y2 - y) * s / STEPS;
+                set_cursor(px, py);
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            std::thread::sleep(Duration::from_millis(80));
+            send_mouse(LEFTUP, 0);
+            for k in held.iter().rev() {
+                inject_key(*k, true);
+            }
+            true
+        }
+        PointerInput::Move { x, y } => {
+            set_cursor(*x, *y);
+            true
+        }
+        PointerInput::Scroll { at, dx, dy } => {
+            if let Some((x, y)) = at {
+                set_cursor(*x, *y);
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            if *dy != 0 {
+                send_mouse(WHEEL, (-*dy * NOTCH) as u32); // a positive wheel value scrolls up
+            }
+            if *dx != 0 {
+                send_mouse(HWHEEL, (*dx * NOTCH) as u32); // a positive horizontal value scrolls right
+            }
+            true
         }
     }
 }

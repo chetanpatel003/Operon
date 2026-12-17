@@ -54,16 +54,28 @@ def command_fields(cmd: Any) -> dict:
         out["value_len"] = len(getattr(cmd, "text", "") or "")
     elif kind in ("say", "ask", "done", "wait_for"):
         out["words_len"] = len(getattr(cmd, "text", "") or "")
-    elif kind == "click_at":
+    elif kind in ("click_at", "drag", "hover", "point"):
         out["label_len"] = len(getattr(cmd, "text", "") or "")
     elif kind == "key":
         out["key"] = cmd.key
     elif kind == "scroll":
         out["direction"] = cmd.direction
+        if getattr(cmd, "amount", 0):
+            out["amount"] = cmd.amount
+        if getattr(cmd, "x", None) is not None:
+            out["at_point"] = True
     elif kind == "open_url":
         from urllib.parse import urlsplit
 
         out["host"] = urlsplit(cmd.url).hostname or ""
+    # Freefall parity: how a click was made (never where: points aren't kept)
+    if kind in ("click", "click_at", "drag"):
+        if getattr(cmd, "button", "left") != "left":
+            out["button"] = cmd.button
+        if getattr(cmd, "count", 1) != 1:
+            out["count"] = cmd.count
+        if getattr(cmd, "mods", ()):
+            out["mods"] = list(cmd.mods)
     return out
 
 

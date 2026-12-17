@@ -1124,3 +1124,7 @@ textarea#transcript:focus { outline: none; }
 
 /* UIX-R R10 (F261): each Settings switch (What Oculiz can do, Tasks on screen) on its own row */
 .cmp-pack { display: block; margin: 6px 0; }
+
+/* Freefall parity: Settings → Engine, Private mode row */
+.eng-private { display: block; margin: 10px 0; }
+.eng-private .eng-select { margin: 6px 8px 6px 0; max-width: 260px; }

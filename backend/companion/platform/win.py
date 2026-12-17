@@ -344,6 +344,12 @@ class WinPlatform:
         if kind == "click":
             px, py = self._map().to_phys(float(args["x"]), float(args["y"]))  # SendInput takes physical pixels
             args = {**args, "x": round(px), "y": round(py)}
+        if kind == "pointer":  # Freefall parity: every point of a pointer command, to physical pixels
+            m = self._map()
+            for a, b in (("x", "y"), ("x2", "y2")):
+                if args.get(a) is not None and args.get(b) is not None:
+                    px, py = m.to_phys(float(args[a]), float(args[b]))
+                    args = {**args, a: round(px), b: round(py)}
         return self.shell.input(kind, **args)  # NoShell if the socket isn't there
 
     # -- the overlay's edge: it speaks physical pixels ----------------------------

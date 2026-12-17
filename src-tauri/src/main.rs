@@ -187,6 +187,23 @@ fn shell_dispatch(op: &str, req: &serde_json::Value) -> bool {
                 false
             }
         }
+        // Freefall parity: the engine's pointer commands (Drive mode), only into the app in front; logged by op only.
+        "pointer" => {
+            let Some((pid, input)) = shell_socket::pointer_input(req) else { return false };
+            log_line("  shell: pointer");
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                if companion::front_pid() != pid {
+                    return false;
+                }
+                companion::pointer(&input)
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                let _ = (pid, input);
+                false
+            }
+        }
         "type" => {
             let Some(text) = shell_socket::type_text(req) else { return false };
             #[cfg(any(windows, target_os = "macos"))]

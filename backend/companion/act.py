@@ -96,9 +96,12 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
     Tool("scroll", READ_ONLY, "nothing to undo: it only moves the view"),
     Tool("wait_for", READ_ONLY, "nothing to undo: it only waits and reads"),
     Tool("back", READ_ONLY, "nothing to undo: it goes back one page"),
+    # Freefall parity (Drive mode): a drag moves what it picks up; a hover only moves the pointer.
+    Tool("drag", REVERSIBLE, "none: a drag can't be taken back, so a drop onto Trash, Delete or Send asks first"),
+    Tool("hover", READ_ONLY, "nothing to undo: it only moves the pointer"),
 )}
 # a Driver runs these (click_at: H0)
-AUTOPILOT_KINDS = ("type", "select", "key", "open_app", "scroll", "wait_for", "back", "click_at")
+AUTOPILOT_KINDS = ("type", "select", "key", "open_app", "scroll", "wait_for", "back", "click_at", "drag", "hover")
 KINDS = tuple(k for k in TOOLS if k != "look" and k not in AUTOPILOT_KINDS)  # the actions act() runs
 FILE_READS = ("list", "stat", "search", "read_text", "size")
 FILE_CHANGES = ("move", "rename", "copy_file", "make_folder", "trash", "write_text", "empty_trash")
@@ -144,6 +147,8 @@ def tier_of(action: Action, scope=None) -> str:
         raise ValueError(f"not an action: {action.kind}")
     if action.kind in ("click", "set_value"):
         return gate.control_tier(action.kind, action.control, action.label, scope)
+    if action.kind == "drag":  # Freefall parity: judged like a click on what it picks up
+        return gate.control_tier("click", action.control, action.label, scope)
     if action.kind == "setting" and action.args.get("name") == "wifi" and action.args.get("value") == "off":
         return IRREVERSIBLE  # P6: it cuts the connection Oculiz itself uses, so it always asks
     if action.kind == "write_text":

@@ -183,6 +183,33 @@ class ShellClient:
             if key not in KEYS:
                 raise NotAttempted(f"key {key!r} not allowed")
             return bool(self.request("key", key=key).get("ok"))
+        if kind == "pointer":
+            # Freefall parity: Drive mode's pointer commands, into the app in front only (the shell checks the pid)
+            from .base import POINTER_BUTTONS, POINTER_MAX_CLICKS, POINTER_MODS, POINTER_SCROLL_MAX, POINTER_WHATS
+
+            what, pid = str(args.get("what") or ""), int(args.get("pid") or 0)
+            if what not in POINTER_WHATS or pid <= 0:
+                raise NotAttempted(f"pointer {what!r}")
+            req: dict = {"what": what, "pid": pid}
+            for k in ("x", "y", "x2", "y2"):
+                if args.get(k) is not None:
+                    req[k] = float(args[k])
+            if what == "click":
+                button, count = str(args.get("button") or "left"), int(args.get("count") or 1)
+                if button not in POINTER_BUTTONS or not 1 <= count <= POINTER_MAX_CLICKS:
+                    raise NotAttempted("pointer click options")
+                req.update(button=button, count=count)
+            if what in ("click", "drag"):
+                mods = [str(m) for m in (args.get("mods") or ())]
+                if any(m not in POINTER_MODS for m in mods):
+                    raise NotAttempted("pointer modifier")
+                req["mods"] = mods
+            if what == "scroll":
+                dx, dy = int(args.get("dx") or 0), int(args.get("dy") or 0)
+                if (dx == 0 and dy == 0) or abs(dx) > POINTER_SCROLL_MAX or abs(dy) > POINTER_SCROLL_MAX:
+                    raise NotAttempted("pointer scroll amount")
+                req.update(dx=dx, dy=dy)
+            return bool(self.request("pointer", **req).get("ok"))
         if kind == "browser":
             # PR B (uix/own-browser): the browser driver's key, scroll or back, into the browser in front only (the
             # shell checks the pid and refuses while a secure field is active)
