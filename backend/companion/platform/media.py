@@ -133,14 +133,28 @@ if (-not $pick -and $cur) { $pick = @($all | Where-Object { $_.SourceAppUserMode
 if (-not $pick) { $pick = @($all)[0] }
 if (-not $pick) { '{"found": false}'; exit }
 $before = St $pick
+$t0 = [string](Await ($pick.TryGetMediaPropertiesAsync()) $P).Title
 $ok = $true
 if ($want -and -not ($want -eq 'TryPauseAsync' -and $before -ne 'Playing') -and -not ($want -eq 'TryPlayAsync' -and $before -eq 'Playing')) {
   $ok = Await ($pick.$want()) ([bool])
-  Start-Sleep -Milliseconds 700
+  # wait for the player to really change (Spotify relaying to a phone takes a second or two)
+  for ($i = 0; $i -lt 7; $i++) {
+    Start-Sleep -Milliseconds 400
+    $s = St $pick
+    if ($want -eq 'TryPauseAsync' -and $s -ne 'Playing') { break }
+    if ($want -eq 'TryPlayAsync' -and $s -eq 'Playing') { break }
+    if ($want -match 'Skip' -and [string](Await ($pick.TryGetMediaPropertiesAsync()) $P).Title -ne $t0) { break }
+  }
+}
+$others = 0
+if ('__OTHERS__' -eq 'pause') {
+  foreach ($o in @($mgr.GetSessions())) {
+    if ($o.SourceAppUserModelId -ne $pick.SourceAppUserModelId -and (St $o) -eq 'Playing') { [void](Await ($o.TryPauseAsync()) ([bool])); $others++ }
+  }
 }
 $p = Await ($pick.TryGetMediaPropertiesAsync()) $P
 [pscustomobject]@{found=$true; app=$pick.SourceAppUserModelId; before=$before; status=(St $pick); ok=[bool]$ok;
-  title=[string]$p.Title; artist=[string]$p.Artist} | ConvertTo-Json -Compress
+  title=[string]$p.Title; artist=[string]$p.Artist; title_before=$t0; others_paused=$others} | ConvertTo-Json -Compress
 """
 
 
@@ -153,7 +167,7 @@ def _media_app_name(aumid: str) -> str:
     return (aumid or "the player").split("!")[-1].split("_")[0] or "the player"
 
 
-def win_sessions(action: str = "", app: str = "") -> dict:
+def win_sessions(action: str = "", app: str = "", pause_others: bool = False) -> dict:
     """One player's controls, in the background: action is pause | play | next | previous, or "" (just read what is
     playing). app: a MEDIA_APPS word, or "" (the one playing; for play, the one paused last). Returns found, app (its
     name), before, status (Playing | Paused | ...), ok, title, artist. Never raises: {"found": False, "error": ...}."""
@@ -163,7 +177,8 @@ def win_sessions(action: str = "", app: str = "") -> dict:
     if action and action not in MEDIA_ACTIONS:
         return {"found": False, "error": "unknown action"}
     script = (_SESSIONS_PS.replace("__DO__", MEDIA_ACTIONS.get(action, ""))
-              .replace("__APP__", MEDIA_APPS.get((app or "").lower(), "")))
+              .replace("__APP__", MEDIA_APPS.get((app or "").lower(), ""))
+              .replace("__OTHERS__", "pause" if pause_others else ""))
     exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0",
                        "powershell.exe")
     try:
@@ -188,13 +203,16 @@ def media_line(action: str, got: dict) -> tuple[bool, str]:
     if action == "pause":
         if before != "Playing":
             return True, f"Nothing was playing: {what} is already paused in {app}."
-        return (True, f"Paused {what}.") if status != "Playing" else (False, f"{app} didn't pause.")
+        return (True, f"Paused {what}.") if status != "Playing" else (
+            False, f"{app} didn't pause: if it's playing on another device (your phone), pause it there.")
     if action == "play":
         if status == "Playing":
             return True, (f"{what} is already playing in {app}." if before == "Playing" else f"Playing {what}.")
         return False, f"{app} didn't start playing."
     if action in ("next", "previous"):
-        return (True, f"Now playing {what}.") if got.get("ok") else (False, f"{app} wouldn't skip.")
+        if got.get("title") and got.get("title") != got.get("title_before"):
+            return True, f"Now playing {what}."
+        return False, f"{app} didn't skip: it's still on {what}."
     return True, (f"{app} is playing {what}." if status == "Playing" else f"Nothing is playing. {app} has {what} paused.")
 
 

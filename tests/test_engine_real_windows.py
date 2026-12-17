@@ -604,3 +604,94 @@ def test_the_title_words_ignore_artist_and_brackets():
 
     assert _title_words("Tum Hi Ho by Arijit Singh") <= _title_words("Tum Hi Ho")
     assert _title_words("bohemian rhapsody") <= _title_words("Bohemian Rhapsody (Remastered 2011)")
+
+
+# -- live 18 Dec, 01:03: the question went into the Claude app's Prompt box, and Enter sent it ------------------------
+
+def test_enter_in_a_field_that_sends_asks_first():
+    import asyncio
+    from backend.companion.autopilot import keys
+
+    asked = []
+
+    async def ask(text):
+        asked.append(text)
+        return False
+
+    async def kind():
+        return keys.TEXT
+
+    async def name_of(n):
+        return n
+
+    for field, sends in (("Prompt", True), ("Type a message", True), ("Reply", True), ("Search", False),
+                         ("Search Wikipedia", False), ("Message Body", False), ("Subject", False)):
+        asked.clear()
+        why = asyncio.run(keys.check("Enter", "Claude", kind, ask, focus_name=lambda n=field: name_of(n)))
+        assert (why == "declined") == sends and bool(asked) == sends, field
+    assert keys.sends("Ask anything") and not keys.sends("What do you want to play?")
+
+
+def test_a_lookup_opens_only_when_the_user_says_open():
+    from backend.companion.engine.loop import web_lookup
+
+    # a question is answered in a card: nothing opens
+    for task in ("When was the Eiffel Tower built? Look it up on Wikipedia and tell me", "who is ratan tata",
+                 "What are the cheapest flights from Delhi to Mumbai tomorrow? Search Google and tell me",
+                 "open google", "Search my email for the invoice", "play lofi on youtube"):
+        assert web_lookup(task) is None, task
+    # the user says to open it: code opens the search (never typed into the app in front)
+    assert web_lookup("open wikipedia and look up Ratan Tata")[:1] == ("Wikipedia",)
+    assert web_lookup("open wikipedia and look up Ratan Tata")[2] == "Ratan Tata"
+    site, url, q = web_lookup("go to google and search for trains from Delhi to Pune")
+    assert site == "Google" and "google.com/search?q=trains+from+Delhi+to+Pune" in url
+
+
+async def test_a_live_question_is_searched_in_the_background_and_answered_in_the_card(monkeypatch):
+    from backend.companion.engine import loop
+    from backend.companion.engine.loop import DONE, Engine
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost, mail_driver
+
+    asked = []
+
+    async def search(q):
+        asked.append(q)
+        return "IndiGo 6E 201, 06:10, Rs 4,210 (source: makemytrip.com)"
+
+    monkeypatch.setattr(loop, "WEB_SEARCH", search)
+    d = mail_driver()
+    e = Engine(goal="cheapest flights from Delhi to Mumbai tomorrow?", driver=d, host=RecHost(),
+               planner=ScriptedPlanner(['web "cheapest flights Delhi to Mumbai tomorrow"\n',
+                                        'done "IndiGo 6E 201 at 06:10, Rs 4,210 (MakeMyTrip)."\n']),
+               actor=DirectActor(d))
+    res = await e.run()
+    assert res.outcome == DONE and "4,210" in res.line
+    assert asked == ["cheapest flights Delhi to Mumbai tomorrow"] and e.actor.calls == []  # nothing on the screen
+    assert any("IndiGo 6E 201" in a for a in e._answers)
+
+
+def test_the_planner_answers_questions_in_the_card():
+    from backend.companion.engine.planner import SYSTEM
+
+    assert 'web "the question"' in SYSTEM and "never by taking over the screen" in SYSTEM
+    assert "only when the user\n  says to open it" in SYSTEM or "only when the user says to open it" in SYSTEM.replace("\n  ", " ")
+
+
+def test_a_play_line_names_a_player():
+    from backend.companion.engine.loop import play_line
+
+    assert play_line('play "Eiffel Tower on wikipedia"', "Look it up on Wikipedia") is None
+    assert play_line('play "Eiffel Tower"', "When was the Eiffel Tower built?") is None
+    assert play_line('play "Lost in Japan"', "play lost in japan") == ("youtube", "Lost in Japan")
+    assert play_line('play "kesariya" on spotify', "play kesariya") == ("spotify", "kesariya")
+
+
+def test_media_lines_say_what_really_happened():
+    from backend.companion.platform.media import media_line
+
+    base = {"found": True, "app": "Spotify", "artist": "Arijit Singh"}
+    assert media_line("next", {**base, "title": "B", "title_before": "A", "ok": True}) == (True, "Now playing B by Arijit Singh.")
+    assert media_line("next", {**base, "title": "A", "title_before": "A", "ok": True})[0] is False
+    done, line = media_line("pause", {**base, "title": "A", "before": "Playing", "status": "Playing"})
+    assert not done and "another device" in line

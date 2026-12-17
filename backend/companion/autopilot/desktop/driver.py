@@ -284,7 +284,8 @@ class DesktopDriver:
         if not self._front_is_this_app(pid):
             return done(False, reason=errors.NOT_SUPPORTED)  # a key goes only to the app the task is in, in front
         why = await keys_mod.check(command.key or "", self.scope.app, self._focus_kind,
-                                   lambda t: keys_mod.ask_card(self.turn, t), self._unsaved)
+                                   lambda t: keys_mod.ask_card(self.turn, t), self._unsaved,
+                                   focus_name=self._focus_name)
         if why:
             return done(False, reason=why)
 
@@ -476,6 +477,16 @@ class DesktopDriver:
         except Exception:
             return False
         return int(front.get("pid") or 0) == pid
+
+    async def _focus_name(self) -> str:
+        """The focused field's name ("Prompt", "Type a message"): whether Enter there sends (keys.sends)."""
+        try:
+            f = await asyncio.to_thread(platform.get().focused)
+        except Exception:
+            f = None
+        if not f or str(f.get("kind") or "") not in ("edit", "combobox", "document", "text", ""):
+            return ""
+        return str(f.get("name") or f.get("placeholder") or "")
 
     async def _focus_kind(self) -> str:
         from .. import keys as keys_mod

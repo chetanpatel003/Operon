@@ -35,6 +35,26 @@ ASKS_CARD = {"cmd+q": "Quit {app}?", "cmd+delete": "Press cmd+delete in {app}? I
              "cmd+s": "Save in {app}?", "cmd+p": "Print from {app}?"}
 
 
+# Live, 18 Dec: asked "When was the Eiffel Tower built? Look it up on Wikipedia", with the Claude app in front, the
+# planner typed the question into its "Prompt" box and pressed Enter: a message sent to another AI, no card. Enter in a
+# field that sends what is typed (a message, a prompt, a reply, a comment, a post) is a send: it asks, every time.
+# A search box, an address bar, a filter, and an email's body (Enter is a new line there) don't.
+import re as _re
+
+SEND_KEYS = frozenset({"Enter", "ctrl+enter", "cmd+enter"})
+_SENDS = _re.compile(r"\b(?:messages?|prompt|chat|reply|replies|comment|compose|post|tweet|send|ask\s+(?:anything|me|"
+                     r"claude|chatgpt|gemini|copilot|a\s+question)|talk\s+to|type\s+a\s+message|write\s+(?:a|to|"
+                     r"something)|say\s+something|caption|dm)\b", _re.I)
+_NOT_SENDS = _re.compile(r"\b(?:search|find|address|url|filter|go\s+to|body)\b", _re.I)
+SEND_CARD = 'Send what\'s typed in "{field}" in {app}? Pressing {key} there sends it.'
+
+
+def sends(field_name: str) -> bool:
+    """The focused field sends what is typed in it when Enter is pressed (by its accessible name)."""
+    n = " ".join(str(field_name or "").split())[:80]
+    return bool(n and _SENDS.search(n) and not _NOT_SENDS.search(n))
+
+
 def is_char(key: str) -> bool:
     return key in CHAR_KEYS or key == "Space"
 
@@ -48,10 +68,19 @@ def undo_of(key: str) -> str:
 
 
 async def check(key: str, app: str, focus: Callable[[], Awaitable[str]], ask: Callable[[str], Awaitable[bool]],
-                unsaved: Optional[Callable[[], Awaitable[bool]]] = None) -> str:
+                unsaved: Optional[Callable[[], Awaitable[bool]]] = None,
+                focus_name: Optional[Callable[[], Awaitable[str]]] = None) -> str:
     """"" when the key may go on to the gate, else an errors code. `focus()`: TEXT, SECURE, OTHER or UNKNOWN; `ask(text)`:
     a code card, True on the user's yes; `unsaved()`: the front window has unsaved changes."""
     app = app or "the app"
+    if key in SEND_KEYS and focus_name is not None:
+        try:
+            field = await focus_name()
+        except Exception:
+            field = ""
+        if sends(field):
+            card = SEND_CARD.format(field=" ".join(str(field).split())[:40], app=app, key=key)
+            return "" if await ask(card) else errors.DECLINED
     if is_char(key):
         f = await focus()
         if f == SECURE:
