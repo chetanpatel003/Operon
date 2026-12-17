@@ -339,7 +339,7 @@ _CHANGE_WORDS = {
 }
 _CHANGE_RX = {k: re.compile(v, _I) for k, v in _CHANGE_WORDS.items()}
 _VERB_KIND = {
-    "text_replace": "edit", "text_append": "edit", "text_create": "make", "doc_create": "make",
+    "text_replace": "edit", "text_append": "edit", "text_create": "make", "doc_create": "make", "make": "make",
     "doc_append": "edit", "sheet_chart": "make", "sheet_edit": "edit", "touch": "make", "make_folder": "make",
     "zip": "zip", "unzip": "unzip", "rename": "rename", "move": "move", "copy": "copy", "trash": "trash",
     "image_convert": "convert", "image_resize": "convert", "image_rotate": "convert", "pdf_merge": "pdf",

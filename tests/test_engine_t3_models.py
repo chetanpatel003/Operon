@@ -247,12 +247,13 @@ async def test_a_planner_that_cannot_reach_a_model_is_a_planner_error(monkeypatc
 
 
 def test_v1_reads_no_own_key_for_the_engine(monkeypatch):
-    """Bring-your-own key stays behind the edition gate: v1 ships OWN_AI_KEYS = False, and then no provider key is
-    read (config.get_key is None) and only Oculiz AI is connected. The engine names no key itself."""
+    """Bring-your-own key is behind the edition gate. The Jarvis build ships OWN_AI_KEYS = True (the user's decision);
+    with the flag off, no provider key is read (config.get_key is None) and only Oculiz AI is connected. The engine
+    names no key itself."""
     from backend import config, edition
 
     ed = (wr.ROOT / "backend" / "edition.py").read_text(encoding="utf-8")
-    assert "\nOWN_AI_KEYS = False\n" in ed
+    assert "\nOWN_AI_KEYS = True\n" in ed
     monkeypatch.setattr(edition, "OWN_AI_KEYS", False)
     assert config.get_key("openai") is None
     src = (wr.ROOT / "backend" / "companion" / "engine" / "models.py").read_text(encoding="utf-8")

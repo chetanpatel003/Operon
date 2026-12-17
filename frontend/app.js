@@ -1107,8 +1107,9 @@ async function loadAutopilot() {
   }
 }
 
-// The engine (Settings → Engine): what leaves your computer (read first: until then the engine sends nothing), the mode
-// (dry run by default; Background and Drive each need their own consent row), the legacy companion, and the doctor.
+// Settings → Oculiz (Jarvis): what leaves your computer (read first: until then the engine sends nothing), the AI model,
+// and plain switches (mouse and keyboard: off by default; teach me; keep going; live talk; steady pointer), Private mode,
+// and under More the old companion, MCP and the doctor.
 // Only these clicks change any of it. Every line shown is written by the backend's code and set as text.
 async function engineRequest(path, body) {
   const opts = body === undefined ? { headers: await settingsHeaders() }
@@ -1129,9 +1130,27 @@ async function loadEngine() {
     return n;
   };
   box.appendChild(el("h4", "cmp-section", "Engine"));
+  const setting = (body) => engineRequest("/api/companion/engine/settings", body).catch(() => {});
+  // Jarvis: plain switches, one line each. Every one is a click on its own row (the backend's settings_only routes).
+  const toggle = (title, text, on, onChange) => {
+    const row = el("label", "eng-switch");
+    const cb = el("input");
+    cb.type = "checkbox"; cb.checked = !!on;
+    cb.addEventListener("change", async () => { cb.disabled = true; await onChange(cb.checked); loadEngine(); });
+    row.appendChild(cb);
+    row.appendChild(el("span", "eng-knob"));
+    const words = el("span", "eng-words");
+    words.appendChild(el("b", "", title));
+    words.appendChild(el("span", "muted", text));
+    row.appendChild(words);
+    box.appendChild(row);
+    return cb;
+  };
+
   const disc = d.disclosure || {};
-  const sec = el("div", "eng-disclosure");
-  sec.appendChild(el("b", "", disc.title || "What leaves your computer"));
+  const sec = el(d.disclosure_seen ? "details" : "div", "eng-disclosure");
+  const head = el(d.disclosure_seen ? "summary" : "b", "", disc.title || "What leaves your computer");
+  sec.appendChild(head);
   (disc.items || []).forEach((it) => {
     const row = el("div", "eng-item");
     row.appendChild(el("b", "", it.title + ": "));
@@ -1143,43 +1162,79 @@ async function loadEngine() {
     const ok = el("button", "btn", "I've read this");
     ok.type = "button";
     ok.addEventListener("click", async () => { ok.disabled = true; await engineRequest("/api/companion/engine/disclosure", {}).catch(() => {}); loadEngine(); });
-    sec.appendChild(el("div", "muted", "Until you've read this, the engine sends nothing and does nothing."));
+    sec.appendChild(el("div", "muted", "Until you've read this, Oculiz sends nothing and does nothing on the screen."));
     sec.appendChild(ok);
   }
   box.appendChild(sec);
 
-  const consent = d.consent || {};
-  const modes = el("div", "eng-modes");
-  modes.appendChild(el("b", "", "Mode"));
-  (disc.modes || []).forEach((m, i) => {
-    const id = m.id || ["dry_run", "background", "drive", "guide"][i];
-    const lab = el("label", "muted cmp-pack");
-    const r = el("input");
-    r.type = "radio"; r.name = "engMode"; r.value = id;
-    r.checked = d.chosen === id;
-    r.disabled = (id === "background" || id === "drive") && !consent[id];  // dry run and guide act on nothing
-    r.addEventListener("change", async () => { await engineRequest("/api/companion/engine/settings", { id: "mode", value: id }).catch(() => {}); loadEngine(); });
-    lab.appendChild(r);
-    lab.appendChild(document.createTextNode(" " + m.title + ": " + m.text));
-    modes.appendChild(lab);
-  });
-  const allow = (key, mode, text) => {
-    const lab = el("label", "muted cmp-pack");
-    const cb = el("input");
-    cb.type = "checkbox"; cb.checked = !!consent[mode];
-    cb.addEventListener("change", async () => { cb.disabled = true; await engineRequest("/api/companion/engine/settings", { id: key, on: cb.checked }).catch(() => {}); loadEngine(); });
-    lab.appendChild(cb);
-    lab.appendChild(document.createTextNode(" " + text));
-    modes.appendChild(lab);
-  };
-  allow("consent_background", "background", "Allow Background mode: Oculiz may click and type in the app in front, without moving your pointer.");
-  allow("consent_drive", "drive", "Allow Drive mode: Oculiz may use your mouse and keyboard.");
-  modes.appendChild(el("div", "muted", "Now: " + String(d.effective || "dry_run").replace("_", " ")
-    + (d.chosen !== d.effective ? " (the chosen mode isn't allowed yet)" : "")));
-  box.appendChild(modes);
+  // The AI that answers: the same choice as the orb's menu and "use Claude" by voice.
+  const ai = el("div", "eng-ai");
+  ai.appendChild(el("b", "", "AI model"));
+  const asel = el("select", "eng-select");
+  ai.appendChild(asel);
+  const anote = el("div", "muted", "");
+  ai.appendChild(anote);
+  box.appendChild(ai);
+  (async () => {
+    let m = null;
+    try { m = await (await fetch("/api/companion/models")).json(); } catch (e) {}
+    if (!m) { anote.textContent = "Couldn't load the AI list."; return; }
+    const groups = { oculiz: el("optgroup"), yours: el("optgroup") };
+    groups.oculiz.label = "Oculiz AI"; groups.yours.label = "Your connected AI";
+    (m.choices || []).forEach((c) => {
+      const o = el("option", "", c.label + (c.available === false ? " (resting)" : ""));
+      o.value = c.id;
+      (groups[c.group] || groups.oculiz).appendChild(o);
+    });
+    asel.appendChild(groups.oculiz);
+    if (groups.yours.children.length) asel.appendChild(groups.yours);
+    asel.value = m.choice || "auto";
+    anote.textContent = "Answering now: " + String(m.label || "Auto") + ". You can also say \u201cuse Claude\u201d or "
+      + "\u201cswitch to Gemini\u201d, or pick it from the orb. Add your own keys under AI.";
+    asel.addEventListener("change", async () => {
+      asel.disabled = true;
+      try {
+        const r = await (await fetch("/api/companion/model", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "companion", choice: asel.value }) })).json();
+        anote.textContent = "Answering now: " + String(r.label || "Auto") + ".";
+      } catch (e) {}
+      asel.disabled = false;
+    });
+  })();
 
-  // Freefall parity: Private mode (one app), the pointer's tolerance, and your own AI keys. Each a click on its row.
-  const setting = (body) => engineRequest("/api/companion/engine/settings", body).catch(() => {});
+  const drives = d.effective === "drive";
+  toggle("Let Oculiz use my mouse and keyboard",
+    "On: when you ask, it clicks, types and scrolls for you, with its own green pointer beside yours. Off: it shows its plan "
+    + "and doesn't touch anything. Esc twice, or moving your mouse, stops it.",
+    drives || (d.chosen === "drive" && !!(d.consent || {}).drive),
+    (on) => setting({ id: "control", on }));
+  toggle("Teach me instead", "Show me where to click, step by step, and let me do it.",
+    d.chosen === "guide", (on) => setting({ id: "teach", on }));
+  toggle("Keep going until it's done", "Watch the screen and carry on as it changes (stops after 2 minutes with no change).",
+    !!d.live, (on) => setting({ id: "live", on }));
+  toggle("Live talk", "A two-way voice conversation: talk while it works, interrupt it. Your voice streams to Oculiz AI "
+    + "and Google while it's on.", !!d.live_talk, (on) => setting({ id: "live_talk", on }));
+  if (d.live_talk && d.disclosure_seen) {
+    const go = el("button", "btn", "Start live talk");
+    go.type = "button";
+    const said = el("div", "muted");
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      try { const r = await (await fetch("/api/companion/engine/talk/start", { method: "POST" })).json(); said.textContent = String(r.line || ""); }
+      catch (e) { said.textContent = "Couldn't start live talk."; }
+      go.disabled = false;
+    });
+    box.appendChild(go);
+    box.appendChild(said);
+  }
+  toggle("Steady pointer", "For a head pointer, eye tracker, gamepad or a shaky hand: small drift doesn't stop Oculiz.",
+    d.tolerance === "assistive", (on) => setting({ id: "tolerance", value: on ? "assistive" : "normal" }));
+  if (!d.own_keys_built_in) {
+    toggle("Use my own AI keys", "OpenAI, Claude, Gemini, OpenRouter or a local model, connected under AI.",
+      !!d.own_keys, async (on) => { await setting({ id: "own_keys", on }); if (typeof loadEdition === "function") await loadEdition(); });
+  }
+
+  // Private mode: one app only (a picker, since it names the app).
   const priv = el("div", "eng-private");
   priv.appendChild(el("b", "", "Private mode"));
   priv.appendChild(el("div", "muted", "Share only one app with Oculiz: it reads and pictures that app alone, blacks out "
@@ -1215,80 +1270,15 @@ async function loadEngine() {
   priv.appendChild(fill);
   box.appendChild(priv);
 
-  const tol = el("label", "muted cmp-pack");
-  const tcb = el("input");
-  tcb.type = "checkbox"; tcb.checked = d.tolerance === "assistive";
-  tcb.addEventListener("change", async () => { tcb.disabled = true; await setting({ id: "tolerance", value: tcb.checked ? "assistive" : "normal" }); loadEngine(); });
-  tol.appendChild(tcb);
-  tol.appendChild(document.createTextNode(" Assistive pointer: with a head pointer, eye tracker, gamepad or a shaky hand, "
-    + "small pointer drift doesn't stop Oculiz. A real move, a click or a key still does."));
-  box.appendChild(tol);
-
-  if (!d.own_keys_built_in) {
-    const own = el("label", "muted cmp-pack");
-    const ocb = el("input");
-    ocb.type = "checkbox"; ocb.checked = !!d.own_keys;
-    ocb.addEventListener("change", async () => {
-      ocb.disabled = true;
-      await setting({ id: "own_keys", on: ocb.checked });
-      if (typeof loadEdition === "function") await loadEdition();
-      loadEngine();
-    });
-    own.appendChild(ocb);
-    own.appendChild(document.createTextNode(" Use my own AI keys (OpenAI, Claude, Gemini, OpenRouter, a local model): "
-      + "connect them under AI. Your screen then goes to the AI you connect. Turning this on shows 'What leaves your "
-      + "computer' again."));
-    box.appendChild(own);
-  }
-
-  const leg = el("label", "muted cmp-pack");
-  const lcb = el("input");
-  lcb.type = "checkbox"; lcb.checked = !!d.legacy;
-  lcb.addEventListener("change", async () => { lcb.disabled = true; await engineRequest("/api/companion/engine/settings", { id: "legacy", on: lcb.checked }).catch(() => {}); loadEngine(); });
-  leg.appendChild(lcb);
-  leg.appendChild(document.createTextNode(" Use the old companion (Guide, Files, answers) instead of the engine."));
-  box.appendChild(leg);
-
-  const live = el("label", "muted cmp-pack");
-  const lvb = el("input");
-  lvb.type = "checkbox"; lvb.checked = !!d.live;
-  lvb.addEventListener("change", async () => { lvb.disabled = true; await engineRequest("/api/companion/engine/settings", { id: "live", on: lvb.checked }).catch(() => {}); loadEngine(); });
-  live.appendChild(lvb);
-  live.appendChild(document.createTextNode(" Live mode: in Background or Drive, keep watching the screen and plan again "
-    + "when it changes, until the task is done (stops after 2 minutes with no change; Esc twice stops it)."));
-  box.appendChild(live);
-
-  const talk = el("label", "muted cmp-pack");
-  const tkb = el("input");
-  tkb.type = "checkbox"; tkb.checked = !!d.live_talk;
-  tkb.addEventListener("change", async () => { tkb.disabled = true; await engineRequest("/api/companion/engine/settings", { id: "live_talk", on: tkb.checked }).catch(() => {}); loadEngine(); });
-  talk.appendChild(tkb);
-  talk.appendChild(document.createTextNode(" Live talk: a two-way voice conversation (talk while it works, interrupt "
-    + "it). Your voice streams to Oculiz AI and Google while it's on. Turning this on shows 'What leaves your computer' again."));
-  box.appendChild(talk);
-  if (d.live_talk && d.disclosure_seen) {
-    const go = el("button", "btn", "Start live talk");
-    go.type = "button";
-    const said = el("div", "muted");
-    go.addEventListener("click", async () => {
-      go.disabled = true;
-      try { const r = await (await fetch("/api/companion/engine/talk/start", { method: "POST" })).json(); said.textContent = String(r.line || ""); }
-      catch (e) { said.textContent = "Couldn't start live talk."; }
-      go.disabled = false;
-    });
-    box.appendChild(go);
-    box.appendChild(said);
-  }
-
-  const mcp = el("label", "muted cmp-pack");
-  const mcb = el("input");
-  mcb.type = "checkbox"; mcb.checked = !!d.mcp;
-  mcb.addEventListener("change", async () => { mcb.disabled = true; await engineRequest("/api/companion/engine/settings", { id: "mcp", on: mcb.checked }).catch(() => {}); loadEngine(); });
-  mcp.appendChild(mcb);
-  mcp.appendChild(document.createTextNode(" Let other apps on this computer use the engine (an MCP server they start "
-    + "themselves; nothing opens a port). For now they can only plan (a dry run): acting needs your stop key wired to them."));
-  box.appendChild(mcp);
-  if (d.mcp) box.appendChild(el("div", "muted", "Command for the other app: oculiz-backend --mcp "
+  const more = el("details", "eng-more");
+  more.appendChild(el("summary", "", "More"));
+  box.appendChild(more);
+  const moreToggle = (title, text, on, onChange) => { const cb = toggle(title, text, on, onChange); more.appendChild(cb.parentNode); };
+  moreToggle("Use the old companion", "Guide, Files and answers the way Oculiz worked before.", !!d.legacy,
+    (on) => setting({ id: "legacy", on }));
+  moreToggle("Let other apps on this computer use Oculiz", "An MCP server they start themselves; nothing opens a port. "
+    + "They can only plan for now.", !!d.mcp, (on) => setting({ id: "mcp", on }));
+  if (d.mcp) more.appendChild(el("div", "muted", "Command for the other app: oculiz-backend --mcp "
     + "(in Oculiz.app/Contents/Resources/backend-bin)"));
 
   const doc = el("button", "btn", "Check what the engine needs");
@@ -1301,8 +1291,8 @@ async function loadEngine() {
     catch (e) { out.textContent = "Couldn't run the check."; out.hidden = false; }
     doc.disabled = false;
   });
-  box.appendChild(doc);
-  box.appendChild(out);
+  more.appendChild(doc);
+  more.appendChild(out);
 }
 
 // PR I: the debug log's row (on before release; off before the first release tag). Only this click changes it.

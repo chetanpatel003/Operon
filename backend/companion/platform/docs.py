@@ -50,6 +50,18 @@ def doc_create(path: str, texts: list[str], task_id: str) -> dict:
     return _new_file(F._guard(path, task_id), O.docx_bytes(texts), task_id)
 
 
+def make(path: str, texts: list[str], task_id: str) -> dict:
+    """Jarvis: a finished file in the format its name asks for (deliverables.render), as a new file (never an
+    overwrite: "name (2)" when it's taken), with the record that undoes it."""
+    from .. import deliverables
+
+    try:
+        data = deliverables.render(path, texts)
+    except deliverables.MakeError as e:
+        raise FilesError("invalid", str(e)) from e
+    return _new_file(F._guard(path, task_id), data, task_id)
+
+
 def append_file(path: str, texts: list[str], task_id: str) -> dict:
     try:
         data = O.docx_append(O._read(path), texts)

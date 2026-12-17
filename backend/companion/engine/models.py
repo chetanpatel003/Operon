@@ -36,7 +36,7 @@ class BrainPlanner:
 
         t0 = time.monotonic()
         try:
-            tool, model = await brain.pick()
+            tool, model = await brain.for_screen()  # the AI the user chose (orb, Settings, "use Claude"), else Auto
         except brain.NoModel as e:
             raise PlannerError(str(e)) from e
         if tool == "fake":  # E4: the scripted test model (OCULIZ_FAKE_BRAIN): a short demo plan, no network

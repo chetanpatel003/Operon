@@ -179,7 +179,7 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         p = first.get("path") or s0.get("path", "")
         return "", {"did": _did_to_sheet(first, s0), "sheet": first.get("sheet", ""), "name": fmt.name(p),
                     "note": _note(first, rc)}
-    if v in ("doc_create", "doc_append", "sheet_chart"):
+    if v in ("doc_create", "doc_append", "sheet_chart", "make"):
         p = first.get("path") or s0.get("path", "")
         f = {"name": fmt.name(p), "where": fmt.where(fmt._pm(p).dirname(p), rc.home), "chart": first.get("chart", ""),
              "y": first.get("y", s0.get("y", "")), "x": first.get("x", s0.get("x", "")), "sheet": first.get("sheet", "")}
@@ -189,7 +189,7 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         if first.get("sampled"):
             f.update(points=f"{first.get('rows', 0):,}", total=f"{first.get('total', 0):,}")
             return "sampled", f
-        return ("new" if first.get("op") == "create" and v != "doc_create" else ""), f
+        return ("new" if first.get("op") == "create" and v not in ("doc_create", "make") else ""), f
     if v in ("text_append", "text_create"):
         p = s0.get("path", "")
         return "", {"name": fmt.name(p), "where": fmt.where(fmt._pm(p).dirname(p), rc.home)}

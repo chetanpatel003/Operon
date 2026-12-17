@@ -1128,3 +1128,20 @@ textarea#transcript:focus { outline: none; }
 /* Freefall parity: Settings → Engine, Private mode row */
 .eng-private { display: block; margin: 10px 0; }
 .eng-private .eng-select { margin: 6px 8px 6px 0; max-width: 260px; }
+
+/* Jarvis: Settings → Oculiz, plain on/off switches and the AI model picker */
+.eng-switch { display: flex; align-items: flex-start; gap: 12px; margin: 12px 0; cursor: pointer; position: relative; }
+.eng-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.eng-knob { flex: 0 0 38px; height: 22px; border-radius: 11px; background: var(--panel-3); border: 1px solid var(--border);
+  position: relative; transition: background .15s, border-color .15s; margin-top: 1px; }
+.eng-knob::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--muted); transition: transform .15s, background .15s; }
+.eng-switch input:checked + .eng-knob { background: var(--accent-dim); border-color: var(--accent); }
+.eng-switch input:checked + .eng-knob::after { transform: translateX(16px); background: #fff; }
+.eng-switch input:focus-visible + .eng-knob { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.eng-switch input:disabled + .eng-knob { opacity: .5; }
+.eng-words { display: flex; flex-direction: column; gap: 2px; }
+.eng-words .muted { font-size: 12px; }
+.eng-ai { margin: 12px 0; }
+.eng-ai .eng-select { display: block; margin: 6px 0; max-width: 320px; }
+details.eng-disclosure > summary, details.eng-more > summary { cursor: pointer; color: var(--muted); margin: 8px 0; }

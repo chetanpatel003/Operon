@@ -27,6 +27,9 @@ _DEFAULTS = {
     "voice_engine": "natural",  # main window's spoken replies: natural | system
     "mic_device": "auto",  # "auto" (never a Bluetooth mic for always-on listening) or a microphone's name
     "companion_model": "",  # "" = automatic; "tool:model" pins one
+    # Which AI answers the orb and the engine: "auto", "best", a connected tool id ("claude") or "oculiz_ai:<model>".
+    # Set by the orb's model menu, Settings → Engine's AI dropdown, or saying "use Claude" (brain.set_choice).
+    "companion_choice": "auto",
     # F49: Gemini's thinking on screen turns: "" (off: the model's default) or none/low/medium/high.
     "screen_thinking": "",
     # Phase 7: folders the Files profile may work in ("Always" on its card). Nothing by default.

@@ -301,6 +301,35 @@ async def best() -> tuple[str, str]:
     return await pick()
 
 
+def current_choice() -> str:
+    """The saved choice of AI (settings "companion_choice"): "auto", "best", a tool id or "oculiz_ai:<model>"."""
+    try:
+        return str(app_settings.load().get("companion_choice") or "auto").strip() or "auto"
+    except Exception:
+        return "auto"
+
+
+def set_choice(choice: str) -> str:
+    """Save the choice of AI; every surface (orb, Settings, words, the engine) reads it back."""
+    choice = (choice or "auto").strip()[:80] or "auto"
+    app_settings.save({"companion_choice": choice})
+    try:
+        from .session import STATE
+
+        STATE.choice["companion"] = choice
+    except Exception:
+        pass
+    return choice
+
+
+async def for_screen() -> tuple[str, str]:
+    """(tool, model) for a request that sends the screen, honouring the saved choice."""
+    choice = current_choice()
+    if choice in ("", "auto"):
+        return await pick()
+    return await resolve_screen(choice)
+
+
 async def resolve(choice: str) -> tuple[str, str]:
     """(tool, model) for a choice: "auto" (Oculiz AI first), "best", or a tool id."""
     choice = (choice or "auto").strip()

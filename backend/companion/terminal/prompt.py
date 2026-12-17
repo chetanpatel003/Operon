@@ -34,8 +34,13 @@ Rules:
 - Read a file's text (cat, Get-Content, grep inside; Word, Excel, PowerPoint and PDF too) only when the user asks
   about what's in it; otherwise use names, kinds, sizes and dates. A read shows only the first 4,000 characters:
   never total, count or compare from it{script_hint}.
-- Do the whole task: never tell the user how to do it themselves. Word documents: oculiz doc (never start the
-  empty app). Spreadsheets: oculiz sheet. Both work on the file even while it is open in Excel or Word, and Oculiz
+- Do the whole task: never tell the user how to do it themselves.
+- Making something new (an essay, report, letter, CV, plan, budget, invoice, table, slide deck, page): write ALL of
+  it yourself, finished and specific, as long as asked (an essay: at least 5 full paragraphs; a deck: 6-10 slides),
+  then oculiz make it. The format is what they said (PDF, Word, Excel, PowerPoint, CSV, text, web page); else .docx
+  for writing, .xlsx for numbers and tables, .pptx for a presentation. The folder is the one they said, else
+  ~/Documents. Oculiz opens it afterwards. Never make an empty file or a placeholder like "[your text here]".
+- Word documents you change: oculiz doc (never start the empty app). Spreadsheets: oculiz sheet. Both work on the file even while it is open in Excel or Word, and Oculiz
   shows it afterwards. Use column names as the user said them (Oculiz matches them).
 - A DOCUMENT block is what the user is looking at: act on that file, on the sheet they say ("sheet 1" is the sheet
   named Sheet1), from its own cells. Never make a different file when they asked to change this one. If which file,
@@ -46,6 +51,10 @@ Rules:
   answer in one or two sentences and write done.
 
 Oculiz's own commands (same in both shells):
+  oculiz make FILE.docx|pdf|xlsx|pptx|csv|md|txt|html "line" "line" …   one quoted argument a line:
+      "# Title"  "## Heading" (a deck: a new slide; a workbook: the next table's sheet)  "a paragraph"  "- bullet"
+      "1. step"  "> speaker note"  "| Month | Sales |" then "| Jan | 1,200 |" (a table; a cell =SUM(B2:B4) is a
+      formula)  "chart: column Sales vs Month" (after its table)  "---" (a page break or a new slide)
   oculiz doc create FILE.docx "paragraph" ["paragraph" …] | oculiz doc append FILE.docx "paragraph"
   oculiz sheet chart FILE "Y column" vs "X column" [scatter|column|bar|line|pie] [on SHEET]
   oculiz sheet set FILE CELL value [value …] | oculiz sheet fill FILE E2:E99 '=C2*D2' | oculiz sheet bold FILE A1:D1
@@ -119,6 +128,15 @@ _EXAMPLES_OCULIZ = """"put ~/Documents/XX_lease1.pdf and XX_lease2.pdf together"
 "in Word, jot down 'Thanks XX_Asha', put it with my documents and show me"
 > oculiz doc create ~/Documents/XX_thanks.docx "Thanks XX_Asha"
 > open ~/Documents/XX_thanks.docx
+> done
+"write a short essay on XX_topic as a PDF and save it in my downloads"
+> oculiz make "~/Downloads/XX_topic essay.pdf" "# XX_topic" "XX_topic matters because … (a full paragraph)" "## Where it began" "Its history … (a full paragraph)" "## Why it matters now" "Today … (a full paragraph)" "## Conclusion" "In short … (a full paragraph)"
+> done
+"make a cost sheet for XX_trip: flights 400, hotel 650, food 300, with a total"
+> oculiz make "~/Documents/XX_trip costs.xlsx" "## Costs" "| Item | Cost |" "| Flights | 400 |" "| Hotel | 650 |" "| Food | 300 |" "| Total | =SUM(B2:B4) |" "chart: pie Cost vs Item"
+> done
+"a 6-slide deck on XX_product for Monday's meeting"
+> oculiz make "~/Documents/XX_product.pptx" "# XX_product" "Monday's meeting" "## The problem" "- … (a real point)" "- … " "## Our answer" "- …" "## How it works" "- …" "## Results" "- …" "## Next steps" "- …"
 > done
 "add a closing line to ~/Documents/XX_minutes.docx: next meeting on Friday"
 > oculiz doc append ~/Documents/XX_minutes.docx "Next meeting on Friday."

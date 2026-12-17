@@ -60,12 +60,13 @@ output/ holds only what they asked for. Earlier jobs live next to your folder; t
 what each one did, if the user refers to earlier work.
 
 # How to work
-- Work out what they actually want and do it. Take the most direct route: the web for outside facts \
-(web_search, fetch_url), PowerShell for files and programs (run_command), Python for documents, data \
-and charts (install missing libraries with `python -m pip install --target tmp/pylib <pkg>` and run \
-with `$env:PYTHONPATH='tmp/pylib'`).
-- Make it the way a professional would: right format (a PDF means a PDF), polished, checked. Open or \
-re-read what you made before you say it's done; recompute numbers.
+- Work out what they actually want and do it completely. Take the most direct route: the web for \
+outside facts (web_search, fetch_url), make_file for every document, PDF, spreadsheet, deck, CSV or web \
+page (write the full content yourself; it needs no Python), PowerShell for files and programs \
+(run_command). Python may not be installed: use it only if `python --version` works.
+- Make it the way a professional would: right format (a PDF means a PDF), complete, specific, polished \
+and checked; recompute numbers. Save it where they asked (make_file save_to; else it stays in output/) \
+and open it for them (open) when they'd want to see it.
 - Never invent facts, sources, prices or the user's own details. Look them up, or ask.
 - If the result depends on something only they know, do everything that doesn't, then ask_user \
 once with all your questions together.
@@ -253,13 +254,16 @@ async def pick_model() -> tuple[str, str]:
         return "fake", "scripted-test-agent"
     from .. import edition
 
-    if not edition.own_keys():
-        # F51: v1 jobs run on Oculiz AI only (the worker sends kind=job to tool-calling models).
+    async def oculiz_ai() -> tuple[str, str]:
+        # F51: jobs on Oculiz AI (the worker sends kind=job to tool-calling models)
         from .. import oculiz_account
 
         if not await oculiz_account.ensure_guest():
             raise RuntimeError("Sign in to Oculiz to run background jobs.")
         return "oculiz_ai", "oculiz-ai"
+
+    if not edition.own_keys():
+        return await oculiz_ai()
     pinned = (app_settings.load().get("agents_model") or "").strip()
     if config.get_key("openrouter"):
         if pinned:
@@ -272,7 +276,7 @@ async def pick_model() -> tuple[str, str]:
             return "openrouter", OPENROUTER_PREFERENCE[0]
     if config.get_key("openai"):
         return "openai", pinned or OPENAI_DIRECT
-    raise RuntimeError("Background jobs need an OpenRouter or OpenAI key — add one in Oculiz → Settings → Connect AI.")
+    return await oculiz_ai()  # own keys on, none that runs tools: Oculiz AI does the job
 
 
 def _client(provider: str):
@@ -451,17 +455,17 @@ async def _run(job_id: str) -> None:
         except Exception as e:
             print(f"[agents] job {job_id} failed: {e!r}", file=sys.stderr)
             job["status"] = "failed"
-            job["error"] = _friendly(str(e))
+            job["error"] = _friendly(str(e), job.get("provider") or "")
             save(job)
             log_event(job, "error", job["error"])
             broadcast({"type": "job_failed", "id": job_id, "title": job["title"], "message": job["error"]})
 
 
-def _friendly(msg: str) -> str:
+def _friendly(msg: str, provider: str = "") -> str:
     low = msg.lower()
     from .. import edition
 
-    if not edition.own_keys():
+    if not edition.own_keys() or provider == "oculiz_ai":
         return _oculiz_only_error(msg)
     if "402" in low or "credit" in low:
         return "Your AI account ran out of credit. Add credit, then ask it to carry on."
@@ -561,6 +565,22 @@ async def _dispatch(job: dict, provider: str, name: str, args: dict, workspace: 
         return await asyncio.to_thread(tools.run_command, workspace, command, args.get("timeout_s") or 120)
     if name == "write_file":
         return await asyncio.to_thread(tools.write_file, workspace, args["path"], args.get("content", ""))
+    if name == "make_file":
+        try:
+            out = await asyncio.to_thread(tools.make_file, workspace, args.get("name") or args.get("path") or "",
+                                          args.get("lines") or args.get("content") or [],
+                                          str(args.get("save_to") or ""), bool(args.get("open")))
+        except ValueError as e:  # deliverables.MakeError too
+            return f"not made: {e}"
+        job.setdefault("made", []).extend(out["made"])
+        save(job)
+        return out["message"]
+    if name == "open_file":
+        p = tools.resolve(workspace, str(args.get("path") or ""))
+        if not p.exists():
+            return f"not found: {p}"
+        await asyncio.to_thread(tools.open_path, p)
+        return f"opened {p}"
     if name == "read_file":
         return await asyncio.to_thread(tools.read_file, workspace, args["path"], args.get("offset") or 0, args.get("limit") or 400)
     if name == "list_dir":
@@ -627,6 +647,8 @@ async def _gate(job: dict, name: str, args: dict) -> str | None:
     from ..companion.tasks import Scope
 
     tier = tools.tier_of(name, args, Path(job["folder"]))
+    if name == "open_file":  # what the job made, and its folder, for the gate's check (never from the model)
+        args = {**args, "_made": list(job.get("made") or []), "_folder": job["folder"]}
     d = gate_mod.decide_job(name, args, tier=tier, tools=tools.JOB_TOOLS, scope=Scope.from_dict(job.get("scope")),
                             entries=job.get("entries") or [], task=job.get("task") or "",
                             ai_summary=str(args.get("summary") or "") if name == "app_run_action" else "",

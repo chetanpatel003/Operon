@@ -68,7 +68,7 @@ _OPEN_WORDS = re.compile(r"^\s*(please\s+)?(open|show me(?!\s+(?:all|every|the\s
 
 
 CONTENT_VERBS = frozenset({"read", "search_text", "copy_text"})
-DOCUMENTS = ("doc_create", "doc_append", "sheet_chart", "sheet_edit")
+DOCUMENTS = ("doc_create", "doc_append", "sheet_chart", "sheet_edit", "make")
 IN_PLACE = ("doc_append", "sheet_chart", "sheet_edit")  # these change a document that exists: this one, or a copy?
 WHERE_CHOICES = ("Change this file", "Work on a copy")
 MAKERS = (*DOCUMENTS, "script", "text_create", "image_convert", "pdf_merge")
@@ -958,7 +958,8 @@ def _note_automation(turn, o: Outcome) -> None:
 
 _TOUCH_VERBS = {"open", "open_risky", "open_with", "reveal", "move", "copy", "rename", "trash", "zip", "unzip",
                 "text_replace", "text_append", "text_create", "touch", "make_folder", "image_convert", "image_resize",
-                "image_rotate", "pdf_merge", "pdf_split", "doc_create", "doc_append", "sheet_chart", "sheet_edit"}
+                "image_rotate", "pdf_merge", "pdf_split", "doc_create", "doc_append", "sheet_chart", "sheet_edit",
+                "make"}
 
 
 def _touched(turn, o: Outcome) -> None:

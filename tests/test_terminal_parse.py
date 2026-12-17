@@ -409,6 +409,8 @@ for _what, _verb in {"battery": "battery_health", "os": "os_status", "updates": 
 
 # Documents and charts
 CASES += [(d, line, v, None) for d in ("b", "p") for v, lines in {
+    "make": ('oculiz make essay.pdf "# Tea" "A paragraph."', 'oculiz create "Budget.xlsx" "| Item | Cost |"',
+             "oculiz write deck.pptx '# Deck' '## One'"),
     "doc_create": ('oculiz doc create letter.docx "Dear Sam"', 'oculiz docx new "My Letter.docx" "One" "Two"',
                    "oculiz word create note.docx 'Hello'"),
     "doc_append": ('oculiz doc append letter.docx "PS"', 'oculiz docx add letter.docx "One" "Two"',

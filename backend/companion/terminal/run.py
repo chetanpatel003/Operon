@@ -790,6 +790,7 @@ _EXPAND = {
     "text_create": _x_text, "image_convert": _x_image, "image_resize": _x_image, "image_rotate": _x_image,
     "pdf_merge": _x_pdf_merge, "pdf_split": _x_pdf_split, "duplicates": _x_duplicates,
     "doc_create": _x_doc, "doc_append": _x_doc, "sheet_chart": _x_sheet_chart, "sheet_edit": _x_sheet_edit,
+    "make": _x_doc,
     "script": _x_script,
     "apps_list": _x_read_only("apps_list"), "launch_app": _x_launch, "launch_app_elsewhere": _x_app("launch", ASK_FIRST),
     "open_with": _x_app("open_with", READ), "quit_app": _x_app("quit", ASK_FIRST),
@@ -901,9 +902,11 @@ def do(step: Step, rc: RunCtx):
         return content.pdf_split(a["path"], a.get("dest"), t)
     if step.op == "duplicates":
         return content.duplicates(a["path"], t)
-    if step.op in ("doc_create", "doc_append", "sheet_chart", "sheet_edit"):
+    if step.op in ("doc_create", "doc_append", "sheet_chart", "sheet_edit", "make"):
         from ..platform import docs
 
+        if step.op == "make":
+            return docs.make(a["path"], a.get("texts") or [], t)
         if step.op == "sheet_chart":
             return docs.sheet_chart(a["path"], a["y"], a.get("x", ""), a.get("kind", ""), t, a.get("sheet", ""),
                                     a.get("copy_to", ""))

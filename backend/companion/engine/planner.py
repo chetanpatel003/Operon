@@ -43,9 +43,16 @@ point @N "label"         show the user where something is (ink on the screen; no
 highlight @N             mark a control (or highlight X,Y W,H); circle X,Y R; arrow X1,Y1 X2,Y2; clear
 open url "https://…"
 play "what" on youtube   play a song or video (or: on spotify); it's looked up and opened for you, no clicks
-files "the task"         files, folders, documents, system settings (dark mode, volume), screenshots, opening a file
-                         or folder: Oculiz's Files helper does it (made-up: files "tidy the Quarkle folder",
-                         files "chart sales vs month in budget.xlsx", files "turn the volume down")
+files "the task"         files, folders, system settings (dark mode, volume), screenshots, opening a file or folder,
+                         and MAKING a finished file from what you know (an essay, letter, report, CV, table, budget,
+                         deck) as Word, PDF, Excel, PowerPoint or a web page, saved where they said and opened:
+                         Oculiz's Files helper does it all (made-up: files "tidy the Quarkle folder", files "write
+                         an essay on Quarkle birds as a PDF in my downloads", files "turn the volume down")
+job "the whole task"     work of many steps off the screen: research on the web, then a finished file; comparing,
+                         collecting or calculating things; working through many files; the user's email, calendar
+                         and other connected apps. A background helper does it, asks if it must, and says when
+                         it's done. Write the whole task with every detail the user gave (made-up: job "find the 5
+                         best-rated Quarkle cafes in Lyon with prices and make a comparison sheet in my documents")
 wait_for "text"
 back
 say "short words"
@@ -53,6 +60,12 @@ ask "question" ["choice", "choice"]
 done "what you did"
 routine save "name"      save the LAST TASK under that name (when the user asks to keep it)
 routine run "name"       do one of the user's ROUTINES now (when the user asks for it by name)
+
+Pick the way that finishes the job:
+- Something on the screen, in an app or on a site (click, type, search, scroll, play): screen commands.
+- A song or video: play. Files, folders, settings, or a file to make: files. Several steps of finding out, working
+  through or making off the screen: job. A plain question: say the answer.
+- Finish it completely, the way the user would: a document is written in full, saved where they said and opened.
 
 Rules:
 - Each line runs as soon as you finish it. Write only lines you are sure of from THIS screen; after a command that \

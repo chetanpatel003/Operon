@@ -80,6 +80,45 @@
     doc.body.appendChild(ring);
   }
 
+  /* Jarvis: Oculiz's own pointer, in its green, beside the real one. On each "show" (what the engine is about to act
+   * on) it glides to the middle of that target, so you can see where Oculiz is working; it fades after a few idle
+   * seconds and on "off". It is drawn only: it takes no clicks, and the real pointer is never hidden. */
+  let cursor = null;
+  let cursorTimer = null;
+
+  function pointerTo(doc, ev, h) {
+    const s = ev.screen || [];
+    if (s.length !== 4 || !finite(s[0], s[1], s[2], s[3]) || typeof doc.createElementNS !== "function") return;
+    const [x, y] = h.toLocal(s[0] + s[2] / 2, s[1] + s[3] / 2);
+    if (!cursor || !cursor.parentNode) {
+      cursor = doc.createElementNS(SVG, "svg");
+      cursor.setAttribute("class", "oculiz-pointer");
+      cursor.setAttribute("aria-hidden", "true");
+      cursor.setAttribute("width", "28");
+      cursor.setAttribute("height", "28");
+      cursor.setAttribute("viewBox", "0 0 28 28");
+      const p = doc.createElementNS(SVG, "path");
+      p.setAttribute("d", "M3 2 L3 22 L8.5 17 L12.5 26 L16 24.5 L12 15.5 L20 15.5 Z");
+      cursor.appendChild(p);
+      const dot = doc.createElementNS(SVG, "circle");
+      dot.setAttribute("cx", "3"); dot.setAttribute("cy", "2"); dot.setAttribute("r", "2");
+      dot.setAttribute("class", "oculiz-pointer-dot");
+      cursor.appendChild(dot);
+      cursor.style.transform = "translate(" + (x - 3) + "px," + (y + 60) + "px)";
+      doc.body.appendChild(cursor);
+      void cursor.getBoundingClientRect();  // start the glide from just below the target
+    }
+    cursor.classList.add("on");
+    cursor.style.transform = "translate(" + (x - 3) + "px," + (y - 2) + "px)";
+    if (cursorTimer) clearTimeout(cursorTimer);
+    cursorTimer = setTimeout(hidePointer, 4000);
+  }
+
+  function hidePointer() {
+    if (cursorTimer) { clearTimeout(cursorTimer); cursorTimer = null; }
+    if (cursor) cursor.classList.remove("on");
+  }
+
   /* Freefall parity, Guide ink (engine/entry.EngineHost.ink): "ink" adds one shape, in the overlay's own pixels
    * (ev.shape.screen [x, y, w, h], or an arrow's a and b); "ink_off" clears them all. Each goes after ev.ms. Shapes
    * are SVG drawn with createElementNS; labels are set as text, never as HTML. Nothing here takes a click. */
@@ -175,11 +214,12 @@
     if (!ev || !doc) return;
     if (ev.state === "ink") { drawInk(doc, ev, h); return; }
     if (ev.state === "ink_off") { clearInk(); return; }
-    if (ev.state === "off") { clear(h); return; }
+    if (ev.state === "off") { clear(h); hidePointer(); return; }
     if (ev.state === "handoff") { showRing(doc, ev, h); return; }
     if (ev.state === "show") {
       if (showTimer) clearTimeout(showTimer);
       showRing(doc, ev, h, "show");
+      pointerTo(doc, ev, h);
       const ms = Math.max(200, Math.min(10000, Number(ev.ms) || 1200));
       showTimer = setTimeout(() => { showTimer = null; if (ring && ring.classList.contains("driving-show")) clearRing(); }, ms);
       return;
@@ -194,5 +234,5 @@
     }
   }
 
-  root.OculizDriving = { handle, _state: () => ({ id, bar, ring }) };
+  root.OculizDriving = { handle, _state: () => ({ id, bar, ring, cursor }) };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -10,15 +10,16 @@ v1 runs on Oculiz AI only. With OWN_AI_KEYS off (every v1 build):
 - keys a user saved before stay where they are, untouched and unused.
 The code for other providers stays; turning this on brings it back.
 
-Freefall parity (engine/freefall-parity, the user's strategy decision 3: "bring your keys"): besides this build flag,
-a click on Settings → Engine's own-keys row (settings_only route) turns it on for this computer. Off by
-default; the key is not in settings._DEFAULTS, so the generic save drops it, and no words, model, page or file can
-change it.
+Jarvis build (engine/freefall-parity, the user's strategy decision 3, "bring your keys", and their 17 December
+instruction that it is not switched off): OWN_AI_KEYS is on. Oculiz AI stays the default and the fallback (brain.pick
+puts it first; background jobs use it when no own key runs tools); a key the user connects is used when they pick
+it (orb menu, Settings, or saying "use Claude"). With the flag off, the Settings → Engine row (settings_only route)
+turns it on for one computer; the key is not in settings._DEFAULTS, so the generic save drops it.
 """
 
 from __future__ import annotations
 
-OWN_AI_KEYS = False
+OWN_AI_KEYS = True
 OWN_KEYS_SETTING = "own_ai_keys"
 
 ONLY_TOOL = "oculiz_ai"

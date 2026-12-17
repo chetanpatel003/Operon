@@ -36,7 +36,6 @@ GATES = ("oculizOwnKeys", "ownKeys")
 
 # Shown only with own keys on (never in v1), each with the gate that keeps it out.
 ALLOWED = {
-    ("backend/agents/jobs.py", "Background jobs need an OpenRouter or OpenAI key"): "jobs.pick_model returns Oculiz AI first when not edition.own_keys()",
     ("backend/agents/jobs.py", "The AI key was rejected. Re-paste it"): "jobs._friendly returns _oculiz_only_error first in v1",
     ("backend/ai_catalog.py", "The Connect AI screen is built from this"): "docstring",
     ("backend/chatgpt_account.py", "Sign in with ChatGPT in Settings → Connect AI."): "ChatGPT is an own AI: edition.tool_allowed refuses it in v1",
@@ -45,6 +44,9 @@ ALLOWED = {
     ("backend/companion/brain.py", "Screen questions need Oculiz AI or your own AI key."): "needs a connected Ollama, which v1 never has",
     ("backend/companion/brain.py", "\"Connect AI.\")"): "the same message's last line",
     ("backend/companion/session.py", "isn't connected. You can add it in Oculiz, under Settings, Connect AI."): "v1 answers edition.V1_SWITCH before this",
+    ("backend/companion/engine/model_switch.py", "isn't connected. Add its key in Oculiz, under Settings, Connect AI."): "resolve returns edition.V1_SWITCH first without own keys",
+    ("frontend/app.js", "Add your own keys under AI."): "the Settings AI-model note; the Connect AI panel it points to is hidden without own keys",
+    ("frontend/app.js", 'toggle("Use my own AI keys"'): "the `!d.own_keys_built_in` branch: shown only when a build turns own keys off",
     ("backend/companion/session.py", "# the decide step says \"connect an AI\""): "a comment",
     ("backend/companion/session.py", "Your AI key was rejected. Re-paste it"): "_friendly_error returns edition.busy_message first in v1",
     ("backend/config.py", "own AI keys aren't used."): "v1's refusal to save a key (says keys aren't used)",
@@ -64,8 +66,6 @@ ALLOWED = {
     ("frontend/onboarding.js", "Add a free Google Gemini key"): "the boost step: reached only when oculizOwnKeys (goals → ready in v1; boost() returns)",
     ("frontend/onboarding.js", "Paste your key (it starts with AIza…)"): "the same step",
     # Freefall parity (engine/freefall-parity; the user's strategy decision 3, 15 Dec 2026: bring your own keys)
-    ("frontend/app.js", " Use my own AI keys (OpenAI, Claude, Gemini, OpenRouter, a local model): "):
-        "the opt-in row itself (Settings → Engine): shown in v1 so the user can turn own keys on; off by default",
     ("backend/companion/engine/disclosure.py", 'OWN_KEYS_ITEM = ("Where it goes, with your own keys",'):
         "disclosure.as_dict lists it only when edition.own_keys()",
     ("backend/companion/engine/disclosure.py", "You turned on your own AI keys"): "the same item",

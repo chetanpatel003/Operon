@@ -179,13 +179,14 @@ class Engine:
                  quick: Optional[quick_mod.QuickDecider] = None, limits: EngineLimits = EngineLimits(),
                  task_id: str = "", trace: Optional[EngineTrace] = None, frames: Optional[FrameGate] = None,
                  kill: Optional[KillSwitch] = None, last_task: Optional[dict] = None, live: bool = False,
-                 instant=None, pointer=None, player=None, opener=None, rebind=None, files=None,
+                 instant=None, pointer=None, player=None, opener=None, rebind=None, files=None, jobs=None,
                  clock=time.monotonic) -> None:
         self.goal = goal
         self.driver, self.planner, self.host = driver, planner, host
         self.mode = modes.effective(mode)  # a fresh profile, or an acting mode without its Settings row: dry-run
         if modes.acts(self.mode) and actor is None:
             self.mode = Mode.DRY_RUN  # no way to act was given: never act some other way
+        self.jobs = jobs  # Jarvis: longer work goes to a background job (agents/jobs) and runs on its own
         self.actor = actor
         self.safety = safety or Safety(quick)
         self.kill = kill or KillSwitch(release=getattr(driver, "release_all", None))
@@ -637,6 +638,9 @@ class Engine:
         if line.lower().startswith("files "):
             await self._files(line)
             return
+        if line.lower().startswith("job "):
+            await self._job(line)
+            return
         if line.lower().startswith("play "):
             import re as _re
 
@@ -781,6 +785,37 @@ class Engine:
         if ok:
             raise _Finish(self._result(DONE, ""))  # Files said its own lines and showed its own cards
         raise _Finish(self._result(FAILED, "Files couldn't do that."))
+
+    async def _job(self, line: str) -> None:
+        """Jarvis: `job "<task>"`: work that takes many steps off the screen (research on the web, writing and
+        building finished files, data, many files, the user's connected apps) goes to a background job, which plans,
+        works, asks through its own cards and gate, and says when it's done. It never touches the screen, so it
+        starts in every mode, as Files does. The task the planner writes carries the user's own words."""
+        import re as _re
+
+        m = _re.match(r'job\s+"(.{4,1500})"\s*$', line.strip(), _re.IGNORECASE | _re.DOTALL)
+        if not m or self.jobs is None:
+            self._bad += 1
+            self.trace.event("line", ok=False, reason="bad_job" if m is None else "no_jobs")
+            return
+        what = m.group(1).strip()
+        if self.goal and self.goal.lower() not in what.lower():
+            what = f"{what}\n\nThe user's own words: {self.goal}"
+        self.trace.event("job", phase="start", mode=self.mode.value)
+        try:
+            out = await self.jobs.start(what)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # no way to run jobs right now (signed out, the AI unavailable)
+            out = {"error": str(e)[:200]}
+        self.trace.event("job", phase="end", ok=not out.get("error"))
+        if out.get("error"):
+            self.tasks.add_command("Start a background job", "job", tasks_mod.FAILED)
+            raise _Finish(self._result(FAILED, f"I couldn't start that: {out['error']}"))
+        self.tasks.add_command("Start a background job", "job", tasks_mod.DONE)
+        title = str(out.get("title") or "it")
+        raise _Finish(self._result(DONE, f"On it. I'm working on {title} in the background; "
+                                         "I'll tell you when it's done."))
 
     def named(self, cmd: Command) -> bool:
         """G2: the user's own words name this site or app (so opening it runs in every mode, dry run included)."""
@@ -1001,4 +1036,5 @@ class Engine:
             preview(self.tasks.targets())  # E2: the plan card rings each target in turn while it's up
         await self.host.plan_card(lines)
         self.trace.event("plan_card", lines=len(lines))
-        return self._result(PLANNED, "Here's what I would do. Nothing was clicked (dry run).")
+        return self._result(PLANNED, "Here's what I would do. I haven't touched anything: to let me do it for you, "
+                                     "turn on 'Let Oculiz use my mouse and keyboard' in Settings, under Engine.")

@@ -199,6 +199,8 @@ async def models(mode: str = "companion") -> dict:
 async def set_model(body: ModelBody) -> dict:
     mode = "present" if body.mode == "present" else "companion"
     session.STATE.choice[mode] = body.choice or "auto"
+    if mode == "companion":
+        brain.set_choice(body.choice or "auto")  # saved: the engine, Settings and the orb share it
     return await models(mode)
 
 
@@ -348,6 +350,7 @@ def debug_trace_settings_set(body: DebugTraceBody) -> dict:
 class EngineSettingBody(BaseModel):
     id: str  # "mode" | "consent_background" | "consent_drive" | "legacy" | "mcp" | "live" | "live_talk"
     #          Freefall parity: "private" | "tolerance" | "own_keys"
+    #          Jarvis, the two switches: "control" (mouse and keyboard: Drive, with its consent) | "teach" (Guide)
     on: bool = False
     value: str = ""  # for "mode": dry_run | background | drive | guide; "private": the app's id ("" = off);
     #                  "tolerance": normal | assistive
@@ -409,6 +412,18 @@ def engine_settings_set(body: EngineSettingBody) -> dict:
     try:
         if body.id == "mode":
             engine_modes.set_mode(body.value)
+        elif body.id == "control":  # Jarvis: one switch. On: the user's yes to Drive and Drive itself; off: plan only
+            if body.on:
+                ok = engine_modes.set_consent(engine_modes.Mode.DRIVE, True)
+                engine_modes.set_mode("drive")
+            else:
+                engine_modes.set_mode("dry_run")
+        elif body.id == "teach":  # Jarvis: show the steps on the screen instead of doing them
+            if body.on:
+                engine_modes.set_mode("guide")
+            else:
+                drive_ok = bool(engine_modes.listing().get("consent", {}).get("drive"))
+                engine_modes.set_mode("drive" if drive_ok else "dry_run")
         elif body.id == "consent_background":
             ok = engine_modes.set_consent(engine_modes.Mode.BACKGROUND, body.on)
         elif body.id == "consent_drive":

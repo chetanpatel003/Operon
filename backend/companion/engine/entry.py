@@ -44,6 +44,7 @@ PREVIEW_EACH_S = 1.4  # E2: each planned target's turn on the dry-run plan card
 PREVIEW_MAX = 8
 
 FILES_FACTORY = None  # G4, tests: (turn, host) -> a files hand-off (None: FilesHost)
+JOBS_FACTORY = None  # Jarvis, tests: (turn, host) -> a background-job hand-off (None: JobsHost)
 OPENER_FACTORY = None  # G1, tests: (turn, host) -> an opener (None: OpenHost)
 PLAYER_FACTORY = None  # E9, tests: (turn, host) -> a player (None: PlayHost)
 POINTER = None  # E7, tests: a stand-in for the platform's pointer read (None: platform.get().cursor())
@@ -297,6 +298,26 @@ class FilesHost:
         return {"outcome": str(t.tinfo.get("outcome") or ""), "said": said, "ended": str(term.get("ended") or "")}
 
 
+class JobsHost:
+    """Jarvis: the engine hands longer work to a background job (agents/jobs.start, source "companion"). The orb
+    shows that a job started (the handoff event, as the old companion's handoff shows it) and its toast says when
+    it's done; the Jobs page has its plan, its questions and its files."""
+
+    def __init__(self, turn, host) -> None:
+        self.turn, self.host = turn, host
+
+    async def start(self, task: str) -> dict:
+        from ...agents import jobs
+
+        title = " ".join(task.split("\n")[0].split())[:60]
+        job = await jobs.start(task, title, source="companion")
+        try:
+            self.turn.emit({"type": "handoff", "job": job["id"], "title": job["title"]})
+        except Exception:
+            pass
+        return job
+
+
 class OpenHost:
     """G1/G2: the engine opens a site or an app without a window to drive: act() and the gate (profile autopilot).
     A page goes through act()'s open_url (F2's tab reuse); an app through the terminal's own app launch
@@ -367,6 +388,17 @@ async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[Eng
     started = time.monotonic()
     ui = EngineHost(turn, host)
     ui.live_task = live_task
+    try:  # "use Claude", "switch to Gemini", "go back to auto": the AI that answers changes; nothing else runs
+        from . import model_switch
+
+        switched = await model_switch.handle(words)
+    except Exception:
+        switched = None
+    if switched:
+        await ui.say(switched)
+        turn.tinfo["outcome"] = "answered"
+        live.report(live_task, "done", switched)
+        return None
     if not config.disclosure_seen():
         await ui.say(DISCLOSURE_LINE)
         turn.tinfo["outcome"] = "answered"
@@ -413,7 +445,8 @@ async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[Eng
                  player=PLAYER_FACTORY(turn, host) if PLAYER_FACTORY is not None else PlayHost(turn, host),
                  opener=OPENER_FACTORY(turn, host) if OPENER_FACTORY is not None else OpenHost(turn, host),
                  rebind=lambda: _rebind(turn, host, mode),
-                 files=FILES_FACTORY(turn, host) if FILES_FACTORY is not None else FilesHost(turn, host))
+                 files=FILES_FACTORY(turn, host) if FILES_FACTORY is not None else FilesHost(turn, host),
+                 jobs=JOBS_FACTORY(turn, host) if JOBS_FACTORY is not None else JobsHost(turn, host))
     RUNNING = eng
     try:
         res = await eng.run()

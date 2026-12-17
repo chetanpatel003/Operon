@@ -146,6 +146,16 @@ class Prepared:
     at: float = field(default_factory=time.time)
 
 
+def _saved_choice() -> str:
+    """The AI chosen last time (settings "companion_choice"), so a restart keeps it."""
+    try:
+        from .. import settings as _settings
+
+        return str(_settings.load().get("companion_choice") or "auto")
+    except Exception:
+        return "auto"
+
+
 class CompanionState:
     def __init__(self) -> None:
         self.history: list[dict] = []
@@ -171,7 +181,7 @@ class CompanionState:
         # Which AI answers, chosen in the model picker or by voice ("switch to
         # Claude", "route to the best model"): "auto" (Oculiz AI first), "best",
         # or a tool id. Kept per mode, so Present and the companion each remember theirs.
-        self.choice: dict[str, str] = {"companion": "auto", "present": "auto"}
+        self.choice: dict[str, str] = {"companion": _saved_choice(), "present": "auto"}
         # Present mode: the last screenshot kept in the Library, and a tiny
         # fingerprint of it, so an unchanged screen isn't saved twice.
         self.present_last: tuple[bytes, str] | None = None
@@ -1916,6 +1926,8 @@ async def _switch_model(turn: "agent_loop.Turn", mode: str, choice: str, rest: s
         # They asked for a specific AI that isn't connected: say so, keep the current one.
         return f"{brain.label(choice)} isn't connected. You can add it in Oculiz, under Settings, Connect AI.", ""
     STATE.choice[mode] = choice
+    if mode == "companion":
+        brain.set_choice(choice)  # saved: the engine and the orb's menu use it too
     try:
         stool, smodel = await brain.resolve(choice)
     except brain.NoModel:
