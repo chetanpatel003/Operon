@@ -322,6 +322,17 @@ def same_folder(named, target) -> bool:
     return str(a.parent).lower() in roots and str(b.parent).lower() in roots
 
 
+def twins(folder) -> list[str]:
+    """The folder and, for a known folder (Documents, Desktop ...) in the home folder or OneDrive, the same one in
+    the others: one folder to the user (same_folder). Any other folder: itself only."""
+    f = Path(os.path.abspath(os.path.expanduser(os.fspath(folder))))
+    home = Path(os.path.expanduser("~"))
+    roots = [home, *sorted(home.glob("OneDrive*"))]
+    if f.name.lower() not in _KNOWN or str(f.parent).lower() not in {str(r).lower() for r in roots}:
+        return [str(f)]
+    return [str(f)] + [str(r / f.name) for r in roots if str(r / f.name).lower() != str(f).lower()]
+
+
 async def ensure(turn, folder: str | os.PathLike) -> Verdict:
     """The task's folder: approved already, or the card asks. Returns the
     verdict after the answer (ok, or not with its reason: deny, timeout,

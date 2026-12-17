@@ -121,7 +121,9 @@ _KINDS = (
     (r"music|songs?|playlist|album|podcast|gaana|gaane", ("spotify", "apple music", "media player", "music"),
      ("open.spotify.com", "music.youtube.com", "youtube.com", "spotify.com")),
     (r"videos?|youtube", ("youtube",), ("youtube.com",)),
-    (r"browser|web|internet|online|google|search", ("microsoft edge", "edge", "google chrome", "chrome", "firefox",
+    # a site named in the words ("open httpbin.org/forms/post"): the browser is how it opens (live, 18 Dec: a card)
+    (r"browser|web|website|site|page|url|link|internet|online|google|search|https?|www|"
+     r"[a-z0-9-]+\.(?:com|org|net|io|in|co|gov|edu|dev|app|ai|info|me|us|uk)", ("microsoft edge", "edge", "google chrome", "chrome", "firefox",
                                                     "brave", "opera"), ("google.com", "bing.com")),
     (r"spreadsheets?|sheets?|excel|workbook|pivot|chart", ("excel",), ()),
     (r"documents?|docs?|word|letter|essay|report|resume|cv", ("word",), ()),
@@ -395,6 +397,40 @@ POINT_HALF = 14  # Guide ink: a point's ring (logical points)
 
 _PIXEL_KINDS = frozenset({CommandKind.CLICK_AT, CommandKind.DRAG, CommandKind.HOVER, CommandKind.SCROLL,
                           CommandKind.POINT, CommandKind.CIRCLE, CommandKind.ARROW, CommandKind.HIGHLIGHT})
+
+
+_ASKS_TO_SEND = (r"\b(?:message|messages|text|dm|reply|respond|post|tweet|comment|send|tell|ask|chat|write\s+to|"
+                 r"whatsapp|slack|teams|telegram|prompt)\b")
+
+
+_CHANGES = (r"\b(?:today|tomorrow|tonight|yesterday|now|right now|currently|current|latest|recent|recently|live|"
+            r"this (?:week|weekend|month|year)|next (?:week|month)|upcoming|price|prices|cost|costs|fare|fares|rates?|"
+            r"cheapest|weather|forecast|temperature|rain|news|headlines?|scores?|match|results?|status|delayed|"
+            r"schedules?|timings?|timetable|flights?|trains?|buses|pnr|stocks?|shares?|sensex|nifty|bitcoin|crypto|"
+            r"exchange|traffic|open now|available|availability|tickets?|elections?|20[2-3][0-9])\b")
+
+
+def changes(question: str) -> bool:
+    """The question is about something that changes (today's flights, prices, weather, news, a status): the web
+    knows it, the model may not. Anything else (who someone is, history, a meaning, how to) the model answers."""
+    import re as _re
+
+    return bool(_re.search(_CHANGES, (question or "").lower()))
+
+
+def hands_the_request_on(goal: str, value: str, field: str) -> bool:
+    """Typing the user's own request into a box that sends it (another assistant's prompt, a chat), when their words
+    don't ask to message, post or ask anyone. Live, 18 Dec, twice: "When was the Eiffel Tower built? ..." and "Make a
+    6 slide PowerPoint ..." were typed into the Claude app's Prompt box (Enter, then Send, followed; both now ask)."""
+    import re as _re
+
+    from ..autopilot import keys as keys_mod
+
+    if not keys_mod.sends(field) or _re.search(_ASKS_TO_SEND, (goal or "").lower()):
+        return False
+    words = lambda t: {w for w in _re.findall(r"[a-z0-9]+", (t or "").lower()) if len(w) > 2}  # noqa: E731
+    have, asked = words(value), words(goal)
+    return len(have) >= 4 and len(have & asked) >= 0.6 * len(have)
 
 
 def on_screen(cmd: Command, obs: Optional[Observation]) -> Command:
@@ -1114,6 +1150,15 @@ class Engine:
             return
         cmd = on_screen(parsed.command, self._obs)
         k = cmd.kind
+        if k == CommandKind.TYPE and cmd.ref is not None and self._obs is not None:
+            ctl = self._obs.control(cmd.ref)
+            if ctl is not None and hands_the_request_on(self.goal, cmd.text, ctl.name or ""):
+                self.trace.event("line", ok=False, reason="request_into_chat")
+                self._bad += 1
+                self._answers.append(f'NEVER TYPE THE USER\'S REQUEST INTO "{(ctl.name or "")[:40]}": that box sends it '
+                                     "to another app or assistant. Do the task yourself: open the app it needs (open "
+                                     "app), hand a file to make to files, or answer with done.")
+                raise _Replan()
         if k == CommandKind.DONE:
             await self._done(cmd)
         if k == CommandKind.SAY:
@@ -1276,6 +1321,14 @@ class Engine:
             self._answers.append("NO MORE WEB SEARCHES: write done with the answer from what was found.")
             raise _Replan()
         q = " ".join(m.group(1).split())
+        if not changes(q) and not changes(self.goal):
+            # Live, 18 Dec: "Who is Ratan Tata?" went to a web search (and "search unavailable" in the answer). What
+            # doesn't change is answered from what the model knows, at once.
+            self.trace.event("web", phase="skipped", reason="not_live")
+            self._again = True  # a dry run plans once more, as after a search
+            self._answers.append("NOT A LIVE QUESTION: answer it from what you know now, with done \"<the answer>\". "
+                                 "Never mention a web search.")
+            raise _Replan()
         self.trace.event("web", phase="start")
         await self.host.say("Searching the web…")
         t1 = time.monotonic()
@@ -1383,10 +1436,11 @@ class Engine:
         if self.stopped():
             raise _Finish(self._result(STOPPED, "Stopped."))
         t1 = time.monotonic()
+        # live, 18 Dec: past the engine's own card, the opener's gate asked again ("out of scope") for "open my email"
         if cmd.kind == CommandKind.OPEN_URL:
-            status = await self.opener.open_url(cmd.url, named=named)
+            status = await self.opener.open_url(cmd.url, named=asked)
         else:
-            status = await self.opener.open_app(cmd.app, named=named)
+            status = await self.opener.open_app(cmd.app, named=asked)
         self.acted += 1
         ok = status == "ok"
         self.trace.event("open", kind=cmd.kind.value, named=named, mode=self.mode.value, ok=ok, reason="" if ok else
@@ -1425,7 +1479,9 @@ class Engine:
             self.actor.driver = new  # GateActor: act() and the gate, then THIS window
         self.no_window = bool(getattr(new, "no_window", False))
         self.no_window_line = str(getattr(new, "line", "") or "")
-        self.trace.event("rebind", no_window=self.no_window)
+        win = getattr(getattr(new, "scope", None), "window", None) or {}
+        self.trace.event("rebind", no_window=self.no_window, app=str(win.get("process") or win.get("app") or "")[:40],
+                         hwnd=int(win.get("hwnd") or 0))  # which window, never its title (private)
         try:
             await old.close()
         except Exception:

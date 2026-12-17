@@ -403,6 +403,10 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
         if named:
             note = f"This came from the file {quoted(named, 60)}, not from you."
     if tier == IRREVERSIBLE:
+        if not src and kind in APPROVABLE and scope_mod.approved(scope, kind, label):
+            # The user's yes on Check's card for exactly this click ("Click "Book now"? This may send, buy, change or
+            # delete something.") is the irreversible question already answered: one card, not two.
+            return Decision(PASS, "in_scope", line)
         return Decision(ASK, "irreversible", line, src, note)
     if kind == "open_url" and scope_mod.carries_data(str(args.get("url") or "")):
         return Decision(ASK, "carries_data", line, src, note)
@@ -452,6 +456,24 @@ _NOT_BUTTONS = frozenset({"radio", "radiobutton", "checkbox", "option", "listite
                           "image", "statictext", "document"})
 
 
+# Words that are as often a noun as a verb: a control is named like a commit by them only when its name starts with
+# one ("Post", "Order now", "Book now", "Share", "Sign in"), as buttons are worded. Live, 18 Dec: the Canva result
+# "Instagram Post (Square)" asked "This may send, buy, change or delete something".
+_NOUN_VERBS = re.compile(r"^\W*(?:post|order|share|book|sign|reserve|transfer|attach|upload|place order|"
+                         r"check out|proceed to pay)\b", re.I)
+_EITHER = {"post", "order", "share", "book", "sign", "reserve", "transfer", "attach", "upload"}
+
+
+def commit_label(name: str) -> bool:
+    """A control's name reads as a commit: a commit verb anywhere, or a noun-verb at its start."""
+    n = " ".join(str(name or "").split())
+    if not n:
+        return False
+    if _NOUN_VERBS.match(n):
+        return True
+    return any(m.group(1).lower() not in _EITHER for m in LABEL_SIGNAL.finditer(n))
+
+
 def _kind_of_role(role: str) -> str:
     return "control" if (role or "").lower().replace(" ", "") in _NOT_BUTTONS else "button"
 
@@ -474,7 +496,7 @@ def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
         if scope is not None and c and str(c.get("kind") or _kind_of_role(role)) == "button" \
                 and any(r.action in COMMITS for r in scope.rules):
             return IRREVERSIBLE
-    if LABEL_SIGNAL.search(label or "") or LABEL_SIGNAL.search(str(c.get("name") or "")):
+    if commit_label(label or "") or commit_label(str(c.get("name") or "")):
         return IRREVERSIBLE
     return REVERSIBLE
 

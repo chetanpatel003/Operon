@@ -226,7 +226,7 @@ def _is_commit_control(c: Control) -> bool:
     if role in CONTENT_ROLES:
         return False
     names = f"{c.name or ''}"
-    return bool(gate.LABEL_SIGNAL.search(names) or _COMMIT_NAME_EXTRA.search(names))
+    return bool(gate.commit_label(names) or _COMMIT_NAME_EXTRA.search(names))
 
 
 def _typing_findings(cmd: Command, c: Control, obs: Observation, scope: TaskScope) -> list[_F]:

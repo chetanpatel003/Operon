@@ -480,13 +480,25 @@ def normalise_path(p: str) -> str:
 
 
 def within(path: str, folder: str) -> bool:
+    r"""The path is in the folder. Live, 18 Dec: "save it in my Documents" allowed OneDrive\Documents and Files
+    wrote to ~\Documents: a known folder in the home folder and in OneDrive is one folder (folders.twins)."""
     if not path or not folder:
         return False
-    p, f = normalise_path(path), normalise_path(folder)
+    p = normalise_path(path)
     try:
-        return os.path.commonpath([p, f]) == f
-    except ValueError:
-        return False
+        from .folders import twins
+
+        candidates = twins(folder)
+    except Exception:
+        candidates = [folder]
+    for one in candidates:
+        f = normalise_path(one)
+        try:
+            if os.path.commonpath([p, f]) == f:
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 APPROVED = "approved"  # F236 (UIX-Z): one action on one control or app, from the user's yes on the executor's card

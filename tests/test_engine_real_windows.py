@@ -671,6 +671,31 @@ async def test_a_live_question_is_searched_in_the_background_and_answered_in_the
     assert any("IndiGo 6E 201" in a for a in e._answers)
 
 
+async def test_a_question_that_doesnt_change_is_answered_without_a_search(monkeypatch):
+    from backend.companion.engine import loop
+    from backend.companion.engine.loop import DONE, Engine
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost, mail_driver
+
+    asked = []
+
+    async def search(q):
+        asked.append(q)
+        return "x"
+
+    monkeypatch.setattr(loop, "WEB_SEARCH", search)
+    d = mail_driver()
+    host = RecHost()
+    e = Engine(goal="Who is Ratan Tata?", driver=d, host=host,
+               planner=ScriptedPlanner(['web "Who is Ratan Tata"\n',
+                                        'done "Ratan Tata was an Indian industrialist, chairman of Tata Sons."\n']),
+               actor=DirectActor(d))
+    res = await e.run()
+    assert res.outcome == DONE and "industrialist" in res.line
+    assert asked == [] and e.actor.calls == []
+    assert not any("Searching the web" in str(x) for x in getattr(host, "said", []))
+
+
 def test_the_planner_answers_questions_in_the_card():
     from backend.companion.engine.planner import SYSTEM
 
@@ -822,3 +847,58 @@ def test_the_pictures_pixels_become_screen_points_before_anything_uses_them():
     ref = Command(CommandKind.CLICK, ref=7)
     assert on_screen(ref, obs) is ref  # a control by @N is the driver's own box: untouched
     assert on_screen(Command(CommandKind.CLICK_AT, x=5, y=5, text="x"), N(image=None)).x == 5
+
+
+def test_the_users_request_is_never_typed_into_another_apps_prompt():
+    from backend.companion.engine.loop import hands_the_request_on
+
+    g = "Make a 6 slide PowerPoint presentation on electric vehicles in India, save it in my Downloads"
+    assert hands_the_request_on(g, g, "Prompt")
+    assert hands_the_request_on("When was the Eiffel Tower built? Look it up", "When was the Eiffel Tower built?",
+                                "Prompt")
+    assert not hands_the_request_on(g, "electric vehicles India", "Search")  # a search box: fine
+    assert not hands_the_request_on("reply to Sam saying I will be late", "I will be late, sorry Sam", "Reply")
+    assert not hands_the_request_on("ask chatgpt when the eiffel tower was built", "when was the eiffel tower built",
+                                    "Ask anything")
+
+
+def test_a_file_in_documents_is_inside_my_documents_wherever_onedrive_keeps_it():
+    import os
+
+    from backend.companion import scope
+
+    home = os.path.expanduser("~")
+    assert scope.within(os.path.join(home, "Documents", "Budget.xlsx"), os.path.join(home, "Documents"))
+    assert not scope.within(os.path.join(home, "Downloads", "Budget.xlsx"), os.path.join(home, "Documents"))
+    if os.path.isdir(os.path.join(home, "OneDrive")):
+        assert scope.within(os.path.join(home, "Documents", "Budget.xlsx"), os.path.join(home, "OneDrive", "Documents"))
+
+
+def test_a_look_follows_the_apps_window_and_asks_a_cold_tree_twice(monkeypatch):
+    from types import SimpleNamespace as N
+
+    from backend.companion import platform
+    from backend.companion.autopilot.desktop import look
+
+    gone, main = {"hwnd": 1, "pid": 9, "process": "Spotify.exe", "rect": [0, 0, 10, 10]}, \
+        {"hwnd": 2, "pid": 9, "process": "Spotify.exe", "rect": [0, 0, 1280, 720]}
+    calls = []
+
+    class P:
+        def windows(self):
+            return N(stack=[main], front=main, popups=[], displays=[N(x=0, y=0, w=1280, h=720)])
+
+        def snapshot(self, w, area, timeout=0.9):
+            calls.append((w["hwnd"], timeout))
+            if len(calls) == 1:
+                return []  # cold: the first ask is empty
+            return [{"kind": "button", "name": "Play", "rect": [10, 10, 40, 40], "enabled": True}]
+
+        def focused(self):
+            return None
+
+    monkeypatch.setattr(platform, "get", lambda: P())
+    scope = look.Scope(window=dict(gone), already_open=set(), app="Spotify")
+    shown, _l, win = look.gather(scope)
+    assert [c["name"] for c in shown] == ["Play"] and win["hwnd"] == 2 and scope.window["hwnd"] == 2
+    assert calls == [(2, 0.9), (2, 2.5)]
