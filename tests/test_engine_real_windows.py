@@ -802,3 +802,23 @@ def test_choosing_a_form_option_in_a_task_that_sends_does_not_ask():
     # a radio named like a commit still asks
     assert gate.control_tier("click", {"app": "x", "name": "Pay now", "role": "radio"}, "Pay now", scope) == \
         "irreversible"
+
+
+def test_the_pictures_pixels_become_screen_points_before_anything_uses_them():
+    from types import SimpleNamespace as N
+
+    from backend.companion.autopilot.types import Command, CommandKind, Screenshot
+    from backend.companion.engine.loop import on_screen
+
+    # live, 18 Dec: Edge on the right-hand monitor (from x=1912), its picture sent at 1.5 pixels a point
+    img = Screenshot(b64="", px=(2904, 1644), origin=(1912.0, -8.0), scale=1.5)
+    obs = N(image=img)
+    c = on_screen(Command(CommandKind.CLICK_AT, x=1500, y=300, text="Close"), obs)
+    assert (c.x, c.y) == (1912 + 1000, -8 + 200) and img.contains(c.x, c.y)
+    d = on_screen(Command(CommandKind.DRAG, x=150, y=150, x2=300, y2=450, text="file"), obs)
+    assert (d.x2, d.y2) == (1912 + 200, -8 + 300)
+    h = on_screen(Command(CommandKind.HIGHLIGHT, x=0, y=0, w=300, h=150), obs)
+    assert (h.w, h.h) == (200, 100)
+    ref = Command(CommandKind.CLICK, ref=7)
+    assert on_screen(ref, obs) is ref  # a control by @N is the driver's own box: untouched
+    assert on_screen(Command(CommandKind.CLICK_AT, x=5, y=5, text="x"), N(image=None)).x == 5

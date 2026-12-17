@@ -393,6 +393,32 @@ def target_of(cmd: Command, ctl: Optional[Control], what: str) -> Optional[dict]
 POINT_HALF = 14  # Guide ink: a point's ring (logical points)
 
 
+_PIXEL_KINDS = frozenset({CommandKind.CLICK_AT, CommandKind.DRAG, CommandKind.HOVER, CommandKind.SCROLL,
+                          CommandKind.POINT, CommandKind.CIRCLE, CommandKind.ARROW, CommandKind.HIGHLIGHT})
+
+
+def on_screen(cmd: Command, obs: Optional[Observation]) -> Command:
+    """The planner answers in the PICTURE's pixels; the drivers, the gate and the overlay work in logical screen
+    points. Live, 18 Dec: the engine passed pixels on as points, so on the right-hand monitor (its windows start at
+    x=1912) every click_at was refused as off the window (Canva), and on the 150% monitor clicks and ink landed in the
+    wrong place. The autopilot loop has always converted (H2); now the engine does too, once, as the line is read."""
+    import dataclasses
+
+    img = getattr(obs, "image", None) if obs is not None else None
+    if img is None or cmd.kind not in _PIXEL_KINDS or cmd.ref is not None or cmd.x is None or cmd.y is None:
+        return cmd
+    x, y = img.to_logical(cmd.x, cmd.y)
+    change = {"x": x, "y": y}
+    if getattr(cmd, "x2", None) is not None and getattr(cmd, "y2", None) is not None:
+        change["x2"], change["y2"] = img.to_logical(cmd.x2, cmd.y2)
+    scale = img.scale or 1.0
+    for f in ("w", "h", "r"):
+        v = getattr(cmd, f, None)
+        if v:
+            change[f] = v / scale
+    return dataclasses.replace(cmd, **change)
+
+
 def ink_shape(cmd: Command, obs: Optional[Observation]) -> Optional[dict]:
     """Freefall parity, Guide ink: the shape a point, circle, arrow or highlight line draws, in logical screen points.
     A point or highlight by @N uses this look's box for that control (never a secure field). None: nothing to draw (a
@@ -1086,7 +1112,7 @@ class Engine:
             if self._bad >= self.limits.max_bad_lines:
                 raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
             return
-        cmd = parsed.command
+        cmd = on_screen(parsed.command, self._obs)
         k = cmd.kind
         if k == CommandKind.DONE:
             await self._done(cmd)
