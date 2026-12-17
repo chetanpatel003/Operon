@@ -75,12 +75,21 @@ class _Conn:
 
     def __init__(self, address: str, timeout: float) -> None:
         self._buf = b""
+        self._timeout: float | None = timeout
+        self._closed = threading.Event()
+        self._handle = None
         if address.startswith("\\\\.\\pipe\\"):
             try:
                 self._f = open(address, "r+b", buffering=0)
             except OSError as e:
                 raise NoShell(str(e)) from e
             self._sock = None
+            try:
+                import msvcrt
+
+                self._handle = msvcrt.get_osfhandle(self._f.fileno())
+            except Exception:
+                self._handle = None
         else:
             if not hasattr(socket, "AF_UNIX") or not Path(address).exists():
                 raise NoShell("no shell socket")
@@ -94,6 +103,7 @@ class _Conn:
             self._sock, self._f = s, None
 
     def settimeout(self, t: float | None) -> None:
+        self._timeout = t
         if self._sock is not None:
             self._sock.settimeout(t)
 
@@ -104,9 +114,33 @@ class _Conn:
         else:
             self._f.write(data)
 
+    def _pipe_chunk(self) -> bytes:
+        """Windows: the bytes waiting in the pipe, without ever blocking. A plain read() on a synchronous pipe
+        handle blocks until data comes and ignores any timeout, and closing the handle from another thread then
+        waits for that read: the watch's close() froze the backend's event loop until the next input event.
+        Polled instead: b"" when closed or broken, TimeoutError past the timeout."""
+        import ctypes
+        import time
+
+        if self._handle is None:
+            return self._f.read(4096)
+        avail = ctypes.c_ulong(0)
+        peek = ctypes.windll.kernel32.PeekNamedPipe
+        end = None if self._timeout is None else time.monotonic() + self._timeout
+        while True:
+            if self._closed.is_set():
+                return b""
+            if not peek(ctypes.c_void_p(self._handle), None, 0, None, ctypes.byref(avail), None):
+                return b""  # the shell closed its end (or this handle was closed)
+            if avail.value:
+                return self._f.read(min(int(avail.value), 65536))
+            if end is not None and time.monotonic() >= end:
+                raise TimeoutError("no reply from the shell in time")
+            time.sleep(0.01)
+
     def recv(self) -> dict | None:
         while b"\n" not in self._buf:
-            chunk = self._sock.recv(4096) if self._sock is not None else self._f.read(4096)
+            chunk = self._sock.recv(4096) if self._sock is not None else self._pipe_chunk()
             if not chunk:
                 return None
             self._buf += chunk
@@ -117,6 +151,7 @@ class _Conn:
             return {}
 
     def close(self) -> None:
+        self._closed.set()
         try:
             (self._sock or self._f).close()
         except Exception:
@@ -153,6 +188,8 @@ class ShellClient:
         with self._lock:
             self._ids += 1
             rid = self._ids
+        if op == "type":  # the shell types it out key by key: a long text takes a while to finish
+            c.settimeout(REPLY_TIMEOUT_S + 0.05 * len(str(args.get("text") or "")))
         try:
             try:
                 c.send({"id": rid, "op": op, **args})

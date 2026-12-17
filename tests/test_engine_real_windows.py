@@ -363,3 +363,67 @@ async def test_a_second_play_line_after_the_results_opened_never_searches_again(
                        actor=DirectActor(NoWindow()), player=p, rebind=rebind).run()
     assert p.results == [("spotify", "fairytale")] and res.outcome == DONE
     assert "ALREADY OPEN" in plan.requests[-1].history
+
+
+# -- live run 3 (21:02): the backend froze after the engine moved to the window it opened ---------------------------
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows named pipes")
+def test_a_shell_pipe_read_times_out_and_close_never_waits_for_it():
+    """The old driver's watch was closed while its thread sat in a blocking read on the shell's pipe: close() waited
+    for that read (no input event came), on the event loop, so the whole backend froze after every rebind."""
+    import ctypes
+    import threading
+    import time
+    from ctypes import wintypes
+
+    from backend.companion.platform import shell
+
+    k = ctypes.windll.kernel32
+    k.CreateNamedPipeW.restype = wintypes.HANDLE
+    name = r"\\.\pipe\oculiz-test-%d" % time.time_ns()
+    h = k.CreateNamedPipeW(name, 3, 0, 1, 65536, 65536, 0, None)
+    threading.Thread(target=lambda: k.ConnectNamedPipe(h, None), daemon=True).start()
+    c = shell._Conn(name, 1.0)
+    c.settimeout(0.3)
+    with pytest.raises(TimeoutError):
+        c.recv()
+    c.settimeout(None)
+    got = []
+    reader = threading.Thread(target=lambda: got.append(c.recv()), daemon=True)
+    reader.start()
+    time.sleep(0.2)
+    t = time.monotonic()
+    c.close()
+    reader.join(2)
+    assert time.monotonic() - t < 1 and not reader.is_alive() and got == [None]
+    k.CloseHandle(h)
+
+
+async def test_a_page_opened_behind_or_on_another_monitor_is_brought_forward(monkeypatch):
+    """Live run 3: Wikipedia opened as a new tab in Edge on the second monitor; Spotify stayed in front. The window
+    whose title changed since the look before the open is the one to work in."""
+    from backend.companion import platform
+
+    spotify = {"title": "Spotify Premium", "process": "Spotify.exe", "app": "Spotify", "rect": [0, 0, 1280, 720],
+               "hwnd": 66, "pid": 34380}
+    edge = {"title": "New tab and 3 more pages - Microsoft Edge", "process": "msedge.exe", "app": "msedge",
+            "rect": [1920, 0, 1920, 1080], "hwnd": 77, "pid": 2944}
+    shown = []
+
+    class P(Plat):
+        def windows(self, area=None, point=None):
+            return Windows(front=dict(spotify), stack=[dict(spotify), dict(edge)], popups=[], displays=[])
+
+        def show_window(self, w):
+            shown.append(w["hwnd"])
+            return True
+
+    monkeypatch.setattr(platform, "get", lambda: P(spotify))
+    t = SimpleNamespace()
+    await entry._front_driver(t)
+    assert t.engine_titles == {66: "Spotify Premium", 77: "New tab and 3 more pages - Microsoft Edge"}
+    edge["title"] = "Wikipedia and 3 more pages - Microsoft Edge"
+    monkeypatch.setattr(entry.asyncio, "sleep", _no_sleep)
+    assert await entry._wait_for_new_front(66, limit_s=0.01) is False
+    entry._bring_forward_what_opened(t)
+    assert shown == [77]

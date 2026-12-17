@@ -130,6 +130,9 @@ async def _front_driver(turn):
         turn.screen_line = private.line()  # Freefall parity, Private mode: another app is in front: no look at it
         return None
     turn.engine_front_hwnd = int(front.get("hwnd") or 0)  # the window worked in (a rebind waits for a new one)
+    # each window's title now: after an open, the window whose title changed is the one that opened it
+    turn.engine_titles = {int(w.get("hwnd") or 0): str(w.get("title") or "")
+                          for w in (getattr(wins, "stack", None) or []) if isinstance(w, dict) and w.get("hwnd")}
     bundle = str(front.get("bundle_id") or front.get("process") or "")
     if bdriver.supported(bundle):
         from ..autopilot.turn import page_readable
@@ -175,7 +178,8 @@ async def _driver(turn, host, mode: Mode):
 FRONT_WAIT_S = 4.0
 
 
-async def _wait_for_new_front(before: int, limit_s: float = FRONT_WAIT_S) -> None:
+async def _wait_for_new_front(before: int, limit_s: float = FRONT_WAIT_S) -> bool:
+    """True once a new usable window is in front; False if none came in time."""
     from .. import platform
 
     t_end = time.monotonic() + limit_s
@@ -183,11 +187,33 @@ async def _wait_for_new_front(before: int, limit_s: float = FRONT_WAIT_S) -> Non
         try:
             front = platform.get().windows().front or {}
         except Exception:
-            return
+            return True
         hwnd = int(front.get("hwnd") or 0)
         if hwnd and hwnd != before and front.get("pid") and not not_a_target(front):
-            return
+            return True
         await asyncio.sleep(0.25)
+    return False
+
+
+def _bring_forward_what_opened(turn) -> None:
+    """Nothing new came to the front after an open: the page opened in a browser window behind (or on another
+    monitor), whose title changed to the new tab's. Bring that window forward, so the task works there."""
+    from .. import platform
+
+    titles = getattr(turn, "engine_titles", None) or {}
+    try:
+        P = platform.get()
+        stack = P.windows().stack or []
+    except Exception:
+        return
+    for w in stack:
+        h = int(w.get("hwnd") or 0)
+        if h and h in titles and str(w.get("title") or "") != titles[h] and w.get("pid") and not not_a_target(w):
+            try:
+                P.show_window(w)
+            except Exception:
+                pass
+            return
 
 
 async def _rebind(turn, host, mode: Mode):
@@ -195,8 +221,8 @@ async def _rebind(turn, host, mode: Mode):
     Jarvis: an app takes a moment to come up (Spotify, Word); until a new usable window is in front (not the one
     worked in before, not Oculiz's, not another app's overlay), look again, for up to FRONT_WAIT_S."""
     before = int(getattr(turn, "engine_front_hwnd", 0) or 0)
-    if DRIVER_FACTORY is None and before:
-        await _wait_for_new_front(before)
+    if DRIVER_FACTORY is None and before and not await _wait_for_new_front(before):
+        _bring_forward_what_opened(turn)
     d = await _driver(turn, host, mode)
     if d is not None:
         from ..autopilot.turn import attach_gate
