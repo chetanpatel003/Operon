@@ -221,9 +221,25 @@ def _fact(s: str) -> Optional[list[Call]]:
     return None
 
 
+def _folder(s: str) -> Optional[list[Call]]:
+    """One of the user's own folders by name: opened at once (live, 18 Dec: 16 s through the AI)."""
+    m = re.match(r"^(?:open|show|go\s+to|launch)\s+(?:up\s+)?(?:(?:my|the)\s+)?(?P<f>downloads?|documents|desktop|pictures|music|videos)"
+                 r"(?P<w>\s+folder)?$", s)
+    if not m or (m.group("f") in ("music", "desktop") and not m.group("w")):
+        return None
+    return [Call("folder", {"download": "Downloads", "videos": "Movies"}.get(m.group("f"), m.group("f").title()))]
+
+
+_FULL = re.compile(r"^(?:(?:make|put|play|watch|turn)\s+)?(?:(?:it|this|that|the\s+(?:video|movie|film|show|episode))\s+)?(?:go\s+|to\s+|in\s+|on\s+)?"
+                   r"full\s*screen(?:\s+(?:mode|the\s+video|it|please))?$")
+_LEAVE_FULL = re.compile(r"^(?:exit|leave|close|get\s+out\s+of|come\s+out\s+of|turn\s+off|stop)\s+(?:the\s+)?full\s*screen(?:\s+mode)?$")
+
+
 def _place(s: str, verb_given: bool = False) -> Optional[list[Call]]:
     if _ALL.match(s):
         return [Call("window", "minimize", app="*")]
+    if _FULL.match(s) or _LEAVE_FULL.match(s):
+        return [Call("window", "full screen" if _FULL.match(s) else "leave full screen")]
     m = _SIDE.match(s)
     if m:
         return [Call("window", "left", app=m.group("a").strip()), Call("window", "right", app=m.group("b").strip())]
@@ -329,7 +345,7 @@ def _spotify(s: str) -> Optional[list[Call]]:
 
 
 def _one(s: str, after: Optional[Call] = None) -> Optional[list[Call]]:
-    for read in (_spotify, _setting, _display, _page, lambda x: _place(x, after is not None and after.kind == "window"), _media, _fact):
+    for read in (_spotify, _setting, _display, _page, _folder, lambda x: _place(x, after is not None and after.kind == "window"), _media, _fact):
         got = read(s)
         if got:
             return got
@@ -394,7 +410,7 @@ async def run(call: Call, turn=None, host=None, *, named: bool = True) -> Outcom
     if call.kind == "set":
         return await _run_set(call, turn, host, named)
     fn = {"info": _run_info, "media": _run_media, "window": _run_window, "spotify": _run_spotify,
-          "page": _run_page}[call.kind]
+          "page": _run_page, "folder": _run_folder}[call.kind]
     out = await asyncio.to_thread(fn, call)
     if call.kind == "window" and out.missing and (not call.value or not await asyncio.to_thread(_in_a_canvas)) \
             and await _open_first(call, turn, host):
@@ -609,6 +625,42 @@ def _run_page(call: Call) -> Outcome:
     return Outcome(True, f"Opened {call.what}." if whole else f"Opened {call.what} settings.")
 
 
+def _run_folder(call: Call) -> Outcome:
+    from .. import folders
+    from ..platform import opener
+    from ..platform.files import FilesError
+
+    name = {"Movies": "Videos"}.get(call.what, call.what)
+    path = folders.known_folder(call.what)
+    try:
+        if not path:
+            raise FilesError("missing", "")
+        opener.open_path(path)
+    except (FilesError, OSError):
+        return Outcome(False, f"I couldn't open your {name} folder.", unsure=True)
+    return Outcome(True, f"Opened your {name} folder.")
+
+
+def _full_screen(wins: list[dict], leave: bool) -> Optional[Outcome]:
+    """The video's own full screen (F in YouTube, Netflix and the rest), when a browser plays one in the tab that shows;
+    None: it isn't a video that is meant."""
+    from ..platform import get, media
+    from .entry import BROWSER_APPS
+
+    got = media.sessions("", "browser")
+    if not got.get("found"):
+        return None
+    title = " ".join(str(got.get("title") or "").lower().split())[:24]
+    shown = [w for w in wins if str(w.get("app") or "").lower() in BROWSER_APPS and not w.get("minimized")]
+    win = next((w for w in shown if title and title in " ".join(str(w.get("title") or "").lower().split())), None) or next(
+        (w for w in shown if re.search(r"\b(?:netflix|prime video|hotstar|youtube)\b", str(w.get("title") or ""), re.I)), None)
+    if win is None or not get().show_window(win):
+        return None
+    if not get().input("browser", what="key", key="escape" if leave else "f", pid=int(win.get("pid") or 0)):
+        return None
+    return Outcome(True, "Left full screen." if leave else "The video is full screen.")
+
+
 def _run_media(call: Call) -> Outcome:
     from ..platform import media
 
@@ -647,6 +699,13 @@ def _run_window(call: Call) -> Outcome:
     if call.app == "*":
         n = sum(bool(arrange.arrange(w, "minimize")) for w in wins if not w.get("minimized"))
         return Outcome(True, "Everything is minimised." if n else "Nothing was open on the desktop.")
+    if call.what in ("full screen", "leave full screen"):
+        out = _full_screen(wins, call.what.startswith("leave"))
+        if out is not None:
+            return out
+        if call.what.startswith("leave"):
+            return Outcome(False, "I don't see a video in full screen.", unsure=True)
+        call = Call("window", "maximize")
     if not call.app:
         win = next((w for w in wins if not w.get("minimized")), None)
         name = "that window"

@@ -13,6 +13,7 @@ Flash-Lite, a decision 0.2. A dry run is one planner call. A 10-look task with 5
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Optional
@@ -67,6 +68,7 @@ class BrainPlanner:
                     pass
         except brain.ModelClientError as e:
             line = str(getattr(e, "detail", "") or "")[:200] if getattr(e, "is_quota_error", False) else ""
+            line = re.sub(r"^Error code: \d+\s*-\s*", "", line)  # the server's sentence, without the code
             raise PlannerError(str(e), user_line=line) from e  # E4: "today's credits are used" reaches the user
         except brain.ModelTimeout as e:
             raise PlannerError(str(e)) from e

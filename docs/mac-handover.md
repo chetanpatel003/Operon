@@ -46,7 +46,10 @@ QuickTime, VLC, Word, Excel and PowerPoint as each is first used.
    - **Web search is on** (`GLOBAL_DAILY_SEARCH_ASKS`, 300 a day for testing; choose the real cap before release).
    - `wrangler.toml` now has the live values of `OPENROUTER_FOR_USERS` (1) and `GLOBAL_DAILY_PLAY_SEARCH_ASKS` (50).
      `EVAL_DAILY_CAP` is still "" in the file and 1500 live, so pass it with `--var` as above.
-   - Cloudflare's free plan takes 64 variables and secrets together, and we are at 63. Two unused ones were removed.
+   - **The founders' accounts have higher limits** (`TEAM_DAILY_LIMIT` 3,000 a day, `TEAM_ACCOUNT_IDS`); everyone else keeps
+     400 engine calls a day and their plan's credits.
+   - Cloudflare's free plan takes 64 variables and secrets together, and we are at 64. A value that is the code's own
+     default stays a comment in `wrangler.toml`.
    - **OpenRouter has credit since 18 December**, and Haiku and web search were both checked live after that. If searches
      start to say "isn't available" and Gemini answers everything, look at the OpenRouter balance first: an empty account
      answers 402, and the worker logs the reason.

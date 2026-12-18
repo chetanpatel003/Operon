@@ -670,7 +670,10 @@ async function aiChat(request, env) {
     body.messages = [{ role: "system", content: `Today is ${new Date().toISOString().slice(0, 10)} (UTC). Answer with what is true now; an old page is not the current score, price, timetable or forecast.` },
       ...(Array.isArray(body.messages) ? body.messages : [])];
   }
-  if (ENGINE_KINDS.includes(kind) && pre.own("engine") >= num(env.ENGINE_PER_ACCOUNT_PER_DAY, 0)) {
+  // the team (TEAM_EMAILS) tests with more; "0" for everyone still means none for anyone
+  const engineCap = num(env.ENGINE_PER_ACCOUNT_PER_DAY, 0);
+  const mine = engineCap ? Math.max(engineCap, teamLimit(env, acct)) : 0;
+  if (ENGINE_KINDS.includes(kind) && pre.own("engine") >= mine) {
     throw new HttpError(429, ENGINE_LIMIT_MESSAGE, "engine_limit");  // checked before any model is called
   }
   const baseCost = chatCost(kind, body);
@@ -1082,10 +1085,21 @@ function isEvalAccount(env, acct) {
   return allowed.length > 0 && who.some((w) => allowed.includes(w));
 }
 
+/** The Oculiz team's own accounts (TEAM_EMAILS, AI_EVAL_ACCOUNTS, TEAM_ACCOUNT_IDS): TEAM_DAILY_LIMIT, for the engine's calls a day and
+ * the credits a day (a month: 30 times it). 0 for everyone else, whose limits are their plan's. */
+function teamLimit(env, acct) {
+  if (!acct) return 0;
+  const ids = String(env.TEAM_ACCOUNT_IDS || "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (ids.includes(String(acct.id || ""))) return num(env.TEAM_DAILY_LIMIT, 0);
+  const team = String(env.TEAM_EMAILS || "").toLowerCase().split(",").map((e) => e.trim()).filter(Boolean);
+  return team.includes(String(acct.email || "").trim().toLowerCase()) || isEvalAccount(env, acct) ? num(env.TEAM_DAILY_LIMIT, 0) : 0;
+}
+
 /** The credit state from this account's credit counts by period ({ "2026-12-06": n, "2026-12": n }). */
 function creditFrom(env, acct, usedBy) {
   const p = PLAN_CREDITS[planOf(acct)];
-  const limit = num(env[p.key], p.dflt);
+  const team = teamLimit(env, acct);
+  const limit = Math.max(num(env[p.key], p.dflt), p.period === "day" ? team : team * 30);
   const periodKey = p.period === "day" ? day() : month();
   const usedNow = usedBy[periodKey] || 0;
   const out = {
@@ -1097,7 +1111,7 @@ function creditFrom(env, acct, usedBy) {
     // R8.5: EVAL_DAILY_CAP ("" = off: the plan's own cap) for an account in AI_EVAL_ACCOUNTS only; nobody else changes
     const planCap = num(env[p.capKey], p.capDflt);
     const evalCap = String(env.EVAL_DAILY_CAP ?? "").trim();
-    const cap = evalCap && isEvalAccount(env, acct) ? num(evalCap, planCap) : planCap;
+    const cap = evalCap && isEvalAccount(env, acct) ? Math.max(num(evalCap, planCap), team) : Math.max(planCap, team);
     const today = usedBy[day()] || 0;
     out.daily_cap = cap;
     out.daily_left = Math.max(0, Math.round((cap - today) * 10) / 10);

@@ -7,12 +7,37 @@ dropped here; the translator refuses anything else that isn't a command.
 
 from __future__ import annotations
 
+import re
+
 MAX_LINE = 600  # a longer "line" is junk: dropped, never run
+MAX_ANSWER_LINE = 4000  # `done "…"`: the answer, which may hold a list over several lines
 MAX_OFFICE_LINE = 4000  # an `office` line may hold a table's cells or a paragraph
 
 
+_DONE = re.compile(r'\s*done\s+"', re.IGNORECASE)
+
+
 def _too_long(s: str) -> bool:
-    return len(s) > (MAX_OFFICE_LINE if s.lstrip()[:7].lower() == "office " else MAX_LINE)
+    return len(s) > (MAX_OFFICE_LINE if s.lstrip()[:7].lower() == "office " else
+                     MAX_ANSWER_LINE if _DONE.match(s) else MAX_LINE)
+
+
+def _open_answer(s: str) -> bool:
+    """`done "…` whose closing quote hasn't come: the answer goes on over the next lines (live, 18 Dec: a list of
+    trains, one a line, was read as a command a line, and the task failed)."""
+    m = _DONE.match(s)
+    rest = s[m.end():].rstrip() if m else ""
+    return bool(m) and (not rest.endswith('"') or rest.endswith('\\"'))
+
+
+def answer(line: str) -> str:
+    """The words of a `done "…"` or `say "…"` line, whatever quotes or line breaks are in them; "" when there are none."""
+    m = re.match(r'\s*(?:done|say)\s+"(.*)$', line or "", re.IGNORECASE | re.DOTALL)
+    if not m:
+        return ""
+    s = re.sub(r'"[\s.;]*$', "", m.group(1)) if not m.group(1).rstrip().endswith('\\"') else m.group(1)
+    s = s.replace('\\"', '"').replace("\\n", "\n").replace("\\\\", "\\")
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", s).strip()
 
 
 class LineReader:
@@ -25,8 +50,12 @@ class LineReader:
             return []
         self._buf += chunk.replace("\r\n", "\n").replace("\r", "\n")
         out: list[str] = []
-        while "\n" in self._buf:
-            line, self._buf = self._buf.split("\n", 1)
+        at = 0
+        while (end := self._buf.find("\n", at)) >= 0:
+            if _open_answer(self._buf[:end]):
+                at = end + 1
+                continue
+            line, self._buf, at = self._buf[:end], self._buf[end + 1:], 0
             self._take(line, out)
         if _too_long(self._buf):
             self._buf = ""

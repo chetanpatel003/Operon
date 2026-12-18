@@ -39,7 +39,7 @@ REQUESTS = {
     "open spotify": "open_app", "open notes app": "open_app",
     "play lumora dreams on youtube": "play", "play lumora dreams on spotify": "play", "gaana chalao": "play",
     "what is the capital of France": "answer", "how do I make a folder": "answer", "what's on my screen": "answer",
-    "open my downloads": "files", "find the PDF from last week": "files", "turn on dark mode": "pc",
+    "open my downloads": "pc", "find the PDF from last week": "files", "turn on dark mode": "pc",
     "volume to 50": "pc", "write an essay about trees in a Word file": "files", "tidy my desktop": "files",
     "write an email to Sam saying hi": "web", "search for lumora headphones": "web",
     "scroll down": "screen", "next tab": "screen", "go back": "screen", "reply to this": "screen",

@@ -30,7 +30,7 @@ const toml = require("fs").readFileSync(process.argv[3], "utf8");
 const vars = {};
 for (const m of toml.matchAll(/^([A-Z_]+)\s*=\s*"([^"]*)"/gm)) vars[m[1]] = m[2];
 // the routes' own lists, with the users' switch and Haiku first off unless a scenario sets them (wrangler.toml has both on)
-vars.OPENROUTER_FOR_USERS = "0"; vars.AI_MODELS_FIRST = ""; vars.GLOBAL_DAILY_PLAY_SEARCH_ASKS = "0";
+vars.TEAM_DAILY_LIMIT = ""; vars.OPENROUTER_FOR_USERS = "0"; vars.AI_MODELS_FIRST = ""; vars.GLOBAL_DAILY_PLAY_SEARCH_ASKS = "0";
 const scenario = JSON.parse(process.argv[4]);
 // R8.1: these tests check the designed routes, i.e. OPENROUTER_FOR_USERS = "1"; scenario.toml_users keeps
 // wrangler.toml's own value (its default, "0": users never reach OpenRouter), tests/test_worker_openrouter_pins.py
@@ -301,3 +301,26 @@ def test_an_anthropic_model_gets_no_sampling_settings_and_room_to_answer():
 def test_web_search_is_on():
     toml = (ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
     assert 'GLOBAL_DAILY_SEARCH_ASKS = "300"' in toml and 'AI_MODELS_OR_SEARCH = "anthropic/claude-haiku-5.5,' in toml
+
+
+def test_only_the_team_gets_the_team_limit(tmp_path):
+    """Shahbaz, 18 Dec 2026: the founders test with more; everyone else keeps their plan's limits."""
+    import subprocess
+
+    js = (ROOT / "worker" / "src" / "index.js").read_text(encoding="utf-8")
+    cut = lambda a, b: js[js.index(a):js.index(b, js.index(a))]  # noqa: E731
+    code = ("const num = (v, d) => (v === undefined || v === '' || isNaN(Number(v)) ? d : Number(v));\n"
+            "const day = () => 'd', month = () => 'm', nextReset = () => '';\n"
+            + cut("const PLAN_CREDITS", "const CREDIT_COSTS") + cut("function planOf", "\n}\n") + "\n}\n"
+            + cut("function isEvalAccount", "\n}\n") + "\n}\n" + cut("function teamLimit", "\n}\n") + "\n}\n"
+            + cut("function creditFrom", "\n}\n") + "\n}\n" + """
+const env = { TEAM_EMAILS: "Boss@x.test, two@x.test", TEAM_DAILY_LIMIT: "3000", PRO_MONTHLY_CREDITS: "2000", PRO_DAILY_CAP: "300" };
+const of = (email, e = env) => { const c = creditFrom(e, { id: "1", email, plan: "pro" }, {}); return [teamLimit(e, { email }), c.credits_limit, c.daily_cap]; };
+console.log(JSON.stringify([of("boss@x.test"), of("user@x.test"), of(""), of("boss@x.test", { ...env, TEAM_DAILY_LIMIT: "" })]));
+""")
+    f = tmp_path / "t.mjs"
+    f.write_text(code, encoding="utf-8")
+    out = subprocess.run(["node", str(f)], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    plan = [0, 2000, 300]
+    assert json.loads(out.stdout) == [[3000, 90000, 3000], plan, plan, plan]

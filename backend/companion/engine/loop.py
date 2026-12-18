@@ -32,6 +32,7 @@ from . import modes, quick as quick_mod, routines as routines_mod, tasks as task
 from .frames import FrameGate
 from .killswitch import KillSwitch
 from .lines import LineReader
+from .lines import answer as answer_words
 from .modes import Mode
 from .planner import MAX_LINES, PlanRequest, PlannerError
 from .safety import ALLOW, CONFIRM, DENY, Safety, Verdict
@@ -229,7 +230,7 @@ async def _web_search(query: str) -> str:
     """The jobs' web search (Oculiz AI's search route, or OpenRouter's web plugin on the user's own key)."""
     from ...agents import jobs
 
-    return await jobs.search(query)
+    return await jobs.search(query, card=True)
 
 
 WEB_SEARCH = _web_search  # tests swap it
@@ -472,6 +473,25 @@ def changes(question: str) -> bool:
     import re as _re
 
     return bool(_re.search(_CHANGES, (question or "").lower()))
+
+
+_LIVE_TOPIC = (r"\b(?:weather|forecast|temperature|news|headlines?|scores?|match(?:es)?|fixtures?|flights?|trains?|buses|"
+               r"fares?|prices?|rates?|stocks?|shares?|sensex|nifty|bitcoin|crypto|election|traffic|pnr|sunrise|sunset|"
+               r"released?|release date)\b")
+_NOT_JUST_ASKED = (r"\b(?:open|play|show me how|go to|click|type|write|make|create|book|buy|order|send|email|mail|message|"
+                   r"whatsapp|remind|add|save|put|search (?:on|in|for .+ on)|find my|this|that|these|here|my|screen|page|"
+                   r"tab|file|folder|sheet|cell|column|slide|document|spreadsheet|excel|word|powerpoint|app|then|"
+                   r"compare|research|report)\b")
+
+
+def live_question(goal: str) -> bool:
+    """Only a question about live facts (the next match, trains, the weather, news, a price), with nothing to open, make
+    or do and nothing on the screen in it: the web search's own answer is the whole answer. Live, 18 Dec: such a question
+    took 14 to 20 s, most of it looking at the screen and planning before and after a 5 s search."""
+    import re as _re
+
+    g = " ".join((goal or "").lower().split())
+    return 8 <= len(g) <= 160 and bool(_re.search(_LIVE_TOPIC, g)) and not _re.search(_NOT_JUST_ASKED, g)
 
 
 def hands_the_request_on(goal: str, value: str, field: str) -> bool:
@@ -859,6 +879,8 @@ class Engine:
             res = await self._instant()
             if res is not None:
                 return res
+        elif live_question(self.goal) and modes.acts(self.mode):
+            await self._live_answer(self.goal)
         elif modes.acts(self.mode) and self.opener is not None:
             await self._app_first()
             await self._web_lookup()
@@ -1650,7 +1672,9 @@ class Engine:
                 raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
             self._miss("bad_line")
             raise _Replan()
-        parsed = translator.translate(line)
+        said = answer_words(line)  # an answer is text for the user: shown, never run, so nothing in it is refused
+        parsed = translator.Parsed(Command(CommandKind.DONE if line.lstrip()[:4].lower() == "done" else CommandKind.SAY,
+                                           text=said)) if said else translator.translate(line)
         if not parsed.ok:
             self._bad += 1
             self.trace.event("line", ok=False, reason=parsed.reason)
@@ -1860,8 +1884,10 @@ class Engine:
             self._answers.append("NOT A LIVE QUESTION: answer it from what you know now, with done \"<the answer>\". "
                                  "Never mention a web search.")
             raise _Replan()
+        if not self.acted and not self._direct_lines and live_question(self.goal):
+            await self._live_answer(q)  # the whole request: what the search says is the answer
         self.trace.event("web", phase="start")
-        await self.host.say("Searching the web…")
+        self._searching()
         t1 = time.monotonic()
         try:
             found = await WEB_SEARCH(q)
@@ -1881,6 +1907,38 @@ class Engine:
                                  "plainly it may be out of date and that they can ask you to open Google for it.")
         self._again = True  # the answer comes next, in every mode (a dry run too: nothing on the screen was touched)
         raise _Replan()
+
+    def _searching(self) -> None:
+        """The card says it is searching, as it says "Thinking": the answer takes its place."""
+        show = getattr(self.host, "status", None)
+        if show is not None:
+            show("searching")
+
+    async def _live_answer(self, q: str) -> None:
+        """A question about live facts and nothing else: searched, and answered with what was found. Nothing found:
+        the planner goes on as before."""
+        if getattr(self, "_live_tried", False):
+            return
+        self._live_tried = True
+        self._searches = getattr(self, "_searches", 0) + 1
+        self.trace.event("web", phase="start", direct=True)
+        self._searching()
+        t1 = time.monotonic()
+        try:
+            found = await WEB_SEARCH(q)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            found = ""
+        ok = bool(found) and not found.startswith(("Web search isn't available", "search failed"))
+        self.trace.event("web", phase="end", ok=ok, ms=int((time.monotonic() - t1) * 1000))
+        self.tasks.add_command("Search the web", "web", tasks_mod.DONE if ok else tasks_mod.FAILED)
+        if self.stopped():
+            raise _Finish(self._result(STOPPED, "Stopped."))
+        if ok:
+            raise _Finish(self._result(DONE, found[:2000]))
+        self._answers.append("THE WEB SEARCH ISN'T AVAILABLE RIGHT NOW. Write done with what you know, saying plainly it "
+                             "may be out of date and that they can ask you to open Google for it.")
 
     async def _job(self, line: str) -> None:
         """Jarvis: `job "<task>"`: work that takes many steps off the screen (research on the web, writing and

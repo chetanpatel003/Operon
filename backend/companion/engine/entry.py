@@ -487,7 +487,7 @@ class EngineHost:
         from .. import loop as agent_loop
         from . import live
 
-        text = " ".join(str(text or "").split())[:2000]  # live: an answer was cut at 300 chars mid-sentence
+        text = "\n".join(x for x in (" ".join(y.split()) for y in str(text or "").split("\n")) if x)[:2000]  # live: an answer was cut at 300 chars mid-sentence
         if not text:
             return
         self.ui.said.append(text)
@@ -527,6 +527,10 @@ class EngineHost:
 
     async def say(self, text: str) -> None:
         await self.speak(text)
+
+    def status(self, state: str) -> None:
+        """What the card shows while it works ("searching"): the answer takes its place."""
+        self.turn.emit({"type": "status", "state": state})
 
     async def ask(self, question: str, choices: Sequence[str]) -> Optional[str]:
         await self.speak(question, wait_s=0)

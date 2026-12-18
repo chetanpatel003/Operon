@@ -313,6 +313,13 @@ SEARCH_RULES = ("Answer from the web results, concisely: the key facts, numbers,
                 "plainly when the results don't have it. List every source URL you used at the end. ")
 
 
+CARD_RULES = ("Answer from the web results for a small card on the user's screen, in the user's language. Start with the "
+              "answer itself. Plain text only: no markdown, no bold, no tables, no links. One to three short sentences; for "
+              "several things (trains, headlines, fixtures) a short line each, at most 7, each starting with \"• \". Give "
+              "the numbers, dates and times that were asked for. Say it plainly when the results don't have it. End with a "
+              "line \"Sources: \" and at most 3 site names. ")
+
+
 def _today() -> str:
     from datetime import datetime
 
@@ -335,7 +342,28 @@ def _with_sources(text: str, notes) -> str:
     return tools._truncate(text, 9000)
 
 
-async def _oculiz_search(query: str) -> str:
+def card_text(text: str) -> str:
+    """A search's answer as the card shows it: no markdown, the sources as site names, once."""
+    import re
+
+    body, _, _ = text.partition("\n\nSources:\nhttp")
+    lines = []
+    for x in body.split("\n"):
+        x = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", x)
+        x = re.sub(r"\*\*|__|`|^\s*#{1,6}\s+", "", x).strip()
+        if re.fullmatch(r"[|\s:-]+", x or "-"):
+            continue
+        if x.startswith("|"):
+            x = "• " + " · ".join(c.strip() for c in x.strip("|").split("|") if c.strip())
+        lines.append(re.sub(r"^[-*]\s+", "• ", x))
+    out = "\n".join(lines)
+    if "Sources:" not in out:
+        hosts = list(dict.fromkeys(re.findall(r"https?://(?:www\.)?([\w.-]+)", text)))[:3]
+        out += "\nSources: " + ", ".join(hosts) if hosts else ""
+    return out.strip()
+
+
+async def _oculiz_search(query: str, card: bool = False) -> str:
     """F57: v1 searches through Oculiz AI (the worker's kind=search route:
     OpenRouter's web plugin, paid, zero data retention). No key of the
     user's. Only an answer the worker marks as searched (x-oculiz-search:
@@ -352,7 +380,7 @@ async def _oculiz_search(query: str) -> str:
             r = await c.post(oculiz_account.server_url() + "/ai/v1/chat/completions",
                              headers={"authorization": "Bearer " + token, "x-oculiz-kind": "search"},
                              json={"model": "oculiz-ai", "stream": False,
-                                   "messages": [{"role": "system", "content": SEARCH_RULES + _today()},
+                                   "messages": [{"role": "system", "content": (CARD_RULES if card else SEARCH_RULES) + _today()},
                                                 {"role": "user", "content": query}]})  # the search runs on these words
     except Exception:
         return SEARCH_UNAVAILABLE
@@ -382,15 +410,22 @@ def search_provider() -> str:
     return "oculiz_ai"
 
 
-async def search(query: str) -> str:
-    """A web search on the best key the user has (search_provider): an answer with its sources, or a line starting
+async def search(query: str, card: bool = False) -> str:
+    """card: for the companion's card (short, plain text). A web search on the best key the user has (search_provider): an answer with its sources, or a line starting
     "Web search isn't available" / "search failed". A failed own-key search falls back to Oculiz AI once."""
+    if card:
+        out = await _search(query, True)
+        return out if out.startswith(("search failed", "Web search isn't available")) else card_text(out)
+    return await _search(query)
+
+
+async def _search(query: str, card: bool = False) -> str:
     provider = search_provider()
-    out = await _web_search(provider, query)
+    out = await (_oculiz_search(query, True) if card and provider == "oculiz_ai" else _web_search(provider, query))
     if provider == "fake":
         return out
     if provider != "oculiz_ai" and out.startswith(("search failed", "Web search isn't available")):
-        alt = await _oculiz_search(query)
+        alt = await _oculiz_search(query, card)
         if not alt.startswith(("search failed", "Web search isn't available")):
             return alt
     return out

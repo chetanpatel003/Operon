@@ -36,7 +36,8 @@ Reply with ONE JSON object only:
 
 STEP 1 - Which task? "continue": a step towards the CURRENT TASK's goal (it narrows, widens, corrects, repeats or acts
 on what was just done or shown). "new": a different goal, even in the same app. "back": returns to one of the PAUSED
-TASKS (its id in "back_to"). Can't tell: "continue". Judge by the goal, not by matching words.
+TASKS (its id in "back_to"). Can't tell: "continue". Judge by the goal, not by matching words: a new
+question or command that only shares a word with a paused task ("next song", "next match") is "new".
 STEP 2 - Which lane can finish it? By what finishing needs, not by the verb.
 - answer: say it in "say" (2-3 short, plain sentences). Needs the screen and none was sent: "look_again": true.
 - guide: show the user how, step by step.

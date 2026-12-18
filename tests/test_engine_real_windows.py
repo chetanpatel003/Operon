@@ -667,8 +667,7 @@ async def test_a_live_question_is_searched_in_the_background_and_answered_in_the
                actor=DirectActor(d))
     res = await e.run()
     assert res.outcome == DONE and "4,210" in res.line
-    assert asked == ["cheapest flights Delhi to Mumbai tomorrow"] and e.actor.calls == []  # nothing on the screen
-    assert any("IndiGo 6E 201" in a for a in e._answers)
+    assert asked == [e.goal] and e.actor.calls == [] and e.looks == 0  # at once: no look at the screen, no planning
 
 
 async def test_a_question_that_doesnt_change_is_answered_without_a_search(monkeypatch):

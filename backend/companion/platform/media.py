@@ -118,10 +118,17 @@ def _media_app_name(aumid: str) -> str:
     return (aumid or "the player").split("!")[-1].split("_")[0] or "the player"
 
 
+USED_S = 600.0
+_used: dict = {"id": "", "at": 0.0}  # the player the last command went to
+
+
 def _pick(players: list, current: str, action: str):
     """Which player a command means: the one playing; to play, the one paused last; to skip, one that can (live, 18
     Dec: "next song" went to a YouTube live stream, which can't, while Spotify sat paused)."""
-    first = sorted(players, key=lambda p: p.id != current)  # the one Windows shows comes first
+    # live, 18 Dec: "pause the video", then "forward 30 seconds" went to Spotify: the player just used comes first, then
+    # the one Windows shows
+    used = _used["id"] if time.monotonic() - _used["at"] < USED_S else ""
+    first = sorted(players, key=lambda p: (p.id != used if used else False, p.id != current))
     need = {"forward": "seek", "back": "seek"}.get(action, action)
     if action == "play":
         want = [p for p in first if p.status == "Paused"]
@@ -141,6 +148,8 @@ def _control(players: list, current: str, action: str, pattern: str, value, paus
     p = _pick([p for p in players if not pattern or re.search(pattern, p.id, re.I)], current, action)
     if p is None:
         return {"found": False}
+    if action:
+        _used.update(id=p.id, at=time.monotonic())
     before, (title0, _), (at0, long) = p.status, p.what(), p.place()
     ok, want_at = True, None
     if action in ("forward", "back", "seek"):
