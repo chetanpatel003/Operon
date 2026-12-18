@@ -312,6 +312,8 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
                         tog = _cached(child, _P_TOGGLE)
                         if ct in (50002, 50000, 50031) and tog == 1:
                             state.append("on" if ct != 50002 else "checked")
+                        elif ct in (50000, 50031) and tog == 0:
+                            state.append("off")  # a switch that is off is a switch too, never a plain button
                         exp = _cached(child, _P_EXPAND)
                         if ct in (50003, 50011, 50031, 50024) and exp in (0, 1):
                             state.append("open" if exp == 1 else "closed")

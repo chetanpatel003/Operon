@@ -218,8 +218,10 @@ def on_screen(controls, name: str, loose: bool = False):
     ("Display Monitors, brightness, night light"). None when it isn't there, or two are equally likely.
     loose: the name anywhere in a link's words ("network" in "Network and Internet"), for Control Panel."""
     n = _spell(name)
+    # A switch never opens a page. Live, 19 Dec: Night light's row has its switch and its arrow, both called "Night
+    # light", and "go to night light settings" pressed the switch, turning Night light on.
     hits = [c for c in controls if (c.role or "").lower().replace(" ", "") in _PRESS and not c.secure
-            and "disabled" not in (c.state or ())]
+            and not {"disabled", "on", "off", "checked"} & set(c.state or ())]
     tests = [lambda t: t == n, lambda t: t.startswith((n + " ", n + ","))]
     if loose:
         hits = [c for c in hits if (c.role or "").lower() in ("link", "hyperlink", "listitem")]

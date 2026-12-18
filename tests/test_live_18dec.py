@@ -784,3 +784,13 @@ def test_a_document_with_a_live_cursor_is_a_place_to_type(monkeypatch):
     assert not uia._caret_live(El(uia._DOCUMENT, T2(0)))        # a document without a cursor
     assert not uia._caret_live(El(uia._DOCUMENT, None))         # a web page (no such pattern)
     assert not uia._caret_live(El(50000, T2(1)))                # not a document at all
+
+
+def test_a_settings_page_is_opened_by_its_arrow_never_its_switch():
+    from backend.companion.autopilot.types import Control
+    from backend.companion.platform import settings_pages
+
+    for state in ({"on"}, {"off"}):
+        switch, arrow = Control(1, "button", "Night light", state=frozenset(state)), Control(2, "button", "Night light")
+        assert settings_pages.on_screen([switch, arrow], "Night light") is arrow
+        assert settings_pages.on_screen([switch], "Night light") is None
