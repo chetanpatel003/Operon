@@ -85,6 +85,7 @@
    * seconds and on "off". It is drawn only: it takes no clicks, and the real pointer is never hidden. */
   let cursor = null;
   let cursorTimer = null;
+  let pointerAt = null;
 
   function pointerTo(doc, ev, h) {
     const s = ev.screen || [];
@@ -119,11 +120,22 @@
       shine.setAttribute("d", "M5.5 5.5 L18 10.2");
       shine.setAttribute("class", "oculiz-pointer-shine");
       cursor.appendChild(shine);
+      const tap = doc.createElementNS(SVG, "circle");  // a ring from the tip as it lands
+      tap.setAttribute("cx", "3"); tap.setAttribute("cy", "3"); tap.setAttribute("r", "15");
+      tap.setAttribute("class", "oculiz-pointer-tap");
+      cursor.appendChild(tap);
       cursor.style.transform = "translate(" + (x - 3) + "px," + (y + 60) + "px)";
       doc.body.appendChild(cursor);
       void cursor.getBoundingClientRect();  // start the glide from just below the target
     }
-    cursor.classList.add("on");
+    // Near is quick, far takes a little longer: the same speed to the eye.
+    const far = pointerAt ? Math.hypot(x - pointerAt[0], y - pointerAt[1]) : 60;
+    const ms = Math.round(Math.max(240, Math.min(560, 220 + far * 0.3)));
+    pointerAt = [x, y];
+    cursor.classList.remove("tap");
+    void cursor.getBoundingClientRect();
+    cursor.style.setProperty("--glide", ms + "ms");
+    cursor.classList.add("on", "tap");
     cursor.style.transform = "translate(" + (x - 3) + "px," + (y - 3) + "px)";
     if (cursorTimer) clearTimeout(cursorTimer);
     cursorTimer = setTimeout(hidePointer, 4000);
@@ -224,12 +236,18 @@
     }, ms));
   }
 
+  /* The edges of the screen are lit while Oculiz has the mouse (companion.css #edge). */
+  function edgeLight(doc, on) {
+    const edge = typeof doc.getElementById === "function" ? doc.getElementById("edge") : null;
+    if (edge && edge.classList) edge.classList.toggle("driving", on);
+  }
+
   function handle(ev, h) {
     const doc = (h && h.doc) || root.document;
     if (!ev || !doc) return;
     if (ev.state === "ink") { drawInk(doc, ev, h); return; }
     if (ev.state === "ink_off") { clearInk(); return; }
-    if (ev.state === "off") { clear(h); hidePointer(); return; }
+    if (ev.state === "off") { edgeLight(doc, false); clear(h); hidePointer(); return; }
     if (ev.state === "handoff") { showRing(doc, ev, h); return; }
     if (ev.state === "show") {
       if (showTimer) clearTimeout(showTimer);
@@ -244,6 +262,7 @@
       return;
     }
     if (ev.state === "on" || ev.state === "paused") {
+      edgeLight(doc, ev.state === "on");
       if (ev.state === "on") clearRing();
       show(doc, ev, h);
     }

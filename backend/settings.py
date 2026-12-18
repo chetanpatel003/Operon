@@ -20,7 +20,6 @@ _DEFAULTS = {
     "voice_rate": 185,
     # On-screen companion (backend/companion/).
     "companion_enabled": True,
-    "companion_show_buddy": True,
     # Oculiz answers out loud, or only on screen (its actions and the answer card). Off by default (the user, 18 Dec:
     # lighter; Freefall and Skydive don't always talk back): the voice is then never loaded.
     "companion_voice_replies": False,
@@ -39,9 +38,6 @@ _DEFAULTS = {
     "files_approved_folders": [],
     "companion_language": "en",  # speech recognition; "auto" detects
     "companion_speech_speed": 1.0,
-    # The O beside the cursor: "animated" (dreamy), "static", or "off"
-    # (it then only appears while Oculiz is answering).
-    "companion_cursor_style": "animated",
     # After a spoken answer, keep listening for the next thing (like a phone
     # assistant) until the user says they're done or goes quiet.
     "companion_conversation": True,

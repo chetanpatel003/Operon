@@ -1,0 +1,14 @@
+/* How everything in Oculiz moves: two real springs, sampled once, shared by the app, the companion and the quick panel.
+ * pop: small things you touch (a knob, the orb, a button); it passes its mark a little and comes back.
+ * glide: things that travel or grow (a card, a pointer, a highlight); it arrives and stays.
+ * Most of the way is covered in the first third, so it feels instant. Older webviews get a plain curve. */
+:root {
+  --spring-pop: cubic-bezier(0.3, 1.35, 0.5, 1);
+  --spring-glide: cubic-bezier(0.2, 1, 0.3, 1);
+}
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring-pop: linear(0, 0.054, 0.185, 0.353, 0.528, 0.69, 0.828, 0.935, 1.012, 1.061, 1.087, 1.095, 1.091, 1.079, 1.063, 1.046, 1.031, 1.017, 1.007, 0.999, 0.995, 0.992, 0.991, 0.991, 0.992, 0.994, 1);
+    --spring-glide: linear(0, 0.028, 0.096, 0.188, 0.29, 0.393, 0.492, 0.583, 0.665, 0.735, 0.795, 0.845, 0.885, 0.918, 0.943, 0.963, 0.978, 0.988, 0.996, 1.001, 1.005, 1.007, 1.007, 1.008, 1.007, 1.007, 1);
+  }
+}

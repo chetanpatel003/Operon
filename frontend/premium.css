@@ -11,7 +11,7 @@
   --lift: 0 1px 2px rgba(0, 0, 0, 0.45), 0 14px 34px -18px rgba(0, 0, 0, 0.8);
   --card: linear-gradient(180deg, rgba(var(--ink), 0.038), rgba(var(--ink), 0.016));
   --on: linear-gradient(180deg, #58f5c0, #1fe3a1 55%, #12b47f);
-  --snap: cubic-bezier(0.3, 1.35, 0.5, 1);        /* a small, quick overshoot: switches and knobs */
+  --snap: var(--spring-pop);                      /* a small, quick overshoot: switches and knobs (motion.css) */
 }
 :root[data-theme="light"] {
   --edge: rgba(11, 90, 66, 0.13);
@@ -89,7 +89,7 @@ label.set-row:hover, summary.set-row:hover { background: rgba(var(--ink), 0.022)
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(var(--ink), 0.07); overflow: hidden; }
 .set-sw::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--on); opacity: 0; transition: opacity 0.24s var(--ease-out); }
 .set-sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 21px; height: 21px; border-radius: 50%;
-  background: linear-gradient(180deg, #f6fffb, #c3d3cd); box-shadow: 0 2px 5px rgba(0, 0, 0, 0.5), inset 0 1px 0 #fff; transition: transform 0.34s var(--snap); }
+  background: linear-gradient(180deg, #f6fffb, #c3d3cd); box-shadow: 0 2px 5px rgba(0, 0, 0, 0.5), inset 0 1px 0 #fff; transition: transform 0.46s var(--snap); }
 .set-cb:checked + .set-sw { box-shadow: 0 0 20px -4px rgba(31, 227, 161, 0.55); }
 .set-cb:checked + .set-sw::before { opacity: 1; }
 .set-cb:checked + .set-sw::after { transform: translateX(19px); background: linear-gradient(180deg, #ffffff, #e2f6ee); }
@@ -174,6 +174,33 @@ button:not(:disabled):active { transition-duration: 0.06s; }
 .send-btn:active { transform: scale(0.92); }
 ::selection { background: rgba(31, 227, 161, 0.28); }
 
+/* ---------------------------------------------------------------- Motion (motion.js): one highlight that travels */
+.hub-nav, .settings-nav, .set-seg { position: relative; }
+.oc-glide { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; opacity: 0; border-radius: 11px; background: linear-gradient(180deg, rgba(31, 227, 161, 0.15), rgba(31, 227, 161, 0.07));
+  box-shadow: inset 0 0 0 1px rgba(31, 227, 161, 0.2), var(--sheen); transition: transform 0.36s var(--spring-glide), width 0.36s var(--spring-glide), height 0.36s var(--spring-glide), opacity 0.2s; }
+.set-seg .oc-glide { border-radius: 9px; background: linear-gradient(180deg, rgba(31, 227, 161, 0.26), rgba(31, 227, 161, 0.13)); box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(31, 227, 161, 0.34), var(--sheen); }
+[data-glide] > :not(.oc-glide) { position: relative; z-index: 1; }
+[data-glide] > .hub-nav-item.active, [data-glide] > .settings-nav-item.active, .set-seg[data-glide] button[aria-checked="true"] { background: none; box-shadow: none; }
+
+/* A page arrives: quick, from just below, its sheets one after another */
+@keyframes ocRise { from { opacity: 0; transform: translateY(10px); } }
+.views > .view.view-active { animation: ocRise 0.34s var(--spring-glide) backwards; }
+.settings-panel { animation: none; }
+.settings-panel.active > * { animation: ocRise 0.4s var(--spring-glide) backwards; }
+.settings-panel.active > :nth-child(2) { animation-delay: 0.02s; }
+.settings-panel.active > :nth-child(3) { animation-delay: 0.04s; }
+.settings-panel.active > :nth-child(4) { animation-delay: 0.06s; }
+.settings-panel.active > :nth-child(n+5) { animation-delay: 0.08s; }
+
+/* Glass lights up under the pointer: a pool of mint on it, and its edge nearest you brightens */
+.set-group, .ap-choice, .composer-main, .settings-panel .pro-card, .oa-card { position: relative; }
+:is(.set-group, .ap-choice, .composer-main, .settings-panel .pro-card, .oa-card)::after { content: ""; position: absolute; inset: -1px; z-index: 2; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity 0.28s;
+  padding: 1px; background: radial-gradient(190px circle at var(--mx, 50%) var(--my, 0px), rgba(124, 255, 206, 0.85), rgba(31, 227, 161, 0) 70%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+:is(.set-group, .ap-choice, .composer-main, .settings-panel .pro-card, .oa-card):hover::after { opacity: 1; }
+.set-group { background: radial-gradient(260px circle at var(--mx, -300px) var(--my, -300px), rgba(31, 227, 161, 0.06), transparent 70%), var(--card); }
+.set-group:not(:hover) { --mx: -300px !important; --my: -300px !important; }
+
 @media (max-width: 860px) {
   .settings-nav { width: 62px; }
   .settings-nav-item { font-size: 0; gap: 0; justify-content: center; }
@@ -181,5 +208,6 @@ button:not(:disabled):active { transition-duration: 0.06s; }
   .set-ctl .ocs-btn, .set-ctl select { min-width: 120px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .set-sw::after, .set-tip, .ap-choice, .set-btn, .set-seg button { transition-duration: 0.01ms; }
+  .set-sw::after, .set-tip, .ap-choice, .set-btn, .set-seg button, .oc-glide { transition-duration: 0.01ms; }
+  .views > .view.view-active, .settings-panel.active > * { animation: none; }
 }

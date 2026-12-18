@@ -673,20 +673,15 @@ async def config_info() -> dict:
     except brain.NoModel:
         ai = None
     s = app_settings.load()
-    style = s.get("companion_cursor_style") or "animated"
     orb_pos = s.get("orb_position") or None
     try:
         if orb_pos and int(orb_pos.get("display", 0)) >= len(platform.get().displays()):
             orb_pos = None  # that display was unplugged: back to the default spot
     except Exception:
         orb_pos = None
-    if not s.get("companion_show_buddy", True):
-        style = "off"
     return {
         "ai": ai,
         "voice": speech.describe(),
-        "show_buddy": style != "off",
-        "cursor_style": style,
         # Nothing of the companion appears until setup is finished.
         "enabled": bool(s.get("companion_enabled", True)) and bool(app_settings.load_all().get("onboarding_done"))
         and _signed_in(),
@@ -706,9 +701,9 @@ async def config_info() -> dict:
 
 
 _SETTING_KEYS = {
-    "companion_enabled", "companion_show_buddy", "companion_voice_provider", "companion_voice",
+    "companion_enabled", "companion_voice_provider", "companion_voice",
     "natural_voice", "voice_engine", "mic_device",
-    "companion_model", "companion_language", "companion_speech_speed", "companion_cursor_style",
+    "companion_model", "companion_language", "companion_speech_speed",
     "orb_enabled", "orb_open_on", "wake_word_enabled", "run_in_background", "start_at_login",
     "companion_conversation", "companion_voice_replies",
 }
@@ -717,12 +712,6 @@ _SETTING_KEYS = {
 @router.post("/settings")
 def save_settings(body: dict) -> dict:
     partial = {k: v for k, v in body.items() if k in _SETTING_KEYS}
-    if "companion_cursor_style" in partial:
-        if partial["companion_cursor_style"] not in ("animated", "static", "off"):
-            partial.pop("companion_cursor_style")
-        else:
-            # The older on/off switch follows the new setting.
-            partial["companion_show_buddy"] = partial["companion_cursor_style"] != "off"
     if partial.get("orb_open_on") not in (None, "hover", "click"):
         partial.pop("orb_open_on")
     if partial.get("companion_voice_provider") not in (None, "auto", "natural", "system"):

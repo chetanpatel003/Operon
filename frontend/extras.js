@@ -207,7 +207,7 @@
   const cmp = {
     enabled: $("#cmpEnabled"), provider: $("#cmpVoiceProvider"),
     voice: $("#cmpVoice"), lang: $("#cmpLanguage"), status: $("#cmpStatus"), note: $("#cmpVoiceNote"),
-    wake: $("#cmpWake"), convo: $("#cmpConvo"), replies: $("#cmpReplies"), wakeStatus: $("#cmpWakeStatus"), cursor: $("#cmpCursorStyle"),
+    wake: $("#cmpWake"), convo: $("#cmpConvo"), replies: $("#cmpReplies"), wakeStatus: $("#cmpWakeStatus"),
     orb: $("#cmpOrb"), orbRow: $("#cmpOrbRow"), orbOpen: $("#cmpOrbOpen"), orbReset: $("#cmpOrbReset"),
     background: $("#cmpBackground"), login: $("#cmpLogin"), loginNote: $("#cmpLoginNote"),
   };
@@ -312,7 +312,6 @@
     // Keeping a spoken conversation going needs spoken answers
     cmp.convo.disabled = !replies;
     document.getElementById("cmpConvoRow")?.setAttribute("aria-disabled", String(!replies));
-    setSeg(cmp.cursor, c.cursor_style === "static" || c.cursor_style === "off" ? "static" : "animated");
     cmp.orb.checked = !!(c.orb && c.orb.enabled);
     setSeg(cmp.orbOpen, (c.orb && c.orb.open_on) || "hover");
     cmp.orbRow.setAttribute("aria-disabled", String(!cmp.orb.checked));
@@ -341,7 +340,6 @@
         wake_word_enabled: cmp.wake.checked,
         companion_conversation: cmp.convo.checked,
         companion_voice_replies: cmp.replies.checked,
-        companion_cursor_style: segValue(cmp.cursor) || "animated",
         orb_enabled: cmp.orb.checked, orb_open_on: segValue(cmp.orbOpen) || "hover",
         run_in_background: cmp.background.checked, start_at_login: cmp.login.checked,
         ...(extra || {}),
@@ -366,7 +364,7 @@
     try { await tauriInvoke("set_autostart", { enabled: cmp.login.checked }); } catch (e) { /* logged by the shell */ }
     showLoginNote();
   });
-  [cmp.cursor, cmp.orbOpen].forEach((group) => group.addEventListener("click", (e) => {
+  [cmp.orbOpen].forEach((group) => group.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-value]");
     if (!b || b.getAttribute("aria-checked") === "true") return;
     setSeg(group, b.dataset.value);

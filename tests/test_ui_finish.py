@@ -62,3 +62,33 @@ def test_no_blue_or_purple_light():
         css = read(name)
         for colour in ("#4f7cff", "#1c6dff", "#7b4dff", "#2b7bff", "#b061ff", "79, 124, 255", "110, 190, 255"):
             assert colour not in css, (name, colour)
+
+
+def test_nothing_follows_the_cursor():
+    """The user, 18 Dec: no ring by the cursor, now that Oculiz has its own pointer."""
+    html, js, css = read("companion.html"), read("companion.js"), read("companion.css")
+    assert 'id="buddy"' not in html and "#buddy" not in js + css and "requestAnimationFrame(frame)" not in js
+    root = FRONT.parent / "backend"
+    for src in ((root / "settings.py"), (root / "companion" / "routes.py")):
+        s = src.read_text(encoding="utf-8")
+        assert "cursor_style" not in s and "show_buddy" not in s
+    assert "Ring by the cursor" not in read("index.html") and "cursor_style" not in read("extras.js")
+
+
+def test_talking_still_shows_that_oculiz_hears_you():
+    html, js = read("companion.html"), read("companion.js")
+    assert 'id="voice"' in html and 'id="edge"' in html
+    assert 'mood === "listening" || mood === "dictating"' in js and "#voice > i" in js
+    assert ': (vw() - w) / 2' not in js.split("function showVoice", 1)[0] and "!orb.shown ?" in js  # also without the orb
+
+
+def test_every_window_moves_the_same_way():
+    motion = read("motion.css")
+    assert "--spring-pop" in motion and "--spring-glide" in motion and "@supports (transition-timing-function: linear(0, 1))" in motion
+    for page, css in (("index.html", "premium.css"), ("companion.html", "companion.css")):
+        h = read(page)
+        assert "motion.css" in h and h.index("motion.css") < h.index(css)
+    for name in ("companion.css", "premium.css"):
+        assert "prefers-reduced-motion: reduce" in read(name)
+    # an entrance must let go of the orb, or its own hover and lean never show
+    assert "orbIn 0.6s var(--spring-pop) backwards" in read("companion.css")
