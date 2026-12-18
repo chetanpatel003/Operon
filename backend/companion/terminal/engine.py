@@ -801,6 +801,27 @@ def _targets(a: act_mod.Action) -> list[str]:
             if isinstance(p, str) and p]
 
 
+NEW_DOC_OPS = ("make", "doc_create")
+USER_FOLDERS = ("documents", "desktop", "downloads", "pictures", "music", "movies")
+
+
+def _new_document(a: act_mod.Action, p: str) -> bool:
+    """Live, 18 Dec: "make a 5-slide PowerPoint on healthy breakfast ideas" asked "Let Oculiz work in Documents?" for
+    a deck that didn't exist yet; the card timed out and nothing was made. The folder card guards what's already in
+    a folder (Phase 7); a new document the request asked for touches nothing there. So a make or doc_create of a
+    file that doesn't exist yet, straight inside one of the user's own folders (Documents, Desktop, Downloads,
+    Pictures, Music, Movies/Videos, wherever this computer keeps them), is allowed for this task without a card:
+    that one file, nothing else in the folder. Changing, moving or deleting anything still asks; never-touch paths
+    and folders that can't be approved are refused before this is reached."""
+    if a.args.get("op") not in NEW_DOC_OPS:
+        return False
+    target = folders.normalise(p)
+    if target.exists():
+        return False
+    homes = {folders.normalise(f) for f in (folders.known_folder(n) for n in USER_FOLDERS) if f}
+    return target.parent in homes
+
+
 async def _folders_for(turn, host, changes, st: TurnState) -> bool:
     """Changes happen only in folders the user approved (phase 7). One folder card covers every target not
     approved yet: the current folder when they're all inside it, else the folder they share. Reads need none."""
@@ -815,6 +836,9 @@ async def _folders_for(turn, host, changes, st: TurnState) -> bool:
             for p in _targets(a):
                 v = folders.check(p, task_id)
                 if v.ok:
+                    continue
+                if v.reason == "not_approved" and _new_document(a, p):
+                    folders.allow(p, always=False, task_id=task_id)  # that one new file, for this task only
                     continue
                 if v.reason != "not_approved":
                     st.failed = True
