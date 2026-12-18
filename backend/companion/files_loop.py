@@ -183,12 +183,18 @@ async def _pick_model(turn, host) -> tuple[str, str]:
     from . import brain
 
     choice = host.state.choice.get(turn.mode, "auto") if getattr(host, "state", None) else "auto"
-    tool, model = await brain.resolve(choice)
+    work = bool(getattr(turn, "work", False))  # the engine's `make`: a finished thing to write (18 Dec 2026)
+    tool, model = await (brain.for_work if work else brain.resolve)(choice)
     if tool == "oculiz_ai":
-        from .. import ai_models
+        from .. import ai_models, model_config
 
         if not ai_models.is_model(model):
             model = "oculiz-ai"  # the server's light text route (kind=files)
+            if work:
+                # Oculiz AI's strongest model writes it (the worker puts a model the app asks for first)
+                strong = ai_models.first_available(*model_config.get("work_picks"))
+                if ai_models.available(strong):
+                    model = strong
     return tool, model
 
 

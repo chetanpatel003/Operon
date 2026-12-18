@@ -66,3 +66,18 @@ def test_a_request_that_names_its_own_thing_before_it_is_new():
     for goes_on in ("open it", "make it bigger", "and send that too", "rename it to final report"):
         r = resolve.REFERENCE.search(goes_on)
         assert not resolve._antecedent_before(goes_on[:r.start()], mine), goes_on
+
+
+async def test_the_files_lane_asks_oculiz_ai_for_its_strongest_model_only_for_work(monkeypatch):
+    from backend.companion import files_loop
+
+    async def resolve_(choice):
+        return ("oculiz_ai", "")
+
+    monkeypatch.setattr(brain, "resolve", resolve_)
+    monkeypatch.setattr(brain, "for_work", resolve_)
+    host = SimpleNamespace(state=SimpleNamespace(choice={}))
+    chores = SimpleNamespace(mode="companion", work=False)
+    work = SimpleNamespace(mode="companion", work=True)
+    assert await files_loop._pick_model(chores, host) == ("oculiz_ai", "oculiz-ai")
+    assert await files_loop._pick_model(work, host) == ("oculiz_ai", "gemini-flash")
