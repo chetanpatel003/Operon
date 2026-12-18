@@ -346,6 +346,7 @@ async def test_an_app_that_is_not_open_is_opened_then_placed(monkeypatch, words,
     monkeypatch.setattr(apps, "find_app", lambda n, *a: "x" if n.lower() == "notepad" else None)
     monkeypatch.setattr(arrange, "windows", lambda: list(wins))
     monkeypatch.setattr(arrange, "arrange", lambda w, where: True)
+    monkeypatch.setattr(direct, "_in_a_canvas", lambda: True)
     call = direct.match(words)[0]
     out = await direct.run(call, object(), None)
     assert did == opened and out.ok is bool(opened)
@@ -369,3 +370,108 @@ def test_a_page_in_a_new_browser_window_behind_is_found():
 def test_what_song_is_this_needs_no_ai():
     for w in ("what song is this", "what song is on", "what track is that", "what's playing"):
         assert [c.kind for c in direct.match(w)] == ["media"], w
+
+
+# -- live, 18 Dec: YouTube's results are video links, not "Play ..." buttons (7 s of looking for one) --------------------
+def _links(*names):
+    from types import SimpleNamespace
+
+    return [SimpleNamespace(ref=i, role="link", name=n, state=()) for i, n in enumerate(names, 1)]
+
+
+SHAPE = ("Ed Sheeran - Shape of You (Karaoke Version) 4 minutes, 2 seconds", "Ed Sheeran",
+         "Ed Sheeran - Shape of You (Official Music Video) 4 minutes, 24 seconds", "Shape of You 3 minutes, 53 seconds")
+
+
+def test_the_video_asked_for_is_found_among_the_results():
+    from backend.companion.engine.loop import video_link, videos
+
+    c = _links(*SHAPE)
+    assert len(videos(c)) == 3
+    assert video_link(c, "shape of you").ref == 3  # YouTube's order, and not the karaoke one
+    assert video_link(c, "shape of you by ed sheeran").ref == 3
+    assert video_link(c, "shape of you karaoke").ref == 1  # it was asked for
+    assert video_link(c, "perfect") is None
+
+
+def test_a_channels_name_is_left_to_the_planner():
+    from backend.companion.engine.loop import video_link
+
+    c = _links("Lofi Girl", "Mix - Lofi Girl", "Lofi Girl - Snowman (Music Video) 3 minutes, 16 seconds")
+    assert video_link(c, "lofi girl") is None
+
+
+# -- live, 18 Dec: a small Settings window. The page's own title was pressed, and what was further down wasn't found ------
+def _ctl(ref, role, name, box):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(ref=ref, role=role, name=name, box=box, state=(), secure=False, value=None)
+
+
+async def test_the_way_to_a_page_skips_its_own_title_and_scrolls():
+    from types import SimpleNamespace
+
+    from backend.companion.autopilot.types import CommandKind
+    from backend.companion.engine.loop import Engine
+
+    top = [_ctl(1, "button", "Close Settings", (1233, 1, 46, 32)), _ctl(7, "text", "Settings", (739, 17, 351, 16)),
+           _ctl(8, "button", "Personalisation", (666, 41, 234, 43))]
+    themes = _ctl(9, "button", "Themes Install, create, manage", (680, 300, 500, 60))
+    taskbar = _ctl(10, "button", "Taskbar Taskbar behaviours, system pins", (680, 320, 500, 60))
+    looks = {"top": top + [themes], "down": top + [taskbar]}
+    at, did = ["top"], []
+    assert settings_pages.here(looks["top"]) == "Personalisation"
+    assert settings_pages.here(top + [_ctl(11, "button", "Taskbar", (901, 45, 96, 37))]) == "Taskbar"
+
+    async def look():
+        return SimpleNamespace(controls=looks[at[0]])
+
+    async def command(cmd, t0, **kw):
+        did.append(cmd.ref if cmd.kind == CommandKind.CLICK else cmd.kind.value)
+        if cmd.kind == CommandKind.SCROLL:
+            at[0] = "down"
+
+    me = SimpleNamespace(_look=look, _command=command, stopped=lambda: False,
+                         trace=SimpleNamespace(event=lambda *a, **k: None))
+    assert await Engine._page_by_clicks(me, SimpleNamespace(path=("Personalisation", "Taskbar")))
+    assert did == ["scroll", 10]  # never @8
+
+
+async def test_the_end_of_a_page_stops_the_scrolling():
+    from types import SimpleNamespace
+
+    from backend.companion.engine.loop import Engine
+
+    did = []
+
+    async def look():
+        return SimpleNamespace(controls=[_ctl(7, "text", "Settings", (739, 17, 351, 16))])
+
+    async def command(cmd, t0, **kw):
+        did.append(cmd.kind.value)
+
+    me = SimpleNamespace(_look=look, _command=command, stopped=lambda: False,
+                         trace=SimpleNamespace(event=lambda *a, **k: None))
+    assert not await Engine._page_by_clicks(me, SimpleNamespace(path=("Taskbar",)))
+    assert did == ["scroll"]
+
+
+@pytest.mark.parametrize("front, opens", [("claude.exe", True), ("powerpnt.exe", False), ("msedge.exe", False)])
+async def test_put_settings_there_opens_it_unless_a_document_is_in_front(monkeypatch, front, opens):
+    from backend.companion.autopilot.desktop import driver
+    from backend.companion.platform import apps, arrange
+
+    wins = [{"hwnd": 1, "pid": 2, "process": front, "app": front[:-4], "title": "x", "minimized": False}]
+    did = []
+
+    async def launch(turn, host, name, **kw):
+        did.append(name)
+        wins.append(NOTEPAD)
+        return ""
+
+    monkeypatch.setattr(driver, "launch_app", launch)
+    monkeypatch.setattr(apps, "find_app", lambda n, *a: "x")
+    monkeypatch.setattr(arrange, "windows", lambda: list(wins))
+    monkeypatch.setattr(arrange, "arrange", lambda w, where: True)
+    out = await direct.run(direct.match("put notepad in the top right corner")[0], object(), None)
+    assert out.ok is opens and bool(did) is opens

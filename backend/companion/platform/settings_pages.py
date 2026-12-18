@@ -139,6 +139,10 @@ def _spell(name: str) -> str:
     return re.sub(r"isation\b", "ization", re.sub(r"(?<=col)our", "or", n))
 
 
+def same(a: str, b: str) -> bool:
+    return bool(a) and _spell(a) == _spell(b)
+
+
 def is_settings(w: Optional[dict]) -> str:
     """"settings", "control" or "": what kind of settings window this is."""
     w = w or {}
@@ -191,6 +195,22 @@ def open_page(key: str, wait_s: float = 3.0) -> bool:
 
 
 _PRESS = {"listitem", "treeitem", "link", "button", "tab", "option", "hyperlink", "row"}
+
+
+def here(controls) -> str:
+    """The page a Settings window is on: the last of the buttons in its title line ("Personalisation > Taskbar").
+    Pressing that one does nothing (live, 18 Dec: it was pressed on the way to Taskbar, and the click "failed")."""
+    boxed = [c for c in controls if c.box and len(c.box) == 4]
+    if not boxed:
+        return ""
+    top = min(c.box[1] for c in boxed)
+    title = next((c for c in boxed if (c.role or "") == "text" and _spell(c.name) == "settings"), None)
+    line = [c for c in boxed if (c.role or "") == "button" and title is not None and c.box[1] >= title.box[1] + 10
+            and c.box[1] - top < 110 and c.box[3] >= 30 and c.name]
+    if not line:
+        return ""
+    first = min(c.box[1] for c in line)
+    return max((c for c in line if c.box[1] - first < 12), key=lambda c: c.box[0]).name
 
 
 def on_screen(controls, name: str, loose: bool = False):

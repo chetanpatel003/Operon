@@ -326,6 +326,44 @@ def play_control(controls, q: str) -> Optional[Control]:
     return best if best is not None and best_score[0] <= 3 else None
 
 
+_LASTS = r"\s+\d+\s+(?:hour|minute|second)s?(?:,\s*\d+\s+(?:minute|second)s?)*\.?$"  # how a video link's name ends
+_OTHER_VERSION = {"cover", "karaoke", "remix", "reaction", "slowed", "reverb", "nightcore", "instrumental", "tutorial",
+                  "parody", "8d", "teaser", "trailer"}
+
+
+def videos(controls) -> list:
+    """The video links on a results page, in the site's own order: their names end with how long the video lasts."""
+    import re as _re
+
+    return [c for c in controls or () if getattr(c, "role", "") == "link"
+            and _re.search(_LASTS, str(getattr(c, "name", "") or ""), _re.IGNORECASE)]
+
+
+def video_link(controls, q: str) -> Optional[Control]:
+    """The video that was asked for on YouTube's results: the first (YouTube's own ranking) whose title holds every
+    word asked, with few others, and isn't another version of it. None when the words name a channel ("lofi girl"):
+    which of its videos is meant takes judgement, so the planner picks."""
+    import re as _re
+
+    def words(text: str) -> set:
+        return {w for w in _re.findall(r"[a-z0-9']+", (text or "").lower()) if w not in _PLAY_FILLER}
+
+    want, by = _title_words(q), words((q or "").lower().partition(" by ")[2])
+    if not want:
+        return None
+    found = videos(controls)
+    for c in controls or ():
+        if getattr(c, "role", "") == "link" and c not in found and words(getattr(c, "name", "")) == want:
+            return None  # a channel (or a topic) of exactly that name
+    for c in found:
+        title = _re.sub(_LASTS, "", str(c.name), flags=_re.IGNORECASE)
+        every = words(title)
+        have = words(_re.sub(r"\(.*?\)|\[.*?\]|\|.*$", " ", title))
+        if want <= every and len(have - want - by) <= 4 and not (every - words(q)) & _OTHER_VERSION:
+            return c
+    return None
+
+
 def play_line(line: str, goal: str = "") -> Optional[tuple]:
     """(site, what) from a planner's play line: `play "x" on spotify`, and the shapes models also write:
     `play "x on spotify"`, `play x on youtube`, `play "x"` (the site the goal names, else YouTube). None: not a play line."""
@@ -675,6 +713,7 @@ class Engine:
         self._stop_reason = ""
         self.looks = 0
         self.acted = 0
+        self._opens = 0  # how many of those only opened an app or a page
         self._bad = 0
         self._obs: Optional[Observation] = None
         self._home = None  # (the user's window, the pointer) before a play opened its app
@@ -1032,20 +1071,38 @@ class Engine:
         """Press the deepest name of the page's path that the window shows, then the next, until the page is open."""
         from ..platform import settings_pages
 
-        left, missed = list(page.path), 0
-        while left and missed < 3 and not self.stopped():
+        left, missed, scrolled, seen = list(page.path), 0, 0, None
+        while left and not self.stopped():
             obs = await self._look()
+            now = settings_pages.here(obs.controls)
+            on = next((i for i, n in enumerate(left) if now and settings_pages.same(n, now)), None)
+            if on is not None:
+                left = left[on + 1:]  # already on that page: its name there is a title, not a way in
+                if not left:
+                    break
             at = next((i for i in range(len(left) - 1, -1, -1) if settings_pages.on_screen(obs.controls, left[i])), None)
             if at is None:
-                missed += 1  # the page is still drawing
-                await asyncio.sleep(0.35)
+                view = tuple((c.name, tuple(c.box or ())) for c in obs.controls)
+                if missed < 1:
+                    missed += 1  # the page is still drawing
+                    await asyncio.sleep(0.35)
+                elif scrolled < 8 and view != seen:  # further down the page
+                    scrolled, seen = scrolled + 1, view
+                    try:
+                        await self._command(Command(CommandKind.SCROLL, direction="down", amount=5), time.monotonic(),
+                                            origin="code:page", use_model=False)
+                    except _Replan:
+                        break
+                    await asyncio.sleep(0.25)
+                else:
+                    break  # the end of the page: it isn't here
                 continue
             ctl = settings_pages.on_screen(obs.controls, left[at])
             try:
                 await self._command(Command(CommandKind.CLICK, ref=ctl.ref), time.monotonic(), origin="code:page", use_model=False)
             except _Replan:
                 return False
-            left, missed = left[at + 1:], 0
+            left, missed, scrolled, seen = left[at + 1:], 0, 0, None
             await asyncio.sleep(0.45)
         self.trace.event("page", clicked=len(page.path) - len(left), left=len(left))
         return not left
@@ -1239,7 +1296,7 @@ class Engine:
             await self._look_again_after_open()  # Jarvis: the results page is in front now: work in it
         if self.no_window:
             return self._result(DONE, f"Here are the results on {name}: pick the one you want.")
-        pressed = await self._press_play_for(q) if modes.acts(self.mode) else ""
+        pressed = await self._press_play_for(q, site) if modes.acts(self.mode) else ""
         if pressed:
             res = await self._playing_now(site, q)
             if res is not None:
@@ -1248,6 +1305,7 @@ class Engine:
                                  "bar at the bottom shows it, with Pause), write done. If not, start it: never the "
                                  "player bar's Play/Pause, which only toggles what's already loaded.")
             return None
+        self._play_want, self._play_checked = (site, q), self.acted  # its click is checked with the player, by code
         self._answers.append(f"THE {name.upper()} SEARCH RESULTS FOR \"{q}\" ARE OPEN ON THIS SCREEN. Start the best "
                              "match PLAYING now: click the Play button on the top result, or double-click the first "
                              "matching song or video. Then look: when it is playing, write done. Never stop at the "
@@ -1265,13 +1323,17 @@ class Engine:
         want = _title_words(q)
         for _ in range(3):
             got = await asyncio.to_thread(MEDIA, "", site)
-            if got.get("found") and got.get("status") == "Playing" and want <= _title_words(got.get("title") or ""):
+            # the artist counts too: "lofi girl" is who plays "lofi hip hop radio"
+            if got.get("found") and got.get("status") == "Playing" and want and want <= (
+                    _title_words(got.get("title") or "") | _title_words(got.get("artist") or "")
+                    | _title_words((got.get("title") or "").replace(" - ", " "))):
                 self.trace.event("play", phase="playing", confirmed=True)
                 try:  # one player at a time: what else was playing pauses (the user asked for this song)
                     await asyncio.to_thread(MEDIA_OTHERS, site)
                 except Exception:
                     pass
-                await self._go_home()
+                if site != "youtube":  # music plays behind the user's work; a video is there to be watched
+                    await self._go_home()
                 what = got.get("title") or q
                 return self._result(DONE, f"Playing {what}" + (f" by {got['artist']}" if got.get("artist") else "")
                                     + f" in {got.get('app') or site}.")
@@ -1298,7 +1360,7 @@ class Engine:
                 except Exception:
                     pass
 
-    async def _press_play_for(self, q: str) -> str:
+    async def _press_play_for(self, q: str, site: str = "") -> str:
         """Jarvis, live 17 Dec: on Spotify's results the planner pressed the player bar's Play (toggling the song
         already loaded) and aimed click_at at the wrong row, again and again. Players name their play buttons after
         what they play ("Play Perfect by Ed Sheeran"): press the one that names the song, by code, through the same
@@ -1312,12 +1374,15 @@ class Engine:
                 obs = await self._look()
             except Exception:
                 return ""
-            ctl = play_control(obs.controls, q)
+            video = site == "youtube"
+            ctl = video_link(obs.controls, q) if video else play_control(obs.controls, q)
             n = len(obs.controls)
             if ctl is not None or time.monotonic() > deadline or (attempt >= 2 and 0 < n <= last):
                 break  # found; out of time; or the window has stopped filling in and still has no such button
+            if video and len(videos(obs.controls)) >= 3:
+                break  # the results are there and none is plainly the one asked for: no use waiting
             last = n
-            await asyncio.sleep(0.8)
+            await asyncio.sleep(0.4 if video else 0.8)
         if ctl is None:
             self.trace.event("play", phase="pick", found=False)
             return ""
@@ -1921,6 +1986,7 @@ class Engine:
         else:
             status = await self.opener.open_app(cmd.app, named=asked)
         self.acted += 1
+        self._opens += 1  # opening something proves itself; it isn't work on a screen that has to be checked
         ok = status == "ok"
         self.trace.event("open", kind=cmd.kind.value, named=named, mode=self.mode.value, ok=ok, reason="" if ok else
                          status, open_ms=int((time.monotonic() - t1) * 1000), **({"origin": origin} if origin else {}))
@@ -2165,7 +2231,7 @@ class Engine:
         if self.office is not None and self.office.changes and not self.acted and self.mode != Mode.DRY_RUN:
             self.tasks.add_command("Finish", "done", tasks_mod.DONE)  # each change was made by the app, or refused
             raise _Finish(self._result(DONE, words))
-        if self._direct_lines and not self.acted and self.mode != Mode.DRY_RUN:
+        if self._direct_lines and self.acted == self._opens and self.mode != Mode.DRY_RUN:
             # everything was done in the background: what happened is known, not read off the screen
             self.tasks.add_command("Finish", "done", tasks_mod.DONE)
             raise _Finish(self._result(DONE, words if cmd.text.strip() and "?" in self.goal
@@ -2189,6 +2255,13 @@ class Engine:
                 e = bad[-1]
                 raise _Finish(self._result(FAILED, f"I couldn't get it right: I {e.what}, but it shows "
                                                    f"\"{e.last[:80]}\"."))
+        want_play = getattr(self, "_play_want", None)
+        if want_play and self.acted > getattr(self, "_play_checked", 0):
+            self._play_checked = self.acted
+            res = await self._playing_now(*want_play)  # the player itself says so: no look, no model
+            if res is not None:
+                self.tasks.add_command("Finish", "done", tasks_mod.DONE)
+                raise _Finish(res)
         if self.quick is not None and self.acted:
             obs = await self.driver.observe()
             ans = await quick_mod.ask(self.quick, quick_mod.STEP_DONE,

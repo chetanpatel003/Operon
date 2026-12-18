@@ -396,7 +396,8 @@ async def run(call: Call, turn=None, host=None, *, named: bool = True) -> Outcom
     fn = {"info": _run_info, "media": _run_media, "window": _run_window, "spotify": _run_spotify,
           "page": _run_page}[call.kind]
     out = await asyncio.to_thread(fn, call)
-    if call.kind == "window" and out.missing and not call.value and await _open_first(call, turn, host):
+    if call.kind == "window" and out.missing and (not call.value or not await asyncio.to_thread(_in_a_canvas)) \
+            and await _open_first(call, turn, host):
         out = await asyncio.to_thread(fn, call)
     return out
 
@@ -422,6 +423,22 @@ async def _open_first(call: Call, turn, host) -> bool:
         if app_window(await asyncio.to_thread(arrange.windows), call.app) is not None:
             return True
     return False
+
+
+_CANVASES = {"winword", "excel", "powerpnt", "onenote", "mspub", "visio", "figma", "photoshop", "illustrator", "canva",
+             "mspaint", "keynote", "pages", "numbers", "word", "powerpoint", "com.microsoft.word",
+             "com.microsoft.powerpoint", "com.microsoft.excel", "com.apple.iwork.keynote", "com.apple.iwork.pages"}
+
+
+def _in_a_canvas() -> bool:
+    """Is the user in an app where things themselves are moved about (a slide, a document, a web page)? "Put photos on
+    the left" may then mean the pictures; anywhere else it can only mean the Photos app."""
+    from ..platform import arrange
+    from .entry import BROWSER_APPS, not_a_target
+
+    front = next((w for w in arrange.windows() if not w.get("minimized") and not not_a_target(w)), None) or {}
+    names = {re.sub(r"\.exe$", "", str(front.get(k) or "").lower()) for k in ("app", "process")}
+    return bool(names & (_CANVASES | set(BROWSER_APPS)))
 
 
 def _installed(app: str) -> bool:

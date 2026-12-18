@@ -30,6 +30,11 @@
       "../backend/oculiz_credentials.json": "backend/oculiz_credentials.json",
       "../voice_models": "voice_models"
     },
+    "windows": {
+      "nsis": {
+        "installerHooks": "./installer-hooks.nsh"
+      }
+    },
     "macOS": {
       "hardenedRuntime": false
     }
