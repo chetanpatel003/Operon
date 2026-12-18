@@ -190,6 +190,12 @@ def computer(monkeypatch):
 
     monkeypatch.setattr(media, "_set_clipboard", lambda text, os_name: OPENED.append(["clipboard"]) or True)
     monkeypatch.setattr(media, "_media", lambda action, os_name: OPENED.append(["media", action]) or True)
+    # the background lane (engine/direct.py): no test tells a real player anything, or moves a real window
+    from backend.companion.platform import arrange, spotify
+
+    monkeypatch.setattr(media, "sessions", lambda *a, **k: {"found": False})
+    monkeypatch.setattr(spotify, "available", lambda: False)
+    monkeypatch.setattr(arrange, "windows", lambda: [])
     return Computer().install(monkeypatch)
 
 

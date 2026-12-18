@@ -68,7 +68,7 @@ PROFILE_OF = {
 
 # Phase 7: Files commands; their arguments (paths, names, text) are never traced.
 FILE_CMDS = frozenset({"list", "stat", "search", "read_text", "move", "rename", "copy_file", "make_folder",
-                       "trash", "write_text", "empty_trash", "files_undo"})
+                       "trash", "write_text", "empty_trash", "files_undo", "office_undo"})
 
 # Script-command arguments that are free text: only their length is kept.
 _TEXT_ARGS = {"text", "label", "title", "task", "question", "reason", "value", "note"}

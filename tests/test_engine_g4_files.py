@@ -54,7 +54,7 @@ async def test_without_files_the_line_is_a_bad_line():
 
 
 def test_the_planner_knows_when_to_use_files():
-    assert 'files "the task"' in SYSTEM and "system settings" in SYSTEM and "Quarkle" in SYSTEM  # made-up names
+    assert 'files "the task"' in SYSTEM and "dark mode on" in SYSTEM and "Quarkle" in SYSTEM  # made-up names
 
 
 # -- the hand-off reuses the old Files lane ----------------------------------------------------------------------------

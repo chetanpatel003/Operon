@@ -225,6 +225,6 @@ def test_the_spoken_line_for_displays():
 def test_the_models_know_displays_are_a_setting():
     from backend.companion.terminal import prompt
 
-    assert "which screens or" in SYSTEM and "monitors show the desktop" in SYSTEM
+    assert "which monitors show the desktop" in SYSTEM
     src = Path(prompt.__file__).read_text(encoding="utf-8")
     assert "oculiz setting display pc_only|duplicate|extend|second_only" in src

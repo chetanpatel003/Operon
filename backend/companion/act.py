@@ -75,6 +75,7 @@ TOOLS: dict[str, Tool] = {t.kind: t for t in (
     Tool("setting", REVERSIBLE, "set it back to the value it had"),
     # Step e: "undo that" after a Files task (the shortcut only): its changes taken back, newest first.
     Tool("files_undo", REVERSIBLE, "none: it is the undo of a Files task"),
+    Tool("office_undo", REVERSIBLE, "none: it is the undo of edits in an open Office document"),
     # Phase 8 (terminal/run.py steps): reads and opens; new files (touch, zip, unzip, made beside the
     # originals); and every ask-first step (P3, P4), whose card line terminal/facts.py writes.
     Tool("term_read", READ_ONLY, "nothing to undo: it only reads, or opens something to look at"),
@@ -977,6 +978,14 @@ async def _run_undo(turn, host, action: Action, tier: str) -> Result:
         from . import connected
 
         return await connected.undo_play(turn, action, tier)
+    elif action.kind == "office_undo":
+        from .platform import office_live
+
+        how = await asyncio.to_thread(office_live.undo, str(a.get("id") or ""))
+        ok = how != "none"
+        s = turn.tr.step(action.kind, {}, "undone" if ok else "failed", tier=tier)
+        s["undo"] = True
+        return Result("ok" if ok else "failed", {"part": how == "part"})
     elif action.kind == "files_undo":
         from .platform import files as files_mod
 

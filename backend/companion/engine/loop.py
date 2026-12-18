@@ -194,22 +194,22 @@ def web_lookup(goal: str) -> Optional[tuple]:
     return site[1], site[2] + quote_plus(q), q
 
 
-def _win_media(action: str, app: str) -> dict:
-    from ..platform.media import win_sessions
+def _media(action: str, app: str) -> dict:
+    from ..platform import media
 
-    return win_sessions(action, app)
-
-
-MEDIA = _win_media  # tests swap it
+    return media.sessions(action, app)
 
 
-def _win_pause_others(app: str) -> dict:
-    from ..platform.media import win_sessions
-
-    return win_sessions("", app, pause_others=True)
+MEDIA = _media  # tests swap it
 
 
-MEDIA_OTHERS = _win_pause_others
+def _pause_others(app: str) -> dict:
+    from ..platform import media
+
+    return media.sessions("", app, pause_others=True)
+
+
+MEDIA_OTHERS = _pause_others
 
 
 async def _web_search(query: str) -> str:
@@ -639,7 +639,7 @@ class Engine:
                  quick: Optional[quick_mod.QuickDecider] = None, limits: EngineLimits = EngineLimits(),
                  task_id: str = "", trace: Optional[EngineTrace] = None, frames: Optional[FrameGate] = None,
                  kill: Optional[KillSwitch] = None, last_task: Optional[dict] = None, live: bool = False,
-                 instant=None, pointer=None, player=None, opener=None, rebind=None, files=None, jobs=None,
+                 instant=None, pointer=None, player=None, opener=None, rebind=None, files=None, jobs=None, direct=None, office=None,
                  forward=None, clock=time.monotonic) -> None:
         self.goal = goal
         self.driver, self.planner, self.host = driver, planner, host
@@ -688,6 +688,9 @@ class Engine:
         self.waits = 0
         # E7: an instant command matched before any model call (instant.match), and how to read the pointer
         self.instant = instant
+        self._direct = direct  # (Call, named) -> Outcome: this computer and its players, in the background
+        self._direct_lines: list[str] = []  # what those did, said by code
+        self.office = office  # direct.OfficeHost: the user's open document, worked in through its own app
         self._pointer = pointer
         self.instant_ran = False
         # E9: the play lookup (play.find / open_found / open_results through the companion's turn: entry.PlayHost)
@@ -731,6 +734,9 @@ class Engine:
             # the user took over the mouse or keyboard (the driver's watch): stop, in every mode
             if modes.acts(self.mode) and self.driver.pause_requested():
                 sig = getattr(self.driver, "signals", None)
+                if not self.acted and getattr(sig, "why", "") == "mouse" and callable(getattr(sig, "carry_on", None)):
+                    sig.carry_on()  # nothing is being driven yet (reading, planning): the user is just using the mouse
+                    return False
                 why = str(getattr(sig, "why", "") or "")
                 ref = getattr(sig, "_ref", None)
                 try:
@@ -788,7 +794,8 @@ class Engine:
 
     async def _run(self) -> EngineResult:
         noop = 0  # looks in a row where nothing happened
-        if self.instant is not None and self.instant.kind == "play" and self.player is not None:
+        if self.instant is not None and self.instant.kind == "play" and self.player is not None \
+                and not self._spotify_here(self.instant.site):
             # E9, fast: the lookup starts now, in parallel with the first look
             self._play_task = asyncio.ensure_future(self.player.find(self.instant.site, self.instant.text,
                                                                      dry=self.mode == Mode.DRY_RUN))
@@ -866,6 +873,12 @@ class Engine:
         origin = f"instant:{inst.kind}"
         if inst.kind == "media":
             return await self._media(inst)
+        if inst.kind == "direct":
+            return await self._direct_instant(inst.commands)
+        if inst.kind == "play" and self.player is not None:
+            res = await self._spotify(inst.site, inst.text)  # its own app, in the background: no look needed
+            if res is not None:
+                return res
         obs = await self._look()
         if inst.kind == "play":
             if self.player is None:
@@ -938,9 +951,7 @@ class Engine:
         """A player's own controls, in the background: Windows' media sessions (platform/media.win_sessions). No
         window comes forward and the pointer never moves; what plays after is read back and said. None (the planner
         decides, as before): not Windows, or nothing to play when asked to play."""
-        import sys
-
-        if sys.platform != "win32" or MEDIA is None:
+        if MEDIA is None:
             return None
         if self.mode == Mode.DRY_RUN:
             return self._result(PLANNED, f"I would {inst.text} the music, without touching the screen.")
@@ -954,6 +965,130 @@ class Engine:
             return None  # nothing paused to resume: the planner opens a player
         return self._result(DONE if done else FAILED, line)
 
+    async def _direct_instant(self, calls) -> Optional[EngineResult]:
+        """The user's words were commands for this computer or its players (engine/direct.py): each one done in the
+        background, no model, no look. None: the first needs the screen after all (an app that isn't open): the
+        planner decides."""
+        if self._direct is None:
+            return None
+        if self.mode == Mode.DRY_RUN and any(c.kind not in ("info", "set") for c in calls):
+            return self._result(PLANNED, "I would do that in the background, without touching your screen.")
+        ok = True
+        for i, call in enumerate(calls):
+            if self.stopped():
+                return self._result(STOPPED, "Stopped.")
+            t0 = time.monotonic()
+            out = await self._direct(call, True)
+            self.trace.event("direct", what=f"{call.kind}:{call.what}", ok=out.ok, unsure=out.unsure,
+                             ms=int((time.monotonic() - t0) * 1000))
+            if out.unsure and not out.ok and not i:
+                return None
+            ok = ok and out.ok
+            self._direct_lines.append(out.line)
+        return self._result(DONE if ok else FAILED, " ".join(self._direct_lines))
+
+    async def _office_line(self, line: str) -> None:
+        """`office <statement>`: a change inside the user's open document, through the app itself, in the background."""
+        if self.office is None:
+            self._bad += 1
+            self.trace.event("line", ok=False, reason="no_office")
+            self._answers.append("NO OFFICE DOCUMENT IS OPEN for this: make one with make, or open theirs with files.")
+            if self._bad >= self.limits.max_bad_lines:
+                raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
+            raise _Replan()
+        words = line[7:].strip()
+        if self.mode == Mode.DRY_RUN:
+            self.tasks.add_command(f"Change {self.office.name} in the background", "office", tasks_mod.PLANNED)
+            return
+        t0, before = time.monotonic(), self.office.changes
+        shown, why = await self.office.run(words)
+        self.trace.event("office", phase="line", ok=not why, app=self.office.app, changes=self.office.changes - before,
+                         ms=int((time.monotonic() - t0) * 1000), **({"why": why.split(":")[0][:60]} if why else {}))  # never the line or the text
+        if why:
+            self.tasks.add_command(f"Change {self.office.name}", "office", tasks_mod.FAILED)
+            done = self.office.changes
+            self._answers.append(f"THIS LINE DID NOT WORK ({why}): office {words[:300]}\n" + (
+                "Every line before it in your reply is done: never write those again. " if done else "")
+                + "The document above is as it is now. Write the rest another way.")
+            self._miss("office")
+            self._office_bad = getattr(self, "_office_bad", 0) + 1
+            if self._office_bad >= 6:
+                raise _Finish(self._result(FAILED, f"I couldn't do that in {self.office.app}: {why}."))
+            raise _Replan()
+        if self.office.changes > before:
+            if not before:
+                self.tasks.add_command(f"Change {self.office.name}", "office", tasks_mod.DONE)
+        if shown:
+            self._answers.append(f"office {words[:120]} READS: {' ; '.join(shown)[:1500]}")
+        elif self.office.changes > before:
+            self._answers.append("DONE SO FAR in the document (shown above as it is now). If the goal is reached, write done.")
+        self._again = True
+
+    async def _to_the_screen(self, why: str) -> None:
+        """The document's window, forward, with its controls: for what the app's own object model can't do."""
+        self.trace.event("office", phase="to_screen", why=why)
+        app = self.office.app
+        if self.opener is None or self._rebind is None:
+            raise _Finish(self._result(FAILED, f"I can't reach that in {app} from here."))
+        await self.opener.open_app(app, True)
+        new = await self._rebind()
+        if new is None or getattr(new, "no_window", False):
+            raise _Finish(self._result(FAILED, f"I couldn't bring {app}'s window forward."))
+        self.driver, self.no_window, self.no_window_line = new, False, ""
+        self._stale, self._again = True, True
+        self._answers.append(f"{app.upper()}'S WINDOW IS IN FRONT NOW, with its controls.")
+        raise _Replan()
+
+    async def _pc(self, line: str) -> None:
+        """The planner's `pc "<command>"`: the same commands, for words the grammar didn't know."""
+        from . import direct as direct_mod
+
+        calls = direct_mod.planner_line(line)
+        if calls is None or self._direct is None:
+            self._bad += 1
+            self.trace.event("line", ok=False, reason="bad_pc")
+            self._answers.append(f"NOT A pc COMMAND: {line[:80]}. Use one of those listed, or another way.")
+            if self._bad >= self.limits.max_bad_lines:
+                raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
+            raise _Replan()
+        for call in calls:
+            if self.mode == Mode.DRY_RUN and call.kind not in ("info", "set"):
+                self.tasks.add_command(f"{line[3:].strip().strip(chr(34))[:80]} (in the background)", "pc", tasks_mod.PLANNED)
+                continue
+            t0 = time.monotonic()
+            out = await self._direct(call, False)
+            self.trace.event("direct", what=f"{call.kind}:{call.what}", ok=out.ok, unsure=out.unsure, origin="planner",
+                             ms=int((time.monotonic() - t0) * 1000))
+            self.tasks.add_command(line[3:].strip().strip('"')[:80], "pc", tasks_mod.DONE if out.ok else tasks_mod.FAILED)
+            self._answers.append(f"{'DONE IN THE BACKGROUND' if out.ok else 'THAT DID NOT WORK'}: {out.line}")
+            if out.ok:
+                self._direct_lines.append(out.line)
+            else:
+                self._again = True
+                raise _Replan()
+        self._again = True  # whatever is left comes next; nothing on the screen changed
+
+    @staticmethod
+    def _spotify_here(site: str) -> bool:
+        from ..platform import spotify
+
+        return site == "spotify" and spotify.available()
+
+    async def _spotify(self, site: str, q: str) -> Optional[EngineResult]:
+        """A song in the Spotify app, found and started in the background (platform/spotify.py). None: not possible
+        here, so the results page and the screen, as before."""
+        from . import direct as direct_mod
+
+        if not modes.acts(self.mode) or self._direct is None or not self._spotify_here(site):
+            return None
+        t0 = time.monotonic()
+        out = await self._direct(direct_mod.Call("spotify", "track", q), True)
+        self.trace.event("play", phase="background", ok=out.ok, ms=int((time.monotonic() - t0) * 1000))
+        if out.ok:
+            self.tasks.add_command("Play it on Spotify", "play", tasks_mod.DONE, "background")
+            return self._result(DONE, out.line)
+        return None
+
     async def _play(self, site: str, q: str, origin: str, task=None) -> Optional[EngineResult]:
         """E9: play through the play lane's own steps. A hit opens the playable link through act() (no card, no
         planner round); a dry run only shows "I'd open …". A miss opens the results page and returns None: the planner
@@ -961,6 +1096,10 @@ class Engine:
         was found and the credits: never what was asked for or a link."""
         from ..play import SITE_NAME
 
+        if origin == "planner":
+            res = await self._spotify(site, q)
+            if res is not None:
+                return res
         name = SITE_NAME.get(site, site)
         t0 = time.monotonic()
         if self._home is None and modes.acts(self.mode):
@@ -1034,9 +1173,7 @@ class Engine:
         """Live, 18 Dec ("screen doesn't change unless I do so or ask"): after pressing the song's Play, ask the
         player's media session (no look, no model) whether that song is playing. It is: put back the window the user
         was in and the pointer where it was, and say what's playing. None: not sure (the planner looks, as before)."""
-        import sys
-
-        if sys.platform != "win32" or MEDIA is None:
+        if MEDIA is None:
             return None
         want = _title_words(q)
         for _ in range(3):
@@ -1168,7 +1305,11 @@ class Engine:
                          "carried out: write the ONE next step (click, type, key …) and it is pointed at and said for "
                          "the user to do; you may add point, circle, arrow or highlight lines and a say line. Then "
                          "stop: you look again after the user has done it. When the goal is reached, write done.")
-        if self.no_window:
+        if self.no_window and self.office is not None:
+            parts.append("WORKING IN THE BACKGROUND: the document below is worked in through its own app; its window is "
+                         "not being looked at. Only if something can't be done with office lines (a dialog, an app button) "
+                         "write screen: its window then comes forward and you get its controls.")
+        elif self.no_window:
             parts.append("NO WINDOW IS IN FRONT: there is no screen to click, type or scroll in. Answer, ask, open a "
                          "site (open url) or an app, or play; for anything on the screen, say what to bring forward.")
         return "\n".join(parts)
@@ -1207,9 +1348,18 @@ class Engine:
         history = self.tasks.summary()
         if self._answers:
             history = (history + "\n" if history else "") + "\n".join(self._answers[-3:])
+        context = self._context()
+        if self.office is not None:
+            t0 = time.monotonic()
+            try:
+                context = "\n".join(x for x in (context, await self.office.context()) if x)
+                self.trace.event("office", phase="read", app=self.office.app, ms=int((time.monotonic() - t0) * 1000))
+            except Exception as e:  # closed meanwhile, or showing a pop-up: the screen way is still there
+                self.trace.event("office", phase="read", app=self.office.app, error=type(e).__name__)
+                return self._result(FAILED, getattr(e, "message", "") or f"{self.office.app} didn't answer.")
         req = PlanRequest(goal=self.goal, observation=obs, image=image,
                           screen_unchanged=obs.image is not None and image is None, history=history, turn=self.looks,
-                          context=self._context())
+                          context=context)
         self.trace.event("plan", look=self.looks, frame_px=list(image.px) if image is not None else None,
                          unchanged=req.screen_unchanged)
         reader = LineReader()
@@ -1233,7 +1383,7 @@ class Engine:
                     first = False
                     self.trace.event("planner", outcome="first_word", ms=int((time.monotonic() - t0) * 1000))
                 for line in reader.feed(chunk):
-                    n_lines += 1
+                    n_lines += 0 if line.lower().startswith("office ") else 1  # many small edits in one go are fine
                     if n_lines > MAX_LINES:
                         return None
                     await self._line(line)
@@ -1302,6 +1452,14 @@ class Engine:
             return
         if line.lower().startswith("job "):
             await self._job(line)
+            return
+        if line.lower().startswith("office "):
+            await self._office_line(line)
+            return
+        if self.office is not None and line.strip().lower() == "screen":
+            await self._to_the_screen("planner")
+        if line.lower().startswith("pc "):
+            await self._pc(line)
             return
         if line.lower().startswith("web "):
             await self._web(line)
@@ -1399,6 +1557,8 @@ class Engine:
         if k in (CommandKind.OPEN_URL, CommandKind.OPEN_APP) and self.opener is not None:
             await self._open(cmd, t0, origin, use_model)
             return
+        if self.no_window and self.office is not None and self.mode != Mode.DRY_RUN:
+            await self._to_the_screen(k.value)
         if self.no_window:  # G1: a screen command with nothing to work in: one line, never a refusal up front
             self.trace.event("line", **command_fields(cmd), outcome="no_window", **({"origin": origin} if origin else {}))
             self.tasks.add_command(describe(cmd, None), k.value, tasks_mod.SKIPPED, "no_window")
@@ -1900,6 +2060,14 @@ class Engine:
 
     async def _done(self, cmd: Command) -> None:
         words = cmd.text.strip()[:2000] or "Done."  # live: a 300-char cap cut an answer mid-sentence
+        if self.office is not None and self.office.changes and not self.acted and self.mode != Mode.DRY_RUN:
+            self.tasks.add_command("Finish", "done", tasks_mod.DONE)  # each change was made by the app, or refused
+            raise _Finish(self._result(DONE, words))
+        if self._direct_lines and not self.acted and self.mode != Mode.DRY_RUN:
+            # everything was done in the background: what happened is known, not read off the screen
+            self.tasks.add_command("Finish", "done", tasks_mod.DONE)
+            raise _Finish(self._result(DONE, words if cmd.text.strip() and "?" in self.goal
+                                       else " ".join(self._direct_lines)))
         if self.mode == Mode.DRY_RUN:
             if not any(e.kind not in ("say", "ask", "done") and e.state != tasks_mod.DONE
                        for e in self.tasks.commands()):  # nothing left to plan (an answer, or a named open, done)

@@ -14,6 +14,7 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Optional, Protocol, Sequence
 
+from .direct import PLANNER_HELP
 from ..autopilot.decide import FENCE, render_control
 from ..autopilot.types import Observation, Screenshot
 
@@ -38,18 +39,17 @@ hover X,Y "label"        only with a PICTURE: rest the pointer there (a tooltip,
 type @N "text"           type into a field: the GOAL's words, or writing it asks you to compose
 select @N "option"       pick an option
 key "Enter"              a key or shortcut: Enter, Tab, Escape, arrows, a letter or digit, "cmd+t" (a calculator
-                         takes digits as keys; its operators are buttons: "Multiply by", "Percent", "Equals"); and for whatever is
-                         playing (an app or a browser player): "MediaPlayPause", "MediaNextTrack",
-                         "MediaPreviousTrack", "VolumeUp", "VolumeDown", "VolumeMute"
+                         takes digits as keys; its operators are buttons: "Multiply by", "Percent", "Equals")
 open app "Name"          open an app on this computer (Word, Excel, Spotify, WhatsApp, Notepad, Settings …)
 scroll up | scroll down  also left and right, a count of 1-20 notches, and a place: scroll down 5 at X,Y
 point @N "label"         show the user where something is (ink on the screen; nothing is clicked); or point X,Y
 highlight @N             mark a control (or highlight X,Y W,H); circle X,Y R; arrow X1,Y1 X2,Y2; clear
 open url "https://…"
 play "what" on youtube   play a song or video (or: on spotify); it's looked up and opened for you, no clicks
-files "the task"         files, folders, system settings (dark mode, volume, brightness, Wi-Fi, which screens or
-                         monitors show the desktop), screenshots, opening a file or folder (made-up: files "tidy
-                         the Quarkle folder", files "turn the volume down")
+{PLANNER_HELP}
+files "the task"         files, folders, screenshots, opening a file or folder, and the settings pc doesn't have
+                         (wallpaper, which monitors show the desktop, lock, sleep) (made-up: files "tidy the Quarkle
+                         folder")
 make "the whole task"    MAKING a finished thing from what you know: an essay, letter, report, CV, budget, deck,
                          a sheet with charts or pivots, code, as Word, PDF, Excel, PowerPoint, a web page or a
                          script, saved where they said and opened. The strongest AI writes it all (made-up: make
@@ -82,7 +82,7 @@ Pick the way that finishes the job:
 - An app or service the user names (Spotify, WhatsApp, Word, Slack, Notion …): its app first (open app "Name"); only
   when there is no such app on this computer (you'll be told), its website (open url). Then do the WHOLE job inside
   it with screen commands: search, pick, play, pause, skip, type, send … whatever the user says, until it's done.
-- Play, pause, next, previous, louder, softer, mute on something already playing: key "MediaPlayPause" and the others.
+- Playing, pausing, skipping, louder, softer, a setting, or how this computer is doing: pc. Then done.
 - The user says to use their mouse and keyboard, or to do it in an app ("open Word and write …"): do it on the
   screen in that app (open app, then click and type). Never hand that to files.
 - A song or video to find and play: play. Files, folders, settings, or a file to make: files. Several steps of

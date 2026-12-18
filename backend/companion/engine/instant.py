@@ -42,6 +42,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
+from . import direct
 from ..autopilot.types import Command, CommandKind, Control, KEY_COMBOS, KEYS, Lane, MAX_SCROLL, Observation
 
 REPEAT_S = 15.0
@@ -145,8 +146,8 @@ def media_words(low: str) -> Optional[tuple]:
 
 @dataclass(frozen=True)
 class Instant:
-    kind: str  # scroll, page, tab, browser, undo, press, click, type, open, again
-    commands: tuple = ()  # ready Commands; click and type are bound to the look (bind())
+    kind: str  # scroll, page, tab, browser, undo, press, click, type, open, again, media, direct
+    commands: tuple = ()  # ready Commands; click and type are bound to the look (bind()); direct: its Calls
     text: str = ""  # type: the text; open: the app
     direction: str = ""  # scroll/page: up | down
     count: int = 0
@@ -273,6 +274,9 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
     got = media_words(low)  # the player's own controls, in the background (no window, no pointer)
     if got is not None:
         return Instant("media", text=got[0], site=got[1])
+    calls = direct.match(words)  # this computer and its players, in the background (engine/direct.py)
+    if calls is not None:
+        return Instant("direct", commands=tuple(calls))
 
     m = _PLAY.match(s) or _PLAY_HI.match(s)  # E9: a whole shape (its "on" isn't a joiner); what to play has none
     if m:

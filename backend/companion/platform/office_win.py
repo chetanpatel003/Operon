@@ -203,7 +203,15 @@ class WinOffice:
         self._call(go)
 
     def close(self, path: str) -> None:
-        self._call(lambda: self._doc(path).Close(False))  # office.py saves first
+        def go():  # office.py saves first
+            doc = self._doc(path)
+            if kind_of(path) == "powerpoint":  # its Close takes no "don't save": it would ask
+                doc.Saved = True
+                doc.Close()
+            else:
+                doc.Close(False)
+
+        self._call(go)
 
     def activate(self, path: str, sheet: str) -> bool:
         def go():

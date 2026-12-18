@@ -1940,6 +1940,8 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
                                 profile="shortcut:undo")
         msg = (f"Undone: {u.what}." if res.ok else "Okay, I left it as it is." if res.status == "declined"
                else "I couldn't undo that.")
+        if u.kind == "office_undo" and res.ok and res.detail.get("part"):
+            msg = f"I took back most of {u.what}, but not every part of it. Have a quick look at it."
         if u.kind == "files_undo" and res.detail.get("skipped"):
             # Phase 7 (e): the count only, never the names.
             n, k = res.detail.get("restored", 0), res.detail["skipped"]

@@ -17,6 +17,7 @@ import logging
 import time
 from typing import Optional, Sequence
 
+from . import direct as direct_mod
 from . import config, instant as instant_mod, modes
 from .actor import GateActor
 from .killswitch import KillSwitch
@@ -689,6 +690,34 @@ def plan_summary(lines: Sequence[str]) -> str:
     return line + " This was a dry run, so nothing was clicked."
 
 
+async def _office(turn, words: str, mode: Mode):
+    """The open PowerPoint, Excel or Word document this request is about (platform/office_live.py), else None. Work in
+    it goes through the app itself, so no window is looked at or raised and the user's own typing never stops it."""
+    from ..platform import office_live
+    from . import private
+
+    if mode == Mode.GUIDE or not office_live.available():
+        return None
+    try:
+        path = await asyncio.to_thread(office_live.pick, words, str(getattr(getattr(turn, "task", None), "work_office",
+                                                                            "") or ""))
+        if not path:
+            return None
+        host = direct_mod.OfficeHost(turn, path, words)
+        return host if private.allows_app(host.app) else None
+    except Exception:
+        log.exception("looking for an open Office document failed")
+        return None
+
+
+def _in_background(inst) -> bool:
+    if inst.kind == "play" and inst.site == "spotify":
+        from ..platform import spotify
+
+        return spotify.available()
+    return inst.kind in ("media", "direct")
+
+
 async def run(turn, host, words: str) -> Optional[EngineResult]:
     from . import live
 
@@ -735,8 +764,10 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
     except Exception:
         pass
     inst = instant_mod.match(words)
-    # a player's own controls (pause, next...) need no window: never choose or bring one forward for them
-    driver = None if inst is not None and inst.kind == "media" else await _driver(turn, host, mode)
+    # what is done in the background (a player's controls, a setting, a song in the Spotify app) needs no window:
+    # never choose or bring one forward for it
+    office = None if inst is not None else await _office(turn, words, mode)
+    driver = None if office is not None or (inst is not None and _in_background(inst)) else await _driver(turn, host, mode)
     if driver is None:
         # G1: nothing usable in front (no window, Oculiz's own, one that can't be read). The request still runs:
         # answers, asks, opening a site or an app, play and screen-free instant commands; a screen command gets
@@ -771,7 +802,8 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
                  opener=OPENER_FACTORY(turn, host) if OPENER_FACTORY is not None else OpenHost(turn, host),
                  rebind=lambda: _rebind(turn, host, mode), forward=lambda: _forward_opened(turn),
                  files=FILES_FACTORY(turn, host) if FILES_FACTORY is not None else FilesHost(turn, host),
-                 jobs=JOBS_FACTORY(turn, host) if JOBS_FACTORY is not None else JobsHost(turn, host))
+                 jobs=JOBS_FACTORY(turn, host) if JOBS_FACTORY is not None else JobsHost(turn, host),
+                 direct=lambda call, named: direct_mod.run(call, turn, host, named=named), office=office)
     RUNNING = eng
     try:
         res = await eng.run()
@@ -779,6 +811,11 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
         RUNNING = None
         ui.unring()
         remember_task_window(turn, eng.driver, eng.acted)
+        if office is not None:
+            try:
+                await office.close()
+            except Exception:
+                log.exception("closing the Office work failed")
         try:
             await eng.driver.close()  # the driver it ended with (G1: a rebind may have changed it)
         except Exception:
