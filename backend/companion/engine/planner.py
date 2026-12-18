@@ -34,12 +34,15 @@ click @N "name" double   a double-click (open a file, select a word); also right
                          held keys: shift, ctrl, alt, cmd (click @N "name" ctrl = add to a selection)
 click_at X,Y "label"     only with a PICTURE: its pixels and the name of what is there (the same words may follow:
                          click_at 120,340 "Q3 report.xlsx" double)
-drag X1,Y1 X2,Y2 "label" only with a PICTURE: press on what is named, move, let go (a file onto a folder, a slider)
+drag X1,Y1 X2,Y2 "label" only with a PICTURE: press on what is named, move, let go (a file onto a folder, a slider,
+                         a window's edge); over words it SELECTS them: from just before the first to just after the last
 hover X,Y "label"        only with a PICTURE: rest the pointer there (a tooltip, a menu that opens on hover)
 type @N "text"           type into a field: the GOAL's words, or writing it asks you to compose
 select @N "option"       pick an option
-key "Enter"              a key or shortcut: Enter, Tab, Escape, arrows, a letter or digit, "cmd+t" (a calculator
-                         takes digits as keys; its operators are buttons: "Multiply by", "Percent", "Equals")
+key "Enter"              a key or shortcut: Enter, Tab, Escape, Backspace, Delete, arrows, Home, End, a letter or digit,
+                         "ctrl+a" all, "ctrl+c" copy, "ctrl+x" cut, "ctrl+v" paste, "ctrl+z" undo, "ctrl+y" redo, "ctrl+b",
+                         "ctrl+t", "shift+left", "ctrl+shift+left" (a word), "shift+end" select (a calculator takes
+                         digits as keys; its operators are buttons: "Multiply by", "Percent", "Equals")
 open app "Name"          open an app on this computer (Word, Excel, Spotify, WhatsApp, Notepad, Settings …)
 scroll up | scroll down  also left and right, a count of 1-20 notches, and a place: scroll down 5 at X,Y
 point @N "label"         show the user where something is (ink on the screen; nothing is clicked); or point X,Y

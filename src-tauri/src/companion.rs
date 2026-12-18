@@ -448,7 +448,7 @@ fn win_key(k: &str) -> Option<(u16, bool)> {
                 "]" => (0xDD, false),
                 "=" => (0xBB, false), // VK_OEM_PLUS (the = / + key)
                 "-" => (0xBD, false), // VK_OEM_MINUS
-                "delete" => (0x2E, true),
+                "delete" | "forwarddelete" => (0x2E, true),
                 "f4" => (0x73, false),
                 // Jarvis: media and volume keys (VK_MEDIA_PLAY_PAUSE, NEXT, PREV; VK_VOLUME_UP, DOWN, MUTE)
                 "mediaplaypause" => (0xB3, true),
@@ -475,6 +475,9 @@ pub fn browser_input(input: &crate::shell_socket::BrowserInput) -> bool {
                 "cmd+[" => (vec![VK_MENU], "left"),
                 "cmd+]" => (vec![VK_MENU], "right"),
                 "cmd+q" => (vec![VK_MENU], "f4"),
+                "cmd+shift+z" => (vec![VK_CONTROL], "y"), // redo
+                "alt+shift+left" => (vec![VK_CONTROL, VK_SHIFT], "left"), // select a word (alt on a Mac, ctrl here)
+                "alt+shift+right" => (vec![VK_CONTROL, VK_SHIFT], "right"),
                 _ => {
                     let parts: Vec<&str> = k.split('+').collect();
                     let (m, b) = parts.split_at(parts.len().saturating_sub(1));

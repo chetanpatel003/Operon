@@ -97,8 +97,9 @@ pub const TYPE_MAX: usize = 2000;
 /// input field is active (main.rs).
 // Fix 5 (Chetan, 15 Dec 2026): single letters a-z and digits 0-9 too (YouTube's "f", "k"), with the same checks:
 // the request's pid in front, no secure input active (main.rs), and the backend's focus check (never into a text field).
-pub const BROWSER_KEYS: [&str; 55] = [
+pub const BROWSER_KEYS: [&str; 56] = [
     "enter", "tab", "space", "escape", "backspace", "up", "down", "left", "right", "pageup", "pagedown", "home", "end",
+    "forwarddelete", // the Delete key (removes the character after the caret, or what is selected)
     "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
     // Jarvis (17 Dec 2026): media and volume keys, for whatever is playing (an app or a browser player)
     "mediaplaypause", "medianext", "mediaprev", "volumeup", "volumedown", "volumemute",
@@ -109,9 +110,11 @@ pub const SCROLL_MAX: i64 = 10;
 // Force quit, lock, log out, power and screenshot combinations are not here: never sent.
 // Freefall parity: cmd+= / cmd+- / cmd+0 (zoom in, zoom out, actual size), safe.
 // Live, 18 Dec 2026: cmd+n (a new email, document or window) and cmd+a (select all), safe.
-pub const KEY_COMBOS: [&str; 33] = [
+pub const KEY_COMBOS: [&str; 50] = [
     "cmd+t", "cmd+n", "cmd+f", "cmd+a", "cmd+r", "cmd+l", "cmd+[", "cmd+]", "ctrl+tab", "ctrl+shift+tab", "cmd+c", "cmd+z", "cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9", "cmd+w", "cmd+v", "cmd+x", "cmd+q", "cmd+delete", "cmd+shift+delete", "cmd+s", "cmd+p", "cmd+shift+t",
     "cmd+=", "cmd+-", "cmd+0",
+    // editing and selecting (18 Dec 2026): redo, bold, italic, underline, the field before, select by keys
+    "cmd+shift+z", "cmd+b", "cmd+i", "cmd+u", "shift+tab", "shift+left", "shift+right", "shift+up", "shift+down", "shift+home", "shift+end", "alt+shift+left", "alt+shift+right", "cmd+home", "cmd+end", "cmd+shift+home", "cmd+shift+end",
 ];
 
 #[derive(Debug, PartialEq)]

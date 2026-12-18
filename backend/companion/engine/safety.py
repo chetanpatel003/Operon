@@ -172,7 +172,7 @@ def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope],
             and (ctl.role or "").lower() == "button" and " ".join((ctl.name or "").lower().split()) in _PAD \
             and check is not None and getattr(check, "allowed", False) and not getattr(check, "reason_code", ""):
         return "number_pad"
-    if cmd.kind == CommandKind.KEY and cmd.key not in ("Enter", "Space", "Backspace") and cmd.key not in KEY_COMBOS:
+    if cmd.kind == CommandKind.KEY and cmd.key not in ("Enter", "Space", "Backspace", "Delete") and cmd.key not in KEY_COMBOS:
         return "plain_key"
     if cmd.kind == CommandKind.TYPE and ctl is not None and not ctl.secure and (ctl.role or "").lower() in FIELD_ROLES \
             and (ctl.name or "").strip() and "\n" not in cmd.text and scope is not None and scope.user_said(cmd.text):

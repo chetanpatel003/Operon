@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from . import direct
+from ..autopilot.keys import canonical
 from ..autopilot.types import Command, CommandKind, Control, KEY_COMBOS, KEYS, Lane, MAX_SCROLL, Observation
 
 REPEAT_S = 15.0
@@ -98,6 +99,15 @@ _FIXED = {
     "naya tab": "new_tab", "naya tab kholo": "new_tab", "nayi tab": "new_tab",
     "undo": "undo", "undo that": "undo", "undo it": "undo",
 }
+# Editing, said plainly: what is selected, in the app in front. Whole phrases only ("copy the second row" is a task).
+_THIS = r"(?:\s+(?:it|this|that|the\s+selection|the\s+selected\s+text|selected\s+text|the\s+text|here))?"
+_EDIT = tuple((k, re.compile(r"^(?:" + w + r")$", re.I)) for k, w in (
+    ("cmd+a", r"select\s+(?:all|everything)(?:\s+(?:the\s+)?text)?|select\s+all\s+of\s+(?:it|this)"),
+    ("cmd+c", r"copy" + _THIS), ("cmd+x", r"cut" + _THIS), ("cmd+v", r"paste" + _THIS),
+    ("cmd+shift+z", r"redo" + _THIS), ("cmd+b", r"(?:make\s+(?:it|this|that)\s+)?bold" + _THIS),
+    ("cmd+i", r"(?:make\s+(?:it|this|that)\s+)?italics?" + _THIS), ("cmd+u", r"underline" + _THIS),
+    ("Backspace", r"backspace"),
+))
 BROWSER_ONLY = {"find", "back", "forward", "reload", "new_tab"}
 _FIXED_KEYS = {"find": "cmd+f", "forward": "cmd+]", "reload": "cmd+r", "new_tab": "cmd+t", "undo": "cmd+z"}
 
@@ -219,6 +229,10 @@ def _key(spec: str) -> str:
     s = spec.strip().strip('"').strip("'").lower()
     if s in _KEY_NAMES:
         return _KEY_NAMES[s]
+    s = re.sub(r"\s+(?:key|button)$", "", s)
+    got = canonical(s)
+    if got:
+        return got
     if len(s) == 1 and s.isalnum():
         return s if s in KEYS else ""
     parts = [p for p in re.split(r"\s*\+\s*|\s+|-", s) if p]
@@ -252,6 +266,9 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
         return Instant("browser", (Command(CommandKind.KEY, key=_FIXED_KEYS[what]),), browser_only=True)
     if _CLICK.match(low) or low in ("click karo", "yahan click", "yaha click"):
         return Instant("click")
+    for key, words_re in _EDIT:
+        if words_re.match(low):
+            return Instant("press", (Command(CommandKind.KEY, key=key),))
     m = _CLICK2.match(low)
     if m:
         return Instant("click", text=m.group("k").lower())  # Freefall parity: double / right

@@ -240,7 +240,7 @@ POINTER_MAX_CLICKS = 3
 KEYS = ("space", "return", "tab")  # the only keys input("key") sends (phase 5's keyboard way)
 # PR B (uix/own-browser): input("browser", what="key") has its own list (src-tauri shell_socket::BROWSER_KEYS)
 BROWSER_KEYS = ("enter", "tab", "space", "escape", "backspace", "up", "down", "left", "right", "pageup", "pagedown",
-                "home", "end") + tuple("abcdefghijklmnopqrstuvwxyz0123456789") \
+                "home", "end", "forwarddelete") + tuple("abcdefghijklmnopqrstuvwxyz0123456789") \
     + ("mediaplaypause", "medianext", "mediaprev", "volumeup", "volumedown", "volumemute")  # Jarvis: media
 BROWSER_SCROLL_MAX = 10
 # PR G: the key combinations the shell sends (src-tauri shell_socket::KEY_COMBOS): autopilot/types.KEY_COMBOS plus
@@ -248,7 +248,10 @@ BROWSER_SCROLL_MAX = 10
 SHELL_COMBOS = ("cmd+t", "cmd+n", "cmd+f", "cmd+a", "cmd+r", "cmd+l", "cmd+[", "cmd+]", "ctrl+tab", "ctrl+shift+tab", "cmd+c", "cmd+z",
                 "cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9", "cmd+w", "cmd+v",
                 "cmd+x", "cmd+q", "cmd+delete", "cmd+shift+delete", "cmd+s", "cmd+p", "cmd+shift+t",
-                "cmd+=", "cmd+-", "cmd+0")  # Freefall parity: zoom
+                "cmd+=", "cmd+-", "cmd+0",  # Freefall parity: zoom
+                "cmd+shift+z", "cmd+b", "cmd+i", "cmd+u", "shift+tab", "shift+left", "shift+right", "shift+up",
+                "shift+down", "shift+home", "shift+end", "alt+shift+left", "alt+shift+right", "cmd+home", "cmd+end",
+                "cmd+shift+home", "cmd+shift+end")  # editing and selecting
 WATCH_KINDS = ("window_opened", "focus_changed", "value_changed", "user_input")
 
 

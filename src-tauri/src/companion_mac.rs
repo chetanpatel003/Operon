@@ -818,6 +818,7 @@ fn mac_key_code(k: &str) -> Option<u16> {
                 "=" => 24,
                 "-" => 27,
                 "delete" => 51,
+                "forwarddelete" => 117,
                 _ => return None,
     })
 }
@@ -826,6 +827,16 @@ pub fn browser_input(input: &crate::shell_socket::BrowserInput) -> bool {
     use crate::shell_socket::BrowserInput;
     match input {
         BrowserInput::Key(k) => {
+            // Windows' way of naming a Mac's: the start and end of a line or of everything are cmd with an arrow
+            let k: &str = match *k {
+                "shift+home" => "cmd+shift+left",
+                "shift+end" => "cmd+shift+right",
+                "cmd+home" => "cmd+up",
+                "cmd+end" => "cmd+down",
+                "cmd+shift+home" => "cmd+shift+up",
+                "cmd+shift+end" => "cmd+shift+down",
+                other => other,
+            };
             // PR G: "cmd+shift+t" -> its modifiers as flags, then the last part's key code
             let mut flags: u64 = 0;
             let parts: Vec<&str> = k.split('+').collect();

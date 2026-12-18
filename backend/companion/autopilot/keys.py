@@ -12,7 +12,9 @@ from __future__ import annotations
 from typing import Awaitable, Callable, Optional
 
 from . import errors
-from .types import CHAR_KEYS, COMBO_ASKS, COMBO_REVERSIBLE, COMBO_UNDO, KEY_COMBOS
+from .types import CHAR_KEYS, COMBO_ASKS, COMBO_REVERSIBLE, COMBO_UNDO, KEY_COMBOS, KEYS
+
+_BY_LOWER = {k.lower(): k for k in KEYS}
 
 TEXT = "text"       # focus is a text field
 SECURE = "secure"   # focus is a secure field
@@ -20,7 +22,7 @@ OTHER = "other"     # focus is something else (a button, a list, a player, the p
 UNKNOWN = ""        # focus couldn't be read
 
 # Decide's keys (types.KEYS) -> the shell's names (src-tauri shell_socket::BROWSER_KEYS and KEY_COMBOS)
-SHELL_NAME = {"Enter": "enter", "Tab": "tab", "Escape": "escape", "Space": "space", "Backspace": "backspace",
+SHELL_NAME = {"Enter": "enter", "Tab": "tab", "Escape": "escape", "Space": "space", "Backspace": "backspace", "Delete": "forwarddelete",
               "ArrowUp": "up", "ArrowDown": "down", "ArrowLeft": "left", "ArrowRight": "right", "PageUp": "pageup",
               "PageDown": "pagedown", "Home": "home", "End": "end", **{c: c for c in CHAR_KEYS},
               "MediaPlayPause": "mediaplaypause", "MediaNextTrack": "medianext", "MediaPreviousTrack": "mediaprev",
@@ -53,6 +55,47 @@ def sends(field_name: str) -> bool:
     """The focused field sends what is typed in it when Enter is pressed (by its accessible name)."""
     n = " ".join(str(field_name or "").split())[:80]
     return bool(n and _SENDS.search(n) and not _NOT_SENDS.search(n))
+
+
+# The Delete key edits in a text box and in these apps (undo brings it back). Anywhere else (a folder, a mail list, a
+# chat) it removes the thing that is selected, so a card asks first.
+DELETE_CARD = "Press Delete in {app}? It removes what's selected."
+_EDITORS = _re.compile(r"\b(?:word|excel|powerpoint|notepad|wordpad|onenote|pages|numbers|keynote|textedit|paint|"
+                       r"libreoffice|visual studio|code|figma|canva)\b", _re.I)
+
+# The names a key goes by -> the one this table uses. Live, 18 Dec: the AI writes Windows' own names on Windows
+# ("ctrl+c"), and every one of them was refused because the table has the Mac's.
+_ALIAS = {"del": "Delete", "return": "Enter", "esc": "Escape", "spacebar": "Space", "back space": "Backspace", "up": "ArrowUp",
+          "down": "ArrowDown", "left": "ArrowLeft", "right": "ArrowRight", "pgup": "PageUp", "pgdn": "PageDown",
+          "page up": "PageUp", "page down": "PageDown", "ctrl+y": "cmd+shift+z", "cmd+y": "cmd+shift+z",
+          "alt+left": "cmd+[", "alt+right": "cmd+]", "ctrl+shift+left": "alt+shift+left",
+          "ctrl+shift+right": "alt+shift+right"}
+_MODS = {"control": "ctrl", "command": "cmd", "option": "alt", "⌘": "cmd"}
+_LASTS = {"arrowleft": "left", "arrowright": "right", "arrowup": "up", "arrowdown": "down", "del": "delete", "plus": "="}
+
+
+def canonical(name: str) -> str:
+    """The table's name of a key or combination, whatever it was called ("Ctrl+C", "del", "shift+ArrowLeft"); "" when it
+    isn't one Oculiz may press. Nothing new is allowed here: the answer is always in types.KEYS."""
+    s = " ".join(str(name or "").strip().lower().split())
+    if s in _BY_LOWER:
+        return _BY_LOWER[s]
+    if s in _ALIAS:
+        return _ALIAS[s]
+    parts = [p.strip() for p in s.split("+")]
+    if len(parts) < 2 or not all(parts):
+        return ""
+    mods = [_MODS.get(p, p) for p in parts[:-1]]
+    if len(set(mods)) != len(mods) or not set(mods) <= {"cmd", "ctrl", "alt", "shift"}:
+        return ""
+    s = "+".join([m for m in ("cmd", "ctrl", "alt", "shift") if m in mods] + [_LASTS.get(parts[-1], parts[-1])])
+    if s in _BY_LOWER:
+        return _BY_LOWER[s]
+    if s in _ALIAS:
+        return _ALIAS[s]
+    if "ctrl" in mods and "cmd" not in mods:
+        return _BY_LOWER.get(s.replace("ctrl", "cmd", 1), "")
+    return ""
 
 
 def is_char(key: str) -> bool:
@@ -90,6 +133,13 @@ async def check(key: str, app: str, focus: Callable[[], Awaitable[str]], ask: Ca
         if f == OTHER:
             return ""
         return "" if await ask(PRESS_CARD.format(key=key, app=app)) else errors.DECLINED
+    if key == "Delete":
+        f = await focus()
+        if f == SECURE:
+            return errors.SECURE_FIELD
+        if f == TEXT or _EDITORS.search(app):
+            return ""
+        return "" if await ask(DELETE_CARD.format(app=app)) else errors.DECLINED
     tier = tier_of(key)
     if not tier:
         return ""  # a plain key (Enter, Tab, the arrows, the page keys): as before

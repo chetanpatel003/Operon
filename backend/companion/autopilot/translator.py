@@ -18,7 +18,8 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 from . import errors
-from .types import DIRECTIONS, KEYS, MAX_CLICKS, MAX_SCROLL, MODIFIERS, REQUIRES, Command, CommandKind
+from .keys import canonical
+from .types import DIRECTIONS, MAX_CLICKS, MAX_SCROLL, MODIFIERS, REQUIRES, Command, CommandKind
 
 log = logging.getLogger("oculiz.autopilot.translator")
 
@@ -55,7 +56,6 @@ _BUTTON_WORDS = {"left": "left", "right": "right", "middle": "middle"}
 _COUNT_WORDS = {"double": 2, "triple": 3, "x2": 2, "x3": 3}
 _MOD_WORDS = {"shift": "shift", "ctrl": "ctrl", "control": "ctrl", "alt": "alt", "option": "alt", "cmd": "cmd",
               "command": "cmd"}
-_KEYS_BY_LOWER = {k.lower(): k for k in KEYS}
 
 # Shell or code shapes outside quotes. A reply with one is code, not a step.
 _CODE_OUTSIDE = re.compile(r"[;|&`<>{}$\\]|\$\(|&&|\|\||\bimport\b|\bdef\b|\bexec\b|\beval\b|\bos\.|\bsubprocess\b")
@@ -322,9 +322,10 @@ def _parse(reply: str) -> Command:
     elif kind is CommandKind.KEY:
         exactly(1)
         k = _text(rest[0], 20, "key") if rest[0][0] == "str" else rest[0][1]
-        if k.lower() not in _KEYS_BY_LOWER:
+        name = canonical(k)
+        if not name:
             raise _Bad(errors.BAD_ARGUMENT, "key not allowed")
-        cmd = Command(kind, key=_KEYS_BY_LOWER[k.lower()])
+        cmd = Command(kind, key=name)
     elif kind is CommandKind.SCROLL:
         # scroll up|down|left|right [N] [at X,Y]: N notches (1-20); "at" a point of this screenshot moves the pointer
         need(1)

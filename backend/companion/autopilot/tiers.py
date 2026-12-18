@@ -485,7 +485,7 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
     elif kind == CommandKind.HOVER:
         base = Tier.READ  # it only moves the pointer: a tooltip or a hover menu shows
     elif kind == CommandKind.KEY:
-        base = Tier.CHANGE if command.key in ("Enter", "Space", "Backspace") else Tier.READ
+        base = Tier.CHANGE if command.key in ("Enter", "Space", "Backspace", "Delete") else Tier.READ
         finds += _signin_key_findings(command, obs)  # F245: Enter submits a sign-in form from any field
         focused = next((c for c in obs.controls if "focused" in c.state), None)
         if focused is not None and command.key in ("Enter", "Space"):

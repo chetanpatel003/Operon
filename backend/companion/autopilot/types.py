@@ -144,13 +144,20 @@ KEY_COMBOS: dict = {
     "cmd+p": COMBO_ASKS,
     # Freefall parity: zoom in, zoom out, actual size
     "cmd+=": COMBO_SAFE, "cmd+-": COMBO_SAFE, "cmd+0": COMBO_SAFE,
+    # Editing (the user, 18 Dec 2026: "copy, paste, backspace, delete, etc"): redo, bold, italic, underline, the field
+    # before, and selecting: by a letter or line, to the line's start or end, a word (alt+shift+left/right: ctrl+shift
+    # on Windows), to the start or end of everything.
+    **{k: COMBO_SAFE for k in ("cmd+shift+z", "cmd+b", "cmd+i", "cmd+u", "shift+tab",
+                               "shift+left", "shift+right", "shift+up", "shift+down", "shift+home", "shift+end",
+                               "alt+shift+left", "alt+shift+right", "cmd+home", "cmd+end", "cmd+shift+home",
+                               "cmd+shift+end")},
 }
 # A reversible combination's undo (a combination itself)
 COMBO_UNDO = {"cmd+w": "cmd+shift+t", "cmd+v": "cmd+z", "cmd+x": "cmd+z"}
 # Jarvis (17 Dec 2026): the media and volume keys. They work on whatever is playing (the Spotify app, a browser
 # player, YouTube, any music or video app): play/pause, next, previous, louder, softer, mute.
 MEDIA_KEYS = ("MediaPlayPause", "MediaNextTrack", "MediaPreviousTrack", "VolumeUp", "VolumeDown", "VolumeMute")
-KEYS = ("Enter", "Tab", "Escape", "Space", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+KEYS = ("Enter", "Tab", "Escape", "Space", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
         "PageUp", "PageDown", "Home", "End") + CHAR_KEYS + tuple(KEY_COMBOS) + MEDIA_KEYS
 
 

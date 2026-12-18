@@ -5,7 +5,7 @@ import time
 import pytest
 
 from backend.agents import jobs
-from backend.companion.engine import direct
+from backend.companion.engine import direct, instant
 from backend.companion.engine.lines import LineReader, answer
 from backend.companion.engine.loop import live_question
 from backend.companion.platform import media
@@ -148,3 +148,66 @@ def test_a_number_pad_needs_no_risk_call():
     assert fast_allow(click, b("Multiply by"), None, ok) == "number_pad" and fast_allow(click, b("Five"), None, ok)
     for name in ("Send", "Delete", "Pay now", "Clear all history", "OK"):
         assert fast_allow(click, b(name), None, ok) == "", name
+
+
+def test_keys_by_any_usual_name():
+    from backend.companion.autopilot import translator
+    from backend.companion.autopilot.keys import canonical
+
+    for said, key in (("ctrl+c", "cmd+c"), ("Ctrl+V", "cmd+v"), ("ctrl+x", "cmd+x"), ("ctrl+z", "cmd+z"), ("ctrl+y", "cmd+shift+z"),
+                      ("Del", "Delete"), ("Delete", "Delete"), ("backspace", "Backspace"), ("shift+ArrowLeft", "shift+left"),
+                      ("ctrl+shift+right", "alt+shift+right"), ("ctrl+tab", "ctrl+tab"), ("alt+left", "cmd+["),
+                      ("ctrl+shift+end", "cmd+shift+end"), ("Return", "Enter"), ("left", "ArrowLeft")):
+        assert canonical(said) == key, said
+        assert translator.translate(f'key "{said}"').command.key == key
+    for never in ("ctrl+alt+delete", "alt+f4", "cmd+alt+escape", "ctrl+cmd+q", "win+l", "cmd+shift+3", "ctrl+", "+c", "F1", ""):
+        assert canonical(never) == "", never
+
+
+def test_editing_said_plainly_is_one_key():
+    for words, key in (("select all", "cmd+a"), ("copy this", "cmd+c"), ("copy", "cmd+c"), ("cut it", "cmd+x"),
+                       ("paste it here", None), ("paste here", "cmd+v"), ("redo", "cmd+shift+z"), ("make it bold", "cmd+b"),
+                       ("press delete", "Delete"), ("press the delete key", None), ("press ctrl+c", "cmd+c"),
+                       ("hit backspace", "Backspace"), ("copy the second row", None)):
+        got = instant.match(words)
+        if key is None:
+            assert got is None or got.kind != "press", words
+        else:
+            assert got.kind == "press" and got.commands[0].key == key, words
+
+
+@pytest.mark.parametrize("app,focus,asks", [("Notepad", "text", False), ("Excel", "other", False),
+                                            ("File Explorer", "other", True), ("Outlook", "other", True),
+                                            ("File Explorer", "text", False), ("Chrome", "", True)])
+def test_delete_edits_text_and_asks_before_it_removes_a_thing(app, focus, asks):
+    from backend.companion.autopilot import errors, keys
+
+    cards = []
+
+    async def f():
+        return focus
+
+    async def ask(text):
+        cards.append(text)
+        return False
+
+    why = asyncio.run(keys.check("Delete", app, f, ask))
+    assert bool(cards) is asks and why == (errors.DECLINED if asks else "")
+
+
+def test_every_mouse_action_is_read():
+    from backend.companion.autopilot import translator
+    from backend.companion.autopilot.types import CommandKind as K
+
+    for line, kind, more in (('click @3', K.CLICK, {"button": "left", "count": 1}),
+                             ('click @3 right', K.CLICK, {"button": "right"}),
+                             ('click @3 double', K.CLICK, {"count": 2}),
+                             ('click @3 triple', K.CLICK, {"count": 3}),
+                             ('click @3 shift', K.CLICK, {"mods": ("shift",)}),
+                             ('click_at 100,200 "b.txt" ctrl', K.CLICK_AT, {"mods": ("ctrl",)}),
+                             ('drag 100,200 400,200 "Total sales"', K.DRAG, {"x2": 400, "y2": 200}),
+                             ('hover 10,20 "File"', K.HOVER, {}), ("scroll down 5 at 300,400", K.SCROLL, {"amount": 5}),
+                             ("scroll right 2", K.SCROLL, {"direction": "right"})):
+        c = translator.translate(line).command
+        assert c is not None and c.kind == kind, line
+        assert all((tuple(getattr(c, k)) if k == "mods" else getattr(c, k)) == v for k, v in more.items()), (line, c)

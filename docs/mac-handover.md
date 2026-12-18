@@ -35,6 +35,12 @@ QuickTime, VLC, Word, Excel and PowerPoint as each is first used.
 
 - **Live questions** (the next match, trains, weather, news, fares) go straight to the web search and are answered in the
   card, with no look at the screen. Lists, quotes and long text in an answer are safe.
+- **Keyboard:** copy, cut, paste, undo, redo, Backspace, Delete, bold, italic, underline, select all, and selecting by
+  letter, word, line or to the end. The AI may use Windows' or the Mac's names (`autopilot/keys.canonical`). Delete asks
+  first outside a text box or an editor. New Mac code to check in `companion_mac.rs`: `forwarddelete` (key 117), and
+  `shift+home`, `cmd+home` and the like turned into cmd with an arrow.
+- **Mouse:** left, right and middle click, double and triple, with shift, ctrl, alt or cmd held, drag (also over words to
+  select them), hover, and scrolling four ways. Nothing new in Rust; only the AI's instructions changed.
 - **Typing** several lines at once, **select all** (`cmd+a`), full screen for the video that plays, and the user's own
   folders opened at once. Rust changed too: `KEY_COMBOS` in `shell_socket.rs`.
 
@@ -90,7 +96,9 @@ QuickTime, VLC, Word, Excel and PowerPoint as each is first used.
 6. "Open Notes and write a shopping list": the green pointer glides to each place and the screen edges glow.
 7. "When is the next India match?" and "trains from Delhi to Patna tomorrow": a card with the answer, nothing opened.
 8. "Open Notes and write a to-do list for a client meeting", then "select all the text and copy it".
-9. `python -m pytest -q` in `.venv-mac`.
+9. In Notes: "select all", "copy", "paste", "undo", "redo", "press delete", "make it bold". Then in Finder: right-click a
+   file, double-click a folder, and "press delete" with a file selected (a card must ask).
+10. `python -m pytest -q` in `.venv-mac`.
 
 ## Known test failures (also on `main`)
 
