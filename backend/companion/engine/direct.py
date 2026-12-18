@@ -201,7 +201,7 @@ def _place(s: str, verb_given: bool = False) -> Optional[list[Call]]:
     for where, words in _WHERE:
         m = re.match(rf"^{verb}{_APPNAME}{_TO}(?:half\s+)?{words}{_OF_SCREEN}$", s)
         if m and not re.search(r"\band\b|,", m.group("a")):
-            loose = "" if re.match(r"^(?:snap|dock|tile)\b", s) else "app"  # "move the title to the left": only an app's name
+            loose = "" if where == "other screen" or re.match(r"^(?:snap|dock|tile)\b", s) else "app"  # "move the title to the left": only an app's name
             return [Call("window", where, loose, _this(m.group("a")))]
         if re.match(rf"^snap\s+{words}{_OF_SCREEN}$", s):
             return [Call("window", where)]
