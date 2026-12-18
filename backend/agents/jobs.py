@@ -342,11 +342,52 @@ async def _oculiz_search(query: str) -> str:
     return _with_sources(msg.get("content") or "", msg.get("annotations"))
 
 
+SEARCH_ORDER = ("perplexity", "openrouter", "openai", "anthropic", "google")  # the user's own keys, cheapest first
+
+
+def search_provider() -> str:
+    """Which search runs: the first of the user's own keys that can search the web, else Oculiz AI (its server
+    route, its daily cap). The user's direction, 18 Dec: with their own key, web search just works."""
+    if os.environ.get("OCULIZ_FAKE_BRAIN") == "1":
+        return "fake"
+    from .. import edition
+
+    if edition.own_keys():
+        for p in SEARCH_ORDER:
+            if config.get_key(p):
+                return p
+    return "oculiz_ai"
+
+
+async def search(query: str) -> str:
+    """A web search on the best key the user has (search_provider): an answer with its sources, or a line starting
+    "Web search isn't available" / "search failed". A failed own-key search falls back to Oculiz AI once."""
+    provider = search_provider()
+    out = await _web_search(provider, query)
+    if provider == "fake":
+        return out
+    if provider != "oculiz_ai" and out.startswith(("search failed", "Web search isn't available")):
+        alt = await _oculiz_search(query)
+        if not alt.startswith(("search failed", "Web search isn't available")):
+            return alt
+    return out
+
+
 async def _web_search(provider: str, query: str) -> str:
     """An answer with citations: through Oculiz AI in v1 (F57), or
     OpenRouter's web plugin on a cheap model with the user's own key."""
     if provider == "oculiz_ai":
         return await _oculiz_search(query)
+    if provider == "anthropic":
+        from . import claude_search
+
+        return await claude_search.search(config.get_key("anthropic") or "", query)
+    if provider == "openai":
+        return await _openai_search(query)
+    if provider == "google":
+        return await _gemini_search(query)
+    if provider == "perplexity":
+        return await _perplexity_search(query)
     if provider != "openrouter":
         return SEARCH_UNAVAILABLE
     client = _client(provider)
@@ -360,6 +401,69 @@ async def _web_search(provider: str, query: str) -> str:
         return f"search failed: {e}"
     msg = r.choices[0].message
     return _with_sources(msg.content or "", getattr(msg, "annotations", None))
+
+
+async def _openai_search(query: str) -> str:
+    """OpenAI's own web search tool (Responses API) on the user's OpenAI key."""
+    from openai import AsyncOpenAI
+
+    client = AsyncOpenAI(api_key=config.get_key("openai") or "", timeout=60.0, max_retries=1)
+    try:
+        r = await client.responses.create(model=model_config.get("jobs_web_search_openai"),
+                                          tools=[{"type": "web_search"}], input=SEARCH_PROMPT.format(query=query))
+    except Exception as e:  # noqa: BLE001: the SDK's typed errors all end the same way here
+        return f"search failed: {type(e).__name__}"
+    urls = []
+    for item in getattr(r, "output", None) or []:
+        for part in getattr(item, "content", None) or []:
+            for a in getattr(part, "annotations", None) or []:
+                if getattr(a, "url", None):
+                    urls.append(a.url)
+    return _with_urls(getattr(r, "output_text", "") or "", urls)
+
+
+async def _gemini_search(query: str) -> str:
+    """Gemini with Google Search grounding on the user's Google AI key (the key goes in a header, never the URL)."""
+    import httpx
+
+    model = model_config.get("jobs_web_search_gemini")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    body = {"contents": [{"parts": [{"text": SEARCH_PROMPT.format(query=query)}]}], "tools": [{"google_search": {}}]}
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as http:
+            res = await http.post(url, json=body, headers={"x-goog-api-key": config.get_key("google") or ""})
+        if res.status_code != 200:
+            return f"search failed: Google said {res.status_code}"
+        cand = (res.json().get("candidates") or [{}])[0]
+    except Exception as e:  # noqa: BLE001
+        return f"search failed: {type(e).__name__}"
+    text = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts") or [])
+    chunks = (cand.get("groundingMetadata") or {}).get("groundingChunks") or []
+    return _with_urls(text, [(c.get("web") or {}).get("uri", "") for c in chunks])
+
+
+async def _perplexity_search(query: str) -> str:
+    """Perplexity's Sonar (a search model) on the user's Perplexity key, through its OpenAI-compatible API."""
+    from openai import AsyncOpenAI
+
+    client = AsyncOpenAI(api_key=config.get_key("perplexity") or "", base_url="https://api.perplexity.ai",
+                         timeout=60.0, max_retries=1)
+    try:
+        r = await client.chat.completions.create(model=model_config.get("jobs_web_search_perplexity"),
+                                                 messages=[{"role": "user", "content": SEARCH_PROMPT.format(query=query)}])
+    except Exception as e:  # noqa: BLE001
+        return f"search failed: {type(e).__name__}"
+    cites = getattr(r, "citations", None) or (getattr(r, "model_extra", None) or {}).get("citations") or []
+    return _with_urls(r.choices[0].message.content or "", [c for c in cites if isinstance(c, str)])
+
+
+def _with_urls(text: str, urls) -> str:
+    urls = list(dict.fromkeys(u for u in urls if u))
+    if not text.strip():
+        return "search failed: no answer"
+    if urls and not all(u in text for u in urls[:3]):
+        text = text.rstrip() + "\n\nSources:\n" + "\n".join(f"- {u}" for u in urls[:6])
+    return text
 
 
 # ---------------------------------------------------------------------------- running
@@ -588,7 +692,7 @@ async def _dispatch(job: dict, provider: str, name: str, args: dict, workspace: 
     if name == "fetch_url":
         return await asyncio.to_thread(tools.fetch_url, args.get("url") or "")
     if name == "web_search":
-        return await _web_search(provider, args.get("query") or "")
+        return await search(args.get("query") or "")
     if name == "ask_user":
         answer = await _ask(job, args.get("question") or "")
         return f"The user replied: {answer}"

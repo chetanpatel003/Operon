@@ -25,6 +25,7 @@ from typing import Awaitable, Callable, Optional, Protocol, Sequence
 from ..autopilot import translator
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Observation
+from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
 from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod
 from .frames import FrameGate
 from .killswitch import KillSwitch
@@ -35,6 +36,7 @@ from .safety import ALLOW, CONFIRM, DENY, Safety, Verdict
 from .trace import EngineTrace, command_fields, target_fields
 
 # Outcomes
+ESCALATE_AFTER = 2  # item 3: misses before a stronger model takes over the planning
 DONE, PLANNED, STOPPED, FAILED, LIMIT, DECLINED, REFUSED, ASKED = (
     "done", "planned", "stopped", "failed", "limit", "declined", "refused", "asked")
 
@@ -213,8 +215,7 @@ async def _web_search(query: str) -> str:
     """The jobs' web search (Oculiz AI's search route, or OpenRouter's web plugin on the user's own key)."""
     from ...agents import jobs
 
-    provider, _model = await jobs.pick_model()
-    return await jobs._web_search(provider, query)
+    return await jobs.search(query)
 
 
 WEB_SEARCH = _web_search  # tests swap it
@@ -568,6 +569,15 @@ class Engine:
         self._obs: Optional[Observation] = None
         self._home = None  # (the user's window, the pointer) before a play opened its app
         self._before: Optional[list] = None  # the controls before Oculiz acted (the done check compares)
+        self._ledger = verify_mod.Ledger()  # item 2: what each action should leave on the screen, read back in code
+        # item 4: the user's yes, kept for the task and honoured by every check under the engine (gate, opener)
+        self._approvals = approvals_mod.Approvals(getattr(getattr(getattr(actor, "gate", None), "turn", None), "task",
+                                                          None))
+        self._trail: list[str] = []  # item 5: the steps taken, by control name (never a typed value)
+        self._recipe: Optional[dict] = None  # item 5: a way that worked here before, shown to the planner
+        self._place = ""  # where the task began (an app's name or a site's host): where its recipe belongs
+        self._misses = 0  # item 3: actions that failed or didn't hold; at ESCALATE_AFTER a stronger model plans
+        self._escalated = False
         self._stale = False
         self._answers: list[str] = []
         self.last_task = last_task  # E3: {"goal", "steps"} of the last finished task, for `routine save`
@@ -636,6 +646,12 @@ class Engine:
         return False
 
     def _result(self, outcome: str, line: str) -> EngineResult:
+        if self._recipe is not None and outcome in (FAILED, LIMIT):
+            try:
+                learned_mod.outcome(self._place, self._recipe, False)  # item 5: a way that didn't work here loses
+            except Exception:
+                pass
+            self._recipe = None
         return EngineResult(outcome, line, self.mode, self.tasks, self.looks, self.acted, self.task_id)
 
     def _limit(self) -> str:
@@ -699,7 +715,7 @@ class Engine:
                 if res is not None:
                     return res
             obs = await self._look()
-            before = (self.acted, len(self._answers), self._again, self.shown)
+            before = (self.acted, len(self._answers), self._again, self.shown, self._escalated)
             outcome = await self._plan_and_run(obs)
             self._count_credits()
             if outcome is not None:
@@ -722,7 +738,8 @@ class Engine:
                     self._again = False
                     continue
                 return await self._show_plan()
-            if (self.acted, len(self._answers), self._again, self.shown) != before:
+            # a round that handed the task to a stronger model is progress: that model gets its own looks
+            if (self.acted, len(self._answers), self._again, self.shown, self._escalated) != before:
                 noop = 0
                 continue
             noop += 1
@@ -1037,6 +1054,8 @@ class Engine:
             parts.append("ROUTINES the user saved: " + ", ".join(f'"{n}"' for n in names))
         if self.last_task and self.last_task.get("goal"):
             parts.append(f'LAST TASK (finished): "{str(self.last_task["goal"])[:200]}"')
+        if self._recipe is not None:
+            parts.append(learned_mod.hint(self._recipe))
         if self.mode == Mode.BACKGROUND:
             parts.append("BACKGROUND MODE: the pointer never moves, so click_at, drag, hover, a double, right or "
                          "held-key click and a scroll at a place are refused: use @N controls and keys.")
@@ -1061,6 +1080,18 @@ class Engine:
         obs = await self.driver.observe()
         self.looks += 1
         self._obs, self._stale = obs, False
+        if self.looks == 1 and modes.acts(self.mode):
+            self._place = learned_mod.place_of(obs.where or obs.title or "")
+            try:
+                self._recipe = learned_mod.find(self._place, self.goal)
+            except Exception:
+                self._recipe = None
+            if self._recipe is not None:
+                self.trace.event("recipe", place=self._place, steps=len(self._recipe.get("steps") or []))
+        for line in self._ledger.review(obs):
+            self._answers.append(line)
+            self.trace.event("verify", outcome="failed", **self._ledger.counts())
+            self._miss("check_failed")
         if self._before is None or not self.acted:
             self._before = control_names(obs)  # the screen before Oculiz did anything: what "done" is checked against
         self.trace.event("look", n=self.looks, controls=len(obs.controls), picture=obs.image is not None,
@@ -1201,6 +1232,7 @@ class Engine:
             self._answers.append(wrong)
             if self._bad >= self.limits.max_bad_lines:
                 raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
+            self._miss("bad_line")
             raise _Replan()
         parsed = translator.translate(line)
         if not parsed.ok:
@@ -1491,9 +1523,14 @@ class Engine:
                                     else "", host="" if cmd.kind == CommandKind.OPEN_APP else
                                     (urlsplit(cmd.url).hostname or "").lower().removeprefix("www."))
         if verdict.action == CONFIRM and not asked:
-            if not await self.host.confirm(verdict.card or f"{what}?"):
+            if self._approvals.has(cmd, None, self._obs):
+                asked = True  # item 4: opened with the user's yes earlier in this task
+            elif not await self.host.confirm(verdict.card or f"{what}?"):
                 self.tasks.add_command(what, cmd.kind.value, tasks_mod.SKIPPED, verdict.rule)
                 raise _Finish(self._result(DECLINED, "OK, I didn't open it."))
+            else:
+                self._approvals.grant(cmd, None, self._obs)
+                asked = True  # item 4: the user's yes here is the opener's answer too: one card, not two
         if self.stopped():
             raise _Finish(self._result(STOPPED, "Stopped."))
         t1 = time.monotonic()
@@ -1507,6 +1544,8 @@ class Engine:
         self.trace.event("open", kind=cmd.kind.value, named=named, mode=self.mode.value, ok=ok, reason="" if ok else
                          status, open_ms=int((time.monotonic() - t1) * 1000), **({"origin": origin} if origin else {}))
         self.tasks.add_command(what, cmd.kind.value, tasks_mod.DONE if ok else tasks_mod.FAILED, verdict.rule)
+        if ok:
+            self._trail.append(learned_mod.step_of(cmd, None))
         if not ok:
             if status == "private":  # Freefall parity: Private mode opens only the shared app
                 from . import private
@@ -1596,12 +1635,14 @@ class Engine:
             if self.mode == Mode.DRY_RUN:
                 self.tasks.add_command(f"@{cmd.ref} isn't on the screen", cmd.kind.value, tasks_mod.SKIPPED)
                 return None
+            self._miss("no_such_control")
             raise _Replan()
         if self._stale and modes.acts(self.mode):
             fresh = await self.driver.observe()
             again = fresh.control(cmd.ref)
             if again is None or again.role != ctl.role or again.name != ctl.name:
                 self.trace.event("line", **command_fields(cmd), outcome="ref_moved")
+                self._miss("ref_moved")
                 raise _Replan()
             self._obs, self._stale = fresh, False
             return again
@@ -1612,14 +1653,28 @@ class Engine:
             self.tasks.add_command(what, cmd.kind.value, tasks_mod.REFUSED, verdict.rule)
             await self.host.say(verdict.card)
             raise _Finish(self._result(REFUSED, verdict.card))
+        if self._ledger.pending():
+            # item 2: what the last action should have left is read back BEFORE the next one runs (the Enter or the
+            # Send after typing would clear the field, and a wrong value must never be sent)
+            seen = await self.driver.observe()
+            bad = self._ledger.review(seen)
+            if bad:
+                self._answers.extend(bad)
+                self.trace.event("verify", outcome="failed_before_next", **self._ledger.counts())
+                self._miss("check_failed")
+                raise _Replan()
         confirmed = False
-        if verdict.action == CONFIRM:
+        if verdict.action == CONFIRM and self._approvals.has(cmd, ctl, self._obs):
+            confirmed = True  # item 4: the user said yes to exactly this earlier in the task: not asked twice
+            self.trace.event("confirm", rule=verdict.rule, answer="approved_earlier")
+        elif verdict.action == CONFIRM:
             yes = await self.host.confirm(verdict.card or f"{what}?")
             self.trace.event("confirm", rule=verdict.rule, answer="yes" if yes else "no")
             if not yes:
                 self.tasks.add_command(what, cmd.kind.value, tasks_mod.SKIPPED, verdict.rule)
                 raise _Finish(self._result(DECLINED, "OK, I didn't do that. Nothing else changed."))
             confirmed = True
+            self._approvals.grant(cmd, ctl, self._obs)
         if self.stopped():  # the user may have stopped it while the card was up
             raise _Finish(self._result(STOPPED, "Stopped."))
         target = target_of(cmd, ctl, what)
@@ -1638,10 +1693,37 @@ class Engine:
         if self.stopped():
             raise _Finish(self._result(STOPPED, "Stopped."))
         if not res.ok:
+            self._miss(res.reason or "act_failed")
             raise _Replan()
+        self._ledger.note(cmd, ctl)
+        self._trail.append(learned_mod.step_of(cmd, ctl))
         self._stale = True
         if self._limit():
             raise _Replan()
+
+    def _learn(self) -> None:
+        """Item 5: a done with nothing the engine checked failing keeps its steps for the next task like it here."""
+        if self.mode not in (Mode.DRIVE, Mode.BACKGROUND) or self._ledger.failed() or not self._place:
+            return
+        try:
+            if self._recipe is not None:
+                learned_mod.outcome(self._place, self._recipe, True)
+            rec = learned_mod.learn(self._place, self.goal, self._trail)
+            if rec is not None:
+                self.trace.event("learned", place=self._place, steps=len(rec["steps"]))
+        except Exception:
+            pass
+
+    def _miss(self, why: str) -> None:
+        """Item 3: the cheap model plans first; after ESCALATE_AFTER misses (a failed action, a check that didn't hold,
+        a control that isn't there, a line that made no sense) the rest of the task is planned by a stronger one."""
+        self._misses += 1
+        if self._escalated or self._misses < ESCALATE_AFTER:
+            return
+        up = getattr(self.planner, "escalate", None)
+        if callable(up) and up():
+            self._escalated = True
+            self.trace.event("escalate", why=why, misses=self._misses)
 
     async def _done(self, cmd: Command) -> None:
         words = cmd.text.strip()[:2000] or "Done."  # live: a 300-char cap cut an answer mid-sentence
@@ -1651,6 +1733,19 @@ class Engine:
                 raise _Finish(self._result(DONE, words))  # nothing to act on: the planner just answered
             self.tasks.add_command("Finish", "done", tasks_mod.PLANNED)
             raise _Finish(await self._show_plan())
+        if self.acted and (self._ledger.pending() or self._ledger.failed()):
+            # item 2: the last actions are read back from the real screen before done is believed
+            seen = await self.driver.observe()
+            for line in self._ledger.review(seen):
+                self._answers.append(line)
+            bad = self._ledger.failed()
+            self.trace.event("verify", outcome="done_check", **self._ledger.counts())
+            if bad:
+                if not self._limit():
+                    raise _Replan()
+                e = bad[-1]
+                raise _Finish(self._result(FAILED, f"I couldn't get it right: I {e.what}, but it shows "
+                                                   f"\"{e.last[:80]}\"."))
         if self.quick is not None and self.acted:
             obs = await self.driver.observe()
             ans = await quick_mod.ask(self.quick, quick_mod.STEP_DONE,
@@ -1659,8 +1754,10 @@ class Engine:
             self.trace.event("quick", question="step_done", answer=ans.value, by=ans.source, ms=ans.ms)
             if ans.source == "model" and ans.value is False and not self._limit():
                 self._answers.append("CHECK: the screen does not show the goal done yet.")
+                self._miss("not_done")
                 raise _Replan()
         self.tasks.add_command("Finish", "done", tasks_mod.DONE)
+        self._learn()
         if self._files_acted is not None and self.acted == self._files_acted:
             words = ""  # nothing done on the screen after Files, which already said what it did
         raise _Finish(self._result(DONE, words))

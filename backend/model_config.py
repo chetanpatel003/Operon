@@ -32,6 +32,11 @@ DEFAULTS: dict = {
                         "anthropic/claude-sonnet-5.5"],
     "jobs_openai": "gpt-4o-mini",
     "jobs_web_search_openrouter": "openai/gpt-6-luna",
+    # Web search on the user's other own keys (jobs.search): each provider's own search.
+    "jobs_web_search_openai": "gpt-5-mini",
+    "jobs_web_search_anthropic": "claude-opus-5-5",
+    "jobs_web_search_gemini": "gemini-flash-lite-latest",
+    "jobs_web_search_perplexity": "sonar",
     # The own-key router's classifier model per provider (the cheapest capable one).
     "router_defaults": {"claude": "claude-haiku-4-5-20251001", "gpt4o": "gpt-4o-mini", "gemini": "gemini-flash-latest",
                         "mistral": "mistral-small-latest", "deepseek": "deepseek-chat"},
