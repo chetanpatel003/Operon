@@ -719,3 +719,68 @@ def test_the_ais_own_words_are_never_sent_unseen():
     asyncio.run(Engine(goal="reply to Sam", driver=d, planner=ScriptedPlanner(['type @2 "I quit"\nkey "Enter"\n', 'done "ok"\n']),
                        host=host, actor=DirectActor(d), quick=quick.ScriptedQuick({quick.RISK: 0.0})).run())
     assert asked == ['Send "I quit"?']
+
+
+def test_a_key_pressed_a_number_of_times_runs_at_once():
+    from backend.companion.engine import instant
+
+    for words, key, n in (("press backspace 5 times", "Backspace", 5), ("hit tab twice", "Tab", 2),
+                          ("press delete three times", "Delete", 3), ("press enter", "Enter", 1)):
+        got = instant.match(words)
+        assert got is not None and [c.key for c in got.commands] == [key] * n, words
+
+
+def test_a_quote_closed_before_a_list_is_not_shown():
+    from backend.companion.engine.lines import answer
+
+    got = answer('done "It has four items:"\n- One\n- Two "best" plan\n- Three"')
+    assert got == 'It has four items:\n• One\n• Two "best" plan\n• Three'
+
+
+def test_a_file_opens_in_the_app_named_on_windows(monkeypatch, tmp_path):
+    from backend.companion.platform import apps, office
+
+    book = tmp_path / "Cafe budget.xlsx"
+    book.write_bytes(b"x")
+    shown, started = [], []
+    monkeypatch.setattr(office, "installed", lambda p: True)
+    monkeypatch.setattr(office, "show", lambda p: shown.append(p) or True)
+    monkeypatch.setattr(apps.proc, "start", lambda argv: started.append(argv))
+    assert apps.win_open_with(str(book), "excel")["app"] == "Excel" and shown == [str(book)]
+    exe = tmp_path / "notepad++.exe"
+    exe.write_bytes(b"x")
+    monkeypatch.setattr(apps, "find_app", lambda name, os_name=None: str(exe))
+    assert apps.win_open_with(str(book), "notepad++")["path"] == str(book) and started == [[str(exe), str(book)]]
+    monkeypatch.setattr(apps, "find_app", lambda name, os_name=None: "shell:AppsFolder\\Some.App")
+    import pytest
+    from backend.companion.platform.files import FilesError
+
+    with pytest.raises(FilesError):
+        apps.win_open_with(str(book), "some app")
+
+
+def test_a_document_with_a_live_cursor_is_a_place_to_type(monkeypatch):
+    from backend.companion import uia
+
+    class T2:
+        def __init__(self, active):
+            self.active = active
+
+        def QueryInterface(self, _):
+            return self
+
+        def GetCaretRange(self):
+            return (self.active, object())
+
+    class El:
+        def __init__(self, ct, pattern):
+            self.CurrentControlType, self._p = ct, pattern
+
+        def GetCurrentPattern(self, pid):
+            return self._p if pid == uia._TEXT_PATTERN2 else None
+
+    monkeypatch.setitem(uia._state, "mod", type("M", (), {"IUIAutomationTextPattern2": object})())
+    assert uia._caret_live(El(uia._DOCUMENT, T2(1)))            # Word's page
+    assert not uia._caret_live(El(uia._DOCUMENT, T2(0)))        # a document without a cursor
+    assert not uia._caret_live(El(uia._DOCUMENT, None))         # a web page (no such pattern)
+    assert not uia._caret_live(El(50000, T2(1)))                # not a document at all

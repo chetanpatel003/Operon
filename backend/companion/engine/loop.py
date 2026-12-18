@@ -789,6 +789,7 @@ class Engine:
         self._misses = 0  # item 3: actions that failed or didn't hold; at ESCALATE_AFTER a stronger model plans
         self._escalated = False
         self._stale = False
+        self._moved = False  # the task opened another window: the next look says where the work is
         self._bad_look = -1  # the look whose reply had a line that couldn't be read
         self._unseen = False  # an action since the last look whose effect nothing confirmed
         self._answers: list[str] = []
@@ -1603,7 +1604,10 @@ class Engine:
         obs = await self.driver.observe()
         self.looks += 1
         self._obs, self._stale, self._unseen = obs, False, False
-        if self.looks == 1 and modes.acts(self.mode):
+        if (self.looks == 1 or self._moved) and modes.acts(self.mode):
+            # where the work is done: after the task opened an app, that app (live, 19 Dec: a Notepad list was filed
+            # under the terminal that happened to be in front when it was asked)
+            self._moved = False
             self._place = learned_mod.place_of(obs.where or obs.title or "")
             try:
                 self._recipe = learned_mod.find(self._place, self.goal)
@@ -2211,6 +2215,7 @@ class Engine:
         if new is None:
             return
         old, self.driver = self.driver, new
+        self._moved = True
         if hasattr(self.actor, "driver"):
             self.actor.driver = new  # GateActor: act() and the gate, then THIS window
         self.no_window = bool(getattr(new, "no_window", False))

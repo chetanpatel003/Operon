@@ -53,6 +53,9 @@ def answer(line: str) -> str:
         return ""
     s = re.sub(r'"[\s.;]*$', "", m.group(1)) if not m.group(1).rstrip().endswith('\\"') else m.group(1)
     s = s.replace('\\"', '"').replace("\\n", "\n").replace("\\\\", "\\")
+    # Live, 19 Dec: the AI closed its quote after "four items:" and wrote the list after it: a quote left alone at the
+    # end of a line is that closing mark, never words
+    s = "\n".join(x.rstrip()[:-1].rstrip() if x.rstrip().endswith('"') and x.count('"') % 2 else x for x in s.split("\n"))
     return tidy(re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", s))
 
 

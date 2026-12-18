@@ -178,7 +178,7 @@ def launch(app: str, os_name: str | None = None) -> dict:
 def open_with(path: str, app: str, task_id: str, os_name: str | None = None) -> dict:
     p = F._guard(path, task_id, anywhere=True)
     if _win(os_name):
-        raise FilesError("not_yet", "Opening in a named app isn't something I do on Windows yet.")
+        return win_open_with(str(p), app)
     where = find_app(app, os_name)
     if where is None:
         raise FilesError("missing", f"{app} isn't installed, as far as I can see.")
@@ -186,6 +186,38 @@ def open_with(path: str, app: str, task_id: str, os_name: str | None = None) -> 
     if r.returncode != 0:
         raise FilesError("failed", "That didn't open.")
     return {"path": str(p), "app": os.path.basename(where).rsplit(".", 1)[0]}
+
+
+def _lnk_target(lnk: str) -> str:
+    """The program a Start menu shortcut starts ("" for a store app's entry, which has none)."""
+    if not lnk.lower().endswith(".lnk"):
+        return lnk if lnk.lower().endswith(".exe") and os.path.isfile(lnk) else ""
+    try:
+        sh = proc.com_object("Shell.Application")
+        item = sh.NameSpace(os.path.dirname(lnk)).ParseName(os.path.basename(lnk))
+        target = str(item.GetLink.Path or "")
+    except Exception:
+        return ""
+    return target if target.lower().endswith(".exe") and os.path.isfile(target) else ""
+
+
+def win_open_with(path: str, app: str) -> dict:
+    """Windows' "open this file in that app" (live, 19 Dec: "open cafe budget in excel" found the file and then said
+    Windows couldn't). An Office file asked for in its own Office app opens there as Oculiz opens every Office file (and
+    comes to the front); any other app is started with the file given to it, the way "Open with" does."""
+    from . import office
+
+    kind = office.kind_of(path)
+    if kind and _norm(app) in {_norm(x) for x in also(office.APP_NAMES[kind])} | {kind} and office.installed(path):
+        return {"path": path, "app": office.APP_NAMES[kind], "front": office.show(path)}
+    where = find_app(app, "windows")
+    if where is None:
+        raise FilesError("missing", f"{app} isn't installed, as far as I can see.")
+    exe = _lnk_target(where)
+    if not exe:
+        raise FilesError("not_yet", f"{app_name(where)} doesn't take a file from me. Open it there with File, Open.")
+    proc.start([exe, path])  # the user's own file, in the app they named
+    return {"path": path, "app": app_name(where)}
 
 
 def _mac_running(app: str):

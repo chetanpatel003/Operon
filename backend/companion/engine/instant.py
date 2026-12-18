@@ -50,6 +50,7 @@ REPEAT_S = 15.0
 MAX_SCROLLS = 10
 MAX_PAGES = 10
 MAX_TYPE = 200
+MAX_PRESSES = 20
 MAX_APP = 40
 
 _NUM = {"a": 1, "an": 1, "one": 1, "once": 1, "two": 2, "twice": 2, "three": 3, "four": 4, "five": 5, "six": 6,
@@ -80,6 +81,7 @@ _ZOOM = {"zoom in": "cmd+=", "zoom out": "cmd+-", "reset zoom": "cmd+0", "actual
 _TYPE = re.compile(r"^type\s+(?P<t>.+)$", re.I | re.S)
 _OPEN = re.compile(r"^(?:open|launch|start)\s+(?P<a>.+)$|^(?P<b>.+?)\s+(?:kholo|khol do|chalu karo)$", re.I)
 _PRESS = re.compile(r"^(?:press|hit|tap)\s+(?P<k>.+)$", re.I)
+_TIMES = re.compile(r"^(?P<k>.+?)\s+(?:(?P<w>once|twice|thrice)|" + _N.replace("(", "(?P<n>", 1) + r"\s+times?)$", re.I)
 _AGAIN = re.compile(r"^(?:again|once more|one more time|do it again|phir se|fir se|dobara|ek baar aur)$", re.I)
 _MORE = re.compile(r"^(?:a\s+(?:little|bit|tad)\s+more|little\s+more|bit\s+more|thoda\s+(?:aur|or)|thora\s+aur)$",
                    re.I)
@@ -336,8 +338,13 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
         return _scrolls(d, 1)
     m = _PRESS.match(s)
     if m:
-        k = _key(m.group("k"))
-        return Instant("press", (Command(CommandKind.KEY, key=k),)) if k else None
+        # "press backspace 5 times", "hit tab twice" (live, 19 Dec: a count went to the AI, 3.6 s)
+        n, words = 1, m.group("k")
+        c = _TIMES.match(words)
+        if c:
+            words, n = c.group("k"), {"once": 1, "twice": 2, "thrice": 3}.get((c.group("w") or "").lower()) or _num(c.group("n"))
+        k = _key(words)
+        return Instant("press", (Command(CommandKind.KEY, key=k),) * max(1, min(MAX_PRESSES, n))) if k else None
     m = _TYPE.match(s)
     if m:
         text = m.group("t").strip()

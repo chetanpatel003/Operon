@@ -543,13 +543,32 @@ def _focused() -> dict | None:
             pw = bool(el.CurrentIsPassword)
         except Exception:
             pass
-        kind = "edit" if _is_page_doc(el) else _CT.get(el.CurrentControlType, "control")
+        kind = "edit" if _is_page_doc(el) or _caret_live(el) else _CT.get(el.CurrentControlType, "control")
         return {"kind": kind, "name": " ".join((el.CurrentName or "").split())[:80],
                 "rect": [x, y, w, h], "password": pw,
                 "read_only": kind != "edit" and el.CurrentControlType == _DOCUMENT
                 and el.GetCurrentPropertyValue(_P_READONLY) is True}  # a web page or a PDF itself
     except Exception:
         return None
+
+
+_TEXT_PATTERN2 = 10024
+
+
+def _caret_live(el) -> bool:
+    """A document showing a live text cursor: words typed now go there. Live, 19 Dec: Word's page says it is read-only and
+    has no value (it isn't a text box), so "write a letter" clicked into it and then refused to type. A web page or a PDF
+    has no live cursor (unless the user turned on caret browsing, and then typing there is what it is for)."""
+    try:
+        if el.CurrentControlType != _DOCUMENT:
+            return False
+        p = el.GetCurrentPattern(_TEXT_PATTERN2)
+        if not p:
+            return False
+        active, _range = p.QueryInterface(_state["mod"].IUIAutomationTextPattern2).GetCaretRange()
+        return bool(active)
+    except Exception:
+        return False
 
 
 def focused(timeout: float = 0.4) -> dict | None:
