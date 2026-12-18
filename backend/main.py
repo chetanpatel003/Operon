@@ -185,9 +185,7 @@ async def _preload_voice_pipeline() -> None:
 
         voice_stt._get_model()
         voice_tts._ensure_worker()
-        from .voice import natural as voice_natural
-
-        voice_natural.warm()
+        # The natural voice is loaded when the user starts talking, not here (voice/natural.py: IDLE_RELEASE_S)
 
     def _warm_companion():
         from .companion import platform as companion_platform
@@ -199,6 +197,18 @@ async def _preload_voice_pipeline() -> None:
 
     threading.Thread(target=_warm, daemon=True).start()
     threading.Thread(target=_warm_companion, daemon=True).start()
+    if "pytest" not in sys.modules:
+        def _warm_ai():  # live, 18 Dec: the first question after a start waited ~3 s for these
+            try:
+                import openai  # noqa: F401
+
+                from . import ai_models
+
+                ai_models.refresh_status()
+            except Exception:
+                pass
+
+        threading.Thread(target=_warm_ai, daemon=True).start()
     # Know which apps are connected from the start (for the companion and jobs).
     if "pytest" not in sys.modules and connected_apps.mode() != "none":
         async def _warm_apps():
@@ -409,7 +419,9 @@ async def live_turn(request: LiveTurnRequest):
         )
         decision = await router_engine.route(query_request, fast=True)
         voice_tts.stop_pending()
-        speaker = voice_tts.SentenceSpeaker()
+        # Voice replies off (the default): the answer only streams onto the screen
+        speaker = voice_tts.SentenceSpeaker() if app_settings.load().get("companion_voice_replies", False) \
+            else voice_tts.SilentSpeaker()
         async for event in _stream_answer(query_request, decision, log_id, speaker=speaker):
             yield event
 
@@ -1205,6 +1217,8 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
                     "reason": f"{ai_models.label(decision.model)} can't see images, so {ai_models.label(chosen)} answered this one."})
             else:
                 decision = decision.model_copy(update={"reason": f"You picked {ai_models.label(chosen)}."})
+        elif ai_models.server_auto():
+            decision = decision.model_copy(update={"model": "oculiz-ai", "reason": "Auto: the fastest strong model answers."})
         else:
             key, why = ai_models.auto_pick(request.transcript, has_image)
             decision = decision.model_copy(update={"model": key, "reason": "Auto: " + why})
@@ -1529,7 +1543,9 @@ async def voice_session(request: VoiceSessionRequest):
         )
         decision = await router_engine.route(query_request, fast=True)
         voice_tts.stop_pending()
-        speaker = voice_tts.SentenceSpeaker()
+        # Voice replies off (the default): the answer only streams onto the screen
+        speaker = voice_tts.SentenceSpeaker() if app_settings.load().get("companion_voice_replies", False) \
+            else voice_tts.SilentSpeaker()
         async for event in _stream_answer(query_request, decision, log_id, speaker=speaker):
             yield event
 

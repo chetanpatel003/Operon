@@ -61,8 +61,9 @@ _YES = re.compile(rf"^\s*(?:(?:{_YES_WORDS})[\s,.!]*)+$", _I)
 _YES_CORE = re.compile(r"\b(yes|yeah|yep|yup|ya|sure|ok|okay|alright|go ahead|do it|of course|absolutely|look|see|check)\b", _I)
 
 
+# Not "redo": it is the key that puts back what "undo" took away (live, 19 Dec: "redo" ran "undo" once more).
 _RETRY = re.compile(r"^\s*(?:please\s+)?(?:try(?:\s+it)?\s+again|again|retry|one more time|do (?:it|that) again|"
-                    r"redo(?: that)?|repeat(?: that)?|say (?:it|that) again|come again)\s*(?:please)?[.!?]*\s*$", re.I)
+                    r"repeat(?: that)?|say (?:it|that) again|come again)\s*(?:please)?[.!?]*\s*$", re.I)
 
 
 # A task to do on their own computer: walk them through it one step at a time

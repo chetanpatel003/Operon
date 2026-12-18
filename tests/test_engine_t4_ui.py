@@ -122,8 +122,9 @@ async def test_after_the_disclosure_a_fresh_profile_dry_runs_and_shows_the_plan_
     assert res.outcome == PLANNED and res.mode == Mode.DRY_RUN
     assert not any(c[0] == "act" for c in fakes["driver"].calls)
     card = [e for e in t.events if e.get("type") == "confirm" and e.get("kind") == "engine_plan"]
-    assert card and card[0]["lines"][0] == "Write to Sam" and card[0]["choices"] == [{"answer": "dismiss",
-                                                                                      "label": "Close"}]
+    # Jarvis: hands never answered yet, so the card offers "Do it for me" (the user's click grants it), then Close
+    assert card and card[0]["lines"][0] == "Write to Sam" and card[0]["choices"] == [
+        {"answer": "do_it", "label": "Do it for me"}, {"answer": "dismiss", "label": "Close"}]
     assert t.tr.rec["path"] == "engine" and t.tinfo["engine"]["mode"] == "dry_run"
 
 

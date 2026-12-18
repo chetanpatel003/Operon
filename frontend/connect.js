@@ -130,7 +130,7 @@
     root.innerHTML = `
       <div class="cx-add">
         <div class="cx-add-head">
-          <div><h4>Add an AI</h4><p>Search for your AI or pick from the list, paste its key, and connect.</p></div>
+          <div><h4>Add an AI</h4></div>
         </div>
         <button type="button" class="cx-picker" data-act="pick-provider">
           ${p ? logo(p) : `<span class="cx-logo ghost">${ICONS.search}</span>`}
@@ -190,7 +190,7 @@
               <button type="button" class="ghost-btn" data-act="ollama">${ollama.server_running ? "Browse models" : "Install"}</button>
             </div>
           </div>` : ""}
-        ${!connected.length ? `<div class="cx-empty">Connect any one AI above and Oculiz is ready. Not sure which? <a href="#" data-act="choose-openrouter">OpenRouter</a> gives one key for almost every model, or <a href="#" data-act="choose-google">Gemini</a> and <a href="#" data-act="choose-groq">Groq</a> have free tiers.</div>` : ""}
+        ${!connected.length ? `<div class="cx-empty">Not sure? <a href="#" data-act="choose-openrouter">OpenRouter</a> has almost every model. <a href="#" data-act="choose-google">Gemini</a> and <a href="#" data-act="choose-groq">Groq</a> have free tiers.</div>` : ""}
       </div>`;
     wire(root);
   }

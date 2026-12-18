@@ -53,6 +53,10 @@ def _setting_line(out: dict, rc: RunCtx) -> str:
     if name == "keep_awake":
         return "Your computer can sleep again." if value == "0" else \
             f"Keeping your computer awake for {_span(int(value))}."
+    if name == "display":
+        said = {"pc_only": "only this screen", "duplicate": "both screens showing the same thing",
+                "extend": "both screens, extended", "second_only": "only the other monitor"}.get(value, value)
+        return f"You were already on {said}." if out.get("unchanged") else f"Done: you're on {said} now."
     label = {"bluetooth": "Bluetooth", "wifi": "Wi-Fi",
              "night_shift": "Night light" if rc.os_name == "win" else "Night Shift"}.get(name, name)
     if out.get("unchanged"):
@@ -179,7 +183,7 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         p = first.get("path") or s0.get("path", "")
         return "", {"did": _did_to_sheet(first, s0), "sheet": first.get("sheet", ""), "name": fmt.name(p),
                     "note": _note(first, rc)}
-    if v in ("doc_create", "doc_append", "sheet_chart"):
+    if v in ("doc_create", "doc_append", "sheet_chart", "make"):
         p = first.get("path") or s0.get("path", "")
         f = {"name": fmt.name(p), "where": fmt.where(fmt._pm(p).dirname(p), rc.home), "chart": first.get("chart", ""),
              "y": first.get("y", s0.get("y", "")), "x": first.get("x", s0.get("x", "")), "sheet": first.get("sheet", "")}
@@ -189,7 +193,7 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         if first.get("sampled"):
             f.update(points=f"{first.get('rows', 0):,}", total=f"{first.get('total', 0):,}")
             return "sampled", f
-        return ("new" if first.get("op") == "create" and v != "doc_create" else ""), f
+        return ("new" if first.get("op") == "create" and v not in ("doc_create", "make") else ""), f
     if v in ("text_append", "text_create"):
         p = s0.get("path", "")
         return "", {"name": fmt.name(p), "where": fmt.where(fmt._pm(p).dirname(p), rc.home)}

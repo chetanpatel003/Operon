@@ -22,6 +22,14 @@ from ...platform import fingerprint as fp_mod
 from . import controls as ctl
 
 
+def _area(w: dict) -> float:
+    r = w.get("rect") or (0, 0, 0, 0)
+    try:
+        return max(0.0, float(r[2])) * max(0.0, float(r[3]))
+    except Exception:
+        return 0.0
+
+
 def _same_app(w: dict, main: dict) -> bool:
     if main.get("pid") and w.get("pid"):
         return int(w["pid"]) == int(main["pid"])
@@ -51,7 +59,7 @@ def _tagged(els: list[dict], prefix: str) -> list[dict]:
     return fp_mod.tag_paths(els, {"app": prefix})
 
 
-def gather(scope: Scope) -> tuple[list[dict], Look, dict]:
+def gather(scope: Scope, timeout: float = 0.9) -> tuple[list[dict], Look, dict]:
     """One look at the driven window. Returns its visible controls (platform dicts with paths), the Look the
     escalation check wants, and the window as it is now ({} when it's gone)."""
     P = platform.get()
@@ -60,12 +68,26 @@ def gather(scope: Scope) -> tuple[list[dict], Look, dict]:
     main = next((w for w in wins.stack if w.get("hwnd") == hwnd), None)
     if main is None and wins.front.get("hwnd") == hwnd:
         main = wins.front
+    if main is None and scope.window.get("pid"):
+        # Live, 18 Dec (Spotify): the window bound while the app came up was gone a moment later; every look then
+        # read nothing. The same app's largest window now is the one being worked in: the scope follows it.
+        same = [w for w in wins.stack if _same_app(w, scope.window) and _area(w) > 0]
+        if same:
+            main = max(same, key=_area)
+            scope.window = {**scope.window, **main}
+            hwnd = main.get("hwnd")
     displays = wins.displays
     out: list[dict] = []
     if main is not None:
         if scope.window.get("web_root"):  # PR F: a browser's page, walked from its web area (BrowserDriver)
             main = {**main, "web_root": True}
-        out += _tagged(P.snapshot(main, main.get("rect")) or [], scope.app)
+        got = P.snapshot(main, main.get("rect"), timeout=timeout) or []
+        if not got:
+            # Live, 18 Dec: an app just brought forward (Spotify, any Chromium app) builds its accessibility tree on
+            # the first ask; that read came back empty and the step went on with a picture only. Ask once more,
+            # with time to answer.
+            got = P.snapshot(main, main.get("rect"), timeout=max(2.5, timeout)) or []
+        out += _tagged(got, scope.app)
         for w in wins.stack:  # what the app opened since the driver started: a dialog of this task
             h = int(w.get("hwnd") or 0)
             if h and h != hwnd and h not in scope.already_open and _same_app(w, main):
@@ -87,6 +109,8 @@ def gather(scope: Scope) -> tuple[list[dict], Look, dict]:
 
 class WindowHost:
     """The companion's host, except that a look sees only the driven window (escalate.run_step's fresh looks)."""
+
+    settles = True  # the driver's caller looks again and verifies by itself (escalate.check)
 
     def __init__(self, base, scope: Scope) -> None:
         self._base = base

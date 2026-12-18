@@ -7,7 +7,71 @@ dropped here; the translator refuses anything else that isn't a command.
 
 from __future__ import annotations
 
+import re
+
 MAX_LINE = 600  # a longer "line" is junk: dropped, never run
+MAX_ANSWER_LINE = 4000  # `done "…"`: the answer, which may hold a list over several lines
+MAX_OFFICE_LINE = 4000  # an `office` line may hold a table's cells or a paragraph
+
+
+_DONE = re.compile(r'\s*(?:done|type(?:\s+@\d{1,7})?)\s+"', re.IGNORECASE)  # an answer, or text to write: either may have lines
+
+
+def _too_long(s: str) -> bool:
+    return len(s) > (MAX_OFFICE_LINE if s.lstrip()[:7].lower() == "office " else
+                     MAX_ANSWER_LINE if _DONE.match(s) else MAX_LINE)
+
+
+def _open_answer(s: str) -> bool:
+    """`done "…` whose closing quote hasn't come: the answer goes on over the next lines (live, 18 Dec: a list of
+    trains, one a line, was read as a command a line, and the task failed)."""
+    m = _DONE.match(s)
+    if m and s.lstrip()[:4].lower() == "done":
+        return True  # the last thing a reply says: a line of it may end in a quoted word, so only the reply's end ends it
+    rest = s[m.end():].rstrip() if m else ""
+    return bool(m) and (not rest.endswith('"') or rest.endswith('\\"'))
+
+
+_VERB = re.compile(r"\s*(?:step|click|click_at|drag|hover|type|select|key|open\s+(?:app|url)|scroll|point|highlight|circle|"
+                   r"arrow|clear|play|pc|files|make|web|job|office|screen|wait_for|back|say|ask|done|routine)\b[ \t]*"
+                   r"(?:[@\"\d]|up|down|left|right|$)")
+
+
+def _answer_only(s: str) -> str:
+    """A `done "…"` as it was when the reply ended, without commands written after its closing quote."""
+    rows = s.split("\n")
+    for i in range(1, len(rows)):
+        if rows[i - 1].rstrip().endswith('"') and _VERB.match(rows[i]):
+            return "\n".join(rows[:i])
+    return s
+
+
+def answer(line: str) -> str:
+    """The words of a `done "…"` or `say "…"` line, whatever quotes or line breaks are in them; "" when there are none."""
+    m = re.match(r'\s*(?:done|say)\s+"(.*)$', line or "", re.IGNORECASE | re.DOTALL)
+    if not m:
+        return ""
+    s = re.sub(r'"[\s.;]*$', "", m.group(1)) if not m.group(1).rstrip().endswith('\\"') else m.group(1)
+    s = s.replace('\\"', '"').replace("\\n", "\n").replace("\\\\", "\\")
+    # Live, 19 Dec: the AI closed its quote after "four items:" and wrote the list after it: a quote left alone at the
+    # end of a line is that closing mark, never words
+    s = "\n".join(x.rstrip()[:-1].rstrip() if x.rstrip().endswith('"') and x.count('"') % 2 else x for x in s.split("\n"))
+    return tidy(re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", s))
+
+
+def tidy(text: str) -> str:
+    """An answer as the card shows it: no markdown marks, and every kind of bullet the same ("• "), one a line."""
+    s = text.strip()
+    if "\n" not in s and len(re.findall(r"(?:^|\s)•\s", s)) >= 2:  # a list written on one line
+        s = re.sub(r"\s*•\s+", "\n• ", s).strip()
+    out = []
+    for x in s.split("\n"):
+        x = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: m.group(1) or m.group(2), x)
+        x = re.sub(r"^\s*#{1,6}\s+", "", x)
+        x = re.sub(r"^\s*(?:[-*•–]|\u25e6|\u25aa)\s+", "• ", x).rstrip()
+        if x.strip():
+            out.append(x)
+    return "\n".join(out)
 
 
 class LineReader:
@@ -20,10 +84,14 @@ class LineReader:
             return []
         self._buf += chunk.replace("\r\n", "\n").replace("\r", "\n")
         out: list[str] = []
-        while "\n" in self._buf:
-            line, self._buf = self._buf.split("\n", 1)
+        at = 0
+        while (end := self._buf.find("\n", at)) >= 0:
+            if _open_answer(self._buf[:end]):
+                at = end + 1
+                continue
+            line, self._buf, at = self._buf[:end], self._buf[end + 1:], 0
             self._take(line, out)
-        if len(self._buf) > MAX_LINE:
+        if _too_long(self._buf):
             self._buf = ""
             self.dropped += 1
         return out
@@ -31,14 +99,14 @@ class LineReader:
     def flush(self) -> list[str]:
         out: list[str] = []
         line, self._buf = self._buf, ""
-        self._take(line, out)
+        self._take(_answer_only(line) if _DONE.match(line) else line, out)
         return out
 
     def _take(self, line: str, out: list[str]) -> None:
         s = line.strip()
         if not s or s.startswith("```"):
             return
-        if len(s) > MAX_LINE:
+        if _too_long(s):
             self.dropped += 1
             return
         out.append(s)

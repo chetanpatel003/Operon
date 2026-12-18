@@ -50,6 +50,25 @@ def doc_create(path: str, texts: list[str], task_id: str) -> dict:
     return _new_file(F._guard(path, task_id), O.docx_bytes(texts), task_id)
 
 
+def make(path: str, texts: list[str], task_id: str) -> dict:
+    """Jarvis: a finished file in the format its name asks for (deliverables.render), as a new file (never an
+    overwrite: "name (2)" when it's taken), with the record that undoes it."""
+    from .. import deliverables
+
+    try:
+        data = deliverables.render(path, texts)
+        pivots = deliverables.pivot_specs(path, texts)
+    except deliverables.MakeError as e:
+        raise FilesError("invalid", str(e)) from e
+    out = _new_file(F._guard(path, task_id), data, task_id)
+    made = office.pivots(out["path"], pivots)  # app-native first: Excel's own PivotTables
+    if any(made):
+        out["after"] = F.sig(Path(out["path"]))  # Excel rewrote it; undo still knows it as ours
+    if pivots and not all(made):
+        out["note"] = "The pivot is a summary sheet of live formulas (Excel wasn't available to build a PivotTable)."
+    return out
+
+
 def append_file(path: str, texts: list[str], task_id: str) -> dict:
     try:
         data = O.docx_append(O._read(path), texts)

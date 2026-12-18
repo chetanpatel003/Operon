@@ -79,9 +79,11 @@ def provider_reads(ring) -> list[str]:
     return [r for r in ring.reads if r in names]
 
 
-def test_v1_builds_ship_with_own_keys_off():
+def test_the_jarvis_build_ships_with_own_keys_on():
+    """The user's decision (17 December): bring-your-own key is not switched off. These tests keep the flag-off
+    behaviour (Oculiz AI only) working for a build that turns it off again."""
     src = (ROOT / "backend" / "edition.py").read_text(encoding="utf-8")
-    assert "\nOWN_AI_KEYS = False\n" in src
+    assert "\nOWN_AI_KEYS = True\n" in src
 
 
 def test_only_oculiz_ai_is_connected_and_no_provider_key_is_read(v1):

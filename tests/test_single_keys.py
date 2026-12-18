@@ -18,7 +18,7 @@ from tests.test_uix_own_browser import WIN, fb  # noqa: F401
 
 def test_the_keys_decide_may_use():
     assert set("abcdefghijklmnopqrstuvwxyz0123456789") <= set(KEYS) and "Space" in KEYS
-    for bad in ("F1", "cmd+alt+escape", "cmd+shift+q", "ab", "!", "é", "Delete"):  # PR G adds the KEY_COMBOS table
+    for bad in ("F1", "cmd+alt+escape", "cmd+shift+q", "ab", "!", "é", "ctrl+alt+delete"):  # PR G adds the KEY_COMBOS table
         assert bad not in KEYS
 
 

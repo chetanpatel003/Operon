@@ -36,7 +36,6 @@ GATES = ("oculizOwnKeys", "ownKeys")
 
 # Shown only with own keys on (never in v1), each with the gate that keeps it out.
 ALLOWED = {
-    ("backend/agents/jobs.py", "Background jobs need an OpenRouter or OpenAI key"): "jobs.pick_model returns Oculiz AI first when not edition.own_keys()",
     ("backend/agents/jobs.py", "The AI key was rejected. Re-paste it"): "jobs._friendly returns _oculiz_only_error first in v1",
     ("backend/ai_catalog.py", "The Connect AI screen is built from this"): "docstring",
     ("backend/chatgpt_account.py", "Sign in with ChatGPT in Settings → Connect AI."): "ChatGPT is an own AI: edition.tool_allowed refuses it in v1",
@@ -45,6 +44,8 @@ ALLOWED = {
     ("backend/companion/brain.py", "Screen questions need Oculiz AI or your own AI key."): "needs a connected Ollama, which v1 never has",
     ("backend/companion/brain.py", "\"Connect AI.\")"): "the same message's last line",
     ("backend/companion/session.py", "isn't connected. You can add it in Oculiz, under Settings, Connect AI."): "v1 answers edition.V1_SWITCH before this",
+    ("backend/companion/engine/model_switch.py", "isn't connected. Add its key in Oculiz, under Settings, Connect AI."): "resolve returns edition.V1_SWITCH first without own keys",
+    ("frontend/app.js", 'toggle("Use my own AI keys"'): "the `!d.own_keys_built_in` branch: shown only when a build turns own keys off",
     ("backend/companion/session.py", "# the decide step says \"connect an AI\""): "a comment",
     ("backend/companion/session.py", "Your AI key was rejected. Re-paste it"): "_friendly_error returns edition.busy_message first in v1",
     ("backend/config.py", "own AI keys aren't used."): "v1's refusal to save a key (says keys aren't used)",
@@ -53,16 +54,17 @@ ALLOWED = {
     ("backend/main.py", "own AI keys aren't used."): "v1's 403 for the key routes (says keys aren't used)",
     ("backend/router.py", "No AI tools are connected yet. Add an API key in Setup"): "_none_connected: only with own keys",
     ("backend/router.py", "add its API key in Setup."): "only with own keys; v1 says edition.V1_SWITCH",
-    ("frontend/connect.js", "<h4>Add an AI</h4>"): "the Connect AI panel, hidden in v1 (loadEdition)",
     ("frontend/connect.js", "Paste your key"): "the Connect AI panel, hidden in v1 (loadEdition)",
-    ("frontend/extras.js", "Connect an AI that can see images (OpenRouter is easiest)"): "the `window.oculizOwnKeys ?` branch on the line above",
-    ("frontend/extras.js", "Speaking with OpenAI's voice (uses your OpenAI key)."): "speech.provider() is openai only with an OpenAI key, never in v1",
+    ("frontend/extras.js", ">Connect an AI</a> to switch the companion on"): "the `window.oculizOwnKeys ?` branch on the line above",
     ("frontend/index.html", "              Connect AI\n"): "the Connect AI nav item, hidden in v1 (loadEdition)",
     ("frontend/index.html", "<h3>Connect AI</h3>"): "the Connect AI panel, hidden in v1 (loadEdition)",
-    ("frontend/index.html", "Bring your own AI: pick it, paste its key"): "the Connect AI panel, hidden in v1 (loadEdition)",
     ("frontend/models.js", "Your own key: your account's models and limits"): "rows for connected own AIs only; v1 connects only Oculiz AI",
     ("frontend/onboarding.js", "Add a free Google Gemini key"): "the boost step: reached only when oculizOwnKeys (goals → ready in v1; boost() returns)",
     ("frontend/onboarding.js", "Paste your key (it starts with AIza…)"): "the same step",
+    # Freefall parity (engine/freefall-parity; the user's strategy decision 3, 15 Dec 2026: bring your own keys)
+    ("backend/companion/engine/disclosure.py", 'OWN_KEYS_ITEM = ("Where it goes, with your own keys",'):
+        "disclosure.as_dict lists it only when edition.own_keys()",
+    ("backend/companion/engine/disclosure.py", "You turned on your own AI keys"): "the same item",
 }
 
 
@@ -90,8 +92,8 @@ def test_no_user_facing_string_offers_your_own_ai():
 def test_the_pro_panel_and_onboarding_gate_their_key_wording():
     app = (ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
     assert "window.oculizOwnKeys = ownKeys" in app
-    pro = app[app.index("async function renderProStatus"):app.index("proUpgradeBtn")]
-    assert "${ownKeys ? ' Your own connected keys" in pro and "${ownKeys ? 'Bring your own key" in pro
+    pro = app[app.index("async function renderProStatus"):app.index("let _proCheckoutPoll")]
+    assert "own key" not in pro and "connected keys" not in pro and "Connect AI" not in pro  # in any edition
     ob = (ROOT / "frontend" / "onboarding.js").read_text(encoding="utf-8")
     assert 'onboarded: true }, ownKeys() ? "boost" : "ready")' in ob
     assert "function boost() {\n    if (!ownKeys()) return;" in ob
@@ -147,7 +149,7 @@ def test_job_web_search_works_without_a_user_key(server, v1):  # noqa: F811
     assert str(req.url) == "https://oculiz.test/ai/v1/chat/completions"
     assert req.headers["x-oculiz-kind"] == "search" and req.headers["authorization"] == "Bearer oculiz-session"
     body = json.loads(req.content)
-    assert "q3 results" in body["messages"][0]["content"] and "plugins" not in body  # the worker adds the plugin
+    assert "q3 results" in body["messages"][-1]["content"] and "plugins" not in body  # the worker adds the plugin
     assert provider_reads(v1) == []  # no provider key read
 
 

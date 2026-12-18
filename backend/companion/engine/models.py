@@ -13,6 +13,7 @@ Flash-Lite, a decision 0.2. A dry run is one planner call. A 10-look task with 5
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Optional
@@ -30,13 +31,18 @@ class BrainPlanner:
     ScriptedPlanner, or replace brain.stream)."""
     last_meter: dict = field(default_factory=dict)
     last_ms: int = 0
+    strong: bool = False  # item 3: set by the loop after repeated misses; the rest of the task uses a stronger model
+
+    def escalate(self) -> bool:
+        self.strong = True
+        return True
 
     async def stream(self, request: PlanRequest) -> AsyncIterator[str]:
         from .. import brain
 
         t0 = time.monotonic()
         try:
-            tool, model = await brain.pick()
+            tool, model = await brain.for_screen(strong=self.strong)  # the user's choice, else Auto (or stronger)
         except brain.NoModel as e:
             raise PlannerError(str(e)) from e
         if tool == "fake":  # E4: the scripted test model (OCULIZ_FAKE_BRAIN): a short demo plan, no network
@@ -48,7 +54,7 @@ class BrainPlanner:
         image = request.image.b64 if request.image is not None else None  # only when the screen changed
         size = 0
         try:
-            agen = brain.stream(tool, model, SYSTEM, messages, image, meter, kind=brain.ENGINE).__aiter__()
+            agen = brain.stream(tool, model, SYSTEM, messages, image, meter, kind=engine_kind(tool, self.strong)).__aiter__()
             try:
                 async for chunk in agen:
                     size += len(chunk)
@@ -62,12 +68,24 @@ class BrainPlanner:
                     pass
         except brain.ModelClientError as e:
             line = str(getattr(e, "detail", "") or "")[:200] if getattr(e, "is_quota_error", False) else ""
+            line = re.sub(r"^Error code: \d+\s*-\s*", "", line)  # the server's sentence, without the code
             raise PlannerError(str(e), user_line=line) from e  # E4: "today's credits are used" reaches the user
         except brain.ModelTimeout as e:
             raise PlannerError(str(e)) from e
         finally:
             self.last_meter = meter
             self.last_ms = int((time.monotonic() - t0) * 1000)
+
+
+def engine_kind(tool: str, strong: bool) -> str:
+    """The worker route for a planner call: `engine_hard` (its stronger chain) only when escalated, on Oculiz AI, and
+    only once the server says it has that route (an older server would treat an unknown kind as an everyday ask)."""
+    from .. import brain
+    from ... import ai_models
+
+    if strong and tool == "oculiz_ai" and ai_models.has_kind(brain.ENGINE_HARD):
+        return brain.ENGINE_HARD
+    return brain.ENGINE
 
 
 def demo_reply(request: PlanRequest) -> list[str]:

@@ -85,13 +85,10 @@
 .hub-hero-art { position: absolute; inset: -40px 0 auto; height: 220px; pointer-events: none; opacity: 0.85;
   -webkit-mask-image: radial-gradient(ellipse 60% 70% at 50% 45%, #000 35%, transparent 80%); mask-image: radial-gradient(ellipse 60% 70% at 50% 45%, #000 35%, transparent 80%); }
 .hub-hero { overflow: visible; }
-.hub-hero-art i { position: absolute; border-radius: 50%; filter: blur(50px); opacity: 0.55; animation: drift 14s ease-in-out infinite alternate; }
+.hub-hero-art i { position: absolute; border-radius: 50%; filter: blur(50px); opacity: 0.55; animation: drift 9s ease-out 1 both; }
 .hub-hero-art i:nth-child(1) { width: 260px; height: 160px; left: 12%; top: 30px; background: #1fe3a1; }
-.hub-hero-art i:nth-child(2) { width: 220px; height: 150px; right: 14%; top: 10px; background: #2b7bff; animation-duration: 18s; }
-.hub-hero-art i:nth-child(3) { width: 180px; height: 120px; left: 45%; top: 80px; background: #b061ff; animation-duration: 22s; opacity: 0.35; }
-.art-video .hub-hero-art i:nth-child(1) { background: #ff5ea8; } .art-video .hub-hero-art i:nth-child(3) { background: #ffb15c; }
-.art-slides .hub-hero-art i:nth-child(2) { background: #ff7a45; }
-.art-web .hub-hero-art i:nth-child(1) { background: #5b8cff; } .art-web .hub-hero-art i:nth-child(3) { background: #1fe3a1; }
+.hub-hero-art i:nth-child(2) { width: 220px; height: 150px; right: 14%; top: 10px; background: #0e9e6f; animation-duration: 18s; }
+.hub-hero-art i:nth-child(3) { width: 180px; height: 120px; left: 45%; top: 80px; background: #7cffce; animation-duration: 22s; opacity: 0.22; }
 .art-experts .hub-hero-art i:nth-child(2) { background: #f3d48a; }
 @keyframes drift { to { transform: translate(30px, 14px) scale(1.12); } }
 

@@ -32,6 +32,8 @@ const W = new Function(src + "\nreturn { aiChat, creditFrom, sha256, day, month,
 const toml = require("fs").readFileSync(process.argv[3], "utf8");
 const vars = {};
 for (const m of toml.matchAll(/^([A-Z_]+)\s*=\s*"([^"]*)"/gm)) vars[m[1]] = m[2];
+// the routes' own lists, with the users' switch and Haiku first off unless a scenario sets them (wrangler.toml has both on)
+vars.TEAM_DAILY_LIMIT = ""; vars.OPENROUTER_FOR_USERS = "0"; vars.AI_MODELS_FIRST = ""; vars.GLOBAL_DAILY_PLAY_SEARCH_ASKS = "0"; vars.GLOBAL_DAILY_SEARCH_ASKS = "0"; vars.GLOBAL_DAILY_OR_SCREEN_ASKS = "500";
 const sc = JSON.parse(process.argv[4]);
 const calls = [], writes = [];
 (async () => {
@@ -112,8 +114,9 @@ def toml_var(name: str) -> str:
 
 
 # -- R8.1: users unchanged ---------------------------------------------------------------------------------------------
-def test_the_users_switch_ships_off():
-    assert toml_var("OPENROUTER_FOR_USERS") == "0"
+def test_the_users_switch_is_on_for_haiku_first():
+    """The live server has run with it on since 16 Dec; Shahbaz, 18 Dec: Haiku first for everything, Gemini after it."""
+    assert toml_var("OPENROUTER_FOR_USERS") == "1" and toml_var("AI_MODELS_FIRST").startswith("or:anthropic/claude-haiku-5.5,gemini:")
 
 
 CASES = [("guide", True), ("look", True), ("ask", True), ("query", False), ("files", False), ("job", False),

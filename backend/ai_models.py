@@ -17,6 +17,13 @@ import re
 # key -> details. `credits` is the per-message multiplier (1 = a normal ask).
 # `level`: lite < fast < balanced < strong < strongest.
 MODELS: dict[str, dict] = {
+    "claude-haiku-5.5": {
+        "name": "Claude Haiku 5.5", "maker": "Anthropic", "logo": "claude-color.svg", "level": "strong",
+        "speed": "fast", "credits": 1, "vision": True,
+        "tags": ["Auto's first choice", "Sees screens"],
+        "best": "Everything: quick answers, screens, files and doing things",
+        "note": "What Auto uses first.",
+    },
     "llama-3.3-70b": {
         "name": "Llama 3.3 70B", "maker": "Meta", "logo": "meta-color.svg", "level": "strong",
         "speed": "fastest", "credits": 1, "vision": False,
@@ -106,7 +113,13 @@ def refresh_status(force: bool = False) -> dict:
 
     if not force and time.time() - _status["at"] < STATUS_TTL_S:
         return _status
+    known = bool(_status["status"])
     _status["at"] = time.time()  # even on failure: don't hammer a server that's down
+    if known and not force:  # what it said a few minutes ago will do: ask again without keeping the question waiting
+        import threading
+
+        threading.Thread(target=refresh_status, args=(True,), daemon=True).start()
+        return _status
     try:
         import httpx
 
@@ -121,9 +134,22 @@ def refresh_status(force: bool = False) -> dict:
             if isinstance(d.get("status"), dict):
                 _status["status"] = d["status"]
                 _status["resets_at"] = d.get("resets_at", 0)
+            _status["auto"] = d.get("auto") is True
+            _status["kinds"] = [k for k in d.get("kinds") or [] if isinstance(k, str)]
     except Exception:
         pass
     return _status
+
+
+def has_kind(kind: str) -> bool:
+    """The server has this route (it lists it in /ai/v1/models): a route it doesn't know is never asked for."""
+    refresh_status()
+    return kind in (_status.get("kinds") or [])
+
+
+def server_auto() -> bool:
+    """On Auto the server chooses the model (Haiku first, worker AI_MODELS_FIRST): send "oculiz-ai", never a name."""
+    return bool(_status.get("auto"))
 
 
 def available(key: str) -> bool:

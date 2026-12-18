@@ -39,6 +39,10 @@ _CT = {
     50007: "listitem", 50011: "menuitem", 50013: "radio", 50015: "slider", 50019: "tab",
     50024: "treeitem", 50029: "dataitem", 50031: "splitbutton", 50035: "header",
 }
+# Live, 18 Dec (Calculator): the walk read only controls, never text, so "Display is 351", a status line or a
+# dialog's message never reached the engine: a press that changed only the display looked like no change, and the
+# answer couldn't be read. Text is read too (kind "text": the DATA section and the change check), at most TEXT_MAX.
+_TEXT, TEXT_MAX = 50020, 80
 _CLICKABLE = {50000, 50002, 50003, 50005, 50007, 50011, 50013, 50019, 50024, 50029, 50031, 50035, 50004}
 
 _P_RECT, _P_PID, _P_CTYPE, _P_NAME, _P_ENABLED, _P_OFFSCREEN = 30001, 30002, 30003, 30005, 30010, 30022
@@ -47,7 +51,30 @@ _P_RECT, _P_PID, _P_CTYPE, _P_NAME, _P_ENABLED, _P_OFFSCREEN = 30001, 30002, 300
 _P_HELP, _P_PASSWORD, _P_VALUE, _P_EXPAND, _P_SELECTED, _P_TOGGLE = 30013, 30019, 30045, 30070, 30079, 30086
 # F19: LegacyIAccessible's state; STATE_SYSTEM_DEFAULT marks a dialog's default button.
 _P_LEGACY_STATE, STATE_SYSTEM_DEFAULT = 30096, 0x100
-_EXTRA = (_P_HELP, _P_PASSWORD, _P_VALUE, _P_EXPAND, _P_SELECTED, _P_TOGGLE, _P_LEGACY_STATE)
+_P_FOCUSABLE, _P_READONLY, _P_HAS_VALUE = 30009, 30046, 30043
+_EXTRA = (_P_HELP, _P_PASSWORD, _P_VALUE, _P_EXPAND, _P_SELECTED, _P_TOGGLE, _P_LEGACY_STATE, _P_FOCUSABLE, _P_READONLY,
+          _P_HAS_VALUE)
+# A writing page: where a whole text is written (Notepad, a code editor, a mail's body). Live, 19 Dec: Windows calls
+# Notepad's page a "document", not an "edit", and it fills most of its window, so it was left out twice over: the AI
+# never saw where to write and clicked around an empty page for a minute. A web page or a PDF is a document too, but a
+# read-only one. Typing into a page adds at the cursor; it never replaces what is written there (escalate.run_step).
+_DOCUMENT = 50030
+PAGE_MIN_H = 200  # a text box this tall (pixels) is a page too
+
+
+def _doc_editable(focusable, read_only, has_value) -> bool:
+    """It takes the keyboard and has a value that can be set (one without a value also says "not read-only")."""
+    return focusable is True and has_value is True and read_only is False
+
+
+def _is_page_doc(el) -> bool:
+    """The same, for one element read on its own (what is at a point, what has the keyboard)."""
+    try:
+        return (el.CurrentControlType == _DOCUMENT and (el.CurrentClassName or "") not in _HEAVY_CLASSES
+                and _doc_editable(bool(el.CurrentIsKeyboardFocusable), el.GetCurrentPropertyValue(_P_READONLY),
+                                  el.GetCurrentPropertyValue(_P_HAS_VALUE)))
+    except Exception:
+        return False
 
 
 _P_AUTOMATION_ID, _P_LEGACY_DESC = 30011, 30094
@@ -66,16 +93,29 @@ def _cached(el, pid):
         return None
     return v if isinstance(v, (str, bool, int, float)) else None
 
+
+def _own_id(el) -> tuple:
+    """The control's id from Windows (a list of numbers), () when it has none."""
+    try:
+        return tuple(el.GetCachedPropertyValue(_P_RUNTIME_ID) or ())
+    except Exception:
+        return ()
+
+
 # Containers whose children are data, not controls: a spreadsheet's grid or a
 # big table exposes every cell (thousands), which made Excel time out with
 # nothing at all. Cells are read from the screenshot instead.
-_SKIP_SUBTREE = {50028, 50036}  # DataGrid, Table
+_SKIP_SUBTREE = {50028, 50036}  # DataGrid, Table: walked within GRID_BUDGET (live, 17 Dec: they used to be skipped
+# whole, so Spotify's track rows, an inbox's messages and a file list were never seen; a web app's list is virtualised
+# to what is on screen, and the real sheet surfaces are skipped by class below)
+GRID_BUDGET = 400  # controls read inside one grid or table
 # Window classes of document surfaces (thousands of cells / runs of text);
 # the ribbon, menus and panes around them are what guidance needs.
 _HEAVY_CLASSES = {"EXCEL7", "_WwG", "paneClassDC"}
 _P_CLASS = 30012
-MAX_DEPTH = 28
-MAX_VISITED = 2600
+_P_RUNTIME_ID = 30000  # a control's own id: the same control met twice in one walk has the same one
+MAX_DEPTH = 40  # Chromium apps nest deep: Spotify's "Play Perfect" button is 26 levels down
+MAX_VISITED = 4000
 
 
 _executor: concurrent.futures.ThreadPoolExecutor | None = None
@@ -188,23 +228,43 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
     walker = uia.ControlViewWalker
     cache = uia.CreateCacheRequest()
     for pid in (_P_RECT, _P_CTYPE, _P_NAME, _P_ENABLED, _P_OFFSCREEN, _P_CLASS, _P_AUTOMATION_ID, _P_LEGACY_DESC,
-                *_EXTRA):
+                _P_RUNTIME_ID, *_EXTRA):
         try:
             cache.AddProperty(pid)
         except Exception:
             pass
     bx, by, bw, bh = bounds
     out: list[dict] = []
-    queue = deque([(root, 0)])
+    seen_names: set = set()
+    texts = 0  # TEXT_MAX: the window's own words (a result, a status line, a dialog's message)
+    queue = deque([(root, 0, None)])
     visited = 0
+    grid_seen: dict = {}  # a grid's id -> controls read inside it
+    # Live, 18 Dec (WhatsApp): an app built on a web view hands out the same page under several parents, so its 38
+    # controls were read 462 times (2.6 s; the usual 0.9 s look ran out and came back empty). Each control has one id
+    # of its own from Windows: it is read, and walked into, once.
+    met: set = set()
     while queue and visited < MAX_VISITED and time.perf_counter() < deadline:
-        el, depth = queue.popleft()
+        el, depth, grid = queue.popleft()
+        if grid is not None and grid_seen.get(grid, 0) >= GRID_BUDGET:
+            continue
         try:
             child = walker.GetFirstChildElementBuildCache(el, cache)
         except Exception:
             continue
         while child and visited < MAX_VISITED:
             visited += 1
+            rid = _own_id(child)
+            if rid:
+                if rid in met:
+                    try:
+                        child = walker.GetNextSiblingElementBuildCache(child, cache)
+                    except Exception:
+                        break
+                    continue
+                met.add(rid)
+            if grid is not None:
+                grid_seen[grid] = grid_seen.get(grid, 0) + 1
             try:
                 ct = child.CachedControlType
                 x, y, w, h = _rect_tuple(child.CachedBoundingRectangle)
@@ -212,7 +272,15 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
             except Exception:
                 ct, x, y, w, h, offscreen = 0, 0, 0, 0, 0, True
             inside = w > 0 and h > 0 and x < bx + bw and y < by + bh and x + w > bx and y + h > by
-            if ct in _CT and not offscreen and w >= 4 and h >= 4 and w * h <= 0.6 * bw * bh:
+            page = False
+            if ct == _DOCUMENT and (_cached(child, _P_CLASS) or "") not in _HEAVY_CLASSES \
+                    and _doc_editable(_cached(child, _P_FOCUSABLE), _cached(child, _P_READONLY), _cached(child, _P_HAS_VALUE)):
+                ct, page = 50004, True
+            elif ct == 50004 and h >= PAGE_MIN_H:
+                page = True
+            if ct == _TEXT and (texts >= TEXT_MAX or offscreen):
+                ct = 0  # past the cap, or hidden: not read (it is still walked into below)
+            if (ct in _CT or ct == _TEXT) and not offscreen and w >= 4 and h >= 4 and (page or w * h <= 0.6 * bw * bh):
                 cx, cy = x + w / 2, y + h / 2
                 if bx <= cx < bx + bw and by <= cy < by + bh:
                     try:
@@ -226,12 +294,17 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
                                 or name_from_id(str(_cached(child, _P_AUTOMATION_ID) or "")))
                     if not name and keep_unnamed and ct in (50011, 50007, 50000):
                         name = "(unlabelled)"  # an owner-drawn menu: the model reads it from the screenshot
+                    if ct == _TEXT and (not name or " ".join(name.split())[:60] in seen_names):
+                        name = ""  # a control's own label (read first: the walk goes level by level): once is enough
                     if name or ct in (50004, 50003):
+                        if ct == _TEXT:
+                            texts += 1
                         try:
                             enabled = bool(child.CachedIsEnabled)
                         except Exception:
                             enabled = True
-                        item = {"kind": _CT.get(ct, "control"), "name": " ".join(name.split())[:60], "rect": [x, y, w, h],
+                        item = {"kind": "text" if ct == _TEXT else _CT.get(ct, "control"),
+                                "name": " ".join(name.split())[:60 if ct != _TEXT else 160], "rect": [x, y, w, h],
                                 "enabled": enabled}
                         state = []
                         if _cached(child, _P_SELECTED) is True and ct in (50019, 50007, 50024, 50029, 50013):
@@ -239,6 +312,8 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
                         tog = _cached(child, _P_TOGGLE)
                         if ct in (50002, 50000, 50031) and tog == 1:
                             state.append("on" if ct != 50002 else "checked")
+                        elif ct in (50000, 50031) and tog == 0:
+                            state.append("off")  # a switch that is off is a switch too, never a plain button
                         exp = _cached(child, _P_EXPAND)
                         if ct in (50003, 50011, 50031, 50024) and exp in (0, 1):
                             state.append("open" if exp == 1 else "closed")
@@ -253,12 +328,15 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
                                 item["value"] = " ".join(val.split())[:32]
                         elif ct == 50004:
                             item["password"] = True
+                        if page and not item.get("password"):
+                            item["page"] = True
                         out.append(item)
+                        seen_names.add(item["name"][:60])
             # Go into anything on this display (or unsized but not hidden), except data grids
             # and document surfaces.
             heavy = (_cached(child, _P_CLASS) or "") in _HEAVY_CLASSES
-            if ct not in _SKIP_SUBTREE and not heavy and depth + 1 < MAX_DEPTH and (inside or (w == 0 and h == 0 and not offscreen)):
-                queue.append((child, depth + 1))
+            if not heavy and depth + 1 < MAX_DEPTH and (inside or (w == 0 and h == 0 and not offscreen)):
+                queue.append((child, depth + 1, (visited if grid is None else grid) if ct in _SKIP_SUBTREE else grid))
             try:
                 child = walker.GetNextSiblingElementBuildCache(child, cache)
             except Exception:
@@ -372,8 +450,9 @@ def _element_at(px: int, py: int) -> dict | None:
                 help_text = " ".join((el.CurrentHelpText or "").split())[:80]
             except Exception:
                 pass
-        return {"kind": _CT.get(ct, "control"), "name": name or help_text, "aid": aid, "cls": cls,
-                "rect": [x, y, w, h], "password": password, "editable": ct in (50004, 50003)}
+        page = _is_page_doc(el)
+        return {"kind": "edit" if page else _CT.get(ct, "control"), "name": name or help_text, "aid": aid, "cls": cls,
+                "rect": [x, y, w, h], "password": password, "editable": page or ct in (50004, 50003)}
     except Exception:
         return None
 
@@ -466,10 +545,32 @@ def _focused() -> dict | None:
             pw = bool(el.CurrentIsPassword)
         except Exception:
             pass
-        return {"kind": _CT.get(el.CurrentControlType, "control"), "name": " ".join((el.CurrentName or "").split())[:80],
-                "rect": [x, y, w, h], "password": pw}
+        kind = "edit" if _is_page_doc(el) or _caret_live(el) else _CT.get(el.CurrentControlType, "control")
+        return {"kind": kind, "name": " ".join((el.CurrentName or "").split())[:80],
+                "rect": [x, y, w, h], "password": pw,
+                "read_only": kind != "edit" and el.CurrentControlType == _DOCUMENT
+                and el.GetCurrentPropertyValue(_P_READONLY) is True}  # a web page or a PDF itself
     except Exception:
         return None
+
+
+_TEXT_PATTERN2 = 10024
+
+
+def _caret_live(el) -> bool:
+    """A document showing a live text cursor: words typed now go there. Live, 19 Dec: Word's page says it is read-only and
+    has no value (it isn't a text box), so "write a letter" clicked into it and then refused to type. A web page or a PDF
+    has no live cursor (unless the user turned on caret browsing, and then typing there is what it is for)."""
+    try:
+        if el.CurrentControlType != _DOCUMENT:
+            return False
+        p = el.GetCurrentPattern(_TEXT_PATTERN2)
+        if not p:
+            return False
+        active, _range = p.QueryInterface(_state["mod"].IUIAutomationTextPattern2).GetCaretRange()
+        return bool(active)
+    except Exception:
+        return False
 
 
 def focused(timeout: float = 0.4) -> dict | None:

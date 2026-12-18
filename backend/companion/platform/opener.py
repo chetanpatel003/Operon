@@ -78,7 +78,9 @@ def open_path(path: str, os_name: str | None = None, app: str | None = None) -> 
     if os_kind(os_name) == "mac":
         _run(["/usr/bin/open", *(["-a", app] if app else []), "--", p])
     elif app:
-        raise FilesError("failed", "Opening in a named app isn't something I do on Windows yet.")
+        from . import apps
+
+        return {**apps.win_open_with(p, app), "folder": False}
     else:
         from . import office
 

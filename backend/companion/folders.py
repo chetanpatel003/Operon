@@ -25,6 +25,7 @@ from __future__ import annotations
 import fnmatch
 import functools
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -113,6 +114,20 @@ def known_folder(name: str) -> str:
         if key == "movies":
             return str(Path.home() / "Videos")
     return str(Path.home() / key.capitalize())
+
+
+def where_kept(p: str, home: str = "") -> str:
+    """A path inside one of the user's own folders, where this computer really keeps that folder. Live, 19 Dec: Windows had
+    moved the Desktop into OneDrive, so "~/Desktop" wasn't there, and every search that began with it failed. Only a
+    folder missing from its usual place is looked up; any other path comes back as it was."""
+    home = os.path.normpath(home or os.path.expanduser("~"))
+    if sys.platform != "win32" or os.path.normcase(home) != os.path.normcase(os.path.normpath(os.path.expanduser("~"))):
+        return p
+    m = re.match(re.escape(home) + r"[\\/]+([A-Za-z]+)(?=[\\/]|$)", p, re.IGNORECASE)
+    if m is None or os.path.isdir(m.group(0)):
+        return p
+    real = known_folder(m.group(1))
+    return real + p[m.end():] if real and os.path.isdir(real) else p
 
 
 def normalise(p: str | os.PathLike) -> Path:
@@ -305,6 +320,34 @@ def is_os_denial(e: BaseException) -> bool:
     return isinstance(e, PermissionError) or getattr(e, "errno", None) in (errno.EPERM, errno.EACCES)
 
 
+_KNOWN = ("documents", "desktop", "pictures", "downloads", "music", "videos")
+
+
+def same_folder(named, target) -> bool:
+    r"""The folder the user's words named is this one. Live, 18 Dec: "save it in my Documents" named Windows'
+    Documents (OneDrive\Documents on this PC) while Files saved to ~\Documents, and a card asked. A known folder
+    in the home folder and the same one in OneDrive are the same to the user."""
+    a, b = normalise(named), normalise(target)
+    if a == b:
+        return True
+    if a.name.lower() != b.name.lower() or a.name.lower() not in _KNOWN:
+        return False
+    home = Path(os.path.expanduser("~"))
+    roots = {str(home).lower()} | {str(p).lower() for p in home.glob("OneDrive*")}
+    return str(a.parent).lower() in roots and str(b.parent).lower() in roots
+
+
+def twins(folder) -> list[str]:
+    """The folder and, for a known folder (Documents, Desktop ...) in the home folder or OneDrive, the same one in
+    the others: one folder to the user (same_folder). Any other folder: itself only."""
+    f = Path(os.path.abspath(os.path.expanduser(os.fspath(folder))))
+    home = Path(os.path.expanduser("~"))
+    roots = [home, *sorted(home.glob("OneDrive*"))]
+    if f.name.lower() not in _KNOWN or str(f.parent).lower() not in {str(r).lower() for r in roots}:
+        return [str(f)]
+    return [str(f)] + [str(r / f.name) for r in roots if str(r / f.name).lower() != str(f).lower()]
+
+
 async def ensure(turn, folder: str | os.PathLike) -> Verdict:
     """The task's folder: approved already, or the card asks. Returns the
     verdict after the answer (ok, or not with its reason: deny, timeout,
@@ -316,6 +359,12 @@ async def ensure(turn, folder: str | os.PathLike) -> Verdict:
     if v.ok or v.reason != "not_approved":
         return v
     target = normalise(folder)
+    named = getattr(turn, "files_folder", "") if getattr(turn, "files_folder_named", False) else ""
+    if named and same_folder(named, target) and allow(target, always=False, task_id=task_id):
+        # Jarvis (17 Dec 2026): the user's own words named this folder ("save it in my Downloads folder"): that is
+        # the answer, for this task only (Allow once). Folders that can't be approved never get here (check above).
+        turn.tr.step("folder", {}, "named")
+        return check(folder, task_id)
     cid, fut = act.CONFIRMS.open(ANSWERS)
     try:
         turn.emit({"type": "confirm", "id": cid, "kind": "folder", "summary": ask_line(target),
@@ -327,4 +376,8 @@ async def ensure(turn, folder: str | os.PathLike) -> Verdict:
     turn.tr.step("folder", {}, answer if answer in ANSWERS else answer)
     if answer in ("allow_once", "always") and allow(target, always=answer == "always", task_id=task_id):
         return check(folder, task_id)
+    try:
+        turn.files_refused = True  # the engine ends the task here (live: it went on clicking in File Explorer)
+    except Exception:
+        pass
     return Verdict(False, answer if answer in ("deny", "timeout", "stopped") else "deny", folder=str(target))

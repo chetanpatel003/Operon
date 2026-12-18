@@ -20,8 +20,13 @@ before.
     play <x> on youtube|spotify                 E9: the play lookup (connected account, then the worker's /ai/play),
     <x> youtube pe chalao / spotify pe bajao    no planner call; <x> itself has no joiner or punctuation
 
-Not instant (to the planner): zoom, double click and right click (the command contract has no zoom keys and no
-double- or right-click kind); words with a joiner (and, then, to, in, into, on, with, for, from, at, after, before,
+Freefall parity (engine/freefall-parity):
+    double click | right click [here|it|that]   the control under the pointer, double- or right-clicked (Drive only:
+                                                the pointer; Background refuses it as any pointer click)
+    scroll left|right [N]                       N sideways scrolls at the pointer's control (Drive only)
+    zoom in | zoom out | reset zoom             cmd+= / cmd+- / cmd+0 (ctrl on Windows)
+
+Not instant (to the planner): words with a joiner (and, then, to, in, into, on, with, for, from, at, after, before,
 until, that, which, if) or the punctuation , ; : ! ? (a few fixed phrases, "undo that" and "click that", are fine).
 Polite words are stripped first: please, can you, could you, hey Oculiz, and Hinglish karo / kar do / kijiye.
 
@@ -37,12 +42,15 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-from ..autopilot.types import Command, CommandKind, Control, KEY_COMBOS, KEYS, Lane, Observation
+from . import direct
+from ..autopilot.keys import canonical
+from ..autopilot.types import Command, CommandKind, Control, KEY_COMBOS, KEYS, Lane, MAX_SCROLL, Observation
 
 REPEAT_S = 15.0
 MAX_SCROLLS = 10
 MAX_PAGES = 10
 MAX_TYPE = 200
+MAX_PRESSES = 20
 MAX_APP = 40
 
 _NUM = {"a": 1, "an": 1, "one": 1, "once": 1, "two": 2, "twice": 2, "three": 3, "four": 4, "five": 5, "six": 6,
@@ -55,6 +63,8 @@ _POLITE_TAIL = re.compile(r"(?:\s+(?:please|pls|plz|karo|kar do|kardo|kijiye|kar
 _JOINER = re.compile(r"\b(?:and|then|to|in|into|on|with|for|from|at|after|before|until|that|which|if)\b", re.I)
 _PUNCT = re.compile(r"[,;:!?]")
 
+_LEFT = {"left", "leftward", "leftwards", "baayein", "baaye"}
+_RIGHT = {"right", "rightward", "rightwards", "daayein", "daaye"}
 _DOWN = {"down", "downward", "downwards", "neeche", "niche", "nichay", "neechay"}
 _UP = {"up", "upward", "upwards", "upar", "oopar", "uppar"}
 
@@ -65,9 +75,13 @@ _HALF = re.compile(r"^(?:scroll\s+(?P<d>\w+)\s+)?half\s+a\s+page(?:\s+(?P<d2>up|
 _TAB = re.compile(r"^(?:(?:go|switch)\s+(?:to\s+)?)?(?:the\s+)?(?P<w>next|previous|prev|agla|agle|pichla|pichhla|"
                   r"pichle)\s+tab$", re.I)
 _CLICK = re.compile(r"^click(?:\s+(?:here|there|it|that))?$", re.I)
+_CLICK2 = re.compile(r"^(?P<k>double|right)[\s-]?click(?:\s+(?:here|there|it|that))?$", re.I)
+_ZOOM = {"zoom in": "cmd+=", "zoom out": "cmd+-", "reset zoom": "cmd+0", "actual size": "cmd+0",
+         "zoom reset": "cmd+0"}
 _TYPE = re.compile(r"^type\s+(?P<t>.+)$", re.I | re.S)
 _OPEN = re.compile(r"^(?:open|launch|start)\s+(?P<a>.+)$|^(?P<b>.+?)\s+(?:kholo|khol do|chalu karo)$", re.I)
 _PRESS = re.compile(r"^(?:press|hit|tap)\s+(?P<k>.+)$", re.I)
+_TIMES = re.compile(r"^(?P<k>.+?)\s+(?:(?P<w>once|twice|thrice)|" + _N.replace("(", "(?P<n>", 1) + r"\s+times?)$", re.I)
 _AGAIN = re.compile(r"^(?:again|once more|one more time|do it again|phir se|fir se|dobara|ek baar aur)$", re.I)
 _MORE = re.compile(r"^(?:a\s+(?:little|bit|tad)\s+more|little\s+more|bit\s+more|thoda\s+(?:aur|or)|thora\s+aur)$",
                    re.I)
@@ -87,6 +101,15 @@ _FIXED = {
     "naya tab": "new_tab", "naya tab kholo": "new_tab", "nayi tab": "new_tab",
     "undo": "undo", "undo that": "undo", "undo it": "undo",
 }
+# Editing, said plainly: what is selected, in the app in front. Whole phrases only ("copy the second row" is a task).
+_THIS = r"(?:\s+(?:it|this|that|the\s+selection|the\s+selected\s+text|selected\s+text|the\s+text|here))?"
+_EDIT = tuple((k, re.compile(r"^(?:" + w + r")$", re.I)) for k, w in (
+    ("cmd+a", r"select\s+(?:all|everything)(?:\s+(?:the\s+)?text)?|select\s+all\s+of\s+(?:it|this)"),
+    ("cmd+c", r"copy" + _THIS), ("cmd+x", r"cut" + _THIS), ("cmd+v", r"paste" + _THIS),
+    ("cmd+shift+z", r"redo" + _THIS), ("cmd+b", r"(?:make\s+(?:it|this|that)\s+)?bold" + _THIS),
+    ("cmd+i", r"(?:make\s+(?:it|this|that)\s+)?italics?" + _THIS), ("cmd+u", r"underline" + _THIS),
+    ("Backspace", r"backspace"),
+))
 BROWSER_ONLY = {"find", "back", "forward", "reload", "new_tab"}
 _FIXED_KEYS = {"find": "cmd+f", "forward": "cmd+]", "reload": "cmd+r", "new_tab": "cmd+t", "undo": "cmd+z"}
 
@@ -102,10 +125,44 @@ _MOD_ORDER = ("cmd", "ctrl", "shift")
 _COMBO_KEYS = {"delete": "delete", "del": "delete", "tab": "tab", "[": "[", "]": "]"}
 
 
+# Live, 18 Dec ("can things like this happen in the background?"): pause, play, next and previous go to the player's
+# own media controls (platform/media.win_sessions): no window comes forward, the pointer never moves.
+_M_APP = r"(?:\s+(?:on|in)\s+(?:the\s+)?(?P<app>spotify|youtube|browser|edge|chrome))?"
+_M_THING = r"(?:\s+(?:the|my|this|that))?(?:\s+(?:music|song|songs|track|video|playback|audio|podcast|gaana|gana|it|" \
+           r"(?:spotify|youtube)(?:\s+(?:video|song|music))?))?"
+_MEDIA = (
+    ("pause", re.compile(r"^(?:pause|hold)" + _M_THING + _M_APP + r"$")),
+    ("pause", re.compile(r"^stop\s+(?:the\s+|my\s+|this\s+)?(?:music|song|track|video|playback|audio|podcast|"
+                         r"(?:spotify|youtube)(?:\s+(?:video|song|music))?)" + _M_APP + r"$")),
+    ("pause", re.compile(r"^(?:(?:music|gaana|gana|song)\s+)?(?:roko|rok\s+do|pause)$|^(?:music|gaana|gana|song)\s+band$")),
+    ("play", re.compile(r"^(?:resume|unpause|continue|play)" + _M_THING + r"(?:\s+again)?" + _M_APP + r"$")),
+    ("next", re.compile(r"^(?:(?:play\s+)?(?:the\s+)?next|skip)(?:\s+(?:the|this))?(?:\s+(?:song|track|video|one|gaana))?"
+                        + _M_APP + r"$")),
+    ("next", re.compile(r"^(?:agla|agle|next)\s+(?:gaana|gana|song)$")),
+    ("previous", re.compile(r"^(?:(?:play|go\s+to)\s+)?(?:the\s+)?(?:previous|prev|last)(?:\s+(?:song|track|video|one))?"
+                            r"(?:\s+again)?" + _M_APP + r"$")),
+    ("previous", re.compile(r"^(?:go\s+)?back\s+(?:a|one)\s+(?:song|track)$|^(?:pichla|pichhla|pichli)\s+(?:gaana|gana|song)$")),
+)
+
+
+def media_words(low: str) -> Optional[tuple]:
+    """(action, app) for words that are a player's control ("pause", "next song on spotify", "gaana roko"), else None.
+    app: spotify | youtube | browser | "" (the one playing)."""
+    for action, rx in _MEDIA:
+        m = rx.match(low)
+        if m:
+            app = (m.groupdict().get("app") or "").lower()
+            if not app:  # live, 18 Dec: "pause youtube" paused whatever was playing
+                named = re.search(r"\b(spotify|youtube)\b", low)
+                app = named.group(1) if named else ""
+            return action, {"edge": "browser", "chrome": "browser"}.get(app, app)
+    return None
+
+
 @dataclass(frozen=True)
 class Instant:
-    kind: str  # scroll, page, tab, browser, undo, press, click, type, open, again
-    commands: tuple = ()  # ready Commands; click and type are bound to the look (bind())
+    kind: str  # scroll, page, tab, browser, undo, press, click, type, open, again, media, direct, settings
+    commands: tuple = ()  # ready Commands; click and type are bound to the look (bind()); direct: its Calls
     text: str = ""  # type: the text; open: the app
     direction: str = ""  # scroll/page: up | down
     count: int = 0
@@ -174,6 +231,10 @@ def _key(spec: str) -> str:
     s = spec.strip().strip('"').strip("'").lower()
     if s in _KEY_NAMES:
         return _KEY_NAMES[s]
+    s = re.sub(r"\s+(?:key|button)$", "", s)
+    got = canonical(s)
+    if got:
+        return got
     if len(s) == 1 and s.isalnum():
         return s if s in KEYS else ""
     parts = [p for p in re.split(r"\s*\+\s*|\s+|-", s) if p]
@@ -207,6 +268,14 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
         return Instant("browser", (Command(CommandKind.KEY, key=_FIXED_KEYS[what]),), browser_only=True)
     if _CLICK.match(low) or low in ("click karo", "yahan click", "yaha click"):
         return Instant("click")
+    for key, words_re in _EDIT:
+        if words_re.match(low):
+            return Instant("press", (Command(CommandKind.KEY, key=key),))
+    m = _CLICK2.match(low)
+    if m:
+        return Instant("click", text=m.group("k").lower())  # Freefall parity: double / right
+    if low in _ZOOM:
+        return Instant("press", (Command(CommandKind.KEY, key=_ZOOM[low]),))
     if _AGAIN.match(low):
         if not mem.recent(now):
             return None
@@ -223,6 +292,15 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
     if m:
         nxt = m.group("w").lower() in ("next", "agla", "agle")
         return Instant("tab", (Command(CommandKind.KEY, key="ctrl+tab" if nxt else "ctrl+shift+tab"),))
+
+    got = media_words(low)  # the player's own controls, in the background (no window, no pointer)
+    if got is not None:
+        return Instant("media", text=got[0], site=got[1])
+    calls = direct.match(words)  # this computer and its players, in the background (engine/direct.py)
+    if calls is not None and len(calls) == 1 and calls[0].kind == "page":
+        return Instant("settings", commands=tuple(calls), text=calls[0].what)
+    if calls is not None:
+        return Instant("direct", commands=tuple(calls))
 
     m = _PLAY.match(s) or _PLAY_HI.match(s)  # E9: a whole shape (its "on" isn't a joiner); what to play has none
     if m:
@@ -242,9 +320,13 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
 
     m = _SCROLL.match(low)
     if m:
-        d = _dir(m.group("d1") or m.group("d2"))
+        word = (m.group("d1") or m.group("d2") or "").lower()
+        d = _dir(word)
         if d:
             return _scrolls(d, _num(m.group(3)))
+        if word in _LEFT or word in _RIGHT:  # Freefall parity: sideways, at the pointer (bind())
+            n = max(1, min(MAX_SCROLLS, _num(m.group(3))))
+            return Instant("sideways", direction="left" if word in _LEFT else "right", count=n)
     m = _PAGES.match(low)
     if m:
         d = _dir(m.group("d") or m.group("d2"))
@@ -256,8 +338,13 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
         return _scrolls(d, 1)
     m = _PRESS.match(s)
     if m:
-        k = _key(m.group("k"))
-        return Instant("press", (Command(CommandKind.KEY, key=k),)) if k else None
+        # "press backspace 5 times", "hit tab twice" (live, 19 Dec: a count went to the AI, 3.6 s)
+        n, words = 1, m.group("k")
+        c = _TIMES.match(words)
+        if c:
+            words, n = c.group("k"), {"once": 1, "twice": 2, "thrice": 3}.get((c.group("w") or "").lower()) or _num(c.group("n"))
+        k = _key(words)
+        return Instant("press", (Command(CommandKind.KEY, key=k),) * max(1, min(MAX_PRESSES, n))) if k else None
     m = _TYPE.match(s)
     if m:
         text = m.group("t").strip()
@@ -298,7 +385,19 @@ def bind(inst: Instant, obs: Observation, pointer: Optional[tuple] = None) -> Op
         return [Command(CommandKind.TYPE, ref=f.ref, text=inst.text)] if f is not None else None
     if inst.kind == "click":
         c = control_at(obs, pointer)
-        return [Command(CommandKind.CLICK, ref=c.ref)] if c is not None else None
+        if c is None:
+            return None
+        if inst.text == "double":
+            return [Command(CommandKind.CLICK, ref=c.ref, count=2)]
+        if inst.text == "right":
+            return [Command(CommandKind.CLICK, ref=c.ref, button="right")]
+        return [Command(CommandKind.CLICK, ref=c.ref)]
+    if inst.kind == "sideways":
+        if not pointer:
+            return None
+        x, y = int(pointer[0]), int(pointer[1])
+        return [Command(CommandKind.SCROLL, direction=inst.direction, amount=min(MAX_SCROLL, 3 * inst.count), x=x,
+                        y=y)]
     return list(inst.commands) or None
 
 

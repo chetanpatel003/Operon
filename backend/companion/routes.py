@@ -199,6 +199,8 @@ async def models(mode: str = "companion") -> dict:
 async def set_model(body: ModelBody) -> dict:
     mode = "present" if body.mode == "present" else "companion"
     session.STATE.choice[mode] = body.choice or "auto"
+    if mode == "companion":
+        brain.set_choice(body.choice or "auto")  # saved: the engine, Settings and the orb share it
     return await models(mode)
 
 
@@ -347,23 +349,58 @@ def debug_trace_settings_set(body: DebugTraceBody) -> dict:
 
 class EngineSettingBody(BaseModel):
     id: str  # "mode" | "consent_background" | "consent_drive" | "legacy" | "mcp" | "live" | "live_talk"
+    #          Freefall parity: "private" | "tolerance" | "own_keys"
+    #          Jarvis, the two switches: "control" (mouse and keyboard: Drive, with its consent) | "teach" (Guide)
     on: bool = False
-    value: str = ""  # for "mode": dry_run | background | drive
+    value: str = ""  # for "mode": dry_run | background | drive | guide; "private": the app's id ("" = off);
+    #                  "tolerance": normal | assistive
+    name: str = ""  # for "private": the app's name as the user saw it
 
 
 def _engine_listing() -> dict:
     from .engine import config as engine_config, disclosure, live as engine_live, mcp as engine_mcp
     from .engine import modes as engine_modes
 
+    from .. import edition, settings as app_settings
+    from .autopilot.desktop import signals as sig
+    from .engine import private as engine_private
+
     return {**engine_modes.listing(), "legacy": engine_config.legacy_on(), "mcp": engine_mcp.enabled(),
             "live": engine_config.live_on(), "live_talk": engine_live.enabled(),
-            "disclosure_seen": engine_config.disclosure_seen(), "disclosure": disclosure.as_dict()}
+            "disclosure_seen": engine_config.disclosure_seen(), "disclosure": disclosure.as_dict(),
+            # Freefall parity
+            "private": engine_private.shared(), "own_keys": edition.own_keys(),
+            "own_keys_built_in": bool(edition.OWN_AI_KEYS),
+            "tolerance": "assistive" if app_settings.load().get(sig.TOLERANCE_KEY) == "assistive" else "normal"}
 
 
 @router.get("/engine/settings", dependencies=[Depends(_settings_window)])
 def engine_settings() -> dict:
     """Settings → Engine. Read only."""
     return _engine_listing()
+
+
+@router.get("/engine/apps", dependencies=[Depends(_settings_window)])
+def engine_apps() -> dict:
+    """Freefall parity, Private mode's picker: the apps with a window open now (never Oculiz's own), by name and
+    identity. Read only; nothing is shared until the user picks one on the Settings row."""
+    from . import platform
+    from .engine import entry as engine_entry, private as engine_private
+
+    seen: dict = {}
+    try:
+        w = platform.get().windows()
+        wins = [w.front] + list(w.stack or [])
+    except Exception:
+        wins = []
+    for win in wins:
+        if not win or engine_entry.own_window(win):
+            continue
+        ident = engine_private.identity(win)
+        name = str(win.get("app") or win.get("process") or ident).strip()
+        if ident and ident not in seen:
+            seen[ident] = name.removesuffix(".exe")[:60]
+    return {"apps": [{"id": k, "name": v} for k, v in sorted(seen.items(), key=lambda kv: kv[1].lower())][:40]}
 
 
 @router.post("/engine/settings", dependencies=[Depends(_settings_window)])
@@ -375,6 +412,18 @@ def engine_settings_set(body: EngineSettingBody) -> dict:
     try:
         if body.id == "mode":
             engine_modes.set_mode(body.value)
+        elif body.id == "control":  # Jarvis: one switch. On: the user's yes to Drive and Drive itself; off: plan only
+            if body.on:
+                ok = engine_modes.set_consent(engine_modes.Mode.DRIVE, True)
+                engine_modes.set_mode("drive")
+            else:
+                engine_modes.set_mode("dry_run")
+        elif body.id == "teach":  # Jarvis: show the steps on the screen instead of doing them
+            if body.on:
+                engine_modes.set_mode("guide")
+            else:
+                drive_ok = bool(engine_modes.listing().get("consent", {}).get("drive"))
+                engine_modes.set_mode("drive" if drive_ok else "dry_run")
         elif body.id == "consent_background":
             ok = engine_modes.set_consent(engine_modes.Mode.BACKGROUND, body.on)
         elif body.id == "consent_drive":
@@ -391,6 +440,22 @@ def engine_settings_set(body: EngineSettingBody) -> dict:
             from .engine import mcp as engine_mcp
 
             ok = engine_mcp.set_enabled(body.on)
+        elif body.id == "private":  # Freefall parity: only the one app the user picked is read and pictured
+            from .engine import private as engine_private
+
+            got = engine_private.set_shared(body.value, body.name)
+            ok = (got is None) if not body.value.strip() else got is not None
+        elif body.id == "tolerance":  # Freefall parity: an assistive pointer's drift isn't taking over
+            from .. import settings as app_settings
+            from .autopilot.desktop import signals as sig
+
+            if body.value not in sig.TOLERANCES:
+                raise ValueError(body.value)
+            app_settings.save_raw({sig.TOLERANCE_KEY: body.value})
+        elif body.id == "own_keys":  # Freefall parity: the user's own provider keys (the disclosure is read again)
+            from .. import edition
+
+            ok = edition.set_own_keys(body.on)
         else:
             ok = False
     except ValueError:
@@ -608,27 +673,24 @@ async def config_info() -> dict:
     except brain.NoModel:
         ai = None
     s = app_settings.load()
-    style = s.get("companion_cursor_style") or "animated"
     orb_pos = s.get("orb_position") or None
     try:
         if orb_pos and int(orb_pos.get("display", 0)) >= len(platform.get().displays()):
             orb_pos = None  # that display was unplugged: back to the default spot
     except Exception:
         orb_pos = None
-    if not s.get("companion_show_buddy", True):
-        style = "off"
     return {
         "ai": ai,
         "voice": speech.describe(),
-        "show_buddy": style != "off",
-        "cursor_style": style,
         # Nothing of the companion appears until setup is finished.
         "enabled": bool(s.get("companion_enabled", True)) and bool(app_settings.load_all().get("onboarding_done"))
         and _signed_in(),
         "enabled_setting": bool(s.get("companion_enabled", True)),
         "set_up": bool(app_settings.load_all().get("onboarding_done")),
         "guiding": session.STATE.guide is not None,
-        "conversation": bool(s.get("companion_conversation", True)),
+        # Talking back and forth needs a spoken answer: only with voice replies on
+        "conversation": bool(s.get("companion_conversation", True)) and bool(s.get("companion_voice_replies", False)),
+        "voice_replies": bool(s.get("companion_voice_replies", False)),
         "orb": {
             "enabled": bool(s.get("orb_enabled", True)),
             "open_on": s.get("orb_open_on") or "hover",
@@ -639,23 +701,17 @@ async def config_info() -> dict:
 
 
 _SETTING_KEYS = {
-    "companion_enabled", "companion_show_buddy", "companion_voice_provider", "companion_voice",
+    "companion_enabled", "companion_voice_provider", "companion_voice",
     "natural_voice", "voice_engine", "mic_device",
-    "companion_model", "companion_language", "companion_speech_speed", "companion_cursor_style",
+    "companion_model", "companion_language", "companion_speech_speed",
     "orb_enabled", "orb_open_on", "wake_word_enabled", "run_in_background", "start_at_login",
-    "companion_conversation",
+    "companion_conversation", "companion_voice_replies",
 }
 
 
 @router.post("/settings")
 def save_settings(body: dict) -> dict:
     partial = {k: v for k, v in body.items() if k in _SETTING_KEYS}
-    if "companion_cursor_style" in partial:
-        if partial["companion_cursor_style"] not in ("animated", "static", "off"):
-            partial.pop("companion_cursor_style")
-        else:
-            # The older on/off switch follows the new setting.
-            partial["companion_show_buddy"] = partial["companion_cursor_style"] != "off"
     if partial.get("orb_open_on") not in (None, "hover", "click"):
         partial.pop("orb_open_on")
     if partial.get("companion_voice_provider") not in (None, "auto", "natural", "system"):

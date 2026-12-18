@@ -17,7 +17,9 @@ def test_tiers_and_limits():
 
 def test_every_command_kind_says_what_it_needs():
     assert set(t.REQUIRES) == set(t.CommandKind)
-    assert t.DRIVER_KINDS == set(t.CommandKind) - {t.CommandKind.SAY, t.CommandKind.ASK, t.CommandKind.DONE}
+    # Freefall parity: ink lines (point, circle, arrow, highlight, clear) draw on Oculiz's overlay, never a driver
+    assert t.DRIVER_KINDS == set(t.CommandKind) - {t.CommandKind.SAY, t.CommandKind.ASK, t.CommandKind.DONE} \
+        - t.INK_KINDS
     for kind, fields in t.REQUIRES.items():
         for f in fields:
             assert hasattr(t.Command(kind), f)

@@ -68,6 +68,8 @@ class Turn:
     skill_auto: bool = False         # "Do it for me" on a replayed skill
     do_it: bool = False              # "Do it for me": click the current step's target first
     files_folder: str = ""           # phase 7: the folder a Files task works in
+    files_folder_named: bool = False  # the user's own words named that folder: allowed once, no card
+    files_refused: bool = False  # a folder card was refused or timed out: the engine ends the task
     files_journal: list | None = None  # phase 7: what this Files task changed (its undo, step e)
     files_texts: dict = field(default_factory=dict)  # phase 7: file text read this task (name -> text)
     files_now: str | None = None     # phase 8: Query/Look's need_files("what"): the turn goes on in Files
@@ -798,7 +800,8 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         tool, model = ("local" if turn.find_path else "skill"), ""
     else:
         try:
-            tool, model = await brain.resolve(st.choice.get(mode, "auto"))
+            work = bool(getattr(turn, "work", False))
+            tool, model = await (brain.for_work if work else brain.resolve)(st.choice.get(mode, "auto"))
             if shot is not None and tool in brain.LOCAL_ONLY:
                 tool, model = await brain.resolve_screen(st.choice.get(mode, "auto"))  # never Ollama with a screenshot
         except brain.NoScreenModel as e:
@@ -827,6 +830,13 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
                                                                else "screen_question_picks"))
             model = ((gem if ai_models.available(gem) else "oculiz-ai")
                      if shot is not None else ai_models.auto_pick(user_text)[0])
+            if getattr(turn, "work", False):
+                # `make`: Oculiz AI's strongest model writes the finished thing (never the quick one meant for chores)
+                strong = ai_models.first_available(*model_config.get("work_picks"))
+                if ai_models.available(strong):
+                    model = strong
+            if ai_models.server_auto():
+                model = "oculiz-ai"
         elif shot is not None and not ai_models.MODELS[model]["vision"]:
             picked = model
             model = ai_models.for_image(model)

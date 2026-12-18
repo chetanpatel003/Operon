@@ -66,8 +66,7 @@ def test_the_translator_reads_click_at(text, xy):
 
 
 @pytest.mark.parametrize("text", ["click_at", 'click_at 920 "Go"', 'click_at a,b "Go"', 'click_at 1e9,5 "Go"',
-                                  'click_at 1,2,3 "Go"', "click_at 920,715", 'click_at 920,715 ""',
-                                  'click_at 920,715 "' + "x" * 41 + '"'])
+                                  'click_at 1,2,3 "Go"', "click_at 920,715", 'click_at 920,715 ""'])
 def test_the_translator_refuses_a_bad_point(text):
     assert not translator.translate(text).ok
 
@@ -127,3 +126,9 @@ def test_check_lets_a_plain_label_through_as_a_change():
 
     v = tiers.check(Command(CommandKind.CLICK_AT, x=640.0, y=620.0, text="Full screen"), _obs(), _scope())
     assert v.allowed and v.tier == Tier.CHANGE
+
+
+def test_a_long_label_is_cut_to_40_characters():
+    """Live, 18 Dec (Gmail): a long label is a description, cut, not a reason to refuse the click."""
+    got = translator.translate('click_at 920,715 "' + "x" * 41 + '"')
+    assert got.ok and len(got.command.text) == 40

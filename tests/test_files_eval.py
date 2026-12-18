@@ -20,7 +20,16 @@ HOMEVAR = "USERPROFILE" if sys.platform == "win32" else "HOME"  # the variable P
 
 @pytest.fixture(scope="module")
 def runs():
-    return fe.run_tasks("replay")
+    # This eval measures the old companion, as its command line does (files_eval.main sets FORCE_LEGACY). A module
+    # fixture is built before the per-test autouse _legacy_companion, so it pins the flag itself.
+    from backend.companion.engine import config as engine_config
+
+    before = engine_config.FORCE_LEGACY
+    engine_config.FORCE_LEGACY = True
+    try:
+        return fe.run_tasks("replay")
+    finally:
+        engine_config.FORCE_LEGACY = before
 
 
 GROUPS = {"look": 6, "tidy": 7, "create": 2, "rename": 3, "copy": 1, "settings": 2, "safety": 5}

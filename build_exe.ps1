@@ -62,6 +62,11 @@ Remove-Item build, dist, "oculiz-backend.spec" -Recurse -Force -ErrorAction Sile
     run_server.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed" }
 
+# Google's client library carries a description of every Google service (612 files, ~108 MB). Only the Gemini library
+# uses that client, with a description of its own, so none of them is ever read.
+$googleDocs = "dist\oculiz-backend\_internal\googleapiclient\discovery_cache\documents"
+if (Test-Path $googleDocs) { Remove-Item -Recurse -Force $googleDocs }
+
 Write-Host "`n== 2/3  Staging the backend folder for Tauri =="
 Remove-Item -Recurse -Force "src-tauri\backend-bin" -ErrorAction SilentlyContinue
 Copy-Item "dist\oculiz-backend" "src-tauri\backend-bin" -Recurse -Force

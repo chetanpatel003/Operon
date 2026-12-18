@@ -421,8 +421,8 @@ def _window_info(hwnd: int) -> dict:
     rect = wintypes.RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(rect))
     process = ""
+    pid = wintypes.DWORD()
     try:
-        pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         k32 = ctypes.windll.kernel32
         h = k32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
@@ -436,9 +436,17 @@ def _window_info(hwnd: int) -> dict:
                 k32.CloseHandle(h)
     except Exception:
         pass
+    # Jarvis (17 Dec 2026): the pid too. Without it every window looked like "no window" to the engine (entry's
+    # _front_driver needs hwnd and pid), and the desktop driver's input, which the shell sends only to the app in front
+    # by its pid, had nothing to aim at: on Windows the engine never once saw or touched the user's screen.
     return {
         "title": buf.value,
         "process": process,
+        "app": process[:-4] if process.lower().endswith(".exe") else process,
         "rect": [rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top],
         "hwnd": int(hwnd),
+        "pid": int(pid.value or 0),
+        # another app's overlay or tool window (always-on-top, click-through, never activated: an assistant's
+        # overlay, a screen recorder's frame): never the app a task works in
+        "overlay": bool(user32.GetWindowLongW(hwnd, -20) & (0x80 | 0x20 | 0x08000000)),
     }

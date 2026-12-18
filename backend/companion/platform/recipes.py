@@ -47,6 +47,7 @@ class Recipe:
 RECIPES = {
     "dark_mode": Recipe("dark_mode", "dark mode", "on or off"),
     "volume": Recipe("volume", "the volume", "0 to 100"),
+    "mute": Recipe("mute", "the sound's mute", "on or off"),
     "wallpaper": Recipe("wallpaper", "the wallpaper", "a picture's path"),
     # Phase 9, P6
     "brightness": Recipe("brightness", "the screen brightness", "0 to 100, up or down"),
@@ -55,8 +56,20 @@ RECIPES = {
     "night_shift": Recipe("night_shift", "Night Shift", "on or off"),
     "keep_awake": Recipe("keep_awake", "keeping the computer awake", "minutes, 0 to stop"),
     "lock_screen": Recipe("lock_screen", "the screen lock", "now"),
+    # Jarvis: which screens show the desktop (Windows' Win+P choices), through SetDisplayConfig
+    "display": Recipe("display", "which screens are used",
+                      "pc_only (this screen only), duplicate, extend, or second_only (the other monitor only)"),
 }
-DEVICE = ("brightness", "bluetooth", "wifi", "night_shift")
+DEVICE = ("brightness", "bluetooth", "wifi", "night_shift", "display")
+DISPLAY_MODES = {"pc_only": 0x1, "duplicate": 0x2, "extend": 0x4, "second_only": 0x8}  # SDC_TOPOLOGY_*
+_DISPLAY_WORDS = {
+    "pc_only": ("pc_only", "pc", "internal", "laptop", "laptop_only", "this_screen", "main_only", "built_in",
+                "pc_screen_only", "only_laptop"),
+    "duplicate": ("duplicate", "clone", "mirror", "same"),
+    "extend": ("extend", "extended", "both", "two", "dual"),
+    "second_only": ("second_only", "second", "external", "monitor", "monitor_only", "external_only",
+                    "second_screen_only", "projector", "projector_only", "tv", "only_monitor", "other"),
+}
 STEP_PERCENT = 15  # "brighter", "dimmer"
 KEEP_AWAKE_MAX = 24 * 60
 DROPPED = {
@@ -70,7 +83,9 @@ _ALIASES = {"dark": "dark_mode", "darkmode": "dark_mode", "appearance": "dark_mo
             "desktop_background": "wallpaper", "desktop_picture": "wallpaper", "dnd": "do_not_disturb",
             "focus": "do_not_disturb", "wi_fi": "wifi", "wireless": "wifi", "bt": "bluetooth",
             "night_light": "night_shift", "nightshift": "night_shift", "nightlight": "night_shift",
-            "screen_brightness": "brightness", "user": "users", "accounts": "users"}
+            "screen_brightness": "brightness", "user": "users", "accounts": "users",
+            "displays": "display", "screens": "display", "monitors": "display", "projection": "display",
+            "project": "display", "display_mode": "display"}
 _ON = {"on", "true", "yes", "1", "dark", "enable", "enabled"}
 _OFF = {"off", "false", "no", "0", "light", "disable", "disabled"}
 
@@ -78,6 +93,28 @@ _OFF = {"off", "false", "no", "0", "light", "disable", "disabled"}
 def recipe_name(name: str) -> str:
     n = (name or "").strip().lower().replace("-", "_").replace(" ", "_")
     return _ALIASES.get(n, n)
+
+
+_UP_WORDS = ("up", "brighter", "louder", "increase", "raise", "+")
+_DOWN_WORDS = ("down", "dimmer", "darker", "quieter", "softer", "decrease", "lower", "dim", "-")
+
+
+def _step(v: str) -> str:
+    """"up", "down", "+20" or "-10" for a change from where it is now; "" for a plain number."""
+    low = v.lower().replace(" ", "").rstrip("%")
+    if low in _UP_WORDS:
+        return "up"
+    if low in _DOWN_WORDS:
+        return "down"
+    m = re.fullmatch(r"([+-]|up|down)(?:by)?(\d{1,3})", low)
+    return ("-" if m.group(1) in ("-", "down") else "+") + str(min(100, int(m.group(2)))) if m else ""
+
+
+def stepped(old: str, value: str) -> str:
+    """Where `value` (maybe a step) lands from `old`, 0 to 100."""
+    if value in ("up", "down"):
+        value = f"{'+' if value == 'up' else '-'}{STEP_PERCENT}"
+    return str(max(0, min(100, int(old) + int(value)))) if value[:1] in "+-" else value
 
 
 def normalise(name: str, value: str) -> str:
@@ -89,20 +126,19 @@ def normalise(name: str, value: str) -> str:
         if v.lower() in _OFF:
             return "off"
         raise RecipeError("invalid", "Dark mode is on or off.")
+    if name == "volume" and _step(v):
+        return _step(v)
     if name == "volume":
         try:
             n = round(float(v.rstrip("%")))
         except ValueError:
-            raise RecipeError("invalid", "The volume is a number from 0 to 100.") from None
+            raise RecipeError("invalid", "The volume is a number from 0 to 100, or up or down.") from None
         if not 0 <= n <= 100:
             raise RecipeError("invalid", "The volume is a number from 0 to 100.")
         return str(n)
     if name == "brightness":
-        low = v.lower()
-        if low in ("up", "brighter", "increase", "raise", "+"):
-            return "up"
-        if low in ("down", "dimmer", "darker", "decrease", "lower", "dim", "-"):
-            return "down"
+        if _step(v):
+            return _step(v)
         try:
             n = round(float(v.rstrip("%")))
         except ValueError:
@@ -110,7 +146,7 @@ def normalise(name: str, value: str) -> str:
         if not 0 <= n <= 100:
             raise RecipeError("invalid", "Brightness is a number from 0 to 100, or up or down.")
         return str(n)
-    if name in ("bluetooth", "wifi", "night_shift"):
+    if name in ("bluetooth", "wifi", "night_shift", "mute"):
         if v.lower() in _ON - {"dark"}:
             return "on"
         if v.lower() in _OFF - {"light"}:
@@ -124,6 +160,12 @@ def normalise(name: str, value: str) -> str:
         return str(int(v))
     if name == "lock_screen":
         return "locked"
+    if name == "display":
+        w = v.lower().replace("-", "_").replace(" ", "_")
+        for mode, words in _DISPLAY_WORDS.items():
+            if w in words:
+                return mode
+        raise RecipeError("invalid", "Displays: this screen only, duplicate, extend, or the other monitor only.")
     if name == "wallpaper":
         if not v:
             raise RecipeError("invalid", "Which picture?")
@@ -148,9 +190,9 @@ class FakeRunner(Runner):
     """Tests, the fake brain and the smoke check: values in memory, every call logged."""
 
     def __init__(self, values: dict | None = None, spaces: int = 1, fail: str = "") -> None:
-        self.values = {"dark_mode": "off", "volume": "50", "wallpaper": "/System/Library/Desktop Pictures/Default.heic",
+        self.values = {"dark_mode": "off", "volume": "50", "mute": "off", "wallpaper": "/System/Library/Desktop Pictures/Default.heic",
                        "brightness": "50", "bluetooth": "on", "wifi": "on", "night_shift": "off", "keep_awake": "0",
-                       "lock_screen": "unlocked", **(values or {})}
+                       "lock_screen": "unlocked", "display": "extend", **(values or {})}
         self.log: list[tuple[str, str, str]] = []
         self.spaces, self.fail = spaces, fail
 
@@ -325,6 +367,9 @@ class MacRunner(Runner):
         common = _read_common(name, "mac")
         if common is not None:
             return common
+        if name == "display":
+            raise RecipeError("unsupported", "On a Mac I can't switch screens this way yet: use System Settings, "
+                                             "Displays.")
         if name == "brightness":
             return _mac_brightness()
         if name == "bluetooth":
@@ -342,6 +387,8 @@ class MacRunner(Runner):
             return "on" if r == "true" else "off"
         if name == "volume":
             return _osa("output volume of (get volume settings)")
+        if name == "mute":
+            return "on" if _osa("output muted of (get volume settings)") == "true" else "off"
         if name == "wallpaper":
             return _osa('tell application "System Events" to get picture of current desktop')
         raise RecipeError("unknown", name)
@@ -372,6 +419,8 @@ class MacRunner(Runner):
                  + ("true" if value == "on" else "false"))
         elif name == "volume":
             _osa(f"set volume output volume {int(value)}")
+        elif name == "mute":
+            _osa(f"set volume output muted {'true' if value == 'on' else 'false'}")
         elif name == "wallpaper":
             _osa(f'tell application "System Events" to set picture of current desktop to {_as_text(value)}')
         else:
@@ -427,20 +476,181 @@ def _lock(os_name: str) -> None:
         raise RecipeError("failed", e.message) from e
 
 
-_WIN_PAGES = {"bluetooth": "ms-settings:bluetooth", "wifi": "ms-settings:network-wifi",
-              "night_shift": "ms-settings:nightlight"}
+_NIGHT = (r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current"
+          r"\default$windows.data.bluelightreduction.bluelightreductionstate"
+          r"\windows.data.bluelightreduction.bluelightreductionstate")
 
 
-def _win_page(name: str):
-    """D4: Windows needs more than Oculiz has for these, so their settings page opens."""
-    from . import proc
+def night_light_data(data: bytes, value: str | None = None):
+    """Windows has no call for Night light; its own switch keeps this record (0x15 and two extra bytes: on; 0x13: off),
+    and Windows follows the record. None value: "on"/"off". Else the record with the switch moved and its time stamp
+    stepped, as Windows writes it. A record of any other shape is refused, never guessed at."""
+    if len(data) < 24 or data[:4] != b"CB\x01\x00" or data[18] not in (0x13, 0x15):
+        raise RecipeError("unsupported", "I can't switch Night light on this version of Windows.")
+    now = "on" if data[18] == 0x15 else "off"
+    if value is None:
+        return now
+    if value == now:
+        return data
+    d = bytearray(data)
+    if value == "on":
+        d[18] = 0x15
+        d[23:23] = b"\x10\x00"
+    else:
+        if bytes(d[23:25]) != b"\x10\x00":
+            raise RecipeError("unsupported", "I can't switch Night light on this version of Windows.")
+        d[18] = 0x13
+        del d[23:25]
+    for i in range(10, 15):
+        if d[i] != 0xFF:
+            d[i] += 1
+            break
+    return bytes(d)
 
-    proc.startfile(_WIN_PAGES[name])  # Windows' own Settings page
-    label = "Night light" if name == "night_shift" else RECIPES[name].label
-    raise RecipeError("unsupported", f"Windows doesn't let me switch {label}, so I opened its settings page.")
+
+def _win_night_light(value: str | None = None) -> str:
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _NIGHT, 0,
+                            winreg.KEY_READ | (winreg.KEY_SET_VALUE if value else 0)) as k:
+            data, kind = winreg.QueryValueEx(k, "Data")
+            if value is None:
+                return night_light_data(bytes(data))
+            winreg.SetValueEx(k, "Data", 0, kind, night_light_data(bytes(data), value))
+            return value
+    except OSError as e:
+        raise RecipeError("unsupported", "I can't switch Night light here: it has never been set up on this computer.") from e
 
 
-def _win_brightness(value: str | None = None) -> str:
+_QDC_DATABASE_CURRENT = 0x4
+_SDC_APPLY = 0x80
+_PATH_INFO_SIZE, _MODE_INFO_SIZE = 72, 64  # sizeof(DISPLAYCONFIG_PATH_INFO), sizeof(DISPLAYCONFIG_MODE_INFO)
+
+
+def _win_display_read() -> str:
+    """Which of Win+P's four choices is in use (QueryDisplayConfig's current topology)."""
+    import ctypes
+    from ctypes import wintypes
+
+    u = ctypes.windll.user32
+    n_path, n_mode = wintypes.UINT(0), wintypes.UINT(0)
+    if u.GetDisplayConfigBufferSizes(_QDC_DATABASE_CURRENT, ctypes.byref(n_path), ctypes.byref(n_mode)):
+        raise RecipeError("failed", "I couldn't read how your screens are set up.")
+    paths = ctypes.create_string_buffer(max(1, n_path.value) * _PATH_INFO_SIZE)
+    modes_ = ctypes.create_string_buffer(max(1, n_mode.value) * _MODE_INFO_SIZE)
+    topology = wintypes.UINT(0)
+    if u.QueryDisplayConfig(_QDC_DATABASE_CURRENT, ctypes.byref(n_path), paths, ctypes.byref(n_mode), modes_,
+                            ctypes.byref(topology)):
+        raise RecipeError("failed", "I couldn't read how your screens are set up.")
+    for mode, flag in DISPLAY_MODES.items():
+        if topology.value == flag:
+            return mode
+    return "extend"
+
+
+def _win_display_write(value: str) -> None:
+    """Win+P's choice, applied the way Windows' own projection menu does (SetDisplayConfig with a topology)."""
+    import ctypes
+
+    err = ctypes.windll.user32.SetDisplayConfig(0, None, 0, None, _SDC_APPLY | DISPLAY_MODES[value])
+    if err:
+        if value in ("second_only", "duplicate", "extend"):
+            raise RecipeError("failed", "Windows didn't switch: is the other monitor plugged in and on?")
+        raise RecipeError("failed", "Windows didn't switch the screens.")
+
+
+def _win_radio(name: str, value: str | None = None) -> str:
+    """Wi-Fi and Bluetooth through Windows' own switches. A settings page never opens for a change."""
+    from . import win_radio
+    from .winrt import WinRTError
+
+    label = RECIPES[name].label
+    try:
+        if value is None:
+            return win_radio.read(name)
+        win_radio.write(name, value)
+        return value
+    except (WinRTError, OSError) as e:
+        if str(e) == "missing":
+            raise RecipeError("unsupported", f"I don't see {label} on this computer.") from e
+        if value is None:
+            raise RecipeError("failed", f"I couldn't read {label}.") from e
+        raise RecipeError("unsupported", f"Windows won't let me switch {label}. Say \"open {label} settings\" and I'll "
+                                         "take you there.") from e
+
+
+def _win_monitors(change=None) -> list[int]:
+    """Monitors that can be dimmed over their cable (DDC/CI): each one's brightness, 0 to 100, before `change`
+    (its place and brightness -> its new one) was made. A laptop's own screen isn't one of these (it answers through
+    WMI)."""
+    from ctypes import wintypes
+
+    class PHYSICAL(ctypes.Structure):
+        _pack_ = 1
+        _fields_ = [("handle", wintypes.HANDLE), ("name", wintypes.WCHAR * 128)]
+
+    user, dx, found, out = ctypes.windll.user32, ctypes.windll.dxva2, [], []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HANDLE, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+    def look(mon, *_):
+        found.append(mon)
+        return True
+
+    user.EnumDisplayMonitors(None, None, look, 0)
+    for mon in found:
+        n = wintypes.DWORD()
+        if not dx.GetNumberOfPhysicalMonitorsFromHMONITOR(wintypes.HANDLE(mon), ctypes.byref(n)) or not n.value:
+            continue
+        got = (PHYSICAL * n.value)()
+        if not dx.GetPhysicalMonitorsFromHMONITOR(wintypes.HANDLE(mon), n, got):
+            continue
+        for p in got:
+            low, now, high = wintypes.DWORD(), wintypes.DWORD(), wintypes.DWORD()
+            h = wintypes.HANDLE(p.handle)
+            if dx.GetMonitorBrightness(h, ctypes.byref(low), ctypes.byref(now), ctypes.byref(high)) \
+                    and high.value > low.value:
+                span = high.value - low.value
+                out.append(round((now.value - low.value) * 100 / span))
+                if change is not None:
+                    want = max(0, min(100, change(len(out) - 1, out[-1])))
+                    dx.SetMonitorBrightness(h, wintypes.DWORD(low.value + round(span * want / 100)))
+        dx.DestroyPhysicalMonitors(n, got)
+    return out
+
+
+_monitors_before: tuple | None = None  # (the brightness "undo that" goes back to, what each monitor was at)
+
+
+def _win_monitors_safe(change=None) -> list[int]:
+    try:
+        return _win_monitors(change)
+    except Exception:  # noqa: BLE001: no monitor control here: the laptop's screen is enough
+        return []
+
+
+def _win_brightness(value: str | None = None, step: int = 0) -> str:
+    """Every screen that can be dimmed: the laptop's own, and monitors that take it over their cable. A step ("a bit
+    brighter") moves each from where it is; "undo that" puts each back where it was."""
+    global _monitors_before
+    own, why, back = "", None, _monitors_before
+    try:
+        own = _win_panel(value)
+    except RecipeError as e:
+        why = e
+    if value is None:
+        others = _win_monitors_safe()
+    elif not step and back and back[0] == value:
+        others = _win_monitors_safe(lambda i, now: back[1][i] if i < len(back[1]) else now)
+        _monitors_before = None
+    else:
+        others = _win_monitors_safe(lambda i, now: now + step if step else int(value))
+    if not own and not others:
+        raise why
+    return own or (value if value is not None else str(others[0]))
+
+
+def _win_panel(value: str | None = None) -> str:
     try:
         import comtypes
         import comtypes.client
@@ -465,14 +675,32 @@ def _win_brightness(value: str | None = None) -> str:
 
 
 class WinRunner(Runner):
+    def screens(self, old: str, value: str, asked: str) -> dict:
+        """Brightness on every screen: a step moves each from where it is."""
+        global _monitors_before
+        step = int(stepped("50", asked)) - 50 if asked in ("up", "down") or asked[:1] in ("+", "-") else 0
+        before, _monitors_before = _win_monitors_safe(), None
+        goal = [max(0, min(100, b + step if step else int(value))) for b in before]
+        if old == value and goal == before:
+            return {"name": "brightness", "old": old, "new": value, "unchanged": True, "note": ""}
+        _win_brightness(value, step)
+        _monitors_before = (old, before)
+        return {"name": "brightness", "old": old, "new": value, "unchanged": False, "note": ""}
+
     def read(self, name: str) -> str:
         common = _read_common(name, "win")
         if common is not None:
             return common
         if name == "brightness":
             return _win_brightness()
-        if name in _WIN_PAGES:
-            _win_page(name)
+        if name == "display":
+            return _win_display_read()
+        if name in ("wifi", "bluetooth"):
+            return _win_radio(name)
+        if name == "night_shift":
+            return _win_night_light()
+        if name == "mute":
+            return "on" if _endpoint_volume().GetMute() else "off"
         if name == "dark_mode":
             import winreg
 
@@ -492,8 +720,14 @@ class WinRunner(Runner):
     def write(self, name: str, value: str) -> None:
         if name == "brightness":
             _win_brightness(value)
-        elif name in _WIN_PAGES:
-            _win_page(name)
+        elif name == "display":
+            _win_display_write(value)
+        elif name in ("wifi", "bluetooth"):
+            _win_radio(name, value)
+        elif name == "night_shift":
+            _win_night_light(value)
+        elif name == "mute":
+            _endpoint_volume().SetMute(value == "on", None)
         elif name == "keep_awake":
             _awake_write(value, _WinAwake)
         elif name == "lock_screen":
@@ -506,9 +740,16 @@ class WinRunner(Runner):
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _PERSONALIZE, 0, winreg.KEY_SET_VALUE) as k:
                 winreg.SetValueEx(k, "AppsUseLightTheme", 0, winreg.REG_DWORD, light)
                 winreg.SetValueEx(k, "SystemUsesLightTheme", 0, winreg.REG_DWORD, light)
-            result = ctypes.c_ulong()
-            ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "ImmersiveColorSet", 0x0002, 2000,
-                                                     ctypes.byref(result))  # WM_SETTINGCHANGE to every window
+
+            def tell() -> None:  # WM_SETTINGCHANGE to every window, one after another
+                result = ctypes.c_ulong()
+                ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "ImmersiveColorSet", 0x0002, 2000,
+                                                         ctypes.byref(result))
+
+            # Live, 18 Dec: 13 s, waiting on the user's slow windows. It is switched already; they repaint as they can.
+            import threading
+
+            threading.Thread(target=tell, name="dark-mode", daemon=True).start()
         elif name == "volume":
             _endpoint_volume().SetMasterVolumeLevelScalar(int(value) / 100.0, None)
         elif name == "wallpaper":
@@ -522,7 +763,7 @@ class WinRunner(Runner):
 
 def _endpoint_volume():
     """The default speakers' IAudioEndpointVolume (Core Audio, through comtypes)."""
-    from ctypes import POINTER, HRESULT, c_float, c_uint, c_void_p
+    from ctypes import POINTER, HRESULT, c_float, c_int, c_uint, c_void_p
     from ctypes.wintypes import DWORD
 
     import comtypes
@@ -538,6 +779,13 @@ def _endpoint_volume():
             COMMETHOD([], HRESULT, "SetMasterVolumeLevelScalar", (["in"], c_float), (["in"], POINTER(GUID))),
             COMMETHOD([], HRESULT, "GetMasterVolumeLevel", (["out"], POINTER(c_float))),
             COMMETHOD([], HRESULT, "GetMasterVolumeLevelScalar", (["out"], POINTER(c_float))),
+            COMMETHOD([], HRESULT, "SetChannelVolumeLevel", (["in"], c_uint), (["in"], c_float), (["in"], POINTER(GUID))),
+            COMMETHOD([], HRESULT, "SetChannelVolumeLevelScalar", (["in"], c_uint), (["in"], c_float),
+                      (["in"], POINTER(GUID))),
+            COMMETHOD([], HRESULT, "GetChannelVolumeLevel", (["in"], c_uint), (["out"], POINTER(c_float))),
+            COMMETHOD([], HRESULT, "GetChannelVolumeLevelScalar", (["in"], c_uint), (["out"], POINTER(c_float))),
+            COMMETHOD([], HRESULT, "SetMute", (["in"], c_int), (["in"], POINTER(GUID))),
+            COMMETHOD([], HRESULT, "GetMute", (["out"], POINTER(c_int))),
         ]
 
     class IMMDevice(IUnknown):
@@ -595,11 +843,13 @@ def install(r: Runner | None) -> Runner | None:
 
 def apply(name: str, value: str) -> dict:
     """Read the current value, then write the new one. {name, old, new, note}."""
-    r = runner()
+    r, asked = runner(), value
     try:
         old = r.read(name)
-        if name == "brightness" and value in ("up", "down"):
-            value = str(max(0, min(100, int(old) + (STEP_PERCENT if value == "up" else -STEP_PERCENT))))
+        if name in ("brightness", "volume"):
+            value = stepped(old, value)
+        if name == "brightness" and hasattr(r, "screens"):
+            return r.screens(old, value, asked)
         if old == value:
             return {"name": name, "old": old, "new": value, "unchanged": True, "note": ""}
         r.write(name, value)

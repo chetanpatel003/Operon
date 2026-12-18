@@ -171,7 +171,7 @@ async def test_background_never_uses_the_pointer():
 async def test_bad_lines_end_the_task_after_three():
     allow(Mode.DRIVE)
     d = mail_driver()
-    res = await Engine(goal="x", driver=d, planner=ScriptedPlanner(["rm -rf /\nexplain\nfoo bar\nclick @1\n"]),
+    res = await Engine(goal="x", driver=d, planner=ScriptedPlanner(["rm -rf /\nexplain\n", "foo bar\n", "and more\n", "click @1\n"]),
                        host=RecHost(), actor=DirectActor(d)).run()
     assert res.outcome == FAILED
 
@@ -217,7 +217,7 @@ async def test_step_done_check_sends_the_planner_back_when_the_model_says_not_ye
     allow(Mode.DRIVE)
     d = mail_driver()
     qd = quick.ScriptedQuick({quick.STEP_DONE: False})
-    plan = ScriptedPlanner(['type @1 "a"\ndone "ok"\n', 'done "really"\n'])
+    plan = ScriptedPlanner(['key "Tab"\ndone "ok"\n', 'done "really"\n'])
     eng = Engine(goal="write a", driver=d, planner=plan, host=RecHost(), actor=DirectActor(d), quick=qd,
                  limits=EngineLimits(max_looks=2))
     res = await eng.run()

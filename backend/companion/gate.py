@@ -403,6 +403,10 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
         if named:
             note = f"This came from the file {quoted(named, 60)}, not from you."
     if tier == IRREVERSIBLE:
+        if not src and kind in APPROVABLE and scope_mod.approved(scope, kind, label):
+            # The user's yes on Check's card for exactly this click ("Click "Book now"? This may send, buy, change or
+            # delete something.") is the irreversible question already answered: one card, not two.
+            return Decision(PASS, "in_scope", line)
         return Decision(ASK, "irreversible", line, src, note)
     if kind == "open_url" and scope_mod.carries_data(str(args.get("url") or "")):
         return Decision(ASK, "carries_data", line, src, note)
@@ -435,11 +439,43 @@ COMMITS = {"send", "submit", "pay", "delete"}  # scope actions that make a task'
 LABEL_SIGNAL = re.compile(
     r"\b(send|submit|pay|purchase|buy|order|place order|checkout|check out|delete|remove|erase|discard|"
     r"don'?t save|empty trash|confirm|transfer|post|publish|sign|unsubscribe|cancel subscription|"
+    r"upload|attach|share|book|reserve|proceed to pay|make payment|"
     r"senden|absenden|abschicken|bezahlen|kaufen|bestellen|löschen|entfernen|"
     r"envoyer|payer|acheter|commander|supprimer|"
     r"enviar|pagar|comprar|eliminar|borrar|"
     r"inviare|invia|paga|acquista|elimina|cancella|"
     r"verzenden|betalen|kopen|verwijderen)\b", re.I)
+
+
+# Live, 18 Dec: filling a pizza form ("... email test@example.com ... Don't submit it": a task that sends), the click
+# on the "Large" radio asked "can't be taken back": the engine's controls carry a role and no kind, and no kind meant
+# a button. Choosing an option, ticking a box, a tab, a field or a list row never sends; an unknown role still does.
+_NOT_BUTTONS = frozenset({"radio", "radiobutton", "checkbox", "option", "listitem", "treeitem", "tab", "tabitem",
+                          "edit", "textbox", "text", "combobox", "searchbox", "slider", "spinbutton", "cell",
+                          "gridcell", "row", "dataitem", "switch", "menuitemradio", "menuitemcheckbox", "heading",
+                          "image", "statictext", "document"})
+
+
+# Words that are as often a noun as a verb: a control is named like a commit by them only when its name starts with
+# one ("Post", "Order now", "Book now", "Share", "Sign in"), as buttons are worded. Live, 18 Dec: the Canva result
+# "Instagram Post (Square)" asked "This may send, buy, change or delete something".
+_NOUN_VERBS = re.compile(r"^\W*(?:post|order|share|book|sign|reserve|transfer|attach|upload|place order|"
+                         r"check out|proceed to pay)\b", re.I)
+_EITHER = {"post", "order", "share", "book", "sign", "reserve", "transfer", "attach", "upload"}
+
+
+def commit_label(name: str) -> bool:
+    """A control's name reads as a commit: a commit verb anywhere, or a noun-verb at its start."""
+    n = " ".join(str(name or "").split())
+    if not n:
+        return False
+    if _NOUN_VERBS.match(n):
+        return True
+    return any(m.group(1).lower() not in _EITHER for m in LABEL_SIGNAL.finditer(n))
+
+
+def _kind_of_role(role: str) -> str:
+    return "control" if (role or "").lower().replace(" ", "") in _NOT_BUTTONS else "button"
 
 
 def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
@@ -457,10 +493,10 @@ def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
             return REVERSIBLE
         if role in ("default", "submit"):
             return IRREVERSIBLE
-        if scope is not None and c and str(c.get("kind") or "button") == "button" \
+        if scope is not None and c and str(c.get("kind") or _kind_of_role(role)) == "button" \
                 and any(r.action in COMMITS for r in scope.rules):
             return IRREVERSIBLE
-    if LABEL_SIGNAL.search(label or "") or LABEL_SIGNAL.search(str(c.get("name") or "")):
+    if commit_label(label or "") or commit_label(str(c.get("name") or "")):
         return IRREVERSIBLE
     return REVERSIBLE
 
@@ -711,7 +747,66 @@ def decide_job(name: str, args: dict, *, tier: str, tools, scope, entries=(), ta
 
     if name == "write_file":
         return Decision(PASS, "in_scope", f"Write {str(args.get('path') or '')[:120]} in the job's folder")
+    if name == "make_file":
+        # Jarvis: a new file (never an overwrite). Its own folder, or a copy in a folder of the user's that the task
+        # names or that is one of their usual ones (Desktop, Documents, Downloads …), passes; anywhere else asks.
+        fname = str(args.get("name") or args.get("path") or "")[:120]
+        where = " ".join(str(args.get("save_to") or "").split())
+        if not where:
+            return Decision(PASS, "in_scope", f"Make {fname} in the job's folder")
+        line = f"Save {fname} in {where[:120]}"
+        last = where.replace("\\", "/").rstrip("/").split("/")[-1]
+        if _usual_folder(where) or _in_task(where, task) or (len(last) >= 3 and _in_task(last, task)):
+            return Decision(PASS, "in_scope", line)
+        return Decision(ASK, "out_of_scope", line, lines=(where,))
+    if name == "open_file":
+        path = str(args.get("path") or "")
+        line = f"Open {path[:160]}"
+        made = {_norm(x) for x in (args.get("_made") or ())}
+        if _norm(path) in made or _in_task(path, task) or _in_job_folder(path, args.get("_folder")):
+            return Decision(PASS, "in_scope", line)
+        return Decision(ASK, "out_of_scope", line, lines=(path,))
     return Decision(ASK, "out_of_scope", name)
+
+
+def _usual_folder(where: str) -> bool:
+    """Desktop, Documents, Downloads, Pictures, Music or Videos in the user's home (or one inside them)."""
+    from pathlib import Path
+
+    w = " ".join(str(where or "").strip().strip("\"'").split())
+    low = w.lower().removeprefix("my ").removesuffix(" folder").strip()
+    usual = ("desktop", "documents", "downloads", "download", "pictures", "music", "videos")
+    if low in usual:
+        return True
+    try:
+        p = Path.home() / w[2:] if w[:2] in ("~/", "~\\") else Path(w)
+        rel = p.resolve().relative_to(Path.home().resolve()) if p.is_absolute() else Path(w.lstrip("~/\\"))
+    except (ValueError, OSError):
+        return False
+    return bool(rel.parts) and rel.parts[0].lower() in usual
+
+
+def _norm(path) -> str:
+    import os
+
+    try:
+        return os.path.normcase(os.path.abspath(os.path.expanduser(str(path))))
+    except (ValueError, OSError):
+        return str(path).lower()
+
+
+def _in_job_folder(path: str, folder) -> bool:
+    from pathlib import Path
+
+    if not folder:
+        return False
+    try:
+        p = Path(path)
+        p = (Path(folder) / p) if not p.is_absolute() else p
+        p.resolve().relative_to(Path(folder).resolve())
+        return True
+    except (ValueError, OSError):
+        return False
 
 
 def _query_pairs(query: str) -> list[tuple[str, str]]:

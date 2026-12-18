@@ -1,0 +1,208 @@
+""""Send a hi to Chetan on WhatsApp": the user already said to send it, what to say and to whom. Asking "Send?" again
+is the same question twice (the user's decision, 18 Dec 2026), so the last press goes ahead, but only when the screen
+proves it is exactly that message. Every one of these is read from the screen or the user's own words by code:
+
+  1. the words tell Oculiz to send (send, text, message, tell ...), and don't hold it back ("don't send", "draft")
+  2. this press sends: a Send button, or Enter in the box the message was typed in. For a Send button the box is the one
+     Oculiz typed in, or else the one beside the button (the words were there already, from a request that was stopped)
+  3. the box holds one message, word for word out of the user's own words
+  4. the open chat belongs to the person the words name
+  5. the chat list never offered two different people of that name
+
+Anything missing, unreadable or composed by the AI: the card asks, and it says what goes to whom. Only messages: paying,
+deleting, posting and submitting are never covered here."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Optional
+
+from ..autopilot import keys
+from ..autopilot.scope import said
+from ..autopilot.types import Command, CommandKind, Control, Observation
+
+_SAYS_SEND = re.compile(r"\b(?:send|text|message|msg|dm|ping|tell|reply|whats?app|bhej\w*|bol\s+d\w+|bata\s+d\w+)\b", re.I)
+_HOLDS_BACK = re.compile(r"\b(?:don'?t|do\s+not|never|without)\s+(?:\w+\s+){0,2}(?:send|sending|text|message)\b|\bdraft\b|\b(?:mat|na)\s+bhej\w*"
+                         r"|\bbefore\s+(?:you\s+)?send\w*|\b(?:ask|show|check\s+with)\s+me\b|\bconfirm\b", re.I)
+_SEND = re.compile(r"^\W*send(?:\s+(?:message|now))?\W*$", re.I)
+_BOXES = {"textbox", "textfield", "text field", "textarea", "edit", "document", "combobox"}
+# how apps name the box of an open chat: "Type to Chetan Patel", "Type a message to ...", "Message Chetan", "Write to ..."
+_BOX_TO = re.compile(r"^(?:type|write|send|enter)\b.*?\bto\s+(?P<a>.+)$|^message\s+(?P<b>.+)$", re.I)
+_NOT_A_NAME = {"a", "an", "the", "to", "on", "in", "my", "me", "hi", "hey", "hello", "message", "chat", "group", "new", "type", "send",
+               "whatsapp", "telegram", "slack", "teams", "messenger", "instagram", "signal"}
+_GROUP = re.compile(r"^\w+ s |\b(?:groups?|grp|family|team|friends|community|official)\b")
+RULES = ("risky_name:send", "check:needs_confirm", "risk", "no_risk_score")
+
+
+@dataclass(frozen=True)
+class Message:
+    text: str
+    to: str
+
+
+def _fold(s: str) -> str:
+    return " ".join(re.findall(r"\w+", (s or "").casefold()))
+
+
+@dataclass(frozen=True)
+class Typed:
+    """What Oculiz typed last, and the box as it was before: WhatsApp's box is called "Type a message to Chetan" only
+    while it is empty. Forgotten as soon as anything else is done (engine/loop)."""
+    text: str
+    ctl: Control
+
+    @property
+    def search(self) -> bool:
+        return (self.ctl.role or "").lower() in ("searchbox", "search field") or bool(_SEARCH.match((self.ctl.name or "").strip()))
+
+
+_SEARCH = re.compile(r"^(?:search|find|filter|look\s+up)\b", re.I)
+
+
+PAGE_H = 200  # a box this tall is a page to write on: Enter there starts a new line
+_FIND_OR_GO = re.compile(r"\b(?:search|find|filter|look\s+up|address|url|go\s+to|file\s*name|name\s+box)\b", re.I)
+
+
+@dataclass(frozen=True)
+class Wrote:
+    """Words the AI wrote itself that now stand in a box (`ctl` None: typed where the cursor was)."""
+    text: str
+    ctl: Optional[Control] = None
+
+
+def sends_unseen(cmd: Command, wrote: Optional[Wrote], app: str) -> bool:
+    """Enter with the AI's own words in a box: in a chat that sends them, so the user sees them first, whatever a model
+    makes of the risk and whether or not the box has a name. Not in a document or a sheet, and not in a search or
+    address box."""
+    if wrote is None or cmd.kind != CommandKind.KEY or cmd.key not in keys.SEND_KEYS or keys.is_editor(app):
+        return False
+    c = wrote.ctl
+    return c is None or not ((c.box and c.box[3] >= PAGE_H) or (c.role or "").lower() in ("searchbox", "search field")
+                             or _FIND_OR_GO.search(c.name or ""))
+
+
+def searches(cmd: Command, typed: Optional[Typed]) -> bool:
+    """Enter right after typing in a search box: it searches, it never sends."""
+    return cmd.kind == CommandKind.KEY and cmd.key == "Enter" and typed is not None and typed.search
+
+
+def _box(obs: Observation, typed: Optional[Typed]) -> Optional[Control]:
+    """The message box Oculiz just typed in, still holding exactly that (the same box: its place, not its name)."""
+    if typed is None or typed.search or typed.ctl.secure or (typed.ctl.role or "").lower() not in _BOXES:
+        return None
+
+    def same(c: Control) -> bool:
+        if c.role != typed.ctl.role or c.secure:
+            return False
+        if c.box and typed.ctl.box:
+            (x, y, w, h), (x2, y2, w2, h2) = c.box, typed.ctl.box
+            return x < x2 + w2 and x2 < x + w and y < y2 + h2 + 12 and y2 < y + h + 12
+        return c.name == typed.ctl.name
+
+    hits = [c for c in obs.controls if same(c)]
+    return hits[0] if len(hits) == 1 and _fold(str(hits[0].value or "")) == _fold(typed.text) else None
+
+
+def _beside(obs: Observation, send: Control) -> Optional[Control]:
+    """The one text box on the Send button's own row, to its left, with words in it."""
+    if not send.box:
+        return None
+    (sx, sy, _, sh) = send.box
+    hits = [c for c in obs.controls if (c.role or "").lower() in _BOXES and not c.secure and c.box and c.box[0] < sx
+            and c.box[1] < sy + sh and sy < c.box[1] + c.box[3] and not _SEARCH.match((c.name or "").strip())]
+    return hits[0] if len(hits) == 1 and _fold(str(hits[0].value or "")) else None
+
+
+_WINDOW_BUTTON = re.compile(r"^(?:minimi[sz]e|maximi[sz]e|restore|close)\b", re.I)
+HEADER_H = 45  # the chat's own header: names this far below the top of its side of the window, never a message's sender
+
+
+def _is(row: str, name: str) -> bool:
+    """A list row is this person's: rows carry the time and the last message after the name."""
+    return row == name or row.startswith(name + " ")
+
+
+def _header(obs: Observation, box: Control, offered: frozenset) -> str:
+    """The open chat's header, when it is exactly a name the chat list offered. A group's header is the group's name,
+    and who wrote a message stands further down: neither counts."""
+    if not box.box or not offered:
+        return ""
+    side = [c for c in obs.controls if c.box and c.box[0] >= box.box[0] - 150 and c.box[1] < box.box[1]
+            and (c.name or "").strip() and not _WINDOW_BUTTON.match(c.name)]
+    top = min((c.box[1] for c in side), default=0)
+    hits = {_fold(c.name): c.name.strip() for c in side if c.box[1] <= top + HEADER_H and _fold(c.name)
+            and any(_is(row, _fold(c.name)) for row in offered)}
+    return next(iter(hits.values())) if len(hits) == 1 else ""
+
+
+def peer(obs: Observation, box: Control, offered: frozenset = frozenset()) -> str:
+    """Whose chat is open, as the app itself says it: the message box's own name, else the one heading above it, else
+    the chat's header when it is a name from the chat list."""
+    m = _BOX_TO.match((box.name or "").strip())
+    if m:
+        name = (m.group("a") or m.group("b") or "").strip(" .…")
+        if _fold(name) and _fold(name) not in _NOT_A_NAME:
+            return name
+    heads = {c.name.strip() for c in obs.controls if (c.role or "").lower() == "heading" and (c.name or "").strip()
+             and c.box and box.box and c.box[1] < box.box[1] and c.box[0] >= box.box[0] - 120}
+    return heads.pop() if len(heads) == 1 else _header(obs, box, offered)
+
+
+def named_in(words: str, person: str, text: str) -> bool:
+    """The user's words name this person: the whole name, or its first word ("chetan" for "Chetan Patel"); a word that
+    is only part of the message itself doesn't count."""
+    rest = re.sub(re.escape(text), " ", words, count=1, flags=re.I) if text else words
+    full = _fold(person)
+    first = full.split(" ")[0] if full else ""
+    return bool(first) and first not in _NOT_A_NAME and len(first) > 1 and (said(full, rest) or said(first, rest))
+
+
+def reading(cmd: Command, ctl: Optional[Control], obs: Observation, typed: Optional[Typed],
+            offered: frozenset = frozenset()) -> Optional[Message]:
+    """The message this press sends, read off the screen; None when the press isn't a send or it can't be read."""
+    press = cmd.kind == CommandKind.CLICK and ctl is not None and _SEND.match(ctl.name or "") and cmd.count == 1 and cmd.button == "left"
+    enter = cmd.kind == CommandKind.KEY and cmd.key == "Enter"
+    box = _box(obs, typed) if press or enter else None
+    if box is None and press and typed is None:
+        box = _beside(obs, ctl)
+        return Message(" ".join(str(box.value).split()), peer(obs, box, offered)) if box is not None else None
+    if box is None:
+        return None
+    to = peer(obs, typed.ctl, offered) or peer(obs, box, offered)  # its name before the words went in, then now
+    return Message(typed.text, to)
+
+
+def asked(words: str, msg: Message, people: frozenset = frozenset()) -> bool:
+    """The user's own words are the yes to exactly this message. `people`: the chats of that name the list offered."""
+    if not _SAYS_SEND.search(words) or _HOLDS_BACK.search(words):
+        return False
+    if not msg.to or not said(msg.text, words) or not named_in(words, msg.to, msg.text):
+        return False
+    first = _fold(msg.to).split(" ")[0]
+    if len(_fold(msg.to).split()) > 1 and _GROUP.search(_fold(msg.to)) and not said(_fold(msg.to), words):
+        return False  # "Chetan's birthday": a group with the name in it, not the person
+    rivals = {p for p in people if p.split(" ")[0] == first and not _is(p, _fold(msg.to))}
+    return not rivals or said(_fold(msg.to), words)
+
+
+def card(msg: Message) -> str:
+    short = msg.text if len(msg.text) <= 120 else msg.text[:117] + "..."
+    return f'Send "{short}" to {msg.to}?' if msg.to else f'Send "{short}"?'
+
+
+_ROWS = {"listitem", "row", "option", "dataitem", "gridcell", "treeitem"}
+
+
+def people(obs: Observation, words: str) -> set:
+    """The chats in view whose name starts with a name in the user's words (folded; a row carries the time and the last
+    message after the name, so a few words of it are kept and compared by their start)."""
+    out = set()
+    for c in obs.controls:
+        if (c.role or "").lower() not in _ROWS:
+            continue
+        name = _fold(re.sub(r"^\d+\s+unread\s+messages?\s+", "", c.name or "", flags=re.I))
+        first = name.split(" ")[0] if name else ""
+        if len(first) > 2 and first not in _NOT_A_NAME and said(first, words):
+            out.add(" ".join(name.split()[:8]))
+    return out

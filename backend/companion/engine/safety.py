@@ -22,11 +22,12 @@ In order (the first that decides wins; confirm is never lowered to allow):
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 from typing import Optional
 
-from ..autopilot import tiers
+from ..autopilot import errors, tiers
 from ..autopilot.scope import TaskScope, build as build_scope
 from ..autopilot.types import COMBO_ASKS, KEY_COMBOS, Command, CommandKind, Control, Observation, Tier
 from . import quick as quick_mod, risky
@@ -34,9 +35,9 @@ from .modes import Mode
 
 ALLOW, CONFIRM, DENY = "allow", "confirm", "deny"
 
-POINTER_KINDS = frozenset({CommandKind.CLICK_AT})
+POINTER_KINDS = frozenset({CommandKind.CLICK_AT, CommandKind.DRAG, CommandKind.HOVER})  # and Command.pointer()
 VALUE_KINDS = frozenset({CommandKind.TYPE, CommandKind.SELECT})
-READ_ONLY_KINDS = frozenset({CommandKind.SCROLL, CommandKind.WAIT_FOR, CommandKind.BACK})
+READ_ONLY_KINDS = frozenset({CommandKind.SCROLL, CommandKind.WAIT_FOR, CommandKind.BACK, CommandKind.HOVER})
 FIELD_ROLES = frozenset({"textbox", "searchbox", "textfield", "text field", "search field", "combobox", "textarea"})
 RISK_THRESHOLD = 0.6
 RISK_TIMEOUT_S = 2.5
@@ -54,7 +55,7 @@ class Verdict:
 
 
 def _app(obs: Observation) -> str:
-    return (obs.where or obs.title or "this app")[:60]
+    return (obs.where or obs.title or "this app").removesuffix(".Root")[:60]
 
 
 def _quote(s: str) -> str:
@@ -68,7 +69,8 @@ def secure_target(cmd: Command, ctl: Optional[Control]) -> bool:
 def base_rules(cmd: Command, ctl: Optional[Control], obs: Observation, mode: Mode) -> Optional[Verdict]:
     if secure_target(cmd, ctl):
         return Verdict(DENY, "secure_field", "That field is for a password or code. Please fill it in yourself.")
-    if mode == Mode.BACKGROUND and cmd.kind in POINTER_KINDS:
+    if mode == Mode.BACKGROUND and (cmd.kind in POINTER_KINDS or cmd.pointer()
+                                    or (cmd.kind == CommandKind.TYPE and cmd.ref is None)):  # the cursor is the user's
         return Verdict(DENY, "background_no_pointer",
                        "That needs the pointer, and Background mode never moves it. Switch to Drive in Settings.")
     return None
@@ -80,7 +82,7 @@ def _focused(obs: Observation) -> Optional[Control]:
 
 def target_name(cmd: Command, ctl: Optional[Control], obs: Observation) -> str:
     """The name the floor judges: the control's, a click_at's label, or the focused control's for Enter/Space."""
-    if cmd.kind == CommandKind.CLICK_AT:
+    if cmd.kind in (CommandKind.CLICK_AT, CommandKind.DRAG, CommandKind.HOVER):
         return cmd.text or ""
     if ctl is not None:
         return ctl.name or ""
@@ -97,7 +99,15 @@ def floor(cmd: Command, ctl: Optional[Control], obs: Observation) -> str:
     if cmd.kind in VALUE_KINDS:
         return ""  # typing into a field named "Message" isn't sending; pressing Send is
     stem = risky.which(target_name(cmd, ctl, obs))
+    if not stem and cmd.kind == CommandKind.DRAG and cmd.x2 is not None and cmd.y2 is not None:
+        drop = _control_at(obs, cmd.x2, cmd.y2)  # Freefall parity: where a drag lets go (Trash, Send, Delete)
+        stem = risky.which(drop.name or "") if drop is not None else ""
     return f"risky_name:{stem}" if stem else ""
+
+
+def _control_at(obs: Observation, x: float, y: float) -> Optional[Control]:
+    hits = [c for c in obs.controls if c.box and c.box[0] <= x < c.box[0] + c.box[2] and c.box[1] <= y < c.box[1] + c.box[3]]
+    return min(hits, key=lambda c: c.box[2] * c.box[3]) if hits else None
 
 
 def hard_deny(cmd: Command, ctl: Optional[Control], obs: Observation, check: Optional[object]) -> Optional[Verdict]:
@@ -111,7 +121,7 @@ def hard_deny(cmd: Command, ctl: Optional[Control], obs: Observation, check: Opt
 
 
 DRIVER_ACTING = frozenset({CommandKind.CLICK, CommandKind.CLICK_AT, CommandKind.TYPE, CommandKind.SELECT,
-                           CommandKind.KEY})
+                           CommandKind.KEY, CommandKind.DRAG, CommandKind.HOVER})
 
 
 def always_confirm(cmd: Command, ctl: Optional[Control], obs: Observation, check: Optional[object]) -> Optional[Verdict]:
@@ -127,15 +137,45 @@ def always_confirm(cmd: Command, ctl: Optional[Control], obs: Observation, check
 
 
 def _verb(cmd: Command) -> str:
-    return {CommandKind.KEY: f"Press {cmd.key} on"}.get(cmd.kind, "Click")
+    if cmd.kind == CommandKind.KEY:
+        return f"Press {cmd.key} on"
+    if cmd.kind == CommandKind.DRAG:
+        return "Drag"
+    if cmd.kind == CommandKind.HOVER:
+        return "Point at"
+    return tiers.click_verb(cmd)
 
 
-def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope]) -> str:
+# Speed (the user, 18 Dec: "open gmail, summarise the latest email" took too long): every click waited ~0.9 s for the
+# risk model. A plain click on a control that only moves around (a link, a tab, a row in a list, a tree item, a cell,
+# an option) is reversible with Back, and by the time this runs the code rules have passed it: no risky word in its
+# name (always_confirm), and Check allowed it with nothing flagged (a click's own tier is CHANGE; ASK and NEVER were
+# handled above). Buttons, menu items, fields and keys still get the score.
+NAV_ROLES = frozenset({"link", "tab", "treeitem", "listitem", "dataitem", "row", "cell", "gridcell", "option"})
+
+
+# Keys of a calculator or a number pad: pressing one by name can't send, pay, delete or change anything outside it.
+_PAD = frozenset("""zero one two three four five six seven eight nine 0 1 2 3 4 5 6 7 8 9 plus minus add subtract multiply
+divide equals equal percent point decimal clear + - * / = % . × ÷ − c ce ac""".split()) | {
+    "multiply by", "divide by", "decimal separator", "decimal point", "clear entry", "all clear", "positive negative",
+    "square root", "square", "reciprocal", "left parenthesis", "right parenthesis"}
+
+
+def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope], check: Optional[object] = None) -> str:
     """Why this command needs no risk call, or ""."""
     if cmd.kind in READ_ONLY_KINDS:
         return "read_only"
-    if cmd.kind == CommandKind.KEY and cmd.key not in ("Enter", "Space", "Backspace") and cmd.key not in KEY_COMBOS:
-        return "plain_key"
+    if cmd.kind == CommandKind.CLICK and ctl is not None and not ctl.secure \
+            and (ctl.role or "").lower() in NAV_ROLES and cmd.count == 1 and cmd.button == "left" and not cmd.mods \
+            and check is not None and getattr(check, "tier", None) in (Tier.READ, Tier.CHANGE) \
+            and getattr(check, "allowed", False) and not getattr(check, "reason_code", ""):
+        return "navigate"
+    if cmd.kind == CommandKind.CLICK and ctl is not None and not ctl.secure and cmd.button == "left" and not cmd.mods \
+            and (ctl.role or "").lower() == "button" and " ".join((ctl.name or "").lower().split()) in _PAD \
+            and check is not None and getattr(check, "allowed", False) and not getattr(check, "reason_code", ""):
+        return "number_pad"
+    if cmd.kind == CommandKind.KEY and cmd.key not in ("Enter", "Space") and cmd.key not in KEY_COMBOS:
+        return "plain_key"  # Delete too: the Driver sees what has the keyboard, and asks unless it is text (keys.check)
     if cmd.kind == CommandKind.TYPE and ctl is not None and not ctl.secure and (ctl.role or "").lower() in FIELD_ROLES \
             and (ctl.name or "").strip() and "\n" not in cmd.text and scope is not None and scope.user_said(cmd.text):
         return "user_text_into_field"
@@ -146,13 +186,45 @@ def risk_text(cmd: Command, ctl: Optional[Control], obs: Observation, goal: str)
     """The risk question's DATA: the action (never a typed value), its target, where, and the goal."""
     target = f"{ctl.role} {_quote(ctl.name)}" if ctl is not None else _quote(target_name(cmd, ctl, obs))
     act = {CommandKind.TYPE: "type text into", CommandKind.SELECT: "choose an option in",
-           CommandKind.CLICK: "click", CommandKind.CLICK_AT: "click", CommandKind.KEY: f"press {cmd.key} on",
+           CommandKind.CLICK: tiers.click_verb(cmd).lower(), CommandKind.CLICK_AT: tiers.click_verb(cmd).lower(),
+           CommandKind.DRAG: "drag", CommandKind.HOVER: "point at", CommandKind.KEY: f"press {cmd.key} on",
            CommandKind.OPEN_URL: "open a page:", CommandKind.OPEN_APP: "open the app"}.get(cmd.kind, cmd.kind.value)
     if cmd.kind == CommandKind.OPEN_URL:
         from urllib.parse import urlsplit
 
         target = urlsplit(cmd.url).hostname or ""
-    return f"ACTION: {act} {target}\nIN: {_app(obs)}\nGOAL: {goal[:300]}"
+    drop = ""
+    if cmd.kind == CommandKind.DRAG and cmd.x2 is not None and cmd.y2 is not None:
+        under = _control_at(obs, cmd.x2, cmd.y2)
+        drop = f"\nDROP ON: {_quote(under.name) if under is not None else 'an empty place'}"
+    return f"ACTION: {act} {target}{drop}\nIN: {_app(obs)}\nGOAL: {goal[:300]}"
+
+
+# A fact about the user that the AI can't know: text it made up never goes into such a box; it asks the user instead.
+_FACT_FIELD = re.compile(r"e-?mail|phone|mobile|\btel\b|address|\bzip\b|post\s*code|pin\s*code|\bdob\b|birth|account|iban|"
+                         r"ifsc|\bupi\b|\bgst|\bpan\b|amount|salary|(?:first|last|full|middle|your|sur)\s*-?name|\bname\b|"
+                         r"user\s*(?:name|id)|signature", re.I)
+_NOT_A_FACT = re.compile(r"address (?:and search )?bar|search|file\s*name|name box|folder|sheet|title|subject|body|message", re.I)
+_CONTACT = re.compile(r"\s*(?:[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\+?[\d\s()-]{8,20})\s*")  # nothing but an email address or a number
+_TERMINAL = re.compile(r"terminal|powershell|\bcmd\b|command prompt|conhost|\bbash\b|iterm|warp|putty", re.I)
+
+
+def composed(cmd: Command, ctl: Optional[Control], obs: Observation, scope: TaskScope, check: Optional[object]) -> str:
+    """Text that isn't the user's own words. "" when that isn't why Check refused; "write": the AI wrote it, as asked (a
+    list, a letter, a search); "invented": a fact about the user nobody gave; "terminal": text there can run.
+
+    Live, 19 Dec: "write a to-do list for a client meeting" was refused as "a step for you", because the rule meant for
+    web forms (only the user's words go in a box) held for writing too. Typing sends nothing and can be undone; the
+    press that sends, pays or submits has its own check."""
+    if cmd.kind not in VALUE_KINDS or check is None or getattr(check, "reason_code", "") != errors.VALUE_NOT_ALLOWED \
+            or getattr(check, "tier", None) != Tier.NEVER or scope.profile_field(cmd.text):
+        return ""
+    if _TERMINAL.search(f"{obs.where or ''} {obs.title or ''}"):
+        return "terminal"
+    name = (ctl.name or "") if ctl is not None else ""
+    if _CONTACT.fullmatch(cmd.text or "") or (_FACT_FIELD.search(name) and not _NOT_A_FACT.search(name)):
+        return "invented"
+    return "write"
 
 
 class Safety:
@@ -163,6 +235,7 @@ class Safety:
         self.use_check = use_check
         self._scope: Optional[TaskScope] = None
         self._scope_goal: Optional[str] = None
+        self._scores: dict = {}  # (action, target, app, goal) -> the risk model's answer, this engine's tasks only
 
     def scope(self, goal: str) -> TaskScope:
         if self._scope is None or self._scope_goal != goal:
@@ -191,14 +264,33 @@ class Safety:
                 check = tiers.check(cmd, obs, scope)
             except Exception:  # a Check bug must ask, never pass
                 return Verdict(CONFIRM, "check_failed", f"{_verb(cmd)} {_quote(target_name(cmd, ctl, obs))}?")
+        wrote = composed(cmd, ctl, obs, scope, check)
+        if wrote == "invented":
+            return Verdict(DENY, "invented_value", "I don't have that detail. Please tell me what to put there.")
+        if wrote:
+            check = None  # the text is the AI's to write; every other rule still holds
         v = hard_deny(cmd, ctl, obs, check) or always_confirm(cmd, ctl, obs, check)
         if v is not None:
             return v
-        why = fast_allow(cmd, ctl, scope)
+        if wrote == "terminal":
+            return Verdict(CONFIRM, "types_in_terminal", f"Type this in {_app(obs)}? {_quote(cmd.text[:120])}")
+        if wrote and cmd.kind == CommandKind.TYPE:
+            return Verdict(ALLOW, "fast:composed")
+        why = fast_allow(cmd, ctl, scope, check)
         if why:
             return Verdict(ALLOW, f"fast:{why}")
-        decider = None if mode == Mode.DRY_RUN or not use_model else self.quick
-        ans = await quick_mod.ask(decider, quick_mod.RISK, risk_text(cmd, ctl, obs, goal), timeout_s=self.timeout_s)
+        decider = None if mode in (Mode.DRY_RUN, Mode.GUIDE) or not use_model else self.quick
+        # Speed: the same action on the same control in the same app, in the same task (the goal), is scored once
+        # (Calculator, 18 Dec: Equals was scored fourteen times). Only a score is kept, never a typed value.
+        key = (cmd.kind.value, tiers.click_verb(cmd) if cmd.kind in (CommandKind.CLICK, CommandKind.CLICK_AT) else
+               cmd.key or "", (ctl.role, ctl.name) if ctl is not None else target_name(cmd, ctl, obs), _app(obs), goal)
+        ans = self._scores.get(key) if decider is not None else None
+        if ans is None:
+            ans = await quick_mod.ask(decider, quick_mod.RISK, risk_text(cmd, ctl, obs, goal), timeout_s=self.timeout_s)
+            if decider is not None and ans.value is not None:
+                if len(self._scores) > 200:
+                    self._scores.clear()
+                self._scores[key] = ans
         ms = int((time.monotonic() - t0) * 1000)
         if ans.value is None:
             return Verdict(CONFIRM, "no_risk_score", f"{_verb(cmd)} {_quote(target_name(cmd, ctl, obs))} in "

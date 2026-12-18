@@ -140,3 +140,15 @@ def test_the_host_looks_through_the_platform(monkeypatch):
         platform.install(prev)
     assert got.ok and got.front == 1 and set(got.windows) == {1, 2}
     assert "Dark" in {c["name"] for c in got.controls} and got.focused["name"] == "Dark"
+
+
+# -- settle: the engine looks again itself, so an answer that waiting can't change is enough (live, 18 Dec) ----------------
+def test_settle_stops_at_two_looks_that_agree():
+    for after, kind, read, ms in ((look(DARK, FIELD, OTHER), "click", None, 500),                    # the target is gone
+                                  (look(BUTTON, DARK, FIELD, OTHER), "set_value", lambda: "", 500),  # the text was ignored
+                                  (look(BUTTON, DARK, FIELD, OTHER), "set_value", lambda: None, 1500),  # unreadable: wait
+                                  (look(BUTTON, DARK, FIELD, OTHER), "click", None, 1500)):          # a slow app: wait
+        clock = Clock()
+        c = asyncio.run(escalate.check(lambda: after, BEFORE, fp(BUTTON if kind == "click" else FIELD), kind, "hi", read,
+                                       sleep=clock.sleep, clock=clock, settle=True))
+        assert (c.result != DONE, c.ms) == (True, ms)

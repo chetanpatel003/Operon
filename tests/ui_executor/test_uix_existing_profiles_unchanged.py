@@ -49,9 +49,11 @@ MAIN_ONE = {"arrow", "box", "card", "copy", "next", "note", "num", "open_url", "
             "title", "underline"}
 MAIN_SHORT = {"shortcut:open_site": {"open_url"}, "shortcut:undo": {"copy", "files_undo", "set_value", "setting"}}
 # PR D1 (feature/play-media) adds one action and one code turn's tools; every entry above stays exactly as it was.
+# The background lane (18 Dec 2026) adds one: taking back what it changed in an open Office document (office_live.py).
+OFFICE_KINDS = ("office_undo",)
 D1_KINDS = ("media_play", "app_read", "app_play")  # PR D2 adds the last two (connected.py)
 D1_SHORT = {"play": {"open_url", "media_play", "app_read", "app_play"}, "connected": {"app_read", "open_url"},
-            "shortcut:undo": {"media_play", "app_play", "key"}}  # PR G: a reversible combination's undo
+            "shortcut:undo": {"media_play", "app_play", "key", "office_undo"}}  # PR G: a reversible combination's undo
 MAIN_TIERS = {"guide": {"read_only", "reversible"}, "look": {"read_only", "reversible"},
               "query": {"read_only", "reversible"}, "files": {"irreversible", "read_only", "reversible"}}
 
@@ -64,7 +66,8 @@ def test_every_existing_tool_has_the_same_tier_and_undo(kind):
 
 
 def test_the_actions_act_runs_are_the_same_list():
-    assert act.KINDS == MAIN_KINDS + D1_KINDS
+    at = MAIN_KINDS.index("files_undo") + 1
+    assert act.KINDS == MAIN_KINDS[:at] + OFFICE_KINDS + MAIN_KINDS[at:] + D1_KINDS
 
 
 @pytest.mark.parametrize("name", list(MAIN_PROFILES))

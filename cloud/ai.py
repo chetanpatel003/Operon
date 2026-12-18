@@ -40,7 +40,7 @@ FREE_MODELS = [m.strip() for m in (config._env("OCULIZ_FREE_MODELS") or
                if m.strip()]
 FREE_MAX_TOKENS = 2000
 WEIGHTS = {"ask": 1.0, "dictation": 0.25, "agent": 0.2, "intent": 1.0,  # Part C: the intent call counts as one ask
-           "engine": 1.0, "engine_quick": 0.2}  # the engine's planner and its fast decisions (the worker's prices)
+           "engine": 1.0, "engine_quick": 0.2, "engine_hard": 1.0}  # the engine's planner and its fast decisions (the worker's prices)
 
 # Tests swap this for an httpx.MockTransport.
 upstream_transport = None

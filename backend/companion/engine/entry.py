@@ -17,6 +17,7 @@ import logging
 import time
 from typing import Optional, Sequence
 
+from . import direct as direct_mod
 from . import config, instant as instant_mod, modes
 from .actor import GateActor
 from .killswitch import KillSwitch
@@ -25,8 +26,39 @@ from .modes import Mode
 
 log = logging.getLogger("oculiz.engine")
 
-DISCLOSURE_LINE = ("Before I look at your screen, please read 'What leaves your computer' in Settings, under Engine. "
-                   "Nothing was sent.")
+DISCLOSURE_LINE = ("Okay, I won't look at your screen. Nothing was sent. Ask again whenever you're ready, or read "
+                   "'What leaves your computer' in Settings, under Engine.")
+# Jarvis: the first request asks once, on the orb, in one card: what leaves the computer, and the hands. "Go ahead"
+# (the user's click, Enter or their spoken yes on this card; never a page's or a model's words) is both consents.
+HANDS_CARD = ("To do things for you I look at the window in front and use your mouse and keyboard, with an Oculiz "
+              "pointer showing where. What's on the screen and what you ask go to the AI you picked; Oculiz keeps "
+              "none of it. Move your mouse or press Esc and I stop. Go ahead?")
+HANDS_CARD_LIVE = HANDS_CARD.replace("what you ask go", "what you ask (in live talk, your voice too) go")
+
+
+def hands_unanswered() -> bool:
+    """Drive's consent was never answered (not on, not switched off in Settings), and the user didn't pick Teach me."""
+    from ... import settings
+
+    return settings.load().get(modes.CONSENT_KEYS[Mode.DRIVE]) is None and modes.chosen() != Mode.GUIDE
+
+
+def grant_hands() -> Mode:
+    """The user said yes on the orb: Oculiz may use the mouse and keyboard from now on (Settings switches it off)."""
+    modes.set_consent(Mode.DRIVE, True)
+    if modes.chosen() != Mode.GUIDE:
+        modes.set_mode(Mode.DRIVE)
+    return modes.effective()
+
+
+async def _first_card(ui) -> bool:
+    from . import live
+
+    text = HANDS_CARD_LIVE if live.enabled() else HANDS_CARD
+    answer = await ui.ui._card(("yes", "no", "dismiss"), {
+        "kind": "offer", "summary": text,
+        "choices": [{"answer": "yes", "label": "Go ahead"}, {"answer": "no", "label": "Not now"}]})
+    return answer == "yes"
 CANT_HERE_LINE = "I can't read the app in front. Bring the window you want to the front and ask again."
 OWN_WINDOW_LINE = ("Oculiz's own window is in front. Click into the app you want me to work in, then ask again from "
                    "the type box or the talk key.")
@@ -39,10 +71,12 @@ PLANNER_FACTORY = None
 QUICK_FACTORY = None
 
 SHOW_S = 0.6  # E2: how long a target is ringed before the action (acting modes)
+INK_MS = 20000  # Freefall parity: how long a Guide drawing stays without a clear
 PREVIEW_EACH_S = 1.4  # E2: each planned target's turn on the dry-run plan card
 PREVIEW_MAX = 8
 
 FILES_FACTORY = None  # G4, tests: (turn, host) -> a files hand-off (None: FilesHost)
+JOBS_FACTORY = None  # Jarvis, tests: (turn, host) -> a background-job hand-off (None: JobsHost)
 OPENER_FACTORY = None  # G1, tests: (turn, host) -> an opener (None: OpenHost)
 PLAYER_FACTORY = None  # E9, tests: (turn, host) -> a player (None: PlayHost)
 POINTER = None  # E7, tests: a stand-in for the platform's pointer read (None: platform.get().cursor())
@@ -62,6 +96,33 @@ def takes(turn, inp) -> bool:
     return True
 
 
+def task_window(turn, wins) -> Optional[dict]:
+    """The window the request's task last acted in, if it is still open (same window, same process), else None."""
+    want = getattr(getattr(turn, "task", None), "work_window", None)
+    if not want or wins is None:
+        return None
+    for w in getattr(wins, "stack", None) or []:
+        if isinstance(w, dict) and int(w.get("hwnd") or 0) == int(want.get("hwnd") or 0) \
+                and int(w.get("pid") or 0) == int(want.get("pid") or 0) and not not_a_target(w):
+            return w
+    return None
+
+
+def remember_task_window(turn, driver, acted: int) -> None:
+    """After a task acted on a window, that window is the task's (a later request carrying the task on goes back to
+    it). A request that only answered (acted nothing) never changes it."""
+    task = getattr(turn, "task", None)
+    win = getattr(getattr(driver, "scope", None), "window", None)
+    if task is None or not acted or not isinstance(win, dict) or not win.get("hwnd") or not win.get("pid"):
+        return
+    if own_window(win) or not_a_target(win):
+        return
+    try:
+        task.work_window = {k: win.get(k) for k in ("hwnd", "pid", "process", "app", "title")}
+    except Exception:
+        pass
+
+
 async def _front_driver(turn):
     """The app in front, read-only until the gate lets an action through. Never opens anything."""
     from .. import platform
@@ -69,14 +130,56 @@ async def _front_driver(turn):
     from ..autopilot.desktop.driver import DesktopDriver
 
     try:
-        front = platform.get().windows().front or {}
+        wins = platform.get().windows()
+        front = wins.front or {}
     except Exception:
-        front = {}
+        wins, front = None, {}
+    opened = int(getattr(turn, "engine_opened_hwnd", 0) or 0)
+    from ..platform import settings_pages
+
+    # a Settings window in front is what "go to ..." is about, whatever the task worked in before
+    back = task_window(turn, wins) if not opened and not settings_pages.is_settings(front) else None
+    if back is not None and int(back.get("hwnd") or 0) != int(front.get("hwnd") or 0):
+        # Live, 18 Dec: "which transition would look good?" then "ok, add the Fade transition to it", with the Claude
+        # app in front: the second request carried on the deck's task but worked in the Claude window. A request
+        # that carries on a task goes back to the window that task worked in, while it is still open.
+        front = back
+        try:
+            platform.get().show_window(back)
+        except Exception:
+            pass
+    if opened and wins is not None:
+        # the window that opened the page (its title changed), even if Windows kept it behind: never the one in front
+        turn.engine_opened_hwnd = 0
+        front = next((w for w in (getattr(wins, "stack", None) or []) if isinstance(w, dict)
+                      and int(w.get("hwnd") or 0) == opened), front)
+    if not_a_target(front) and wins is not None:
+        # Jarvis: Oculiz's own window (Settings, the main window), or another app's overlay (HeyClicky's, a
+        # recorder's frame), is in front: work in the user's app just behind it, the one they were in.
+        behind = next((w for w in (getattr(wins, "stack", None) or []) if isinstance(w, dict) and w.get("hwnd")
+                       and w.get("pid") and not not_a_target(w)), None)
+        if behind is not None:
+            front = behind
+            try:  # forward, so the mouse and keys land in it (nothing opens: it's already open)
+                platform.get().show_window(behind)
+            except Exception:
+                pass
     if not front.get("hwnd") or not front.get("pid"):
         return None
     if own_window(front):
         turn.screen_line = OWN_WINDOW_LINE  # E4: the engine never acts on Oculiz itself; say so before looking
         return None
+    if front.get("overlay"):
+        return None  # only an overlay, nothing of the user's behind it
+    from . import private
+
+    if not private.allows(front):
+        turn.screen_line = private.line()  # Freefall parity, Private mode: another app is in front: no look at it
+        return None
+    turn.engine_front_hwnd = int(front.get("hwnd") or 0)  # the window worked in (a rebind waits for a new one)
+    # each window's title now: after an open, the window whose title changed is the one that opened it
+    turn.engine_titles = {int(w.get("hwnd") or 0): str(w.get("title") or "")
+                          for w in (getattr(wins, "stack", None) or []) if isinstance(w, dict) and w.get("hwnd")}
     bundle = str(front.get("bundle_id") or front.get("process") or "")
     if bdriver.supported(bundle):
         from ..autopilot.turn import page_readable
@@ -87,13 +190,18 @@ async def _front_driver(turn):
     return DesktopDriver(turn, dict(front))
 
 
+def not_a_target(w: dict) -> bool:
+    """Oculiz's own window, or another app's overlay or tool window: never the window a task works in."""
+    return own_window(w) or bool(w.get("overlay"))
+
+
 def own_window(front: dict) -> bool:
     """Oculiz's own app is in front (its main window, Settings): there's nothing of the user's to work on."""
     import os
 
     if front.get("pid") and int(front.get("pid") or 0) in (os.getpid(), os.getppid()):
         return True
-    names = {str(front.get(k) or "").strip().lower() for k in ("bundle_id", "process", "app")}
+    names = {str(front.get(k) or "").strip().lower().removesuffix(".exe") for k in ("bundle_id", "process", "app")}
     return bool(names & {"com.oculiz.app", "oculiz", "oculiz.app"})
 
 
@@ -103,12 +211,200 @@ async def _driver(turn, host, mode: Mode):
     words' site and then the engine opened it again); the engine opens sites and apps through its opener (act(), the
     gate, F2's tab reuse) and then looks again (rebind)."""
     if DRIVER_FACTORY is not None:
-        return await DRIVER_FACTORY(turn, mode)
-    return await _front_driver(turn)
+        d = await DRIVER_FACTORY(turn, mode)
+    else:
+        d = await _front_driver(turn)
+    if d is not None:
+        try:
+            d.drive = mode == Mode.DRIVE  # Freefall parity: only Drive may move the pointer for a plain scroll
+        except Exception:
+            pass
+    return d
+
+
+FRONT_WAIT_S = 4.0
+FORWARD_WAIT_S = 1.5  # an open-only task: how long what opened gets to come forward on its own
+APP_WAIT_S = 20.0  # live, 18 Dec: Outlook (new) took longer than FRONT_WAIT_S; Calculator, in front, was driven
+
+
+# Browser processes (Windows exe names) and macOS bundle ids: where an opened page shows
+BROWSER_APPS = frozenset({"msedge", "chrome", "brave", "firefox", "opera", "vivaldi", "arc", "com.google.chrome",
+                          "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.browser",
+                          "com.apple.safari", "org.mozilla.firefox", "safari", "google chrome", "microsoft edge"})
+
+
+def _opened_kind(turn) -> tuple[str, str]:
+    """What the last open was: ("browser", "") for a page, ("app", name) for an app, else ("", "")."""
+    if getattr(turn, "engine_opened_kind", "") == "browser":
+        return "browser", ""
+    app = str(getattr(turn, "engine_opened_app", "") or "")
+    return ("app", app) if app else ("", "")
+
+
+def _is_what_opened(front: dict, want: tuple[str, str]) -> bool:
+    kind, app = want
+    if kind == "browser":
+        names = {str(front.get(k) or "").lower().removesuffix(".exe") for k in ("process", "app", "bundle_id")}
+        return bool(names & BROWSER_APPS)
+    if kind == "app":
+        return app_window([front], app) is not None
+    return True
+
+
+async def _wait_for_app_window(app: str, limit_s: Optional[float] = None) -> bool:
+    """An app just opened that hasn't shown a window in front yet: wait for its window anywhere (behind, on another
+    monitor), up to limit_s. True once it's there (the rebind then brings it forward)."""
+    from .. import platform
+
+    t_end = time.monotonic() + (APP_WAIT_S if limit_s is None else limit_s)
+    while time.monotonic() < t_end:
+        try:
+            if app_window(platform.get().windows().stack, app) is not None:
+                return True
+        except Exception:
+            return False
+        await asyncio.sleep(0.5)
+    return False
+
+
+def _opened_behind(turn, stack) -> Optional[dict]:
+    """The browser window a page just opened in, wherever it is: its title changed to the new tab's, or it is a new
+    window (live, 18 Dec: YouTube opened in a new Edge window behind Claude's, and Claude's was searched for videos)."""
+    titles = getattr(turn, "engine_titles", None)
+    if titles is None:
+        return None
+    for w in stack or ():
+        h = int(w.get("hwnd") or 0)
+        if h and w.get("pid") and not not_a_target(w) and _is_what_opened(w, ("browser", "")) \
+                and titles.get(h) != str(w.get("title") or ""):
+            return w
+    return None
+
+
+BEHIND_AFTER_S = 1.2  # what opened gets this long to come forward by itself before it is looked for behind
+
+
+async def _wait_for_new_front(before: int, limit_s: float = FRONT_WAIT_S, want: tuple[str, str] = ("", ""),
+                              turn=None) -> bool:
+    """True once a new usable window is in front, and when the open said what it was (a page, an app), that kind of
+    window: live, 18 Dec, a page opened behind the Calculator the user had been using, Calculator came to the front
+    and the form was "filled" there. False if none came in time."""
+    from .. import platform
+
+    t0 = time.monotonic()
+    t_end = t0 + limit_s
+    while time.monotonic() < t_end:
+        try:
+            wins = platform.get().windows()
+            front = wins.front or {}
+        except Exception:
+            return True
+        hwnd = int(front.get("hwnd") or 0)
+        if hwnd and hwnd != before and front.get("pid") and not not_a_target(front) and _is_what_opened(front, want):
+            return True
+        if turn is not None and time.monotonic() - t0 > BEHIND_AFTER_S:
+            stack = getattr(wins, "stack", None)
+            if (want[0] == "browser" and _opened_behind(turn, stack)) or (want[0] == "app" and app_window(stack, want[1])):
+                return False  # it is up, behind: no use waiting longer, it is brought forward
+        await asyncio.sleep(0.25)
+    return False
+
+
+_APP_EXES = {"outlook": ("olk", "outlook"), "outlook (new)": ("olk",), "outlook (classic)": ("outlook",),
+             "mail": ("olk", "hxoutlook"), "word": ("winword",), "excel": ("excel",), "powerpoint": ("powerpnt",),
+             "spotify": ("spotify",), "microsoft edge": ("msedge",), "edge": ("msedge",), "chrome": ("chrome",),
+             "google chrome": ("chrome",), "file explorer": ("explorer",), "notepad": ("notepad",),
+             "whatsapp": ("whatsapp", "whatsapp.root"), "calculator": ("calculatorapp",), "settings": ("systemsettings",),
+             "teams": ("ms-teams", "teams"), "onenote": ("onenote", "onenoteim"), "canva": ("canva",),
+             "acrobat": ("acrobat",), "adobe acrobat": ("acrobat",)}
+
+
+def app_window(stack, app: str):
+    """The app's own top window in the stack (by its process, else a title ending in its name), or None."""
+    a = " ".join(str(app or "").lower().split())
+    if not a:
+        return None
+    exes = _APP_EXES.get(a, (a.replace(" ", ""),))
+    ok = [w for w in stack or () if isinstance(w, dict) and w.get("hwnd") and w.get("pid") and not not_a_target(w)
+          and not w.get("overlay")]
+    for w in ok:
+        if str(w.get("app") or "").lower() in exes or str(w.get("process") or "").lower().removesuffix(".exe") in exes:
+            return w
+    for w in ok:
+        t = str(w.get("title") or "").lower()
+        if t == a or t.endswith(" - " + a) or t.startswith(a + " - "):
+            return w
+    return None
+
+
+def _bring_forward_what_opened(turn, browser: bool = False) -> None:
+    """Nothing new came to the front after an open: the page opened in a browser window behind (or on another
+    monitor), whose title changed to the new tab's. Bring that window forward, so the task works there."""
+    from .. import platform
+
+    titles = getattr(turn, "engine_titles", None) or {}
+    try:
+        P = platform.get()
+        stack = P.windows().stack or []
+    except Exception:
+        return
+    app = str(getattr(turn, "engine_opened_app", "") or "")
+    turn.engine_opened_app = ""
+    if app:
+        # live, 18 Dec: "Open Outlook ..." with Outlook already open: the launch only asked Windows to show it, Windows
+        # kept the Claude app in front, and Outlook was opened three times. The app's own window, forward.
+        w = app_window(stack, app)
+        if w is not None:
+            try:
+                shown = bool(P.show_window(w))
+            except Exception:
+                shown = False
+            turn.engine_opened_hwnd = int(w.get("hwnd") or 0)
+            turn.engine_opened_shown = shown
+            return
+    page = _opened_behind(turn, stack) if browser else None
+    for w in [page] if page else stack:
+        h = int(w.get("hwnd") or 0)
+        if page or h and h in titles and str(w.get("title") or "") != titles[h] and w.get("pid") and not not_a_target(w):
+            try:
+                shown = bool(P.show_window(w))
+            except Exception:
+                shown = False
+            turn.engine_opened_hwnd = h  # the window to work in, even if Windows kept it behind (_front_driver)
+            turn.engine_opened_shown = shown
+            return
+
+
+async def _forward_opened(turn) -> None:
+    """Speed: opening was the whole task ("open gmail"). What opened comes to the front, briefly waited for; no window
+    is readied for driving (that is _rebind's job, when the task goes on)."""
+    if DRIVER_FACTORY is not None:
+        return
+    before = int(getattr(turn, "engine_front_hwnd", 0) or 0)
+    want = _opened_kind(turn)
+    turn.engine_opened_kind = ""
+    if getattr(turn, "engine_reused", False):
+        turn.engine_reused = False
+        return  # an app already open was brought forward by use_open
+    if before and await _wait_for_new_front(before, limit_s=FORWARD_WAIT_S, want=want, turn=turn):
+        turn.engine_opened_app = ""
+        return
+    _bring_forward_what_opened(turn, browser=want[0] == "browser")
 
 
 async def _rebind(turn, host, mode: Mode):
-    """G1: the window in front after an open, ready to act on: the web lane's gate attached (act() and the gate)."""
+    """G1: the window in front after an open, ready to act on: the web lane's gate attached (act() and the gate).
+    Jarvis: an app takes a moment to come up (Spotify, Word); until a new usable window is in front (not the one
+    worked in before, not Oculiz's, not another app's overlay), look again, for up to FRONT_WAIT_S."""
+    before = int(getattr(turn, "engine_front_hwnd", 0) or 0)
+    want = _opened_kind(turn)
+    turn.engine_opened_kind = ""
+    reused = bool(getattr(turn, "engine_reused", False))
+    turn.engine_reused = False
+    if DRIVER_FACTORY is None and before and not reused and not await _wait_for_new_front(before, want=want, turn=turn):
+        if want[0] == "app":
+            await _wait_for_app_window(want[1])
+        _bring_forward_what_opened(turn, browser=want[0] == "browser")
     d = await _driver(turn, host, mode)
     if d is not None:
         from ..autopilot.turn import attach_gate
@@ -134,6 +430,7 @@ class EngineHost:
         self.ui = OverlayHost(turn, host, driver)
         self._preview: list = []
         self.live_task: Optional[str] = None  # E8: this request is a live session's do_task
+        self.go = False  # Jarvis: the user clicked "Do it for me" on the dry-run plan card
 
     # -- E2: show before doing (the driving overlay's ring; driving-bar.js, state "show") ---------------------------
 
@@ -145,6 +442,25 @@ class EngineHost:
 
     def unring(self) -> None:
         self.turn.emit({"type": "driving", "state": "show_off", "id": ""})
+
+    # -- Freefall parity: Guide ink (driving-bar.js, state "ink" / "ink_off") ----------------------------------------
+
+    def ink(self, shape: dict) -> None:
+        """Draw one shape (loop.ink_shape: point, box, circle, arrow, highlight) on the overlay, in its own pixels.
+        It stays until a clear line, the next Guide step, or INK_MS."""
+        from ..autopilot.desktop.handoff import overlay_rect
+
+        out = {"kind": str(shape.get("kind") or "box"), "text": str(shape.get("text") or "")[:80]}
+        if shape.get("screen"):
+            out["screen"] = overlay_rect(shape["screen"])
+        if shape.get("a") and shape.get("b"):
+            a = overlay_rect([shape["a"][0], shape["a"][1], 1, 1])
+            b = overlay_rect([shape["b"][0], shape["b"][1], 1, 1])
+            out["a"], out["b"] = a[:2], b[:2]
+        self.turn.emit({"type": "driving", "state": "ink", "id": "", "shape": out, "ms": INK_MS})
+
+    def clear_ink(self) -> None:
+        self.turn.emit({"type": "driving", "state": "ink_off", "id": ""})
 
     async def show(self, target: dict) -> None:
         """Acting modes: ring the target for SHOW_S, then the action runs (the ring goes when it's done)."""
@@ -171,7 +487,7 @@ class EngineHost:
         from .. import loop as agent_loop
         from . import live
 
-        text = " ".join(str(text or "").split())[:300]
+        text = "\n".join(x for x in (" ".join(y.split()) for y in str(text or "").split("\n")) if x)[:2000]  # live: an answer was cut at 300 chars mid-sentence
         if not text:
             return
         self.ui.said.append(text)
@@ -190,9 +506,16 @@ class EngineHost:
         shown = [str(x)[:120] for x in lines][:16] or ["Nothing to do on this screen."]
         await self.speak(plan_summary(lines), wait_s=0)
         cycler = asyncio.ensure_future(self._cycle())
+        offer = hands_unanswered() and any(str(x).startswith("  ") for x in lines)
+        choices = ([{"answer": "do_it", "label": "Do it for me"}] if offer else []) + \
+            [{"answer": "dismiss", "label": "Close"}]
         try:
-            await self.ui._card(("dismiss",), {"kind": "engine_plan", "summary": "Dry run: what I would do",
-                                               "lines": shown, "choices": [{"answer": "dismiss", "label": "Close"}]})
+            answer = await self.ui._card(("do_it", "dismiss") if offer else ("dismiss",),
+                                         {"kind": "engine_plan", "summary": "Dry run: what I would do",
+                                          "lines": shown, "choices": choices})
+            # Jarvis: the user's own click on "Do it for me" is the consent (a card answer, never words from a page
+            # or a model); entry._run then does the task for real.
+            self.go = answer == "do_it"
         finally:
             cycler.cancel()
             if self._preview:
@@ -204,6 +527,10 @@ class EngineHost:
 
     async def say(self, text: str) -> None:
         await self.speak(text)
+
+    def status(self, state: str) -> None:
+        """What the card shows while it works ("searching"): the answer takes its place."""
+        self.turn.emit({"type": "status", "state": state})
 
     async def ask(self, question: str, choices: Sequence[str]) -> Optional[str]:
         await self.speak(question, wait_s=0)
@@ -246,23 +573,49 @@ class FilesHost:
     def __init__(self, turn, host) -> None:
         self.turn, self.host = turn, host
 
-    async def run(self, what: str) -> dict:
+    async def run(self, what: str, work: bool = False) -> dict:
         from .. import session
 
         t = self.turn
         before = len(getattr(t, "said_lines", []) or [])
+        t.files_refused = False
         t.files_now = what
+        t.work = work  # `make`: a finished thing to write; loop.decide gives it the strongest AI
+        if not str(getattr(t, "user_text", "") or "").strip():
+            t.user_text = what  # never an empty REQUEST (session._engine_setup normally gives the user's own words)
         try:
             await session._files_now(t)
         finally:
             t.files_now = None
+            t.work = False
             try:
                 t.tr.set_path("engine")
             except Exception:
                 pass
         said = list((getattr(t, "said_lines", []) or [])[before:])
         term = (t.tr.rec.get("terminal") or {}) if hasattr(t, "tr") else {}
-        return {"outcome": str(t.tinfo.get("outcome") or ""), "said": said, "ended": str(term.get("ended") or "")}
+        outcome = "cancelled" if getattr(t, "files_refused", False) else str(t.tinfo.get("outcome") or "")
+        return {"outcome": outcome, "said": said, "ended": str(term.get("ended") or "")}
+
+
+class JobsHost:
+    """Jarvis: the engine hands longer work to a background job (agents/jobs.start, source "companion"). The orb
+    shows that a job started (the handoff event, as the old companion's handoff shows it) and its toast says when
+    it's done; the Jobs page has its plan, its questions and its files."""
+
+    def __init__(self, turn, host) -> None:
+        self.turn, self.host = turn, host
+
+    async def start(self, task: str) -> dict:
+        from ...agents import jobs
+
+        title = " ".join(task.split("\n")[0].split())[:60]
+        job = await jobs.start(task, title, source="companion")
+        try:
+            self.turn.emit({"type": "handoff", "job": job["id"], "title": job["title"]})
+        except Exception:
+            pass
+        return job
 
 
 class OpenHost:
@@ -281,16 +634,76 @@ class OpenHost:
         from ..autopilot.loop import seed_gate_scope
         from ..autopilot.types import PROFILE_NAME
 
-        host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+        from . import private
+
+        app = await self._installed_app_for(url)
+        if app is not None:  # Jarvis: the service's app is on this computer: work there, not in the browser
+            name, address = app
+            if not address:
+                return await self.open_app(name, named)
+            url = address
+        if not private.allows_pages() and app is None:
+            return "private"  # Private mode: the shared app isn't a browser, so no page opens
+        from .. import sites
+
+        addr = sites.app_address(url)  # an app address (spotify:…) is judged as its web page: seed that page's site
+        page = addr[1] if addr and addr[1] else url
+        host = (urlsplit(page).hostname or "").lower().removeprefix("www.")
         if named and host:
             seed_gate_scope(getattr(self.turn, "task", None), {host})
+        if not addr:
+            self.turn.engine_opened_kind = "browser"  # the rebind waits for a browser window, not just any new one
         res = await act_mod.act(self.turn, self.host, act_mod.Action("open_url", {"url": url}), profile=PROFILE_NAME)
         return "ok" if res.ok else str(res.status)
+
+    async def _installed_app_for(self, url: str):
+        """(app name, address) when the page's service has its app installed and the user's words don't ask for the
+        browser; else None."""
+        from .. import sites
+        from ..platform import apps
+
+        got = sites.app_for_web(url, str(getattr(self.turn, "user_text", "") or ""))
+        if got is None:
+            return None
+        try:
+            found = await asyncio.to_thread(apps.find_app, got[0])
+        except Exception:
+            found = None
+        return got if found else None
+
+    def use_open(self, name: str) -> bool:
+        """Live, 18 Dec: "use Calculator to work out 845 times 37" launched a second Calculator exactly over the one
+        already open (same place, same size, same process); presses then went to the wrong copy and the sum came out
+        wrong. An app that already has a window is used as it is: that window comes forward and the task works in it
+        (both platforms: the platform layer's window list and show_window)."""
+        from .. import platform
+
+        try:
+            P = platform.get()
+            w = app_window(P.windows().stack, name)
+        except Exception:
+            return False
+        if w is None:
+            return False
+        try:
+            shown = bool(P.show_window(w))
+        except Exception:
+            shown = False
+        self.turn.engine_opened_hwnd = int(w.get("hwnd") or 0)  # the window to work in (_front_driver)
+        self.turn.engine_opened_shown = shown
+        self.turn.engine_reused = True  # the rebind doesn't wait for a new window: none is coming
+        return True
 
     async def open_app(self, name: str, named: bool = False) -> str:
         from ..autopilot.desktop.driver import launch_app
         from ..autopilot.types import PROFILE_NAME
+        from . import private
 
+        if not private.allows_app(name):
+            return "private"  # Private mode: only the shared app opens
+        if self.use_open(name):
+            return "ok"
+        self.turn.engine_opened_app = name  # the rebind finds its window if Windows keeps it behind
         reason = await launch_app(self.turn, self.host, name, profile=PROFILE_NAME, user_asked=named)
         return "ok" if not reason else reason
 
@@ -309,6 +722,37 @@ def plan_summary(lines: Sequence[str]) -> str:
     return line + " This was a dry run, so nothing was clicked."
 
 
+async def _office(turn, words: str, mode: Mode):
+    """The open PowerPoint, Excel or Word document this request is about (platform/office_live.py), else None. Work in
+    it goes through the app itself, so no window is looked at or raised and the user's own typing never stops it."""
+    from ..platform import office_live
+    from . import private
+
+    if mode == Mode.GUIDE or not office_live.available():
+        return None
+    try:
+        path = await asyncio.to_thread(office_live.pick, words, str(getattr(getattr(turn, "task", None), "work_office",
+                                                                            "") or ""))
+        if not path:
+            return None
+        host = direct_mod.OfficeHost(turn, path, words)
+        return host if private.allows_app(host.app) else None
+    except Exception:
+        log.exception("looking for an open Office document failed")
+        return None
+
+
+def _in_background(inst, in_settings: str = "") -> bool:
+    if inst.kind == "play" and inst.site == "spotify":
+        from ..platform import spotify
+
+        return spotify.available()
+    if inst.kind == "settings":
+        # a Settings or Control Panel window in front is clicked through (loop._page); Control Panel itself just opens
+        return not in_settings or inst.text in ("Control Panel", "Settings")
+    return inst.kind in ("media", "direct")
+
+
 async def run(turn, host, words: str) -> Optional[EngineResult]:
     from . import live
 
@@ -321,18 +765,32 @@ async def run(turn, host, words: str) -> Optional[EngineResult]:
         raise
 
 
-async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[EngineResult]:
+async def _run(turn, host, words: str, live_task: Optional[str], again: bool = False) -> Optional[EngineResult]:
     global RUNNING, LAST_TASK
     from . import live
 
     started = time.monotonic()
     ui = EngineHost(turn, host)
     ui.live_task = live_task
-    if not config.disclosure_seen():
-        await ui.say(DISCLOSURE_LINE)
+    try:  # "use Claude", "switch to Gemini", "go back to auto": the AI that answers changes; nothing else runs
+        from . import model_switch
+
+        switched = await model_switch.handle(words)
+    except Exception:
+        switched = None
+    if switched:
+        await ui.say(switched)
         turn.tinfo["outcome"] = "answered"
-        live.report(live_task, "not_allowed", DISCLOSURE_LINE)
+        live.report(live_task, "done", switched)
         return None
+    if not config.disclosure_seen():
+        if not await _first_card(ui):
+            await ui.say(DISCLOSURE_LINE)
+            turn.tinfo["outcome"] = "answered"
+            live.report(live_task, "not_allowed", DISCLOSURE_LINE)
+            return None
+        config.set_disclosure_seen()
+        grant_hands()
     mode = modes.effective()
     try:  # E9, fast: the kept-alive connection to Oculiz's server, opened before the first call (F59)
         from ...clients import oculiz_conn
@@ -340,7 +798,21 @@ async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[Eng
         oculiz_conn.warm()
     except Exception:
         pass
-    driver = await _driver(turn, host, mode)
+    inst = instant_mod.match(words)
+    in_settings = ""
+    if inst is None or inst.kind in ("settings", "open", "open_site"):
+        from ..platform import settings_pages
+
+        in_settings = await asyncio.to_thread(settings_pages.in_front)
+        if in_settings and (inst is None or inst.kind == "open"):
+            key = settings_pages.match(direct_mod.clean(words), inside=True)  # "go to storage", in the Settings window
+            if key:
+                inst = instant_mod.Instant("settings", commands=(direct_mod.Call("page", key),), text=key)
+    # what is done in the background (a player's controls, a setting, a song in the Spotify app) needs no window:
+    # never choose or bring one forward for it
+    office = None if inst is not None else await _office(turn, words, mode)
+    driver = None if office is not None or (inst is not None and _in_background(inst, in_settings)) \
+        else await _driver(turn, host, mode)
     if driver is None:
         # G1: nothing usable in front (no window, Oculiz's own, one that can't be read). The request still runs:
         # answers, asks, opening a site or an app, play and screen-free instant commands; a screen command gets
@@ -370,21 +842,31 @@ async def _run(turn, host, words: str, live_task: Optional[str]) -> Optional[Eng
     eng = Engine(goal=words, driver=driver, planner=planner, host=ui, mode=mode,
                  actor=GateActor(turn, host, driver) if modes.acts(mode) else None, quick=quick, kill=kill,
                  task_id=f"eng-{getattr(turn, 'turn_id', '') or int(time.time())}", last_task=LAST_TASK,
-                 live=config.live_on(), instant=instant_mod.match(words), pointer=POINTER,
+                 live=config.live_on(), instant=inst, pointer=POINTER,
                  player=PLAYER_FACTORY(turn, host) if PLAYER_FACTORY is not None else PlayHost(turn, host),
                  opener=OPENER_FACTORY(turn, host) if OPENER_FACTORY is not None else OpenHost(turn, host),
-                 rebind=lambda: _rebind(turn, host, mode),
-                 files=FILES_FACTORY(turn, host) if FILES_FACTORY is not None else FilesHost(turn, host))
+                 rebind=lambda: _rebind(turn, host, mode), forward=lambda: _forward_opened(turn),
+                 files=FILES_FACTORY(turn, host) if FILES_FACTORY is not None else FilesHost(turn, host),
+                 jobs=JOBS_FACTORY(turn, host) if JOBS_FACTORY is not None else JobsHost(turn, host),
+                 direct=lambda call, named: direct_mod.run(call, turn, host, named=named), office=office)
     RUNNING = eng
     try:
         res = await eng.run()
     finally:
         RUNNING = None
         ui.unring()
+        remember_task_window(turn, eng.driver, eng.acted)
+        if office is not None:
+            try:
+                await office.close()
+            except Exception:
+                log.exception("closing the Office work failed")
         try:
             await eng.driver.close()  # the driver it ended with (G1: a rebind may have changed it)
         except Exception:
             log.exception("engine driver close failed")
+    if ui.go and res.outcome == PLANNED and not again and grant_hands() == Mode.DRIVE:
+        return await _run(turn, host, words, live_task, again=True)  # "Do it for me": the same request, done for real
     if res.outcome in (DONE, PLANNED) and not eng.routine_action and res.tasks.commands():
         LAST_TASK = {"goal": words, "steps": res.tasks.card_lines()}  # E3: what `routine save` keeps (scrubbed then)
     elif eng.routine_action == "run" and res.outcome in (DONE, PLANNED):

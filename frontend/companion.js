@@ -35,25 +35,28 @@
   const els = {
     marks: $("#marks"), labels: $("#labels"), cards: $("#cards"),
     confirmHost: $("#confirmHost"), progressHost: $("#progressHost"),
-    buddy: $("#buddy"), bubble: $("#bubble"), you: $("#bubble .you"), say: $("#bubble .say"), pills: $("#bubble .pills"),
+    voice: $("#voice"), edge: $("#edge"), bubble: $("#bubble"), bubbleBg: $("#bubble .bg"), you: $("#bubble .you"), say: $("#bubble .say"), pills: $("#bubble .pills"),
     guidebar: $("#guidebar"), guideText: $("#guidebar .text"), guideDone: $("#guidebar .done"), guideStop: $("#guidebar .stop"),
     guideDoit: $("#guidebar .doit"), planbar: $("#planbar"), planList: $("#planbar ol"), planCount: $("#planbar .pc"), planMin: $("#planbar .pmin"),
     typebox: $("#typebox"), typeinput: $("#typeinput"), toasts: $("#toasts"),
-    waveBars: Array.from(document.querySelectorAll("#buddy .wave i")),
-    waveLabel: $("#buddy .wave .wl"),
+    waveBars: Array.from(document.querySelectorAll("#voice > i")),
+    waveLabel: $("#voice .wl"),
     orb: $("#orb"), orbCore: $("#orb .orb-core"), orbMenu: $("#orb .orb-menu"),
     presentChip: $("#presentChip"), presentText: $("#presentChip .ptext"),
     presentWave: Array.from(document.querySelectorAll("#presentChip .pwave i")),
     modelMenu: $("#modelMenu"), dockGhost: $("#dockGhost"), teachPill: $("#teachPill"),
   };
 
+  const CALM = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const SPRING = getComputedStyle(document.documentElement).getPropertyValue("--spring-glide").trim() || "ease-out";
+
   // ------------------------------------------------------------ state
   const cfg = {
-    enabled: true, cursorStyle: "animated",
+    enabled: true,
     orb: { enabled: true, open_on: "hover", position: null },
   };
-  const cursor = { x: vw() / 2, y: vh() / 2, inside: false, moved: 0 };
-  const buddy = { x: cursor.x, y: cursor.y, goal: null, state: "idle", visible: false };
+  const cursor = { x: vw() / 2, y: vh() / 2 };
+  let mood = "idle";  // what Oculiz is doing: idle, listening, dictating, thinking or speaking
   let turn = null; // the answer currently on screen
   // Where the bubble is pinned: "orb" (under the orb) or a fixed [x, y].
   // Set when a bubble first appears, so it never chases the mouse.
@@ -118,6 +121,9 @@
   };
   const rectsOverlap = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
 
+  /** A sound from the shared set (sounds.js); silent when the user turned sounds off. */
+  const sound = (name) => { try { if (window.OculizSound) window.OculizSound.play(name); } catch (e) { /* no audio */ } };
+
   function setBusy(b) {
     b = !!b;
     if (b === busy) return;
@@ -175,106 +181,121 @@
   }
 
   // ------------------------------------------------------------ the companion
+  let thoughtTurn = null;  // the turn whose "thinking" has been heard: once per request, not once per step
   function setState(s) {
-    buddy.state = s;
-    els.buddy.dataset.state = s;
+    if (s === "thinking" && turn !== thoughtTurn) { thoughtTurn = turn; sound("think"); }
+    mood = s;
     els.orb.dataset.state = s;
     updateOrbIdle();
-    refreshBuddyVisibility();
+    showVoice();
   }
-  /** The O by the cursor appears only while Oculiz is actually doing
-   * something (listening, thinking, talking, pointing). The rest of the
-   * time the pointer is just the user's own mouse. */
-  function refreshBuddyVisibility() {
-    const active = buddy.state !== "idle" || !!buddy.goal;
-    const visible = cfg.enabled && !present.on && active && (cursor.inside || !!buddy.goal || !!(turn && turn.mine));
-    if (visible !== buddy.visible) {
-      buddy.visible = visible;
-      els.buddy.classList.toggle("hidden", !visible);
-      if (visible && !buddy.goal) {
-        buddy.x = cursor.x + 18;
-        buddy.y = cursor.y + 20;
-      }
-    }
-  }
-  let rafOn = false;
-  function kick() {
-    // Nothing visible to move: don't spin up animation frames (an idle
-    // overlay must never repaint while the user just works).
-    if (!buddy.visible && !buddy.goal) return;
-    if (!rafOn) {
-      rafOn = true;
-      requestAnimationFrame(frame);
-    }
-  }
-  function frame() {
-    const gx = buddy.goal ? buddy.goal.x : cursor.x + 18;
-    const gy = buddy.goal ? buddy.goal.y : cursor.y + 20;
-    const k = buddy.goal ? 0.16 : 0.42;
-    if (!Number.isFinite(buddy.x) || !Number.isFinite(buddy.y)) {
-      buddy.x = gx;
-      buddy.y = gy;
-    }
-    buddy.x += (gx - buddy.x) * k;
-    buddy.y += (gy - buddy.y) * k;
-    els.buddy.style.transform = `translate3d(${buddy.x.toFixed(1)}px, ${buddy.y.toFixed(1)}px, 0)`;
-    placeBubble();
-    const settled = Math.abs(gx - buddy.x) < 0.4 && Math.abs(gy - buddy.y) < 0.4;
-    if (settled) {
-      rafOn = false;
-      return;
-    }
-    requestAnimationFrame(frame);
-  }
-  function pointBuddyAt(x, y) {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    buddy.goal = { x: clamp(x, 16, vw() - 16), y: clamp(y, 16, vh() - 16) };
-    setState("pointing");
-    kick();
-  }
-  function releaseBuddy() {
-    if (!buddy.goal) return;
-    buddy.goal = null;
-    kick();
-    refreshBuddyVisibility();
+  /** Listening: the voice pill comes out of the orb (or sits at the bottom of this display when the orb isn't on it),
+   * and the edges of the screen light up. Nothing follows the mouse. */
+  function showVoice() {
+    const on = (mood === "listening" || mood === "dictating") && cfg.enabled && !present.on;
+    els.edge.classList.toggle("voice", on && mood === "listening");
+    els.voice.classList.toggle("hidden", !on);
+    if (!on) return;
+    const w = els.voice.offsetWidth, h = els.voice.offsetHeight;
+    const left = orb.x > vw() / 2;
+    const x = !orb.shown ? (vw() - w) / 2 : left ? orb.x - 16 - w : orb.x + 16;
+    const y = !orb.shown ? vh() - h - 84 : orb.y - h / 2;
+    els.voice.dataset.from = !orb.shown ? "none" : left ? "left" : "right";
+    els.voice.style.translate = `${clamp(x, 8, vw() - w - 8).toFixed(1)}px ${clamp(y, 8, vh() - h - 8).toFixed(1)}px`;
   }
 
   // ------------------------------------------------------------ bubble
+  /** An answer as it reads best: "• " and "1. " lines as a list with its own indent, "Sources: …" small at the end,
+   *  everything else as it is. Text only (textContent): nothing in an answer is ever markup. */
+  function paintSay(el, text) {
+    const lines = String(text).split("\n");
+    if (!lines.some((l) => /^\s*(?:•|\d{1,2}[.)])\s+\S|^Sources?: /.test(l))) { el.textContent = text; return; }
+    const box = document.createDocumentFragment();
+    for (const l of lines) {
+      if (!l.trim()) continue;
+      const m = /^\s*(•|\d{1,2}[.)])\s+(.+)$/.exec(l);
+      const row = document.createElement("div");
+      if (m) {
+        row.className = "li";
+        const dot = document.createElement("span"), words = document.createElement("span");
+        dot.className = m[1] === "•" ? "dot" : "num";
+        dot.textContent = m[1] === "•" ? "" : m[1];
+        words.textContent = m[2];
+        row.append(dot, words);
+      } else {
+        row.className = /^Sources?: /.test(l) ? "src" : "p";
+        row.textContent = l;
+      }
+      box.appendChild(row);
+    }
+    el.replaceChildren(box);
+  }
   function showBubble({ you, say, status, error } = {}) {
     if (you !== undefined) els.you.textContent = you || "";
     if (say !== undefined) {
-      els.say.textContent = say || "";
-      els.say.className = "say" + (status ? " status" : "") + (error ? " error" : "");
+      const first = !status && els.say.classList.contains("status");  // the words replace "Thinking"
+      paintSay(els.say, say || "");
+      els.say.className = "say" + (status ? " status" : "") + (error ? " error" : "") + (first ? " fresh" : "");
     }
     if (els.bubble.classList.contains("hidden") || !bubbleAnchor) {
       bubbleAnchor = orb.shown ? "orb"
-        : [Number.isFinite(buddy.x) ? buddy.x : cursor.x, Number.isFinite(buddy.y) ? buddy.y : cursor.y];
+        : [cursor.x, cursor.y];
     }
     els.bubble.classList.remove("hidden", "dim");
     placeBubble();
     updateRegions();
   }
   function pinBubble(on) {
+    if (on && !els.bubble.classList.contains("pinned")) {
+      sound(els.say.classList.contains("error") ? "error" : "card");
+      burst();
+    }
     els.bubble.classList.toggle("pinned", !!on);
     placeBubble();
     updateRegions();
     recomputeBusy();
   }
+  /** The answer is ready: one ring of light leaves the orb. */
+  function burst() {
+    if (!orb.shown) return;
+    els.orb.classList.remove("burst");
+    void els.orb.offsetWidth;  // start it again
+    els.orb.classList.add("burst");
+    setTimeout(() => els.orb.classList.remove("burst"), 900);
+  }
   function hideBubble() {
     els.bubble.classList.add("hidden");
     els.bubble.classList.remove("pinned");
     bubbleAnchor = null;
+    bubbleBox = null;
     els.pills.innerHTML = "";
     els.you.textContent = "";
     els.say.textContent = "";
     updateRegions();
+  }
+  /** The card moves to its place; when its size changed it grows from what it was into what it is (only the glass
+   * behind the words moves, so the words never jump or stretch). */
+  let bubbleBox = null;
+  let growing = null;
+  function moveBubble(x, y, w, h) {
+    const was = bubbleBox;
+    bubbleBox = { x, y, w, h };
+    els.bubble.style.translate = `${x.toFixed(1)}px ${y.toFixed(1)}px`;
+    if (!was || (Math.abs(was.w - w) < 2 && Math.abs(was.h - h) < 2) || CALM.matches || !els.bubbleBg.animate) return;
+    const now = getComputedStyle(els.bubbleBg);  // mid-growth: carry on from there
+    const [l, t, r, b] = [now.left, now.top, now.right, now.bottom].map((v) => parseFloat(v) || 0);
+    const from = { left: `${was.x + l - x}px`, top: `${was.y + t - y}px`, right: `${x + w - (was.x + was.w - r)}px`, bottom: `${y + h - (was.y + was.h - b)}px` };
+    const to = { left: "-1px", top: "-1px", right: "-1px", bottom: "-1px" };
+    if (growing) growing.cancel();
+    try { growing = els.bubbleBg.animate([from, to], { duration: 360, easing: SPRING }); }
+    catch (e) { growing = els.bubbleBg.animate([from, to], { duration: 260, easing: "cubic-bezier(0.2, 1, 0.3, 1)" }); }
   }
   function placeBubble() {
     if (els.bubble.classList.contains("hidden")) return;
     const bw = els.bubble.offsetWidth, bh = els.bubble.offsetHeight;
     if (present.on) {
       const [x, y] = presentSpot(bw, bh, 10);
-      els.bubble.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      moveBubble(x, y, bw, bh);
       updateRegions();
       return;
     }
@@ -283,14 +304,15 @@
       const below = orb.y + 40 + bh < vh() - 12;
       const x = clamp(orb.x - bw / 2, 12, vw() - bw - 12);
       const y = below ? orb.y + 40 : orb.y - 40 - bh;
-      els.bubble.style.transform = `translate3d(${x.toFixed(1)}px, ${clamp(y, 12, vh() - bh - 12).toFixed(1)}px, 0)`;
+      moveBubble(x, clamp(y, 12, vh() - bh - 12), bw, bh);
+      els.bubble.style.transformOrigin = `${clamp(orb.x - x, 20, bw - 20).toFixed(0)}px ${below ? 0 : bh}px`;  // it grows out of the orb
       updateRegions();
       return;
     }
     const fixed = Array.isArray(bubbleAnchor);
-    const bx = fixed ? bubbleAnchor[0] : Number.isFinite(buddy.x) ? buddy.x : cursor.x;
-    const by = fixed ? bubbleAnchor[1] : Number.isFinite(buddy.y) ? buddy.y : cursor.y;
-    // Beside the companion, on whichever side doesn't cover what's drawn.
+    const bx = fixed ? bubbleAnchor[0] : cursor.x;
+    const by = fixed ? bubbleAnchor[1] : cursor.y;
+    // Beside that spot, on whichever side doesn't cover what's drawn.
     const taken = placed.concat(turn ? turn.drawn.map((d) => d.box).filter(Boolean) : []);
     const cands = [
       [bx + 24, by + 10], [bx - 24 - bw, by + 10], [bx + 24, by - 10 - bh], [bx - 24 - bw, by - 10 - bh],
@@ -306,19 +328,10 @@
         if (!hits) break;
       }
     }
-    els.bubble.style.transform = `translate3d(${best[0].toFixed(1)}px, ${best[1].toFixed(1)}px, 0)`;
+    moveBubble(best[0], best[1], bw, bh);
     if (els.pills.childElementCount) updateRegions();
   }
 
-  /** Where the companion waits beside a box: right of it if there's room,
-   * else left, else underneath. */
-  function besideBox(bx, by, bw, bh) {
-    if (bx + bw + 70 < vw()) return [bx + bw + 22, by + bh / 2 + 4];
-    if (bx - 70 > 0) return [bx - 22, by + bh / 2 + 4];
-    return [bx + bw / 2, Math.min(vh() - 20, by + bh + 34)];
-  }
-
-  // ------------------------------------------------------------ geometry from the screenshot
   function shotPoint(shot, x, y) {
     const m = shot.monitor;
     return toLocal(m.x + (x * m.w) / shot.w, m.y + (y * m.h) / shot.h);
@@ -387,7 +400,7 @@
   function drawMark(t, m) {
     const g = svg("g", { class: "mark" });
     els.marks.appendChild(g);
-    const drawn = { g, extra: [], anchor: null, box: null };
+    const drawn = { g, extra: [], box: null };
     const shot = t.shot;
     const pad = 6;
     // Nothing on screen to point at (the model's numbers were off it): the words stand alone.
@@ -404,7 +417,6 @@
       const bx = x - grow, by = y - grow, bw = w + grow * 2, bh = h + grow * 2;
       g.appendChild(svg("path", { d: rrPath(bx, by, bw, bh, Math.min(22, ringRadius(bw, bh))), class: "guess-area fade-in" }));
       drawn.box = [bx, by, bw, bh];
-      drawn.anchor = besideBox(bx, by, bw, bh);
       drawn.target = m.kind === "target";
       const pill = div("pill-label guess", m.label ? "around here: " + m.label : "around here");
       drawn.extra.push(pill);
@@ -426,7 +438,6 @@
         placed.push(box);
         if (!drawn.box) {
           drawn.box = box;
-          drawn.anchor = besideBox(...box);
         }
       });
       t.drawn.push(drawn);
@@ -443,7 +454,6 @@
       }
       penDraw(svg("path", { d: rrPath(bx, by, bw, bh, r), class: "pen" }), 520);
       drawn.box = [bx, by, bw, bh];
-      drawn.anchor = besideBox(bx, by, bw, bh);
       if (m.label || m.kind === "target") {
         const pill = div("pill-label" + (m.kind === "target" ? " click" : ""), m.label || "here");
         drawn.extra.push(pill);
@@ -458,7 +468,6 @@
       wrap.appendChild(svg("path", { d: rrPath(bx, by, bw, bh, r), class: "pen thin dash" }));
       g.appendChild(wrap);
       drawn.box = [bx, by, bw, bh];
-      drawn.anchor = besideBox(bx, by, bw, Math.min(bh, 40));
       if (m.label) {
         const pill = div("pill-label", m.label);
         drawn.extra.push(pill);
@@ -470,7 +479,6 @@
       g.appendChild(svg("circle", { cx: x, cy: y, r: 4, class: "dot fade-in" }));
       g.appendChild(svg("circle", { cx: x, cy: y, r: 15, class: "ripple" }));
       drawn.box = [x - 17, y - 17, 34, 34];
-      drawn.anchor = [x + 26, y + 18];
       if (m.label) {
         const pill = div("pill-label", m.label);
         drawn.extra.push(pill);
@@ -485,7 +493,6 @@
       const p = svg("path", { d: `M${x1},${y1} Q${cx},${cy} ${x2},${y2}`, class: "pen", "marker-end": "url(#head)" });
       penDraw(p, 560);
       drawn.box = [Math.min(x1, x2), Math.min(y1, y2), Math.abs(dx), Math.abs(dy)];
-      drawn.anchor = [x2 + 18, y2 + 14];
       if (m.label) {
         const pill = div("pill-label", m.label);
         drawn.extra.push(pill);
@@ -496,7 +503,6 @@
       const [x2] = shotPoint(shot, m.x + m.w, m.y);
       penDraw(svg("path", { d: `M${x},${y + 3} Q${(x + x2) / 2},${y + 5} ${x2},${y + 2}`, class: "pen thin" }), 420);
       drawn.box = [x, y - 6, x2 - x, 12];
-      drawn.anchor = [x2 + 18, y];
     } else if (m.kind === "num") {
       const [x, y] = shotPoint(shot, m.x, m.y);
       const b = div("num-badge", String(m.n));
@@ -506,7 +512,6 @@
       drawn.extra.push(b);
       drawn.box = [x - 13, y - 13, 26, 26];
       placed.push(drawn.box);
-      drawn.anchor = [x + 24, y + 16];
     } else if (m.kind === "note") {
       const [x, y] = shotPoint(shot, m.x, m.y);
       const n = div("note-label", m.text);
@@ -603,7 +608,7 @@
     hideGuide();
     stopFocusWatch();
     turn = null;
-    releaseBuddy();
+    els.edge.classList.remove("driving");
     if (!listening) setState("idle");
     recomputeBusy();
   }
@@ -680,6 +685,7 @@
 
   // ------------------------------------------------------------ a turn
   function newTurn(mine) {
+    if (confirmCard) answerConfirm("cancel");  // the last request's question: never left up over a new one
     clearAnswer(true);
     turn = {
       id: Math.random().toString(36).slice(2), mine: !!mine, shot: null, lines: new Map(), drawn: [],
@@ -746,6 +752,7 @@
     if (convo.on) setConvo(false); // something went wrong: don't keep listening into an error
     captureHide(false);
     showBubble({ say: message, error: true });
+    if (!els.bubble.classList.contains("pinned")) sound("error");
     if (withOpen) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -791,6 +798,7 @@
     return p;
   }
   const STATUS = { transcribing: () => phrase("transcribing"), looking: () => phrase("looking"), thinking: () => phrase("thinking"),
+                   searching: () => "Searching the web",
                    retrying: () => "Trying another way…" };  // phase 5: the only thing a retry shows
   const EYE = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 
@@ -842,7 +850,7 @@
         t.speaking = true;
         // The card holds the whole answer so far: each spoken line is added, never swapped in.
         if (line.text && line.text.trim()) showBubble({ say: window.OculizAnswerText.add(t.said, ev.id, line.text) });
-        if (buddy.state !== "pointing") setState("speaking");
+        setState("speaking");
         if (line.marks.length) {
           t.drawn.forEach((d) => {
             d.g.classList.add("past");
@@ -1001,15 +1009,9 @@
   function revealMark(t, m, line) {
     if (m._drawn) return;
     m._drawn = true;
-    const d = drawMark(t, m);
+    drawMark(t, m);
     startFocusWatch();
-    // The companion flies to the first thing each spoken line points at (a
-    // target always wins: that's where the user has to go next).
-    const pointable = d.anchor && m.kind !== "card" && m.kind !== "note";
-    if (pointable && (m.kind === "target" || !line || !line.pointed)) {
-      if (line) line.pointed = true;
-      pointBuddyAt(d.anchor[0], d.anchor[1]);
-    }
+    placeBubble();  // the card keeps off what was just drawn
     recomputeBusy();
   }
 
@@ -1030,10 +1032,7 @@
     t.lines.forEach((line) => { if (!line.started) line.marks.forEach((m) => revealMark(t, m, line)); });
     if (guide && guide.kind === "target") {
       showGuide(lastStepText, false);
-      if (guide.rect) {
-        const [ax, ay] = besideBox(...guide.rect);
-        pointBuddyAt(ax, ay);
-      }
+      setState("idle");  // the ring on the control does the pointing; the orb rests while the user works
       // "Do it for me": a beat to see where it's going, then Oculiz clicks.
       if (skillRun && skillRun.auto && skillRun.pauseOnce) {
         skillRun.pauseOnce = false; // this step is the user's; the next one is auto again
@@ -1043,6 +1042,7 @@
       }
     } else if (guide && guide.kind === "manual") {
       showGuide(lastStepText, true);
+      setState("idle");
       if (skillRun && skillRun.auto) toast("Your turn for this step", "Do it, then press Done and I'll carry on.", "");
     } else {
       if (t.guideDone && t.offerSkill) {
@@ -1055,13 +1055,11 @@
           toast(`Saved: ${data.title}`, `Filed under ${data.expert_name}. Say “run my ${data.title.toLowerCase()} skill” any time.`, "ok");
         });
       } else if (t.guideDone) toast("All done", "That's the whole task.", "ok");
-      setState(buddy.goal ? "pointing" : "idle");
+      setState("idle");
       showPills(t);
       clearTimeout(clearTimer);
       // The answer stays where it is until closed or double-clicked.
       if (!els.bubble.classList.contains("hidden") && !els.say.classList.contains("status")) pinBubble(true);
-      // The companion drifts back to the cursor once the user moves on.
-      cursor.moved = 0;
     }
     if (!ev.guiding && !t.guideDone && !guide) hidePlan();
     if (els.say.classList.contains("status")) {
@@ -1214,6 +1212,13 @@
   }
   document.addEventListener("keydown", (e) => {
     if (!confirmCard || !window.OculizConfirm) return;
+    const typed = typeOpen && e.target === els.typeinput;
+    if (typed && e.key === "Enter" && els.typeinput.value.trim()) {
+      // A new request typed while a card is up is not a yes to the card: the card is cancelled, the request goes.
+      answerConfirm(window.OculizConfirm.keyAnswer("Escape", confirmCard.kind) || "cancel");
+      return;
+    }
+    if (typed && e.key === "Enter") return;
     const a = window.OculizConfirm.keyAnswer(e.key, confirmCard.kind);
     if (!a) return;
     e.preventDefault();
@@ -1302,11 +1307,13 @@
       try {
         const r = await fetch("/api/companion/level");
         const { level, speech } = await r.json();
+        const loud = Math.min(1, level * 1.6);
         els.waveBars.forEach((bar, i) => {
-          const shape = [0.55, 0.85, 1, 0.8, 0.6][i];
-          const jitter = 0.75 + Math.random() * 0.5;
-          bar.style.height = Math.max(4, Math.min(18, 4 + level * 26 * shape * jitter)) + "px";
+          const shape = [0.4, 0.7, 0.9, 1, 0.85, 0.65, 0.4][i];
+          bar.style.transform = `scaleY(${Math.max(0.17, Math.min(1, 0.17 + loud * shape * (0.7 + Math.random() * 0.6))).toFixed(2)})`;
         });
+        els.orb.style.setProperty("--lvl", loud.toFixed(2));
+        els.edge.style.setProperty("--lvl", loud.toFixed(2));
         if (present.on) els.presentWave.forEach((bar, i) => {
           const shape = [0.6, 1, 0.85, 0.55][i];
           bar.style.height = Math.max(4, Math.min(14, 4 + level * 20 * shape * (0.75 + Math.random() * 0.5))) + "px";
@@ -1318,7 +1325,8 @@
   function stopLevel() {
     clearInterval(levelTimer);
     levelTimer = 0;
-    els.waveBars.forEach((b) => { b.style.height = "4px"; });
+    els.waveBars.forEach((b) => { b.style.transform = ""; });
+    els.orb.style.setProperty("--lvl", "0");
   }
 
   /** Hands-free: stop by itself once the user has spoken and gone quiet. */
@@ -1357,24 +1365,8 @@
     if (now - hands.t0 > 30000) { hands = null; endTalk(); }
   }
 
-  function chime() {
-    // A soft two-note "I'm listening" (silently skipped if audio isn't allowed).
-    try {
-      const ac = chime.ac || (chime.ac = new AudioContext());
-      if (ac.state === "suspended") ac.resume();
-      [[880, 0], [1320, 0.09]].forEach(([f, at]) => {
-        const o = ac.createOscillator(), g = ac.createGain();
-        o.type = "sine";
-        o.frequency.value = f;
-        g.gain.setValueAtTime(0, ac.currentTime + at);
-        g.gain.linearRampToValueAtTime(0.06, ac.currentTime + at + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + at + 0.28);
-        o.connect(g).connect(ac.destination);
-        o.start(ac.currentTime + at);
-        o.stop(ac.currentTime + at + 0.3);
-      });
-    } catch (e) { /* no audio */ }
-  }
+  /** "I'm listening". */
+  function chime() { sound("listen"); }
 
   async function beginTalk(opts) {
     if (!cfg.enabled && !present.on) return;
@@ -1436,7 +1428,7 @@
     if (listening === "talk") cancelTalk(true);
     els.bubble.classList.remove("convo-listening");
     if (was && !els.bubble.classList.contains("hidden") && !els.say.classList.contains("status")) pinBubble(true);
-    setState(buddy.goal ? "pointing" : "idle");
+    setState("idle");
     recomputeBusy();
   }
   /** After a spoken answer: listen for the next thing. */
@@ -1474,15 +1466,17 @@
     els.orb.dataset.side = orb.x > vw() / 2 ? "left" : "right";
     updateOrbIdle();
     if (bubbleAnchor === "orb") placeBubble();
+    showVoice();
     updateRegions();
   }
-  function setOrbOpen(open) {
+  function setOrbOpen(open, quiet) {
     open = !!open && orb.shown && !orb.drag;
     clearTimeout(orb.closeTimer);
     orb.closeTimer = 0;
     if (open === orb.open) return;
     orb.open = open;
     els.orb.dataset.open = open ? "1" : "0";
+    if (open || !quiet) sound(open ? "open" : "close");
     updateOrbIdle();
     // Regions after the menu has finished growing, so its full size is clickable.
     updateRegions();
@@ -1499,13 +1493,20 @@
   /** The orb is perfectly still while idle (no animation, so the overlay
    * never repaints); it comes alive when hovered, opened or busy. */
   function updateOrbIdle() {
-    const live = orb.open || orb.drag || orbNear || (buddy.state && buddy.state !== "idle");
+    const live = orb.open || orb.drag || orbNear || mood !== "idle";
     els.orb.classList.toggle("idle", !live);
+  }
+  /** Near the pointer the orb leans to it, and the light on its glass turns the same way. */
+  function leanOrb(x, y) {
+    if (CALM.matches) return;
+    els.orbCore.style.setProperty("--lx", `${x.toFixed(1)}px`);
+    els.orbCore.style.setProperty("--ly", `${y.toFixed(1)}px`);
   }
   function orbHover() {
     const near = orb.shown && Math.hypot(cursor.x - orb.x, cursor.y - orb.y) < 70;
-    if (near !== orbNear) { orbNear = near; updateOrbIdle(); }
-    if (!orb.shown || orb.drag || cfg.orb.open_on !== "hover") return;
+    if (near !== orbNear) { orbNear = near; updateOrbIdle(); if (!near) leanOrb(0, 0); }
+    if (near && !orb.drag) leanOrb((cursor.x - orb.x) * 0.1, (cursor.y - orb.y) * 0.1);
+    if (!orb.shown || orb.drag || listening || cfg.orb.open_on !== "hover") return;
     if (Math.hypot(cursor.x - orb.x, cursor.y - orb.y) < 30) {
       setOrbOpen(true);
     } else if (orb.open && !orb.closeTimer && !overOrb(14)) {
@@ -1517,7 +1518,7 @@
   }
   function orbAction(act) {
     clog("orb action " + act);
-    setOrbOpen(false);
+    setOrbOpen(false, true);  // the button's own click is the sound
     if (act === "talk") {
       if (listening === "talk") endTalk();
       else beginTalk({ handsFree: true });
@@ -1563,6 +1564,7 @@
     if (!d.moved) {
       d.moved = true;
       setOrbOpen(false);
+      leanOrb(0, 0);
       els.orb.classList.add("dragging");
     }
     const tx = d.ox + dx, ty = d.oy + dy;
@@ -1666,8 +1668,6 @@
     if (!(lx >= 0 && ly >= 0 && lx < vw() && ly < vh()) || !cfg.enabled || typeOpen) return;
     cursor.x = lx;
     cursor.y = ly;
-    cursor.inside = true;
-    kick();
     if (listening) return;
     if (ev.command) runTurn({ text: ev.command }, { you: ev.command });
     else beginTalk({ handsFree: true, chime: true });
@@ -1795,12 +1795,6 @@
       }, AWAY_ASK_MS);
     }
     document.body.classList.toggle("away", on);
-    if (on) {
-      if (buddy.goal) releaseBuddy();
-    } else if (guide && guide.rect) {
-      const [ax, ay] = besideBox(...guide.rect);
-      pointBuddyAt(ax, ay);
-    }
     updateRegions();
   }
   async function focusTick() {
@@ -1841,7 +1835,6 @@
         if (g.misses === 2) {
           showTargetInk(g, false);
           els.guideText.textContent = "It moved out of sight. Scroll back to it and I'll ring it again.";
-          releaseBuddy();
         }
       } else if (a.state === "there") {
         if (g.misses >= 2) showTargetInk(g, true);
@@ -1862,7 +1855,6 @@
       }
     }
     if (on && wasLost) els.guideText.textContent = lastStepText;
-    if (on) pointBuddyAt(...besideBox(...g.rect));
   }
   function startFocusWatch() {
     if (!focusTimer && watchedWindow()) focusTimer = setInterval(focusTick, 400);
@@ -1998,7 +1990,7 @@
     if (!chip) return;
     const title = String(ev.title || "").trim();
     const label = ev.new ? "New task" : ev.back ? "Back to" : "";
-    if (!label && !title) { chip.classList.add("hidden"); return; }
+    if (ev.new || (!label && !title)) { chip.classList.add("hidden"); return; }  // a new task's title is the question, right below
     chip.querySelector(".tlabel").textContent = label;
     chip.querySelector(".ttitle").textContent = ev.new && title ? "· " + title : title;
     chip.classList.toggle("new", !!ev.new);
@@ -2175,9 +2167,14 @@
   // ------------------------------------------------------------ type box
   async function openTypeBox(opts) {
     if (!cfg.enabled && !present.on) return;
+    // Live, 18 Dec: the orb's click starts listening; choosing Type left that listening open, and when it gave up
+    // (7 s of silence: "I couldn't hear anything") or ended (30 s), it cleared the answer and aborted the typed task
+    // running by then. Typing ends the listening first, quietly.
+    if (listening === "talk") cancelTalk(true);
     const reply = !!(opts && opts.reply) && !els.bubble.classList.contains("hidden");
     if (!reply) clearAnswer(true);
     typeOpen = true;
+    sound("open");
     recomputeBusy();
     // Remember which app they're in before the box takes focus (no screenshot).
     const prep = postJSON("/api/companion/prepare", { monitor: monDict(), cursor: toPhys(cursor.x, cursor.y) });
@@ -2204,9 +2201,11 @@
     typeOpen = false;
     const text = els.typeinput.value.trim();
     els.typebox.classList.add("hidden");
-    invoke("companion_focus", { focus: false });
+    // Jarvis: focus goes back to the user's app BEFORE the request leaves, so the engine reads their window in front
+    // (not the orb's type box) and acts there.
+    const back = Promise.resolve(invoke("companion_focus", { focus: false })).catch(() => {});
     updateRegions();
-    if (send && text) runTurn({ text, look: present.on }, { you: text });
+    if (send && text) back.then(() => runTurn({ text, look: present.on }, { you: text }));
     else {
       setState("idle");
       recomputeBusy();
@@ -2237,6 +2236,7 @@
       dismiss();
     });
     els.toasts.appendChild(t);
+    sound(kind === "ok" ? "done" : kind === "err" || kind === "warn" ? "error" : "card");
     updateRegions();
     const dismiss = () => {
       t.classList.add("leaving");
@@ -2251,45 +2251,13 @@
 
   listen("oc:cursor", (p) => {
     const [lx, ly] = toLocal(p.x, p.y);
-    const dx = lx - cursor.x, dy = ly - cursor.y;
-    cursor.moved += Math.hypot(dx, dy);
     cursor.x = lx;
     cursor.y = ly;
-    if (!cursor.inside) {
-      cursor.inside = true;
-      refreshBuddyVisibility();
-    }
-    // After an answer, wander back to the cursor once the user moves on.
-    if (buddy.goal && turn && turn.ended && !guide && cursor.moved > 140) releaseBuddy();
-    if (buddy.goal && turn && turn.ended && !guide && buddy.state === "pointing" && cursor.moved > 140) setState("idle");
-    backToNormalCheck();
     orbHover();
-    kick();
   });
 
-  /** Once an answer is done and the user goes back to their own work (moves
-   * the mouse away), everything but the orb clears 2 s later — unless they
-   * come back to Oculiz's controls (follow-up pills etc.) in the meantime. */
-  let normalTimer = 0;
-  function backToNormalCheck() {
-    const settled = turn && turn.ended && !guide && !listening && !typeOpen;
-    if (!settled || inOurUI(cursor.x, cursor.y)) {
-      clearTimeout(normalTimer);
-      normalTimer = 0;
-      return;
-    }
-    if (cursor.moved > 140 && !normalTimer) {
-      const t = turn;
-      normalTimer = setTimeout(() => {
-        normalTimer = 0;
-        // The O goes back to the cursor; the answer itself stays pinned.
-        if (turn === t && !guide && !listening && !typeOpen && !inOurUI(cursor.x, cursor.y)) releaseBuddy();
-      }, 2000);
-    }
-  }
   listen("oc:cursor-leave", () => {
-    cursor.inside = false;
-    refreshBuddyVisibility();
+    leanOrb(0, 0);
     if (orb.open && cfg.orb.open_on === "hover") setOrbOpen(false);
   });
 
@@ -2298,8 +2266,6 @@
   function syncCursor(p) {
     if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
       [cursor.x, cursor.y] = toLocal(p.x, p.y);
-      cursor.inside = true;
-      kick();
     }
   }
   listen("oc:talk-start", (p) => {
@@ -2486,15 +2452,13 @@
     try {
       const r = await fetch("/api/companion/config");
       const c = await r.json();
-      cfg.cursorStyle = c.cursor_style === "animated" || !c.cursor_style ? "animated" : "static";
       cfg.enabled = c.enabled !== false;
       cfg.conversation = c.conversation !== false;
       if (c.orb) cfg.orb = c.orb;
       // The shell stays inert (Ctrl+O passes through, no mouse hook) until
       // the companion is set up and switched on.
       invoke("companion_set_active", { active: !!cfg.enabled || present.on });
-      ["animated", "static"].forEach((s) => document.body.classList.toggle("cursor-" + s, s === cfg.cursorStyle));
-      refreshBuddyVisibility();
+      showVoice();
       placeOrb();
     } catch (e) { /* backend restarting */ }
   }
@@ -2549,7 +2513,7 @@
   // shell or a model, e.g. __oc.play([...events]).
   if (qs.has("debug")) {
     window.__oc = {
-      cursor(x, y) { cursor.x = x; cursor.y = y; cursor.inside = true; refreshBuddyVisibility(); orbHover(); kick(); },
+      cursor(x, y) { cursor.x = x; cursor.y = y; orbHover(); },
       orb: () => ({ ...orb }),
       wake: (command) => onWake({ x: MON.x + cursor.x * MON.s, y: MON.y + cursor.y * MON.s, command: command || "" }),
       play(events, gap) {
@@ -2559,10 +2523,13 @@
         events.forEach((ev, i) => setTimeout(() => turn === t && onEvent(t, ev), (gap || 250) * i));
         return t;
       },
-      state: () => ({ buddy: { ...buddy }, guide, busy, turn: turn && { ended: turn.ended, drawn: turn.drawn.length } }),
+      state: () => ({ mood, guide, busy, turn: turn && { ended: turn.ended, drawn: turn.drawn.length } }),
       mouseDown(x, y) { T || continueGuide({ x, y }); },
       present(on) { if (on) startPresent(); else stopPresent(true); },
       dock(d) { present.dock = d; els.presentChip.dataset.dock = d; placeBubble(); },
     };
   }
+
+  // Buttons and switches drawn here click like the ones in the app.
+  if (window.OculizSound) window.OculizSound.wirePage();
 })();

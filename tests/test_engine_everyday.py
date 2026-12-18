@@ -8,7 +8,8 @@ entry.run path on the fake platform with a scripted fake model. The rules, for e
 - a screen action with nothing usable in front gets one line asking to bring the window forward (G1);
 - in a dry run, nothing on the screen is clicked, typed, pressed or scrolled;
 - no request ends in an unexplained error (a failure always says why).
-File and settings requests (downloads, find a file, dark mode, volume, a Word file, tidy the desktop) go to the Files
+Settings (dark mode, volume) are done at once in the background, with no model call (engine/direct.py). File requests
+(downloads, find a file, a Word file, tidy the desktop) go to the Files
 terminal (G4: the planner's files line, the old Files lane's own hand-off), in every mode and front state. Each
 request's expected outcome is checked below, by category and front state."""
 
@@ -38,8 +39,8 @@ REQUESTS = {
     "open spotify": "open_app", "open notes app": "open_app",
     "play lumora dreams on youtube": "play", "play lumora dreams on spotify": "play", "gaana chalao": "play",
     "what is the capital of France": "answer", "how do I make a folder": "answer", "what's on my screen": "answer",
-    "open my downloads": "files", "find the PDF from last week": "files", "turn on dark mode": "files",
-    "volume to 50": "files", "write an essay about trees in a Word file": "files", "tidy my desktop": "files",
+    "open my downloads": "pc", "find the PDF from last week": "files", "turn on dark mode": "pc",
+    "volume to 50": "pc", "write an essay about trees in a Word file": "files", "tidy my desktop": "files",
     "write an email to Sam saying hi": "web", "search for lumora headphones": "web",
     "scroll down": "screen", "next tab": "screen", "go back": "screen", "reply to this": "screen",
     "close this tab": "screen", "new tab": "screen", "type hello": "screen", "save this file": "screen",
@@ -155,7 +156,11 @@ def world(monkeypatch):
     monkeypatch.setattr(play, "_say", lambda *a, **k: asyncio.sleep(0))
     monkeypatch.setattr(play, "LOOKUP", lookup)
     monkeypatch.setattr(desktop.driver, "launch_app", launch)
+    # an app already open is used as it is (OpenHost.use_open); here no app is open, whatever this machine has open
+    monkeypatch.setattr(entry.OpenHost, "use_open", lambda self, name: False)
     monkeypatch.setattr(tab_reuse, "note_opened", lambda *a, **k: None)
+    monkeypatch.setattr("backend.companion.folders.known_folder", lambda name: f"/home/me/{name}")
+    monkeypatch.setattr("backend.companion.platform.opener.open_path", lambda p, *a, **k: {"path": p, "folder": True})
     monkeypatch.setattr(entry, "QUICK_FACTORY", lambda: None)
     handed: list[str] = []
 
@@ -172,6 +177,7 @@ def world(monkeypatch):
     from backend.companion.engine import loop as engine_loop
 
     monkeypatch.setattr(engine_loop, "REBIND_WAIT_S", 0)
+    monkeypatch.setattr(entry, "APP_WAIT_S", 0)  # no app really opens here: no wait for its window
     holder = {}
 
     def install(state: str) -> World:
@@ -224,6 +230,8 @@ async def test_everyday_request(world, monkeypatch, words, state, mode):
         assert res.outcome == DONE and res.line and host.opened == [] and launched == [] and screen_acts == 0, why
     elif cat == "files":  # G4: handed to Files and ran, in every mode and front state; never the screen
         assert res.outcome == DONE and handed == [words] and screen_acts == 0, why
+    elif cat == "pc":  # done in the background, in every mode and front state: no model, no Files, never the screen
+        assert res.outcome == DONE and res.line and handed == [] and Model.calls == 0 and screen_acts == 0, why
     elif cat == "web":
         if mode == Mode.DRY_RUN:
             assert res.outcome == PLANNED and host.opened == [], why  # a site the words didn't name: planned only
@@ -240,4 +248,4 @@ async def test_everyday_request(world, monkeypatch, words, state, mode):
 
 
 def test_every_category_is_covered():
-    assert set(REQUESTS.values()) == {"open_site", "open_app", "play", "answer", "files", "web", "screen"}
+    assert set(REQUESTS.values()) == {"open_site", "open_app", "play", "answer", "files", "pc", "web", "screen"}

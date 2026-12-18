@@ -148,6 +148,37 @@ def test_word_document_is_written_saved_and_opened(run, dialect, replies):
     assert "installed" not in r.said.lower(), r.said
 
 
+# -- Jarvis: any finished file, written, saved and opened ---------------------------------------------------------
+
+ESSAY = ["# The Tea", "Tea began long ago, and this is the opening paragraph.", "## Today",
+         "| Year | Count |", "| 2024 | 1,200 |", "| 2025 | 1,500 |", "| Total | =SUM(B2:B3) |"]
+
+
+@pytest.mark.parametrize("dialect", ["powershell", "bash"])
+@pytest.mark.parametrize("ext", ["pdf", "docx", "xlsx", "pptx", "html"])
+def test_make_writes_any_format_saves_it_and_opens_it(run, dialect, ext):
+    sep = "\\" if dialect == "powershell" else "/"
+    args = " ".join('"' + x + '"' for x in ESSAY)
+    line = f'oculiz make "{{home}}{sep}Downloads{sep}Tea essay.{ext}" {args}'
+    r = run(dialect, f"write an essay on Tea as a {ext} and save it in my downloads",
+            [ps(line) if dialect == "powershell" else sh(line)])
+    made = run.home / "Downloads" / f"Tea essay.{ext}"
+    assert made.exists(), (r.said, r.replies)
+    assert str(made) in run.opened_paths(), run.opened
+    data = made.read_bytes()
+    if ext == "pdf":
+        import io
+
+        from pypdf import PdfReader
+
+        text = PdfReader(io.BytesIO(data)).pages[0].extract_text()
+        assert "The Tea" in text and "2,700" in text  # the formula's value, not the formula
+    elif ext == "html":
+        assert b"<h1>The Tea</h1>" in data
+    else:
+        assert data[:2] == b"PK"
+
+
 # -- The script path ----------------------------------------------------------------------------------------
 
 ASK = "in my downloads, add a summary spreadsheet of total pnl by symbol from the trades csv"

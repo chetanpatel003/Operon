@@ -47,6 +47,10 @@ class OculizAIClient(ModelClient):
 
         images = normalize_images(image_b64, images_b64)
         headers = {"x-oculiz-kind": self.kind}
+        from .. import ai_models
+
+        if ai_models.is_model(model):
+            headers["x-oculiz-picked"] = "1"  # the user's choice: it goes before the server's own first choice
         if self.kind in ("files", "autopilot_decide") and self.eval_headers:  # eval tools only (UIX-T T2: Decide's pin)
             headers.update(self.eval_headers)
         if images:

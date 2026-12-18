@@ -1,6 +1,6 @@
 """P8: media keys, a screenshot, the clipboard, ejecting a drive and printing.
 Programs only through proc.py; synthetic input stays in the Rust shell (media
-control asks the Music app on macOS and sends an app-command message on
+control asks the Music app on macOS and the player's own media session on
 Windows)."""
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ COPY_TEXT_MAX = 4000
 EJECT_WAIT_S = 10.0
 PRINTABLE = ("pdf", "image", "screenshot", "document")
 _MAC_MEDIA = {"play_pause": "playpause", "next": "next track"}
-_WIN_APPCOMMAND = {"play_pause": 14, "next": 11, "previous": 12}  # APPCOMMAND_MEDIA_PLAY_PAUSE, _NEXTTRACK, _PREVIOUSTRACK
 # Part F (fix/media-previous): the previous track goes to the first running player, Spotify then Music
 _MAC_PREVIOUS = ('if application "Spotify" is running then\ntell application "Spotify" to previous track\nreturn "ok"\n'
                  'end if\nif application "Music" is running then\ntell application "Music" to previous track\n'
@@ -29,12 +28,11 @@ _MAC_PREVIOUS = ('if application "Spotify" is running then\ntell application "Sp
 # -- media control -----------------------------------------------------------------------------------------------------
 def _media(action: str, os_name: str) -> bool:
     """True when something was told; False when there's nothing to tell (Music isn't open)."""
-    if os_name == "win":
-        import ctypes
-
-        hwnd = ctypes.windll.user32.GetForegroundWindow()
-        ctypes.windll.user32.SendMessageTimeoutW(hwnd, 0x0319, hwnd, _WIN_APPCOMMAND[action] << 16, 0x0002, 2000, None)
-        return True
+    if os_name == "win":  # the player's own controls: the window in front is left alone
+        if action == "play_pause":
+            action = "pause" if win_sessions().get("status") == "Playing" else "play"
+        got = win_sessions(action)
+        return bool(got.get("found") and got.get("ok"))
     from . import recipes
 
     try:
@@ -95,6 +93,300 @@ def spotify_play(os_name: str = "mac") -> bool:
         return recipes._osa('tell application "Spotify" to play\nreturn "ok"', timeout=5.0) == "ok"
     except recipes.RecipeError:
         return False
+
+
+# -- the players' own controls, in the background (Windows) ----------------------------------------------------------
+# Live, 18 Dec: "pause" made Oculiz move the mouse to the other screen and click Spotify's Pause. The user: "Can things
+# like this happen in the background?" They can. Windows keeps a media session for every player (Spotify, a YouTube tab
+# in Edge or Chrome, the Media Player): the same controls as the volume flyout. Through them: pause, play, next and
+# previous for one player, by name or the one playing, and what is playing after. No window moves, nothing is clicked.
+# Called directly (win_media.py): a command takes milliseconds.
+MEDIA_ACTIONS = ("pause", "play", "next", "previous", "stop", "forward", "back", "seek", "shuffle", "repeat")
+MEDIA_APPS = {"spotify": "spotify", "youtube": "msedge|chrome|firefox|brave|opera",
+              "browser": "msedge|chrome|firefox|brave|opera", "media player": "zunemusic", "films & tv": "zunevideo",
+              "vlc": "vlc"}
+SKIP_S = 10.0  # "forward", "rewind" with no number
+
+
+def _media_app_name(aumid: str) -> str:
+    a = (aumid or "").lower()
+    for word, name in (("spotify", "Spotify"), ("msedge", "Edge"), ("chrome", "Chrome"), ("firefox", "Firefox"),
+                       ("brave", "Brave"), ("opera", "Opera"), ("zunemusic", "Media Player"),
+                       ("zunevideo", "Films & TV"), ("vlc", "VLC")):
+        if word in a:
+            return name
+    return (aumid or "the player").split("!")[-1].split("_")[0] or "the player"
+
+
+USED_S = 600.0
+_used: dict = {"id": "", "at": 0.0}  # the player the last command went to
+
+
+def _pick(players: list, current: str, action: str):
+    """Which player a command means: the one playing; to play, the one paused last; to skip, one that can (live, 18
+    Dec: "next song" went to a YouTube live stream, which can't, while Spotify sat paused)."""
+    # live, 18 Dec: "pause the video", then "forward 30 seconds" went to Spotify: the player just used comes first, then
+    # the one Windows shows
+    used = _used["id"] if time.monotonic() - _used["at"] < USED_S else ""
+    first = sorted(players, key=lambda p: (p.id != used if used else False, p.id != current))
+    need = {"forward": "seek", "back": "seek"}.get(action, action)
+    if action == "play":
+        want = [p for p in first if p.status == "Paused"]
+    elif need in ("next", "previous", "shuffle", "repeat", "seek"):
+        can = [p for p in first if p.can(need)]
+        want = [p for p in can if p.status == "Playing"] or can
+    else:
+        want = [p for p in first if p.status == "Playing"]
+    return (want or first or [None])[0]
+
+
+def _control(players: list, current: str, action: str, pattern: str, value, pause_others: bool,
+             instead: dict | None = None) -> dict:
+    """One command on one player, on the media thread. `players`: win_media.Player, or a test's stand-ins."""
+    from . import win_media
+
+    p = _pick([p for p in players if not pattern or re.search(pattern, p.id, re.I)], current, action)
+    if p is None:
+        return {"found": False}
+    if action:
+        _used.update(id=p.id, at=time.monotonic())
+    before, (title0, _), (at0, long) = p.status, p.what(), p.place()
+    ok, want_at = True, None
+    if action in ("forward", "back", "seek"):
+        step = float(value if value is not None else SKIP_S)
+        want_at = max(0.0, step if action == "seek" else at0 + (step if action == "forward" else -step))
+        if long:
+            want_at = min(want_at, max(0.0, long - 1))
+        ok = p.can("seek") and p.seek(want_at)
+    elif action == "shuffle":
+        ok = p.can("shuffle") and p.shuffle(value != "off")
+    elif action == "repeat":
+        ok = p.can("repeat") and p.repeat(value or "on")
+    elif action and not (action == "pause" and before != "Playing") and not (action == "play" and before == "Playing"):
+        ok = bool((instead or {}).get(action, lambda p: False)(p)) or p.do(action)
+
+    def settled() -> bool:
+        if action == "play":
+            return p.status == "Playing"
+        if action in ("pause", "stop"):
+            return p.status != "Playing"
+        if action in ("next", "previous"):
+            # the place goes back to 0 a moment before a new title shows: "previous" waits for one before settling for
+            # "the start of the same song"
+            return p.what()[0] not in ("", title0) or (
+                action == "previous" and time.monotonic() - t0 > 0.8 and p.place()[0] < min(at0, 3))
+        if want_at is not None:
+            return abs(p.place()[0] - want_at) < 3
+        return True
+
+    t0 = time.monotonic()
+    end = t0 + win_media.SETTLE_S
+    done = settled()
+    while action and ok and not done and time.monotonic() < end:
+        time.sleep(0.05)  # the player really changing, not just taking the command
+        done = settled()
+    others = 0
+    if pause_others:
+        for o in players:
+            if o.id != p.id and o.status == "Playing":
+                others += bool(o.do("pause"))
+    title, artist = p.what()
+    at, long = p.place()
+    return {"found": True, "app": _media_app_name(p.id), "before": before, "status": p.status, "ok": bool(ok),
+            "settled": done, "title": title, "artist": artist, "title_before": title0, "at": at, "long": long,
+            "others_paused": others}
+
+
+def _spotify_next(p) -> bool:
+    """Spotify, with nothing lined up after a song played on its own: its radio (spotify.radio_next)."""
+    from . import spotify
+
+    if "spotify" not in p.id.lower() or not spotify.available():
+        return False
+    try:
+        return spotify.radio_next()
+    except spotify.SpotifyError:
+        return False
+
+
+def win_sessions(action: str = "", app: str = "", pause_others: bool = False, value=None) -> dict:
+    """One player's controls, in the background: a MEDIA_ACTIONS word, or "" (just read what is playing). app: a
+    MEDIA_APPS word, or "" (the one playing; for play, the one paused last). value: seconds for forward, back and seek;
+    on or off for shuffle; on, track or off for repeat. Returns found, app (its name), before, status (Playing | Paused
+    | ...), ok, title, artist, at and long (seconds). Never raises: {"found": False, "error": ...}."""
+    from . import win_media
+
+    if action and action not in MEDIA_ACTIONS:
+        return {"found": False, "error": "unknown action"}
+    app = (app or "").lower()
+    pattern = MEDIA_APPS.get(app, re.escape(app))
+    try:
+        got = win_media.on_thread(lambda ps, cur: _control(ps, cur, action, pattern, value, pause_others,
+                                                           {"next": _spotify_next}))
+    except win_media.WinRTError as e:
+        got = {"found": False, "error": str(e)}
+    if not got.get("found") and app in ("", "vlc") and action:
+        return _win_vlc(action) or got  # VLC keeps no media session
+    return got
+
+
+# VLC 3 has no media session, but its window takes Windows' media commands whether or not it is in front.
+_VLC = {"play": 46, "pause": 47, "stop": 13, "next": 11, "previous": 12}
+
+
+def _win_vlc(action: str) -> dict | None:
+    from . import arrange
+
+    win = next((w for w in arrange.windows() if w["app"].lower() == "vlc"), None)
+    if win is None or action not in _VLC:
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    h = wintypes.HWND(win["hwnd"])
+    sent = ctypes.windll.user32.SendMessageTimeoutW(h, 0x0319, h, wintypes.LPARAM(_VLC[action] << 16), 0x0002, 2000, None)
+    return {"found": True, "app": "VLC", "before": "", "ok": bool(sent), "unread": True, "artist": "", "title": "",
+            "status": "Playing" if action in ("play", "next", "previous") else "Paused", "title_before": "", "at": 0,
+            "long": 0}
+
+
+# macOS: the players' own AppleScript, the one that is playing first. Never starts an app that isn't running.
+_MAC_PLAYERS = {"spotify": "Spotify", "music": "Music", "vlc": "VLC", "quicktime": "QuickTime Player"}
+_MAC_DO = {
+    "Spotify": {"play": "play", "pause": "pause", "stop": "pause", "next": "next track", "previous": "previous track",
+                "seek": "set player position to {v}", "shuffle_on": "set shuffling to true",
+                "shuffle_off": "set shuffling to false", "repeat_on": "set repeating to true",
+                "repeat_off": "set repeating to false"},
+    "Music": {"play": "play", "pause": "pause", "stop": "stop", "next": "next track", "previous": "previous track",
+              "seek": "set player position to {v}", "shuffle_on": "set shuffle enabled to true",
+              "shuffle_off": "set shuffle enabled to false", "repeat_on": "set song repeat to all",
+              "repeat_track": "set song repeat to one", "repeat_off": "set song repeat to off"},
+    "VLC": {"play": "play", "pause": "play", "stop": "stop", "next": "next", "previous": "previous",
+            "seek": "set current time to {v}"},
+    "QuickTime Player": {"play": "play document 1", "pause": "pause document 1", "stop": "stop document 1",
+                         "seek": "set current time of document 1 to {v}"},
+}
+_MAC_READ = {
+    "Spotify": '(player state as string) & tab & (name of current track) & tab & (artist of current track) & tab & '
+               '(player position) & tab & ((duration of current track) / 1000)',
+    "Music": '(player state as string) & tab & (name of current track) & tab & (artist of current track) & tab & '
+             '(player position) & tab & (duration of current track)',
+    "VLC": '(playing as string) & tab & (name of current item) & tab & "" & tab & (current time) & tab & '
+           '(duration of current item)',
+    "QuickTime Player": '((playing of document 1) as string) & tab & (name of document 1) & tab & "" & tab & '
+                        '(current time of document 1) & tab & (duration of document 1)',
+}
+
+
+def _mac_read(app: str) -> dict | None:
+    from . import recipes
+
+    try:
+        out = recipes._osa(f'if application "{app}" is running then\ntell application "{app}" to return {_MAC_READ[app]}'
+                           '\nend if\nreturn ""', timeout=5.0)
+    except recipes.RecipeError:
+        return None
+    p = out.split("\t")
+    if len(p) != 5:
+        return None
+    num = [float(re.sub(r"[^\d.]", "", x.replace(",", ".")) or 0) for x in p[3:]]
+    return {"found": True, "app": app, "status": "Playing" if p[0] in ("playing", "true") else "Paused", "title": p[1],
+            "artist": p[2], "at": num[0], "long": num[1]}
+
+
+def mac_sessions(action: str = "", app: str = "", pause_others: bool = False, value=None) -> dict:
+    """win_sessions on a Mac, through each player's own AppleScript."""
+    from . import recipes
+
+    names = [_MAC_PLAYERS[app]] if app in _MAC_PLAYERS else [] if app else list(_MAC_PLAYERS.values())
+    up = [g for g in (_mac_read(n) for n in names) if g]
+    if not up:
+        return {"found": False}
+    got = next((g for g in up if g["status"] == "Playing"), up[0])
+    name, word, v = got["app"], action, None
+    if not action:
+        return got
+    if action in ("forward", "back", "seek"):
+        step = float(value if value is not None else SKIP_S)
+        word, v = "seek", max(0.0, step if action == "seek" else got["at"] + (step if action == "forward" else -step))
+    elif action in ("shuffle", "repeat"):
+        word = f"{action}_{value or 'on'}"
+    before, t0, do = got["status"], got["title"], _MAC_DO[name]
+    ok = word in do
+    if ok and not (action == "pause" and before != "Playing") and not (action == "play" and before == "Playing"):
+        try:
+            recipes._osa(f'tell application "{name}" to {do[word].format(v=v)}', timeout=5.0)
+            time.sleep(0.3)
+        except recipes.RecipeError:
+            ok = False
+    after = _mac_read(name) or got
+    return {**after, "before": before, "ok": ok, "title_before": t0, "settled": ok}
+
+
+def sees_video() -> bool:
+    """Can this computer say whether a video in a browser is playing? Windows' media sessions cover every browser; macOS
+    has no public way, so there nobody claims a video didn't start. Never asked of the real computer under test."""
+    import sys
+
+    from .front import real_os_under_test
+
+    return sys.platform == "win32" and not real_os_under_test()
+
+
+def sessions(action: str = "", app: str = "", pause_others: bool = False, value=None) -> dict:
+    """The player controls on this computer."""
+    import sys
+
+    if sys.platform == "win32":
+        return win_sessions(action, app, pause_others, value)
+    if sys.platform == "darwin":
+        return mac_sessions(action, app, pause_others, value)
+    return {"found": False}
+
+
+def clock(seconds: float) -> str:
+    s = int(max(0, seconds))
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+def media_line(action: str, got: dict) -> tuple[bool, str]:
+    """(done, what to say) after win_sessions: what really happened, read back from the player."""
+    if not got.get("found"):
+        return False, "Nothing is playing music or video right now."
+    what = got.get("title") or "it"
+    if got.get("unread"):  # VLC takes the command but never says what it did
+        said = {"next": "play the next one", "previous": "play the previous one"}.get(action, action)
+        return bool(got.get("ok")), f"I told VLC to {said}." if got.get("ok") else "VLC didn't answer."
+    if got.get("artist"):
+        what += f" by {got['artist']}"
+    app, status, before = got.get("app") or "the player", got.get("status"), got.get("before")
+    if action == "pause":
+        if before != "Playing":
+            return True, f"Nothing was playing: {what} is already paused in {app}."
+        return (True, f"Paused {what}.") if status != "Playing" else (
+            False, f"{app} didn't pause: if it's playing on another device (your phone), pause it there.")
+    if action == "play":
+        if status == "Playing":
+            return True, (f"{what} is already playing in {app}." if before == "Playing" else f"Playing {what}.")
+        return False, f"{app} didn't start playing."
+    if action in ("next", "previous"):
+        if got.get("title") and got.get("title") != got.get("title_before"):
+            return True, f"Now playing {what}."
+        if action == "previous" and got.get("settled"):
+            return True, f"Back to the start of {what}."
+        return False, f"{app} didn't skip: it's still on {what}."
+    if action in ("forward", "back", "seek"):
+        if not got.get("ok") or not got.get("settled", True):
+            return False, f"{app} doesn't let me move around in {what}."
+        return True, f"{what} is at {clock(got.get('at') or 0)}."
+    if action == "stop":
+        return (True, f"Stopped {what}.") if status != "Playing" else (False, f"{app} didn't stop.")
+    if action in ("shuffle", "repeat"):
+        return (True, f"Changed {action} in {app}.") if got.get("ok") else (
+            False, f"{app} doesn't let me change {action} right now.")
+    if got.get("long") and status == "Playing":
+        return True, f"{app} is playing {what} ({clock(got['at'])} of {clock(got['long'])})."
+    return True, (f"{app} is playing {what}." if status == "Playing" else f"Nothing is playing. {app} has {what} paused.")
 
 
 # -- screenshot --------------------------------------------------------------------------------------------------------

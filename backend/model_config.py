@@ -26,12 +26,24 @@ DEFAULTS: dict = {
     "companion_gemini": ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-pro-latest"],
     # Oculiz AI picker keys (the worker's AI_PICKER_MODELS) for a screen turn: guiding, then a question.
     "screen_guide_picks": ["gemini-flash", "gemini-flash-lite"],
+    # The user's direction, 18 Dec 2026: real work (a document, a sheet with pivots, a deck, code) is written by
+    # Oculiz AI's strongest model, never the quick one that does file chores.
+    "work_picks": ["gemini-flash", "gpt-oss-120b"],
     "screen_question_picks": ["gemini-flash-lite", "gemini-flash"],
     # Background jobs with the user's own keys: tool-using models, best first (OpenRouter ids); OpenAI direct.
     "jobs_openrouter": ["openai/gpt-6-luna", "anthropic/claude-haiku-5.5", "google/gemini-3.8-flash",
                         "anthropic/claude-sonnet-5.5"],
     "jobs_openai": "gpt-4o-mini",
+    # The user's direction, 18 Dec 2026: with their own key, jobs run on it (Claude through the Anthropic SDK,
+    # Gemini through Google's OpenAI-compatible endpoint, which runs tools).
+    "jobs_anthropic": "claude-opus-5-5",
+    "jobs_gemini": "gemini-flash-latest",
     "jobs_web_search_openrouter": "openai/gpt-6-luna",
+    # Web search on the user's other own keys (jobs.search): each provider's own search.
+    "jobs_web_search_openai": "gpt-5-mini",
+    "jobs_web_search_anthropic": "claude-opus-5-5",
+    "jobs_web_search_gemini": "gemini-flash-lite-latest",
+    "jobs_web_search_perplexity": "sonar",
     # The own-key router's classifier model per provider (the cheapest capable one).
     "router_defaults": {"claude": "claude-haiku-4-5-20251001", "gpt4o": "gpt-4o-mini", "gemini": "gemini-flash-latest",
                         "mistral": "mistral-small-latest", "deepseek": "deepseek-chat"},

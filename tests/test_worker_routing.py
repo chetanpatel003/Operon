@@ -29,6 +29,8 @@ const W = new Function(src + "\nreturn { routePlan, runPlan, isFreeModel, BUSY_M
 const toml = require("fs").readFileSync(process.argv[3], "utf8");
 const vars = {};
 for (const m of toml.matchAll(/^([A-Z_]+)\s*=\s*"([^"]*)"/gm)) vars[m[1]] = m[2];
+// the routes' own lists, with the users' switch and Haiku first off unless a scenario sets them (wrangler.toml has both on)
+vars.TEAM_DAILY_LIMIT = ""; vars.OPENROUTER_FOR_USERS = "0"; vars.AI_MODELS_FIRST = ""; vars.GLOBAL_DAILY_PLAY_SEARCH_ASKS = "0";
 const scenario = JSON.parse(process.argv[4]);
 // R8.1: these tests check the designed routes, i.e. OPENROUTER_FOR_USERS = "1"; scenario.toml_users keeps
 // wrangler.toml's own value (its default, "0": users never reach OpenRouter), tests/test_worker_openrouter_pins.py
@@ -161,7 +163,7 @@ def test_jobs_use_tool_capable_models_only(tmp_path):
 # -- search (F57) -------------------------------------------------------------------------------
 def test_a_jobs_web_search_uses_the_openrouter_web_plugin_with_zero_data_retention(tmp_path):
     r = run(tmp_path, kind="search")
-    assert r["plan"] == [OR_LITE] and r["answered"] == OR_LITE
+    assert r["plan"] == ["or:anthropic/claude-haiku-5.5", OR_LITE] and r["answered"] == r["plan"][0]
     [call] = r["calls"]
     assert call["plugins"] == [{"id": "web", "max_results": 6}]
     assert call["provider"] == {"zdr": True, "data_collection": "deny"}
@@ -176,14 +178,19 @@ def test_search_without_a_budget_or_key_is_busy_and_other_routes_never_search(tm
     assert r["calls"][-1]["plugins"] is None
 
 
+def test_search_has_its_own_switch_and_never_turns_on_the_other_fallbacks(tmp_path):
+    r = run(tmp_path, kind="search", toml_users=True)  # wrangler.toml's own "0"
+    assert r["plan"] == ["or:anthropic/claude-haiku-5.5", OR_LITE]
+    r = run(tmp_path, kind="job", fail=["gemini"], toml_users=True)
+    assert all(c["via"] != "or" for c in r["calls"])
+
+
 def test_the_worker_drops_an_apps_own_plugins_and_marks_a_search():
     src = (ROOT / "worker" / "src" / "index.js").read_text(encoding="utf-8")
     chat = src[src.index("async function aiChat"):src.index("async function runPlan")]
     assert chat.index("delete body.plugins;") < chat.index("runPlan(")
     assert 'if (hit.web) res.headers.set("x-oculiz-search", "web");' in chat
     assert "search: 3," in src  # credits: a search costs more than a question
-    toml = (ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
-    assert 'GLOBAL_DAILY_SEARCH_ASKS = "0"' in toml  # off for now: the search route is busy
 
 
 # -- free models -----------------------------------------------------------------------------
@@ -250,3 +257,70 @@ def test_the_cloud_mirror_counts_an_intent_call_as_one_ask():
     from cloud import ai
 
     assert ai.WEIGHTS["intent"] == 1.0
+
+
+# -- Haiku first (Shahbaz, 18 Dec 2026) --------------------------------------------------------------------------------
+HAIKU = "or:anthropic/claude-haiku-5.5"
+FIRST = {"AI_MODELS_FIRST": "or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite-latest"}
+
+
+@pytest.mark.parametrize("kind,image", [("guide", True), ("look", True), ("ask", True), ("ask", False), ("query", False),
+                                        ("files", False), ("job", False), ("intent", True), ("autopilot_decide", False),
+                                        ("website", False), ("slides", False)])
+def test_haiku_goes_first_on_every_route_then_gemini(tmp_path, kind, image):
+    r = run(tmp_path, kind=kind, image=image, env=FIRST)
+    assert r["plan"][:2] == [HAIKU, LITE] and r["answered"] == HAIKU and len(r["plan"]) == len(set(r["plan"]))
+    assert r["calls"][0]["provider"] == {"zdr": True, "data_collection": "deny"}
+
+
+@pytest.mark.parametrize("kind", ["ask", "query", "files", "job", "website"])
+@pytest.mark.parametrize("status", [400, 402, 429, 500])
+def test_gemini_answers_when_haiku_fails_whatever_the_error(tmp_path, kind, status):
+    assert run(tmp_path, kind=kind, env=FIRST, fail=["or"], status=status)["answered"] == LITE
+
+
+def test_haiku_first_needs_the_key_the_switch_and_budget(tmp_path):
+    plain = run(tmp_path, kind="query")["plan"]
+    assert run(tmp_path, kind="query", env=FIRST, toml_users=True)["plan"] == plain
+    assert run(tmp_path, kind="query", env=FIRST, orScreenLeft=False)["plan"] == plain
+    assert run(tmp_path, kind="query", env=FIRST, unset=["OPENROUTER_API_KEY"])["plan"] == plain
+
+
+def test_a_model_the_user_picked_still_goes_first(tmp_path):
+    r = run(tmp_path, kind="ask", env=FIRST, wanted={"via": "gemini", "model": "gemini-flash-latest", "mult": 2})
+    assert r["plan"][0] == FLASH
+
+
+def test_an_anthropic_model_gets_no_sampling_settings_and_room_to_answer():
+    js = (ROOT / "worker" / "src" / "index.js").read_text(encoding="utf-8")
+    fn = js[js.index("function forModel"):js.index("async function callModel")]
+    assert "const { temperature, top_p, top_k, ...rest } = body" in fn and "max_tokens: body.max_tokens + 1000" in fn
+    assert 'request.headers.get("x-oculiz-picked") !== "1"' in js
+
+
+def test_web_search_is_on():
+    toml = (ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
+    assert 'GLOBAL_DAILY_SEARCH_ASKS = "300"' in toml and 'AI_MODELS_OR_SEARCH = "anthropic/claude-haiku-5.5,' in toml
+
+
+def test_only_the_team_gets_the_team_limit(tmp_path):
+    """Shahbaz, 18 Dec 2026: the founders test with more; everyone else keeps their plan's limits."""
+    import subprocess
+
+    js = (ROOT / "worker" / "src" / "index.js").read_text(encoding="utf-8")
+    cut = lambda a, b: js[js.index(a):js.index(b, js.index(a))]  # noqa: E731
+    code = ("const num = (v, d) => (v === undefined || v === '' || isNaN(Number(v)) ? d : Number(v));\n"
+            "const day = () => 'd', month = () => 'm', nextReset = () => '';\n"
+            + cut("const PLAN_CREDITS", "const CREDIT_COSTS") + cut("function planOf", "\n}\n") + "\n}\n"
+            + cut("function isEvalAccount", "\n}\n") + "\n}\n" + cut("function teamLimit", "\n}\n") + "\n}\n"
+            + cut("function creditFrom", "\n}\n") + "\n}\n" + """
+const env = { TEAM_EMAILS: "Boss@x.test, two@x.test", TEAM_DAILY_LIMIT: "3000", PRO_MONTHLY_CREDITS: "2000", PRO_DAILY_CAP: "300" };
+const of = (email, e = env) => { const c = creditFrom(e, { id: "1", email, plan: "pro" }, {}); return [teamLimit(e, { email }), c.credits_limit, c.daily_cap]; };
+console.log(JSON.stringify([of("boss@x.test"), of("user@x.test"), of(""), of("boss@x.test", { ...env, TEAM_DAILY_LIMIT: "" })]));
+""")
+    f = tmp_path / "t.mjs"
+    f.write_text(code, encoding="utf-8")
+    out = subprocess.run(["node", str(f)], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    plan = [0, 2000, 300]
+    assert json.loads(out.stdout) == [[3000, 90000, 3000], plan, plan, plan]

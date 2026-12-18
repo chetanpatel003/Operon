@@ -14,7 +14,12 @@ from __future__ import annotations
 
 from ... import settings
 
-LEGACY_KEY = "companion_legacy"
+# Jarvis (17 Dec 2026): a new key. "companion_legacy", saved by earlier builds' Settings → More row, was left on and sent
+# every request past the engine to the old intent routes (scroll → "next track", "No browser is in front", "I can't
+# do that on your screen"). That saved value is ignored now, and the row is gone from Settings: Oculiz has one way of
+# working. The flag stays for the suite (FORCE_LEGACY) and for a developer's settings.json.
+OLD_LEGACY_KEY = "companion_legacy"
+LEGACY_KEY = "companion_legacy_dev"
 DISCLOSURE_KEY = "engine_disclosure_seen"
 DISCLOSURE_VERSION = 1  # a new version of the screen is shown again
 LIVE_DISCLOSURE_VERSION = 2  # E8: with live talk on, the screen names the audio stream: it must be read again

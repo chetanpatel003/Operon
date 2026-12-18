@@ -38,6 +38,29 @@ SCHEMAS = [
         "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
                        "required": ["path", "content"]}}},
     {"type": "function", "function": {
+        "name": "make_file",
+        "description": ("Make a finished file: Word (.docx), PDF (.pdf), Excel (.xlsx), PowerPoint (.pptx), .csv, .md, "
+                        ".txt or a web page (.html); the name's extension picks the format. No Python needed. Write ALL "
+                        "the content, one line per item: '# Title', '## Heading' (a deck: a new slide; a workbook: "
+                        "the next table's sheet), plain paragraphs, '- bullet', '1. step', '> speaker note', table rows "
+                        "'| Month | Sales |' then '| Jan | 1,200 |' (a cell '=SUM(B2:B4)' is a formula), 'chart: column "
+                        "Sales vs Month' after its table (column, bar, line, pie, scatter), 'pivot: sum Sales by Region' (sum, "
+                        "count, average, max, min; 'by Region and Month' for columns too), 'transition: fade' and "
+                        "'animate: fade' for a deck's effects, '---' a page break or new "
+                        "slide; **bold** inside a line. It goes in output/; save_to also saves a copy in a folder the "
+                        "user named (never overwriting), and open shows it to them."),
+        "parameters": {"type": "object", "properties": {
+            "name": {"type": "string", "description": "The file name, e.g. 'Coffee market report.docx'."},
+            "lines": {"type": "array", "items": {"type": "string"}, "description": "The content, one line each."},
+            "save_to": {"type": "string", "description": "A folder the user named: '~/Downloads', '~/Documents', "
+                                                         "'~/Desktop' or a full path. Leave out to keep it in output/."},
+            "open": {"type": "boolean", "description": "Open it for the user when done (when they'd want to see it)."}},
+            "required": ["name", "lines"]}}},
+    {"type": "function", "function": {
+        "name": "open_file",
+        "description": "Open a file you made, or a folder or file the user named, for them to see (in its own app).",
+        "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
+    {"type": "function", "function": {
         "name": "read_file",
         "description": "Read a text file (relative to your folder, or an absolute path on this PC).",
         "parameters": {"type": "object", "properties": {
@@ -86,6 +109,8 @@ TIERS = {
     "update_plan": "read_only", "ask_user": "read_only", "finish": "read_only",
     "read_file": "read_only", "list_dir": "read_only", "web_search": "read_only", "app_find_action": "read_only",
     "write_file": "reversible",   # inside the job's folder only (resolve refuses anything else)
+    "make_file": "reversible",    # a new file in output/ (and a new copy where the user said; never an overwrite)
+    "open_file": "reversible",    # shows a file or folder; the gate asks for one the job didn't make or wasn't named
     "fetch_url": "per_call",      # no query string: a plain read; with one: by the gate's rules
     "run_command": "per_call",    # needs_approval: irreversible; otherwise reversible
     "app_run_action": "per_call",  # sends, creates, changes, deletes: irreversible; reads: read_only
@@ -189,6 +214,78 @@ def write_file(workspace: Path, path: str, content: str) -> str:
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(content, encoding="utf-8")
     return f"wrote {p.relative_to(workspace.resolve())} ({len(content)} chars)"
+
+
+KNOWN_FOLDERS = ("desktop", "documents", "downloads", "pictures", "music", "videos")
+
+
+def save_folder(where: str) -> Path:
+    """The folder a deliverable is saved to: a known name ("Downloads", "my documents"), "~/…", or a full path.
+    It must exist (a job never makes folders outside its own) and be under the user's home."""
+    w = " ".join(str(where or "").strip().strip("\"'").split())
+    low = w.lower().removeprefix("my ").removesuffix(" folder").strip()
+    home = Path.home()
+    if low in KNOWN_FOLDERS or low == "download":
+        p = home / ("Downloads" if low.startswith("download") else low.capitalize())
+    else:
+        p = home / w[2:] if w[:2] in ("~/", "~\\") else home if w == "~" else Path(os.path.expandvars(w))
+        if not p.is_absolute():
+            p = home / p
+    p = p.resolve()
+    try:
+        p.relative_to(home.resolve())
+    except ValueError as e:
+        raise PermissionError("I can only save into folders in your home folder.") from e
+    if not p.is_dir():
+        raise PermissionError(f"There's no folder {p}.")
+    return p
+
+
+def free_name(folder: Path, name: str) -> Path:
+    """name, or "name (2)", "name (3)" … : never an existing file."""
+    p = folder / name
+    stem, ext = p.stem, p.suffix
+    n = 2
+    while p.exists():
+        p = folder / f"{stem} ({n}){ext}"
+        n += 1
+    return p
+
+
+def make_file(workspace: Path, name: str, lines, save_to: str = "", open_after: bool = False, opener=None) -> dict:
+    """The finished file in output/ (deliverables.render), a copy in save_to, opened if asked. Returns
+    {"made": [paths], "message": text}."""
+    from ..companion import deliverables
+
+    raw = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", Path(str(name or "")).name).strip(" .")
+    if not raw or not deliverables.ext_of(raw):
+        raise ValueError("Give the file a name with its type, e.g. 'Report.docx' or 'Plan.pdf'.")
+    data = deliverables.render(raw, lines if isinstance(lines, list) else [str(lines or "")])
+    out = workspace.resolve() / "output"
+    out.mkdir(parents=True, exist_ok=True)
+    first = free_name(out, raw)
+    first.write_bytes(data)
+    made = [first]
+    if save_to:
+        dest = free_name(save_folder(save_to), raw)
+        dest.write_bytes(data)
+        made.append(dest)
+    shown = made[-1]
+    if open_after:
+        (opener or open_path)(shown)
+    where = f" and saved it as {shown}" if len(made) > 1 else ""
+    return {"made": [str(p) for p in made],
+            "message": f"made output/{first.name} ({len(data):,} bytes){where}" + (" and opened it" if open_after else "")}
+
+
+def open_path(path: Path) -> None:
+    """The user's file or folder, in its own app, through the platform layer (F113)."""
+    from ..companion.platform import proc
+
+    if sys.platform == "win32":
+        proc.startfile(path)
+    else:
+        proc.spawn(["/usr/bin/open" if sys.platform == "darwin" else "xdg-open", str(path)])
 
 
 def read_file(workspace: Path, path: str, offset: int = 0, limit: int = 400) -> str:

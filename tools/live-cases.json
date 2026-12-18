@@ -1,0 +1,16 @@
+{"cases": [
+ {"id": "B1", "words": "what is 18% GST on 45,000 and the total?", "wait_s": 90,
+  "checks": [{"said": "8,?100"}, {"said": "53,?100"}, {"cards_at_most": 0}]},
+ {"id": "B3", "words": "explain what a pivot table is, in two lines", "wait_s": 90,
+  "checks": [{"said": "pivot"}, {"not_said": "opened|opening excel"}, {"cards_at_most": 0}]},
+ {"id": "A1", "words": "who is Ratan Tata?", "wait_s": 90,
+  "checks": [{"said": "Tata"}, {"not_said": "web search isn't available"}, {"cards_at_most": 0}]},
+ {"id": "W1", "words": "what's the weather in Pune right now?", "wait_s": 120,
+  "checks": [{"said": "Pune"}, {"said": "°|degrees|celsius"}, {"cards_at_most": 0}]},
+ {"id": "A7", "words": "make an Excel sheet of monthly sales for 4 regions with a pie chart and a pivot of sales by region, save it in Documents", "wait_s": 300,
+  "checks": [{"file": "~/Documents/*.xlsx", "zip_has": "xl/charts/"}, {"file": "~/Documents/*.xlsx", "zip_has": "xl/pivotTables/"}, {"cards_at_most": 0}]},
+ {"id": "D1", "words": "make a one page Word document about the history of chess and save it in Documents", "wait_s": 240,
+  "checks": [{"file": "~/Documents/*.docx", "min_bytes": 4000}, {"cards_at_most": 0}]},
+ {"id": "P1", "words": "make a 6 slide PowerPoint on solar energy with fade transitions, save it in Documents", "wait_s": 300,
+  "checks": [{"file": "~/Documents/*.pptx", "zip_has": "ppt/slides/slide6.xml"}, {"cards_at_most": 0}]}
+]}

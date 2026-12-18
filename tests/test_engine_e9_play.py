@@ -116,7 +116,7 @@ async def test_a_miss_opens_the_results_page_and_the_planner_carries_on_there():
     plan = ScriptedPlanner(['done "Playing the first match."\n'])
     res = await engine("play lumora dreams on youtube", p, planner=plan).run()
     assert p.results == [("youtube", "lumora dreams")] and p.opened == []
-    assert len(plan.requests) == 1 and "RESULTS PAGE IS OPEN" in plan.requests[0].history
+    assert len(plan.requests) == 1 and "SEARCH RESULTS FOR \"lumora dreams\" ARE OPEN" in plan.requests[0].history
     assert res.outcome == DONE
 
 

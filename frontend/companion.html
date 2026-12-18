@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <title>Oculiz Companion</title>
-<link rel="stylesheet" href="companion.css?v=19" />
+<link rel="stylesheet" href="motion.css?v=1" />
+<link rel="stylesheet" href="companion.css?v=24" />
 <script src="token.js?v=2"></script>
 <script src="theme.js?v=2"></script>
 </head>
@@ -26,13 +27,12 @@
   <div id="labels"></div>
   <div id="cards"></div>
 
-  <!-- The companion: a small Oculiz ring that lives next to the cursor. -->
-  <div id="buddy" class="hidden" data-state="idle">
-    <div class="halo"></div>
-    <div class="motes"><i></i><i></i><i></i></div>
-    <img class="ring" src="assets/buddy-ring.png" alt="" draggable="false" />
-    <div class="orbit"><i></i></div>
-    <div class="wave"><i></i><i></i><i></i><i></i><i></i><span class="wl">Listening</span></div>
+  <!-- While Oculiz listens or uses the mouse: a light along the edges of the screen. -->
+  <div id="edge" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+  <!-- While Oculiz listens: the live level and a word, out of the orb. -->
+  <div id="voice" class="hidden" role="status" aria-live="polite" data-from="none">
+    <i></i><i></i><i></i><i></i><i></i><i></i><i></i><span class="wl">Listening</span>
   </div>
 
   <!-- The floating Oculiz orb: drag it anywhere; hover or click to open. -->
@@ -57,15 +57,19 @@
       </button>
       <span class="orb-tip">or say “Hey Oculiz”</span>
     </div>
-    <div class="orb-core" title="Oculiz · drag to move">
+    <div class="orb-core">
       <div class="orb-aura"></div>
+      <div class="orb-lvl"></div>
+      <div class="orb-rip"><i></i><i></i></div>
       <div class="orb-glass"></div>
+      <div class="orb-arc"><i></i><i></i></div>
       <img src="assets/buddy-ring.png" alt="" draggable="false" />
       <div class="orb-spark"><i></i></div>
     </div>
   </div>
 
   <div id="bubble" class="hidden">
+    <div class="bg"></div>
     <button type="button" class="bx" title="Close (or double-click the answer)" aria-label="Close">
       <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     <div class="taskchip hidden" role="status" aria-live="polite" title="The task Oculiz is on (say &ldquo;new task&rdquo; to start another)"><span class="tdot"></span><span class="tlabel"></span><span class="ttitle"></span></div>
@@ -124,9 +128,10 @@
   <div id="progressHost" class="hidden" role="status" aria-live="polite"></div>
   <div id="toasts"></div>
 
+  <script src="sounds.js?v=1"></script>
   <script src="confirm-card.js?v=3"></script>
   <script src="answer-text.js?v=1"></script>
-  <script src="driving-bar.js?v=1"></script>
-  <script src="companion.js?v=27"></script>
+  <script src="driving-bar.js?v=5"></script>
+  <script src="companion.js?v=30"></script>
 </body>
 </html>

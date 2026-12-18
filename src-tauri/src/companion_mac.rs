@@ -624,6 +624,98 @@ pub fn click_at(x: i32, y: i32) {
     }
 }
 
+const kCGEventRightMouseUp: u32 = 4;
+const kCGEventMouseMoved: u32 = 5;
+const kCGEventLeftMouseDragged: u32 = 6;
+const kCGEventOtherMouseUp: u32 = 26;
+const kCGMouseEventClickState: u32 = 1;
+const FLAG_SHIFT: u64 = 0x0002_0000;
+const FLAG_CONTROL: u64 = 0x0004_0000;
+const FLAG_ALTERNATE: u64 = 0x0008_0000;
+const FLAG_COMMAND: u64 = 0x0010_0000;
+
+fn mod_flags(m: &crate::shell_socket::Mods) -> u64 {
+    (if m.shift { FLAG_SHIFT } else { 0 })
+        | (if m.ctrl { FLAG_CONTROL } else { 0 })
+        | (if m.alt { FLAG_ALTERNATE } else { 0 })
+        | (if m.cmd { FLAG_COMMAND } else { 0 })
+}
+
+/// One mouse event at a point, with its click count and held modifiers, tagged and posted.
+fn post_mouse(t: u32, p: CGPoint, button: u32, clicks: i64, flags: u64) {
+    unsafe {
+        let e = CGEventCreateMouseEvent(std::ptr::null(), t, p, button);
+        if e.is_null() {
+            return;
+        }
+        if clicks > 0 {
+            CGEventSetIntegerValueField(e, kCGMouseEventClickState, clicks);
+        }
+        if flags != 0 {
+            CGEventSetFlags(e, flags);
+        }
+        post_tagged(e);
+    }
+}
+
+/// Freefall parity: the engine's pointer commands in Drive mode (points), tagged OCULIZ_INJECTED. main.rs has already
+/// checked the request's pid is the app in front. Modifiers ride on each event's flags, so nothing stays held.
+pub fn pointer(input: &crate::shell_socket::PointerInput) -> bool {
+    use crate::shell_socket::{Button, PointerInput};
+    match input {
+        PointerInput::Click { x, y, button, count, mods } => {
+            let p = CGPoint { x: *x as f64, y: *y as f64 };
+            let (down, up, b) = match button {
+                Button::Left => (kCGEventLeftMouseDown, kCGEventLeftMouseUp, 0),
+                Button::Right => (kCGEventRightMouseDown, kCGEventRightMouseUp, 1),
+                Button::Middle => (kCGEventOtherMouseDown, kCGEventOtherMouseUp, 2),
+            };
+            let flags = mod_flags(mods);
+            post_mouse(kCGEventMouseMoved, p, 0, 0, 0);
+            std::thread::sleep(Duration::from_millis(20));
+            for i in 1..=(*count as i64) {
+                post_mouse(down, p, b, i, flags);
+                std::thread::sleep(Duration::from_millis(30));
+                post_mouse(up, p, b, i, flags);
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            true
+        }
+        PointerInput::Drag { x, y, x2, y2, mods } => {
+            let flags = mod_flags(mods);
+            let p = CGPoint { x: *x as f64, y: *y as f64 };
+            post_mouse(kCGEventMouseMoved, p, 0, 0, 0);
+            std::thread::sleep(Duration::from_millis(30));
+            post_mouse(kCGEventLeftMouseDown, p, 0, 1, flags);
+            std::thread::sleep(Duration::from_millis(80));
+            const STEPS: i32 = 16;
+            for s in 1..=STEPS {
+                let q = CGPoint { x: (x + (x2 - x) * s / STEPS) as f64, y: (y + (y2 - y) * s / STEPS) as f64 };
+                post_mouse(kCGEventLeftMouseDragged, q, 0, 0, flags);
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            std::thread::sleep(Duration::from_millis(80));
+            post_mouse(kCGEventLeftMouseUp, CGPoint { x: *x2 as f64, y: *y2 as f64 }, 0, 1, flags);
+            true
+        }
+        PointerInput::Move { x, y } => {
+            post_mouse(kCGEventMouseMoved, CGPoint { x: *x as f64, y: *y as f64 }, 0, 0, 0);
+            true
+        }
+        PointerInput::Scroll { at, dx, dy } => {
+            if let Some((x, y)) = at {
+                post_mouse(kCGEventMouseMoved, CGPoint { x: *x as f64, y: *y as f64 }, 0, 0, 0);
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            // line units, three lines a notch; a positive wheel value scrolls up (and left, on the second wheel)
+            unsafe {
+                post_tagged(CGEventCreateScrollWheelEvent(std::ptr::null(), 1, 2, -dy * 3, -dx * 3));
+            }
+            true
+        }
+    }
+}
+
 /// Phase 5's keyboard way: one allowed key (shell_socket::KEYS), no modifiers.
 pub fn press_key(key: &str) -> bool {
     let code: u16 = match key {
@@ -723,7 +815,10 @@ fn mac_key_code(k: &str) -> Option<u16> {
                 "z" => 6,
                 "[" => 33,
                 "]" => 30,
+                "=" => 24,
+                "-" => 27,
                 "delete" => 51,
+                "forwarddelete" => 117,
                 _ => return None,
     })
 }
@@ -732,6 +827,16 @@ pub fn browser_input(input: &crate::shell_socket::BrowserInput) -> bool {
     use crate::shell_socket::BrowserInput;
     match input {
         BrowserInput::Key(k) => {
+            // Windows' way of naming a Mac's: the start and end of a line or of everything are cmd with an arrow
+            let k: &str = match *k {
+                "shift+home" => "cmd+shift+left",
+                "shift+end" => "cmd+shift+right",
+                "cmd+home" => "cmd+up",
+                "cmd+end" => "cmd+down",
+                "cmd+shift+home" => "cmd+shift+up",
+                "cmd+shift+end" => "cmd+shift+down",
+                other => other,
+            };
             // PR G: "cmd+shift+t" -> its modifiers as flags, then the last part's key code
             let mut flags: u64 = 0;
             let parts: Vec<&str> = k.split('+').collect();
@@ -963,7 +1068,7 @@ fn run_worker(app: AppHandle, rx: Receiver<HookEvent>) {
                         talk_display = display_at(p.x, p.y).map(|d| d.index).unwrap_or(0);
                         if let Some(panel) = app.get_webview_window("quickpanel") {
                             if panel.is_visible().unwrap_or(false) {
-                                let _ = panel.hide();
+                                let _ = crate::apply_quickpanel_visibility(&app, false); // its page stops animating too
                             }
                         }
                         log_line(&format!("companion: talk start on display {talk_display}"));

@@ -422,6 +422,29 @@ function hasImage(body) {
   return (body.messages || []).some((m) => Array.isArray(m.content) && m.content.some((p) => p && p.type === "image_url"));
 }
 
+/** An Anthropic model takes no sampling settings, and its thinking counts in max_tokens: the answer keeps its room.
+ * The engine's everyday calls think as lightly (live, 18 Dec: at the model's own setting the first word of "what's on
+ * my screen" took 1.7 to 4.2 s; lightly, with its instructions cached, 1.0 to 1.4 s); engine_hard, the second try
+ * after misses, keeps the model's own setting. */
+function forModel(env, model, body, kind) {
+  if (!/^anthropic\//.test(model)) return body;
+  const effort = String(env.AI_FIRST_EFFORT || "").trim().toLowerCase();
+  if (ENGINE_KINDS.includes(kind)) {
+    const light = kind !== ENGINE_HARD_KIND && !body.reasoning && ["low", "medium", "high"].includes(effort);
+    return { ...body, messages: cachedSystem(body.messages), ...(light ? { reasoning: { effort, exclude: true } } : {}) };
+  }
+  const { temperature, top_p, top_k, ...rest } = body;
+  return { ...rest, ...(body.max_tokens ? { max_tokens: body.max_tokens + 1000 } : {}),
+    ...(["low", "medium", "high"].includes(effort) ? { reasoning: { effort, exclude: true } } : {}) };
+}
+
+/** Long instructions that are the same on every call are kept by the provider for a few minutes: read once, then fast
+ * and a tenth of the price. Only the app's own system text; never what the user or their screen says. */
+function cachedSystem(messages) {
+  return (messages || []).map((m, i) => (i === 0 && m && m.role === "system" && typeof m.content === "string" && m.content.length > 8000
+    ? { ...m, content: [{ type: "text", text: m.content, cache_control: { type: "ephemeral" } }] } : m));
+}
+
 async function callModel(env, model, body, zdr = false) {
   // zdr (F46): only endpoints with zero data retention, and none that collect data.
   const provider = zdr ? { provider: { ...(body.provider || {}), zdr: true, data_collection: "deny" } } : {};
@@ -473,7 +496,8 @@ const AUTOPILOT_KIND = "autopilot_decide";
 const INTENT_KIND = "intent";  // Part C: the intent call (a screen may come with it): never free, never Workers AI
 const ENGINE_KIND = "engine";  // the engine's planner: screen text and pictures; paid, zero retention, never picked
 const ENGINE_QUICK_KIND = "engine_quick";  // the engine's bounded decisions: the same rules
-const ENGINE_KINDS = [ENGINE_KIND, ENGINE_QUICK_KIND];
+const ENGINE_HARD_KIND = "engine_hard";  // item 3: the planner after repeated misses: AI_MODELS_ENGINE_HARD_CHAIN
+const ENGINE_KINDS = [ENGINE_KIND, ENGINE_QUICK_KIND, ENGINE_HARD_KIND];
 const ENGINE_LIMIT_MESSAGE = "You've used today's Oculiz actions. They're back at midnight UTC.";
 const BUSY_MESSAGE = "Oculiz AI is busy; try again in a bit.";
 const DAILY_LIMIT_MESSAGE = "Oculiz AI has used today's allowance. It's back at midnight UTC.";
@@ -502,7 +526,26 @@ function engineChain(list, gem, orZdr) {
   });
 }
 
-function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, freeLeft, paidLeft, searchLeft }) {
+/** AI_MODELS_FIRST (Haiku, then Gemini) before the route's own list, which is what's left when they fail. Not for a
+ * search (its own models and cap), the engine (its own chain) or a model the user picked. Without a paid OpenRouter
+ * model to put first (no key, the switch off, the day's calls used), the route's own list alone. */
+function routePlan(env, opts) {
+  const { kind, wanted, geminiLeft, orScreenLeft } = opts;
+  const own = kind === "search" || ENGINE_KINDS.includes(kind);
+  const lead = own ? [] : engineChain(env.AI_MODELS_FIRST,
+    (m) => (env.GEMINI_API_KEY && geminiLeft ? [{ model: m, via: "gemini", paid: true }] : []),
+    (m) => (orForUsers(env) && orScreenLeft && !isFreeModel(m) ? [{ model: m, via: "or", paid: true, zdr: true }] : []));
+  if (!lead.some((p) => p.via === "or")) return ownPlan(env, opts);
+  // A picked model jumps only where it may: never Files, jobs, the intent call or Decide; with a picture, only Gemini.
+  if (wanted && !lead.some((p) => p.model === wanted.model) && !["files", "job", INTENT_KIND, AUTOPILOT_KIND].includes(kind)) {
+    if (wanted.via === "gemini" && env.GEMINI_API_KEY && geminiLeft) lead.unshift({ model: wanted.model, via: "gemini", paid: true });
+    else if (wanted.via === "cf" && env.AI && !opts.image) lead.unshift({ model: wanted.model, via: "cf", paid: false });
+  }
+  const same = (a) => (b) => a.via === b.via && a.model === b.model;
+  return [...lead.map((p) => ({ ...p, lead: true })), ...ownPlan(env, { ...opts, wanted: null }).filter((p) => !lead.some(same(p)))];
+}
+
+function ownPlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, freeLeft, paidLeft, searchLeft }) {
   const gem = (list) => (env.GEMINI_API_KEY && geminiLeft ? listVar(list).map((m) => ({ model: m, via: "gemini", paid: true })) : []);
   const orZdr = (list) => (orForUsers(env) && orScreenLeft
     ? listVar(list).filter((m) => !isFreeModel(m)).map((m) => ({ model: m, via: "or", paid: true, zdr: true })) : []);
@@ -520,7 +563,9 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
     return [{ model: wanted.model, via: wanted.via, paid: wanted.via === "gemini" }, ...plan.filter((p) => p.model !== wanted.model)];
   };
   if (kind === "search") {
-    return orForUsers(env) && searchLeft
+    // Its own switch, like play's: GLOBAL_DAILY_SEARCH_ASKS > 0 (the daily cap is the spend limit). It no longer
+    // needs OPENROUTER_FOR_USERS, which would also turn on every other route's paid OpenRouter fallback.
+    return !!env.OPENROUTER_API_KEY && searchLeft
       ? listVar(env.AI_MODELS_OR_SEARCH || "").filter((m) => !isFreeModel(m))
         .map((m) => ({ model: m, via: "or", paid: true, zdr: true, web: true }))
       : [];
@@ -532,7 +577,9 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
     return [...gem(env.AI_MODELS_GEMINI_AUTOPILOT || geminiScreen), ...orZdr(env.AI_MODELS_OR_AUTOPILOT || orScreen)];
   }
   if (ENGINE_KINDS.includes(kind)) {  // the engine: its order is configuration; never free, never Workers AI, no pick
-    return engineChain(kind === ENGINE_KIND ? env.AI_MODELS_ENGINE_CHAIN : env.AI_MODELS_ENGINE_QUICK_CHAIN, gem, orZdr);
+    return engineChain(kind === ENGINE_KIND ? env.AI_MODELS_ENGINE_CHAIN
+      : kind === ENGINE_HARD_KIND ? (env.AI_MODELS_ENGINE_HARD_CHAIN || env.AI_MODELS_ENGINE_CHAIN)
+        : env.AI_MODELS_ENGINE_QUICK_CHAIN, gem, orZdr);
   }
   if (kind === INTENT_KIND) {  // Part C: the same chain with or without a screenshot; no pick jumps it
     return [...gem(env.AI_MODELS_GEMINI_INTENT || geminiScreen), ...orZdr(env.AI_MODELS_OR_INTENT || orScreen)];
@@ -598,10 +645,14 @@ async function modelStatus(env) {
   const status = {};
   for (const [key, r] of Object.entries(MODEL_ROUTES)) {
     if (r.via === "cf") status[key] = !env.AI ? { ok: false, why: "off" } : cfOut ? { ok: false, why: "daily_limit" } : { ok: true };
+    else if (r.via === "or") status[key] = orForUsers(env) ? { ok: true } : { ok: false, why: "off" };
     else status[key] = !env.GEMINI_API_KEY ? { ok: false, why: "off" } : geminiOk ? { ok: true } : { ok: false, why: "daily_limit" };
   }
   const resets = new Date(day() + "T00:00:00Z").getTime() + 86400000;
-  return { object: "list", data: [{ id: "oculiz-ai", object: "model", owned_by: "oculiz" }], status, resets_at: resets };
+  // Routes the app may ask for only when listed here (an older server would take an unknown kind as an everyday ask).
+  const kinds = env.AI_MODELS_ENGINE_HARD_CHAIN ? [ENGINE_HARD_KIND] : [];
+  return { object: "list", data: [{ id: "oculiz-ai", object: "model", owned_by: "oculiz" }], status, resets_at: resets, kinds,
+    auto: orForUsers(env) && !!env.AI_MODELS_FIRST };  // Auto is the server's choice (AI_MODELS_FIRST), not the app's
 }
 const routeKey = (model) => Object.keys(MODEL_ROUTES).find((k) => MODEL_ROUTES[k].model === model) || model;
 
@@ -621,11 +672,21 @@ async function aiChat(request, env) {
   const body = await bodyRead;
   // The model the user picked (or Auto picked for them) in the app.
   // The engine's kinds never take a model the app names: the route decides (and prices) it.
-  const wantedKey = !ENGINE_KINDS.includes(kind) && MODEL_ROUTES[String(body.model || "")] ? String(body.model) : "";
+  // With AI_MODELS_FIRST on, only a model the user chose (x-oculiz-picked): an older app's Auto names one, too.
+  const auto = orForUsers(env) && !!env.AI_MODELS_FIRST && request.headers.get("x-oculiz-picked") !== "1";
+  const wantedKey = !ENGINE_KINDS.includes(kind) && !auto && MODEL_ROUTES[String(body.model || "")] ? String(body.model) : "";
   const wanted = wantedKey ? MODEL_ROUTES[wantedKey] : null;
   delete body.plugins;  // F57: only the search route searches the web (it adds the plugin itself)
-  if (kind === "search") delete body.tools;
-  if (ENGINE_KINDS.includes(kind) && pre.own("engine") >= num(env.ENGINE_PER_ACCOUNT_PER_DAY, 0)) {
+  if (kind === "search") {
+    delete body.tools;
+    // "the next match", "the weather": the model must know what day it is
+    body.messages = [{ role: "system", content: `Today is ${new Date().toISOString().slice(0, 10)} (UTC). Answer with what is true now; an old page is not the current score, price, timetable or forecast.` },
+      ...(Array.isArray(body.messages) ? body.messages : [])];
+  }
+  // the team (TEAM_EMAILS) tests with more; "0" for everyone still means none for anyone
+  const engineCap = num(env.ENGINE_PER_ACCOUNT_PER_DAY, 0);
+  const mine = engineCap ? Math.max(engineCap, teamLimit(env, acct)) : 0;
+  if (ENGINE_KINDS.includes(kind) && pre.own("engine") >= mine) {
     throw new HttpError(429, ENGINE_LIMIT_MESSAGE, "engine_limit");  // checked before any model is called
   }
   const baseCost = chatCost(kind, body);
@@ -696,7 +757,7 @@ async function runPlan(env, plan, body, { kind, image, thinking = "" }) {
     ...ENGINE_KINDS].includes(kind);
   let last = "";
   const tried = [];
-  for (const { model, via, paid, zdr, web } of plan) {
+  for (const { model, via, paid, zdr, web, lead } of plan) {
     let res;
     if (via === "or" && (image || SCREEN_KINDS.includes(kind)) && isFreeModel(model)) {
       tried.push(`${model}=free_refused`);  // F46: OpenRouter's free models never see a screen
@@ -724,7 +785,7 @@ async function runPlan(env, plan, body, { kind, image, thinking = "" }) {
       let r;
       try {
         r = via === "gemini" ? await callGemini(env, model, body, thinking)
-          : await callModel(env, model, web ? { ...body, plugins: [{ id: "web", max_results: 6 }] } : body, zdr);
+          : await callModel(env, model, forModel(env, model, web ? { ...body, plugins: [{ id: "web", max_results: 6 }] } : body, kind), zdr);
       } catch (e) {
         last = String(e && e.message || e).slice(0, 80);
         tried.push(`${routeKey(model)}=network`);
@@ -733,7 +794,10 @@ async function runPlan(env, plan, body, { kind, image, thinking = "" }) {
       if (!r.ok) {
         last = `${r.status}`;
         tried.push(`${routeKey(model)}=${r.status}`);
-        if (!routed && !RETRYABLE.includes(r.status)) {
+        if (r.status !== 429) {  // why a model refused: the provider's own words, kept to the server's log
+          env.ctx?.waitUntil(r.clone().text().then((t) => console.log(`aiChat ${kind} ${model} ${r.status}: ${t.slice(0, 300)}`)).catch(() => {}));
+        }
+        if (!routed && !lead && !RETRYABLE.includes(r.status)) {
           const text = await r.text();
           throw new HttpError(502, `Oculiz AI's provider returned an error (${r.status}). ${text.slice(0, 160)}`);
         }
@@ -1006,7 +1070,7 @@ const PLAN_CREDITS = {
   pro: { period: "month", key: "PRO_MONTHLY_CREDITS", dflt: 2000, capKey: "PRO_DAILY_CAP", capDflt: 300 },
   max: { period: "month", key: "MAX_MONTHLY_CREDITS", dflt: 7000, capKey: "MAX_DAILY_CAP", capDflt: 800 },
 };
-const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, files: 1, job: 1, autopilot_decide: 1, intent: 1, engine: 1, engine_quick: 0.2, search: 3, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
+const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, files: 1, job: 1, autopilot_decide: 1, intent: 1, engine: 1, engine_quick: 0.2, engine_hard: 1, search: 3, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
 
 function planOf(acct) {
   return PLAN_CREDITS[acct.plan] ? acct.plan : "free";
@@ -1034,10 +1098,21 @@ function isEvalAccount(env, acct) {
   return allowed.length > 0 && who.some((w) => allowed.includes(w));
 }
 
+/** The Oculiz team's own accounts (TEAM_EMAILS, AI_EVAL_ACCOUNTS, TEAM_ACCOUNT_IDS): TEAM_DAILY_LIMIT, for the engine's calls a day and
+ * the credits a day (a month: 30 times it). 0 for everyone else, whose limits are their plan's. */
+function teamLimit(env, acct) {
+  if (!acct) return 0;
+  const ids = String(env.TEAM_ACCOUNT_IDS || "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (ids.includes(String(acct.id || ""))) return num(env.TEAM_DAILY_LIMIT, 0);
+  const team = String(env.TEAM_EMAILS || "").toLowerCase().split(",").map((e) => e.trim()).filter(Boolean);
+  return team.includes(String(acct.email || "").trim().toLowerCase()) || isEvalAccount(env, acct) ? num(env.TEAM_DAILY_LIMIT, 0) : 0;
+}
+
 /** The credit state from this account's credit counts by period ({ "2026-12-06": n, "2026-12": n }). */
 function creditFrom(env, acct, usedBy) {
   const p = PLAN_CREDITS[planOf(acct)];
-  const limit = num(env[p.key], p.dflt);
+  const team = teamLimit(env, acct);
+  const limit = Math.max(num(env[p.key], p.dflt), p.period === "day" ? team : team * 30);
   const periodKey = p.period === "day" ? day() : month();
   const usedNow = usedBy[periodKey] || 0;
   const out = {
@@ -1049,7 +1124,7 @@ function creditFrom(env, acct, usedBy) {
     // R8.5: EVAL_DAILY_CAP ("" = off: the plan's own cap) for an account in AI_EVAL_ACCOUNTS only; nobody else changes
     const planCap = num(env[p.capKey], p.capDflt);
     const evalCap = String(env.EVAL_DAILY_CAP ?? "").trim();
-    const cap = evalCap && isEvalAccount(env, acct) ? num(evalCap, planCap) : planCap;
+    const cap = evalCap && isEvalAccount(env, acct) ? Math.max(num(evalCap, planCap), team) : Math.max(planCap, team);
     const today = usedBy[day()] || 0;
     out.daily_cap = cap;
     out.daily_left = Math.max(0, Math.round((cap - today) * 10) / 10);

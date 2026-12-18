@@ -31,6 +31,14 @@ OK = [
     ('ask "Which one?" ["Morning", "Evening"]', Command(CommandKind.ASK, text="Which one?", choices=("Morning", "Evening"))),
     ('done "All filled in"', Command(CommandKind.DONE, text="All filled in")),
     ('  click @7  ', Command(CommandKind.CLICK, ref=7)),
+    # Freefall parity
+    ('drag 10,20 300,400 "Report"', Command(CommandKind.DRAG, x=10.0, y=20.0, x2=300.0, y2=400.0, text="Report")),
+    ('hover 5,6 "Menu"', Command(CommandKind.HOVER, x=5.0, y=6.0, text="Menu")),
+    ('point 10,20 "Here"', Command(CommandKind.POINT, x=10.0, y=20.0, text="Here")),
+    ('circle 100,100 30', Command(CommandKind.CIRCLE, x=100.0, y=100.0, r=30.0)),
+    ('arrow 1,2 30,40', Command(CommandKind.ARROW, x=1.0, y=2.0, x2=30.0, y2=40.0)),
+    ('highlight 1,2 30,40', Command(CommandKind.HIGHLIGHT, x=1.0, y=2.0, w=30.0, h=40.0)),
+    ('clear', Command(CommandKind.CLEAR)),
 ]
 
 
@@ -52,7 +60,7 @@ def test_valid_commands_have_their_required_fields():
 
 REFUSED = [
     # unknown
-    ("hover @3", errors.UNKNOWN_COMMAND),
+    ("wiggle @3", errors.UNKNOWN_COMMAND),
     ("navigate to google", errors.UNKNOWN_COMMAND),
     ("open window", errors.UNKNOWN_COMMAND),
     ("@12", errors.UNKNOWN_COMMAND),
@@ -65,7 +73,7 @@ REFUSED = [
     ("   ", errors.MISSING_ARGUMENT),
     ("click", errors.MISSING_ARGUMENT),
     ('type @3', errors.MISSING_ARGUMENT),
-    ('type "x"', errors.MISSING_ARGUMENT),
+    ('type', errors.MISSING_ARGUMENT),
     ("key", errors.MISSING_ARGUMENT),
     ("scroll", errors.MISSING_ARGUMENT),
     ("open url", errors.MISSING_ARGUMENT),
@@ -83,8 +91,8 @@ REFUSED = [
     ("click @1 @2", errors.BAD_ARGUMENT),
     ("back now", errors.BAD_ARGUMENT),
     ('key "F13"', errors.BAD_ARGUMENT),
-    ('key "Ctrl+C"', errors.BAD_ARGUMENT),
-    ("scroll left", errors.BAD_ARGUMENT),
+    ('key "Ctrl+Alt+Delete"', errors.BAD_ARGUMENT),
+    ("scroll sideways", errors.BAD_ARGUMENT),
     ('open url "javascript:alert(1)"', errors.BAD_ARGUMENT),
     ('open url "file:///etc/passwd"', errors.BAD_ARGUMENT),
     ('open url "data:text/html,<b>x</b>"', errors.BAD_ARGUMENT),
@@ -92,7 +100,7 @@ REFUSED = [
     ('open url "example.com"', errors.BAD_ARGUMENT),
     ('open url "https://exa mple.com"', errors.BAD_ARGUMENT),
     ('open url "https://x.com/' + "a" * 2100 + '"', errors.BAD_ARGUMENT),
-    ('type @1 "' + "a" * 501 + '"', errors.BAD_ARGUMENT),
+    ('type @1 "' + "a" * 3001 + '"', errors.BAD_ARGUMENT),
     ('type @1 unquoted', errors.BAD_ARGUMENT),
     ('type @1 "unterminated', errors.BAD_ARGUMENT),
     ('type @1 "a\x00b"', errors.BAD_ARGUMENT),

@@ -171,6 +171,20 @@ def com_object(what, **kw):
     return comtypes.client.CreateObject(what, **kw)
 
 
+# Item 1 (18 Dec 2026): a hidden Office instance of Oculiz's own, for work only the app can do on a file Oculiz just
+# made (a real PivotTable). DispatchEx: a new process, never the user's open Excel; the caller quits it.
+COM_PRIVATE_APPS = ("Excel.Application",)
+
+
+def com_private_app(progid: str):
+    """win32com.client.DispatchEx for the apps in COM_PRIVATE_APPS: a separate, invisible instance."""
+    if progid not in COM_PRIVATE_APPS:
+        raise ValueError(f"not an app Oculiz may start privately: {progid!r}")
+    import win32com.client
+
+    return win32com.client.DispatchEx(progid)
+
+
 def com_instance(clsid: str, interface, context):
     """comtypes.CoCreateInstance for the classes in COM_CLASSES."""
     if str(clsid).upper() not in COM_CLASSES:

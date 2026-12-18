@@ -146,6 +146,16 @@ class Prepared:
     at: float = field(default_factory=time.time)
 
 
+def _saved_choice() -> str:
+    """The AI chosen last time (settings "companion_choice"), so a restart keeps it."""
+    try:
+        from .. import settings as _settings
+
+        return str(_settings.load().get("companion_choice") or "auto")
+    except Exception:
+        return "auto"
+
+
 class CompanionState:
     def __init__(self) -> None:
         self.history: list[dict] = []
@@ -171,7 +181,7 @@ class CompanionState:
         # Which AI answers, chosen in the model picker or by voice ("switch to
         # Claude", "route to the best model"): "auto" (Oculiz AI first), "best",
         # or a tool id. Kept per mode, so Present and the companion each remember theirs.
-        self.choice: dict[str, str] = {"companion": "auto", "present": "auto"}
+        self.choice: dict[str, str] = {"companion": _saved_choice(), "present": "auto"}
         # Present mode: the last screenshot kept in the Library, and a tiny
         # fingerprint of it, so an unchanged screen isn't saved twice.
         self.present_last: tuple[bytes, str] | None = None
@@ -282,6 +292,19 @@ CLEAR_NO_SPEECH = 0.6     # Whisper's own odds that a segment is no speech; abov
 CLEAR_LOGPROB = -1.0      # a segment's average log-probability; below it, the words are a guess
 
 
+def _warm_voice() -> None:
+    """The user is talking: the answer will likely be spoken, so the natural voice gets ready meanwhile (if it's the
+    voice in use)."""
+    try:
+        from . import speech
+        from ..voice import natural
+
+        if speech.provider() == "natural":
+            natural.warm_soon()
+    except Exception:
+        pass
+
+
 def transcribe(audio, hint_words: list[str] | None = None) -> str:
     return heard(audio, hint_words)[0]
 
@@ -298,6 +321,7 @@ def heard(audio, hint_words: list[str] | None = None) -> tuple[str, bool]:
 
     if audio is None or audio.size == 0:
         return "", False
+    _warm_voice()
     from .wake import loudness_fix
 
     audio = loudness_fix(audio)
@@ -332,7 +356,9 @@ def prepare(monitor: dict | None, cursor: list | None, with_shot: bool = False) 
     except Exception:
         prep = Prepared(window={}, monitor=mon, cursor=cur)
     if with_shot:
-        prep.shot = P.capture(mon)
+        from .engine import private
+
+        prep.shot = private.shield(P.capture(mon), prep.window)  # Freefall parity: Private mode
     STATE.prepared = prep
     return prep
 
@@ -933,6 +959,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     from .engine import entry as engine_entry
 
     if not skill_start and engine_entry.takes(turn, inp):
+        await _engine_setup(turn, inp, user_text)
         await engine_entry.run(turn, HOST, user_text)
         return
 
@@ -1170,8 +1197,17 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
         rules = base + scope_mod.terminal_rules(text, turn.files_folder, base)
         if not turn.task.scope.set_at:
             turn.task.set_scope(tasks.Scope(rules, set_at=time.time()))
-        elif not turn.task_new:
+        elif turn.task_new:
+            # Jarvis (17 Dec 2026): this task's own first words, with its scope already started (the engine seeded
+            # the sites they name, or scope.begin set the obvious phrasings): what they allow in files is added, as
+            # set_scope would have. Before, it was dropped, so "save it as a PDF in my Downloads folder" still
+            # showed a "Make … in Downloads" card.
+            turn.task.add_user_rules(rules)
+        else:
             _widen(turn, rules, files_named=bool(intent.files_folder(text)) and bool(turn.files_folder))
+    # the folder these words name, resolved (folders.ensure: allowed once for this task, no card)
+    turn.files_folder_named = bool(turn.files_folder) and intent.files_folder(text) not in ("", "front") \
+        and turn.own_words
 
 
 def _widen(turn: "agent_loop.Turn", rules, *, files_named: bool = False) -> None:
@@ -1583,6 +1619,61 @@ async def _files_folder(text: str) -> str:
     return named or ""
 
 
+async def _engine_setup(turn: "agent_loop.Turn", inp: TurnInput, user_text: str) -> None:
+    """Jarvis (17 Dec 2026): an engine request gets the same setup every request had before the engine: its task (the
+    resolver's decision: a new one, or the one it goes on), what the user's words allow (scope: a site they named opens
+    without a card), their words kept on the task, the task chip, and turn.user_text, the request every helper the
+    engine hands to reads (Files, play, connected apps, the desktop driver). Without it Files got an empty request and
+    asked "What would you like me to do?", and every open was out of scope and asked."""
+    route = router.Route(profile="engine", capture=False, rule="engine", capture_rule="none:engine",
+                         text=user_text or "")
+    if turn.followup_open and turn.backup_decision is not None:
+        # Live, 18 Dec: no intent call runs on the engine path, so "intent:pending" (continue) was never settled and
+        # every request joined the first one's task: "Delete everything in D:\...\sandbox" reached Files with the
+        # TASK "Translate ... into Hindi", and Files answered that. The word rules decide here, as when the intent
+        # call fails; one they can't call is a new task (a whole request in the user's words).
+        b = turn.backup_decision
+        if b.action == "unclear" or b.rule == "unclear:continue":
+            from . import resolve as resolve_mod
+
+            b = resolve_mod.Decision("new", "engine:unclear_new", ms=getattr(b, "ms", 0))
+        turn.resolved = b
+        turn.followup_open = False
+        turn.tr.rec["resolver"] = {**turn.resolved.trace(), "stage": "engine"}
+    try:
+        turn.task = _bind_task(turn, inp, route, None)
+    except Exception as e:  # noqa: BLE001: never fail the request over its bookkeeping
+        log(f"turn {turn.turn_id}: engine task not bound ({type(e).__name__})")
+        turn.task = None
+    turn.user_text = user_text or ""
+    turn.lists_before = len(getattr(turn.task, "lists", []) or []) if turn.task is not None else 0
+    if turn.task is None:
+        return
+    if turn.own_words and turn.heard:
+        turn.task.add_user_words(turn.heard)
+    turn.emit({"type": "task", "title": turn.task.title, "new": turn.task_new,
+               "back": bool(turn.resolved is not None and turn.resolved.action == "back")})
+    scope_mod.begin(turn.task)
+    if not turn.task_new and user_text and turn.task.scope.set_at:
+        _widen(turn, scope_mod.from_rules(user_text))
+    try:  # the sites the words name ("on Spotify", "youtube.com") are the task's, as Autopilot seeds them (F237)
+        from .autopilot import scope as ap_scope
+        from .autopilot.loop import seed_gate_scope
+
+        seed_gate_scope(turn.task, ap_scope.build(user_text or "").all_domains)
+    except Exception as e:  # noqa: BLE001
+        log(f"turn {turn.turn_id}: engine scope not seeded ({type(e).__name__})")
+    # Live, 17 Dec: "Play Shape of You on Spotify" asked "Click 'Clear search field' in Spotify — Confirm?": the
+    # engine had judged the click (its own check: low risk) and then the gate asked again, because no rule let the
+    # task click in the app it works in. Clicking and typing in the window the task works in IS what the user asked
+    # Oculiz to do. What can't be undone (send, pay, submit, delete) is the irreversible tier, which the gate asks
+    # about before scope is looked at, so it still asks; so do a link carrying data and anything read off a file.
+    # The window it drives, whatever app that is (a control isn't always tagged with its app's name: live, the
+    # "Play Perfect By: Ed Sheeran" button had none, and a rule for "the task's app" then matched nothing).
+    turn.task.add_user_rules((scope_mod.ScopeRule("click", scope_mod.DRIVEN_WINDOW),
+                              scope_mod.ScopeRule("type", scope_mod.DRIVEN_WINDOW)))
+
+
 def _bind_task(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.TaskRecord | None:
     """The task this turn belongs to (phase 3). A walkthrough's own turns
     (clicks, Done, asides) join its task; a question Oculiz asks back joins
@@ -1792,7 +1883,7 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
     skill it named)."""
     tr = turn.tr
     sc = router.shortcut(_router_request(inp, user_text, skill_start, guide_active=STATE.guide is not None,
-                                         can_undo=STATE.tasks.can_undo))
+                                         can_undo=STATE.tasks.fresh_undo()))
     if sc is not None and sc.name == "model_switch":
         tr.router(stage=1, profile="none", capture=False, rule="shortcut:model_switch")
         msg, rest = await _switch_model(turn, inp.mode, *sc.value)
@@ -1801,7 +1892,7 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
             return None
         user_text = rest
         sc = router.shortcut(_router_request(inp, user_text, skill_start, guide_active=STATE.guide is not None,
-                                         can_undo=STATE.tasks.can_undo),
+                                         can_undo=STATE.tasks.fresh_undo()),
                              after="model_switch")
     if sc is not None and sc.name == "autopilot_setting":
         # Part A (F263): words can't change the Autopilot switch; say where it is. Nothing changes, no model call.
@@ -1847,8 +1938,17 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
         res = await act_mod.act(turn, HOST, act_mod.Action(u.kind, dict(u.args), label=u.label, control=u.control,
                                                            user_asked=True, undoing=True),
                                 profile="shortcut:undo")
-        msg = (f"Undone: {u.what}." if res.ok else "Okay, I left it as it is." if res.status == "declined"
+        taken = [u.what]
+        for more in STATE.tasks.same_request(u) if res.ok else ():  # "volume 30 and brightness 60" is one thing to undo
+            STATE.tasks.take_undo(more)
+            r2 = await act_mod.act(turn, HOST, act_mod.Action(more.kind, dict(more.args), label=more.label,
+                                                              user_asked=True, undoing=True), profile="shortcut:undo")
+            if r2.ok:
+                taken.append(more.what)
+        msg = (f"Undone: {' and '.join(taken)}." if res.ok else "Okay, I left it as it is." if res.status == "declined"
                else "I couldn't undo that.")
+        if u.kind == "office_undo" and res.ok and res.detail.get("part"):
+            msg = f"I took back most of {u.what}, but not every part of it. Have a quick look at it."
         if u.kind == "files_undo" and res.detail.get("skipped"):
             # Phase 7 (e): the count only, never the names.
             n, k = res.detail.get("restored", 0), res.detail["skipped"]
@@ -1914,6 +2014,8 @@ async def _switch_model(turn: "agent_loop.Turn", mode: str, choice: str, rest: s
         # They asked for a specific AI that isn't connected: say so, keep the current one.
         return f"{brain.label(choice)} isn't connected. You can add it in Oculiz, under Settings, Connect AI.", ""
     STATE.choice[mode] = choice
+    if mode == "companion":
+        brain.set_choice(choice)  # saved: the engine and the orb's menu use it too
     try:
         stool, smodel = await brain.resolve(choice)
     except brain.NoModel:
@@ -1993,7 +2095,12 @@ class CompanionHost:
         return _raw_controls(prep, query, rec)
 
     def capture(self, monitor):
-        return platform.get().capture(monitor)
+        from .engine import private
+
+        if not private.on():
+            return platform.get().capture(monitor)
+        prep = STATE.prepared  # Freefall parity, Private mode: only the shared app's window, the rest blacked out
+        return private.shield(platform.get().capture(monitor), getattr(prep, "window", None) if prep else None)
 
     def follow_guided(self, prep, guide):
         return _follow_guided(prep, guide)

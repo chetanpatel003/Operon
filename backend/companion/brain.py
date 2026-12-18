@@ -203,7 +203,8 @@ INTENT = "intent"  # Part C: the intent call (intent_call.py); worker: Gemini ->
 # its own first-word limit; with a picture the screen limit applies as for every call.
 ENGINE = "engine"
 ENGINE_QUICK = "engine_quick"
-ENGINE_FIRST_TOKEN_S = {ENGINE: 15, ENGINE_QUICK: 6}
+ENGINE_HARD = "engine_hard"  # item 3: the engine's planner after repeated misses (the worker's stronger chain)
+ENGINE_FIRST_TOKEN_S = {ENGINE: 15, ENGINE_QUICK: 6, ENGINE_HARD: 20}
 TURN_KINDS = ("guide", "look", "query", "files")
 OLLAMA_QUERY_NUM_CTX = 8192
 SCREEN_NEEDS_A_REAL_AI = ("Screen questions need Oculiz AI or your own AI key. Ollama on this computer answers "
@@ -299,6 +300,59 @@ async def best() -> tuple[str, str]:
             if model:
                 return tool, model
     return await pick()
+
+
+def current_choice() -> str:
+    """The saved choice of AI (settings "companion_choice"): "auto", "best", a tool id or "oculiz_ai:<model>"."""
+    try:
+        return str(app_settings.load().get("companion_choice") or "auto").strip() or "auto"
+    except Exception:
+        return "auto"
+
+
+def set_choice(choice: str) -> str:
+    """Save the choice of AI; every surface (orb, Settings, words, the engine) reads it back."""
+    choice = (choice or "auto").strip()[:80] or "auto"
+    app_settings.save({"companion_choice": choice})
+    try:
+        from .session import STATE
+
+        STATE.choice["companion"] = choice
+    except Exception:
+        pass
+    return choice
+
+
+async def for_screen(strong: bool = False) -> tuple[str, str]:
+    """(tool, model) for a request that sends the screen, honouring the saved choice. `strong` (item 3, the engine
+    after repeated misses) on Auto: the strongest of the user's own AIs, else Oculiz AI (whose engine_hard route is
+    the stronger chain). A model the user chose is always kept."""
+    choice = current_choice()
+    if strong and choice in ("", "auto") and os.environ.get("OCULIZ_FAKE_BRAIN") != "1":
+        connected = await registry.connected_tools()
+        for tool in BEST_ORDER:
+            if tool in connected and tool not in LOCAL_ONLY:
+                model = await _model_for(tool)
+                if model:
+                    return tool, model
+    if choice in ("", "auto"):
+        return await pick()
+    return await resolve_screen(choice)
+
+
+async def for_work(choice: str) -> tuple[str, str]:
+    """(tool, model) for real work the AI does itself (the user's direction, 18 Dec 2026: a document, a sheet with
+    pivots, a deck, code): on Auto, the strongest of the user's own AIs, else Oculiz AI (loop.decide then asks it for
+    its strongest model). A choice the user made is always kept."""
+    if choice not in ("", "auto") or os.environ.get("OCULIZ_FAKE_BRAIN") == "1":
+        return await resolve(choice)
+    connected = await registry.connected_tools()
+    for tool in BEST_ORDER:
+        if tool in connected and tool not in LOCAL_ONLY and tool != "oculiz_ai":
+            model = await _model_for(tool)
+            if model:
+                return tool, model
+    return await resolve(choice)
 
 
 async def resolve(choice: str) -> tuple[str, str]:
@@ -442,7 +496,8 @@ async def stream(tool: str, model: str, system: str, messages: list[dict], image
             yield chunk
         return
     client = get_client(tool)
-    if (kind in TURN_KINDS or kind in (AUTOPILOT_DECIDE, INTENT, ENGINE, ENGINE_QUICK)) and hasattr(client, "kind"):
+    if (kind in TURN_KINDS or kind in (AUTOPILOT_DECIDE, INTENT, ENGINE, ENGINE_QUICK, ENGINE_HARD)) \
+            and hasattr(client, "kind"):
         client.kind = kind
     # Never hang: give up if the model goes quiet (first words within
     # FIRST_TOKEN_TIMEOUT_S, or SCREEN_FIRST_TOKEN_TIMEOUT_S with a

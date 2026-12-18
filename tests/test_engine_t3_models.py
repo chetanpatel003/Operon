@@ -85,7 +85,7 @@ def test_an_empty_engine_chain_is_busy_never_a_built_in_model(tmp_path):
 
 @node
 def test_users_reach_haiku_only_with_the_openrouter_switch(tmp_path):
-    """wrangler.toml ships OPENROUTER_FOR_USERS = "0": until it is "1", users' engine calls skip every "or:" entry
+    """While OPENROUTER_FOR_USERS is "0", users' engine calls skip every "or:" entry
     (Haiku too) and start at Gemini Flash-Lite."""
     assert wr.run(tmp_path, kind="engine", image=True, toml_users=True)["plan"] == [LITE]
 
@@ -100,11 +100,11 @@ def test_every_engine_chain_entry_in_wrangler_is_a_paid_gemini_or_openrouter_mod
     import re
 
     toml = (wr.ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
-    chains = dict(re.findall(r'^(AI_MODELS_ENGINE(?:_QUICK)?_CHAIN)\s*=\s*"([^"]*)"', toml, re.M))
+    chains = dict(re.findall(r'^(AI_MODELS_ENGINE(?:_QUICK|_HARD)?_CHAIN)\s*=\s*"([^"]*)"', toml, re.M))
     assert set(chains) == {"AI_MODELS_ENGINE_CHAIN", "AI_MODELS_ENGINE_QUICK_CHAIN"}
     for name, v in chains.items():
         entries = [x.strip() for x in v.split(",") if x.strip()]
-        assert entries[0] == "or:anthropic/claude-haiku-5.5", name
+        assert name == "AI_MODELS_ENGINE_HARD_CHAIN" or entries[0] == "or:anthropic/claude-haiku-5.5", name
         for e in entries:
             src, _, m = e.partition(":")
             assert src in ("gemini", "or") and m and not m.endswith(":free") and not m.startswith("@cf/"), e
@@ -247,12 +247,13 @@ async def test_a_planner_that_cannot_reach_a_model_is_a_planner_error(monkeypatc
 
 
 def test_v1_reads_no_own_key_for_the_engine(monkeypatch):
-    """Bring-your-own key stays behind the edition gate: v1 ships OWN_AI_KEYS = False, and then no provider key is
-    read (config.get_key is None) and only Oculiz AI is connected. The engine names no key itself."""
+    """Bring-your-own key is behind the edition gate. The Jarvis build ships OWN_AI_KEYS = True (the user's decision);
+    with the flag off, no provider key is read (config.get_key is None) and only Oculiz AI is connected. The engine
+    names no key itself."""
     from backend import config, edition
 
     ed = (wr.ROOT / "backend" / "edition.py").read_text(encoding="utf-8")
-    assert "\nOWN_AI_KEYS = False\n" in ed
+    assert "\nOWN_AI_KEYS = True\n" in ed
     monkeypatch.setattr(edition, "OWN_AI_KEYS", False)
     assert config.get_key("openai") is None
     src = (wr.ROOT / "backend" / "companion" / "engine" / "models.py").read_text(encoding="utf-8")

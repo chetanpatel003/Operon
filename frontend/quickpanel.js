@@ -19,6 +19,18 @@
     orb: document.getElementById("orb"),
   };
 
+  // The same sounds as the app: its buttons, and the panel itself as it comes up (the shell adds .oc-shown).
+  const snd = window.OculizSound;
+  if (snd) {
+    snd.wirePage();
+    let up = document.documentElement.classList.contains("oc-shown");
+    new MutationObserver(() => {
+      const now = document.documentElement.classList.contains("oc-shown");
+      if (now && !up) snd.play("open");
+      up = now;
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  }
+
   let capabilities = {};
   let busy = false; // true while a query or a conversation turn is in flight — never auto-collapse then
   let idleTimer = null;

@@ -20,22 +20,24 @@ _DEFAULTS = {
     "voice_rate": 185,
     # On-screen companion (backend/companion/).
     "companion_enabled": True,
-    "companion_show_buddy": True,
+    # Oculiz answers out loud, or only on screen (its actions and the answer card). Off by default (the user, 18 Dec:
+    # lighter; Freefall and Skydive don't always talk back): the voice is then never loaded.
+    "companion_voice_replies": False,
     "companion_voice_provider": "auto",  # auto (OpenAI if connected, else natural) | natural | system
     "companion_voice": "marin",  # OpenAI voice
     "natural_voice": "af_heart",  # Oculiz's natural voice (Kokoro), see voice/natural.py
     "voice_engine": "natural",  # main window's spoken replies: natural | system
     "mic_device": "auto",  # "auto" (never a Bluetooth mic for always-on listening) or a microphone's name
     "companion_model": "",  # "" = automatic; "tool:model" pins one
+    # Which AI answers the orb and the engine: "auto", "best", a connected tool id ("claude") or "oculiz_ai:<model>".
+    # Set by the orb's model menu, Settings → Engine's AI dropdown, or saying "use Claude" (brain.set_choice).
+    "companion_choice": "auto",
     # F49: Gemini's thinking on screen turns: "" (off: the model's default) or none/low/medium/high.
     "screen_thinking": "",
     # Phase 7: folders the Files profile may work in ("Always" on its card). Nothing by default.
     "files_approved_folders": [],
     "companion_language": "en",  # speech recognition; "auto" detects
     "companion_speech_speed": 1.0,
-    # The O beside the cursor: "animated" (dreamy), "static", or "off"
-    # (it then only appears while Oculiz is answering).
-    "companion_cursor_style": "animated",
     # After a spoken answer, keep listening for the next thing (like a phone
     # assistant) until the user says they're done or goes quiet.
     "companion_conversation": True,

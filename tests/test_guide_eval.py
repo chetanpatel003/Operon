@@ -21,7 +21,16 @@ EXPECTED = Path(__file__).resolve().parent / "eval" / "expected-replay.json"
 
 @pytest.fixture(scope="module")
 def replay_runs():
-    return ge.run_tasks("replay")
+    # The old companion's Guide, as the eval's command line measures it: a module fixture is built before the
+    # per-test autouse _legacy_companion, so it pins the flag itself.
+    from backend.companion.engine import config as engine_config
+
+    before = engine_config.FORCE_LEGACY
+    engine_config.FORCE_LEGACY = True
+    try:
+        return ge.run_tasks("replay")
+    finally:
+        engine_config.FORCE_LEGACY = before
 
 
 def test_there_are_30_tasks_over_the_five_fixtures():

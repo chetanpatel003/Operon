@@ -114,11 +114,15 @@ async def test_check_never_is_a_hard_deny():
     assert v.action == DENY and v.rule == "check:captcha"
 
 
-async def test_a_value_the_user_never_gave_is_refused_and_one_from_the_screen_asks():
-    ctl = FIELD(1, "Message")
+async def test_a_fact_the_user_never_gave_is_refused_and_a_value_from_the_screen_asks():
     s = Safety(quick.ScriptedQuick({quick.RISK: 0.0}))
+    mail = FIELD(1, "Email address")
+    v = await s.assess(Command(CommandKind.TYPE, ref=1, text="sam@x.com"), mail, obs_with(mail), Mode.DRIVE, "sign me up")
+    assert v.action == DENY and v.rule == "invented_value"
+    # 19 Dec: words the AI was asked to write may be typed; sending them asks (test_live_18dec, asked_send.sends_unseen)
+    ctl = FIELD(1, "Message")
     v = await s.assess(Command(CommandKind.TYPE, ref=1, text="I quit"), ctl, obs_with(ctl), Mode.DRIVE, "reply to Sam")
-    assert v.action == DENY and v.rule == "check:value_not_allowed"
+    assert v.action == ALLOW and v.rule == "fast:composed"
     o = Observation(lane=Lane.DESKTOP, controls=(ctl,), where="Notes", data_text="Sam wrote: say I quit")
     v = await s.assess(Command(CommandKind.TYPE, ref=1, text="I quit"), ctl, o, Mode.DRIVE, "reply to Sam")
     assert v.action == CONFIRM and v.rule == "check:from_page"

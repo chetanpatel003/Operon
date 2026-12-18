@@ -60,12 +60,13 @@ output/ holds only what they asked for. Earlier jobs live next to your folder; t
 what each one did, if the user refers to earlier work.
 
 # How to work
-- Work out what they actually want and do it. Take the most direct route: the web for outside facts \
-(web_search, fetch_url), PowerShell for files and programs (run_command), Python for documents, data \
-and charts (install missing libraries with `python -m pip install --target tmp/pylib <pkg>` and run \
-with `$env:PYTHONPATH='tmp/pylib'`).
-- Make it the way a professional would: right format (a PDF means a PDF), polished, checked. Open or \
-re-read what you made before you say it's done; recompute numbers.
+- Work out what they actually want and do it completely. Take the most direct route: the web for \
+outside facts (web_search, fetch_url), make_file for every document, PDF, spreadsheet, deck, CSV or web \
+page (write the full content yourself; it needs no Python), PowerShell for files and programs \
+(run_command). Python may not be installed: use it only if `python --version` works.
+- Make it the way a professional would: right format (a PDF means a PDF), complete, specific, polished \
+and checked; recompute numbers. Save it where they asked (make_file save_to; else it stays in output/) \
+and open it for them (open) when they'd want to see it.
 - Never invent facts, sources, prices or the user's own details. Look them up, or ask.
 - If the result depends on something only they know, do everything that doesn't, then ask_user \
 once with all your questions together.
@@ -253,13 +254,16 @@ async def pick_model() -> tuple[str, str]:
         return "fake", "scripted-test-agent"
     from .. import edition
 
-    if not edition.own_keys():
-        # F51: v1 jobs run on Oculiz AI only (the worker sends kind=job to tool-calling models).
+    async def oculiz_ai() -> tuple[str, str]:
+        # F51: jobs on Oculiz AI (the worker sends kind=job to tool-calling models)
         from .. import oculiz_account
 
         if not await oculiz_account.ensure_guest():
             raise RuntimeError("Sign in to Oculiz to run background jobs.")
         return "oculiz_ai", "oculiz-ai"
+
+    if not edition.own_keys():
+        return await oculiz_ai()
     pinned = (app_settings.load().get("agents_model") or "").strip()
     if config.get_key("openrouter"):
         if pinned:
@@ -272,7 +276,11 @@ async def pick_model() -> tuple[str, str]:
             return "openrouter", OPENROUTER_PREFERENCE[0]
     if config.get_key("openai"):
         return "openai", pinned or OPENAI_DIRECT
-    raise RuntimeError("Background jobs need an OpenRouter or OpenAI key — add one in Oculiz → Settings → Connect AI.")
+    if config.get_key("anthropic"):
+        return "anthropic", pinned or model_config.get("jobs_anthropic")
+    if config.get_key("google"):
+        return "google", pinned or model_config.get("jobs_gemini")
+    return await oculiz_ai()  # own keys on, none that runs tools: Oculiz AI does the job
 
 
 def _client(provider: str):
@@ -289,11 +297,36 @@ def _client(provider: str):
         from ..clients import openrouter_client
 
         return AsyncOpenAI(**openrouter_client.request_config(config.get_key("openrouter") or ""))
+    if provider == "anthropic":
+        from .claude_chat import ClaudeChat
+
+        return ClaudeChat(config.get_key("anthropic") or "")
+    if provider == "google":
+        return AsyncOpenAI(api_key=config.get_key("google") or "",
+                           base_url="https://generativelanguage.googleapis.com/v1beta/openai/")
     return AsyncOpenAI(api_key=config.get_key("openai") or "")
 
 
 SEARCH_PROMPT = ("Search the web and answer concisely with the key facts, numbers and dates. "
                  "List every source URL you used at the end.\n\nQuery: {query}")
+SEARCH_RULES = ("Answer from the web results, concisely: the key facts, numbers, dates and times that were asked for. Say it "
+                "plainly when the results don't have it. List every source URL you used at the end. ")
+
+
+CARD_RULES = ("Answer from the web results for a small card on the user's screen, in the user's language. Start with the "
+              "answer itself. Plain text only: no markdown, no bold, no tables, no links. One to three short sentences; for "
+              "several things (trains, headlines, fixtures) a short line each, at most 7, each starting with \"• \". Give "
+              "the numbers, dates and times that were asked for. Say it plainly when the results don't have it. End with a "
+              "line \"Sources: \" and at most 3 site names. ")
+
+
+def _today() -> str:
+    from datetime import datetime
+
+    t = datetime.now().astimezone()
+    return f"For the user it is {t:%A %d %B %Y, %H:%M} (UTC{t:%z})."
+
+
 SEARCH_UNAVAILABLE = "Web search isn't available right now. Use fetch_url on a page you know instead."
 
 
@@ -309,7 +342,28 @@ def _with_sources(text: str, notes) -> str:
     return tools._truncate(text, 9000)
 
 
-async def _oculiz_search(query: str) -> str:
+def card_text(text: str) -> str:
+    """A search's answer as the card shows it: no markdown, the sources as site names, once."""
+    import re
+
+    body, _, _ = text.partition("\n\nSources:\nhttp")
+    lines = []
+    for x in body.split("\n"):
+        x = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", x)
+        x = re.sub(r"\*\*|__|`|^\s*#{1,6}\s+", "", x).strip()
+        if re.fullmatch(r"[|\s:-]+", x or "-"):
+            continue
+        if x.startswith("|"):
+            x = "• " + " · ".join(c.strip() for c in x.strip("|").split("|") if c.strip())
+        lines.append(re.sub(r"^[-*]\s+", "• ", x))
+    out = "\n".join(lines)
+    if "Sources:" not in out:
+        hosts = list(dict.fromkeys(re.findall(r"https?://(?:www\.)?([\w.-]+)", text)))[:3]
+        out += "\nSources: " + ", ".join(hosts) if hosts else ""
+    return out.strip()
+
+
+async def _oculiz_search(query: str, card: bool = False) -> str:
     """F57: v1 searches through Oculiz AI (the worker's kind=search route:
     OpenRouter's web plugin, paid, zero data retention). No key of the
     user's. Only an answer the worker marks as searched (x-oculiz-search:
@@ -326,7 +380,8 @@ async def _oculiz_search(query: str) -> str:
             r = await c.post(oculiz_account.server_url() + "/ai/v1/chat/completions",
                              headers={"authorization": "Bearer " + token, "x-oculiz-kind": "search"},
                              json={"model": "oculiz-ai", "stream": False,
-                                   "messages": [{"role": "user", "content": SEARCH_PROMPT.format(query=query)}]})
+                                   "messages": [{"role": "system", "content": (CARD_RULES if card else SEARCH_RULES) + _today()},
+                                                {"role": "user", "content": query}]})  # the search runs on these words
     except Exception:
         return SEARCH_UNAVAILABLE
     if r.status_code != 200 or r.headers.get("x-oculiz-search") != "web":
@@ -338,11 +393,59 @@ async def _oculiz_search(query: str) -> str:
     return _with_sources(msg.get("content") or "", msg.get("annotations"))
 
 
+SEARCH_ORDER = ("perplexity", "openrouter", "openai", "anthropic", "google")  # the user's own keys, cheapest first
+
+
+def search_provider() -> str:
+    """Which search runs: the first of the user's own keys that can search the web, else Oculiz AI (its server
+    route, its daily cap). The user's direction, 18 Dec: with their own key, web search just works."""
+    if os.environ.get("OCULIZ_FAKE_BRAIN") == "1":
+        return "fake"
+    from .. import edition
+
+    if edition.own_keys():
+        for p in SEARCH_ORDER:
+            if config.get_key(p):
+                return p
+    return "oculiz_ai"
+
+
+async def search(query: str, card: bool = False) -> str:
+    """card: for the companion's card (short, plain text). A web search on the best key the user has (search_provider): an answer with its sources, or a line starting
+    "Web search isn't available" / "search failed". A failed own-key search falls back to Oculiz AI once."""
+    if card:
+        out = await _search(query, True)
+        return out if out.startswith(("search failed", "Web search isn't available")) else card_text(out)
+    return await _search(query)
+
+
+async def _search(query: str, card: bool = False) -> str:
+    provider = search_provider()
+    out = await (_oculiz_search(query, True) if card and provider == "oculiz_ai" else _web_search(provider, query))
+    if provider == "fake":
+        return out
+    if provider != "oculiz_ai" and out.startswith(("search failed", "Web search isn't available")):
+        alt = await _oculiz_search(query, card)
+        if not alt.startswith(("search failed", "Web search isn't available")):
+            return alt
+    return out
+
+
 async def _web_search(provider: str, query: str) -> str:
     """An answer with citations: through Oculiz AI in v1 (F57), or
     OpenRouter's web plugin on a cheap model with the user's own key."""
     if provider == "oculiz_ai":
         return await _oculiz_search(query)
+    if provider == "anthropic":
+        from . import claude_search
+
+        return await claude_search.search(config.get_key("anthropic") or "", query)
+    if provider == "openai":
+        return await _openai_search(query)
+    if provider == "google":
+        return await _gemini_search(query)
+    if provider == "perplexity":
+        return await _perplexity_search(query)
     if provider != "openrouter":
         return SEARCH_UNAVAILABLE
     client = _client(provider)
@@ -356,6 +459,69 @@ async def _web_search(provider: str, query: str) -> str:
         return f"search failed: {e}"
     msg = r.choices[0].message
     return _with_sources(msg.content or "", getattr(msg, "annotations", None))
+
+
+async def _openai_search(query: str) -> str:
+    """OpenAI's own web search tool (Responses API) on the user's OpenAI key."""
+    from openai import AsyncOpenAI
+
+    client = AsyncOpenAI(api_key=config.get_key("openai") or "", timeout=60.0, max_retries=1)
+    try:
+        r = await client.responses.create(model=model_config.get("jobs_web_search_openai"),
+                                          tools=[{"type": "web_search"}], input=SEARCH_PROMPT.format(query=query))
+    except Exception as e:  # noqa: BLE001: the SDK's typed errors all end the same way here
+        return f"search failed: {type(e).__name__}"
+    urls = []
+    for item in getattr(r, "output", None) or []:
+        for part in getattr(item, "content", None) or []:
+            for a in getattr(part, "annotations", None) or []:
+                if getattr(a, "url", None):
+                    urls.append(a.url)
+    return _with_urls(getattr(r, "output_text", "") or "", urls)
+
+
+async def _gemini_search(query: str) -> str:
+    """Gemini with Google Search grounding on the user's Google AI key (the key goes in a header, never the URL)."""
+    import httpx
+
+    model = model_config.get("jobs_web_search_gemini")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    body = {"contents": [{"parts": [{"text": SEARCH_PROMPT.format(query=query)}]}], "tools": [{"google_search": {}}]}
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as http:
+            res = await http.post(url, json=body, headers={"x-goog-api-key": config.get_key("google") or ""})
+        if res.status_code != 200:
+            return f"search failed: Google said {res.status_code}"
+        cand = (res.json().get("candidates") or [{}])[0]
+    except Exception as e:  # noqa: BLE001
+        return f"search failed: {type(e).__name__}"
+    text = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts") or [])
+    chunks = (cand.get("groundingMetadata") or {}).get("groundingChunks") or []
+    return _with_urls(text, [(c.get("web") or {}).get("uri", "") for c in chunks])
+
+
+async def _perplexity_search(query: str) -> str:
+    """Perplexity's Sonar (a search model) on the user's Perplexity key, through its OpenAI-compatible API."""
+    from openai import AsyncOpenAI
+
+    client = AsyncOpenAI(api_key=config.get_key("perplexity") or "", base_url="https://api.perplexity.ai",
+                         timeout=60.0, max_retries=1)
+    try:
+        r = await client.chat.completions.create(model=model_config.get("jobs_web_search_perplexity"),
+                                                 messages=[{"role": "user", "content": SEARCH_PROMPT.format(query=query)}])
+    except Exception as e:  # noqa: BLE001
+        return f"search failed: {type(e).__name__}"
+    cites = getattr(r, "citations", None) or (getattr(r, "model_extra", None) or {}).get("citations") or []
+    return _with_urls(r.choices[0].message.content or "", [c for c in cites if isinstance(c, str)])
+
+
+def _with_urls(text: str, urls) -> str:
+    urls = list(dict.fromkeys(u for u in urls if u))
+    if not text.strip():
+        return "search failed: no answer"
+    if urls and not all(u in text for u in urls[:3]):
+        text = text.rstrip() + "\n\nSources:\n" + "\n".join(f"- {u}" for u in urls[:6])
+    return text
 
 
 # ---------------------------------------------------------------------------- running
@@ -451,17 +617,17 @@ async def _run(job_id: str) -> None:
         except Exception as e:
             print(f"[agents] job {job_id} failed: {e!r}", file=sys.stderr)
             job["status"] = "failed"
-            job["error"] = _friendly(str(e))
+            job["error"] = _friendly(str(e), job.get("provider") or "")
             save(job)
             log_event(job, "error", job["error"])
             broadcast({"type": "job_failed", "id": job_id, "title": job["title"], "message": job["error"]})
 
 
-def _friendly(msg: str) -> str:
+def _friendly(msg: str, provider: str = "") -> str:
     low = msg.lower()
     from .. import edition
 
-    if not edition.own_keys():
+    if not edition.own_keys() or provider == "oculiz_ai":
         return _oculiz_only_error(msg)
     if "402" in low or "credit" in low:
         return "Your AI account ran out of credit. Add credit, then ask it to carry on."
@@ -506,6 +672,8 @@ async def _loop(job: dict) -> None:
         job["messages"].append({
             "role": "assistant", "content": msg.content or "",
             **({"tool_calls": [c.model_dump() for c in calls]} if calls else {}),
+            # Claude's own blocks (thinking included), replayed unchanged (claude_chat.py)
+            **({"_claude": msg.raw_blocks} if getattr(msg, "raw_blocks", None) else {}),
         })
         job["steps"] += 1
         if msg.content and msg.content.strip():
@@ -561,6 +729,22 @@ async def _dispatch(job: dict, provider: str, name: str, args: dict, workspace: 
         return await asyncio.to_thread(tools.run_command, workspace, command, args.get("timeout_s") or 120)
     if name == "write_file":
         return await asyncio.to_thread(tools.write_file, workspace, args["path"], args.get("content", ""))
+    if name == "make_file":
+        try:
+            out = await asyncio.to_thread(tools.make_file, workspace, args.get("name") or args.get("path") or "",
+                                          args.get("lines") or args.get("content") or [],
+                                          str(args.get("save_to") or ""), bool(args.get("open")))
+        except ValueError as e:  # deliverables.MakeError too
+            return f"not made: {e}"
+        job.setdefault("made", []).extend(out["made"])
+        save(job)
+        return out["message"]
+    if name == "open_file":
+        p = tools.resolve(workspace, str(args.get("path") or ""))
+        if not p.exists():
+            return f"not found: {p}"
+        await asyncio.to_thread(tools.open_path, p)
+        return f"opened {p}"
     if name == "read_file":
         return await asyncio.to_thread(tools.read_file, workspace, args["path"], args.get("offset") or 0, args.get("limit") or 400)
     if name == "list_dir":
@@ -568,7 +752,7 @@ async def _dispatch(job: dict, provider: str, name: str, args: dict, workspace: 
     if name == "fetch_url":
         return await asyncio.to_thread(tools.fetch_url, args.get("url") or "")
     if name == "web_search":
-        return await _web_search(provider, args.get("query") or "")
+        return await search(args.get("query") or "")
     if name == "ask_user":
         answer = await _ask(job, args.get("question") or "")
         return f"The user replied: {answer}"
@@ -627,6 +811,8 @@ async def _gate(job: dict, name: str, args: dict) -> str | None:
     from ..companion.tasks import Scope
 
     tier = tools.tier_of(name, args, Path(job["folder"]))
+    if name == "open_file":  # what the job made, and its folder, for the gate's check (never from the model)
+        args = {**args, "_made": list(job.get("made") or []), "_folder": job["folder"]}
     d = gate_mod.decide_job(name, args, tier=tier, tools=tools.JOB_TOOLS, scope=Scope.from_dict(job.get("scope")),
                             entries=job.get("entries") or [], task=job.get("task") or "",
                             ai_summary=str(args.get("summary") or "") if name == "app_run_action" else "",

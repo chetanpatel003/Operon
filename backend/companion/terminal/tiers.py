@@ -1276,6 +1276,15 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
         if what == "create" and len(rest) in (2, 3):
             return C("text_create", path=rest[1], text=rest[2].text if len(rest) == 3 else "", overwrite=False)
         raise Unsupported("oculiz text replace FILE OLD NEW | append FILE TEXT | create FILE [TEXT]")
+    if sub in ("make", "create", "write"):
+        # Jarvis: any finished file (Word, PDF, Excel, PowerPoint, CSV, Markdown, text, web page) from content lines
+        if len(rest) < 2:
+            raise Unsupported('oculiz make FILE.docx|pdf|xlsx|pptx|csv|md|txt|html "# Title" "a line" …')
+        from ..deliverables import FORMATS, ext_of
+
+        if ext_of(rest[0].text) not in FORMATS:
+            raise Unsupported("oculiz make: name the file with .docx, .pdf, .xlsx, .pptx, .csv, .md, .txt or .html")
+        return C("make", path=rest[0], texts=[w.text for w in rest[1:]])
     if sub in ("doc", "docx", "word"):
         what = rest[0].text.lower() if rest else ""
         if what in ("create", "new", "append", "add") and len(rest) >= 2:
@@ -1337,7 +1346,9 @@ def _abs(p: str, ctx: Ctx) -> str | None:
     if p.startswith("~"):
         p = ctx.home + p[1:]
     if os.path.isabs(p) or re.match(r"^[A-Za-z]:[\\/]", p) or p.startswith("\\\\"):
-        return p
+        from .. import folders
+
+        return folders.where_kept(p, ctx.home)  # the same place the command itself will go (run.abs_path)
     return None
 
 

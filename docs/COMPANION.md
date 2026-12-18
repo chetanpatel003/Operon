@@ -161,11 +161,9 @@ region so a fast drag isn't lost. `orb_open_on`: `hover` opens the menu
 (Talk / Type / Open Oculiz) when the cursor comes within 30 px and a click
 on the orb talks; `click` toggles the menu. Esc or a click elsewhere closes it.
 
-**Cursor O** (`companion_cursor_style`). The O by the pointer appears only
-while Oculiz is working (listening, thinking, speaking or pointing); the rest
-of the time the pointer is just the user's mouse. `animated` adds a slow
-drift and orbiting motes while it points or talks; `static` keeps the plain O.
-(Older saved values `off`, and the `companion_show_buddy` switch, read as `static`.)
+**Nothing follows the cursor.** (The O beside it was removed on 18 Dec 2026.) While Oculiz listens, a voice pill with the
+live level comes out of the orb, or sits at the bottom of the display when the orb isn't on it. While Oculiz uses the mouse,
+its own green arrow (`driving-bar.js`) shows where. A walkthrough rings the control itself.
 
 **Click-through and hit regions.** An overlay is click-through only while it
 has `WS_EX_LAYERED | WS_EX_TRANSPARENT`; over a hit region both are removed.

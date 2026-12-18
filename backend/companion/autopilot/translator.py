@@ -18,13 +18,18 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 from . import errors
-from .types import DIRECTIONS, KEYS, REQUIRES, Command, CommandKind
+from .keys import canonical
+from .types import DIRECTIONS, MAX_CLICKS, MAX_SCROLL, MODIFIERS, REQUIRES, Command, CommandKind
 
 log = logging.getLogger("oculiz.autopilot.translator")
 
 MAX_REPLY = 4000
 MAX_TEXT = 500  # type / select / wait_for
-MAX_WORDS = 400  # say / ask / done
+MAX_WRITE = 3000  # type: a note, a list, an email written into an app
+MAX_WORDS = 400  # ask (characters)
+# say / done: the answer shown in the card. Live, 18 Dec: a correct summary of an email (430 characters) was refused as
+# "too long" and the task went round until it timed out. An answer card holds a paragraph or two.
+MAX_ANSWER = 1500
 # F250b (UIX-R R4, the driver's D1): an ask with fewer than 2 choices gets these, written by code (the contract's
 # choices stay required). The loop reads them as what they say: carry on, or stop the task.
 CARRY_ON = "Done, carry on"
@@ -42,11 +47,19 @@ _VERBS = {
     "scroll": CommandKind.SCROLL, "wait_for": CommandKind.WAIT_FOR, "back": CommandKind.BACK,
     "say": CommandKind.SAY, "ask": CommandKind.ASK, "done": CommandKind.DONE,
     "open_url": CommandKind.OPEN_URL, "open_app": CommandKind.OPEN_APP,
+    # Freefall parity
+    "drag": CommandKind.DRAG, "hover": CommandKind.HOVER, "point": CommandKind.POINT, "circle": CommandKind.CIRCLE,
+    "arrow": CommandKind.ARROW, "highlight": CommandKind.HIGHLIGHT, "clear": CommandKind.CLEAR,
 }
-_KEYS_BY_LOWER = {k.lower(): k for k in KEYS}
+MAX_COORD = 100000
+_BUTTON_WORDS = {"left": "left", "right": "right", "middle": "middle"}
+_COUNT_WORDS = {"double": 2, "triple": 3, "x2": 2, "x3": 3}
+_MOD_WORDS = {"shift": "shift", "ctrl": "ctrl", "control": "ctrl", "alt": "alt", "option": "alt", "cmd": "cmd",
+              "command": "cmd"}
 
 # Shell or code shapes outside quotes. A reply with one is code, not a step.
 _CODE_OUTSIDE = re.compile(r"[;|&`<>{}$\\]|\$\(|&&|\|\||\bimport\b|\bdef\b|\bexec\b|\beval\b|\bos\.|\bsubprocess\b")
+_TYPES = re.compile(r'type\s+(?:@\d+\s+)?"', re.I)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -110,11 +123,11 @@ def _tokens(s: str) -> list[tuple[str, str]]:
     return out
 
 
-def _text(tok: tuple[str, str], limit: int, what: str) -> str:
+def _text(tok: tuple[str, str], limit: int, what: str, lines: bool = False) -> str:
     if tok[0] != "str":
         raise _Bad(errors.BAD_ARGUMENT, f"{what} must be in quotes")
-    v = tok[1]
-    if len(v) > limit or _CONTROL.search(v) or "\n" in v or "\r" in v:
+    v = tok[1].replace("\\n", "\n") if lines else tok[1]
+    if len(v) > limit or _CONTROL.search(v) or (not lines and "\n" in v) or "\r" in v:
         raise _Bad(errors.BAD_ARGUMENT, f"{what} too long or has control characters")
     return v
 
@@ -124,6 +137,73 @@ def _ref(tok: tuple[str, str]) -> int:
     if not m or int(m.group(1)) > MAX_REF:
         raise _Bad(errors.BAD_ARGUMENT, "ref must look like @12")
     return int(m.group(1))
+
+
+def _numbers(toks: list) -> list[float]:
+    """Bare numbers, with or without commas between them ("920,715 40" or "920 715 40"); anything else is refused."""
+    out: list[float] = []
+    for t in toks:
+        if t[0] == ",":
+            continue
+        if t[0] != "word":
+            raise _Bad(errors.BAD_ARGUMENT, "points must be numbers")
+        for part in t[1].split(","):
+            if not part:
+                continue
+            try:
+                v = float(part)
+            except ValueError:
+                raise _Bad(errors.BAD_ARGUMENT, "points must be numbers") from None
+            if not abs(v) < MAX_COORD or v != v:
+                raise _Bad(errors.BAD_ARGUMENT, "point out of range")
+            out.append(v)
+    return out
+
+
+def _label(tok: tuple[str, str], what: str) -> str:
+    if tok[0] != "str":
+        raise _Bad(errors.MISSING_ARGUMENT, f'{what} needs a "label"')
+    label = " ".join(str(tok[1]).split())
+    if not label or _CONTROL.search(label):
+        raise _Bad(errors.BAD_ARGUMENT, f"{what}'s label is 1-40 characters")
+    if len(label) > 40:
+        # Live, 18 Dec (Gmail): click_at with the email's 50-character subject as its label was refused and the turn
+        # was planned again (~4.5 s). A label only describes the point: it is cut to 40 characters, never refused.
+        label = label[:39].rstrip() + "…"
+    return label
+
+
+def _points_label(rest: list, what: str) -> tuple[list[float], str, list]:
+    """Numbers, then one "label", then option words: (numbers, label, the words after the label)."""
+    at = next((i for i, t in enumerate(rest) if t[0] == "str"), None)
+    if at is None:
+        raise _Bad(errors.MISSING_ARGUMENT, f'{what} needs x,y "label"')
+    return _numbers(rest[:at]), _label(rest[at], what), rest[at + 1:]
+
+
+def _click_options(words: list, allow_button: bool) -> dict:
+    """Option words after a click or drag: a button (right, middle), presses (double, triple) and held keys (shift,
+    ctrl, alt, cmd). Each at most once; anything else is refused."""
+    button, count, mods = "left", 1, []
+    seen: set = set()
+    for t in words:
+        if t[0] != "word":
+            raise _Bad(errors.BAD_ARGUMENT, "extra words after the command")
+        w = t[1].lower()
+        if w in seen:
+            raise _Bad(errors.BAD_ARGUMENT, "repeated option")
+        seen.add(w)
+        if allow_button and w in _BUTTON_WORDS:
+            button = _BUTTON_WORDS[w]
+        elif allow_button and w in _COUNT_WORDS:
+            count = _COUNT_WORDS[w]
+        elif w in _MOD_WORDS and _MOD_WORDS[w] not in mods:
+            mods.append(_MOD_WORDS[w])
+        else:
+            raise _Bad(errors.BAD_ARGUMENT, "extra words after the command")
+    if count > MAX_CLICKS:
+        raise _Bad(errors.BAD_ARGUMENT, "too many presses")
+    return {"button": button, "count": count, "mods": tuple(m for m in MODIFIERS if m in mods)}
 
 
 def safe_url(url: str) -> bool:
@@ -146,7 +226,7 @@ def _parse(reply: str) -> Command:
     s = reply.strip()
     if "```" in s:
         raise _Bad(errors.CODE_REFUSED, "code fence")
-    if "\n" in s or "\r" in s:
+    if ("\n" in s or "\r" in s) and not _TYPES.match(s):
         raise _Bad(errors.BAD_ARGUMENT, "more than one line")
     toks = _tokens(s)
     if not toks:
@@ -175,44 +255,102 @@ def _parse(reply: str) -> Command:
             raise _Bad(errors.BAD_ARGUMENT, "extra words after the command")
 
     if kind is CommandKind.CLICK:
-        exactly(1)
-        cmd = Command(kind, ref=_ref(rest[0]))
+        need(1)
+        opts = _click_options(rest[1:], allow_button=True)
+        cmd = Command(kind, ref=_ref(rest[0]), **opts)
     elif kind is CommandKind.CLICK_AT:
         # H0: "click_at 920,715" or "click_at 920 715": logical points of this turn's screenshot (the Driver checks
-        # they're inside the app in front, not on a secure field or a sensitive region)
-        label_tok = rest[-1] if rest and rest[-1][0] == "str" else None
-        if label_tok is None:
-            raise _Bad(errors.MISSING_ARGUMENT, 'click_at needs x,y "label"')
-        label = " ".join(str(label_tok[1]).split())
-        if not label or len(label) > 40:
-            raise _Bad(errors.BAD_ARGUMENT, "click_at's label is 1-40 characters")
-        rest = rest[:-1]
-        words = "".join(str(t[1]) for t in rest).replace(" ", "")
-        parts = words.split(",") if "," in words else [str(t[1]) for t in rest]
-        if len(parts) != 2:
+        # they're inside the app in front, not on a secure field or a sensitive region). Freefall parity: words after
+        # the label choose the button, the presses and held keys: click_at 920,715 "Report.docx" double
+        pts, label, after = _points_label(rest, kind.value)
+        if len(pts) != 2:
             raise _Bad(errors.MISSING_ARGUMENT, "click_at needs x,y")
-        try:
-            x, y = float(parts[0]), float(parts[1])
-        except ValueError:
-            raise _Bad(errors.BAD_ARGUMENT, "click_at x,y must be numbers") from None
-        if not (abs(x) < 100000 and abs(y) < 100000):
-            raise _Bad(errors.BAD_ARGUMENT, "click_at point out of range")
-        cmd = Command(kind, x=x, y=y, text=label)
+        cmd = Command(kind, x=pts[0], y=pts[1], text=label, **_click_options(after, allow_button=True))
+    elif kind is CommandKind.DRAG:
+        pts, label, after = _points_label(rest, kind.value)
+        if len(pts) != 4:
+            raise _Bad(errors.MISSING_ARGUMENT, "drag needs x1,y1 x2,y2")
+        opts = _click_options(after, allow_button=False)
+        cmd = Command(kind, x=pts[0], y=pts[1], x2=pts[2], y2=pts[3], text=label, mods=opts["mods"])
+    elif kind is CommandKind.HOVER:
+        pts, label, after = _points_label(rest, kind.value)
+        if len(pts) != 2 or after:
+            raise _Bad(errors.MISSING_ARGUMENT if len(pts) != 2 else errors.BAD_ARGUMENT, "hover x,y \"label\"")
+        cmd = Command(kind, x=pts[0], y=pts[1], text=label)
+    elif kind is CommandKind.POINT:
+        if rest and rest[0][0] == "word" and rest[0][1].startswith("@"):
+            exactly(2)
+            cmd = Command(kind, ref=_ref(rest[0]), text=_label(rest[1], kind.value))
+        else:
+            pts, label, after = _points_label(rest, kind.value)
+            if len(pts) != 2 or after:
+                raise _Bad(errors.MISSING_ARGUMENT if len(pts) != 2 else errors.BAD_ARGUMENT, "point x,y \"label\"")
+            cmd = Command(kind, x=pts[0], y=pts[1], text=label)
+    elif kind is CommandKind.CIRCLE:
+        pts = _numbers(rest)
+        if len(pts) != 3:
+            raise _Bad(errors.MISSING_ARGUMENT, "circle x,y r")
+        if not 2 <= pts[2] <= 2000:
+            raise _Bad(errors.BAD_ARGUMENT, "circle radius")
+        cmd = Command(kind, x=pts[0], y=pts[1], r=pts[2])
+    elif kind is CommandKind.ARROW:
+        pts = _numbers(rest)
+        if len(pts) != 4:
+            raise _Bad(errors.MISSING_ARGUMENT, "arrow x1,y1 x2,y2")
+        if pts[0] == pts[2] and pts[1] == pts[3]:
+            raise _Bad(errors.BAD_ARGUMENT, "arrow with both ends on one point")
+        cmd = Command(kind, x=pts[0], y=pts[1], x2=pts[2], y2=pts[3])
+    elif kind is CommandKind.HIGHLIGHT:
+        if rest and rest[0][0] == "word" and rest[0][1].startswith("@"):
+            exactly(1)
+            cmd = Command(kind, ref=_ref(rest[0]))
+        else:
+            pts = _numbers(rest)
+            if len(pts) != 4:
+                raise _Bad(errors.MISSING_ARGUMENT, "highlight x,y w,h or @N")
+            if not (pts[2] > 0 and pts[3] > 0):
+                raise _Bad(errors.BAD_ARGUMENT, "highlight size")
+            cmd = Command(kind, x=pts[0], y=pts[1], w=pts[2], h=pts[3])
+    elif kind is CommandKind.CLEAR:
+        exactly(0)
+        cmd = Command(kind)
+    elif kind is CommandKind.TYPE and rest and rest[0][0] == "str":
+        exactly(1)  # type "text": where the cursor is
+        cmd = Command(kind, text=_text(rest[0], MAX_WRITE, "text", True))
     elif kind in (CommandKind.TYPE, CommandKind.SELECT):
         exactly(2)
-        cmd = Command(kind, ref=_ref(rest[0]), text=_text(rest[1], MAX_TEXT, "text"))
+        # text to write may be a list, a letter: it goes in as one paste, so a line break never presses Enter
+        writes = kind is CommandKind.TYPE
+        cmd = Command(kind, ref=_ref(rest[0]), text=_text(rest[1], MAX_WRITE if writes else MAX_TEXT, "text", writes))
     elif kind is CommandKind.KEY:
         exactly(1)
         k = _text(rest[0], 20, "key") if rest[0][0] == "str" else rest[0][1]
-        if k.lower() not in _KEYS_BY_LOWER:
+        name = canonical(k)
+        if not name:
             raise _Bad(errors.BAD_ARGUMENT, "key not allowed")
-        cmd = Command(kind, key=_KEYS_BY_LOWER[k.lower()])
+        cmd = Command(kind, key=name)
     elif kind is CommandKind.SCROLL:
-        exactly(1)
+        # scroll up|down|left|right [N] [at X,Y]: N notches (1-20); "at" a point of this screenshot moves the pointer
+        need(1)
         d = rest[0][1].lower()
         if rest[0][0] == "str" or d not in DIRECTIONS:
             raise _Bad(errors.BAD_ARGUMENT, "direction")
-        cmd = Command(kind, direction=d)
+        more = rest[1:]
+        amount = 0
+        if more and more[0][0] == "word" and more[0][1].isdigit():
+            amount = int(more[0][1])
+            if not 1 <= amount <= MAX_SCROLL:
+                raise _Bad(errors.BAD_ARGUMENT, "scroll amount")
+            more = more[1:]
+        x = y = None
+        if more:
+            if more[0] != ("word", "at") and more[0][1].lower() != "at":
+                raise _Bad(errors.BAD_ARGUMENT, "extra words after the command")
+            pts = _numbers(more[1:])
+            if len(pts) != 2:
+                raise _Bad(errors.MISSING_ARGUMENT, "scroll at x,y")
+            x, y = pts
+        cmd = Command(kind, direction=d, amount=amount, x=x, y=y)
     elif kind is CommandKind.OPEN_URL:
         exactly(1)
         u = _text(rest[0], MAX_URL, "url")
@@ -230,7 +368,7 @@ def _parse(reply: str) -> Command:
         cmd = Command(kind)
     elif kind in (CommandKind.SAY, CommandKind.DONE):
         exactly(1)
-        cmd = Command(kind, text=_text(rest[0], MAX_WORDS, "text"))
+        cmd = Command(kind, text=_text(rest[0], MAX_ANSWER, "text"))
     elif not rest or (rest[0][0] == "str" and not rest[0][1].strip() and len(rest) == 1):
         cmd = Command(kind, text=BARE_ASK, choices=(CARRY_ON, STOP_CHOICE))  # R5.1: a bare ask hands the step over
     else:  # ASK "question" ["a", "b"]; the list may be left out or short (F250b)

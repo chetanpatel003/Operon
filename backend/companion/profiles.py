@@ -156,7 +156,7 @@ FILES = Profile(
 # set_value: escalate.run_step (the desktop driver's way to click, type, select and press a key) calls act() with only
 # two kinds, click and set_value; typing, selecting and the key ways (focus, Space/Return) all go through those two.
 AUTOPILOT_ACTIONS = frozenset({"click", "click_at", "type", "select", "key", "scroll", "open_url", "open_app",
-                               "wait_for", "back", "set_value"})  # click_at: H0 (a point of this turn's screenshot)
+                               "wait_for", "back", "set_value", "drag", "hover"})  # click_at: H0 (a point of this turn's screenshot)
 AUTOPILOT_OUTPUT = frozenset({"say", "ask", "done"})
 AUTOPILOT = Profile(
     name="autopilot",
@@ -193,7 +193,7 @@ SHORTCUT_TOOLS: dict[str, frozenset[str]] = {
     "shortcut:open_site": frozenset({"open_url"}),
     "play": frozenset({"open_url", "media_play", "app_read", "app_play"}),  # PR D1/D2: play.py, connected.py
     "connected": frozenset({"app_read", "open_url"}),  # PR D2: "open the email from Sam": search, then open one
-    "shortcut:undo": frozenset({"set_value", "copy", "files_undo", "setting", "media_play", "app_play", "key"}),  # files_undo: 7 (e); setting: 7.2 (f)
+    "shortcut:undo": frozenset({"set_value", "copy", "files_undo", "office_undo", "setting", "media_play", "app_play", "key"}),  # files_undo: 7 (e); setting: 7.2 (f)
 }
 
 

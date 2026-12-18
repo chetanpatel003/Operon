@@ -141,6 +141,17 @@ def objects(text: str) -> set[str]:
     return words(_DESTINATION.sub(" ", text) if _PUTS.search(text) else text)
 
 
+def _antecedent_before(head: str, mine: set[str]) -> bool:
+    """Live, 18 Dec: "make an Excel sheet of sales ... save it in Documents and open it" joined the weather task
+    before it, because of "it". A pronoun points back to the task only when nothing before it in the same words can
+    be what it means: a request that first names a new thing with a verb ("make an Excel sheet") and then says "it"
+    means that thing. ("open it", "and send that too", "also the last one" still go on.)"""
+    if not has_verb(head):
+        return False
+    strong = objects(head) - WEAK
+    return bool(strong - mine)
+
+
 def has_verb(text: str) -> bool:
     return any(w in VERBS for w in re.findall(r"[a-z']+", (text or "").lower().replace("'", "")))
 
@@ -214,7 +225,8 @@ def decide(text: str, store, *, click: bool = False, present: bool = False, guid
             return out("back", "words:back_to", pick)
     if active is None:
         return out("new", "no_active")
-    if REFERENCE.search(said):
+    ref = REFERENCE.search(said)
+    if ref and not _antecedent_before(said[:ref.start()], mine):
         return out("continue", "words:reference", active)
     if len(said.split()) <= CLARIFY_WORDS and CLARIFY.match(said) and getattr(active, "turns", None):
         return out("continue", "words:clarify", active)

@@ -4,8 +4,8 @@
 .ob-bg { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .ob-bg i { position: absolute; border-radius: 50%; filter: blur(80px); opacity: 0.35; animation: obDrift 16s ease-in-out infinite alternate; }
 .ob-bg i:nth-child(1) { width: 520px; height: 420px; left: -120px; top: -80px; background: #1fe3a1; }
-.ob-bg i:nth-child(2) { width: 460px; height: 360px; right: -140px; bottom: -120px; background: #1c6dff; animation-duration: 20s; opacity: 0.22; }
-.ob-bg i:nth-child(3) { width: 300px; height: 260px; left: 55%; top: 35%; background: #7b4dff; animation-duration: 24s; opacity: 0.16; }
+.ob-bg i:nth-child(2) { width: 460px; height: 360px; right: -140px; bottom: -120px; background: #0e9e6f; animation-duration: 20s; opacity: 0.26; }
+.ob-bg i:nth-child(3) { width: 300px; height: 260px; left: 55%; top: 35%; background: #7cffce; animation-duration: 24s; opacity: 0.09; }
 @keyframes obDrift { to { transform: translate(60px, 40px) scale(1.15); } }
 .ob-card {
   position: relative; width: min(440px, 100%); display: grid; gap: 12px; padding: 30px 30px 24px; border-radius: 26px;

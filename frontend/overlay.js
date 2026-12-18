@@ -33,8 +33,19 @@ async function poll() {
   }
 }
 
-poll();
-setInterval(poll, 300);
+// Smooth (the user, 18 Dec: "neither the app jitters, nor my PC"): this window is hidden nearly all the time, and it
+// polled the backend 3 times a second anyway. It polls only while it is on screen; the shell says when
+// (window.__ocShown, from set_overlay_visible on Windows and macOS).
+let pollTimer = null;
+window.__ocShown = (on) => {
+  if (on && !pollTimer) {
+    poll();
+    pollTimer = setInterval(poll, 300);
+  } else if (!on && pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+};
 
 // "Stop sharing" ends the live session. This bar and the main window are
 // separate webviews with no shared JS state, so it (a) hides itself right

@@ -63,6 +63,11 @@ def _hit(fp: dict | None, controls: list[dict]) -> dict | None:
     return got[0] if got else None
 
 
+def _words(text: str) -> str:
+    """Text as one line: an editor keeps its own line ends, and its own idea of spaces at them."""
+    return " ".join(text.split())
+
+
 def _same(a: dict | None, b: dict | None) -> bool:
     if not a or not b:
         return False
@@ -87,14 +92,17 @@ def judge(before: Look, after: Look, fp: dict | None, kind: str, value: str | No
     if hb is not None and hb.get("dialog") in ("sheet", "dialog", "popover") and ha is None \
             and not any(c.get("dialog") == hb.get("dialog") for c in after.controls):
         return Check(DONE, "dialog_closed")  # a button in a sheet closed it: our action's result
+    if kind in ("set_value", "type") and value and value_now and hb is not None and hb.get("page") \
+            and _words(value) in _words(value_now):
+        return Check(DONE, "value")  # a writing page: the text is in it, with whatever was there before
     if kind in ("set_value", "type") and value is not None and value_now is not None and value_now == value:
         return Check(DONE, "value")
     if ha is not None and hb is not None and (
             tuple(sorted(ha.get("state") or ())) != tuple(sorted(hb.get("state") or ()))
             or ha.get("value") != hb.get("value")):
         return Check(DONE, "state")
-    if after.focused and not _same(after.focused, before.focused) and ha is not None and _same(after.focused, ha) \
-            and ha.get("kind") in FOCUS_KINDS:
+    if after.focused and ha is not None and _same(after.focused, ha) and ha.get("kind") in FOCUS_KINDS \
+            and (not _same(after.focused, before.focused) or (kind == "click" and ha.get("kind") == "edit")):
         return Check(DONE, "focus")
     if ha is None:
         return Check(UNSURE, "target_gone")
@@ -105,11 +113,20 @@ def judge(before: Look, after: Look, fp: dict | None, kind: str, value: str | No
     return Check(UNSURE, "other_change")
 
 
+def _still(prev: Check, last: Check) -> bool:
+    """Something else on the screen changed and it has stopped changing: what the action did is there to see. Live, 18
+    Dec: each digit pressed in Calculator waited the full 1.5 s, the display having changed at once."""
+    return last.reason == "other_change" and prev.after is not None and last.after is not None \
+        and {_sig(c) for c in prev.after.controls} == {_sig(c) for c in last.after.controls}
+
+
 async def check(look, before: Look, fp: dict | None, kind: str, value: str | None = None, read_value=None,
-                within: float = CHECK_WITHIN_S, sleep=asyncio.sleep, clock=time.monotonic) -> Check:
+                within: float = CHECK_WITHIN_S, sleep=asyncio.sleep, clock=time.monotonic, settle: bool = False) -> Check:
     """Look again at POLL_AT until `within` seconds: done as soon as it shows,
     else the last verdict. `look()` returns a fresh Look (blocking: run in a
-    thread); `read_value()` the field's value now, for a typed step."""
+    thread); `read_value()` the field's value now, for a typed step. `settle`: the caller checks the screen itself
+    after this (the engine), so two looks in a row with the same answer that waiting can't change are enough: the
+    target is gone, or a readable field didn't take the text. (Live, 18 Dec: each cost 1.8 s in WhatsApp.)"""
     t0 = clock()
     last = Check(UNSURE, "unreadable")
     for at in POLL_AT:
@@ -128,12 +145,44 @@ async def check(look, before: Look, fp: dict | None, kind: str, value: str | Non
                 now = await asyncio.to_thread(read_value)
             except Exception:
                 now = None
-        last = judge(before, after, fp, kind, value, now)
+        prev, last = last, judge(before, after, fp, kind, value, now)
         last.after = after
         if last.result == DONE:
             break
+        if settle and last.reason == prev.reason and (
+                last.reason == "target_gone" or _still(prev, last) or (last.reason == "no_change" and kind == "set_value" and now is not None)):
+            break
     last.ms = round((clock() - t0) * 1000)
     return last
+
+
+# Where in a control the ways act. Live, 18 Dec (Calculator): the window ran under the taskbar and Equals' centre was
+# the taskbar's; the press found no button there ("unsupported") and the click hit the taskbar, so 845 x 37 was never
+# worked out. The centre when the driven app's own window is there, else the first point inside the control that is.
+PRESS_FRACTIONS = ((0.5, 0.5), (0.5, 0.3), (0.5, 0.7), (0.5, 0.15), (0.5, 0.85), (0.25, 0.5), (0.75, 0.5),
+                   (0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75))
+
+
+def press_point(host, rect) -> tuple[float, float]:
+    """A point inside `rect` where the driven window (host.scope.window's process) is the window on top. The centre
+    when it can't be told (no driven window, the platform can't say)."""
+    x, y, w, h = rect
+    centre = (x + w / 2, y + h / 2)
+    win = getattr(getattr(host, "scope", None), "window", None) or {}
+    pid = int(win.get("pid") or 0) if isinstance(win, dict) else 0
+    if not pid or w <= 0 or h <= 0:
+        return centre
+    from . import platform
+
+    try:
+        P = platform.get()
+        for fx, fy in PRESS_FRACTIONS:
+            pt = (x + w * fx, y + h * fy)
+            if int((P.windows(point=pt).under or {}).get("pid") or 0) == pid:
+                return pt
+    except Exception:
+        pass
+    return centre
 
 
 # -- step (b): the ways ---------------------------------------------------------------
@@ -144,6 +193,15 @@ WAYS = ("press", "click", "keyboard")
 MAX_RETRIES = 2
 STEP_BUDGET_S = 20.0
 TRYING = "Trying another way…"
+# Apps whose fields say yes to the accessibility set_value and ignore it (WhatsApp and other web-made apps): once the
+# keyboard worked where it didn't, the keyboard goes first in that app. Memory only: (pid, process).
+_KEYS_FIRST: set[tuple] = set()
+
+
+def _app_key(host) -> tuple | None:
+    win = getattr(getattr(host, "scope", None), "window", None)
+    pid = int(win.get("pid") or 0) if isinstance(win, dict) else 0
+    return (pid, str(win.get("process") or "")) if pid else None
 
 
 @dataclass
@@ -203,7 +261,11 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
         if a.reason:
             s["reason"] = a.reason
 
-    for way in WAYS:
+    app = _app_key(host) if kind == "set_value" else None
+    # A click into a text box puts the cursor there: it is given the focus, else clicked. A keyboard press (Return) would
+    # write a line in it, or send the message in it. Live, 19 Dec: clicking Notepad's page added an empty line.
+    places = kind == "click" and str((fp or {}).get("role") or "") == "edit"
+    for way in (("keyboard", "click") if places else ("keyboard", "press", "click") if app in _KEYS_FIRST else WAYS):
         if kind == "set_value" and way == "click" and value is None:
             continue
         if clock() - t0 > STEP_BUDGET_S:
@@ -228,14 +290,21 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
             out.result, out.reason, out.status = UNSURE, "target_gone", "unsure"
             break
         out.hit = hit
+        if kind == "set_value" and hit.get("page"):
+            # A writing page: the text goes in at the cursor, as a person types it. Setting the page's value would
+            # replace everything the user has there, and a second try would write it twice.
+            if way == "press":
+                continue
+            if ran:
+                break
         if ran:
             if out.tier == act_mod.IRREVERSIBLE:
                 out.reason = "irreversible"  # checked once, then handed over: never tried again
                 break
             turn.emit({"type": "status", "state": "retrying", "text": TRYING})
             record(turn, host, "retry", out.reason, "screen", way=way)
-        x, y, w, h = hit["rect"]
-        args = {"x": round(x + w / 2), "y": round(y + h / 2)}
+        px, py = await asyncio.to_thread(press_point, host, hit["rect"])
+        args = {"x": round(px), "y": round(py)}
         if kind == "set_value":
             args["value"] = value or ""
         t1 = clock()
@@ -261,9 +330,12 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
         read = None
         if kind == "set_value" and hasattr(host, "value_at"):
             read = (lambda: host.value_at(args["x"], args["y"]))
-        c = await check(lambda: host.look(turn.prep), before, fp, kind, value, read)
+        c = await check(lambda: host.look(turn.prep), before, fp, kind, value, read,
+                        settle=getattr(host, "settles", False) is True)
         _attempt(Attempt(way, c.result, c.reason, round((clock() - t1) * 1000)))
         if c.result == DONE:
+            if app and way == "keyboard" and any(a.way == "press" and a.reason == "no_change" for a in out.attempts):
+                _KEYS_FIRST.add(app)
             out.result, out.reason, out.status = DONE, c.reason, "ok"
             out.ours = sensitive.dialogs_of(c.after.controls) if c.after is not None else frozenset()
             return out

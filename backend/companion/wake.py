@@ -37,6 +37,13 @@ MAX_BURST_S = 9.0
 MIN_BURST_S = 0.35
 HEAD_S = 2.6  # how much of a burst is checked for the wake phrase
 COOLDOWN_S = 2.5
+# Smooth (the user, 18 Dec: "neither the app jitters, nor my PC"): with speech or music nearby (a meeting, a video),
+# every pause ran speech recognition on several cores. After BUSY_MISSES checks in a row that weren't "Hey Oculiz"
+# within BUSY_WINDOW_S, checks are spaced BUSY_GAP_S apart until one matches or it goes quiet. The hotkey always works.
+QUIET_GAP_S = 0.8
+BUSY_MISSES = 3
+BUSY_WINDOW_S = 30.0
+BUSY_GAP_S = 3.0
 
 GREETINGS = {"hey", "hi", "hay", "heh", "he", "ok", "okay", "a", "yo", "hello", "hej", "ay", "eh", "oi"}
 NAMES = ("oculiz", "oculus", "oculis", "okulis", "oculise", "occulus", "ocular", "ocoolis", "okcoolis", "oculles", "ocullis", "okulles", "ocules")
@@ -93,6 +100,8 @@ class WakeListener:
         self.note = ""          # why it isn't listening right now (shown in Settings)
         self.device = ""        # the microphone it listens with
         self._opened_default = ""
+        self.checks = 0         # sounds that went through speech recognition
+        self.not_speech = 0     # sounds that had no voice in them, so they didn't
 
     # -- control ----------------------------------------------------------------
     def wanted(self) -> bool:
@@ -128,7 +137,7 @@ class WakeListener:
 
     def status(self) -> dict:
         return {"enabled": self.wanted(), "running": self.running, "error": self.error, "note": self.note,
-                "device": self.device}
+                "device": self.device, "checks": self.checks, "not_speech": self.not_speech}
 
     def _paused(self) -> bool:
         if time.monotonic() < self._pause_until:
@@ -309,6 +318,7 @@ class WakeListener:
     # -- recognise: is it "Hey Oculiz"? --------------------------------------------
     def _process(self) -> None:
         last_done = 0.0
+        misses: collections.deque = collections.deque(maxlen=BUSY_MISSES)
         while not self._stop.is_set():
             audio = self._bursts.get()
             if audio is None:
@@ -317,29 +327,38 @@ class WakeListener:
                 continue
             # Endless speech nearby (a video on speakers): don't run speech
             # recognition back to back; a real "Hey Oculiz" follows a pause.
-            if time.monotonic() - last_done < 0.8:
+            if time.monotonic() - last_done < check_gap(misses, time.monotonic()):
+                continue
+            if not has_speech(audio[: int(HEAD_S * SAMPLE_RATE)]):
+                self.not_speech += 1
                 continue
             try:
-                self._check(audio)
+                self.checks += 1
+                heard = self._check(audio)
                 last_done = time.monotonic()
+                if heard:
+                    misses.clear()
+                else:
+                    misses.append(last_done)
             except Exception as e:  # never let a bad burst kill the listener
                 from .session import log
 
                 log(f"wake: error {e!r}")
 
-    def _check(self, audio: np.ndarray) -> None:
+    def _check(self, audio: np.ndarray) -> bool:
+        """True when the burst was "Hey Oculiz"."""
         from ..voice import stt
 
         model = stt._get_model()
         head = audio[: int(HEAD_S * SAMPLE_RATE)]
         text = _transcribe(model, head)
         if not text:
-            return
+            return False
         matched, rest = match_wake(text)
         if not matched:
-            return
+            return False
         if time.monotonic() - self.last_wake_at < COOLDOWN_S:
-            return
+            return True
         if audio.size > head.size + SAMPLE_RATE * 0.4:
             # They kept talking: the question is in the same breath.
             full = _transcribe(model, audio) or text
@@ -350,6 +369,9 @@ class WakeListener:
             rest = ""
         self.last_wake_at = time.monotonic()
         self.last_heard = text
+        from .session import _warm_voice
+
+        _warm_voice()
         from . import platform
         from .session import log
 
@@ -357,6 +379,28 @@ class WakeListener:
         x, y = platform.get().cursor()
         self.pause(COOLDOWN_S)
         self.publish({"type": "wake", "command": rest, "x": x, "y": y})
+        return True
+
+
+def has_speech(audio: np.ndarray) -> bool:
+    """Is there a voice in this sound at all? A fan, typing, a door or music without singing is loud enough to be picked
+    up, and each one cost about 3 s of processor time in speech recognition (18 Dec: measured on an idle PC). The voice
+    detector that comes with it answers in 0.02 s, and let through every "Hey Oculiz" that recognition understands
+    (85 of 85, tests/wake_clips at three noise levels). Any doubt or error counts as speech."""
+    try:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+        return bool(get_speech_timestamps(loudness_fix(audio), VadOptions(threshold=0.4, min_speech_duration_ms=150)))
+    except Exception:
+        return True
+
+
+def check_gap(misses, now: float) -> float:
+    """Seconds that must pass after a check before the next one: longer while the sound nearby keeps not being
+    "Hey Oculiz" (misses: the times of the last checks that weren't, newest last)."""
+    if len(misses) >= BUSY_MISSES and now - misses[0] < BUSY_WINDOW_S:
+        return BUSY_GAP_S
+    return QUIET_GAP_S
 
 
 def _refresh_devices() -> None:

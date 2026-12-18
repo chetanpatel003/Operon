@@ -249,9 +249,25 @@ async def open_found(turn, host, site: str, url: str) -> dict:
 
 async def open_results(turn, host, site: str, q: str) -> str:
     """The site's results page, through act(): it becomes the task's page (Autopilot or the engine carries on there).
-    act()'s status: "ok", or refused / cancelled."""
-    res = await act_mod.act(turn, host, act_mod.Action("open_url", {"url": results_url(site, q)}), profile="play")
+    act()'s status: "ok", or refused / cancelled.
+
+    Jarvis (17 Dec 2026): with the Spotify app installed (the Store app too), the search opens IN THE APP
+    (spotify:search:<words>, judged by the gate as its open.spotify.com page), never the website; the engine then
+    starts the top match there. The website is for a computer without the app."""
+    url = results_url(site, q)
+    if site == "spotify" and await spotify_app_installed():
+        url = "spotify:search:" + quote(q)
+    res = await act_mod.act(turn, host, act_mod.Action("open_url", {"url": url}), profile="play")
     return "ok" if res.ok else str(res.status)
+
+
+async def spotify_app_installed() -> bool:
+    from .platform import apps
+
+    try:
+        return bool(await asyncio.to_thread(apps.find_app, "Spotify"))
+    except Exception:
+        return False
 
 
 async def run(turn, host) -> None:

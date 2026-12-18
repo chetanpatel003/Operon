@@ -167,6 +167,7 @@ ALLOWED_USER_ASKED = {
     ("backend/companion/files_loop.py", "off_ok"),       # (a) Confirm on the F68 kind card that listed them
     ("backend/companion/files_loop.py", "keys"),         # (a) Confirm on the F85 traced card that listed them
     ("backend/companion/files_loop.py", "plan.covers"),  # (a) Confirm on the plan card that listed them
+    ("backend/companion/engine/direct.py", "launch_app"),  # (c) "put Excel on the left": the app the user named, opened
 }
 
 

@@ -268,12 +268,7 @@ class WinPlatform:
         if hwnd <= 0:
             return False
         try:
-            import ctypes
-
-            user32 = ctypes.windll.user32
-            if user32.IsIconic(hwnd):
-                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-            return bool(user32.SetForegroundWindow(hwnd))
+            return _to_front(hwnd)
         except Exception:
             return False
 
@@ -344,6 +339,12 @@ class WinPlatform:
         if kind == "click":
             px, py = self._map().to_phys(float(args["x"]), float(args["y"]))  # SendInput takes physical pixels
             args = {**args, "x": round(px), "y": round(py)}
+        if kind == "pointer":  # Freefall parity: every point of a pointer command, to physical pixels
+            m = self._map()
+            for a, b in (("x", "y"), ("x2", "y2")):
+                if args.get(a) is not None and args.get(b) is not None:
+                    px, py = m.to_phys(float(args[a]), float(args[b]))
+                    args = {**args, a: round(px), b: round(py)}
         return self.shell.input(kind, **args)  # NoShell if the socket isn't there
 
     # -- the overlay's edge: it speaks physical pixels ----------------------------
@@ -433,3 +434,57 @@ class WinPlatform:
 
     def warm_up(self) -> None:
         self.src.warm_up()
+
+
+_VK_F24 = 0x87
+
+
+def _to_front(hwnd: int) -> bool:
+    """Bring a window to the front and say whether it really is. Live, 17 Dec: the backend runs behind Oculiz's own
+    window, and Windows ignores SetForegroundWindow from a process that isn't in front: YouTube's results opened in Edge
+    behind the Claude app, and the task read the Claude app instead. The standard ways round it, in order: plain;
+    joined to the front window's input (AttachThreadInput), which Windows lets bring a window forward; then
+    SwitchToThisWindow, what Alt+Tab uses. Each is checked by asking Windows what is in front."""
+    import ctypes
+    import time as _t
+
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    if user32.GetForegroundWindow() == hwnd:
+        return True
+
+    def front(wait: float = 0.15) -> bool:
+        t_end = _t.monotonic() + wait
+        while True:
+            if user32.GetForegroundWindow() == hwnd:
+                return True
+            if _t.monotonic() >= t_end:
+                return False
+            _t.sleep(0.03)
+
+    user32.SetForegroundWindow(hwnd)
+    if front():
+        return True
+    me = kernel32.GetCurrentThreadId()
+    fg_thread = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+    to_thread = user32.GetWindowThreadProcessId(hwnd, None)
+    joined = [t for t in {fg_thread, to_thread} if t and t != me and user32.AttachThreadInput(me, t, True)]
+    try:
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    finally:
+        for t in joined:
+            user32.AttachThreadInput(me, t, False)
+    if front():
+        return True
+    # Live, 19 Dec: all three were refused (Downloads opened behind Calculator, the AI then clicked the taskbar six
+    # times). Windows lets the process that made the latest input set the front window, so Oculiz makes one: F24, a
+    # key nothing uses (no menu opens, nothing is typed).
+    user32.keybd_event(_VK_F24, 0, 0, 0)
+    user32.keybd_event(_VK_F24, 0, 2, 0)  # KEYEVENTF_KEYUP
+    user32.SetForegroundWindow(hwnd)
+    if front(0.3):
+        return True
+    user32.SwitchToThisWindow(hwnd, True)
+    return front(0.4)

@@ -135,6 +135,19 @@ class FakeDriver:
         k = command.kind
         if k == CommandKind.CLICK_AT:
             return self._click_at(command, done)
+        if k in (CommandKind.DRAG, CommandKind.HOVER):
+            # Freefall parity: both points held to the screenshot, like click_at; a drag's pick-up named like it
+            s = self.screens[self.current]
+            pts = [(command.x, command.y)] + ([(command.x2, command.y2)] if k == CommandKind.DRAG else [])
+            if s.image is None or any(px is None or py is None or not s.image.contains(px, py) for px, py in pts):
+                return done(False, reason=errors.OFF_WINDOW)
+            for px, py in pts:
+                if any(rx <= px < rx + rw and ry <= py < ry + rh for rx, ry, rw, rh in s.sensitive):
+                    return done(False, reason=errors.SENSITIVE_REGION)
+                hit = self._hit(px, py)
+                if hit is not None and hit.secure:
+                    return done(False, reason=errors.SECURE_FIELD)
+            return done(True, changed=None)
         if k == CommandKind.CLICK:
             nxt = self.screens[self.current].on.get(target.name)
             if nxt:
@@ -195,6 +208,10 @@ class FakeDriver:
             self._go(nxt)
             return done(True, changed=True)
         return done(True, changed=False)
+
+    def _hit(self, x: float, y: float) -> Optional[FakeControl]:
+        return next((fc for c, fc in self._visible() if fc.box and fc.box[0] <= x < fc.box[0] + fc.box[2]
+                     and fc.box[1] <= y < fc.box[1] + fc.box[3]), None)
 
     def _visible(self) -> list[tuple[Control, FakeControl]]:
         s = self.screens[self.current]

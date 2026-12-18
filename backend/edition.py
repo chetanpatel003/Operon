@@ -9,11 +9,18 @@ v1 runs on Oculiz AI only. With OWN_AI_KEYS off (every v1 build):
   (or the server's daily-limit message);
 - keys a user saved before stay where they are, untouched and unused.
 The code for other providers stays; turning this on brings it back.
+
+Jarvis build (engine/freefall-parity, the user's strategy decision 3, "bring your keys", and their 17 December
+instruction that it is not switched off): OWN_AI_KEYS is on. Oculiz AI stays the default and the fallback (brain.pick
+puts it first; background jobs use it when no own key runs tools); a key the user connects is used when they pick
+it (orb menu, Settings, or saying "use Claude"). With the flag off, the Settings → Engine row (settings_only route)
+turns it on for one computer; the key is not in settings._DEFAULTS, so the generic save drops it.
 """
 
 from __future__ import annotations
 
-OWN_AI_KEYS = False
+OWN_AI_KEYS = True
+OWN_KEYS_SETTING = "own_ai_keys"
 
 ONLY_TOOL = "oculiz_ai"
 BUSY = "Oculiz AI is busy; try again in a bit."
@@ -21,7 +28,26 @@ V1_SWITCH = "This version of Oculiz uses Oculiz AI for everything, so there's no
 
 
 def own_keys() -> bool:
-    return OWN_AI_KEYS
+    if OWN_AI_KEYS:
+        return True
+    try:
+        from . import settings
+
+        return settings.load().get(OWN_KEYS_SETTING) is True
+    except Exception:
+        return False
+
+
+def set_own_keys(on: bool) -> bool:
+    """Settings → Engine only. Turning it on means the user's own provider may see their screen, so "What leaves your
+    computer" must be read again (the engine sends nothing until then)."""
+    from . import settings
+
+    data: dict = {OWN_KEYS_SETTING: bool(on)}
+    if on:
+        data["engine_disclosure_seen"] = 0
+    settings.save_raw(data)
+    return own_keys() is bool(on) or OWN_AI_KEYS
 
 
 def busy_message(msg: str) -> str:
@@ -41,7 +67,7 @@ def busy_message(msg: str) -> str:
 
 def tool_allowed(tool: str) -> bool:
     """May this AI answer anything in this build?"""
-    return OWN_AI_KEYS or tool == ONLY_TOOL
+    return own_keys() or tool == ONLY_TOOL
 
 
 # F74: in v1 a follow-up chip is about the content, never about which AI answers.

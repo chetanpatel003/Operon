@@ -1,6 +1,6 @@
 """Part F (fix/media-previous): `oculiz media previous|prev|back` in both shells, and the instant phrases "play the
-previous song", "previous track", "go back a song" (Files, the rules fast path, no model call). Windows sends
-WM_APPCOMMAND 12 (APPCOMMAND_MEDIA_PREVIOUSTRACK) to the front window; macOS tells the first running player, Spotify
+previous song", "previous track", "go back a song" (Files, the rules fast path, no model call). Windows uses
+the player's own media session, in the background (never the window in front); macOS tells the first running player, Spotify
 then Music, through platform/proc.py. The OS is faked here: nothing real is told anything."""
 
 from __future__ import annotations
@@ -41,22 +41,13 @@ def test_the_phrases_go_to_files_and_the_rules_answer_them(text):
         assert r is not None and r.lines == [f"```{tag}\noculiz media previous\n```"], (text, win)
 
 
-def test_windows_sends_app_command_12_to_the_front_window(monkeypatch):
-    sent = []
-
-    class U32:
-        def GetForegroundWindow(self):
-            return 4242
-
-        def SendMessageTimeoutW(self, hwnd, msg, wparam, lparam, flags, timeout, result):
-            sent.append((hwnd, msg, lparam >> 16))
-            return 1
-
-    import ctypes
-
-    monkeypatch.setattr(ctypes, "windll", type("W", (), {"user32": U32()})(), raising=False)
-    assert _real_media().media("previous", "win") == {"op": "none", "told": True}
-    assert sent == [(4242, 0x0319, 12)]
+def test_windows_uses_the_players_own_controls_never_the_front_window(monkeypatch):
+    M, seen = _real_media(), []
+    monkeypatch.setattr(M, "win_sessions", lambda action="": seen.append(action) or {"found": True, "ok": True})
+    assert M.media("previous", "win") == {"op": "none", "told": True}
+    assert seen == ["previous"]
+    monkeypatch.setattr(M, "win_sessions", lambda action="": {"found": False})
+    assert M.media("previous", "win")["told"] is False
 
 
 @pytest.mark.parametrize("running, told", [("Spotify", True), ("Music", True), ("", False)])

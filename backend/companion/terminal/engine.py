@@ -68,7 +68,7 @@ _OPEN_WORDS = re.compile(r"^\s*(please\s+)?(open|show me(?!\s+(?:all|every|the\s
 
 
 CONTENT_VERBS = frozenset({"read", "search_text", "copy_text"})
-DOCUMENTS = ("doc_create", "doc_append", "sheet_chart", "sheet_edit")
+DOCUMENTS = ("doc_create", "doc_append", "sheet_chart", "sheet_edit", "make")
 IN_PLACE = ("doc_append", "sheet_chart", "sheet_edit")  # these change a document that exists: this one, or a copy?
 WHERE_CHOICES = ("Change this file", "Work on a copy")
 MAKERS = (*DOCUMENTS, "script", "text_create", "image_convert", "pdf_merge")
@@ -637,6 +637,7 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
     data: list[str] = []
     changes: list[tuple[Outcome, list[act_mod.Action]]] = []
     makes = any(c.verb in MAKERS for c in rnd.runnable)
+    st.finds = sum(1 for c in rnd.runnable if c.verb == "find")
     after: list = []  # opens that wait until the file exists
     script = None
     office_app = False  # "open Word and write …": the document opens in Word, so the empty app isn't started
@@ -732,6 +733,10 @@ async def _where_card(turn, host, st: TurnState, changes) -> bool:
     # A closed CSV can't hold a chart: that always makes a new workbook and leaves the CSV alone, so nothing to ask.
     steps = [s for s in steps if not (s.op == "sheet_chart" and s.args["path"].lower().endswith((".csv", ".tsv"))
                                       and not office.open_name(s.args["path"]))]
+    # Live, 18 Dec: "make a budget with a pie chart" made the workbook, then asked "Change ... itself, or work on a
+    # copy?" before adding the chart to it. A file this task made is its own work in progress: changed as it is.
+    made = getattr(getattr(turn, "task", None), "made", None) or set()
+    steps = [s for s in steps if os.path.normcase(os.path.abspath(s.args["path"])) not in made]
     if not steps:
         return True
     paths = list(dict.fromkeys(s.args["path"] for s in steps))
@@ -797,6 +802,54 @@ def _targets(a: act_mod.Action) -> list[str]:
             if isinstance(p, str) and p]
 
 
+NEW_DOC_OPS = ("make", "doc_create")
+USER_FOLDERS = ("documents", "desktop", "downloads", "pictures", "music", "movies")
+
+
+_MAKE_WORDS = re.compile(r"\b(?:make|create|write|draft|build|prepare|generate|design|put\s+together|start)\b", re.I)
+
+
+def asked_new_document(op: str, path: str, said: str) -> bool:
+    """Live, 18 Dec: after the folder card was gone, "make a 5-slide PowerPoint ..." still asked "Make
+    Healthy_Breakfast_Ideas.pptx in Documents?" (the task's scope covers a make only in a folder the words named) and
+    timed out. The user's own words asked to make it, so a NEW file (nothing there yet) of a make or doc_create, straight
+    inside one of their own folders, is what they asked for: no card. Overwriting or anywhere else still asks."""
+    if op not in NEW_DOC_OPS or not path or not _MAKE_WORDS.search(said or ""):
+        return False
+    target = folders.normalise(path)
+    return not target.exists() and target.parent in user_folders()
+
+
+def _new_document(a: act_mod.Action, p: str) -> bool:
+    """Live, 18 Dec: "make a 5-slide PowerPoint on healthy breakfast ideas" asked "Let Oculiz work in Documents?" for
+    a deck that didn't exist yet; the card timed out and nothing was made. The folder card guards what's already in
+    a folder (Phase 7); a new document the request asked for touches nothing there. So a make or doc_create of a
+    file that doesn't exist yet, straight inside one of the user's own folders (Documents, Desktop, Downloads,
+    Pictures, Music, Movies/Videos, wherever this computer keeps them), is allowed for this task without a card:
+    that one file, nothing else in the folder. Changing, moving or deleting anything still asks; never-touch paths
+    and folders that can't be approved are refused before this is reached."""
+    if a.args.get("op") not in NEW_DOC_OPS:
+        return False
+    target = folders.normalise(p)
+    if target.exists():
+        return False
+    return target.parent in user_folders()
+
+
+def user_folders() -> set:
+    """The user's own folders, where this computer keeps them AND the plain home path: live, 18 Dec, Windows put
+    Documents in OneDrive while ~/Documents (where the user's files were) also existed, and the AI wrote there."""
+    from pathlib import Path
+
+    out = set()
+    for n in USER_FOLDERS:
+        k = folders.known_folder(n)
+        if k:
+            out.add(folders.normalise(k))
+        out.add(folders.normalise(Path.home() / ("Videos" if n == "movies" and os.name == "nt" else n.capitalize())))
+    return out
+
+
 async def _folders_for(turn, host, changes, st: TurnState) -> bool:
     """Changes happen only in folders the user approved (phase 7). One folder card covers every target not
     approved yet: the current folder when they're all inside it, else the folder they share. Reads need none."""
@@ -811,6 +864,9 @@ async def _folders_for(turn, host, changes, st: TurnState) -> bool:
             for p in _targets(a):
                 v = folders.check(p, task_id)
                 if v.ok:
+                    continue
+                if v.reason == "not_approved" and _new_document(a, p):
+                    folders.allow(p, always=False, task_id=task_id)  # that one new file, for this task only
                     continue
                 if v.reason != "not_approved":
                     st.failed = True
@@ -882,6 +938,11 @@ async def _run_read_steps(turn, host, o: Outcome, st: TurnState, feed) -> bool:
                 _partial_fact(o, st)
                 await _timed_out(turn, host, st)
                 return False
+            if s.op == "search" and code == "missing" and getattr(st, "finds", 1) > 1:
+                # Looking in several places: one that isn't there has nothing in it, and the others are still looked in
+                # (live, 19 Dec: "open cafe budget in excel" gave up at the first of three folders).
+                o.outs.append({"folder": s.args.get("folder", ""), "entries": [], "total": 0, "counts": {}, "truncated": False})
+                continue
             st.failed = True
             await _end(turn, host, st, res.detail.get("message") or "That didn't work.")
             return False
@@ -958,7 +1019,8 @@ def _note_automation(turn, o: Outcome) -> None:
 
 _TOUCH_VERBS = {"open", "open_risky", "open_with", "reveal", "move", "copy", "rename", "trash", "zip", "unzip",
                 "text_replace", "text_append", "text_create", "touch", "make_folder", "image_convert", "image_resize",
-                "image_rotate", "pdf_merge", "pdf_split", "doc_create", "doc_append", "sheet_chart", "sheet_edit"}
+                "image_rotate", "pdf_merge", "pdf_split", "doc_create", "doc_append", "sheet_chart", "sheet_edit",
+                "make"}
 
 
 def _touched(turn, o: Outcome) -> None:
@@ -972,6 +1034,8 @@ def _touched(turn, o: Outcome) -> None:
                   s.args.get("path") if not d.get("path") else None):
             if isinstance(p, str) and p:
                 turn.task.add_file(p)
+                if o.cmd.verb == "make" and isinstance(getattr(turn.task, "made", None), set):
+                    turn.task.made.add(os.path.normcase(os.path.abspath(p)))
                 break
 
 
@@ -1008,7 +1072,8 @@ def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
     if s.change:
         target = a.get("path") or a.get("out") or ""
         return act_mod.Action("term_make", {"op": s.op, "path": target, "card": facts.card(one, rc) or
-                                            f"Make {fmt.name(target)}", "_step": s, "_rc": rc})
+                                            f"Make {fmt.name(target)}", "_step": s, "_rc": rc},
+                              user_asked=asked_new_document(s.op, target, getattr(rc, "said", "")))
     return act_mod.Action("term_read", {"op": s.op, "_step": s, "_rc": rc})
 
 

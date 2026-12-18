@@ -33,6 +33,7 @@ _KIND = {
     "AXMenuBarItem": "menuitem", "AXRow": "listitem", "AXCell": "dataitem", "AXSlider": "slider", "AXIncrementor": "button",
     "AXColorWell": "button", "AXTab": "tab", "AXDockItem": "button",
 }
+PAGE_MIN_H = 200  # points: a text area this tall is a writing page (see uia.py)
 _EDITABLE = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecureTextField"}
 # Data surfaces with thousands of children (a spreadsheet grid, a long table): not entered.
 _SKIP_SUBTREE = {"AXTable", "AXBrowser", "AXGrid", "AXLayoutArea", "AXStaticText", "AXImage", "AXTextArea"}
@@ -276,11 +277,15 @@ def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict
             label = _child_label(a["children"])
             if label:
                 a["AXTitle"] = label
-        if r and r[2] >= 4 and r[3] >= 4 and r[2] * r[3] <= 0.6 * bw * bh:
+        # a writing page (TextEdit, Notes) fills most of its window and is the one thing there to write in
+        page = role == "AXTextArea" and bool(r) and r[3] >= PAGE_MIN_H
+        if r and r[2] >= 4 and r[3] >= 4 and (page or r[2] * r[3] <= 0.6 * bw * bh):
             cx, cy = r[0] + r[2] / 2, r[1] + r[3] / 2
             if bx <= cx < bx + bw and by <= cy < by + bh:
                 it = _item(a, keep_unnamed)
                 if it:
+                    if page and not it.get("password"):
+                        it["page"] = True  # typing adds at the cursor, never replaces (escalate.run_step)
                     it["path"] = path
                     out.append(it)
         inside = r is None or (r[2] > 0 and r[3] > 0 and r[0] < bx + bw and r[1] < by + bh and r[0] + r[2] > bx and r[1] + r[3] > by)

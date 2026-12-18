@@ -78,10 +78,23 @@ def field_kind(name: str) -> str:
     return ""
 
 
+# Live, 18 Dec (Outlook): an inbox row, "Keep your Copilot history: Sign in by December", and the search box ("Search
+# for email...") made the whole mail app a sign-in screen; every click was refused. Words that ask the user to sign in
+# or enter a code are the screen's own short label (a heading, a button, a field), never an item in a list (an email,
+# a file, a search result) or a sentence. A password or code field on the screen still settles it.
+_LISTED = ("listitem", "dataitem", "treeitem", "row", "cell", "document")
+OWN_WORDS_MAX = 40
+
+
+def _own_words(c: dict) -> bool:
+    return c.get("kind") not in _LISTED and len(_name(c)) <= OWN_WORDS_MAX
+
+
 def classify(controls: list[dict], target: dict | None = None, ours: frozenset | set = frozenset()) -> Hit | None:
     """The first rule the look fires, or None. `target`: the step's control
     as found now; `ours`: dialog_keys of what our own last action opened."""
     names = [_name(c) for c in controls]
+    own = [_name(c) for c in controls if _own_words(c)]
     fields = [c for c in controls if c.get("kind") in FIELD_KINDS and not c.get("password")]
     secure = any(c.get("password") for c in controls)
 
@@ -94,12 +107,12 @@ def classify(controls: list[dict], target: dict | None = None, ours: frozenset |
     if any(_CODE.search(n) for n in names):
         if secure:
             return Hit("code", "secure_field")
-        if any(_FIELD_CODE.search(_name(f)) for f in fields):
+        if any(_FIELD_CODE.search(_name(f)) for f in fields) and any(_CODE.search(n) for n in own):
             return Hit("code", "code_field")
     if any(_SIGN_IN.search(n) for n in names):
         if secure:
             return Hit("sign_in", "secure_field")
-        if any(_FIELD_USER.search(_name(f)) for f in fields):
+        if any(_FIELD_USER.search(_name(f)) for f in fields) and any(_SIGN_IN.search(n) for n in own):
             return Hit("sign_in", "user_field")
     if any(_PAYMENT.search(n) for n in names) and any(_FIELD_CARD.search(_name(f)) for f in fields):
         return Hit("payment", "card_field")
