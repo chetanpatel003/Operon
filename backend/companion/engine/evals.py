@@ -29,7 +29,6 @@ import glob
 import json
 import os
 import re
-import sys
 import time
 import zipfile
 from dataclasses import dataclass, field
@@ -70,19 +69,14 @@ def _made_since(pattern: str, t0: float) -> list[Path]:
 
 
 def _front_window() -> str:
-    if sys.platform != "win32":
-        return ""
+    """The app and window in front, through the platform layer (Windows UIA or macOS AX, the same read)."""
     try:
-        from ..platform import win  # noqa: F401
-        import ctypes
+        from .. import platform
 
-        user32 = ctypes.WinDLL("user32")
-        h = user32.GetForegroundWindow()
-        buf = ctypes.create_unicode_buffer(512)
-        user32.GetWindowTextW(h, buf, 512)
-        return buf.value
+        f = platform.get().front_app() or {}
     except Exception:
         return ""
+    return " - ".join(x for x in (f.get("app_name"), f.get("window_title"), f.get("app_id")) if x)
 
 
 def judge(check: dict, run: CaseRun, t0: float, front: Callable[[], str] = _front_window) -> dict:
