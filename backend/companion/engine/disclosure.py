@@ -28,8 +28,9 @@ MODES = (
 )
 MODE_IDS = ("dry_run", "background", "drive", "guide")
 
-STOP_LINE = ("Press Esc twice to stop everything. Moving the mouse or typing also stops it. It always asks before "
-             "sending, deleting, paying or submitting, and never types a password, card number or code.")
+STOP_LINE = ("Press Esc twice to stop everything. Moving the mouse or typing also stops it. It sends a "
+             "message without asking again only when you named the person and the words; it always asks before deleting, paying or "
+             "submitting, and never types a password, card number or code.")
 
 
 LIVE_ITEM = ("Your voice, while Live talk is on",

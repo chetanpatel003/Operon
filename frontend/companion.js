@@ -118,6 +118,9 @@
   };
   const rectsOverlap = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
 
+  /** A sound from the shared set (sounds.js); silent when the user turned sounds off. */
+  const sound = (name) => { try { if (window.OculizSound) window.OculizSound.play(name); } catch (e) { /* no audio */ } };
+
   function setBusy(b) {
     b = !!b;
     if (b === busy) return;
@@ -175,7 +178,9 @@
   }
 
   // ------------------------------------------------------------ the companion
+  let thoughtTurn = null;  // the turn whose "thinking" has been heard: once per request, not once per step
   function setState(s) {
+    if (s === "thinking" && turn !== thoughtTurn) { thoughtTurn = turn; sound("think"); }
     buddy.state = s;
     els.buddy.dataset.state = s;
     els.orb.dataset.state = s;
@@ -255,10 +260,22 @@
     updateRegions();
   }
   function pinBubble(on) {
+    if (on && !els.bubble.classList.contains("pinned")) {
+      sound(els.say.classList.contains("error") ? "error" : "card");
+      burst();
+    }
     els.bubble.classList.toggle("pinned", !!on);
     placeBubble();
     updateRegions();
     recomputeBusy();
+  }
+  /** The answer is ready: one ring of light leaves the orb. */
+  function burst() {
+    if (!orb.shown) return;
+    els.orb.classList.remove("burst");
+    void els.orb.offsetWidth;  // start it again
+    els.orb.classList.add("burst");
+    setTimeout(() => els.orb.classList.remove("burst"), 900);
   }
   function hideBubble() {
     els.bubble.classList.add("hidden");
@@ -274,7 +291,7 @@
     const bw = els.bubble.offsetWidth, bh = els.bubble.offsetHeight;
     if (present.on) {
       const [x, y] = presentSpot(bw, bh, 10);
-      els.bubble.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      els.bubble.style.translate = `${x.toFixed(1)}px ${y.toFixed(1)}px`;
       updateRegions();
       return;
     }
@@ -283,7 +300,8 @@
       const below = orb.y + 40 + bh < vh() - 12;
       const x = clamp(orb.x - bw / 2, 12, vw() - bw - 12);
       const y = below ? orb.y + 40 : orb.y - 40 - bh;
-      els.bubble.style.transform = `translate3d(${x.toFixed(1)}px, ${clamp(y, 12, vh() - bh - 12).toFixed(1)}px, 0)`;
+      els.bubble.style.translate = `${x.toFixed(1)}px ${clamp(y, 12, vh() - bh - 12).toFixed(1)}px`;
+      els.bubble.style.transformOrigin = `${clamp(orb.x - x, 20, bw - 20).toFixed(0)}px ${below ? 0 : bh}px`;  // it grows out of the orb
       updateRegions();
       return;
     }
@@ -306,7 +324,7 @@
         if (!hits) break;
       }
     }
-    els.bubble.style.transform = `translate3d(${best[0].toFixed(1)}px, ${best[1].toFixed(1)}px, 0)`;
+    els.bubble.style.translate = `${best[0].toFixed(1)}px ${best[1].toFixed(1)}px`;
     if (els.pills.childElementCount) updateRegions();
   }
 
@@ -746,6 +764,7 @@
     if (convo.on) setConvo(false); // something went wrong: don't keep listening into an error
     captureHide(false);
     showBubble({ say: message, error: true });
+    if (!els.bubble.classList.contains("pinned")) sound("error");
     if (withOpen) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -1357,24 +1376,8 @@
     if (now - hands.t0 > 30000) { hands = null; endTalk(); }
   }
 
-  function chime() {
-    // A soft two-note "I'm listening" (silently skipped if audio isn't allowed).
-    try {
-      const ac = chime.ac || (chime.ac = new AudioContext());
-      if (ac.state === "suspended") ac.resume();
-      [[880, 0], [1320, 0.09]].forEach(([f, at]) => {
-        const o = ac.createOscillator(), g = ac.createGain();
-        o.type = "sine";
-        o.frequency.value = f;
-        g.gain.setValueAtTime(0, ac.currentTime + at);
-        g.gain.linearRampToValueAtTime(0.06, ac.currentTime + at + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + at + 0.28);
-        o.connect(g).connect(ac.destination);
-        o.start(ac.currentTime + at);
-        o.stop(ac.currentTime + at + 0.3);
-      });
-    } catch (e) { /* no audio */ }
-  }
+  /** "I'm listening". */
+  function chime() { sound("listen"); }
 
   async function beginTalk(opts) {
     if (!cfg.enabled && !present.on) return;
@@ -1476,13 +1479,14 @@
     if (bubbleAnchor === "orb") placeBubble();
     updateRegions();
   }
-  function setOrbOpen(open) {
+  function setOrbOpen(open, quiet) {
     open = !!open && orb.shown && !orb.drag;
     clearTimeout(orb.closeTimer);
     orb.closeTimer = 0;
     if (open === orb.open) return;
     orb.open = open;
     els.orb.dataset.open = open ? "1" : "0";
+    if (open || !quiet) sound(open ? "open" : "close");
     updateOrbIdle();
     // Regions after the menu has finished growing, so its full size is clickable.
     updateRegions();
@@ -1517,7 +1521,7 @@
   }
   function orbAction(act) {
     clog("orb action " + act);
-    setOrbOpen(false);
+    setOrbOpen(false, true);  // the button's own click is the sound
     if (act === "talk") {
       if (listening === "talk") endTalk();
       else beginTalk({ handsFree: true });
@@ -2182,6 +2186,7 @@
     const reply = !!(opts && opts.reply) && !els.bubble.classList.contains("hidden");
     if (!reply) clearAnswer(true);
     typeOpen = true;
+    sound("open");
     recomputeBusy();
     // Remember which app they're in before the box takes focus (no screenshot).
     const prep = postJSON("/api/companion/prepare", { monitor: monDict(), cursor: toPhys(cursor.x, cursor.y) });
@@ -2243,6 +2248,7 @@
       dismiss();
     });
     els.toasts.appendChild(t);
+    sound(kind === "ok" ? "done" : kind === "err" || kind === "warn" ? "error" : "card");
     updateRegions();
     const dismiss = () => {
       t.classList.add("leaving");
@@ -2571,4 +2577,7 @@
       dock(d) { present.dock = d; els.presentChip.dataset.dock = d; placeBubble(); },
     };
   }
+
+  // Buttons and switches drawn here click like the ones in the app.
+  if (window.OculizSound) window.OculizSound.wirePage();
 })();

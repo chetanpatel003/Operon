@@ -131,7 +131,7 @@ def test_each_settings_switch_is_on_its_own_row():
     assert 'href="style.css' in html and 'id="cmpAutopilot"' in html
     js = (ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
     body = js[js.index("async function loadAutopilot"):js.index("async function loadDid")]
-    assert 'row.className = "muted cmp-pack"' in body
+    assert 'OcSet.toggle(' in body and 'cls: "cmp-pack"' in body
 
 
 # -- R10.3 (F264): a task on a page given by its address reaches Autopilot -------------------------------------------

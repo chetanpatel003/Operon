@@ -226,12 +226,12 @@
   function renderWake(c, s) {
     const w = c.wake || {};
     cmp.wakeStatus.classList.toggle("err", !!w.error);
-    if (!c.set_up) cmp.wakeStatus.textContent = "The companion switches on when you finish setting up Oculiz.";
+    if (!c.set_up) cmp.wakeStatus.textContent = "Ready once setup is finished";
     else if (!s.wake_word_enabled || !c.enabled) cmp.wakeStatus.innerHTML = "";
     else if (w.error) cmp.wakeStatus.textContent = w.error;
     else if (w.note) cmp.wakeStatus.textContent = w.note;
-    else if (w.running) cmp.wakeStatus.innerHTML = `<span class="dot on"></span>Listening for “Hey Oculiz”${w.device ? " · " + esc(w.device) : ""}`;
-    else cmp.wakeStatus.innerHTML = '<span class="dot"></span>Starting the microphone…';
+    else if (w.running) cmp.wakeStatus.innerHTML = `<span class="dot on"></span>Listening`;
+    else cmp.wakeStatus.innerHTML = '<span class="dot"></span>Starting…';
   }
 
   async function loadMics() {
@@ -239,19 +239,14 @@
     if (!sel) return;
     try {
       const d = await (await fetch("/api/companion/mics")).json();
-      sel.innerHTML = `<option value="auto">Automatic (recommended)</option>` + d.items.map((m) =>
+      sel.innerHTML = `<option value="auto">Automatic</option>` + d.items.map((m) =>
         `<option value="${esc(m.name)}">${esc(m.label || m.name)}${m.bluetooth ? " · Bluetooth" : ""}</option>`).join("");
       sel.value = d.items.some((m) => m.name === d.selected) ? d.selected : "auto";
       const bt = d.items.some((m) => m.bluetooth);
       note.textContent = sel.value === "auto"
-        ? (d.reason === "avoid-bluetooth"
-          ? `When you talk to Oculiz it uses ${d.talk_uses}. “Hey Oculiz” listens with ${d.wake_uses} in the background, so your earphones keep their full sound (like Windows' Copilot).`
-          : d.reason === "bluetooth-only"
-            ? `When you talk to Oculiz it uses ${d.talk_uses}. “Hey Oculiz” is paused: your only microphone is Bluetooth earphones, and listening through them all the time would switch them to call quality.`
-            : `Oculiz uses ${d.talk_uses}.`)
-        : (d.items.find((m) => m.name === sel.value) || {}).bluetooth
-          ? "Heads up: listening through Bluetooth earphones switches them to call-quality audio while Oculiz listens."
-          : "";
+        ? (d.reason === "avoid-bluetooth" ? `${d.talk_uses} to talk, ${d.wake_uses} for “Hey Oculiz”`
+          : d.reason === "bluetooth-only" ? "“Hey Oculiz” is paused: Bluetooth earphones only" : `${d.talk_uses}`)
+        : (d.items.find((m) => m.name === sel.value) || {}).bluetooth ? "Earphones drop to call quality while listening" : "";
     } catch (e) { /* backend restarting */ }
   }
   document.getElementById("cmpMic")?.addEventListener("change", async (e) => {
@@ -307,7 +302,7 @@
       cmp.voice.innerHTML = (c.voice.natural_voices || []).map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join("");
       cmp.voice.value = s.natural_voice || "af_heart";
     } else {
-      cmp.voice.innerHTML = '<option value="">Windows default</option>';
+      cmp.voice.innerHTML = '<option value="">System default</option>';
     }
     cmp.voice.disabled = vp === "system";
     cmp.wake.checked = s.wake_word_enabled !== false;
@@ -326,19 +321,13 @@
     showLoginNote();
     renderWake(c, s);
     cmp.status.innerHTML = c.ai
-      ? `<span class="dot on"></span>Seeing your screen with <b>${esc(c.ai.tool === "oculiz_ai" ? "Oculiz AI (built in)" : c.ai.model)}</b>`
-        + (c.ai.tool === "oculiz_ai" && window.oculizOwnKeys ? ` · <a href="#" id="cmpBoost">Smarter screen help, free: add a Google key</a>` : "")
+      ? `<span class="dot on"></span>Ready, with <b>${esc(c.ai.tool === "oculiz_ai" ? "Oculiz AI" : c.ai.model)}</b>`
+        + (c.ai.tool === "oculiz_ai" && window.oculizOwnKeys ? ` · <a href="#" id="cmpBoost">Add a free Google key</a>` : "")
       : window.oculizOwnKeys
-        ? `<span class="dot"></span>Connect an AI that can see images (OpenRouter is easiest) in <a href="#" data-goto="ai">Connect AI</a> to turn the companion on.`
-        : `<span class="dot"></span>Sign in to Oculiz to turn the companion on: it runs on Oculiz AI.`;
+        ? `<span class="dot"></span><a href="#" data-goto="ai">Connect an AI</a> to switch the companion on`
+        : `<span class="dot"></span><a href="#" data-goto="account">Sign in</a> to switch the companion on`;
     document.getElementById("cmpBoost")?.addEventListener("click", (e) => { e.preventDefault(); window.OculizOnboarding?.boost(); });
-    cmp.note.textContent = !replies
-      ? "Voice replies are off: answers show on screen."
-      : vp === "openai"
-      ? "Speaking with OpenAI's voice (uses your OpenAI key)."
-      : vp === "natural"
-        ? "Speaking with Oculiz's natural voice. It runs on this PC: free, private, works offline."
-        : "Speaking with the Windows voice.";
+    cmp.note.textContent = !replies ? "Replies are off" : vp === "openai" ? "OpenAI" : vp === "natural" ? "Works offline" : "";
   }
   async function saveCompanion(extra) {
     await fetch("/api/companion/settings", {
@@ -386,7 +375,7 @@
   cmp.orbReset.addEventListener("click", async () => {
     await fetch("/api/companion/orb/reset", { method: "POST" });
     nudgeOverlays();
-    cmp.orbReset.textContent = "Back in the corner";
+    cmp.orbReset.textContent = "Done";
     setTimeout(() => { cmp.orbReset.textContent = "Reset position"; }, 1600);
   });
   cmp.status.addEventListener("click", (e) => {
@@ -395,6 +384,7 @@
     e.preventDefault();
     document.querySelector(`.settings-nav-item[data-panel="${a.dataset.goto}"]`)?.click();
   });
-  document.querySelector('.settings-nav-item[data-panel="companion"]').addEventListener("click", loadCompanion);
+  document.querySelectorAll('.settings-nav-item:is([data-panel="companion"], [data-panel="voice"], [data-panel="appearance"])')
+    .forEach((b) => b.addEventListener("click", loadCompanion));
   loadCompanion();
 })();

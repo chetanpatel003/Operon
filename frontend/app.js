@@ -960,30 +960,36 @@ els.starterChips.addEventListener("click", (e) => {
 
 /* ---------------- Capabilities / status ---------------- */
 
+// Settings is made of the rows in settings-ui.js: a name, a control, and an "i" for anything longer.
+const setGroup = (box, title) => {
+  if (title) box.appendChild(OcSet.el("h4", "set-h", title));
+  const g = OcSet.el("div", "set-group");
+  box.appendChild(g);
+  return g;
+};
+/* A row that opens: its name and a count or state, with the details inside. */
+const setFold = (host, icon, title, state) => {
+  const d = OcSet.el("details", "set-fold");
+  d.appendChild(OcSet.row({ tag: "summary", icon, title, control: OcSet.el("span", "set-value", state || "") }));
+  const body = OcSet.el("div", "set-fold-body");
+  d.appendChild(body);
+  host.appendChild(d);
+  return body;
+};
+
 async function loadPolicies() {
   const box = document.getElementById("cmpPolicies");
   if (!box) return;
   let d;
   try { d = await (await fetch("/api/companion/profiles")).json(); } catch (e) { return; }
   box.textContent = "";
-  const h = document.createElement("h4");
-  h.textContent = "What each part of the companion sends";
-  box.appendChild(h);
+  const body = setFold(setGroup(box), "eye", "What each part sends", "");
   for (const p of d.profiles || []) {
-    const row = document.createElement("p");
-    row.className = "muted";
-    const b = document.createElement("b");
-    b.textContent = p.label + ": ";
-    row.appendChild(b);
-    row.appendChild(document.createTextNode((p.sends || []).join("; ") + "."));
-    box.appendChild(row);
+    const row = OcSet.el("p", "set-line");
+    row.appendChild(OcSet.el("b", "", p.label));
+    row.appendChild(OcSet.el("span", "", (p.sends || []).join(", ")));
+    body.appendChild(row);
   }
-  const f = document.createElement("p");
-  f.className = "muted";
-  f.textContent = (d.files_folders || []).length
-    ? "Folders Files may always work in: " + d.files_folders.join(", ") + "."
-    : "Files asks before working in any folder; none is allowed yet.";
-  box.appendChild(f);
 }
 
 // Phase 7.2 (h): Settings → Permissions: what "Always allow" lets the companion do, each with Remove.
@@ -993,41 +999,24 @@ async function loadGrants() {
   let d;
   try { d = await (await fetch("/api/companion/grants")).json(); } catch (e) { return; }
   box.textContent = "";
-  const h = document.createElement("h4");
-  h.textContent = "Permissions";
-  box.appendChild(h);
+  const g = setGroup(box, "Always allowed");
   const grants = d.grants || [];
   if (!grants.length) {
-    const p = document.createElement("p");
-    p.className = "muted";
-    p.textContent = "Nothing is always allowed. Files and settings ask each time.";
-    box.appendChild(p);
+    g.appendChild(OcSet.row({ icon: "shield", title: "Nothing. Oculiz asks each time" }));
     return;
   }
-  for (const g of grants) {
-    const row = document.createElement("p");
-    row.className = "muted cmp-grant";
-    row.appendChild(document.createTextNode(String(g.what || g.kind) + " "));
-    const rm = document.createElement("button");
-    rm.type = "button";
-    rm.className = "btn-link";
-    rm.textContent = "Remove";
-    rm.addEventListener("click", async () => {
-      rm.disabled = true;
-      await fetch("/api/companion/grants/remove", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: g.kind, folder: g.folder || "" }),
-      }).catch(() => {});
-      loadGrants();
-    });
-    row.appendChild(rm);
-    box.appendChild(row);
+  for (const it of grants) {
+    g.appendChild(OcSet.row({ icon: "check", title: String(it.what || it.kind),
+      tip: "Oculiz still asks before anything it can't undo, anything outside the folder, or more than " + (d.files_max || 50) + " files at once.",
+      control: OcSet.button("Remove", async (rm) => {
+        rm.disabled = true;
+        await fetch("/api/companion/grants/remove", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: it.kind, folder: it.folder || "" }),
+        }).catch(() => {});
+        loadGrants();
+      }) }));
   }
-  const note = document.createElement("p");
-  note.className = "muted";
-  note.textContent = "Even when allowed, Oculiz still asks before anything it can't undo, anything outside the "
-    + "folder, or more than " + (d.files_max || 50) + " files at once.";
-  box.appendChild(note);
 }
 
 // Phase 8 (step i): the Settings-only routes take this window's key (the shell gives it to the main window alone).
@@ -1039,36 +1028,32 @@ async function settingsHeaders(extra) {
 }
 
 // Step i: Settings → What Oculiz can do. One switch per pack; only this click changes one.
+// Each pack's own icon, by what its name says.
+const PACK_ICON = [[/inside/i, "eye"], [/app/i, "window"], [/storage|clean/i, "trash"], [/health/i, "wave"], [/setting|power/i, "power"],
+  [/internet/i, "globe"], [/media|device/i, "speaker"], [/backup|secur/i, "shield"], [/automation/i, "clock"], [/script/i, "terminal"]];
 async function loadPacks() {
   const box = document.getElementById("cmpPacks");
   if (!box) return;
   let d;
   try { d = await (await fetch("/api/companion/files/packs", { headers: await settingsHeaders() })).json(); }
   catch (e) { return; }
+  if (!d.packs) return;
   box.textContent = "";
-  const h = document.createElement("h4");
-  h.id = "settings-packs";
-  h.textContent = "What Oculiz can do";
-  box.appendChild(h);
+  const g = setGroup(box, "What it can do");
+  box.firstChild.id = "settings-packs";
   for (const p of d.packs || []) {
-    const row = document.createElement("label");
-    row.className = "muted cmp-pack";
-    const cb = document.createElement("input");
-    cb.type = "checkbox";
-    cb.checked = !!p.on;
-    cb.disabled = !!p.locked;  // F112: scripts stay off until a sandbox design is approved
-    cb.addEventListener("change", async () => {
-      cb.disabled = true;
-      await fetch("/api/companion/files/packs", {
-        method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ id: p.id, on: cb.checked }),
-      }).catch(() => {});
-      loadPacks();
-    });
-    row.appendChild(cb);
-    row.appendChild(document.createTextNode(" " + String(p.title || p.id) + ": " + String(p.line || "")
-      + (p.locked ? " (not available yet)" : p.asks ? " (always asks first)" : "")));
-    box.appendChild(row);
+    g.appendChild(OcSet.toggle({
+      icon: (PACK_ICON.find(([re]) => re.test(p.title || "")) || [0, "file"])[1], title: String(p.title || p.id), tip: String(p.line || ""), on: p.on, cls: "cmp-pack",
+      hint: p.locked ? "Not available yet" : p.asks ? "Asks first" : "",
+      disabled: p.locked,  // F112: scripts stay off until a sandbox design is approved
+      onChange: async (on) => {
+        await fetch("/api/companion/files/packs", {
+          method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ id: p.id, on }),
+        }).catch(() => {});
+        loadPacks();
+      },
+    }));
   }
 }
 
@@ -1080,30 +1065,21 @@ async function loadAutopilot() {
   try { d = await (await fetch("/api/companion/autopilot/settings", { headers: await settingsHeaders() })).json(); }
   catch (e) { return; }
   box.textContent = "";
-  const h = document.createElement("h4");
-  h.textContent = "Tasks on screen";
-  box.appendChild(h);
+  const g = setGroup(box);
   for (const id of ["autopilot", "profile"]) {
     const p = d[id];
     if (!p) continue;
-    const row = document.createElement("label");
-    row.className = "muted cmp-pack";
-    const cb = document.createElement("input");
-    cb.type = "checkbox";
-    cb.checked = !!p.on;
-    cb.disabled = p.available === false;  // the saved-details switch is connected later
-    cb.addEventListener("change", async () => {
-      cb.disabled = true;
-      await fetch("/api/companion/autopilot/settings", {
-        method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ id, on: cb.checked }),
-      }).catch(() => {});
-      loadAutopilot();
-    });
-    row.appendChild(cb);
-    row.appendChild(document.createTextNode(" " + String(p.title || id) + ": " + String(p.line || "")
-      + (p.available === false ? " (not available yet)" : "")));
-    box.appendChild(row);
+    g.appendChild(OcSet.toggle({
+      icon: id === "profile" ? "keyboard" : "cursor", title: String(p.title || id), tip: String(p.line || ""), on: p.on, cls: "cmp-pack",
+      hint: p.available === false ? "Not available yet" : "", disabled: p.available === false,  // connected later
+      onChange: async (on) => {
+        await fetch("/api/companion/autopilot/settings", {
+          method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ id, on }),
+        }).catch(() => {});
+        loadAutopilot();
+      },
+    }));
   }
 }
 
@@ -1118,67 +1094,50 @@ async function engineRequest(path, body) {
 }
 
 async function loadEngine() {
-  const box = document.getElementById("cmpEngine");
-  if (!box) return;
+  const box = document.getElementById("cmpEngine"), leaves = document.getElementById("cmpLeaves");
+  const live = document.getElementById("cmpLive"), more = document.getElementById("cmpEngineMore");
+  if (!box || !leaves || !live || !more) return;
   let d;
   try { d = await engineRequest("/api/companion/engine/settings"); } catch (e) { return; }
-  box.textContent = "";
-  const el = (tag, cls, text) => {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (text !== undefined) n.textContent = String(text);
-    return n;
-  };
-  box.appendChild(el("h4", "cmp-section", "Engine"));
+  if (!d || !d.disclosure) return;  // refused or starting: never an "I've read this" with nothing to read
+  [box, leaves, live, more].forEach((b) => { b.textContent = ""; });
+  const el = OcSet.el;
   const setting = (body) => engineRequest("/api/companion/engine/settings", body).catch(() => {});
-  // Jarvis: plain switches, one line each. Every one is a click on its own row (the backend's settings_only routes).
-  const toggle = (title, text, on, onChange) => {
-    const row = el("label", "eng-switch");
-    const cb = el("input");
-    cb.type = "checkbox"; cb.checked = !!on;
-    cb.addEventListener("change", async () => { cb.disabled = true; await onChange(cb.checked); loadEngine(); });
-    row.appendChild(cb);
-    row.appendChild(el("span", "eng-knob"));
-    const words = el("span", "eng-words");
-    words.appendChild(el("b", "", title));
-    words.appendChild(el("span", "muted", text));
-    row.appendChild(words);
-    box.appendChild(row);
-    return cb;
-  };
+  // Jarvis: plain switches. Every one is a click on its own row (the backend's settings_only routes).
+  const toggle = (title, o) => OcSet.toggle(Object.assign({ title }, o, {
+    onChange: async (on) => { await o.onChange(on); loadEngine(); } }));
 
+  // Privacy: what leaves your computer. Until it has been read, the engine sends nothing.
   const disc = d.disclosure || {};
-  const sec = el(d.disclosure_seen ? "details" : "div", "eng-disclosure");
-  const head = el(d.disclosure_seen ? "summary" : "b", "", disc.title || "What leaves your computer");
-  sec.appendChild(head);
+  const body = setFold(setGroup(leaves), "send", disc.title || "What leaves your computer", d.disclosure_seen ? "Read" : "Please read");
   (disc.items || []).forEach((it) => {
-    const row = el("div", "eng-item");
-    row.appendChild(el("b", "", it.title + ": "));
-    row.appendChild(document.createTextNode(String(it.text || "")));
-    sec.appendChild(row);
+    const line = el("p", "set-line");
+    line.appendChild(el("b", "", it.title));
+    line.appendChild(el("span", "", it.text || ""));
+    body.appendChild(line);
   });
-  sec.appendChild(el("div", "eng-stop muted", disc.stop || ""));
+  if (disc.stop) body.appendChild(el("p", "set-line only", disc.stop));
   if (!d.disclosure_seen) {
-    const ok = el("button", "btn", "I've read this");
-    ok.type = "button";
-    ok.addEventListener("click", async () => { ok.disabled = true; await engineRequest("/api/companion/engine/disclosure", {}).catch(() => {}); loadEngine(); });
-    sec.appendChild(el("div", "muted", "Until you've read this, Oculiz sends nothing and does nothing on the screen."));
-    sec.appendChild(ok);
+    body.parentNode.open = true;
+    body.appendChild(OcSet.button("I've read this", async (ok) => {
+      ok.disabled = true;
+      await engineRequest("/api/companion/engine/disclosure", {}).catch(() => {});
+      loadEngine();
+    }, "primary"));
+    setGroup(box).appendChild(OcSet.row({ icon: "send", title: "What leaves your computer", hint: "Read this once to start", cls: "attention",
+      control: OcSet.button("Open", () => setSettingsPanel("privacy"), "primary") }));
   }
-  box.appendChild(sec);
 
   // The AI that answers: the same choice as the orb's menu and "use Claude" by voice.
-  const ai = el("div", "eng-ai");
-  ai.appendChild(el("b", "", "AI model"));
   const asel = el("select", "eng-select");
-  ai.appendChild(asel);
-  const anote = el("div", "muted", "");
-  ai.appendChild(anote);
-  box.appendChild(ai);
+  asel.setAttribute("aria-label", "AI model");
+  const ai = OcSet.row({ icon: "spark", title: "AI model", hint: " ", control: asel });
+  const anote = ai.querySelector(".set-hint");
+  setGroup(box).appendChild(ai);
   (async () => {
     let m = null;
     try { m = await (await fetch("/api/companion/models")).json(); } catch (e) {}
-    if (!m) { anote.textContent = "Couldn't load the AI list."; return; }
+    if (!m) { anote.textContent = "Couldn't load the list"; return; }
     const groups = { oculiz: el("optgroup"), yours: el("optgroup") };
     groups.oculiz.label = "Oculiz AI"; groups.yours.label = "Your connected AI";
     (m.choices || []).forEach((c) => {
@@ -1189,66 +1148,48 @@ async function loadEngine() {
     asel.appendChild(groups.oculiz);
     if (groups.yours.children.length) asel.appendChild(groups.yours);
     asel.value = m.choice || "auto";
-    anote.textContent = "Answering now: " + String(m.label || "Auto") + ". You can also say \u201cuse Claude\u201d or "
-      + "\u201cswitch to Gemini\u201d, or pick it from the orb. Add your own keys under AI.";
+    anote.textContent = String(m.label || "Auto");
     asel.addEventListener("change", async () => {
       asel.disabled = true;
       try {
         const r = await (await fetch("/api/companion/model", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ mode: "companion", choice: asel.value }) })).json();
-        anote.textContent = "Answering now: " + String(r.label || "Auto") + ".";
+        anote.textContent = String(r.label || "Auto");
       } catch (e) {}
       asel.disabled = false;
     });
   })();
 
   const drives = d.effective === "drive";
-  toggle("Let Oculiz use my mouse and keyboard",
-    "On: when you ask, it clicks, types and scrolls for you, with its own green pointer beside yours. Off: it shows its plan "
-    + "and doesn't touch anything. Esc twice, or moving your mouse, stops it.",
-    drives || (d.chosen === "drive" && !!(d.consent || {}).drive),
-    (on) => setting({ id: "control", on }));
-  toggle("Teach me instead", "Show me where to click, step by step, and let me do it.",
-    d.chosen === "guide", (on) => setting({ id: "teach", on }));
-  toggle("Keep going until it's done", "Watch the screen and carry on as it changes (stops after 2 minutes with no change).",
-    !!d.live, (on) => setting({ id: "live", on }));
-  toggle("Live talk", "A two-way voice conversation: talk while it works, interrupt it. Your voice streams to Oculiz AI "
-    + "and Google while it's on.", !!d.live_talk, (on) => setting({ id: "live_talk", on }));
-  if (d.live_talk && d.disclosure_seen) {
-    const go = el("button", "btn", "Start live talk");
-    go.type = "button";
-    const said = el("div", "muted");
-    go.addEventListener("click", async () => {
-      go.disabled = true;
-      try { const r = await (await fetch("/api/companion/engine/talk/start", { method: "POST" })).json(); said.textContent = String(r.line || ""); }
-      catch (e) { said.textContent = "Couldn't start live talk."; }
-      go.disabled = false;
-    });
-    box.appendChild(go);
-    box.appendChild(said);
-  }
-  toggle("Steady pointer", "For a head pointer, eye tracker, gamepad or a shaky hand: small drift doesn't stop Oculiz.",
-    d.tolerance === "assistive", (on) => setting({ id: "tolerance", value: on ? "assistive" : "normal" }));
+  const work = setGroup(box, "How it works for you");
+  work.appendChild(toggle("Let Oculiz use my mouse and keyboard", { icon: "cursor",
+    tip: "When you ask, it clicks and types for you. Off: it only shows its plan. Esc twice, or moving your mouse, stops it.",
+    on: drives || (d.chosen === "drive" && !!(d.consent || {}).drive), onChange: (on) => setting({ id: "control", on }) }));
+  work.appendChild(toggle("Teach me instead", { icon: "teach", tip: "Shows you where to click, step by step.",
+    on: d.chosen === "guide", onChange: (on) => setting({ id: "teach", on }) }));
+  work.appendChild(toggle("Keep going until it's done", { icon: "loop",
+    tip: "Watches the screen and carries on as it changes. Stops after 2 minutes with no change.",
+    on: !!d.live, onChange: (on) => setting({ id: "live", on }) }));
+  work.appendChild(toggle("Steady pointer", { icon: "steady", tip: "For a head pointer, eye tracker or a shaky hand: small movements don't stop Oculiz.",
+    on: d.tolerance === "assistive", onChange: (on) => setting({ id: "tolerance", value: on ? "assistive" : "normal" }) }));
   if (!d.own_keys_built_in) {
-    toggle("Use my own AI keys", "OpenAI, Claude, Gemini, OpenRouter or a local model, connected under AI.",
-      !!d.own_keys, async (on) => { await setting({ id: "own_keys", on }); if (typeof loadEdition === "function") await loadEdition(); });
+    work.appendChild(toggle("Use my own AI keys", { icon: "key", on: !!d.own_keys,
+      onChange: async (on) => { await setting({ id: "own_keys", on }); if (typeof loadEdition === "function") await loadEdition(); } }));
   }
 
-  // Private mode: one app only (a picker, since it names the app).
-  const priv = el("div", "eng-private");
-  priv.appendChild(el("b", "", "Private mode"));
-  priv.appendChild(el("div", "muted", "Share only one app with Oculiz: it reads and pictures that app alone, blacks out "
-    + "the rest of the screen in every picture, and won't work anywhere else."));
+  // Private mode: one app only (a picker, since it names the app). The open apps are read when "Choose app" is pressed.
   const psel = el("select", "eng-select");
-  const off = el("option", "", "Off: the app in front");
+  psel.setAttribute("aria-label", "Private mode");
+  const off = el("option", "", "Off");
   off.value = "";
   psel.appendChild(off);
   const cur = d.private || null;
   if (cur) { const o = el("option", "", cur.name); o.value = cur.id; o.dataset.name = cur.name; psel.appendChild(o); }
   psel.value = cur ? cur.id : "";
-  const fill = el("button", "btn", "Show my open apps");
-  fill.type = "button";
-  fill.addEventListener("click", async () => {
+  const pick = el("span", "set-pick");
+  pick.appendChild(psel);
+  pick.hidden = !cur;
+  const fill = OcSet.button("Choose app", async () => {
     fill.disabled = true;
     let r = { apps: [] };
     try { r = await engineRequest("/api/companion/engine/apps"); } catch (e) {}
@@ -1258,7 +1199,9 @@ async function loadEngine() {
       o.value = a.id; o.dataset.name = a.name;
       psel.appendChild(o);
     });
-    fill.disabled = false;
+    fill.hidden = true;
+    pick.hidden = false;
+    setTimeout(() => pick.querySelector("button")?.click(), 30);  // straight to the list
   });
   psel.addEventListener("change", async () => {
     psel.disabled = true;
@@ -1266,31 +1209,37 @@ async function loadEngine() {
     await setting({ id: "private", value: psel.value, name: (o && o.dataset.name) || "" });
     loadEngine();
   });
-  priv.appendChild(psel);
-  priv.appendChild(fill);
-  box.appendChild(priv);
+  work.appendChild(OcSet.row({ icon: "shield", title: "Private mode", hint: cur ? "Only this app is shared" : "",
+    tip: "Share one app only: Oculiz reads and pictures that app alone, and blacks out everything else.", control: [pick, fill] }));
 
-  const more = el("details", "eng-more");
-  more.appendChild(el("summary", "", "More"));
-  box.appendChild(more);
-  const moreToggle = (title, text, on, onChange) => { const cb = toggle(title, text, on, onChange); more.appendChild(cb.parentNode); };
-  moreToggle("Let other apps on this computer use Oculiz", "An MCP server they start themselves; nothing opens a port. "
-    + "They can only plan for now.", !!d.mcp, (on) => setting({ id: "mcp", on }));
-  if (d.mcp) more.appendChild(el("div", "muted", "Command for the other app: oculiz-backend --mcp "
-    + "(in Oculiz.app/Contents/Resources/backend-bin)"));
+  const talk = setGroup(live, "Live talk");
+  talk.appendChild(toggle("Talk live", { icon: "mic", hint: "Streams your voice to Oculiz AI and Google",
+    tip: "A two-way conversation: talk while it works, and interrupt it.", on: !!d.live_talk, onChange: (on) => setting({ id: "live_talk", on }) }));
+  if (d.live_talk && d.disclosure_seen) {
+    const start = OcSet.row({ icon: "wave", title: "Start a conversation", hint: " ", control: OcSet.button("Start", async (go) => {
+      go.disabled = true;
+      const said = start.querySelector(".set-hint");
+      try { const r = await (await fetch("/api/companion/engine/talk/start", { method: "POST" })).json(); said.textContent = String(r.line || ""); }
+      catch (e) { said.textContent = "Couldn't start live talk."; }
+      go.disabled = false;
+    }, "primary") });
+    talk.appendChild(start);
+  }
 
-  const doc = el("button", "btn", "Check what the engine needs");
-  doc.type = "button";
+  const adv = setGroup(more);
+  adv.appendChild(toggle("Let other apps use Oculiz", { icon: "plug",
+    tip: "For apps that speak MCP. They start it themselves, nothing opens a port, and they can only plan for now."
+      + (d.mcp ? " Command: oculiz-backend --mcp" : ""), on: !!d.mcp, onChange: (on) => setting({ id: "mcp", on }) }));
   const out = el("pre", "eng-doctor");
   out.hidden = true;
-  doc.addEventListener("click", async () => {
+  adv.appendChild(OcSet.row({ icon: "gear", title: "Check this computer", control: OcSet.button("Run check", async (doc) => {
     doc.disabled = true;
-    try { const r = await engineRequest("/api/companion/engine/doctor"); out.textContent = String(r.text || ""); out.hidden = false; }
-    catch (e) { out.textContent = "Couldn't run the check."; out.hidden = false; }
+    try { const r = await engineRequest("/api/companion/engine/doctor"); out.textContent = String(r.text || ""); }
+    catch (e) { out.textContent = "Couldn't run the check."; }
+    out.hidden = false;
     doc.disabled = false;
-  });
-  more.appendChild(doc);
-  more.appendChild(out);
+  }) }));
+  adv.appendChild(out);
 }
 
 // PR I: the debug log's row (on before release; off before the first release tag). Only this click changes it.
@@ -1301,22 +1250,16 @@ async function loadDebugTrace() {
   try { d = await (await fetch("/api/companion/debug-trace/settings", { headers: await settingsHeaders() })).json(); }
   catch (e) { return; }
   box.textContent = "";
-  const row = document.createElement("label");
-  row.className = "muted cmp-pack";
-  const cb = document.createElement("input");
-  cb.type = "checkbox";
-  cb.checked = !!d.on;
-  cb.addEventListener("change", async () => {
-    cb.disabled = true;
-    await fetch("/api/companion/debug-trace/settings", {
-      method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ on: cb.checked }),
-    }).catch(() => {});
-    loadDebugTrace();
-  });
-  row.appendChild(cb);
-  row.appendChild(document.createTextNode(" " + String(d.title || "Debug log") + ": " + String(d.line || "")));
-  box.appendChild(row);
+  setGroup(box).appendChild(OcSet.toggle({
+    icon: "bug", title: String(d.title || "Debug log"), tip: String(d.line || ""), on: d.on,
+    onChange: async (on) => {
+      await fetch("/api/companion/debug-trace/settings", {
+        method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ on }),
+      }).catch(() => {});
+      loadDebugTrace();
+    },
+  }));
 }
 
 // Step i: What Oculiz did: one line per change, newest first, by day and task, Undo where it still can.
@@ -1327,59 +1270,33 @@ async function loadDid() {
   try { d = await (await fetch("/api/companion/files/did", { headers: await settingsHeaders() })).json(); }
   catch (e) { return; }
   box.textContent = "";
-  const h = document.createElement("h4");
-  h.textContent = "What Oculiz did";
-  box.appendChild(h);
   const days = d.days || [];
-  if (!days.length) {
-    const p = document.createElement("p");
-    p.className = "muted";
-    p.textContent = "Nothing yet. Changes Files makes are listed here for 30 days, on this computer only.";
-    box.appendChild(p);
+  const count = days.reduce((n, day) => n + (day.tasks || []).reduce((m, t) => m + (t.lines || []).length, 0), 0);
+  const body = setFold(setGroup(box), "clock", "What Oculiz did", count ? String(count) : "Nothing yet");
+  if (!count) {
+    body.appendChild(OcSet.el("p", "set-line only", "Changes to your files are listed here for 30 days, on this computer only."));
     return;
   }
   for (const day of days) {
-    const dh = document.createElement("h5");
-    dh.textContent = String(day.day || "");
-    box.appendChild(dh);
+    body.appendChild(OcSet.el("h5", "", String(day.day || "")));
     for (const task of day.tasks || []) {
-      const group = document.createElement("div");
-      group.className = "cmp-did-task";
       for (const ln of task.lines || []) {
-        const row = document.createElement("p");
-        row.className = "muted cmp-did";
-        row.appendChild(document.createTextNode(String(ln.time || "") + "  " + String(ln.line || "")
-          + (ln.undone ? " (undone)" : "") + " "));
+        const row = OcSet.el("p", "set-line cmp-did");
+        row.title = "trace " + String(ln.trace_id || "");
+        row.appendChild(OcSet.el("b", "", String(ln.time || "")));
+        row.appendChild(OcSet.el("span", "", String(ln.line || "") + (ln.undone ? " (undone)" : "")));
         if (ln.can_undo) {
-          const u = document.createElement("button");
-          u.type = "button";
-          u.className = "btn-link";
-          u.textContent = "Undo";
-          u.addEventListener("click", async () => {
+          row.appendChild(OcSet.button("Undo", async (u) => {
             u.disabled = true;
             await fetch("/api/companion/files/did/undo", {
               method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
               body: JSON.stringify({ id: ln.id }),
             }).catch(() => {});
             loadDid();
-          });
-          row.appendChild(u);
+          }));
         }
-        const more = document.createElement("button");
-        more.type = "button";
-        more.className = "btn-link";
-        more.textContent = "Show details";
-        const det = document.createElement("span");
-        det.className = "cmp-did-details";
-        det.hidden = true;
-        det.textContent = " trace " + String(ln.trace_id || "");
-        more.addEventListener("click", () => { det.hidden = !det.hidden; more.textContent = det.hidden ? "Show details" : "Hide details"; });
-        row.appendChild(document.createTextNode(" "));
-        row.appendChild(more);
-        row.appendChild(det);
-        group.appendChild(row);
+        body.appendChild(row);
       }
-      box.appendChild(group);
     }
   }
 }
@@ -1397,48 +1314,32 @@ async function loadTrash() {
   let d;
   try { d = await (await fetch("/api/companion/files/trash")).json(); } catch (e) { return; }
   box.textContent = "";
-  const h = document.createElement("h4");
-  h.textContent = "Oculiz's trash";
-  box.appendChild(h);
-  const p = document.createElement("p");
-  p.className = "muted";
+  const g = setGroup(box, "Files");
+  const tip = "Files that Oculiz deletes wait here, so Undo can put them back. Oculiz never empties it by itself.";
   if (!d.files) {
-    p.textContent = "Empty. What Files deletes goes here first, so Undo can put it back.";
-    box.appendChild(p);
+    g.appendChild(OcSet.row({ icon: "trash", title: "Oculiz's trash", tip, control: OcSet.el("span", "set-value", "Empty") }));
     return;
   }
-  p.textContent = trashSize(d.bytes) + " in " + d.files + (d.files === 1 ? " file" : " files")
-    + ". What Files deletes waits here so Undo can put it back. Oculiz never empties it by itself. ";
-  const empty = document.createElement("button");
-  empty.type = "button";
-  empty.className = "btn-link";
-  empty.textContent = "Empty…";
-  empty.addEventListener("click", () => {
-    // Asks first: the words are this page's own, the size the backend's.
-    p.textContent = "Empty Oculiz's trash? " + trashSize(d.bytes) + " will be deleted for good. This can't be undone. ";
-    const yes = document.createElement("button");
-    yes.type = "button";
-    yes.className = "btn-link";
-    yes.textContent = "Empty";
-    const no = document.createElement("button");
-    no.type = "button";
-    no.className = "btn-link";
-    no.textContent = "Cancel";
-    yes.addEventListener("click", async () => {
-      yes.disabled = no.disabled = true;
-      await fetch("/api/companion/files/trash/empty", {
-        method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ confirm: true }),
-      }).catch(() => {});
-      loadTrash();
-    });
-    no.addEventListener("click", () => loadTrash());
-    p.appendChild(yes);
-    p.appendChild(document.createTextNode(" "));
-    p.appendChild(no);
-  });
-  p.appendChild(empty);
-  box.appendChild(p);
+  const size = trashSize(d.bytes);
+  const row = OcSet.row({ icon: "trash", title: "Oculiz's trash", hint: size + " in " + d.files + (d.files === 1 ? " file" : " files"), tip,
+    control: OcSet.button("Empty…", () => {
+      // Asks first: the words are this page's own, the size the backend's.
+      row.querySelector(".set-hint").textContent = "Delete " + size + " for good? This can't be undone.";
+      const ctl = row.querySelector(".set-ctl");
+      ctl.textContent = "";
+      const no = OcSet.button("Cancel", () => loadTrash());
+      const yes = OcSet.button("Empty", async () => {
+        yes.disabled = no.disabled = true;
+        await fetch("/api/companion/files/trash/empty", {
+          method: "POST", headers: await settingsHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ confirm: true }),
+        }).catch(() => {});
+        loadTrash();
+      }, "danger");
+      ctl.appendChild(no);
+      ctl.appendChild(yes);
+    }) });
+  g.appendChild(row);
 }
 
 // F51: v1 builds offer Oculiz AI only: no "Connect AI" (own keys) in Settings.
@@ -1819,6 +1720,9 @@ let sendAbort = null;
 const SEND_ICON = els.sendBtn.innerHTML;
 const STOP_ICON = '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>';
 function setSending(on) {
+  // The answer is complete (only worth a sound when it took a moment).
+  if (on) setSending.at = performance.now();
+  else if (sending && performance.now() - (setSending.at || 0) > 1500) window.OculizSound?.play("card");
   sending = on;
   els.sendBtn.classList.toggle("is-stop", on);
   els.sendBtn.innerHTML = on ? STOP_ICON : SEND_ICON;

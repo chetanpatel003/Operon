@@ -977,7 +977,7 @@
   // PR D1: "Connect <Service>" (the play nudge) opens Settings at Connected apps.
   window.__TAURI__?.event?.listen("oc:open-settings", (e) => {
     if ((e && e.payload || {}).section === "apps") { app()?.openSettings("apps"); return; }
-    app()?.openSettings();
+    app()?.openSettings("companion");
     setTimeout(() => document.getElementById("settings-packs")?.scrollIntoView({ block: "center" }), 300);
   });
 
@@ -1123,22 +1123,22 @@
     try { d = await api("/api/memory"); } catch (e) { host.innerHTML = `<div class="hub-error">${esc(e.message)}</div>`; return; }
     const st = d.style || {};
     host.innerHTML = `
-      <div class="mem-row"><div><b>Let Oculiz remember things about you</b><span>Facts you share in chats (your name, role, preferences) and anything you ask it to remember.</span></div>
-        <label class="hub-switch"><input type="checkbox" id="memOn" ${d.enabled ? "checked" : ""} /><span></span></label></div>
-      <div class="mem-add"><input id="memText" maxlength="200" placeholder="Add something, e.g. “I invoice clients on the 1st of each month”" ${d.enabled ? "" : "disabled"} />
+      <div class="set-group"><label class="set-row" data-ic="spark" data-tip-text="Kept on this computer. You can see and remove every line."><span class="set-words"><span class="set-title">Remember things about me</span></span><span class="set-ctl"><input type="checkbox" class="set-cb" id="memOn" ${d.enabled ? "checked" : ""} /><span class="set-sw"></span></span></label>
+        <label class="set-row" data-ic="chat" data-tip-text="Drafts match how you write, worked out from your own messages only."><span class="set-words"><span class="set-title">Write like me</span></span><span class="set-ctl"><input type="checkbox" class="set-cb" id="memStyle" ${d.write_like_me ? "checked" : ""} /><span class="set-sw"></span></span></label></div>
+      <h4 class="set-h">What Oculiz knows</h4>
+      <div class="mem-add"><input id="memText" maxlength="200" placeholder="Add something to remember" ${d.enabled ? "" : "disabled"} />
         <button type="button" class="hub-go" id="memAdd" ${d.enabled ? "" : "disabled"}>${svg("plus")}<span>Add</span></button></div>
       <div class="mem-list">${d.items.length ? d.items.map((i) => `<div class="mem-item" data-id="${i.id}">
           <span class="mem-src ${i.source}">${i.source === "you" ? "You told me" : "Picked up"}</span><span class="mem-t">${esc(i.text)}</span>
           <button type="button" class="hub-icon sm" data-forget title="Forget this">${svg("x")}</button></div>`).join("")
-        : `<p class="mem-empty">Nothing yet. Say “remember that…” in a chat, or add a line above.</p>`}</div>
+        : `<p class="mem-empty">Nothing yet</p>`}</div>
       ${d.items.length ? `<button type="button" class="skl-clear" id="memClear">Forget everything</button>` : ""}
       <div class="mem-style">
-        <div class="mem-row"><div><b>${svg("pen")} Write like me</b><span>Drafts (emails, posts, replies) match how you write, worked out from your own messages. Only what you typed is used.</span></div>
-          <label class="hub-switch"><input type="checkbox" id="memStyle" ${d.write_like_me ? "checked" : ""} /><span></span></label></div>
-        ${st.ready ? `<div class="mem-traits">${st.traits.map((t) => `<span>${esc(t)}</span>`).join("")}</div>
-          <p class="hub-note">From ${st.messages} of your messages (${st.words.toLocaleString()} words).</p>`
-          : `<p class="hub-note">Oculiz needs a few more of your own messages first (${st.messages || 0} of 12 so far).</p>`}
+        <h4 class="set-h">Your writing style</h4>
+        ${st.ready ? `<div class="mem-traits">${st.traits.map((t) => `<span>${esc(t)}</span>`).join("")}</div>`
+          : `<div class="mem-learn"><i style="width:${Math.min(100, Math.round(((st.messages || 0) / 12) * 100))}%"></i></div><p class="hub-note">${st.messages || 0} of 12 messages</p>`}
       </div>`;
+    window.OcSet?.hydrate(host);
     const put = (body) => api("/api/memory", { method: "PUT", body }).then(renderMemory).catch((e) => toast(e.message));
     $("#memOn", host).addEventListener("change", (e) => put({ enabled: e.target.checked }));
     $("#memStyle", host).addEventListener("change", (e) => put({ write_like_me: e.target.checked }));

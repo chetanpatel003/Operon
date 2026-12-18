@@ -71,9 +71,9 @@
     position: absolute;
     inset: 20px;
     border-radius: 18px;
-    background: rgba(9, 13, 12, 0.94);
-    border: 1px solid rgba(31, 227, 161, 0.22);
-    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.4);
+    background: linear-gradient(180deg, rgba(18, 24, 23, 0.96), rgba(8, 11, 11, 0.97));
+    border: 1px solid rgba(124, 255, 206, 0.2);
+    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.055);
     backdrop-filter: blur(14px);
     display: flex;
     flex-direction: column;
@@ -89,7 +89,7 @@
   #cardHead { display: flex; align-items: center; gap: 8px; -webkit-app-region: drag; }
   #cardHead .mark { width: 18px; height: 18px; flex-shrink: 0; }
   #cardHead .mark img { width: 100%; height: 100%; display: block; }
-  #cardTitle { font-size: 12px; font-weight: 600; color: #e8faf1; letter-spacing: 0.03em; text-transform: uppercase; }
+  #cardTitle { font-size: 12px; font-weight: 600; color: #e8faf1; }
   #closeBtn {
     margin-left: auto; -webkit-app-region: no-drag;
     width: 22px; height: 22px; border-radius: 6px; border: none;
@@ -102,23 +102,24 @@
   #composerRow { display: flex; gap: 8px; -webkit-app-region: no-drag; }
   #qpInput {
     flex: 1; min-width: 0; background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 11px;
     color: #e8faf1; font-size: 13px; padding: 9px 11px; font-family: inherit;
     resize: none; height: 38px;
   }
   #qpInput:focus { outline: none; border-color: rgba(31, 227, 161, 0.5); }
   #qpSend {
-    flex-shrink: 0; width: 38px; height: 38px; border-radius: 10px; border: none;
-    background: #1fe3a1; color: #06110d; cursor: pointer;
+    flex-shrink: 0; width: 38px; height: 38px; border-radius: 11px; border: none;
+    background: linear-gradient(180deg, #58f5c0, #1fe3a1 60%, #14bd86); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5); color: #06110d; cursor: pointer; transition: transform 0.12s, filter 0.2s;
     display: flex; align-items: center; justify-content: center;
   }
-  #qpSend:hover { background: #37f0b4; }
+  #qpSend:hover { filter: brightness(1.07); }
+  #qpSend:active, #qpMic:active { transform: scale(0.94); }
   #qpSend:disabled { opacity: 0.5; cursor: default; }
   #qpSend svg { width: 15px; height: 15px; }
 
   #controlsRow { display: flex; gap: 6px; -webkit-app-region: no-drag; }
   #qpMic {
-    flex-shrink: 0; width: 38px; height: 38px; border-radius: 10px;
+    flex-shrink: 0; width: 38px; height: 38px; border-radius: 11px;
     border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.05);
     color: #e8faf1; cursor: pointer; display: flex; align-items: center; justify-content: center;
   }
@@ -126,7 +127,7 @@
   #qpMic.active { background: rgba(31, 227, 161, 0.18); border-color: rgba(31, 227, 161, 0.4); color: #7cffce; }
   #qpTool, #qpModel {
     flex: 1; min-width: 0; background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 11px;
     color: #cfe9df; font-size: 11px; padding: 0 6px; height: 38px;
   }
   #qpModel:disabled { opacity: 0.5; }
@@ -172,7 +173,7 @@
       </div>
       <div id="composerRow">
         <textarea id="qpInput" placeholder="Ask Oculiz anything…"></textarea>
-        <button id="qpSend" title="Send"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button>
+        <button id="qpSend" data-sound="send" title="Send"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button>
       </div>
       <div id="controlsRow">
         <button id="qpMic" title="Start a conversation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg></button>
@@ -186,6 +187,7 @@
       <button id="openFull">Open Oculiz &rarr;</button>
     </div>
   </div>
+  <script src="sounds.js?v=1"></script>
   <script src="quickpanel.js"></script>
 </body>
 </html>

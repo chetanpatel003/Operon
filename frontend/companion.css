@@ -178,7 +178,6 @@ html, body {
 #bubble .say { font: 450 14.5px/1.45 var(--font); color: var(--text); }
 #bubble .say:empty { display: none; }
 #bubble .say.status { color: var(--muted); font-style: normal; }
-#bubble .say.status::after { content: ""; display: inline-block; width: 1.1em; text-align: left; animation: dots 1.2s steps(4, end) infinite; }
 #bubble .say.error { color: var(--warn); }
 #bubble .say .act { display: inline-block; margin-top: 8px; }
 #bubble .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
@@ -196,8 +195,7 @@ html, body {
   border-radius: 9px; border: 1px solid rgba(var(--ink),  0.1); background: rgba(var(--ink),  0.04);
   font: 500 12px/1.2 var(--font); color: var(--muted); transition: background 0.15s, color 0.15s, border-color 0.15s; }
 #bubble .bact:hover { color: var(--text); background: rgba(31, 227, 161, 0.12); border-color: rgba(124, 255, 206, 0.4); }
-@keyframes bubbleIn { from { opacity: 0; transform: translateY(6px) scale(0.97); } to { opacity: 1; } }
-@keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+@keyframes bubbleIn { from { opacity: 0; transform: translateY(-6px) scale(0.86); } 60% { opacity: 1; } to { opacity: 1; transform: none; } }
 
 .pill-btn {
   appearance: none; border: 1px solid rgba(124, 255, 206, 0.28); cursor: pointer;
@@ -261,7 +259,7 @@ html, body {
 #buddy .motes { position: absolute; inset: -9px; pointer-events: none; opacity: 0; transition: opacity 0.4s; }
 #buddy .motes i {
   position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%;
-  background: #c9fff0; box-shadow: 0 0 8px #7cffce, 0 0 14px rgba(124, 200, 255, 0.6);
+  background: #c9fff0; box-shadow: 0 0 8px #7cffce, 0 0 14px rgba(124, 255, 206, 0.5);
 }
 #buddy .motes i:nth-child(1) { animation: mote 4.6s linear infinite; }
 #buddy .motes i:nth-child(2) { animation: mote 6.2s linear infinite reverse; width: 3px; height: 3px; opacity: 0.8; }
@@ -275,8 +273,8 @@ html, body {
 }
 @keyframes ringDrift { to { transform: rotate(360deg); } }
 @keyframes dream {
-  0%, 100% { transform: scale(0.9); opacity: 0.45; filter: hue-rotate(0deg); }
-  50% { transform: scale(1.12); opacity: 0.8; filter: hue-rotate(28deg); }
+  0%, 100% { transform: scale(0.9); opacity: 0.45; }
+  50% { transform: scale(1.12); opacity: 0.8; }
 }
 
 /* The O only shows while Oculiz is working. Animated (default): while it
@@ -310,7 +308,7 @@ body.cursor-static #buddy[data-state="thinking"] .orbit { opacity: 0; }
 }
 #orb .orb-aura {
   position: absolute; inset: -14px; border-radius: 50%;
-  background: conic-gradient(from 0deg, rgba(31, 227, 161, 0), rgba(31, 227, 161, 0.45), rgba(110, 190, 255, 0.35), rgba(31, 227, 161, 0));
+  background: conic-gradient(from 0deg, rgba(31, 227, 161, 0), rgba(31, 227, 161, 0.45), rgba(156, 255, 224, 0.4), rgba(31, 227, 161, 0));
   filter: blur(9px); opacity: 0.85; animation: ringDrift 7s linear infinite;
 }
 #orb .orb-core img {
@@ -328,7 +326,6 @@ body.cursor-static #buddy[data-state="thinking"] .orbit { opacity: 0; }
 /* Busy states echo the cursor O. */
 #orb[data-state="listening"] .orb-aura { opacity: 1; animation-duration: 1.6s; }
 #orb[data-state="listening"] .orb-glass { border-color: rgba(124, 255, 206, 0.8); }
-#orb[data-state="thinking"] .orb-core img { animation-duration: 1.2s; }
 #orb[data-state="speaking"] .orb-aura { opacity: 0.9; animation: ringDrift 3s linear infinite, talk 0.9s ease-in-out infinite; }
 
 #orb .orb-menu {
@@ -634,7 +631,8 @@ body.menu-open #bubble .pills { opacity: 0; pointer-events: none; }
 .confirm-card .cc-line { word-break: break-word; opacity: 0.9; }
 .confirm-card .cc-count { margin-top: 2px; color: rgba(255, 255, 255, 0.6); font-size: 12px; }
 .confirm-card { min-width: 300px; max-width: 460px; padding: 14px 16px 12px; border-radius: 14px;
-  background: rgba(24, 24, 28, 0.96); color: #fff; box-shadow: 0 10px 34px rgba(0, 0, 0, 0.35);
+  background: linear-gradient(180deg, rgba(18, 24, 23, 0.98), rgba(9, 12, 12, 0.98)); color: #eef4f1; border: 1px solid rgba(124, 255, 206, 0.2);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05); animation: pop 0.34s var(--ease-spring) both;
   font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 .confirm-card .cc-summary { font-weight: 600; word-break: break-word; }
 .confirm-card .cc-source { margin-top: 6px; color: #ffcf6b; font-size: 13px; }
@@ -651,15 +649,15 @@ body.menu-open #bubble .pills { opacity: 0; pointer-events: none; }
 .confirm-card .cc-actions { margin-top: 10px; display: flex; gap: 8px; justify-content: flex-end; }
 .confirm-card button { border: 0; border-radius: 9px; padding: 6px 14px; font: inherit; cursor: pointer; }
 .confirm-card .cc-cancel { background: rgba(255, 255, 255, 0.12); color: #fff; }
-.confirm-card .cc-always { background: rgba(79, 124, 255, 0.25); color: #fff; } /* phase 7.2: Always allow */
-.confirm-card .cc-confirm { background: #4f7cff; color: #fff; font-weight: 600; }
+.confirm-card .cc-always { background: rgba(31, 227, 161, 0.18); color: #fff; } /* phase 7.2: Always allow */
+.confirm-card .cc-confirm { background: linear-gradient(180deg, #58f5c0, #1fe3a1); color: #04110c; font-weight: 650; }
 .confirm-card .cc-choice { background: rgba(255, 255, 255, 0.12); color: #fff; }
-.confirm-card .cc-choice:first-child { background: #4f7cff; font-weight: 600; } /* I did it (Enter) */
+.confirm-card .cc-choice:first-child { background: linear-gradient(180deg, #58f5c0, #1fe3a1); color: #04110c; font-weight: 650; } /* I did it (Enter) */
 /* Phase 8: the picker (one open per request) and the choice card */
 .confirm-card .cc-picker { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .confirm-card .cc-pick { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 6px 10px;
   border-radius: 8px; border: 0; background: rgba(255, 255, 255, 0.10); color: #fff; cursor: pointer; }
-.confirm-card .cc-pick:hover, .confirm-card .cc-pick:focus { background: rgba(79, 124, 255, 0.55); outline: none; }
+.confirm-card .cc-pick:hover, .confirm-card .cc-pick:focus { background: rgba(31, 227, 161, 0.3); outline: none; }
 .confirm-card .cc-pick-name { font-size: 13px; font-weight: 600; }
 .confirm-card .cc-pick-name::before { content: "📄 "; }
 .confirm-card .cc-kind-folder .cc-pick-name::before { content: "📁 "; }
@@ -713,3 +711,83 @@ body.menu-open #bubble .pills { opacity: 0; pointer-events: none; }
 .oculiz-pointer .oculiz-pointer-shine { fill: none; stroke: rgba(255, 255, 255, 0.55); stroke-width: 1.1;
   stroke-linecap: round; }
 @media (prefers-reduced-motion: reduce) { .oculiz-pointer { transition: opacity 0.2s ease; } }
+
+/* ------------------------------------------------------------ the orb, alive (one ring of light, emerald to mint)
+   Only transform and opacity move, so the graphics card does the work, and none of it exists while the orb is idle. */
+#orb .orb-arc, #orb .orb-rip { position: absolute; inset: -5px; border-radius: 50%; pointer-events: none; opacity: 0; transition: opacity 0.35s ease; }
+#orb .orb-arc i { position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(from 0deg, rgba(31, 227, 161, 0) 0 34%, rgba(31, 227, 161, 0.55) 68%, #7cffce 88%, #f2fffa 97%, rgba(242, 255, 250, 0) 100%);
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 3.4px), #000 calc(100% - 2.6px)); mask: radial-gradient(closest-side, transparent calc(100% - 3.4px), #000 calc(100% - 2.6px)); }
+#orb .orb-arc i + i { inset: 7px; opacity: 0.6;
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 2.2px), #000 calc(100% - 1.5px)); mask: radial-gradient(closest-side, transparent calc(100% - 2.2px), #000 calc(100% - 1.5px)); }
+#orb .orb-rip i { position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid rgba(124, 255, 206, 0.75); opacity: 0; }
+
+/* Thinking: a comet of light circles the glass, a second one runs the other way inside, and the ring breathes. */
+#orb[data-state="thinking"] .orb-arc { opacity: 1; }
+#orb[data-state="thinking"] .orb-arc i { animation: spin 1.35s cubic-bezier(0.45, 0.1, 0.55, 0.9) infinite; }
+#orb[data-state="thinking"] .orb-arc i + i { animation: spin 2.3s linear infinite reverse; }
+#orb[data-state="thinking"] .orb-core img { animation: orbBreathe 2.2s ease-in-out infinite; }
+#orb[data-state="thinking"] .orb-aura { animation: ringDrift 4s linear infinite, orbGlow 2.2s ease-in-out infinite; }
+#orb[data-state="thinking"] .orb-spark { opacity: 0; }
+@keyframes orbBreathe { 0%, 100% { transform: scale(0.9) rotate(0deg); } 50% { transform: scale(1.07) rotate(26deg); } }
+@keyframes orbGlow { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }
+
+/* Listening: rings go out, like sound. */
+#orb[data-state="listening"] .orb-rip { opacity: 1; }
+#orb[data-state="listening"] .orb-rip i { animation: orbRipple 2s var(--ease-out) infinite; }
+#orb[data-state="listening"] .orb-rip i + i { animation-delay: 1s; }
+@keyframes orbRipple { 0% { transform: scale(0.95); opacity: 0.8; } 100% { transform: scale(1.75); opacity: 0; } }
+
+/* The answer is ready: one bright ring leaves the orb as the card grows out of it. */
+#orb.burst .orb-rip { opacity: 1; }
+#orb.burst .orb-rip i { border-color: #c9fff0; border-width: 2px; animation: orbBurst 0.8s var(--ease-out) both; }
+#orb.burst .orb-rip i + i { animation-delay: 0.09s; border-width: 1px; }
+#orb.burst .orb-glass { animation: orbFlash 0.6s ease-out; }
+@keyframes orbBurst { 0% { transform: scale(0.9); opacity: 1; } 100% { transform: scale(2); opacity: 0; } }
+@keyframes orbFlash { 0% { filter: brightness(1.9); } 100% { filter: none; } }
+
+/* Opening: the glass takes a breath and the buttons come out of it one after another. */
+#orb[data-open="1"] .orb-core { transform: scale(1.09); }
+#orb .orb-menu button { transition: background 0.15s, border-color 0.15s, box-shadow 0.15s, transform 0.4s cubic-bezier(0.3, 1.4, 0.5, 1), opacity 0.22s ease; }
+#orb[data-open="0"] .orb-menu button, #orb[data-open="0"] .orb-tip { opacity: 0; transform: translateX(14px) scale(0.8); }
+#orb[data-open="0"][data-side="right"] .orb-menu button { transform: translateX(-14px) scale(0.8); }
+#orb[data-open="1"] .orb-menu button:nth-child(4) { transition-delay: 0.03s; }
+#orb[data-open="1"] .orb-menu button:nth-child(3) { transition-delay: 0.06s; }
+#orb[data-open="1"] .orb-menu button:nth-child(2) { transition-delay: 0.09s; }
+#orb[data-open="1"] .orb-menu button:nth-child(1) { transition-delay: 0.12s; }
+#orb[data-open="1"] .orb-menu button:hover { transition-delay: 0s; }
+#orb .orb-tip { transition: opacity 0.25s ease 0.1s, transform 0.3s ease; }
+#orb .orb-menu { border-color: rgba(124, 255, 206, 0.24); box-shadow: 0 20px 48px rgba(0, 0, 0, 0.55), 0 0 26px rgba(31, 227, 161, 0.1), inset 0 1px 0 rgba(var(--ink), 0.07); }
+#orb .orb-menu button.primary { background: linear-gradient(180deg, #58f5c0, #1fe3a1 60%, #14bd86); box-shadow: 0 6px 16px -6px rgba(31, 227, 161, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+#orb .orb-menu button.primary:hover { background: linear-gradient(180deg, #7cffce, #2df0b0 60%, #17cf93); }
+#orb .orb-menu button:active, #bubble .bact:active, .pill-btn:active { transform: scale(0.95); }
+
+/* The card: deeper glass, a thread of mint along its top that lights once as it lands. */
+#bubble { padding: 14px 16px 14px; border-radius: 20px; border-color: rgba(124, 255, 206, 0.17); will-change: auto; transform-origin: 50% 0;
+  background: linear-gradient(180deg, rgba(var(--glass-rgb2), 0.97), rgba(var(--glass-rgb), 0.97));
+  box-shadow: 0 26px 60px -8px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(var(--ink), 0.06); animation: bubbleIn 0.46s cubic-bezier(0.24, 1.18, 0.4, 1) both; }
+#bubble::before { content: ""; position: absolute; left: 18px; right: 18px; top: -1px; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(124, 255, 206, 0.75), transparent); opacity: 0.55; }
+#bubble.pinned::before { animation: cardLight 0.9s var(--ease-out) both; }
+@keyframes cardLight { 0% { transform: scaleX(0.1); opacity: 0; } 45% { opacity: 1; } 100% { transform: none; opacity: 0.55; } }
+#bubble.pinned .say, #bubble.pinned .pills { animation: sayIn 0.4s var(--ease-out) both; }
+#bubble.pinned .bbar { animation: sayIn 0.45s var(--ease-out) 0.08s both; }
+@keyframes sayIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+
+/* "Thinking": light passes through the words. */
+#bubble .say.status { font-weight: 550; color: transparent; background: linear-gradient(100deg, #7d8f88 0 38%, #d9fff2 47%, #7cffce 53%, #7d8f88 62% 100%) 120% 0 / 260% 100% no-repeat;
+  -webkit-background-clip: text; background-clip: text; animation: sheen 1.9s linear infinite; }
+:root[data-theme="light"] #bubble .say.status { background-image: linear-gradient(100deg, #7a8b85 0 38%, #0b8a62 50%, #7a8b85 62% 100%); }
+@keyframes sheen { from { background-position: 120% 0; } to { background-position: -60% 0; } }
+
+/* The ring by the cursor thinks the same way. */
+#buddy[data-state="thinking"] .ring { animation: orbBreathe 2.2s ease-in-out infinite; }
+#typebox { border-radius: 18px; }
+.toast { border-radius: 18px; background: linear-gradient(180deg, rgba(var(--glass-rgb2), 0.97), rgba(var(--glass-rgb), 0.97)); }
+.confirm-card button:active { transform: scale(0.97); }
+.step-chip { text-transform: none; letter-spacing: 0; }
+@media (prefers-reduced-motion: reduce) {
+  #bubble .say.status { color: var(--muted); background: none; }
+  #orb[data-state="thinking"] .orb-arc i { animation: none; }
+  #orb.burst .orb-rip { opacity: 0; }
+}
