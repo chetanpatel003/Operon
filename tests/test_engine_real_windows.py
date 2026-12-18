@@ -948,3 +948,19 @@ def test_the_windows_walk_reads_text_once_and_caps_it():
 
     src = inspect.getsource(uia._collect)
     assert "seen_names" in src and "texts >= TEXT_MAX" in src
+
+
+async def test_a_file_this_task_made_is_changed_without_the_copy_question(tmp_path):
+    import os
+    from types import SimpleNamespace as N
+
+    from backend.companion.terminal import engine as term
+
+    f = tmp_path / "Budget.xlsx"
+    f.write_bytes(b"x")
+    emitted = []
+    task = N(made={os.path.normcase(os.path.abspath(str(f)))}, pending=None)
+    turn = N(task=task, user_text="make a budget with a pie chart", emit=emitted.append)
+    step = N(op="sheet_chart", args={"path": str(f)})
+    assert await term._where_card(turn, None, N(), [(N(steps=[step]), None)]) is True
+    assert emitted == [] and "copy_to" not in step.args

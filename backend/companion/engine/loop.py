@@ -266,6 +266,9 @@ _PLAY_FILLER = {"by", "the", "a", "an", "on", "song", "track", "video", "spotify
                 "and", "feat", "ft"}
 
 
+PLAY_PICK_S = 12.0  # how long the play pick waits for a player that is still coming up
+
+
 def play_control(controls, q: str) -> Optional[Control]:
     """The play button that names what was asked for. Players name a track's button "Play <title> by <artists>"
     (Spotify: "Play Kesariya (From "Brahmastra") by Pritam, Arijit Singh"); a playlist's or album's is "Play <name>".
@@ -944,14 +947,19 @@ class Engine:
         what they play ("Play Perfect by Ed Sheeran"): press the one that names the song, by code, through the same
         checks as any click. Returns the button's name, or "" when there's none (the planner then picks)."""
         ctl = None
-        for attempt in range(3):  # live: the results were still loading on the first look
+        # live: the results were still loading on the first look; and, 18 Dec, a player started cold (Spotify not
+        # running) showed 0 controls for ~6 s, then 9, 75, 179: keep looking while the window is still filling in
+        deadline, last = time.monotonic() + PLAY_PICK_S, -1
+        for attempt in range(40):
             try:
                 obs = await self._look()
             except Exception:
                 return ""
             ctl = play_control(obs.controls, q)
-            if ctl is not None:
-                break
+            n = len(obs.controls)
+            if ctl is not None or time.monotonic() > deadline or (attempt >= 2 and 0 < n <= last):
+                break  # found; out of time; or the window has stopped filling in and still has no such button
+            last = n
             await asyncio.sleep(0.8)
         if ctl is None:
             self.trace.event("play", phase="pick", found=False)

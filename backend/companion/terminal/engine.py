@@ -732,6 +732,10 @@ async def _where_card(turn, host, st: TurnState, changes) -> bool:
     # A closed CSV can't hold a chart: that always makes a new workbook and leaves the CSV alone, so nothing to ask.
     steps = [s for s in steps if not (s.op == "sheet_chart" and s.args["path"].lower().endswith((".csv", ".tsv"))
                                       and not office.open_name(s.args["path"]))]
+    # Live, 18 Dec: "make a budget with a pie chart" made the workbook, then asked "Change ... itself, or work on a
+    # copy?" before adding the chart to it. A file this task made is its own work in progress: changed as it is.
+    made = getattr(getattr(turn, "task", None), "made", None) or set()
+    steps = [s for s in steps if os.path.normcase(os.path.abspath(s.args["path"])) not in made]
     if not steps:
         return True
     paths = list(dict.fromkeys(s.args["path"] for s in steps))
@@ -973,6 +977,8 @@ def _touched(turn, o: Outcome) -> None:
                   s.args.get("path") if not d.get("path") else None):
             if isinstance(p, str) and p:
                 turn.task.add_file(p)
+                if o.cmd.verb == "make" and isinstance(getattr(turn.task, "made", None), set):
+                    turn.task.made.add(os.path.normcase(os.path.abspath(p)))
                 break
 
 
