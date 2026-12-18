@@ -182,6 +182,7 @@ async def _driver(turn, host, mode: Mode):
 
 
 FRONT_WAIT_S = 4.0
+APP_WAIT_S = 20.0  # live, 18 Dec: Outlook (new) took longer than FRONT_WAIT_S; Calculator, in front, was driven
 
 
 # Browser processes (Windows exe names) and macOS bundle ids: where an opened page shows
@@ -206,6 +207,22 @@ def _is_what_opened(front: dict, want: tuple[str, str]) -> bool:
     if kind == "app":
         return app_window([front], app) is not None
     return True
+
+
+async def _wait_for_app_window(app: str, limit_s: Optional[float] = None) -> bool:
+    """An app just opened that hasn't shown a window in front yet: wait for its window anywhere (behind, on another
+    monitor), up to limit_s. True once it's there (the rebind then brings it forward)."""
+    from .. import platform
+
+    t_end = time.monotonic() + (APP_WAIT_S if limit_s is None else limit_s)
+    while time.monotonic() < t_end:
+        try:
+            if app_window(platform.get().windows().stack, app) is not None:
+                return True
+        except Exception:
+            return False
+        await asyncio.sleep(0.5)
+    return False
 
 
 async def _wait_for_new_front(before: int, limit_s: float = FRONT_WAIT_S, want: tuple[str, str] = ("", "")) -> bool:
@@ -301,6 +318,8 @@ async def _rebind(turn, host, mode: Mode):
     reused = bool(getattr(turn, "engine_reused", False))
     turn.engine_reused = False
     if DRIVER_FACTORY is None and before and not reused and not await _wait_for_new_front(before, want=want):
+        if want[0] == "app":
+            await _wait_for_app_window(want[1])
         _bring_forward_what_opened(turn)
     d = await _driver(turn, host, mode)
     if d is not None:

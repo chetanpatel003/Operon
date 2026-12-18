@@ -174,6 +174,7 @@ def world(monkeypatch):
     from backend.companion.engine import loop as engine_loop
 
     monkeypatch.setattr(engine_loop, "REBIND_WAIT_S", 0)
+    monkeypatch.setattr(entry, "APP_WAIT_S", 0)  # no app really opens here: no wait for its window
     holder = {}
 
     def install(state: str) -> World:
