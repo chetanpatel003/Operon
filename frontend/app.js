@@ -2539,8 +2539,8 @@ async function renderProStatus() {
   }
 
   if (!status.configured) {
-    els.proStatus.innerHTML = `<p class="muted">Oculiz Pro isn't available in this build yet — no cloud
-      service is configured.${ownKeys ? ' Your own connected keys under "Connect AI" work as normal.' : ""}</p>`;
+    els.proStatus.innerHTML = `<div class="pro-card"><div class="pro-card-title">Coming soon</div>
+      <p class="muted">Stronger models and more credits.</p></div>`;
     return;
   }
 
@@ -2548,8 +2548,7 @@ async function renderProStatus() {
     els.proStatus.innerHTML = `
       <div class="pro-card">
         <div class="pro-card-title">Free plan</div>
-        <p class="muted">${ownKeys ? 'Bring your own key under "Connect AI" for any tool, or upgrade' : "Upgrade"} for Claude, GPT, Gemini,
-          Grok, Llama and more included${ownKeys ? ", with no key of your own to manage" : ""}.</p>
+        <p class="muted">Pro includes Claude, GPT, Gemini, Grok and more.</p>
         <button id="proUpgradeBtn" class="ghost-btn pro-upgrade-btn">Upgrade to Oculiz Pro</button>
       </div>`;
     $("#proUpgradeBtn").addEventListener("click", async () => {
@@ -2580,7 +2579,7 @@ async function renderProStatus() {
 
   els.proStatus.innerHTML = `
     <div class="pro-card">
-      <div class="pro-card-title">${status.active ? "Oculiz Pro — active" : `Oculiz Pro — ${escapeHtml(status.status || "inactive")}`}</div>
+      <div class="pro-card-title">${status.active ? "Oculiz Pro" : `Oculiz Pro · ${escapeHtml(status.status || "inactive")}`}</div>
       ${status.active ? `
         <div class="pro-usage-row">
           <div class="pro-usage-bar"><div class="pro-usage-fill" style="width:${pct}%"></div></div>
@@ -2588,11 +2587,10 @@ async function renderProStatus() {
         </div>
         <p class="muted">${usage.requests || 0} requests · renews ${renews}</p>
       ` : `
-        <p class="muted">Your subscription isn't active right now — check your payment method, or upgrade again.</p>
+        <p class="muted">Not active. Check your payment method.</p>
       `}
       <button id="proDisconnectBtn" class="ghost-btn">Disconnect this device</button>
-      <p class="muted pro-disconnect-note">This only stops Oculiz Pro on this device — it doesn't cancel your
-        subscription. Manage or cancel billing directly with Stripe.</p>
+      <p class="muted pro-disconnect-note">Your subscription continues. Cancel it with Stripe.</p>
     </div>`;
   $("#proDisconnectBtn").addEventListener("click", async () => {
     await fetch("/api/pro/disconnect", { method: "POST" });

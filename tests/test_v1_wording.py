@@ -54,7 +54,6 @@ ALLOWED = {
     ("backend/main.py", "own AI keys aren't used."): "v1's 403 for the key routes (says keys aren't used)",
     ("backend/router.py", "No AI tools are connected yet. Add an API key in Setup"): "_none_connected: only with own keys",
     ("backend/router.py", "add its API key in Setup."): "only with own keys; v1 says edition.V1_SWITCH",
-    ("frontend/connect.js", "<h4>Add an AI</h4>"): "the Connect AI panel, hidden in v1 (loadEdition)",
     ("frontend/connect.js", "Paste your key"): "the Connect AI panel, hidden in v1 (loadEdition)",
     ("frontend/extras.js", ">Connect an AI</a> to switch the companion on"): "the `window.oculizOwnKeys ?` branch on the line above",
     ("frontend/index.html", "              Connect AI\n"): "the Connect AI nav item, hidden in v1 (loadEdition)",
@@ -93,8 +92,8 @@ def test_no_user_facing_string_offers_your_own_ai():
 def test_the_pro_panel_and_onboarding_gate_their_key_wording():
     app = (ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
     assert "window.oculizOwnKeys = ownKeys" in app
-    pro = app[app.index("async function renderProStatus"):app.index("proUpgradeBtn")]
-    assert "${ownKeys ? ' Your own connected keys" in pro and "${ownKeys ? 'Bring your own key" in pro
+    pro = app[app.index("async function renderProStatus"):app.index("let _proCheckoutPoll")]
+    assert "own key" not in pro and "connected keys" not in pro and "Connect AI" not in pro  # in any edition
     ob = (ROOT / "frontend" / "onboarding.js").read_text(encoding="utf-8")
     assert 'onboarded: true }, ownKeys() ? "boost" : "ready")' in ob
     assert "function boost() {\n    if (!ownKeys()) return;" in ob

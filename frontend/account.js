@@ -60,7 +60,7 @@
       root.innerHTML = `
         <div class="oa-card">
           <div class="oa-head"><span class="oa-mark"><img src="assets/buddy-ring.png" alt="" /></span>
-            <div><b>${d.error ? "Sign in to use Oculiz AI" : "Oculiz AI is offline"}</b><span>${d.error ? esc(d.error) : "Oculiz couldn't reach its server. Check your internet connection" + (window.oculizOwnKeys ? ", or use your own AI in Connect AI." : ".")}</span></div></div>
+            <div><b>${d.error ? "Sign in to use Oculiz AI" : "Oculiz AI is offline"}</b><span>${d.error ? esc(d.error) : "Check your internet connection."}</span></div></div>
           <div class="oa-actions">${d.error ? `<button type="button" class="ghost-btn" data-act="signin">Sign in</button>` : `<button type="button" class="ghost-btn" data-act="retry">Try again</button>`}</div>
         </div>`;
     } else if (d.guest) {
@@ -71,7 +71,7 @@
             <span class="oa-plan">Free</span></div>
           ${usage(d)}
           <div class="oa-signin">
-            <span>Create an account to keep your profile, usage and projects across PCs, and to get Pro when it launches.</span>
+            <span>Sign in to keep your profile and usage on every computer.</span>
             <div class="oa-signin-row">
               <button type="button" class="oa-google${state.waiting ? " waiting" : ""}" data-act="google" ${state.waiting ? "disabled" : ""}>
                 ${state.waiting ? '<span class="ax-spin"></span> Finish in your browser…' : '<img src="assets/ai/google-color.svg" alt="" /> Continue with Google'}</button>
@@ -82,7 +82,7 @@
             ${state.error ? `<p class="cx-error">${esc(state.error)}</p>` : ""}
           </div>
           ${profileBlock()}
-          <p class="oa-fine">Oculiz only receives your name and email from Google. Your screen, voice and files stay on this PC.</p>
+          <p class="oa-fine">Google shares only your name and email.</p>
         </div>`;
     } else {
       const initial = (display || d.email || "?").trim().slice(0, 1).toUpperCase();
@@ -93,7 +93,7 @@
             <div><b>${esc(display || "Signed in")}</b><span>${esc(d.email || "")}${via ? " · signs in with " + esc(via) : ""}</span></div>
             <span class="oa-plan${d.pro ? " pro" : ""}">${planLabel(d.plan)}</span></div>
           ${usage(d)}
-          ${d.pro ? "" : `<p class="oa-pro">Oculiz Pro, coming soon: 2,000 credits a month, stronger models and Connect Apps (Gmail, Calendar, Slack, Notion…). <a href="#" data-act="plans">See plans</a></p>`}
+          ${d.pro ? "" : `<p class="oa-pro">Oculiz Pro is coming soon. <a href="#" data-act="plans">See plans</a></p>`}
           ${profileBlock()}
           <div class="oa-actions split">
             <button type="button" class="ghost-btn oa-danger" data-act="delete">Delete account</button>
