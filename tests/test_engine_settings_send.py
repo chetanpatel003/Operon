@@ -305,3 +305,67 @@ async def test_the_app_opens_first_or_its_site_in_the_browser(acting, monkeypatc
     await Engine(goal=ASK, driver=d, planner=ScriptedPlanner(['done "ok"\n']), host=host, actor=DirectActor(d), mode=Mode.DRIVE,
                  opener=Opener()).run()
     assert did == [opened] and not host.cards
+
+
+# -- the words were in the box already (a request that was stopped, then asked again) ------------------------------------
+def test_the_box_beside_the_send_button_is_read():
+    msg = asked_send.reading(CLICK, chat().control(2), chat(), None)
+    assert msg == Message("hi", "Tarun Mehra") and asked_send.asked(ASK, msg)
+    other = chat(value="hi can you lend me money")
+    assert not asked_send.asked(ASK, asked_send.reading(CLICK, other.control(2), other, None))
+    empty = chat(value="")
+    assert asked_send.reading(CLICK, empty.control(2), empty, None) is None
+    assert asked_send.reading(Command(CommandKind.KEY, key="Enter"), None, chat(), None) is None
+
+
+@pytest.mark.parametrize("words, mode", [("only use the laptop display", "pc_only"), ("just use my monitor", "second_only"),
+                                         ("use only my laptop screen", "pc_only"), ("only use this pivot table", None)])
+def test_only_and_use_in_either_order(words, mode):
+    got = direct.match(words)
+    assert (got and [c.value for c in got if c.what == "display"] or [None]) == [mode]
+
+
+# -- live, 18 Dec: an app that isn't open, a page that opened behind, what was already tried -----------------------------
+NOTEPAD = {"hwnd": 9, "pid": 8, "process": "notepad.exe", "app": "notepad", "title": "Untitled - Notepad", "minimized": False}
+
+
+@pytest.mark.parametrize("words, opened", [("snap notepad left", ["notepad"]), ("open notepad on the left", ["notepad"]),
+                                           ("minimize notepad", []), ("put notepad on the left", [])])
+async def test_an_app_that_is_not_open_is_opened_then_placed(monkeypatch, words, opened):
+    from backend.companion.autopilot.desktop import driver
+    from backend.companion.platform import apps, arrange
+
+    wins, did = [], []
+
+    async def launch(turn, host, name, **kw):
+        did.append(name)
+        wins.append(NOTEPAD)
+        return ""
+
+    monkeypatch.setattr(driver, "launch_app", launch)
+    monkeypatch.setattr(apps, "find_app", lambda n, *a: "x" if n.lower() == "notepad" else None)
+    monkeypatch.setattr(arrange, "windows", lambda: list(wins))
+    monkeypatch.setattr(arrange, "arrange", lambda w, where: True)
+    call = direct.match(words)[0]
+    out = await direct.run(call, object(), None)
+    assert did == opened and out.ok is bool(opened)
+    if words.startswith("put"):  # it may be a thing in a document: the planner decides, and is told how
+        assert out.unsure and 'pc "snap Notepad left"' in out.line
+
+
+def test_a_page_in_a_new_browser_window_behind_is_found():
+    from types import SimpleNamespace
+
+    from backend.companion.engine import entry
+
+    claude = {"hwnd": 1, "pid": 2, "app": "claude", "process": "claude.exe", "title": "Claude - new text"}
+    edge = {"hwnd": 3, "pid": 4, "app": "msedge", "process": "msedge.exe", "title": "lofi girl - YouTube"}
+    t = SimpleNamespace(engine_titles={1: "Claude"})
+    assert entry._opened_behind(t, [claude, edge]) is edge  # a new window; another app's new title is not a page
+    t.engine_titles[3] = "lofi girl - YouTube"
+    assert entry._opened_behind(t, [claude, edge]) is None  # it was like that before
+
+
+def test_what_song_is_this_needs_no_ai():
+    for w in ("what song is this", "what song is on", "what track is that", "what's playing"):
+        assert [c.kind for c in direct.match(w)] == ["media"], w

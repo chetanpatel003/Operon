@@ -277,3 +277,21 @@ def test_typing_into_a_field_waits_for_focus_on_it():
     assert [a.way for a in out.attempts][:2] == ["press", "click"] and ways(out)[1] == ("click", "not_attempted")
     assert [i["kind"] for i in w.p.inputs] == ["click", "type"]
     assert [p["action"] for p in w.p.performed] == ["focus"]
+
+
+def test_an_app_that_ignores_set_value_is_typed_into_first_the_next_time(monkeypatch):
+    monkeypatch.setattr(escalate, "_KEYS_FIRST", set())
+    monkeypatch.setattr(session.HOST, "scope", SimpleNamespace(window={"pid": 77, "process": "WhatsApp"}), raising=False)
+    monkeypatch.setattr(escalate, "check", _ignores_set_value(escalate.check))
+    first, _ = run(World(EMAIL, supports=("set_value", "focus", "press")), "set_value", "hi")
+    assert [a.way for a in first.attempts][0] == "press" and first.result == "done"
+    again, _ = run(World(EMAIL, supports=("set_value", "focus", "press")), "set_value", "hi")
+    assert [a.way for a in again.attempts] == ["keyboard"] and again.result == "done"
+
+
+def _ignores_set_value(real):
+    async def check(look, before, fp, kind, value=None, read=None, **kw):
+        w = seen.pop(0) if seen else "keyboard"
+        return escalate.Check("failed", "no_change") if w == "press" else escalate.Check("done", "value")
+    seen = ["press"]
+    return check

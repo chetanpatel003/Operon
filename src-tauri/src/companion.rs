@@ -857,8 +857,9 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: usize, lparam: isize)
         if !injected || (TEST_MODE.load(Ordering::Relaxed) && !ours) {
             let down = matches!(wparam, WM_KEYDOWN | WM_SYSKEYDOWN);
             let up = matches!(wparam, WM_KEYUP | WM_SYSKEYUP);
-            if down && !ours && ACTIVE.load(Ordering::Relaxed) && crate::shell_socket::watching() {
-                // T2: "a key was pressed" and the modifiers, never which key.
+            if down && !injected && ACTIVE.load(Ordering::Relaxed) && crate::shell_socket::watching() {
+                // T2: "a key was pressed" and the modifiers, never which key. Only a real key is the user taking over,
+                // in dev testing too: another program's synthetic key never is.
                 let (c, s, a, w) = held_mods();
                 crate::shell_socket::publish(crate::shell_socket::key_event(c, s, a, w));
             }
@@ -906,7 +907,8 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: usize, lparam: isize) ->
     }
     if code == 0 && want_mouse() {
         let info = &*(lparam as *const MsLlHookStruct);
-        if info.flags & LLMHF_INJECTED == 0 || TEST_MODE.load(Ordering::Relaxed) {
+        // Oculiz's own clicks never count, in dev testing either (live: its double-click stopped its own task).
+        if info.flags & LLMHF_INJECTED == 0 || (TEST_MODE.load(Ordering::Relaxed) && info.extra_info != OCULIZ_INJECTED) {
             match wparam {
                 WM_LBUTTONDOWN => send(HookEvent::MouseDown(info.pt.x, info.pt.y, 0)),
                 WM_RBUTTONDOWN => send(HookEvent::MouseDown(info.pt.x, info.pt.y, 2)),

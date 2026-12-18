@@ -106,10 +106,12 @@ def judge(before: Look, after: Look, fp: dict | None, kind: str, value: str | No
 
 
 async def check(look, before: Look, fp: dict | None, kind: str, value: str | None = None, read_value=None,
-                within: float = CHECK_WITHIN_S, sleep=asyncio.sleep, clock=time.monotonic) -> Check:
+                within: float = CHECK_WITHIN_S, sleep=asyncio.sleep, clock=time.monotonic, settle: bool = False) -> Check:
     """Look again at POLL_AT until `within` seconds: done as soon as it shows,
     else the last verdict. `look()` returns a fresh Look (blocking: run in a
-    thread); `read_value()` the field's value now, for a typed step."""
+    thread); `read_value()` the field's value now, for a typed step. `settle`: the caller checks the screen itself
+    after this (the engine), so two looks in a row with the same answer that waiting can't change are enough: the
+    target is gone, or a readable field didn't take the text. (Live, 18 Dec: each cost 1.8 s in WhatsApp.)"""
     t0 = clock()
     last = Check(UNSURE, "unreadable")
     for at in POLL_AT:
@@ -128,9 +130,12 @@ async def check(look, before: Look, fp: dict | None, kind: str, value: str | Non
                 now = await asyncio.to_thread(read_value)
             except Exception:
                 now = None
-        last = judge(before, after, fp, kind, value, now)
+        prev, last = last, judge(before, after, fp, kind, value, now)
         last.after = after
         if last.result == DONE:
+            break
+        if settle and last.reason == prev.reason and (
+                last.reason == "target_gone" or (last.reason == "no_change" and kind == "set_value" and now is not None)):
             break
     last.ms = round((clock() - t0) * 1000)
     return last
@@ -173,6 +178,15 @@ WAYS = ("press", "click", "keyboard")
 MAX_RETRIES = 2
 STEP_BUDGET_S = 20.0
 TRYING = "Trying another way…"
+# Apps whose fields say yes to the accessibility set_value and ignore it (WhatsApp and other web-made apps): once the
+# keyboard worked where it didn't, the keyboard goes first in that app. Memory only: (pid, process).
+_KEYS_FIRST: set[tuple] = set()
+
+
+def _app_key(host) -> tuple | None:
+    win = getattr(getattr(host, "scope", None), "window", None)
+    pid = int(win.get("pid") or 0) if isinstance(win, dict) else 0
+    return (pid, str(win.get("process") or "")) if pid else None
 
 
 @dataclass
@@ -232,7 +246,8 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
         if a.reason:
             s["reason"] = a.reason
 
-    for way in WAYS:
+    app = _app_key(host) if kind == "set_value" else None
+    for way in (("keyboard", "press", "click") if app in _KEYS_FIRST else WAYS):
         if kind == "set_value" and way == "click" and value is None:
             continue
         if clock() - t0 > STEP_BUDGET_S:
@@ -290,9 +305,12 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
         read = None
         if kind == "set_value" and hasattr(host, "value_at"):
             read = (lambda: host.value_at(args["x"], args["y"]))
-        c = await check(lambda: host.look(turn.prep), before, fp, kind, value, read)
+        c = await check(lambda: host.look(turn.prep), before, fp, kind, value, read,
+                        settle=getattr(host, "settles", False) is True)
         _attempt(Attempt(way, c.result, c.reason, round((clock() - t1) * 1000)))
         if c.result == DONE:
+            if app and way == "keyboard" and any(a.way == "press" and a.reason == "no_change" for a in out.attempts):
+                _KEYS_FIRST.add(app)
             out.result, out.reason, out.status = DONE, c.reason, "ok"
             out.ours = sensitive.dialogs_of(c.after.controls) if c.after is not None else frozenset()
             return out

@@ -117,11 +117,11 @@ _COMBO_KEYS = {"delete": "delete", "del": "delete", "tab": "tab", "[": "[", "]":
 # own media controls (platform/media.win_sessions): no window comes forward, the pointer never moves.
 _M_APP = r"(?:\s+(?:on|in)\s+(?:the\s+)?(?P<app>spotify|youtube|browser|edge|chrome))?"
 _M_THING = r"(?:\s+(?:the|my|this|that))?(?:\s+(?:music|song|songs|track|video|playback|audio|podcast|gaana|gana|it|" \
-           r"spotify|youtube))?"
+           r"(?:spotify|youtube)(?:\s+(?:video|song|music))?))?"
 _MEDIA = (
     ("pause", re.compile(r"^(?:pause|hold)" + _M_THING + _M_APP + r"$")),
-    ("pause", re.compile(r"^stop\s+(?:the\s+|my\s+|this\s+)?(?:music|song|track|video|playback|audio|podcast|spotify|"
-                         r"youtube)" + _M_APP + r"$")),
+    ("pause", re.compile(r"^stop\s+(?:the\s+|my\s+|this\s+)?(?:music|song|track|video|playback|audio|podcast|"
+                         r"(?:spotify|youtube)(?:\s+(?:video|song|music))?)" + _M_APP + r"$")),
     ("pause", re.compile(r"^(?:(?:music|gaana|gana|song)\s+)?(?:roko|rok\s+do|pause)$|^(?:music|gaana|gana|song)\s+band$")),
     ("play", re.compile(r"^(?:resume|unpause|continue|play)" + _M_THING + r"(?:\s+again)?" + _M_APP + r"$")),
     ("next", re.compile(r"^(?:(?:play\s+)?(?:the\s+)?next|skip)(?:\s+(?:the|this))?(?:\s+(?:song|track|video|one|gaana))?"
@@ -140,6 +140,9 @@ def media_words(low: str) -> Optional[tuple]:
         m = rx.match(low)
         if m:
             app = (m.groupdict().get("app") or "").lower()
+            if not app:  # live, 18 Dec: "pause youtube" paused whatever was playing
+                named = re.search(r"\b(spotify|youtube)\b", low)
+                app = named.group(1) if named else ""
             return action, {"edge": "browser", "chrome": "browser"}.get(app, app)
     return None
 

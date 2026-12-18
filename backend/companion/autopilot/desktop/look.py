@@ -110,6 +110,8 @@ def gather(scope: Scope, timeout: float = 0.9) -> tuple[list[dict], Look, dict]:
 class WindowHost:
     """The companion's host, except that a look sees only the driven window (escalate.run_step's fresh looks)."""
 
+    settles = True  # the driver's caller looks again and verifies by itself (escalate.check)
+
     def __init__(self, base, scope: Scope) -> None:
         self._base = base
         self.scope = scope

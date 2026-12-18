@@ -267,21 +267,45 @@ async def _wait_for_app_window(app: str, limit_s: Optional[float] = None) -> boo
     return False
 
 
-async def _wait_for_new_front(before: int, limit_s: float = FRONT_WAIT_S, want: tuple[str, str] = ("", "")) -> bool:
+def _opened_behind(turn, stack) -> Optional[dict]:
+    """The browser window a page just opened in, wherever it is: its title changed to the new tab's, or it is a new
+    window (live, 18 Dec: YouTube opened in a new Edge window behind Claude's, and Claude's was searched for videos)."""
+    titles = getattr(turn, "engine_titles", None)
+    if titles is None:
+        return None
+    for w in stack or ():
+        h = int(w.get("hwnd") or 0)
+        if h and w.get("pid") and not not_a_target(w) and _is_what_opened(w, ("browser", "")) \
+                and titles.get(h) != str(w.get("title") or ""):
+            return w
+    return None
+
+
+BEHIND_AFTER_S = 1.2  # what opened gets this long to come forward by itself before it is looked for behind
+
+
+async def _wait_for_new_front(before: int, limit_s: float = FRONT_WAIT_S, want: tuple[str, str] = ("", ""),
+                              turn=None) -> bool:
     """True once a new usable window is in front, and when the open said what it was (a page, an app), that kind of
     window: live, 18 Dec, a page opened behind the Calculator the user had been using, Calculator came to the front
     and the form was "filled" there. False if none came in time."""
     from .. import platform
 
-    t_end = time.monotonic() + limit_s
+    t0 = time.monotonic()
+    t_end = t0 + limit_s
     while time.monotonic() < t_end:
         try:
-            front = platform.get().windows().front or {}
+            wins = platform.get().windows()
+            front = wins.front or {}
         except Exception:
             return True
         hwnd = int(front.get("hwnd") or 0)
         if hwnd and hwnd != before and front.get("pid") and not not_a_target(front) and _is_what_opened(front, want):
             return True
+        if turn is not None and time.monotonic() - t0 > BEHIND_AFTER_S:
+            stack = getattr(wins, "stack", None)
+            if (want[0] == "browser" and _opened_behind(turn, stack)) or (want[0] == "app" and app_window(stack, want[1])):
+                return False  # it is up, behind: no use waiting longer, it is brought forward
         await asyncio.sleep(0.25)
     return False
 
@@ -313,7 +337,7 @@ def app_window(stack, app: str):
     return None
 
 
-def _bring_forward_what_opened(turn) -> None:
+def _bring_forward_what_opened(turn, browser: bool = False) -> None:
     """Nothing new came to the front after an open: the page opened in a browser window behind (or on another
     monitor), whose title changed to the new tab's. Bring that window forward, so the task works there."""
     from .. import platform
@@ -338,9 +362,10 @@ def _bring_forward_what_opened(turn) -> None:
             turn.engine_opened_hwnd = int(w.get("hwnd") or 0)
             turn.engine_opened_shown = shown
             return
-    for w in stack:
+    page = _opened_behind(turn, stack) if browser else None
+    for w in [page] if page else stack:
         h = int(w.get("hwnd") or 0)
-        if h and h in titles and str(w.get("title") or "") != titles[h] and w.get("pid") and not not_a_target(w):
+        if page or h and h in titles and str(w.get("title") or "") != titles[h] and w.get("pid") and not not_a_target(w):
             try:
                 shown = bool(P.show_window(w))
             except Exception:
@@ -361,10 +386,10 @@ async def _forward_opened(turn) -> None:
     if getattr(turn, "engine_reused", False):
         turn.engine_reused = False
         return  # an app already open was brought forward by use_open
-    if before and await _wait_for_new_front(before, limit_s=FORWARD_WAIT_S, want=want):
+    if before and await _wait_for_new_front(before, limit_s=FORWARD_WAIT_S, want=want, turn=turn):
         turn.engine_opened_app = ""
         return
-    _bring_forward_what_opened(turn)
+    _bring_forward_what_opened(turn, browser=want[0] == "browser")
 
 
 async def _rebind(turn, host, mode: Mode):
@@ -376,10 +401,10 @@ async def _rebind(turn, host, mode: Mode):
     turn.engine_opened_kind = ""
     reused = bool(getattr(turn, "engine_reused", False))
     turn.engine_reused = False
-    if DRIVER_FACTORY is None and before and not reused and not await _wait_for_new_front(before, want=want):
+    if DRIVER_FACTORY is None and before and not reused and not await _wait_for_new_front(before, want=want, turn=turn):
         if want[0] == "app":
             await _wait_for_app_window(want[1])
-        _bring_forward_what_opened(turn)
+        _bring_forward_what_opened(turn, browser=want[0] == "browser")
     d = await _driver(turn, host, mode)
     if d is not None:
         from ..autopilot.turn import attach_gate

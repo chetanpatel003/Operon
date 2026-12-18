@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import re
 import sys
+import time
 from dataclasses import dataclass
 from typing import Optional
 
@@ -35,6 +36,7 @@ class Outcome:
     ok: bool
     line: str
     unsure: bool = False  # it couldn't be done here, but the screen way may (the planner decides)
+    missing: bool = False  # the app it is about has no window open
 
 
 # -- the words -------------------------------------------------------------------------------------------------------------
@@ -169,9 +171,9 @@ _DISPLAYS = (  # Win+P's four choices
     ("duplicate", rf"(?:duplicate|mirror|clone)(?:\s+(?:my|the|both))?(?:\s+{_SCREENS})?(?:\s+(?:to|on|onto|with)\s+.{{1,30}})?"
                   rf"|(?:show\s+)?(?:the\s+)?same\s+(?:thing\s+|screen\s+)?on\s+both(?:\s+{_SCREENS})?"),
     ("extend", rf"extend(?:\s+(?:my|the))?(?:\s+{_SCREENS})?(?:\s+(?:to|on|onto)\s+.{{1,30}})?|use\s+(?:both|two)(?:\s+(?:my|the))?\s+{_SCREENS}"),
-    ("pc_only", rf"(?:{_USE}\s+)?(?:only|just)\s+(?:on\s+)?{_LAPTOP}{_AS_SCREEN}|(?:{_USE}\s+)?{_LAPTOP}\s+only|use\s+{_LAPTOP}{_AS_SCREEN}"
+    ("pc_only", rf"(?:{_USE}\s+)?(?:only|just)\s+(?:use\s+|on\s+)?{_LAPTOP}{_AS_SCREEN}|(?:{_USE}\s+)?{_LAPTOP}\s+only|use\s+{_LAPTOP}{_AS_SCREEN}"
                 rf"|turn\s+off\s+{_EXTERNAL}|(?:stop\s+using|disconnect)\s+{_EXTERNAL}"),
-    ("second_only", rf"(?:{_USE}\s+)?(?:only|just)\s+(?:on\s+)?{_EXTERNAL}{_AS_SCREEN}|(?:{_USE}\s+)?{_EXTERNAL}\s+only|use\s+{_EXTERNAL}{_AS_SCREEN}"
+    ("second_only", rf"(?:{_USE}\s+)?(?:only|just)\s+(?:use\s+|on\s+)?{_EXTERNAL}{_AS_SCREEN}|(?:{_USE}\s+)?{_EXTERNAL}\s+only|use\s+{_EXTERNAL}{_AS_SCREEN}"
                     r"|turn\s+off\s+(?:(?:my|the)\s+)?(?:laptop|built-?\s?in|internal)(?:'s)?\s+(?:screen|display)"),
 )
 
@@ -231,6 +233,10 @@ def _place(s: str, verb_given: bool = False) -> Optional[list[Call]]:
             return [Call("window", what, app=_this(m.group("a") or ""))]
         if word == "full screen" and re.match(r"^make\s+(?P<a>.{1,40}?)\s+(?:full\s*screen|bigger\s+to\s+full)$", s):
             return [Call("window", what, app=_this(re.match(r"^make\s+(.{1,40}?)\s+full", s).group(1)))]
+    m = re.match(r"^open\s+(?P<a>.{1,40}?)\s+(?:and\s+(?:snap|put|move|place)\s+it\s+)?(?P<r>(?:to|on|in)\s+the\s+.+)$", s)
+    if m:  # "open Notepad on the left"
+        got = _place(f"snap {m.group('a')} {m.group('r')}")
+        return got if got and _installed(got[0].app) else None
     verb = r"(?:(?:snap|put|move|place|dock|send|shift|tile|drag|throw|keep|arrange)\s+)"
     verb += "?" if verb_given else ""
     for where, words in _WHERE:
@@ -250,7 +256,8 @@ def _this(app: str) -> str:
 
 def _media(s: str) -> Optional[list[Call]]:
     if re.match(r"^(?:what(?:'s|\s+is|s)|which\s+song\s+is)\s+(?:(?:this|that)\s+(?:song|track|music)|(?:this\s+)?(?:song\s+)?(?:is\s+)?(?:currently\s+)?playing(?:\s+(?:right\s+)?now)?"
-                r"(?:\s+on\s+spotify)?|the\s+(?:song|track)(?:\s+(?:name|playing))?)$|^(?:now|currently)\s+playing$", s):
+                r"(?:\s+on\s+spotify)?|the\s+(?:song|track)(?:\s+(?:name|playing))?)$|^(?:now|currently)\s+playing$"
+                r"|^(?:what|which)\s+(?:song|track|music)\s+is\s+(?:this|that|on|it|playing)(?:\s+(?:right\s+)?now)?$", s):
         return [Call("media", "")]
     ahead = r"(?:(?:fast[\s-]?)?forward|skip\s+(?:ahead|forward)|jump\s+(?:ahead|forward)|go\s+forward|seek\s+forward|skip)"
     behind = r"(?:rewind|skip\s+back(?:ward)?s?|jump\s+back(?:ward)?s?|go\s+back|seek\s+back(?:ward)?s?)"
@@ -388,7 +395,42 @@ async def run(call: Call, turn=None, host=None, *, named: bool = True) -> Outcom
         return await _run_set(call, turn, host, named)
     fn = {"info": _run_info, "media": _run_media, "window": _run_window, "spotify": _run_spotify,
           "page": _run_page}[call.kind]
-    return await asyncio.to_thread(fn, call)
+    out = await asyncio.to_thread(fn, call)
+    if call.kind == "window" and out.missing and not call.value and await _open_first(call, turn, host):
+        out = await asyncio.to_thread(fn, call)
+    return out
+
+
+OPEN_WAIT_S = 10.0
+
+
+async def _open_first(call: Call, turn, host) -> bool:
+    """"Snap Notepad left" with no Notepad open: it opens, then it is placed. True once its window is there."""
+    from ..autopilot.desktop.driver import launch_app
+    from ..autopilot.types import PROFILE_NAME
+    from ..platform import arrange
+    from . import private
+    from .entry import app_window
+
+    if turn is None or call.what in ("minimize", "restore") or not _installed(call.app) or not private.allows_app(call.app):
+        return False
+    if await launch_app(turn, host, call.app, profile=PROFILE_NAME, user_asked=True):
+        return False
+    end = time.monotonic() + OPEN_WAIT_S
+    while time.monotonic() < end:
+        await asyncio.sleep(0.3)
+        if app_window(await asyncio.to_thread(arrange.windows), call.app) is not None:
+            return True
+    return False
+
+
+def _installed(app: str) -> bool:
+    from ..platform import apps
+
+    try:
+        return bool(app) and bool(apps.find_app(app))
+    except Exception:
+        return False
 
 
 _SAID = {"volume": "Volume is at {v}%.", "brightness": "Brightness is at {v}%.", "dark_mode": "Dark mode is {v}.",
@@ -600,7 +642,9 @@ def _run_window(call: Call) -> Outcome:
         name = call.app if any(c.isupper() for c in call.app) else " ".join(
             p[:1].upper() + p[1:] for p in call.app.split())
     if win is None:
-        return Outcome(False, f"I don't see {name} open.", unsure=bool(call.app))
+        how = f' If {name} means the app: open app "{name}", then pc "snap {name} {call.what}".' if call.value and _installed(
+            call.app) else ""  # for the planner, which sees whether a document's own thing was meant
+        return Outcome(False, f"I don't see {name} open.{how}", unsure=bool(call.app), missing=bool(call.app))
     if not call.app:
         name = nice(str(win.get("process") or win.get("app") or "")) if "ApplicationFrameHost" not in str(win.get("process")) \
             else str(win.get("title") or "that window")

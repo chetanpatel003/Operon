@@ -1067,6 +1067,8 @@ class Engine:
             self.trace.event("direct", what=f"{call.kind}:{call.what}", ok=out.ok, unsure=out.unsure,
                              ms=int((time.monotonic() - t0) * 1000))
             if out.unsure and not out.ok and not i:
+                # live, 18 Dec: the planner wasn't told, and asked "Which app?" about the app that had been named
+                self._answers.append(f"ALREADY TRIED IN THE BACKGROUND: {out.line}")
                 return None
             ok = ok and out.ok
             self._direct_lines.append(out.line)

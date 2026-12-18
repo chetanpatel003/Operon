@@ -100,6 +100,8 @@ class WakeListener:
         self.note = ""          # why it isn't listening right now (shown in Settings)
         self.device = ""        # the microphone it listens with
         self._opened_default = ""
+        self.checks = 0         # sounds that went through speech recognition
+        self.not_speech = 0     # sounds that had no voice in them, so they didn't
 
     # -- control ----------------------------------------------------------------
     def wanted(self) -> bool:
@@ -135,7 +137,7 @@ class WakeListener:
 
     def status(self) -> dict:
         return {"enabled": self.wanted(), "running": self.running, "error": self.error, "note": self.note,
-                "device": self.device}
+                "device": self.device, "checks": self.checks, "not_speech": self.not_speech}
 
     def _paused(self) -> bool:
         if time.monotonic() < self._pause_until:
@@ -327,7 +329,11 @@ class WakeListener:
             # recognition back to back; a real "Hey Oculiz" follows a pause.
             if time.monotonic() - last_done < check_gap(misses, time.monotonic()):
                 continue
+            if not has_speech(audio[: int(HEAD_S * SAMPLE_RATE)]):
+                self.not_speech += 1
+                continue
             try:
+                self.checks += 1
                 heard = self._check(audio)
                 last_done = time.monotonic()
                 if heard:
@@ -373,6 +379,19 @@ class WakeListener:
         x, y = platform.get().cursor()
         self.pause(COOLDOWN_S)
         self.publish({"type": "wake", "command": rest, "x": x, "y": y})
+        return True
+
+
+def has_speech(audio: np.ndarray) -> bool:
+    """Is there a voice in this sound at all? A fan, typing, a door or music without singing is loud enough to be picked
+    up, and each one cost about 3 s of processor time in speech recognition (18 Dec: measured on an idle PC). The voice
+    detector that comes with it answers in 0.02 s, and let through every "Hey Oculiz" that recognition understands
+    (85 of 85, tests/wake_clips at three noise levels). Any doubt or error counts as speech."""
+    try:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+        return bool(get_speech_timestamps(loudness_fix(audio), VadOptions(threshold=0.4, min_speech_duration_ms=150)))
+    except Exception:
         return True
 
 

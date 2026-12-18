@@ -3,7 +3,8 @@ is the same question twice (the user's decision, 18 Dec 2026), so the last press
 proves it is exactly that message. Every one of these is read from the screen or the user's own words by code:
 
   1. the words tell Oculiz to send (send, text, message, tell ...), and don't hold it back ("don't send", "draft")
-  2. this press sends: a Send button, or Enter in the box the message was typed in
+  2. this press sends: a Send button, or Enter in the box the message was typed in. For a Send button the box is the one
+     Oculiz typed in, or else the one beside the button (the words were there already, from a request that was stopped)
   3. the box holds one message, word for word out of the user's own words
   4. the open chat belongs to the person the words name
   5. the chat list never offered two different people of that name
@@ -80,6 +81,16 @@ def _box(obs: Observation, typed: Optional[Typed]) -> Optional[Control]:
     return hits[0] if len(hits) == 1 and _fold(str(hits[0].value or "")) == _fold(typed.text) else None
 
 
+def _beside(obs: Observation, send: Control) -> Optional[Control]:
+    """The one text box on the Send button's own row, to its left, with words in it."""
+    if not send.box:
+        return None
+    (sx, sy, _, sh) = send.box
+    hits = [c for c in obs.controls if (c.role or "").lower() in _BOXES and not c.secure and c.box and c.box[0] < sx
+            and c.box[1] < sy + sh and sy < c.box[1] + c.box[3] and not _SEARCH.match((c.name or "").strip())]
+    return hits[0] if len(hits) == 1 and _fold(str(hits[0].value or "")) else None
+
+
 _WINDOW_BUTTON = re.compile(r"^(?:minimi[sz]e|maximi[sz]e|restore|close)\b", re.I)
 HEADER_H = 45  # the chat's own header: names this far below the top of its side of the window, never a message's sender
 
@@ -130,6 +141,9 @@ def reading(cmd: Command, ctl: Optional[Control], obs: Observation, typed: Optio
     press = cmd.kind == CommandKind.CLICK and ctl is not None and _SEND.match(ctl.name or "") and cmd.count == 1 and cmd.button == "left"
     enter = cmd.kind == CommandKind.KEY and cmd.key == "Enter"
     box = _box(obs, typed) if press or enter else None
+    if box is None and press and typed is None:
+        box = _beside(obs, ctl)
+        return Message(" ".join(str(box.value).split()), peer(obs, box, offered)) if box is not None else None
     if box is None:
         return None
     to = peer(obs, typed.ctl, offered) or peer(obs, box, offered)  # its name before the words went in, then now
