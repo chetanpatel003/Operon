@@ -28,9 +28,9 @@ First, at most 5 lines naming the steps:
 step "what this step does"
 
 Then commands:
-click @N                 press a control
-click @N double          a double-click (open a file, select a word); also right (its menu), middle, triple, and
-                         held keys: shift, ctrl, alt, cmd (click @N ctrl = add to a selection)
+click @N "its name"      press a control, with its name as the list shows it (checked against @N)
+click @N "name" double   a double-click (open a file, select a word); also right (its menu), middle, triple, and
+                         held keys: shift, ctrl, alt, cmd (click @N "name" ctrl = add to a selection)
 click_at X,Y "label"     only with a PICTURE: its pixels and the name of what is there (the same words may follow:
                          click_at 120,340 "Q3 report.xlsx" double)
 drag X1,Y1 X2,Y2 "label" only with a PICTURE: press on what is named, move, let go (a file onto a folder, a slider)

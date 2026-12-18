@@ -470,11 +470,16 @@ def named_ref(line: str, obs: Optional[Observation]) -> tuple:
     want, have = words(said), words(ctl.name or "")
     if not want or not have or want <= have or have <= want:
         return bare, ""
-    best = None
-    for c in getattr(obs, "controls", ()) or ():
-        if want <= words(c.name or ""):
-            best = c
-            break
+    # Live, 18 Dec (Calculator again): the planner meant Eight and wrote @33 (One). When the name it gave is exactly
+    # one control's name (or, failing that, in exactly one control's name), that control is the one it meant: pressed
+    # with no replan. The safety check still runs on the control that is pressed. Two or none: it's told and looks again.
+    seen = [c for c in getattr(obs, "controls", ()) or () if not getattr(c, "hidden", False)]
+    fold = " ".join(said.casefold().split())
+    exact = [c for c in seen if " ".join((c.name or "").casefold().split()) == fold]
+    near = exact or [c for c in seen if want <= words(c.name or "")]
+    if len(near) == 1:
+        return f"{verb} @{near[0].ref}{rest}", ""
+    best = near[0] if near else None
     hint = f' The control named "{said[:40]}" is @{best.ref}.' if best is not None else ""
     return line, (f'@{ref} IS "{(ctl.name or "")[:40]}", NOT "{said[:40]}".{hint} Use the @N of the control you mean '
                   "(in an app with keys, like Calculator, you may also type with key lines).")

@@ -909,11 +909,14 @@ def test_a_click_that_names_its_control_is_checked_against_it():
 
     from backend.companion.engine.loop import named_ref
 
-    ctls = [_btn("Seven", 89), _btn("One", 97), _btn("Equals", 120)]
+    ctls = [_btn("Seven", 89), _btn("One", 97), _btn("Equals", 120), _btn("Memory add", 130),
+            _btn("Memory recall", 131)]
     obs = N(controls=ctls, control=lambda r: next((c for c in ctls if c.ref == r), None))
     assert named_ref('click @97 "One"', obs) == ("click @97", "")
-    line, note = named_ref('click @89 "One"', obs)
-    assert '@89 IS "Seven"' in note and "@97" in note
+    # live, 18 Dec: the name it gave is one control's name: that control is the one it meant, pressed with no replan
+    assert named_ref('click @89 "One"', obs) == ("click @97", "")
+    line, note = named_ref('click @89 "Memory"', obs)  # two controls fit: it's told and looks again
+    assert '@89 IS "Seven"' in note and "@130" in note
     assert named_ref('click @120 "=" double', obs) == ("click @120 double", "")  # nothing to compare: kept, no name
     assert named_ref("click @97", obs) == ("click @97", "")
     assert named_ref('point @97 "the one key"', obs)[1] == ""
