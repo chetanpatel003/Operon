@@ -817,3 +817,11 @@ def test_a_file_name_with_a_space_left_unquoted_is_still_one_name():
     r = parse.parse("```powershell\nGet-ChildItem -Filter *.pdf ~/Documents -Recurse\n```", home=home,
                     dialect="powershell", win=True)  # a folder after the filter is still a folder
     assert [c.args["path"].text[-9:] for c in r.commands] == ["Documents"] and r.commands[0].args["name"] == "*.pdf"
+
+
+def test_the_allowance_check_has_time_and_cards_name_pointer_actions():
+    from backend.companion import gate, scope
+
+    assert scope.TIMEOUT_S >= 5  # a Haiku reply at 2.03 s must not empty the task's allowance list
+    assert gate.summary("drag", {}, "It has been a pleasure", "").startswith("Drag across ") and "It has been a pleasure" in gate.summary("drag", {}, "It has been a pleasure", "")
+    assert gate.summary("drag", {}, "", "") != "drag"

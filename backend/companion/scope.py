@@ -42,7 +42,9 @@ ACTIONS = ("open", "copy", "click", "type", "send", "move", "rename", "trash", "
 MAX_RULES = 6
 ON_MAX = 120
 MAX_TOKENS = 160
-TIMEOUT_S = 2.0
+TIMEOUT_S = 6.0  # live, 19 Dec: Haiku took 2.03 s, the 2 s limit cut it off, the list came back empty and the
+#                  task's first drag asked "drag?" for no reason. It starts with the task and runs beside the plan
+#                  (about 4 s), so the gate rarely waits for it at all.
 
 SYSTEM = (
     "You read one request a user made to a desktop assistant and list what it allows the assistant to do. "

@@ -287,6 +287,12 @@ def summary(kind: str, args: dict, label: str = "", app: str = "") -> str:
         return f"Copy {n} characters to your clipboard"
     if kind == "click":
         return f"Click {quoted(label) if label else 'the button'}{where}"
+    if kind == "click_at":
+        return f"Click {quoted(label) if label else 'there'}{where}"
+    if kind == "drag":  # live, 19 Dec: the card said just "drag"
+        return f"Drag {'across ' + quoted(label) if label else 'with the mouse'}{where}"
+    if kind == "hover":
+        return f"Point at {quoted(label) if label else 'it'}{where}"
     if kind == "set_value":
         return f"Type into {quoted(label) if label else 'the field'}{where}"
     if kind == "handoff":

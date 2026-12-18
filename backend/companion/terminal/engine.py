@@ -473,7 +473,7 @@ def _closing(said: list[str], read_said: list[tuple[str, str]]) -> list[str]:
 def _tail(st: TurnState) -> list[str]:
     """F102: said last: what a size scan left out, and the folders it couldn't read."""
     out = list(dict.fromkeys(x for x in st.tail if x))
-    if st.unreadable:
+    if st.unreadable and not st.found:  # live, 19 Dec: "Opened Cafe budget.xlsx in Excel. Couldn't read 3 folders."
         out.append("Couldn't read 1 folder." if st.unreadable == 1 else f"Couldn't read {st.unreadable:,} folders.")
     return out
 
