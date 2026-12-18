@@ -184,8 +184,34 @@ async def _driver(turn, host, mode: Mode):
 FRONT_WAIT_S = 4.0
 
 
-async def _wait_for_new_front(before: int, limit_s: float = FRONT_WAIT_S) -> bool:
-    """True once a new usable window is in front; False if none came in time."""
+# Browser processes (Windows exe names) and macOS bundle ids: where an opened page shows
+BROWSER_APPS = frozenset({"msedge", "chrome", "brave", "firefox", "opera", "vivaldi", "arc", "com.google.chrome",
+                          "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.browser",
+                          "com.apple.safari", "org.mozilla.firefox", "safari", "google chrome", "microsoft edge"})
+
+
+def _opened_kind(turn) -> tuple[str, str]:
+    """What the last open was: ("browser", "") for a page, ("app", name) for an app, else ("", "")."""
+    if getattr(turn, "engine_opened_kind", "") == "browser":
+        return "browser", ""
+    app = str(getattr(turn, "engine_opened_app", "") or "")
+    return ("app", app) if app else ("", "")
+
+
+def _is_what_opened(front: dict, want: tuple[str, str]) -> bool:
+    kind, app = want
+    if kind == "browser":
+        names = {str(front.get(k) or "").lower().removesuffix(".exe") for k in ("process", "app", "bundle_id")}
+        return bool(names & BROWSER_APPS)
+    if kind == "app":
+        return app_window([front], app) is not None
+    return True
+
+
+async def _wait_for_new_front(before: int, limit_s: float = FRONT_WAIT_S, want: tuple[str, str] = ("", "")) -> bool:
+    """True once a new usable window is in front, and when the open said what it was (a page, an app), that kind of
+    window: live, 18 Dec, a page opened behind the Calculator the user had been using, Calculator came to the front
+    and the form was "filled" there. False if none came in time."""
     from .. import platform
 
     t_end = time.monotonic() + limit_s
@@ -195,7 +221,7 @@ async def _wait_for_new_front(before: int, limit_s: float = FRONT_WAIT_S) -> boo
         except Exception:
             return True
         hwnd = int(front.get("hwnd") or 0)
-        if hwnd and hwnd != before and front.get("pid") and not not_a_target(front):
+        if hwnd and hwnd != before and front.get("pid") and not not_a_target(front) and _is_what_opened(front, want):
             return True
         await asyncio.sleep(0.25)
     return False
@@ -270,7 +296,9 @@ async def _rebind(turn, host, mode: Mode):
     Jarvis: an app takes a moment to come up (Spotify, Word); until a new usable window is in front (not the one
     worked in before, not Oculiz's, not another app's overlay), look again, for up to FRONT_WAIT_S."""
     before = int(getattr(turn, "engine_front_hwnd", 0) or 0)
-    if DRIVER_FACTORY is None and before and not await _wait_for_new_front(before):
+    want = _opened_kind(turn)
+    turn.engine_opened_kind = ""
+    if DRIVER_FACTORY is None and before and not await _wait_for_new_front(before, want=want):
         _bring_forward_what_opened(turn)
     d = await _driver(turn, host, mode)
     if d is not None:
@@ -514,6 +542,8 @@ class OpenHost:
         host = (urlsplit(page).hostname or "").lower().removeprefix("www.")
         if named and host:
             seed_gate_scope(getattr(self.turn, "task", None), {host})
+        if not addr:
+            self.turn.engine_opened_kind = "browser"  # the rebind waits for a browser window, not just any new one
         res = await act_mod.act(self.turn, self.host, act_mod.Action("open_url", {"url": url}), profile=PROFILE_NAME)
         return "ok" if res.ok else str(res.status)
 

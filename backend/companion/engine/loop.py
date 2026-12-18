@@ -592,6 +592,7 @@ class Engine:
         # item 4: the user's yes, kept for the task and honoured by every check under the engine (gate, opener)
         self._approvals = approvals_mod.Approvals(getattr(getattr(getattr(actor, "gate", None), "turn", None), "task",
                                                           None))
+        self._failed: dict[tuple, tuple[int, str]] = {}  # actions that failed, by control: never repeated blindly
         self._trail: list[str] = []  # item 5: the steps taken, by control name (never a typed value)
         self._recipe: Optional[dict] = None  # item 5: a way that worked here before, shown to the planner
         self._place = ""  # where the task began (an app's name or a site's host): where its recipe belongs
@@ -1705,6 +1706,19 @@ class Engine:
             await show(target)  # E2: ring the target for a moment, then act
             if self.stopped():
                 raise _Finish(self._result(STOPPED, "Stopped."))
+        key = self._attempt_key(cmd, ctl)
+        tries = self._failed.get(key, (0, ""))
+        if tries[0] >= (1 if tries[1] in ("declined", "cancelled") else 2):
+            # Live, 18 Dec (a time field): the same failing type ran five times. An action that failed twice on the
+            # same control (or that the user declined once) is not run again: the planner must find another way.
+            self._bad += 1
+            self.trace.event("line", ok=False, reason="repeat_of_failed", kind=cmd.kind.value)
+            self._answers.append(f'"{what[:80]}" HAS ALREADY FAILED ({tries[1] or "no change"}). Do NOT repeat it. '
+                                 "Do it another way (click the field, then key lines; another control), or leave it "
+                                 "and say what's left in done.")
+            if self._bad >= self.limits.max_bad_lines:
+                raise _Finish(self._result(FAILED, "I couldn't find a way to do that, so I stopped."))
+            raise _Replan()
         entry = self.tasks.add_command(what, cmd.kind.value, tasks_mod.RUNNING, verdict.rule, target)
         t1 = time.monotonic()
         res = await self.actor(cmd, ctl, self._obs, confirmed)
@@ -1715,6 +1729,9 @@ class Engine:
         if self.stopped():
             raise _Finish(self._result(STOPPED, "Stopped."))
         if not res.ok:
+            self._failed[key] = (tries[0] + 1, str(res.reason or ""))
+            self._answers.append(f'"{what[:80]}" DIDN\'T WORK ({res.reason or "no change"}): look at the screen and do '
+                                 "it another way, not the same way again.")
             self._miss(res.reason or "act_failed")
             raise _Replan()
         self._ledger.note(cmd, ctl)
@@ -1722,6 +1739,13 @@ class Engine:
         self._stale = True
         if self._limit():
             raise _Replan()
+
+    @staticmethod
+    def _attempt_key(cmd: Command, ctl: Optional[Control]) -> tuple:
+        """The same action on the same control (by name: refs change between looks); never a typed value."""
+        name = " ".join(((ctl.name if ctl is not None else "") or "").split()).casefold()[:80]
+        where = name or (f"@{cmd.ref}" if cmd.ref is not None else (cmd.text or "")[:60].casefold())
+        return cmd.kind.value, getattr(ctl, "role", "") if ctl is not None else "", where
 
     def _learn(self) -> None:
         """Item 5: a done with nothing the engine checked failing keeps its steps for the next task like it here."""
