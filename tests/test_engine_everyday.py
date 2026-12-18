@@ -159,6 +159,8 @@ def world(monkeypatch):
     # an app already open is used as it is (OpenHost.use_open); here no app is open, whatever this machine has open
     monkeypatch.setattr(entry.OpenHost, "use_open", lambda self, name: False)
     monkeypatch.setattr(tab_reuse, "note_opened", lambda *a, **k: None)
+    monkeypatch.setattr("backend.companion.folders.known_folder", lambda name: f"/home/me/{name}")
+    monkeypatch.setattr("backend.companion.platform.opener.open_path", lambda p, *a, **k: {"path": p, "folder": True})
     monkeypatch.setattr(entry, "QUICK_FACTORY", lambda: None)
     handed: list[str] = []
 

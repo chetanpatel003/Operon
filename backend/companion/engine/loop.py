@@ -879,7 +879,7 @@ class Engine:
             res = await self._instant()
             if res is not None:
                 return res
-        elif live_question(self.goal) and modes.acts(self.mode):
+        elif live_question(self.goal):  # in every mode: nothing on the screen is touched
             await self._live_answer(self.goal)
         elif modes.acts(self.mode) and self.opener is not None:
             await self._app_first()
@@ -1135,7 +1135,7 @@ class Engine:
         planner decides."""
         if self._direct is None:
             return None
-        if self.mode == Mode.DRY_RUN and any(c.kind not in ("info", "set", "page") for c in calls):
+        if self.mode == Mode.DRY_RUN and any(c.kind not in ("info", "set", "page", "folder") for c in calls):
             return self._result(PLANNED, "I would do that in the background, without touching your screen.")
         ok = True
         for i, call in enumerate(calls):
@@ -1218,7 +1218,7 @@ class Engine:
                 raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
             raise _Replan()
         for call in calls:
-            if self.mode == Mode.DRY_RUN and call.kind not in ("info", "set", "page"):
+            if self.mode == Mode.DRY_RUN and call.kind not in ("info", "set", "page", "folder"):
                 self.tasks.add_command(f"{line[3:].strip().strip(chr(34))[:80]} (in the background)", "pc", tasks_mod.PLANNED)
                 continue
             t0 = time.monotonic()

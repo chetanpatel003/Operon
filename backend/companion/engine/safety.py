@@ -152,6 +152,13 @@ def _verb(cmd: Command) -> str:
 NAV_ROLES = frozenset({"link", "tab", "treeitem", "listitem", "dataitem", "row", "cell", "gridcell", "option"})
 
 
+# Keys of a calculator or a number pad: pressing one by name can't send, pay, delete or change anything outside it.
+_PAD = frozenset("""zero one two three four five six seven eight nine 0 1 2 3 4 5 6 7 8 9 plus minus add subtract multiply
+divide equals equal percent point decimal clear + - * / = % . × ÷ − c ce ac""".split()) | {
+    "multiply by", "divide by", "decimal separator", "decimal point", "clear entry", "all clear", "positive negative",
+    "square root", "square", "reciprocal", "left parenthesis", "right parenthesis"}
+
+
 def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope], check: Optional[object] = None) -> str:
     """Why this command needs no risk call, or ""."""
     if cmd.kind in READ_ONLY_KINDS:
@@ -161,6 +168,10 @@ def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope],
             and check is not None and getattr(check, "tier", None) in (Tier.READ, Tier.CHANGE) \
             and getattr(check, "allowed", False) and not getattr(check, "reason_code", ""):
         return "navigate"
+    if cmd.kind == CommandKind.CLICK and ctl is not None and not ctl.secure and cmd.button == "left" and not cmd.mods \
+            and (ctl.role or "").lower() == "button" and " ".join((ctl.name or "").lower().split()) in _PAD \
+            and check is not None and getattr(check, "allowed", False) and not getattr(check, "reason_code", ""):
+        return "number_pad"
     if cmd.kind == CommandKind.KEY and cmd.key not in ("Enter", "Space", "Backspace") and cmd.key not in KEY_COMBOS:
         return "plain_key"
     if cmd.kind == CommandKind.TYPE and ctl is not None and not ctl.secure and (ctl.role or "").lower() in FIELD_ROLES \

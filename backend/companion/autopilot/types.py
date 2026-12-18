@@ -136,7 +136,7 @@ CHAR_KEYS = tuple("abcdefghijklmnopqrstuvwxyz0123456789")
 # Never: force quit, lock, log out, power, screenshots: not in the table, so refused (errors.BAD_ARGUMENT).
 COMBO_SAFE, COMBO_REVERSIBLE, COMBO_ASKS = "safe", "reversible", "asks"
 KEY_COMBOS: dict = {
-    "cmd+t": COMBO_SAFE, "cmd+n": COMBO_SAFE, "cmd+f": COMBO_SAFE, "cmd+r": COMBO_SAFE, "cmd+l": COMBO_SAFE, "cmd+[": COMBO_SAFE,
+    "cmd+t": COMBO_SAFE, "cmd+n": COMBO_SAFE, "cmd+f": COMBO_SAFE, "cmd+a": COMBO_SAFE, "cmd+r": COMBO_SAFE, "cmd+l": COMBO_SAFE, "cmd+[": COMBO_SAFE,
     "cmd+]": COMBO_SAFE, "ctrl+tab": COMBO_SAFE, "ctrl+shift+tab": COMBO_SAFE, "cmd+c": COMBO_SAFE, "cmd+z": COMBO_SAFE,
     **{f"cmd+{n}": COMBO_SAFE for n in range(1, 10)},
     "cmd+w": COMBO_REVERSIBLE, "cmd+v": COMBO_REVERSIBLE, "cmd+x": COMBO_REVERSIBLE,

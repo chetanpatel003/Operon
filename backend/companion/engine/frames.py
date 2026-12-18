@@ -16,6 +16,7 @@ from ..autopilot.types import Screenshot
 
 MAX_EDGE = 1024  # pixels, longest edge, sent to the planner
 DIGEST_EDGE = 64  # the change test compares a tiny grey copy, so a blinking caret alone doesn't count
+SPOT_THRESHOLD = 18  # one cell of the tiny copy this different: a part of the screen changed (a caret changes one by under 12)
 CHANGE_THRESHOLD = 2.0  # mean absolute difference (0-255) on the tiny copy that counts as "changed"
 
 
@@ -65,8 +66,10 @@ class FrameGate:
             return d != self._last_digest
         if self._last_tiny is None or len(tiny) != len(self._last_tiny):
             return True
-        diff = sum(abs(a - b) for a, b in zip(tiny, self._last_tiny)) / len(tiny)
-        return diff >= self.threshold
+        # Live, 18 Dec: Calculator showed 351 and the planner was told "unchanged" (a few digits hardly move the mean of
+        # the whole screen), so it cleared the right answer and started again. One spot that changed is a change.
+        diffs = [abs(a - b) for a, b in zip(tiny, self._last_tiny)]
+        return sum(diffs) / len(diffs) >= self.threshold or max(diffs) >= SPOT_THRESHOLD
 
     def pick(self, shot: Optional[Screenshot]) -> Optional[Screenshot]:
         """The frame to send now, or None (no image, or the planner already saw this screen)."""

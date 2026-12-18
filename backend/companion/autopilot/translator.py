@@ -24,6 +24,7 @@ log = logging.getLogger("oculiz.autopilot.translator")
 
 MAX_REPLY = 4000
 MAX_TEXT = 500  # type / select / wait_for
+MAX_WRITE = 3000  # type: a note, a list, an email written into an app
 MAX_WORDS = 400  # ask (characters)
 # say / done: the answer shown in the card. Live, 18 Dec: a correct summary of an email (430 characters) was refused as
 # "too long" and the task went round until it timed out. An answer card holds a paragraph or two.
@@ -58,6 +59,7 @@ _KEYS_BY_LOWER = {k.lower(): k for k in KEYS}
 
 # Shell or code shapes outside quotes. A reply with one is code, not a step.
 _CODE_OUTSIDE = re.compile(r"[;|&`<>{}$\\]|\$\(|&&|\|\||\bimport\b|\bdef\b|\bexec\b|\beval\b|\bos\.|\bsubprocess\b")
+_TYPES = re.compile(r'type\s+@\d+\s+"', re.I)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -121,11 +123,11 @@ def _tokens(s: str) -> list[tuple[str, str]]:
     return out
 
 
-def _text(tok: tuple[str, str], limit: int, what: str) -> str:
+def _text(tok: tuple[str, str], limit: int, what: str, lines: bool = False) -> str:
     if tok[0] != "str":
         raise _Bad(errors.BAD_ARGUMENT, f"{what} must be in quotes")
-    v = tok[1]
-    if len(v) > limit or _CONTROL.search(v) or "\n" in v or "\r" in v:
+    v = tok[1].replace("\\n", "\n") if lines else tok[1]
+    if len(v) > limit or _CONTROL.search(v) or (not lines and "\n" in v) or "\r" in v:
         raise _Bad(errors.BAD_ARGUMENT, f"{what} too long or has control characters")
     return v
 
@@ -224,7 +226,7 @@ def _parse(reply: str) -> Command:
     s = reply.strip()
     if "```" in s:
         raise _Bad(errors.CODE_REFUSED, "code fence")
-    if "\n" in s or "\r" in s:
+    if ("\n" in s or "\r" in s) and not _TYPES.match(s):
         raise _Bad(errors.BAD_ARGUMENT, "more than one line")
     toks = _tokens(s)
     if not toks:
@@ -314,7 +316,9 @@ def _parse(reply: str) -> Command:
         cmd = Command(kind)
     elif kind in (CommandKind.TYPE, CommandKind.SELECT):
         exactly(2)
-        cmd = Command(kind, ref=_ref(rest[0]), text=_text(rest[1], MAX_TEXT, "text"))
+        # text to write may be a list, a letter: it goes in as one paste, so a line break never presses Enter
+        writes = kind is CommandKind.TYPE
+        cmd = Command(kind, ref=_ref(rest[0]), text=_text(rest[1], MAX_WRITE if writes else MAX_TEXT, "text", writes))
     elif kind is CommandKind.KEY:
         exactly(1)
         k = _text(rest[0], 20, "key") if rest[0][0] == "str" else rest[0][1]

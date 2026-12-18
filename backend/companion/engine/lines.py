@@ -14,7 +14,7 @@ MAX_ANSWER_LINE = 4000  # `done "…"`: the answer, which may hold a list over s
 MAX_OFFICE_LINE = 4000  # an `office` line may hold a table's cells or a paragraph
 
 
-_DONE = re.compile(r'\s*done\s+"', re.IGNORECASE)
+_DONE = re.compile(r'\s*(?:done|type\s+@\d{1,7})\s+"', re.IGNORECASE)  # an answer, or text to write: either may have lines
 
 
 def _too_long(s: str) -> bool:

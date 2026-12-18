@@ -2,9 +2,10 @@
 
 Written 18 December 2026. Everything from the Windows side is on this branch, and it already contains all of `main`.
 
-**What has been tested:** the engine was driven live on Windows up to commit `c6436e9`. The new look and the removal of
-the ring by the cursor (`9e31b05`, `4081935`, `09d28bb`) were checked in a browser preview and by the tests only; the
-Windows live test comes next. **Nothing on this branch has been run on a Mac**: not the build, not the Rust shell, not
+**What has been tested:** the app was driven live on Windows on 18 December, build `09d28bb`: web answers, Spotify and
+YouTube controls, Netflix (profile, search, play, pause), opening apps, pointing, and making an Excel file worked. The
+bugs that run found are fixed in the commits after it, covered by `tests/test_live_18dec.py`; a live check of those
+fixes on Windows comes next. **Nothing on this branch has been run on a Mac**: not the build, not the Rust shell, not
 the AppleScript. Expect fixes to follow on this same branch, so pull again before a release build.
 
 ## Build it
@@ -31,6 +32,11 @@ QuickTime, VLC, Word, Excel and PowerPoint as each is first used.
 - **Settings pages** (`platform/settings_pages.py`): opened only when asked for, then walked by clicks.
 - **Look and feel:** `frontend/premium.css`, `motion.css`, `motion.js`, `settings-ui.js`, `sounds.js`. Shared pages, so
   the Mac gets them as they are. The ring by the cursor is gone; the voice level now sits in a pill beside the orb.
+
+- **Live questions** (the next match, trains, weather, news, fares) go straight to the web search and are answered in the
+  card, with no look at the screen. Lists, quotes and long text in an answer are safe.
+- **Typing** several lines at once, **select all** (`cmd+a`), full screen for the video that plays, and the user's own
+  folders opened at once. Rust changed too: `KEY_COMBOS` in `shell_socket.rs`.
 
 ## Please decide or know
 
@@ -66,6 +72,7 @@ QuickTime, VLC, Word, Excel and PowerPoint as each is first used.
 | Snap, maximise, minimise, other screen | `arrange._mac_arrange` | Written. It always moves **window 1** of the app, not the window the user named |
 | Settings pages | `settings_pages.PAGES[].mac` | Addresses filled in, unchecked. No Mac page for Control Panel, Start menu or installed apps. The window is not brought forward as on Windows |
 | Player controls | `media.mac_sessions` | AppleScript per player, so only the players in `_MAC_PLAYERS`; a browser tab is not covered |
+| Full screen for a browser's video | `direct._full_screen` | Needs the browser's player, which `mac_sessions` doesn't list: on a Mac it maximises the window instead |
 | Spotify by its own tool | `spotify.py` | Looks for `spotify_cli` inside `Spotify.app`; whether the Mac app ships it there is unknown |
 | A song puts the user's screen back | `engine/loop.py screen_home` | Windows only; returns None on a Mac |
 | New Excel and Word files | `office_mac.py` | Written before this branch, unchecked |
@@ -81,7 +88,9 @@ QuickTime, VLC, Word, Excel and PowerPoint as each is first used.
 4. "Snap Safari left", then with two Safari windows open.
 5. Play something in Spotify, then "pause", "next song", "go forward 30 seconds". The mouse must not move.
 6. "Open Notes and write a shopping list": the green pointer glides to each place and the screen edges glow.
-7. `python -m pytest -q` in `.venv-mac`.
+7. "When is the next India match?" and "trains from Delhi to Patna tomorrow": a card with the answer, nothing opened.
+8. "Open Notes and write a to-do list for a client meeting", then "select all the text and copy it".
+9. `python -m pytest -q` in `.venv-mac`.
 
 ## Known test failures (also on `main`)
 

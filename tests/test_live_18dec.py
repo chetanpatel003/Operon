@@ -96,3 +96,55 @@ def test_a_folder_named_after_something_else_is_not_one_of_these():
     for words in ("open my goa trip folder", "open music", "open desktop"):
         got = direct.match(words)
         assert not got or got[0].kind != "folder", words
+
+
+def test_text_to_write_may_have_lines():
+    from backend.companion.autopilot import translator
+
+    [line] = _read('type @34 "To do:\n- Print the deck\n- Call "Ravi" first"\n')[:1]
+    assert translator.translate('type @34 "To do:\n- Print the deck"').command.text == "To do:\n- Print the deck"
+    assert translator.translate(r'type @34 "a\nb"').command.text == "a\nb"
+    assert line.startswith("type @34") and "Call" in line
+    assert not translator.translate('select @3 "a\nb"').ok and not translator.translate("click @2\nclick @3").ok
+
+
+def test_select_all_is_a_key():
+    from backend.companion.autopilot import translator
+
+    assert translator.translate('key "cmd+a"').command.key == "cmd+a"
+
+
+def test_a_few_new_digits_are_a_changed_screen():
+    import base64
+    import io
+
+    from PIL import Image, ImageDraw
+
+    from backend.companion.autopilot.types import Screenshot
+    from backend.companion.engine.frames import FrameGate
+
+    def shot(draw):
+        im = Image.new("RGB", (1920, 1080), (32, 32, 32))
+        draw(ImageDraw.Draw(im))
+        b = io.BytesIO()
+        im.save(b, "PNG")
+        return Screenshot(b64=base64.b64encode(b.getvalue()).decode(), px=im.size, origin=(0, 0), scale=1.0)
+
+    g = FrameGate()
+    assert g.pick(shot(lambda d: None)) is not None
+    assert g.pick(shot(lambda d: d.rectangle((600, 500, 601, 518), fill="white"))) is None  # a caret
+    assert g.pick(shot(lambda d: d.rectangle((1300, 90, 1400, 130), fill="white"))) is not None  # 351
+
+
+def test_a_number_pad_needs_no_risk_call():
+    from types import SimpleNamespace as S
+
+    from backend.companion.autopilot.types import Command, CommandKind
+    from backend.companion.engine.safety import fast_allow
+
+    ok = S(allowed=True, reason_code="", tier=None)
+    b = lambda name: S(role="button", name=name, secure=False)  # noqa: E731
+    click = Command(CommandKind.CLICK, ref=3)
+    assert fast_allow(click, b("Multiply by"), None, ok) == "number_pad" and fast_allow(click, b("Five"), None, ok)
+    for name in ("Send", "Delete", "Pay now", "Clear all history", "OK"):
+        assert fast_allow(click, b(name), None, ok) == "", name

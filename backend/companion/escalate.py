@@ -105,6 +105,13 @@ def judge(before: Look, after: Look, fp: dict | None, kind: str, value: str | No
     return Check(UNSURE, "other_change")
 
 
+def _still(prev: Check, last: Check) -> bool:
+    """Something else on the screen changed and it has stopped changing: what the action did is there to see. Live, 18
+    Dec: each digit pressed in Calculator waited the full 1.5 s, the display having changed at once."""
+    return last.reason == "other_change" and prev.after is not None and last.after is not None \
+        and {_sig(c) for c in prev.after.controls} == {_sig(c) for c in last.after.controls}
+
+
 async def check(look, before: Look, fp: dict | None, kind: str, value: str | None = None, read_value=None,
                 within: float = CHECK_WITHIN_S, sleep=asyncio.sleep, clock=time.monotonic, settle: bool = False) -> Check:
     """Look again at POLL_AT until `within` seconds: done as soon as it shows,
@@ -135,7 +142,7 @@ async def check(look, before: Look, fp: dict | None, kind: str, value: str | Non
         if last.result == DONE:
             break
         if settle and last.reason == prev.reason and (
-                last.reason == "target_gone" or (last.reason == "no_change" and kind == "set_value" and now is not None)):
+                last.reason == "target_gone" or _still(prev, last) or (last.reason == "no_change" and kind == "set_value" and now is not None)):
             break
     last.ms = round((clock() - t0) * 1000)
     return last
