@@ -207,7 +207,7 @@
   const cmp = {
     enabled: $("#cmpEnabled"), provider: $("#cmpVoiceProvider"),
     voice: $("#cmpVoice"), lang: $("#cmpLanguage"), status: $("#cmpStatus"), note: $("#cmpVoiceNote"),
-    wake: $("#cmpWake"), convo: $("#cmpConvo"), wakeStatus: $("#cmpWakeStatus"), cursor: $("#cmpCursorStyle"),
+    wake: $("#cmpWake"), convo: $("#cmpConvo"), replies: $("#cmpReplies"), wakeStatus: $("#cmpWakeStatus"), cursor: $("#cmpCursorStyle"),
     orb: $("#cmpOrb"), orbRow: $("#cmpOrbRow"), orbOpen: $("#cmpOrbOpen"), orbReset: $("#cmpOrbReset"),
     background: $("#cmpBackground"), login: $("#cmpLogin"), loginNote: $("#cmpLoginNote"),
   };
@@ -311,7 +311,12 @@
     }
     cmp.voice.disabled = vp === "system";
     cmp.wake.checked = s.wake_word_enabled !== false;
-    cmp.convo.checked = c.conversation !== false;
+    const replies = !!(c.voice && c.voice.replies);
+    cmp.replies.checked = replies;
+    cmp.convo.checked = s.companion_conversation !== false;
+    // Keeping a spoken conversation going needs spoken answers
+    cmp.convo.disabled = !replies;
+    document.getElementById("cmpConvoRow")?.setAttribute("aria-disabled", String(!replies));
     setSeg(cmp.cursor, c.cursor_style === "static" || c.cursor_style === "off" ? "static" : "animated");
     cmp.orb.checked = !!(c.orb && c.orb.enabled);
     setSeg(cmp.orbOpen, (c.orb && c.orb.open_on) || "hover");
@@ -327,7 +332,9 @@
         ? `<span class="dot"></span>Connect an AI that can see images (OpenRouter is easiest) in <a href="#" data-goto="ai">Connect AI</a> to turn the companion on.`
         : `<span class="dot"></span>Sign in to Oculiz to turn the companion on: it runs on Oculiz AI.`;
     document.getElementById("cmpBoost")?.addEventListener("click", (e) => { e.preventDefault(); window.OculizOnboarding?.boost(); });
-    cmp.note.textContent = vp === "openai"
+    cmp.note.textContent = !replies
+      ? "Voice replies are off: answers show on screen."
+      : vp === "openai"
       ? "Speaking with OpenAI's voice (uses your OpenAI key)."
       : vp === "natural"
         ? "Speaking with Oculiz's natural voice. It runs on this PC: free, private, works offline."
@@ -344,6 +351,7 @@
         companion_language: cmp.lang.value,
         wake_word_enabled: cmp.wake.checked,
         companion_conversation: cmp.convo.checked,
+        companion_voice_replies: cmp.replies.checked,
         companion_cursor_style: segValue(cmp.cursor) || "animated",
         orb_enabled: cmp.orb.checked, orb_open_on: segValue(cmp.orbOpen) || "hover",
         run_in_background: cmp.background.checked, start_at_login: cmp.login.checked,
@@ -355,7 +363,7 @@
     // The wake listener takes a moment to open the mic: show its real state.
     if (cmp.wake.checked) setTimeout(loadCompanion, 1500);
   }
-  [cmp.enabled, cmp.provider, cmp.voice, cmp.lang, cmp.wake, cmp.convo, cmp.orb, cmp.background].forEach((el) => el.addEventListener("change", () => saveCompanion()));
+  [cmp.enabled, cmp.replies, cmp.provider, cmp.voice, cmp.lang, cmp.wake, cmp.convo, cmp.orb, cmp.background].forEach((el) => el.addEventListener("change", () => saveCompanion()));
   // F28: what macOS says about the login item (approval needed, too old).
   async function showLoginNote() {
     let status = null;

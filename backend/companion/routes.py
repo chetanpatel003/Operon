@@ -693,7 +693,9 @@ async def config_info() -> dict:
         "enabled_setting": bool(s.get("companion_enabled", True)),
         "set_up": bool(app_settings.load_all().get("onboarding_done")),
         "guiding": session.STATE.guide is not None,
-        "conversation": bool(s.get("companion_conversation", True)),
+        # Talking back and forth needs a spoken answer: only with voice replies on
+        "conversation": bool(s.get("companion_conversation", True)) and bool(s.get("companion_voice_replies", False)),
+        "voice_replies": bool(s.get("companion_voice_replies", False)),
         "orb": {
             "enabled": bool(s.get("orb_enabled", True)),
             "open_on": s.get("orb_open_on") or "hover",
@@ -708,7 +710,7 @@ _SETTING_KEYS = {
     "natural_voice", "voice_engine", "mic_device",
     "companion_model", "companion_language", "companion_speech_speed", "companion_cursor_style",
     "orb_enabled", "orb_open_on", "wake_word_enabled", "run_in_background", "start_at_login",
-    "companion_conversation",
+    "companion_conversation", "companion_voice_replies",
 }
 
 

@@ -391,3 +391,13 @@ class SentenceSpeaker:
         if self._buffer.strip():
             speak(self._buffer)
         self._buffer = ""
+
+
+class SilentSpeaker:
+    """A voice turn's answer with voice replies off (Settings → Companion): it streams onto the screen, nothing is said."""
+
+    def push(self, chunk: str) -> None:
+        pass
+
+    def flush(self) -> None:
+        pass

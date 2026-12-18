@@ -185,9 +185,7 @@ async def _preload_voice_pipeline() -> None:
 
         voice_stt._get_model()
         voice_tts._ensure_worker()
-        from .voice import natural as voice_natural
-
-        voice_natural.warm()
+        # The natural voice is loaded when the user starts talking, not here (voice/natural.py: IDLE_RELEASE_S)
 
     def _warm_companion():
         from .companion import platform as companion_platform
@@ -409,7 +407,9 @@ async def live_turn(request: LiveTurnRequest):
         )
         decision = await router_engine.route(query_request, fast=True)
         voice_tts.stop_pending()
-        speaker = voice_tts.SentenceSpeaker()
+        # Voice replies off (the default): the answer only streams onto the screen
+        speaker = voice_tts.SentenceSpeaker() if app_settings.load().get("companion_voice_replies", False) \
+            else voice_tts.SilentSpeaker()
         async for event in _stream_answer(query_request, decision, log_id, speaker=speaker):
             yield event
 
@@ -1529,7 +1529,9 @@ async def voice_session(request: VoiceSessionRequest):
         )
         decision = await router_engine.route(query_request, fast=True)
         voice_tts.stop_pending()
-        speaker = voice_tts.SentenceSpeaker()
+        # Voice replies off (the default): the answer only streams onto the screen
+        speaker = voice_tts.SentenceSpeaker() if app_settings.load().get("companion_voice_replies", False) \
+            else voice_tts.SilentSpeaker()
         async for event in _stream_answer(query_request, decision, log_id, speaker=speaker):
             yield event
 

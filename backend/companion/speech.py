@@ -41,7 +41,18 @@ VOICE_STYLE = (
 Callback = Callable[[str, str], None]  # (event "start"|"end"|"error", line_id)
 
 
+def replies_on() -> bool:
+    """Oculiz answers out loud (Settings → Companion → Voice replies). Off by default."""
+    return bool(app_settings.load().get("companion_voice_replies", False))
+
+
 def provider() -> str:
+    """The voice that speaks this answer, or "off" (voice replies are off: lines show on screen, with no sound)."""
+    return voice_provider() if replies_on() else "off"
+
+
+def voice_provider() -> str:
+    """The voice Oculiz would speak with (the Settings choice), whether or not voice replies are on."""
     pref = (app_settings.load().get("companion_voice_provider") or "auto").lower()
     if pref == "system":
         return "system"
@@ -53,7 +64,7 @@ def provider() -> str:
 
 
 def describe() -> dict:
-    p = provider()
+    p = voice_provider()
     s = app_settings.load()
     voice = {"openai": s.get("companion_voice") or DEFAULT_OPENAI_VOICE,
              "natural": natural.voice()}.get(p, s.get("voice_id") or "system")
@@ -61,6 +72,7 @@ def describe() -> dict:
         "provider": p,
         "voice": voice,
         "openai_voices": list(OPENAI_VOICES),
+        "replies": replies_on(),
         "natural_available": natural.available(),
         "natural_voices": [{"id": k, "name": v} for k, v in natural.VOICES.items()],
     }
@@ -90,7 +102,9 @@ class LineSpeaker:
 
         if mute.muted():  # test-only switch (voice.mute, with the fake brain): lines play silently
             self.provider = "muted"
-        target = {"system": self._run_system, "muted": self._run_muted}.get(self.provider, self._run_streamed)
+        # "off": voice replies are off; each line shows at once, with no sound (and no voice is loaded)
+        target = {"system": self._run_system, "muted": self._run_muted, "off": self._run_muted}.get(
+            self.provider, self._run_streamed)
         self._thread = threading.Thread(target=target, daemon=True, name="oculiz-voice")
         self._thread.start()
 

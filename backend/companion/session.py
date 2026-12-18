@@ -292,6 +292,19 @@ CLEAR_NO_SPEECH = 0.6     # Whisper's own odds that a segment is no speech; abov
 CLEAR_LOGPROB = -1.0      # a segment's average log-probability; below it, the words are a guess
 
 
+def _warm_voice() -> None:
+    """The user is talking: the answer will likely be spoken, so the natural voice gets ready meanwhile (if it's the
+    voice in use)."""
+    try:
+        from . import speech
+        from ..voice import natural
+
+        if speech.provider() == "natural":
+            natural.warm_soon()
+    except Exception:
+        pass
+
+
 def transcribe(audio, hint_words: list[str] | None = None) -> str:
     return heard(audio, hint_words)[0]
 
@@ -308,6 +321,7 @@ def heard(audio, hint_words: list[str] | None = None) -> tuple[str, bool]:
 
     if audio is None or audio.size == 0:
         return "", False
+    _warm_voice()
     from .wake import loudness_fix
 
     audio = loudness_fix(audio)

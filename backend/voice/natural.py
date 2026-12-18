@@ -38,6 +38,12 @@ _kokoro = None
 _load_lock = threading.Lock()
 _synth_lock = threading.Lock()
 _failed = False
+# Light (the user, 18 Dec: "use less ram, be a lighter software"): the voice (~170 MB) is no longer loaded at startup.
+# It is loaded when the user starts talking (warm_soon: it's ready by the time the answer is), or at the first spoken
+# answer, and let go after IDLE_RELEASE_S without speaking.
+IDLE_RELEASE_S = 600.0
+_last_used = 0.0
+_reaper_on = False
 
 
 def model_dir() -> Path | None:
@@ -94,7 +100,57 @@ def _load():
             print(f"[natural voice] unavailable: {e!r}", file=sys.stderr)
             raise
         _kokoro = k
+        _touch()
+        _start_reaper()
         return k
+
+
+def _touch() -> None:
+    global _last_used
+    import time
+
+    _last_used = time.monotonic()
+
+
+def release_if_idle(now: float | None = None) -> bool:
+    """Let the voice go when it hasn't spoken for IDLE_RELEASE_S. True if it was let go."""
+    global _kokoro
+    import time
+
+    now = time.monotonic() if now is None else now
+    if _kokoro is None or now - _last_used < IDLE_RELEASE_S:
+        return False
+    with _load_lock, _synth_lock:
+        if _kokoro is None or now - _last_used < IDLE_RELEASE_S:
+            return False
+        _kokoro = None
+    import gc
+
+    gc.collect()
+    return True
+
+
+def _start_reaper() -> None:
+    global _reaper_on
+    if _reaper_on:
+        return
+    _reaper_on = True
+
+    def run() -> None:
+        import time
+
+        while True:
+            time.sleep(60)
+            release_if_idle()
+
+    threading.Thread(target=run, name="oculiz-voice-reaper", daemon=True).start()
+
+
+def warm_soon() -> None:
+    """The user started talking: get the voice ready in the background (nothing if it's ready or not this voice)."""
+    if _kokoro is not None or not enabled():
+        return
+    threading.Thread(target=warm, name="oculiz-voice-warm", daemon=True).start()
 
 
 def warm() -> None:
@@ -170,6 +226,7 @@ def synth(text: str, voice_id: str | None = None, speed: float | None = None) ->
     import numpy as np
 
     k = _load()
+    _touch()
     v = voice_id or voice()
     sp = speed if speed is not None else float(app_settings.load().get("companion_speech_speed") or 1.0)
     sp = max(0.6, min(sp, 1.6))

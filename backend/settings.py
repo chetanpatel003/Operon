@@ -21,6 +21,9 @@ _DEFAULTS = {
     # On-screen companion (backend/companion/).
     "companion_enabled": True,
     "companion_show_buddy": True,
+    # Oculiz answers out loud, or only on screen (its actions and the answer card). Off by default (the user, 18 Dec:
+    # lighter; Freefall and Skydive don't always talk back): the voice is then never loaded.
+    "companion_voice_replies": False,
     "companion_voice_provider": "auto",  # auto (OpenAI if connected, else natural) | natural | system
     "companion_voice": "marin",  # OpenAI voice
     "natural_voice": "af_heart",  # Oculiz's natural voice (Kokoro), see voice/natural.py
