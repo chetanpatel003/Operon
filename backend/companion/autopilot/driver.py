@@ -19,7 +19,8 @@ H0 (Chetan, 15 December 2026): when the window's tree gives no usable control, o
 (Observation.image: types.Screenshot, with its size and its scale to logical points). act(click_at x,y "label") clicks that
 point in logical points; a Driver refuses it (ActResult reason) outside the app in front or the image (off_window), on a
 secure field (secure_field) or on a sensitive region (sensitive_region), and when what is really at the point has a name
-that disagrees with the label (neither contains the other, ignoring case: no_such_control); Check judges the label (and
+that disagrees with the label and is one that sends, pays or deletes (no_such_control: 19 Dec, any other name only
+helps, the picture decides); Check judges the label (and
 what is at the point, where the observation shows it) like any click, and Verify checks it like any click. A point
 comes from this turn's screenshot only and is never saved. A Driver that can't do it says not_supported.
 

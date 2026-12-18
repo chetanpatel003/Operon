@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 
 from ..autopilot.types import CommandKind
 
+SHOWN = 32  # characters of a box's text a look carries (uia.py, ax.py)
 _NORM = re.compile(r"[\W_]+", re.U)
 
 
@@ -60,7 +61,12 @@ class Expect:
             if not w or len(hits) != 1 or hits[0].value is None:
                 return None
             self.last = str(hits[0].value)
-            return w in _norm(self.last)
+            seen = _norm(self.last)
+            if w not in seen and len(self.last) >= SHOWN:
+                # 19 Dec: a look carries only the start of a box's text. Longer text was then read as "not typed", and
+                # would have been typed again. Its start is there: it went in; something else there: can't be told here.
+                return True if seen and w.startswith(seen) else None
+            return w in seen
         if self.kind == "site":
             where = str(getattr(obs, "where", "") or "")
             if not where.lower().startswith(("http://", "https://")):

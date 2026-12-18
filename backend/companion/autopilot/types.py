@@ -58,7 +58,7 @@ class CommandKind(str, Enum):
     # the point. Only on the app in front, never on a secure field or a sensitive region, checked by Verify; a point
     # is never saved or reused.
     CLICK_AT = "click_at"  # click_at x,y "label"
-    TYPE = "type"  # type @ref "text"
+    TYPE = "type"  # type @ref "text" | type "text" (where the cursor is, after a click there)
     SELECT = "select"  # select @ref "option"
     KEY = "key"  # key "Enter"
     SCROLL = "scroll"  # scroll up|down
@@ -87,7 +87,7 @@ class CommandKind(str, Enum):
 REQUIRES: dict[CommandKind, tuple[str, ...]] = {
     CommandKind.CLICK: ("ref",),
     CommandKind.CLICK_AT: ("x", "y", "text"),  # text: the label of what it clicks
-    CommandKind.TYPE: ("ref", "text"),
+    CommandKind.TYPE: ("text",),  # ref: the box; without one, where the cursor is (the Driver checks what has it)
     CommandKind.SELECT: ("ref", "text"),
     CommandKind.KEY: ("key",),
     CommandKind.SCROLL: ("direction",),

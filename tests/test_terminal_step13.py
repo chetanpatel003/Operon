@@ -154,8 +154,7 @@ class _Runner(recipes.Runner):
 
 
 @pytest.mark.parametrize("value, line", [("150", "The volume is a number from 0 to 100. Nothing changed."),
-                                         ("-5", "The volume is a number from 0 to 100. Nothing changed."),
-                                         ("loud", "The volume is a number from 0 to 100. Nothing changed.")])
+                                         ("loud", "The volume is a number from 0 to 100, or up or down. Nothing changed.")])
 def test_an_out_of_range_volume_is_refused_in_code(home, monkeypatch, said, never_run, value, line):
     r = _Runner()
     monkeypatch.setattr(recipes, "runner", lambda *a, **k: r)

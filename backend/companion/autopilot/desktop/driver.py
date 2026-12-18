@@ -34,7 +34,7 @@ from typing import Optional
 
 from ... import escalate, platform
 from ...platform import fingerprint as fp_mod
-from .. import errors
+from .. import errors, tiers as tiers_mod
 from ..types import (PROFILE_NAME, ActResult, Command, CommandKind, Control, DRIVER_KINDS, Lane, Observation,
                      TaskLimits)
 from . import controls as ctl
@@ -44,6 +44,10 @@ from .look import Scope, WindowHost, gather
 from .signals import Signals
 
 _ON_CONTROL = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT})
+# What can't take text when it has the keyboard: letters there press things or jump about
+_NOT_FOR_TEXT = frozenset({"button", "checkbox", "radio", "link", "tab", "listitem", "treeitem", "menuitem", "slider",
+                           "splitbutton", "header", "dataitem"})
+NO_CURSOR = "no_cursor_in_a_text_place"
 WAIT_POLL_S = 0.5
 SCROLL_NOTCHES = 3  # Freefall parity: a scroll with no count moves this many wheel notches
 NAME_MIN = 0.8  # find(): how close a name must be (fingerprint.name_score) for the same control
@@ -234,6 +238,8 @@ class DesktopDriver:
         k = command.kind
         if k == CommandKind.CLICK and command.pointer():
             return await self._pointer_click_ref(command, done)
+        if k == CommandKind.TYPE and command.ref is None:
+            return await self._type_here(command, done)
         if k in _ON_CONTROL:
             if command.ref is None:
                 return done(False, reason=errors.NO_SUCH_CONTROL)
@@ -354,6 +360,7 @@ class DesktopDriver:
         """What is really at the point (Accessibility): never a secure field or a sensitive region, and (need_name) its
         name agrees with the label. "" when it may go on, else an errors code."""
         from ... import sensitive
+        from ...engine import risky
         from ..fake_driver import names_agree
 
         try:
@@ -366,9 +373,55 @@ class DesktopDriver:
             return errors.SECURE_FIELD
         if sensitive.classify(list(self._raw.values()) + [dict(hit)], target=dict(hit)) is not None:
             return errors.SENSITIVE_REGION
-        if need_name and not names_agree(str(hit.get("name") or ""), label):
+        # What the AI sees is the truth; the app's own names only help. Live, 19 Dec (Notepad): the AI saw the empty page
+        # and clicked it three times, and each click was refused because the app calls that place something else. An
+        # icon, a canvas, a drawing, a game: most of what is on a screen has another name or none. So a name that differs
+        # stops a click only when the thing there is one that sends, pays or deletes and the AI meant something else.
+        name = " ".join(str(hit.get("name") or "").split())
+        if need_name and not names_agree(name, label) and not hit.get("editable") \
+                and risky.which(name) and not risky.which(label):
+            self.at_point = name[:60]
             return errors.NO_SUCH_CONTROL
         return ""
+
+    async def _type_here(self, command: Command, done) -> ActResult:
+        """`type "text"`: where the cursor is, as a person types after clicking there. For every place the app doesn't
+        list as a text box (a canvas, an editor of its own, a game's chat). Never into a password or card field, and
+        never when a button, a list or a plain web page has the keyboard (there, letters are shortcuts)."""
+        pid = int(self.scope.window.get("pid") or 0)
+        if pid <= 0 or not command.text or not self._front_is_this_app(pid):
+            return done(False, reason=errors.OFF_WINDOW)
+        P = platform.get()
+        try:
+            f = await asyncio.to_thread(P.focused) or {}
+        except Exception:
+            f = {}
+        if f.get("password") or f.get("secure") or tiers_mod._NEVER_NAME.search(str(f.get("name") or "")):
+            return done(False, reason=errors.SECURE_FIELD)
+        if str(f.get("kind") or "") in _NOT_FOR_TEXT or f.get("read_only"):
+            return done(False, reason=NO_CURSOR)
+
+        async def send() -> ActResult:
+            try:
+                ok = await asyncio.to_thread(P.input, "type", text=command.text)
+            except Exception:
+                ok = False
+            if not ok:
+                return done(False, reason=errors.NOT_SUPPORTED)
+            seen = None
+            if f.get("rect"):  # the words are there, when the place can be read; else the next look shows it
+                await self._sleep(0.15)
+                x, y, w, h = f["rect"]
+                try:
+                    now = await asyncio.to_thread(P.value_at, x + w / 2, y + h / 2)
+                except Exception:
+                    now = None
+                if now and " ".join(command.text.split()) in " ".join(str(now).split()):
+                    seen = True
+            return done(True, changed=seen)
+
+        box = Control(ref=-1, role="textbox", name=str(f.get("name") or ""))
+        return await self._gate().run(command, box, self.scope.app, send)
 
     def _sender_click(self, done, x: float, y: float):
         """H0's plain click (the shell's click op), as Oculiz's own input: the pointer watch expects it."""

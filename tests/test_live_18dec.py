@@ -363,3 +363,163 @@ def test_a_stale_model_list_never_keeps_a_question_waiting(monkeypatch):
     t0 = time.monotonic()
     assert ai_models.refresh_status()["status"] and time.monotonic() - t0 < 0.3
     assert asked.wait(2)
+
+
+# -- live, 19 Dec: the installed build ------------------------------------------------------------------------------
+def test_a_writing_page_is_told_from_a_web_page():
+    from backend.companion import uia
+
+    assert uia._doc_editable(True, False, True)  # Notepad
+    assert not uia._doc_editable(True, True, True)  # a web page, a PDF: read-only
+    assert not uia._doc_editable(True, False, False)  # no value of its own
+
+
+def test_typing_on_a_page_adds_at_the_cursor_and_only_once(monkeypatch):
+    """The page's value is never set (that replaces what the user wrote), and no second way writes it again."""
+    from backend.companion import act as act_mod
+    from backend.companion import escalate
+    from backend.companion.platform import fingerprint
+
+    page = {"kind": "edit", "name": "Text editor", "rect": [0, 0, 900, 700], "enabled": True, "page": True}
+    ways = []
+
+    class Host:
+        def look(self, prep=None):
+            return escalate.Look(controls=[dict(page)], windows=(1,), front=1)
+
+        def value_at(self, x, y):
+            return "old line"  # the text never shows up
+
+    async def act(turn, host, action, **kw):
+        ways.append(action.way)
+        return act_mod.Result("ok", {"sent": True})
+
+    class Tr:
+        def step(self, *a, **k):
+            return {}
+
+    monkeypatch.setattr(act_mod, "act", act)
+    turn = type("T", (), {"tr": Tr(), "prep": None, "emit": lambda self, e: None})()
+    asyncio.run(escalate.run_step(turn, Host(), fingerprint.fingerprint(page), "set_value", value="new"))
+    assert "press" not in ways and len(ways) == 1
+
+
+def test_text_added_to_a_page_counts_as_typed():
+    from backend.companion import escalate
+    from backend.companion.platform import fingerprint
+
+    page = {"kind": "edit", "name": "Text editor", "rect": [0, 0, 900, 700], "enabled": True, "page": True}
+    look = escalate.Look(controls=[page], windows=(1,), front=1)
+    got = escalate.judge(look, look, fingerprint.fingerprint(page), "set_value", "• Agenda\n• Notes", "Title\r• Agenda\r• Notes\r")
+    assert got.result == escalate.DONE and got.reason == "value"
+
+
+def test_an_old_change_never_takes_a_bare_undo():
+    from backend.companion import tasks
+
+    store = tasks.Store()
+    assert not store.fresh_undo()
+    store._undos.append(tasks.Undo("copy", {"text": "x"}, "the copy"))
+    assert store.fresh_undo()
+    store._undos[:] = [tasks.Undo("copy", {"text": "x"}, "the copy", at=time.time() - 3600)]
+    assert not store.fresh_undo()
+
+
+def test_opening_a_file_and_asking_a_question_end_there():
+    from backend.companion.engine import loop
+
+    assert loop.just_open("open the latest pdf from my downloads folder") and loop.just_open("please open my downloads")
+    for more in ("open word and write a letter", "open the latest pdf and summarise it", "summarise the pdf"):
+        assert not loop.just_open(more)
+    assert loop.just_asked("which country hosts the next olympics") and loop.live_question("who won the last cricket world cup")
+    for other in ("what's on my screen", "open the site of the next olympics", "how do i write this in excel"):
+        assert not loop.just_asked(other)
+
+
+def _sight_driver(monkeypatch, at=None, focus=None):
+    """The real desktop driver's two new decisions, with only the operating system stood in for."""
+    from backend.companion import platform
+    from backend.companion.autopilot.desktop import driver as drv
+
+    sent = []
+
+    class P:
+        def element_at(self, x, y, full=False):
+            return at
+
+        def focused(self):
+            return focus
+
+        def value_at(self, x, y):
+            return "".join(t for k, t in sent if k == "type")
+
+        def input(self, what, **kw):
+            sent.append((what, kw.get("text", "")))
+            return True
+
+    class Gate:
+        async def run(self, cmd, ctl, app, send):
+            return await send()
+
+    d = drv.DesktopDriver.__new__(drv.DesktopDriver)
+    d._raw, d.at_point = {}, ""
+    d.scope = type("S", (), {"window": {"pid": 7}, "app": "Canvas"})()
+    d._front_is_this_app = lambda pid: True
+    d._gate = lambda: Gate()
+
+    async def nap(s):
+        return None
+
+    d._sleep = nap
+    monkeypatch.setattr(platform, "get", lambda: P())
+    return d, sent
+
+
+def test_a_click_goes_by_what_the_ai_sees(monkeypatch):
+    for name in ("Text editor", "Pane 4", "", "Toolbar"):
+        d, _ = _sight_driver(monkeypatch, at={"kind": "control", "name": name, "rect": [0, 0, 9, 9]})
+        assert asyncio.run(d._point_check(5, 5, "Empty writing area")) == ""
+    for name in ("Send", "Delete", "Pay now"):  # the one thing a wrong aim must never press
+        d, _ = _sight_driver(monkeypatch, at={"kind": "button", "name": name, "rect": [0, 0, 9, 9]})
+        assert asyncio.run(d._point_check(5, 5, "Empty writing area")) and d.at_point == name
+    d, _ = _sight_driver(monkeypatch, at={"kind": "edit", "name": "Password", "password": True, "rect": [0, 0, 9, 9]})
+    assert asyncio.run(d._point_check(5, 5, "Empty writing area")) == "secure_field"
+
+
+def test_typing_where_the_cursor_is(monkeypatch):
+    from backend.companion.autopilot import translator
+    from backend.companion.autopilot.types import ActResult
+
+    cmd = translator.translate('type "one\ntwo"').command
+    assert cmd.ref is None and cmd.text == "one\ntwo"
+    done = lambda ok, changed=None, reason="": ActResult(ok, changed=changed, reason=reason)
+    for focus in (None, {"kind": "control", "name": "", "rect": [0, 0, 9, 9]}, {"kind": "edit", "name": "Chat", "rect": [0, 0, 9, 9]}):
+        d, sent = _sight_driver(monkeypatch, focus=focus)
+        assert asyncio.run(d._type_here(cmd, done)).ok and sent == [("type", "one\ntwo")]
+    for focus in ({"kind": "edit", "name": "x", "password": True}, {"kind": "edit", "name": "Card number"},
+                  {"kind": "button", "name": "OK"}, {"kind": "control", "name": "Inbox", "read_only": True}):
+        d, sent = _sight_driver(monkeypatch, focus=focus)
+        assert not asyncio.run(d._type_here(cmd, done)).ok and sent == []
+
+
+def test_background_never_types_where_the_users_cursor_is():
+    from backend.companion.autopilot import translator
+    from backend.companion.engine import safety
+    from backend.companion.engine.modes import Mode
+
+    cmd = translator.translate('type "hello"').command
+    assert safety.base_rules(cmd, None, None, Mode.BACKGROUND).rule == "background_no_pointer"
+    assert safety.base_rules(cmd, None, None, Mode.DRIVE) is None
+
+
+def test_long_text_is_not_read_as_missing():
+    from backend.companion.engine.verify import Expect
+
+    def check(want, shown):
+        c = type("C", (), {"role": "textbox", "name": "Body", "secure": False, "value": shown})()
+        return Expect("typed", "x", want, "textbox", "Body").check(type("O", (), {"controls": [c]})())
+
+    long = "Client meeting: agenda, numbers, questions and next steps"
+    assert check(long, long[:32]) is True
+    assert check(long, "Something else that was there bef") is None  # added after the user's own words
+    assert check("hello", "hell") is False

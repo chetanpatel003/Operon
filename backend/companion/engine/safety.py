@@ -68,7 +68,8 @@ def secure_target(cmd: Command, ctl: Optional[Control]) -> bool:
 def base_rules(cmd: Command, ctl: Optional[Control], obs: Observation, mode: Mode) -> Optional[Verdict]:
     if secure_target(cmd, ctl):
         return Verdict(DENY, "secure_field", "That field is for a password or code. Please fill it in yourself.")
-    if mode == Mode.BACKGROUND and (cmd.kind in POINTER_KINDS or cmd.pointer()):
+    if mode == Mode.BACKGROUND and (cmd.kind in POINTER_KINDS or cmd.pointer()
+                                    or (cmd.kind == CommandKind.TYPE and cmd.ref is None)):  # the cursor is the user's
         return Verdict(DENY, "background_no_pointer",
                        "That needs the pointer, and Background mode never moves it. Switch to Drive in Settings.")
     return None

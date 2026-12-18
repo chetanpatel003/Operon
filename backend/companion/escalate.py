@@ -63,6 +63,11 @@ def _hit(fp: dict | None, controls: list[dict]) -> dict | None:
     return got[0] if got else None
 
 
+def _words(text: str) -> str:
+    """Text as one line: an editor keeps its own line ends, and its own idea of spaces at them."""
+    return " ".join(text.split())
+
+
 def _same(a: dict | None, b: dict | None) -> bool:
     if not a or not b:
         return False
@@ -87,6 +92,9 @@ def judge(before: Look, after: Look, fp: dict | None, kind: str, value: str | No
     if hb is not None and hb.get("dialog") in ("sheet", "dialog", "popover") and ha is None \
             and not any(c.get("dialog") == hb.get("dialog") for c in after.controls):
         return Check(DONE, "dialog_closed")  # a button in a sheet closed it: our action's result
+    if kind in ("set_value", "type") and value and value_now and hb is not None and hb.get("page") \
+            and _words(value) in _words(value_now):
+        return Check(DONE, "value")  # a writing page: the text is in it, with whatever was there before
     if kind in ("set_value", "type") and value is not None and value_now is not None and value_now == value:
         return Check(DONE, "value")
     if ha is not None and hb is not None and (
@@ -279,6 +287,13 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
             out.result, out.reason, out.status = UNSURE, "target_gone", "unsure"
             break
         out.hit = hit
+        if kind == "set_value" and hit.get("page"):
+            # A writing page: the text goes in at the cursor, as a person types it. Setting the page's value would
+            # replace everything the user has there, and a second try would write it twice.
+            if way == "press":
+                continue
+            if ran:
+                break
         if ran:
             if out.tier == act_mod.IRREVERSIBLE:
                 out.reason = "irreversible"  # checked once, then handed over: never tried again

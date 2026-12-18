@@ -37,7 +37,11 @@ click_at X,Y "label"     only with a PICTURE: its pixels and the name of what is
 drag X1,Y1 X2,Y2 "label" only with a PICTURE: press on what is named, move, let go (a file onto a folder, a slider,
                          a window's edge); over words it SELECTS them: from just before the first to just after the last
 hover X,Y "label"        only with a PICTURE: rest the pointer there (a tooltip, a menu that opens on hover)
-type @N "text"           type into a field: the GOAL's words, or writing it asks you to compose
+type @N "text"           type into a field: the GOAL's words, or writing it asks you to compose. On a writing page
+                         (Notepad, Notes, an editor) it goes in at the cursor and keeps what is there; the first line
+                         is the place to start, key cmd+end the place to add
+type "text"              the same where the cursor is, for a place to write that the list does NOT have: click_at it in
+                         the PICTURE first, then this
 select @N "option"       pick an option
 key "Enter"              a key or shortcut: Enter, Tab, Escape, Backspace, Delete, arrows, Home, End, a letter or digit,
                          "ctrl+a" all, "ctrl+c" copy, "ctrl+x" cut, "ctrl+v" paste, "ctrl+z" undo, "ctrl+y" redo, "ctrl+b",

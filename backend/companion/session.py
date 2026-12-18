@@ -1883,7 +1883,7 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
     skill it named)."""
     tr = turn.tr
     sc = router.shortcut(_router_request(inp, user_text, skill_start, guide_active=STATE.guide is not None,
-                                         can_undo=STATE.tasks.can_undo))
+                                         can_undo=STATE.tasks.fresh_undo()))
     if sc is not None and sc.name == "model_switch":
         tr.router(stage=1, profile="none", capture=False, rule="shortcut:model_switch")
         msg, rest = await _switch_model(turn, inp.mode, *sc.value)
@@ -1892,7 +1892,7 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
             return None
         user_text = rest
         sc = router.shortcut(_router_request(inp, user_text, skill_start, guide_active=STATE.guide is not None,
-                                         can_undo=STATE.tasks.can_undo),
+                                         can_undo=STATE.tasks.fresh_undo()),
                              after="model_switch")
     if sc is not None and sc.name == "autopilot_setting":
         # Part A (F263): words can't change the Autopilot switch; say where it is. Nothing changes, no model call.

@@ -59,7 +59,7 @@ _MOD_WORDS = {"shift": "shift", "ctrl": "ctrl", "control": "ctrl", "alt": "alt",
 
 # Shell or code shapes outside quotes. A reply with one is code, not a step.
 _CODE_OUTSIDE = re.compile(r"[;|&`<>{}$\\]|\$\(|&&|\|\||\bimport\b|\bdef\b|\bexec\b|\beval\b|\bos\.|\bsubprocess\b")
-_TYPES = re.compile(r'type\s+@\d+\s+"', re.I)
+_TYPES = re.compile(r'type\s+(?:@\d+\s+)?"', re.I)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -314,6 +314,9 @@ def _parse(reply: str) -> Command:
     elif kind is CommandKind.CLEAR:
         exactly(0)
         cmd = Command(kind)
+    elif kind is CommandKind.TYPE and rest and rest[0][0] == "str":
+        exactly(1)  # type "text": where the cursor is
+        cmd = Command(kind, text=_text(rest[0], MAX_WRITE, "text", True))
     elif kind in (CommandKind.TYPE, CommandKind.SELECT):
         exactly(2)
         # text to write may be a list, a letter: it goes in as one paste, so a line break never presses Enter

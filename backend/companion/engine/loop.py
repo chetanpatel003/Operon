@@ -411,7 +411,7 @@ def describe(cmd: Command, ctl: Optional[Control]) -> str:
     if k == CommandKind.HOVER:
         return f'Point at "{cmd.text[:40]}"'
     if k == CommandKind.TYPE:
-        return f"Type into {name} ({len(cmd.text)} characters)".strip()
+        return f"Type into {name or 'the place with the cursor'} ({len(cmd.text)} characters)"
     if k == CommandKind.SELECT:
         return f"Choose an option in {name}".strip()
     if k == CommandKind.KEY:
@@ -478,11 +478,30 @@ def changes(question: str) -> bool:
 
 _LIVE_TOPIC = (r"\b(?:weather|forecast|temperature|news|headlines?|scores?|match(?:es)?|fixtures?|flights?|trains?|buses|"
                r"fares?|prices?|rates?|stocks?|shares?|sensex|nifty|bitcoin|crypto|election|traffic|pnr|sunrise|sunset|"
-               r"released?|release date)\b")
+               r"released?|release date|who won|winners?|world cup|champions?)\b")
 _NOT_JUST_ASKED = (r"\b(?:open|play|show me how|go to|click|type|write|make|create|book|buy|order|send|email|mail|message|"
                    r"whatsapp|remind|add|save|put|search (?:on|in|for .+ on)|find my|this|that|these|here|my|screen|page|"
                    r"tab|file|folder|sheet|cell|column|slide|document|spreadsheet|excel|word|powerpoint|app|then|"
                    r"compare|research|report)\b")
+
+
+def just_asked(goal: str) -> bool:
+    """A question, with nothing to open, make or do and nothing on the screen in it."""
+    import re as _re
+
+    g = " ".join((goal or "").lower().split())
+    return 8 <= len(g) <= 160 and not _re.search(_NOT_JUST_ASKED, g) and bool(
+        g.endswith("?") or _re.match(r"(?:who|what|when|where|which|how|is|are|was|were|did|does|do|has|have|will)\b", g))
+
+
+def just_open(goal: str) -> bool:
+    """Only opening something ("open the latest pdf from my downloads folder"): once it is open, that was all."""
+    import re as _re
+
+    g = " ".join((goal or "").lower().split())
+    return bool(_re.match(r"(?:please |can you |could you )*(?:open|launch|show me|bring up)\b", g)) and not _re.search(
+        r"[,;]|\b(?:and|then|after|write|type|add|change|edit|read|tell|summari[sz]e|explain|translate|play|click|send|"
+        r"print|save|scroll|go to|find|how|what|why)\b", g)
 
 
 def live_question(goal: str) -> bool:
@@ -642,7 +661,8 @@ def mistake_note(rule: str, obs: Optional[Observation]) -> str:
         return (f"that point is outside the picture{size}. Use a control's @N, or a point inside the picture, "
                 "in the picture's own pixels.")
     if rule == "check:no_such_control":
-        return "there is no such control on this look. Use an @N from the list as it is now."
+        return ("there is no such @N on this look. Use one from the list as it is now, or, when the list doesn't have what "
+                "you see, click_at it in the PICTURE.")
     if rule == "check:control_disabled":
         return "that control is greyed out. Do what makes it available first, or another way."
     return ("a value in it isn't allowed (a key that isn't on the list, a web address that isn't http(s), a label "
@@ -1892,6 +1912,10 @@ class Engine:
         self._files_runs += 1
         self._files_acted = self.acted = self.acted + 1
         said = " ".join(str(x) for x in (out.get("said") or []))[:400]
+        if out.get("ended") == "done" and said.lower().startswith("opened") and just_open(self.goal):
+            # Live, 19 Dec: "open the latest pdf from my downloads folder" was open at 7.7 s and went on for 6 s more,
+            # looking at it and asking a model whether that was all
+            raise _Finish(self._result(DONE, ""))
         self._answers.append(f"FILES HAS DONE ITS PART AND TOLD THE USER: {said or 'done'}. Look at this screen: if the "
                              "goal needs more on it (typing into the app Files opened, a click, a chart), do that with "
                              "screen commands now; if the goal is complete, write done \"Finished.\". Never hand the "
@@ -1925,7 +1949,7 @@ class Engine:
             self._answers.append("NOT A LIVE QUESTION: answer it from what you know now, with done \"<the answer>\". "
                                  "Never mention a web search.")
             raise _Replan()
-        if not self.acted and not self._direct_lines and live_question(self.goal):
+        if not self.acted and not self._direct_lines and (live_question(self.goal) or just_asked(self.goal)):
             await self._live_answer(q)  # the whole request: what the search says is the answer
         self.trace.event("web", phase="start")
         self._searching()
@@ -2283,8 +2307,15 @@ class Engine:
             raise _Finish(self._result(STOPPED, "Stopped."))
         if not res.ok:
             self._failed[key] = (tries[0] + 1, str(res.reason or ""))
-            self._answers.append(f'"{what[:80]}" DIDN\'T WORK ({res.reason or "no change"}): look at the screen and do '
-                                 "it another way, not the same way again.")
+            there = str(getattr(self.driver, "at_point", "") or "")
+            if there:
+                self.driver.at_point = ""
+            self._answers.append(f'"{what[:80]}" DIDN\'T WORK ({res.reason or "no change"}): '
+                                 + (f'what is really at that point is "{there}", which you did not mean. ' if there else
+                                    "nothing that takes text has the cursor: click into the place to write first. "
+                                    if res.reason == "no_cursor_in_a_text_place" else "")
+                                 + "Look at the screen and do it another way, not the same way again: the list, the "
+                                   "PICTURE (click_at what you see, then type \"text\"), or the keyboard.")
             self._miss(res.reason or "act_failed")
             raise _Replan()
         self._ledger.note(cmd, ctl)

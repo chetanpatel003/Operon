@@ -51,7 +51,30 @@ _P_RECT, _P_PID, _P_CTYPE, _P_NAME, _P_ENABLED, _P_OFFSCREEN = 30001, 30002, 300
 _P_HELP, _P_PASSWORD, _P_VALUE, _P_EXPAND, _P_SELECTED, _P_TOGGLE = 30013, 30019, 30045, 30070, 30079, 30086
 # F19: LegacyIAccessible's state; STATE_SYSTEM_DEFAULT marks a dialog's default button.
 _P_LEGACY_STATE, STATE_SYSTEM_DEFAULT = 30096, 0x100
-_EXTRA = (_P_HELP, _P_PASSWORD, _P_VALUE, _P_EXPAND, _P_SELECTED, _P_TOGGLE, _P_LEGACY_STATE)
+_P_FOCUSABLE, _P_READONLY, _P_HAS_VALUE = 30009, 30046, 30043
+_EXTRA = (_P_HELP, _P_PASSWORD, _P_VALUE, _P_EXPAND, _P_SELECTED, _P_TOGGLE, _P_LEGACY_STATE, _P_FOCUSABLE, _P_READONLY,
+          _P_HAS_VALUE)
+# A writing page: where a whole text is written (Notepad, a code editor, a mail's body). Live, 19 Dec: Windows calls
+# Notepad's page a "document", not an "edit", and it fills most of its window, so it was left out twice over: the AI
+# never saw where to write and clicked around an empty page for a minute. A web page or a PDF is a document too, but a
+# read-only one. Typing into a page adds at the cursor; it never replaces what is written there (escalate.run_step).
+_DOCUMENT = 50030
+PAGE_MIN_H = 200  # a text box this tall (pixels) is a page too
+
+
+def _doc_editable(focusable, read_only, has_value) -> bool:
+    """It takes the keyboard and has a value that can be set (one without a value also says "not read-only")."""
+    return focusable is True and has_value is True and read_only is False
+
+
+def _is_page_doc(el) -> bool:
+    """The same, for one element read on its own (what is at a point, what has the keyboard)."""
+    try:
+        return (el.CurrentControlType == _DOCUMENT and (el.CurrentClassName or "") not in _HEAVY_CLASSES
+                and _doc_editable(bool(el.CurrentIsKeyboardFocusable), el.GetCurrentPropertyValue(_P_READONLY),
+                                  el.GetCurrentPropertyValue(_P_HAS_VALUE)))
+    except Exception:
+        return False
 
 
 _P_AUTOMATION_ID, _P_LEGACY_DESC = 30011, 30094
@@ -249,9 +272,15 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
             except Exception:
                 ct, x, y, w, h, offscreen = 0, 0, 0, 0, 0, True
             inside = w > 0 and h > 0 and x < bx + bw and y < by + bh and x + w > bx and y + h > by
+            page = False
+            if ct == _DOCUMENT and (_cached(child, _P_CLASS) or "") not in _HEAVY_CLASSES \
+                    and _doc_editable(_cached(child, _P_FOCUSABLE), _cached(child, _P_READONLY), _cached(child, _P_HAS_VALUE)):
+                ct, page = 50004, True
+            elif ct == 50004 and h >= PAGE_MIN_H:
+                page = True
             if ct == _TEXT and (texts >= TEXT_MAX or offscreen):
                 ct = 0  # past the cap, or hidden: not read (it is still walked into below)
-            if (ct in _CT or ct == _TEXT) and not offscreen and w >= 4 and h >= 4 and w * h <= 0.6 * bw * bh:
+            if (ct in _CT or ct == _TEXT) and not offscreen and w >= 4 and h >= 4 and (page or w * h <= 0.6 * bw * bh):
                 cx, cy = x + w / 2, y + h / 2
                 if bx <= cx < bx + bw and by <= cy < by + bh:
                     try:
@@ -297,6 +326,8 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
                                 item["value"] = " ".join(val.split())[:32]
                         elif ct == 50004:
                             item["password"] = True
+                        if page and not item.get("password"):
+                            item["page"] = True
                         out.append(item)
                         seen_names.add(item["name"][:60])
             # Go into anything on this display (or unsized but not hidden), except data grids
@@ -417,8 +448,9 @@ def _element_at(px: int, py: int) -> dict | None:
                 help_text = " ".join((el.CurrentHelpText or "").split())[:80]
             except Exception:
                 pass
-        return {"kind": _CT.get(ct, "control"), "name": name or help_text, "aid": aid, "cls": cls,
-                "rect": [x, y, w, h], "password": password, "editable": ct in (50004, 50003)}
+        page = _is_page_doc(el)
+        return {"kind": "edit" if page else _CT.get(ct, "control"), "name": name or help_text, "aid": aid, "cls": cls,
+                "rect": [x, y, w, h], "password": password, "editable": page or ct in (50004, 50003)}
     except Exception:
         return None
 
@@ -511,8 +543,11 @@ def _focused() -> dict | None:
             pw = bool(el.CurrentIsPassword)
         except Exception:
             pass
-        return {"kind": _CT.get(el.CurrentControlType, "control"), "name": " ".join((el.CurrentName or "").split())[:80],
-                "rect": [x, y, w, h], "password": pw}
+        kind = "edit" if _is_page_doc(el) else _CT.get(el.CurrentControlType, "control")
+        return {"kind": kind, "name": " ".join((el.CurrentName or "").split())[:80],
+                "rect": [x, y, w, h], "password": pw,
+                "read_only": kind != "edit" and el.CurrentControlType == _DOCUMENT
+                and el.GetCurrentPropertyValue(_P_READONLY) is True}  # a web page or a PDF itself
     except Exception:
         return None
 

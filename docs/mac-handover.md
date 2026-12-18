@@ -107,7 +107,11 @@ QuickTime, VLC, Word, Excel and PowerPoint as each is first used.
 8. "Open Notes and write a to-do list for a client meeting", then "select all the text and copy it".
 9. In Notes: "select all", "copy", "paste", "undo", "redo", "press delete", "make it bold". Then in Finder: right-click a
    file, double-click a folder, and "press delete" with a file selected (a card must ask).
-10. `python -m pytest -q` in `.venv-mac`.
+10. The AI works from what it sees: in an app whose accessibility tree is poor (a canvas, a game, an editor of its own),
+    "write hello in it" must click the place in the picture and type there (`click_at`, then `type "text"` with no @N).
+    On a writing page (`AXTextArea`, 200 points or taller: `page` in `ax.py`) typing adds at the cursor and never
+    replaces what is there. Please check this one in TextEdit and Notes with text already in the note.
+11. `python -m pytest -q` in `.venv-mac`.
 
 ## Known test failures (also on `main`)
 

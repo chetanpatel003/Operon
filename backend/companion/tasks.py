@@ -472,6 +472,9 @@ class Pending:
     task_id: str | None = None
 
 
+UNDO_FRESH_S = 600  # a bare "undo" reaches this far back into what Oculiz did
+
+
 @dataclass(frozen=True)
 class Undo:
     """How to take back one reversible action (phase 4): the action that
@@ -562,6 +565,12 @@ class Store:
     @property
     def can_undo(self) -> bool:
         return bool(self._undos) or self._disk_undo() is not None
+
+    def fresh_undo(self) -> bool:
+        """Oculiz changed something itself a moment ago, so a bare "undo" means that. Live, 19 Dec: "undo", said while
+        writing in Notepad, asked whether to take back a file change from days before; with nothing of its own this
+        recent, "undo" is the front app's. An older change is still taken back by name ("undo the file move")."""
+        return any(time.time() - u.at < UNDO_FRESH_S for u in self._undos)
 
     @staticmethod
     def _disk_undo() -> Undo | None:

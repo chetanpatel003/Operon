@@ -425,6 +425,8 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
 
     if kind in (CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT):
         ctl = obs.control(command.ref) if command.ref is not None else None
+        if kind == CommandKind.TYPE and command.ref is None:
+            ctl = Control(ref=-1, role="textbox", name="")  # where the cursor is: the Driver checks what really has it
         if ctl is None or ctl.hidden:
             return Verdict(Tier.NEVER, False, errors.NO_SUCH_CONTROL, source=Source.USER)
         if "disabled" in ctl.state:
