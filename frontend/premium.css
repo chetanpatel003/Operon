@@ -211,3 +211,6 @@ button:not(:disabled):active { transition-duration: 0.06s; }
   .set-sw::after, .set-tip, .ap-choice, .set-btn, .set-seg button, .oc-glide { transition-duration: 0.01ms; }
   .views > .view.view-active, .settings-panel.active > * { animation: none; }
 }
+
+/* A narrow window: the box's hint stays on one line (18 Dec: it wrapped and was cut in half). */
+.composer-main textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

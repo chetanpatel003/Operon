@@ -190,7 +190,7 @@ async def _pick_model(turn, host) -> tuple[str, str]:
 
         if not ai_models.is_model(model):
             model = "oculiz-ai"  # the server's light text route (kind=files)
-            if work:
+            if work and not ai_models.server_auto():
                 # Oculiz AI's strongest model writes it (the worker puts a model the app asks for first)
                 strong = ai_models.first_available(*model_config.get("work_picks"))
                 if ai_models.available(strong):

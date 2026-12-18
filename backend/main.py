@@ -1205,6 +1205,8 @@ async def _stream_answer(request: QueryRequest, decision: RouteDecision, log_id:
                     "reason": f"{ai_models.label(decision.model)} can't see images, so {ai_models.label(chosen)} answered this one."})
             else:
                 decision = decision.model_copy(update={"reason": f"You picked {ai_models.label(chosen)}."})
+        elif ai_models.server_auto():
+            decision = decision.model_copy(update={"model": "oculiz-ai", "reason": "Auto: the fastest strong model answers."})
         else:
             key, why = ai_models.auto_pick(request.transcript, has_image)
             decision = decision.model_copy(update={"model": key, "reason": "Auto: " + why})

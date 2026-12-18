@@ -49,6 +49,7 @@ class Model:
 # (picker keys) and by what the worker really calls (its model ids).
 MODELS: dict[str, Model] = {
     # --- Oculiz AI picker (ai_models.MODELS -> worker MODEL_ROUTES) ---------------------------
+    "oculiz_ai:claude-haiku-5.5": Model(1000000, OPENROUTER + ": anthropic/claude-haiku-5.5", "anthropic_hires"),
     "oculiz_ai:llama-3.3-70b": Model(24000, CLOUDFLARE.format("llama-3.3-70b-instruct-fp8-fast"), "none",
                                      "Workers AI's fp8-fast build; OpenRouter's copy has 131,072"),
     "oculiz_ai:llama-4-scout": Model(131000, CLOUDFLARE.format("llama-4-scout-17b-16e-instruct")),
@@ -121,13 +122,13 @@ DYNAMIC = {
     "ollama": "whichever local model is pulled; Query only, with num_ctx 8192 (see MODELS['ollama:*'])",
 }
 
-_OCULIZ_TEXT = ["llama-3.3-70b", "llama-4-scout", "gpt-oss-120b", "gpt-oss-20b", "qwen-3.8-27b", "qwen-coder-32b",
+_OCULIZ_TEXT = ["claude-haiku-5.5", "llama-3.3-70b", "llama-4-scout", "gpt-oss-120b", "gpt-oss-20b", "qwen-3.8-27b", "qwen-coder-32b",
                 "mistral-small-3.1", "granite-micro", "gemini-flash", "gemini-flash-lite",
                 "google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-26b-a4b-it:free",
                 "qwen/qwen3.7-flash", "openai/gpt-5-nano",
                 "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-4-scout-17b-16e-instruct",
                 "@cf/openai/gpt-oss-20b", "@cf/mistralai/mistral-small-3.1-24b-instruct"]
-_OCULIZ_VISION = ["llama-4-scout", "qwen-3.8-27b", "mistral-small-3.1", "gemini-flash", "gemini-flash-lite",
+_OCULIZ_VISION = ["claude-haiku-5.5", "llama-4-scout", "qwen-3.8-27b", "mistral-small-3.1", "gemini-flash", "gemini-flash-lite",
                   "google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-26b-a4b-it:free",
                   "qwen/qwen3.7-flash", "openai/gpt-5-nano",
                   "@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/qwen/qwen3.8-27b",

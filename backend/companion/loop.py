@@ -835,6 +835,8 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
                 strong = ai_models.first_available(*model_config.get("work_picks"))
                 if ai_models.available(strong):
                     model = strong
+            if ai_models.server_auto():
+                model = "oculiz-ai"
         elif shot is not None and not ai_models.MODELS[model]["vision"]:
             picked = model
             model = ai_models.for_image(model)

@@ -309,6 +309,17 @@ def _client(provider: str):
 
 SEARCH_PROMPT = ("Search the web and answer concisely with the key facts, numbers and dates. "
                  "List every source URL you used at the end.\n\nQuery: {query}")
+SEARCH_RULES = ("Answer from the web results, concisely: the key facts, numbers, dates and times that were asked for. Say it "
+                "plainly when the results don't have it. List every source URL you used at the end. ")
+
+
+def _today() -> str:
+    from datetime import datetime
+
+    t = datetime.now().astimezone()
+    return f"For the user it is {t:%A %d %B %Y, %H:%M} (UTC{t:%z})."
+
+
 SEARCH_UNAVAILABLE = "Web search isn't available right now. Use fetch_url on a page you know instead."
 
 
@@ -341,7 +352,8 @@ async def _oculiz_search(query: str) -> str:
             r = await c.post(oculiz_account.server_url() + "/ai/v1/chat/completions",
                              headers={"authorization": "Bearer " + token, "x-oculiz-kind": "search"},
                              json={"model": "oculiz-ai", "stream": False,
-                                   "messages": [{"role": "user", "content": SEARCH_PROMPT.format(query=query)}]})
+                                   "messages": [{"role": "system", "content": SEARCH_RULES + _today()},
+                                                {"role": "user", "content": query}]})  # the search runs on these words
     except Exception:
         return SEARCH_UNAVAILABLE
     if r.status_code != 200 or r.headers.get("x-oculiz-search") != "web":

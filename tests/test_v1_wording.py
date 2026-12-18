@@ -149,7 +149,7 @@ def test_job_web_search_works_without_a_user_key(server, v1):  # noqa: F811
     assert str(req.url) == "https://oculiz.test/ai/v1/chat/completions"
     assert req.headers["x-oculiz-kind"] == "search" and req.headers["authorization"] == "Bearer oculiz-session"
     body = json.loads(req.content)
-    assert "q3 results" in body["messages"][0]["content"] and "plugins" not in body  # the worker adds the plugin
+    assert "q3 results" in body["messages"][-1]["content"] and "plugins" not in body  # the worker adds the plugin
     assert provider_reads(v1) == []  # no provider key read
 
 

@@ -20,6 +20,8 @@ const W = new Function(src + "\nreturn { aiPlay, sha256, day, month };")();
 const toml = require("fs").readFileSync(process.argv[3], "utf8");
 const vars = {};
 for (const m of toml.matchAll(/^([A-Z_]+)\s*=\s*"([^"]*)"/gm)) vars[m[1]] = m[2];
+// the routes' own lists, with the users' switch and Haiku first off unless a scenario sets them (wrangler.toml has both on)
+vars.OPENROUTER_FOR_USERS = "0"; vars.AI_MODELS_FIRST = ""; vars.GLOBAL_DAILY_PLAY_SEARCH_ASKS = "0";
 const sc = JSON.parse(process.argv[4]);
 const calls = [], bumps = [];
 (async () => {

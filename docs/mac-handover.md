@@ -38,9 +38,19 @@ QuickTime, VLC, Word, Excel and PowerPoint as each is first used.
    screen that it is the person and the words the user named (`engine/asked_send.py`). Anything else still asks. This
    loosens the earlier "always ask before sending" rule; it was Shahbaz's decision on 18 December.
 2. **Contract files.** `autopilot/types.py` and the drivers were changed, with Shahbaz's approval.
-3. **The worker is not deployed.** This branch adds the `engine_hard` route and a separate switch for web search
-   (`GLOBAL_DAILY_SEARCH_ASKS`, still 0 = off). Until a deploy, web answers on Oculiz AI are off and the hard route falls
-   back to the normal one.
+3. **The worker is deployed from this branch** (18 December, `wrangler deploy --var EVAL_DAILY_CAP:1500`). Deploying from
+   `main` would undo this:
+   - **Haiku first for everything** (`AI_MODELS_FIRST`): Claude Haiku 5.5 through OpenRouter with zero data retention,
+     then Gemini Flash-Lite, then each route's old list. A model the user picks in the app still goes first.
+     `AI_MODELS_FIRST = ""` puts the old order back.
+   - **Web search is on** (`GLOBAL_DAILY_SEARCH_ASKS`, 300 a day for testing; choose the real cap before release).
+   - `wrangler.toml` now has the live values of `OPENROUTER_FOR_USERS` (1) and `GLOBAL_DAILY_PLAY_SEARCH_ASKS` (50).
+     `EVAL_DAILY_CAP` is still "" in the file and 1500 live, so pass it with `--var` as above.
+   - Cloudflare's free plan takes 64 variables and secrets together, and we are at 63. Two unused ones were removed.
+   - **OpenRouter needs credit.** On 18 December its balance was almost empty: it answered 402 to every search and to
+     every Haiku call but the shortest, so Gemini answers instead and web search says it isn't available. Both start
+     working as soon as credit is added; nothing needs deploying.
+   - The stronger planner (`AI_MODELS_ENGINE_HARD_CHAIN`) is ready but off, until its cost is approved.
 4. **Voice replies** are off by default (Settings, Companion).
 
 ## What the Mac has, and what it lacks
