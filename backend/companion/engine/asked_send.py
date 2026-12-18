@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
+from ..autopilot import keys
 from ..autopilot.scope import said
 from ..autopilot.types import Command, CommandKind, Control, Observation
 
@@ -57,6 +58,28 @@ class Typed:
 
 
 _SEARCH = re.compile(r"^(?:search|find|filter|look\s+up)\b", re.I)
+
+
+PAGE_H = 200  # a box this tall is a page to write on: Enter there starts a new line
+_FIND_OR_GO = re.compile(r"\b(?:search|find|filter|look\s+up|address|url|go\s+to|file\s*name|name\s+box)\b", re.I)
+
+
+@dataclass(frozen=True)
+class Wrote:
+    """Words the AI wrote itself that now stand in a box (`ctl` None: typed where the cursor was)."""
+    text: str
+    ctl: Optional[Control] = None
+
+
+def sends_unseen(cmd: Command, wrote: Optional[Wrote], app: str) -> bool:
+    """Enter with the AI's own words in a box: in a chat that sends them, so the user sees them first, whatever a model
+    makes of the risk and whether or not the box has a name. Not in a document or a sheet, and not in a search or
+    address box."""
+    if wrote is None or cmd.kind != CommandKind.KEY or cmd.key not in keys.SEND_KEYS or keys.is_editor(app):
+        return False
+    c = wrote.ctl
+    return c is None or not ((c.box and c.box[3] >= PAGE_H) or (c.role or "").lower() in ("searchbox", "search field")
+                             or _FIND_OR_GO.search(c.name or ""))
 
 
 def searches(cmd: Command, typed: Optional[Typed]) -> bool:

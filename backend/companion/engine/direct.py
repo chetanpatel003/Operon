@@ -629,6 +629,7 @@ def _run_folder(call: Call) -> Outcome:
     from .. import folders
     from ..platform import opener
     from ..platform.files import FilesError
+    from . import surface
 
     name = {"Movies": "Videos"}.get(call.what, call.what)
     path = folders.known_folder(call.what)
@@ -638,6 +639,7 @@ def _run_folder(call: Call) -> Outcome:
         opener.open_path(path)
     except (FilesError, OSError):
         return Outcome(False, f"I couldn't open your {name} folder.", unsure=True)
+    surface.bring(path)
     return Outcome(True, f"Opened your {name} folder.")
 
 

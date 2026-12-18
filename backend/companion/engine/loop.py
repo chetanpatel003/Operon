@@ -27,7 +27,7 @@ from ..autopilot import translator
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
-from . import asked_send, open_doc
+from . import asked_send, open_doc, surface as surface_mod
 from .open_doc import watches
 from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod
 from .frames import FrameGate
@@ -204,6 +204,15 @@ def _media(action: str, app: str) -> dict:
 
 
 MEDIA = _media  # tests swap it
+
+
+def _sees_video() -> bool:
+    from ..platform import media
+
+    return media.sees_video()
+
+
+SEES_VIDEO = _sees_video  # tests swap it
 
 
 def _app_here(name: str) -> bool:
@@ -432,6 +441,7 @@ def describe(cmd: Command, ctl: Optional[Control]) -> str:
 
 
 REBIND_WAIT_S = 1.0  # G1: after an open, the browser's or app's window takes a moment to come to the front
+START_TRIES = 16  # half a second each: how long a video may take to start
 CLICK_AT_HALF = 12  # E2: a click_at is ringed as a small square around its point (logical points)
 
 
@@ -649,7 +659,7 @@ def key_as_control(line: str, obs: Optional[Observation]) -> str:
     return f"click @{hits[0].ref}" if len(hits) == 1 else line
 
 
-PLANNER_MISTAKES = frozenset({"check:off_window", "check:no_such_control", "check:control_disabled",
+PLANNER_MISTAKES = frozenset({"invented_value", "check:off_window", "check:no_such_control", "check:control_disabled",
                               "check:bad_argument"})
 
 
@@ -663,6 +673,9 @@ def mistake_note(rule: str, obs: Optional[Observation]) -> str:
     if rule == "check:no_such_control":
         return ("there is no such @N on this look. Use one from the list as it is now, or, when the list doesn't have what "
                 "you see, click_at it in the PICTURE.")
+    if rule == "invented_value":
+        return ("nobody gave you that detail about the user. Never make one up: ask the user for it (ask), or leave the box "
+                "empty and say so in done.")
     if rule == "check:control_disabled":
         return "that control is greyed out. Do what makes it available first, or another way."
     return ("a value in it isn't allowed (a key that isn't on the list, a web address that isn't http(s), a label "
@@ -765,6 +778,7 @@ class Engine:
         self._told = 0  # say lines and drawings the user has seen
         self._shown_line = ""
         self._typed: Optional[asked_send.Typed] = None  # the last thing typed, until anything else is done
+        self._wrote: Optional[asked_send.Wrote] = None  # the AI's own words standing in a box, not sent by anyone yet
         self._people: set = set()  # asked_send: the chats the list offered under a name the user said
         self._approvals = approvals_mod.Approvals(getattr(getattr(getattr(actor, "gate", None), "turn", None), "task",
                                                           None))
@@ -775,6 +789,8 @@ class Engine:
         self._misses = 0  # item 3: actions that failed or didn't hold; at ESCALATE_AFTER a stronger model plans
         self._escalated = False
         self._stale = False
+        self._bad_look = -1  # the look whose reply had a line that couldn't be read
+        self._unseen = False  # an action since the last look whose effect nothing confirmed
         self._answers: list[str] = []
         self.last_task = last_task  # E3: {"goal", "steps"} of the last finished task, for `routine save`
         self.routine_action = ""  # E3: "save" or "run" when the planner used a routine line
@@ -1330,12 +1346,19 @@ class Engine:
                 self._result(DECLINED, "OK, I didn't play it.")
         if found.get("url"):  # G2: the user's words named it: it opens in every mode, dry run included
             t1 = time.monotonic()
+            live = modes.acts(self.mode) and site == "youtube" and MEDIA is not None and SEES_VIDEO()
+            was, seen = (await asyncio.to_thread(MEDIA, "", site), await asyncio.to_thread(surface_mod.titles)) if live \
+                else ({}, {})
             r = await self.player.open(site, found["url"])
             self.acted += 1
             self.trace.event("play", phase="open", origin=origin, ok=bool(r.get("ok")),
                              open_ms=int((time.monotonic() - t1) * 1000))
             if r.get("ok"):
                 self.tasks.add_command(f"Open it on {name}", "open_url", tasks_mod.DONE, origin)
+                if live:
+                    await asyncio.to_thread(surface_mod.bring_changed, seen, is_browser)
+                    if not await self._started(site, was):
+                        return await self._not_playing(site, q, name)
                 return self._result(DONE, str(r.get("line") or "Playing it."))
             return self._result(DECLINED, "OK, I didn't open it.")
         t1 = time.monotonic()
@@ -1371,6 +1394,33 @@ class Engine:
                              "results. The search is right as it is (Spotify shows its words joined by +): never "
                              "clear or retype it. The player bar's Play/Pause at the bottom only toggles what's "
                              "already loaded: never use it for this.")
+        return None
+
+    async def _started(self, site: str, was: dict) -> bool:
+        """Something new is playing there, by the player's own word."""
+        for _ in range(START_TRIES):
+            if self.stopped():
+                return True  # the user ended it: nothing more to do here
+            got = await asyncio.to_thread(MEDIA, "", site)
+            if got.get("found") and got.get("status") == "Playing" and (
+                    was.get("status") != "Playing" or got.get("title") != was.get("title")):
+                self.trace.event("play", phase="playing", confirmed=True)
+                return True
+            await asyncio.sleep(0.5)
+        self.trace.event("play", phase="playing", confirmed=False)
+        return False
+
+    async def _not_playing(self, site: str, q: str, name: str) -> Optional[EngineResult]:
+        """Live, 19 Dec: the top result was a stream that had ended ("This live stream recording is not available") and the
+        card said it was playing. The AI looks at the page and gets it going, or picks another."""
+        from ..play import results_url
+
+        self._stale = True
+        if self._rebind is not None:
+            await self._look_again_after_open()
+        self._answers.append(f'THE TOP RESULT FOR "{q}" IS OPEN ON {name.upper()} BUT NOTHING IS PLAYING. Look at the page: if '
+                             "it only needs a press, press Play; if it says it isn't available, open another one: "
+                             f'open url "{results_url(site, q)}", then click the next result. Write done when one plays.')
         return None
 
     async def _playing_now(self, site: str, q: str) -> Optional[EngineResult]:
@@ -1552,7 +1602,7 @@ class Engine:
                 pass
         obs = await self.driver.observe()
         self.looks += 1
-        self._obs, self._stale = obs, False
+        self._obs, self._stale, self._unseen = obs, False, False
         if self.looks == 1 and modes.acts(self.mode):
             self._place = learned_mod.place_of(obs.where or obs.title or "")
             try:
@@ -1730,7 +1780,11 @@ class Engine:
         parsed = translator.Parsed(Command(CommandKind.DONE if line.lstrip()[:4].lower() == "done" else CommandKind.SAY,
                                            text=said)) if said else translator.translate(line)
         if not parsed.ok:
-            self._bad += 1
+            # A reply written as prose is one mistake, however many lines it has. Live, 19 Dec (Calculator): the sum was
+            # right there, the AI told it in three plain lines, and the task ended as "didn't make sense" on the spot.
+            if self._bad_look != self.looks:
+                self._bad += 1
+                self._bad_look = self.looks
             self.trace.event("line", ok=False, reason=parsed.reason)
             if self._bad >= self.limits.max_bad_lines:
                 raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
@@ -1806,6 +1860,8 @@ class Engine:
             verdict = Verdict(ALLOW, "search_enter")  # live, 18 Dec: WhatsApp's search asked "Press Enter?" as if it sent
         else:
             verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.goal, use_model=use_model)
+        if verdict.action == ALLOW and asked_send.sends_unseen(cmd, self._wrote, self._obs.where or ""):
+            verdict = Verdict(CONFIRM, "sends_own_words", asked_send.card(asked_send.Message(self._wrote.text, "")))
         what = describe(cmd, ctl)
         extra = {"origin": origin} if origin else {}
         self.trace.event("line", **command_fields(cmd), **target_fields(ctl), verdict=verdict.action,
@@ -1915,6 +1971,7 @@ class Engine:
         if out.get("ended") == "done" and said.lower().startswith("opened") and just_open(self.goal):
             # Live, 19 Dec: "open the latest pdf from my downloads folder" was open at 7.7 s and went on for 6 s more,
             # looking at it and asking a model whether that was all
+            await asyncio.to_thread(surface_mod.bring, said[len("opened"):].strip(" ."))
             raise _Finish(self._result(DONE, ""))
         self._answers.append(f"FILES HAS DONE ITS PART AND TOLD THE USER: {said or 'done'}. Look at this screen: if the "
                              "goal needs more on it (typing into the app Files opened, a click, a chart), do that with "
@@ -2318,8 +2375,13 @@ class Engine:
                                    "PICTURE (click_at what you see, then type \"text\"), or the keyboard.")
             self._miss(res.reason or "act_failed")
             raise _Replan()
+        self._unseen = self._unseen or res.changed is not True
         self._ledger.note(cmd, ctl)
         self._typed = asked_send.Typed(cmd.text, ctl) if cmd.kind == CommandKind.TYPE and ctl is not None else None
+        if cmd.kind == CommandKind.TYPE:
+            self._wrote = asked_send.Wrote(cmd.text, ctl) if verdict.rule == "fast:composed" else None
+        elif cmd.kind == CommandKind.KEY and cmd.key == "Enter":
+            self._wrote = None
         self._trail.append(learned_mod.step_of(cmd, ctl))
         self._stale = True
         if self._limit():
@@ -2392,7 +2454,13 @@ class Engine:
             if res is not None:
                 self.tasks.add_command("Finish", "done", tasks_mod.DONE)
                 raise _Finish(res)
-        if self.quick is not None and self.acted:
+        # Is it really done? Live, 19 Dec, over all the logs: the small model asked here, which can't see the picture, said
+        # "not yet" 102 times and "done" 18, and each "not yet" cost a new look and a new plan. So it is asked only when
+        # nobody has seen the result: the planner wrote done in the same breath as an action whose effect the Driver
+        # couldn't confirm. A planner that looked at the screen after the last action knows better, and one "not yet" is
+        # enough: the next done comes after that look.
+        if self.quick is not None and self.acted and self._stale and self._unseen:
+            self._unseen = False
             obs = await self.driver.observe()
             ans = await quick_mod.ask(self.quick, quick_mod.STEP_DONE,
                                       f"GOAL: {self.goal[:400]}\nSCREEN: {(obs.title or '')} {(obs.data_text or '')[:1500]}"

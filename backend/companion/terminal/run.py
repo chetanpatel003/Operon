@@ -96,7 +96,7 @@ def abs_path(word: T.Word | str, rc: RunCtx) -> str:
         t = rc.home + t[1:]
     if not (pm.isabs(t) or (pm is ntpath and len(t) > 1 and t[1] == ":")):
         t = pm.join(rc.cwd, t)
-    return pm.normpath(t)
+    return folders_mod.where_kept(pm.normpath(t), rc.home)
 
 
 def matches(word: T.Word, rc: RunCtx, *, read: bool) -> list[str]:

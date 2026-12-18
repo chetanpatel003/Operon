@@ -1067,6 +1067,8 @@ async def _by_way(turn, host, action: Action) -> Result:
             return Result("not_attempted", {"reason": "focus", "path": "socket"})  # fix 1: nothing is sent
         if action.kind == "set_value" and (f or {}).get("password"):
             return Result("not_attempted", {"reason": "secure_field"})  # (e) never type into a secure field
+        if action.kind == "click" and c.get("kind") == "edit":
+            return Result("ok", {"path": "accessibility", "sent": True})  # the cursor is in it: no key is pressed
         if action.kind == "click":
             key = "space" if c.get("kind") in SPACE_KINDS else "return"
             ok = await asyncio.to_thread(host.input, "key", key=key)

@@ -1346,7 +1346,9 @@ def _abs(p: str, ctx: Ctx) -> str | None:
     if p.startswith("~"):
         p = ctx.home + p[1:]
     if os.path.isabs(p) or re.match(r"^[A-Za-z]:[\\/]", p) or p.startswith("\\\\"):
-        return p
+        from .. import folders
+
+        return folders.where_kept(p, ctx.home)  # the same place the command itself will go (run.abs_path)
     return None
 
 

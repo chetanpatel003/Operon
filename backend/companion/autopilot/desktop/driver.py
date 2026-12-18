@@ -29,6 +29,7 @@ scroll without Drive (the wheel goes where the pointer is), back and open_url (t
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from typing import Optional
 
@@ -47,6 +48,7 @@ _ON_CONTROL = frozenset({CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT
 # What can't take text when it has the keyboard: letters there press things or jump about
 _NOT_FOR_TEXT = frozenset({"button", "checkbox", "radio", "link", "tab", "listitem", "treeitem", "menuitem", "slider",
                            "splitbutton", "header", "dataitem"})
+_SUM = re.compile(r"[\d.,+\-*/()= ]{1,200}")  # a calculator takes a sum whichever of its buttons has the focus
 NO_CURSOR = "no_cursor_in_a_text_place"
 WAIT_POLL_S = 0.5
 SCROLL_NOTCHES = 3  # Freefall parity: a scroll with no count moves this many wheel notches
@@ -398,7 +400,7 @@ class DesktopDriver:
             f = {}
         if f.get("password") or f.get("secure") or tiers_mod._NEVER_NAME.search(str(f.get("name") or "")):
             return done(False, reason=errors.SECURE_FIELD)
-        if str(f.get("kind") or "") in _NOT_FOR_TEXT or f.get("read_only"):
+        if (str(f.get("kind") or "") in _NOT_FOR_TEXT or f.get("read_only")) and not _SUM.fullmatch(command.text):
             return done(False, reason=NO_CURSOR)
 
         async def send() -> ActResult:

@@ -41,12 +41,12 @@ type @N "text"           type into a field: the GOAL's words, or writing it asks
                          (Notepad, Notes, an editor) it goes in at the cursor and keeps what is there; the first line
                          is the place to start, key cmd+end the place to add
 type "text"              the same where the cursor is, for a place to write that the list does NOT have: click_at it in
-                         the PICTURE first, then this
+                         the PICTURE first, then this. A calculator takes a whole sum this way, in one line, never
+                         digit by digit: type "2340*0.15=" (digits . + - * / ( ) =)
 select @N "option"       pick an option
 key "Enter"              a key or shortcut: Enter, Tab, Escape, Backspace, Delete, arrows, Home, End, a letter or digit,
                          "ctrl+a" all, "ctrl+c" copy, "ctrl+x" cut, "ctrl+v" paste, "ctrl+z" undo, "ctrl+y" redo, "ctrl+b",
-                         "ctrl+t", "shift+left", "ctrl+shift+left" (a word), "shift+end" select (a calculator takes
-                         digits as keys; its operators are buttons: "Multiply by", "Percent", "Equals")
+                         "ctrl+t", "shift+left", "ctrl+shift+left" (a word), "shift+end" select
 open app "Name"          open an app on this computer (Word, Excel, Spotify, WhatsApp, Notepad, Settings …)
 scroll up | scroll down  also left and right, a count of 1-20 notches, and a place: scroll down 5 at X,Y
 point @N "label"         show the user where something is (ink on the screen; nothing is clicked); or point X,Y

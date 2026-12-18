@@ -25,6 +25,7 @@ from __future__ import annotations
 import fnmatch
 import functools
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -113,6 +114,20 @@ def known_folder(name: str) -> str:
         if key == "movies":
             return str(Path.home() / "Videos")
     return str(Path.home() / key.capitalize())
+
+
+def where_kept(p: str, home: str = "") -> str:
+    """A path inside one of the user's own folders, where this computer really keeps that folder. Live, 19 Dec: Windows had
+    moved the Desktop into OneDrive, so "~/Desktop" wasn't there, and every search that began with it failed. Only a
+    folder missing from its usual place is looked up; any other path comes back as it was."""
+    home = os.path.normpath(home or os.path.expanduser("~"))
+    if sys.platform != "win32" or os.path.normcase(home) != os.path.normcase(os.path.normpath(os.path.expanduser("~"))):
+        return p
+    m = re.match(re.escape(home) + r"[\\/]+([A-Za-z]+)(?=[\\/]|$)", p, re.IGNORECASE)
+    if m is None or os.path.isdir(m.group(0)):
+        return p
+    real = known_folder(m.group(1))
+    return real + p[m.end():] if real and os.path.isdir(real) else p
 
 
 def normalise(p: str | os.PathLike) -> Path:

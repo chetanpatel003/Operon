@@ -22,11 +22,12 @@ In order (the first that decides wins; confirm is never lowered to allow):
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 from typing import Optional
 
-from ..autopilot import tiers
+from ..autopilot import errors, tiers
 from ..autopilot.scope import TaskScope, build as build_scope
 from ..autopilot.types import COMBO_ASKS, KEY_COMBOS, Command, CommandKind, Control, Observation, Tier
 from . import quick as quick_mod, risky
@@ -173,8 +174,8 @@ def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope],
             and (ctl.role or "").lower() == "button" and " ".join((ctl.name or "").lower().split()) in _PAD \
             and check is not None and getattr(check, "allowed", False) and not getattr(check, "reason_code", ""):
         return "number_pad"
-    if cmd.kind == CommandKind.KEY and cmd.key not in ("Enter", "Space", "Backspace", "Delete") and cmd.key not in KEY_COMBOS:
-        return "plain_key"
+    if cmd.kind == CommandKind.KEY and cmd.key not in ("Enter", "Space") and cmd.key not in KEY_COMBOS:
+        return "plain_key"  # Delete too: the Driver sees what has the keyboard, and asks unless it is text (keys.check)
     if cmd.kind == CommandKind.TYPE and ctl is not None and not ctl.secure and (ctl.role or "").lower() in FIELD_ROLES \
             and (ctl.name or "").strip() and "\n" not in cmd.text and scope is not None and scope.user_said(cmd.text):
         return "user_text_into_field"
@@ -197,6 +198,33 @@ def risk_text(cmd: Command, ctl: Optional[Control], obs: Observation, goal: str)
         under = _control_at(obs, cmd.x2, cmd.y2)
         drop = f"\nDROP ON: {_quote(under.name) if under is not None else 'an empty place'}"
     return f"ACTION: {act} {target}{drop}\nIN: {_app(obs)}\nGOAL: {goal[:300]}"
+
+
+# A fact about the user that the AI can't know: text it made up never goes into such a box; it asks the user instead.
+_FACT_FIELD = re.compile(r"e-?mail|phone|mobile|\btel\b|address|\bzip\b|post\s*code|pin\s*code|\bdob\b|birth|account|iban|"
+                         r"ifsc|\bupi\b|\bgst|\bpan\b|amount|salary|(?:first|last|full|middle|your|sur)\s*-?name|\bname\b|"
+                         r"user\s*(?:name|id)|signature", re.I)
+_NOT_A_FACT = re.compile(r"address (?:and search )?bar|search|file\s*name|name box|folder|sheet|title|subject|body|message", re.I)
+_CONTACT = re.compile(r"\s*(?:[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\+?[\d\s()-]{8,20})\s*")  # nothing but an email address or a number
+_TERMINAL = re.compile(r"terminal|powershell|\bcmd\b|command prompt|conhost|\bbash\b|iterm|warp|putty", re.I)
+
+
+def composed(cmd: Command, ctl: Optional[Control], obs: Observation, scope: TaskScope, check: Optional[object]) -> str:
+    """Text that isn't the user's own words. "" when that isn't why Check refused; "write": the AI wrote it, as asked (a
+    list, a letter, a search); "invented": a fact about the user nobody gave; "terminal": text there can run.
+
+    Live, 19 Dec: "write a to-do list for a client meeting" was refused as "a step for you", because the rule meant for
+    web forms (only the user's words go in a box) held for writing too. Typing sends nothing and can be undone; the
+    press that sends, pays or submits has its own check."""
+    if cmd.kind not in VALUE_KINDS or check is None or getattr(check, "reason_code", "") != errors.VALUE_NOT_ALLOWED \
+            or getattr(check, "tier", None) != Tier.NEVER or scope.profile_field(cmd.text):
+        return ""
+    if _TERMINAL.search(f"{obs.where or ''} {obs.title or ''}"):
+        return "terminal"
+    name = (ctl.name or "") if ctl is not None else ""
+    if _CONTACT.fullmatch(cmd.text or "") or (_FACT_FIELD.search(name) and not _NOT_A_FACT.search(name)):
+        return "invented"
+    return "write"
 
 
 class Safety:
@@ -236,9 +264,18 @@ class Safety:
                 check = tiers.check(cmd, obs, scope)
             except Exception:  # a Check bug must ask, never pass
                 return Verdict(CONFIRM, "check_failed", f"{_verb(cmd)} {_quote(target_name(cmd, ctl, obs))}?")
+        wrote = composed(cmd, ctl, obs, scope, check)
+        if wrote == "invented":
+            return Verdict(DENY, "invented_value", "I don't have that detail. Please tell me what to put there.")
+        if wrote:
+            check = None  # the text is the AI's to write; every other rule still holds
         v = hard_deny(cmd, ctl, obs, check) or always_confirm(cmd, ctl, obs, check)
         if v is not None:
             return v
+        if wrote == "terminal":
+            return Verdict(CONFIRM, "types_in_terminal", f"Type this in {_app(obs)}? {_quote(cmd.text[:120])}")
+        if wrote and cmd.kind == CommandKind.TYPE:
+            return Verdict(ALLOW, "fast:composed")
         why = fast_allow(cmd, ctl, scope, check)
         if why:
             return Verdict(ALLOW, f"fast:{why}")

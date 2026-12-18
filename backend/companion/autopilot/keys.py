@@ -63,6 +63,12 @@ DELETE_CARD = "Press Delete in {app}? It removes what's selected."
 _EDITORS = _re.compile(r"\b(?:word|excel|powerpoint|notepad|wordpad|onenote|pages|numbers|keynote|textedit|paint|"
                        r"libreoffice|visual studio|code|figma|canva)\b", _re.I)
 
+
+def is_editor(app: str) -> bool:
+    """An app for writing and drawing, where Enter and Delete only edit."""
+    return bool(_EDITORS.search(app or ""))
+
+
 # The names a key goes by -> the one this table uses. Live, 18 Dec: the AI writes Windows' own names on Windows
 # ("ctrl+c"), and every one of them was refused because the table has the Mac's.
 _ALIAS = {"del": "Delete", "return": "Enter", "esc": "Escape", "spacebar": "Space", "back space": "Backspace", "up": "ArrowUp",

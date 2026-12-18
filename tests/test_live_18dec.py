@@ -512,6 +512,70 @@ def test_background_never_types_where_the_users_cursor_is():
     assert safety.base_rules(cmd, None, None, Mode.DRIVE) is None
 
 
+def _assess(line, name="Text editor", where="Notepad", goal="open notepad and write a to-do list for a client meeting"):
+    from backend.companion.autopilot import translator
+    from backend.companion.autopilot.types import Control, Lane, Observation
+    from backend.companion.engine import safety
+    from backend.companion.engine.modes import Mode
+
+    box = Control(ref=1, role="textbox", name=name)
+    obs = Observation(lane=Lane.DESKTOP, controls=(box,), title=where, where=where, window_id=1, ts=0.0)
+    cmd = translator.translate(line).command
+    return asyncio.run(safety.Safety().assess(cmd, box if cmd.ref else None, obs, Mode.DRIVE, goal))
+
+
+def test_the_ai_may_write_what_it_was_asked_to():
+    assert _assess('type @1 "To-do: client meeting\\n- Confirm the time"').action == "allow"
+    assert _assess('type "To-do: client meeting"').action == "allow"  # where the cursor is
+    assert _assess('type @1 "good cafes nearby"', name="Address and search bar", goal="find me a cafe").action == "allow"
+
+
+def test_a_made_up_fact_is_asked_for_and_a_terminal_asks():
+    from backend.companion.engine.loop import PLANNER_MISTAKES
+
+    for line, name in (('type @1 "a@b.com"', "To"), ('type @1 "Rahul Sharma"', "Full name"), ('type @1 "98765 43210"', "Contact")):
+        got = _assess(line, name=name, goal="fill in this form for me")
+        assert got.action == "deny" and got.rule in PLANNER_MISTAKES, (line, got)
+    assert _assess('type @1 "dir"', name="", where="Windows PowerShell", goal="show my files").action == "confirm"
+
+
+def test_a_click_into_a_text_box_presses_no_key(monkeypatch):
+    """Return there writes a line, or sends the message."""
+    from backend.companion import act as act_mod
+    from backend.companion import escalate
+    from backend.companion.platform import fingerprint
+
+    box = {"kind": "edit", "name": "Type a message", "rect": [0, 0, 400, 40], "enabled": True}
+    did = []
+
+    class Host:
+        def look(self, prep=None):
+            return escalate.Look(controls=[dict(box)], windows=(1,), front=1, focused=dict(box))
+
+        def focused(self):
+            return dict(box)
+
+        def perform(self, c, what, *a):
+            did.append(what)
+            return True
+
+        def input(self, what, **kw):
+            did.append(what)
+            return True
+
+    class Tr:
+        def step(self, *a, **k):
+            return {}
+
+    async def act(turn, host, action, **kw):
+        return await act_mod._by_way(turn, host, action)
+
+    monkeypatch.setattr(act_mod, "act", act)
+    turn = type("T", (), {"tr": Tr(), "prep": None, "emit": lambda self, e: None})()
+    out = asyncio.run(escalate.run_step(turn, Host(), fingerprint.fingerprint(box), "click"))
+    assert out.result == escalate.DONE and did == ["focus"]
+
+
 def test_long_text_is_not_read_as_missing():
     from backend.companion.engine.verify import Expect
 
@@ -523,3 +587,135 @@ def test_long_text_is_not_read_as_missing():
     assert check(long, long[:32]) is True
     assert check(long, "Something else that was there bef") is None  # added after the user's own words
     assert check("hello", "hell") is False
+
+
+def test_delete_in_text_is_the_drivers_to_judge_and_redo_is_redo():
+    from backend.companion import intent
+    from backend.companion.engine import instant
+
+    got = _assess('key "Delete"')
+    assert got.action == "allow" and got.rule == "fast:plain_key"
+    assert instant.match("redo").commands[0].key == "cmd+shift+z"
+    assert not intent._RETRY.match("redo") and intent._RETRY.match("try again")
+
+
+def test_done_is_asked_about_only_when_nobody_saw_the_result():
+    from backend.companion.engine import quick
+    from backend.companion.engine.loop import DONE, Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost, mail_driver
+    from tests.test_engine_t1 import allow
+
+    def run(*replies):
+        allow(Mode.DRIVE)
+        d, qd = mail_driver(), quick.ScriptedQuick({quick.STEP_DONE: False})
+        plan = ScriptedPlanner(list(replies))
+        res = asyncio.run(Engine(goal="write a", driver=d, planner=plan, host=RecHost(), actor=DirectActor(d), quick=qd).run())
+        return res, [q for q, _ in qd.asked if q == quick.STEP_DONE], plan
+
+    res, asked, plan = run('type @1 "a"\n', 'done "ok"\n')  # it looked after typing: believed
+    assert res.outcome == DONE and not asked and len(plan.requests) == 2
+
+
+def test_enter_in_the_type_box_never_confirms_a_card():
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "frontend/companion.js").read_text(encoding="utf-8")
+    i = js.index("window.OculizConfirm.keyAnswer(e.key, confirmCard.kind)")
+    assert "typeOpen && e.target === els.typeinput" in js[i - 700:i]
+
+
+def test_what_was_opened_comes_to_the_front(monkeypatch):
+    from backend.companion import platform
+    from backend.companion.engine import surface
+
+    calc, down = {"hwnd": 1, "title": "Calculator"}, {"hwnd": 2, "title": "Downloads - File Explorer"}
+    shown, looks = [], []
+
+    class P:
+        def windows(self):
+            looks.append(1)
+            return type("W", (), {"front": calc, "stack": [calc] + ([down] if len(looks) > 2 else [])})()
+
+        def show_window(self, w):
+            shown.append(w["hwnd"])
+            return True
+
+    monkeypatch.setattr(platform, "get", lambda: P())
+    assert surface.bring("C:\\Users\\me\\Downloads", sleep=lambda s: None) and shown == [2]
+    assert not surface.bring("report.pdf", within=0) and shown == [2]
+
+
+def test_a_sum_goes_to_a_calculator_whatever_button_has_the_focus(monkeypatch):
+    from backend.companion.autopilot import translator
+    from backend.companion.autopilot.types import ActResult
+
+    done = lambda ok, changed=None, reason="": ActResult(ok, changed=changed, reason=reason)
+    d, sent = _sight_driver(monkeypatch, focus={"kind": "button", "name": "Clear"})
+    assert asyncio.run(d._type_here(translator.translate('type "2340*0.15="').command, done)).ok
+    assert sent == [("type", "2340*0.15=")]
+
+
+def test_a_video_that_does_not_start_is_not_called_playing(monkeypatch):
+    from backend.companion.engine import loop
+
+    monkeypatch.setattr(loop, "START_TRIES", 2)
+    eng = loop.Engine.__new__(loop.Engine)
+    eng.stopped = lambda: False
+    eng.trace = type("T", (), {"event": lambda self, *a, **k: None})()
+    old = {"found": True, "status": "Playing", "title": "Old"}
+    for now, want in ((dict(old), False), ({"found": False}, False), ({"found": True, "status": "Paused", "title": "New"}, False),
+                      ({"found": True, "status": "Playing", "title": "New"}, True)):
+        monkeypatch.setattr(loop, "MEDIA", lambda app, site, n=now: n)
+        assert asyncio.run(eng._started("youtube", old)) is want, now
+
+
+def test_a_folder_windows_moved_is_found_where_it_is(monkeypatch, tmp_path):
+    import os
+    import sys
+
+    from backend.companion import folders
+
+    home, real = tmp_path / "me", tmp_path / "me" / "OneDrive" / "Desktop"
+    real.mkdir(parents=True)
+    (home / "Documents").mkdir()
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(os.path, "expanduser", lambda p: str(p).replace("~", str(home)))
+    monkeypatch.setattr(folders, "known_folder", lambda n: str(real) if n.lower() == "desktop" else "")
+    inside = os.path.join(str(home), "Desktop", "a.xlsx")
+    assert folders.where_kept(inside, str(home)) == os.path.join(str(real), "a.xlsx")
+    assert folders.where_kept(os.path.join(str(home), "Documents"), str(home)) == os.path.join(str(home), "Documents")
+    assert folders.where_kept(os.path.join(str(home), "Nothing"), str(home)) == os.path.join(str(home), "Nothing")
+    assert folders.where_kept(inside, str(tmp_path / "other")) == inside
+
+
+def test_the_ais_own_words_are_never_sent_unseen():
+    from backend.companion.autopilot.types import Command, CommandKind, Control
+    from backend.companion.engine import quick
+    from backend.companion.engine.asked_send import Wrote, sends_unseen
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost, mail_driver
+    from tests.test_engine_t1 import allow
+
+    enter, box = Command(CommandKind.KEY, key="Enter"), lambda name, h=40, role="edit": Control(1, role, name, box=(0, 0, 400, h))
+    assert sends_unseen(enter, Wrote("On my way"), "WhatsApp") and sends_unseen(enter, Wrote("x", box("")), "Slack")
+    assert sends_unseen(Command(CommandKind.KEY, key="cmd+enter"), Wrote("x", box("")), "Outlook")
+    assert not sends_unseen(enter, None, "WhatsApp") and not sends_unseen(enter, Wrote("x"), "Microsoft Word")
+    assert not sends_unseen(enter, Wrote("x", box("", 600)), "Some editor")
+    assert not sends_unseen(enter, Wrote("x", box("Address and search bar")), "Google Chrome")
+
+    allow(Mode.DRIVE)
+    d, host = mail_driver(), RecHost()
+    asked = []
+
+    async def confirm(card):
+        asked.append(card)
+        return False
+
+    host.confirm = confirm
+    asyncio.run(Engine(goal="reply to Sam", driver=d, planner=ScriptedPlanner(['type @2 "I quit"\nkey "Enter"\n', 'done "ok"\n']),
+                       host=host, actor=DirectActor(d), quick=quick.ScriptedQuick({quick.RISK: 0.0})).run())
+    assert asked == ['Send "I quit"?']

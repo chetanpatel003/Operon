@@ -685,6 +685,7 @@
 
   // ------------------------------------------------------------ a turn
   function newTurn(mine) {
+    if (confirmCard) answerConfirm("cancel");  // the last request's question: never left up over a new one
     clearAnswer(true);
     turn = {
       id: Math.random().toString(36).slice(2), mine: !!mine, shot: null, lines: new Map(), drawn: [],
@@ -1211,6 +1212,13 @@
   }
   document.addEventListener("keydown", (e) => {
     if (!confirmCard || !window.OculizConfirm) return;
+    const typed = typeOpen && e.target === els.typeinput;
+    if (typed && e.key === "Enter" && els.typeinput.value.trim()) {
+      // A new request typed while a card is up is not a yes to the card: the card is cancelled, the request goes.
+      answerConfirm(window.OculizConfirm.keyAnswer("Escape", confirmCard.kind) || "cancel");
+      return;
+    }
+    if (typed && e.key === "Enter") return;
     const a = window.OculizConfirm.keyAnswer(e.key, confirmCard.kind);
     if (!a) return;
     e.preventDefault();

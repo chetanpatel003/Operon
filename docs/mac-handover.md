@@ -118,3 +118,13 @@ QuickTime, VLC, Word, Excel and PowerPoint as each is first used.
 On Windows, these fail without this branch too: `test_engine_e3_routines` (close name), `test_engine_e5_mcp` (stdio round
 trip), `test_engine_t1` (trace), `test_engine_t4_ui` (doctor from the command line), `test_debug_trace` (2),
 `test_login_note`, `test_part_c_intent` (short system prompt), `test_web_driver` (2).
+
+## Round of 19 December, second part (found by using the installed app)
+
+- `engine/surface.py`: whatever Oculiz opens (a folder, a file, a video) comes to the front. It needs `windows().stack` with titles and
+  `show_window()` from the platform layer: please check both on a Mac.
+- `platform/media.sees_video()`: Windows can say whether a browser video is playing, so a video that doesn't start is noticed and
+  another one is opened. It returns False on macOS, where the old behaviour stays.
+- `folders.where_kept()`: Windows may keep the Desktop in OneDrive. On macOS it returns the path unchanged.
+- `asked_send.sends_unseen()`: words the AI wrote itself may be typed, but pressing Enter or Send on them always asks first. Both systems.
+- Nothing in this round has been run on a Mac.

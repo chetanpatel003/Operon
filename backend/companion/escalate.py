@@ -101,8 +101,8 @@ def judge(before: Look, after: Look, fp: dict | None, kind: str, value: str | No
             tuple(sorted(ha.get("state") or ())) != tuple(sorted(hb.get("state") or ()))
             or ha.get("value") != hb.get("value")):
         return Check(DONE, "state")
-    if after.focused and not _same(after.focused, before.focused) and ha is not None and _same(after.focused, ha) \
-            and ha.get("kind") in FOCUS_KINDS:
+    if after.focused and ha is not None and _same(after.focused, ha) and ha.get("kind") in FOCUS_KINDS \
+            and (not _same(after.focused, before.focused) or (kind == "click" and ha.get("kind") == "edit")):
         return Check(DONE, "focus")
     if ha is None:
         return Check(UNSURE, "target_gone")
@@ -262,7 +262,10 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
             s["reason"] = a.reason
 
     app = _app_key(host) if kind == "set_value" else None
-    for way in (("keyboard", "press", "click") if app in _KEYS_FIRST else WAYS):
+    # A click into a text box puts the cursor there: it is given the focus, else clicked. A keyboard press (Return) would
+    # write a line in it, or send the message in it. Live, 19 Dec: clicking Notepad's page added an empty line.
+    places = kind == "click" and str((fp or {}).get("role") or "") == "edit"
+    for way in (("keyboard", "click") if places else ("keyboard", "press", "click") if app in _KEYS_FIRST else WAYS):
         if kind == "set_value" and way == "click" and value is None:
             continue
         if clock() - t0 > STEP_BUDGET_S:

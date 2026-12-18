@@ -323,6 +323,16 @@ def mac_sessions(action: str = "", app: str = "", pause_others: bool = False, va
     return {**after, "before": before, "ok": ok, "title_before": t0, "settled": ok}
 
 
+def sees_video() -> bool:
+    """Can this computer say whether a video in a browser is playing? Windows' media sessions cover every browser; macOS
+    has no public way, so there nobody claims a video didn't start. Never asked of the real computer under test."""
+    import sys
+
+    from .front import real_os_under_test
+
+    return sys.platform == "win32" and not real_os_under_test()
+
+
 def sessions(action: str = "", app: str = "", pause_others: bool = False, value=None) -> dict:
     """The player controls on this computer."""
     import sys

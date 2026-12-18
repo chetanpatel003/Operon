@@ -637,6 +637,7 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
     data: list[str] = []
     changes: list[tuple[Outcome, list[act_mod.Action]]] = []
     makes = any(c.verb in MAKERS for c in rnd.runnable)
+    st.finds = sum(1 for c in rnd.runnable if c.verb == "find")
     after: list = []  # opens that wait until the file exists
     script = None
     office_app = False  # "open Word and write …": the document opens in Word, so the empty app isn't started
@@ -937,6 +938,11 @@ async def _run_read_steps(turn, host, o: Outcome, st: TurnState, feed) -> bool:
                 _partial_fact(o, st)
                 await _timed_out(turn, host, st)
                 return False
+            if s.op == "search" and code == "missing" and getattr(st, "finds", 1) > 1:
+                # Looking in several places: one that isn't there has nothing in it, and the others are still looked in
+                # (live, 19 Dec: "open cafe budget in excel" gave up at the first of three folders).
+                o.outs.append({"folder": s.args.get("folder", ""), "entries": [], "total": 0, "counts": {}, "truncated": False})
+                continue
             st.failed = True
             await _end(turn, host, st, res.detail.get("message") or "That didn't work.")
             return False
