@@ -6,6 +6,8 @@
 <script src="token.js?v=2"></script>
 <script src="theme.js?v=2"></script>
 <style>
+  /* Smooth: nothing animates while this window is hidden (the shell adds .oc-shown when it shows it). */
+  html:not(.oc-shown) *, html:not(.oc-shown) *::before, html:not(.oc-shown) *::after { animation-play-state: paused !important; }
   * { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;

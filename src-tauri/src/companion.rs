@@ -1068,7 +1068,7 @@ fn run_worker(app: AppHandle, rx: Receiver<HookEvent>) {
                         // Hide the quick panel if it's open: the companion takes over.
                         if let Some(panel) = app.get_webview_window("quickpanel") {
                             if panel.is_visible().unwrap_or(false) {
-                                let _ = panel.hide();
+                                let _ = crate::apply_quickpanel_visibility(&app, false); // its page stops animating too
                             }
                         }
                         log_line(&format!("companion: talk start on display {talk_display}"));

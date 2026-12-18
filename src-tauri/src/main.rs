@@ -476,6 +476,14 @@ fn parse_shortcut(binding: &str) -> Result<Shortcut, String> {
 /// vertical center — a "spotlight" position, not docked like the overlay
 /// bar. Same current_monitor()-based reasoning as set_float_mode: the OS's
 /// "primary monitor" isn't necessarily the one the user is looking at.
+/// Smooth (the user, 18 Dec): a hidden window still animates and polls unless its page is told. Tells the page in
+/// `w` whether it is on screen (.oc-shown on <html>, and window.__ocShown if the page has it). Windows and macOS.
+fn tell_shown(w: &tauri::WebviewWindow, on: bool) {
+    let _ = w.eval(&format!(
+        "document.documentElement.classList.toggle('oc-shown',{on});window.__ocShown&&window.__ocShown({on});"
+    ));
+}
+
 fn apply_quickpanel_visibility(app: &tauri::AppHandle, visible: bool) -> Result<(), String> {
     let Some(panel) = app.get_webview_window("quickpanel") else {
         return Err("quickpanel window not found".into());
@@ -501,11 +509,13 @@ fn apply_quickpanel_visibility(app: &tauri::AppHandle, visible: bool) -> Result<
                 .map_err(|e| e.to_string())?;
         }
         panel.show().map_err(|e| e.to_string())?;
+        tell_shown(&panel, true);
         // Same Windows activation quirk as the overlay bar and floating
         // widget: an inactive always-on-top window eats its first click
         // just becoming active, so focus it the moment it appears.
         let _ = panel.set_focus();
     } else {
+        tell_shown(&panel, false);
         panel.hide().map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -946,6 +956,7 @@ fn set_overlay_visible(app: tauri::AppHandle, visible: bool) -> Result<(), Strin
                 log_line("  WARNING: no reference monitor found, showing overlay at its default position");
             }
             overlay.show().map_err(|e| e.to_string())?;
+            tell_shown(&overlay, true);
             // On Windows, a click on a window that isn't already the active
             // one is often consumed just activating it — the click doesn't
             // also reach the control underneath, so "Stop sharing" needs a
@@ -956,6 +967,7 @@ fn set_overlay_visible(app: tauri::AppHandle, visible: bool) -> Result<(), Strin
             // by the time the user goes to click it.
             let _ = overlay.set_focus();
         } else {
+            tell_shown(&overlay, false);
             overlay.hide().map_err(|e| e.to_string())?;
         }
         Ok(())

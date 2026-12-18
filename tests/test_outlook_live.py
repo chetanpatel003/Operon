@@ -98,3 +98,103 @@ def test_a_control_partly_under_the_taskbar_is_pressed_where_it_shows(monkeypatc
     assert 719 < x < 956 and 644 < y < 688
     assert escalate.press_point(host, (243, 418, 236, 73)) == (243 + 118, 418 + 36.5)  # fully shown: its centre
     assert escalate.press_point(SimpleNamespace(), (0, 0, 10, 10)) == (5, 5)  # no driven window: the centre
+
+
+async def test_plain_navigation_needs_no_risk_call_and_a_repeat_is_scored_once():
+    """Speed, 18 Dec ("open gmail, summarise the latest email" was slow): ~0.9 s of risk model per click."""
+    from backend.companion.autopilot.types import Command, CommandKind, Control, Lane, Observation
+    from backend.companion.engine import safety
+    from backend.companion.engine.modes import Mode
+
+    asked = []
+
+    class Quick:
+        async def ask(self, kind, text, **k):
+            asked.append(text)
+            return 0.0
+
+    ctls = (Control(ref=1, role="link", name="The latest jobs picked for you"),
+            Control(ref=2, role="button", name="Equals"), Control(ref=3, role="link", name="Delete account"))
+    obs = Observation(lane=Lane.WEB, controls=ctls, data_text="Inbox", title="Inbox - Gmail",
+                      where="https://mail.google.com/mail/u/0/#inbox", window_id="1", ts=0.0)
+    s = safety.Safety(quick=Quick())
+    goal = "open gmail and summarise the latest email"
+    v = await s.assess(Command(CommandKind.CLICK, ref=1), ctls[0], obs, Mode.DRIVE, goal)
+    assert v.action == safety.ALLOW and v.rule == "fast:navigate" and not asked
+    v = await s.assess(Command(CommandKind.CLICK, ref=3), ctls[2], obs, Mode.DRIVE, goal)
+    assert v.action == safety.CONFIRM  # a risky word still asks, link or not
+    for _ in range(3):
+        v = await s.assess(Command(CommandKind.CLICK, ref=2), ctls[1], obs, Mode.DRIVE, goal)
+        assert v.action == safety.ALLOW
+    assert len(asked) <= 1  # a button is scored, once for the same target in the same task
+
+
+def test_endless_speech_nearby_spaces_the_wake_checks_out():
+    """Smooth, 18 Dec: a meeting or a video ran speech recognition at every pause."""
+    import collections
+
+    from backend.companion import wake
+
+    m = collections.deque(maxlen=wake.BUSY_MISSES)
+    assert wake.check_gap(m, 100.0) == wake.QUIET_GAP_S
+    m.extend([90.0, 95.0, 99.0])
+    assert wake.check_gap(m, 100.0) == wake.BUSY_GAP_S  # three misses within 30 s
+    assert wake.check_gap(m, 125.0) == wake.QUIET_GAP_S  # the oldest is long ago: back to normal
+
+
+def test_the_voice_is_let_go_after_ten_quiet_minutes(monkeypatch):
+    """Light, 18 Dec: the natural voice (~170 MB) was held from startup for the whole day."""
+    from backend.voice import natural
+
+    monkeypatch.setattr(natural, "_kokoro", object())
+    monkeypatch.setattr(natural, "_last_used", 1000.0)
+    assert not natural.release_if_idle(1000.0 + natural.IDLE_RELEASE_S - 1)
+    assert natural._kokoro is not None
+    assert natural.release_if_idle(1000.0 + natural.IDLE_RELEASE_S + 1)
+    assert natural._kokoro is None
+
+
+def test_startup_no_longer_loads_the_voice():
+    import inspect
+
+    from backend import main
+
+    assert "voice_natural.warm()" not in inspect.getsource(main._preload_voice_pipeline)
+
+
+def test_voice_replies_are_off_by_default_and_then_nothing_is_spoken(monkeypatch, tmp_path):
+    """The user, 18 Dec: a Companion setting for Oculiz's voice, off by default (lighter; answers show on screen)."""
+    from backend import settings as app_settings
+    from backend.companion import speech
+
+    assert app_settings._DEFAULTS["companion_voice_replies"] is False
+    store = dict(app_settings._DEFAULTS)
+    monkeypatch.setattr(app_settings, "load", lambda: store)
+    assert speech.provider() == "off" and speech.describe()["replies"] is False
+    events = []
+    sp = speech.LineSpeaker(lambda kind, lid: events.append((kind, lid)))
+    sp.say("a", "The answer.")
+    sp.finish()
+    assert sp.wait(3) and events == [("start", "a"), ("end", "a")]  # shown at once, with no sound
+    store["companion_voice_replies"] = True
+    assert speech.provider() != "off"
+
+
+def test_typing_aimed_at_the_to_button_goes_into_the_to_box():
+    """Live, 18 Dec (Outlook, new): the address was typed into the "To" button, which opens Add Recipients."""
+    from backend.companion.autopilot.types import Control, Lane, Observation
+    from backend.companion.engine.loop import field_for
+
+    to_btn = Control(ref=1, role="button", name="To", box=(300, 200, 30, 24))
+    to_box = Control(ref=2, role="combobox", name="", box=(340, 200, 500, 24))
+    cc_box = Control(ref=3, role="combobox", name="", box=(340, 240, 500, 24))
+    subject_lbl = Control(ref=4, role="text", name="Subject", box=(300, 280, 50, 24))
+    subject = Control(ref=5, role="textbox", name="Add a subject", box=(360, 280, 480, 24))
+    send = Control(ref=6, role="button", name="Send", box=(300, 150, 60, 30))
+    obs = Observation(lane=Lane.DESKTOP, controls=(to_btn, to_box, cc_box, subject_lbl, subject, send),
+                      data_text="", title="Untitled - Message", where="olk", window_id="1", ts=0.0)
+    assert field_for(to_btn, obs).ref == 2  # the box beside it on its row, not Cc below
+    assert field_for(subject_lbl, obs).ref == 5
+    assert field_for(to_box, obs) is None  # already a box
+    lone = Observation(lane=Lane.DESKTOP, controls=(send,), data_text="", title="x", where="x", window_id="1", ts=0.0)
+    assert field_for(send, lone) is None  # nothing to type into: the planner is told

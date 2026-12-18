@@ -1057,7 +1057,7 @@ fn run_worker(app: AppHandle, rx: Receiver<HookEvent>) {
                         talk_display = display_at(p.x, p.y).map(|d| d.index).unwrap_or(0);
                         if let Some(panel) = app.get_webview_window("quickpanel") {
                             if panel.is_visible().unwrap_or(false) {
-                                let _ = panel.hide();
+                                let _ = crate::apply_quickpanel_visibility(&app, false); // its page stops animating too
                             }
                         }
                         log_line(&format!("companion: talk start on display {talk_display}"));
