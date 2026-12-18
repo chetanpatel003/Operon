@@ -794,3 +794,26 @@ def test_a_settings_page_is_opened_by_its_arrow_never_its_switch():
         switch, arrow = Control(1, "button", "Night light", state=frozenset(state)), Control(2, "button", "Night light")
         assert settings_pages.on_screen([switch, arrow], "Night light") is arrow
         assert settings_pages.on_screen([switch], "Night light") is None
+
+
+def test_writing_apps_are_known_by_their_program_names_too():
+    from backend.companion.autopilot import keys
+
+    for app in ("WINWORD.EXE", "POWERPNT.EXE", "EXCEL.EXE", "soffice.bin", "mspaint.exe", "Microsoft Word", "Notepad.exe"):
+        assert keys.is_editor(app), app
+    for app in ("WhatsApp.exe", "Slack", "msedge.exe", "Telegram", "Outlook"):
+        assert not keys.is_editor(app), app
+
+
+def test_a_file_name_with_a_space_left_unquoted_is_still_one_name():
+    import os
+    from backend.companion.terminal import parse
+
+    home = os.path.expanduser("~")
+    r = parse.parse("```powershell\nGet-ChildItem ~/Desktop, ~/Documents, ~/Downloads -Recurse -Filter *cafe budget*.xls*"
+                    " | Invoke-Item\n```", home=home, dialect="powershell", win=True)
+    assert [c.args["path"].text.replace("\\", "/").rsplit("/", 1)[-1] for c in r.commands] == ["Desktop", "Documents", "Downloads"]
+    assert {c.args["name"] for c in r.commands} == {"*cafe budget*.xls*"}
+    r = parse.parse("```powershell\nGet-ChildItem -Filter *.pdf ~/Documents -Recurse\n```", home=home,
+                    dialect="powershell", win=True)  # a folder after the filter is still a folder
+    assert [c.args["path"].text[-9:] for c in r.commands] == ["Documents"] and r.commands[0].args["name"] == "*.pdf"

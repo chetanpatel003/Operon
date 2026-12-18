@@ -60,8 +60,11 @@ def sends(field_name: str) -> bool:
 # The Delete key edits in a text box and in these apps (undo brings it back). Anywhere else (a folder, a mail list, a
 # chat) it removes the thing that is selected, so a card asks first.
 DELETE_CARD = "Press Delete in {app}? It removes what's selected."
-_EDITORS = _re.compile(r"\b(?:word|excel|powerpoint|notepad|wordpad|onenote|pages|numbers|keynote|textedit|paint|"
-                       r"libreoffice|visual studio|code|figma|canva)\b", _re.I)
+# By name or by program: live, 19 Dec, Word reached this as "WINWORD.EXE", so a new paragraph in a letter was asked
+# about as if it sent a message (and PowerPoint is POWERPNT.EXE, LibreOffice soffice, Paint mspaint).
+_EDITORS = _re.compile(r"\b(?:word|winword|excel|powerpoint|powerpnt|notepad|wordpad|onenote|pages|numbers|keynote|"
+                       r"textedit|paint|mspaint|libreoffice|soffice|swriter|scalc|simpress|visual studio|code|figma|"
+                       r"canva)\b", _re.I)
 
 
 def is_editor(app: str) -> bool:
