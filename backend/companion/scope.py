@@ -49,9 +49,39 @@ SYSTEM = (
     "Answer with JSON only, exactly this shape and nothing else:\n"
     '{"rules": [{"action": "<one of: ' + ", ".join(ACTIONS) + '>", "on": "<what it acts on>"}]}\n'
     "on: a site's domain (example.com), \"email to <name or address>\", \"files in <folder>\", "
-    "or \"\" for the app the user is in. Only what the request itself says; "
-    'if it allows no action, answer {"rules": []}.'
+    "or \"\" for the app the user is in. Only what the request itself says; what it forbids (\"don't submit\", "
+    "\"never send\") is not allowed, so leave it out. "
+    'If it allows no action, answer {"rules": []}.'
 )
+
+# Live, 18 Dec: "fill the pizza order ... Don't submit it." came back with "submit" in the task's scope, so every
+# button on the form (a time picker included) counted as one that commits and asked first. A forbidden action is
+# never allowed, whoever read the words.
+_FORBIDS = re.compile(r"\b(?:don'?t|do\s+not|never|without|not\s+to|no\s+need\s+to|stop\s+before|but\s+not)\s+"
+                      r"(?:\w+\s+){0,2}?(submit\w*|send\w*|post\w*|pay\w*|buy\w*|purchas\w*|order\w*|book\w*|"
+                      r"place\w*|delet\w*|remov\w*|confirm\w*|check\s*out)", re.I)
+_FORBID_ACTIONS = {"submit": ("submit",), "send": ("send",), "post": ("send", "submit"), "pay": ("pay",),
+                   "buy": ("pay",), "purchas": ("pay",), "order": ("pay", "submit"), "book": ("pay", "submit"),
+                   "place": ("pay", "submit"), "delet": ("delete", "trash"), "remov": ("delete", "trash"),
+                   "confirm": ("submit", "pay"), "check": ("pay",)}
+
+
+def forbidden(goal: str) -> set[str]:
+    """The scope actions the user's words rule out ("don't submit it", "stop before paying")."""
+    out: set[str] = set()
+    for m in _FORBIDS.finditer(goal or ""):
+        w = m.group(1).lower()
+        for stem, acts in _FORBID_ACTIONS.items():
+            if w.startswith(stem):
+                out.update(acts)
+    return out
+
+
+def _allowed(goal: str, rules):
+    if rules is None:
+        return None
+    no = forbidden(goal)
+    return tuple(r for r in rules if r.action not in no) if no else tuple(rules)
 
 # Fake brain (OCULIZ_FAKE_BRAIN=1): the light model's reply for a goal, set by
 # a test or the smoke harness. Unknown goals answer {"rules": []}.
@@ -374,11 +404,11 @@ async def build(goal: str) -> tuple[Scope, dict]:
     timeout, junk, error or no_model, "latency_ms"}). Never raises, never
     takes longer than TIMEOUT_S."""
     t0 = time.perf_counter()
-    rules = from_rules(goal)
+    rules = _allowed(goal, from_rules(goal))
     outcome = "rules"
     if rules is None:
         try:
-            rules = await asyncio.wait_for(_ask(goal), timeout=TIMEOUT_S)
+            rules = _allowed(goal, await asyncio.wait_for(_ask(goal), timeout=TIMEOUT_S))
             outcome = "model" if rules is not None else "junk"
         except asyncio.TimeoutError:
             rules, outcome = None, "timeout"
@@ -398,7 +428,7 @@ def begin(rec) -> None:
     background and the gate waits for it (ready) only when it needs it."""
     if rec is None or rec.scope.set_at or rec.id in _pending:
         return
-    rules = from_rules(rec.goal)
+    rules = _allowed(rec.goal, from_rules(rec.goal))
     if rules is not None:
         rec.set_scope(Scope(rules, set_at=time.time()))
         return
