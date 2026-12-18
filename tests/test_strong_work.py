@@ -170,3 +170,63 @@ async def test_a_point_off_the_picture_is_the_ais_mistake_and_it_plans_again():
     assert r.outcome != "refused" and not any("one for you" in x for x in host.said)
     told = plan.requests[1]
     assert "outside the picture (1024x576 pixels)" in told.history + told.context
+
+
+async def test_an_app_already_open_is_used_not_opened_again(monkeypatch):
+    """Live, 18 Dec: "use Calculator ..." launched a second Calculator exactly over the first; presses went astray."""
+    from backend.companion import platform
+    from backend.companion.autopilot.desktop import driver as ddriver
+    from backend.companion.engine import entry
+
+    calc = {"hwnd": 918, "pid": 17, "app": "ApplicationFrameHost", "title": "Calculator", "rect": [0, 0, 900, 700]}
+    shown, launched = [], []
+
+    class P:
+        def windows(self):
+            return SimpleNamespace(stack=[calc], front={}, popups=[], displays=[])
+
+        def show_window(self, w):
+            shown.append(w["hwnd"])
+            return True
+
+    async def launch(*a, **k):
+        launched.append(a)
+        return ""
+
+    monkeypatch.setattr(platform, "get", lambda: P())
+    monkeypatch.setattr(ddriver, "launch_app", launch)
+    turn = SimpleNamespace()
+    assert await entry.OpenHost(turn, None).open_app("Calculator", named=True) == "ok"
+    assert shown == [918] and not launched and turn.engine_opened_hwnd == 918 and turn.engine_reused
+    calc["title"] = "Notepad"
+    turn2 = SimpleNamespace()
+    assert await entry.OpenHost(turn2, None).open_app("Calculator", named=True) == "ok"
+    assert launched and not getattr(turn2, "engine_reused", False)  # not open: launched as before
+
+
+def test_a_new_document_in_the_users_own_folder_needs_no_folder_card(monkeypatch, tmp_path):
+    """Live, 18 Dec: "make a 5-slide PowerPoint ..." asked to work in Documents for a deck that didn't exist yet."""
+    from backend.companion import act as act_mod
+    from backend.companion import folders
+    from backend.companion.terminal import engine as te
+
+    docs = tmp_path / "Documents"
+    docs.mkdir()
+    monkeypatch.setattr(folders, "known_folder", lambda n: str(docs) if n == "documents" else "")
+
+    def make(path, op="make"):
+        return act_mod.Action("term_make", {"op": op, "path": str(path)})
+
+    assert te._new_document(make(docs / "Deck.pptx"), str(docs / "Deck.pptx"))
+    (docs / "Old.pptx").write_text("x")
+    assert not te._new_document(make(docs / "Old.pptx"), str(docs / "Old.pptx"))  # it exists: the card asks
+    assert not te._new_document(make(docs / "a.txt", "text_append"), str(docs / "a.txt"))  # a change, not a new doc
+    (docs / "work").mkdir()
+    assert not te._new_document(make(docs / "work" / "D.pptx"), str(docs / "work" / "D.pptx"))  # not straight inside
+    assert not te._new_document(make(tmp_path / "D.pptx"), str(tmp_path / "D.pptx"))  # not a user folder
+    # the grant is that one file, for that task: nothing else in Documents
+    assert folders.allow(str(docs / "Deck.pptx"), always=False, task_id="t1")
+    assert folders.check(str(docs / "Deck.pptx"), "t1").ok
+    assert folders.check(str(docs / "Old.pptx"), "t1").reason == "not_approved"
+    assert not folders.check(str(docs / "Deck.pptx"), "t2").ok
+    folders.forget_task("t1")
