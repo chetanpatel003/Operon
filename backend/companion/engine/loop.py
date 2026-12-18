@@ -682,14 +682,17 @@ def mistake_note(rule: str, obs: Optional[Observation]) -> str:
             "over 40 characters). Do it another way.")
 
 
-def on_screen(cmd: Command, obs: Optional[Observation]) -> Command:
+def on_screen(cmd: Command, obs: Optional[Observation], seen=None) -> Command:
     """The planner answers in the PICTURE's pixels; the drivers, the gate and the overlay work in logical screen
     points. Live, 18 Dec: the engine passed pixels on as points, so on the right-hand monitor (its windows start at
     x=1912) every click_at was refused as off the window (Canva), and on the 150% monitor clicks and ink landed in the
-    wrong place. The autopilot loop has always converted (H2); now the engine does too, once, as the line is read."""
+    wrong place. The autopilot loop has always converted (H2); now the engine does too, once, as the line is read.
+    seen: the picture the planner was really shown (made smaller first, frames.downscale). Live, 19 Dec: the full-size
+    picture was used instead, so on the 150% monitor every click landed at 0.8 of the place meant (a double-click on a
+    word in Word opened its header; the taskbar was missed six times)."""
     import dataclasses
 
-    img = getattr(obs, "image", None) if obs is not None else None
+    img = seen if seen is not None else (getattr(obs, "image", None) if obs is not None else None)
     if img is None or cmd.kind not in _PIXEL_KINDS or cmd.ref is not None or cmd.x is None or cmd.y is None:
         return cmd
     x, y = img.to_logical(cmd.x, cmd.y)
@@ -760,6 +763,7 @@ class Engine:
         self.task_id = task_id or f"eng-{uuid.uuid4().hex[:12]}"
         self.trace = trace or EngineTrace(self.task_id)
         self.frames = frames or FrameGate()
+        self._seen = None  # the last picture the planner was shown
         self.tasks = tasks_mod.TaskList(goal=goal)
         self._clock = clock
         self._t0 = clock()
@@ -1628,6 +1632,10 @@ class Engine:
 
     async def _plan_and_run(self, obs: Observation) -> Optional[EngineResult]:
         image = self.frames.pick(obs.image) if not self._document else None  # its own words are all there
+        if image is not None:
+            self._seen = image  # the planner's pixels are this picture's (an unchanged screen: the last one sent)
+        elif obs.image is None:
+            self._seen = None
         history = self.tasks.summary()
         if self._answers:
             history = (history + "\n" if history else "") + "\n".join(self._answers[-3:])
@@ -1793,7 +1801,7 @@ class Engine:
             if self._bad >= self.limits.max_bad_lines:
                 raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
             return
-        cmd = on_screen(parsed.command, self._obs)
+        cmd = on_screen(parsed.command, self._obs, self._seen)
         if cmd.kind == CommandKind.TYPE and cmd.ref is not None and self._obs is not None:
             ctl = self._obs.control(cmd.ref)
             if ctl is not None and (ctl.role or "").lower() in LABEL_ROLES:

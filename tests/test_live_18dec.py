@@ -825,3 +825,26 @@ def test_the_allowance_check_has_time_and_cards_name_pointer_actions():
     assert scope.TIMEOUT_S >= 5  # a Haiku reply at 2.03 s must not empty the task's allowance list
     assert gate.summary("drag", {}, "It has been a pleasure", "").startswith("Drag across ") and "It has been a pleasure" in gate.summary("drag", {}, "It has been a pleasure", "")
     assert gate.summary("drag", {}, "", "") != "drag"
+
+
+def test_a_click_is_placed_by_the_picture_the_ai_saw_not_the_full_size_one():
+    import base64
+    import io as _io
+
+    from PIL import Image
+
+    from backend.companion.autopilot.types import Command, CommandKind, Observation, Screenshot
+    from backend.companion.engine import frames
+    from backend.companion.engine.loop import on_screen
+
+    buf = _io.BytesIO()
+    Image.new("RGB", (1280, 720)).save(buf, "PNG")
+    full = Screenshot(b64=base64.b64encode(buf.getvalue()).decode(), px=(1280, 720), origin=(0.0, 0.0), scale=1.0)
+    small = frames.downscale(full)
+    assert small.px == (1024, 576)
+    from backend.companion.autopilot.types import Lane
+
+    obs = Observation(lane=list(Lane)[-1], controls=(), image=full)
+    cmd = Command(CommandKind.CLICK_AT, x=351, y=223, text="Client")
+    got = on_screen(cmd, obs, small)
+    assert (round(got.x, 1), round(got.y, 1)) == (438.8, 278.8)  # 351 / 0.8, 223 / 0.8: where "Client" is
