@@ -499,6 +499,25 @@ def key_as_control(line: str, obs: Optional[Observation]) -> str:
     return f"click @{hits[0].ref}" if len(hits) == 1 else line
 
 
+PLANNER_MISTAKES = frozenset({"check:off_window", "check:no_such_control", "check:control_disabled",
+                              "check:bad_argument"})
+
+
+def mistake_note(rule: str, obs: Optional[Observation]) -> str:
+    """Why a line the AI got wrong wasn't run, in words it can act on next time."""
+    img = getattr(obs, "image", None) if obs is not None else None
+    if rule == "check:off_window":
+        size = f" ({img.px[0]}x{img.px[1]} pixels)" if img is not None else ""
+        return (f"that point is outside the picture{size}. Use a control's @N, or a point inside the picture, "
+                "in the picture's own pixels.")
+    if rule == "check:no_such_control":
+        return "there is no such control on this look. Use an @N from the list as it is now."
+    if rule == "check:control_disabled":
+        return "that control is greyed out. Do what makes it available first, or another way."
+    return ("a value in it isn't allowed (a key that isn't on the list, a web address that isn't http(s), a label "
+            "over 40 characters). Do it another way.")
+
+
 def on_screen(cmd: Command, obs: Optional[Observation]) -> Command:
     """The planner answers in the PICTURE's pixels; the drivers, the gate and the overlay work in logical screen
     points. Live, 18 Dec: the engine passed pixels on as points, so on the right-hand monitor (its windows start at
@@ -1672,6 +1691,17 @@ class Engine:
         return ctl
 
     async def _act(self, cmd: Command, ctl: Optional[Control], verdict: Verdict, what: str, t0: float) -> None:
+        if verdict.action == DENY and verdict.rule in PLANNER_MISTAKES:
+            # Live, 18 Dec (the form): a click_at at y=781 on a 576-pixel picture ended the task as "a step for you".
+            # A line the AI got wrong (a point off the picture, a control that isn't there or is greyed out) is its
+            # mistake, not the user's step: it's told why and plans again; a third bad line stops the task.
+            self._bad += 1
+            self.tasks.add_command(what, cmd.kind.value, tasks_mod.SKIPPED, verdict.rule)
+            self._answers.append(f'"{what[:80]}" WAS NOT RUN: {mistake_note(verdict.rule, self._obs)}')
+            if self._bad >= self.limits.max_bad_lines:
+                raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
+            self._miss("bad_line")
+            raise _Replan()
         if verdict.action == DENY:
             self.tasks.add_command(what, cmd.kind.value, tasks_mod.REFUSED, verdict.rule)
             await self.host.say(verdict.card)

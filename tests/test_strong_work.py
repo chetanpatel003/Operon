@@ -145,3 +145,28 @@ def test_after_opening_a_page_only_a_browser_window_counts_as_what_opened():
     app = entry._opened_kind(SimpleNamespace(engine_opened_kind="", engine_opened_app="Spotify"))
     assert entry._is_what_opened({"process": "Spotify.exe", "hwnd": 1, "pid": 2}, app)
     assert entry._is_what_opened({"process": "notepad.exe"}, ("", ""))  # nothing said: any new window, as before
+
+
+async def test_a_point_off_the_picture_is_the_ais_mistake_and_it_plans_again():
+    """Live, 18 Dec (the form): click_at at y=781 on a 576-pixel picture ended the task as "a step for you"."""
+    from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
+    from backend.companion.autopilot.types import CommandKind, Lane, Screenshot
+    from backend.companion.engine import modes
+    from backend.companion.engine.modes import Mode
+
+    s = Screen("form", [FakeControl("textbox", "Delivery time")], data_text="Form", title="Form",
+               where="https://httpbin.org/forms/post")
+    s.image = Screenshot(b64="", px=(1024, 576), origin=(0.0, 0.0), scale=1.0)
+    d = FakeDriver([s], lane=Lane.WEB)
+    plan = ScriptedPlanner(['click_at 104,781 "Delivery time"\n', 'type @1 "19:30"\ndone "set"\n'])
+    host = RecHost()
+    modes.set_consent(Mode.DRIVE, True)
+    try:
+        r = await Engine(goal="set delivery time to 19:30", driver=d, planner=plan, host=host, actor=DirectActor(d),
+                         mode=Mode.DRIVE).run()
+    finally:
+        modes.set_consent(Mode.DRIVE, False)
+    assert [c[1].kind for c in d.calls if c[0] == "act"] == [CommandKind.TYPE]
+    assert r.outcome != "refused" and not any("one for you" in x for x in host.said)
+    told = plan.requests[1]
+    assert "outside the picture (1024x576 pixels)" in told.history + told.context
