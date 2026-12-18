@@ -805,6 +805,20 @@ NEW_DOC_OPS = ("make", "doc_create")
 USER_FOLDERS = ("documents", "desktop", "downloads", "pictures", "music", "movies")
 
 
+_MAKE_WORDS = re.compile(r"\b(?:make|create|write|draft|build|prepare|generate|design|put\s+together|start)\b", re.I)
+
+
+def asked_new_document(op: str, path: str, said: str) -> bool:
+    """Live, 18 Dec: after the folder card was gone, "make a 5-slide PowerPoint ..." still asked "Make
+    Healthy_Breakfast_Ideas.pptx in Documents?" (the task's scope covers a make only in a folder the words named) and
+    timed out. The user's own words asked to make it, so a NEW file (nothing there yet) of a make or doc_create, straight
+    inside one of their own folders, is what they asked for: no card. Overwriting or anywhere else still asks."""
+    if op not in NEW_DOC_OPS or not path or not _MAKE_WORDS.search(said or ""):
+        return False
+    target = folders.normalise(path)
+    return not target.exists() and target.parent in user_folders()
+
+
 def _new_document(a: act_mod.Action, p: str) -> bool:
     """Live, 18 Dec: "make a 5-slide PowerPoint on healthy breakfast ideas" asked "Let Oculiz work in Documents?" for
     a deck that didn't exist yet; the card timed out and nothing was made. The folder card guards what's already in
@@ -1052,7 +1066,8 @@ def _action(s: Step, o: Outcome, rc: RunCtx) -> act_mod.Action:
     if s.change:
         target = a.get("path") or a.get("out") or ""
         return act_mod.Action("term_make", {"op": s.op, "path": target, "card": facts.card(one, rc) or
-                                            f"Make {fmt.name(target)}", "_step": s, "_rc": rc})
+                                            f"Make {fmt.name(target)}", "_step": s, "_rc": rc},
+                              user_asked=asked_new_document(s.op, target, getattr(rc, "said", "")))
     return act_mod.Action("term_read", {"op": s.op, "_step": s, "_rc": rc})
 
 

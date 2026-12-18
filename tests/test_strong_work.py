@@ -237,3 +237,21 @@ def test_a_new_document_in_the_users_own_folder_needs_no_folder_card(monkeypatch
     assert folders.check(str(docs / "Old.pptx"), "t1").reason == "not_approved"
     assert not folders.check(str(docs / "Deck.pptx"), "t2").ok
     folders.forget_task("t1")
+
+
+def test_a_new_document_the_words_asked_for_is_the_users_request(tmp_path, monkeypatch):
+    """Live, 18 Dec: "make a 5-slide PowerPoint ..." asked "Make Healthy_Breakfast_Ideas.pptx in Documents?"."""
+    import pathlib
+
+    from backend.companion.terminal import engine as te
+
+    home = tmp_path / "home"
+    (home / "Documents").mkdir(parents=True)
+    monkeypatch.setattr(pathlib.Path, "home", lambda: home)
+    new = str(home / "Documents" / "Deck.pptx")
+    said = "make a 5-slide PowerPoint on healthy breakfast ideas and open it"
+    assert te.asked_new_document("make", new, said)
+    assert not te.asked_new_document("make", new, "what's in my documents")  # the words didn't ask to make one
+    (home / "Documents" / "Old.pptx").write_text("x")
+    assert not te.asked_new_document("make", str(home / "Documents" / "Old.pptx"), said)  # overwriting asks
+    assert not te.asked_new_document("make", str(tmp_path / "Deck.pptx"), said)  # not one of the user's folders
