@@ -436,6 +436,9 @@ class WinPlatform:
         self.src.warm_up()
 
 
+_VK_F24 = 0x87
+
+
 def _to_front(hwnd: int) -> bool:
     """Bring a window to the front and say whether it really is. Live, 17 Dec: the backend runs behind Oculiz's own
     window, and Windows ignores SetForegroundWindow from a process that isn't in front: YouTube's results opened in Edge
@@ -474,6 +477,14 @@ def _to_front(hwnd: int) -> bool:
         for t in joined:
             user32.AttachThreadInput(me, t, False)
     if front():
+        return True
+    # Live, 19 Dec: all three were refused (Downloads opened behind Calculator, the AI then clicked the taskbar six
+    # times). Windows lets the process that made the latest input set the front window, so Oculiz makes one: F24, a
+    # key nothing uses (no menu opens, nothing is typed).
+    user32.keybd_event(_VK_F24, 0, 0, 0)
+    user32.keybd_event(_VK_F24, 0, 2, 0)  # KEYEVENTF_KEYUP
+    user32.SetForegroundWindow(hwnd)
+    if front(0.3):
         return True
     user32.SwitchToThisWindow(hwnd, True)
     return front(0.4)
