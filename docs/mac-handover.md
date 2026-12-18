@@ -47,9 +47,9 @@ QuickTime, VLC, Word, Excel and PowerPoint as each is first used.
    - `wrangler.toml` now has the live values of `OPENROUTER_FOR_USERS` (1) and `GLOBAL_DAILY_PLAY_SEARCH_ASKS` (50).
      `EVAL_DAILY_CAP` is still "" in the file and 1500 live, so pass it with `--var` as above.
    - Cloudflare's free plan takes 64 variables and secrets together, and we are at 63. Two unused ones were removed.
-   - **OpenRouter needs credit.** On 18 December its balance was almost empty: it answered 402 to every search and to
-     every Haiku call but the shortest, so Gemini answers instead and web search says it isn't available. Both start
-     working as soon as credit is added; nothing needs deploying.
+   - **OpenRouter has credit since 18 December**, and Haiku and web search were both checked live after that. If searches
+     start to say "isn't available" and Gemini answers everything, look at the OpenRouter balance first: an empty account
+     answers 402, and the worker logs the reason.
    - The stronger planner (`AI_MODELS_ENGINE_HARD_CHAIN`) is ready but off, until its cost is approved.
 4. **Voice replies** are off by default (Settings, Companion).
 
