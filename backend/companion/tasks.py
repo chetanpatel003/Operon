@@ -570,7 +570,13 @@ class Store:
         """Oculiz changed something itself a moment ago, so a bare "undo" means that. Live, 19 Dec: "undo", said while
         writing in Notepad, asked whether to take back a file change from days before; with nothing of its own this
         recent, "undo" is the front app's. An older change is still taken back by name ("undo the file move")."""
-        return any(time.time() - u.at < UNDO_FRESH_S for u in self._undos)
+        if any(time.time() - u.at < UNDO_FRESH_S for u in self._undos):
+            return True
+        from .. import testclock
+        from .terminal import journal
+
+        rec = journal.latest()  # Oculiz restarted since: what it did just before is on disk
+        return bool(rec) and testclock.now() - float(rec.get("at") or 0) < UNDO_FRESH_S
 
     @staticmethod
     def _disk_undo() -> Undo | None:
