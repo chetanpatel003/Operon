@@ -423,13 +423,26 @@ function hasImage(body) {
 }
 
 /** An Anthropic model takes no sampling settings, and its thinking counts in max_tokens: the answer keeps its room.
- * The engine's calls go as they are. */
+ * The engine's everyday calls think as lightly (live, 18 Dec: at the model's own setting the first word of "what's on
+ * my screen" took 1.7 to 4.2 s; lightly, with its instructions cached, 1.0 to 1.4 s); engine_hard, the second try
+ * after misses, keeps the model's own setting. */
 function forModel(env, model, body, kind) {
-  if (!/^anthropic\//.test(model) || ENGINE_KINDS.includes(kind)) return body;
-  const { temperature, top_p, top_k, ...rest } = body;
+  if (!/^anthropic\//.test(model)) return body;
   const effort = String(env.AI_FIRST_EFFORT || "").trim().toLowerCase();
+  if (ENGINE_KINDS.includes(kind)) {
+    const light = kind !== ENGINE_HARD_KIND && !body.reasoning && ["low", "medium", "high"].includes(effort);
+    return { ...body, messages: cachedSystem(body.messages), ...(light ? { reasoning: { effort, exclude: true } } : {}) };
+  }
+  const { temperature, top_p, top_k, ...rest } = body;
   return { ...rest, ...(body.max_tokens ? { max_tokens: body.max_tokens + 1000 } : {}),
     ...(["low", "medium", "high"].includes(effort) ? { reasoning: { effort, exclude: true } } : {}) };
+}
+
+/** Long instructions that are the same on every call are kept by the provider for a few minutes: read once, then fast
+ * and a tenth of the price. Only the app's own system text; never what the user or their screen says. */
+function cachedSystem(messages) {
+  return (messages || []).map((m, i) => (i === 0 && m && m.role === "system" && typeof m.content === "string" && m.content.length > 8000
+    ? { ...m, content: [{ type: "text", text: m.content, cache_control: { type: "ephemeral" } }] } : m));
 }
 
 async function callModel(env, model, body, zdr = false) {

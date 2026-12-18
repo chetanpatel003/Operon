@@ -211,3 +211,127 @@ def test_every_mouse_action_is_read():
         c = translator.translate(line).command
         assert c is not None and c.kind == kind, line
         assert all((tuple(getattr(c, k)) if k == "mods" else getattr(c, k)) == v for k, v in more.items()), (line, c)
+
+
+# -- "summarise the pdf", "what's on my screen" (18 Dec, evening: 13 s, then a silent wait) ---------------------------
+def _engine(goal, replies, **kw):
+    from tests.engine_fakes import DirectActor
+    from backend.companion.engine.loop import Engine
+    from tests.test_engine_e6_live import drive, mail_driver
+
+    drive()
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    class Host:
+        said: list = []
+
+        async def say(self, t):
+            self.said.append(t)
+
+        def ink(self, shape):
+            pass
+
+    pl = ScriptedPlanner(replies)
+    h = Host()
+    h.said = []
+    d = mail_driver()
+    return Engine(goal=goal, driver=d, planner=pl, host=h, mode=Mode.DRIVE, live=True, actor=DirectActor(d), **kw), pl, h
+
+
+async def test_a_reply_that_cant_be_read_is_asked_again_at_once():
+    e, pl, _ = _engine("what's on my screen", ["Here; is $(what) I see", 'done "A PDF about cricket."'])
+    res = await asyncio.wait_for(e.run(), 5)
+    assert res.outcome == "done" and "cricket" in res.line and len(pl.requests) == 2
+    assert "COULD NOT BE READ" in pl.requests[1].history
+
+
+async def test_saying_or_pointing_ends_the_task():
+    e, pl, h = _engine("what's on my screen", ['say "A PDF about the cover drive"'])
+    assert (await asyncio.wait_for(e.run(), 5)).outcome == "done" and "cover drive" in h.said[0]
+    e, pl, h = _engine("point at the file menu", ['point 100,40 "File"'])
+    res = await asyncio.wait_for(e.run(), 5)
+    assert res.outcome == "done" and "File" in res.line
+
+
+def test_which_questions_are_about_the_open_document():
+    from backend.companion.engine.open_doc import asks, path_of, watches
+
+    for g in ("summarise the pdf", "summarize this document for me", "what does this report say?", "key points of the article",
+              "who wrote this paper", "explain the contract in simple words"):
+        assert asks(g), g
+    for g in ("what's on my screen", "open the pdf", "make a summary as a pdf", "summarise the latest pdf in downloads",
+              "play some music", "email the report to Sam", "highlight the main points in this document"):
+        assert not asks(g), g
+    assert path_of("file:///C:/Users/me/My%20notes.pdf") == "C:/Users/me/My notes.pdf"
+    assert path_of("file:///Users/me/a.pdf") == "/Users/me/a.pdf"
+    assert path_of("https://x.com/a.pdf") == path_of("file://server/share/a.pdf") == ""
+    assert watches("tell me when the download finishes") and not watches("what's on my screen")
+
+
+def _pdf(*pages):
+    """A small real PDF, one line of text a page."""
+    n, objs = len(pages), []
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(n))
+    objs += ["<</Type/Catalog/Pages 2 0 R>>", f"<</Type/Pages/Kids[{kids}]/Count {n}>>",
+             "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    for i, t in enumerate(pages):
+        body = f"BT /F1 12 Tf 72 700 Td ({t}) Tj ET"
+        objs += [f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 3 0 R>>>>/Contents {5 + 2 * i} 0 R>>",
+                 f"<</Length {len(body)}>>stream\n{body}\nendstream"]
+    out, at = "%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        at.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n"
+    x = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n" + "".join(f"{a:010d} 00000 n \n" for a in at)
+    return (out + f"trailer\n<</Size {len(objs) + 1}/Root 1 0 R>>\nstartxref\n{x}\n%%EOF\n").encode()
+
+
+async def test_the_open_pdf_is_read_whole_and_sent_without_a_picture(tmp_path, monkeypatch):
+    from backend.companion.engine import open_doc
+
+    f = tmp_path / "cover drive.pdf"
+    f.write_bytes(_pdf("Page one is about timing.", "Page two is about the wrists."))
+
+    class Plat:
+        def browser_page(self, w):
+            return {"url": "file:///" + str(f).replace("\\", "/").replace(" ", "%20").lstrip("/")}
+
+    monkeypatch.setattr("backend.companion.platform.get", lambda: Plat())
+    text = open_doc.read({"title": "cover drive.pdf - Microsoft Edge"}, "t")
+    assert "timing" in text and "wrists" in text
+    monkeypatch.setattr(open_doc, "read", lambda w, t: text)
+    e, pl, _ = _engine("summarise the pdf", ['done "Timing and wrists."'])
+    assert (await asyncio.wait_for(e.run(), 5)).line == "Timing and wrists."
+    assert "wrists" in pl.requests[0].document and pl.requests[0].image is None
+
+
+def test_every_kind_of_list_becomes_the_cards_bullets():
+    from backend.companion.engine.lines import tidy
+
+    assert tidy("**Key points**\n- Timing\n* Wrists\n– Balance") == "Key points\n• Timing\n• Wrists\n• Balance"
+    assert tidy("Key points: • Timing • Wrists • Balance") == "Key points:\n• Timing\n• Wrists\n• Balance"
+    assert tidy("1. Open Word\n2. Type") == "1. Open Word\n2. Type"
+    assert tidy("It costs 5 - 7 dollars; 2 * 3 = 6.") == "It costs 5 - 7 dollars; 2 * 3 = 6."
+    assert answer('done "Three points:\n- "Timing" first\n- Wrists"') == 'Three points:\n• "Timing" first\n• Wrists'
+
+
+def test_the_engines_haiku_calls_think_lightly_and_keep_their_instructions(tmp_path):
+    """worker/src/index.js forModel: the everyday engine calls are light and cached, the second try is not light."""
+    import json
+    import subprocess
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "worker/src/index.js").read_text(encoding="utf-8")
+    a, b = src.index("function forModel("), src.index("async function callModel(")
+    f = tmp_path / "t.mjs"
+    f.write_text('const ENGINE_KINDS=["engine","engine_quick","engine_hard"], ENGINE_HARD_KIND="engine_hard";\n' + src[a:b] + """
+const body={messages:[{role:"system",content:"x".repeat(9000)},{role:"user",content:"my screen"}],max_tokens:900};
+const go=(m,k)=>forModel({AI_FIRST_EFFORT:"low"},m,body,k);
+console.log(JSON.stringify([go("anthropic/claude-haiku-5.5","engine"),go("anthropic/claude-haiku-5.5","engine_hard"),go("google/g","engine")]))
+""", encoding="utf-8")
+    light, hard, other = json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True, check=True).stdout)
+    assert light["reasoning"]["effort"] == "low" and "reasoning" not in hard and "reasoning" not in other
+    assert light["messages"][0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert light["messages"][1]["content"] == "my screen" and isinstance(other["messages"][0]["content"], str)

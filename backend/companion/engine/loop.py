@@ -27,7 +27,8 @@ from ..autopilot import translator
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
-from . import asked_send
+from . import asked_send, open_doc
+from .open_doc import watches
 from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod
 from .frames import FrameGate
 from .killswitch import KillSwitch
@@ -740,6 +741,9 @@ class Engine:
         self._before: Optional[list] = None  # the controls before Oculiz acted (the done check compares)
         self._ledger = verify_mod.Ledger()  # item 2: what each action should leave on the screen, read back in code
         # item 4: the user's yes, kept for the task and honoured by every check under the engine (gate, opener)
+        self._document: Optional[str] = None  # the open file's words, when the user asks about it (None: not looked yet)
+        self._told = 0  # say lines and drawings the user has seen
+        self._shown_line = ""
         self._typed: Optional[asked_send.Typed] = None  # the last thing typed, until anything else is done
         self._people: set = set()  # asked_send: the chats the list offered under a name the user said
         self._approvals = approvals_mod.Approvals(getattr(getattr(getattr(actor, "gate", None), "turn", None), "task",
@@ -900,7 +904,9 @@ class Engine:
                 if res is not None:
                     return res
             obs = await self._look()
+            await self._read_document()
             before = (self.acted, len(self._answers), self._again, self.shown, self._escalated)
+            bad, told = self._bad, self._told
             outcome = await self._plan_and_run(obs)
             self._count_credits()
             if outcome is not None:
@@ -927,6 +933,17 @@ class Engine:
             if (self.acted, len(self._answers), self._again, self.shown, self._escalated) != before:
                 noop = 0
                 continue
+            if self._bad > bad:
+                # Live, 18 Dec ("what's on my screen"): the answer came in 4 s, the line couldn't be read, and the task
+                # watched the screen in silence until it was stopped. Nothing to watch for: say what was wrong, ask again
+                # (max_bad_lines ends it).
+                self._answers.append('YOUR LAST REPLY COULD NOT BE READ. One command a line, as listed; an answer to the '
+                                     'user goes in done "<the answer>" and nothing else.')
+                continue
+            if self._told > told and not watches(self.goal):
+                # it told or showed the user what they asked for and has nothing to do: that is the end of the task
+                self.tasks.add_command("Finish", "done", tasks_mod.DONE)
+                return self._result(DONE, self._shown_line)
             noop += 1
             if self.live:
                 if not await self._wait_for_change(obs):
@@ -1458,6 +1475,23 @@ class Engine:
                 self.trace.event("live_change", waited_ms=int((self._clock() - start) * 1000))
                 return True
 
+    async def _read_document(self) -> None:
+        """"Summarise the pdf": the file open in front is read whole, by code (engine/open_doc.py), once, before the
+        planner's first words: no picture, no hunting for the file, every page and not only the one showing."""
+        if self._document is not None or self.mode == Mode.DRY_RUN:
+            return
+        self._document = ""
+        if not open_doc.asks(self.goal):
+            return
+        t0 = time.monotonic()
+        window = getattr(getattr(self.driver, "scope", None), "window", None)
+        try:
+            self._document = await asyncio.wait_for(asyncio.to_thread(open_doc.read, window, self.task_id), 4.0)
+        except Exception:
+            self._document = ""
+        self.trace.event("document", read=bool(self._document), chars=len(self._document),
+                         ms=int((time.monotonic() - t0) * 1000))  # never its name or words
+
     def _context(self) -> str:
         """E3: what the planner may know about routines: names only, and the last finished task's words."""
         parts = []
@@ -1519,7 +1553,7 @@ class Engine:
         return obs
 
     async def _plan_and_run(self, obs: Observation) -> Optional[EngineResult]:
-        image = self.frames.pick(obs.image)
+        image = self.frames.pick(obs.image) if not self._document else None  # its own words are all there
         history = self.tasks.summary()
         if self._answers:
             history = (history + "\n" if history else "") + "\n".join(self._answers[-3:])
@@ -1533,8 +1567,8 @@ class Engine:
                 self.trace.event("office", phase="read", app=self.office.app, error=type(e).__name__)
                 return self._result(FAILED, getattr(e, "message", "") or f"{self.office.app} didn't answer.")
         req = PlanRequest(goal=self.goal, observation=obs, image=image,
-                          screen_unchanged=obs.image is not None and image is None, history=history, turn=self.looks,
-                          context=context)
+                          screen_unchanged=obs.image is not None and image is None and not self._document, history=history, turn=self.looks,
+                          context=context, document=self._document or "")
         self.trace.event("plan", look=self.looks, frame_px=list(image.px) if image is not None else None,
                          unchanged=req.screen_unchanged)
         reader = LineReader()
@@ -1714,10 +1748,17 @@ class Engine:
             self.tasks.add_command("Say a short line", k.value, tasks_mod.DONE if speaks else tasks_mod.PLANNED)
             self.trace.event("line", **command_fields(cmd))
             if speaks:
-                await self.host.say(cmd.text[:300])
+                await self.host.say(cmd.text[:2000])
+                self._told += 1
+                self._shown_line = ""  # the card has the words already
             return
         if k in INK_KINDS:
+            n = self.inked
             await self._ink(cmd)
+            if self.inked > n and k != CommandKind.CLEAR:
+                if not self._told:
+                    self._shown_line = f"Here: {cmd.text.strip()[:80]}." if (cmd.text or "").strip() else "Here."
+                self._told += 1
             return
         if k == CommandKind.ASK:
             await self._ask(cmd)

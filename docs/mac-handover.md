@@ -44,6 +44,15 @@ QuickTime, VLC, Word, Excel and PowerPoint as each is first used.
 - **Typing** several lines at once, **select all** (`cmd+a`), full screen for the video that plays, and the user's own
   folders opened at once. Rust changed too: `KEY_COMBOS` in `shell_socket.rs`.
 
+- **Questions about the open file** ("summarise the pdf", `engine/open_doc.py`): the file in front is read whole from the
+  disk, with no picture. The Mac finds it by `browser_page`'s file:// address or by the name in the window's title; Preview's
+  title has the name, so it should work there too, but that is unchecked.
+- **The answer card** shows lists as bullets or numbered steps, and scrolls when an answer is long.
+- **No more silent waits:** a reply the app can't read is asked for again at once, and a task that only told or showed
+  something ends there.
+- **Server:** Haiku answers every route first (Gemini only when Haiku fails). The engine's calls think lightly and keep
+  their instructions cached: deployed, nothing to do.
+
 ## Please decide or know
 
 1. **Messages.** "Send a hi to Chetan on WhatsApp" is sent without a second "Send?" card, when code can prove on the

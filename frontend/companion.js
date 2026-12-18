@@ -205,11 +205,36 @@
   }
 
   // ------------------------------------------------------------ bubble
+  /** An answer as it reads best: "• " and "1. " lines as a list with its own indent, "Sources: …" small at the end,
+   *  everything else as it is. Text only (textContent): nothing in an answer is ever markup. */
+  function paintSay(el, text) {
+    const lines = String(text).split("\n");
+    if (!lines.some((l) => /^\s*(?:•|\d{1,2}[.)])\s+\S|^Sources?: /.test(l))) { el.textContent = text; return; }
+    const box = document.createDocumentFragment();
+    for (const l of lines) {
+      if (!l.trim()) continue;
+      const m = /^\s*(•|\d{1,2}[.)])\s+(.+)$/.exec(l);
+      const row = document.createElement("div");
+      if (m) {
+        row.className = "li";
+        const dot = document.createElement("span"), words = document.createElement("span");
+        dot.className = m[1] === "•" ? "dot" : "num";
+        dot.textContent = m[1] === "•" ? "" : m[1];
+        words.textContent = m[2];
+        row.append(dot, words);
+      } else {
+        row.className = /^Sources?: /.test(l) ? "src" : "p";
+        row.textContent = l;
+      }
+      box.appendChild(row);
+    }
+    el.replaceChildren(box);
+  }
   function showBubble({ you, say, status, error } = {}) {
     if (you !== undefined) els.you.textContent = you || "";
     if (say !== undefined) {
       const first = !status && els.say.classList.contains("status");  // the words replace "Thinking"
-      els.say.textContent = say || "";
+      paintSay(els.say, say || "");
       els.say.className = "say" + (status ? " status" : "") + (error ? " error" : "") + (first ? " fresh" : "");
     }
     if (els.bubble.classList.contains("hidden") || !bubbleAnchor) {

@@ -37,7 +37,22 @@ def answer(line: str) -> str:
         return ""
     s = re.sub(r'"[\s.;]*$', "", m.group(1)) if not m.group(1).rstrip().endswith('\\"') else m.group(1)
     s = s.replace('\\"', '"').replace("\\n", "\n").replace("\\\\", "\\")
-    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", s).strip()
+    return tidy(re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", s))
+
+
+def tidy(text: str) -> str:
+    """An answer as the card shows it: no markdown marks, and every kind of bullet the same ("• "), one a line."""
+    s = text.strip()
+    if "\n" not in s and len(re.findall(r"(?:^|\s)•\s", s)) >= 2:  # a list written on one line
+        s = re.sub(r"\s*•\s+", "\n• ", s).strip()
+    out = []
+    for x in s.split("\n"):
+        x = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: m.group(1) or m.group(2), x)
+        x = re.sub(r"^\s*#{1,6}\s+", "", x)
+        x = re.sub(r"^\s*(?:[-*•–]|\u25e6|\u25aa)\s+", "• ", x).rstrip()
+        if x.strip():
+            out.append(x)
+    return "\n".join(out)
 
 
 class LineReader:
