@@ -94,3 +94,54 @@ def test_a_key_line_that_names_a_button_on_the_screen_presses_it():
     assert key_as_control('key "equals"', obs) == "click @40"
     assert key_as_control('key "Enter"', obs) == 'key "Enter"'  # a real key stays a key
     assert key_as_control('key "Divide by"', obs) == 'key "Divide by"'  # nothing by that name: refused as before
+
+
+async def test_an_action_that_keeps_failing_on_a_control_is_not_repeated():
+    from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
+    from backend.companion.autopilot.types import ActResult, CommandKind, Lane
+    from backend.companion.engine import modes
+    from backend.companion.engine.modes import Mode
+
+    class Stubborn(FakeDriver):
+        async def act(self, command):
+            if command.kind == CommandKind.TYPE:
+                self.calls.append(("act", command))
+                return ActResult(False, changed=False, reason="handed_to_guide")
+            return await super().act(command)
+
+    s = Screen("form", [FakeControl("textbox", "Delivery time")], data_text="Form", title="Form",
+               where="https://httpbin.org/forms/post")
+    d = Stubborn([s], lane=Lane.WEB)
+    plan = ScriptedPlanner(['type @1 "19:30"\n'] * 12)
+    modes.set_consent(Mode.DRIVE, True)
+    try:
+        await Engine(goal="set delivery time to 19:30", driver=d, planner=plan, host=RecHost(), actor=DirectActor(d),
+                     mode=Mode.DRIVE).run()
+    finally:
+        modes.set_consent(Mode.DRIVE, False)
+    typed = [c for c in d.calls if c[0] == "act" and c[1].kind == CommandKind.TYPE]
+    assert len(typed) == 2  # tried, tried once more, then the planner had to find another way
+
+
+def test_what_the_user_forbids_is_never_in_the_tasks_scope():
+    from backend.companion import scope
+    from backend.companion.tasks import ScopeRule
+
+    assert scope.forbidden("fill the pizza order, name Sam. Don't submit it.") == {"submit"}
+    assert scope.forbidden("book a flight to Goa but stop before paying") == {"pay"}
+    assert scope.forbidden("submit the form") == set() and scope.forbidden("order a pizza") == set()
+    rules = (ScopeRule("type", ""), ScopeRule("submit", ""))
+    assert [r.action for r in scope._allowed("fill it in, don't submit", rules)] == ["type"]
+
+
+def test_after_opening_a_page_only_a_browser_window_counts_as_what_opened():
+    from backend.companion.engine import entry
+
+    turn = SimpleNamespace(engine_opened_kind="browser", engine_opened_app="")
+    want = entry._opened_kind(turn)
+    assert entry._is_what_opened({"process": "msedge.exe"}, want)
+    assert entry._is_what_opened({"bundle_id": "com.apple.Safari"}, want)  # the Mac's browser too
+    assert not entry._is_what_opened({"process": "ApplicationFrameHost.exe", "title": "Calculator"}, want)
+    app = entry._opened_kind(SimpleNamespace(engine_opened_kind="", engine_opened_app="Spotify"))
+    assert entry._is_what_opened({"process": "Spotify.exe", "hwnd": 1, "pid": 2}, app)
+    assert entry._is_what_opened({"process": "notepad.exe"}, ("", ""))  # nothing said: any new window, as before
