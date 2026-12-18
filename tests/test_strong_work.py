@@ -81,3 +81,16 @@ async def test_the_files_lane_asks_oculiz_ai_for_its_strongest_model_only_for_wo
     work = SimpleNamespace(mode="companion", work=True)
     assert await files_loop._pick_model(chores, host) == ("oculiz_ai", "oculiz-ai")
     assert await files_loop._pick_model(work, host) == ("oculiz_ai", "gemini-flash")
+
+
+def test_a_key_line_that_names_a_button_on_the_screen_presses_it():
+    from backend.companion.autopilot.types import Control
+    from backend.companion.engine.loop import key_as_control
+
+    obs = SimpleNamespace(controls=[Control(ref=28, role="button", name="Multiply by"),
+                                    Control(ref=40, role="button", name="Equals"),
+                                    Control(ref=5, role="button", name="Enter")])
+    assert key_as_control('key "Multiply by"', obs) == "click @28"
+    assert key_as_control('key "equals"', obs) == "click @40"
+    assert key_as_control('key "Enter"', obs) == 'key "Enter"'  # a real key stays a key
+    assert key_as_control('key "Divide by"', obs) == 'key "Divide by"'  # nothing by that name: refused as before

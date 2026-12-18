@@ -480,6 +480,25 @@ def named_ref(line: str, obs: Optional[Observation]) -> tuple:
                   "(in an app with keys, like Calculator, you may also type with key lines).")
 
 
+def key_as_control(line: str, obs: Optional[Observation]) -> str:
+    """Live, 18 Dec (Calculator): the planner wrote key "Multiply by" and key "Equals", the names of the app's own
+    buttons, and both were refused as keys, so the sum went wrong and was done again by clicking. A key line that
+    isn't a key but is exactly the name of one control on the screen means pressing that control."""
+    import re as _re
+
+    from ..autopilot.types import KEYS
+
+    m = _re.match(r'^\s*key\s+"([^"]{2,60})"\s*$', line or "")
+    if not m or obs is None:
+        return line
+    said = " ".join(m.group(1).split()).casefold()
+    if said in {k.casefold() for k in KEYS} or "+" in said:
+        return line
+    hits = [c for c in getattr(obs, "controls", ()) or ()
+            if not getattr(c, "secure", False) and " ".join((c.name or "").split()).casefold() == said]
+    return f"click @{hits[0].ref}" if len(hits) == 1 else line
+
+
 def on_screen(cmd: Command, obs: Optional[Observation]) -> Command:
     """The planner answers in the PICTURE's pixels; the drivers, the gate and the overlay work in logical screen
     points. Live, 18 Dec: the engine passed pixels on as points, so on the right-hand monitor (its windows start at
@@ -1224,6 +1243,7 @@ class Engine:
             res = await self._play(site, q, "planner")
             raise _Finish(res) if res is not None else _Replan()
         line = bare_url(line)
+        line = key_as_control(line, self._obs)
         line, wrong = named_ref(line, self._obs)
         if wrong:
             # the planner named what it meant to press, and that control is something else: say what it is, look again
