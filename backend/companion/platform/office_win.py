@@ -216,6 +216,13 @@ class WinOffice:
                 if sheet:
                     doc.Worksheets(sheet).Activate()
                 return int(window.Hwnd)
+            if kind_of(path) == "powerpoint":
+                # live, 18 Dec: a Presentation has no ActiveWindow (that's Word's), and late binding can't read
+                # Application.HWND: its window is found by its frame class and title
+                if not doc.Windows.Count:
+                    doc.NewWindow()
+                doc.Windows(1).Activate()
+                return _frame_of("powerpoint", path)
             window = doc.ActiveWindow
             doc.Application.Visible = True
             doc.Activate()
@@ -223,7 +230,7 @@ class WinOffice:
 
         try:
             hwnd = self._call(go)
-        except FilesError:
+        except Exception:  # FilesError, or a COM call an app doesn't have: the file is made either way
             return False
         return _bring_forward(hwnd)
 
@@ -433,6 +440,30 @@ class WinOffice:
             return True
 
         return self._call(go, "Word")
+
+
+def _frame_of(kind: str, path: str) -> int:
+    """The top-level window of an open document: its app's frame class, titled with the file's name."""
+    want = {c for c, k in FRAMES.items() if k == kind}
+    base = os.path.basename(path).lower()
+    stem = os.path.splitext(base)[0]
+    found = {"hwnd": 0}
+
+    def look(hwnd, _):
+        cls = ctypes.create_unicode_buffer(200)
+        user32.GetClassNameW(hwnd, cls, 200)
+        if cls.value not in want:
+            return True
+        title = ctypes.create_unicode_buffer(400)
+        user32.GetWindowTextW(hwnd, title, 400)
+        shown = title.value.rsplit(" - ", 1)[0].lower()
+        if shown.startswith(base) or shown == stem or shown.startswith(stem):
+            found["hwnd"] = hwnd
+            return False
+        return True
+
+    user32.EnumWindows(_ENUM(look), 0)
+    return int(found["hwnd"])
 
 
 def _bring_forward(hwnd: int) -> bool:
