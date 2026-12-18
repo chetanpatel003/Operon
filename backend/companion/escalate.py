@@ -136,6 +136,35 @@ async def check(look, before: Look, fp: dict | None, kind: str, value: str | Non
     return last
 
 
+# Where in a control the ways act. Live, 18 Dec (Calculator): the window ran under the taskbar and Equals' centre was
+# the taskbar's; the press found no button there ("unsupported") and the click hit the taskbar, so 845 x 37 was never
+# worked out. The centre when the driven app's own window is there, else the first point inside the control that is.
+PRESS_FRACTIONS = ((0.5, 0.5), (0.5, 0.3), (0.5, 0.7), (0.5, 0.15), (0.5, 0.85), (0.25, 0.5), (0.75, 0.5),
+                   (0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75))
+
+
+def press_point(host, rect) -> tuple[float, float]:
+    """A point inside `rect` where the driven window (host.scope.window's process) is the window on top. The centre
+    when it can't be told (no driven window, the platform can't say)."""
+    x, y, w, h = rect
+    centre = (x + w / 2, y + h / 2)
+    win = getattr(getattr(host, "scope", None), "window", None) or {}
+    pid = int(win.get("pid") or 0) if isinstance(win, dict) else 0
+    if not pid or w <= 0 or h <= 0:
+        return centre
+    from . import platform
+
+    try:
+        P = platform.get()
+        for fx, fy in PRESS_FRACTIONS:
+            pt = (x + w * fx, y + h * fy)
+            if int((P.windows(point=pt).under or {}).get("pid") or 0) == pid:
+                return pt
+    except Exception:
+        pass
+    return centre
+
+
 # -- step (b): the ways ---------------------------------------------------------------
 # In order: the accessibility press (or set_value), a synthetic click at the
 # freshly found control's centre, then the keyboard (focus, then Space or
@@ -234,8 +263,8 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
                 break
             turn.emit({"type": "status", "state": "retrying", "text": TRYING})
             record(turn, host, "retry", out.reason, "screen", way=way)
-        x, y, w, h = hit["rect"]
-        args = {"x": round(x + w / 2), "y": round(y + h / 2)}
+        px, py = await asyncio.to_thread(press_point, host, hit["rect"])
+        args = {"x": round(px), "y": round(py)}
         if kind == "set_value":
             args["value"] = value or ""
         t1 = clock()

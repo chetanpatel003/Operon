@@ -59,7 +59,7 @@ def _tagged(els: list[dict], prefix: str) -> list[dict]:
     return fp_mod.tag_paths(els, {"app": prefix})
 
 
-def gather(scope: Scope) -> tuple[list[dict], Look, dict]:
+def gather(scope: Scope, timeout: float = 0.9) -> tuple[list[dict], Look, dict]:
     """One look at the driven window. Returns its visible controls (platform dicts with paths), the Look the
     escalation check wants, and the window as it is now ({} when it's gone)."""
     P = platform.get()
@@ -81,12 +81,12 @@ def gather(scope: Scope) -> tuple[list[dict], Look, dict]:
     if main is not None:
         if scope.window.get("web_root"):  # PR F: a browser's page, walked from its web area (BrowserDriver)
             main = {**main, "web_root": True}
-        got = P.snapshot(main, main.get("rect")) or []
+        got = P.snapshot(main, main.get("rect"), timeout=timeout) or []
         if not got:
             # Live, 18 Dec: an app just brought forward (Spotify, any Chromium app) builds its accessibility tree on
             # the first ask; that read came back empty and the step went on with a picture only. Ask once more,
             # with time to answer.
-            got = P.snapshot(main, main.get("rect"), timeout=2.5) or []
+            got = P.snapshot(main, main.get("rect"), timeout=max(2.5, timeout)) or []
         out += _tagged(got, scope.app)
         for w in wins.stack:  # what the app opened since the driver started: a dialog of this task
             h = int(w.get("hwnd") or 0)

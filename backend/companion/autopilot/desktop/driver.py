@@ -59,6 +59,9 @@ def _host():
     return session.HOST
 
 
+PATIENT_LOOK_S = 2.5  # a second look at press time, when the quick one missed the control
+
+
 class DesktopDriver:
     lane = Lane.DESKTOP
 
@@ -117,10 +120,13 @@ class DesktopDriver:
         self._confirmed = command
 
     # -- Driver --------------------------------------------------------------------------------------------------
-    async def observe(self) -> Observation:
+    async def observe(self, patient: bool = False) -> Observation:
         if self.closed:
             return Observation(lane=self.lane, controls=(), window_id=None, ts=time.time())
-        raw, _look, win = await asyncio.to_thread(gather, self.scope)
+        if patient:
+            raw, _look, win = await asyncio.to_thread(gather, self.scope, timeout=PATIENT_LOOK_S)
+        else:
+            raw, _look, win = await asyncio.to_thread(gather, self.scope)
         seen: set = set()
         out, by_ref = [], {}
         for c in raw:
@@ -233,6 +239,11 @@ class DesktopDriver:
                 return done(False, reason=errors.NO_SUCH_CONTROL)
             obs = await self.observe()  # on the screen now, not when the model looked
             c, raw = obs.control(command.ref), self._raw.get(command.ref)
+            if c is None or raw is None:
+                # Live, 18 Dec (Outlook): a heavy app's tree (a WebView) didn't finish in the quick look, so the
+                # control the planner had just seen "wasn't there". One more look, with time, before saying so.
+                obs = await self.observe(patient=True)
+                c, raw = obs.control(command.ref), self._raw.get(command.ref)
             if c is None or raw is None:
                 return done(False, reason=errors.NO_SUCH_CONTROL)
             if "disabled" in c.state:
@@ -518,8 +529,8 @@ class DesktopDriver:
 
     # -- internals -----------------------------------------------------------------------------------------------
     async def _step(self, raw: dict, kind: str, value: Optional[str], done, confirmed: bool = False) -> ActResult:
-        x, y, w, h = raw["rect"]
-        self.signals.expect(x + w / 2, y + h / 2)
+        px, py = await asyncio.to_thread(escalate.press_point, self.host, raw["rect"])
+        self.signals.expect(px, py)  # where the ladder will press: the visible part of the control
         try:
             out = await escalate.run_step(self.turn, self.host, fp_mod.fingerprint(raw), kind,
                                           label=str(raw.get("name") or ""), value=value, user_asked=self.user_asked,

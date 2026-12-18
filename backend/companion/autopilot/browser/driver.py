@@ -115,8 +115,8 @@ class BrowserDriver(DesktopDriver):
             return front.get("hwnd") == self.scope.window.get("hwnd")
         return int(front.get("pid") or 0) == self.pid > 0
 
-    async def observe(self) -> Observation:
-        obs = await self._observe_once()
+    async def observe(self, patient: bool = False) -> Observation:
+        obs = await self._observe_once(patient)
         if not getattr(self, "_settled", False) and not self.closed:
             # the first look of a task: a page still loading shows a few controls (Chetan's 15 Dec run: 3 on a
             # YouTube results page, so Decide clicked the search box). Look again until the count stops growing.
@@ -138,8 +138,8 @@ class BrowserDriver(DesktopDriver):
                 obs, last = again, len(again.controls)
         return obs
 
-    async def _observe_once(self) -> Observation:
-        obs = await super().observe()
+    async def _observe_once(self, patient: bool = False) -> Observation:
+        obs = await super().observe(patient=patient)
         if self.closed:
             return obs
         page = await asyncio.to_thread(platform.get().browser_page, self.scope.window)
