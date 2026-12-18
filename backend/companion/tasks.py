@@ -176,6 +176,7 @@ class TaskRecord:
         self._entries: list[Entry] = []
         self._files: list[str] = []
         self.made: set = set()                # files this task made (oculiz make): its own to change without asking
+        self.work_window: dict | None = None  # the window this task last acted in (engine/entry.py: back to it)
         self._approvals: list[Approval] = []
         self._scope = Scope()
         self.scope_info: dict = {}            # how the scope was built (scope.build), for the trace

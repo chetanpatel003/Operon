@@ -215,3 +215,22 @@ def test_a_long_point_label_is_cut_not_refused():
 
     r = translator.translate('click_at 250,280 "eFinancialCareers - The latest jobs picked for you!"')
     assert r.ok and len(r.command.text) <= 40
+
+
+def test_a_request_carrying_on_a_task_goes_back_to_its_window():
+    """Live, 18 Dec: "ok, add the Fade transition to it" worked in the Claude app in front, not the deck."""
+    from types import SimpleNamespace
+
+    from backend.companion.engine import entry
+
+    ppt = {"hwnd": 11, "pid": 5, "process": "POWERPNT.EXE", "app": "POWERPNT", "title": "Deck.pptx - PowerPoint"}
+    claude = {"hwnd": 22, "pid": 6, "process": "claude.exe", "app": "claude", "title": "Claude"}
+    task = SimpleNamespace(work_window=None)
+    turn = SimpleNamespace(task=task)
+    entry.remember_task_window(turn, SimpleNamespace(scope=SimpleNamespace(window=ppt)), acted=1)
+    entry.remember_task_window(turn, SimpleNamespace(scope=SimpleNamespace(window=claude)), acted=0)  # only answered
+    assert task.work_window["hwnd"] == 11
+    wins = SimpleNamespace(front=claude, stack=[claude, ppt])
+    assert entry.task_window(turn, wins)["hwnd"] == 11
+    assert entry.task_window(turn, SimpleNamespace(front=claude, stack=[claude])) is None  # closed since: none
+    assert entry.task_window(SimpleNamespace(task=None), wins) is None

@@ -95,6 +95,33 @@ def takes(turn, inp) -> bool:
     return True
 
 
+def task_window(turn, wins) -> Optional[dict]:
+    """The window the request's task last acted in, if it is still open (same window, same process), else None."""
+    want = getattr(getattr(turn, "task", None), "work_window", None)
+    if not want or wins is None:
+        return None
+    for w in getattr(wins, "stack", None) or []:
+        if isinstance(w, dict) and int(w.get("hwnd") or 0) == int(want.get("hwnd") or 0) \
+                and int(w.get("pid") or 0) == int(want.get("pid") or 0) and not not_a_target(w):
+            return w
+    return None
+
+
+def remember_task_window(turn, driver, acted: int) -> None:
+    """After a task acted on a window, that window is the task's (a later request carrying the task on goes back to
+    it). A request that only answered (acted nothing) never changes it."""
+    task = getattr(turn, "task", None)
+    win = getattr(getattr(driver, "scope", None), "window", None)
+    if task is None or not acted or not isinstance(win, dict) or not win.get("hwnd") or not win.get("pid"):
+        return
+    if own_window(win) or not_a_target(win):
+        return
+    try:
+        task.work_window = {k: win.get(k) for k in ("hwnd", "pid", "process", "app", "title")}
+    except Exception:
+        pass
+
+
 async def _front_driver(turn):
     """The app in front, read-only until the gate lets an action through. Never opens anything."""
     from .. import platform
@@ -107,6 +134,16 @@ async def _front_driver(turn):
     except Exception:
         wins, front = None, {}
     opened = int(getattr(turn, "engine_opened_hwnd", 0) or 0)
+    back = task_window(turn, wins) if not opened else None
+    if back is not None and int(back.get("hwnd") or 0) != int(front.get("hwnd") or 0):
+        # Live, 18 Dec: "which transition would look good?" then "ok, add the Fade transition to it", with the Claude
+        # app in front: the second request carried on the deck's task but worked in the Claude window. A request
+        # that carries on a task goes back to the window that task worked in, while it is still open.
+        front = back
+        try:
+            platform.get().show_window(back)
+        except Exception:
+            pass
     if opened and wins is not None:
         # the window that opened the page (its title changed), even if Windows kept it behind: never the one in front
         turn.engine_opened_hwnd = 0
@@ -741,6 +778,7 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
     finally:
         RUNNING = None
         ui.unring()
+        remember_task_window(turn, eng.driver, eng.acted)
         try:
             await eng.driver.close()  # the driver it ended with (G1: a rebind may have changed it)
         except Exception:
