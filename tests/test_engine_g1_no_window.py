@@ -146,3 +146,24 @@ async def test_an_open_that_is_the_whole_task_only_brings_it_forward(monkeypatch
     res = await eng("write to sam@example.com on mail.example.com", planner=plan, driver=NoWindow(), rebind=rebind,
                     forward=forward).run()
     assert res.outcome == DONE and calls == ["rebind"]
+
+
+async def test_a_browser_the_user_didnt_name_is_not_opened_as_an_app(monkeypatch):
+    """Live, 18 Dec: "open gmail and summarise the latest email" planned open app "Google Chrome" first and asked."""
+    from backend.companion.engine import loop as engine_loop, modes
+
+    monkeypatch.setattr(engine_loop, "REBIND_WAIT_S", 0)
+    modes.set_consent(Mode.BACKGROUND, True)
+    modes.set_mode(Mode.BACKGROUND)
+    o = Opener()
+    plan = ScriptedPlanner(['open app "Google Chrome"\nopen url "https://mail.google.com"\n', 'done "ok"\n'])
+    host = RecHost()
+    res = await eng("summarise the latest email in gmail", planner=plan, driver=NoWindow(), opener=o, host=host).run()
+    assert o.apps == [] and [u for u, _ in o.urls] == ["https://mail.google.com"]
+    assert res.outcome == DONE
+    assert engine_loop.is_browser("chrome.exe") and engine_loop.is_browser("Microsoft Edge")
+    assert not engine_loop.is_browser("Excel")
+    # named by the user: opened
+    o2 = Opener()
+    await eng("open chrome", driver=NoWindow(), opener=o2).run()
+    assert o2.apps and o2.apps[0][0].lower().startswith("chrome") or o2.urls

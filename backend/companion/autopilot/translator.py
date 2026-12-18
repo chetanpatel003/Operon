@@ -24,7 +24,10 @@ log = logging.getLogger("oculiz.autopilot.translator")
 
 MAX_REPLY = 4000
 MAX_TEXT = 500  # type / select / wait_for
-MAX_WORDS = 400  # say / ask / done
+MAX_WORDS = 400  # ask (characters)
+# say / done: the answer shown in the card. Live, 18 Dec: a correct summary of an email (430 characters) was refused as
+# "too long" and the task went round until it timed out. An answer card holds a paragraph or two.
+MAX_ANSWER = 1500
 # F250b (UIX-R R4, the driver's D1): an ask with fewer than 2 choices gets these, written by code (the contract's
 # choices stay required). The loop reads them as what they say: carry on, or stop the task.
 CARRY_ON = "Done, carry on"
@@ -353,7 +356,7 @@ def _parse(reply: str) -> Command:
         cmd = Command(kind)
     elif kind in (CommandKind.SAY, CommandKind.DONE):
         exactly(1)
-        cmd = Command(kind, text=_text(rest[0], MAX_WORDS, "text"))
+        cmd = Command(kind, text=_text(rest[0], MAX_ANSWER, "text"))
     elif not rest or (rest[0][0] == "str" and not rest[0][1].strip() and len(rest) == 1):
         cmd = Command(kind, text=BARE_ASK, choices=(CARRY_ON, STOP_CHOICE))  # R5.1: a bare ask hands the step over
     else:  # ASK "question" ["a", "b"]; the list may be left out or short (F250b)

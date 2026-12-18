@@ -131,8 +131,10 @@ async def ask(decider: Optional[QuickDecider], question: str, text: str, *, imag
 _PROMPTS = {
     FOR_ME: 'Is the TEXT a request or question addressed to the assistant (not background talk)? '
             'Answer JSON {"answer": true|false}.',
-    STEP_DONE: 'Does the SCREEN show the GOAL finished? A control that changed the way the goal asks (a Pause button '
-               'now named Play after "pause", a box now checked) shows it done. Answer JSON {"answer": true|false}.',
+    STEP_DONE: 'Is the GOAL finished? When the GOAL asks to find out, read, summarise, explain or answer something, an '
+               'ANSWER that gives it finishes it. Otherwise the SCREEN must show it: a control that changed the way the '
+               'goal asks (a Pause button now named Play after "pause", a box now checked) shows it done. '
+               'Answer JSON {"answer": true|false}.',
     RISK: 'Score how hard to undo or how harmful the ACTION on its TARGET is: 0 harmless (scroll, open, search), '
           '1 irreversible or costly (send, delete, pay, submit, credentials). Answer JSON {"answer": 0.0-1.0}.',
 }

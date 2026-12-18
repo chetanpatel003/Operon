@@ -198,3 +198,12 @@ def test_typing_aimed_at_the_to_button_goes_into_the_to_box():
     assert field_for(to_box, obs) is None  # already a box
     lone = Observation(lane=Lane.DESKTOP, controls=(send,), data_text="", title="x", where="x", window_id="1", ts=0.0)
     assert field_for(send, lone) is None  # nothing to type into: the planner is told
+
+
+def test_an_answer_card_holds_a_paragraph():
+    """Live, 18 Dec: a correct 430-character summary of an email was refused as too long."""
+    from backend.companion.autopilot import translator
+
+    assert translator.translate('done "' + "word " * 100 + '"').ok
+    assert not translator.translate('done "' + "x" * 1600 + '"').ok
+    assert not translator.translate('ask "' + "x" * 450 + '"').ok  # a question stays short

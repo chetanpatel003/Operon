@@ -486,6 +486,17 @@ def named_ref(line: str, obs: Optional[Observation]) -> tuple:
                   "(in an app with keys, like Calculator, you may also type with key lines).")
 
 
+BROWSER_NAMES = frozenset({"chrome", "google chrome", "edge", "microsoft edge", "msedge", "firefox", "mozilla firefox",
+                           "brave", "brave browser", "opera", "opera gx", "safari", "arc", "vivaldi", "chromium",
+                           "internet explorer", "browser", "web browser", "the browser"})
+
+
+def is_browser(app: str) -> bool:
+    """A web browser, by the name a plan gives it ("Google Chrome", "chrome.exe", "Microsoft Edge")."""
+    a = " ".join((app or "").lower().replace(".exe", "").split())
+    return a in BROWSER_NAMES
+
+
 TYPE_ROLES = frozenset({"textbox", "searchbox", "textfield", "text field", "search field", "combobox", "textarea",
                         "document", "edit"})
 LABEL_ROLES = frozenset({"button", "text", "statictext", "label", "link", "heading"})
@@ -1615,6 +1626,14 @@ class Engine:
 
         named = self.named(cmd)
         what = describe(cmd, None)
+        if cmd.kind == CommandKind.OPEN_APP and not named and is_browser(cmd.app):
+            # Live, 18 Dec: "open gmail and summarise the latest email" planned 'open app "Google Chrome"' then the
+            # page, and asked "That app isn't one you asked for" (it timed out). A site opens in the user's own
+            # browser with open url; a browser they didn't name is never opened as an app.
+            self.trace.event("line", **command_fields(cmd), outcome="browser_not_needed")
+            self.tasks.add_command(what, cmd.kind.value, tasks_mod.SKIPPED, "browser_not_needed")
+            self._answers.append(f'"{cmd.app}" WAS NOT OPENED: a page opens in the user\'s own browser with open url.')
+            return
         verdict = await self.safety.assess(cmd, None, self._obs, self.mode, self.goal, use_model=use_model)
         self.trace.event("line", **command_fields(cmd), verdict=verdict.action, rule=verdict.rule, named=named,
                          via="opener", **({"origin": origin} if origin else {}))
@@ -1904,7 +1923,10 @@ class Engine:
             obs = await self.driver.observe()
             ans = await quick_mod.ask(self.quick, quick_mod.STEP_DONE,
                                       f"GOAL: {self.goal[:400]}\nSCREEN: {(obs.title or '')} {(obs.data_text or '')[:1500]}"
-                                      + changed_controls(self._before, control_names(obs)))
+                                      + changed_controls(self._before, control_names(obs))
+                                      # live, 18 Dec: "summarise the latest email" was answered right and sent back
+                                      # ("the screen doesn't show it done"): an answer is judged as the answer
+                                      + (f"\nANSWER: {words[:600]}" if cmd.text.strip() else ""))
             self.trace.event("quick", question="step_done", answer=ans.value, by=ans.source, ms=ans.ms)
             if ans.source == "model" and ans.value is False and not self._limit():
                 self._answers.append("CHECK: the screen does not show the goal done yet.")
