@@ -44,7 +44,9 @@ SCHEMAS = [
                         "the content, one line per item: '# Title', '## Heading' (a deck: a new slide; a workbook: "
                         "the next table's sheet), plain paragraphs, '- bullet', '1. step', '> speaker note', table rows "
                         "'| Month | Sales |' then '| Jan | 1,200 |' (a cell '=SUM(B2:B4)' is a formula), 'chart: column "
-                        "Sales vs Month' after its table (column, bar, line, pie, scatter), '---' a page break or new "
+                        "Sales vs Month' after its table (column, bar, line, pie, scatter), 'pivot: sum Sales by Region' (sum, "
+                        "count, average, max, min; 'by Region and Month' for columns too), 'transition: fade' and "
+                        "'animate: fade' for a deck's effects, '---' a page break or new "
                         "slide; **bold** inside a line. It goes in output/; save_to also saves a copy in a folder the "
                         "user named (never overwriting), and open shows it to them."),
         "parameters": {"type": "object", "properties": {

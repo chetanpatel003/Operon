@@ -57,9 +57,16 @@ def make(path: str, texts: list[str], task_id: str) -> dict:
 
     try:
         data = deliverables.render(path, texts)
+        pivots = deliverables.pivot_specs(path, texts)
     except deliverables.MakeError as e:
         raise FilesError("invalid", str(e)) from e
-    return _new_file(F._guard(path, task_id), data, task_id)
+    out = _new_file(F._guard(path, task_id), data, task_id)
+    made = office.pivots(out["path"], pivots)  # app-native first: Excel's own PivotTables
+    if any(made):
+        out["after"] = F.sig(Path(out["path"]))  # Excel rewrote it; undo still knows it as ours
+    if pivots and not all(made):
+        out["note"] = "The pivot is a summary sheet of live formulas (Excel wasn't available to build a PivotTable)."
+    return out
 
 
 def append_file(path: str, texts: list[str], task_id: str) -> dict:

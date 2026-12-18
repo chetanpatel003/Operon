@@ -26,12 +26,33 @@ EXES = {"excel": "excel.exe", "word": "winword.exe", "powerpoint": "powerpnt.exe
 FRAMES = {"XLMAIN": "excel", "OpusApp": "word", "PPTFrameClass": "powerpoint"}
 # Excel is editing a cell or showing a dialog: it refuses calls until the user is done.
 _BUSY = {-2147418111, -2147417846, -2146777998}
+PIVOT_FUNCS = {"sum": -4157, "count": -4112, "average": -4106, "max": -4136, "min": -4139}  # xlSum, xlCount, ...
 CHART_TYPES = {"scatter": -4169, "column": 51, "bar": 57, "line": 65, "pie": 5}
 _HEADINGS = {"# ": -2, "## ": -3, "### ": -4, "- ": -49}  # Word's built-in styles, in any language
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _ENUM = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+
+def _pivot_in(wb, spec: dict) -> None:
+    """One PivotTable from spec, on a new sheet that takes the formula sheet's name and place."""
+    old = wb.Worksheets(spec["sheet"])
+    src = spec["source"].replace("'", "''")
+    cache = wb.PivotCaches().Create(1, f"'{src}'!R1C1:R{spec['last_row']}C{spec['ncols']}", 6)
+    ws = wb.Worksheets.Add(old)
+    try:
+        pt = cache.CreatePivotTable(ws.Range("A3"), f"OculizPivot{ws.Index}")
+        pt.PivotFields(spec["rows"]).Orientation = 1          # xlRowField
+        if spec.get("cols"):
+            pt.PivotFields(spec["cols"]).Orientation = 2      # xlColumnField
+        label = {"sum": "Sum", "count": "Count", "average": "Average", "max": "Max", "min": "Min"}[spec["func"]]
+        pt.AddDataField(pt.PivotFields(spec["values"]), f"{label} of {spec['values']}", PIVOT_FUNCS[spec["func"]])
+    except pywintypes.com_error:
+        ws.Delete()  # the formula sheet stays as it was
+        raise
+    old.Delete()  # only once the PivotTable stands
+    ws.Name = spec["sheet"]
 
 
 def _init() -> None:
@@ -258,6 +279,36 @@ class WinOffice:
             except pywintypes.com_error:
                 pass
             return str(box.Name)
+
+        return self._call(go)
+
+    def make_pivots(self, path: str, specs: list[dict]) -> list[bool]:
+        """Turn the formula pivot sheet Oculiz just wrote (deliverables) into a real PivotTable, in a hidden Excel of
+        Oculiz's own that opens only this new file and quits: the user's own Excel windows are never touched."""
+        def go():
+            xl = proc.com_private_app("Excel.Application")  # a hidden Excel of Oculiz's own (F119: through proc)
+            try:
+                xl.Visible, xl.DisplayAlerts, xl.ScreenUpdating = False, False, False
+                try:
+                    xl.AutomationSecurity = 3  # msoAutomationSecurityForceDisable: no macro in the file runs
+                except pywintypes.com_error:
+                    pass
+                wb = xl.Workbooks.Open(path, 0, False)
+                done = []
+                try:
+                    for spec in specs:
+                        try:
+                            _pivot_in(wb, spec)
+                            done.append(True)
+                        except pywintypes.com_error:
+                            done.append(False)  # that one keeps its formula sheet
+                    wb.Worksheets(1).Activate()
+                    wb.Save()
+                finally:
+                    wb.Close(False)
+                return done
+            finally:
+                xl.Quit()
 
         return self._call(go)
 

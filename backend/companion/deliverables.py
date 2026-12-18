@@ -11,6 +11,8 @@ once, as lines, and the file's extension picks the format:
     | Month | Sales |            a table row (the first row is the header; a |---| row is skipped). In a workbook a
     | Jan | 1200 |               cell starting with = is a formula (=SUM(B2:B4)); 1,200 / $1,200 / 12% are numbers
     chart: column Sales vs Month a chart of the table above (column|bar|line|pie|scatter; Excel and PowerPoint)
+    pivot: sum Sales by Region   a pivot of the table above (sum|count|average|max|min VALUES by ROWS [and COLUMNS];
+                                 Excel: a summary sheet of live formulas, a real PivotTable when Excel is here)
     ---                          a page break (a deck: a new slide)
 
 render(path, lines) -> bytes. Nothing here touches the disk or the network; callers save through their own rules.
@@ -47,6 +49,11 @@ def lines_of(texts) -> list[str]:
 
 _ROW = re.compile(r"^\s*\|(.*)\|\s*$")
 _SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+_PIVOT = re.compile(r"^\s*pivot(?:\s*table)?\s*:\s*(?:(sum|total|count|average|avg|mean|max|min)\s+(?:of\s+)?)?"
+                    r"(?:(.+?)\s+)?by\s+(.+?)(?:\s+(?:and|across|then)\s+(.+?))?\s*$", re.I)
+_FUNCS = {"sum": "sum", "total": "sum", "count": "count", "average": "average", "avg": "average", "mean": "average",
+          "max": "max", "min": "min"}
+_TOTAL_ROW = re.compile(r"^\s*(grand\s+)?(total|sum|net|balance)\b", re.I)
 _CHART = re.compile(r"^\s*chart\s*:\s*(column|bar|line|pie|scatter)\s+(.+?)\s+(?:vs\.?|against|by)\s+(.+?)\s*$", re.I)
 
 
@@ -134,6 +141,12 @@ def parse(texts) -> list[dict]:
         if fx:
             blocks.append({"kind": "transition" if fx.group(1).lower().startswith("trans") else "animate",
                            "type": fx.group(2).lower()})
+            continue
+        pv = _PIVOT.match(s)
+        if pv:
+            blocks.append({"kind": "pivot", "func": _FUNCS[(pv.group(1) or "sum").lower()],
+                           "y": (pv.group(2) or "").strip(" \"'"), "rows": pv.group(3).strip(" \"'"),
+                           "cols": (pv.group(4) or "").strip(" \"'")})
             continue
         m = _CHART.match(s)
         if m:
@@ -300,8 +313,46 @@ def computed(header: list[str], rows: list[list[str]]) -> list[list[str]]:
 
 
 def _settled(blocks: list[dict]) -> list[dict]:
-    """The blocks with each table's formulas worked out (everything but Excel)."""
-    return [dict(b, rows=computed(b["header"], b["rows"])) if b["kind"] == "table" else b for b in blocks]
+    """The blocks with each table's formulas worked out (everything but Excel), and each pivot as the summary table
+    it stands for."""
+    out: list[dict] = []
+    last = None
+    for b in blocks:
+        if b["kind"] == "table":
+            b = last = dict(b, rows=computed(b["header"], b["rows"]))
+        elif b["kind"] == "pivot":
+            b = pivot_table(b, last) if last else None
+        if b:
+            out.append(b)
+    return out
+
+
+def pivot_table(b: dict, table: dict) -> dict | None:
+    """A pivot line as a plain table of its values (Word, PDF, a deck): the same numbers Excel's pivot shows."""
+    header, rows = table["header"], table["rows"]
+    fields = _pivot_fields(b, header)
+    if fields is None:
+        return None
+    rc, cc, yc = fields
+    data = [r for r in rows if not _TOTAL_ROW.match(plain(r[0] if r else "")) and not _TOTAL_ROW.match(plain(r[rc]))]
+    func = b["func"]
+    keys = list(dict.fromkeys(plain(r[rc]) for r in data if plain(r[rc])))
+    ckeys = list(dict.fromkeys(plain(r[cc]) for r in data if plain(r[cc]))) if cc is not None else []
+
+    def agg(match) -> str:
+        xs = [number(plain(r[yc])) for r in data if match(r)]
+        xs = xs if func == "count" else [x for x in xs if x is not None]
+        return _show(_aggregate(func, [x or 0.0 for x in xs]))
+    label = {"sum": "Sum", "count": "Count", "average": "Average", "max": "Max", "min": "Min"}[func]
+    if ckeys:
+        head = [plain(header[rc])] + ckeys + ["Total"]
+        body = [[k] + [agg(lambda r, k=k, c=c: plain(r[rc]) == k and plain(r[cc]) == c) for c in ckeys]
+                + [agg(lambda r, k=k: plain(r[rc]) == k)] for k in keys]
+        body.append(["Grand Total"] + [agg(lambda r, c=c: plain(r[cc]) == c) for c in ckeys] + [agg(lambda r: True)])
+    else:
+        head = [plain(header[rc]), f"{label} of {plain(header[yc])}"]
+        body = [[k, agg(lambda r, k=k: plain(r[rc]) == k)] for k in keys] + [["Grand Total", agg(lambda r: True)]]
+    return {"kind": "table", "header": head, "rows": body}
 
 
 # -- Word ---------------------------------------------------------------------------------------------------------------
@@ -440,6 +491,108 @@ def total_above(formula: str, r: int, c: int) -> str:
 
 
 def xlsx_bytes(blocks: list[dict]) -> bytes:
+    return xlsx_build(blocks)[0]
+
+
+def pivot_specs(path: str, texts) -> list[dict]:
+    """What xlsx_build made as formula pivots, for Excel to turn into real PivotTables (docs.make)."""
+    if ext_of(path) != "xlsx":
+        return []
+    blocks = parse(lines_of(texts))
+    return xlsx_build(blocks)[1] if any(b["kind"] == "pivot" for b in blocks) else []
+
+
+def _pivot_fields(b: dict, header: list[str]):
+    """(rows, cols, values) column indexes for a pivot line, or None. "by Region and Month" is one column when the
+    table has a column named that; "count by Region" counts the rows."""
+    names = [plain(h).strip().lower() for h in header]
+
+    def at(n):
+        n = (n or "").strip().lower()
+        return names.index(n) if n in names else None
+    rows, cols = b["rows"], b["cols"]
+    if cols and at(f"{rows} and {cols}") is not None:
+        rows, cols = f"{rows} and {cols}", ""
+    rc, cc, yc = at(rows), (at(cols) if cols else None), at(b["y"])
+    if yc is None and b["func"] == "count":
+        yc = rc
+    if rc is None or yc is None or (cols and cc is None):
+        return None
+    return rc, cc, yc
+
+
+def _aggregate(func: str, xs: list[float]) -> float:
+    if func == "count":
+        return float(len(xs))
+    if not xs:
+        return 0.0
+    return {"sum": sum, "max": max, "min": min}.get(func, lambda v: sum(v) / len(v))(xs)
+
+
+def _pivot_sheet(wb, ws, header, rows, b, fields, name: str, fmt) -> dict:
+    """A pivot of ws as live formulas (SUMIFS and friends), each with its value cached so any reader shows it."""
+    from xlsxwriter.utility import xl_col_to_name
+
+    rc, cc, yc = fields
+    calc = computed(header, rows)
+    data = [r for r in calc if not _TOTAL_ROW.match(plain(r[0] if r else "")) and not _TOTAL_ROW.match(plain(r[rc]))]
+    last = len(data) + 1  # the data rows are the first ones: totals come after them
+    src = ws.get_name().replace("'", "''")
+    rng = lambda c: f"'{src}'!${xl_col_to_name(c)}$2:${xl_col_to_name(c)}${last}"
+    func = b["func"]
+    label = {"sum": "Sum", "count": "Count", "average": "Average", "max": "Max", "min": "Min"}[func]
+    keys = list(dict.fromkeys(plain(r[rc]) for r in data if plain(r[rc])))
+    ckeys = list(dict.fromkeys(plain(r[cc]) for r in data if plain(r[cc]))) if cc is not None else []
+    num = lambda r: number(plain(r[yc]))
+
+    def formula(crit: list[tuple[int, str]]) -> str:
+        cs = ", ".join(f"{rng(c)}, {ref}" for c, ref in crit)
+        if func == "count":
+            return f"=COUNTIFS({cs})"
+        fn = {"sum": "SUMIFS", "average": "AVERAGEIFS", "max": "MAXIFS", "min": "MINIFS"}[func]
+        f = f"{fn}({rng(yc)}, {cs})"
+        return f"=IFERROR({f}, 0)" if func == "average" else f"={f}"
+
+    def value(match) -> float:
+        xs = [num(r) for r in data if match(r) and (func == "count" or num(r) is not None)]
+        return _aggregate(func, [x or 0.0 for x in xs])
+
+    out = wb.add_worksheet(name)
+    head = fmt["head"]
+    out.write_string(0, 0, plain(header[rc]), head)
+    tops = ckeys or [f"{label} of {plain(header[yc])}"]
+    for j, k in enumerate(tops, 1):
+        out.write_string(0, j, k, head)
+    if ckeys:
+        out.write_string(0, len(tops) + 1, "Total", head)
+    for i, k in enumerate(keys, 1):
+        out.write_string(i, 0, k, fmt["cell"])
+        if ckeys:
+            for j, ck in enumerate(ckeys, 1):
+                out.write_formula(i, j, formula([(rc, f"$A{i + 1}"), (cc, f"{xl_col_to_name(j)}$1")]), fmt["cell"],
+                                  value(lambda r, k=k, ck=ck: plain(r[rc]) == k and plain(r[cc]) == ck))
+        out.write_formula(i, len(tops) + (1 if ckeys else 0), formula([(rc, f"$A{i + 1}")]), fmt["cell"],
+                          value(lambda r, k=k: plain(r[rc]) == k))
+    g = len(keys) + 1
+    out.write_string(g, 0, "Grand Total", head)
+    for j in range(1, len(tops) + (2 if ckeys else 1)):
+        col = xl_col_to_name(j)
+        ck = ckeys[j - 1] if ckeys and j <= len(ckeys) else None
+        if func in ("sum", "count"):
+            f = f"=SUM({col}2:{col}{g})"
+        elif ck is not None:
+            f = formula([(cc, f"{col}$1")])
+        else:
+            f = "=" + {"average": "AVERAGE", "max": "MAX", "min": "MIN"}[func] + f"({rng(yc)})"
+        out.write_formula(g, j, f, head, value(lambda r, ck=ck: ck is None or plain(r[cc]) == ck))
+    out.set_column(0, 0, max(12, min(40, max([len(k) for k in keys] + [len(plain(header[rc]))]) + 2)))
+    out.set_column(1, len(tops) + 1, 14)
+    return {"source": ws.get_name(), "last_row": last, "ncols": len(header), "sheet": name,
+            "rows": plain(header[rc]), "cols": plain(header[cc]) if cc is not None else "",
+            "values": plain(header[yc]), "func": func}
+
+
+def xlsx_build(blocks: list[dict]) -> tuple[bytes, list[dict]]:
     import xlsxwriter
     from xlsxwriter.utility import xl_rowcol_to_cell
 
@@ -454,6 +607,7 @@ def xlsx_bytes(blocks: list[dict]) -> bytes:
     last_heading = ""
     notes: list[str] = []
     sheets: list = []  # (worksheet, header, nrows)
+    specs: list[dict] = []
     title = title_of(blocks, "")
     for b in blocks:
         k = b["kind"]
@@ -510,6 +664,14 @@ def xlsx_bytes(blocks: list[dict]) -> bytes:
             if b["type"] != "pie":
                 ch.set_legend({"none": True})
             ws.insert_chart(xl_rowcol_to_cell(1, len(header) + 1), ch)
+        elif k == "pivot" and sheets:
+            ws, header, nrows = sheets[-1]
+            fields = _pivot_fields(b, header)
+            if fields is None:
+                notes.append(f"(No pivot: the table has no column called {b['y'] if b['y'] else b['rows']}.)")
+                continue
+            specs.append(_pivot_sheet(wb, ws, header, getattr(ws, "_oculiz_rows", None) or [], b, fields,
+                                      _sheet_name("Pivot", used), {"head": head, "cell": cellf}))
         elif k in ("para", "bullet", "number", "quote"):
             notes.append(("• " if k == "bullet" else f'{b.get("n")}. ' if k == "number" else "") + plain(b["text"]))
     if notes or not sheets:
@@ -523,7 +685,7 @@ def xlsx_bytes(blocks: list[dict]) -> bytes:
             row += 1
         ws.set_column(0, 0, 100)
     wb.close()
-    return out.getvalue()
+    return out.getvalue(), specs
 
 
 # -- PowerPoint -----------------------------------------------------------------------------------------------------------

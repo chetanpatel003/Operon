@@ -464,6 +464,18 @@ def restore(name: str) -> None:
             pass  # it is still on disk; the turn's own "open it" reports if it can't be shown
 
 
+def pivots(path: str, specs: list[dict]) -> list[bool]:
+    """Real PivotTables in place of formula pivot sheets, when Excel is here; False for each that stays a formula
+    sheet (the same numbers, updating with the data)."""
+    d = driver()
+    if not specs or not hasattr(d, "make_pivots") or not d.installed("excel"):
+        return [False] * len(specs)
+    try:
+        return list(d.make_pivots(str(path), specs))
+    except FilesError:
+        return [False] * len(specs)
+
+
 def show(path: str) -> bool:
     """Open it (if it isn't) and bring it to the front. True once its window is really there."""
     d = driver()
