@@ -34,6 +34,10 @@ DEFAULTS: dict = {
     "jobs_openrouter": ["openai/gpt-6-luna", "anthropic/claude-haiku-5.5", "google/gemini-3.8-flash",
                         "anthropic/claude-sonnet-5.5"],
     "jobs_openai": "gpt-4o-mini",
+    # The user's direction, 18 Dec 2026: with their own key, jobs run on it (Claude through the Anthropic SDK,
+    # Gemini through Google's OpenAI-compatible endpoint, which runs tools).
+    "jobs_anthropic": "claude-opus-5-5",
+    "jobs_gemini": "gemini-flash-latest",
     "jobs_web_search_openrouter": "openai/gpt-6-luna",
     # Web search on the user's other own keys (jobs.search): each provider's own search.
     "jobs_web_search_openai": "gpt-5-mini",

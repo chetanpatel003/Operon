@@ -276,6 +276,10 @@ async def pick_model() -> tuple[str, str]:
             return "openrouter", OPENROUTER_PREFERENCE[0]
     if config.get_key("openai"):
         return "openai", pinned or OPENAI_DIRECT
+    if config.get_key("anthropic"):
+        return "anthropic", pinned or model_config.get("jobs_anthropic")
+    if config.get_key("google"):
+        return "google", pinned or model_config.get("jobs_gemini")
     return await oculiz_ai()  # own keys on, none that runs tools: Oculiz AI does the job
 
 
@@ -293,6 +297,13 @@ def _client(provider: str):
         from ..clients import openrouter_client
 
         return AsyncOpenAI(**openrouter_client.request_config(config.get_key("openrouter") or ""))
+    if provider == "anthropic":
+        from .claude_chat import ClaudeChat
+
+        return ClaudeChat(config.get_key("anthropic") or "")
+    if provider == "google":
+        return AsyncOpenAI(api_key=config.get_key("google") or "",
+                           base_url="https://generativelanguage.googleapis.com/v1beta/openai/")
     return AsyncOpenAI(api_key=config.get_key("openai") or "")
 
 
@@ -614,6 +625,8 @@ async def _loop(job: dict) -> None:
         job["messages"].append({
             "role": "assistant", "content": msg.content or "",
             **({"tool_calls": [c.model_dump() for c in calls]} if calls else {}),
+            # Claude's own blocks (thinking included), replayed unchanged (claude_chat.py)
+            **({"_claude": msg.raw_blocks} if getattr(msg, "raw_blocks", None) else {}),
         })
         job["steps"] += 1
         if msg.content and msg.content.strip():
