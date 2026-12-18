@@ -19,7 +19,7 @@ from . import proc
 START_S = 25.0
 CALL_S = 12.0
 LIKED = re.compile(r"^(?:my\s+)?(?:liked|favou?rite|saved)\s+(?:songs?|music|tracks?)$", re.I)
-_URI = re.compile(r"^spotify:(?:track|album|artist|playlist|show|episode):[A-Za-z0-9]{1,40}$|"
+_URI = re.compile(r"^spotify:(?:track|album|artist|playlist|show|episode):[A-Za-z0-9]{1,40}$|^spotify:station:track:[A-Za-z0-9]{1,40}$|"
                   r"^spotify:user:[^\s:]{1,80}:collection$")
 _FILLER = {"by", "the", "a", "an", "song", "songs", "track", "music", "official", "of", "and", "feat", "ft", "my",
            "playlist", "album", "some", "from"}
@@ -180,6 +180,18 @@ def queue(what: str) -> dict:
         raise SpotifyError("none", f"I couldn't find {what} on Spotify.")
     _run("queue", "add", str(item["uri"]))
     return {"name": named(item)}
+
+
+def radio_next() -> bool:
+    """"Next song" when a song was played on its own ("play Perfect"): nothing is lined up after it, so next would
+    start it again. Its own radio carries on, as Spotify does after a song. False: something is lined up."""
+    got = _json("queue", "list")
+    now = str((got.get("currently_playing") or {}).get("uri") or "")
+    after = {str(t.get("uri") or "") for t in got.get("next_tracks") or [] if isinstance(t, dict)}
+    if not re.fullmatch(r"spotify:track:[A-Za-z0-9]{1,40}", now) or after - {now}:
+        return False
+    _run("play", f"spotify:station:{now.removeprefix('spotify:')}")
+    return True
 
 
 def volume(percent: int) -> None:

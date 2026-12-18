@@ -64,6 +64,26 @@ _WANTS_WEB = re.compile(r"\b(?:browser|website|web\s*(?:site|player|version|app)
                         r"|\.(?:com|in|org|net|so|us)\b", re.I)
 
 
+_DO_IN = re.compile(r"^(?:send|message|text|tell|ping|dm|reply|write|post|search|find|check|read|show|call|open|start|make|create|set|"
+                    r"mute|join)\b.*?\b(?:on|in|using|via|through|from)\s+(?:my\s+|the\s+)?(?P<a>[\w ]{2,20}?)(?:\s+(?:app|web))?(?:\s*(?:,|\band\b|"
+                    r"\bsaying\b|\bthat\b|\bto\b|:).*)?$|^(?P<b>whatsapp)\s+\S", re.I)
+
+
+def service_named(words: str) -> tuple[str, str] | None:
+    """(the app's name, its website) when the words ask to do something in a service that has both ("send a hi to
+    Chetan on WhatsApp"); None for a question about it, and when the words ask for the browser."""
+    s = " ".join(re.sub(r"^\W*(?:(?:hey|ok|okay|oculiz|please|can you|could you)\W+)+", "", words or "", flags=re.I).split()).strip(" .!")
+    m = _DO_IN.match(s)
+    if not m or s.endswith("?") or re.match(r"^(?:tell|show)\s+me\b", s, re.I) or _WANTS_WEB.search(s):
+        return None
+    said = (m.group("a") or m.group("b") or "").lower().strip()
+    names = {n.lower(): n for n in WEB_APP.values()} | {"teams": "Microsoft Teams"}
+    name = names.get(said)
+    if name is None or name == "Spotify":  # Spotify is worked in the background (platform/spotify.py)
+        return None
+    return name, "https://" + next(h for h, n in WEB_APP.items() if n == name)
+
+
 def app_for_web(url: str, words: str = "") -> tuple[str, str] | None:
     """(the app's name, the address to open in it) for a service's web page, or None: no such app, or the user's
     words ask for the browser. The address is an app address when the app has one for that page (Spotify's

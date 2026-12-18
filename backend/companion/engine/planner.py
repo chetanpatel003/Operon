@@ -94,7 +94,7 @@ Pick the way that finishes the job:
 - Never click an ad: a row, result or tile marked Ad, Ads, Sponsored or Promoted (in an inbox, the latest email is
   the newest one that isn't an ad).
 - A message to someone ("send a hi to Chetan on WhatsApp"): open app, search the person's name in the app's own search,
-  open THEIR chat (the row with their name under chats or contacts, never a group or a message that mentions them),
+  click THEIR row (their name under chats or contacts, never a group or a message that mentions them; no Enter),
   type only the words the user gave, exactly (a "hi" is: hi), then press Send. Several different people match the name:
   ask which, with their names as the choices. Nobody matches: say so in done. Never send anything twice.
 - The user's email: their mail app (open app "Outlook"; "Mail" only when there's no Outlook), or the mail site

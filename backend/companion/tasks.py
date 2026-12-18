@@ -485,6 +485,7 @@ class Undo:
     label: str = ""
     control: dict | None = None
     at: float = field(default_factory=time.time)
+    turn: str = ""  # the request it belongs to: one "undo that" takes back all the settings one request changed
 
     def __repr__(self) -> str:  # never print the old value
         return f"Undo(kind={self.kind!r}, what={self.what!r}, task_id={self.task_id!r})"
@@ -548,6 +549,10 @@ class Store:
     def take_undo(self, u: Undo) -> Undo:
         self._undos = [x for x in self._undos if x is not u]
         return u
+
+    def same_request(self, u: Undo) -> list[Undo]:
+        """The other settings changed by the request `u` belongs to, the newest first (not taken)."""
+        return [x for x in reversed(self._undos) if x is not u and u.turn and x.turn == u.turn and x.kind == u.kind == "setting"]
 
     def title_for(self, task_id: str) -> str:
         """A task's title, also after it ended (memory only)."""

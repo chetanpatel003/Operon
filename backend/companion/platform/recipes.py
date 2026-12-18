@@ -740,9 +740,16 @@ class WinRunner(Runner):
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _PERSONALIZE, 0, winreg.KEY_SET_VALUE) as k:
                 winreg.SetValueEx(k, "AppsUseLightTheme", 0, winreg.REG_DWORD, light)
                 winreg.SetValueEx(k, "SystemUsesLightTheme", 0, winreg.REG_DWORD, light)
-            result = ctypes.c_ulong()
-            ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "ImmersiveColorSet", 0x0002, 2000,
-                                                     ctypes.byref(result))  # WM_SETTINGCHANGE to every window
+
+            def tell() -> None:  # WM_SETTINGCHANGE to every window, one after another
+                result = ctypes.c_ulong()
+                ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "ImmersiveColorSet", 0x0002, 2000,
+                                                         ctypes.byref(result))
+
+            # Live, 18 Dec: 13 s, waiting on the user's slow windows. It is switched already; they repaint as they can.
+            import threading
+
+            threading.Thread(target=tell, name="dark-mode", daemon=True).start()
         elif name == "volume":
             _endpoint_volume().SetMasterVolumeLevelScalar(int(value) / 100.0, None)
         elif name == "wallpaper":

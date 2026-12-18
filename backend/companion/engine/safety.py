@@ -54,7 +54,7 @@ class Verdict:
 
 
 def _app(obs: Observation) -> str:
-    return (obs.where or obs.title or "this app")[:60]
+    return (obs.where or obs.title or "this app").removesuffix(".Root")[:60]
 
 
 def _quote(s: str) -> str:

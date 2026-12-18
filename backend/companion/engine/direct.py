@@ -478,7 +478,8 @@ async def _run_set(call: Call, turn, host, named: bool) -> Outcome:
     if call.what == "volume" and out.get("new") != "0":
         try:  # "volume 40" on a muted computer means: let me hear it
             if recipes.runner().read("mute") == "on":
-                recipes.runner().write("mute", "off")
+                turn.task.add_user_rules([tasks_mod.ScopeRule("setting", "mute")])
+                await act_mod.act(turn, host, act_mod.Action("setting", {"name": "mute", "value": "off"}), profile="files")
         except Exception:
             pass
     return Outcome(True, line if not out.get("unchanged") else line.replace(" is ", " is already ", 1))

@@ -204,6 +204,18 @@ def _media(action: str, app: str) -> dict:
 MEDIA = _media  # tests swap it
 
 
+def _app_here(name: str) -> bool:
+    from ..platform import apps
+
+    try:
+        return bool(apps.find_app(name))
+    except Exception:
+        return False
+
+
+APP_HERE = _app_here  # tests swap it
+
+
 def _pause_others(app: str) -> dict:
     from ..platform import media
 
@@ -669,6 +681,7 @@ class Engine:
         self._before: Optional[list] = None  # the controls before Oculiz acted (the done check compares)
         self._ledger = verify_mod.Ledger()  # item 2: what each action should leave on the screen, read back in code
         # item 4: the user's yes, kept for the task and honoured by every check under the engine (gate, opener)
+        self._typed: Optional[asked_send.Typed] = None  # the last thing typed, until anything else is done
         self._people: set = set()  # asked_send: the chats the list offered under a name the user said
         self._approvals = approvals_mod.Approvals(getattr(getattr(getattr(actor, "gate", None), "turn", None), "task",
                                                           None))
@@ -808,6 +821,7 @@ class Engine:
             if res is not None:
                 return res
         elif modes.acts(self.mode) and self.opener is not None:
+            await self._app_first()
             await self._web_lookup()
         while True:
             if self.stopped():
@@ -931,6 +945,27 @@ class Engine:
         if self.mode == Mode.DRY_RUN:
             return await self._show_plan()
         return self._result(DONE, "")
+
+    async def _app_first(self) -> None:
+        """"Send a hi to Chetan on WhatsApp", with another window in front: the app the user named opens first, before
+        any plan; with no such app on this computer, its website in their own browser. What to do there is the
+        planner's (a sign-in page is left for the user)."""
+        from .. import sites
+
+        got = sites.service_named(self.goal)
+        if got is None:
+            return
+        name, url = got
+        win = self._window()
+        if not self.no_window and name.lower() in f"{win.get('app') or ''} {win.get('process') or ''} {win.get('title') or ''}".lower():
+            return  # it is the window in front
+        here = await asyncio.to_thread(APP_HERE, name)
+        self.trace.event("app_first", app=name, installed=here)
+        try:
+            await self._command(Command(CommandKind.OPEN_APP, app=name) if here else Command(CommandKind.OPEN_URL, url=url),
+                                time.monotonic(), origin="code:app_first", use_model=False)
+        except _Replan:
+            return
 
     async def _web_lookup(self) -> None:
         """The user says to open the lookup ("open Wikipedia and look up Ratan Tata", "open google and search for
@@ -1615,7 +1650,10 @@ class Engine:
             self.tasks.add_command(describe(cmd, None), k.value, tasks_mod.SKIPPED, "no_window")
             raise _Finish(self._result(REFUSED, self.no_window_line or "Click into the app you want, then ask again."))
         ctl = await self._target(cmd)
-        verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.goal, use_model=use_model)
+        if asked_send.searches(cmd, self._typed) and self.mode != Mode.DRY_RUN:
+            verdict = Verdict(ALLOW, "search_enter")  # live, 18 Dec: WhatsApp's search asked "Press Enter?" as if it sent
+        else:
+            verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.goal, use_model=use_model)
         what = describe(cmd, ctl)
         extra = {"origin": origin} if origin else {}
         self.trace.event("line", **command_fields(cmd), **target_fields(ctl), verdict=verdict.action,
@@ -2027,8 +2065,7 @@ class Engine:
         confirmed = False
         if verdict.action == CONFIRM and verdict.rule in asked_send.RULES:
             # "Send a hi to Chetan on WhatsApp": the request is the yes, once the screen shows it is that message
-            msg = asked_send.reading(cmd, ctl, self._obs, [e for e in self._ledger.items if e.kind == "typed"],
-                                     frozenset(self._people))
+            msg = asked_send.reading(cmd, ctl, self._obs, self._typed, frozenset(self._people))
             if msg is not None:
                 if asked_send.asked(self.goal, msg, frozenset(self._people)):
                     self._approvals.grant(cmd, ctl, self._obs)
@@ -2084,6 +2121,7 @@ class Engine:
             self._miss(res.reason or "act_failed")
             raise _Replan()
         self._ledger.note(cmd, ctl)
+        self._typed = asked_send.Typed(cmd.text, ctl) if cmd.kind == CommandKind.TYPE and ctl is not None else None
         self._trail.append(learned_mod.step_of(cmd, ctl))
         self._stale = True
         if self._limit():

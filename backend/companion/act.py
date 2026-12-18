@@ -596,7 +596,8 @@ def _keep_undo(turn, kind: str, args: dict, what: str, action: Action) -> None:
         return
     rec = getattr(turn, "task", None)
     session.STATE.tasks.push_undo(Undo(kind, args, what, task_id=getattr(rec, "id", "") or "",
-                                       label=action.label, control=action.control))
+                                       label=action.label, control=action.control,
+                                       turn=str(getattr(turn, "turn_id", "") or "")))
     turn.emit({"type": "undo_ready", "what": what})  # the overlay's last-action line offers Undo
 
 

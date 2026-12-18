@@ -117,11 +117,8 @@ async def test_a_name_that_is_not_there_opens_by_its_address(acting):
 
 
 # -- sending ---------------------------------------------------------------------------------------------------------------------
-class Typed:
-    result, kind = True, "typed"
-
-    def __init__(self, want, name="Type to Tarun Mehra", role="textbox"):
-        self.want, self.name, self.role = want, name, role
+def typed(text, name="Type to Tarun Mehra", role="textbox"):
+    return asked_send.Typed(text, Control(1, role, name, box=(300, 700, 400, 40)))
 
 
 def chat(value="hi", box="Type to Tarun Mehra", extra=()):
@@ -133,14 +130,14 @@ CLICK = Command(CommandKind.CLICK, ref=2)
 ASK = "send a hi to tarun on whatsapp"
 
 
-def _read(obs, typed="hi", cmd=CLICK, box="Type to Tarun Mehra"):
-    return asked_send.reading(cmd, obs.control(2), obs, [Typed(typed, box)])
+def _read(obs, text="hi", cmd=CLICK, box="Type to Tarun Mehra"):
+    return asked_send.reading(cmd, obs.control(2), obs, typed(text, box))
 
 
 def test_the_request_is_the_yes():
     msg = _read(chat())
     assert msg == Message("hi", "Tarun Mehra") and asked_send.asked(ASK, msg)
-    enter = asked_send.reading(Command(CommandKind.KEY, key="Enter"), None, chat(), [Typed("hi")])
+    enter = asked_send.reading(Command(CommandKind.KEY, key="Enter"), None, chat(), typed("hi"))
     assert enter == msg
 
 
@@ -162,7 +159,7 @@ def test_a_name_inside_the_message_is_not_the_person():
 
 
 def test_two_people_of_that_name_ask_unless_the_words_tell_them_apart():
-    two = frozenset({"tarun mehra", "tarun office"})
+    two = frozenset({"tarun mehra yesterday ok see you", "tarun office 10 20 sent"})
     msg = _read(chat())
     assert not asked_send.asked(ASK, msg, two)
     assert asked_send.asked("send a hi to Tarun Mehra on whatsapp", msg, two)
@@ -177,7 +174,7 @@ def test_a_box_that_changed_or_an_unknown_chat_asks():
 def test_only_a_send_is_covered():
     obs = chat()
     for name in ("Pay", "Delete chat", "Send payment", "Send money"):
-        assert asked_send.reading(CLICK, Control(2, "button", name), obs, [Typed("hi")]) is None
+        assert asked_send.reading(CLICK, Control(2, "button", name), obs, typed("hi")) is None
 
 
 def _whatsapp(box_name):
@@ -217,8 +214,8 @@ def _plain(header, sender=""):
 
 
 def test_the_header_proves_who_when_the_box_does_not():
-    offered = frozenset({"tarun mehra"})
-    read = lambda obs: asked_send.reading(CLICK, obs.control(2), obs, [Typed("hi", "Type a message")], offered)
+    offered = frozenset({"tarun mehra yesterday ok"})
+    read = lambda obs: asked_send.reading(CLICK, obs.control(2), obs, typed("hi", "Type a message"), offered)
     assert read(_plain("Tarun Mehra")).to == "Tarun Mehra"
     assert read(_plain("Weekend plans", sender="Tarun Mehra")).to == ""  # a group he wrote in: the card asks
 
@@ -227,3 +224,84 @@ def test_a_page_and_a_change_together_and_page_down_stays_a_key():
     got = match("open the settings and turn on dark mode", memory=Memory())
     assert got.kind == "direct" and got.commands == (Call("page", "Settings"), Call("set", "dark_mode", "on"))
     assert match("page down", memory=Memory()).commands[0].key == "PageDown"
+
+
+# -- one request, one undo; a song on its own has a next ----------------------------------------------------------------------
+def test_the_settings_of_one_request_are_undone_together():
+    from backend.companion.tasks import Store, Undo
+
+    st = Store()
+    for what, turn in (("dark mode", "t1"), ("the volume", "t2"), ("the sound's mute", "t2"), ("brightness", "t2")):
+        st.push_undo(Undo("setting", {}, what, turn=turn))
+    last = st.pop_undo()
+    assert [u.what for u in st.same_request(last)] == ["the sound's mute", "the volume"]
+
+
+@pytest.mark.parametrize("after, radio", [(["spotify:track:AA"] * 3, True), ([], True), (["spotify:track:BB"], False)])
+def test_next_after_a_song_played_alone_is_its_radio(monkeypatch, after, radio):
+    from backend.companion.platform import spotify
+
+    ran = []
+    monkeypatch.setattr(spotify, "_json", lambda *a: {"currently_playing": {"uri": "spotify:track:AA"},
+                                                      "next_tracks": [{"uri": u} for u in after]})
+    monkeypatch.setattr(spotify, "_call", lambda *a, **k: (ran.append(a), (0, ""))[1])
+    assert spotify.radio_next() is radio
+    assert ran == ([("play", "spotify:station:track:AA")] if radio else [])
+
+
+# -- as the real WhatsApp shows it (live, 18 Dec) -----------------------------------------------------------------------------
+def test_the_box_loses_its_name_once_there_is_text_in_it():
+    msg = _read(chat(box=""), box="Type a message to Tarun Mehra")
+    assert msg == Message("hi", "Tarun Mehra") and asked_send.asked(ASK, msg)
+
+
+def test_rows_carry_the_time_and_the_last_message():
+    rows = Observation(Lane.DESKTOP, (Control(1, "dataitem", "Tarun Mehra Yesterday Prompt de diya hai"), Control(2, "dataitem", "Tarun Mehra Yesterday"),
+                                      Control(3, "dataitem", "Weekend Bros 16:11 Tarun Mehra is also in this group")))
+    got = frozenset(asked_send.people(rows, ASK))
+    assert got == {"tarun mehra yesterday prompt de diya hai", "tarun mehra yesterday"}
+    assert asked_send.asked(ASK, Message("hi", "Tarun Mehra"), got)
+    assert not asked_send.asked(ASK, Message("hi", "Tarun's birthday"), got)
+
+
+def test_enter_in_a_search_box_searches():
+    enter = Command(CommandKind.KEY, key="Enter")
+    assert asked_send.searches(enter, typed("Tarun", "Search or start a new chat"))
+    assert not asked_send.searches(enter, typed("hi")) and not asked_send.searches(enter, None)
+
+
+@pytest.mark.parametrize("words, app", [
+    ("send a hi to tarun on whatsapp", "WhatsApp"), ("whatsapp tarun saying I'm late", "WhatsApp"),
+    ("message neha on slack saying hello", "Slack"), ("open the chat with Tarun in telegram", "Telegram"),
+    ("how do I mute someone on whatsapp", None), ("what is slack", None), ("tell me the latest on whatsapp", None),
+    ("send hi to tarun on whatsapp web in my browser", None), ("play a song on spotify", None), ("put the totals in a table", None)])
+def test_the_app_that_is_named(words, app):
+    from backend.companion import sites
+
+    got = sites.service_named(words)
+    assert (got and got[0]) == app
+    if app == "WhatsApp":
+        assert got[1] == "https://web.whatsapp.com"
+
+
+@pytest.mark.parametrize("here, opened", [(True, ("app", "WhatsApp")), (False, ("url", "https://web.whatsapp.com"))])
+async def test_the_app_opens_first_or_its_site_in_the_browser(acting, monkeypatch, here, opened):
+    from backend.companion.engine import loop
+
+    did = []
+
+    class Opener:
+        async def open_app(self, name, named=False):
+            did.append(("app", name))
+            return "ok"
+
+        async def open_url(self, url, named=False):
+            did.append(("url", url))
+            return "ok"
+
+    monkeypatch.setattr(loop, "APP_HERE", lambda name: here)
+    d = FakeDriver([Screen("n", [FakeControl("textbox", "Notes")], where="Notepad", title="Notepad")], lane=Lane.DESKTOP)
+    host = RecHost()
+    await Engine(goal=ASK, driver=d, planner=ScriptedPlanner(['done "ok"\n']), host=host, actor=DirectActor(d), mode=Mode.DRIVE,
+                 opener=Opener()).run()
+    assert did == [opened] and not host.cards

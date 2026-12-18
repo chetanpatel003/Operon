@@ -1938,7 +1938,14 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
         res = await act_mod.act(turn, HOST, act_mod.Action(u.kind, dict(u.args), label=u.label, control=u.control,
                                                            user_asked=True, undoing=True),
                                 profile="shortcut:undo")
-        msg = (f"Undone: {u.what}." if res.ok else "Okay, I left it as it is." if res.status == "declined"
+        taken = [u.what]
+        for more in STATE.tasks.same_request(u) if res.ok else ():  # "volume 30 and brightness 60" is one thing to undo
+            STATE.tasks.take_undo(more)
+            r2 = await act_mod.act(turn, HOST, act_mod.Action(more.kind, dict(more.args), label=more.label,
+                                                              user_asked=True, undoing=True), profile="shortcut:undo")
+            if r2.ok:
+                taken.append(more.what)
+        msg = (f"Undone: {' and '.join(taken)}." if res.ok else "Okay, I left it as it is." if res.status == "declined"
                else "I couldn't undo that.")
         if u.kind == "office_undo" and res.ok and res.detail.get("part"):
             msg = f"I took back most of {u.what}, but not every part of it. Have a quick look at it."

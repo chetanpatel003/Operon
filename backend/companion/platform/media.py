@@ -133,7 +133,8 @@ def _pick(players: list, current: str, action: str):
     return (want or first or [None])[0]
 
 
-def _control(players: list, current: str, action: str, pattern: str, value, pause_others: bool) -> dict:
+def _control(players: list, current: str, action: str, pattern: str, value, pause_others: bool,
+             instead: dict | None = None) -> dict:
     """One command on one player, on the media thread. `players`: win_media.Player, or a test's stand-ins."""
     from . import win_media
 
@@ -153,7 +154,7 @@ def _control(players: list, current: str, action: str, pattern: str, value, paus
     elif action == "repeat":
         ok = p.can("repeat") and p.repeat(value or "on")
     elif action and not (action == "pause" and before != "Playing") and not (action == "play" and before == "Playing"):
-        ok = p.do(action)
+        ok = bool((instead or {}).get(action, lambda p: False)(p)) or p.do(action)
 
     def settled() -> bool:
         if action == "play":
@@ -187,6 +188,18 @@ def _control(players: list, current: str, action: str, pattern: str, value, paus
             "others_paused": others}
 
 
+def _spotify_next(p) -> bool:
+    """Spotify, with nothing lined up after a song played on its own: its radio (spotify.radio_next)."""
+    from . import spotify
+
+    if "spotify" not in p.id.lower() or not spotify.available():
+        return False
+    try:
+        return spotify.radio_next()
+    except spotify.SpotifyError:
+        return False
+
+
 def win_sessions(action: str = "", app: str = "", pause_others: bool = False, value=None) -> dict:
     """One player's controls, in the background: a MEDIA_ACTIONS word, or "" (just read what is playing). app: a
     MEDIA_APPS word, or "" (the one playing; for play, the one paused last). value: seconds for forward, back and seek;
@@ -199,7 +212,8 @@ def win_sessions(action: str = "", app: str = "", pause_others: bool = False, va
     app = (app or "").lower()
     pattern = MEDIA_APPS.get(app, re.escape(app))
     try:
-        got = win_media.on_thread(lambda ps, cur: _control(ps, cur, action, pattern, value, pause_others))
+        got = win_media.on_thread(lambda ps, cur: _control(ps, cur, action, pattern, value, pause_others,
+                                                           {"next": _spotify_next}))
     except win_media.WinRTError as e:
         got = {"found": False, "error": str(e)}
     if not got.get("found") and app in ("", "vlc") and action:

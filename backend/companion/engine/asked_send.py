@@ -29,6 +29,7 @@ _BOXES = {"textbox", "textfield", "text field", "textarea", "edit", "document", 
 _BOX_TO = re.compile(r"^(?:type|write|send|enter)\b.*?\bto\s+(?P<a>.+)$|^message\s+(?P<b>.+)$", re.I)
 _NOT_A_NAME = {"a", "an", "the", "to", "on", "in", "my", "me", "hi", "hey", "hello", "message", "chat", "group", "new", "type", "send",
                "whatsapp", "telegram", "slack", "teams", "messenger", "instagram", "signal"}
+_GROUP = re.compile(r"^\w+ s |\b(?:groups?|grp|family|team|friends|community|official)\b")
 RULES = ("risky_name:send", "check:needs_confirm", "risk", "no_risk_score")
 
 
@@ -42,19 +43,50 @@ def _fold(s: str) -> str:
     return " ".join(re.findall(r"\w+", (s or "").casefold()))
 
 
-def _box(obs: Observation, typed: list) -> Optional[tuple[Control, str]]:
-    """The message box Oculiz typed in, still holding exactly that."""
-    for e in reversed(typed):
-        if e.result is False:
-            return None
-        hits = [c for c in obs.controls if c.role == e.role and c.name == e.name and not c.secure]
-        if len(hits) == 1 and (hits[0].role or "").lower() in _BOXES and _fold(str(hits[0].value or "")) == _fold(e.want):
-            return hits[0], e.want
-    return None
+@dataclass(frozen=True)
+class Typed:
+    """What Oculiz typed last, and the box as it was before: WhatsApp's box is called "Type a message to Chetan" only
+    while it is empty. Forgotten as soon as anything else is done (engine/loop)."""
+    text: str
+    ctl: Control
+
+    @property
+    def search(self) -> bool:
+        return (self.ctl.role or "").lower() in ("searchbox", "search field") or bool(_SEARCH.match((self.ctl.name or "").strip()))
+
+
+_SEARCH = re.compile(r"^(?:search|find|filter|look\s+up)\b", re.I)
+
+
+def searches(cmd: Command, typed: Optional[Typed]) -> bool:
+    """Enter right after typing in a search box: it searches, it never sends."""
+    return cmd.kind == CommandKind.KEY and cmd.key == "Enter" and typed is not None and typed.search
+
+
+def _box(obs: Observation, typed: Optional[Typed]) -> Optional[Control]:
+    """The message box Oculiz just typed in, still holding exactly that (the same box: its place, not its name)."""
+    if typed is None or typed.search or typed.ctl.secure or (typed.ctl.role or "").lower() not in _BOXES:
+        return None
+
+    def same(c: Control) -> bool:
+        if c.role != typed.ctl.role or c.secure:
+            return False
+        if c.box and typed.ctl.box:
+            (x, y, w, h), (x2, y2, w2, h2) = c.box, typed.ctl.box
+            return x < x2 + w2 and x2 < x + w and y < y2 + h2 + 12 and y2 < y + h + 12
+        return c.name == typed.ctl.name
+
+    hits = [c for c in obs.controls if same(c)]
+    return hits[0] if len(hits) == 1 and _fold(str(hits[0].value or "")) == _fold(typed.text) else None
 
 
 _WINDOW_BUTTON = re.compile(r"^(?:minimi[sz]e|maximi[sz]e|restore|close)\b", re.I)
 HEADER_H = 45  # the chat's own header: names this far below the top of its side of the window, never a message's sender
+
+
+def _is(row: str, name: str) -> bool:
+    """A list row is this person's: rows carry the time and the last message after the name."""
+    return row == name or row.startswith(name + " ")
 
 
 def _header(obs: Observation, box: Control, offered: frozenset) -> str:
@@ -65,7 +97,8 @@ def _header(obs: Observation, box: Control, offered: frozenset) -> str:
     side = [c for c in obs.controls if c.box and c.box[0] >= box.box[0] - 150 and c.box[1] < box.box[1]
             and (c.name or "").strip() and not _WINDOW_BUTTON.match(c.name)]
     top = min((c.box[1] for c in side), default=0)
-    hits = {_fold(c.name): c.name.strip() for c in side if c.box[1] <= top + HEADER_H and _fold(c.name) in offered}
+    hits = {_fold(c.name): c.name.strip() for c in side if c.box[1] <= top + HEADER_H and _fold(c.name)
+            and any(_is(row, _fold(c.name)) for row in offered)}
     return next(iter(hits.values())) if len(hits) == 1 else ""
 
 
@@ -91,16 +124,16 @@ def named_in(words: str, person: str, text: str) -> bool:
     return bool(first) and first not in _NOT_A_NAME and len(first) > 1 and (said(full, rest) or said(first, rest))
 
 
-def reading(cmd: Command, ctl: Optional[Control], obs: Observation, typed: list,
+def reading(cmd: Command, ctl: Optional[Control], obs: Observation, typed: Optional[Typed],
             offered: frozenset = frozenset()) -> Optional[Message]:
     """The message this press sends, read off the screen; None when the press isn't a send or it can't be read."""
-    found = _box(obs, typed)
-    if found is None:
-        return None
-    box, text = found
     press = cmd.kind == CommandKind.CLICK and ctl is not None and _SEND.match(ctl.name or "") and cmd.count == 1 and cmd.button == "left"
-    enter = cmd.kind == CommandKind.KEY and cmd.key == "Enter" and "focused" in box.state
-    return Message(text, peer(obs, box, offered)) if press or enter else None
+    enter = cmd.kind == CommandKind.KEY and cmd.key == "Enter"
+    box = _box(obs, typed) if press or enter else None
+    if box is None:
+        return None
+    to = peer(obs, typed.ctl, offered) or peer(obs, box, offered)  # its name before the words went in, then now
+    return Message(typed.text, to)
 
 
 def asked(words: str, msg: Message, people: frozenset = frozenset()) -> bool:
@@ -110,7 +143,9 @@ def asked(words: str, msg: Message, people: frozenset = frozenset()) -> bool:
     if not msg.to or not said(msg.text, words) or not named_in(words, msg.to, msg.text):
         return False
     first = _fold(msg.to).split(" ")[0]
-    rivals = {p for p in people if p.split(" ")[0] == first and not (_fold(msg.to).startswith(p) or p.startswith(_fold(msg.to)))}
+    if len(_fold(msg.to).split()) > 1 and _GROUP.search(_fold(msg.to)) and not said(_fold(msg.to), words):
+        return False  # "Chetan's birthday": a group with the name in it, not the person
+    rivals = {p for p in people if p.split(" ")[0] == first and not _is(p, _fold(msg.to))}
     return not rivals or said(_fold(msg.to), words)
 
 
@@ -123,14 +158,14 @@ _ROWS = {"listitem", "row", "option", "dataitem", "gridcell", "treeitem"}
 
 
 def people(obs: Observation, words: str) -> set:
-    """The chats in view whose name starts with a name in the user's words (folded, at most four words: rows carry the
-    last message and the time after the name, so the name ends at the first line or comma when there is one)."""
+    """The chats in view whose name starts with a name in the user's words (folded; a row carries the time and the last
+    message after the name, so a few words of it are kept and compared by their start)."""
     out = set()
     for c in obs.controls:
         if (c.role or "").lower() not in _ROWS:
             continue
-        name = _fold(re.split(r"[\n,]|\s{2,}", c.name or "")[0])
+        name = _fold(re.sub(r"^\d+\s+unread\s+messages?\s+", "", c.name or "", flags=re.I))
         first = name.split(" ")[0] if name else ""
-        if len(first) > 2 and first not in _NOT_A_NAME and len(name.split()) <= 4 and said(first, words):
-            out.add(name)
+        if len(first) > 2 and first not in _NOT_A_NAME and said(first, words):
+            out.add(" ".join(name.split()[:8]))
     return out
