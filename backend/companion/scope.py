@@ -448,6 +448,32 @@ def begin(rec) -> None:
     _pending[rec.id] = loop.create_task(run())
 
 
+def widen_later(rec, words: str, keep=None) -> None:
+    """A later turn of a task: what its words allow (the model's reading, as at a task's start) is added to the
+    task's scope in the background (only the user's own words reach here; session.py checks). ready() waits for it,
+    after anything already pending."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    before = _pending.pop(rec.id, None)
+
+    async def run():
+        if before is not None:
+            try:
+                await before
+            except Exception:
+                pass
+        s, _info = await build(words)
+        rules = tuple(s.rules)
+        if keep is not None:
+            rules = tuple(keep(rules))
+        if rules:
+            rec.add_user_rules(rules)
+
+    _pending[rec.id] = loop.create_task(run())
+
+
 async def ready(rec) -> Scope:
     """`rec`'s scope, waiting for its build if it is still running (at most
     TIMEOUT_S, since build never takes longer)."""

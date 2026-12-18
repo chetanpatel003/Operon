@@ -107,7 +107,10 @@ def targets(kind: str, args: dict, app: str = "") -> list[tuple[str, str]]:
         return [("play", str(args.get("app") or "").lower())]
     if kind == "app_play":  # PR D2: play on the connected Spotify account, as the words asked
         return [("play", str(args.get("service") or "").lower())]
-    if kind in ("click", "click_at"):  # H0: click_at is a click at a point, in the same app
+    # H0: click_at is a click at a point, in the same app. A drag is too (as tiers.py judges it): live, 19 Dec,
+    # "drag to select the words ..." asked every time, since no scope rule could ever name "drag". A drop onto
+    # Trash, Delete or Send still asks (tiers.py and the label's tier).
+    if kind in ("click", "click_at", "drag"):
         return [("click", app)]
     if kind == "set_value":
         return [("type", app)]

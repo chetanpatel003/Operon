@@ -848,3 +848,43 @@ def test_a_click_is_placed_by_the_picture_the_ai_saw_not_the_full_size_one():
     cmd = Command(CommandKind.CLICK_AT, x=351, y=223, text="Client")
     got = on_screen(cmd, obs, small)
     assert (round(got.x, 1), round(got.y, 1)) == (438.8, 278.8)  # 351 / 0.8, 223 / 0.8: where "Client" is
+
+
+def test_a_drag_in_the_app_in_use_is_covered_like_a_click():
+    from backend.companion import gate, scope
+
+    assert gate.targets("drag", {"x": 1, "y": 2, "x2": 3, "y2": 4}, "Word") == [("click", "Word")]
+    sc = scope.Scope((scope.ScopeRule("click", ""),), set_at=1.0)
+    tools = ("drag", "click_at", "click")
+    d = gate.decide("drag", {"x": 1, "y": 2}, tier="reversible", tools=tools, scope=sc, app="Word",
+                    label="It has been a pleasure")
+    assert d.verdict == gate.PASS
+    d = gate.decide("drag", {"x": 1, "y": 2}, tier="irreversible", tools=tools, scope=sc, app="Word", label="Trash")
+    assert d.verdict == gate.ASK  # a drop that deletes still asks
+
+
+def test_a_later_turn_s_words_widen_the_task_like_a_first_turn_s(monkeypatch):
+    import asyncio
+
+    from backend.companion import scope
+
+    class Rec:
+        id, added = "t1", []
+
+        def add_user_rules(self, rules):
+            self.added += list(rules)
+            return len(rules)
+
+    async def ask(goal):
+        return scope.parse('{"rules": [{"action": "click", "on": ""}]}')
+
+    monkeypatch.setattr(scope, "_ask", ask)
+    monkeypatch.setattr(scope, "from_rules", lambda goal: None)
+    rec = Rec()
+
+    async def go():
+        scope.widen_later(rec, "drag to select the words It has been a pleasure")
+        await scope._pending.pop(rec.id)
+
+    asyncio.run(go())
+    assert [(r.action, r.on) for r in rec.added] == [("click", "")]

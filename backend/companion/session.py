@@ -1085,7 +1085,14 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     if turn.task is not None:
         scope_mod.begin(turn.task)  # phase 4: what the user's words allow, once per task
         if not turn.task_new and route.text and route.profile != "files" and turn.task.scope.set_at:
-            _widen(turn, scope_mod.from_rules(route.text))  # F105: a later turn's own words (obvious phrasings)
+            quick = scope_mod.from_rules(route.text)
+            _widen(turn, quick)  # F105: a later turn's own words (obvious phrasings)
+            if quick is None and turn.own_words:
+                # Live, 19 Dec: "drag to select the words ..." in a task begun with "write a letter" asked "Drag
+                # across ...?": only obvious phrasings widened a later turn. Its words now get the same reading as a
+                # first turn's, beside the plan; the gate waits for it only when it needs it.
+                scope_mod.widen_later(turn.task, route.text,
+                                      keep=lambda rules: scope_mod.within_task(rules, _task_folders(turn.task, "")))
         if not turn.task.app and turn.task.lead in ("look", "query", "answer") and turn.prep is not None:
             # F38: a question's task is in the front app (a walkthrough's is the guided app: loop.Output).
             front = turn.prep.window or {}
