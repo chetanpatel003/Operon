@@ -208,6 +208,8 @@ def test_a_new_document_in_the_users_own_folder_needs_no_folder_card(monkeypatch
     """Live, 18 Dec: "make a 5-slide PowerPoint ..." asked to work in Documents for a deck that didn't exist yet."""
     from backend.companion import act as act_mod
     from backend.companion import folders
+    import pathlib
+
     from backend.companion.terminal import engine as te
 
     docs = tmp_path / "Documents"
@@ -224,6 +226,11 @@ def test_a_new_document_in_the_users_own_folder_needs_no_folder_card(monkeypatch
     (docs / "work").mkdir()
     assert not te._new_document(make(docs / "work" / "D.pptx"), str(docs / "work" / "D.pptx"))  # not straight inside
     assert not te._new_document(make(tmp_path / "D.pptx"), str(tmp_path / "D.pptx"))  # not a user folder
+    # Windows keeps Documents in OneDrive here; ~/Documents is the user's too
+    home = tmp_path / "home"
+    (home / "Documents").mkdir(parents=True)
+    monkeypatch.setattr(pathlib.Path, "home", lambda: home)
+    assert te._new_document(make(home / "Documents" / "E.pptx"), str(home / "Documents" / "E.pptx"))
     # the grant is that one file, for that task: nothing else in Documents
     assert folders.allow(str(docs / "Deck.pptx"), always=False, task_id="t1")
     assert folders.check(str(docs / "Deck.pptx"), "t1").ok

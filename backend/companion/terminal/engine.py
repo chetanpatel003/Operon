@@ -818,8 +818,21 @@ def _new_document(a: act_mod.Action, p: str) -> bool:
     target = folders.normalise(p)
     if target.exists():
         return False
-    homes = {folders.normalise(f) for f in (folders.known_folder(n) for n in USER_FOLDERS) if f}
-    return target.parent in homes
+    return target.parent in user_folders()
+
+
+def user_folders() -> set:
+    """The user's own folders, where this computer keeps them AND the plain home path: live, 18 Dec, Windows put
+    Documents in OneDrive while ~/Documents (where the user's files were) also existed, and the AI wrote there."""
+    from pathlib import Path
+
+    out = set()
+    for n in USER_FOLDERS:
+        k = folders.known_folder(n)
+        if k:
+            out.add(folders.normalise(k))
+        out.add(folders.normalise(Path.home() / ("Videos" if n == "movies" and os.name == "nt" else n.capitalize())))
+    return out
 
 
 async def _folders_for(turn, host, changes, st: TurnState) -> bool:
