@@ -298,7 +298,9 @@ async def _rebind(turn, host, mode: Mode):
     before = int(getattr(turn, "engine_front_hwnd", 0) or 0)
     want = _opened_kind(turn)
     turn.engine_opened_kind = ""
-    if DRIVER_FACTORY is None and before and not await _wait_for_new_front(before, want=want):
+    reused = bool(getattr(turn, "engine_reused", False))
+    turn.engine_reused = False
+    if DRIVER_FACTORY is None and before and not reused and not await _wait_for_new_front(before, want=want):
         _bring_forward_what_opened(turn)
     d = await _driver(turn, host, mode)
     if d is not None:
@@ -562,6 +564,29 @@ class OpenHost:
             found = None
         return got if found else None
 
+    def use_open(self, name: str) -> bool:
+        """Live, 18 Dec: "use Calculator to work out 845 times 37" launched a second Calculator exactly over the one
+        already open (same place, same size, same process); presses then went to the wrong copy and the sum came out
+        wrong. An app that already has a window is used as it is: that window comes forward and the task works in it
+        (both platforms: the platform layer's window list and show_window)."""
+        from .. import platform
+
+        try:
+            P = platform.get()
+            w = app_window(P.windows().stack, name)
+        except Exception:
+            return False
+        if w is None:
+            return False
+        try:
+            shown = bool(P.show_window(w))
+        except Exception:
+            shown = False
+        self.turn.engine_opened_hwnd = int(w.get("hwnd") or 0)  # the window to work in (_front_driver)
+        self.turn.engine_opened_shown = shown
+        self.turn.engine_reused = True  # the rebind doesn't wait for a new window: none is coming
+        return True
+
     async def open_app(self, name: str, named: bool = False) -> str:
         from ..autopilot.desktop.driver import launch_app
         from ..autopilot.types import PROFILE_NAME
@@ -569,6 +594,8 @@ class OpenHost:
 
         if not private.allows_app(name):
             return "private"  # Private mode: only the shared app opens
+        if self.use_open(name):
+            return "ok"
         self.turn.engine_opened_app = name  # the rebind finds its window if Windows keeps it behind
         reason = await launch_app(self.turn, self.host, name, profile=PROFILE_NAME, user_asked=named)
         return "ok" if not reason else reason

@@ -155,6 +155,8 @@ def world(monkeypatch):
     monkeypatch.setattr(play, "_say", lambda *a, **k: asyncio.sleep(0))
     monkeypatch.setattr(play, "LOOKUP", lookup)
     monkeypatch.setattr(desktop.driver, "launch_app", launch)
+    # an app already open is used as it is (OpenHost.use_open); here no app is open, whatever this machine has open
+    monkeypatch.setattr(entry.OpenHost, "use_open", lambda self, name: False)
     monkeypatch.setattr(tab_reuse, "note_opened", lambda *a, **k: None)
     monkeypatch.setattr(entry, "QUICK_FACTORY", lambda: None)
     handed: list[str] = []
