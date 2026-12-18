@@ -50,6 +50,10 @@ rm -rf build dist
   --hidden-import Quartz --hidden-import ApplicationServices --hidden-import AppKit --hidden-import Vision \
   run_server.py
 
+# Google's client library carries a description of every Google service (612 files, ~108 MB). Only the Gemini library
+# uses that client, with a description of its own, so none of them is ever read (build_exe.ps1 drops them too).
+find dist/oculiz-backend -type d -path "*googleapiclient/discovery_cache/documents" -prune -exec rm -rf {} +
+
 echo
 echo "== 2/3  Staging the backend and voice models =="
 rm -rf src-tauri/backend-bin

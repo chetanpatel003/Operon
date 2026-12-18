@@ -1,0 +1,77 @@
+# Mac handover: branch `engine/freefall-parity` (PR 97)
+
+Written 18 December 2026. Everything from the Windows side is on this branch, and it already contains all of `main`.
+
+**What has been tested:** the engine was driven live on Windows up to commit `c6436e9`. The new look and the removal of
+the ring by the cursor (`9e31b05`, `4081935`, `09d28bb`) were checked in a browser preview and by the tests only; the
+Windows live test comes next. **Nothing on this branch has been run on a Mac**: not the build, not the Rust shell, not
+the AppleScript. Expect fixes to follow on this same branch, so pull again before a release build.
+
+## Build it
+
+```bash
+git fetch origin
+git switch engine/freefall-parity
+git pull
+./build_mac.sh            # SKIP_DMG=1 ./build_mac.sh for the .app only
+```
+
+The `.dmg` lands in `Oculiz_MacOS/dist/`. No new Python packages: `requirements.lock` is the same as on `main`. The
+script now also drops Google's unused service descriptions, as the Windows build does (about 108 MB there). Run
+`scripts/make_dev_cert.sh` once, or macOS asks for its permissions again after every build.
+
+Needed permissions: Accessibility, Screen Recording, Microphone, and Automation for System Events, Spotify, Music,
+QuickTime, VLC, Word, Excel and PowerPoint as each is first used.
+
+## What is new
+
+- **Engine:** a typed or spoken request is worked until it is done, checked on the screen, with one approval per task.
+- **Direct lane** (`engine/direct.py`): settings, facts, windows, media and apps by plain words, with no AI call.
+- **Background work:** settings, players and Spotify change without taking the mouse; on Windows, open Office files too.
+- **Settings pages** (`platform/settings_pages.py`): opened only when asked for, then walked by clicks.
+- **Look and feel:** `frontend/premium.css`, `motion.css`, `motion.js`, `settings-ui.js`, `sounds.js`. Shared pages, so
+  the Mac gets them as they are. The ring by the cursor is gone; the voice level now sits in a pill beside the orb.
+
+## Please decide or know
+
+1. **Messages.** "Send a hi to Chetan on WhatsApp" is sent without a second "Send?" card, when code can prove on the
+   screen that it is the person and the words the user named (`engine/asked_send.py`). Anything else still asks. This
+   loosens the earlier "always ask before sending" rule; it was Shahbaz's decision on 18 December.
+2. **Contract files.** `autopilot/types.py` and the drivers were changed, with Shahbaz's approval.
+3. **The worker is not deployed.** This branch adds the `engine_hard` route and a separate switch for web search
+   (`GLOBAL_DAILY_SEARCH_ASKS`, still 0 = off). Until a deploy, web answers on Oculiz AI are off and the hard route falls
+   back to the normal one.
+4. **Voice replies** are off by default (Settings, Companion).
+
+## What the Mac has, and what it lacks
+
+| Feature | Mac code | State |
+|---|---|---|
+| Click, drag, scroll, keys | `src-tauri/src/companion_mac.rs` (`pointer`) | Written, never compiled on a Mac |
+| Dark mode, volume, mute, Wi-Fi, Bluetooth, brightness, Night Shift, keep awake, lock, wallpaper | `recipes.MacRunner` | Written; see `mac-manual-checks.md` for the older ones |
+| **Displays: only this screen, duplicate, extend** | none | **Missing.** Add `display` to `MacRunner.read` and `write` (CoreGraphics `CGConfigureDisplayMirrorOfDisplay`) |
+| Snap, maximise, minimise, other screen | `arrange._mac_arrange` | Written. It always moves **window 1** of the app, not the window the user named |
+| Settings pages | `settings_pages.PAGES[].mac` | Addresses filled in, unchecked. No Mac page for Control Panel, Start menu or installed apps. The window is not brought forward as on Windows |
+| Player controls | `media.mac_sessions` | AppleScript per player, so only the players in `_MAC_PLAYERS`; a browser tab is not covered |
+| Spotify by its own tool | `spotify.py` | Looks for `spotify_cli` inside `Spotify.app`; whether the Mac app ships it there is unknown |
+| A song puts the user's screen back | `engine/loop.py screen_home` | Windows only; returns None on a Mac |
+| New Excel and Word files | `office_mac.py` | Written before this branch, unchecked |
+| **Editing the open PowerPoint, Excel or Word file in the background** | none | **Missing.** `office_live.available()` is False, so the AI is never offered it and uses the screen instead. The place to add it is `_Doc` (root, kind_name, constant) |
+| RAM, CPU, drives, battery, uptime, network | `platform/system.py` | Shared code through psutil |
+| Wake word, sounds, voice pill | shared | Unchecked on a Mac |
+
+## First checks on a Mac
+
+1. It builds, opens, and the orb shows. Click it: the voice pill slides out and moves with your voice.
+2. "Turn on dark mode", then "undo that". "Set volume to 30". "How much RAM is being used".
+3. "Open display settings": System Settings opens on Displays and comes to the front.
+4. "Snap Safari left", then with two Safari windows open.
+5. Play something in Spotify, then "pause", "next song", "go forward 30 seconds". The mouse must not move.
+6. "Open Notes and write a shopping list": the green pointer glides to each place and the screen edges glow.
+7. `python -m pytest -q` in `.venv-mac`.
+
+## Known test failures (also on `main`)
+
+On Windows, these fail without this branch too: `test_engine_e3_routines` (close name), `test_engine_e5_mcp` (stdio round
+trip), `test_engine_t1` (trace), `test_engine_t4_ui` (doctor from the command line), `test_debug_trace` (2),
+`test_login_note`, `test_part_c_intent` (short system prompt), `test_web_driver` (2).
