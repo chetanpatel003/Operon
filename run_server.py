@@ -46,6 +46,13 @@ if __name__ == "__main__":
 
         sys.exit(doctor_main())
 
+    if sys.argv[1:2] == ["--eval"]:
+        # Item 6: the live checks: each case's words go through session.handle as the type box sends them, and code
+        # judges what was said, the cards, the files made and the window in front. Every card is answered No.
+        from backend.companion.engine.evals import main as eval_main
+
+        sys.exit(eval_main(sys.argv[2:]))
+
     import uvicorn
 
     from backend.main import app
