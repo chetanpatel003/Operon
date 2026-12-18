@@ -27,6 +27,7 @@ from ..autopilot import translator
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
+from . import asked_send
 from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod
 from .frames import FrameGate
 from .killswitch import KillSwitch
@@ -668,6 +669,7 @@ class Engine:
         self._before: Optional[list] = None  # the controls before Oculiz acted (the done check compares)
         self._ledger = verify_mod.Ledger()  # item 2: what each action should leave on the screen, read back in code
         # item 4: the user's yes, kept for the task and honoured by every check under the engine (gate, opener)
+        self._people: set = set()  # asked_send: the chats the list offered under a name the user said
         self._approvals = approvals_mod.Approvals(getattr(getattr(getattr(actor, "gate", None), "turn", None), "task",
                                                           None))
         self._failed: dict[tuple, tuple[int, str]] = {}  # actions that failed, by control: never repeated blindly
@@ -879,6 +881,8 @@ class Engine:
             res = await self._spotify(inst.site, inst.text)  # its own app, in the background: no look needed
             if res is not None:
                 return res
+        if inst.kind == "page":
+            return await self._page(inst)
         obs = await self._look()
         if inst.kind == "play":
             if self.player is None:
@@ -965,13 +969,59 @@ class Engine:
             return None  # nothing paused to resume: the planner opens a player
         return self._result(DONE if done else FAILED, line)
 
+    async def _page(self, inst) -> Optional[EngineResult]:
+        """"Go to display settings". With a Settings window in front it is clicked through there, as a person would;
+        else (nothing open, or a name that isn't on the screen) the page opens by its own address."""
+        from ..platform import settings_pages
+
+        page = settings_pages.page(inst.text)
+        if not self.no_window and settings_pages.is_settings(self._window()) == "control" and self.mode == Mode.DRIVE:
+            obs = await self._look()  # Control Panel: its own link of that name, else the planner finds it there
+            ctl = settings_pages.on_screen(obs.controls, inst.text, loose=True)
+            if ctl is None:
+                return None
+            try:
+                await self._command(Command(CommandKind.CLICK, ref=ctl.ref), time.monotonic(), origin="code:page", use_model=False)
+            except _Replan:
+                return None
+            return self._result(DONE, f"Here's {ctl.name[:60]}.")
+        if page is not None and page.path and not self.no_window and self.mode == Mode.DRIVE:
+            if await self._page_by_clicks(page):
+                return self._result(DONE, f"Here's {page.key}.")
+        return await self._direct_instant(inst.commands)
+
+    def _window(self) -> dict:
+        return getattr(getattr(self.driver, "scope", None), "window", None) or {}
+
+    async def _page_by_clicks(self, page) -> bool:
+        """Press the deepest name of the page's path that the window shows, then the next, until the page is open."""
+        from ..platform import settings_pages
+
+        left, missed = list(page.path), 0
+        while left and missed < 3 and not self.stopped():
+            obs = await self._look()
+            at = next((i for i in range(len(left) - 1, -1, -1) if settings_pages.on_screen(obs.controls, left[i])), None)
+            if at is None:
+                missed += 1  # the page is still drawing
+                await asyncio.sleep(0.35)
+                continue
+            ctl = settings_pages.on_screen(obs.controls, left[at])
+            try:
+                await self._command(Command(CommandKind.CLICK, ref=ctl.ref), time.monotonic(), origin="code:page", use_model=False)
+            except _Replan:
+                return False
+            left, missed = left[at + 1:], 0
+            await asyncio.sleep(0.45)
+        self.trace.event("page", clicked=len(page.path) - len(left), left=len(left))
+        return not left
+
     async def _direct_instant(self, calls) -> Optional[EngineResult]:
         """The user's words were commands for this computer or its players (engine/direct.py): each one done in the
         background, no model, no look. None: the first needs the screen after all (an app that isn't open): the
         planner decides."""
         if self._direct is None:
             return None
-        if self.mode == Mode.DRY_RUN and any(c.kind not in ("info", "set") for c in calls):
+        if self.mode == Mode.DRY_RUN and any(c.kind not in ("info", "set", "page") for c in calls):
             return self._result(PLANNED, "I would do that in the background, without touching your screen.")
         ok = True
         for i, call in enumerate(calls):
@@ -1052,7 +1102,7 @@ class Engine:
                 raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
             raise _Replan()
         for call in calls:
-            if self.mode == Mode.DRY_RUN and call.kind not in ("info", "set"):
+            if self.mode == Mode.DRY_RUN and call.kind not in ("info", "set", "page"):
                 self.tasks.add_command(f"{line[3:].strip().strip(chr(34))[:80]} (in the background)", "pc", tasks_mod.PLANNED)
                 continue
             t0 = time.monotonic()
@@ -1333,6 +1383,7 @@ class Engine:
                 self._recipe = None
             if self._recipe is not None:
                 self.trace.event("recipe", place=self._place, steps=len(self._recipe.get("steps") or []))
+        self._people |= asked_send.people(obs, self.goal)
         for line in self._ledger.review(obs):
             self._answers.append(line)
             self.trace.event("verify", outcome="failed", **self._ledger.counts())
@@ -1974,6 +2025,17 @@ class Engine:
                 self._miss("check_failed")
                 raise _Replan()
         confirmed = False
+        if verdict.action == CONFIRM and verdict.rule in asked_send.RULES:
+            # "Send a hi to Chetan on WhatsApp": the request is the yes, once the screen shows it is that message
+            msg = asked_send.reading(cmd, ctl, self._obs, [e for e in self._ledger.items if e.kind == "typed"],
+                                     frozenset(self._people))
+            if msg is not None:
+                if asked_send.asked(self.goal, msg, frozenset(self._people)):
+                    self._approvals.grant(cmd, ctl, self._obs)
+                else:
+                    verdict = dataclasses.replace(verdict, card=asked_send.card(msg))
+                self.trace.event("send", peer_known=bool(msg.to), asked=self._approvals.has(cmd, ctl, self._obs),
+                                 rivals=len(self._people))  # never the message or a name
         if verdict.action == CONFIRM and self._approvals.has(cmd, ctl, self._obs):
             confirmed = True  # item 4: the user said yes to exactly this earlier in the task: not asked twice
             self.trace.event("confirm", rule=verdict.rule, answer="approved_earlier")

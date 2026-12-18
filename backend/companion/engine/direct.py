@@ -24,7 +24,7 @@ MAX_PARTS = 5
 
 @dataclass(frozen=True)
 class Call:
-    kind: str        # set | info | media | window | spotify
+    kind: str        # set | info | media | window | spotify | page
     what: str        # set: the recipe; info: the fact; media: the action; window: where; spotify: the kind to play
     value: str = ""  # set: the value; media: seconds, on, off; spotify: the name; window: "app" for an app's name only
     app: str = ""    # media: the player; window: the app ("" the one in front, "*" every window)
@@ -160,6 +160,41 @@ def _setting(s: str) -> Optional[list[Call]]:
     return None
 
 
+_SCREENS = r"(?:screens?|displays?|monitors?|desktop)"
+_LAPTOP = r"(?:(?:my|the|this)\s+)?(?:laptop|pc|computer|built-?\s?in|internal|main)(?:'s)?(?:\s+(?:screen|display|monitor))?"
+_EXTERNAL = r"(?:(?:my|the)\s+)?(?:(?:external|second|other|big|connected)\s+(?:screen|display|monitor)|monitor|projector|tv)(?:\s+screen)?"
+_AS_SCREEN = r"(?:\s+as\s+(?:(?:my|the|a)\s+)?(?:(?:only|main)\s+)?(?:screen|display))?"
+_USE = r"(?:use|show(?:\s+on)?|display(?:\s+on)?|keep|switch\s+to|turn\s+on|project\s+to)"
+_DISPLAYS = (  # Win+P's four choices
+    ("duplicate", rf"(?:duplicate|mirror|clone)(?:\s+(?:my|the|both))?(?:\s+{_SCREENS})?(?:\s+(?:to|on|onto|with)\s+.{{1,30}})?"
+                  rf"|(?:show\s+)?(?:the\s+)?same\s+(?:thing\s+|screen\s+)?on\s+both(?:\s+{_SCREENS})?"),
+    ("extend", rf"extend(?:\s+(?:my|the))?(?:\s+{_SCREENS})?(?:\s+(?:to|on|onto)\s+.{{1,30}})?|use\s+(?:both|two)(?:\s+(?:my|the))?\s+{_SCREENS}"),
+    ("pc_only", rf"(?:{_USE}\s+)?(?:only|just)\s+(?:on\s+)?{_LAPTOP}{_AS_SCREEN}|(?:{_USE}\s+)?{_LAPTOP}\s+only|use\s+{_LAPTOP}{_AS_SCREEN}"
+                rf"|turn\s+off\s+{_EXTERNAL}|(?:stop\s+using|disconnect)\s+{_EXTERNAL}"),
+    ("second_only", rf"(?:{_USE}\s+)?(?:only|just)\s+(?:on\s+)?{_EXTERNAL}{_AS_SCREEN}|(?:{_USE}\s+)?{_EXTERNAL}\s+only|use\s+{_EXTERNAL}{_AS_SCREEN}"
+                    r"|turn\s+off\s+(?:(?:my|the)\s+)?(?:laptop|built-?\s?in|internal)(?:'s)?\s+(?:screen|display)"),
+)
+
+
+def _display(s: str) -> Optional[list[Call]]:
+    m = re.match(rf"^(?:set|switch|change|put)\s+(?:my\s+|the\s+)?{_SCREENS}(?:\s+mode)?\s+(?:to|on)\s+(?P<w>.+?)(?:\s+mode)?$", s)
+    x = re.sub(r"\s+mode$", "", m.group("w") if m else s)
+    if not m and x in ("duplicate", "mirror", "clone", "extend", "only monitor", "just pc"):
+        return None  # a bare word means something else in an app
+    for mode, rx in _DISPLAYS:
+        if re.fullmatch(rx, x):
+            return [Call("set", "display", mode)]
+    return None
+
+
+def _page(s: str) -> Optional[list[Call]]:
+    """"open display settings", "go to personalisation": that page opens. Only when it is asked for."""
+    from ..platform import settings_pages
+
+    key = settings_pages.match(s)
+    return [Call("page", key)] if key else None
+
+
 def _fact(s: str) -> Optional[list[Call]]:
     m = _TOP.match(s)
     if m:
@@ -287,7 +322,7 @@ def _spotify(s: str) -> Optional[list[Call]]:
 
 
 def _one(s: str, after: Optional[Call] = None) -> Optional[list[Call]]:
-    for read in (_spotify, _setting, lambda x: _place(x, after is not None and after.kind == "window"), _media, _fact):
+    for read in (_spotify, _setting, _display, _page, lambda x: _place(x, after is not None and after.kind == "window"), _media, _fact):
         got = read(s)
         if got:
             return got
@@ -323,13 +358,17 @@ def match(words: str) -> Optional[list[Call]]:
 
 PLANNER_HELP = """pc "command"             this computer and its players, done in the background: the user's mouse, keyboard and
                          windows are left alone. Always this, never clicks, keys or files, for: "volume 40", "volume up 10",
-                         "mute", "brightness 60", "dark mode on", "bluetooth on", "wifi off"; facts: "ram", "disk space",
+                         "mute", "brightness 60", "dark mode on", "bluetooth on", "wifi off", "night light on"; which
+                         screens are used: "use only my monitor", "use only my laptop screen", "duplicate display",
+                         "extend display"; facts: "ram", "disk space",
                          "cpu", "battery", "what's using the most ram", "wifi name"; windows: "snap Chrome left", "snap
                          Word top right", "maximize Excel", "minimize Slack", "minimize everything", "move Chrome to the
                          other screen"; players (Spotify, a browser video, VLC, Films & TV, Media Player): "pause",
                          "play", "next", "previous", "stop", "forward 30 seconds", "rewind 10 seconds", "go to 1:20",
                          "shuffle on", "repeat one", "what's playing", each also "... on spotify"; Spotify: "play playlist
                          Quarkle", "play album Quarkle", "play my liked songs", "queue Quarkle Song", "spotify volume 30".
+                         A setting is CHANGED with these and no Settings page ever opens for it. Only when the user asks
+                         to see or open one: "open display settings", "open wifi settings", "open control panel".
                          One command a line, in English. Facts come back to you: answer with done."""
 
 
@@ -339,7 +378,7 @@ def planner_line(line: str) -> Optional[list[Call]]:
 
 
 # -- doing it --------------------------------------------------------------------------------------------------------------
-HARMLESS = ("volume", "mute", "brightness", "dark_mode")  # put back with one word, and nobody is cut off
+HARMLESS = ("volume", "mute", "brightness", "dark_mode", "night_shift", "display")  # put back with one word, and nobody is cut off
 
 
 async def run(call: Call, turn=None, host=None, *, named: bool = True) -> Outcome:
@@ -347,7 +386,8 @@ async def run(call: Call, turn=None, host=None, *, named: bool = True) -> Outcom
     the user's words, or the card)."""
     if call.kind == "set":
         return await _run_set(call, turn, host, named)
-    fn = {"info": _run_info, "media": _run_media, "window": _run_window, "spotify": _run_spotify}[call.kind]
+    fn = {"info": _run_info, "media": _run_media, "window": _run_window, "spotify": _run_spotify,
+          "page": _run_page}[call.kind]
     return await asyncio.to_thread(fn, call)
 
 
@@ -355,7 +395,13 @@ _SAID = {"volume": "Volume is at {v}%.", "brightness": "Brightness is at {v}%.",
          "mute": "Sound is {v}.", "wifi": "Wi-Fi is {v}.", "bluetooth": "Bluetooth is {v}.", "night_shift": "Night light is {v}."}
 
 
+_SCREENS_SAID = {"pc_only": "Only your laptop's screen is in use.", "second_only": "Only your monitor is in use.",
+                 "duplicate": "Both screens show the same thing.", "extend": "Your desktop is extended across both screens."}
+
+
 def _said(name: str, value: str) -> str:
+    if name == "display":
+        return _SCREENS_SAID[value]
     if name == "mute":
         value = "muted" if value == "on" else "on"
     return _SAID[name].format(v=value)
@@ -492,6 +538,15 @@ def nice(process: str) -> str:
     """A process name as people say it."""
     p = re.sub(r"\.exe$", "", process or "", flags=re.I)
     return _NICE.get(p.lower()) or (p[:1].upper() + p[1:])
+
+
+def _run_page(call: Call) -> Outcome:
+    from ..platform import settings_pages
+
+    if not settings_pages.open_page(call.what):
+        return Outcome(False, f"I don't see a page for {call.what} here.", unsure=True)
+    whole = call.what in ("Settings", "Control Panel")
+    return Outcome(True, f"Opened {call.what}." if whole else f"Opened {call.what} settings.")
 
 
 def _run_media(call: Call) -> Outcome:

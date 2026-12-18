@@ -70,6 +70,15 @@ def _cached(el, pid):
         return None
     return v if isinstance(v, (str, bool, int, float)) else None
 
+
+def _own_id(el) -> tuple:
+    """The control's id from Windows (a list of numbers), () when it has none."""
+    try:
+        return tuple(el.GetCachedPropertyValue(_P_RUNTIME_ID) or ())
+    except Exception:
+        return ()
+
+
 # Containers whose children are data, not controls: a spreadsheet's grid or a
 # big table exposes every cell (thousands), which made Excel time out with
 # nothing at all. Cells are read from the screenshot instead.
@@ -81,6 +90,7 @@ GRID_BUDGET = 400  # controls read inside one grid or table
 # the ribbon, menus and panes around them are what guidance needs.
 _HEAVY_CLASSES = {"EXCEL7", "_WwG", "paneClassDC"}
 _P_CLASS = 30012
+_P_RUNTIME_ID = 30000  # a control's own id: the same control met twice in one walk has the same one
 MAX_DEPTH = 40  # Chromium apps nest deep: Spotify's "Play Perfect" button is 26 levels down
 MAX_VISITED = 4000
 
@@ -195,7 +205,7 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
     walker = uia.ControlViewWalker
     cache = uia.CreateCacheRequest()
     for pid in (_P_RECT, _P_CTYPE, _P_NAME, _P_ENABLED, _P_OFFSCREEN, _P_CLASS, _P_AUTOMATION_ID, _P_LEGACY_DESC,
-                *_EXTRA):
+                _P_RUNTIME_ID, *_EXTRA):
         try:
             cache.AddProperty(pid)
         except Exception:
@@ -207,6 +217,10 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
     queue = deque([(root, 0, None)])
     visited = 0
     grid_seen: dict = {}  # a grid's id -> controls read inside it
+    # Live, 18 Dec (WhatsApp): an app built on a web view hands out the same page under several parents, so its 38
+    # controls were read 462 times (2.6 s; the usual 0.9 s look ran out and came back empty). Each control has one id
+    # of its own from Windows: it is read, and walked into, once.
+    met: set = set()
     while queue and visited < MAX_VISITED and time.perf_counter() < deadline:
         el, depth, grid = queue.popleft()
         if grid is not None and grid_seen.get(grid, 0) >= GRID_BUDGET:
@@ -217,6 +231,15 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
             continue
         while child and visited < MAX_VISITED:
             visited += 1
+            rid = _own_id(child)
+            if rid:
+                if rid in met:
+                    try:
+                        child = walker.GetNextSiblingElementBuildCache(child, cache)
+                    except Exception:
+                        break
+                    continue
+                met.add(rid)
             if grid is not None:
                 grid_seen[grid] = grid_seen.get(grid, 0) + 1
             try:

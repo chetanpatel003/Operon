@@ -135,7 +135,10 @@ async def _front_driver(turn):
     except Exception:
         wins, front = None, {}
     opened = int(getattr(turn, "engine_opened_hwnd", 0) or 0)
-    back = task_window(turn, wins) if not opened else None
+    from ..platform import settings_pages
+
+    # a Settings window in front is what "go to ..." is about, whatever the task worked in before
+    back = task_window(turn, wins) if not opened and not settings_pages.is_settings(front) else None
     if back is not None and int(back.get("hwnd") or 0) != int(front.get("hwnd") or 0):
         # Live, 18 Dec: "which transition would look good?" then "ok, add the Fade transition to it", with the Claude
         # app in front: the second request carried on the deck's task but worked in the Claude window. A request
@@ -710,11 +713,14 @@ async def _office(turn, words: str, mode: Mode):
         return None
 
 
-def _in_background(inst) -> bool:
+def _in_background(inst, in_settings: str = "") -> bool:
     if inst.kind == "play" and inst.site == "spotify":
         from ..platform import spotify
 
         return spotify.available()
+    if inst.kind == "page":
+        # a Settings or Control Panel window in front is clicked through (loop._page); Control Panel itself just opens
+        return not in_settings or inst.text in ("Control Panel", "Settings")
     return inst.kind in ("media", "direct")
 
 
@@ -764,10 +770,20 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
     except Exception:
         pass
     inst = instant_mod.match(words)
+    in_settings = ""
+    if inst is None or inst.kind in ("page", "open", "open_site"):
+        from ..platform import settings_pages
+
+        in_settings = await asyncio.to_thread(settings_pages.in_front)
+        if in_settings and (inst is None or inst.kind == "open"):
+            key = settings_pages.match(direct_mod.clean(words), inside=True)  # "go to storage", in the Settings window
+            if key:
+                inst = instant_mod.Instant("page", commands=(direct_mod.Call("page", key),), text=key)
     # what is done in the background (a player's controls, a setting, a song in the Spotify app) needs no window:
     # never choose or bring one forward for it
     office = None if inst is not None else await _office(turn, words, mode)
-    driver = None if office is not None or (inst is not None and _in_background(inst)) else await _driver(turn, host, mode)
+    driver = None if office is not None or (inst is not None and _in_background(inst, in_settings)) \
+        else await _driver(turn, host, mode)
     if driver is None:
         # G1: nothing usable in front (no window, Oculiz's own, one that can't be read). The request still runs:
         # answers, asks, opening a site or an app, play and screen-free instant commands; a screen command gets

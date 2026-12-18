@@ -275,6 +275,8 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
     if got is not None:
         return Instant("media", text=got[0], site=got[1])
     calls = direct.match(words)  # this computer and its players, in the background (engine/direct.py)
+    if calls is not None and len(calls) == 1 and calls[0].kind == "page":
+        return Instant("page", commands=tuple(calls), text=calls[0].what)
     if calls is not None:
         return Instant("direct", commands=tuple(calls))
 

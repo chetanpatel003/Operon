@@ -476,17 +476,51 @@ def _lock(os_name: str) -> None:
         raise RecipeError("failed", e.message) from e
 
 
-_WIN_PAGES = {"bluetooth": "ms-settings:bluetooth", "wifi": "ms-settings:network-wifi",
-              "night_shift": "ms-settings:nightlight"}
+_NIGHT = (r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current"
+          r"\default$windows.data.bluelightreduction.bluelightreductionstate"
+          r"\windows.data.bluelightreduction.bluelightreductionstate")
 
 
-def _win_page(name: str):
-    """D4: Windows needs more than Oculiz has for these, so their settings page opens."""
-    from . import proc
+def night_light_data(data: bytes, value: str | None = None):
+    """Windows has no call for Night light; its own switch keeps this record (0x15 and two extra bytes: on; 0x13: off),
+    and Windows follows the record. None value: "on"/"off". Else the record with the switch moved and its time stamp
+    stepped, as Windows writes it. A record of any other shape is refused, never guessed at."""
+    if len(data) < 24 or data[:4] != b"CB\x01\x00" or data[18] not in (0x13, 0x15):
+        raise RecipeError("unsupported", "I can't switch Night light on this version of Windows.")
+    now = "on" if data[18] == 0x15 else "off"
+    if value is None:
+        return now
+    if value == now:
+        return data
+    d = bytearray(data)
+    if value == "on":
+        d[18] = 0x15
+        d[23:23] = b"\x10\x00"
+    else:
+        if bytes(d[23:25]) != b"\x10\x00":
+            raise RecipeError("unsupported", "I can't switch Night light on this version of Windows.")
+        d[18] = 0x13
+        del d[23:25]
+    for i in range(10, 15):
+        if d[i] != 0xFF:
+            d[i] += 1
+            break
+    return bytes(d)
 
-    proc.startfile(_WIN_PAGES[name])  # Windows' own Settings page
-    label = "Night light" if name == "night_shift" else RECIPES[name].label
-    raise RecipeError("unsupported", f"Windows doesn't let me switch {label}, so I opened its settings page.")
+
+def _win_night_light(value: str | None = None) -> str:
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _NIGHT, 0,
+                            winreg.KEY_READ | (winreg.KEY_SET_VALUE if value else 0)) as k:
+            data, kind = winreg.QueryValueEx(k, "Data")
+            if value is None:
+                return night_light_data(bytes(data))
+            winreg.SetValueEx(k, "Data", 0, kind, night_light_data(bytes(data), value))
+            return value
+    except OSError as e:
+        raise RecipeError("unsupported", "I can't switch Night light here: it has never been set up on this computer.") from e
 
 
 _QDC_DATABASE_CURRENT = 0x4
@@ -527,7 +561,7 @@ def _win_display_write(value: str) -> None:
 
 
 def _win_radio(name: str, value: str | None = None) -> str:
-    """Wi-Fi and Bluetooth through Windows' own switches; its settings page only when Windows won't let an app."""
+    """Wi-Fi and Bluetooth through Windows' own switches. A settings page never opens for a change."""
     from . import win_radio
     from .winrt import WinRTError
 
@@ -542,7 +576,8 @@ def _win_radio(name: str, value: str | None = None) -> str:
             raise RecipeError("unsupported", f"I don't see {label} on this computer.") from e
         if value is None:
             raise RecipeError("failed", f"I couldn't read {label}.") from e
-        _win_page(name)
+        raise RecipeError("unsupported", f"Windows won't let me switch {label}. Say \"open {label} settings\" and I'll "
+                                         "take you there.") from e
 
 
 def _win_monitors(change=None) -> list[int]:
@@ -662,8 +697,8 @@ class WinRunner(Runner):
             return _win_display_read()
         if name in ("wifi", "bluetooth"):
             return _win_radio(name)
-        if name in _WIN_PAGES:
-            _win_page(name)
+        if name == "night_shift":
+            return _win_night_light()
         if name == "mute":
             return "on" if _endpoint_volume().GetMute() else "off"
         if name == "dark_mode":
@@ -689,8 +724,8 @@ class WinRunner(Runner):
             _win_display_write(value)
         elif name in ("wifi", "bluetooth"):
             _win_radio(name, value)
-        elif name in _WIN_PAGES:
-            _win_page(name)
+        elif name == "night_shift":
+            _win_night_light(value)
         elif name == "mute":
             _endpoint_volume().SetMute(value == "on", None)
         elif name == "keep_awake":
