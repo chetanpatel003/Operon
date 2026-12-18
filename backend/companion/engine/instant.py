@@ -146,7 +146,7 @@ def media_words(low: str) -> Optional[tuple]:
 
 @dataclass(frozen=True)
 class Instant:
-    kind: str  # scroll, page, tab, browser, undo, press, click, type, open, again, media, direct
+    kind: str  # scroll, page, tab, browser, undo, press, click, type, open, again, media, direct, settings
     commands: tuple = ()  # ready Commands; click and type are bound to the look (bind()); direct: its Calls
     text: str = ""  # type: the text; open: the app
     direction: str = ""  # scroll/page: up | down
@@ -276,7 +276,7 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
         return Instant("media", text=got[0], site=got[1])
     calls = direct.match(words)  # this computer and its players, in the background (engine/direct.py)
     if calls is not None and len(calls) == 1 and calls[0].kind == "page":
-        return Instant("page", commands=tuple(calls), text=calls[0].what)
+        return Instant("settings", commands=tuple(calls), text=calls[0].what)
     if calls is not None:
         return Instant("direct", commands=tuple(calls))
 

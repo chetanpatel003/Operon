@@ -718,7 +718,7 @@ def _in_background(inst, in_settings: str = "") -> bool:
         from ..platform import spotify
 
         return spotify.available()
-    if inst.kind == "page":
+    if inst.kind == "settings":
         # a Settings or Control Panel window in front is clicked through (loop._page); Control Panel itself just opens
         return not in_settings or inst.text in ("Control Panel", "Settings")
     return inst.kind in ("media", "direct")
@@ -771,14 +771,14 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
         pass
     inst = instant_mod.match(words)
     in_settings = ""
-    if inst is None or inst.kind in ("page", "open", "open_site"):
+    if inst is None or inst.kind in ("settings", "open", "open_site"):
         from ..platform import settings_pages
 
         in_settings = await asyncio.to_thread(settings_pages.in_front)
         if in_settings and (inst is None or inst.kind == "open"):
             key = settings_pages.match(direct_mod.clean(words), inside=True)  # "go to storage", in the Settings window
             if key:
-                inst = instant_mod.Instant("page", commands=(direct_mod.Call("page", key),), text=key)
+                inst = instant_mod.Instant("settings", commands=(direct_mod.Call("page", key),), text=key)
     # what is done in the background (a player's controls, a setting, a song in the Spotify app) needs no window:
     # never choose or bring one forward for it
     office = None if inst is not None else await _office(turn, words, mode)

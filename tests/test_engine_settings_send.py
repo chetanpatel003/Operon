@@ -67,7 +67,7 @@ def test_a_night_light_record_it_does_not_know_is_left_alone(data):
     ("show me the battery settings", "power")])
 def test_a_page_that_is_asked_for(words, page):
     inst = match(words, memory=Memory())
-    assert inst.kind == "page" and inst.text == page
+    assert inst.kind == "settings" and inst.text == page
 
 
 def test_bare_names_mean_a_page_only_inside_settings():
@@ -221,3 +221,9 @@ def test_the_header_proves_who_when_the_box_does_not():
     read = lambda obs: asked_send.reading(CLICK, obs.control(2), obs, [Typed("hi", "Type a message")], offered)
     assert read(_plain("Tarun Mehra")).to == "Tarun Mehra"
     assert read(_plain("Weekend plans", sender="Tarun Mehra")).to == ""  # a group he wrote in: the card asks
+
+
+def test_a_page_and_a_change_together_and_page_down_stays_a_key():
+    got = match("open the settings and turn on dark mode", memory=Memory())
+    assert got.kind == "direct" and got.commands == (Call("page", "Settings"), Call("set", "dark_mode", "on"))
+    assert match("page down", memory=Memory()).commands[0].key == "PageDown"

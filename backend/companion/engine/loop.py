@@ -881,7 +881,7 @@ class Engine:
             res = await self._spotify(inst.site, inst.text)  # its own app, in the background: no look needed
             if res is not None:
                 return res
-        if inst.kind == "page":
+        if inst.kind == "settings":
             return await self._page(inst)
         obs = await self._look()
         if inst.kind == "play":
