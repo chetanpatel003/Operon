@@ -964,3 +964,14 @@ async def test_a_file_this_task_made_is_changed_without_the_copy_question(tmp_pa
     step = N(op="sheet_chart", args={"path": str(f)})
     assert await term._where_card(turn, None, N(), [(N(steps=[step]), None)]) is True
     assert emitted == [] and "copy_to" not in step.args
+
+
+def test_a_bare_site_address_opens_on_https():
+    from backend.companion.autopilot import translator
+    from backend.companion.engine.loop import bare_url
+
+    assert bare_url('open url "httpbin.org/forms/post"') == 'open url "https://httpbin.org/forms/post"'
+    assert translator.translate(bare_url('open url "www.canva.com"')).ok
+    assert bare_url('open url "https://a.test/x"') == 'open url "https://a.test/x"'
+    assert bare_url('open url "javascript:alert(1)"') == 'open url "javascript:alert(1)"'  # left to the translator
+    assert bare_url('open url "me@evil.com"') == 'open url "me@evil.com"'

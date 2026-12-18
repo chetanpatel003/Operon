@@ -436,6 +436,18 @@ def hands_the_request_on(goal: str, value: str, field: str) -> bool:
     return len(have) >= 4 and len(have & asked) >= 0.6 * len(have)
 
 
+def bare_url(line: str) -> str:
+    """`open url "httpbin.org/forms/post"`: a site's address without https://, as people (and models) write it, is
+    that address on https. Live, 18 Dec: refused as a bad argument, and the form was never opened. Only a host-like
+    first part (letters, digits, dots, a known ending) gets it; anything else is left for the translator to judge."""
+    import re as _re
+
+    m = _re.match(r'^(\s*open[\s_]+url\s+")([^"\s:/]+\.[a-z]{2,24}(?:[/?#][^"\s]*)?)("\s*)$', line or "", _re.I)
+    if not m or "@" in m.group(2):
+        return line
+    return f"{m.group(1)}https://{m.group(2)}{m.group(3)}"
+
+
 def named_ref(line: str, obs: Optional[Observation]) -> tuple:
     """`click @97 "One"` (and select, point, highlight): models name what they mean to press. Live, 18 Dec (Calculator):
     every such line was refused ("extra words") and the plan stopped; the refs were also the wrong digits. The name
@@ -1180,6 +1192,7 @@ class Engine:
             site, q = got
             res = await self._play(site, q, "planner")
             raise _Finish(res) if res is not None else _Replan()
+        line = bare_url(line)
         line, wrong = named_ref(line, self._obs)
         if wrong:
             # the planner named what it meant to press, and that control is something else: say what it is, look again
