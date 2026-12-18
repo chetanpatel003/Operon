@@ -207,3 +207,11 @@ def test_an_answer_card_holds_a_paragraph():
     assert translator.translate('done "' + "word " * 100 + '"').ok
     assert not translator.translate('done "' + "x" * 1600 + '"').ok
     assert not translator.translate('ask "' + "x" * 450 + '"').ok  # a question stays short
+
+
+def test_a_long_point_label_is_cut_not_refused():
+    """Live, 18 Dec (Gmail): click_at with the email's subject as its label was refused."""
+    from backend.companion.autopilot import translator
+
+    r = translator.translate('click_at 250,280 "eFinancialCareers - The latest jobs picked for you!"')
+    assert r.ok and len(r.command.text) <= 40

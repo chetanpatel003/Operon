@@ -162,8 +162,12 @@ def _label(tok: tuple[str, str], what: str) -> str:
     if tok[0] != "str":
         raise _Bad(errors.MISSING_ARGUMENT, f'{what} needs a "label"')
     label = " ".join(str(tok[1]).split())
-    if not label or len(label) > 40 or _CONTROL.search(label):
+    if not label or _CONTROL.search(label):
         raise _Bad(errors.BAD_ARGUMENT, f"{what}'s label is 1-40 characters")
+    if len(label) > 40:
+        # Live, 18 Dec (Gmail): click_at with the email's 50-character subject as its label was refused and the turn
+        # was planned again (~4.5 s). A label only describes the point: it is cut to 40 characters, never refused.
+        label = label[:39].rstrip() + "…"
     return label
 
 
