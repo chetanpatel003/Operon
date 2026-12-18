@@ -1193,7 +1193,7 @@ class Engine:
         if line.lower().startswith("routine "):
             await self._routine(line)
             return
-        if line.lower().startswith("files "):
+        if line.lower().startswith(("files ", "make ")):
             await self._files(line)
             return
         if line.lower().startswith("job "):
@@ -1357,7 +1357,8 @@ class Engine:
         dry run included, as before the engine. The user's own words go to Files as the request."""
         import re as _re
 
-        m = _re.match(r'files\s+"([^"]{1,300})"\s*$', line.strip(), _re.IGNORECASE)
+        m = _re.match(r'(files|make)\s+"([^"]{1,600})"\s*$', line.strip(), _re.IGNORECASE)
+        work = bool(m) and m.group(1).lower() == "make"  # making a finished thing: the strongest AI writes it
         if not m or self.files is None:
             self._bad += 1
             self.trace.event("line", ok=False, reason="bad_files" if m is None else "no_files")
@@ -1365,7 +1366,8 @@ class Engine:
         t0 = time.monotonic()
         self.trace.event("files", phase="start", mode=self.mode.value)
         try:
-            out = await self.files.run(m.group(1).strip())
+            out = await (self.files.run(m.group(2).strip(), work=True) if work
+                         else self.files.run(m.group(2).strip()))
         except asyncio.CancelledError:
             raise
         except Exception as e:  # live, 18 Dec: an xlsx was made and opened, then this said "Files couldn't do that"

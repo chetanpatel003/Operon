@@ -48,11 +48,12 @@ highlight @N             mark a control (or highlight X,Y W,H); circle X,Y R; ar
 open url "https://…"
 play "what" on youtube   play a song or video (or: on spotify); it's looked up and opened for you, no clicks
 files "the task"         files, folders, system settings (dark mode, volume, brightness, Wi-Fi, which screens or
-                         monitors show the desktop), screenshots, opening a file or folder,
-                         and MAKING a finished file from what you know (an essay, letter, report, CV, table, budget,
-                         deck) as Word, PDF, Excel, PowerPoint or a web page, saved where they said and opened:
-                         Oculiz's Files helper does it all (made-up: files "tidy the Quarkle folder", files "write
-                         an essay on Quarkle birds as a PDF in my downloads", files "turn the volume down")
+                         monitors show the desktop), screenshots, opening a file or folder (made-up: files "tidy
+                         the Quarkle folder", files "turn the volume down")
+make "the whole task"    MAKING a finished thing from what you know: an essay, letter, report, CV, budget, deck,
+                         a sheet with charts or pivots, code, as Word, PDF, Excel, PowerPoint, a web page or a
+                         script, saved where they said and opened. The strongest AI writes it all (made-up: make
+                         "an essay on Quarkle birds as a PDF in my downloads")
 web "the question"       a question about live or changing facts (today's flights, trains, prices, weather, news,
                          scores, a status): Oculiz searches the web in the background (nothing on the screen) and
                          you get what it found; then write done with the answer

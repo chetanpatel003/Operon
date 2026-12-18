@@ -800,7 +800,8 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         tool, model = ("local" if turn.find_path else "skill"), ""
     else:
         try:
-            tool, model = await brain.resolve(st.choice.get(mode, "auto"))
+            work = bool(getattr(turn, "work", False))
+            tool, model = await (brain.for_work if work else brain.resolve)(st.choice.get(mode, "auto"))
             if shot is not None and tool in brain.LOCAL_ONLY:
                 tool, model = await brain.resolve_screen(st.choice.get(mode, "auto"))  # never Ollama with a screenshot
         except brain.NoScreenModel as e:
@@ -829,6 +830,11 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
                                                                else "screen_question_picks"))
             model = ((gem if ai_models.available(gem) else "oculiz-ai")
                      if shot is not None else ai_models.auto_pick(user_text)[0])
+            if getattr(turn, "work", False):
+                # `make`: Oculiz AI's strongest model writes the finished thing (never the quick one meant for chores)
+                strong = ai_models.first_available(*model_config.get("work_picks"))
+                if ai_models.available(strong):
+                    model = strong
         elif shot is not None and not ai_models.MODELS[model]["vision"]:
             picked = model
             model = ai_models.for_image(model)

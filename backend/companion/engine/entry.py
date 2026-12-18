@@ -436,19 +436,21 @@ class FilesHost:
     def __init__(self, turn, host) -> None:
         self.turn, self.host = turn, host
 
-    async def run(self, what: str) -> dict:
+    async def run(self, what: str, work: bool = False) -> dict:
         from .. import session
 
         t = self.turn
         before = len(getattr(t, "said_lines", []) or [])
         t.files_refused = False
         t.files_now = what
+        t.work = work  # `make`: a finished thing to write; loop.decide gives it the strongest AI
         if not str(getattr(t, "user_text", "") or "").strip():
             t.user_text = what  # never an empty REQUEST (session._engine_setup normally gives the user's own words)
         try:
             await session._files_now(t)
         finally:
             t.files_now = None
+            t.work = False
             try:
                 t.tr.set_path("engine")
             except Exception:

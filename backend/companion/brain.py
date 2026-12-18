@@ -340,6 +340,21 @@ async def for_screen(strong: bool = False) -> tuple[str, str]:
     return await resolve_screen(choice)
 
 
+async def for_work(choice: str) -> tuple[str, str]:
+    """(tool, model) for real work the AI does itself (the user's direction, 18 Dec 2026: a document, a sheet with
+    pivots, a deck, code): on Auto, the strongest of the user's own AIs, else Oculiz AI (loop.decide then asks it for
+    its strongest model). A choice the user made is always kept."""
+    if choice not in ("", "auto") or os.environ.get("OCULIZ_FAKE_BRAIN") == "1":
+        return await resolve(choice)
+    connected = await registry.connected_tools()
+    for tool in BEST_ORDER:
+        if tool in connected and tool not in LOCAL_ONLY and tool != "oculiz_ai":
+            model = await _model_for(tool)
+            if model:
+                return tool, model
+    return await resolve(choice)
+
+
 async def resolve(choice: str) -> tuple[str, str]:
     """(tool, model) for a choice: "auto" (Oculiz AI first), "best", or a tool id."""
     choice = (choice or "auto").strip()

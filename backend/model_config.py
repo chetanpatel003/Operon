@@ -26,6 +26,9 @@ DEFAULTS: dict = {
     "companion_gemini": ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-pro-latest"],
     # Oculiz AI picker keys (the worker's AI_PICKER_MODELS) for a screen turn: guiding, then a question.
     "screen_guide_picks": ["gemini-flash", "gemini-flash-lite"],
+    # The user's direction, 18 Dec 2026: real work (a document, a sheet with pivots, a deck, code) is written by
+    # Oculiz AI's strongest model, never the quick one that does file chores.
+    "work_picks": ["gemini-flash", "gpt-oss-120b"],
     "screen_question_picks": ["gemini-flash-lite", "gemini-flash"],
     # Background jobs with the user's own keys: tool-using models, best first (OpenRouter ids); OpenAI direct.
     "jobs_openrouter": ["openai/gpt-6-luna", "anthropic/claude-haiku-5.5", "google/gemini-3.8-flash",
