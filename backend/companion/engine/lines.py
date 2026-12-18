@@ -26,8 +26,24 @@ def _open_answer(s: str) -> bool:
     """`done "…` whose closing quote hasn't come: the answer goes on over the next lines (live, 18 Dec: a list of
     trains, one a line, was read as a command a line, and the task failed)."""
     m = _DONE.match(s)
+    if m and s.lstrip()[:4].lower() == "done":
+        return True  # the last thing a reply says: a line of it may end in a quoted word, so only the reply's end ends it
     rest = s[m.end():].rstrip() if m else ""
     return bool(m) and (not rest.endswith('"') or rest.endswith('\\"'))
+
+
+_VERB = re.compile(r"\s*(?:step|click|click_at|drag|hover|type|select|key|open\s+(?:app|url)|scroll|point|highlight|circle|"
+                   r"arrow|clear|play|pc|files|make|web|job|office|screen|wait_for|back|say|ask|done|routine)\b[ \t]*"
+                   r"(?:[@\"\d]|up|down|left|right|$)")
+
+
+def _answer_only(s: str) -> str:
+    """A `done "…"` as it was when the reply ended, without commands written after its closing quote."""
+    rows = s.split("\n")
+    for i in range(1, len(rows)):
+        if rows[i - 1].rstrip().endswith('"') and _VERB.match(rows[i]):
+            return "\n".join(rows[:i])
+    return s
 
 
 def answer(line: str) -> str:
@@ -80,7 +96,7 @@ class LineReader:
     def flush(self) -> list[str]:
         out: list[str] = []
         line, self._buf = self._buf, ""
-        self._take(line, out)
+        self._take(_answer_only(line) if _DONE.match(line) else line, out)
         return out
 
     def _take(self, line: str, out: list[str]) -> None:

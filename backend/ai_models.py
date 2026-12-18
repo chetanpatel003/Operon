@@ -113,7 +113,13 @@ def refresh_status(force: bool = False) -> dict:
 
     if not force and time.time() - _status["at"] < STATUS_TTL_S:
         return _status
+    known = bool(_status["status"])
     _status["at"] = time.time()  # even on failure: don't hammer a server that's down
+    if known and not force:  # what it said a few minutes ago will do: ask again without keeping the question waiting
+        import threading
+
+        threading.Thread(target=refresh_status, args=(True,), daemon=True).start()
+        return _status
     try:
         import httpx
 

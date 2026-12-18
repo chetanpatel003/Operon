@@ -197,6 +197,18 @@ async def _preload_voice_pipeline() -> None:
 
     threading.Thread(target=_warm, daemon=True).start()
     threading.Thread(target=_warm_companion, daemon=True).start()
+    if "pytest" not in sys.modules:
+        def _warm_ai():  # live, 18 Dec: the first question after a start waited ~3 s for these
+            try:
+                import openai  # noqa: F401
+
+                from . import ai_models
+
+                ai_models.refresh_status()
+            except Exception:
+                pass
+
+        threading.Thread(target=_warm_ai, daemon=True).start()
     # Know which apps are connected from the start (for the companion and jobs).
     if "pytest" not in sys.modules and connected_apps.mode() != "none":
         async def _warm_apps():

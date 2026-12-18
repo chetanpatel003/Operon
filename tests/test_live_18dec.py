@@ -335,3 +335,31 @@ console.log(JSON.stringify([go("anthropic/claude-haiku-5.5","engine"),go("anthro
     assert light["reasoning"]["effort"] == "low" and "reasoning" not in hard and "reasoning" not in other
     assert light["messages"][0]["content"][0]["cache_control"] == {"type": "ephemeral"}
     assert light["messages"][1]["content"] == "my screen" and isinstance(other["messages"][0]["content"], str)
+
+
+def test_a_line_of_an_answer_may_end_in_a_quoted_word():
+    [line] = _read('done "On your screen:\n• A PDF called "Cover Drive"\n• A button, "Print"\n• Page 1 of 2"\n')
+    assert answer(line) == 'On your screen:\n• A PDF called "Cover Drive"\n• A button, "Print"\n• Page 1 of 2'
+    [line] = _read('done "All set."\nclick @2\nkey "Enter"\n')  # nothing after the end is carried out
+    assert answer(line) == "All set."
+    [line] = _read('done "Do this:\n1. Open "File"\n2. Click "Print""')
+    assert answer(line).endswith('2. Click "Print"')
+
+
+def test_a_stale_model_list_never_keeps_a_question_waiting(monkeypatch):
+    import threading
+
+    from backend import ai_models, oculiz_account
+
+    asked = threading.Event()
+
+    def slow():
+        asked.set()
+        time.sleep(0.5)
+        return False
+
+    monkeypatch.setattr(oculiz_account, "signed_in", slow)
+    monkeypatch.setattr(ai_models, "_status", {"at": 0.0, "status": {"x": {"ok": True}}, "resets_at": 0})
+    t0 = time.monotonic()
+    assert ai_models.refresh_status()["status"] and time.monotonic() - t0 < 0.3
+    assert asked.wait(2)
