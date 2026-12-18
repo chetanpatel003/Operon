@@ -176,6 +176,13 @@ def test_search_without_a_budget_or_key_is_busy_and_other_routes_never_search(tm
     assert r["calls"][-1]["plugins"] is None
 
 
+def test_search_has_its_own_switch_and_never_turns_on_the_other_fallbacks(tmp_path):
+    r = run(tmp_path, kind="search", toml_users=True)  # wrangler.toml's own "0"
+    assert r["plan"] == [OR_LITE]
+    r = run(tmp_path, kind="job", fail=["gemini"], toml_users=True)
+    assert all(c["via"] != "or" for c in r["calls"])
+
+
 def test_the_worker_drops_an_apps_own_plugins_and_marks_a_search():
     src = (ROOT / "worker" / "src" / "index.js").read_text(encoding="utf-8")
     chat = src[src.index("async function aiChat"):src.index("async function runPlan")]

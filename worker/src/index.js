@@ -520,7 +520,9 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
     return [{ model: wanted.model, via: wanted.via, paid: wanted.via === "gemini" }, ...plan.filter((p) => p.model !== wanted.model)];
   };
   if (kind === "search") {
-    return orForUsers(env) && searchLeft
+    // Its own switch, like play's: GLOBAL_DAILY_SEARCH_ASKS > 0 (the daily cap is the spend limit). It no longer
+    // needs OPENROUTER_FOR_USERS, which would also turn on every other route's paid OpenRouter fallback.
+    return !!env.OPENROUTER_API_KEY && searchLeft
       ? listVar(env.AI_MODELS_OR_SEARCH || "").filter((m) => !isFreeModel(m))
         .map((m) => ({ model: m, via: "or", paid: true, zdr: true, web: true }))
       : [];
