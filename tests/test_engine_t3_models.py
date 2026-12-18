@@ -100,11 +100,11 @@ def test_every_engine_chain_entry_in_wrangler_is_a_paid_gemini_or_openrouter_mod
     import re
 
     toml = (wr.ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
-    chains = dict(re.findall(r'^(AI_MODELS_ENGINE(?:_QUICK)?_CHAIN)\s*=\s*"([^"]*)"', toml, re.M))
-    assert set(chains) == {"AI_MODELS_ENGINE_CHAIN", "AI_MODELS_ENGINE_QUICK_CHAIN"}
+    chains = dict(re.findall(r'^(AI_MODELS_ENGINE(?:_QUICK|_HARD)?_CHAIN)\s*=\s*"([^"]*)"', toml, re.M))
+    assert set(chains) == {"AI_MODELS_ENGINE_CHAIN", "AI_MODELS_ENGINE_QUICK_CHAIN", "AI_MODELS_ENGINE_HARD_CHAIN"}
     for name, v in chains.items():
         entries = [x.strip() for x in v.split(",") if x.strip()]
-        assert entries[0] == "or:anthropic/claude-haiku-5.5", name
+        assert name == "AI_MODELS_ENGINE_HARD_CHAIN" or entries[0] == "or:anthropic/claude-haiku-5.5", name
         for e in entries:
             src, _, m = e.partition(":")
             assert src in ("gemini", "or") and m and not m.endswith(":free") and not m.startswith("@cf/"), e

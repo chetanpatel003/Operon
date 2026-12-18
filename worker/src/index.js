@@ -473,7 +473,8 @@ const AUTOPILOT_KIND = "autopilot_decide";
 const INTENT_KIND = "intent";  // Part C: the intent call (a screen may come with it): never free, never Workers AI
 const ENGINE_KIND = "engine";  // the engine's planner: screen text and pictures; paid, zero retention, never picked
 const ENGINE_QUICK_KIND = "engine_quick";  // the engine's bounded decisions: the same rules
-const ENGINE_KINDS = [ENGINE_KIND, ENGINE_QUICK_KIND];
+const ENGINE_HARD_KIND = "engine_hard";  // item 3: the planner after repeated misses: AI_MODELS_ENGINE_HARD_CHAIN
+const ENGINE_KINDS = [ENGINE_KIND, ENGINE_QUICK_KIND, ENGINE_HARD_KIND];
 const ENGINE_LIMIT_MESSAGE = "You've used today's Oculiz actions. They're back at midnight UTC.";
 const BUSY_MESSAGE = "Oculiz AI is busy; try again in a bit.";
 const DAILY_LIMIT_MESSAGE = "Oculiz AI has used today's allowance. It's back at midnight UTC.";
@@ -534,7 +535,9 @@ function routePlan(env, { kind, image, pro, wanted, geminiLeft, orScreenLeft, fr
     return [...gem(env.AI_MODELS_GEMINI_AUTOPILOT || geminiScreen), ...orZdr(env.AI_MODELS_OR_AUTOPILOT || orScreen)];
   }
   if (ENGINE_KINDS.includes(kind)) {  // the engine: its order is configuration; never free, never Workers AI, no pick
-    return engineChain(kind === ENGINE_KIND ? env.AI_MODELS_ENGINE_CHAIN : env.AI_MODELS_ENGINE_QUICK_CHAIN, gem, orZdr);
+    return engineChain(kind === ENGINE_KIND ? env.AI_MODELS_ENGINE_CHAIN
+      : kind === ENGINE_HARD_KIND ? (env.AI_MODELS_ENGINE_HARD_CHAIN || env.AI_MODELS_ENGINE_CHAIN)
+        : env.AI_MODELS_ENGINE_QUICK_CHAIN, gem, orZdr);
   }
   if (kind === INTENT_KIND) {  // Part C: the same chain with or without a screenshot; no pick jumps it
     return [...gem(env.AI_MODELS_GEMINI_INTENT || geminiScreen), ...orZdr(env.AI_MODELS_OR_INTENT || orScreen)];
@@ -603,7 +606,9 @@ async function modelStatus(env) {
     else status[key] = !env.GEMINI_API_KEY ? { ok: false, why: "off" } : geminiOk ? { ok: true } : { ok: false, why: "daily_limit" };
   }
   const resets = new Date(day() + "T00:00:00Z").getTime() + 86400000;
-  return { object: "list", data: [{ id: "oculiz-ai", object: "model", owned_by: "oculiz" }], status, resets_at: resets };
+  // Routes the app may ask for only when listed here (an older server would take an unknown kind as an everyday ask).
+  const kinds = env.AI_MODELS_ENGINE_HARD_CHAIN ? [ENGINE_HARD_KIND] : [];
+  return { object: "list", data: [{ id: "oculiz-ai", object: "model", owned_by: "oculiz" }], status, resets_at: resets, kinds };
 }
 const routeKey = (model) => Object.keys(MODEL_ROUTES).find((k) => MODEL_ROUTES[k].model === model) || model;
 
@@ -1008,7 +1013,7 @@ const PLAN_CREDITS = {
   pro: { period: "month", key: "PRO_MONTHLY_CREDITS", dflt: 2000, capKey: "PRO_DAILY_CAP", capDflt: 300 },
   max: { period: "month", key: "MAX_MONTHLY_CREDITS", dflt: 7000, capKey: "MAX_DAILY_CAP", capDflt: 800 },
 };
-const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, files: 1, job: 1, autopilot_decide: 1, intent: 1, engine: 1, engine_quick: 0.2, search: 3, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
+const CREDIT_COSTS = { ask: 1, guide: 1, look: 1, query: 1, files: 1, job: 1, autopilot_decide: 1, intent: 1, engine: 1, engine_quick: 0.2, engine_hard: 1, search: 3, dictation: 0.25, agent: 0.2, image: 3, image_hd: 30, slides: 15, website: 20 };
 
 function planOf(acct) {
   return PLAN_CREDITS[acct.plan] ? acct.plan : "free";

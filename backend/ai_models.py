@@ -121,9 +121,16 @@ def refresh_status(force: bool = False) -> dict:
             if isinstance(d.get("status"), dict):
                 _status["status"] = d["status"]
                 _status["resets_at"] = d.get("resets_at", 0)
+            _status["kinds"] = [k for k in d.get("kinds") or [] if isinstance(k, str)]
     except Exception:
         pass
     return _status
+
+
+def has_kind(kind: str) -> bool:
+    """The server has this route (it lists it in /ai/v1/models): a route it doesn't know is never asked for."""
+    refresh_status()
+    return kind in (_status.get("kinds") or [])
 
 
 def available(key: str) -> bool:

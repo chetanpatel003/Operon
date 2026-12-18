@@ -55,6 +55,10 @@ AI_MODELS_AUTOPILOT_PINNABLE = "gemini-flash-lite-latest,gemini-flash-latest,ant
 # the app picks. Priced per model through AI_MODEL_MULT (base 1 credit a planner call, 0.2 a decision).
 # Chetan, 16 Dec 2026: "we will use haiku": Claude Haiku 5.5 first.
 AI_MODELS_ENGINE_CHAIN = "or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite-latest,or:google/gemini-3.5-flash-lite"
+# Item 3 (18 Dec 2026): x-oculiz-kind engine_hard, the planner after two misses in one task (a failed action, a check
+# that didn't hold). Same rules as the engine chain; priced by AI_MODEL_MULT (gemini-flash-latest = 2 credits a call).
+# Listed in /ai/v1/models "kinds" only while set: the app never asks for it otherwise.
+AI_MODELS_ENGINE_HARD_CHAIN = "gemini:gemini-flash-latest,or:openai/gpt-6.1-terra"
 AI_MODELS_ENGINE_QUICK_CHAIN = "or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite-latest,or:google/gemini-3.5-flash-lite"
 # --- E8: live talk (GET /ai/live, a WebSocket to Gemini's Live API) ----------------------------------------------
 # The live model: a Gemini model id (never ":free", "@cf/" or an OpenRouter "/" id). Empty = busy. Chetan, 16 Dec
