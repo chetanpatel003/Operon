@@ -108,8 +108,9 @@ pub const SCROLL_MAX: i64 = 10;
 // rows; the backend asks first for "asks") plus cmd+shift+t (cmd+w's undo). Mac names; Windows maps cmd to ctrl.
 // Force quit, lock, log out, power and screenshot combinations are not here: never sent.
 // Freefall parity: cmd+= / cmd+- / cmd+0 (zoom in, zoom out, actual size), safe.
-pub const KEY_COMBOS: [&str; 31] = [
-    "cmd+t", "cmd+f", "cmd+r", "cmd+l", "cmd+[", "cmd+]", "ctrl+tab", "ctrl+shift+tab", "cmd+c", "cmd+z", "cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9", "cmd+w", "cmd+v", "cmd+x", "cmd+q", "cmd+delete", "cmd+shift+delete", "cmd+s", "cmd+p", "cmd+shift+t",
+// Live, 18 Dec 2026: cmd+n (a new email, document or window), safe.
+pub const KEY_COMBOS: [&str; 32] = [
+    "cmd+t", "cmd+n", "cmd+f", "cmd+r", "cmd+l", "cmd+[", "cmd+]", "ctrl+tab", "ctrl+shift+tab", "cmd+c", "cmd+z", "cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9", "cmd+w", "cmd+v", "cmd+x", "cmd+q", "cmd+delete", "cmd+shift+delete", "cmd+s", "cmd+p", "cmd+shift+t",
     "cmd+=", "cmd+-", "cmd+0",
 ];
 
