@@ -182,6 +182,7 @@ async def _driver(turn, host, mode: Mode):
 
 
 FRONT_WAIT_S = 4.0
+FORWARD_WAIT_S = 1.5  # an open-only task: how long what opened gets to come forward on its own
 APP_WAIT_S = 20.0  # live, 18 Dec: Outlook (new) took longer than FRONT_WAIT_S; Calculator, in front, was driven
 
 
@@ -306,6 +307,23 @@ def _bring_forward_what_opened(turn) -> None:
             turn.engine_opened_hwnd = h  # the window to work in, even if Windows kept it behind (_front_driver)
             turn.engine_opened_shown = shown
             return
+
+
+async def _forward_opened(turn) -> None:
+    """Speed: opening was the whole task ("open gmail"). What opened comes to the front, briefly waited for; no window
+    is readied for driving (that is _rebind's job, when the task goes on)."""
+    if DRIVER_FACTORY is not None:
+        return
+    before = int(getattr(turn, "engine_front_hwnd", 0) or 0)
+    want = _opened_kind(turn)
+    turn.engine_opened_kind = ""
+    if getattr(turn, "engine_reused", False):
+        turn.engine_reused = False
+        return  # an app already open was brought forward by use_open
+    if before and await _wait_for_new_front(before, limit_s=FORWARD_WAIT_S, want=want):
+        turn.engine_opened_app = ""
+        return
+    _bring_forward_what_opened(turn)
 
 
 async def _rebind(turn, host, mode: Mode):
@@ -714,7 +732,7 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
                  live=config.live_on(), instant=inst, pointer=POINTER,
                  player=PLAYER_FACTORY(turn, host) if PLAYER_FACTORY is not None else PlayHost(turn, host),
                  opener=OPENER_FACTORY(turn, host) if OPENER_FACTORY is not None else OpenHost(turn, host),
-                 rebind=lambda: _rebind(turn, host, mode),
+                 rebind=lambda: _rebind(turn, host, mode), forward=lambda: _forward_opened(turn),
                  files=FILES_FACTORY(turn, host) if FILES_FACTORY is not None else FilesHost(turn, host),
                  jobs=JOBS_FACTORY(turn, host) if JOBS_FACTORY is not None else JobsHost(turn, host))
     RUNNING = eng

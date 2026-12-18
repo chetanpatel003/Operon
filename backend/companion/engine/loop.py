@@ -19,6 +19,7 @@ import asyncio
 import os
 import time
 import uuid
+import dataclasses
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional, Protocol, Sequence
 
@@ -485,6 +486,48 @@ def named_ref(line: str, obs: Optional[Observation]) -> tuple:
                   "(in an app with keys, like Calculator, you may also type with key lines).")
 
 
+TYPE_ROLES = frozenset({"textbox", "searchbox", "textfield", "text field", "search field", "combobox", "textarea",
+                        "document", "edit"})
+LABEL_ROLES = frozenset({"button", "text", "statictext", "label", "link", "heading"})
+
+
+def field_for(ctl: Control, obs: Optional[Observation]) -> Optional[Control]:
+    """Live, 18 Dec (Outlook, new): the planner typed the address into the "To" BUTTON (it opens Add Recipients),
+    not the box beside it, and went round that dialog until it was stopped. Typing aimed at a label or a button goes
+    to the box that label is for: the one box named like it, else the nearest box just after it on the same row (or
+    just under it). None: no box clearly belongs to it."""
+    if obs is None or (ctl.role or "").lower() not in LABEL_ROLES:
+        return None
+    import re as _re
+
+    boxes = [c for c in obs.controls if (c.role or "").lower() in TYPE_ROLES and not c.hidden and not c.secure
+             and "disabled" not in c.state]
+    words = lambda t: set(_re.findall(r"[a-z0-9]+", (t or "").lower()))  # noqa: E731
+    want = words(ctl.name)
+    if want:
+        named = [b for b in boxes if want <= words(b.name)]
+        if len(named) == 1:
+            return named[0]
+    if ctl.box is None:
+        return None
+    x, y, w, h = ctl.box
+    best, best_d = None, None
+    for b in boxes:
+        if b.box is None:
+            continue
+        bx, by, bw, bh = b.box
+        same_row = by < y + h and y < by + bh and bx >= x + w * 0.5
+        below = abs(bx - x) < max(w, 40) and 0 <= by - (y + h) < 3 * h
+        if not (same_row or below):
+            continue
+        d = (bx - (x + w)) if same_row else (by - (y + h)) * 2
+        if d > 600:
+            continue
+        if best_d is None or d < best_d:
+            best, best_d = b, d
+    return best
+
+
 def key_as_control(line: str, obs: Optional[Observation]) -> str:
     """Live, 18 Dec (Calculator): the planner wrote key "Multiply by" and key "Equals", the names of the app's own
     buttons, and both were refused as keys, so the sum went wrong and was done again by clicking. A key line that
@@ -586,7 +629,7 @@ class Engine:
                  task_id: str = "", trace: Optional[EngineTrace] = None, frames: Optional[FrameGate] = None,
                  kill: Optional[KillSwitch] = None, last_task: Optional[dict] = None, live: bool = False,
                  instant=None, pointer=None, player=None, opener=None, rebind=None, files=None, jobs=None,
-                 clock=time.monotonic) -> None:
+                 forward=None, clock=time.monotonic) -> None:
         self.goal = goal
         self.driver, self.planner, self.host = driver, planner, host
         self.mode = modes.effective(mode)  # a fresh profile, or an acting mode without its Settings row: dry-run
@@ -645,6 +688,9 @@ class Engine:
         self.no_window = bool(getattr(driver, "no_window", False))
         self.no_window_line = str(getattr(driver, "line", "") or "")
         self._rebind = rebind  # G1: after an open in an acting mode, the window in front is looked up again
+        # Speed: an open that is the whole task only brings what opened forward (no window to drive is built)
+        self._forward = forward
+        self._open_only = False
         self.files = files  # G4: the Files terminal's hand-off (entry.FilesHost)
         self._results_open = False  # Jarvis: a play search's results are on the screen (no second search)
         self._files_runs = 0  # Jarvis: Files ran once; the planner then finishes the job on the screen, or is done
@@ -836,12 +882,15 @@ class Engine:
             self.safety.allow_app(self.goal, inst.text)  # the user named this app: it's in the task's scope
         self.trace.event("instant", kind=inst.kind, outcome="run", commands=len(cmds))
         t0 = time.monotonic()
+        self._open_only = inst.kind in ("open", "open_site") and len(cmds) == 1 \
+            and cmds[0].kind in (CommandKind.OPEN_URL, CommandKind.OPEN_APP)
         try:
             for cmd in cmds:
                 if self.stopped():
                     return self._result(STOPPED, "Stopped.")
                 await self._command(cmd, t0, origin=origin, use_model=False)
         except _Replan:
+            self._open_only = False
             if inst.kind == "open" and self.acted <= 1:
                 self.trace.event("instant", kind=inst.kind, outcome="to_planner")
                 return None  # this lane can't open apps: the planner decides
@@ -1287,6 +1336,21 @@ class Engine:
                 raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
             return
         cmd = on_screen(parsed.command, self._obs)
+        if cmd.kind == CommandKind.TYPE and cmd.ref is not None and self._obs is not None:
+            ctl = self._obs.control(cmd.ref)
+            if ctl is not None and (ctl.role or "").lower() in LABEL_ROLES:
+                box = field_for(ctl, self._obs)
+                if box is None:
+                    self._bad += 1
+                    self.trace.event("line", ok=False, reason="type_into_label")
+                    self._answers.append(f'@{ctl.ref} IS A {ctl.role.upper()} ("{(ctl.name or "")[:30]}"), NOT A BOX TO '
+                                         "TYPE IN: type into the text box itself (a textbox or combobox in the list).")
+                    if self._bad >= self.limits.max_bad_lines:
+                        raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
+                    self._miss("bad_line")
+                    raise _Replan()
+                self.trace.event("type_into_field", label_role=ctl.role, field_role=box.role)
+                cmd = dataclasses.replace(cmd, ref=box.ref)
         k = cmd.kind
         if k == CommandKind.TYPE and cmd.ref is not None and self._obs is not None:
             ctl = self._obs.control(cmd.ref)
@@ -1608,6 +1672,15 @@ class Engine:
                     raise _Replan()
             raise _Finish(self._result(FAILED, "I couldn't open that."))
         self._stale = True
+        if self._open_only and self._forward is not None:
+            # Speed (the user, 18 Dec: "open gmail" took 6.8 s, 5.3 of them after Gmail had opened): when opening
+            # IS the task, nothing is driven after it, so no window is looked up and readied: what opened is only
+            # brought to the front.
+            try:
+                await self._forward()
+            except Exception:
+                pass
+            return
         if modes.acts(self.mode) and self._rebind is not None:
             await self._look_again_after_open()
 

@@ -119,3 +119,30 @@ async def test_after_an_open_in_an_acting_mode_the_new_front_window_is_driven(mo
     res = await e.run()
     assert res.outcome == DONE and e.driver is page and e.actor.driver is page
     assert any(c[0] == "act" for c in page.calls)  # the typing went to the page that was opened
+
+
+async def test_an_open_that_is_the_whole_task_only_brings_it_forward(monkeypatch):
+    """Speed (the user, 18 Dec: "open gmail" took 6.8 s, 5.3 of them after Gmail had opened): when opening is the
+    whole task, no window is readied for driving; what opened is brought forward."""
+    from backend.companion.engine import loop as engine_loop, modes
+
+    monkeypatch.setattr(engine_loop, "REBIND_WAIT_S", 0)
+    modes.set_consent(Mode.BACKGROUND, True)
+    modes.set_mode(Mode.BACKGROUND)
+    calls = []
+
+    async def rebind():
+        calls.append("rebind")
+        return mail_driver()
+
+    async def forward():
+        calls.append("forward")
+
+    res = await eng("open youtube", driver=NoWindow(), rebind=rebind, forward=forward).run()
+    assert res.outcome == DONE and res.line == "Opened YouTube." and calls == ["forward"]
+    # a task that goes on after the open still drives the window that opened
+    calls.clear()
+    plan = ScriptedPlanner(['open url "https://mail.example.com"\n', 'type @1 "sam@example.com"\ndone "ok"\n'])
+    res = await eng("write to sam@example.com on mail.example.com", planner=plan, driver=NoWindow(), rebind=rebind,
+                    forward=forward).run()
+    assert res.outcome == DONE and calls == ["rebind"]

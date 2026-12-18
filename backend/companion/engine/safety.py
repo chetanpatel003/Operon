@@ -144,10 +144,23 @@ def _verb(cmd: Command) -> str:
     return tiers.click_verb(cmd)
 
 
-def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope]) -> str:
+# Speed (the user, 18 Dec: "open gmail, summarise the latest email" took too long): every click waited ~0.9 s for the
+# risk model. A plain click on a control that only moves around (a link, a tab, a row in a list, a tree item, a cell,
+# an option) is reversible with Back, and by the time this runs the code rules have passed it: no risky word in its
+# name (always_confirm), and Check allowed it with nothing flagged (a click's own tier is CHANGE; ASK and NEVER were
+# handled above). Buttons, menu items, fields and keys still get the score.
+NAV_ROLES = frozenset({"link", "tab", "treeitem", "listitem", "dataitem", "row", "cell", "gridcell", "option"})
+
+
+def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope], check: Optional[object] = None) -> str:
     """Why this command needs no risk call, or ""."""
     if cmd.kind in READ_ONLY_KINDS:
         return "read_only"
+    if cmd.kind == CommandKind.CLICK and ctl is not None and not ctl.secure \
+            and (ctl.role or "").lower() in NAV_ROLES and cmd.count == 1 and cmd.button == "left" and not cmd.mods \
+            and check is not None and getattr(check, "tier", None) in (Tier.READ, Tier.CHANGE) \
+            and getattr(check, "allowed", False) and not getattr(check, "reason_code", ""):
+        return "navigate"
     if cmd.kind == CommandKind.KEY and cmd.key not in ("Enter", "Space", "Backspace") and cmd.key not in KEY_COMBOS:
         return "plain_key"
     if cmd.kind == CommandKind.TYPE and ctl is not None and not ctl.secure and (ctl.role or "").lower() in FIELD_ROLES \
@@ -182,6 +195,7 @@ class Safety:
         self.use_check = use_check
         self._scope: Optional[TaskScope] = None
         self._scope_goal: Optional[str] = None
+        self._scores: dict = {}  # (action, target, app, goal) -> the risk model's answer, this engine's tasks only
 
     def scope(self, goal: str) -> TaskScope:
         if self._scope is None or self._scope_goal != goal:
@@ -213,11 +227,21 @@ class Safety:
         v = hard_deny(cmd, ctl, obs, check) or always_confirm(cmd, ctl, obs, check)
         if v is not None:
             return v
-        why = fast_allow(cmd, ctl, scope)
+        why = fast_allow(cmd, ctl, scope, check)
         if why:
             return Verdict(ALLOW, f"fast:{why}")
         decider = None if mode in (Mode.DRY_RUN, Mode.GUIDE) or not use_model else self.quick
-        ans = await quick_mod.ask(decider, quick_mod.RISK, risk_text(cmd, ctl, obs, goal), timeout_s=self.timeout_s)
+        # Speed: the same action on the same control in the same app, in the same task (the goal), is scored once
+        # (Calculator, 18 Dec: Equals was scored fourteen times). Only a score is kept, never a typed value.
+        key = (cmd.kind.value, tiers.click_verb(cmd) if cmd.kind in (CommandKind.CLICK, CommandKind.CLICK_AT) else
+               cmd.key or "", (ctl.role, ctl.name) if ctl is not None else target_name(cmd, ctl, obs), _app(obs), goal)
+        ans = self._scores.get(key) if decider is not None else None
+        if ans is None:
+            ans = await quick_mod.ask(decider, quick_mod.RISK, risk_text(cmd, ctl, obs, goal), timeout_s=self.timeout_s)
+            if decider is not None and ans.value is not None:
+                if len(self._scores) > 200:
+                    self._scores.clear()
+                self._scores[key] = ans
         ms = int((time.monotonic() - t0) * 1000)
         if ans.value is None:
             return Verdict(CONFIRM, "no_risk_score", f"{_verb(cmd)} {_quote(target_name(cmd, ctl, obs))} in "
