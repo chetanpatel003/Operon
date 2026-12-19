@@ -19,6 +19,7 @@ It's built from the same source as the Windows app (`backend/`, `frontend/`, `sr
    - **Right-click Oculiz in Applications → Open → Open.**
    - If macOS only offers "Move to Bin": open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to Oculiz.
    - Or in Terminal: `xattr -dr com.apple.quarantine /Applications/Oculiz.app`
+   - Building a `.dmg` for someone else: `OCULIZ_FOR_SHARING=1 ./build_mac.sh` signs ad-hoc instead of with your own "Oculiz Dev" certificate, which other Macs don't trust. The `.dmg` also carries an "If Oculiz won't open" note.
 4. When the companion switches on, macOS asks for two permissions. Allow both (**System Settings → Privacy & Security**):
    - **Accessibility**: lets the companion hear Control+O, see your clicks and point at real buttons.
    - **Screen Recording** (or **Screen & System Audio Recording**): lets it see your screen when you ask.

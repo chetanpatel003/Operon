@@ -7,6 +7,7 @@
 #
 # Runs on a Mac (or GitHub's macOS runners: .github/workflows/build-macos.yml).
 # Prereqs on a Mac: Xcode Command Line Tools, Python 3.12, Rust (rustup), Node.
+# OCULIZ_FOR_SHARING=1 ./build_mac.sh: ad-hoc signed, for a .dmg you give to someone else.
 # Output: Oculiz_MacOS/dist/Oculiz_<version>_aarch64.dmg (SKIP_DMG=1: the .app only).
 # This is the one build script (F53): ./build_mac.sh only calls it.
 set -euo pipefail
@@ -105,6 +106,15 @@ DMG="$OUT/Oculiz_${VERSION}_${ARCH}.dmg"
 STAGE="$(mktemp -d)"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
+cat > "$STAGE/If Oculiz won't open.txt" <<'TXT'
+Oculiz isn't notarised yet, so macOS may refuse it the first time.
+
+1. Drag Oculiz onto Applications.
+2. Open Terminal and paste:  xattr -cr /Applications/Oculiz.app
+3. Right-click Oculiz in Applications, then Open, then Open.
+
+Still blocked? System Settings > Privacy & Security > scroll down > Open Anyway.
+TXT
 rm -f "$DMG"
 # hdiutil sometimes reports "Resource busy" while macOS scans the new files: retry.
 for attempt in 1 2 3 4 5 6; do
