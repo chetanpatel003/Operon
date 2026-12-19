@@ -1097,7 +1097,7 @@ async def test_a_scroll_shows_oculiz_pointer_where_it_lands_and_never_waits(monk
     d = mail_driver()
     d.scroll_point = lambda cmd: (500.0, 300.0)
     host = Host()
-    plan = ScriptedPlanner(["scroll down\n", "scroll down\n", 'done "Scrolled."\n'])
+    plan = ScriptedPlanner(["scroll down\nscroll down\n"])  # a plain scroll request: one reply's scrolling
     res = await Engine(goal="scroll down twice", driver=d, planner=plan, host=host, actor=DirectActor(d)).run()
     assert res.outcome == DONE
     assert host.points == [[488.0, 288.0, 24, 24]] * 2 and host.shows == []  # the pointer, no ring, no pause

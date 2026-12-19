@@ -1663,3 +1663,26 @@ def test_a_question_about_the_screen_reads_the_whole_page_not_just_what_shows(mo
     assert got.startswith("Workshop feedback\nWhen you press Submit") and got.endswith("say so)")
     assert len(got) <= open_doc.LIVE_CHARS + 80
     assert open_doc.read({"hwnd": 5, "title": "Workshop feedback form - Edge"}, "t1") == ""  # not a question: no read
+
+
+async def test_a_plain_scroll_request_ends_after_the_planners_scrolling():
+    """Live, 19 Dec: "scroll down a bit more" went to the AI, which scrolled 12 times in 47 s until the limit."""
+    from backend.companion.engine import loop as engine_loop
+    from backend.companion.engine.loop import DONE, Engine, just_scroll
+    from backend.companion.engine import modes
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.test_engine_real_windows import DirectActor, RecHost, mail_driver
+
+    for g in ("scroll down a bit more", "please scroll up", "keep scrolling down slowly", "page down twice"):
+        assert just_scroll(g), g
+    for g in ("scroll down until you see the prices", "scroll to the bottom", "scroll down and click Apply",
+              "go to youtube", "open the downloads page", "move the file to documents"):
+        assert not just_scroll(g), g
+
+    modes.set_consent(Mode.DRIVE, True)
+    d = mail_driver()
+    plan = ScriptedPlanner(["scroll down\nscroll down\n"] * 12)
+    res = await Engine(goal="scroll down a bit more", driver=d, planner=plan, host=RecHost(), mode=Mode.DRIVE,
+                       actor=DirectActor(d)).run()
+    assert res.outcome == DONE and len(plan.requests) == 1  # one reply's scrolling, then done

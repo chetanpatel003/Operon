@@ -542,6 +542,22 @@ def just_open(goal: str) -> bool:
         r"print|save|scroll|go to|find|how|what|why)\b", g)
 
 
+_JUST_SCROLL = re.compile(r"^(?:(?:please|can you|could you|oculiz|hey oculiz|ok)\s+)*(?:(?:keep|continue|carry on)\s+)?"
+                          r"(?:scroll(?:ing)?|page|go|move)\b", re.I)
+_SCROLL_HAS_AN_END = re.compile(r"[,;?]|\b(?:until|till|to|where|for|so|and|then|find|see|look|search|read|click|show|"
+                                r"open|select|stop|when|which|what|how|if)\b", re.I)
+
+
+def just_scroll(goal: str) -> bool:
+    """Only a scroll, with nothing to reach ("scroll down a bit more", "scroll up please"): the scrolling the planner's
+    reply does is all of it. Live, 19 Dec: "scroll down a bit more" scrolled, looked, saw a page that still scrolls, and
+    scrolled again, 12 times in 47 s, until the limit. A scroll to somewhere ("until you see the prices", "to the
+    bottom") goes on as the planner decides."""
+    g = " ".join((goal or "").split())
+    return bool(g) and len(g) <= 80 and bool(_JUST_SCROLL.match(g)) and bool(
+        re.search(r"\b(?:scroll\w*|page|up|down)\b", g, re.I)) and not _SCROLL_HAS_AN_END.search(g)
+
+
 def asks_to_open(goal: str) -> bool:
     """Only opening something, by the words for opening ("open my EV deck", "bring up the budget"); "show me" also
     asks to point, so it isn't one."""
@@ -869,6 +885,7 @@ class Engine:
         self._play_before: tuple[str, dict] | None = None  # (site, what its player showed before Oculiz acted)
         self._told_only_opened = False  # a done after only opening something was questioned once
         self._read_acts = 0  # actions that change nothing (wait_for, scroll, hover)
+        self._scrolled = 0  # scrolls that worked
         self._text_acts = 0  # actions that put text in (type, key)
         self._told_no_text = False  # a done claiming writing with no text put in was questioned once
         self._told_not_opened = False  # a done for an open request with nothing opened was questioned once
@@ -983,6 +1000,9 @@ class Engine:
         while True:
             if self.stopped():
                 return self._result(STOPPED, "Stopped.")
+            if self._scrolled and just_scroll(self.goal):
+                self.trace.event("verify", outcome="just_scroll", scrolls=self._scrolled)
+                return self._result(DONE, "")  # scrolled as asked: the page moving is the answer
             lim = self._limit()
             if lim:
                 self.trace.event("limit", which=lim)
@@ -2557,6 +2577,8 @@ class Engine:
                                    "PICTURE (click_at what you see, then type \"text\"), or the keyboard.")
             self._miss(res.reason or "act_failed")
             raise _Replan()
+        if cmd.kind == CommandKind.SCROLL:
+            self._scrolled += 1
         self._unseen = self._unseen or res.changed is not True
         self._ledger.note(cmd, ctl)
         self._typed = asked_send.Typed(cmd.text, ctl) if cmd.kind == CommandKind.TYPE and ctl is not None else None
