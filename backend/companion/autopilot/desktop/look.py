@@ -22,6 +22,9 @@ from ...platform import fingerprint as fp_mod
 from . import controls as ctl
 
 
+MAIN_SIZED = 0.8  # a window of the app at least this share of the main window's size is another main window, not a dialog
+
+
 def _area(w: dict) -> float:
     r = w.get("rect") or (0, 0, 0, 0)
     try:
@@ -42,6 +45,7 @@ class Scope:
     window: dict
     already_open: set = field(default_factory=set)  # the app's other windows when the driver started
     app: str = ""
+    no_tree: set = field(default_factory=set)  # windows that gave no controls even when given time: asked once
 
     @classmethod
     def start(cls, window: dict) -> "Scope":
@@ -76,21 +80,37 @@ def gather(scope: Scope, timeout: float = 0.9) -> tuple[list[dict], Look, dict]:
             main = max(same, key=_area)
             scope.window = {**scope.window, **main}
             hwnd = main.get("hwnd")
+    front = wins.front or {}
+    fh = int(front.get("hwnd") or 0)
+    if main is not None and fh and fh != hwnd and fh not in scope.already_open and _same_app(front, main) \
+            and _area(front) >= MAIN_SIZED * _area(main):
+        # Live, 19 Dec: "open a new word document..." made Document2 with Ctrl+N; every look still read Document1 (now
+        # behind) and Document2 as a "dialog": twice the time, and the wrong window's controls. A window of the app's
+        # own size that it opened in front is the new place of work: the scope follows it.
+        scope.already_open.add(int(hwnd or 0))
+        scope.window = {**scope.window, **front}
+        main, hwnd = front, fh
     displays = wins.displays
     out: list[dict] = []
     if main is not None:
         if scope.window.get("web_root"):  # PR F: a browser's page, walked from its web area (BrowserDriver)
             main = {**main, "web_root": True}
         got = P.snapshot(main, main.get("rect"), timeout=timeout) or []
-        if not got:
+        if not got and hwnd not in scope.no_tree:
             # Live, 18 Dec: an app just brought forward (Spotify, any Chromium app) builds its accessibility tree on
             # the first ask; that read came back empty and the step went on with a picture only. Ask once more,
             # with time to answer.
             got = P.snapshot(main, main.get("rect"), timeout=max(2.5, timeout)) or []
+            if not got:
+                # Live, 19 Dec (Steam): a window with no accessibility tree at all paid 0.9 s + 2.5 s on every look
+                # for nothing. Given time once, it is read the plain way from then on (a tree that comes later is
+                # still found); the picture is what it is worked from
+                scope.no_tree.add(hwnd)
         out += _tagged(got, scope.app)
         for w in wins.stack:  # what the app opened since the driver started: a dialog of this task
             h = int(w.get("hwnd") or 0)
-            if h and h != hwnd and h not in scope.already_open and _same_app(w, main):
+            if h and h != hwnd and h not in scope.already_open and _same_app(w, main) \
+                    and _area(w) < MAIN_SIZED * _area(main):  # another window of its own size is no dialog
                 for c in _tagged(P.snapshot(w, w.get("rect")) or [], f"{scope.app}:dialog"):
                     c["dialog"] = c.get("dialog") or "dialog"
                     out.append(c)

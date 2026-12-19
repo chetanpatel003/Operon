@@ -903,6 +903,70 @@ def test_a_look_follows_the_apps_window_and_asks_a_cold_tree_twice(monkeypatch):
     assert calls == [(2, 0.9), (2, 2.5)]
 
 
+def test_a_new_document_window_in_front_is_followed_and_never_read_as_a_dialog(monkeypatch):
+    """Live, 19 Dec: Ctrl+N made Document2; each look read Document1 (behind) and Document2 as a "dialog"."""
+    from types import SimpleNamespace as N
+
+    from backend.companion import platform
+    from backend.companion.autopilot.desktop import look
+
+    doc1 = {"hwnd": 1, "pid": 9, "process": "WINWORD.EXE", "rect": [0, 0, 1280, 720]}
+    doc2 = {"hwnd": 2, "pid": 9, "process": "WINWORD.EXE", "rect": [0, 0, 1280, 720]}
+    dialog = {"hwnd": 3, "pid": 9, "process": "WINWORD.EXE", "rect": [300, 200, 500, 300]}
+    state = {"stack": [doc2, doc1], "front": doc2}
+    calls = []
+
+    class P:
+        def windows(self):
+            return N(stack=state["stack"], front=state["front"], popups=[], displays=[N(x=0, y=0, w=1280, h=720)])
+
+        def snapshot(self, w, area, timeout=0.9):
+            calls.append(w["hwnd"])
+            return [{"kind": "button", "name": f"B{w['hwnd']}", "rect": [10 + w["rect"][0], 10 + w["rect"][1], 40, 40],
+                     "enabled": True}]
+
+        def focused(self):
+            return None
+
+    monkeypatch.setattr(platform, "get", lambda: P())
+    scope = look.Scope(window=dict(doc1), already_open=set(), app="WINWORD")
+    shown, _l, win = look.gather(scope)
+    assert calls == [2] and win["hwnd"] == 2 and scope.window["hwnd"] == 2 and 1 in scope.already_open
+    assert [c["name"] for c in shown] == ["B2"]
+    calls.clear()
+    state["stack"], state["front"] = [dialog, doc2, doc1], dialog  # a real dialog is still read as one
+    shown, _l, win = look.gather(scope)
+    assert calls == [2, 3] and win["hwnd"] == 2 and [c.get("dialog") for c in shown] == [None, "dialog"]
+
+
+def test_a_window_with_no_tree_is_given_time_once(monkeypatch):
+    """Live, 19 Dec (Steam): every look of a window with no accessibility tree paid 0.9 s + 2.5 s for nothing."""
+    from types import SimpleNamespace as N
+
+    from backend.companion import platform
+    from backend.companion.autopilot.desktop import look
+
+    main = {"hwnd": 5, "pid": 9, "process": "steamwebhelper.exe", "rect": [0, 0, 1280, 720]}
+    calls = []
+
+    class P:
+        def windows(self):
+            return N(stack=[main], front=main, popups=[], displays=[N(x=0, y=0, w=1280, h=720)])
+
+        def snapshot(self, w, area, timeout=0.9):
+            calls.append(timeout)
+            return []
+
+        def focused(self):
+            return None
+
+    monkeypatch.setattr(platform, "get", lambda: P())
+    scope = look.Scope(window=dict(main), already_open=set(), app="Steam")
+    look.gather(scope)
+    look.gather(scope)
+    assert calls == [0.9, 2.5, 0.9]
+
+
 def test_a_click_that_names_its_control_is_checked_against_it():
     from types import SimpleNamespace as N
 

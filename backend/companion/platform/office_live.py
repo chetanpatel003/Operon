@@ -969,6 +969,14 @@ _ABOUT = {
 }
 
 
+# the words name the app itself (not just "document" or "sheet", said of any of them)
+_NAMES = {
+    "powerpoint": re.compile(r"\b(?:pptx?|powerpoint|power\s+point)\b", re.I),
+    "excel": re.compile(r"\b(?:excel|xlsx)\b", re.I),
+    "word": re.compile(r"\b(?:word\s+(?:doc|document|file)s?|docx|(?:in|on|into|to)\s+word|ms\s+word|microsoft\s+word)\b", re.I),
+}
+
+
 def pick(words: str, carries_on: str = "") -> str:
     """The open Office document a request is about: the one in front; else the one its words name ("slide 3", "my
     sheet"), else the one the request's task was working in. "" when there is none."""
@@ -985,7 +993,15 @@ def pick(words: str, carries_on: str = "") -> str:
         front = d.front()
     except FilesError:
         return ""
-    if front:
+    # Live, 19 Dec: "open a new word document and write..." with the EV deck in front (and the last task's) was
+    # worked against PowerPoint: its deck was read on every look and put before the AI. A request that names an Office
+    # app is about that app's documents only
+    named_apps = {k for k, rx in _NAMES.items() if rx.search(words)}
+
+    def fits(p: str) -> bool:
+        return not named_apps or kind_of(p) in named_apps
+
+    if front and fits(front):
         return front
     low = words.lower()
     named = [p for p in docs if os.path.splitext(os.path.basename(p))[0].lower() in low]
@@ -997,6 +1013,6 @@ def pick(words: str, carries_on: str = "") -> str:
             these = [p for p in docs if kind_of(p) == kind]
             if last in these:
                 return last
-            if len(these) == 1:
+            if len(these) == 1 and fits(these[0]):
                 return these[0]
-    return last
+    return last if last and fits(last) else ""

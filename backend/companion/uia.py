@@ -248,19 +248,13 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
         el, depth, grid = queue.popleft()
         if grid is not None and grid_seen.get(grid, 0) >= GRID_BUDGET:
             continue
-        try:
-            child = walker.GetFirstChildElementBuildCache(el, cache)
-        except Exception:
-            continue
-        while child and visited < MAX_VISITED:
+        for child in _children(uia, walker, el, cache):
+            if visited >= MAX_VISITED:
+                break
             visited += 1
             rid = _own_id(child)
             if rid:
                 if rid in met:
-                    try:
-                        child = walker.GetNextSiblingElementBuildCache(child, cache)
-                    except Exception:
-                        break
                     continue
                 met.add(rid)
             if grid is not None:
@@ -337,10 +331,33 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
             heavy = (_cached(child, _P_CLASS) or "") in _HEAVY_CLASSES
             if not heavy and depth + 1 < MAX_DEPTH and (inside or (w == 0 and h == 0 and not offscreen)):
                 queue.append((child, depth + 1, (visited if grid is None else grid) if ct in _SKIP_SUBTREE else grid))
-            try:
-                child = walker.GetNextSiblingElementBuildCache(child, cache)
-            except Exception:
-                break
+    return out
+
+
+_TREE_CHILDREN = 2  # TreeScope_Children
+
+
+def _children(uia, walker, el, cache):
+    """An element's children in the control view, with the cached properties, in their order.
+
+    Speed (live, 19 Dec: a look at Word took 3 s; its 0.9 s read ran out and came back empty, then read again): asking
+    the app for each child, then each next sibling, is one call into the app's process per control. FindAllBuildCache
+    hands every child of an element over in one call. An app that can't answer it is walked one child at a time, as
+    before."""
+    try:
+        kids = el.FindAllBuildCache(_TREE_CHILDREN, uia.ControlViewCondition, cache)
+        n = kids.Length if kids is not None else 0
+        return [kids.GetElement(i) for i in range(n)]
+    except Exception:
+        pass
+    out = []
+    try:
+        child = walker.GetFirstChildElementBuildCache(el, cache)
+        while child:
+            out.append(child)
+            child = walker.GetNextSiblingElementBuildCache(child, cache)
+    except Exception:
+        pass
     return out
 
 

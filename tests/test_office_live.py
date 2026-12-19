@@ -248,3 +248,31 @@ async def test_a_line_only_the_window_can_do_switches_to_the_screen_in_code():
     res = await e.run()
     assert went == ["office_out_of_reach"] and res.line == "on the screen"
     assert any("CAN'T DO THIS" in a for a in e._answers)
+
+
+def test_a_request_naming_an_office_app_never_gets_another_apps_document(monkeypatch):
+    """Live, 19 Dec: "open a new word document and write..." with the EV deck in front was worked against PowerPoint."""
+    from backend.companion.platform import office as office_mod
+    from backend.companion.platform import office_live
+
+    deck, sheet = r"C:\\u\\EV deck test.pptx", r"C:\\u\\Sales test.xlsx"
+
+    class D:
+        front_doc = deck
+
+        def documents(self):
+            return [deck, sheet]
+
+        def front(self):
+            return self.front_doc
+
+    monkeypatch.setattr(office_live, "available", lambda: True)
+    monkeypatch.setattr(office_mod, "driver", lambda: D())
+    assert office_live.pick("open a new word document and write a note", deck) == ""
+    assert office_live.pick("make the title bold", "") == deck  # the one in front
+    assert office_live.pick("make the document title bigger", "") == deck  # "document" names no app
+    assert office_live.pick("add a slide to the powerpoint", "") == deck
+    assert office_live.pick("total the sales column in excel", deck) == sheet
+    D.front_doc = ""
+    assert office_live.pick("put this in a word document", deck) == ""
+    assert office_live.pick("add a slide", deck) == deck  # carrying on, no app named
