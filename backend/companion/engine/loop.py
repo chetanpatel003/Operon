@@ -523,6 +523,15 @@ def just_asked(goal: str) -> bool:
         g.endswith("?") or _re.match(r"(?:who|what|when|where|which|how|is|are|was|were|did|does|do|has|have|will)\b", g))
 
 
+_TOLD = re.compile(r"\?|\b(?:tell|show) me\b|\b(?:what|which|who|whom|whose|when|where|why|how)\b|\b(?:is|are) there\b|"
+                   r"\b(?:summari[sz]e|explain|describe|read (?:it|me|out)|list|count|check)\b", re.I)
+
+
+def asks_to_be_told(goal: str) -> bool:
+    """The request asks for something to be said back (a question, "tell me", "summarise"), whatever else it asks."""
+    return bool(_TOLD.search(goal or ""))
+
+
 def just_open(goal: str) -> bool:
     """Only opening something ("open the latest pdf from my downloads folder"): once it is open, that was all."""
     import re as _re
@@ -2682,8 +2691,12 @@ class Engine:
                 raise _Replan()
         self.tasks.add_command("Finish", "done", tasks_mod.DONE)
         self._learn()
-        if self._files_acted is not None and self.acted == self._files_acted:
-            words = ""  # nothing done on the screen after Files, which already said what it did
+        if self._files_acted is not None and self.acted == self._files_acted and not asks_to_be_told(self.goal):
+            # nothing done on the screen after Files, which already said what it did. Unless the request also asks
+            # to be told something: live, 19 Dec, "open my sales test spreadsheet and tell me which region sold the
+            # most" was answered right here ("East sold the most...") and the answer was dropped, leaving "Opened
+            # Sales test.xlsx."
+            words = ""
         raise _Finish(self._result(DONE, words))
 
     async def _ask(self, cmd: Command) -> None:

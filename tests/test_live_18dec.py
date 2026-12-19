@@ -1565,3 +1565,45 @@ async def test_an_app_already_open_is_said_to_be_so_and_new_means_making_one():
         later = "\n".join(r.history for r in e.planner.requests[1:])
         assert '"Word" WAS ALREADY OPEN' in later
         assert ("New command" in later) is new
+
+
+async def test_an_answer_after_files_opened_the_file_is_kept():
+    """Live, 19 Dec: "open my sales test spreadsheet and tell me which region sold the most" was answered right after
+    Files opened it, and the answer was dropped as if Files had said all there was to say."""
+    from backend.companion.engine import modes
+    from backend.companion.engine.loop import DONE, Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.nowindow import NoWindow
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    class Host:
+        async def say(self, text):
+            pass
+
+    modes.set_consent(Mode.DRIVE, True)
+
+    def run(goal, reply):
+        e = Engine(goal=goal, driver=NoWindow(), planner=ScriptedPlanner([reply]), host=Host(), mode=Mode.DRIVE,
+                   actor=object())
+        e.acted = e._files_acted = 1  # Files found and opened it
+        return e.run()
+
+    res = await run("open my sales test spreadsheet and tell me which region sold the most",
+                    'done "East sold the most, with 51,700."\n')
+    assert res.outcome == DONE and res.line == "East sold the most, with 51,700."
+    res = await run("open my sales test spreadsheet", 'done "I opened Sales test.xlsx."\n')
+    assert res.outcome == DONE and not res.line  # Files already said it opened it
+
+
+def test_some_or_a_bit_of_is_no_part_of_what_to_play():
+    """Live, 19 Dec, twice: "some jazz" and "some lofi music" played tracks literally named "Some Jazz"/"Some Lofi"."""
+    from backend.companion.engine.instant import Memory, match, play_query
+
+    assert play_query("some lofi music") == "lofi music"
+    assert play_query("some jazz") == "jazz"
+    assert play_query("a bit of taylor swift") == "taylor swift"
+    assert play_query("some songs by adele") == "songs by adele"
+    assert play_query("some nights by fun") == "some nights by fun"  # a title, by an artist
+    assert play_query("bohemian rhapsody") == "bohemian rhapsody"
+    got = match("play some lofi music on spotify", memory=Memory())
+    assert got is not None and got.kind == "play" and got.text == "lofi music" and got.site == "spotify"

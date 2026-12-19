@@ -85,6 +85,24 @@ _TIMES = re.compile(r"^(?P<k>.+?)\s+(?:(?P<w>once|twice|thrice)|" + _N.replace("
 _AGAIN = re.compile(r"^(?:again|once more|one more time|do it again|phir se|fir se|dobara|ek baar aur)$", re.I)
 _MORE = re.compile(r"^(?:a\s+(?:little|bit|tad)\s+more|little\s+more|bit\s+more|thoda\s+(?:aur|or)|thora\s+aur)$",
                    re.I)
+_ASK_FOR_SOME = re.compile(r"^(?:some|any|a\s+(?:little\s+)?bit\s+of|a\s+little|a\s+few|a\s+couple\s+of)\s+(?=\S)", re.I)
+_KIND_OF_MUSIC = re.compile(r"\b(?:music|songs?|tunes?|beats|tracks?|playlists?|vibes|hits|instrumentals?|mix)\b", re.I)
+
+
+def play_query(what: str) -> str:
+    """What to search for. "play some lofi music", "a bit of jazz": the words before it ask for a kind of music and
+    are no part of any title. Live, 19 Dec, twice: "some jazz" and "some lofi music" played tracks literally named
+    "Some Jazz" and "Some Lofi". A request naming an artist ("by ...") with no word for a kind of music is taken as
+    a title and kept whole ("some nights by fun.")."""
+    w = " ".join((what or "").split())
+    if not _ASK_FOR_SOME.match(w):
+        return w
+    if re.search(r"\bby\b", w, re.I) and not _KIND_OF_MUSIC.search(w):
+        return w
+    rest = _ASK_FOR_SOME.sub("", w, count=1).strip()
+    return rest or w
+
+
 _PLAY = re.compile(r"^play\s+(?P<q>.+?)\s+on\s+(?P<s>youtube|spotify)$", re.I)
 _PLAY_HI = re.compile(r"^(?P<q>.+?)\s+(?P<s>youtube|spotify)\s+(?:pe|par|pr|mein|me|main)\s+"
                       r"(?:chalao|chala do|chalado|bajao|baja do|bajado|lagao|laga do|play)$", re.I)
@@ -306,7 +324,7 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
     if m:
         what = m.group("q").strip().strip('"').strip()
         if what and len(what) <= 120 and not _PUNCT.search(what) and not _JOINER.search(what):
-            return Instant("play", text=what, site=m.group("s").lower())
+            return Instant("play", text=play_query(what), site=m.group("s").lower())
         return None
 
     # -- a task for the model: punctuation or a joiner ---------------------------------------------------------------
