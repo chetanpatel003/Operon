@@ -1501,3 +1501,34 @@ def test_office_lock_files_are_never_search_results(tmp_path):
     got = files.search(str(tmp_path), "lock-1", name="*EV*deck*test*.pptx")
     assert [r["name"] for r in got["entries"]] == ["EV deck test.pptx"]
     folders.forget_task("lock-1")
+
+
+def test_an_app_that_is_only_minimised_is_already_open(monkeypatch):
+    """Live, 19 Dec: Steam was minimised; the window stack leaves minimised windows out, so "open steam" launched it
+    again, Steam stayed minimised and the task looked at nothing. A minimised window is open: it is restored."""
+    from types import SimpleNamespace
+
+    from backend.companion import platform
+    from backend.companion.engine import entry
+    from backend.companion.platform import arrange
+
+    shown = []
+
+    class P:
+        def windows(self):
+            return SimpleNamespace(stack=[])  # nothing of Steam's is on the screen
+
+        def show_window(self, w):
+            shown.append(w["hwnd"])
+            return True
+
+    monkeypatch.setattr(platform, "get", lambda: P())
+    monkeypatch.setattr(arrange, "windows", lambda: [
+        {"hwnd": 7, "pid": 70, "process": "steamwebhelper.exe", "app": "steamwebhelper", "title": "Steam",
+         "minimized": True},
+        {"hwnd": 8, "pid": 80, "process": "notepad.exe", "app": "notepad", "title": "notes - Notepad",
+         "minimized": False}])
+    turn = SimpleNamespace()
+    host = entry.OpenHost(turn, None)
+    assert host.use_open("Steam") and shown == [7] and turn.engine_opened_hwnd == 7 and turn.engine_reused
+    assert not host.use_open("Spotify") and shown == [7]  # not open at all: launched as before

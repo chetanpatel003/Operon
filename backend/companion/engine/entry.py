@@ -321,6 +321,18 @@ _APP_EXES = {"outlook": ("olk", "outlook"), "outlook (new)": ("olk",), "outlook 
              "acrobat": ("acrobat",), "adobe acrobat": ("acrobat",)}
 
 
+def minimised_windows() -> list:
+    """The user's minimised windows: still open, though the window stack (what is on the screen) leaves them out.
+    Live, 19 Dec: Steam was minimised, so "open steam" thought it wasn't open, launched it again, Steam stayed
+    minimised and the task looked at nothing. Windows lists them; elsewhere the stack is all there is."""
+    try:
+        from ..platform import arrange
+
+        return [w for w in arrange.windows() if isinstance(w, dict) and w.get("minimized")]
+    except Exception:
+        return []
+
+
 def app_window(stack, app: str):
     """The app's own top window in the stack (by its process, else a title ending in its name), or None."""
     a = " ".join(str(app or "").lower().split())
@@ -689,13 +701,13 @@ class OpenHost:
 
         try:
             P = platform.get()
-            w = app_window(P.windows().stack, name)
+            w = app_window(P.windows().stack, name) or app_window(minimised_windows(), name)
         except Exception:
             return False
         if w is None:
             return False
         try:
-            shown = bool(P.show_window(w))
+            shown = bool(P.show_window(w))  # restored if minimised (both platforms' show_window)
         except Exception:
             shown = False
         self.turn.engine_opened_hwnd = int(w.get("hwnd") or 0)  # the window to work in (_front_driver)
