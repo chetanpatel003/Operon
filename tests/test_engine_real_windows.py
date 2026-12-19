@@ -1101,3 +1101,28 @@ async def test_a_scroll_shows_oculiz_pointer_where_it_lands_and_never_waits(monk
     res = await Engine(goal="scroll down twice", driver=d, planner=plan, host=host, actor=DirectActor(d)).run()
     assert res.outcome == DONE
     assert host.points == [[488.0, 288.0, 24, 24]] * 2 and host.shows == []  # the pointer, no ring, no pause
+
+
+async def test_an_instant_scroll_reads_no_controls(monkeypatch):
+    """Live, 19 Dec: "scroll down" spent 0.7 s of its 0.8 s reading 116 controls it never used."""
+    from backend.companion.engine import loop as engine_loop
+    from backend.companion.engine.instant import Memory, match
+
+    monkeypatch.setattr(engine_loop, "REBIND_WAIT_S", 0)
+    _drive()
+    d = mail_driver()
+    from types import SimpleNamespace
+
+    d.scope = SimpleNamespace(window={"hwnd": 7, "pid": 9, "title": "Jobs | LinkedIn", "app": "msedge"})
+    looked = []
+    real = d.observe
+
+    async def observe(*a, **kw):
+        looked.append(1)
+        return await real(*a, **kw)
+
+    d.observe = observe
+    inst = match("scroll down", memory=Memory())
+    res = await Engine(goal="scroll down", driver=d, planner=ScriptedPlanner([]), host=RecHost(),
+                       actor=DirectActor(d), instant=inst).run()
+    assert res.outcome == DONE and looked == []

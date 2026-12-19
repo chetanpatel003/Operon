@@ -1715,3 +1715,14 @@ def test_browser_keys_work_in_a_browser_window_whose_page_is_not_read():
     assert [c.key for c in bind(top, obs, browser=True)] == ["Home"]
     back = match("go back", memory=Memory())
     assert bind(back, obs, browser=True) is None  # "back" is a web-lane command
+
+
+def test_the_document_read_whole_is_in_the_prompt_the_model_gets():
+    """19 Dec: a reworded label lost its f, and the prompt carried "{req.document...}" instead of the page's words."""
+    from backend.companion.autopilot.types import Lane, Observation
+    from backend.companion.engine.planner import PlanRequest, build_prompt
+
+    obs = Observation(lane=Lane.DESKTOP, controls=(), data_text="Email", title="Form", where="", window_id="1", ts=0.0)
+    text = build_prompt(PlanRequest(goal="what will happen when i click submit?", observation=obs,
+                                    document="When you press Submit, your answers are sent to the organisers."))
+    assert "your answers are sent to the organisers" in text and "{req.document" not in text and "{FENCE}" not in text

@@ -27,7 +27,7 @@ from typing import Awaitable, Callable, Optional, Protocol, Sequence
 from ..autopilot import translator
 from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
-from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Observation
+from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Lane, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
 from . import asked_send, open_doc, surface as surface_mod
 from .open_doc import watches
@@ -1087,7 +1087,8 @@ class Engine:
                 return res
         if inst.kind == "settings":
             return await self._page(inst)
-        obs = await self._look()
+        light = self._light_look() if inst.kind in ("scroll", "page") and modes.acts(self.mode) else None
+        obs = light if light is not None else await self._look()
         if inst.kind == "play":
             if self.player is None:
                 return None  # no lookup here (a test, the MCP server): the planner decides
@@ -1737,6 +1738,21 @@ class Engine:
         if now == self._asked_in or (app and now[0] == app and not title):
             return ""
         return " - ".join(x for x in (app, title[:80]) if x)
+
+    def _light_look(self) -> Optional[Observation]:
+        """The task's window by itself, no controls read: enough for a scroll or a page key, which act on the window and
+        never on a control. Live, 19 Dec: "scroll down" spent 0.7 s of its 0.8 s reading 116 controls it never used.
+        None when the driver has no window of its own (the full look then decides)."""
+        window = getattr(getattr(self.driver, "scope", None), "window", None) or {}
+        if not window.get("hwnd") and not window.get("pid"):
+            return None
+        obs = Observation(lane=getattr(self.driver, "lane", Lane.DESKTOP), controls=(), data_text="",
+                          title=str(window.get("title") or ""), where="", window_id=str(window.get("hwnd") or ""),
+                          ts=time.time())
+        self.looks += 1
+        self._obs, self._stale, self._unseen = obs, False, False
+        self.trace.event("look", n=self.looks, controls=0, picture=False, ms=0, light=True)
+        return obs
 
     async def _look(self) -> Observation:
         t0 = time.monotonic()

@@ -83,6 +83,7 @@
   /* Jarvis: Oculiz's own pointer, in its green, beside the real one. On each "show" (what the engine is about to act
    * on) it glides to the middle of that target, so you can see where Oculiz is working; it fades after a few idle
    * seconds and on "off". It is drawn only: it takes no clicks, and the real pointer is never hidden. */
+  const POINTER_LINGER_MS = 1500;  // after the task ends
   let cursor = null;
   let cursorTimer = null;
   let pointerAt = null;
@@ -260,7 +261,13 @@
       return;
     }
     if (ev.state === "point") { pointerTo(doc, ev, h); return; }  // a scroll: the pointer only, no ring
-    if (ev.state === "pointer_off") { hidePointer(); return; }
+    if (ev.state === "pointer_off") {
+      // The task is over: the pointer stays a moment where it last acted, so a quick one (an instant scroll, under a
+      // second) is seen at all, then fades. A new task's pointer before then cancels this.
+      if (cursorTimer) clearTimeout(cursorTimer);
+      cursorTimer = setTimeout(hidePointer, POINTER_LINGER_MS);
+      return;
+    }
     if (ev.state === "show_off") {
       if (ring && ring.classList.contains("driving-show")) clearRing();
       return;
