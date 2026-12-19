@@ -1420,6 +1420,10 @@ async def test_a_done_after_only_opening_an_app_is_questioned_once():
     res = await e.run()
     assert res.outcome == DONE and res.line == "It was already there." and len(e.planner.requests) == 2
     assert "ONLY OPENED" in e.planner.requests[1].history
+    e = eng("open a new word document and write a thank-you note", ['done "I wrote it."\n', 'done "x"\n'])
+    e.acted, e._read_acts = 2, 1  # Word opened, then a wait for it: still nothing written (live, round 5)
+    await e.run()
+    assert len(e.planner.requests) == 2
     e = eng("open word", ['done "Word is open."\n'])  # opening was the whole request
     assert (await e.run()).line == "Word is open." and len(e.planner.requests) == 1
 

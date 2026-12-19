@@ -38,7 +38,7 @@ from .lines import LineReader
 from .lines import answer as answer_words
 from .modes import Mode
 from .planner import MAX_LINES, PlanRequest, PlannerError
-from .safety import ALLOW, CONFIRM, DENY, Safety, Verdict
+from .safety import ALLOW, CONFIRM, DENY, READ_ONLY_KINDS, Safety, Verdict
 from .trace import EngineTrace, command_fields, target_fields
 
 # Outcomes
@@ -846,6 +846,7 @@ class Engine:
         self._asked_in: tuple[str, str] | None = None  # (app, title) in front when the request was made
         self._play_before: tuple[str, dict] | None = None  # (site, what its player showed before Oculiz acted)
         self._told_only_opened = False  # a done after only opening something was questioned once
+        self._read_acts = 0  # actions that change nothing (wait_for, scroll, hover)
         self._files_acted: Optional[int] = None  # self.acted right after Files (a done with no screen work says nothing)
         # Freefall parity: Guide mode shows each step (ring, ink, a spoken line) and waits for the user to do it
         self.shown = 0
@@ -2487,6 +2488,8 @@ class Engine:
         t1 = time.monotonic()
         res = await self.actor(cmd, ctl, self._obs, confirmed)
         self.acted += 1
+        if cmd.kind in READ_ONLY_KINDS:
+            self._read_acts += 1  # a wait, a scroll, a hover: nothing changed by it
         entry.state = tasks_mod.DONE if res.ok else tasks_mod.FAILED
         self.trace.event("act", **command_fields(cmd), ok=res.ok, reason=res.reason, changed=res.changed,
                          act_ms=int((time.monotonic() - t1) * 1000), line_ms=int((time.monotonic() - t0) * 1000))
@@ -2551,7 +2554,8 @@ class Engine:
     def _only_opened(self) -> bool:
         """This task opened apps or pages and did nothing else, for a goal that asks for more than opening (a
         question is answered in words, and is never this)."""
-        return (self.acted > 0 and self.acted == self._opens and self.mode != Mode.DRY_RUN and not self._direct_lines
+        return (self.acted > 0 and self.acted == self._opens + self._read_acts and self.mode != Mode.DRY_RUN
+                and not self._direct_lines
                 and not (self.office is not None and self.office.changes) and self._files_acted is None
                 and not just_open(self.goal) and "?" not in self.goal and not live_question(self.goal)
                 and not just_asked(self.goal))
