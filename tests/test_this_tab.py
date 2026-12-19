@@ -24,7 +24,7 @@ def test_the_files_prompt_maps_close_this_tab():
 def test_the_prompts_stay_under_their_caps():
     from backend.companion.trace import estimate_tokens
 
-    assert estimate_tokens(len(intent_call.SYSTEM)) < 900
+    assert estimate_tokens(len(intent_call.SYSTEM)) < 950  # 900 until 18 Dec: live questions + lists in answers added ~27
 
 
 def test_the_eval_has_the_live_case():

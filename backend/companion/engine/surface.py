@@ -23,7 +23,7 @@ def bring(opened: str, within: float = WITHIN_S, sleep=time.sleep, clock=time.mo
     none shows up in time: nothing is guessed. Blocking: run it in a thread."""
     from .. import platform
 
-    base = os.path.basename(str(opened or "").rstrip("\\/. "))
+    base = os.path.basename(str(opened or "").replace("\\", "/").rstrip("/. "))  # a Windows path names its file on a Mac too
     name = " ".join((os.path.splitext(base)[0] or base).casefold().split())
     if len(name) < 2:
         return False
