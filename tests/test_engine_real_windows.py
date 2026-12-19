@@ -1126,3 +1126,21 @@ async def test_an_instant_scroll_reads_no_controls(monkeypatch):
     res = await Engine(goal="scroll down", driver=d, planner=ScriptedPlanner([]), host=RecHost(),
                        actor=DirectActor(d), instant=inst).run()
     assert res.outcome == DONE and looked == []
+
+
+async def test_a_screen_command_acts_on_the_window_in_front_not_the_last_tasks(monkeypatch):
+    """Live, 19 Dec: with Excel brought forward, "scroll down" went back to the Edge window the last task used."""
+    from backend.companion import platform
+
+    excel = {"title": "Sales test.xlsx - Excel", "process": "EXCEL.EXE", "app": "EXCEL", "rect": [0, 0, 1200, 720],
+             "hwnd": 81, "pid": 801}
+    edge = {"title": "Jobs | LinkedIn - Edge", "process": "msedge.exe", "app": "msedge", "rect": [1920, 0, 1920, 1080],
+            "hwnd": 82, "pid": 802}
+    p = Plat(excel, stack=[excel, edge])
+    monkeypatch.setattr(platform, "get", lambda: p)
+    task = SimpleNamespace(work_window={"hwnd": 82, "pid": 802})
+    here = await entry._front_driver(SimpleNamespace(task=task), here=True)
+    assert here.scope.window["hwnd"] == 81  # "scroll down": what the user is looking at
+    back = await entry._front_driver(SimpleNamespace(task=task))
+    assert back.scope.window["hwnd"] == 82  # carrying the task's work on: back to its window
+    assert {"scroll", "page", "press", "click", "type"} <= entry.HERE_KINDS and "open" not in entry.HERE_KINDS

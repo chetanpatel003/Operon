@@ -125,7 +125,13 @@ def remember_task_window(turn, driver, acted: int) -> None:
         pass
 
 
-async def _front_driver(turn):
+# Instant commands about what is on the screen now: they act on the window in front, never back in an earlier task's
+# window. Live, 19 Dec: with Excel brought forward, "scroll down" went back to the Edge window the last task used and
+# scrolled it. (A request carrying the task's work on, "add the Fade transition to it", still goes back.)
+HERE_KINDS = frozenset({"scroll", "page", "sideways", "press", "click", "type", "undo", "tab", "browser"})
+
+
+async def _front_driver(turn, here: bool = False):
     """The app in front, read-only until the gate lets an action through. Never opens anything."""
     from .. import platform
     from ..autopilot.browser import driver as bdriver
@@ -140,7 +146,7 @@ async def _front_driver(turn):
     from ..platform import settings_pages
 
     # a Settings window in front is what "go to ..." is about, whatever the task worked in before
-    back = task_window(turn, wins) if not opened and not settings_pages.is_settings(front) else None
+    back = task_window(turn, wins) if not here and not opened and not settings_pages.is_settings(front) else None
     if back is not None and int(back.get("hwnd") or 0) != int(front.get("hwnd") or 0):
         # Live, 18 Dec: "which transition would look good?" then "ok, add the Fade transition to it", with the Claude
         # app in front: the second request carried on the deck's task but worked in the Claude window. A request
@@ -207,7 +213,7 @@ def own_window(front: dict) -> bool:
     return bool(names & {"com.oculiz.app", "oculiz", "oculiz.app"})
 
 
-async def _driver(turn, host, mode: Mode):
+async def _driver(turn, host, mode: Mode, here: bool = False):
     """The window in front, read-only until the gate lets an action through, in every mode. G1: the engine never
     opens a page or an app while choosing its driver (that was Autopilot's _your_screen_driver, which opened the
     words' site and then the engine opened it again); the engine opens sites and apps through its opener (act(), the
@@ -215,7 +221,7 @@ async def _driver(turn, host, mode: Mode):
     if DRIVER_FACTORY is not None:
         d = await DRIVER_FACTORY(turn, mode)
     else:
-        d = await _front_driver(turn)
+        d = await _front_driver(turn, here=here)
     if d is not None:
         try:
             d.drive = mode == Mode.DRIVE  # Freefall parity: only Drive may move the pointer for a plain scroll
@@ -847,7 +853,7 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
     # never choose or bring one forward for it
     office = None if inst is not None else await _office(turn, words, mode)
     driver = None if office is not None or (inst is not None and _in_background(inst, in_settings)) \
-        else await _driver(turn, host, mode)
+        else await _driver(turn, host, mode, here=inst is not None and inst.kind in HERE_KINDS)
     if driver is None:
         # G1: nothing usable in front (no window, Oculiz's own, one that can't be read). The request still runs:
         # answers, asks, opening a site or an app, play and screen-free instant commands; a screen command gets
