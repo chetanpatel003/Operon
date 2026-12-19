@@ -2327,6 +2327,15 @@ class Engine:
                     raise _Replan()
             raise _Finish(self._result(FAILED, "I couldn't open that."))
         self._stale = True
+        if cmd.kind == CommandKind.OPEN_APP and getattr(self.opener, "reused", False) is True:
+            # live, 19 Dec (round 7): Word was already open with an unsaved Document1 from an earlier task; "open a new
+            # word document and write..." brought it forward and the AI took it for the new document. Code knows the
+            # open only brought a window forward: the planner is told, with how a new one is made when one is asked for
+            line = (f'"{cmd.app}" WAS ALREADY OPEN: ITS WINDOW CAME FORWARD AS IT WAS. Everything in it was there '
+                    'before this task (an unsaved "Document1" is not new).')
+            if re.search(r"\bnew\b", self.goal, re.I):
+                line += ' The goal asks for a new one: make it with the app\'s own New command (key "cmd+n"), then work in that.'
+            self._answers.append(line)
         if self._open_only and self._forward is not None:
             # Speed (the user, 18 Dec: "open gmail" took 6.8 s, 5.3 of them after Gmail had opened): when opening
             # IS the task, nothing is driven after it, so no window is looked up and readied: what opened is only

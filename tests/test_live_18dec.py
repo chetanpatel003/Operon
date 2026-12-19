@@ -1532,3 +1532,36 @@ def test_an_app_that_is_only_minimised_is_already_open(monkeypatch):
     host = entry.OpenHost(turn, None)
     assert host.use_open("Steam") and shown == [7] and turn.engine_opened_hwnd == 7 and turn.engine_reused
     assert not host.use_open("Spotify") and shown == [7]  # not open at all: launched as before
+
+
+async def test_an_app_already_open_is_said_to_be_so_and_new_means_making_one():
+    """Live, 19 Dec (round 7): Word was open with an unsaved Document1 from an earlier task; "open a new word document
+    and write..." brought it forward and the AI took it for the new document."""
+    from backend.companion.engine import modes
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.nowindow import NoWindow
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    class Host:
+        async def say(self, text):
+            pass
+
+    class Opener:
+        reused = True
+
+        async def open_url(self, url, named=False):
+            return "ok"
+
+        async def open_app(self, name, named=False):
+            return "ok"
+
+    modes.set_consent(Mode.DRIVE, True)
+    for goal, new in (("open a new word document and write a note to Priya", True), ("open word and read the page", False)):
+        e = Engine(goal=goal, driver=NoWindow(), planner=ScriptedPlanner(['open app "Word"\n', 'done "x"\n', 'done "y"\n',
+                                                                          'done "z"\n']),
+                   host=Host(), mode=Mode.DRIVE, actor=object(), opener=Opener())
+        await e.run()
+        later = "\n".join(r.history for r in e.planner.requests[1:])
+        assert '"Word" WAS ALREADY OPEN' in later
+        assert ("New command" in later) is new

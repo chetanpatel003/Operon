@@ -647,6 +647,7 @@ class OpenHost:
 
     def __init__(self, turn, host) -> None:
         self.turn, self.host = turn, host
+        self.reused = False  # the last open_app only brought a window already open forward
 
     async def open_url(self, url: str, named: bool = False) -> str:
         from urllib.parse import urlsplit
@@ -722,7 +723,9 @@ class OpenHost:
 
         if not private.allows_app(name):
             return "private"  # Private mode: only the shared app opens
+        self.reused = False
         if self.use_open(name):
+            self.reused = True  # its window came forward as it was: nothing new was opened (the engine says so)
             return "ok"
         self.turn.engine_opened_app = name  # the rebind finds its window if Windows keeps it behind
         reason = await launch_app(self.turn, self.host, name, profile=PROFILE_NAME, user_asked=named)
