@@ -88,9 +88,9 @@ each change in System Settings. Set everything back afterwards.
 | S1 | turn on dark mode ★ | The whole system turns dark; no Settings window opened | 1.5 s | |
 | S2 | undo that | Back to light | | |
 | S3 | turn off dark mode | Light | 4.0 s | |
-| S4 | turn on night shift (Windows: night light) / night mode | Night Shift on; check in Displays | | |
-| S5 | turn it off | Off | | |
-| S6 | set the brightness to 60 | Display brightness about 60% (built-in display; an external monitor may not take it: an honest line then) | | |
+| S4 | turn on night shift (Windows: night light) / night mode | Night Shift on; check in Displays | 0.07 s | |
+| S5 | turn it off | Off ("it" = the setting just switched); no AI call | 0.09 s | |
+| S6 | set the brightness to 60, then: set the brightness back to 100 | About 60%, then 100% (built-in display; an external monitor may not take it: an honest line then) | 1.0 / 0.6 s | |
 | S7 | set the volume to 30 percent ★ | Volume at 30% | 3.2 s | |
 | S8 | turn the volume up a bit | A little louder | 1.3 s | |
 | S9 | volum thoda kam karo (Hinglish, with a typo) | A little quieter | 4.0 s | |
@@ -98,8 +98,10 @@ each change in System Settings. Set everything back afterwards.
 | S11 | open wifi settings | The Wi-Fi page opens; **nothing switched** | | |
 | S12 | open bluetooth settings | The Bluetooth page opens; nothing switched | 1.4 s | |
 | S13 | am I connected to wifi? / which wifi am I on? | The right network name, in the card | | |
-| S14 | turn off bluetooth (optional, only if no Bluetooth keyboard/mouse is in use) | Off, and it says so; then "turn bluetooth back on" | not run | |
-| S15 | turn off wifi (optional, and only with a way back: Ethernet, or you turn it on by hand) | Off; Oculiz then says honestly that it can't reach its AI until Wi-Fi is back | not run | |
+| S14 | turn bluetooth on, then: turn it off (only if no Bluetooth keyboard/mouse is in use) | On, then off; no card | 1.0 / 0.4 s | |
+| S15 | turn off wifi ★, then: turn wifi back on | Off with **no card** (your words are the yes); it says how to reconnect; then, **offline**, it turns Wi-Fi back on (no AI needed, local speech too). Keep a way back by hand in case | 1.2 / 0.25 s | |
+| S15b | duplicate my screens, then: extend my displays again | One picture on both, then back to two screens, same layout | 0.3 / 0.15 s | |
+| S15c | Count the AI calls for S4–S15b in `companion-debug.jsonl` (`model_call` rows) | **Zero**: every setting said plainly runs on the computer | 0 | |
 | S16 | turn on do not disturb / focus | It says honestly if macOS doesn't let apps do it; changes nothing else | | |
 | S17 | take a screenshot ★ | Saved on the Desktop as one new file, **no folder card**, and it says where | 16 s | |
 | S18 | how much RAM is free? / how much space is left on my disk? | The right figures | | |
