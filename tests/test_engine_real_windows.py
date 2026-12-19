@@ -323,6 +323,39 @@ async def test_another_apps_overlay_in_front_is_skipped_for_the_app_behind(monke
     assert isinstance(d, DesktopDriver) and d.scope.window["pid"] == 34380 and t.engine_front_hwnd == 66
 
 
+async def test_on_a_mac_the_app_behind_oculiz_is_its_page_window_not_chromes_first_helper(monkeypatch):
+    """Live, 19 Dec: in the real app the orb's type box puts Oculiz in front; the first window behind was Chrome's 41 px
+    helper above the screen, so every look read 0 controls (45 in the page window)."""
+    from backend.companion import platform
+
+    own = {"title": "Oculiz", "process": "oculiz", "app": "Oculiz", "rect": [500, 300, 400, 80], "hwnd": 9, "pid": 5,
+           "overlay": True}
+    mk = lambda hwnd, rect, title: {"title": title, "process": "chrome", "app": "Google Chrome",
+                                    "bundle_id": "com.google.Chrome", "rect": rect, "hwnd": hwnd, "pid": 622}
+    stack = [mk(316, [0, -73, 1470, 41], "Google Chrome"), mk(315, [0, -79, 1470, 47], "Google Chrome"),
+             mk(16779, [0, 36, 1470, 132], "Google Chrome"), mk(314, [0, 36, 1470, 920], "YouTube")]
+    p = Plat(own, stack=stack)
+    monkeypatch.setattr(platform, "get", lambda: p)
+    monkeypatch.setattr(entry, "_is_mac", lambda: True)
+    t = SimpleNamespace()
+    d = await entry._front_driver(t)
+    assert isinstance(d, DesktopDriver) and d.scope.window["hwnd"] == 314 and t.engine_front_hwnd == 314
+    assert p.shown == [314]  # the one brought forward is the page window too
+
+
+async def test_off_a_mac_the_first_window_behind_is_still_the_one_used(monkeypatch):
+    from backend.companion import platform
+
+    own = {"title": "Oculiz", "process": "oculiz", "app": "Oculiz", "rect": [0, 0, 400, 80], "hwnd": 9, "pid": 5,
+           "overlay": True}
+    small = {"title": "Mini", "process": "x.exe", "app": "X", "rect": [0, 0, 300, 60], "hwnd": 1, "pid": 7}
+    big = {"title": "Big", "process": "y.exe", "app": "Y", "rect": [0, 0, 1900, 1000], "hwnd": 2, "pid": 8}
+    monkeypatch.setattr(platform, "get", lambda: Plat(own, stack=[small, big]))
+    monkeypatch.setattr(entry, "_is_mac", lambda: False)
+    d = await entry._front_driver(SimpleNamespace())
+    assert d.scope.window["hwnd"] == 1
+
+
 async def test_after_an_open_the_rebind_waits_for_the_new_app_window(monkeypatch):
     from backend.companion import platform
 

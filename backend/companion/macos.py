@@ -178,7 +178,7 @@ def is_helper(w: dict) -> bool:
     36-47 px tall, two of them above the top of the screen (subrole AXUnknown, no children). Off layer 0, under 100 px
     tall or 200 px wide, or wholly above the screen."""
     x, y, ww, hh = w["rect"]
-    return w["layer"] != 0 or hh < 100 or ww < 200 or y + hh <= 0
+    return w.get("layer", 0) != 0 or hh < 100 or ww < 200 or y + hh <= 0
 
 
 def _strip_of(w: dict, big: dict) -> bool:
@@ -186,7 +186,7 @@ def _strip_of(w: dict, big: dict) -> bool:
     screen keeps a 132 px window (title "Google Chrome") over its page's top, and it sometimes came first in the
     window list or was the focused window, so the engine bound to it and read 0 controls in a page of 75. A strip is
     as wide as the window below (a dialog is not), a quarter of its height at most, and starts at its top."""
-    if w is big or w["pid"] != big["pid"] or w["layer"] != 0 or big["layer"] != 0:
+    if w is big or w["pid"] != big["pid"] or w.get("layer", 0) != 0 or big.get("layer", 0) != 0:
         return False
     x, y, ww, hh = w["rect"]
     bx, by, bw, bh = big["rect"]
@@ -198,6 +198,19 @@ def main_window(w: dict, wins: list[dict]) -> dict:
     """`w`, or the bigger window of its app that it is a strip across the top of (the biggest, if several)."""
     bigs = [b for b in wins if not is_helper(b) and _strip_of(w, b)]
     return max(bigs, key=lambda b: b["rect"][2] * b["rect"][3]) if bigs else w
+
+
+def app_behind(stack: list[dict], skip) -> dict | None:
+    """The window the user was working in when Oculiz's own window (or another app's overlay) is in front: the first
+    window behind it that `skip` doesn't name and that isn't a helper strip, as the whole window it is a strip of.
+    Live, 19 Dec, in the real app (typing in the orb puts Oculiz in front): the stack was Chrome's 41 px helper above
+    the screen, a second helper, the 132 px strip, then the page; the first window was taken, so every look read 0
+    controls. Only when every window behind is a helper is the first one used, as before."""
+    cands = [w for w in stack if isinstance(w, dict) and w.get("hwnd") and w.get("pid") and not skip(w)]
+    for w in cands:
+        if w.get("rect") and not is_helper(w):
+            return main_window(w, cands)
+    return cands[0] if cands else None
 
 
 def _same_rect(a, b, slack: int = 4) -> bool:
