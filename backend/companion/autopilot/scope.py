@@ -73,6 +73,45 @@ def said(value: str, text: str) -> bool:
     return re.search(r"(?<![\w])" + re.escape(v) + tail, t) is not None
 
 
+def _edits(a: str, b: str, most: int) -> int:
+    """Damerau-Levenshtein distance (a swap of two letters is one edit), or most + 1 once it is larger."""
+    if abs(len(a) - len(b)) > most:
+        return most + 1
+    prev2, prev = None, list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i] + [0] * len(b)
+        for j, cb in enumerate(b, 1):
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb))
+            if prev2 is not None and i > 1 and j > 1 and ca == b[j - 2] and a[i - 2] == cb:
+                cur[j] = min(cur[j], prev2[j - 2] + 1)
+        if min(cur) > most:
+            return most + 1
+        prev2, prev = prev, cur
+    return prev[-1]
+
+
+def app_said(app: str, text: str) -> bool:
+    """The user's words name this app: as written (said), or typed with a slip. Every word of the app's name of 4
+    letters or more has a word in the text with the same first letter within 1 edit (2 for 7 letters or more); shorter
+    words must be exact. Live, 19 Dec: "opne the calcultor" asked 'Open the app "Calculator"? That app isn't one you
+    asked for.' Shared by the engine (named) and the scope gate (names_app), so both read the words the same way."""
+    if said(app, text):
+        return True
+    names = re.findall(r"[a-z0-9]+", _fold(app))
+    typed = re.findall(r"[a-z0-9]+", _fold(text))
+    if not names or not typed:
+        return False
+    for n in names:
+        if len(n) < 4:
+            if n not in typed:
+                return False
+            continue
+        most = 2 if len(n) >= 7 else 1
+        if not any(w[0] == n[0] and len(w) >= 3 and _edits(w, n, most) <= most for w in typed):
+            return False
+    return True
+
+
 def host_of(url_or_host: str) -> str:
     """The full host of a URL or host, lower case ("" when there is none)."""
     s = (url_or_host or "").strip()
@@ -172,7 +211,7 @@ class TaskScope:
         return m.group(1) if m else ""
 
     def names_app(self, app: str) -> bool:
-        return bool(app) and (_fold(app) in self.apps or said(app, self.request))
+        return bool(app) and (_fold(app) in self.apps or app_said(app, self.request))
 
     def room_for(self, url_or_host: str, visited: frozenset = frozenset()) -> bool:
         """A new site fits under the limit (sites used so far this task, plus the new one)."""

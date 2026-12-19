@@ -1255,6 +1255,13 @@ class Engine:
             self._answers.append("DONE SO FAR in the document (shown above as it is now). If the goal is reached, write done.")
         self._again = True
 
+    async def _screen_first(self, kind: CommandKind) -> None:
+        """Everything that happens on the screen (a click, a key, a scroll, pointing at something) needs the window:
+        when an Office file is being worked in the background, its window comes forward first (then a replan with its
+        controls). Decided here for every such command, never left to the model writing `screen`."""
+        if self.no_window and self.office is not None and self.mode != Mode.DRY_RUN:
+            await self._to_the_screen(kind.value)
+
     async def _to_the_screen(self, why: str) -> None:
         """The document's window, forward, with its controls: for what the app's own object model can't do."""
         self.trace.event("office", phase="to_screen", why=why)
@@ -1265,7 +1272,7 @@ class Engine:
         new = await self._rebind()
         if new is None or getattr(new, "no_window", False):
             raise _Finish(self._result(FAILED, f"I couldn't bring {app}'s window forward."))
-        self.driver, self.no_window, self.no_window_line = new, False, ""
+        await self._use_window(new)
         self._stale, self._again = True, True
         self._answers.append(f"{app.upper()}'S WINDOW IS IN FRONT NOW, with its controls.")
         raise _Replan()
@@ -1850,6 +1857,8 @@ class Engine:
                 self._shown_line = ""  # the card has the words already
             return
         if k in INK_KINDS:
+            if k != CommandKind.CLEAR:
+                await self._screen_first(k)  # live, 19 Dec: "show me the bold button in excel": "I can't see the ribbon"
             n = self.inked
             await self._ink(cmd)
             if self.inked > n and k != CommandKind.CLEAR:
@@ -1872,8 +1881,7 @@ class Engine:
         if k in (CommandKind.OPEN_URL, CommandKind.OPEN_APP) and self.opener is not None:
             await self._open(cmd, t0, origin, use_model)
             return
-        if self.no_window and self.office is not None and self.mode != Mode.DRY_RUN:
-            await self._to_the_screen(k.value)
+        await self._screen_first(k)
         if self.no_window:  # G1: a screen command with nothing to work in: one line, never a refusal up front
             self.trace.event("line", **command_fields(cmd), outcome="no_window", **({"origin": origin} if origin else {}))
             self.tasks.add_command(describe(cmd, None), k.value, tasks_mod.SKIPPED, "no_window")
@@ -2136,8 +2144,9 @@ class Engine:
 
         goal = " " + " ".join(self.goal.lower().split()) + " "
         if cmd.kind == CommandKind.OPEN_APP:
-            a = " ".join((cmd.app or "").lower().split())
-            return bool(a) and (f" {a} " in goal or f" {a}." in goal or f" {a}," in goal)
+            from ..autopilot.scope import app_said
+
+            return app_said(cmd.app or "", self.goal)  # typed with a slip too ("calcultor"), one rule with the gate
         host = (urlsplit(cmd.url).hostname or "").lower().removeprefix("www.")
         if not host:
             return False
@@ -2247,19 +2256,26 @@ class Engine:
             return
         if new is None:
             return
+        await self._use_window(new)
+
+    async def _use_window(self, new) -> None:
+        """The one way the engine moves to another window's driver: the planner's view and every action (the actor:
+        act() and the gate, then THIS window) together. Live, 19 Dec: leaving an Office file's background lane for its
+        window changed only the view; every click, key and scroll then failed "not_supported" on the old driver."""
         old, self.driver = self.driver, new
         self._moved = True
         if hasattr(self.actor, "driver"):
-            self.actor.driver = new  # GateActor: act() and the gate, then THIS window
+            self.actor.driver = new
         self.no_window = bool(getattr(new, "no_window", False))
         self.no_window_line = str(getattr(new, "line", "") or "")
         win = getattr(getattr(new, "scope", None), "window", None) or {}
         self.trace.event("rebind", no_window=self.no_window, app=str(win.get("process") or win.get("app") or "")[:40],
                          hwnd=int(win.get("hwnd") or 0))  # which window, never its title (private)
-        try:
-            await old.close()
-        except Exception:
-            pass
+        if old is not new:
+            try:
+                await old.close()
+            except Exception:
+                pass
 
     async def _routine(self, line: str) -> None:
         """E3: `routine save "name"` / `routine run "name"` (the model decided; these never touch the screen)."""

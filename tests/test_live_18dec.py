@@ -1163,3 +1163,61 @@ def test_a_follow_up_knows_what_oculiz_just_answered():
     assert 'the user said "what transition would suit this deck"' in ctx and "A subtle Fade suits this deck best." in ctx
     assert "JUST BEFORE" not in Engine(goal="x", driver=NoWindow(), planner=ScriptedPlanner([]), host=None,
                                        mode=Mode.DRY_RUN)._context()
+
+
+def test_an_app_typed_with_a_slip_is_still_the_app_the_user_named():
+    """Live, 19 Dec: "opne the calcultor" asked 'Open the app "Calculator"? That app isn't one you asked for.'"""
+    from backend.companion.autopilot.scope import TaskScope, app_said
+
+    assert app_said("Calculator", "opne the calcultor") and app_said("Notepad", "open notpead")
+    assert app_said("Excel", "open exel") and app_said("Spotify", "play it on spotfy")
+    assert not app_said("Notepad", "open my notes") and not app_said("Mail", "open my emails")
+    assert not app_said("Zoom", "open room")  # under 4 letters of slack: 4-letter names must be exact
+    assert TaskScope(request="opne the calcultor").names_app("Calculator")
+
+
+async def test_pointing_at_something_in_a_background_office_file_brings_its_window_first():
+    """Live, 19 Dec: "show me where the bold button is in excel" said "I can't see Excel's ribbon": pointing needs the
+    window, and the engine now decides that itself (as it already did for clicks), not the model writing `screen`."""
+    from backend.companion.autopilot.types import CommandKind
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.nowindow import NoWindow
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    e = Engine(goal="show me the bold button", driver=NoWindow(), planner=ScriptedPlanner([]), host=None,
+               mode=Mode.GUIDE, office=types.SimpleNamespace(app="Excel"))
+    went = []
+
+    async def to_screen(why):
+        went.append(why)
+
+    e._to_the_screen = to_screen
+    e.no_window = True
+    await e._screen_first(CommandKind.POINT)
+    assert went == ["point"]
+    e.mode = Mode.DRY_RUN
+    await e._screen_first(CommandKind.POINT)
+    assert went == ["point"]  # a dry run never brings a window forward
+
+
+async def test_moving_to_a_window_moves_the_actions_too():
+    """Live, 19 Dec: after an Office file's window came forward, every click, key and scroll failed "not_supported":
+    only the view had moved to the new driver, the actor still held the old one."""
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.nowindow import NoWindow
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    closed = []
+
+    class Old(NoWindow):
+        async def close(self):
+            closed.append(True)
+
+    actor = types.SimpleNamespace(driver=None)
+    old, new = Old(), types.SimpleNamespace(no_window=False, scope=None)
+    e = Engine(goal="x", driver=old, planner=ScriptedPlanner([]), host=None, mode=Mode.DRIVE, actor=actor)
+    actor.driver = old
+    await e._use_window(new)
+    assert e.driver is new and actor.driver is new and e.no_window is False and closed == [True]
