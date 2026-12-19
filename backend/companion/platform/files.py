@@ -237,6 +237,13 @@ def count_files(path: str, task_id: str, cap: int = 10_000) -> int:
 SORT_MAX = 50_000  # a sorted search (10 biggest files) sorts at most this many matches
 
 
+def app_lock_file(name: str) -> bool:
+    """Office's owner file: while a document is open, Word, Excel and PowerPoint keep a hidden "~$name" next to it
+    (Windows and Mac). It is the app's, never the user's document, so a search never offers it (live, 19 Dec: "open
+    the EV deck test presentation" asked which of the deck and its ~$ file)."""
+    return name.startswith("~$")
+
+
 def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_days: float | None = None,
            older_days: float | None = None, min_size: int | None = None, max_size: int | None = None,
            recursive: bool = True, type: str = "f", max_depth: int | None = None, sort: str = "",
@@ -311,7 +318,7 @@ def _search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_
                 type, filenames)
             for n in names:
                 p = os.path.join(dirpath, n)
-                if folders.never(p):
+                if folders.never(p) or app_lock_file(n):
                     continue
                 try:
                     row = _entry(Path(p))

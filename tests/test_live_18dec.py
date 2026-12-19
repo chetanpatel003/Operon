@@ -1422,3 +1422,15 @@ async def test_a_done_after_only_opening_an_app_is_questioned_once():
     assert "ONLY OPENED" in e.planner.requests[1].history
     e = eng("open word", ['done "Word is open."\n'])  # opening was the whole request
     assert (await e.run()).line == "Word is open." and len(e.planner.requests) == 1
+
+
+def test_office_lock_files_are_never_search_results(tmp_path):
+    from backend.companion import folders
+    from backend.companion.platform import files
+
+    (tmp_path / "EV deck test.pptx").write_bytes(b"x")
+    (tmp_path / "~$EV deck test.pptx").write_bytes(b"x")
+    assert folders.allow(str(tmp_path), always=False, task_id="lock-1")
+    got = files.search(str(tmp_path), "lock-1", name="*EV*deck*test*.pptx")
+    assert [r["name"] for r in got["entries"]] == ["EV deck test.pptx"]
+    folders.forget_task("lock-1")
