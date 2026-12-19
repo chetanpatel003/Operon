@@ -209,3 +209,7 @@
 .cmp-grant .btn-link { background: none; border: 0; padding: 0 0 0 6px; color: inherit; text-decoration: underline;
   cursor: pointer; font: inherit; }
 .cmp-grant .btn-link:disabled { opacity: .5; cursor: default; }
+
+.mac-perm-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 9px 14px; font-size: 13px;
+  background: var(--panel-2); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 50; }
+.mac-perm-bar > span { flex: 1 1 320px; }

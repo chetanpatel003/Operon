@@ -322,7 +322,30 @@ def permissions() -> dict:
         screen = bool(CGPreflightScreenCaptureAccess())
     except Exception:
         pass
-    return {"accessibility": ax, "screen_recording": screen}
+    return {"accessibility": ax, "screen_recording": screen, "microphone": microphone_status()}
+
+
+def microphone_status() -> str:
+    """allowed, denied, undecided (never asked) or unknown (this Python can't tell)."""
+    try:
+        from AVFoundation import AVCaptureDevice, AVMediaTypeAudio
+
+        return {3: "allowed", 2: "denied", 1: "denied", 0: "undecided"}.get(
+            int(AVCaptureDevice.authorizationStatusForMediaType_(AVMediaTypeAudio)), "unknown")
+    except Exception:
+        return "unknown"
+
+
+def request_microphone() -> bool:
+    """Ask macOS for the microphone now, so its dialog shows at set-up and not at the first talk key (which needs
+    Accessibility to be heard at all). Returns whether the request was made."""
+    try:
+        from AVFoundation import AVCaptureDevice, AVMediaTypeAudio
+
+        AVCaptureDevice.requestAccessForMediaType_completionHandler_(AVMediaTypeAudio, lambda granted: None)
+        return True
+    except Exception:
+        return False
 
 
 SETTINGS_PANES = {
