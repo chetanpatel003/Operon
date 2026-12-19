@@ -197,6 +197,24 @@ async def _front_driver(turn, here: bool = False):
     return DesktopDriver(turn, dict(front))
 
 
+ACCESSIBILITY_LINE = ("I can't read or click in your apps yet: Oculiz needs Accessibility. Open System Settings, "
+                      "Privacy & Security, Accessibility, and turn Oculiz on. If it is already listed, remove it and add "
+                      "it again, then reopen Oculiz.")
+
+
+def _accessibility_missing() -> bool:
+    """True only when this is a Mac that says Accessibility is off; unknown (no answer) is never a reason to refuse."""
+    if not _is_mac():
+        return False
+    try:
+        from .. import platform
+
+        h = platform.get().health()
+    except Exception:
+        return False
+    return isinstance(h, dict) and h.get("accessibility") is False
+
+
 def _is_mac() -> bool:
     import sys
 
@@ -870,6 +888,15 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
     office = None if inst is not None else await _office(turn, words, mode)
     driver = None if office is not None or (inst is not None and _in_background(inst, in_settings)) \
         else await _driver(turn, host, mode, here=inst is not None and inst.kind in HERE_KINDS)
+    if driver is not None and DRIVER_FACTORY is None and _accessibility_missing():
+        # Live, 20 Dec, a real build: with Accessibility off every look read 0 controls and the engine spent about 7
+        # credits clicking blind by pixel. Without it nothing on a screen can be read or clicked: say so, once, free.
+        try:
+            await driver.close()
+        except Exception:
+            pass
+        driver = None
+        turn.screen_line = ACCESSIBILITY_LINE
     if driver is None:
         # G1: nothing usable in front (no window, Oculiz's own, one that can't be read). The request still runs:
         # answers, asks, opening a site or an app, play and screen-free instant commands; a screen command gets

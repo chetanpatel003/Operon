@@ -152,6 +152,17 @@ def open_permission(body: PermissionPane) -> dict:
     return {"ok": bool(opener(body.pane))} if opener is not None else {"ok": False}
 
 
+@router.post("/permissions/microphone")
+def ask_microphone() -> dict:
+    """Show macOS's microphone dialog now (set-up), instead of at the first talk key."""
+    from . import macos
+
+    P = platform.get()
+    if P.name != "mac":
+        return {"ok": False}
+    return {"ok": macos.request_microphone(), "microphone": macos.microphone_status()}
+
+
 @router.get("/cursor-monitor")
 def cursor_monitor() -> dict:
     """Which display the mouse is on (a skill run from the app starts there)."""

@@ -257,6 +257,45 @@
 
   // A Mac asks the user to allow the companion twice: Accessibility (the talk
   // key, clicks, reading buttons) and Screen Recording (seeing the screen).
+  // The microphone has its own states: macOS can be asked now (undecided), or only the user can change it (denied).
+  function micRow(p) {
+    const m = p.microphone;
+    const why = "For push-to-talk and “Hey Oculiz”. macOS asks once; the talk key itself needs Accessibility.";
+    const btn = m === "allowed" ? '<span class="mp-ok">Allowed</span>'
+      : m === "undecided" ? '<button type="button" class="mp-btn" data-askmic="1">Ask macOS now</button>'
+      : '<button type="button" class="mp-btn" data-pane="microphone">Open System Settings</button>';
+    return `<div class="mp-row ${m === "allowed" ? "ok" : ""}"><span class="mp-dot"></span>
+      <span class="mp-txt"><b>Microphone</b><small>${why}</small></span>${btn}</div>`;
+  }
+
+  // A slim bar over the main window while Accessibility or Screen Recording is off, so a missing permission is never
+  // silent (live, 20 Dec: Accessibility was off after a rebuild and nothing said so).
+  function showPermBanner(p) {
+    let bar = document.getElementById("macPermBar");
+    const missing = [];
+    if (!p.accessibility) missing.push("Accessibility");
+    if (!p.screen_recording) missing.push("Screen Recording");
+    if (!missing.length || sessionStorage.getItem("macPermBarOff")) { if (bar) bar.remove(); return; }
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "macPermBar";
+      bar.className = "mac-perm-bar";
+      document.body.prepend(bar);
+    }
+    bar.innerHTML = `<span><b>Oculiz can't ${p.accessibility ? "see your screen" : "read or click in your apps"} yet.</b>
+      ${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} off. If Oculiz is already in the list, remove it and add it again.</span>
+      <button type="button" class="mp-btn" id="macPermOpen">Open System Settings</button>
+      <button type="button" class="mp-btn" id="macPermHide">Not now</button>`;
+    bar.querySelector("#macPermOpen").addEventListener("click", async () => {
+      await fetch("/api/companion/permissions/open", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pane: p.accessibility ? "screen_recording" : "accessibility" }) });
+      setTimeout(loadMacPermissions, 4000);
+    });
+    bar.querySelector("#macPermHide").addEventListener("click", () => { sessionStorage.setItem("macPermBarOff", "1"); bar.remove(); });
+  }
+  window.addEventListener("focus", () => { loadMacPermissions(); });
+  setTimeout(loadMacPermissions, 800);
+
   async function loadMacPermissions() {
     const box = document.getElementById("cmpMacPerm");
     if (!box) return;
@@ -267,13 +306,18 @@
       <span class="mp-txt"><b>${title}</b><small>${why}</small></span>
       ${p[key] ? '<span class="mp-ok">Allowed</span>' : `<button type="button" class="mp-btn" data-pane="${key}">Open System Settings</button>`}</div>`;
     const all = p.accessibility && p.screen_recording;
+    showPermBanner(p);
     box.hidden = false;
     box.innerHTML = `<b class="mp-h">${all ? "macOS permissions: all set" : "Two quick permissions for the companion"}</b>
       ${row("accessibility", "Accessibility", "Lets the companion hear Control+O, see your clicks and point at real buttons.")}
       ${row("screen_recording", "Screen Recording", "Lets it see your screen when you ask about it. Nothing is recorded.")}
-      ${row("microphone", "Microphone", "For push-to-talk. macOS asks the first time you hold the talk key; if it doesn't hear you, check this list.")}
+      ${micRow(p)}
       ${all ? "" : '<p class="mp-note">Turn Oculiz on in each list, then quit and reopen Oculiz (macOS applies it on the next start).</p>'}
       <p class="mp-note">After an update, macOS may need these again: if Oculiz stops seeing the screen or can't click, turn Oculiz off and on in each list, then reopen Oculiz.</p>`;
+    box.querySelectorAll("[data-askmic]").forEach((b) => b.addEventListener("click", async () => {
+      await fetch("/api/companion/permissions/microphone", { method: "POST" });
+      setTimeout(loadMacPermissions, 3000);
+    }));
     box.querySelectorAll("[data-pane]").forEach((b) => b.addEventListener("click", async () => {
       await fetch("/api/companion/permissions/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: b.dataset.pane }) });
       setTimeout(loadMacPermissions, 4000);
