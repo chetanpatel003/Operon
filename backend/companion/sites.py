@@ -14,6 +14,9 @@ SITES: dict[str, tuple[str, str]] = {
     "google": ("Google", "https://www.google.com"),
     "google drive": ("Google Drive", "https://drive.google.com"),
     "google docs": ("Google Docs", "https://docs.google.com"),
+    "google sheets": ("Google Sheets", "https://docs.google.com/spreadsheets"),
+    "google slides": ("Google Slides", "https://docs.google.com/presentation"),
+    "google forms": ("Google Forms", "https://docs.google.com/forms"),
     "google calendar": ("Google Calendar", "https://calendar.google.com"),
     "google maps": ("Google Maps", "https://maps.google.com"),
     "github": ("GitHub", "https://github.com"),
@@ -133,6 +136,51 @@ def app_address(text: str) -> tuple[str, str | None] | None:
                 return scheme, f"https://open.spotify.com/{kind}/{quote(value, safe='')}"
         return scheme, "https://open.spotify.com" if not rest.strip(":") else None
     return scheme, None
+
+
+# A known site's own other addresses: the same product, so naming it names them too. Live, 19 Dec: "open a new google
+# doc and type ..." planned https://docs.new (Google's own address for a new document) and was asked "docs.new isn't a
+# site you asked for". Only a product's official addresses belong here.
+FAMILY: dict[str, tuple[str, ...]] = {
+    "google docs": ("docs.new",),
+    "google sheets": ("sheets.new",),
+    "google slides": ("slides.new",),
+    "google forms": ("forms.new",),
+    "google calendar": ("cal.new",),
+    "youtube": ("youtu.be",),
+    "x": ("twitter.com",),
+}
+
+
+def names_of(key: str) -> tuple[str, ...]:
+    """The ways the user names a known site for the safety scope: its key and its aliases of more than one word ("you
+    tube", "linked in"). One-word aliases ("docs", "drive", "maps") are everyday words: "open my docs" is a folder."""
+    return (key, *[a for a, k in ALIASES.items() if k == key and " " in a])
+
+
+def named_in(text: str) -> list[str]:
+    """The known sites the words name, by name or alias, one or many of it ("google doc", "google docs"): their keys."""
+    low = " ".join((text or "").lower().split())
+    out = []
+    for key in SITES:
+        for name in names_of(key):
+            stem = name[:-1] if name.endswith("s") and len(name) > 4 else name
+            if len(stem) >= 3 and re.search(r"(?<![\w])" + re.escape(stem) + r"s?(?![\w])", low):
+                out.append(key)
+                break
+    return out
+
+
+def domains_of(key: str) -> tuple[str, ...]:
+    """A known site's own host."""
+    from urllib.parse import urlsplit
+
+    return (urlsplit(SITES[key][1]).hostname or "",)
+
+
+def family_of(key: str) -> tuple[str, ...]:
+    """A known site's other official addresses (FAMILY)."""
+    return FAMILY.get(key, ())
 
 
 SIGN_IN_LINE = "Sign in there yourself: I never type passwords, codes or account details."

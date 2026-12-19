@@ -1686,3 +1686,18 @@ async def test_a_plain_scroll_request_ends_after_the_planners_scrolling():
     res = await Engine(goal="scroll down a bit more", driver=d, planner=plan, host=RecHost(), mode=Mode.DRIVE,
                        actor=DirectActor(d)).run()
     assert res.outcome == DONE and len(plan.requests) == 1  # one reply's scrolling, then done
+
+
+def test_naming_a_product_names_its_official_addresses_without_using_up_the_site_budget():
+    """Live, 19 Dec: "open a new google doc and type ..." planned https://docs.new and was asked "docs.new isn't a site
+    you asked for"."""
+    from backend.companion.autopilot import scope
+
+    s = scope.build("open a new google doc and type Oculiz test note")
+    assert s.has_site("https://docs.new") and s.has_host("https://docs.new")
+    assert s.has_site("https://docs.google.com/document/d/1") and s.has_host("https://docs.google.com/document/d/1")
+    assert "docs.new" not in s.domains  # the same product: never counted toward the site budget
+    s = scope.build("open google sheets, youtube and linkedin")
+    assert {"google.com", "youtube.com", "linkedin.com"} <= set(s.domains) and s.room_for("https://sheets.new")
+    assert not scope.build("open my docs").has_site("https://docs.google.com")  # "docs" alone is a folder
+    assert not scope.build("open a doc").has_site("https://docs.new")

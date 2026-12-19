@@ -132,10 +132,17 @@ def request_hosts(request: str) -> frozenset[str]:
         h = host_of(m.group(1))
         if h:
             out.add(h)
-    low = _fold(request)
-    for key, (_name, url) in sites.SITES.items():
-        if len(key) >= 3 and re.search(r"(?<![\w])" + re.escape(key) + r"(?![\w])", low):
-            out.add(site_of(url))
+    for key in sites.named_in(_fold(request)):  # a known site by any of its names, with its family's addresses
+        out.update(h for h in (host_of(d) for d in (*sites.domains_of(key), *sites.family_of(key))) if h)
+    return frozenset(out)
+
+
+def request_family(request: str) -> frozenset[str]:
+    """The official other addresses of the known sites the words name (sites.FAMILY: "google doc" names docs.new). They
+    are the same product, so they are allowed and never count toward MAX_DOMAINS."""
+    out: set[str] = set()
+    for key in sites.named_in(_fold(request)):
+        out.update(d for d in (site_of(h) for h in sites.family_of(key)) if d)
     return frozenset(out)
 
 
@@ -145,10 +152,8 @@ def request_domains(request: str) -> frozenset[str]:
         d = site_of(m.group(1))
         if d:
             out.add(d)
-    low = _fold(request)
-    for key, (_name, url) in sites.SITES.items():
-        if len(key) >= 3 and re.search(r"(?<![\w])" + re.escape(key) + r"(?![\w])", low):
-            out.add(site_of(url))
+    for key in sites.named_in(_fold(request)):
+        out.update(d for d in (site_of(h) for h in sites.domains_of(key)) if d)
     return frozenset(out)
 
 
@@ -163,6 +168,7 @@ class TaskScope:
     profile_fields: frozenset = frozenset()
     confirmed_values: tuple = field(default=(), hash=False)
     max_domains: int = MAX_DOMAINS
+    family: frozenset = frozenset()  # a named site's official other addresses: allowed, never counted (request_family)
     # Z3 (UIX-Z): the hosts that are the user's (named, approved on a card, or the page the task starts on). A host
     # under one of them (shop.example.com under example.com) or its www twin is theirs; a sibling on the same
     # registrable domain (elsewhere.example.com next to shop.example.com) is not, and asks. The limit counts sites.
@@ -174,7 +180,7 @@ class TaskScope:
         return self.domains | self.approved_domains
 
     def has_site(self, url_or_host: str) -> bool:
-        return site_of(url_or_host) in self.all_domains
+        return site_of(url_or_host) in self.all_domains or site_of(url_or_host) in self.family
 
     def has_host(self, url_or_host: str) -> bool:
         """The host is one the user named, approved or started on, a host under one of those, its www twin, or the
@@ -215,7 +221,7 @@ class TaskScope:
 
     def room_for(self, url_or_host: str, visited: frozenset = frozenset()) -> bool:
         """A new site fits under the limit (sites used so far this task, plus the new one)."""
-        return len(set(self.all_domains) | set(visited) | {site_of(url_or_host)}) <= self.max_domains
+        return len((set(self.all_domains) | set(visited) | {site_of(url_or_host)}) - set(self.family)) <= self.max_domains
 
     # -- growing it: only by the user's yes ------------------------------------------------------------------
     def with_site(self, url_or_host: str) -> "TaskScope":
@@ -248,5 +254,5 @@ def build(request: str, *, profile_fields=(), start_page: str = "", apps=()) -> 
     sc = TaskScope(request=req, domains=frozenset(sorted(domains)[:MAX_DOMAINS]),
                    apps=frozenset(_fold(a) for a in apps), commits=commits,
                    saves=bool(_SAVE_WORDS.search(req)),
-                   profile_fields=frozenset(profile_fields), hosts=request_hosts(req))
+                   profile_fields=frozenset(profile_fields), hosts=request_hosts(req), family=request_family(req))
     return sc.with_start_page(start_page) if start_page else sc
