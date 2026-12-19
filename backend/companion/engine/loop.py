@@ -39,6 +39,12 @@ from .lines import answer as answer_words
 from .modes import Mode
 from .planner import MAX_LINES, PlanRequest, PlannerError
 from .safety import ALLOW, CONFIRM, DENY, READ_ONLY_KINDS, Safety, Verdict
+
+TEXT_KINDS = frozenset({CommandKind.TYPE, CommandKind.KEY})  # the lines that put text in (a key line can paste)
+# a done line saying text was written by this task
+WROTE_CLAIM = re.compile(r"\b(wrote|written|typed|drafted|composed|filled (it |them |the \w+ )?in|"
+                         r"(added|entered|put|inserted) (the |a |an |some |your |this )?(text|note|letter|line|lines|"
+                         r"paragraph|paragraphs|title|heading|words|message|reply|sentence|sentences)\b)", re.I)
 from .trace import EngineTrace, command_fields, target_fields
 
 # Outcomes
@@ -847,6 +853,8 @@ class Engine:
         self._play_before: tuple[str, dict] | None = None  # (site, what its player showed before Oculiz acted)
         self._told_only_opened = False  # a done after only opening something was questioned once
         self._read_acts = 0  # actions that change nothing (wait_for, scroll, hover)
+        self._text_acts = 0  # actions that put text in (type, key)
+        self._told_no_text = False  # a done claiming writing with no text put in was questioned once
         self._files_acted: Optional[int] = None  # self.acted right after Files (a done with no screen work says nothing)
         # Freefall parity: Guide mode shows each step (ring, ink, a spoken line) and waits for the user to do it
         self.shown = 0
@@ -2490,6 +2498,8 @@ class Engine:
         self.acted += 1
         if cmd.kind in READ_ONLY_KINDS:
             self._read_acts += 1  # a wait, a scroll, a hover: nothing changed by it
+        elif cmd.kind in TEXT_KINDS and res.ok:
+            self._text_acts += 1  # text went in (typed, keyed or pasted)
         entry.state = tasks_mod.DONE if res.ok else tasks_mod.FAILED
         self.trace.event("act", **command_fields(cmd), ok=res.ok, reason=res.reason, changed=res.changed,
                          act_ms=int((time.monotonic() - t1) * 1000), line_ms=int((time.monotonic() - t0) * 1000))
@@ -2560,6 +2570,13 @@ class Engine:
                 and not just_open(self.goal) and "?" not in self.goal and not live_question(self.goal)
                 and not just_asked(self.goal))
 
+    def _wrote_nothing(self, words: str) -> bool:
+        """The done line says text was written, and nothing in this task could have put text anywhere: no type or key
+        line, no change through the document's own commands, no file work, nothing done in the background."""
+        return (bool(WROTE_CLAIM.search(words)) and self.mode != Mode.DRY_RUN and not self._text_acts
+                and not self._direct_lines and not (self.office is not None and self.office.changes)
+                and self._files_acted is None)
+
     async def _done(self, cmd: Command) -> None:
         words = cmd.text.strip()[:2000] or "Done."  # live: a 300-char cap cut an answer mid-sentence
         if self.office is not None and self.office.changes and not self.acted and self.mode != Mode.DRY_RUN:
@@ -2584,6 +2601,18 @@ class Engine:
             self._answers.append("SO FAR THIS TASK HAS ONLY OPENED SOMETHING: nothing was written, typed, clicked or "
                                  "changed. Whatever you see was there before this task. If the goal still needs doing, "
                                  "do it now; if it really was already done, write done saying it was already there.")
+            raise _Replan()
+        if self._wrote_nothing(words) and not self._told_no_text:
+            # live, 19 Dec (round 6): Word was already open with a note from an earlier task; Oculiz brought it forward,
+            # clicked a dialog's OK and said "I opened a new document and wrote the note". Counting kinds of action
+            # missed it (a click is work); what proves writing is text going in, and code knows whether any did
+            self._told_no_text = True
+            self.trace.event("verify", outcome="wrote_nothing")
+            self._answers.append("THIS TASK HAS PUT NO TEXT ANYWHERE: no type or key line ran and no document was "
+                                 "changed, so any text you see was there before this task. If the goal asks for "
+                                 "writing, write it now (if it asks for a new document, make one with the app's own "
+                                 "New command first); if it really was already there, say that in done, not that you "
+                                 "wrote it.")
             raise _Replan()
         if self.acted and (self._ledger.pending() or self._ledger.failed()):
             # item 2: the last actions are read back from the real screen before done is believed

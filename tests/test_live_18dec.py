@@ -1428,6 +1428,45 @@ async def test_a_done_after_only_opening_an_app_is_questioned_once():
     assert (await e.run()).line == "Word is open." and len(e.planner.requests) == 1
 
 
+async def test_a_done_claiming_writing_with_no_text_put_in_is_questioned_once():
+    """Live, 19 Dec (round 6): Word already held a note from an earlier task. Oculiz brought it forward, clicked a
+    dialog's OK and said it had written the note. A click is work, so the only-opened check didn't see it."""
+    from backend.companion.autopilot.types import CommandKind
+    from backend.companion.engine import modes
+    from backend.companion.engine.loop import DONE, TEXT_KINDS, WROTE_CLAIM, Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.nowindow import NoWindow
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    class Host:
+        async def say(self, text):
+            pass
+
+    modes.set_consent(Mode.DRIVE, True)
+
+    def eng(goal, replies, text_acts=0):
+        e = Engine(goal=goal, driver=NoWindow(), planner=ScriptedPlanner(replies), host=Host(), mode=Mode.DRIVE,
+                   actor=object())
+        e.acted, e._opens, e._read_acts, e._text_acts = 3, 1, 1, text_acts  # opened, waited, clicked OK
+        return e
+
+    e = eng("open a new word document and write a thank-you note to Priya",
+            ['done "I opened a new document and wrote the note."\n', 'done "The note was already there."\n'])
+    res = await e.run()
+    assert res.outcome == DONE and res.line == "The note was already there." and len(e.planner.requests) == 2
+    assert "PUT NO TEXT ANYWHERE" in e.planner.requests[1].history
+    e = eng("write a thank-you note in word", ['done "I wrote the note."\n'], text_acts=1)  # text went in
+    assert (await e.run()).line == "I wrote the note." and len(e.planner.requests) == 1
+    e = eng("make the title bold", ['done "I made the title bold."\n'])  # no writing claimed
+    assert (await e.run()).line == "I made the title bold." and len(e.planner.requests) == 1
+    assert CommandKind.TYPE in TEXT_KINDS and CommandKind.KEY in TEXT_KINDS
+    for said in ("I wrote it.", "I typed your name.", "I added a note at the end.", "I filled in the form.",
+                 "The letter is written."):
+        assert WROTE_CLAIM.search(said), said
+    for said in ("I opened Word.", "I made it bold.", "I added a slide.", "Saved it to Documents."):
+        assert not WROTE_CLAIM.search(said), said
+
+
 def test_office_lock_files_are_never_search_results(tmp_path):
     from backend.companion import folders
     from backend.companion.platform import files
