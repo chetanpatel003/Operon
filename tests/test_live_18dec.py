@@ -1467,6 +1467,30 @@ async def test_a_done_claiming_writing_with_no_text_put_in_is_questioned_once():
         assert not WROTE_CLAIM.search(said), said
 
 
+async def test_an_open_request_with_nothing_opened_is_questioned_once():
+    """Live, 19 Dec (round 7): "open my EV deck" with the deck open behind Word was answered in words."""
+    from backend.companion.engine import modes
+    from backend.companion.engine.loop import DONE, Engine, asks_to_open
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.nowindow import NoWindow
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    class Host:
+        async def say(self, text):
+            pass
+
+    modes.set_consent(Mode.DRIVE, True)
+    e = Engine(goal="open my EV deck", driver=NoWindow(),
+               planner=ScriptedPlanner(['done "It is already open in PowerPoint."\n', 'done "It is open."\n']),
+               host=Host(), mode=Mode.DRIVE, actor=object())
+    res = await e.run()
+    assert res.outcome == DONE and len(e.planner.requests) == 2
+    assert "NOTHING HAS BEEN OPENED" in e.planner.requests[1].history
+    assert asks_to_open("open my EV deck") and asks_to_open("please bring up the budget")
+    assert not asks_to_open("show me where the bold button is") and not asks_to_open("open word and write a note")
+    assert not asks_to_open("what is open?")
+
+
 def test_office_lock_files_are_never_search_results(tmp_path):
     from backend.companion import folders
     from backend.companion.platform import files

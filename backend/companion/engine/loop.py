@@ -533,6 +533,13 @@ def just_open(goal: str) -> bool:
         r"print|save|scroll|go to|find|how|what|why)\b", g)
 
 
+def asks_to_open(goal: str) -> bool:
+    """Only opening something, by the words for opening ("open my EV deck", "bring up the budget"); "show me" also
+    asks to point, so it isn't one."""
+    g = " ".join((goal or "").lower().split())
+    return just_open(g) and bool(re.match(r"(?:please |can you |could you )*(?:open|launch|bring up|pull up)\b", g))
+
+
 def live_question(goal: str) -> bool:
     """Only a question about live facts (the next match, trains, the weather, news, a price), with nothing to open, make
     or do and nothing on the screen in it: the web search's own answer is the whole answer. Live, 18 Dec: such a question
@@ -855,6 +862,7 @@ class Engine:
         self._read_acts = 0  # actions that change nothing (wait_for, scroll, hover)
         self._text_acts = 0  # actions that put text in (type, key)
         self._told_no_text = False  # a done claiming writing with no text put in was questioned once
+        self._told_not_opened = False  # a done for an open request with nothing opened was questioned once
         self._files_acted: Optional[int] = None  # self.acted right after Files (a done with no screen work says nothing)
         # Freefall parity: Guide mode shows each step (ring, ink, a spoken line) and waits for the user to do it
         self.shown = 0
@@ -2601,6 +2609,16 @@ class Engine:
             self._answers.append("SO FAR THIS TASK HAS ONLY OPENED SOMETHING: nothing was written, typed, clicked or "
                                  "changed. Whatever you see was there before this task. If the goal still needs doing, "
                                  "do it now; if it really was already done, write done saying it was already there.")
+            raise _Replan()
+        if asks_to_open(self.goal) and not self.acted and self.mode != Mode.DRY_RUN and not self._direct_lines \
+                and self._files_acted is None and not self._told_not_opened:
+            # live, 19 Dec (round 7): "open my EV deck" with the deck open behind Word was answered "it's already open
+            # in PowerPoint", and Word stayed in front. Opening is asked so it can be seen: code knows nothing was
+            self._told_not_opened = True
+            self.trace.event("verify", outcome="opened_nothing")
+            self._answers.append("THE USER ASKED TO OPEN IT AND NOTHING HAS BEEN OPENED OR BROUGHT FORWARD: they want "
+                                 "to see it. If it is already open, open it again (open app on the app that has it: "
+                                 "the open window comes to the front), then done.")
             raise _Replan()
         if self._wrote_nothing(words) and not self._told_no_text:
             # live, 19 Dec (round 6): Word was already open with a note from an earlier task; Oculiz brought it forward,
