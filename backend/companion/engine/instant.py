@@ -440,13 +440,17 @@ def _site(s: str) -> Optional[tuple]:
     return sites.open_command(f"open {hi.group('t')}" if hi else s)
 
 
-def bind(inst: Instant, obs: Observation, pointer: Optional[tuple] = None) -> Optional[list]:
+def bind(inst: Instant, obs: Observation, pointer: Optional[tuple] = None, browser: bool = False) -> Optional[list]:
     """The instant's Commands on this look, or None (the planner decides): click needs a control under the pointer,
     type needs a focused field, the browser phrases need a supported browser in front."""
     if inst.kind == "open_site":
         return list(inst.commands)  # G1: needs no window
     if inst.browser_only and obs.lane != Lane.WEB:
-        return None
+        # `browser`: a known browser's window is the task's, though its page couldn't be read as a page (Windows
+        # reads no browser page yet: live, 19 Dec, "scroll to the top" in Edge went to the AI, 20 s). Its keys work
+        # there as in the web lane; "back" is a web-lane command the window lane has no way to do
+        if not browser or any(c.kind != CommandKind.KEY for c in inst.commands):
+            return None
     if inst.kind == "type":
         f = focused_field(obs)
         return [Command(CommandKind.TYPE, ref=f.ref, text=inst.text)] if f is not None else None

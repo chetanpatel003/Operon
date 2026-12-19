@@ -1701,3 +1701,17 @@ def test_naming_a_product_names_its_official_addresses_without_using_up_the_site
     assert {"google.com", "youtube.com", "linkedin.com"} <= set(s.domains) and s.room_for("https://sheets.new")
     assert not scope.build("open my docs").has_site("https://docs.google.com")  # "docs" alone is a folder
     assert not scope.build("open a doc").has_site("https://docs.new")
+
+
+def test_browser_keys_work_in_a_browser_window_whose_page_is_not_read():
+    """Live, 19 Dec: on Windows no browser page is read, so "scroll to the top" in Edge went to the AI (20 s)."""
+    from backend.companion.autopilot.types import Lane, Observation
+    from backend.companion.engine.instant import Memory, bind, match
+
+    obs = Observation(lane=Lane.DESKTOP, controls=(), data_text="", title="Jobs | LinkedIn - Edge", where="",
+                      window_id="1", ts=0.0)
+    top = match("scroll to the top", memory=Memory())
+    assert bind(top, obs) is None  # not a browser: the planner (Home moves an editor's caret)
+    assert [c.key for c in bind(top, obs, browser=True)] == ["Home"]
+    back = match("go back", memory=Memory())
+    assert bind(back, obs, browser=True) is None  # "back" is a web-lane command

@@ -1098,7 +1098,10 @@ class Engine:
                 pointer = self._pointer() if self._pointer is not None else _platform_pointer()
             except Exception:
                 pointer = None
-        cmds = instant_mod.bind(inst, obs, pointer)
+        from .entry import BROWSER_APPS
+
+        window = getattr(getattr(self.driver, "scope", None), "window", None) or {}
+        cmds = instant_mod.bind(inst, obs, pointer, browser=str(window.get("app") or "").lower() in BROWSER_APPS)
         if not cmds:
             self.trace.event("instant", kind=inst.kind, outcome="to_planner")
             return None
