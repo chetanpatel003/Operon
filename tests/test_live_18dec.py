@@ -1393,3 +1393,32 @@ async def test_a_play_request_ending_any_way_starts_what_it_started_from_the_sta
     e._play_before = None  # not a play request
     await e.run()
     assert sought == ["youtube"]
+
+
+async def test_a_done_after_only_opening_an_app_is_questioned_once():
+    """Live, 19 Dec: "open a new word document and write a short thank-you note…" opened Word, saw an older note and
+    said it had written it."""
+    from backend.companion.engine import modes
+    from backend.companion.engine.loop import DONE, Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.nowindow import NoWindow
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    class Host:
+        async def say(self, text):
+            pass
+
+    modes.set_consent(Mode.DRIVE, True)
+
+    def eng(goal, replies):
+        e = Engine(goal=goal, driver=NoWindow(), planner=ScriptedPlanner(replies), host=Host(), mode=Mode.DRIVE,
+                   actor=object())
+        e.acted = e._opens = 1  # Word was opened, nothing else
+        return e
+
+    e = eng("open a new word document and write a thank-you note", ['done "I wrote it."\n', 'done "It was already there."\n'])
+    res = await e.run()
+    assert res.outcome == DONE and res.line == "It was already there." and len(e.planner.requests) == 2
+    assert "ONLY OPENED" in e.planner.requests[1].history
+    e = eng("open word", ['done "Word is open."\n'])  # opening was the whole request
+    assert (await e.run()).line == "Word is open." and len(e.planner.requests) == 1

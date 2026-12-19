@@ -845,6 +845,7 @@ class Engine:
         self._screen_instead = False  # Files handed back a job it has no built-in way to do: done on the screen
         self._asked_in: tuple[str, str] | None = None  # (app, title) in front when the request was made
         self._play_before: tuple[str, dict] | None = None  # (site, what its player showed before Oculiz acted)
+        self._told_only_opened = False  # a done after only opening something was questioned once
         self._files_acted: Optional[int] = None  # self.acted right after Files (a done with no screen work says nothing)
         # Freefall parity: Guide mode shows each step (ring, ink, a spoken line) and waits for the user to do it
         self.shown = 0
@@ -1674,7 +1675,8 @@ class Engine:
                          "write screen: its window then comes forward and you get its controls.")
         elif self.no_window:
             parts.append("NO WINDOW IS IN FRONT: there is no screen to click, type or scroll in. Answer, ask, open a "
-                         "site (open url) or an app, or play; for anything on the screen, say what to bring forward.")
+                         "site (open url) or an app, or play. Anything to be done or shown in an app (clicking in it, "
+                         "pointing at it): open app that app first (one already open comes forward), then do it there.")
         return "\n".join(parts)
 
     def _asked_in_elsewhere(self) -> str:
@@ -2546,6 +2548,14 @@ class Engine:
             self._escalated = True
             self.trace.event("escalate", why=why, misses=self._misses)
 
+    def _only_opened(self) -> bool:
+        """This task opened apps or pages and did nothing else, for a goal that asks for more than opening (a
+        question is answered in words, and is never this)."""
+        return (self.acted > 0 and self.acted == self._opens and self.mode != Mode.DRY_RUN and not self._direct_lines
+                and not (self.office is not None and self.office.changes) and self._files_acted is None
+                and not just_open(self.goal) and "?" not in self.goal and not live_question(self.goal)
+                and not just_asked(self.goal))
+
     async def _done(self, cmd: Command) -> None:
         words = cmd.text.strip()[:2000] or "Done."  # live: a 300-char cap cut an answer mid-sentence
         if self.office is not None and self.office.changes and not self.acted and self.mode != Mode.DRY_RUN:
@@ -2562,6 +2572,15 @@ class Engine:
                 raise _Finish(self._result(DONE, words))  # nothing to act on: the planner just answered
             self.tasks.add_command("Finish", "done", tasks_mod.PLANNED)
             raise _Finish(await self._show_plan())
+        if self._only_opened() and not self._told_only_opened:
+            # live, 19 Dec: "open a new word document and write a thank-you note" opened Word, saw a note left there
+            # earlier and said "I opened a new document and wrote it". Code knows what this task did: told once
+            self._told_only_opened = True
+            self.trace.event("verify", outcome="only_opened")
+            self._answers.append("SO FAR THIS TASK HAS ONLY OPENED SOMETHING: nothing was written, typed, clicked or "
+                                 "changed. Whatever you see was there before this task. If the goal still needs doing, "
+                                 "do it now; if it really was already done, write done saying it was already there.")
+            raise _Replan()
         if self.acted and (self._ledger.pending() or self._ledger.failed()):
             # item 2: the last actions are read back from the real screen before done is believed
             seen = await self.driver.observe()
