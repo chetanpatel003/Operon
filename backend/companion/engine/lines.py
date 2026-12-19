@@ -60,6 +60,11 @@ def answer(line: str) -> str:
     # "2. Open…'): a quote that closes a sentence (or a colon, a bracket) and opens again is a new line, never words.
     s = re.sub(r'(?<=[.:!?)])"[ \t]+"(?=\S)', "\n", s)
     s = "\n".join(x.lstrip()[1:] if x.lstrip().startswith('"') and x.count('"') % 2 else x for x in s.split("\n"))
+    # The same strings one a line ('…Windows 11:' / '"1. Right-click…"' / '"2. Click Background."'): in an answer
+    # of several lines, a line that is one whole quoted string is that string
+    rows = s.split("\n")
+    if len(rows) > 1:
+        s = "\n".join(m.group(1) if (m := re.fullmatch(r'\s*"([^"]+)"\s*', x)) else x for x in rows)
     return tidy(re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", s))
 
 

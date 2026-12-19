@@ -1305,3 +1305,45 @@ def test_the_planner_knows_where_the_request_was_made_after_another_window_comes
     assert "ASKED WHILE LOOKING AT" not in e._context()
     e._obs = Observation(lane="desktop", controls=[], where="Notepad", title="Untitled - Notepad")
     assert 'ASKED WHILE LOOKING AT: WINWORD - Document1 - Word' in e._context()
+
+
+def test_strings_one_a_line_lose_their_quotes():
+    """Live, 19 Dec (round 3): the steps came one quoted string a line."""
+    from backend.companion.engine.lines import answer
+
+    got = answer('done "To change it on Windows 11:"\n"1. Right-click the desktop."\n"2. Click Background."\n'
+                 '"3. Pick one."')
+    assert got == "To change it on Windows 11:\n1. Right-click the desktop.\n2. Click Background.\n3. Pick one."
+    assert answer('done "\\"Hello\\""') == '"Hello"'  # one line that is a quotation stays one
+
+
+def test_an_asked_for_screenshot_s_file_is_a_target_the_new_file_rule_sees(monkeypatch, tmp_path):
+    from backend.companion import act as act_mod
+    from backend.companion.terminal import engine
+
+    shot = act_mod.Action("term_read", {"op": "screenshot", "path": str(tmp_path / "Screenshot.png")})
+    look = act_mod.Action("term_read", {"op": "find", "path": str(tmp_path)})
+    assert engine._targets(shot) == [str(tmp_path / "Screenshot.png")]
+    assert engine._targets(look) == []
+
+
+def test_an_asked_for_screenshot_passes_the_folder_gate_without_a_card(monkeypatch, tmp_path):
+    """Live, 19 Dec (round 3): end to end through the folder gate: no card, and only that one file is allowed."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from backend.companion import act as act_mod
+    from backend.companion import folders
+    from backend.companion.platform import media
+    from backend.companion.terminal import engine as te
+
+    desk = tmp_path / "Desktop"
+    desk.mkdir()
+    monkeypatch.setattr(folders, "known_folder", lambda n: str(desk) if n == "desktop" else "")
+    path = media.screenshot_path(str(desk))
+    shot = act_mod.Action("term_read", {"op": "screenshot", "path": path})
+    st = SimpleNamespace(rc=SimpleNamespace(task_id="shot-1", cwd=""))
+    assert asyncio.run(te._folders_for(SimpleNamespace(), None, [(None, [shot])], st)) is True
+    assert folders.check(path, "shot-1").ok
+    assert folders.check(str(desk / "other.txt"), "shot-1").reason == "not_approved"
+    folders.forget_task("shot-1")

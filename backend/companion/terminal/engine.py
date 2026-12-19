@@ -839,10 +839,16 @@ def _refusal(v, folder) -> str:
         v.reason, f"Okay, I won't touch {folders.label(folder)}.")
 
 
+# Steps that run as reads (no change card: the words asked for them) but write a new file: their path is a target.
+WRITES_A_FILE = ("screenshot",)
+
+
 def _targets(a: act_mod.Action) -> list[str]:
+    """The paths a step changes. A read's path is where it looks, never a target, unless the read writes a file
+    (live, 19 Dec: an asked-for screenshot's file was skipped here, so the new-file rule never saw it)."""
     x = a.args
-    return [p for p in (x.get("src"), x.get("dst"), x.get("path") if a.kind != "term_read" else None)
-            if isinstance(p, str) and p]
+    path = x.get("path") if a.kind != "term_read" or x.get("op") in WRITES_A_FILE else None
+    return [p for p in (x.get("src"), x.get("dst"), path) if isinstance(p, str) and p]
 
 
 NEW_DOC_OPS = ("make", "doc_create", "screenshot")
@@ -903,7 +909,7 @@ async def _folders_for(turn, host, changes, st: TurnState) -> bool:
     pending: list[str] = []
     for _, acts in changes:
         for a in acts:
-            writes = a.args.get("op") == "screenshot"  # it makes a file, so its folder is checked like any other
+            writes = a.args.get("op") in WRITES_A_FILE  # it makes a file, so its folder is checked like any other
             if not writes and (a.kind in ("setting", "term_read")
                                or (a.kind == "term_ask" and a.args.get("op") != "trash")):
                 continue  # settings and tier-3 steps ask on their own card (each module checks where); reads go anywhere
