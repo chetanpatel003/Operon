@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import json
 from typing import Literal
 
@@ -608,9 +609,76 @@ async def confirm_listen(body: ConfirmVoiceBody) -> dict:
 
     if not act.CONFIRMS.pending(body.id):
         return {"ok": False, "error": "stale"}
+    ev = _HANDS_FREE.get(body.id)
+    if ev is not None:  # the talk key takes over from a hands-free listen
+        ev.set()
+        for _ in range(40):
+            if body.id not in _HANDS_FREE:
+                break
+            await asyncio.sleep(0.05)
     rec = shared_recorder()
     ok = await asyncio.to_thread(rec.start)
     return {"ok": ok, "error": rec.error}
+
+
+# A card waiting for a spoken answer with no key held ("confirm", "go ahead", "cancel"). The talk key still works and
+# takes over: it ends this listen first.
+_HANDS_FREE: dict[str, "threading.Event"] = {}
+HANDS_FREE_MAX_S = 8.0       # no speech in this long: stop listening, the card stays
+HANDS_FREE_QUIET_S = 0.9     # this long quiet after speech: the answer is whole
+
+
+def _hands_free_audio(cid: str, stop: "threading.Event"):
+    """Listen on the shared recorder until the user has spoken and gone quiet, the card is answered or taken over,
+    or HANDS_FREE_MAX_S passes. Blocking; run in a thread."""
+    import time as _t
+
+    from . import act
+
+    rec = shared_recorder()
+    if rec.active or not rec.start():
+        return None
+    t0, spoke, quiet_since = _t.monotonic(), False, None
+    while not stop.is_set() and act.CONFIRMS.pending(cid) and _t.monotonic() - t0 < HANDS_FREE_MAX_S:
+        _t.sleep(0.05)
+        if rec.speaking():
+            spoke, quiet_since = True, None
+        elif spoke:
+            quiet_since = quiet_since or _t.monotonic()
+            if _t.monotonic() - quiet_since >= HANDS_FREE_QUIET_S:
+                break
+    audio = rec.stop()
+    return audio if spoke and not stop.is_set() and act.CONFIRMS.pending(cid) else None
+
+
+@router.post("/confirm/hands_free")
+async def confirm_hands_free(body: ConfirmVoiceBody) -> dict:
+    """A plain confirm card is up: listen for "confirm", "confirmed", "go ahead", "yes" (or "cancel", "no") without a
+    key. Unclear or silence leaves the card as it is (never a yes, never a cancel). Off with the `confirm_by_voice`
+    setting (settings.json, default on). Only the plain yes/no card: pickers, choices and the other cards keep their
+    own ways."""
+    from . import act, intent
+
+    if app_settings.load().get("confirm_by_voice", True) is False:
+        return {"answer": "off"}
+    if not act.CONFIRMS.pending(body.id):
+        return {"answer": "stale"}
+    if act.CONFIRMS.kind(body.id) != "confirm":
+        return {"answer": "skipped"}
+    stop = threading.Event()
+    _HANDS_FREE[body.id] = stop
+    try:
+        audio = await asyncio.to_thread(_hands_free_audio, body.id, stop)
+    finally:
+        _HANDS_FREE.pop(body.id, None)
+    if not act.CONFIRMS.pending(body.id):
+        return {"answer": "stale"}
+    if audio is None:
+        return {"answer": "none"}
+    heard = intent.yes_no(await asyncio.to_thread(session.transcribe, audio) or "")
+    if heard == "unclear":
+        return {"answer": "none"}
+    return {"answer": act.CONFIRMS.voice(body.id, heard)}
 
 
 @router.post("/confirm/voice")

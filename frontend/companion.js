@@ -1170,6 +1170,22 @@
     updateRegions();
     if (confirmCard.focus) await invoke("companion_focus", { focus: true });
     setTimeout(() => confirmCard && confirmCard.card.confirmButton.focus(), 30);
+    if (confirmCard.kind === "confirm") confirmHandsFree(ev.id);
+  }
+  /** A plain confirm card: once Oculiz has finished reading it out, listen for "confirm", "go ahead", "cancel" with
+   * no key held. Clicking, Enter, Esc and the talk key all still work and end this listen. */
+  async function confirmHandsFree(id) {
+    const t0 = Date.now();
+    while (confirmCard && confirmCard.id === id && turn && turn.speaking && Date.now() - t0 < 8000) {
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    await new Promise((r) => setTimeout(r, 350));  // the room goes quiet: never hear Oculiz's own voice
+    if (!confirmCard || confirmCard.id !== id || confirmCard.listening) return;
+    confirmCard.card.setHint("Listening… say confirm or cancel.");
+    const r = await postJSON("/api/companion/confirm/hands_free", { id });
+    if (!confirmCard || confirmCard.id !== id) return;
+    if (r.answer === "confirm" || r.answer === "cancel" || r.answer === "stale") hideConfirm();
+    else if (!confirmCard.listening) confirmCard.card.setHint(r.answer === "none" ? "Didn't catch that: click, or hold the talk key and say confirm." : "");
   }
   function hideConfirm() {
     if (!confirmCard) return;
