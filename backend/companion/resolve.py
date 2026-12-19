@@ -73,7 +73,7 @@ kholo karo dikhao batao hatao bhejo chalao band dhundo dhundho rakho banao badlo
 STOP = frozenset("""
 the and for with from into onto that this these those them they then than there here have has had you your yours
 mine our ours ourselves myself his her hers its it's not but all any some each every one ones please thanks thank
-okay yes just also again too now about over under after before more less most very really much many few lot lots
+okay yes sure actually maybe anyway just also again too now about over under after before more less most very really much many few lot lots
 like want need would could should might must shall can will am is are was were be been being do does did done
 file files folder folders thing things stuff item items something anything everything nothing way time today
 mera meri mere mujhe hai hain kya kaise kahan aur bhi woh yeh wala wali wale ko ka ki ke se me mein par pe
