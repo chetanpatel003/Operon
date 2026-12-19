@@ -9,6 +9,13 @@
 # "Always Allow" for the keychain and the Screen Recording / Microphone grants.
 # Ad-hoc signing makes every rebuild a new program: the prompts come back.
 mac_signing_identity() {
+    # A build to hand to someone else (OCULIZ_FOR_SHARING=1): ad-hoc. The "Oculiz Dev" certificate is self-made and only
+    # this Mac trusts it; on another Mac a signature from an unknown certificate can stop the app from opening at all
+    # ("The application can't be opened"), where an ad-hoc one gets the normal right-click, Open path.
+    if [ "${OCULIZ_FOR_SHARING:-0}" = "1" ]; then
+        printf '%s\n' "-"
+        return
+    fi
     if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
         printf '%s\n' "$APPLE_SIGNING_IDENTITY"
         return
