@@ -1,6 +1,6 @@
 # Mac test plan: the 19 December live pass (after PR 97)
 
-For Chetan, after building this code on a Mac. It covers the 29 commits made after PR 97 was merged
+For Chetan, after building this code on a Mac. The full list of cases from 18–19 Dec (questions, web facts, music, settings, files, Office, email, browser, scrolling, guide, safety) is `docs/mac-test-cases.md`. It covers the 29 commits made after PR 97 was merged
 (`457572d`) and goes up to `3e11ec9`. Every change was found by using the installed Windows app and was then
 fixed in shared code, behind the platform layer. Part A is automatic tests. Part B is checks in the real app.
 Part C lists the Mac code that is still missing.
