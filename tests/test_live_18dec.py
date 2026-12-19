@@ -1,4 +1,6 @@
 """Bugs the live run of 18 Dec 2026 found, each as it happened on the user's PC."""
+import os
+import types
 import asyncio
 import time
 
@@ -929,3 +931,218 @@ def test_a_drag_that_starts_on_selected_text_clicks_first_so_it_selects(monkeypa
         cmd = Command(CommandKind.DRAG, x=10, y=10, x2=50, y2=10, text="It has been")
         assert asyncio.run(DesktopDriver._drag(me, cmd, lambda *a, **k: None)) == "dragged"
         assert sent == want
+
+
+def test_a_video_asked_for_plays_from_its_start_and_its_window_comes_forward(monkeypatch):
+    import types
+
+    from backend.companion import platform
+    from backend.companion.engine import surface
+    from backend.companion.play import from_start
+
+    assert from_start("https://www.youtube.com/watch?v=abc") == "https://www.youtube.com/watch?v=abc&t=0s"
+    assert from_start("https://www.youtube.com/watch?v=abc&t=95s").endswith("t=95s")
+    assert from_start("https://open.spotify.com/track/x") == "https://open.spotify.com/track/x"
+
+    shown = []
+    wins = [{"hwnd": 1, "process": "WindowsTerminal.exe", "title": "shell"},
+            {"hwnd": 2, "process": "msedge.exe", "title": "Lofi - YouTube"},
+            {"hwnd": 3, "process": "msedge.exe", "title": "Other - Edge"}]
+    fake = types.SimpleNamespace(windows=lambda: types.SimpleNamespace(stack=wins),
+                                 show_window=lambda w: shown.append(w["hwnd"]) or True)
+    monkeypatch.setattr(platform, "get", lambda: fake)
+    before = {w["hwnd"]: w["title"] for w in wins}  # the new tab shows the same title: nothing changed
+    clock = iter([0.0, 0.0, 5.0, 5.0])
+    assert surface.bring_changed(before, lambda p: "msedge" in p.lower(), sleep=lambda s: None,
+                                 clock=lambda: next(clock))
+    assert shown == [2]  # Edge's top-most window, where the link opened
+
+
+def test_a_screenshot_goes_to_the_desktop_where_this_computer_keeps_it(monkeypatch, tmp_path):
+    """Live, 19 Dec: "take a screenshot" said "I'm not allowed in shahb": home + "Desktop" wasn't there (OneDrive)."""
+    from backend.companion import folders
+
+    home = tmp_path / "home"
+    real = tmp_path / "home" / "OneDrive" / "Desktop"
+    real.mkdir(parents=True)
+    monkeypatch.setattr(folders.sys, "platform", "win32")
+    monkeypatch.setattr(folders.os.path, "expanduser", lambda p: str(home) + p[1:] if p.startswith("~") else p)
+    monkeypatch.setattr(folders, "known_folder", lambda n: str(real) if n.lower() == "desktop" else "")
+    from backend.companion.terminal import run
+
+    rc = types.SimpleNamespace(home=str(home), cwd=str(home), pm=os.path)
+    assert run.abs_path("~/Desktop", rc) == str(real)
+
+
+def test_a_file_opens_in_a_store_app_through_windows_open_with(monkeypatch, tmp_path):
+    """Live, 19 Dec: "open meeting notes in notepad" was refused: Windows 11's Notepad has no program file to start.
+    Windows' own Open with list opens it in any registered app; Notepad++ is never taken for Notepad."""
+    from backend.companion.platform import apps
+
+    notes = tmp_path / "notes.txt"
+    notes.write_text("x")
+    asked = []
+    listed = {"notepad": "Notepad", "notepad++": "Notepad++", "winword": "Word"}
+
+    def open_with(path, ext, want):
+        asked.append((ext, sorted(want)))
+        return next((listed[k] for k in sorted(want) if k in listed), "")
+
+    monkeypatch.setattr(apps, "_shell_open_with", open_with)
+    monkeypatch.setattr(apps, "find_app", lambda name, os_name=None: "shell:AppsFolder\\Microsoft.WindowsNotepad!App")
+    assert apps.win_open_with(str(notes), "notepad") == {"path": str(notes), "app": "Notepad"}
+    assert apps.win_open_with(str(notes), "Notepad++")["app"] == "Notepad++"
+    assert asked[1] == (".txt", ["notepad++"])  # its own name only: never widened to plain Notepad
+    assert apps.win_open_with(str(notes), "WINWORD.EXE")["app"] == "Word"
+
+
+def test_a_question_about_a_file_is_decided_from_its_meaning_not_a_word_list(monkeypatch):
+    """Live, 19 Dec: "what's in it" right after a find was refused 4 times (P2's fixed word list) and said "Done."
+    One separate quick question decides; offline, the word list is the answer, so nothing is read on a guess."""
+    import asyncio
+
+    from backend.companion.engine import quick
+    from backend.companion.terminal import engine
+
+    st = types.SimpleNamespace(may_read=None, rc=types.SimpleNamespace(home="C:\\Users\\u"))
+    steps = []
+    turn = types.SimpleNamespace(user_text="what's in it", files_earlier=["C:\\Users\\u\\Documents\\notes.txt"],
+                                 tr=types.SimpleNamespace(step=lambda *a: steps.append(a)))
+    cmd = types.SimpleNamespace(text='Get-Content "~/Documents/notes.txt"')
+    yes = quick.ScriptedQuick({quick.ABOUT_CONTENTS: True})
+    monkeypatch.setattr(engine, "QUICK", lambda: yes)
+    assert asyncio.run(engine._may_read(turn, st, cmd)) is True
+    assert "EARLIER: ~/Documents/notes.txt" in yes.asked[0][1].replace("\\", "/") and "REQUEST: what's in it" in yes.asked[0][1]
+    asyncio.run(engine._may_read(turn, st, cmd))
+    assert len(yes.asked) == 1  # once a turn
+
+    st.may_read = None
+    monkeypatch.setattr(engine, "QUICK", lambda: quick.ScriptedQuick({quick.ABOUT_CONTENTS: RuntimeError("offline")}))
+    assert asyncio.run(engine._may_read(turn, st, cmd)) is False  # offline: the fixed list, which says no
+    turn.user_text = "what does it say"
+    assert asyncio.run(engine._may_read(turn, st, cmd)) is True  # the list's own words need no question
+
+
+def test_a_find_says_where_it_found_the_file_and_the_answer_is_never_cut():
+    from backend.companion.terminal.engine import _closing
+
+    reads = [("miss", "No notes test found in OneDrive/Desktop."), ("read", "Found notes test.txt in Documents."),
+             ("miss", "No notes test found in Downloads."), ("words", "It's in Documents\\Oculiz Test.")]
+    assert _closing([], reads) == ["Found notes test.txt in Documents.", "It's in Documents\\Oculiz Test."]
+    nowhere = [("miss", "No x found in Desktop."), ("miss", "No x found in Downloads.")]
+    assert _closing([], nowhere) == ["No x found in Desktop.", "No x found in Downloads."]
+
+
+async def test_a_job_files_has_no_built_in_way_for_goes_to_the_screen_unsaid():
+    """Live, 19 Dec: "open meeting notes in notepad": Files told the user to open it with File, Open themselves.
+    Now Files hands it back (outcome "unable": why, what it tried) and the engine does it on the screen; nothing is
+    said until the task's own end. In a mode that may not use the screen, Files says its line as before."""
+    from backend.companion.engine import modes
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.nowindow import NoWindow
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    modes.set_consent(Mode.DRIVE, True)
+    modes.set_mode(Mode.DRIVE)
+
+    class Files:
+        def __init__(self):
+            self.calls = []
+
+        async def run(self, what, work=False, screen=False):
+            self.calls.append(screen)
+            return {"outcome": "unable", "said": [], "ended": "unable", "why": "Notepad doesn't take a file from me.",
+                    "tried": 'oculiz open-with "~/Documents/notes.txt" Notepad'}
+
+    class Host:
+        def __init__(self):
+            self.said = []
+
+        async def say(self, text):
+            self.said.append(text)
+
+        async def ask(self, *a):
+            return None
+
+    f, plan = Files(), ScriptedPlanner(['files "open notes.txt in Notepad"\n', 'done "Opened it."\n'])
+    e = Engine(goal="open notes in notepad", driver=NoWindow(), planner=plan, host=Host(), mode=Mode.DRIVE,
+               actor=object(), files=f)
+    await e.run()
+    assert f.calls == [True] and e._screen_instead
+    told = " ".join(e._answers)
+    assert "NO BUILT-IN WAY" in told and "~/Documents/notes.txt" in told and "File, Open" in told
+    assert [r["phase"] for r in e.trace.records if r["event"] == "files"][-1] == "screen_instead"
+
+
+async def test_files_hands_back_only_when_the_engine_may_use_the_screen():
+    from backend.companion.terminal import engine as term
+
+    said = []
+
+    async def say(turn, host, line):
+        said.append(line)
+
+    steps = []
+    turn = types.SimpleNamespace(files_screen=True, tr=types.SimpleNamespace(step=lambda *a: steps.append(a)))
+    st = term.TurnState.__new__(term.TurnState)
+    st.failed, st.ended = False, ""
+    cmd = types.SimpleNamespace(text='oculiz open-with "~/notes.txt" Notepad')
+    import pytest
+
+    mp = pytest.MonkeyPatch()
+    mp.setattr(term, "_say", say)
+    try:
+        await term._fail(turn, None, st, "not_yet", "Notepad doesn't take a file from me.", cmd)
+        assert said == [] and st.ended == "unable" and turn.files_unable["tried"] == cmd.text
+        turn.files_screen = False  # Background, dry run, or the screen was already tried: said as before
+        st2 = term.TurnState.__new__(term.TurnState)
+        st2.failed, st2.ended, st2.said, st2.read_said, st2.notes, st2.tail, st2.unreadable, st2.found = \
+            False, "", [], [], [], [], 0, []
+        await term._fail(turn, None, st2, "not_yet", "Notepad doesn't take a file from me.", cmd)
+        assert said == ["Notepad doesn't take a file from me."]
+        await term._fail(turn, None, st2, "missing", "No such file.", cmd)  # only "no built-in way" is handed back
+        assert said[-1] == "No such file."
+    finally:
+        mp.undo()
+
+
+def test_keys_before_oculiz_acts_are_the_user_working_not_a_takeover():
+    """Live, 19 Dec: typing in another app stopped 3 requests 5 s in, before Oculiz had done anything. Before its first
+    action a key or the mouse is the user using their computer; once it acts, either is a takeover."""
+    from backend.companion.engine import modes
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.nowindow import NoWindow
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    modes.set_consent(Mode.DRIVE, True)
+    modes.set_mode(Mode.DRIVE)
+
+    class Signals:
+        def __init__(self):
+            self.why, self.carried = "key", 0
+
+        def carry_on(self):
+            self.carried += 1
+            self.why = ""
+
+        def _read(self):
+            return (0.0, 0.0)
+
+    class Driver(NoWindow):
+        def __init__(self):
+            super().__init__()
+            self.signals = Signals()
+
+        def stop_requested(self):
+            return False
+
+        def pause_requested(self):
+            return bool(self.signals.why)
+
+    d = Driver()
+    e = Engine(goal="x", driver=d, planner=ScriptedPlanner([]), host=None, mode=Mode.DRIVE, actor=object())
+    assert e.stopped() is False and d.signals.carried == 1  # nothing acted yet: carry on
+    d.signals.why, e.acted = "key", 1
+    assert e.stopped() is True  # Oculiz is acting: the user's key is a takeover

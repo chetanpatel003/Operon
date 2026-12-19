@@ -573,12 +573,15 @@ class FilesHost:
     def __init__(self, turn, host) -> None:
         self.turn, self.host = turn, host
 
-    async def run(self, what: str, work: bool = False) -> dict:
+    async def run(self, what: str, work: bool = False, screen: bool = False) -> dict:
+        """screen: the engine may do on the screen what Files has no built-in way to do; Files then hands it back
+        (outcome "unable", with "why" and "tried") instead of saying it can't."""
         from .. import session
 
         t = self.turn
         before = len(getattr(t, "said_lines", []) or [])
         t.files_refused = False
+        t.files_screen, t.files_unable = screen, None
         t.files_now = what
         t.work = work  # `make`: a finished thing to write; loop.decide gives it the strongest AI
         if not str(getattr(t, "user_text", "") or "").strip():
@@ -588,12 +591,16 @@ class FilesHost:
         finally:
             t.files_now = None
             t.work = False
+            t.files_screen = False
             try:
                 t.tr.set_path("engine")
             except Exception:
                 pass
         said = list((getattr(t, "said_lines", []) or [])[before:])
         term = (t.tr.rec.get("terminal") or {}) if hasattr(t, "tr") else {}
+        unable = getattr(t, "files_unable", None)
+        if unable:
+            return {"outcome": "unable", "said": said, "ended": "unable", **unable}
         outcome = "cancelled" if getattr(t, "files_refused", False) else str(t.tinfo.get("outcome") or "")
         return {"outcome": outcome, "said": said, "ended": str(term.get("ended") or "")}
 

@@ -210,6 +210,9 @@ def win_open_with(path: str, app: str) -> dict:
     kind = office.kind_of(path)
     if kind and _norm(app) in {_norm(x) for x in also(office.APP_NAMES[kind])} | {kind} and office.installed(path):
         return {"path": path, "app": office.APP_NAMES[kind], "front": office.show(path)}
+    named = open_with_app(path, app)
+    if named:
+        return {"path": path, "app": named}
     where = find_app(app, "windows")
     if where is None:
         raise FilesError("missing", f"{app} isn't installed, as far as I can see.")
@@ -218,6 +221,99 @@ def win_open_with(path: str, app: str) -> dict:
         raise FilesError("not_yet", f"{app_name(where)} doesn't take a file from me. Open it there with File, Open.")
     proc.start([exe, path])  # the user's own file, in the app they named
     return {"path": path, "app": app_name(where)}
+
+
+
+def open_with_app(path: str, app: str) -> str:
+    """The file opened in `app` through Windows' own "Open with" list for its kind of file: every app this computer has
+    registered for it, Store apps (Notepad, Paint, Photos, Media Player) and desktop apps alike. Live, 19 Dec: "open
+    meeting notes in notepad" was refused, since Windows 11's Notepad has no program file to start. Returns the app's
+    own name, or "" when the app isn't in that list (or Windows refused): the caller tries the next way."""
+    ext = os.path.splitext(path)[1]
+    want = _handler_keys(app)
+    if not ext or not want:
+        return ""
+    try:
+        return _shell_open_with(os.path.abspath(path), ext, want)
+    except Exception:
+        return ""
+
+
+def _key(name: str) -> str:
+    """A name as Open with's entries are matched: case, spaces, dots and dashes don't count; "+" and "#" do, so
+    Notepad++ is never Notepad."""
+    n = re.sub(r"\.exe$", "", (name or "").lower().strip())
+    return re.sub(r"[\s._-]+", "", n)
+
+
+def _handler_keys(app: str) -> set:
+    """The keys `app` may be listed under: its own, and its known other names (also) when nothing in it is a symbol
+    that also() would drop."""
+    words = (app or "").strip().lower()
+    short = re.sub(r"^(?:the|my)\s+|\s+(?:app|application|program)$", "", words)
+    keys = {_key(words), _key(short)} - {""}
+    if all(k == _norm(k) for k in keys):
+        keys |= {_key(x) for x in also(app)}
+    return keys - {""}
+
+
+def _shell_open_with(path: str, ext: str, want: set) -> str:
+    import ctypes
+    from ctypes import POINTER, byref, c_int, c_ulong, c_void_p, c_wchar_p
+
+    from comtypes import COMMETHOD, GUID, HRESULT, IUnknown
+
+    class IAssocHandler(IUnknown):
+        _iid_ = GUID("{F04061AC-1659-4a3f-A954-775AA57FC083}")
+        _methods_ = [
+            COMMETHOD([], HRESULT, "GetName", (["out"], POINTER(c_wchar_p), "name")),
+            COMMETHOD([], HRESULT, "GetUIName", (["out"], POINTER(c_wchar_p), "name")),
+            COMMETHOD([], HRESULT, "GetIconLocation", (["out"], POINTER(c_wchar_p), "path"), (["out"], POINTER(c_int), "i")),
+            COMMETHOD([], HRESULT, "IsRecommended"),
+            COMMETHOD([], HRESULT, "MakeDefault", (["in"], c_wchar_p, "description")),
+            COMMETHOD([], HRESULT, "Invoke", (["in"], c_void_p, "data")),
+        ]
+
+    class IEnumAssocHandlers(IUnknown):
+        _iid_ = GUID("{973810ae-9599-4b88-9e4d-6ee98c9552da}")
+        _methods_ = [COMMETHOD([], HRESULT, "Next", (["in"], c_ulong, "n"),
+                               (["out"], POINTER(POINTER(IAssocHandler)), "handler"), (["out"], POINTER(c_ulong), "got"))]
+
+    class IShellItemArray(IUnknown):
+        _iid_ = GUID("{b63ea76d-1f85-456f-a19c-48159efa858b}")
+        _methods_ = [COMMETHOD([], HRESULT, "BindToHandler", (["in"], c_void_p, "bc"), (["in"], POINTER(GUID), "bhid"),
+                               (["in"], POINTER(GUID), "riid"), (["out"], POINTER(c_void_p), "out"))]
+
+    ctypes.windll.ole32.CoInitializeEx(None, 2)  # this thread may not have COM yet (S_FALSE when it has)
+    shell32 = ctypes.windll.shell32
+    handlers = POINTER(IEnumAssocHandlers)()
+    if shell32.SHAssocEnumHandlers(c_wchar_p(ext), 0, byref(handlers)) or not handlers:
+        return ""
+    hit, name = None, ""
+    while hit is None:
+        h, got = handlers.Next(1)
+        if not got:
+            return ""
+        try:  # some entries can't say their name: skipped
+            ui = str(h.GetUIName() or "")
+            exe = str(h.GetName() or "")
+        except Exception:
+            continue
+        names = {_key(ui), _key(os.path.splitext(os.path.basename(exe))[0])} - {""}
+        if names & want:
+            hit, name = h, ui
+    # Every COM pointer is held by a comtypes pointer, which releases it once when it goes (never by hand as well)
+    item, items = POINTER(IUnknown)(), POINTER(IShellItemArray)()
+    if shell32.SHCreateItemFromParsingName(c_wchar_p(path), None, byref(GUID("{43826d1e-e718-42ee-bc55-a1e261c37bfe}")),
+                                           byref(item)):
+        return ""
+    if shell32.SHCreateShellItemArrayFromShellItem(item, byref(IShellItemArray._iid_), byref(items)):
+        return ""
+    data = POINTER(IUnknown)()
+    ctypes.cast(byref(data), POINTER(c_void_p))[0] = items.BindToHandler(  # IDataObject, held the same way
+        None, GUID("{B8C0BD9F-ED24-455c-83E6-D5390C4FE8C4}"), GUID("{0000010e-0000-0000-C000-000000000046}"))
+    hit.Invoke(ctypes.cast(data, c_void_p))
+    return name
 
 
 def _mac_running(app: str):

@@ -168,7 +168,7 @@ def world(monkeypatch):
         def __init__(self, turn, host):
             pass
 
-        async def run(self, what):
+        async def run(self, what, work=False, screen=False):
             handed.append(what)
             return {"outcome": "answered", "said": ["Done in Files."], "ended": "done"}
 
@@ -225,7 +225,7 @@ async def test_everyday_request(world, monkeypatch, words, state, mode):
         assert res.outcome == DONE and launched == [words.removeprefix("open ").removesuffix(" app")], why
         assert Model.calls == 0, why
     elif cat == "play":
-        assert res.outcome == DONE and host.opened == [YT_HIT if "spotify" not in words else SP_HIT], why
+        assert res.outcome == DONE and host.opened == [YT_HIT + "&t=0s" if "spotify" not in words else SP_HIT], why
     elif cat == "answer":
         assert res.outcome == DONE and res.line and host.opened == [] and launched == [] and screen_acts == 0, why
     elif cat == "files":  # G4: handed to Files and ran, in every mode and front state; never the screen

@@ -55,7 +55,10 @@ def titles() -> dict:
 
 def bring_changed(before: dict, wanted, within: float = WITHIN_S, sleep=time.sleep, clock=time.monotonic) -> bool:
     """The same for a page, whose name isn't known beforehand: the window of an app `wanted(process)` that is new, or
-    shows something else than it did."""
+    shows something else than it did. None did in time: the app's top-most window, since a browser opens a link in the
+    window used last. Live, 19 Dec: "play some lofi music" opened the video a paused tab already showed, so no title
+    changed, Edge stayed behind the window in front, and Edge doesn't start a video in a tab that was never seen
+    (38 s, and the AI opened YouTube a second time)."""
     from .. import platform
 
     P, end = platform.get(), clock() + within
@@ -68,5 +71,10 @@ def bring_changed(before: dict, wanted, within: float = WITHIN_S, sleep=time.sle
         except Exception:
             return False
         if clock() >= end:
-            return False
+            break
         sleep(EVERY_S)
+    try:
+        top = next((w for w in P.windows().stack if wanted(str(w.get("process") or w.get("app") or ""))), None)
+        return bool(top is not None and P.show_window(top))
+    except Exception:
+        return False

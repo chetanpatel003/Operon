@@ -827,6 +827,7 @@ class Engine:
         self.files = files  # G4: the Files terminal's hand-off (entry.FilesHost)
         self._results_open = False  # Jarvis: a play search's results are on the screen (no second search)
         self._files_runs = 0  # Jarvis: Files ran once; the planner then finishes the job on the screen, or is done
+        self._screen_instead = False  # Files handed back a job it has no built-in way to do: done on the screen
         self._files_acted: Optional[int] = None  # self.acted right after Files (a done with no screen work says nothing)
         # Freefall parity: Guide mode shows each step (ring, ink, a spoken line) and waits for the user to do it
         self.shown = 0
@@ -853,8 +854,12 @@ class Engine:
             # the user took over the mouse or keyboard (the driver's watch): stop, in every mode
             if modes.acts(self.mode) and self.driver.pause_requested():
                 sig = getattr(self.driver, "signals", None)
-                if not self.acted and getattr(sig, "why", "") == "mouse" and callable(getattr(sig, "carry_on", None)):
-                    sig.carry_on()  # nothing is being driven yet (reading, planning): the user is just using the mouse
+                if not self.acted and getattr(sig, "why", "") in ("mouse", "key") \
+                        and callable(getattr(sig, "carry_on", None)):
+                    # nothing is being driven yet (reading, planning): the user is just using their computer. Live, 19
+                    # Dec: typing in another app stopped three requests 5 s in, before Oculiz had done anything. Esc
+                    # twice still stops at any time (the kill switch, not this watch)
+                    sig.carry_on()
                     return False
                 why = str(getattr(sig, "why", "") or "")
                 ref = getattr(sig, "_ref", None)
@@ -1954,9 +1959,10 @@ class Engine:
             return
         t0 = time.monotonic()
         self.trace.event("files", phase="start", mode=self.mode.value)
+        # Files may hand back what it has no built-in way to do, once a task, when this mode may use the screen
+        screen = modes.acts(self.mode) and not self._screen_instead
         try:
-            out = await (self.files.run(m.group(2).strip(), work=True) if work
-                         else self.files.run(m.group(2).strip()))
+            out = await self.files.run(m.group(2).strip(), work=work, screen=screen)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # live, 18 Dec: an xlsx was made and opened, then this said "Files couldn't do that"
@@ -1970,6 +1976,19 @@ class Engine:
         self.trace.event("files", phase="end", outcome=str(out.get("outcome") or ""), ended=str(out.get("ended") or ""),
                          ms=int((time.monotonic() - t0) * 1000))
         self.tasks.add_command("Hand it to Files", "files", tasks_mod.DONE if ok else tasks_mod.FAILED)
+        if out.get("outcome") == "unable":
+            # No built-in way (a Store app that takes no file, a kind of file Files can't change): the same job on the
+            # screen, the way a person does it. The user has been told nothing yet; the task's own end speaks.
+            self._screen_instead = True
+            self.trace.event("files", phase="screen_instead", why=str(out.get("why") or "")[:160])
+            self._answers.append(
+                f"FILES HAS NO BUILT-IN WAY TO DO THIS ({out.get('why') or 'not supported'}); it tried: "
+                f"{out.get('tried') or '(nothing)'}. Nothing was said to the user. Do it on the screen yourself, the way "
+                "a person would: open the app if it isn't open, use its own menus and dialogs (to open a file: File, "
+                "Open, type the file's full path in the name box, Enter), the keyboard and the mouse, and look after "
+                "each step. Never hand this to files again. When it is done, write done with one short line.")
+            self._stale = True
+            raise _Replan()
         if not ok:
             raise _Finish(self._result(FAILED, "Files couldn't do that."))
         if not modes.acts(self.mode) or self._files_runs >= 1 or out.get("outcome") == "cancelled":

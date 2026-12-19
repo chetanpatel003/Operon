@@ -200,5 +200,5 @@ async def test_the_engine_reuses_the_play_lanes_lookup(monkeypatch):
         __import__("backend.companion.act", fromlist=["CONFIRMS"]).CONFIRMS.answer, ev["id"], "dismiss"))
     host = Host()
     res = await entry.run(t, host, "play lumora dreams on youtube")
-    assert lookup.asked == ("youtube", "lumora dreams") and res.outcome == DONE and host.opened == [YT]  # G2
+    assert lookup.asked == ("youtube", "lumora dreams") and res.outcome == DONE and host.opened == [YT + "&t=0s"]  # G2; a video asked for plays from its start (19 Dec)
     assert NoPlanner.calls == 0

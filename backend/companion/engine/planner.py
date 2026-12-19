@@ -75,9 +75,10 @@ back
 say "short words"
 ask "question" ["choice", "choice"]
 done "what you did, or the answer"
-                         Plain words, no markdown. One fact is one short sentence. Several things (key points, steps,
-                         a list, times, options) are a short line each, up to 8, every one starting with "• " (steps in
-                         order: "1. ", "2. "), after one line that says what they are. The quotes close after the last.
+                         Plain words, no markdown. One fact is one short sentence. Several things are a short line
+                         each, up to 8, after one line that says what they are: steps to follow in order (a how-to)
+                         start "1. ", "2. ", "3. "; anything else (key points, options, times) starts "• ". The quotes
+                         close after the last.
 routine save "name"      save the LAST TASK under that name (when the user asks to keep it)
 routine run "name"       do one of the user's ROUTINES now (when the user asks for it by name)
 

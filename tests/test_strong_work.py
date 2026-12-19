@@ -17,7 +17,7 @@ class Files:
     def __init__(self):
         self.asked = []
 
-    async def run(self, what, work=False):
+    async def run(self, what, work=False, screen=False):
         self.asked.append((what, work))
         return {"outcome": "answered", "said": ["Saved."], "ended": "done"}
 

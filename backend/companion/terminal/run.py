@@ -507,7 +507,9 @@ def _x_tab(verb: str):
 
 
 def _x_screenshot(c, rc, o):
-    _step(o, "screenshot", CHANGE, path=rc.pm.join(rc.home, "Desktop"), target=c.args.get("target", "screen"))
+    # Live, 19 Dec: home + "Desktop" wasn't there (Windows keeps the Desktop in OneDrive), so the folder check fell back to
+    # the home folder and refused it. Every user folder is found the way a typed path is (abs_path, where_kept)
+    _step(o, "screenshot", CHANGE, path=abs_path("~/Desktop", rc), target=c.args.get("target", "screen"))
 
 
 def _x_copy(op: str):
@@ -625,7 +627,7 @@ def _x_scan(c, rc, o):
 
 
 def _x_suspicious(c, rc, o):
-    path = abs_path(c.args["path"], rc) if c.args.get("path") else rc.pm.join(rc.home, "Downloads")
+    path = abs_path(c.args["path"] if c.args.get("path") else "~/Downloads", rc)
     _step(o, "suspicious", READ, path=path)
 
 

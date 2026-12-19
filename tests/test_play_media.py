@@ -103,7 +103,7 @@ async def test_found_on_youtube_opens_it_with_no_card_and_costs_nothing(monkeypa
     monkeypatch.setattr(play, "LOOKUP", _lookup(url=YT_URL, via="yt_api"))
     turn, host = Turn("play latest spider man trailer on youtube"), Host()
     await play.run(turn, host)
-    assert host.opened == [YT_URL] and turn.of("confirm") == [] and said == ["Playing it on YouTube."]
+    assert host.opened == [YT_URL + "&t=0s"] and turn.of("confirm") == [] and said == ["Playing it on YouTube."]
     assert play.LOOKUP.asked == ("youtube", "latest spider man trailer")
     rec = turn.tr.rec["play"]
     assert rec["via"] == "yt_api" and rec["outcome"] == "played" and rec["credits"] == 0 and rec["site"] == "www.youtube.com"

@@ -129,6 +129,15 @@ def _no_connection_warming(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_open_with(monkeypatch):
+    """No test opens a file in a real app through Windows' Open with list (19 Dec: one did, in the user's Notepad).
+    Tests that need it set apps._shell_open_with themselves."""
+    from backend.companion.platform import apps
+
+    monkeypatch.setattr(apps, "_shell_open_with", lambda path, ext, want: "")
+
+
+@pytest.fixture(autouse=True)
 def _fake_settings_recipes():
     """Phase 7.2 (f): no test ever changes this computer's settings (dark
     mode, volume, wallpaper): every test gets a FakeRunner."""

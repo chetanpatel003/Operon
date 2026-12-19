@@ -94,7 +94,7 @@ async def test_youtube_connected_finds_it_first_with_no_credits(composio, monkey
     composio.answers["YOUTUBE_SEARCH_YOU_TUBE"] = {"ok": True, "data": {"items": [{"id": {"videoId": VID}}]}}
     turn, host = Turn("play spider man trailer on youtube"), Host()
     await play.run(turn, host)
-    assert host.opened == [f"https://www.youtube.com/watch?v={VID}"] and turn.of("confirm") == []
+    assert host.opened == [f"https://www.youtube.com/watch?v={VID}&t=0s"] and turn.of("confirm") == []
     assert turn.tr.rec["play"]["via"] == "connected" and turn.tr.rec["play"]["credits"] == 0
     reads = turn.steps("app_read")
     assert reads[0]["result"] == "found" and reads[0]["service"] == "youtube" and reads[0]["count"] == 1

@@ -99,7 +99,7 @@ class Files:
     def __init__(self):
         self.asked = []
 
-    async def run(self, what):
+    async def run(self, what, work=False, screen=False):
         self.asked.append(what)
         return {"outcome": "answered", "said": ["Opened Word."], "ended": "done"}
 

@@ -83,9 +83,11 @@ def _dest(words: str, folder: str, home: str) -> str:
     if not parts or any(len(p) > 60 for p in parts):
         return ""
     parts = [p[:1].upper() + p[1:] for p in parts]
+    from .. import folders
+
     if parts[0].lower() in FOLDERS:
-        return os.path.join(home, *parts)
-    in_documents = os.path.join(home, "Documents", *parts)
+        return folders.where_kept(os.path.join(home, *parts), home)
+    in_documents = folders.where_kept(os.path.join(home, "Documents", *parts), home)
     return in_documents if os.path.isdir(in_documents) else os.path.join(folder, *parts)
 
 

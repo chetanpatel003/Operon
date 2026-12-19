@@ -536,7 +536,9 @@ def _download(url: str, dest: T.Word | None, ctx: Ctx) -> Command:
     if not is_url(url):
         raise Unsupported("downloads need an http or https address")
     pm = ntpath if "\\" in ctx.home or ctx.home[1:2] == ":" else posixpath  # by the home's own form (RunCtx.pm)
-    downloads = pm.join(ctx.home, "Downloads")
+    from .. import folders
+
+    downloads = folders.where_kept(pm.join(ctx.home, "Downloads"), ctx.home)  # where this computer keeps it
     name = ""
     if dest is not None:
         d = dest.text

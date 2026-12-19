@@ -103,6 +103,7 @@ class TurnState:
     calls_before: int = 0
     changes: int = 0
     refused: int = 0
+    may_read: bool | None = None  # P2's answer for this turn, once asked (_may_read)
     failed: bool = False
     said: list[str] = field(default_factory=list)  # what changed (and what went wrong): said first (F90)
     read_said: list[tuple[str, str]] = field(default_factory=list)  # ("read" | "words", line), in order (F90)
@@ -461,10 +462,16 @@ def _closing(said: list[str], read_said: list[tuple[str, str]]) -> list[str]:
     before (at most 3, then "And N more")."""
     said = [x for x in said if x]
     if not said:
-        rest = [x for _, x in read_said if x]
-        return rest[:3] + [f"And {len(rest) - 3} more."] if len(rest) > 3 else rest
+        # A turn that only read: up to 3 of what the reads found (privacy notes among them), then the model's own
+        # answer, never cut by that cap. Live, 19 Dec: the answer to "find the file called notes test" was the line
+        # "And 1 more." stood for.
+        # A place a find looked in and found nothing is news only when it found it nowhere.
+        hit = any(k == "read" for k, x in read_said if x)
+        reads = [x for k, x in read_said if x and k != "words" and not (hit and k == "miss")]
+        words_ = [x for k, x in read_said if k == "words" and x]
+        return (reads[:3] + [f"And {len(reads) - 3} more."] if len(reads) > 3 else reads) + words_[:2]
     lines = said[:3] + [f"And {len(said) - 3} more changes."] if len(said) > 3 else list(said)
-    n = sum(1 for k, x in read_said if k == "read" and x)
+    n = sum(1 for k, x in read_said if k in ("read", "miss") and x)
     if n:
         lines.append("Before that I looked in 1 place." if n == 1 else f"Before that I looked in {n} places.")
     return lines + [x for k, x in read_said if k == "words" and x]
@@ -489,11 +496,26 @@ async def _end(turn, host, st: TurnState, extra: str, how: str = "done") -> None
     st.ended = st.ended or how
 
 
+async def _fail(turn, host, st: TurnState, code: str, message: str, cmd=None) -> None:
+    """A command that didn't work ends the turn with its line. One kind is handed back instead: "not_yet", Oculiz has
+    no built-in way to do it (a Store app that takes no file, a kind of file it can't change), when the engine sent
+    this and may use the screen. Nothing is said: the engine does it on the screen, the way a person would (the
+    app's own menus, keyboard and mouse), and speaks for the task. Live, 19 Dec: "open meeting notes in notepad"
+    told the user to open it with File, Open themselves, and the AI that sees the screen then asked them which file."""
+    st.failed = True
+    if code == "not_yet" and getattr(turn, "files_screen", False):
+        turn.files_unable = {"why": message, "tried": str(getattr(cmd, "text", "") or "")[:300]}
+        turn.tr.step("files_unable", {"tried": turn.files_unable["tried"][:120]}, message[:160])
+        st.ended = "unable"
+        return
+    await _end(turn, host, st, message)
+
+
 async def _timed_out(turn, host, st: TurnState) -> None:
     """F102: the turn ran out of time. Says so first, then what had happened: the changes made (Undo takes them back)
     and what the reads had found, a cut-short one as "at least"; "Nothing changed." when nothing did."""
     lines = [TIMEOUT_LINE]
-    reads = [x for k, x in st.read_said if k == "read" and x]
+    reads = [x for k, x in st.read_said if k in ("read", "miss") and x]
     if reads:
         lines.append("Here's what I had so far: " + " ".join(reads))
     said = [x for x in st.said if x]
@@ -512,6 +534,28 @@ async def _stopped_read(turn, st: TurnState) -> None:
     st.ended = "stopped"
     turn.tr.step("stopped", {}, "read")
     turn.emit({"type": "notice", "message": STOP_LINE})
+
+
+async def _may_read(turn, st: TurnState, c) -> bool:
+    """P2: a file's text goes to Oculiz AI only when the user asked about what's in it. The fixed list of words answers
+    at once; when it doesn't, one separate quick question decides from the request and the files this task had last,
+    never the model that wants to read (it can't let itself in). Live, 19 Dec: "what's in it", right after the file
+    was found, was refused 4 times and the card said "Done." Asked once a turn; offline it is the fixed list again."""
+    if words.asks_contents(turn.user_text):
+        return True
+    if st.may_read is None:
+        from ..engine import models, quick
+
+        earlier = [fmt_home(p, st.rc.home) for p in (getattr(turn, "files_earlier", None) or [])][-3:]
+        text = (f"EARLIER: {', '.join(earlier) or '(nothing)'}\nREQUEST: {turn.user_text}\n"
+                f"THE ASSISTANT WANTS TO RUN: {c.text[:120]}")
+        ans = await quick.ask(QUICK() if QUICK else models.make_quick(), quick.ABOUT_CONTENTS, text)
+        st.may_read = ans.value is True
+        turn.tr.step("may_read", {"source": ans.source, "ms": ans.ms, "note": ans.note}, str(st.may_read))
+    return st.may_read
+
+
+QUICK = None  # tests: a factory for the quick decider
 
 
 # -- one round -------------------------------------------------------------------------------------------------------
@@ -651,7 +695,7 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
             turn.emit({"type": "settings_link", "section": "packs", "label": "Open Settings"})
             await _end(turn, host, st, switches.OFF_LINE)
             return None
-        if c.verb in CONTENT_VERBS and not words.asks_contents(turn.user_text):
+        if c.verb in CONTENT_VERBS and not await _may_read(turn, st, c):
             # P2: a file's text goes to Oculiz AI only when the user asked about what's in it.
             data.append(f"NOT RUN: {c.text[:80]}: the user didn't ask about what's inside a file, so Oculiz "
                         "doesn't read it. Use names, kinds, sizes and dates.")
@@ -683,8 +727,7 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
                 return None
             o = expand(c, st.rc)
         if o.code:
-            st.failed = True
-            await _end(turn, host, st, o.error)
+            await _fail(turn, host, st, o.code, o.error, o.cmd)
             return None
         _note_automation(turn, o)  # the one a pause or delete is about, whatever the card's answer
         await _sizes(turn, o)
@@ -943,8 +986,7 @@ async def _run_read_steps(turn, host, o: Outcome, st: TurnState, feed) -> bool:
                 # (live, 19 Dec: "open cafe budget in excel" gave up at the first of three folders).
                 o.outs.append({"folder": s.args.get("folder", ""), "entries": [], "total": 0, "counts": {}, "truncated": False})
                 continue
-            st.failed = True
-            await _end(turn, host, st, res.detail.get("message") or "That didn't work.")
+            await _fail(turn, host, st, code, res.detail.get("message") or "That didn't work.", o.cmd)
             return False
         out = filters.apply(res.detail.get("data"), o.cmd)  # the pipe stages (| head -1, Sort-Object …), by code
         o.outs.append(out)
@@ -983,7 +1025,9 @@ async def _run_read_steps(turn, host, o: Outcome, st: TurnState, feed) -> bool:
     if o.cmd.verb in ACTS:
         st.said.append(facts.fact(o, st.rc))  # F98: it did something: said, never folded under the searches
     else:
-        st.read_said.append(("read", facts.fact(o, st.rc)))
+        missed = o.cmd.verb == "find" and not any(
+            isinstance(x, dict) and any(r.get("kind") != "folder" for r in x.get("entries") or []) for x in o.outs)
+        st.read_said.append(("miss" if missed else "read", facts.fact(o, st.rc)))
     _note_automation(turn, o)
     _touched(turn, o)
     return True
@@ -1429,8 +1473,7 @@ async def _open_one(turn, host, st: TurnState, path: str, verb: str) -> None:
     _tier(c)
     o = expand(c, st.rc)
     if o.code:
-        st.failed = True
-        await _end(turn, host, st, o.error)
+        await _fail(turn, host, st, o.code, o.error, o.cmd)
         return
     if c.tier >= ASK_FIRST:
         await _apply(turn, host, [(o, [_action(s, o, st.rc) for s in o.steps])], st)

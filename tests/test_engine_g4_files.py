@@ -22,7 +22,7 @@ class Files:
     def __init__(self, outcome="answered"):
         self.outcome, self.asked = outcome, []
 
-    async def run(self, what):
+    async def run(self, what, work=False, screen=False):
         self.asked.append(what)
         return {"outcome": self.outcome, "said": ["Moved 3 files."], "ended": "done"}
 

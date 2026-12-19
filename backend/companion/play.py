@@ -228,10 +228,26 @@ async def find(turn, host, site: str, q: str, *, dry: bool = False) -> dict:
             "reason": "" if url else str(found.get("reason") or "none"), "ms": ms}
 
 
+def from_start(url: str) -> str:
+    """A YouTube video asked for by name plays from its start. Live, 19 Dec: "play some lofi music" began 2 h 41 min
+    into a 6-hour video, where the user's watch history had left it. A link that names its own time keeps it."""
+    from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+
+    u = urlsplit(url or "")
+    if u.path != "/watch" or not u.hostname or not u.hostname.endswith("youtube.com"):
+        return url
+    q = parse_qs(u.query, keep_blank_values=True)
+    if "t" in q or "start" in q:
+        return url
+    return urlunsplit(u._replace(query=(u.query + "&" if u.query else "") + urlencode({"t": "0s"})))
+
+
 async def open_found(turn, host, site: str, url: str) -> dict:
     """Open a found playable link through act() and the gate (profile "play"): a Spotify track in the Spotify app when
     it is installed, with the play key only when that track is loaded and paused. {"ok", "status", "app", "key",
     "line"}: the line to say when it opened."""
+    if site == "youtube":
+        url = from_start(url)
     uri = spotify_uri(url) if site == "spotify" else ""
     in_app = False
     if uri:
