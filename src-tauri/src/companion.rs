@@ -595,6 +595,34 @@ fn send_mouse(flags: u32, mouse_data: u32) {
     }
 }
 
+/// The pointer moved the way a real mouse moves it: an input event every app sees. SetCursorPos only jumps the cursor,
+/// and apps built on Windows' pointer input never see that as movement (live, 19 Dec: a drag in Paint drew a dot at
+/// the start and no line; the same path through SendInput drew it). Marked as Oculiz's own input, like its clicks.
+fn move_pointer(x: i32, y: i32) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetSystemMetrics(index: i32) -> i32;
+    }
+    const INPUT_MOUSE: u32 = 0;
+    const MOVE: u32 = 0x0001;
+    const VIRTUALDESK: u32 = 0x4000;
+    const ABSOLUTE: u32 = 0x8000;
+    // the whole desktop across every monitor, in the same physical pixels the points are in
+    let (vx, vy, vw, vh) = unsafe { (GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79)) };
+    if vw > 1 && vh > 1 {
+        let dx = ((i64::from(x - vx) * 65535 + i64::from(vw - 1) / 2) / i64::from(vw - 1)) as i32;
+        let dy = ((i64::from(y - vy) * 65535 + i64::from(vh - 1) / 2) / i64::from(vh - 1)) as i32;
+        let ev = MouseInputEvent {
+            kind: INPUT_MOUSE,
+            mi: MouseInputData { dx, dy, mouse_data: 0, flags: MOVE | ABSOLUTE | VIRTUALDESK, time: 0, extra_info: OCULIZ_INJECTED },
+        };
+        unsafe {
+            SendInput(1, &ev as *const MouseInputEvent as *const Input, std::mem::size_of::<MouseInputEvent>() as i32);
+        }
+    }
+    set_cursor(x, y); // exactly there, whatever the rounding of the scaled move
+}
+
 fn set_cursor(x: i32, y: i32) {
     #[link(name = "user32")]
     extern "system" {
@@ -665,7 +693,7 @@ pub fn pointer(input: &crate::shell_socket::PointerInput) -> bool {
         }
         PointerInput::Drag { x, y, x2, y2, mods } => {
             let held = mod_keys(mods);
-            set_cursor(*x, *y);
+            move_pointer(*x, *y);
             std::thread::sleep(Duration::from_millis(40));
             for k in &held {
                 inject_key(*k, false);
@@ -677,7 +705,7 @@ pub fn pointer(input: &crate::shell_socket::PointerInput) -> bool {
             for s in 1..=STEPS {
                 let px = x + (x2 - x) * s / STEPS;
                 let py = y + (y2 - y) * s / STEPS;
-                set_cursor(px, py);
+                move_pointer(px, py);
                 std::thread::sleep(Duration::from_millis(15));
             }
             std::thread::sleep(Duration::from_millis(80));
@@ -688,7 +716,7 @@ pub fn pointer(input: &crate::shell_socket::PointerInput) -> bool {
             true
         }
         PointerInput::Move { x, y } => {
-            set_cursor(*x, *y);
+            move_pointer(*x, *y);
             true
         }
         PointerInput::Scroll { at, dx, dy } => {
