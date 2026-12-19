@@ -43,6 +43,26 @@ class LiveError(Exception):
     """A statement that can't or may not run; the message is for the planner."""
 
 
+SCREEN_ONLY = "on the screen only: "
+
+
+class OutOfReach(LiveError):
+    """What only the app's window has (its view, selection and windows), never the document's: this lane can't reach
+    it, and the engine does it on the screen instead (live, 19 Dec: "go to slide 3" tried ActiveWindow.View.GotoSlide
+    three times and then told the user to click it)."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"{SCREEN_ONLY}{name} is the app's window, not the document")
+
+
+# Names refused here that belong to the window, not the document. Only names this lane refuses anyway are listed, so
+# nothing that works here moves to the screen; the safety refusals (SaveAs, Run, SendMail, Password …) stay refusals.
+ON_THE_SCREEN = frozenset(n.lower() for n in """
+ActiveWindow Windows NewWindow Activate Select Selection ActivePane Panes View SlideShowWindows SlideShowWindow
+ActiveCell ActiveSheet ScrollRow ScrollColumn GotoSlide
+""".split())
+
+
 # The kinds of object a statement may reach (interface names in Office's type libraries, without a leading "_").
 KINDS = frozenset("""
 Presentation Slides Slide SlideRange Shapes Shape ShapeRange GroupShapes GroupObject Placeholders PlaceholderFormat TextFrame
@@ -459,13 +479,15 @@ class Runner:
         if low in self.vars:
             return self.vars[low]
         if low in DENIED:
-            raise LiveError(f"{name} isn't allowed")
+            raise OutOfReach(name) if low in ON_THE_SCREEN else LiveError(f"{name} isn't allowed")
         c = self.doc.constant(name)
         if c is not None:
             return c
         try:
             return self._checked(self.doc.root(name))
         except (AttributeError, TypeError) as e:
+            if low in ON_THE_SCREEN:
+                raise OutOfReach(name) from e
             raise LiveError(f"there is no {name} in this {'workbook' if self.doc.kind == 'excel' else 'document'}") from e
 
     def _member(self, obj, member: str):
@@ -560,6 +582,8 @@ class Runner:
 
     # -- what is allowed ---------------------------------------------------------------------------------------------
     def _allowed(self, obj, member: str) -> None:
+        if member.lower() in DENIED and member.lower() in ON_THE_SCREEN:
+            raise OutOfReach(member)
         if member.startswith("_") or member.lower() in DENIED:
             raise LiveError(f"{member} isn't allowed here")
 

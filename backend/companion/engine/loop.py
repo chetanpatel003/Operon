@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional, Protocol, Sequence
 
 from ..autopilot import translator
+from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
@@ -843,6 +844,7 @@ class Engine:
         self._files_runs = 0  # Jarvis: Files ran once; the planner then finishes the job on the screen, or is done
         self._screen_instead = False  # Files handed back a job it has no built-in way to do: done on the screen
         self._asked_in: tuple[str, str] | None = None  # (app, title) in front when the request was made
+        self._play_before: tuple[str, dict] | None = None  # (site, what its player showed before Oculiz acted)
         self._files_acted: Optional[int] = None  # self.acted right after Files (a done with no screen work says nothing)
         # Freefall parity: Guide mode shows each step (ring, ink, a spoken line) and waits for the user to do it
         self.shown = 0
@@ -926,6 +928,8 @@ class Engine:
         except Exception as e:  # a bug must end the task, never leave it half-acting
             res = self._result(FAILED, "Something went wrong, so I stopped.")
             self.trace.event("error", error=type(e).__name__)
+        if res.outcome == DONE and self._play_before is not None:
+            await self._started_from_the_start()
         self.trace.event("end", outcome=res.outcome, looks=self.looks, acted=self.acted,
                          reason=self._stop_reason or "", frames_sent=self.frames.sent,
                          frames_skipped=self.frames.skipped)
@@ -1248,6 +1252,12 @@ class Engine:
         shown, why = await self.office.run(words)
         self.trace.event("office", phase="line", ok=not why, app=self.office.app, changes=self.office.changes - before,
                          ms=int((time.monotonic() - t0) * 1000), **({"why": why.split(":")[0][:60]} if why else {}))  # never the line or the text
+        if why.startswith(SCREEN_ONLY) and self.no_window:
+            # what only the app's window has (its view, selection): done on the screen, decided here, never left to
+            # the model (live, 19 Dec: it told the user to click slide 3 themselves)
+            self._answers.append(f"THE DOCUMENT'S OWN COMMANDS CAN'T DO THIS ({why[len(SCREEN_ONLY):]}): do it on the "
+                                 "screen, with the window's own controls and keys.")
+            await self._to_the_screen("office_out_of_reach")
         if why:
             self.tasks.add_command(f"Change {self.office.name}", "office", tasks_mod.FAILED)
             done = self.office.changes
@@ -1381,6 +1391,8 @@ class Engine:
             live = modes.acts(self.mode) and site == "youtube" and MEDIA is not None and SEES_VIDEO()
             was, seen = (await asyncio.to_thread(MEDIA, "", site), await asyncio.to_thread(surface_mod.titles)) if live \
                 else ({}, {})
+            if live and self._play_before is None:
+                self._play_before = (site, was)
             r = await self.player.open(site, found["url"])
             self.acted += 1
             self.trace.event("play", phase="open", origin=origin, ok=bool(r.get("ok")),
@@ -1393,6 +1405,9 @@ class Engine:
                         return await self._not_playing(site, q, name)
                 return self._result(DONE, str(r.get("line") or "Playing it."))
             return self._result(DECLINED, "OK, I didn't open it.")
+        if self._play_before is None and modes.acts(self.mode) and site == "youtube" and MEDIA is not None \
+                and SEES_VIDEO():
+            self._play_before = (site, await asyncio.to_thread(MEDIA, "", site))
         t1 = time.monotonic()
         status = await self.player.open_results(site, q)  # G2: an open the words named, in every mode
         self.acted += 1
@@ -1428,6 +1443,18 @@ class Engine:
                              "already loaded: never use it for this.")
         return None
 
+    async def _started_from_the_start(self) -> None:
+        """A play request ended: if something new is playing (another title, or nothing played before), however it was
+        started (the lane's link, the planner's click on another result), it plays from its start."""
+        site, was = self._play_before
+        try:
+            got = await asyncio.to_thread(MEDIA, "", site)
+        except Exception:
+            return
+        if got.get("found") and got.get("status") == "Playing" and (
+                was.get("status") != "Playing" or got.get("title") != was.get("title")):
+            await self._from_the_start(site, got)
+
     async def _from_the_start(self, site: str, got: dict) -> None:
         """What Oculiz started for a play request plays from its start, however it was started (a link, a click on a
         result, another site): the player's own controls move it back when the site resumed it. Live, 19 Dec: "play
@@ -1453,7 +1480,6 @@ class Engine:
             if got.get("found") and got.get("status") == "Playing" and (
                     was.get("status") != "Playing" or got.get("title") != was.get("title")):
                 self.trace.event("play", phase="playing", confirmed=True)
-                await self._from_the_start(site, got)
                 return True
             await asyncio.sleep(0.5)
         self.trace.event("play", phase="playing", confirmed=False)
@@ -1486,7 +1512,6 @@ class Engine:
                     _title_words(got.get("title") or "") | _title_words(got.get("artist") or "")
                     | _title_words((got.get("title") or "").replace(" - ", " "))):
                 self.trace.event("play", phase="playing", confirmed=True)
-                await self._from_the_start(site, got)
                 try:  # one player at a time: what else was playing pauses (the user asked for this song)
                     await asyncio.to_thread(MEDIA_OTHERS, site)
                 except Exception:

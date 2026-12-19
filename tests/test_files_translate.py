@@ -331,3 +331,15 @@ def test_last_opened_filters():
     [(_, q)] = T._ps_line(f"Get-ChildItem {HOME}/Documents -Recurse | Where-Object {{ $_.LastWriteTime -gt (Get-Date).AddMonths(-2) }}",
                           HOME, True)
     assert "time_of" not in q and q["newer_days"] == 60.0
+
+
+def test_a_name_with_spaces_left_unquoted_after_a_folder_is_one_name():
+    """Live, 19 Dec: "-Filter *EV deck test*" after the folders searched a folder named "deck" for "*EV"."""
+    from backend.companion.terminal import parse
+
+    r = parse.parse("```powershell\nGet-ChildItem ~/Desktop, ~/Documents -Recurse -Filter *EV deck test* | Invoke-Item\n```",
+                    home="C:/Users/u", dialect="powershell", win=True, log=False)
+    assert [c.args.get("name") for c in r.commands] == ["*EV deck test*"] * 2
+    r = parse.parse("```powershell\nGet-ChildItem -Recurse -Filter *cafe budget*.xls*\n```", home="C:/Users/u",
+                    dialect="powershell", win=True, log=False)
+    assert [c.args.get("name") for c in r.commands] == ["*cafe budget*.xls*"]

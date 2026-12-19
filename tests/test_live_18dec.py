@@ -1347,3 +1347,49 @@ def test_an_asked_for_screenshot_passes_the_folder_gate_without_a_card(monkeypat
     assert folders.check(path, "shot-1").ok
     assert folders.check(str(desk / "other.txt"), "shot-1").reason == "not_approved"
     folders.forget_task("shot-1")
+
+
+def test_words_about_what_the_model_was_given_are_never_said():
+    """Live, 19 Dec (round 3): "The file's text is in the data above, so I can tell you what it says." """
+    from backend.companion.terminal.engine import for_the_user
+
+    got = for_the_user("The file's text is in the data above, so I can tell you what it says.\nIt's a short list of "
+                       "meeting notes:\n- Call the supplier on Monday\n- Send the invoice to Priya")
+    assert got == "It's a short list of meeting notes:\n- Call the supplier on Monday\n- Send the invoice to Priya"
+    assert for_the_user("Above all, keep it short. The total is 171,200.") == "Above all, keep it short. The total is 171,200."
+    assert for_the_user("It's invoice-2026-11.pdf, in Downloads.") == "It's invoice-2026-11.pdf, in Downloads."
+
+
+async def test_a_play_request_ending_any_way_starts_what_it_started_from_the_start(monkeypatch):
+    """Live, 19 Dec (round 4): the lane's link was a dead stream and the planner clicked another video; the check sat
+    on the lane's own path. Now it is where every play request ends."""
+    from backend.companion.engine import loop
+    from backend.companion.engine.loop import DONE, Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.nowindow import NoWindow
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    class Host:
+        async def say(self, text):
+            pass
+
+    sought = []
+    monkeypatch.setattr(loop, "FROM_START", lambda app: sought.append(app) or {"ok": True})
+    playing = {"found": True, "status": "Playing", "title": "Best of lofi", "at": 9863.0}
+    monkeypatch.setattr(loop, "MEDIA", lambda action, app: playing)
+
+    def eng():
+        e = Engine(goal="play some lofi music on youtube", driver=NoWindow(), planner=ScriptedPlanner(['done "On."\n']),
+                   host=Host(), mode=Mode.DRIVE)
+        e._play_before = ("youtube", {"found": True, "status": "Paused", "title": "Something else"})
+        return e
+
+    assert (await eng().run()).outcome == DONE and sought == ["youtube"]
+    e = eng()
+    e._play_before = ("youtube", dict(playing))  # the same thing was already playing: not Oculiz's to move
+    await e.run()
+    assert sought == ["youtube"]
+    e = eng()
+    e._play_before = None  # not a play request
+    await e.run()
+    assert sought == ["youtube"]

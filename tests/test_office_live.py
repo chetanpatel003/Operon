@@ -209,3 +209,42 @@ async def test_without_a_document_an_office_line_is_refused():
     e = engine(None, ["office x = 1\n", 'done "Open it first."\n'])
     res = await e.run()
     assert res.line == "Open it first." and "NO OFFICE DOCUMENT" in e.planner.requests[1].history
+
+
+@pytest.mark.parametrize("line", ["ActiveWindow.View.GotoSlide(3)", "ActivePresentation.Windows(1).View.GotoSlide(3)",
+                                  "Slides(3).Select()"])
+def test_what_only_the_window_has_is_out_of_reach_for_the_screen(run, line):
+    """Live, 19 Dec: "go to slide 3": the view is the window's, not the document's."""
+    with pytest.raises(L.OutOfReach) as e:
+        run.run(line)
+    assert str(e.value).startswith(L.SCREEN_ONLY) and run.changes == 0
+
+
+@pytest.mark.parametrize("line", ['ActivePresentation.SaveAs("x.pptx")', "Application.Quit()", "ActivePresentation.VBProject",
+                                  "Nothing.X = 1"])
+def test_a_safety_refusal_or_a_mistake_is_never_sent_to_the_screen(run, line):
+    with pytest.raises(L.LiveError) as e:
+        run.run(line)
+    assert not isinstance(e.value, L.OutOfReach)
+
+
+async def test_a_line_only_the_window_can_do_switches_to_the_screen_in_code():
+    """The engine switches, not the model (it told the user to click slide 3 themselves)."""
+    from backend.companion.engine import loop
+
+    class WindowOnly(Office):
+        async def run(self, line):
+            self.lines.append(line)
+            return [], L.SCREEN_ONLY + "ActiveWindow is the app's window, not the document"
+
+    e = engine(WindowOnly(), ["office ActiveWindow.View.GotoSlide(3)\n", 'done "Here."\n'], goal="go to slide 3")
+    went = []
+
+    async def to_the_screen(why):
+        went.append(why)
+        raise loop._Finish(e._result(DONE, "on the screen"))
+
+    e._to_the_screen = to_the_screen
+    res = await e.run()
+    assert went == ["office_out_of_reach"] and res.line == "on the screen"
+    assert any("CAN'T DO THIS" in a for a in e._answers)

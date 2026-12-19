@@ -456,6 +456,23 @@ async def _say(turn, host, line: str) -> None:
         await loop._say(turn, host, line)
 
 
+# A sentence about what the model was given ("The file's text is in the data above, so I can tell you…"): the user
+# never saw that, so it is never words for them.
+_ABOUT_ITS_INPUT = re.compile(r"\b(?:data|output|results?|listing|block|text)\s+(?:shown\s+)?above\b|\babove\s+"
+                              r"(?:data|output|results?|listing|block)\b|\b(?:DATA|SCRIPT OUTPUT)\b")
+_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(*\d-])")
+
+
+def for_the_user(prose: str) -> str:
+    """The model's words without sentences about its own input, line breaks kept."""
+    out = []
+    for row in (prose or "").split("\n"):
+        keep = [x for x in _SENTENCE.split(row) if not _ABOUT_ITS_INPUT.search(x)]
+        if keep or not row.strip():
+            out.append(" ".join(keep))
+    return "\n".join(out).strip()
+
+
 def _closing(said: list[str], read_said: list[tuple[str, str]]) -> list[str]:
     """F90: what changed comes first, never folded under the reads that led to it; the reads then fold into one
     count line (the model's words keep their place after it). A turn that only read says its reads and words as
@@ -672,9 +689,10 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
         await _end(turn, host, st, couldnt_line(turn.user_text))
         return None
     if not rnd.runnable:
-        if rnd.prose:
-            st.read_said.append(("words", rnd.prose[:SAID_MAX]))  # not a change: with the reads, in order (F90)
-        await _end(turn, host, st, "" if st.said or st.read_said or rnd.prose else "I'm not sure what to do there.")
+        words_ = for_the_user(rnd.prose)
+        if words_:
+            st.read_said.append(("words", words_[:SAID_MAX]))  # not a change: with the reads, in order (F90)
+        await _end(turn, host, st, "" if st.said or st.read_said or words_ else "I'm not sure what to do there.")
         return None
     _implicit_folder(turn, rnd, st)
     st.found, st.query = [], {}  # F89: this round's finds, all of them (a find across 3 folders is 3 searches)

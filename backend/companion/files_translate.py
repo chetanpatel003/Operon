@@ -656,7 +656,8 @@ def _ps_params(cmd: str, words: list[Word]) -> tuple[dict[str, Word], set[str], 
                     else:
                         named[p] = words[i]
                     if p == "filter":
-                        while i + 1 < len(words) and _more_of_the_name(words[i + 1].text):
+                        has_folder = bool(pos) or "path" in named or "literalpath" in named
+                        while i + 1 < len(words) and _more_of_the_name(words[i + 1].text, has_folder):
                             i += 1  # live, 19 Dec: "-Filter *cafe budget*.xls*" unquoted: one name, not a 4th folder
                             named[p] = Word(f"{named[p].text} {words[i].text}", f"{named[p].pattern or named[p].text} {words[i].pattern or words[i].text}")
             else:
@@ -667,11 +668,16 @@ def _ps_params(cmd: str, words: list[Word]) -> tuple[dict[str, Word], set[str], 
     return named, on, pos
 
 
-def _more_of_the_name(t: str) -> bool:
+def _more_of_the_name(t: str, has_folder: bool = False) -> bool:
     """A bare word right after a -Filter value that carries on the name the AI meant (it left out the quotes around a
-    name with a space). Real PowerShell would take it as a folder, and search all of the home folder for a name cut
-    in half. A path (a slash, ~ or .) or a parameter is never taken."""
-    return bool(t) and any(c in t for c in "*?") and not t.startswith(("-", "~", ".")) and not any(c in t for c in "/\\:")
+    name with a space). Get-ChildItem takes loose words only as its folder(s) and its filter. Once a folder came
+    before -Filter, a loose word after the filter has no place at all (PowerShell itself refuses the line), so it is
+    the rest of the name, wildcard or not (live, 19 Dec: "-Filter *EV deck test*" searched a folder named "deck").
+    With no folder yet, PowerShell would take it as the folder: only a word with a wildcard is clearly the name's. A
+    path (a slash, ~ or .) or a parameter is never taken."""
+    if not t or t.startswith(("-", "~", ".")) or any(c in t for c in "/\\:"):
+        return False
+    return has_folder or any(c in t for c in "*?")
 
 
 def _literal_word(w: Word) -> Word:
