@@ -1653,12 +1653,12 @@ class Engine:
         if self._document is not None or self.mode == Mode.DRY_RUN:
             return
         self._document = ""
-        if not open_doc.asks(self.goal):
+        if not (open_doc.asks(self.goal) or open_doc.about_screen(self.goal)):
             return
         t0 = time.monotonic()
         window = getattr(getattr(self.driver, "scope", None), "window", None)
         try:
-            self._document = await asyncio.wait_for(asyncio.to_thread(open_doc.read, window, self.task_id), 4.0)
+            self._document = await asyncio.wait_for(asyncio.to_thread(open_doc.read, window, self.task_id, True), 4.0)
         except Exception:
             self._document = ""
         self.trace.event("document", read=bool(self._document), chars=len(self._document),
@@ -2500,11 +2500,24 @@ class Engine:
         if self.stopped():  # the user may have stopped it while the card was up
             raise _Finish(self._result(STOPPED, "Stopped."))
         target = target_of(cmd, ctl, what)
-        show = getattr(self.host, "show", None)
-        if target is not None and callable(show):
-            await show(target)  # E2: ring the target for a moment, then act
-            if self.stopped():
-                raise _Finish(self._result(STOPPED, "Stopped."))
+        if cmd.kind == CommandKind.SCROLL:
+            # The user, 19 Dec: "when it uses the mouse, the Oculiz pointer should be there" and "scrolling should be
+            # instant". A scroll shows the pointer where it lands (the driver's own point) and runs at once: no ring and
+            # no pause first, as a scroll changes nothing and is undone by scrolling back
+            at = getattr(self.driver, "scroll_point", None)
+            spot = at(cmd) if target is None and callable(at) else None
+            if spot is not None:
+                target = {"screen": [spot[0] - CLICK_AT_HALF, spot[1] - CLICK_AT_HALF, 2 * CLICK_AT_HALF,
+                                     2 * CLICK_AT_HALF], "label": what}
+            point = getattr(self.host, "point", None)
+            if target is not None and callable(point):
+                point(target)
+        else:
+            show = getattr(self.host, "show", None)
+            if target is not None and callable(show):
+                await show(target)  # E2: ring the target for a moment, then act
+                if self.stopped():
+                    raise _Finish(self._result(STOPPED, "Stopped."))
         key = self._attempt_key(cmd, ctl)
         tries = self._failed.get(key, (0, ""))
         if tries[0] >= (1 if tries[1] in ("declined", "cancelled") else 2):

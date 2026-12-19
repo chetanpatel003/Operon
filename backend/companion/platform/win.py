@@ -282,6 +282,12 @@ class WinPlatform:
         None, so "yours" mode falls back to Oculiz's own window and says so."""
         return None
 
+    def document_text(self, window: dict, cap: int = 12000) -> str:
+        """The whole text of the window's document or web page, scrolled away or not (UIA Text pattern, one call)."""
+        from .. import uia
+
+        return uia.document_text(int((window or {}).get("hwnd") or 0), cap=cap)
+
     def app_accessibility(self, pid: int) -> str:
         return "not_electron"  # PR F: nothing to switch on Windows
 

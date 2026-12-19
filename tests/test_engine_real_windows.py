@@ -1074,3 +1074,30 @@ def test_a_bare_site_address_opens_on_https():
     assert bare_url('open url "https://a.test/x"') == 'open url "https://a.test/x"'
     assert bare_url('open url "javascript:alert(1)"') == 'open url "javascript:alert(1)"'  # left to the translator
     assert bare_url('open url "me@evil.com"') == 'open url "me@evil.com"'
+
+
+async def test_a_scroll_shows_oculiz_pointer_where_it_lands_and_never_waits(monkeypatch):
+    """The user, 19 Dec: the Oculiz pointer should be there when the mouse is used, and scrolling should be instant."""
+    from backend.companion.engine import loop as engine_loop
+
+    monkeypatch.setattr(engine_loop, "REBIND_WAIT_S", 0)
+    _drive()
+
+    class Host(RecHost):
+        def __init__(self):
+            super().__init__()
+            self.points, self.shows = [], []
+
+        def point(self, target):
+            self.points.append(target["screen"])
+
+        async def show(self, target):
+            self.shows.append(target)
+
+    d = mail_driver()
+    d.scroll_point = lambda cmd: (500.0, 300.0)
+    host = Host()
+    plan = ScriptedPlanner(["scroll down\n", "scroll down\n", 'done "Scrolled."\n'])
+    res = await Engine(goal="scroll down twice", driver=d, planner=plan, host=host, actor=DirectActor(d)).run()
+    assert res.outcome == DONE
+    assert host.points == [[488.0, 288.0, 24, 24]] * 2 and host.shows == []  # the pointer, no ring, no pause

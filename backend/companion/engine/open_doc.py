@@ -36,6 +36,21 @@ def asks(goal: str) -> bool:
     return bool(_THING.search(g) and _ASKS.search(g) and not _MAKES.search(g))
 
 
+_QUESTION = re.compile(r"^(?:what|what's|whats|where|which|why|how|when|who|whose|does|do|did|is|are|was|were|will|would|"
+                       r"should|shall|can\s+i|could\s+i|may\s+i|am\s+i|kya|kahan|kaise)\b|\?\s*$", re.I)
+_ON_SCREEN = re.compile(r"\b(?:this|here|it|page|form|site|website|webpage|screen|button|link|field|box|tab|menu|option|"
+                        r"setting|article|post|section|terms|policy|submit|click|press|tap|select|choose|tick|accept|agree|"
+                        r"confirm|continue|next|send|cancel|delete|remove|sign\s+up|pay|buy|checkout|order)\b", re.I)
+
+
+def about_screen(goal: str) -> bool:
+    """A question about what is in front ("what will happen when I click submit?", "what does this page say about
+    refunds?"): the window's whole text helps answer it, the part scrolled away too. Live, 19 Dec: a form said what
+    Submit does above the fold; the answer said the screen didn't show it."""
+    g = " ".join((goal or "").split())
+    return bool(g) and len(g) <= 300 and bool(_QUESTION.search(g)) and bool(_ON_SCREEN.search(g))
+
+
 def path_of(url: str) -> str:
     """The path of a file:// address on this computer (""for anything else, a file server included)."""
     s = (url or "").strip()
@@ -66,8 +81,29 @@ def by_title(title: str) -> str:
     return hits.pop() if len(hits) == 1 else ""
 
 
-def read(window, task_id: str) -> str:
-    """The words of the file in front, or "". Blocking: run in a thread."""
+LIVE_CHARS = 12000  # the window's own text (a page, a document not on disk): enough for a form, an article, terms
+
+
+def read(window, task_id: str, live: bool = False) -> str:
+    """The words of the file in front, or "". With live, a window that is no file on disk (a web page, an unsaved
+    document) gives its own whole text, the parts not on the screen too (platform.document_text). Blocking: run in a
+    thread."""
+    text = _file_words(window, task_id)
+    if text or not live or not isinstance(window, dict):
+        return text
+    from .. import platform
+
+    try:
+        got = platform.get().document_text(window, cap=LIVE_CHARS + 1) or ""
+    except Exception:
+        got = ""
+    got = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", got).strip()
+    if len(got) > LIVE_CHARS:
+        got = got[:LIVE_CHARS] + "\n(THE PAGE GOES ON: this is only its first part; say so)"
+    return got
+
+
+def _file_words(window, task_id: str) -> str:
     if not isinstance(window, dict):
         return ""
     from .. import platform

@@ -261,6 +261,11 @@ class MacPlatform:
         except Exception:
             return False
 
+    def document_text(self, window: dict, cap: int = 12000) -> str:
+        """The whole text of the window's document or page. TODO(Mac, Chetan): the AXWebArea's or AXTextArea's text
+        (AXValue, or AXStringForRange over AXNumberOfCharacters), capped; "" until then (the screen is used, as before)."""
+        return ""
+
     def browser_page(self, window: dict, enable: bool = False) -> dict | None:
         """PR B: the page in a browser window (ax.browser_page): url, web_rect, focus_in_page, secure_focus, back,
         address. Read only. A recorded source: None."""

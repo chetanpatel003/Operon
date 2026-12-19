@@ -139,6 +139,10 @@ class FakePlatform:
         self.inputs.append({"kind": "show_window", "hwnd": (window or {}).get("hwnd")})
         return True
 
+    def document_text(self, window: dict, cap: int = 12000) -> str:
+        """As recorded (the snapshot's "document_text"), or ""."""
+        return str(self.snap.get("document_text") or "")[:cap]
+
     def browser_page(self, window: dict, enable: bool = False) -> dict | None:
         """PR B: as recorded (the snapshot's "browser" dict: url, web_rect, focus_in_page, back, address), or None."""
         b = self.snap.get("browser")

@@ -47,6 +47,8 @@ from ..autopilot.keys import canonical
 from ..autopilot.types import Command, CommandKind, Control, KEY_COMBOS, KEYS, Lane, MAX_SCROLL, Observation
 
 REPEAT_S = 15.0
+FOLLOW_S = 120.0  # "keep scrolling", "scroll more": these say what they are, so the last scroll's direction holds this
+# long (a spoken conversation pauses); a bare "more" or "again" says nothing by itself and keeps REPEAT_S
 MAX_SCROLLS = 10
 MAX_PAGES = 10
 MAX_TYPE = 200
@@ -106,6 +108,50 @@ def play_query(what: str) -> str:
 _PLAY = re.compile(r"^play\s+(?P<q>.+?)\s+on\s+(?P<s>youtube|spotify)$", re.I)
 _PLAY_HI = re.compile(r"^(?P<q>.+?)\s+(?P<s>youtube|spotify)\s+(?:pe|par|pr|mein|me|main)\s+"
                       r"(?:chalao|chala do|chalado|bajao|baja do|bajado|lagao|laga do|play)$", re.I)
+# Scrolling as people say it, to a page or out loud (live ask, 19 Dec: "I say scroll down, it scrolls; I say continue
+# scrolling, it goes on. Seamless."). Three parts, each a whole phrase: going on (in the last direction), how far (a
+# bit, a lot), and the page's ends.
+_DIR = r"(?P<d>down|downward|downwards|up|upward|upwards|neeche|niche|upar|oopar)"
+_GO_ON = re.compile(r"^(?:scroll(?:\s+(?:some|a\s+bit|a\s+little))?"
+                    r"\s+(?:more|further)|(?:keep|continue|carry\s+on)\s+scrolling|scroll\s+(?:again|on))"
+                    r"(?:\s+(?:back\s+)?" + _DIR + r")?$|^scroll\s+(?:back\s+)?" + _DIR.replace("<d>", "<d2>") +
+                    r"\s+(?:some\s+|a\s+(?:bit|little)\s+|a\s+lot\s+)?(?:more|further)$", re.I)
+_BARE_ON = re.compile(r"^(?:more|some\s+more|further|keep\s+going|go\s+on|carry\s+on|aur|aur\s+neeche|aur\s+upar)$", re.I)
+_MOVE = re.compile(r"^(?:(?:scroll|go|move)\s+)?(?:back\s+)?" + _DIR + r"(?:\s+(?P<how>a\s+(?:little\s+)?bit|a\s+little|"
+                   r"slightly|a\s+touch|a\s+lot|a\s+long\s+way|lots|way\s+down|way\s+up))?$", re.I)
+_ENDS = re.compile(r"^(?:(?:scroll|go|jump|take\s+me|move)\s+)?(?:(?:back|all\s+the\s+way)\s+)?(?:(?:up|down)\s+)?"
+                   r"(?:to\s+)?the\s+(?P<e>top|bottom|end|start|beginning)(?:\s+of\s+(?:the\s+|this\s+)?"
+                   r"(?:page|screen|document|list|feed|article))?$", re.I)
+_FAR = {"a lot": 5, "a long way": 5, "lots": 5, "way down": 5, "way up": 5}
+
+
+def scroll_words(low: str, mem: "Memory", now: float) -> Optional["Instant"]:
+    """Going on, how far, and the ends: see _GO_ON. None when the words are none of these."""
+    m = _ENDS.match(low)
+    if m:  # Home / End: a page's own keys, so in a browser only (in an editor they move the caret in its line)
+        key = "Home" if m.group("e").lower() in ("top", "start", "beginning") else "End"
+        return Instant("page", (Command(CommandKind.KEY, key=key),), direction="up" if key == "Home" else "down",
+                       browser_only=True)
+    m = _GO_ON.match(low)
+    if m:
+        d = _dir(m.group("d") or m.group("d2")) or (mem.direction if mem.recent(now, FOLLOW_S) else "down")
+        n = min(3, mem.count) if mem.recent(now, FOLLOW_S) and mem.unit == "scroll" else 3
+        return _scrolls(d, max(n, 2))
+    if _BARE_ON.match(low):  # by itself it could mean anything: only right after a scroll
+        if not mem.recent(now, FOLLOW_S):
+            return None
+        return _scrolls(mem.direction, max(min(3, mem.count), 2)) if mem.unit == "scroll" else _pages(mem.direction, 1)
+    m = _MOVE.match(low)
+    if m and (low.startswith(("scroll", "go", "move", "back")) or mem.recent(now, FOLLOW_S)):
+        # "down" or "up" alone is a scroll only in a scrolling conversation; "go down", "move up", "scroll back up" are.
+        # A size said is that size; a bare "down" goes on as the last scroll did (at most 3); otherwise one
+        how = " ".join((m.group("how") or "").lower().split())
+        bare = not low.startswith(("scroll", "go", "move"))
+        n = _FAR.get(how, 1) if how else min(3, max(1, mem.count)) if bare and mem.unit == "scroll" else 1
+        return _scrolls(_dir(m.group("d")), n)
+    return None
+
+
 _ANOTHER_PAGE = re.compile(r"^(?:another|one\s+more|next|agla|agle)\s+(?:full\s+)?(?:page|screen)$", re.I)
 
 # Fixed phrases with an answer of their own (checked before the joiner test, since they are whole phrases).
@@ -198,8 +244,8 @@ class Memory:
     unit: str = ""
     extra: dict = field(default_factory=dict)
 
-    def recent(self, now: float) -> bool:
-        return bool(self.direction) and 0 <= now - self.at <= REPEAT_S
+    def recent(self, now: float, within: float = REPEAT_S) -> bool:
+        return bool(self.direction) and 0 <= now - self.at <= within
 
     def note(self, inst: Instant, now: float) -> None:
         if inst.unit in ("scroll", "page"):
@@ -302,6 +348,9 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
         if not mem.recent(now):
             return None
         return _scrolls(mem.direction, max(1, mem.count // 2)) if mem.unit == "scroll" else _scrolls(mem.direction, 1)
+    got = scroll_words(low, mem, now)  # before the joiners: "scroll to the top", "go to the bottom of the page"
+    if got is not None:
+        return got
     if _ANOTHER_PAGE.match(low):
         d = mem.direction if mem.recent(now) and mem.unit == "page" else "down"
         return _pages(d, 1)

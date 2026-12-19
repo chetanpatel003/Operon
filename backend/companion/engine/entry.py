@@ -457,6 +457,16 @@ class EngineHost:
     def unring(self) -> None:
         self.turn.emit({"type": "driving", "state": "show_off", "id": ""})
 
+    def point(self, target: dict) -> None:
+        """Oculiz's pointer to where it acts, with no ring and no wait (a scroll: driving-bar.js, state "point")."""
+        from ..autopilot.desktop.handoff import overlay_rect
+
+        self.turn.emit({"type": "driving", "state": "point", "id": "", "screen": overlay_rect(target["screen"])})
+
+    def pointer_off(self) -> None:
+        """The task is over: Oculiz's pointer goes (it stays up while the task runs)."""
+        self.turn.emit({"type": "driving", "state": "pointer_off", "id": ""})
+
     # -- Freefall parity: Guide ink (driving-bar.js, state "ink" / "ink_off") ----------------------------------------
 
     def ink(self, shape: dict) -> None:
@@ -882,6 +892,7 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
     finally:
         RUNNING = None
         ui.unring()
+        ui.pointer_off()
         remember_task_window(turn, eng.driver, eng.acted)
         if office is not None:
             try:

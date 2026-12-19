@@ -303,7 +303,7 @@ async def test_the_open_pdf_is_read_whole_and_sent_without_a_picture(tmp_path, m
     monkeypatch.setattr("backend.companion.platform.get", lambda: Plat())
     text = open_doc.read({"title": "cover drive.pdf - Microsoft Edge"}, "t")
     assert "timing" in text and "wrists" in text
-    monkeypatch.setattr(open_doc, "read", lambda w, t: text)
+    monkeypatch.setattr(open_doc, "read", lambda w, t, live=False: text)
     e, pl, _ = _engine("summarise the pdf", ['done "Timing and wrists."'])
     assert (await asyncio.wait_for(e.run(), 5)).line == "Timing and wrists."
     assert "wrists" in pl.requests[0].document and pl.requests[0].image is None
@@ -1607,3 +1607,59 @@ def test_some_or_a_bit_of_is_no_part_of_what_to_play():
     assert play_query("bohemian rhapsody") == "bohemian rhapsody"
     got = match("play some lofi music on spotify", memory=Memory())
     assert got is not None and got.kind == "play" and got.text == "lofi music" and got.site == "spotify"
+
+
+def test_scrolling_as_people_say_it_out_loud():
+    """Live ask, 19 Dec: "I say scroll down, it scrolls; I say continue scrolling, it goes on. Seamless." No AI call."""
+    from backend.companion.engine.instant import Memory, match
+
+    m, t = Memory(), [1000.0]
+
+    def say(w, dt=3.0):
+        t[0] += dt
+        r = match(w, memory=m, now=t[0])
+        if r is not None:
+            m.note(r, t[0])
+        return None if r is None else (r.kind, r.direction, r.count, r.commands[0].key if r.commands else "")
+
+    assert say("scroll down") == ("scroll", "down", 1, "")
+    assert say("keep scrolling")[:2] == ("scroll", "down")
+    assert say("continue scrolling", 40)[:2] == ("scroll", "down")  # a spoken pause: the direction holds
+    assert say("more")[:2] == ("scroll", "down")
+    assert say("scroll back up")[:3] == ("scroll", "up", 1)
+    assert say("up")[:2] == ("scroll", "up")
+    assert say("go down a bit") == ("scroll", "down", 1, "")
+    assert say("scroll down a lot")[2] == 5
+    assert say("scroll to the top") == ("page", "up", 0, "Home")
+    assert say("go to the bottom of the page") == ("page", "down", 0, "End")
+    assert match("scroll to the top", memory=Memory()).browser_only  # Home in an editor moves the caret only
+    fresh = Memory()
+    for w in ("down", "up", "more", "keep going", "go on"):  # by itself it could mean anything
+        assert match(w, memory=fresh, now=5000.0) is None, w
+    assert say("more", 500) is None  # long after the last scroll
+    assert match("go back", memory=Memory()).kind == "browser"
+
+
+def test_a_question_about_the_screen_reads_the_whole_page_not_just_what_shows(monkeypatch):
+    """Live, 19 Dec: a form said what Submit does above the fold; the answer said the screen didn't show it."""
+    from backend.companion import platform
+    from backend.companion.engine import open_doc
+
+    for q in ("what will happen when i click submit?", "where is the submit button?", "what does this page say about refunds",
+              "is it safe to accept these terms?", "summarise this article"):
+        assert open_doc.about_screen(q) or open_doc.asks(q), q
+    for q in ("open youtube", "click submit", "what's the capital of france", "can you scroll down", "type hello"):
+        assert not open_doc.about_screen(q), q
+
+    class P:
+        def browser_page(self, window):
+            return None
+
+        def document_text(self, window, cap=12000):
+            return "Workshop feedback\nWhen you press Submit, your answers are sent to the organisers." + "x" * 20000
+
+    monkeypatch.setattr(platform, "get", lambda: P())
+    got = open_doc.read({"hwnd": 5, "title": "Workshop feedback form - Edge"}, "t1", live=True)
+    assert got.startswith("Workshop feedback\nWhen you press Submit") and got.endswith("say so)")
+    assert len(got) <= open_doc.LIVE_CHARS + 80
+    assert open_doc.read({"hwnd": 5, "title": "Workshop feedback form - Edge"}, "t1") == ""  # not a question: no read

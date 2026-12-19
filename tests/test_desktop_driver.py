@@ -494,7 +494,9 @@ async def test_wait_for_sees_text_and_times_out(installed):
     try:
         assert (await d.act(Command(CommandKind.WAIT_FOR, text="Cancel"))).ok
         r = await d.act(Command(CommandKind.WAIT_FOR, text="Thanks"))
-        assert r.ok is False and r.reason == errors.STEP_TIMEOUT and now[0] >= d.limits.step_seconds
+        from backend.companion.autopilot.desktop.driver import WAIT_FOR_S
+        # one wait is bounded well under the step limit; the planner decides what next
+        assert r.ok is False and r.reason == errors.STEP_TIMEOUT and WAIT_FOR_S <= now[0] < d.limits.step_seconds
     finally:
         await d.close()
 
@@ -1113,3 +1115,4 @@ async def test_a_click_no_way_could_do_is_a_real_click_at_its_middle_in_drive(dr
             assert not r.ok and r.reason == errors.NOT_SUPPORTED and not clicks
     finally:
         await d.close()
+

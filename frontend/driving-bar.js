@@ -138,7 +138,9 @@
     cursor.classList.add("on", "tap");
     cursor.style.transform = "translate(" + (x - 3) + "px," + (y - 3) + "px)";
     if (cursorTimer) clearTimeout(cursorTimer);
-    cursorTimer = setTimeout(hidePointer, 4000);
+    // It stays while the task runs (the user, 19 Dec: "the Oculiz pointer should be there, so we know it is being
+    // used"); the engine sends "pointer_off" when the task ends. This is only the fallback if that never comes.
+    cursorTimer = setTimeout(hidePointer, 20000);
   }
 
   function hidePointer() {
@@ -257,6 +259,8 @@
       showTimer = setTimeout(() => { showTimer = null; if (ring && ring.classList.contains("driving-show")) clearRing(); }, ms);
       return;
     }
+    if (ev.state === "point") { pointerTo(doc, ev, h); return; }  // a scroll: the pointer only, no ring
+    if (ev.state === "pointer_off") { hidePointer(); return; }
     if (ev.state === "show_off") {
       if (ring && ring.classList.contains("driving-show")) clearRing();
       return;

@@ -51,6 +51,9 @@ _NOT_FOR_TEXT = frozenset({"button", "checkbox", "radio", "link", "tab", "listit
 _SUM = re.compile(r"[\d.,+\-*/()= ]{1,200}")  # a calculator takes a sum whichever of its buttons has the focus
 NO_CURSOR = "no_cursor_in_a_text_place"
 WAIT_POLL_S = 0.5
+WAIT_FOR_S = 15.0  # how long one wait_for watches for its words. Live, 19 Dec: words that never came (a title worded
+# differently on the page) held the task for the whole 60 s step limit. A miss goes back to the planner, which looks
+# again and decides: another wait if something is still loading, or another way
 SCROLL_NOTCHES = 3  # Freefall parity: a scroll with no count moves this many wheel notches
 NAME_MIN = 0.8  # find(): how close a name must be (fingerprint.name_score) for the same control
 
@@ -525,13 +528,10 @@ class DesktopDriver:
         """A scroll at a point (Drive), or, in Drive mode, at the middle of the window. The wheel goes to what is under
         the pointer, so without Drive (Background never moves the pointer) it stays not_supported, as before (F216)."""
         pid = int(self.scope.window.get("pid") or 0)
-        if command.x is not None and command.y is not None:
-            x, y = command.x, command.y
-        elif getattr(self, "drive", False):
-            rx, ry, rw, rh = self.scope.window.get("rect") or (0, 0, 0, 0)
-            x, y = rx + rw / 2, ry + rh / 2
-        else:
+        at = self.scroll_point(command)
+        if at is None or (command.x is None and not getattr(self, "drive", False)):
             return done(False, reason=errors.NOT_SUPPORTED)
+        x, y = at
         if pid <= 0 or not self._front_is_this_app(pid) or not self._in_window(x, y):
             return done(False, reason=errors.OFF_WINDOW)
         n = command.amount or SCROLL_NOTCHES
@@ -539,6 +539,17 @@ class DesktopDriver:
         dy = {"up": -n, "down": n}.get(command.direction, 0)
         send = self._sender("scroll", done, x=x, y=y, dx=dx, dy=dy, pid=pid)
         return await self._gate().run(command, None, self.scope.app, send)
+
+    def scroll_point(self, command: Command):
+        """Where a scroll lands on the screen: its own point, else the middle of the task's window (what the wheel, or
+        the browser's page scroll, moves). The engine shows Oculiz's pointer here too, so what you see is where it
+        scrolls. None with no window."""
+        if command.x is not None and command.y is not None:
+            return command.x, command.y
+        r = self.scope.window.get("rect") or ()
+        if len(r) != 4 or r[2] <= 0 or r[3] <= 0:
+            return None
+        return r[0] + r[2] / 2, r[1] + r[3] / 2
 
     def _front_is_this_app(self, pid: int) -> bool:
         """The task's app is in front, so keys and clicks land in it. Live, 17 Dec: when it isn't (a page opened in a
@@ -648,7 +659,7 @@ class DesktopDriver:
         return done(True, changed=None) if not reason else done(False, reason=reason)
 
     async def _wait_for(self, text: str, done) -> ActResult:
-        deadline = self._clock() + self.limits.step_seconds
+        deadline = self._clock() + min(WAIT_FOR_S, self.limits.step_seconds)
         needle = (text or "").strip().lower()
         while True:
             if self.stop_requested():

@@ -430,6 +430,38 @@ def _in_selection(px: int, py: int) -> bool:
     return False
 
 
+def _document_text(hwnd: int, cap: int) -> str:
+    uia = _uia()
+    UIA = _state["mod"]
+    root = uia.ElementFromHandle(hwnd)
+    if root is None:
+        return ""
+    # the window's document (a web page, an editor's text): the first Document element (control type 50030) that
+    # has the Text pattern (10014); its whole range in one call, the parts not on the screen too
+    cond = uia.CreatePropertyCondition(30003, 50030)
+    for doc in _iter_found(root.FindAll(4, cond)):
+        p = doc.GetCurrentPattern(10014)
+        if not p:
+            continue
+        text = p.QueryInterface(UIA.IUIAutomationTextPattern).DocumentRange.GetText(cap) or ""
+        if text.strip():
+            return text
+    return ""
+
+
+def _iter_found(arr):
+    for i in range(min(8, arr.Length if arr else 0)):
+        yield arr.GetElement(i)
+
+
+def document_text(hwnd: int, cap: int = 12000, timeout: float = 1.2) -> str:
+    """The whole text of the window's document or page (on the screen or scrolled away), at most cap characters, or
+    "". A secure field's value is never in it (the app leaves it out of the text)."""
+    if not hwnd:
+        return ""
+    return _run(lambda: _document_text(int(hwnd), int(cap)), timeout) or ""
+
+
 def in_selection(px: float, py: float, timeout: float = 0.5) -> bool:
     """Is the physical point on text that is selected? A drag that starts there moves the text (Word, Notepad,
     most editors) instead of selecting. False when it can't tell."""
