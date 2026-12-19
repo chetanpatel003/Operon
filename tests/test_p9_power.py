@@ -130,13 +130,18 @@ def test_lock_says_so_and_offers_no_undo(monkeypatch, fakes):
 
 
 @pytest.mark.parametrize("dialect", DIALECTS)
-def test_wifi_off_always_asks_even_when_named(monkeypatch, fakes, dialect):
+def test_wifi_off_asks_unless_the_users_words_asked_for_it(monkeypatch, fakes, dialect):
+    """Changed 19 Dec (user's rule: the words are the yes, as for a send they asked for). "turn on wifi" now runs on
+    this computer with no network (engine/direct.py, scope._settings_said), so asking for Wi-Fi off is not a trap."""
     _done, runner = fakes
-    r = turn(monkeypatch, "turn off wifi", "oculiz setting wifi off", dialect, answers=["cancel"])
+    # the AI's own idea (the words named Bluetooth): it asks
+    r = turn(monkeypatch, "turn off bluetooth", "oculiz setting wifi off", dialect, answers=["cancel"])
     assert confirms(r)[0]["summary"] == "Turn Wi-Fi off? You'll be offline."
     assert "always" not in confirms(r)[0] and runner.values["wifi"] == "on"
-    r = turn(monkeypatch, "turn off wifi", "oculiz setting wifi off", dialect, answers=["confirm"])
-    assert runner.values["wifi"] == "off" and "Wi-Fi is off. You're offline now." in r.said
+    r = turn(monkeypatch, "turn off wifi", "oculiz setting wifi off", dialect)
+
+    assert not confirms(r) and runner.values["wifi"] == "off"
+    assert "Say \"turn on Wi-Fi\" to reconnect" in r.said
 
 
 def test_the_undo_record_puts_bluetooth_back(monkeypatch, fakes):

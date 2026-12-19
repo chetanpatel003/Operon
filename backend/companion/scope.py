@@ -114,6 +114,9 @@ def from_rules(goal: str) -> tuple[ScopeRule, ...] | None:
     g = (goal or "").strip()
     if not g:
         return ()
+    settings = _settings_said(g)
+    if settings is not None:
+        return settings
     out: list[ScopeRule] = []
     m = _EMAIL_TO.search(g)
     if m:
@@ -338,6 +341,22 @@ def within_task(rules, folders) -> tuple[ScopeRule, ...]:
         if not f or any(within(f, x) for x in folders):
             out.append(r)
     return tuple(out)
+
+
+def _settings_said(goal: str) -> tuple[ScopeRule, ...] | None:
+    """A request that is wholly settings changes this computer's own grammar understands ("turn wifi back on",
+    "brightness 60 and dark mode on"): what it allows is those settings, known at once. Live, 19 Dec: every such
+    request waited 2-3 s for the model's reading of its words, and with Wi-Fi off "turn on wifi" needed the network
+    it was asked to bring back."""
+    from .engine import direct
+
+    try:
+        calls = direct.match(goal)
+    except Exception:
+        return None
+    if not calls or any(c.kind != "set" for c in calls):
+        return None
+    return tuple(dict.fromkeys(ScopeRule("setting", c.what) for c in calls))
 
 
 def settings_rules(goal: str) -> tuple[ScopeRule, ...]:

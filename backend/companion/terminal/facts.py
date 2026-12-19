@@ -62,7 +62,7 @@ def _setting_line(out: dict, rc: RunCtx) -> str:
     if out.get("unchanged"):
         return f"{label} was already {value}."
     if name == "wifi" and value == "off":
-        return "Wi-Fi is off. You're offline now."
+        return "Wi-Fi is off. Say \"turn on Wi-Fi\" to reconnect: that works offline."
     return f"{label} is {value}."
 
 

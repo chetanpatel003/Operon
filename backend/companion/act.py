@@ -138,6 +138,11 @@ class Result:
         return self.status == "ok"
 
 
+def _user_named_setting(scope, name: str) -> bool:
+    return any(getattr(r, "action", "") == "setting" and getattr(r, "on", "") == name
+               and getattr(r, "source", "user") == "user" for r in (getattr(scope, "rules", None) or ()))
+
+
 def tier_of(action: Action, scope=None) -> str:
     """The action's tier. A click or set_value is irreversible by the
     control's role and the task's scope first; its label is one more signal
@@ -150,8 +155,12 @@ def tier_of(action: Action, scope=None) -> str:
         return gate.control_tier(action.kind, action.control, action.label, scope)
     if action.kind == "drag":  # Freefall parity: judged like a click on what it picks up
         return gate.control_tier("click", action.control, action.label, scope)
-    if action.kind == "setting" and action.args.get("name") == "wifi" and action.args.get("value") == "off":
-        return IRREVERSIBLE  # P6: it cuts the connection Oculiz itself uses, so it always asks
+    if action.kind == "setting" and action.args.get("name") == "wifi" and action.args.get("value") == "off" \
+            and not _user_named_setting(scope, "wifi"):
+        # P6: it cuts the connection Oculiz itself uses. Asked for in the user's own words ("turn off wifi") the words
+        # are the yes, as for a message they asked to send (18 Dec): turning it back on needs no network (direct.py and
+        # scope._settings_said read "turn on wifi" on this computer). Decided by anything else, it asks.
+        return IRREVERSIBLE
     if action.kind == "write_text":
         from .platform import files as files_mod
 

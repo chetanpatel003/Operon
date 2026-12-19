@@ -152,10 +152,14 @@ def _setting(s: str) -> Optional[list[Call]]:
     for name, what in (("dark_mode", r"(?:the\s+)?dark\s+(?:mode|theme)"), ("bluetooth", r"(?:the\s+|my\s+)?bluetooth"),
                        ("wifi", r"(?:the\s+|my\s+)?wi-?\s?fi"), ("night_shift", r"(?:the\s+)?night\s+(?:light|shift|mode)")):
         m = re.match(rf"^(?:turn|switch|put|set)\s+(?P<v1>on|off)\s+{what}$|^(?:(?:turn|switch|put|set)\s+)?{what}\s+(?:to\s+)?"
-                     rf"(?P<v2>on|off)$|^(?P<v3>enable|disable|activate)\s+{what}$", s)
+                     rf"(?P<v2>on|off)$|^(?P<v3>enable|disable|activate|disconnect|reconnect|connect)(?:\s+(?:to|from))?\s+{what}$", s)
         if m:
-            v = m.group("v1") or m.group("v2") or ("off" if m.group("v3") == "disable" else "on")
+            v = m.group("v1") or m.group("v2") or ("off" if m.group("v3") in ("disable", "disconnect") else "on")
             return [Call("set", name, v)]
+    m = re.match(r"^(?:turn|switch|put)\s+(?:it|that)\s+(?P<v>on|off)$|^(?:turn|switch|put)\s+(?P<v2>on|off)\s+(?:it|that)$", s)
+    last = _last_toggle()
+    if m and last:  # "turn it off" right after a setting was switched: that setting (a player's "it" is not one of these)
+        return [Call("set", last, m.group("v") or m.group("v2"))]
     m = re.match(r"^(?:(?:turn|switch|change|go|set)\s+(?:on\s+|to\s+|it\s+to\s+)?)?(?P<t>dark|light)\s+(?:mode|theme)(?:\s+on)?$", s)
     if m:
         return [Call("set", "dark_mode", "on" if m.group("t") == "dark" else "off")]
@@ -344,11 +348,39 @@ def _spotify(s: str) -> Optional[list[Call]]:
     return None
 
 
+# "turn wifi back on", "set the brightness back to 100", "extend my screens again": "back" and "again" say the setting
+# returns to where it was, which is what any value already says. Only settings and screens read the words without them
+# (a page's "go back" is a different command).
+_RETURN_WORDS = re.compile(r"\s+(?:back|again)\b")
+
+# Live, 19 Dec: "turn on night light", then "turn it off". The last toggle switched by a command, for "it" (2 minutes).
+TOGGLES = ("wifi", "bluetooth", "night_shift", "dark_mode", "mute")
+IT_S = 120.0
+_LAST_TOGGLE: list = [None, 0.0]
+
+
+def _last_toggle() -> Optional[str]:
+    name, at = _LAST_TOGGLE
+    return name if name and time.monotonic() - at <= IT_S else None
+
+
+def remember(call: "Call", ok: bool) -> None:
+    """Every command run: a toggle setting becomes "it"; any other command means "it" is no longer that setting."""
+    if ok:
+        _LAST_TOGGLE[:] = [call.what if call.kind == "set" and call.what in TOGGLES else None, time.monotonic()]
+
+
 def _one(s: str, after: Optional[Call] = None) -> Optional[list[Call]]:
     for read in (_spotify, _setting, _display, _page, _folder, lambda x: _place(x, after is not None and after.kind == "window"), _media, _fact):
         got = read(s)
         if got:
             return got
+    bare = _RETURN_WORDS.sub("", s).strip()
+    if bare != s:
+        for read in (_setting, _display):
+            got = read(bare)
+            if got:
+                return got
     return None
 
 
@@ -408,13 +440,16 @@ async def run(call: Call, turn=None, host=None, *, named: bool = True) -> Outcom
     """Carry out one Call. named: the user's own words said it (else a planner's line did: Wi-Fi and Bluetooth then need
     the user's words, or the card)."""
     if call.kind == "set":
-        return await _run_set(call, turn, host, named)
+        out = await _run_set(call, turn, host, named)
+        remember(call, out.ok)
+        return out
     fn = {"info": _run_info, "media": _run_media, "window": _run_window, "spotify": _run_spotify,
           "page": _run_page, "folder": _run_folder}[call.kind]
     out = await asyncio.to_thread(fn, call)
     if call.kind == "window" and out.missing and (not call.value or not await asyncio.to_thread(_in_a_canvas)) \
             and await _open_first(call, turn, host):
         out = await asyncio.to_thread(fn, call)
+    remember(call, out.ok)
     return out
 
 
@@ -479,6 +514,8 @@ def _said(name: str, value: str) -> str:
         return _SCREENS_SAID[value]
     if name == "mute":
         value = "muted" if value == "on" else "on"
+    if name == "wifi" and value == "off":
+        return "Wi-Fi is off. Say \"turn on Wi-Fi\" to reconnect: that works offline."
     return _SAID[name].format(v=value)
 
 

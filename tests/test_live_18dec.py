@@ -1726,3 +1726,39 @@ def test_the_document_read_whole_is_in_the_prompt_the_model_gets():
     text = build_prompt(PlanRequest(goal="what will happen when i click submit?", observation=obs,
                                     document="When you press Submit, your answers are sent to the organisers."))
     assert "your answers are sent to the organisers" in text and "{req.document" not in text and "{FENCE}" not in text
+
+
+def test_settings_said_as_people_say_them_run_on_this_computer_with_no_model():
+    """Live, 19 Dec: "turn wifi back on", "set the brightness back to 100", "extend my displays again" and "turn it off"
+    (after night light) went to the AI (2-6 s), and every settings request waited 2-3 s for the model's reading of
+    its words; with Wi-Fi off, "turn on wifi" needed the network it was asked to bring back."""
+    from backend.companion import scope
+    from backend.companion.engine import direct as d
+
+    said = {"turn wifi back on": ("wifi", "on"), "turn bluetooth back on": ("bluetooth", "on"),
+            "set the brightness back to 100": ("brightness", "100"), "extend my displays again": ("display", "extend"),
+            "set the volume back to 34": ("volume", "34"), "disconnect wifi": ("wifi", "off"),
+            "reconnect to wifi": ("wifi", "on"), "connect to the wifi": ("wifi", "on")}
+    for words, (name, value) in said.items():
+        assert d.match(words) == [d.Call("set", name, value)], words
+        assert scope.from_rules(words) == (scope.ScopeRule("setting", name),), words  # known at once: no model call
+    assert d.match("go back") is None and scope.from_rules("open wifi settings") is None
+    two = scope.from_rules("turn off wifi and turn on bluetooth")
+    assert {r.on for r in two} == {"wifi", "bluetooth"}
+
+    d._LAST_TOGGLE[:] = [None, 0.0]
+    assert d.match("turn it off") is None  # nothing switched: "it" is for the planner
+    d.remember(d.Call("set", "night_shift", "on"), True)
+    assert d.match("turn it off") == [d.Call("set", "night_shift", "off")]
+    d.remember(d.Call("media", "pause", ""), True)
+    assert d.match("turn it off") is None  # the player was last: "it" is no longer the setting
+    d._LAST_TOGGLE[:] = [None, 0.0]
+
+
+def test_wifi_off_asked_for_in_the_users_words_is_the_yes():
+    from backend.companion import act, scope
+
+    off = act.Action("setting", {"name": "wifi", "value": "off"})
+    assert act.tier_of(off, scope.Scope((scope.ScopeRule("setting", "wifi"),))) != act.IRREVERSIBLE
+    assert act.tier_of(off, scope.Scope()) == act.IRREVERSIBLE  # the AI's own idea: it asks
+    assert act.tier_of(off, None) == act.IRREVERSIBLE
