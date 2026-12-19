@@ -901,6 +901,8 @@ def test_a_look_follows_the_apps_window_and_asks_a_cold_tree_twice(monkeypatch):
     shown, _l, win = look.gather(scope)
     assert [c["name"] for c in shown] == ["Play"] and win["hwnd"] == 2 and scope.window["hwnd"] == 2
     assert calls == [(2, 0.9), (2, 2.5)]
+    look.gather(scope)  # it needed the time: the next look gives it at once, one read
+    assert calls == [(2, 0.9), (2, 2.5), (2, 2.5)]
 
 
 def test_a_new_document_window_in_front_is_followed_and_never_read_as_a_dialog(monkeypatch):
@@ -964,7 +966,38 @@ def test_a_window_with_no_tree_is_given_time_once(monkeypatch):
     scope = look.Scope(window=dict(main), already_open=set(), app="Steam")
     look.gather(scope)
     look.gather(scope)
-    assert calls == [0.9, 2.5, 0.9]
+    look.gather(scope)
+    assert calls == [0.9, 2.5, 0.9, 2.5, 0.9]  # two looks given time, then the plain read only
+
+
+def test_one_empty_look_never_marks_a_window_as_having_no_tree(monkeypatch):
+    """Word, just brought forward, can fail a read or two and then answer in full."""
+    from types import SimpleNamespace as N
+
+    from backend.companion import platform
+    from backend.companion.autopilot.desktop import look
+
+    main = {"hwnd": 6, "pid": 9, "process": "WINWORD.EXE", "rect": [0, 0, 1280, 720]}
+    answers = [[], [], [{"kind": "button", "name": "Bold", "rect": [10, 10, 40, 40], "enabled": True}], [], []]
+    calls = []
+
+    class P:
+        def windows(self):
+            return N(stack=[main], front=main, popups=[], displays=[N(x=0, y=0, w=1280, h=720)])
+
+        def snapshot(self, w, area, timeout=0.9):
+            calls.append(timeout)
+            return answers.pop(0) if answers else []
+
+        def focused(self):
+            return None
+
+    monkeypatch.setattr(platform, "get", lambda: P())
+    scope = look.Scope(window=dict(main), already_open=set(), app="WINWORD")
+    look.gather(scope)  # empty twice (one look)
+    assert [c["name"] for c in look.gather(scope)[0]] == ["Bold"]  # answered
+    look.gather(scope)  # empty again: one miss in a row (a plain read answered, so it isn't slow), still given time
+    assert calls == [0.9, 2.5, 0.9, 0.9, 2.5] and 6 not in scope.no_tree
 
 
 def test_a_click_that_names_its_control_is_checked_against_it():

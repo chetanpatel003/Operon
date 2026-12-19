@@ -22,6 +22,8 @@ from ...platform import fingerprint as fp_mod
 from . import controls as ctl
 
 
+PATIENT_S = 2.5  # a read given time: an app waking up, or one that is slow to answer
+NO_TREE_LOOKS = 2  # looks in a row with no controls even given time, before a window is taken to have none
 MAIN_SIZED = 0.8  # a window of the app at least this share of the main window's size is another main window, not a dialog
 
 
@@ -45,7 +47,9 @@ class Scope:
     window: dict
     already_open: set = field(default_factory=set)  # the app's other windows when the driver started
     app: str = ""
-    no_tree: set = field(default_factory=set)  # windows that gave no controls even when given time: asked once
+    no_tree: set = field(default_factory=set)  # windows that gave no controls even when given time, look after look
+    tree_misses: dict = field(default_factory=dict)  # a window -> looks in a row that were empty even given time
+    slow_tree: set = field(default_factory=set)  # windows that answer only when given time: given it at once
 
     @classmethod
     def start(cls, window: dict) -> "Scope":
@@ -95,17 +99,35 @@ def gather(scope: Scope, timeout: float = 0.9) -> tuple[list[dict], Look, dict]:
     if main is not None:
         if scope.window.get("web_root"):  # PR F: a browser's page, walked from its web area (BrowserDriver)
             main = {**main, "web_root": True}
-        got = P.snapshot(main, main.get("rect"), timeout=timeout) or []
-        if not got and hwnd not in scope.no_tree:
+        patient = max(PATIENT_S, timeout)
+        slow = hwnd in scope.slow_tree
+        got = P.snapshot(main, main.get("rect"), timeout=patient if slow else timeout) or []
+        if not got and slow:
+            scope.tree_misses[hwnd] = scope.tree_misses.get(hwnd, 0) + 1
+            if scope.tree_misses[hwnd] >= NO_TREE_LOOKS:
+                scope.no_tree.add(hwnd)
+                scope.slow_tree.discard(hwnd)
+        elif not got and hwnd not in scope.no_tree:
             # Live, 18 Dec: an app just brought forward (Spotify, any Chromium app) builds its accessibility tree on
             # the first ask; that read came back empty and the step went on with a picture only. Ask once more,
             # with time to answer.
-            got = P.snapshot(main, main.get("rect"), timeout=max(2.5, timeout)) or []
-            if not got:
+            got = P.snapshot(main, main.get("rect"), timeout=patient) or []
+            if got:
+                # Live, 19 Dec: Word, after being brought forward or typed in, takes 1.5 to 2 s to answer: the 0.9 s
+                # read ran out empty on every look, then the patient one read it all (3 s a look). A window that
+                # needed the time is given it at once from then on, and answers as soon as it can
+                scope.slow_tree.add(hwnd)
+            else:
                 # Live, 19 Dec (Steam): a window with no accessibility tree at all paid 0.9 s + 2.5 s on every look
-                # for nothing. Given time once, it is read the plain way from then on (a tree that comes later is
-                # still found); the picture is what it is worked from
-                scope.no_tree.add(hwnd)
+                # for nothing. Empty even given time, two looks in a row, it is read the plain way from then on (a
+                # tree that comes later is still found); the picture is what it is worked from. Once is not enough:
+                # Word, just brought forward, can fail a read or two and then answer in full
+                scope.tree_misses[hwnd] = scope.tree_misses.get(hwnd, 0) + 1
+                if scope.tree_misses[hwnd] >= NO_TREE_LOOKS:
+                    scope.no_tree.add(hwnd)
+        if got:
+            scope.tree_misses.pop(hwnd, None)
+            scope.no_tree.discard(hwnd)
         out += _tagged(got, scope.app)
         for w in wins.stack:  # what the app opened since the driver started: a dialog of this task
             h = int(w.get("hwnd") or 0)

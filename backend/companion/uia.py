@@ -223,7 +223,7 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
     of a huge app is useful.
     """
     uia = _uia()
-    deadline = time.perf_counter() + budget
+    deadline = None  # the budget is for walking: it starts once the app first answers (waking it isn't walking)
     root = uia.ElementFromHandle(hwnd)
     walker = uia.ControlViewWalker
     cache = uia.CreateCacheRequest()
@@ -244,11 +244,14 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
     # controls were read 462 times (2.6 s; the usual 0.9 s look ran out and came back empty). Each control has one id
     # of its own from Windows: it is read, and walked into, once.
     met: set = set()
-    while queue and visited < MAX_VISITED and time.perf_counter() < deadline:
+    while queue and visited < MAX_VISITED and (deadline is None or time.perf_counter() < deadline):
         el, depth, grid = queue.popleft()
         if grid is not None and grid_seen.get(grid, 0) >= GRID_BUDGET:
             continue
-        for child in _children(uia, walker, el, cache):
+        kids = _children(uia, walker, el, cache)
+        if deadline is None:
+            deadline = time.perf_counter() + budget
+        for child in kids:
             if visited >= MAX_VISITED:
                 break
             visited += 1
