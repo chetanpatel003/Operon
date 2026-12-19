@@ -164,8 +164,7 @@ async def _front_driver(turn, here: bool = False):
     if not_a_target(front) and wins is not None:
         # Jarvis: Oculiz's own window (Settings, the main window), or another app's overlay (HeyClicky's, a
         # recorder's frame), is in front: work in the user's app just behind it, the one they were in.
-        behind = next((w for w in (getattr(wins, "stack", None) or []) if isinstance(w, dict) and w.get("hwnd")
-                       and w.get("pid") and not not_a_target(w)), None)
+        behind = _behind(getattr(wins, "stack", None) or [])
         if behind is not None:
             front = behind
             try:  # forward, so the mouse and keys land in it (nothing opens: it's already open)
@@ -196,6 +195,23 @@ async def _front_driver(turn, here: bool = False):
             return bdriver.BrowserDriver(turn, dict(front), bundle=bundle)
         # W1: its page can't be read (Windows today): that window as an app (its tree), never another tab
     return DesktopDriver(turn, dict(front))
+
+
+def _is_mac() -> bool:
+    import sys
+
+    return sys.platform == "darwin"
+
+
+def _behind(stack) -> Optional[dict]:
+    """The window of the user's app behind Oculiz's own: on a Mac its real window, not the helper strips an app like
+    Chrome keeps first in the list (macos.app_behind); elsewhere the first one that isn't a target."""
+    if _is_mac():
+        from .. import macos
+
+        return macos.app_behind(list(stack), not_a_target)
+    return next((w for w in stack if isinstance(w, dict) and w.get("hwnd") and w.get("pid")
+                 and not not_a_target(w)), None)
 
 
 def not_a_target(w: dict) -> bool:

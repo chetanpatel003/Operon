@@ -91,6 +91,38 @@ def test_a_lone_strip_is_still_what_there_is():
     assert macos.front_window([strip])["hwnd"] == 2
 
 
+# Live, 19 Dec, in the real app: typing in the orb puts Oculiz's own window in front, and the engine then takes "the app
+# behind". Chrome's windows, as the platform lists them (public dicts, no "layer"): two helpers above the screen, the
+# 132 px strip, then the page. The first one was taken: 0 controls on every look.
+def _chrome_stack():
+    mk = lambda hwnd, rect, title: {"title": title, "process": "chrome", "app": "Google Chrome",
+                                    "bundle_id": "com.google.Chrome", "rect": rect, "hwnd": hwnd, "pid": 622}
+    return [mk(316, [0, -73, 1470, 41], "Google Chrome"), mk(315, [0, -79, 1470, 47], "Google Chrome"),
+            mk(16779, [0, 36, 1470, 132], "Google Chrome"), mk(314, [0, 36, 1470, 920], "YouTube")]
+
+
+def test_the_app_behind_oculiz_is_its_page_window_not_a_helper():
+    assert macos.app_behind(_chrome_stack(), lambda w: False)["hwnd"] == 314
+
+
+def test_the_app_behind_skips_what_the_caller_skips():
+    own = {"title": "Oculiz", "process": "oculiz", "app": "Oculiz", "rect": [100, 100, 900, 600], "hwnd": 7, "pid": 5}
+    got = macos.app_behind([own] + _chrome_stack(), lambda w: w["pid"] == 5)
+    assert got["hwnd"] == 314
+
+
+def test_when_every_window_behind_is_a_helper_the_first_is_used_as_before():
+    helpers = _chrome_stack()[:2]
+    assert macos.app_behind(helpers, lambda w: False)["hwnd"] == 316
+    assert macos.app_behind([], lambda w: False) is None
+
+
+def test_a_dialog_behind_oculiz_is_still_the_app_behind_when_it_is_first():
+    dialog = {"title": "Save", "process": "x", "app": "X", "rect": [400, 300, 420, 180], "hwnd": 2, "pid": 9}
+    main = {"title": "Doc", "process": "x", "app": "X", "rect": [0, 36, 1470, 920], "hwnd": 1, "pid": 9}
+    assert macos.app_behind([dialog, main], lambda w: False)["hwnd"] == 2
+
+
 @pytest.mark.parametrize("rect,helper", [([0, -73, 1470, 41], True), ([0, 0, 1470, 36], True), ([0, 36, 150, 400], True),
                                          ([0, 36, 1470, 920], False), ([300, 200, 420, 180], False)])
 def test_what_counts_as_a_helper(rect, helper):
