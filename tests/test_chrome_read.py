@@ -41,6 +41,56 @@ def test_the_apps_focused_window_wins_when_known():
     assert front["rect"] == FIX["focused_window"]
 
 
+# Live, 19 Dec (Chetan's Chrome in full screen, rects only): besides the helper strips Chrome keeps a 132 px window
+# titled "Google Chrome" across the top of the page, which sometimes came first or was the focused window. The engine
+# bound to it and read 0 controls; the page window ("YouTube") reads 75.
+STRIP = {"kCGWindowOwnerName": "Google Chrome", "kCGWindowOwnerPID": FIX["pid"], "kCGWindowNumber": 16779,
+         "kCGWindowLayer": 0, "kCGWindowAlpha": 1.0, "kCGWindowName": "Google Chrome",
+         "kCGWindowBounds": {"X": 0, "Y": 36, "Width": 1470, "Height": 132}, "kCGWindowIsOnscreen": True}
+
+
+def _wins_with_strip_first():
+    return macos.parse_windows([STRIP] + _infos(), set(), lambda pid: "com.google.Chrome")
+
+
+def test_a_strip_across_the_top_of_the_page_is_never_the_front_window():
+    wins = _wins_with_strip_first()
+    assert wins[0]["hwnd"] == 16779  # the platform lists it first: the bug
+    front = macos.front_window(wins)
+    assert front["rect"] == [0, 36, 1470, 920] and front["title"] == "Spider-Man trailer - YouTube"
+
+
+def test_the_strip_is_never_the_focused_window_either():
+    front = macos.front_window(_wins_with_strip_first(), focused=(FIX["pid"], [0, 36, 1470, 132]))
+    assert front["rect"] == [0, 36, 1470, 920]
+
+
+def test_main_window_names_the_page_window_for_the_strip_only():
+    wins = _wins_with_strip_first()
+    strip = next(w for w in wins if w["hwnd"] == 16779)
+    page = next(w for w in wins if w["rect"] == [0, 36, 1470, 920])
+    assert macos.main_window(strip, wins)["hwnd"] == page["hwnd"]
+    assert macos.main_window(page, wins) is page
+
+
+def test_a_dialog_over_a_window_is_still_the_front_window():
+    """Not as wide as the window below: a real dialog, not a strip."""
+    main = {"title": "Doc", "process": "x", "rect": [0, 36, 1470, 920], "hwnd": 1, "pid": 9, "layer": 0}
+    dialog = {"title": "Save", "process": "x", "rect": [400, 300, 420, 180], "hwnd": 2, "pid": 9, "layer": 0}
+    assert macos.front_window([dialog, main])["hwnd"] == 2
+
+
+def test_another_apps_strip_is_never_folded_into_this_apps_window():
+    main = {"title": "Doc", "process": "x", "rect": [0, 36, 1470, 920], "hwnd": 1, "pid": 9, "layer": 0}
+    bar = {"title": "Bar", "process": "y", "rect": [0, 36, 1470, 132], "hwnd": 2, "pid": 10, "layer": 0}
+    assert macos.front_window([bar, main])["hwnd"] == 2
+
+
+def test_a_lone_strip_is_still_what_there_is():
+    strip = {"title": "Bar", "process": "y", "rect": [0, 36, 1470, 132], "hwnd": 2, "pid": 10, "layer": 0}
+    assert macos.front_window([strip])["hwnd"] == 2
+
+
 @pytest.mark.parametrize("rect,helper", [([0, -73, 1470, 41], True), ([0, 0, 1470, 36], True), ([0, 36, 150, 400], True),
                                          ([0, 36, 1470, 920], False), ([300, 200, 420, 180], False)])
 def test_what_counts_as_a_helper(rect, helper):

@@ -181,6 +181,25 @@ def is_helper(w: dict) -> bool:
     return w["layer"] != 0 or hh < 100 or ww < 200 or y + hh <= 0
 
 
+def _strip_of(w: dict, big: dict) -> bool:
+    """Is `w` a short strip across the top of `big`, a bigger window of the same app? Live, 19 Dec: Chrome in full
+    screen keeps a 132 px window (title "Google Chrome") over its page's top, and it sometimes came first in the
+    window list or was the focused window, so the engine bound to it and read 0 controls in a page of 75. A strip is
+    as wide as the window below (a dialog is not), a quarter of its height at most, and starts at its top."""
+    if w is big or w["pid"] != big["pid"] or w["layer"] != 0 or big["layer"] != 0:
+        return False
+    x, y, ww, hh = w["rect"]
+    bx, by, bw, bh = big["rect"]
+    return (bw * bh >= 3 * ww * hh and ww >= 0.9 * bw and abs(x - bx) <= 0.05 * bw and hh <= 0.25 * bh
+            and by - 8 <= y and y + hh <= by + 0.3 * bh)
+
+
+def main_window(w: dict, wins: list[dict]) -> dict:
+    """`w`, or the bigger window of its app that it is a strip across the top of (the biggest, if several)."""
+    bigs = [b for b in wins if not is_helper(b) and _strip_of(w, b)]
+    return max(bigs, key=lambda b: b["rect"][2] * b["rect"][3]) if bigs else w
+
+
 def _same_rect(a, b, slack: int = 4) -> bool:
     return bool(a and b) and all(abs(int(p) - int(q)) <= slack for p, q in zip(a, b))
 
@@ -192,14 +211,15 @@ def front_window(wins: list[dict], fallback: tuple[int, str] = (0, ""), focused:
 
     PR F: `focused` (pid, rect) is the front app's AXFocusedWindow when it could be read; the CG window with that pid
     and those bounds wins. Otherwise the frontmost window that isn't a helper (is_helper); only then any layer-0
-    window, as before."""
+    window, as before. Either way, a strip across the top of the app's bigger window stands for that window
+    (main_window)."""
     if focused and focused[0] and focused[1]:
         for w in wins:
             if w["layer"] == 0 and w["pid"] == focused[0] and _same_rect(w["rect"], focused[1]):
-                return _public(w)
+                return _public(main_window(w, wins))
     for w in wins:
         if not is_helper(w):
-            return _public(w)
+            return _public(main_window(w, wins))
     for w in wins:
         if w["layer"] == 0:
             return _public(w)
