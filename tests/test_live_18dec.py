@@ -1271,3 +1271,37 @@ def test_a_video_oculiz_started_is_moved_back_to_its_start(monkeypatch):
     e.goal = "resume the lofi video"
     asyncio.run(e._from_the_start("youtube", {"at": 9863.0}))
     assert sought == ["youtube"]
+
+
+def test_the_offline_risk_floor_judges_the_control_not_the_request():
+    """Live, 19 Dec: an OK on Word's error message asked "Click OK in WINWORD?" because the request said "sending"."""
+    import asyncio
+
+    from backend.companion.engine import quick
+
+    off = quick.OfflineQuick()
+    ok = 'ACTION: click button "OK"\nIN: WINWORD\nGOAL: write a thank-you note to Priya for sending the invoice'
+    send = 'ACTION: click button "Send"\nIN: Outlook\nGOAL: write a note to Priya'
+    drop = 'ACTION: drag "report.docx"\nDROP ON: "Recycle Bin"\nIN: Explorer\nGOAL: tidy up'
+    assert asyncio.run(off.ask(quick.RISK, ok)) < 0.6
+    assert asyncio.run(off.ask(quick.RISK, send)) >= 0.6
+    assert asyncio.run(off.ask(quick.RISK, 'click "Delete"')) >= 0.6  # no ACTION line: the whole text
+    assert asyncio.run(off.ask(quick.RISK, drop)) >= 0.6  # Windows calls its bin "Recycle Bin" (the Mac: Trash)
+
+
+def test_the_planner_knows_where_the_request_was_made_after_another_window_comes_forward():
+    """Live, 19 Dec: "copy this note into a new notepad tab" asked in Word; with Notepad in front the AI copied
+    Notepad's own text as "this note"."""
+    from backend.companion.autopilot.types import Observation
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.nowindow import NoWindow
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    e = Engine(goal="copy this note into a new notepad tab", driver=NoWindow(), planner=ScriptedPlanner([]), host=None,
+               mode=Mode.DRIVE)
+    e._asked_in = ("WINWORD", "Document1 - Word")
+    e._obs = Observation(lane="desktop", controls=[], where="WINWORD", title="Document1 - Word")
+    assert "ASKED WHILE LOOKING AT" not in e._context()
+    e._obs = Observation(lane="desktop", controls=[], where="Notepad", title="Untitled - Notepad")
+    assert 'ASKED WHILE LOOKING AT: WINWORD - Document1 - Word' in e._context()

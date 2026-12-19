@@ -71,7 +71,7 @@ class OfflineQuick:
 
     async def ask(self, question: str, text: str, image_b64: Optional[str] = None) -> Any:
         if question == RISK:
-            return 0.9 if risky.which(text) else 0.1
+            return 0.9 if risky.which(_acted_on(text)) else 0.1
         if question == FOR_ME:
             return not _FILLER.match(text or "")
         if question == STEP_DONE:
@@ -81,6 +81,14 @@ class OfflineQuick:
 
             return words.asks_contents(_request(text))
         raise Malformed("unknown question")
+
+
+def _acted_on(text: str) -> str:
+    """What a risk question's action presses or drops on: its ACTION and DROP ON lines (the whole text when it has none).
+    Never the GOAL or the app: live, 19 Dec, "…thank-you note to Priya for sending the invoice" made an OK on Word's
+    error message "risky" because the request said "sending". The control's own name is what the floor judges."""
+    rows = re.findall(r"^(?:ACTION|DROP ON): (.*)$", text or "", re.MULTILINE)
+    return "\n".join(rows) if rows else (text or "")
 
 
 def _request(text: str) -> str:

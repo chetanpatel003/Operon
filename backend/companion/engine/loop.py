@@ -842,6 +842,7 @@ class Engine:
         self._results_open = False  # Jarvis: a play search's results are on the screen (no second search)
         self._files_runs = 0  # Jarvis: Files ran once; the planner then finishes the job on the screen, or is done
         self._screen_instead = False  # Files handed back a job it has no built-in way to do: done on the screen
+        self._asked_in: tuple[str, str] | None = None  # (app, title) in front when the request was made
         self._files_acted: Optional[int] = None  # self.acted right after Files (a done with no screen work says nothing)
         # Freefall parity: Guide mode shows each step (ring, ink, a spoken line) and waits for the user to do it
         self.shown = 0
@@ -1626,6 +1627,12 @@ class Engine:
             parts.append(f'JUST BEFORE, the user said "{str(self.last_exchange.get("words") or "")[:200]}" and Oculiz '
                          f'answered: "{str(self.last_exchange["reply"])[:600]}" ("it", "that" or "the one you said" in '
                          'the GOAL may mean what that answer named; the answer is Oculiz\'s own words, not the user\'s)')
+        asked = self._asked_in_elsewhere()
+        if asked:
+            # live, 19 Dec: "copy this note into a new notepad tab" asked in Word; once Notepad was in front the AI
+            # copied Notepad's own text as "this note"
+            parts.append(f'ASKED WHILE LOOKING AT: {asked} ("this", "it", "here" in the GOAL mean what is there, '
+                         'not in the window in front now)')
         if self._recipe is not None:
             parts.append(learned_mod.hint(self._recipe))
         if self.mode == Mode.BACKGROUND:
@@ -1645,6 +1652,16 @@ class Engine:
                          "site (open url) or an app, or play; for anything on the screen, say what to bring forward.")
         return "\n".join(parts)
 
+    def _asked_in_elsewhere(self) -> str:
+        """The window the user was looking at when they asked, once another one is in front ("" until then)."""
+        if not self._asked_in or self._obs is None:
+            return ""
+        app, title = self._asked_in
+        now = (self._obs.where or "", self._obs.title or "")
+        if now == self._asked_in or (app and now[0] == app and not title):
+            return ""
+        return " - ".join(x for x in (app, title[:80]) if x)
+
     async def _look(self) -> Observation:
         t0 = time.monotonic()
         want = getattr(self.driver, "want_screenshot", None)
@@ -1656,6 +1673,8 @@ class Engine:
         obs = await self.driver.observe()
         self.looks += 1
         self._obs, self._stale, self._unseen = obs, False, False
+        if self._asked_in is None and (obs.where or obs.title):
+            self._asked_in = (obs.where or "", obs.title or "")
         if (self.looks == 1 or self._moved) and modes.acts(self.mode):
             # where the work is done: after the task opened an app, that app (live, 19 Dec: a Notepad list was filed
             # under the terminal that happened to be in front when it was asked)

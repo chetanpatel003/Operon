@@ -11,7 +11,7 @@ import re
 
 # Stems, matched at a word start (so "Sender" and "Payments" count, "Display" doesn't).
 _STEMS = (
-    "send", "delete", "remove", "erase", "trash", "discard", "destroy", "wipe",
+    "send", "delete", "remove", "erase", "trash", "recycle bin", "discard", "destroy", "wipe",
     "pay", "purchase", "buy", "checkout", "check out", "order", "subscribe", "donate", "transfer", "withdraw",
     "submit", "publish", "post", "share", "confirm", "place order", "book now", "sign out", "log out",
     "uninstall", "reset", "format", "unsubscribe", "cancel subscription", "close account",
