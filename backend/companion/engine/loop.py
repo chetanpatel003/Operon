@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 import uuid
 import dataclasses
@@ -234,6 +235,17 @@ def _pause_others(app: str) -> dict:
 
 
 MEDIA_OTHERS = _pause_others
+
+
+def _from_start(app: str) -> dict:
+    from ..platform import media
+
+    return media.sessions("seek", app, value=0)
+
+
+FROM_START = _from_start  # tests swap it
+START_SLACK_S = 15.0  # a play asked for that is further in than this was resumed by the site, not started
+_RESUME = re.compile(r"\b(?:resume|continue|carry\s+on|where\s+i\s+(?:left|stopped)|pick\s+up|from\s+where)\b", re.I)
 
 
 async def _web_search(query: str) -> str:
@@ -1415,6 +1427,22 @@ class Engine:
                              "already loaded: never use it for this.")
         return None
 
+    async def _from_the_start(self, site: str, got: dict) -> None:
+        """What Oculiz started for a play request plays from its start, however it was started (a link, a click on a
+        result, another site): the player's own controls move it back when the site resumed it. Live, 19 Dec: "play
+        some lofi music" began 2 h 44 min into a video the user had watched before. A request to resume keeps it."""
+        try:
+            at = float(got.get("at") or 0)
+        except (TypeError, ValueError):
+            return
+        if at <= START_SLACK_S or _RESUME.search(self.goal or ""):
+            return
+        try:
+            out = await asyncio.to_thread(FROM_START, site)
+            self.trace.event("play", phase="from_start", was_at=int(at), ok=bool(out.get("ok")))
+        except Exception:
+            pass
+
     async def _started(self, site: str, was: dict) -> bool:
         """Something new is playing there, by the player's own word."""
         for _ in range(START_TRIES):
@@ -1424,6 +1452,7 @@ class Engine:
             if got.get("found") and got.get("status") == "Playing" and (
                     was.get("status") != "Playing" or got.get("title") != was.get("title")):
                 self.trace.event("play", phase="playing", confirmed=True)
+                await self._from_the_start(site, got)
                 return True
             await asyncio.sleep(0.5)
         self.trace.event("play", phase="playing", confirmed=False)
@@ -1456,6 +1485,7 @@ class Engine:
                     _title_words(got.get("title") or "") | _title_words(got.get("artist") or "")
                     | _title_words((got.get("title") or "").replace(" - ", " "))):
                 self.trace.event("play", phase="playing", confirmed=True)
+                await self._from_the_start(site, got)
                 try:  # one player at a time: what else was playing pauses (the user asked for this song)
                     await asyncio.to_thread(MEDIA_OTHERS, site)
                 except Exception:

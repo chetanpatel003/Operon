@@ -56,6 +56,10 @@ def answer(line: str) -> str:
     # Live, 19 Dec: the AI closed its quote after "four items:" and wrote the list after it: a quote left alone at the
     # end of a line is that closing mark, never words
     s = "\n".join(x.rstrip()[:-1].rstrip() if x.rstrip().endswith('"') and x.count('"') % 2 else x for x in s.split("\n"))
+    # Live, 19 Dec: the AI wrote each line as its own string, one after the other ('…on Windows:" "1. Right-click…."
+    # "2. Open…'): a quote that closes a sentence (or a colon, a bracket) and opens again is a new line, never words.
+    s = re.sub(r'(?<=[.:!?)])"[ \t]+"(?=\S)', "\n", s)
+    s = "\n".join(x.lstrip()[1:] if x.lstrip().startswith('"') and x.count('"') % 2 else x for x in s.split("\n"))
     return tidy(re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", s))
 
 

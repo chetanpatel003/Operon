@@ -780,6 +780,7 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
 
     started = time.monotonic()
     ui = EngineHost(turn, host)
+    said_before = len(getattr(turn, "said_lines", None) or [])  # Files speaks its own lines on the turn
     ui.live_task = live_task
     try:  # "use Claude", "switch to Gemini", "go back to auto": the AI that answers changes; nothing else runs
         from . import model_switch
@@ -886,7 +887,10 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
         await ui.say(res.line)
     # Live, 19 Dec: "what transition would suit this deck" -> "A subtle Fade…", then "add it to all slides" asked which
     # one: the next turn knew the question, never the answer. The last exchange is kept, answers included.
-    reply = res.line or (ui.said[-1] if ui.said else "")
+    # Files (and other lanes the engine hands to) say their own lines on the turn: those count as the reply too
+    # (live, 19 Dec: after "find the file called notes test", "what's in it" answered about the video on screen)
+    files_said = [str(x) for x in (getattr(turn, "said_lines", None) or [])[said_before:] if x]
+    reply = res.line or (ui.said[-1] if ui.said else "") or " ".join(files_said[-2:])
     if res.outcome != PLANNED and reply:
         LAST_EXCHANGE = {"words": words, "reply": reply[:600], "at": time.time()}
     live.report(live_task, res.outcome, res.line if res.outcome != PLANNED else plan_summary(res.tasks.card_lines()))

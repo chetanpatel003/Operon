@@ -845,7 +845,7 @@ def _targets(a: act_mod.Action) -> list[str]:
             if isinstance(p, str) and p]
 
 
-NEW_DOC_OPS = ("make", "doc_create")
+NEW_DOC_OPS = ("make", "doc_create", "screenshot")
 USER_FOLDERS = ("documents", "desktop", "downloads", "pictures", "music", "movies")
 
 
@@ -857,7 +857,10 @@ def asked_new_document(op: str, path: str, said: str) -> bool:
     Healthy_Breakfast_Ideas.pptx in Documents?" (the task's scope covers a make only in a folder the words named) and
     timed out. The user's own words asked to make it, so a NEW file (nothing there yet) of a make or doc_create, straight
     inside one of their own folders, is what they asked for: no card. Overwriting or anywhere else still asks."""
-    if op not in NEW_DOC_OPS or not path or not _MAKE_WORDS.search(said or ""):
+    if op not in NEW_DOC_OPS or not path:
+        return False
+    # the words asked for it: a screenshot by its own words ("take a screenshot", rules9), a document by a making word
+    if not (rules9.asked(op, said or "") if op in rules9._ASKED else _MAKE_WORDS.search(said or "")):
         return False
     target = folders.normalise(path)
     return not target.exists() and target.parent in user_folders()

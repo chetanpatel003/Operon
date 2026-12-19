@@ -9,6 +9,7 @@ import datetime
 import os
 import re
 import time
+from pathlib import Path
 
 from ... import testclock
 from . import files as F
@@ -420,9 +421,19 @@ def screenshot_name() -> str:
     return f"Screenshot {now:%Y-%m-%d at %H.%M.%S}.png"
 
 
+def screenshot_path(folder: str) -> str:
+    """The new file a screenshot taken now goes to in `folder`: a fresh name, never an existing file's."""
+    return str(F.free_name(Path(folder) / screenshot_name()))
+
+
 def screenshot(dest: str, target: str, task_id: str, os_name: str = "mac") -> dict:
-    out = F.free_name(F._guard(dest, task_id) / screenshot_name())
-    F._guard(out, task_id)
+    """dest: the new .png the plan named (screenshot_path), or a folder (a fresh name in it)."""
+    if str(dest).lower().endswith(".png"):
+        out = F.free_name(Path(dest))  # still never over a file made since the plan
+        F._guard(out, task_id)
+    else:
+        out = F.free_name(F._guard(dest, task_id) / screenshot_name())
+        F._guard(out, task_id)
     window = target == "window"
     if os_name == "win":
         try:

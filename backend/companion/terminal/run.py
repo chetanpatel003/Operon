@@ -509,7 +509,12 @@ def _x_tab(verb: str):
 def _x_screenshot(c, rc, o):
     # Live, 19 Dec: home + "Desktop" wasn't there (Windows keeps the Desktop in OneDrive), so the folder check fell back to
     # the home folder and refused it. Every user folder is found the way a typed path is (abs_path, where_kept)
-    _step(o, "screenshot", CHANGE, path=abs_path("~/Desktop", rc), target=c.args.get("target", "screen"))
+    # The plan names the one new file it makes, so the folder card's rule for a new file the user asked for applies
+    # to exactly that file (live, 19 Dec: "take a screenshot" asked "Let Oculiz work in Desktop?")
+    from ..platform import media
+
+    _step(o, "screenshot", CHANGE, path=media.screenshot_path(abs_path("~/Desktop", rc)),
+          target=c.args.get("target", "screen"))
 
 
 def _x_copy(op: str):

@@ -1221,3 +1221,53 @@ async def test_moving_to_a_window_moves_the_actions_too():
     actor.driver = old
     await e._use_window(new)
     assert e.driver is new and actor.driver is new and e.no_window is False and closed == [True]
+
+
+def test_a_screenshot_asked_for_is_one_new_file_with_no_folder_card(monkeypatch, tmp_path):
+    """Live, 19 Dec: "take a screenshot" asked "Let Oculiz work in Desktop?". The plan now names the one new file;
+    the rule for a new file the user asked for covers exactly that file."""
+    from backend.companion import act as act_mod
+    from backend.companion.platform import media
+    from backend.companion.terminal import engine
+
+    desk = tmp_path / "Desktop"
+    desk.mkdir()
+    (desk / media.screenshot_name()).write_bytes(b"x")  # one already there with that name
+    path = media.screenshot_path(str(desk))
+    assert path.endswith(".png") and not os.path.exists(path) and os.path.dirname(path) == str(desk)
+    monkeypatch.setattr(engine, "user_folders", lambda: {engine.folders.normalise(str(desk))})
+    a = act_mod.Action("term_make", {"op": "screenshot", "path": path})
+    assert engine._new_document(a, path)
+    assert engine.asked_new_document("screenshot", path, "take a screenshot")
+    assert not engine.asked_new_document("screenshot", path, "what's on my screen")
+
+
+def test_lines_written_as_separate_strings_are_lines_without_their_quotes():
+    from backend.companion.engine.lines import answer
+
+    got = answer('done "To change it:" "1. Right-click the desktop." "2. Open Background (it\'s on the left)." "3. Pick one."')
+    assert got == "To change it:\n1. Right-click the desktop.\n2. Open Background (it's on the left).\n3. Pick one."
+    assert answer('done "He said \\"yes\\" twice."') == 'He said "yes" twice.'  # quotes in words stay
+
+
+def test_a_video_oculiz_started_is_moved_back_to_its_start(monkeypatch):
+    """Live, 19 Dec: a clicked result resumed 2 h 44 min in (the site's history). Whatever started it, a play request
+    plays from the start; "resume" keeps the place."""
+    import asyncio
+
+    from backend.companion.engine import loop
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.nowindow import NoWindow
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    sought = []
+    monkeypatch.setattr(loop, "FROM_START", lambda app: sought.append(app) or {"ok": True})
+    e = Engine(goal="play some lofi music on youtube", driver=NoWindow(), planner=ScriptedPlanner([]), host=None,
+               mode=Mode.DRIVE)
+    asyncio.run(e._from_the_start("youtube", {"at": 9863.0}))
+    asyncio.run(e._from_the_start("youtube", {"at": 3.0}))  # it really started: left alone
+    assert sought == ["youtube"]
+    e.goal = "resume the lofi video"
+    asyncio.run(e._from_the_start("youtube", {"at": 9863.0}))
+    assert sought == ["youtube"]
