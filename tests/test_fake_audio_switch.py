@@ -102,6 +102,8 @@ def test_the_listener_hears_the_file_without_a_microphone(monkeypatch, wav):
     monkeypatch.setenv("OCULIZ_FAKE_BRAIN", "1")
     monkeypatch.setitem(sys.modules, "sounddevice", None)  # importing it would fail: never opened
     monkeypatch.setattr(wake.WakeListener, "_paused", lambda self: False)
+    # a tone isn't a voice: the speech detector (18 Dec) rightly drops it before the check, and this test is about the file
+    monkeypatch.setattr(wake, "has_speech", lambda audio: True)
     heard = []
     done = threading.Event()
 

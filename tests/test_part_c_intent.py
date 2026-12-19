@@ -84,7 +84,7 @@ def test_the_system_prompt_is_short_and_uses_made_up_names_only():
 
     from backend.companion.trace import estimate_tokens
 
-    assert estimate_tokens(len(intent_call.SYSTEM)) < 900
+    assert estimate_tokens(len(intent_call.SYSTEM)) < 950  # 900 until 18 Dec: live questions + lists in answers added ~27
     root = Path(__file__).resolve().parent
     phrases = [p["text"] for p in yaml.safe_load((root / "files_eval" / "prompts.yaml").read_text())["prompts"]]
     phrases += [t["words"] for t in yaml.safe_load((root / "ui_executor_eval" / "prompts.yaml").read_text())["tasks"]]

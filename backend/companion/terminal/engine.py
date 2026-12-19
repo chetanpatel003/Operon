@@ -446,7 +446,7 @@ def _user(turn, st: TurnState, blocks: list[str]) -> str:
 
 
 def fmt_home(p: str, home: str) -> str:
-    return "~" + p[len(home):] if p == home or p.startswith(home + os.sep) or p.startswith(home + "/") else p
+    return "~" + p[len(home):] if p == home or p.startswith((home + os.sep, home + "/", home + "\\")) else p
 
 
 async def _say(turn, host, line: str) -> None:

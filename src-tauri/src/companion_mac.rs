@@ -629,15 +629,10 @@ const kCGEventMouseMoved: u32 = 5;
 const kCGEventLeftMouseDragged: u32 = 6;
 const kCGEventOtherMouseUp: u32 = 26;
 const kCGMouseEventClickState: u32 = 1;
-const FLAG_SHIFT: u64 = 0x0002_0000;
-const FLAG_CONTROL: u64 = 0x0004_0000;
-const FLAG_ALTERNATE: u64 = 0x0008_0000;
-const FLAG_COMMAND: u64 = 0x0010_0000;
-
 fn mod_flags(m: &crate::shell_socket::Mods) -> u64 {
     (if m.shift { FLAG_SHIFT } else { 0 })
         | (if m.ctrl { FLAG_CONTROL } else { 0 })
-        | (if m.alt { FLAG_ALTERNATE } else { 0 })
+        | (if m.alt { FLAG_OPTION } else { 0 })
         | (if m.cmd { FLAG_COMMAND } else { 0 })
 }
 

@@ -51,7 +51,7 @@ def test_a_failed_own_key_search_falls_back_to_oculiz_ai(keys, monkeypatch):
         calls.append(provider)
         return "search failed: the Anthropic key was refused"
 
-    async def oculiz(q):
+    async def oculiz(q, card=False):
         calls.append("oculiz_ai")
         return "Answer.\n\nSources:\nhttps://ex.test"
 

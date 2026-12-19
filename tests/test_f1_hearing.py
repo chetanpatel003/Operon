@@ -112,7 +112,7 @@ def test_the_prompts_say_heard_words_may_be_misheard_within_their_caps():
     from backend.companion.trace import estimate_tokens
 
     assert "may be misheard" in intent_call.SYSTEM and "similar-sounding on-screen name" in intent_call.SYSTEM
-    assert estimate_tokens(len(intent_call.SYSTEM)) < 900
+    assert estimate_tokens(len(intent_call.SYSTEM)) < 950  # 900 until 18 Dec: live questions + lists in answers added ~27
     assert "may be misheard" in planner.SYSTEM and "Loomin Report" in planner.SYSTEM  # a made-up example
     for words in ("fairytale", "fairy tale", "chatgpt", "charge-gpt", "dog file", "bird file"):
         assert words not in intent_call.SYSTEM.lower() and words not in planner.SYSTEM.lower()

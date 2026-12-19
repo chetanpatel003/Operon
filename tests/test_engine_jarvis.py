@@ -280,7 +280,10 @@ def test_the_job_gate_opens_what_the_job_made_and_asks_for_anything_else(tmp_pat
     made = str(tmp_path / "Essay.pdf")
     assert _decide("open_file", {"path": made, "_made": [made]}).verdict == gate.PASS
     assert _decide("open_file", {"path": "output/a.pdf", "_folder": str(tmp_path)}).verdict == gate.PASS
-    assert _decide("open_file", {"path": "C:/Windows/System32/cmd.exe", "_folder": str(tmp_path)}).verdict == gate.ASK
+    import sys
+
+    outside = "C:/Windows/System32/cmd.exe" if sys.platform == "win32" else "/bin/sh"  # an absolute path on this system
+    assert _decide("open_file", {"path": outside, "_folder": str(tmp_path)}).verdict == gate.ASK
 
 
 def test_the_job_prompt_makes_files_without_python():
