@@ -1146,3 +1146,20 @@ def test_keys_before_oculiz_acts_are_the_user_working_not_a_takeover():
     assert e.stopped() is False and d.signals.carried == 1  # nothing acted yet: carry on
     d.signals.why, e.acted = "key", 1
     assert e.stopped() is True  # Oculiz is acting: the user's key is a takeover
+
+
+def test_a_follow_up_knows_what_oculiz_just_answered():
+    """Live, 19 Dec: "what transition would suit this deck" -> "A subtle Fade…", then "add it to all slides" asked
+    which one ("I don't have the suggestion from the last task"). The planner now gets the last exchange."""
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.nowindow import NoWindow
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    e = Engine(goal="add it to all slides", driver=NoWindow(), planner=ScriptedPlanner([]), host=None,
+               mode=Mode.DRY_RUN, last_exchange={"words": "what transition would suit this deck",
+                                                "reply": "A subtle Fade suits this deck best."})
+    ctx = e._context()
+    assert 'the user said "what transition would suit this deck"' in ctx and "A subtle Fade suits this deck best." in ctx
+    assert "JUST BEFORE" not in Engine(goal="x", driver=NoWindow(), planner=ScriptedPlanner([]), host=None,
+                                       mode=Mode.DRY_RUN)._context()

@@ -747,6 +747,7 @@ class Engine:
                  quick: Optional[quick_mod.QuickDecider] = None, limits: EngineLimits = EngineLimits(),
                  task_id: str = "", trace: Optional[EngineTrace] = None, frames: Optional[FrameGate] = None,
                  kill: Optional[KillSwitch] = None, last_task: Optional[dict] = None, live: bool = False,
+                 last_exchange: Optional[dict] = None,
                  instant=None, pointer=None, player=None, opener=None, rebind=None, files=None, jobs=None, direct=None, office=None,
                  forward=None, clock=time.monotonic) -> None:
         self.goal = goal
@@ -798,6 +799,7 @@ class Engine:
         self._unseen = False  # an action since the last look whose effect nothing confirmed
         self._answers: list[str] = []
         self.last_task = last_task  # E3: {"goal", "steps"} of the last finished task, for `routine save`
+        self.last_exchange = last_exchange  # {"words", "reply"}: what "it" or "that" in a follow-up may mean
         self.routine_action = ""  # E3: "save" or "run" when the planner used a routine line
         self._again = False  # E3: a dry run that switched to a routine plans once more
         # E6, live mode: an acting task keeps watching the front window; with nothing to do, it waits for the screen to
@@ -1583,6 +1585,10 @@ class Engine:
             parts.append("ROUTINES the user saved: " + ", ".join(f'"{n}"' for n in names))
         if self.last_task and self.last_task.get("goal"):
             parts.append(f'LAST TASK (finished): "{str(self.last_task["goal"])[:200]}"')
+        if self.last_exchange and self.last_exchange.get("reply"):
+            parts.append(f'JUST BEFORE, the user said "{str(self.last_exchange.get("words") or "")[:200]}" and Oculiz '
+                         f'answered: "{str(self.last_exchange["reply"])[:600]}" ("it", "that" or "the one you said" in '
+                         'the GOAL may mean what that answer named; the answer is Oculiz\'s own words, not the user\'s)')
         if self._recipe is not None:
             parts.append(learned_mod.hint(self._recipe))
         if self.mode == Mode.BACKGROUND:

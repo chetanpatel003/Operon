@@ -81,6 +81,8 @@ OPENER_FACTORY = None  # G1, tests: (turn, host) -> an opener (None: OpenHost)
 PLAYER_FACTORY = None  # E9, tests: (turn, host) -> a player (None: PlayHost)
 POINTER = None  # E7, tests: a stand-in for the platform's pointer read (None: platform.get().cursor())
 RUNNING: Optional[Engine] = None
+LAST_EXCHANGE: Optional[dict] = None  # the last request and Oculiz's reply ({"words", "reply", "at"}), in memory only
+FOLLOW_UP_S = 15 * 60  # a reply older than this isn't what "it" or "that" means
 LAST_TASK: Optional[dict] = None  # E3: the last finished task ({"goal", "steps"}), in memory only, for `routine save`  # the task in progress, for the stop and Esc routes
 
 
@@ -773,7 +775,7 @@ async def run(turn, host, words: str) -> Optional[EngineResult]:
 
 
 async def _run(turn, host, words: str, live_task: Optional[str], again: bool = False) -> Optional[EngineResult]:
-    global RUNNING, LAST_TASK
+    global RUNNING, LAST_TASK, LAST_EXCHANGE
     from . import live
 
     started = time.monotonic()
@@ -849,6 +851,8 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
     eng = Engine(goal=words, driver=driver, planner=planner, host=ui, mode=mode,
                  actor=GateActor(turn, host, driver) if modes.acts(mode) else None, quick=quick, kill=kill,
                  task_id=f"eng-{getattr(turn, 'turn_id', '') or int(time.time())}", last_task=LAST_TASK,
+                 last_exchange=LAST_EXCHANGE if LAST_EXCHANGE and time.time() - LAST_EXCHANGE["at"] < FOLLOW_UP_S
+                 else None,
                  live=config.live_on(), instant=inst, pointer=POINTER,
                  player=PLAYER_FACTORY(turn, host) if PLAYER_FACTORY is not None else PlayHost(turn, host),
                  opener=OPENER_FACTORY(turn, host) if OPENER_FACTORY is not None else OpenHost(turn, host),
@@ -880,6 +884,11 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
         LAST_TASK = {"goal": eng.goal, "steps": res.tasks.card_lines()}
     if res.outcome != PLANNED and res.line and res.line not in ui.said:
         await ui.say(res.line)
+    # Live, 19 Dec: "what transition would suit this deck" -> "A subtle Fade…", then "add it to all slides" asked which
+    # one: the next turn knew the question, never the answer. The last exchange is kept, answers included.
+    reply = res.line or (ui.said[-1] if ui.said else "")
+    if res.outcome != PLANNED and reply:
+        LAST_EXCHANGE = {"words": words, "reply": reply[:600], "at": time.time()}
     live.report(live_task, res.outcome, res.line if res.outcome != PLANNED else plan_summary(res.tasks.card_lines()))
     turn.tinfo["outcome"] = OUTCOME.get(res.outcome, "error")
     turn.tinfo["engine"] = {"mode": res.mode.value, "outcome": res.outcome, "looks": res.looks, "acted": res.acted,
