@@ -385,6 +385,37 @@ def _clickable_at(px: int, py: int) -> tuple[list[int], str, str] | None:
     return None
 
 
+def _in_selection(px: int, py: int) -> bool:
+    uia = _uia()
+    UIA = _state["mod"]
+    el = uia.ElementFromPoint(UIA.tagPOINT(px, py))
+    walker = uia.ControlViewWalker
+    for _ in range(4):  # the text's own element, or the document around it
+        if el is None:
+            return False
+        p = el.GetCurrentPattern(10014)  # TextPattern
+        if p:
+            tp = p.QueryInterface(UIA.IUIAutomationTextPattern)
+            at = tp.RangeFromPoint(UIA.tagPOINT(px, py))
+            sel = tp.GetSelection()
+            for i in range(sel.Length if sel else 0):
+                r = sel.GetElement(i)
+                if not r.GetText(1):
+                    continue  # just the cursor
+                # 0 = Start, 1 = End: the selection starts at or before the point and ends after it
+                if r.CompareEndpoints(0, at, 0) <= 0 and r.CompareEndpoints(1, at, 0) > 0:
+                    return True
+            return False
+        el = walker.GetParentElement(el)
+    return False
+
+
+def in_selection(px: float, py: float, timeout: float = 0.5) -> bool:
+    """Is the physical point on text that is selected? A drag that starts there moves the text (Word, Notepad,
+    most editors) instead of selecting. False when it can't tell."""
+    return bool(_run(lambda: _in_selection(int(px), int(py)), timeout))
+
+
 def clickable_at(px: float, py: float, timeout: float = 0.35) -> dict | None:
     """The clickable control at a physical screen point, or None."""
     r = _run(lambda: _clickable_at(int(px), int(py)), timeout)

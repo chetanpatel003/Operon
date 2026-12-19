@@ -240,6 +240,11 @@ class MacPlatform:
         """The clipboard's text, for undo (phase 4); None when unreadable."""
         return self.src.get_clipboard()
 
+    def in_text_selection(self, px: float, py: float) -> bool:
+        # TODO(Mac): AXSelectedTextRange of the AXTextArea at the point, against AXRangeForPosition. Until then a drag
+        # on selected text may move it (as on Windows before 19 Dec).
+        return False
+
     def show_window(self, window: dict) -> bool:
         """F2 (tab_reuse): bring an app's window to the front by activating its app (tab_reuse only asks for an app's
         frontmost window). A recorded source: False."""

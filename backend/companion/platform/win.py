@@ -260,6 +260,11 @@ class WinPlatform:
         """The clipboard's text, for undo (phase 4); None when unreadable."""
         return self.src.get_clipboard()
 
+    def in_text_selection(self, px: float, py: float) -> bool:
+        from .. import uia
+
+        return uia.in_selection(*self._map().to_phys(px, py))
+
     def show_window(self, window: dict) -> bool:
         """F2 (tab_reuse): bring a window to the front (restored if minimised). A recorded source: False."""
         if not isinstance(self.src, WinSource):

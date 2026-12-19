@@ -888,3 +888,44 @@ def test_a_later_turn_s_words_widen_the_task_like_a_first_turn_s(monkeypatch):
 
     asyncio.run(go())
     assert [(r.action, r.on) for r in rec.added] == [("click", "")]
+
+
+def test_a_drag_that_starts_on_selected_text_clicks_first_so_it_selects(monkeypatch):
+    import asyncio
+    import types
+
+    from backend.companion import platform
+    from backend.companion.autopilot.desktop.driver import DesktopDriver
+    from backend.companion.autopilot.types import Command, CommandKind
+
+    sent = []
+
+    def sender(what, done, **args):
+        async def go():
+            sent.append(what)
+            return "dragged"
+        return go
+
+    def sender_click(done, x, y):
+        async def go():
+            sent.append("click")
+        return go
+
+    class Gate:
+        async def run(self, command, ctl, app, send):
+            return await send()
+
+    for selected, want in ((True, ["click", "drag"]), (False, ["drag"])):
+        sent.clear()
+        monkeypatch.setattr(platform, "get", lambda s=selected: types.SimpleNamespace(in_text_selection=lambda x, y: s))
+        me = types.SimpleNamespace(scope=types.SimpleNamespace(window={"pid": 7}, app="Word"),
+                                   _front_is_this_app=lambda pid: True, _in_window=lambda x, y: True,
+                                   _sender=sender, _sender_click=sender_click, _gate=lambda: Gate())
+
+        async def no_problem(*a, **k):
+            return ""
+
+        me._point_check = no_problem
+        cmd = Command(CommandKind.DRAG, x=10, y=10, x2=50, y2=10, text="It has been")
+        assert asyncio.run(DesktopDriver._drag(me, cmd, lambda *a, **k: None)) == "dragged"
+        assert sent == want

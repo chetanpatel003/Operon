@@ -494,8 +494,23 @@ class DesktopDriver:
             or await self._point_check(command.x2, command.y2, "", need_name=False)
         if why:
             return done(False, reason=why)
-        send = self._sender("drag", done, x=command.x, y=command.y, x2=command.x2, y2=command.y2,
+        drag = self._sender("drag", done, x=command.x, y=command.y, x2=command.x2, y2=command.y2,
                             mods=list(command.mods), pid=pid)
+
+        async def send() -> ActResult:
+            # Live, 19 Dec: "make the second paragraph italic" dragged across words that were already selected, and
+            # Word moved them to the end of the paragraph. A drag that starts on selected text moves it; a click
+            # there first clears the selection, so the drag selects. (To move text the AI cuts and pastes.)
+            in_sel = getattr(platform.get(), "in_text_selection", None)
+            try:
+                hit = bool(in_sel and await asyncio.to_thread(in_sel, command.x, command.y))
+            except Exception:
+                hit = False
+            if hit:
+                await self._sender_click(lambda *a, **k: None, command.x, command.y)()
+                await asyncio.sleep(0.15)
+            return await drag()
+
         return await self._gate().run(command, None, self.scope.app, send)
 
     async def _hover(self, command: Command, done) -> ActResult:
