@@ -60,6 +60,7 @@ def desk(monkeypatch, computer):
 
     def setup(mp):
         mp.setattr(media, "_set_clipboard", lambda text, os_name: clip.append(text) or True)
+        mp.setattr(media, "copy_image", lambda path, os_name="mac": clip.append(("image", os.path.basename(path))) or True)
         mp.setattr(media, "_media", lambda action, os_name: told.append(action) or True)
         mp.setattr(media, "_front_window_id", lambda: 77)
         mp.setattr(media, "_win_capture", lambda path, window: open(path, "wb").write(b"png"))
@@ -106,18 +107,20 @@ def test_a_screenshot_saves_to_the_desktop_without_a_card(monkeypatch, desk, dia
     r = turn(monkeypatch, desk, "take a screenshot", "oculiz screenshot", dialect)
     assert not confirms(r), confirms(r)
     shots = [f for f in r.files_after if f.startswith("Desktop/Screenshot ") and not f.endswith(".00.00.png")]
-    assert len(shots) == 1 and f"Saved {shots[0].split('/')[1]} to your Desktop." in r.said
+    assert len(shots) == 1 and f'Saved the screenshot "{shots[0].split("/")[1]}" in your Desktop folder.' in r.said
 
 
 def test_a_screenshot_nobody_asked_for_gets_a_card(monkeypatch, desk):
     r = turn(monkeypatch, desk, "tidy my downloads", "oculiz screenshot", answers=["cancel"])
-    assert confirms(r)[0]["summary"] == "Take a screenshot of your screen and save it to your Desktop?"
+    assert confirms(r)[0]["summary"] == "Take a screenshot of your screen and save it in your Desktop folder?"
     assert not [f for f in r.files_after if f.startswith("Desktop/Screenshot ") and not f.endswith(".00.00.png")]
 
 
 def test_undo_moves_the_screenshot_to_oculiz_trash(tmp_path, monkeypatch, computer):
     from backend.companion import folders
     from backend.companion.platform import files as F
+
+    monkeypatch.setattr(media, "copy_image", lambda path, os_name="mac": True)  # never the real clipboard
 
     desk_dir = tmp_path / "Desktop"
     desk_dir.mkdir()
@@ -236,3 +239,42 @@ def test_windows_never_claims_an_eject_that_did_not_happen(monkeypatch, tmp_path
     monkeypatch.setattr(media, "EJECT_WAIT_S", 0.2)
     with pytest.raises(FilesError, match="still connected"):
         media.eject("stick", "win")
+
+
+# -- 20 Dec: "save it in Downloads and send it to Chetan": the folder the words name, the exact name, the clipboard ----
+@pytest.mark.parametrize("dialect", DIALECTS)
+def test_a_screenshot_goes_to_the_folder_the_words_name(monkeypatch, desk, dialect):
+    monkeypatch.setattr(media, "copy_image", lambda path, os_name="mac": True)
+    r = turn(monkeypatch, desk, "take a screenshot of this page and save it in my Downloads folder", "oculiz screenshot",
+             dialect)
+    shots = [f for f in r.files_after if f.startswith("Downloads/Screenshot ")]
+    assert len(shots) == 1, r.files_after
+    assert (f'Saved the screenshot "{shots[0].split("/")[1]}" in your Downloads folder. The picture is on the '
+            "clipboard too: paste it to send it.") in r.said
+
+
+def test_the_folder_can_be_named_on_the_command(monkeypatch, desk):
+    monkeypatch.setattr(media, "copy_image", lambda path, os_name="mac": False)
+    r = turn(monkeypatch, desk, "take a screenshot", "oculiz screenshot window ~/Documents", "bash")
+    shots = [f for f in r.files_after if f.startswith("Documents/Screenshot ")]
+    assert len(shots) == 1 and f'Saved the screenshot "{shots[0].split("/")[1]}" in your Documents folder.' in r.said
+
+
+@pytest.mark.parametrize("words,folder", [("save it in my Downloads folder", "~/Downloads"),
+                                          ("put the screenshot on the desktop", "~/Desktop"),
+                                          ("the Documents one, save it to downloads", "~/Downloads"),
+                                          ("take a screenshot", "")])
+def test_the_folder_the_words_put_it_in(words, folder):
+    from backend.companion.terminal.run import said_folder
+
+    assert said_folder(words) == folder
+
+
+def test_a_picture_goes_onto_the_clipboard_on_a_mac(monkeypatch):
+    from backend.companion import macos
+
+    seen = []
+    monkeypatch.setattr(proc, "call", lambda argv, **k: seen.append(argv) or type("R", (), {"returncode": 0})())
+    assert macos.set_clipboard_image("/Users/demo/Downloads/Screenshot 1.png")
+    assert seen[0][:2] == ["/usr/bin/osascript", "-e"]
+    assert seen[0][2] == 'set the clipboard to (read (POSIX file "/Users/demo/Downloads/Screenshot 1.png") as «class PNGf»)'

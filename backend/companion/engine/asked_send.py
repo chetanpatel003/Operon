@@ -206,3 +206,34 @@ def people(obs: Observation, words: str) -> set:
         if len(first) > 2 and first not in _NOT_A_NAME and said(first, words):
             out.add(" ".join(name.split()[:8]))
     return out
+
+
+# -- the one Send card (the user, 20 Dec: "it should ask a confirmation once"): it says what goes to whom ---------------
+_GENERIC = re.compile(r'^(?:click|press)\b.*\?\s|this may send, buy, change or delete something', re.I)
+
+
+def generic(card: str) -> bool:
+    """The card is the floor's own wording ('Click "Send 1 selected"? This may send, buy, change or delete something.')."""
+    return not card or bool(_GENERIC.search(card))
+
+
+def chat_peer(obs: Observation) -> str:
+    """Whose chat is open, read off the screen: a message box named for the person ("Type a message to Chetan"), else
+    the one heading. "" when it can't be read."""
+    for c in obs.controls:
+        if (c.role or "").lower() in _BOXES and not c.secure:
+            m = _BOX_TO.match((c.name or "").strip())
+            if m:
+                name = (m.group("a") or m.group("b") or "").strip(" .…")
+                if _fold(name) and _fold(name) not in _NOT_A_NAME:
+                    return name
+    heads = {c.name.strip() for c in obs.controls if (c.role or "").lower() == "heading" and (c.name or "").strip()}
+    return heads.pop() if len(heads) == 1 else ""
+
+
+def send_card(obs: Observation, label: str) -> str:
+    """The Send press's card: to whom, and that it sends what is in the chat now (a picture, a file, words)."""
+    to = chat_peer(obs) if obs is not None else ""
+    app = " ".join(str(getattr(obs, "where", "") or "").split())[:40]
+    on = f" on {app}" if app and not app.lower().startswith(("http://", "https://")) else ""
+    return f"Send it to {to}{on} now?" if to else f'Send it now? Oculiz will press "{label or "Send"}"{on}.'

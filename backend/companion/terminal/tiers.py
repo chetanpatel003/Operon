@@ -1156,10 +1156,14 @@ def oculiz(ws: list[T.Word], ctx: Ctx) -> Command:
             return C("tab_goto", target=rest[1].text)
         raise Unsupported("oculiz tab close|new|reload|back|forward|next|prev|goto N|goto HOST, oculiz window close")
     if sub == "screenshot":
-        what = rest[0].text.lower() if rest else "screen"
-        if len(rest) > 1 or what not in ("screen", "window"):
-            raise Unsupported("oculiz screenshot [screen|window]")
-        return C("screenshot", target=what)
+        # oculiz screenshot [screen|window] [FOLDER]: the folder it is saved in (else the one the words name, or Desktop)
+        words = list(rest)
+        what = words[0].text.lower() if words and words[0].text.lower() in ("screen", "window") else "screen"
+        if words and words[0].text.lower() in ("screen", "window"):
+            words = words[1:]
+        if len(words) > 1:
+            raise Unsupported("oculiz screenshot [screen|window] [FOLDER]")
+        return C("screenshot", target=what, **({"folder": words[0]} if words else {}))
     if sub == "copy":
         what = rest[0].text.lower() if len(rest) == 2 else ""
         if what not in ("path", "text"):

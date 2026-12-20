@@ -321,6 +321,7 @@ def _phase9(mp, ran: list) -> None:
     mp.setattr(health, "_win_devices", lambda: (["USB Receiver", "Magic Keyboard"], ["Backup Disk"]))
     mp.setattr(health, "_win_filehistory", lambda: True)
     mp.setattr(media, "_set_clipboard", lambda text, os_name: ran.append(["clipboard", text]) or True)
+    mp.setattr(media, "copy_image", lambda path, os_name="mac": ran.append(["clipboard_image"]) or True)
     mp.setattr(media, "_media", lambda action, os_name: ran.append(["media", action]) or True)
     mp.setattr(media, "_front_window_id", lambda: 77)
     mp.setattr(media, "_win_capture", lambda path, window: Path(path).write_bytes(b"png"))

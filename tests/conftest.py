@@ -208,6 +208,8 @@ def computer(monkeypatch):
     from backend.companion.platform import media
 
     monkeypatch.setattr(media, "_set_clipboard", lambda text, os_name: OPENED.append(["clipboard"]) or True)
+    # a screenshot's picture onto the clipboard (20 Dec): never the real clipboard in a test
+    monkeypatch.setattr(media, "copy_image", lambda path, os_name="mac": OPENED.append(["clipboard_image"]) or True)
     monkeypatch.setattr(media, "_media", lambda action, os_name: OPENED.append(["media", action]) or True)
     # the background lane (engine/direct.py): no test tells a real player anything, or moves a real window
     from backend.companion.platform import arrange, spotify

@@ -2526,22 +2526,24 @@ class Engine:
             msg = asked_send.reading(cmd, ctl, self._obs, self._typed, frozenset(self._people))
             if msg is not None:
                 if asked_send.asked(self.goal, msg, frozenset(self._people)):
-                    self._approvals.grant(cmd, ctl, self._obs)
+                    self._approvals.grant(cmd, ctl, self._obs, verdict.rule)
                 else:
                     verdict = dataclasses.replace(verdict, card=asked_send.card(msg))
-                self.trace.event("send", peer_known=bool(msg.to), asked=self._approvals.has(cmd, ctl, self._obs),
+                self.trace.event("send", peer_known=bool(msg.to), asked=self._approvals.has(cmd, ctl, self._obs, verdict.rule),
                                  rivals=len(self._people))  # never the message or a name
-        if verdict.action == CONFIRM and self._approvals.has(cmd, ctl, self._obs):
-            confirmed = True  # item 4: the user said yes to exactly this earlier in the task: not asked twice
+        if verdict.action == CONFIRM and self._approvals.has(cmd, ctl, self._obs, verdict.rule):
+            confirmed = True  # item 4: the user said yes to this (or to sending here) earlier in the task: not twice
             self.trace.event("confirm", rule=verdict.rule, answer="approved_earlier")
         elif verdict.action == CONFIRM:
+            if approvals_mod.purpose_of(cmd, ctl, verdict.rule) == approvals_mod.SEND and asked_send.generic(verdict.card):
+                verdict = dataclasses.replace(verdict, card=asked_send.send_card(self._obs, approvals_mod.label_of(cmd, ctl)))
             yes = await self.host.confirm(verdict.card or f"{what}?")
             self.trace.event("confirm", rule=verdict.rule, answer="yes" if yes else "no")
             if not yes:
                 self.tasks.add_command(what, cmd.kind.value, tasks_mod.SKIPPED, verdict.rule)
                 raise _Finish(self._result(DECLINED, "OK, I didn't do that. Nothing else changed."))
             confirmed = True
-            self._approvals.grant(cmd, ctl, self._obs)
+            self._approvals.grant(cmd, ctl, self._obs, verdict.rule)
         if self.stopped():  # the user may have stopped it while the card was up
             raise _Finish(self._result(STOPPED, "Stopped."))
         target = target_of(cmd, ctl, what)

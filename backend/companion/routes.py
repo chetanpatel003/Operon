@@ -679,6 +679,8 @@ async def confirm_hands_free(body: ConfirmVoiceBody) -> dict:
     choice = bool(body.choices) and act.CONFIRMS.picks_by_voice(body.id)
     if act.CONFIRMS.kind(body.id) != "confirm" and not choice:
         return {"answer": "skipped"}
+    if shared_recorder().active:
+        return {"answer": "busy"}  # another listen has the mic (the talk key): the overlay tries again in a moment
     stop = threading.Event()
     _HANDS_FREE[body.id] = stop
     try:
@@ -688,6 +690,7 @@ async def confirm_hands_free(body: ConfirmVoiceBody) -> dict:
     if not act.CONFIRMS.pending(body.id):
         return {"answer": "stale"}
     if audio is None:
+        _log_hands_free(body.id, "", "no_speech")  # nothing heard in this listen; the overlay listens again
         return {"answer": "none"}
     text = await asyncio.to_thread(session.transcribe, audio) or ""
     if choice:

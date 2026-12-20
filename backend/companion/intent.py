@@ -239,24 +239,37 @@ def yes_no(text: str) -> str:
 
 
 # A confirm card's answer heard with NO key held (routes.confirm_hands_free): the room is listening, not only the user.
-# Live, 20 Dec (Windows): a hands-free listen confirmed a card 7 s in with nobody answering it. Only the deliberate
-# answer words count, and nearly nothing else: "okay", "sure", "yeah" are said (and misheard from noise) all the time.
-_HF_YES = r"(?:yes|confirm|confirmed|go ahead)"
-_HF_NO = r"(?:no|cancel|stop|don'?t|do not)"
-_HF_FILLER = re.compile(r"\b(?:please|oculiz|now|it|that)\b", re.I)
+# Live, 20 Dec (Windows): a hands-free listen once confirmed a card with nobody answering it, so a bare "okay", "sure"
+# or "yeah" (said, and misheard from noise, all the time) never answers. But the user saying "Yeah, confirm." was
+# refused too (later that day, the WhatsApp send): the answer word with casual words around it is an answer.
+_HF_YES = ("yes", "confirm", "confirmed", "go ahead", "send it", "send", "yes please")
+_HF_NO = ("no", "nope", "cancel", "stop", "don't", "dont", "do not", "wait", "not now", "never mind", "nevermind")
+_HF_SOFT = frozenset("yeah yep yup ya ok okay sure please oculiz now it that just alright right correct do go ahead "
+                     "send yes confirm confirmed sir so".split())
+
+
+def _hf_has(t: str, words) -> bool:
+    return any(re.search(rf"(?<![\w']){re.escape(w)}(?![\w'])", t) for w in words)
 
 
 def hands_free_yes_no(text: str) -> str:
-    """"yes", "no" or "unclear" for a confirm card's answer heard with no key held: the whole answer is the answer
-    words ("yes", "confirm", "confirmed", "go ahead"; "no", "cancel", "stop", "don't"), at most "please" around them."""
-    t = _HF_FILLER.sub(" ", re.sub(r"[^\w\s']", " ", (text or "").lower()))
-    t = " ".join(t.split())
-    if not t or len(t.split()) > 4:
+    """"yes", "no" or "unclear" for a confirm card's answer heard with no key held. Yes: an answer word ("yes",
+    "confirm", "confirmed", "go ahead", "send it") with at most casual words round it ("Yeah, confirm.", "okay, go
+    ahead"); no: a no word ("no", "cancel", "stop", "don't", "wait") and no yes. Anything longer, mixed, or only casual
+    words ("okay", "sure", "yeah") is unclear: the card stays up and keeps listening."""
+    t = " ".join(re.sub(r"[^\w\s']", " ", (text or "").lower()).split())
+    if not t or len(t.split()) > 6:
         return "unclear"
-    if re.fullmatch(rf"{_HF_YES}(?: {_HF_YES})*", t):
+    yes, no = _hf_has(t, _HF_YES), _hf_has(t, _HF_NO)
+    if yes and no:
+        return "unclear"
+    if no:
+        rest = t
+        for w in sorted(_HF_NO, key=len, reverse=True):
+            rest = re.sub(rf"(?<![\w']){re.escape(w)}(?![\w'])", " ", rest)
+        return "no" if all(x in _HF_SOFT or x in ("that", "it", "please") for x in rest.split()) else "unclear"
+    if yes and all(w in _HF_SOFT for w in t.split()):
         return "yes"
-    if re.fullmatch(rf"{_HF_NO}(?: {_HF_NO})*", t):
-        return "no"
     return "unclear"
 
 
@@ -283,7 +296,7 @@ def pick_choice(text: str, choices, keyless: bool = False) -> str:
     `keyless`: heard with no key held (the room is listening too): the words must be almost only the choice."""
     pairs = [(str(a), str(l)) for a, l in choices if str(a)]
     words = _pick_words(text)
-    if not pairs or not words or len(words) > (6 if keyless else 12):
+    if not pairs or not words or len(words) > (10 if keyless else 14):
         return "unclear"
     plain = " ".join(words)
     if _PICK_CANCEL.match(plain):

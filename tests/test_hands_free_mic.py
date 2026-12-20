@@ -61,7 +61,9 @@ from backend.companion import intent  # noqa: E402
 
 
 @pytest.mark.parametrize("words", ["yes", "Yes.", "confirm", "Confirmed!", "go ahead", "Yes, go ahead.", "yes please",
-                                   "Confirm it", "Oculiz, confirm"])
+                                   "Confirm it", "Oculiz, confirm",
+                                   # live, 20 Dec (the WhatsApp send): the user said this and it was refused
+                                   "Yeah, confirm.", "Okay, confirm", "yes, send it", "send it", "okay go ahead"])
 def test_a_keyless_yes_is_only_the_answer_words(words):
     assert intent.hands_free_yes_no(words) == "yes"
 
@@ -73,7 +75,8 @@ def test_a_keyless_no(words):
 
 @pytest.mark.parametrize("words", ["Okay.", "okay", "ok", "sure", "yeah", "correct", "do it", "Thank you.", "you", "",
                                    "yes I think so but let me check", "I said yes to him yesterday", "okay so then",
-                                   "yes no", "sure go ahead and send it to everyone"])
+                                   "yes no", "sure go ahead and send it to everyone",
+                                   "Yeah, take a new screenshot of the Amazon page.", "no, confirm"])
 def test_room_talk_and_misheard_noise_never_answer_a_keyless_card(words):
     assert intent.hands_free_yes_no(words) == "unclear"
 
@@ -109,5 +112,50 @@ async def test_a_casual_word_heard_with_no_key_leaves_the_card_up(monkeypatch, w
     try:
         r = await routes.confirm_hands_free(routes.ConfirmVoiceBody(id=cid))
         assert r == {"answer": "none"} and act.CONFIRMS.pending(cid) and not fut.done()
+    finally:
+        act.CONFIRMS.close(cid)
+
+
+def test_the_card_keeps_listening_until_it_is_answered():
+    """The user, 20 Dec: "I was screaming confirm but it was never listening": one 8 s listen, then click only."""
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "frontend" / "companion.js").read_text(encoding="utf-8")
+    body = js[js.index("async function confirmHandsFree"):js.index("async function confirmHandsFree") + 2600]
+    assert "while (confirmCard && confirmCard.id === id && !confirmCard.listening)" in body
+    assert 'r.answer === "busy"' in body
+
+
+async def test_a_busy_mic_is_said_so_and_nothing_heard_is_logged(monkeypatch):
+    from backend.companion import act, debug_trace
+
+    class Busy:
+        active = True
+
+    monkeypatch.setattr(routes, "shared_recorder", lambda: Busy())
+    cid, _ = act.CONFIRMS.open()
+    try:
+        assert await routes.confirm_hands_free(routes.ConfirmVoiceBody(id=cid)) == {"answer": "busy"}
+
+        class Quiet:
+            active = False
+
+            def start(self):
+                self.active = True
+                return True
+
+            def speaking(self):
+                return False
+
+            def stop(self):
+                self.active = False
+                return None
+
+        logged = []
+        monkeypatch.setattr(routes, "HANDS_FREE_MAX_S", 0.1)
+        monkeypatch.setattr(routes, "shared_recorder", lambda: Quiet())
+        monkeypatch.setattr(debug_trace, "hands_free", lambda c, text, answer, request_id=None: logged.append(answer))
+        assert await routes.confirm_hands_free(routes.ConfirmVoiceBody(id=cid)) == {"answer": "none"}
+        assert logged == ["no_speech"]
     finally:
         act.CONFIRMS.close(cid)

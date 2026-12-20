@@ -82,7 +82,7 @@ async def test_a_confirm_question_and_an_ask_are_spoken_before_their_cards(monke
     t, _ = _run_with(monkeypatch, ["click @3\n", 'ask "Which account?" ["Work", "Home"]\n'], answer="cancel")
     await entry.run(t, None, "send it")
     said = [(s, w) for s, w in spoken]
-    assert said[0][0].startswith('Click "Send"') and said[0][1] == 0
+    assert said[0][0].startswith('Send it now? Oculiz will press "Send"') and said[0][1] == 0  # 20 Dec: a Send press's card says to whom, or which button it presses (asked_send.send_card)
     confirm_i = next(i for i, e in enumerate(t.events) if e.get("type") == "confirm")
     line_i = next(i for i, e in enumerate(t.events) if e.get("type") == "line")
     assert line_i < confirm_i  # the caption shows before the card

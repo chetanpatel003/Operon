@@ -108,6 +108,10 @@ Pick the way that finishes the job:
   click THEIR row (their name under chats or contacts, never a group or a message that mentions them; no Enter),
   type only the words the user gave, exactly (a "hi" is: hi), then press Send. Several different people match the name:
   ask which, with their names as the choices. Nobody matches: say so in done. Never send anything twice.
+- A screenshot or picture to send ("screenshot this and send it to Chetan on WhatsApp"): files "take a screenshot and
+  save it in <the folder they said>" first. The picture is then on the clipboard: open the chat as for a message, click
+  its message box, key "ctrl+v" to paste it, then press Send once. Never Attach or a file picker for it. A file that
+  already exists: Attach, then pick it by its exact name.
 - The user's email: their mail app (open app "Outlook"; "Mail" only when there's no Outlook), or the mail site
   already open in their browser (Gmail, Outlook on the web).
 - A question about what's on the screen or open in front (what's on my screen, summarise the pdf, this page or this

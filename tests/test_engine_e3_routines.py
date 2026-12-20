@@ -110,7 +110,7 @@ async def test_a_rerun_still_goes_through_safety():
     res = await Engine(goal="send it again", driver=d, planner=ScriptedPlanner(['routine run "send it"\n',
                                                                                  "click @3\n"]),
                        host=host, actor=actor).run()
-    assert res.outcome == "declined" and actor.calls == [] and any('Click "Send"' in c for c in host.cards)
+    assert res.outcome == "declined" and actor.calls == [] and any('"Send"' in c for c in host.cards)  # 20 Dec: a Send press's card says to whom, or which button it presses (asked_send.send_card)
 
 
 async def test_an_unknown_routine_says_so_and_a_routine_never_starts_another():

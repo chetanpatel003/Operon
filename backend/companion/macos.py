@@ -307,6 +307,18 @@ def set_clipboard(text: str) -> bool:
         return False
 
 
+def set_clipboard_image(png_path: str) -> bool:
+    """A PNG onto the clipboard as a picture (the pasteboard's PNG type), so Cmd+V pastes it into a chat or a message."""
+    try:
+        from .platform import proc
+
+        path = str(png_path).replace("\\", "\\\\").replace('"', '\\"')
+        script = f'set the clipboard to (read (POSIX file "{path}") as \u00abclass PNGf\u00bb)'
+        return proc.call(["/usr/bin/osascript", "-e", script], timeout=5).returncode == 0
+    except Exception:
+        return False
+
+
 def permissions() -> dict:
     """What the companion needs on a Mac, and whether it has it."""
     ax = screen = False

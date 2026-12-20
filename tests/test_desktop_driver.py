@@ -1030,8 +1030,11 @@ def test_the_overlay_loads_the_bar_with_one_line_and_never_writes_html():
     html = (ROOT / "frontend" / "companion.html").read_text(encoding="utf-8")
     assert "driving-bar.js" in html and html.index("driving-bar.js") < html.index("companion.js")
     js = (ROOT / "frontend" / "companion.js").read_text(encoding="utf-8")
-    lines = [ln for ln in js.splitlines() if "OculizDriving" in ln or 'case "driving"' in ln]
-    assert len(lines) == 1 and 'case "driving"' in lines[0], lines  # Chetan: ONE line in companion.js
+    # Chetan: the bar is wired in with ONE call. 20 Dec: the pointer's events are also passed to the other displays'
+    # overlays (oc:driving-visual), so the case line hands the event to drivingEvent, and one line calls the bar.
+    assert len([ln for ln in js.splitlines() if 'case "driving"' in ln]) == 1
+    lines = [ln for ln in js.splitlines() if "OculizDriving" in ln]
+    assert len(lines) == 1 and "OculizDriving.handle(ev" in lines[0], lines
 
 
 # -- the live-check runner is by hand only ------------------------------------------------------------------------------

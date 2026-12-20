@@ -95,6 +95,14 @@ _EMAIL_TO = re.compile(r"\b(?:reply to|respond to|write back to|answer|e-?mail|s
                        r"(?: to)?|message|send (?:it|this|that) to|forward (?:it|this|that) to)\s+" + _NAME)
 # "Email the summary to sam@example.com" (a job's task, F40): an explicit address only.
 _SEND_THING_TO = re.compile(r"\b(?:e-?mail|send|forward|mail)\b[^.?!\n]{0,80}?\bto\s+([\w.+-]+@[\w-]+(?:\.[\w-]+)+)", re.I)
+# "Send that screenshot to Chetan on WhatsApp", "share the file with Priya": a send to a person, by code (live, 20 Dec:
+# only "send it to Chetan" was read by rule, the rest waited on the light model, and its timeout left no send rule, so
+# each step of the send asked)
+_SEND_TO_PERSON = re.compile(r"\b(?:send|share|forward|message|whats?app)\b[^.?!\n]{0,80}?\b(?:to|with)\s+"
+                             r"(?!(?:the|my|a|an|me|you|him|her|them|us|it|this|that|whatsapp|telegram|slack|teams|"
+                             r"email|mail|downloads?|desktop|documents|folder)\b)([\w][\w.'-]*(?:\s+(?!(?:on|in|at|via|using|through|and|"
+                             r"please|now|from|with|by|as|too|also|then)\b)[A-Za-z][\w.'-]*)?)",
+                             re.I)
 _FOLDER = re.compile(r"\b(?:clean(?:\s*up)?|tidy(?:\s*up)?|organi[sz]e|sort(?: out)?|empty|clear(?: out)?)\s+"
                      r"(?:up\s+)?(?:my\s+|the\s+)?(downloads|desktop|documents|trash)(?:\s+folder)?\b", re.I)
 _PATH = re.compile(r"\b(?:delete|remove|move|clean(?:\s*up)?)\b.*?\b(?:in|from)\s+((?:~|/)[^\s,;]*)", re.I)
@@ -107,6 +115,17 @@ _BACKGROUND = re.compile(r"\b(?:in the background|background (?:job|task)|resear
                          r"find out (?:about|more)|write (?:me )?a report)\b", re.I)
 _WALK = re.compile(r"\b(?:walk me through|guide me|show me how|how (?:do|can|should) i|help me)\b", re.I)
 _FOLDERS = {"downloads": "~/Downloads", "desktop": "~/Desktop", "documents": "~/Documents", "trash": "~/.Trash"}
+
+
+def send_to_person(goal: str) -> tuple[ScopeRule, ...]:
+    """The fallback when the light model gives nothing (a timeout, an error, junk): "send/share ... to/with <name>" is a
+    send to that person, read by code. The model's reading, when there is one, is kept instead (it names the way:
+    email, message)."""
+    g = goal or ""
+    if re.search(r"\b(?:don'?t|do not|never|without)\s+(?:\w+\s+){0,2}send", g, re.I):
+        return ()
+    m = _SEND_TO_PERSON.search(g)
+    return (ScopeRule("send", f"message to {m.group(1).strip().rstrip('.')}"),) if m else ()
 
 
 def from_rules(goal: str) -> tuple[ScopeRule, ...] | None:
@@ -125,6 +144,7 @@ def from_rules(goal: str) -> tuple[ScopeRule, ...] | None:
         rule = ScopeRule("send", f"email to {a.strip().rstrip('.')}")
         if rule not in out:
             out.append(rule)
+
     m = _FOLDER.search(g)
     if m:
         where = f"files in {_FOLDERS[m.group(1).lower()]}"
@@ -435,6 +455,8 @@ async def build(goal: str) -> tuple[Scope, dict]:
             rules, outcome = None, "timeout"
         except Exception:
             rules, outcome = None, "error"
+    if rules is None:
+        rules = _allowed(goal, send_to_person(goal)) or None  # the model said nothing: a plain send is still read
     info = {"outcome": outcome, "latency_ms": round((time.perf_counter() - t0) * 1000)}
     return Scope(tuple(rules or ()), set_at=time.time()), info
 

@@ -12,11 +12,24 @@ engine and then again by the opener). The decision stays with the strictest laye
   scope gets the same narrow APPROVED rule the UI executor writes, F236, which gate.decide honours)
 - never wider: another control, another kind of action, another site or app, or a nameless control is asked about
 - a DENY is never turned into anything else; nothing here can allow what a layer refuses
+
+One yes per purpose (the user, 20 Dec 2026: "once I ask it to send something to someone, it should ask a confirmation
+once, and once I confirm, voila"). Live, "send the screenshot to Chetan on WhatsApp" asked about "Attach", then about
+the same Attach clicked by its point ("Attach paperclip"), then about "Send 1 selected": the yes was kept for one control
+by its exact name and way of clicking. Two purposes are now kept for the place they were given in, this task only:
+
+- SEND: a yes to a Send press in an app or on a site covers the other Send presses there in this task (the button
+  again after a missed click, "Send 1 selected", the same button clicked by its point). Never pay, delete or submit.
+- UPLOAD: a yes to attaching a file in a place covers attaching there again (Attach, then the same by its point).
+
+A click and a click on a point (click_at) at the same name are one action. Paying, deleting, posting and submitting
+are still asked about control by control.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from typing import Optional
 from urllib.parse import urlsplit
 
@@ -50,12 +63,40 @@ def label_of(cmd: Command, ctl: Optional[Control]) -> str:
 
 
 def key_of(cmd: Command, ctl: Optional[Control], obs: Optional[Observation]) -> str:
-    """What the yes was for: the action, its target's name and the site or app it was on. Empty: never kept."""
+    """What the yes was for: the action, its target's name and the site or app it was on. Empty: never kept.
+    A click on a point (click_at) and a click on a control are the same action."""
     label = " ".join(label_of(cmd, ctl).split()).casefold()
     if not label:
         return ""
     where = "" if cmd.kind in (CommandKind.OPEN_APP, CommandKind.OPEN_URL) else _where(obs)
-    return f"{cmd.kind.value}|{label}|{where}"
+    kind = CommandKind.CLICK.value if cmd.kind == CommandKind.CLICK_AT else cmd.kind.value
+    return f"{kind}|{label}|{where}"
+
+
+SEND, UPLOAD = "send", "upload"
+_SEND_NAME = re.compile(r"^\W*send\b", re.I)  # "Send", "Send 1 selected", "Send message", "Send now"
+_NOT_JUST_SEND = re.compile(r"\b(?:pay|payment|money|purchase|buy|order|delete|remove|invite|request|transfer)\b", re.I)
+_UPLOAD_NAME = re.compile(r"^\W*(?:attach|upload|add (?:a )?file|choose file|browse files)\b", re.I)
+
+
+def purpose_of(cmd: Command, ctl: Optional[Control], rule: str = "") -> str:
+    """SEND, UPLOAD or "" for an action the user may be asked about: what a yes to it is a yes TO."""
+    if cmd.kind not in (CommandKind.CLICK, CommandKind.CLICK_AT, CommandKind.KEY):
+        return ""
+    if cmd.kind == CommandKind.KEY:
+        return SEND if rule == "risky_name:send" else ""
+    label = " ".join(label_of(cmd, ctl).split())
+    if _SEND_NAME.match(label) and not _NOT_JUST_SEND.search(label):
+        return SEND
+    if rule == "check:upload" or _UPLOAD_NAME.match(label):
+        return UPLOAD
+    return ""
+
+
+def purpose_key(cmd: Command, ctl: Optional[Control], obs: Optional[Observation], rule: str = "") -> str:
+    p = purpose_of(cmd, ctl, rule)
+    where = _where(obs)
+    return f"purpose|{p}|{where}" if p and where else ""
 
 
 class Approvals:
@@ -65,13 +106,16 @@ class Approvals:
         self.task = task
         self._yes: set[str] = set()
 
-    def has(self, cmd: Command, ctl: Optional[Control], obs: Optional[Observation]) -> bool:
-        k = key_of(cmd, ctl, obs)
-        return bool(k) and k in self._yes
+    def has(self, cmd: Command, ctl: Optional[Control], obs: Optional[Observation], rule: str = "") -> bool:
+        k, pk = key_of(cmd, ctl, obs), purpose_key(cmd, ctl, obs, rule)
+        return bool(k and k in self._yes) or bool(pk and pk in self._yes)
 
-    def grant(self, cmd: Command, ctl: Optional[Control], obs: Optional[Observation]) -> None:
-        """The user said yes to this action on the engine's card."""
+    def grant(self, cmd: Command, ctl: Optional[Control], obs: Optional[Observation], rule: str = "") -> None:
+        """The user said yes to this action on the engine's card (and so to its purpose here: SEND, UPLOAD)."""
         k = key_of(cmd, ctl, obs)
+        pk = purpose_key(cmd, ctl, obs, rule)
+        if pk:
+            self._yes.add(pk)
         if not k:
             return
         self._yes.add(k)

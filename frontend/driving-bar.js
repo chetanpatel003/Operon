@@ -245,9 +245,26 @@
     if (edge && edge.classList) edge.classList.toggle("driving", on);
   }
 
+  /* Every display's overlay gets the pointer's events (companion.js, oc:driving-visual). `h.inside(lx, ly)`: is this
+   * point on this overlay's display. Not here: this overlay's own pointer and ring go, the display it is on draws them. */
+  function centre(ev, h) {
+    const s = (ev.shape && (ev.shape.screen || ev.shape.a)) || ev.screen || [];
+    if (!finite(s[0], s[1])) return null;
+    return h.toLocal(s[0] + (finite(s[2]) ? s[2] / 2 : 0), s[1] + (finite(s[3]) ? s[3] / 2 : 0));
+  }
+  function elsewhere(ev, h) {
+    if (!h || typeof h.inside !== "function") return false;
+    const c = centre(ev, h);
+    return !!c && !h.inside(c[0], c[1]);
+  }
+
   function handle(ev, h) {
     const doc = (h && h.doc) || root.document;
     if (!ev || !doc) return;
+    if ((ev.state === "show" || ev.state === "point" || ev.state === "handoff" || ev.state === "ink") && elsewhere(ev, h)) {
+      if (ev.state !== "ink") { if (ring && ev.state !== "point") clearRing(); hidePointer(); }
+      return;
+    }
     if (ev.state === "ink") { drawInk(doc, ev, h); return; }
     if (ev.state === "ink_off") { clearInk(); return; }
     if (ev.state === "off") { edgeLight(doc, false); clear(h); hidePointer(); return; }
@@ -279,5 +296,5 @@
     }
   }
 
-  root.OculizDriving = { handle, _state: () => ({ id, bar, ring, cursor }) };
+  root.OculizDriving = { handle, _state: () => ({ id, bar, ring, cursor, pointerOn: !!(cursor && cursor.classList.contains("on")) }) };
 })(typeof window !== "undefined" ? window : globalThis);

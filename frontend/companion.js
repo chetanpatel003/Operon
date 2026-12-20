@@ -916,7 +916,7 @@
       case "confirm":
         if (turn === t && !t.ended) showConfirm(ev);
         break;
-      case "driving": if (window.OculizDriving) window.OculizDriving.handle(ev, { toLocal, postJSON, updateRegions, host: els.toasts }); break;
+      case "driving": drivingEvent(ev); break;
       case "confirm_end":
         if (confirmCard && confirmCard.id === ev.id) hideConfirm();
         break;
@@ -1193,15 +1193,25 @@
       await new Promise((r) => setTimeout(r, 150));
     }
     await new Promise((r) => setTimeout(r, 350));  // the room goes quiet: never hear Oculiz's own voice
-    if (!confirmCard || confirmCard.id !== id || confirmCard.listening) return;
-    confirmCard.card.setHint(choices ? "Listening… say which one." : "Listening… say confirm or cancel.");
-    const r = await postJSON("/api/companion/confirm/hands_free", choices ? { id, choices } : { id });
-    if (!confirmCard || confirmCard.id !== id) return;
-    if (r.answer && !["none", "off", "skipped"].includes(r.answer)) hideConfirm();  // answered (or stale)
-    else if (!confirmCard.listening) confirmCard.card.setHint(r.answer !== "none" ? ""
-      : choices ? "Didn't catch that: click one, or hold the talk key and say it."
-      : "Didn't catch that: click, or hold the talk key and say confirm.");
+    // The user, 20 Dec: "I was screaming confirm but it was never listening": one listen of 8 s, then the card only
+    // took a click. It listens for as long as the card is up, a listen after another, until it is answered.
+    let misses = 0;
+    while (confirmCard && confirmCard.id === id && !confirmCard.listening) {
+      confirmCard.card.setHint(choices ? "Listening… say which one." : "Listening… say confirm or cancel.");
+      const r = await postJSON("/api/companion/confirm/hands_free", choices ? { id, choices } : { id });
+      if (!confirmCard || confirmCard.id !== id) return;
+      if (r.answer && !["none", "off", "skipped"].includes(r.answer)) { hideConfirm(); return; }  // answered (or stale)
+      if (r.answer === "busy") { await new Promise((res) => setTimeout(res, 1000)); continue; }  // the mic is in use
+      if (r.answer !== "none") break;  // switched off, this card takes no voice, or the request failed
+      misses += 1;
+      if (misses % 2 === 0 && !confirmCard.listening) {
+        confirmCard.card.setHint(choices ? "Didn't catch that: say it again, or click one." : "Didn't catch that: say confirm, or click.");
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (confirmCard && confirmCard.id === id && !confirmCard.listening) confirmCard.card.setHint("");
   }
+
   function hideConfirm() {
     if (!confirmCard) return;
     const c = confirmCard;
@@ -1288,6 +1298,21 @@
     else if (r.answer === "click_only") confirmCard.card.setHint("Click one: this card takes a click only.");
     else hideConfirm(); // confirm, cancel or stale: the backend already has it
   }
+
+  /* Oculiz's pointer, its rings and its ink go to every display (the user, 20 Dec: "the pointer never arrived on the
+   * Amazon page": the turn's events reach only the overlay that started it, and a point on another display fell
+   * outside that window). The overlay that gets the event draws it if the point is on its display and passes it to the
+   * others, which do the same; the one it is not on hides its own pointer. The bar with its buttons stays here. */
+  const DRIVING_SEEN_BY_ALL = new Set(["show", "show_off", "point", "pointer_off", "ink", "ink_off", "handoff"]);
+  const insideDisplay = (lx, ly) => lx >= 0 && ly >= 0 && lx < vw() && ly < vh();
+  function drawDriving(ev) {
+    if (window.OculizDriving) window.OculizDriving.handle(ev, { toLocal, postJSON, updateRegions, host: els.toasts, inside: insideDisplay });
+  }
+  function drivingEvent(ev) {
+    drawDriving(ev);
+    if (ev && DRIVING_SEEN_BY_ALL.has(ev.state)) emitAll("oc:driving-visual", { from: MON.index, ev });
+  }
+  listen("oc:driving-visual", (p) => { if (p && p.ev && p.from !== MON.index && DRIVING_SEEN_BY_ALL.has(p.ev.state)) drawDriving(p.ev); });
 
   /** The backend asked for input ("Do it for me"): do it once, then report.
    * Never after Esc or Stop (the turn is gone), and never repeated here. */
