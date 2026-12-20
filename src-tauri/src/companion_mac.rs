@@ -539,7 +539,13 @@ extern "C" fn tap_callback(_proxy: *mut c_void, etype: u32, event: CGEventRef, _
         }
         return event;
     }
+    let started = std::time::Instant::now();
     let swallow = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_event(etype, event))).unwrap_or(false);
+    // The hook sits in front of every key and click on the Mac: a slow handler slows all of them. Say so (rarely).
+    let took = started.elapsed();
+    if took > Duration::from_millis(40) {
+        log_line(&format!("companion: slow key/mouse handler: {} ms (event type {})", took.as_millis(), etype));
+    }
     if swallow {
         unsafe { CGEventSetType(event, kCGEventNull) };
     }
@@ -568,6 +574,12 @@ fn ask_accessibility(prompt: bool) -> bool {
 /// The tap thread: creates the tap (retrying until Accessibility is granted)
 /// and runs its run loop forever.
 fn run_tap_thread() {
+    // A safe start: OCULIZ_NO_TAP=1 leaves the key and mouse hook off (no talk key, no Esc, no takeover detection), so
+    // the app can be opened and looked at if the hook ever misbehaves.
+    if std::env::var_os("OCULIZ_NO_TAP").is_some() {
+        log_line("companion: OCULIZ_NO_TAP is set: the key and mouse hook is off");
+        return;
+    }
     std::thread::Builder::new()
         .name("oculiz-event-tap".into())
         .spawn(|| unsafe {
@@ -579,16 +591,27 @@ fn run_tap_thread() {
                 | (1 << kCGEventOtherMouseDown)
                 | (1 << kCGEventScrollWheel);
             let mut logged = false;
+            let mut failed_trusted = 0u32;
             let tap = loop {
-                let t = CGEventTapCreate(kCGSessionEventTap, 0, 0, mask, tap_callback, std::ptr::null_mut());
-                if !t.is_null() {
-                    break t;
-                }
-                if !logged {
+                // Live, 20 Dec: the Mac hung while Accessibility was being granted. This loop used to call
+                // CGEventTapCreate every 2 s without asking first; a key tap made without permission can itself raise
+                // a macOS permission request, so they piled up while System Settings was open. Ask silently
+                // (AXIsProcessTrusted never prompts) and make the tap only once it is granted.
+                if ask_accessibility(false) {
+                    let t = CGEventTapCreate(kCGSessionEventTap, 0, 0, mask, tap_callback, std::ptr::null_mut());
+                    if !t.is_null() {
+                        break t;
+                    }
+                    failed_trusted += 1;
+                    if failed_trusted == 1 {
+                        log_line("companion: Accessibility is on but the key tap could not be made yet; retrying");
+                    }
+                } else if !logged {
                     log_line("companion: waiting for Accessibility permission (System Settings → Privacy & Security → Accessibility → Oculiz)");
                     logged = true;
                 }
-                std::thread::sleep(Duration::from_secs(2));
+                // 2 s while waiting for the grant; calmer if it is granted and the tap still fails.
+                std::thread::sleep(Duration::from_secs(if failed_trusted > 3 { 10 } else { 2 }));
             };
             TAP.store(tap, Ordering::Relaxed);
             let src = CFMachPortCreateRunLoopSource(std::ptr::null(), tap, 0);
