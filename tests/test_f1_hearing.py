@@ -47,7 +47,35 @@ def test_the_vocabulary_is_capped():
 
 def test_prompt_puts_oculiz_first_and_the_style_last():
     p = hearing.prompt(["Brightline", "Oculiz"], hearing.STYLE_IN)
-    assert p.startswith("Vocabulary: Oculiz, Brightline.") and p.endswith("(Hinglish).") and p.count("Oculiz") == 1
+    assert p.startswith("Vocabulary: Oculiz, Brightline, ") and p.endswith("(Hinglish).") and p.count("Oculiz") == 1
+
+
+def test_prompt_always_carries_the_everyday_names_after_the_turns_own_words():
+    p = hearing.prompt(["Brightline"], "")
+    body = p.removeprefix("Vocabulary: ").removesuffix(".")
+    terms = body.split(", ")
+    assert terms[:2] == ["Oculiz", "Brightline"]
+    for name in ("Gmail", "Spotify", "YouTube", "WhatsApp", "PDF"):
+        assert name in terms
+    assert len(p) <= hearing.MAX_PROMPT_CHARS + 40
+
+
+def test_the_turns_words_beat_the_everyday_names_when_the_prompt_is_full():
+    many = [f"Term{i}xxxxxxxxxxxx" for i in range(80)]
+    terms = hearing.prompt(many, "").removeprefix("Vocabulary: ").removesuffix(".").split(", ")
+    assert terms[1] == "Term0xxxxxxxxxxxx" and "Gmail" not in terms
+    assert len(", ".join(terms)) <= hearing.MAX_PROMPT_CHARS
+
+
+def test_a_name_in_both_lists_is_said_once_and_in_the_turns_spelling():
+    terms = hearing.prompt(["gmail", "Spotify Premium"], "").removeprefix("Vocabulary: ").removesuffix(".").split(", ")
+    assert terms.count("gmail") == 1 and "Gmail" not in terms and "Spotify Premium" in terms
+
+
+def test_speech_to_text_uses_a_beam_of_five():
+    from backend.voice import stt
+
+    assert stt.FAST["beam_size"] == 5
 
 
 def test_heard_sends_the_hints_to_the_local_model_only(monkeypatch):
@@ -64,7 +92,9 @@ def test_heard_sends_the_hints_to_the_local_model_only(monkeypatch):
     monkeypatch.setattr(hearing, "os_locale", lambda: "en_IN")  # the style line is worked out inside heard()
     text, clear = session.heard(np.ones(1600, dtype=np.float32) * 0.1, ["Brightline Music"])
     assert text == "open brightline" and clear
-    assert seen["initial_prompt"] == "Vocabulary: Oculiz, Brightline Music. " + hearing.STYLE_IN
+    assert seen["initial_prompt"] == hearing.prompt(["Brightline Music"], hearing.STYLE_IN)
+    assert seen["initial_prompt"].startswith("Vocabulary: Oculiz, Brightline Music, ")
+    assert seen["initial_prompt"].endswith(hearing.STYLE_IN) and seen["beam_size"] == 5
     assert seen["language"] == "en"
 
 

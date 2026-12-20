@@ -232,6 +232,18 @@ def said(text: str, request_id: Optional[str] = None) -> None:
     _put(ctx, {"type": "said", "text": str(text)})
 
 
+def heard(text: str, *, clear: bool, audio_s: float, peak: float, hints: int, ms: int, request_id: Optional[str] = None) -> None:
+    """What the speech-to-text made of a voice turn, with the clip's length and loudness: the way to see a real
+    mishearing (and a mic that is too quiet) afterwards. Local debug log only, like every line here."""
+    if not enabled():
+        return
+    ctx = _ctx(request_id)
+    if ctx is not None:
+        _flush_turn(ctx)
+    _put(ctx, {"type": "heard", "text": str(text or ""), "clear": bool(clear), "audio_s": round(float(audio_s), 2),
+               "peak": round(float(peak), 4), "hint_terms": int(hints), "ms": int(ms)})
+
+
 def card(cid: str, ev: dict, request_id: Optional[str] = None) -> None:
     """A card was shown: its full text (summary, lines, choices) waits for the answer (card_answer)."""
     if not enabled() or not cid:
