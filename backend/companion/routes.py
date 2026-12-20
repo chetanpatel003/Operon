@@ -639,15 +639,19 @@ def _hands_free_audio(cid: str, stop: "threading.Event"):
     if rec.active or not rec.start():
         return None
     t0, spoke, quiet_since = _t.monotonic(), False, None
-    while not stop.is_set() and act.CONFIRMS.pending(cid) and _t.monotonic() - t0 < HANDS_FREE_MAX_S:
-        _t.sleep(0.05)
-        if rec.speaking():
-            spoke, quiet_since = True, None
-        elif spoke:
-            quiet_since = quiet_since or _t.monotonic()
-            if _t.monotonic() - quiet_since >= HANDS_FREE_QUIET_S:
-                break
-    audio = rec.stop()
+    try:
+        while not stop.is_set() and act.CONFIRMS.pending(cid) and _t.monotonic() - t0 < HANDS_FREE_MAX_S:
+            _t.sleep(0.05)
+            if rec.speaking():
+                spoke, quiet_since = True, None
+            elif spoke:
+                quiet_since = quiet_since or _t.monotonic()
+                if _t.monotonic() - quiet_since >= HANDS_FREE_QUIET_S:
+                    break
+    finally:
+        # Live, 20 Dec (Windows): an error here once left the mic open, so every later card heard nothing at once and
+        # "Hey Oculiz" stayed paused (it waits while the shared recorder is in use). The mic is always closed.
+        audio = rec.stop()
     return audio if spoke and not stop.is_set() and act.CONFIRMS.pending(cid) else None
 
 

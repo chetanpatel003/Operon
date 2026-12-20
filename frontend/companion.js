@@ -1176,7 +1176,9 @@
    * no key held. Clicking, Enter, Esc and the talk key all still work and end this listen. */
   async function confirmHandsFree(id) {
     const t0 = Date.now();
-    while (confirmCard && confirmCard.id === id && turn && turn.speaking && Date.now() - t0 < 8000) {
+    // Only a card read out loud is waited for. Live, 20 Dec (Windows, Voice replies off): turn.speaking stays true
+    // while the card waits (the turn can't end before it is answered), so every listen started 8 s late.
+    while (cfg.voiceReplies && confirmCard && confirmCard.id === id && turn && turn.speaking && Date.now() - t0 < 8000) {
       await new Promise((r) => setTimeout(r, 150));
     }
     await new Promise((r) => setTimeout(r, 350));  // the room goes quiet: never hear Oculiz's own voice
@@ -2470,6 +2472,7 @@
       const c = await r.json();
       cfg.enabled = c.enabled !== false;
       cfg.conversation = c.conversation !== false;
+      cfg.voiceReplies = c.voice_replies === true;
       if (c.orb) cfg.orb = c.orb;
       // The shell stays inert (Ctrl+O passes through, no mouse hook) until
       // the companion is set up and switched on.
