@@ -21,6 +21,7 @@ import time
 from typing import Awaitable, Callable, Optional
 
 from .. import act as act_mod
+from ..gate import commit_label
 from . import errors
 from .scope import site_of
 from .types import PROFILE_NAME, ActResult, Command, CommandKind, Control
@@ -29,6 +30,9 @@ GATE_KIND = {CommandKind.CLICK: "click", CommandKind.CLICK_AT: "click", CommandK
              CommandKind.KEY: "key", CommandKind.OPEN_URL: "open_url", CommandKind.OPEN_APP: "open_app",
              CommandKind.SCROLL: "scroll", CommandKind.BACK: "back", CommandKind.WAIT_FOR: "wait_for",
              CommandKind.DRAG: "drag", CommandKind.HOVER: "hover"}  # Freefall parity
+
+
+POINT_BUTTONS = frozenset({"button", "splitbutton", "link", "menuitem"})
 
 
 class Gate:
@@ -42,7 +46,8 @@ class Gate:
         self._confirmed = command
 
     async def run(self, command: Command, control: Optional[Control], where: str,
-                  do: Callable[[], Awaitable[ActResult]]) -> ActResult:
+                  do: Callable[[], Awaitable[ActResult]], at_point: Optional[dict] = None) -> ActResult:
+        """`at_point`: for a click_at, what Accessibility read at the point ({"kind", "name"}), or None."""
         t0 = time.monotonic()
         kind = GATE_KIND.get(command.kind)
         if kind is None:
@@ -52,8 +57,16 @@ class Gate:
                                                                    else "")
         if not label and command.kind in (CommandKind.DRAG, CommandKind.HOVER):
             label = command.text  # Freefall parity: the gate judges a drag by the name of what it picks up
+        if command.kind == CommandKind.CLICK_AT and control is None:
+            # A click by pixels: judged by what is at the point, its name and the AI's own label (both only ever add a
+            # reason to ask: a name that reads as a commit asks).
+            name = " ".join(str((at_point or {}).get("name") or "").split())
+            label = name if name and commit_label(name) else (command.text or name)
         app = site_of(where) if "://" in (where or "") else (where or "")  # a page's site, or a desktop app's name
         ctl = {"app": app, "name": label, "role": control.role if control is not None else ""}
+        if command.kind == CommandKind.CLICK_AT and control is None and at_point:
+            # What Accessibility calls it: only a button, link or menu item is one the task's "submit" makes commit.
+            ctl["kind"] = "button" if str(at_point.get("kind") or "") in POINT_BUTTONS else "control"
         done: list[ActResult] = []
 
         async def perform(turn, action, tier):
