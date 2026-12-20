@@ -48,7 +48,7 @@ class DrivingBar:
         self.turn.emit(ev)
 
     def _open(self) -> None:
-        self.id, self._fut = act_mod.CONFIRMS.open(ANSWERS)
+        self.id, self._fut = act_mod.CONFIRMS.open(ANSWERS, status=True)  # never holds the takeover watch
 
     async def show(self) -> None:
         if self._task is not None:

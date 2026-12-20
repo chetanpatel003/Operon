@@ -576,6 +576,11 @@ async def test_moving_the_mouse_away_pauses(installed):
 @pytest.mark.parametrize("backend,scale", [("win", 1.5), ("mac", 2.0)])
 async def test_the_drivers_own_clicks_and_cursor_moves_never_pause(backend, scale, installed, monkeypatch):
     """Chetan's condition 3: only movement away from where the driver left the cursor counts."""
+    from backend.companion.autopilot.desktop import signals as signals_mod
+
+    # The gate's card for a click here is answered by the test's turn at once; the hand moving off a card just
+    # answered is not a takeover (CARD_GRACE_S, test_card_answer_not_takeover.py). Not what this test is about.
+    monkeypatch.setattr(signals_mod, "CARD_GRACE_S", 0.0)
     w = installed(World(load("finder"), backend, scale))
     d = make(w)
     ticks = []

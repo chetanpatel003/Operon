@@ -59,6 +59,16 @@ def _home_guard():
 
 
 @pytest.fixture(autouse=True)
+def _no_card_just_answered():
+    """The takeover watch holds for a moment after a card is answered (act.Confirms.up): one test's card never
+    holds the next test's watch."""
+    from backend.companion import act
+
+    act.CONFIRMS._last_closed = float("-inf")
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_live_catalogue(monkeypatch):
     """F103: OpenRouter's public model list is never fetched in a test (GET /api/capabilities asked for it, and the
     home guard now stops any host but this computer). A test that wants a catalogue patches its own in."""

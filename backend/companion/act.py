@@ -305,18 +305,38 @@ class Confirms:
         self._answers: dict[str, tuple[str, ...]] = {}
         self._waited = 0.0                       # F102: seconds cards have waited for the user, all told ...
         self._open_at: dict[str, tuple[float, asyncio.Future, asyncio.AbstractEventLoop]] = {}  # ... the open ones
+        self._last_closed = float("-inf")       # when the last card was answered or closed (monotonic)
+        self._status: set[str] = set()          # cards that stay up while Oculiz works (the driving bar): not a question
 
-    def open(self, answers: tuple[str, ...] = ANSWERS) -> tuple[str, asyncio.Future]:
+    def open(self, answers: tuple[str, ...] = ANSWERS, status: bool = False) -> tuple[str, asyncio.Future]:
+        """status: a card that stays up the whole time Oculiz works (the driving bar's Stop / Carry on), not a question
+        waiting for the user: it never holds the takeover watch (up())."""
         loop = asyncio.get_running_loop()
         fut = loop.create_future()
         cid = uuid.uuid4().hex[:12]
+        if status:
+            self._status.add(cid)
         self._waiting[cid] = (loop, fut)
         self._answers[cid] = tuple(answers)
         self._open_at[cid] = (time.monotonic(), fut, loop)
         fut.add_done_callback(lambda _f, cid=cid: self._closed(cid))
         return cid, fut
 
+    def up(self, grace_s: float = 0.0) -> bool:
+        """A card is waiting for the user, or one was answered less than grace_s ago. Answering a card is the user
+        moving the mouse and clicking (or pressing Enter): the takeover watch holds meanwhile (desktop/signals.py)."""
+        for cid, (loop, fut) in list(self._waiting.items()):
+            if cid in self._status:
+                continue
+            # a card from a turn that's gone (answered, or its loop closed) waits for no one: never a reason to hold
+            # the watch, or a takeover could never stop a task again
+            if not fut.done() and not loop.is_closed():
+                return True
+        return time.monotonic() - self._last_closed < grace_s
+
     def _closed(self, cid: str) -> None:
+        if cid in self._waiting and cid not in self._status:
+            self._last_closed = time.monotonic()
         e = self._open_at.pop(cid, None)
         if e is not None:
             self._waited += time.monotonic() - e[0]
@@ -332,7 +352,9 @@ class Confirms:
 
     def close(self, cid: str) -> None:
         self._closed(cid)
-        self._waiting.pop(cid, None)
+        if self._waiting.pop(cid, None) is not None and cid not in self._status:
+            self._last_closed = time.monotonic()
+        self._status.discard(cid)
         self._unclear.pop(cid, None)
         self._answers.pop(cid, None)
 
@@ -358,6 +380,10 @@ class Confirms:
         entry = self._waiting.pop(cid, None)
         if entry is None:
             return False
+        if cid in self._status:
+            self._status.discard(cid)
+        else:
+            self._last_closed = time.monotonic()
         self._unclear.pop(cid, None)
         self._answers.pop(cid, None)
         loop, fut = entry
