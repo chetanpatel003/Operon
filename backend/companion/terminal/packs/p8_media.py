@@ -18,8 +18,13 @@ PACK = register(Pack(P, "Media and devices",
          {"": "Skipped to the next track.", "closed": "Music isn't open."}, what="Next track."),
     Verb("media_previous", P, READ, f"{MEDIA}:media",
          {"": "Back to the previous track.", "closed": "No music player is open."}, what="Previous track."),
-    Verb("screenshot", P, CHANGE, f"{MEDIA}:screenshot", {"": "Saved {name} to your Desktop."},
-         card="Take a screenshot of {target} and save it to your Desktop?", undo="journal",
+    # the name in quotes and the folder by name (live, 20 Dec: "Saved Screenshot 2026-12-20 ... to your Desktop" was read
+    # as a file called "Saved Screenshot ...", which was never found); the picture is on the clipboard too
+    Verb("screenshot", P, CHANGE, f"{MEDIA}:screenshot",
+         {"": 'Saved the screenshot "{name}" in your {where} folder. The picture is on the clipboard too: paste it '
+              'to send it.',
+          "noclip": 'Saved the screenshot "{name}" in your {where} folder.'},
+         card="Take a screenshot of {target} and save it in your {where} folder?", undo="journal",
          what="A screenshot of the screen or the front window."),
     Verb("copy_path", P, READ, f"{MEDIA}:copy_path", {"": "Copied the path of {name}."}, what="Copy a file's path."),
     Verb("copy_text", P, READ, f"{MEDIA}:copy_text",

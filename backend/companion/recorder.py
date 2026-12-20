@@ -34,12 +34,12 @@ class HoldRecorder:
     def level(self) -> float:
         """0..1, smoothed: drives the listening waveform. Scaled to the mic's
         own background level, so a quiet laptop mic looks as lively as a headset."""
-        floor = getattr(self, "_floor", 0.002)
+        floor = getattr(self, "_floor", None) or 0.002  # None until the first sound block (start() resets it)
         return round(min(1.0, max(self._level * 9.0, (self._level / max(floor, 0.0008) - 1.0) * 0.12)), 3)
 
     def speaking(self) -> bool:
         """Is someone talking right now (well above this mic's background)?"""
-        floor = getattr(self, "_floor", 0.002)
+        floor = getattr(self, "_floor", None) or 0.002  # None until the first sound block (start() resets it)
         return self._level > max(0.0045, floor * 3.2)
 
     def start(self) -> bool:

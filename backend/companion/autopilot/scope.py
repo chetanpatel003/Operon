@@ -37,6 +37,9 @@ _COMMIT_WORDS = {
     "delete": r"delete|remove|cancel|unsubscribe|close my account|erase",
 }
 _SAVE_WORDS = re.compile(r"\b(?:save|update|change|edit|rename|apply|overwrite|set|store|remember|add to my)\b", re.I)
+# The words ask to send or share a file, a picture or a screenshot: attaching it is part of the job, and the Send press
+# is the one that asks (the user, 20 Dec: "Attach" asked twice before the Send card in "send the screenshot to Chetan")
+_SHARE_WORDS = re.compile(r"\b(?:send|share|attach|upload|forward|e-?mail|message|whats?app\s+(?:it|this|that))\b", re.I)
 
 
 def site_of(url_or_host: str) -> str:
@@ -165,6 +168,7 @@ class TaskScope:
     apps: frozenset = frozenset()
     commits: frozenset = frozenset()  # "send", "pay", "delete": what the user's words ask to do
     saves: bool = False  # the words ask to save, update or change something (F118)
+    shares: bool = False  # the words ask to send or share something: attaching a file to it isn't asked about
     profile_fields: frozenset = frozenset()
     confirmed_values: tuple = field(default=(), hash=False)
     max_domains: int = MAX_DOMAINS
@@ -253,6 +257,6 @@ def build(request: str, *, profile_fields=(), start_page: str = "", apps=()) -> 
     domains = set(request_domains(req))
     sc = TaskScope(request=req, domains=frozenset(sorted(domains)[:MAX_DOMAINS]),
                    apps=frozenset(_fold(a) for a in apps), commits=commits,
-                   saves=bool(_SAVE_WORDS.search(req)),
+                   saves=bool(_SAVE_WORDS.search(req)), shares=bool(_SHARE_WORDS.search(req)),
                    profile_fields=frozenset(profile_fields), hosts=request_hosts(req), family=request_family(req))
     return sc.with_start_page(start_page) if start_page else sc

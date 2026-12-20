@@ -29,7 +29,7 @@ from typing import Optional
 
 from ..autopilot import errors, tiers
 from ..autopilot.scope import TaskScope, build as build_scope
-from ..autopilot.types import COMBO_ASKS, KEY_COMBOS, Command, CommandKind, Control, Observation, Tier
+from ..autopilot.types import COMBO_ASKS, KEY_COMBOS, Command, CommandKind, Control, Lane, Observation, Tier
 from . import quick as quick_mod, risky
 from .modes import Mode
 
@@ -92,6 +92,17 @@ def target_name(cmd: Command, ctl: Optional[Control], obs: Observation) -> str:
     return ""
 
 
+def _card_target(cmd: Command, ctl: Optional[Control], obs: Optional[Observation]) -> str:
+    """What a card names: the control, or for an open the site or the app (never an empty quote)."""
+    if cmd.kind == CommandKind.OPEN_URL:
+        from urllib.parse import urlsplit
+
+        return (urlsplit(cmd.url or "").hostname or cmd.url or "the page").removeprefix("www.")
+    if cmd.kind == CommandKind.OPEN_APP:
+        return cmd.app or "the app"
+    return (target_name(cmd, ctl, obs) if obs is not None or cmd.kind != CommandKind.KEY else "") or "it"
+
+
 def floor(cmd: Command, ctl: Optional[Control], obs: Observation) -> str:
     """Why this command asks whatever any score says, or ""."""
     if cmd.kind in READ_ONLY_KINDS or cmd.kind == CommandKind.OPEN_URL:
@@ -143,6 +154,8 @@ def _verb(cmd: Command) -> str:
         return "Drag"
     if cmd.kind == CommandKind.HOVER:
         return "Point at"
+    if cmd.kind in (CommandKind.OPEN_URL, CommandKind.OPEN_APP):  # live, 20 Dec: an open asked 'Click ""?'
+        return "Open"
     return tiers.click_verb(cmd)
 
 
@@ -254,6 +267,10 @@ class Safety:
     async def assess(self, cmd: Command, ctl: Optional[Control], obs: Observation, mode: Mode,
                      goal: str = "", use_model: bool = True) -> Verdict:
         t0 = time.monotonic()
+        if obs is None:
+            # an open before the first look (the code's own Wikipedia lookup, at 0.06 s) has no screen yet: every rule
+            # reads an empty one. Live, 20 Dec: None crashed Check, so every such open asked (rule check_failed).
+            obs = Observation(lane=Lane.DESKTOP, controls=())
         v = base_rules(cmd, ctl, obs, mode)
         if v is not None:
             return v
@@ -263,7 +280,7 @@ class Safety:
             try:
                 check = tiers.check(cmd, obs, scope)
             except Exception:  # a Check bug must ask, never pass
-                return Verdict(CONFIRM, "check_failed", f"{_verb(cmd)} {_quote(target_name(cmd, ctl, obs))}?")
+                return Verdict(CONFIRM, "check_failed", f"{_verb(cmd)} {_quote(_card_target(cmd, ctl, obs))}?")
         wrote = composed(cmd, ctl, obs, scope, check)
         if wrote == "invented":
             return Verdict(DENY, "invented_value", "I don't have that detail. Please tell me what to put there.")

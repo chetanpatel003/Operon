@@ -483,6 +483,17 @@ def commit_label(name: str) -> bool:
     return any(m.group(1).lower() not in _EITHER for m in LABEL_SIGNAL.finditer(n))
 
 
+_ATTACH_ONLY = re.compile(r"^\W*(?:attach(?:ment)?s?|upload|add (?:a )?(?:file|photo|picture|attachment)|choose file|"
+                          r"browse files)\b", re.I)
+
+
+def attach_only(name: str) -> bool:
+    """A control that only attaches a file ("Attach", "Attach paperclip", "Upload"), and says nothing else that commits
+    ("Upload and send" is a send)."""
+    n = " ".join(str(name or "").split())
+    return bool(_ATTACH_ONLY.match(n)) and not commit_label(_ATTACH_ONLY.sub(" ", n, count=1))
+
+
 def _kind_of_role(role: str) -> str:
     return "control" if (role or "").lower().replace(" ", "") in _NOT_BUTTONS else "button"
 
@@ -502,6 +513,11 @@ def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
             return REVERSIBLE
         if role in ("default", "submit"):
             return IRREVERSIBLE
+        # The user, 20 Dec: in "send the screenshot to Chetan", attaching it is a step of the send (it goes nowhere until
+        # Send, and it can be removed); the Send press is the one that asks. Only in a task whose words send.
+        if scope is not None and any(r.action == "send" for r in scope.rules) and \
+                (attach_only(label) or attach_only(str(c.get("name") or ""))):
+            return REVERSIBLE
         if scope is not None and c and str(c.get("kind") or _kind_of_role(role)) == "button" \
                 and any(r.action in COMMITS for r in scope.rules):
             return IRREVERSIBLE

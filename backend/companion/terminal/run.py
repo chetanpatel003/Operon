@@ -511,10 +511,26 @@ def _x_screenshot(c, rc, o):
     # the home folder and refused it. Every user folder is found the way a typed path is (abs_path, where_kept)
     # The plan names the one new file it makes, so the folder card's rule for a new file the user asked for applies
     # to exactly that file (live, 19 Dec: "take a screenshot" asked "Let Oculiz work in Desktop?")
+    # The folder: the one the command names, else the one the user's words name ("save it in Downloads"), else the
+    # Desktop (live, 20 Dec: "save this screenshot in the Downloads folder" went to the Desktop).
     from ..platform import media
 
-    _step(o, "screenshot", CHANGE, path=media.screenshot_path(abs_path("~/Desktop", rc)),
-          target=c.args.get("target", "screen"))
+    folder = c.args.get("folder")
+    where = abs_path(folder, rc) if folder else abs_path(said_folder(rc.said) or "~/Desktop", rc)
+    _step(o, "screenshot", CHANGE, path=media.screenshot_path(where), target=c.args.get("target", "screen"))
+
+
+_SAID_FOLDER = re.compile(r"\b(?:in|into|to|inside|under|on)\s+(?:the\s+|my\s+)?(downloads?|documents|desktop|pictures|photos)"
+                          r"(?:\s+folder)?\b", re.I)
+_FOLDER_OF = {"download": "~/Downloads", "downloads": "~/Downloads", "documents": "~/Documents", "desktop": "~/Desktop",
+              "pictures": "~/Pictures", "photos": "~/Pictures"}
+
+
+def said_folder(words: str) -> str:
+    """The usual folder the user's words put something in ("save it in my Downloads folder", "on the desktop"), ""
+    when none. A folder only mentioned ("tidy my downloads") puts nothing there."""
+    m = _SAID_FOLDER.search(words or "")
+    return _FOLDER_OF[m.group(1).lower()] if m else ""
 
 
 def _x_copy(op: str):

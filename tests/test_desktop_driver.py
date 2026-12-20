@@ -576,6 +576,11 @@ async def test_moving_the_mouse_away_pauses(installed):
 @pytest.mark.parametrize("backend,scale", [("win", 1.5), ("mac", 2.0)])
 async def test_the_drivers_own_clicks_and_cursor_moves_never_pause(backend, scale, installed, monkeypatch):
     """Chetan's condition 3: only movement away from where the driver left the cursor counts."""
+    from backend.companion.autopilot.desktop import signals as signals_mod
+
+    # The gate's card for a click here is answered by the test's turn at once; the hand moving off a card just
+    # answered is not a takeover (CARD_GRACE_S, test_card_answer_not_takeover.py). Not what this test is about.
+    monkeypatch.setattr(signals_mod, "CARD_GRACE_S", 0.0)
     w = installed(World(load("finder"), backend, scale))
     d = make(w)
     ticks = []
@@ -1025,8 +1030,11 @@ def test_the_overlay_loads_the_bar_with_one_line_and_never_writes_html():
     html = (ROOT / "frontend" / "companion.html").read_text(encoding="utf-8")
     assert "driving-bar.js" in html and html.index("driving-bar.js") < html.index("companion.js")
     js = (ROOT / "frontend" / "companion.js").read_text(encoding="utf-8")
-    lines = [ln for ln in js.splitlines() if "OculizDriving" in ln or 'case "driving"' in ln]
-    assert len(lines) == 1 and 'case "driving"' in lines[0], lines  # Chetan: ONE line in companion.js
+    # Chetan: the bar is wired in with ONE call. 20 Dec: the pointer's events are also passed to the other displays'
+    # overlays (oc:driving-visual), so the case line hands the event to drivingEvent, and one line calls the bar.
+    assert len([ln for ln in js.splitlines() if 'case "driving"' in ln]) == 1
+    lines = [ln for ln in js.splitlines() if "OculizDriving" in ln]
+    assert len(lines) == 1 and "OculizDriving.handle(ev" in lines[0], lines
 
 
 # -- the live-check runner is by hand only ------------------------------------------------------------------------------

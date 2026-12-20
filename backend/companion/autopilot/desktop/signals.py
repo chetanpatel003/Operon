@@ -11,6 +11,11 @@ Pause: the user uses the computer while Oculiz drives.
     Oculiz itself is acting (expect()/done_acting()), the cursor is Oculiz's and isn't compared.
 Only carry_on() (the bar's "Carry on", or the user saying it) ends a pause.
 
+Not a takeover: answering one of Oculiz's own cards. While a card waits (act.CONFIRMS), and for CARD_GRACE_S after it
+is answered, the mouse, clicks and keys are the user answering Oculiz; the point Oculiz left the cursor at is taken
+again where it is then. Live, 19 Dec: "open wikipedia page of doom" asked "Doctor Doom or Avengers: Doomsday?", the user
+moved the mouse to the card and clicked Doctor Doom, and the task stopped (takeover:mouse) instead of opening it.
+
 pause_requested() and stop_requested() are plain flag reads (the Driver protocol); the polling runs on a thread,
 and tick() does one poll by hand (tests).
 """
@@ -38,6 +43,7 @@ def move_tolerance() -> float:
         return ASSISTIVE_TOLERANCE if settings.load().get(TOLERANCE_KEY) == "assistive" else MOVE_TOLERANCE
     except Exception:
         return MOVE_TOLERANCE
+CARD_GRACE_S = 1.5       # after a card is answered: the click that answered it, and the hand moving back, are not a takeover
 OWN_CLICK_S = 1.0        # a click event this soon after Oculiz's own click, at that point, is Oculiz's
 WATCH_KINDS = ("click", "key_pressed")
 
@@ -98,6 +104,8 @@ class Signals:
 
     def on_event(self, ev: dict) -> None:
         kind = (ev or {}).get("kind")
+        if _card_up():
+            return  # the user answering Oculiz's card (a click on it, Enter, Esc), not taking over
         self.last_event = {k: (ev or {}).get(k) for k in ("kind", "x", "y")}  # for the trace: never which key
         if kind == "click":
             oc = self._own_click
@@ -125,8 +133,8 @@ class Signals:
             now = self._read()
             if now is None:
                 return
-            if self._ref is None:
-                self._ref = now
+            if self._ref is None or _card_up():
+                self._ref = now  # a card is up (or was just answered): where the user's hand is now is the new point
                 return
             if abs(now[0] - self._ref[0]) > self.move_tol or abs(now[1] - self._ref[1]) > self.move_tol:
                 self._paused, self.why = True, "mouse"
@@ -160,3 +168,12 @@ class Signals:
         t, self._thread = self._thread, None
         if t is not None and t is not threading.current_thread():
             t.join(timeout=1.0)
+
+
+def _card_up() -> bool:
+    try:
+        from ... import act
+
+        return act.CONFIRMS.up(CARD_GRACE_S)
+    except Exception:
+        return False

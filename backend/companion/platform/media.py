@@ -452,7 +452,24 @@ def screenshot(dest: str, target: str, task_id: str, os_name: str = "mac") -> di
         proc.run([*argv, str(out)], timeout=20)
     if not os.path.exists(out):
         raise FilesError("failed", "I couldn't take the screenshot. Oculiz may need Screen Recording permission.")
-    return {"op": "made_file", "to": str(out), "after": F.sig(out), "name": out.name}
+    # the picture goes on the clipboard too, so "send it to Chetan" is a paste into the chat, not a file picker
+    clip = copy_image(str(out), os_name)
+    return {"op": "made_file", "to": str(out), "after": F.sig(out), "name": out.name, "where": out.parent.name,
+            "form": "" if clip else "noclip"}
+
+
+def copy_image(path: str, os_name: str = "mac") -> bool:
+    """A picture file onto the clipboard as a picture (Ctrl+V / Cmd+V pastes it). False when it couldn't be."""
+    try:
+        if os_name == "win":
+            from .. import winclip
+
+            return winclip.set_clipboard_image(path)
+        from .. import macos
+
+        return macos.set_clipboard_image(path)
+    except Exception:
+        return False
 
 
 # -- the clipboard -----------------------------------------------------------------------------------------------------

@@ -353,9 +353,9 @@
     const replies = !!(c.voice && c.voice.replies);
     cmp.replies.checked = replies;
     cmp.convo.checked = s.companion_conversation !== false;
-    // Keeping a spoken conversation going needs spoken answers
-    cmp.convo.disabled = !replies;
-    document.getElementById("cmpConvoRow")?.setAttribute("aria-disabled", String(!replies));
+    // the user, 20 Dec: the conversation keeps going with answers on screen too, not only read out
+    cmp.convo.disabled = false;
+    document.getElementById("cmpConvoRow")?.removeAttribute("aria-disabled");
     cmp.orb.checked = !!(c.orb && c.orb.enabled);
     setSeg(cmp.orbOpen, (c.orb && c.orb.open_on) || "hover");
     cmp.orbRow.setAttribute("aria-disabled", String(!cmp.orb.checked));

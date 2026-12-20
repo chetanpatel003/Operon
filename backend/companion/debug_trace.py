@@ -244,6 +244,13 @@ def heard(text: str, *, clear: bool, audio_s: float, peak: float, hints: int, ms
                "peak": round(float(peak), 4), "hint_terms": int(hints), "ms": int(ms)})
 
 
+def hands_free(cid: str, text: str, answer: str, request_id: Optional[str] = None) -> None:
+    """What a confirm card's keyless listen heard and what it made of it (yes, no or unclear). Local debug log only."""
+    if not enabled():
+        return
+    _put(_ctx(request_id), {"type": "hands_free", "card": str(cid), "text": str(text or "")[:120], "answer": str(answer)})
+
+
 def card(cid: str, ev: dict, request_id: Optional[str] = None) -> None:
     """A card was shown: its full text (summary, lines, choices) waits for the answer (card_answer)."""
     if not enabled() or not cid:

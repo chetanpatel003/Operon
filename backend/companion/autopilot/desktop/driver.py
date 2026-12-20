@@ -337,13 +337,18 @@ class DesktopDriver:
         why = await self._point_check(x, y, command.text or "")
         if why:
             return done(False, reason=why)
+        hit = getattr(self, "_hit", None)
         if command.pointer() and (command.button != "left" or command.count != 1 or command.mods):
             # Freefall parity: another button, more presses or held keys go through the shell's pointer op
             send = self._sender("click", done, x=x, y=y, button=command.button, count=command.count,
                                 mods=list(command.mods), pid=pid)
         else:
             send = self._sender_click(done, x, y)
-        return await self._gate().run(command, None, self.scope.app, send)
+        # Live, 20 Dec (a feedback form, "...then submit it"): the gate got no control for a click_at, so it took the
+        # point for a button, and in a task that submits every button commits: the click into "Your name" waited 60 s
+        # on a card. What Accessibility says is at the point decides, as for a click on a listed control; with nothing
+        # read there it stays a button (it asks), as before.
+        return await self._gate().run(command, None, self.scope.app, send, at_point=hit)
 
     # -- Freefall parity: Drive mode's other pointer commands -------------------------------------------------------
     def _gate(self):
@@ -368,12 +373,14 @@ class DesktopDriver:
         from ...engine import risky
         from ..fake_driver import names_agree
 
+        self._hit = None
         try:
             hit = await asyncio.to_thread(platform.get().element_at, x, y, True)
         except Exception:
             hit = None
         if not hit:
             return ""
+        self._hit = dict(hit)
         if hit.get("password") or hit.get("secure"):
             return errors.SECURE_FIELD
         if sensitive.classify(list(self._raw.values()) + [dict(hit)], target=dict(hit)) is not None:

@@ -198,7 +198,7 @@ async def test_click_at_the_pointer_is_judged_like_any_click():
     acting()
     host = RecHost(confirm=False)
     res, actor, _ = await _run("click", screen(), pointer=(10, 45), host=host)  # the pointer is over "Send"
-    assert res.outcome == "declined" and actor.calls == [] and any('Click "Send"' in c for c in host.cards)
+    assert res.outcome == "declined" and actor.calls == [] and any('"Send"' in c for c in host.cards)  # 20 Dec: a Send press's card says to whom, or which button it presses (asked_send.send_card)
 
 
 async def test_browser_phrases_need_a_supported_browser_else_the_planner():

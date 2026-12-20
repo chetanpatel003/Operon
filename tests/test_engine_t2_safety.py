@@ -175,7 +175,7 @@ async def test_floor_asks_in_a_task_and_no_means_nothing_runs():
     host = RecHost(confirm=False)
     res = await Engine(goal="send the message", driver=d, planner=ScriptedPlanner(["click @3\n"]), host=host,
                        actor=actor, safety=Safety(quick.ScriptedQuick({quick.RISK: 0.0}))).run()
-    assert res.outcome == DECLINED and actor.calls == [] and any('Click "Send"' in c for c in host.cards)
+    assert res.outcome == DECLINED and actor.calls == [] and any('"Send"' in c for c in host.cards)  # 20 Dec: a Send press's card says to whom, or which button it presses (asked_send.send_card)
 
 
 async def test_floor_yes_runs_once_marked_confirmed():

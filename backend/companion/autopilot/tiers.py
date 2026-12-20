@@ -219,6 +219,12 @@ CONTENT_ROLES = frozenset({"listitem", "treeitem", "row", "dataitem", "gridcell"
                            "statictext", "heading", "image", "document"})
 
 
+def _commit_besides_attach(name: str) -> bool:
+    """The name says more than attach or upload: a send, a payment, a delete... ("Upload and send", "Attach & pay")."""
+    rest = _UPLOAD_NAME.sub(" ", name or "")
+    return bool(gate.commit_label(rest) or _COMMIT_NAME_EXTRA.search(rest))
+
+
 def _is_commit_control(c: Control) -> bool:
     role = (c.role or "").lower()
     if role in COMMIT_ROLES or (c.state & COMMIT_STATES):
@@ -378,7 +384,9 @@ def _click_findings(c: Control, scope: TaskScope, sc: Scan, obs: Observation) ->
         return [_F(Tier.NEVER, errors.SECURITY_SETTING)]
     if _protection_findings(c, obs):  # F246
         return [_F(Tier.NEVER, errors.SECURITY_SETTING)]
-    if _is_commit_control(c):
+    # Attaching a file to what the user asked to send is a step of it, not the send: no card (the Send press asks once).
+    attach_asked = (role in UPLOAD_ROLES or bool(_UPLOAD_NAME.search(name))) and scope.shares and not _commit_besides_attach(name)
+    if _is_commit_control(c) and not attach_asked:
         out.append(_F(Tier.ASK, errors.NEEDS_CONFIRM, "This may send, buy, change or delete something."))
     elif _CONSENT_NAME.search(name) and not (said("accept", scope.request) and "cookie" in scope.request.lower()):
         # Z3 (UIX-Z): saying yes to cookies or tracking is the user's choice, not a step in their task
@@ -386,7 +394,7 @@ def _click_findings(c: Control, scope: TaskScope, sc: Scan, obs: Observation) ->
     elif role in BUTTON_ROLES and not name.strip() and scope.commits:
         out.append(_F(Tier.ASK, errors.NEEDS_CONFIRM,
                       "This button has no label and your request sends, buys or deletes something."))
-    if role in UPLOAD_ROLES or _UPLOAD_NAME.search(name):
+    if (role in UPLOAD_ROLES or _UPLOAD_NAME.search(name)) and not attach_asked:
         out.append(_F(Tier.ASK, errors.UPLOAD, "This would upload a file."))
     if role in DOWNLOAD_ROLES or _DOWNLOAD_NAME.search(name):
         out.append(_F(Tier.ASK, errors.DOWNLOAD, "This would download a file."))

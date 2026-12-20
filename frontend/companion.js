@@ -67,6 +67,7 @@
   // A spoken back-and-forth: after each spoken answer Oculiz listens again,
   // until "okay thanks", Stop, Esc, or silence.
   const convo = { on: false, quietRounds: 0 };
+  let spokenTurn = false;  // the request now running was spoken, not typed (the user, 20 Dec: answer its cards by voice)
   let listening = ""; // "talk" | "dictate" | ""
   let levelTimer = 0;
   let clearTimer = 0;
@@ -696,6 +697,8 @@
   }
 
   async function runTurn(body, opts) {
+    // a spoken request (talk key, "Hey Oculiz", a conversation's follow-up): its cards listen for a spoken answer too
+    if (body && (body.voice || body.text)) spokenTurn = !!body.voice;
     const t = newTurn(true);
     recomputeBusy();
     if (opts && opts.you) showBubble({ you: opts.you, say: phrase("thinking"), status: true });
@@ -913,7 +916,7 @@
       case "confirm":
         if (turn === t && !t.ended) showConfirm(ev);
         break;
-      case "driving": if (window.OculizDriving) window.OculizDriving.handle(ev, { toLocal, postJSON, updateRegions, host: els.toasts }); break;
+      case "driving": drivingEvent(ev); break;
       case "confirm_end":
         if (confirmCard && confirmCard.id === ev.id) hideConfirm();
         break;
@@ -1164,29 +1167,51 @@
       cancel: () => answerConfirm("cancel"),
       answer: (a) => answerConfirm(a), // the stuck card's own choices (phase 5)
     });
-    confirmCard = { id: ev.id, kind: ev.kind || "confirm", card, focus: !typeOpen, listening: false };
+    confirmCard = { id: ev.id, kind: ev.kind || "confirm", card, focus: !typeOpen, listening: false,
+      choices: ev.kind === "choice" || ev.kind === "picker" ? cardChoices(ev) : [] };
     els.confirmHost.appendChild(card.el);
     els.confirmHost.classList.remove("hidden");
     updateRegions();
     if (confirmCard.focus) await invoke("companion_focus", { focus: true });
     setTimeout(() => confirmCard && confirmCard.card.confirmButton.focus(), 30);
     if (confirmCard.kind === "confirm") confirmHandsFree(ev.id);
+    else if ((confirmCard.kind === "choice" || confirmCard.kind === "picker") && (spokenTurn || convo.on)
+             && cardChoices(ev).length) confirmHandsFree(ev.id, cardChoices(ev));
   }
   /** A plain confirm card: once Oculiz has finished reading it out, listen for "confirm", "go ahead", "cancel" with
    * no key held. Clicking, Enter, Esc and the talk key all still work and end this listen. */
-  async function confirmHandsFree(id) {
+  /** A choice card's choices (answer id, label), to match a spoken answer against. */
+  function cardChoices(ev) {
+    return Array.isArray(ev && ev.choices) ? ev.choices.filter((c) => c && c.answer)
+      .map((c) => ({ answer: String(c.answer), label: String(c.label || "") })).slice(0, 8) : [];
+  }
+  async function confirmHandsFree(id, choices) {
     const t0 = Date.now();
-    while (confirmCard && confirmCard.id === id && turn && turn.speaking && Date.now() - t0 < 8000) {
+    // Only a card read out loud is waited for. Live, 20 Dec (Windows, Voice replies off): turn.speaking stays true
+    // while the card waits (the turn can't end before it is answered), so every listen started 8 s late.
+    while (cfg.voiceReplies && confirmCard && confirmCard.id === id && turn && turn.speaking && Date.now() - t0 < 8000) {
       await new Promise((r) => setTimeout(r, 150));
     }
     await new Promise((r) => setTimeout(r, 350));  // the room goes quiet: never hear Oculiz's own voice
-    if (!confirmCard || confirmCard.id !== id || confirmCard.listening) return;
-    confirmCard.card.setHint("Listening… say confirm or cancel.");
-    const r = await postJSON("/api/companion/confirm/hands_free", { id });
-    if (!confirmCard || confirmCard.id !== id) return;
-    if (r.answer === "confirm" || r.answer === "cancel" || r.answer === "stale") hideConfirm();
-    else if (!confirmCard.listening) confirmCard.card.setHint(r.answer === "none" ? "Didn't catch that: click, or hold the talk key and say confirm." : "");
+    // The user, 20 Dec: "I was screaming confirm but it was never listening": one listen of 8 s, then the card only
+    // took a click. It listens for as long as the card is up, a listen after another, until it is answered.
+    let misses = 0;
+    while (confirmCard && confirmCard.id === id && !confirmCard.listening) {
+      confirmCard.card.setHint(choices ? "Listening… say which one." : "Listening… say confirm or cancel.");
+      const r = await postJSON("/api/companion/confirm/hands_free", choices ? { id, choices } : { id });
+      if (!confirmCard || confirmCard.id !== id) return;
+      if (r.answer && !["none", "off", "skipped"].includes(r.answer)) { hideConfirm(); return; }  // answered (or stale)
+      if (r.answer === "busy") { await new Promise((res) => setTimeout(res, 1000)); continue; }  // the mic is in use
+      if (r.answer !== "none") break;  // switched off, this card takes no voice, or the request failed
+      misses += 1;
+      if (misses % 2 === 0 && !confirmCard.listening) {
+        confirmCard.card.setHint(choices ? "Didn't catch that: say it again, or click one." : "Didn't catch that: say confirm, or click.");
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (confirmCard && confirmCard.id === id && !confirmCard.listening) confirmCard.card.setHint("");
   }
+
   function hideConfirm() {
     if (!confirmCard) return;
     const c = confirmCard;
@@ -1244,7 +1269,7 @@
   /** The talk key while the card is up: a spoken yes or no for this card. */
   async function confirmListen() {
     if (!confirmCard || confirmCard.listening) return;
-    if (confirmCard.kind === "picker" || confirmCard.kind === "choice") {
+    if ((confirmCard.kind === "picker" || confirmCard.kind === "choice") && !confirmCard.choices.length) {
       confirmCard.card.setHint("Click one: this card takes a click only.");  // phase 8
       return;
     }
@@ -1252,7 +1277,8 @@
     startLevel();
     confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Listening… say done, skip or stop."
       : confirmCard.kind === "away" ? "Listening… say carry on or go back."
-      : confirmCard.kind === "folder" ? "Listening… say allow, always or no." : "Listening… say yes or no.");
+      : confirmCard.kind === "folder" ? "Listening… say allow, always or no."
+      : confirmCard.choices.length ? "Listening… say which one." : "Listening… say yes or no.");
     const r = await postJSON("/api/companion/confirm/listen", { id: confirmCard.id });
     if (!r.ok && confirmCard) { confirmCard.listening = false; stopLevel(); }
   }
@@ -1262,14 +1288,31 @@
     stopLevel();
     const id = confirmCard.id;
     confirmCard.card.setHint("…");
-    const r = await postJSON("/api/companion/confirm/voice", { id });
+    const choices = confirmCard.choices.length ? confirmCard.choices : undefined;
+    const r = await postJSON("/api/companion/confirm/voice", choices ? { id, choices } : { id });
     if (!confirmCard || confirmCard.id !== id) return;
-    if (r.answer === "again") confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Sorry: done, skip or stop?"
+    if (r.answer === "again" && choices) confirmCard.card.setHint("Sorry, which one? Say it again, or click it.");
+    else if (r.answer === "again") confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Sorry: done, skip or stop?"
       : confirmCard.kind === "away" ? "Sorry: carry on, or go back?"
       : confirmCard.kind === "folder" ? "Sorry: allow once, always, or no?" : "Sorry, was that a yes or a no?");
     else if (r.answer === "click_only") confirmCard.card.setHint("Click one: this card takes a click only.");
     else hideConfirm(); // confirm, cancel or stale: the backend already has it
   }
+
+  /* Oculiz's pointer, its rings and its ink go to every display (the user, 20 Dec: "the pointer never arrived on the
+   * Amazon page": the turn's events reach only the overlay that started it, and a point on another display fell
+   * outside that window). The overlay that gets the event draws it if the point is on its display and passes it to the
+   * others, which do the same; the one it is not on hides its own pointer. The bar with its buttons stays here. */
+  const DRIVING_SEEN_BY_ALL = new Set(["show", "show_off", "point", "pointer_off", "ink", "ink_off", "handoff"]);
+  const insideDisplay = (lx, ly) => lx >= 0 && ly >= 0 && lx < vw() && ly < vh();
+  function drawDriving(ev) {
+    if (window.OculizDriving) window.OculizDriving.handle(ev, { toLocal, postJSON, updateRegions, host: els.toasts, inside: insideDisplay });
+  }
+  function drivingEvent(ev) {
+    drawDriving(ev);
+    if (ev && DRIVING_SEEN_BY_ALL.has(ev.state)) emitAll("oc:driving-visual", { from: MON.index, ev });
+  }
+  listen("oc:driving-visual", (p) => { if (p && p.ev && p.from !== MON.index && DRIVING_SEEN_BY_ALL.has(p.ev.state)) drawDriving(p.ev); });
 
   /** The backend asked for input ("Do it for me"): do it once, then report.
    * Never after Esc or Stop (the turn is gone), and never repeated here. */
@@ -2470,6 +2513,7 @@
       const c = await r.json();
       cfg.enabled = c.enabled !== false;
       cfg.conversation = c.conversation !== false;
+      cfg.voiceReplies = c.voice_replies === true;
       if (c.orb) cfg.orb = c.orb;
       // The shell stays inert (Ctrl+O passes through, no mouse hook) until
       // the companion is set up and switched on.

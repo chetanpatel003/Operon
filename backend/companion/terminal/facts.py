@@ -7,6 +7,8 @@ its note() shows only when every command in the round worked (gate_notes).
 
 from __future__ import annotations
 
+import os
+
 import string
 
 from . import facts9, fmt
@@ -97,7 +99,9 @@ def fields_for(o: Outcome, rc: RunCtx) -> tuple[str, dict]:
         return "", {}
     if v in ("media_play_pause", "media_next", "media_previous"):
         return "" if first.get("told") else "closed", {}
-    if v in ("screenshot", "copy_path", "copy_text", "eject"):
+    if v == "screenshot":
+        return first.get("form", ""), {"name": first.get("name", ""), "where": first.get("where", "") or "Desktop"}
+    if v in ("copy_path", "copy_text", "eject"):
         return "", {"name": first.get("name", "")}
     if v == "print_file":
         return "", {"name": first.get("name", ""), "printer": first.get("printer", "")}
@@ -402,6 +406,7 @@ def card(o: Outcome, rc: RunCtx) -> str:
         f["what"] = s0.get("what", "")
     if c.verb == "screenshot":
         f["target"] = "the front window" if s0.get("target") == "window" else "your screen"
+        f["where"] = fmt.name(os.path.dirname(s0.get("path", ""))) or "Desktop"
     if c.verb == "print_file":
         f["printer"] = s0.get("printer", "")
         f["pages"] = f" ({fmt.plural(s0['pages'], 'page')})" if s0.get("pages") else ""
