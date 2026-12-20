@@ -2303,7 +2303,9 @@ class Engine:
         if hit and (urlsplit(hit[1]).hostname or "").lower().removeprefix("www.") == host:
             return True
         label = next((x for x in reversed(host.split(".")[:-1]) if len(x) >= 3 and x not in ("www", "com", "co")), "")
-        return bool(label) and f" {label} " in goal.replace(".", " ")
+        # Live, 20 Dec: "on Wikipedia, scroll down..." asked to open wikipedia.org ("Wikipedia," never matched " wikipedia ").
+        words = " " + " ".join(re.sub(r"[^\w\s-]", " ", goal).split()) + " "
+        return bool(label) and f" {label} " in words
 
     async def _open(self, cmd: Command, t0: float, origin: str, use_model: bool) -> None:
         """G1/G2: open a site or an app through the opener: act() and the gate (F2's tab reuse for a page; the

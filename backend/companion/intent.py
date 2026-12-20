@@ -238,6 +238,28 @@ def yes_no(text: str) -> str:
     return "yes" if yes else "no"
 
 
+# A confirm card's answer heard with NO key held (routes.confirm_hands_free): the room is listening, not only the user.
+# Live, 20 Dec (Windows): a hands-free listen confirmed a card 7 s in with nobody answering it. Only the deliberate
+# answer words count, and nearly nothing else: "okay", "sure", "yeah" are said (and misheard from noise) all the time.
+_HF_YES = r"(?:yes|confirm|confirmed|go ahead)"
+_HF_NO = r"(?:no|cancel|stop|don'?t|do not)"
+_HF_FILLER = re.compile(r"\b(?:please|oculiz|now|it|that)\b", re.I)
+
+
+def hands_free_yes_no(text: str) -> str:
+    """"yes", "no" or "unclear" for a confirm card's answer heard with no key held: the whole answer is the answer
+    words ("yes", "confirm", "confirmed", "go ahead"; "no", "cancel", "stop", "don't"), at most "please" around them."""
+    t = _HF_FILLER.sub(" ", re.sub(r"[^\w\s']", " ", (text or "").lower()))
+    t = " ".join(t.split())
+    if not t or len(t.split()) > 4:
+        return "unclear"
+    if re.fullmatch(rf"{_HF_YES}(?: {_HF_YES})*", t):
+        return "yes"
+    if re.fullmatch(rf"{_HF_NO}(?: {_HF_NO})*", t):
+        return "no"
+    return "unclear"
+
+
 # Phase 5 (d): a spoken answer to the stuck card. "done"/"yes"/"I did it" = I
 # did it, "skip" = Skip, "stop" = Stop. A bare "no", or anything else, is unclear.
 _STUCK_DID = re.compile(r"\b(?:yes|yeah|yep|yup|done|did it|i did|i've done it|finished|it worked|got it)\b", re.I)

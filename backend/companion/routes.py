@@ -679,7 +679,14 @@ async def confirm_hands_free(body: ConfirmVoiceBody) -> dict:
         return {"answer": "stale"}
     if audio is None:
         return {"answer": "none"}
-    heard = intent.yes_no(await asyncio.to_thread(session.transcribe, audio) or "")
+    text = await asyncio.to_thread(session.transcribe, audio) or ""
+    heard = intent.hands_free_yes_no(text)
+    try:  # the local debug log (off by default): what a keyless listen heard, and what it made of it
+        from . import debug_trace
+
+        debug_trace.hands_free(body.id, text, heard)
+    except Exception:
+        pass
     if heard == "unclear":
         return {"answer": "none"}
     return {"answer": act.CONFIRMS.voice(body.id, heard)}

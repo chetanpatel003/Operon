@@ -54,3 +54,60 @@ def test_the_mic_is_closed_whatever_happens_while_listening(monkeypatch):
     with pytest.raises(RuntimeError):
         routes._hands_free_audio("c1", threading.Event())
     assert rec.stopped == 1 and rec.active is False
+
+
+# -- what a keyless listen accepts: the room is listening, not only the user (live, 20 Dec: a card confirmed itself) --
+from backend.companion import intent  # noqa: E402
+
+
+@pytest.mark.parametrize("words", ["yes", "Yes.", "confirm", "Confirmed!", "go ahead", "Yes, go ahead.", "yes please",
+                                   "Confirm it", "Oculiz, confirm"])
+def test_a_keyless_yes_is_only_the_answer_words(words):
+    assert intent.hands_free_yes_no(words) == "yes"
+
+
+@pytest.mark.parametrize("words", ["no", "Cancel.", "don't", "stop", "no no", "cancel that"])
+def test_a_keyless_no(words):
+    assert intent.hands_free_yes_no(words) == "no"
+
+
+@pytest.mark.parametrize("words", ["Okay.", "okay", "ok", "sure", "yeah", "correct", "do it", "Thank you.", "you", "",
+                                   "yes I think so but let me check", "I said yes to him yesterday", "okay so then",
+                                   "yes no", "sure go ahead and send it to everyone"])
+def test_room_talk_and_misheard_noise_never_answer_a_keyless_card(words):
+    assert intent.hands_free_yes_no(words) == "unclear"
+
+
+@pytest.mark.parametrize("words", ["Okay.", "sure", "yeah"])
+async def test_a_casual_word_heard_with_no_key_leaves_the_card_up(monkeypatch, words):
+    from backend.companion import act, session
+
+    class Rec:
+        active = False
+
+        def __init__(self):
+            self.n = 0
+
+        def start(self):
+            self.active = True
+            return True
+
+        def speaking(self):
+            self.n += 1
+            return self.n < 3
+
+        def stop(self):
+            import numpy as np
+
+            self.active = False
+            return np.ones(16000, dtype="float32")
+
+    monkeypatch.setattr(routes, "HANDS_FREE_QUIET_S", 0.05)
+    monkeypatch.setattr(routes, "shared_recorder", lambda: Rec())
+    monkeypatch.setattr(session, "transcribe", lambda audio: words)
+    cid, fut = act.CONFIRMS.open()
+    try:
+        r = await routes.confirm_hands_free(routes.ConfirmVoiceBody(id=cid))
+        assert r == {"answer": "none"} and act.CONFIRMS.pending(cid) and not fut.done()
+    finally:
+        act.CONFIRMS.close(cid)
