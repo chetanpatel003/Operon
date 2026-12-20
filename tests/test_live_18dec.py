@@ -1144,8 +1144,64 @@ def test_keys_before_oculiz_acts_are_the_user_working_not_a_takeover():
     d = Driver()
     e = Engine(goal="x", driver=d, planner=ScriptedPlanner([]), host=None, mode=Mode.DRIVE, actor=object())
     assert e.stopped() is False and d.signals.carried == 1  # nothing acted yet: carry on
-    d.signals.why, e.acted = "key", 1
+    d.signals.why, e.acted, e._driven = "key", 1, 1
     assert e.stopped() is True  # Oculiz is acting: the user's key is a takeover
+
+
+def test_an_open_is_not_driving_so_the_mouse_moving_while_the_model_thinks_is_not_a_takeover():
+    """Live, 20 Dec: "open anjali tiwari's chat on whatsapp" opened the app (acted 1), the model took 4.6 s to answer,
+    the mouse moved 970 px, and the task stopped on takeover:mouse before one click. Three requests in a row. Only a
+    command sent to the screen (click, type, key, scroll) makes the pointer Oculiz's."""
+    from backend.companion.engine import modes
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.nowindow import NoWindow
+    from backend.companion.engine.planner import ScriptedPlanner
+
+    modes.set_consent(Mode.DRIVE, True)
+    modes.set_mode(Mode.DRIVE)
+
+    class Signals:
+        def __init__(self):
+            self.why, self.carried = "mouse", 0
+
+        def carry_on(self):
+            self.carried += 1
+            self.why = ""
+
+        def _read(self):
+            return (1319.0, 137.0)
+
+    class Driver(NoWindow):
+        def __init__(self):
+            super().__init__()
+            self.signals = Signals()
+
+        def stop_requested(self):
+            return False
+
+        def pause_requested(self):
+            return bool(self.signals.why)
+
+    d = Driver()
+    e = Engine(goal="x", driver=d, planner=ScriptedPlanner([]), host=None, mode=Mode.DRIVE, actor=object())
+    e.acted = 1  # the app was opened (opener), nothing sent to the screen
+    assert e.stopped() is False and d.signals.carried == 1
+    for n in ("_opens",):
+        setattr(e, n, 1)
+    d.signals.why = "mouse"
+    assert e.stopped() is False  # still only the open
+    d.signals.why, e._driven = "mouse", 1  # now a click went out
+    assert e.stopped() is True
+
+
+def test_each_command_through_the_actor_counts_as_driving():
+    import re
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "backend" / "companion" / "engine" / "loop.py").read_text("utf-8")
+    assert re.search(r"res = await self\.actor\(cmd, ctl, self\._obs, confirmed\)\n\s+self\.acted \+= 1\n\s+self\._driven \+= 1", src)
+    assert "if not self._driven and" in src
 
 
 def test_a_follow_up_knows_what_oculiz_just_answered():

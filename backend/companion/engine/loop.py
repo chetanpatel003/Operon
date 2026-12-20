@@ -823,6 +823,7 @@ class Engine:
         self._stop_reason = ""
         self.looks = 0
         self.acted = 0
+        self._driven = 0  # commands sent to the screen through the actor (click, type, key, scroll): not opens, play or Files
         self._opens = 0  # how many of those only opened an app or a page
         self._bad = 0
         self._obs: Optional[Observation] = None
@@ -915,11 +916,14 @@ class Engine:
             # the user took over the mouse or keyboard (the driver's watch): stop, in every mode
             if modes.acts(self.mode) and self.driver.pause_requested():
                 sig = getattr(self.driver, "signals", None)
-                if not self.acted and getattr(sig, "why", "") in ("mouse", "key") \
+                if not self._driven and getattr(sig, "why", "") in ("mouse", "key") \
                         and callable(getattr(sig, "carry_on", None)):
                     # nothing is being driven yet (reading, planning): the user is just using their computer. Live, 19
-                    # Dec: typing in another app stopped three requests 5 s in, before Oculiz had done anything. Esc
-                    # twice still stops at any time (the kill switch, not this watch)
+                    # Dec: typing in another app stopped three requests 5 s in, before Oculiz had done anything. Live,
+                    # 20 Dec: opening WhatsApp counted as "acted", so the mouse moving during the 5 s the model took to
+                    # answer stopped three requests in a row before one click. An open, a play or a Files hand-off
+                    # moves nobody's pointer: only commands sent to the screen count. Esc twice still stops at any
+                    # time (the kill switch, not this watch)
                     sig.carry_on()
                     return False
                 why = str(getattr(sig, "why", "") or "")
@@ -2574,6 +2578,7 @@ class Engine:
         t1 = time.monotonic()
         res = await self.actor(cmd, ctl, self._obs, confirmed)
         self.acted += 1
+        self._driven += 1
         if cmd.kind in READ_ONLY_KINDS:
             self._read_acts += 1  # a wait, a scroll, a hover: nothing changed by it
         elif cmd.kind in TEXT_KINDS and res.ok:
