@@ -254,8 +254,16 @@ class InputResultBody(BaseModel):
     answer: str = ""  # a card's answer: "confirm" or "cancel" (phase 4); did_it, skip, stop, dismiss (phase 5)
 
 
+class CardChoice(BaseModel):
+    answer: str
+    label: str = ""
+
+
 class ConfirmVoiceBody(BaseModel):
     id: str
+    # a choice card's choices as the overlay shows them (answer id, label): only to match what was said; the answer
+    # still has to be one the card takes (act.Confirms.answer checks it)
+    choices: list[CardChoice] = []
 
 
 @router.post("/input_result")
@@ -659,15 +667,17 @@ def _hands_free_audio(cid: str, stop: "threading.Event"):
 async def confirm_hands_free(body: ConfirmVoiceBody) -> dict:
     """A plain confirm card is up: listen for "confirm", "confirmed", "go ahead", "yes" (or "cancel", "no") without a
     key. Unclear or silence leaves the card as it is (never a yes, never a cancel). Off with the `confirm_by_voice`
-    setting (settings.json, default on). Only the plain yes/no card: pickers, choices and the other cards keep their
-    own ways."""
+    setting (settings.json, default on). A choice card (the overlay sends its choices only for a spoken request, or in
+    a conversation) listens for the choice's name: "Dr. Doom" picks "Doctor Doom" (the user, 20 Dec). The other cards
+    keep their own ways."""
     from . import act, intent
 
     if app_settings.load().get("confirm_by_voice", True) is False:
         return {"answer": "off"}
     if not act.CONFIRMS.pending(body.id):
         return {"answer": "stale"}
-    if act.CONFIRMS.kind(body.id) != "confirm":
+    choice = bool(body.choices) and act.CONFIRMS.picks_by_voice(body.id)
+    if act.CONFIRMS.kind(body.id) != "confirm" and not choice:
         return {"answer": "skipped"}
     stop = threading.Event()
     _HANDS_FREE[body.id] = stop
@@ -680,16 +690,39 @@ async def confirm_hands_free(body: ConfirmVoiceBody) -> dict:
     if audio is None:
         return {"answer": "none"}
     text = await asyncio.to_thread(session.transcribe, audio) or ""
+    if choice:
+        picked = intent.pick_choice(text, [(c.answer, c.label) for c in body.choices], keyless=True)
+        _log_hands_free(body.id, text, picked)
+        return {"answer": _answer_choice(body.id, picked) or "none"}
     heard = intent.hands_free_yes_no(text)
-    try:  # the local debug log (off by default): what a keyless listen heard, and what it made of it
-        from . import debug_trace
-
-        debug_trace.hands_free(body.id, text, heard)
-    except Exception:
-        pass
+    _log_hands_free(body.id, text, heard)
     if heard == "unclear":
         return {"answer": "none"}
     return {"answer": act.CONFIRMS.voice(body.id, heard)}
+
+
+def _log_hands_free(cid: str, text: str, answer: str) -> None:
+    try:  # the local debug log (off by default): what a keyless listen heard, and what it made of it
+        from . import debug_trace
+
+        debug_trace.hands_free(cid, text, answer)
+    except Exception:
+        pass
+
+
+def _answer_choice(cid: str, picked: str) -> str:
+    """A choice card answered by voice: the picked answer id, or the card's own cancel. "" when nothing was picked or the
+    card doesn't take that answer."""
+    from . import act
+
+    if picked == "unclear":
+        return ""
+    if picked == "cancel":
+        picked = next((a for a in ("cancel", "dismiss") if act.CONFIRMS.takes(cid, a)), "")
+        if not picked:
+            return ""
+        return "cancel" if act.CONFIRMS.answer(cid, picked) else ""
+    return picked if act.CONFIRMS.answer(cid, picked) else ""
 
 
 @router.post("/confirm/voice")
@@ -701,9 +734,14 @@ async def confirm_voice(body: ConfirmVoiceBody) -> dict:
     audio = await asyncio.to_thread(shared_recorder().stop)
     if not act.CONFIRMS.pending(body.id):
         return {"answer": "stale"}
+    if act.CONFIRMS.kind(body.id) in ("picker", "choice") and not (body.choices and act.CONFIRMS.picks_by_voice(body.id)):
+        return {"answer": "click_only"}  # phase 8: the file picker and a choice that acts by itself take a click only
+    # the recording is a numpy array: `if audio` raised for any real one, so every talk-key answer to a card failed
+    text = await asyncio.to_thread(session.transcribe, audio) if audio is not None and len(audio) else ""
     if act.CONFIRMS.kind(body.id) in ("picker", "choice"):
-        return {"answer": "click_only"}  # phase 8: the picker and choice cards take a click only
-    text = await asyncio.to_thread(session.transcribe, audio) if audio else ""
+        # the user, 20 Dec: "Doctor Doom or Avengers: Doomsday?" -> saying "Dr. Doom" picks it
+        done = _answer_choice(body.id, intent.pick_choice(text or "", [(c.answer, c.label) for c in body.choices]))
+        return {"answer": done or "again"}
     if act.CONFIRMS.kind(body.id) == "stuck":
         return {"answer": act.CONFIRMS.voice_stuck(body.id, intent.stuck_answer(text or ""))}
     if act.CONFIRMS.kind(body.id) == "offer":
@@ -779,7 +817,8 @@ async def config_info() -> dict:
         "set_up": bool(app_settings.load_all().get("onboarding_done")),
         "guiding": session.STATE.guide is not None,
         # Talking back and forth needs a spoken answer: only with voice replies on
-        "conversation": bool(s.get("companion_conversation", True)) and bool(s.get("companion_voice_replies", False)),
+        # the user, 20 Dec: the conversation keeps going after a spoken turn whether or not answers are read out
+        "conversation": bool(s.get("companion_conversation", True)),
         "voice_replies": bool(s.get("companion_voice_replies", False)),
         "orb": {
             "enabled": bool(s.get("orb_enabled", True)),

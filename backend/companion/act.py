@@ -361,12 +361,26 @@ class Confirms:
     def pending(self, cid: str) -> bool:
         return cid in self._waiting
 
+    def takes(self, cid: str, answer: str) -> bool:
+        """This card has `answer` among its own answers."""
+        return answer in self._answers.get(cid, ())
+
+    def picks_by_voice(self, cid: str) -> bool:
+        """A choice card answered by saying the choice (the user, 20 Dec): only one whose answers are all plain picks
+        (choice_0.., choice:0..) and cancel. A card whose choice does something by itself ("Empty" the Trash) stays
+        click-only, and so does the file picker."""
+        import re
+
+        answers = self._answers.get(cid, ())
+        return (cid in self._waiting and any(re.fullmatch(r"choice[_:]\d+", a) for a in answers)
+                and all(re.fullmatch(r"choice[_:]\d+", a) or a in ("cancel", "dismiss") for a in answers))
+
     def kind(self, cid: str) -> str:
         """"stuck" or "offer" for phase 5's cards, else "confirm"."""
         a = self._answers.get(cid)
         if a and a[0].startswith("pick:"):
             return "picker"  # phase 8: click only
-        if a and (a[0].startswith("choice:") or a in (("search", "cancel"), ("empty", "not_now"))):
+        if a and (a[0].startswith(("choice:", "choice_")) or a in (("search", "cancel"), ("empty", "not_now"))):
             return "choice"  # phase 8: click only
         return ("stuck" if a == STUCK_ANSWERS else "offer" if a == OFFER_ANSWERS
                 else "away" if a == AWAY_ANSWERS else "folder" if a == FOLDER_ANSWERS else "confirm")

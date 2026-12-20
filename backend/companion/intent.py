@@ -260,6 +260,58 @@ def hands_free_yes_no(text: str) -> str:
     return "unclear"
 
 
+# A choice card answered by voice ("Doctor Doom or Avengers: Doomsday?" -> "Dr. Doom"). The user, 20 Dec: when they are
+# talking to Oculiz, saying the choice is enough.
+_PICK_SAME = {"dr": "doctor", "mr": "mister", "mrs": "missus", "st": "saint", "vs": "versus", "&": "and", "1st": "first",
+              "2nd": "second", "3rd": "third", "4th": "fourth"}
+_PICK_FILLER = frozenset("the a an one page please oculiz i want open pick choose go with take that this it option "
+                         "number i'd like id let's lets do um uh er yeah yes ok okay so just".split())
+_PICK_ORDINAL = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "last": -1, "1": 0, "2": 1, "3": 2,
+                 "4": 3, "5": 4, "two": 1, "three": 2, "four": 3, "five": 4}
+_PICK_CANCEL = re.compile(r"^(?:cancel|none|neither|none of them|neither of them|no|stop|never ?mind|nothing)$")
+
+
+def _pick_words(text: str) -> list[str]:
+    t = re.sub(r"[^\w\s&']", " ", (text or "").lower())
+    return [_PICK_SAME.get(w, w) for w in t.split()]
+
+
+def pick_choice(text: str, choices, keyless: bool = False) -> str:
+    """Which of a choice card's choices the user said: its answer id, "cancel", or "unclear".
+    `choices`: (answer, label) pairs as the card shows them. A label is picked when the words said are (nearly) all in
+    it and it is the only one that fits: "Dr. Doom" -> "Doctor Doom"; "the first one", "the second" by place.
+    `keyless`: heard with no key held (the room is listening too): the words must be almost only the choice."""
+    pairs = [(str(a), str(l)) for a, l in choices if str(a)]
+    words = _pick_words(text)
+    if not pairs or not words or len(words) > (6 if keyless else 12):
+        return "unclear"
+    plain = " ".join(words)
+    if _PICK_CANCEL.match(plain):
+        return "cancel"
+    said = [w for w in words if w not in _PICK_FILLER]
+    if not said:
+        return "unclear"
+    if len(said) == 1 and said[0] in _PICK_ORDINAL and said[0] not in ("one",):
+        i = _PICK_ORDINAL[said[0]]
+        return pairs[i][0] if -len(pairs) <= i < len(pairs) else "unclear"
+    best, best_score, tie = "", 0.0, False
+    for answer, label in pairs:
+        lw = set(_pick_words(label))
+        if not lw:
+            continue
+        # a whole word counts fully; a word that is only the start of one ("Avenger", "doomsday" for "Doom") counts less,
+        # so "doomsday" picks "Avengers: Doomsday" over "Doctor Doom"
+        hit = sum(1.0 if w in lw else 0.8 if len(w) >= 4 and any(x.startswith(w) or w.startswith(x) for x in lw
+                                                                   if len(x) >= 4) else 0.0 for w in said)
+        score = hit / len(said)
+        if score > best_score:
+            best, best_score, tie = answer, score, False
+        elif score == best_score and score > 0:
+            tie = True
+    need = 0.8 if keyless else 0.6
+    return best if best and not tie and best_score >= need else "unclear"
+
+
 # Phase 5 (d): a spoken answer to the stuck card. "done"/"yes"/"I did it" = I
 # did it, "skip" = Skip, "stop" = Stop. A bare "no", or anything else, is unclear.
 _STUCK_DID = re.compile(r"\b(?:yes|yeah|yep|yup|done|did it|i did|i've done it|finished|it worked|got it)\b", re.I)

@@ -114,7 +114,9 @@ def test_picker_and_choice_are_click_only():
     aio.run(check())
     from backend.companion import routes
 
-    assert 'in ("picker", "choice"):\n        return {"answer": "click_only"}' in open(routes.__file__).read()
+    # 20 Dec: a plain choice card can be answered by saying the choice; the file picker stays click-only
+    assert 'return {"answer": "click_only"}' in open(routes.__file__).read()
+    assert not act.CONFIRMS.picks_by_voice("nope")
 
 
 def test_find_then_open_by_code(home, monkeypatch, said, never_run):

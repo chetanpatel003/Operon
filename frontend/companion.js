@@ -67,6 +67,7 @@
   // A spoken back-and-forth: after each spoken answer Oculiz listens again,
   // until "okay thanks", Stop, Esc, or silence.
   const convo = { on: false, quietRounds: 0 };
+  let spokenTurn = false;  // the request now running was spoken, not typed (the user, 20 Dec: answer its cards by voice)
   let listening = ""; // "talk" | "dictate" | ""
   let levelTimer = 0;
   let clearTimer = 0;
@@ -696,6 +697,8 @@
   }
 
   async function runTurn(body, opts) {
+    // a spoken request (talk key, "Hey Oculiz", a conversation's follow-up): its cards listen for a spoken answer too
+    if (body && (body.voice || body.text)) spokenTurn = !!body.voice;
     const t = newTurn(true);
     recomputeBusy();
     if (opts && opts.you) showBubble({ you: opts.you, say: phrase("thinking"), status: true });
@@ -1164,17 +1167,25 @@
       cancel: () => answerConfirm("cancel"),
       answer: (a) => answerConfirm(a), // the stuck card's own choices (phase 5)
     });
-    confirmCard = { id: ev.id, kind: ev.kind || "confirm", card, focus: !typeOpen, listening: false };
+    confirmCard = { id: ev.id, kind: ev.kind || "confirm", card, focus: !typeOpen, listening: false,
+      choices: ev.kind === "choice" || ev.kind === "picker" ? cardChoices(ev) : [] };
     els.confirmHost.appendChild(card.el);
     els.confirmHost.classList.remove("hidden");
     updateRegions();
     if (confirmCard.focus) await invoke("companion_focus", { focus: true });
     setTimeout(() => confirmCard && confirmCard.card.confirmButton.focus(), 30);
     if (confirmCard.kind === "confirm") confirmHandsFree(ev.id);
+    else if ((confirmCard.kind === "choice" || confirmCard.kind === "picker") && (spokenTurn || convo.on)
+             && cardChoices(ev).length) confirmHandsFree(ev.id, cardChoices(ev));
   }
   /** A plain confirm card: once Oculiz has finished reading it out, listen for "confirm", "go ahead", "cancel" with
    * no key held. Clicking, Enter, Esc and the talk key all still work and end this listen. */
-  async function confirmHandsFree(id) {
+  /** A choice card's choices (answer id, label), to match a spoken answer against. */
+  function cardChoices(ev) {
+    return Array.isArray(ev && ev.choices) ? ev.choices.filter((c) => c && c.answer)
+      .map((c) => ({ answer: String(c.answer), label: String(c.label || "") })).slice(0, 8) : [];
+  }
+  async function confirmHandsFree(id, choices) {
     const t0 = Date.now();
     // Only a card read out loud is waited for. Live, 20 Dec (Windows, Voice replies off): turn.speaking stays true
     // while the card waits (the turn can't end before it is answered), so every listen started 8 s late.
@@ -1183,11 +1194,13 @@
     }
     await new Promise((r) => setTimeout(r, 350));  // the room goes quiet: never hear Oculiz's own voice
     if (!confirmCard || confirmCard.id !== id || confirmCard.listening) return;
-    confirmCard.card.setHint("Listening… say confirm or cancel.");
-    const r = await postJSON("/api/companion/confirm/hands_free", { id });
+    confirmCard.card.setHint(choices ? "Listening… say which one." : "Listening… say confirm or cancel.");
+    const r = await postJSON("/api/companion/confirm/hands_free", choices ? { id, choices } : { id });
     if (!confirmCard || confirmCard.id !== id) return;
-    if (r.answer === "confirm" || r.answer === "cancel" || r.answer === "stale") hideConfirm();
-    else if (!confirmCard.listening) confirmCard.card.setHint(r.answer === "none" ? "Didn't catch that: click, or hold the talk key and say confirm." : "");
+    if (r.answer && !["none", "off", "skipped"].includes(r.answer)) hideConfirm();  // answered (or stale)
+    else if (!confirmCard.listening) confirmCard.card.setHint(r.answer !== "none" ? ""
+      : choices ? "Didn't catch that: click one, or hold the talk key and say it."
+      : "Didn't catch that: click, or hold the talk key and say confirm.");
   }
   function hideConfirm() {
     if (!confirmCard) return;
@@ -1246,7 +1259,7 @@
   /** The talk key while the card is up: a spoken yes or no for this card. */
   async function confirmListen() {
     if (!confirmCard || confirmCard.listening) return;
-    if (confirmCard.kind === "picker" || confirmCard.kind === "choice") {
+    if ((confirmCard.kind === "picker" || confirmCard.kind === "choice") && !confirmCard.choices.length) {
       confirmCard.card.setHint("Click one: this card takes a click only.");  // phase 8
       return;
     }
@@ -1254,7 +1267,8 @@
     startLevel();
     confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Listening… say done, skip or stop."
       : confirmCard.kind === "away" ? "Listening… say carry on or go back."
-      : confirmCard.kind === "folder" ? "Listening… say allow, always or no." : "Listening… say yes or no.");
+      : confirmCard.kind === "folder" ? "Listening… say allow, always or no."
+      : confirmCard.choices.length ? "Listening… say which one." : "Listening… say yes or no.");
     const r = await postJSON("/api/companion/confirm/listen", { id: confirmCard.id });
     if (!r.ok && confirmCard) { confirmCard.listening = false; stopLevel(); }
   }
@@ -1264,9 +1278,11 @@
     stopLevel();
     const id = confirmCard.id;
     confirmCard.card.setHint("…");
-    const r = await postJSON("/api/companion/confirm/voice", { id });
+    const choices = confirmCard.choices.length ? confirmCard.choices : undefined;
+    const r = await postJSON("/api/companion/confirm/voice", choices ? { id, choices } : { id });
     if (!confirmCard || confirmCard.id !== id) return;
-    if (r.answer === "again") confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Sorry: done, skip or stop?"
+    if (r.answer === "again" && choices) confirmCard.card.setHint("Sorry, which one? Say it again, or click it.");
+    else if (r.answer === "again") confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Sorry: done, skip or stop?"
       : confirmCard.kind === "away" ? "Sorry: carry on, or go back?"
       : confirmCard.kind === "folder" ? "Sorry: allow once, always, or no?" : "Sorry, was that a yes or a no?");
     else if (r.answer === "click_only") confirmCard.card.setHint("Click one: this card takes a click only.");
