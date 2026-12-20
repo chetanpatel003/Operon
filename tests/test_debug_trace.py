@@ -242,3 +242,18 @@ def test_no_release_path_names_the_debug_log():
     if out.returncode not in (0, 1):
         pytest.skip("no git here")
     assert out.stdout.strip() == "", out.stdout
+
+
+def test_heard_records_what_the_speech_to_text_made_of_a_voice_turn(on):
+    D.begin_turn("r-voice", Turn(), "", "voice")
+    D.heard("open gmail", clear=True, audio_s=1.84, peak=0.0731, hints=12, ms=640, request_id="r-voice")
+    got = [x for x in lines() if x["type"] == "heard"]
+    assert len(got) == 1
+    h = got[0]
+    assert h["text"] == "open gmail" and h["clear"] is True and h["audio_s"] == 1.84 and h["peak"] == 0.0731
+    assert h["hint_terms"] == 12 and h["ms"] == 640 and h["request_id"] == "r-voice"
+
+
+def test_heard_writes_nothing_while_the_debug_log_is_off(allowed):
+    D.heard("open gmail", clear=True, audio_s=1.0, peak=0.1, hints=0, ms=1, request_id="r-off")
+    assert not [x for x in lines() if x["type"] == "heard"]

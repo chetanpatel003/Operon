@@ -1863,9 +1863,19 @@ async def _hear(turn: "agent_loop.Turn", inp: TurnInput) -> tuple[str, dict | No
         audio, hints = await asyncio.gather(asyncio.to_thread(shared_recorder().stop),
                                             asyncio.to_thread(_hints_for, turn))
         turn.mark_time("mic_stopped")
+        t_stt = time.perf_counter()
         user_text, clear = await asyncio.to_thread(heard, audio, hints)
         turn.own_words = clear and not inp.suggested  # an unclear voice line never widens a task's scope
         turn.mark_time("transcribed")
+        try:  # PR I's debug log (local, off by default): what was heard, how long and how loud the clip was
+            import numpy as _np
+
+            debug_trace.heard(user_text, clear=clear, audio_s=audio.size / 16000 if audio is not None else 0.0,
+                              peak=float(_np.max(_np.abs(audio))) if audio is not None and audio.size else 0.0,
+                              hints=len(hints or []), ms=round((time.perf_counter() - t_stt) * 1000),
+                              request_id=getattr(turn, "turn_id", None))
+        except Exception:
+            pass
         if not user_text:
             tinfo["outcome"] = "no_input"
             emit({"type": "error", "message": "I didn't catch that — hold the key while you talk.", "soft": True})
