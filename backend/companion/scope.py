@@ -184,7 +184,10 @@ _F_TIDY = re.compile(r"\b(?:tidy|organi[sz]e|clean\s+up|declutter|sort|clear\s+o
 _F_RENAME = re.compile(r"\brename\b|\b(?:add|put|append|prefix)\b.{0,40}?\b(?:to|in|before|after)\s+"
                        r"(?:the\s+|their\s+)?(?:file\s*)?names?\b", re.I)
 _F_MAKE = re.compile(r"\b(?:make|create|add)\b.{0,25}?\b(?:new\s+)?folders?\b", re.I)  # phase 7.2: make_folder alone
-_F_MOVE = re.compile(r"\b(?:move|put|file)\b", re.I)
+# "file" moves things only as a verb ("file these invoices under Taxes", "file it away"); "find the file called X" and
+# "the file named X" are the noun (live, 21 Dec: they asked "Which folder?" instead of searching).
+_F_MOVE = re.compile(r"\b(?:move|put)\b|\bfile\s+(?:it|them|these|those|this|that|away|everything|all)\b|"
+                     r"\bfile\s+(?:my|the|these|those|all)\b[^.?!]{0,40}?\b(?:in|into|under|away|by)\b", re.I)
 _F_COPY = re.compile(r"\b(?:copy|duplicate|back\s*up)\b", re.I)
 _F_TRASH = re.compile(r"\b(?:trash|delete|remove|get\s+rid\s+of|throw\s+away|bin)\b", re.I)
 _F_WRITE = re.compile(r"\b(?:write|save\s+(?:a|the)\s+(?:list|note|summary)|make\s+a\s+(?:list|note|text\s+file))\b",
