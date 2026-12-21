@@ -18,23 +18,33 @@ LINES_MAX = 40  # lines sent (the card keeps the newest 12 in view)
 
 
 class Clock:
-    def __init__(self, turn_s: float, command_s: float, stream_after_s: float):
+    def __init__(self, turn_s: float, command_s: float, stream_after_s: float, search_s: float | None = None):
         from .. import act as act_mod
 
         self._confirms = act_mod.CONFIRMS
         self.turn_s, self.command_s, self.stream_after_s = turn_s, command_s, stream_after_s
+        self.search_s = search_s if search_s is not None else command_s  # a name search may take this long
+        self.credit_s = 0.0  # time spent in searches: like a card's wait, it isn't the turn's time
         self.t0 = time.monotonic()
         self.w0 = self._confirms.waited()
 
     def used(self) -> float:
         """Seconds of work so far: wall time less the time cards waited for an answer."""
-        return time.monotonic() - self.t0 - (self._confirms.waited() - self.w0)
+        return time.monotonic() - self.t0 - (self._confirms.waited() - self.w0) - self.credit_s
 
     def left(self) -> float:
         return self.turn_s - self.used()
 
     def over(self) -> bool:
         return self.left() <= 0
+
+    def search_deadline(self) -> float:
+        """time.monotonic() by which a search starting now must end: its own limit, not the turn's time left."""
+        return time.monotonic() + self.search_s
+
+    def credit(self, seconds: float) -> None:
+        """Give back time a search used, so a long search doesn't leave the turn out of time for its answer."""
+        self.credit_s += max(0.0, seconds)
 
     def command_deadline(self) -> float:
         """time.monotonic() by which the command starting now must end."""

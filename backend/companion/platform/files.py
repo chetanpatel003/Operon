@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 import shutil
 import stat as stat_mod
+import sys
 import time
 from pathlib import Path
 
@@ -248,7 +250,7 @@ def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_d
            older_days: float | None = None, min_size: int | None = None, max_size: int | None = None,
            recursive: bool = True, type: str = "f", max_depth: int | None = None, sort: str = "",
            reverse: bool = False, limit: int | None = None, anywhere: bool = False, time_of: str = "modified",
-           loose: bool = False, limits=None, prune=None) -> dict:
+           loose: bool = False, limits=None, prune=None, spotlight: bool = False) -> dict:
     """Files under folder that match every filter given: a name glob
     ("*invoice*"), a kind, modified within/before N days, a size range.
     Phase 7.2: `type` "d" matches folders instead of files ("" both),
@@ -260,7 +262,7 @@ def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_d
     result then says "loose": True. Every other filter applies as given."""
     args = dict(name=name, kind=kind, newer_days=newer_days, older_days=older_days, min_size=min_size,
                 max_size=max_size, recursive=recursive, type=type, max_depth=max_depth, sort=sort, reverse=reverse,
-                limit=limit, anywhere=anywhere, time_of=time_of, limits=limits, prune=prune)
+                limit=limit, anywhere=anywhere, time_of=time_of, limits=limits, prune=prune, spotlight=spotlight)
     out = _search(folder, task_id, **args)
     if not loose or not name or out["total"] or out.get("partial"):
         return out
@@ -269,7 +271,7 @@ def search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_d
     terms, ext = names_mod.pattern_terms(name)
     if not terms:
         return out
-    loose_out = _search(folder, task_id, **{**args, "name": ""}, match=lambda n: names_mod.loose_match(n, terms))
+    loose_out = _search(folder, task_id, **{**args, "name": "", "spotlight": False}, match=lambda n: names_mod.loose_match(n, terms))
     if ext:
         same = [r for r in loose_out["entries"] if r["name"].lower().endswith("." + ext)]
         if same:
@@ -286,7 +288,7 @@ def _search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_
             older_days: float | None = None, min_size: int | None = None, max_size: int | None = None,
             recursive: bool = True, type: str = "f", max_depth: int | None = None, sort: str = "",
             reverse: bool = False, limit: int | None = None, anywhere: bool = False, time_of: str = "modified",
-            match=None, limits=None, prune=None) -> dict:
+            match=None, limits=None, prune=None, spotlight: bool = False) -> dict:
     from . import walk
 
     f = _guard(folder, task_id, anywhere=anywhere)
@@ -296,7 +298,45 @@ def _search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_
     try:
         if max_depth is not None and max_depth <= 1:
             recursive = False
-        if recursive:
+        def take(p: str, n: str) -> bool:
+            """One candidate: counted and kept when it matches every filter. The name is checked before the stat:
+            a walk of a home folder calls this for every file on the disk (live, 21 Dec: it ran out of time)."""
+            nonlocal total
+            if folders.never(p) or app_lock_file(n):
+                return False
+            if name and not fnmatch.fnmatch(n.lower(), name.lower()):
+                return False
+            if match is not None and not match(n):
+                return False
+            try:
+                row = _entry(Path(p))
+            except OSError:
+                return False
+            if kind and row["kind"] != kind and not (kind == "image" and row["kind"] == "screenshot"):
+                return False
+            when = os.lstat(p).st_atime if time_of == "accessed" else row["mtime"]
+            age = (now - when) / 86400
+            if newer_days is not None and age > newer_days:
+                return False
+            if older_days is not None and age < older_days:
+                return False
+            if min_size is not None and row["size"] < min_size:
+                return False
+            if max_size is not None and row["size"] > max_size:
+                return False
+            row["name"] = os.path.relpath(p, f)
+            total += 1
+            counts[row["kind"]] = counts.get(row["kind"], 0) + 1
+            if len(rows) < (SORT_MAX if sort else LIST_MAX):
+                rows.append(row)
+            return True
+
+        via = ""
+        if spotlight and recursive and name and max_depth is None:
+            via = _from_spotlight(f, name, type, prune, walked, take)
+        if via:
+            walker = []  # the index answered: nothing to walk
+        elif recursive:
             # F102: the limits are checked at each folder; links never followed; bundles are one item.
             walker = walk.dirs(str(f), limits or walk.NO_LIMITS, prune=prune, walked=walked)
         else:
@@ -317,34 +357,7 @@ def _search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_
             names = {"f": filenames, "d": dirnames_kept + flat_dirs, "": filenames + dirnames_kept + flat_dirs}.get(
                 type, filenames)
             for n in names:
-                p = os.path.join(dirpath, n)
-                if folders.never(p) or app_lock_file(n):
-                    continue
-                try:
-                    row = _entry(Path(p))
-                except OSError:
-                    continue
-                if name and not fnmatch.fnmatch(n.lower(), name.lower()):
-                    continue
-                if match is not None and not match(n):
-                    continue
-                if kind and row["kind"] != kind and not (kind == "image" and row["kind"] == "screenshot"):
-                    continue
-                when = os.lstat(p).st_atime if time_of == "accessed" else row["mtime"]
-                age = (now - when) / 86400
-                if newer_days is not None and age > newer_days:
-                    continue
-                if older_days is not None and age < older_days:
-                    continue
-                if min_size is not None and row["size"] < min_size:
-                    continue
-                if max_size is not None and row["size"] > max_size:
-                    continue
-                row["name"] = os.path.relpath(p, f)
-                total += 1
-                counts[row["kind"]] = counts.get(row["kind"], 0) + 1
-                if len(rows) < (SORT_MAX if sort else LIST_MAX):
-                    rows.append(row)
+                take(os.path.join(dirpath, n), n)
     except OSError as e:
         raise _os(e, f) from e
     if sort in ("size", "modified"):
@@ -353,8 +366,72 @@ def _search(folder: str, task_id: str, *, name: str = "", kind: str = "", newer_
     else:
         rows.sort(key=lambda r: r["name"].lower())  # the same order every time, whatever the disk's
     rows = rows[:min(LIST_MAX, limit) if limit else LIST_MAX]
-    return {"folder": str(f), "entries": rows, "total": total, "counts": counts, "truncated": total > len(rows),
-            "unreadable": walked.unreadable, "partial": walked.partial, "skipped": sorted(walked.skipped)}
+    out = {"folder": str(f), "entries": rows, "total": total, "counts": counts, "truncated": total > len(rows),
+           "unreadable": walked.unreadable, "partial": walked.partial, "skipped": sorted(walked.skipped)}
+    if via:
+        out["via"] = via
+    return out
+
+
+def _mdfind(folder: str, literal: str) -> list[str] | None:
+    """Paths Spotlight has for a name inside folder (macOS), or None when it can't say: another system, Spotlight off,
+    a failure. Never under pytest (a test that wants it replaces this function)."""
+    if sys.platform != "darwin" or "PYTEST_CURRENT_TEST" in os.environ:
+        return None
+    from . import proc
+
+    try:
+        r = proc.run(["/usr/bin/mdfind", "-onlyin", folder, "-name", literal], timeout=15)
+    except FilesError:
+        return None
+    if r.returncode != 0:
+        return None
+    return [ln for ln in r.stdout.splitlines() if ln.startswith("/")]
+
+
+def _from_spotlight(f: Path, name: str, type: str, prune, walked, take) -> str:
+    """A plain-name search answered from Spotlight's index, which finds it in under a second where a walk of the
+    home folder takes minutes (live, 21 Dec: "where is traxen_be"). Results go through the same filters as a walk
+    (take), leave out what a walk leaves out (prune: Library, dependency folders), and never include the inside of a
+    bundle. Returns "spotlight" when it found something, else "" and the caller walks."""
+    from . import walk
+
+    literal = name.strip("*")
+    both_ends = name.startswith("*") and name.endswith("*")
+    if not literal or re.search(r"[*?\[]", literal) or literal.startswith(".") or not (both_ends or name == literal):
+        return ""  # "*lit*" or a bare name only: "*.py" and "a*b" mean something Spotlight's -name doesn't
+    paths = _mdfind(str(f), literal)
+    if not paths:
+        return ""
+    root = os.path.normpath(str(f))
+    kept = 0
+    for p in sorted(set(paths)):
+        rel = os.path.relpath(p, root)
+        if rel.startswith("..") or os.path.isabs(rel):
+            continue
+        parts = rel.split(os.sep)
+        here, skip = root, False
+        for part in parts[:-1]:
+            here = os.path.join(here, part)
+            label = prune(here, part) if prune is not None else ""
+            if label:
+                walked.skipped.add(label)
+                skip = True
+                break
+            if walk.is_bundle(part):
+                skip = True
+                break
+        if skip:
+            continue
+        try:
+            is_dir = os.path.isdir(p) and not os.path.islink(p)
+        except OSError:
+            continue
+        if (type == "f" and is_dir) or (type == "d" and not is_dir):
+            continue
+        if take(p, parts[-1]):
+            kept += 1
+    return "spotlight" if kept else ""
 
 
 def size(path: str, task_id: str, anywhere: bool = False, *, limits=None, skip=None, progress=None,

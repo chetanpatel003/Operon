@@ -120,6 +120,30 @@ def size_skip(home: str, os_name: str = ""):
     return skip
 
 
+# Folders full of other people's code: a search for a name in the home folder doesn't walk into them (live, 21 Dec:
+# "where is traxen_be" ran out its time inside node_modules and .venv trees). A search that names one still goes in.
+DEPENDENCY_DIRS = ("node_modules", ".git", ".venv", "venv", "__pycache__", ".tox", ".gradle", ".m2", "pods", ".next",
+                   ".nuxt", "site-packages", ".cache", ".npm", ".cargo", ".rustup")
+
+
+def search_skip(home: str, os_name: str = "", pattern: str = ""):
+    """What a name search leaves out: the size scan's list (Library, AppData, the Trash, system folders) and the
+    dependency folders above, unless the name pattern mentions one. Never the root of the search itself."""
+    base = size_skip(home, os_name)
+    asked = (pattern or "").lower().strip("*")
+
+    def skip(path: str, name: str) -> str:
+        label = base(path, name)
+        if label:
+            return label
+        low = name.lower()
+        if low in DEPENDENCY_DIRS and not (asked and (low in asked or asked in low)):
+            return "Dependencies"
+        return ""
+
+    return skip
+
+
 def _alloc_posix(st) -> int:
     blocks = getattr(st, "st_blocks", None)
     return int(blocks) * 512 if blocks is not None else int(st.st_size)

@@ -49,7 +49,8 @@ MAX_ROUNDS_SCRIPT = 6   # a turn that runs scripts may fix one that failed, then
 SCRIPT_TRIES = 3
 SAID_MAX = 700
 TURN_S = 60.0          # F102: the whole turn: model calls, commands and changes (card waits not counted)
-COMMAND_S = 20.0       # F102: one command (a scan, a search) at most this long
+COMMAND_S = 20.0       # F102: one command (a scan, a size) at most this long
+SEARCH_S = 120.0       # a search for a name can take a while: this long, and the turn's clock doesn't count it
 STREAM_AFTER_S = 1.5   # F102: a read this long shows the progress card, its lines streamed
 TIMEOUT_LINE = "That was taking too long, so I stopped."
 STOP_LINE = "Stopped. Nothing changed."
@@ -222,7 +223,7 @@ async def run(profile, turn, host, replies=None) -> None:
     st.calls_before = turn.tinfo.get("calls", 0)
     st.packet = task_packet(turn, host, home)
     st.office = await asyncio.to_thread(_office_context, turn, home)
-    st.clock = Clock(TURN_S, COMMAND_S, STREAM_AFTER_S)
+    st.clock = Clock(TURN_S, COMMAND_S, STREAM_AFTER_S, SEARCH_S)
     turn.files_clock, turn.files_timed_out = st.clock, False
     from .rules import Rules
 
@@ -989,7 +990,9 @@ async def _run_reads(turn, host, o: Outcome, st: TurnState) -> bool:
     """A read command's steps, in order. F102: the command has its own deadline (the sooner of COMMAND_S and the
     turn's time left); a walk past STREAM_AFTER_S shows the progress card, each folder's line on it as it is counted;
     Stop ends it with one line, and the deadline ends the turn with the timeout line and what it had."""
-    st.rc.deadline = st.clock.command_deadline()
+    long_read = any(s.op == "search" for s in o.steps)  # a name search: its own long limit, not counted in the turn
+    t_read = time.monotonic()
+    st.rc.deadline = st.clock.search_deadline() if long_read else st.clock.command_deadline()
     feed = Feed(turn.emit, facts.scan_title(o), st.clock.stream_after_s) \
         if any(s.op in WALK_OPS for s in o.steps) else None
     st.rc.feed = feed
@@ -997,6 +1000,8 @@ async def _run_reads(turn, host, o: Outcome, st: TurnState) -> bool:
         return await _run_read_steps(turn, host, o, st, feed)
     finally:
         st.rc.feed, st.rc.deadline = None, None
+        if long_read:
+            st.clock.credit(time.monotonic() - t_read)
         if feed is not None:
             feed.close()
 
@@ -1029,7 +1034,7 @@ async def _run_read_steps(turn, host, o: Outcome, st: TurnState, feed) -> bool:
         raw = res.detail.get("data")
         if isinstance(raw, dict):
             st.unreadable += int(raw.get("unreadable") or 0)
-            st.tail += [skipped_line(x, st.rc) for x in raw.get("skipped") or [] if x in ("Library", "AppData")]
+            st.tail += [skipped_line(x, st.rc) for x in raw.get("skipped") or [] if x in ("Library", "AppData", "Dependencies")]
             if s.op == "size" and feed is not None:
                 feed.line(f"{facts._size_name(s.args.get('path', ''), st.rc)}: "
                           f"{'at least ' if raw.get('partial') else ''}{fmt.size(raw.get('bytes'))}")
