@@ -107,7 +107,7 @@ async def test_decide_stops_at_three_whole_lines(monkeypatch):
 
 def test_decide_gets_15_seconds_to_start_and_a_screenshot_20():
     assert brain.DECIDE_FIRST_TOKEN_TIMEOUT_S == 15 and brain.SCREEN_FIRST_TOKEN_TIMEOUT_S == 20
-    assert brain.FIRST_TOKEN_TIMEOUT_S == 6  # other calls are unchanged
+    assert brain.FIRST_TOKEN_TIMEOUT_S == 15  # 21 Dec: set from Haiku's measured first word (p90 9.6 s x 1.5)
 
 
 async def test_a_failed_decide_is_asked_once_more():

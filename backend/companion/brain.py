@@ -44,7 +44,11 @@ _strikes: dict[tuple[str, str], int] = {}  # hangs in a row: each one waits long
 _cooldown_loaded = False
 
 # A model that hasn't said a word after this long is treated as stuck.
-FIRST_TOKEN_TIMEOUT_S = 6  # no screenshot: a healthy model starts within 1-4 s
+# No screenshot. Measured 21 Dec with Haiku 5.5 first (user decision 18 Dec), the last 60 calls: first word median
+# 5.5 s, 90th percentile 9.6 s, max 17 s. The old 6 s (set when Gemini, 0.5 s, came first) cut off about half of them:
+# the Files lane's "take a screenshot" ended with "took too long" at 6.2 s, and each cut-off also put the model in
+# cooldown. 90th percentile x 1.5, rounded up: 15 s.
+FIRST_TOKEN_TIMEOUT_S = 15
 # With a screenshot. TEMPORARY (F20): a measuring window, long enough to record
 # Gemini's real time to first token on screen turns (the trace's
 # first_token_ms). After about 20 Gemini screen turns, set it to their

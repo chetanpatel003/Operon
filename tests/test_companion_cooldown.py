@@ -77,7 +77,7 @@ def test_a_plain_question_keeps_the_short_window(monkeypatch):
 
 
 def test_the_real_values():
-    assert (brain.FIRST_TOKEN_TIMEOUT_S, brain.SCREEN_FIRST_TOKEN_TIMEOUT_S, brain.TIMEOUT_COOLDOWN_CAP_S) == (6, 20, 1800)
+    assert (brain.FIRST_TOKEN_TIMEOUT_S, brain.SCREEN_FIRST_TOKEN_TIMEOUT_S, brain.TIMEOUT_COOLDOWN_CAP_S) == (15, 20, 1800)
 
 
 def test_the_trace_records_each_cooldown_and_the_time_to_first_token(monkeypatch, tmp_path):
