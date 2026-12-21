@@ -494,16 +494,23 @@ def attach_only(name: str) -> bool:
     return bool(_ATTACH_ONLY.match(n)) and not commit_label(_ATTACH_ONLY.sub(" ", n, count=1))
 
 
-# A send to a person (a message, an email, a chat), as the scope names it ("message to Chetan", "email to Sam").
-_MESSAGE_SEND = re.compile(r"\b(?:messages?|e-?mails?|mail|chats?|dm|texts?|whatsapp)\b|\bto\s+[A-Za-z]", re.I)
-_ICON_ONLY = re.compile(r"^\W*(?:icon|button|img|image|svg|glyph|arrow|paper ?plane|plane|tick|check ?mark)?\W*$", re.I)
+_TO_NAME = re.compile(r"\bto\s+([A-Za-z][\w'.-]*(?:\s+[A-Z][\w'.-]*)?)")
 
 
-def _has_words(name: str) -> bool:
-    """The control's name says what it does in words ("Chetan De Gea", "Attach"), not only a symbol or an icon's name
-    ("➤", "paper plane", "")."""
-    n = " ".join(str(name or "").split())
-    return bool(re.search(r"[^\W\d_]{2,}", n)) and not _ICON_ONLY.match(n)
+def names_recipient(name: str, scope) -> bool:
+    """The control's name carries the name of the person the task's words send to ("Chetan De Gea" for "message to
+    Chetan"): their chat or contact, not a Send control. A control that also says send, pay or delete is not."""
+    n = " ".join(str(name or "").split()).lower()
+    if not n or commit_label(name):
+        return False
+    for r in getattr(scope, "rules", ()) or ():
+        if r.action != "send":
+            continue
+        m = _TO_NAME.search(str(getattr(r, "on", "") or ""))
+        who = m.group(1).split()[0].lower() if m else ""
+        if len(who) >= 3 and re.search(r"\b" + re.escape(who) + r"\b", n):
+            return True
+    return False
 
 
 def is_link(control: dict | None) -> bool:
@@ -540,17 +547,15 @@ def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
         # already says (fast:navigate). Live, 21 Dec: "open the Amazon reviews ... and send it to Chetan" asked to
         # click the book's title link and "10,714 ratings", because in a task that sends every control counted as the
         # send button; with no answer it asked again and again and never got to the screenshot.
-        if scope is not None and c and not is_link(c) and str(c.get("kind") or _kind_of_role(role)) == "button":
-            acts = {r.action for r in scope.rules if r.action in COMMITS}
-            if "send" in acts and not any(r.action == "send" and _MESSAGE_SEND.search(str(getattr(r, "on", "") or ""))
-                                          for r in scope.rules):
-                acts = acts | {"submit"}  # "send the form": a form's send, where any button can commit
-            # A form, a payment or a delete can commit on any button ("Next", "Continue"), so every button asks.
-            # A send happens at a Send control: one whose words say so (commit_label below) or an icon with no words
-            # (a paper plane). Live, 21 Dec, "... send it to Chetan on WhatsApp": "Chetan De Gea" in the chat list
-            # asked like the Send button; opening a chat, picking a contact or attaching never sends anything.
-            if acts - {"send"} or (acts and not (_has_words(label) or _has_words(str(c.get("name") or "")))):
-                return IRREVERSIBLE
+        # Live, 21 Dec, "... send it to Chetan on WhatsApp": 'Click "Chetan De Gea"' asked like the Send button. A
+        # button named for the person the words send to opens their chat; it sends nothing. Any other button in a
+        # task that sends, submits, pays or deletes still asks (F19: "Weiter" may be that language's Send).
+        if scope is not None and any(r.action == "send" for r in scope.rules) and \
+                (names_recipient(label, scope) or names_recipient(str(c.get("name") or ""), scope)):
+            return REVERSIBLE
+        if scope is not None and c and not is_link(c) and str(c.get("kind") or _kind_of_role(role)) == "button" \
+                and any(r.action in COMMITS for r in scope.rules):
+            return IRREVERSIBLE
     if commit_label(label or "") or commit_label(str(c.get("name") or "")):
         return IRREVERSIBLE
     return REVERSIBLE

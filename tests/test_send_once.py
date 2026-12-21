@@ -199,14 +199,15 @@ async def test_a_no_answer_on_the_gates_card_ends_the_task_instead_of_asking_aga
     assert res.outcome == DECLINED and len(calls) == 1
 
 
-def test_in_a_task_that_sends_opening_the_chat_never_asks_but_send_and_an_icon_do():
-    """Live, 21 Dec: 'Click "Chetan De Gea" in WhatsApp' asked, in "... send it to Chetan on WhatsApp"."""
+def test_in_a_task_that_sends_opening_the_recipients_chat_never_asks():
+    """Live, 21 Dec: 'Click "Chetan De Gea" in WhatsApp' asked, in "... send it to Chetan on WhatsApp". Any other
+    button still asks (F19: an unknown word may be that language's Send)."""
     from backend.companion import act, gate
 
     sc = tasks_mod.Scope(rules=gate_scope.send_to_person(GOAL))
-    for name in ("Chetan De Gea", "Search or start a new chat", "Attach", "New chat"):
+    for name in ("Chetan De Gea", "Chetan", "Attach"):
         assert gate.control_tier("click", {"role": "button", "name": name}, name, sc) == act.REVERSIBLE, name
-    for name in ("Send", "", "➤", "paper plane"):
+    for name in ("Send", "", "Skicka", "Send to Chetan", "Sam Jones"):
         assert gate.control_tier("click", {"role": "button", "name": name}, name, sc) == act.IRREVERSIBLE, name
 
 
