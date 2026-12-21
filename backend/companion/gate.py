@@ -494,6 +494,8 @@ def attach_only(name: str) -> bool:
     return bool(_ATTACH_ONLY.match(n)) and not commit_label(_ATTACH_ONLY.sub(" ", n, count=1))
 
 
+# A send to a person (a message, an email, a chat), as the scope names it ("message to Chetan", "email to Sam").
+_MESSAGE_SEND = re.compile(r"\b(?:messages?|e-?mails?|mail|chats?|dm|texts?|whatsapp)\b|\bto\s+[A-Za-z]", re.I)
 _ICON_ONLY = re.compile(r"^\W*(?:icon|button|img|image|svg|glyph|arrow|paper ?plane|plane|tick|check ?mark)?\W*$", re.I)
 
 
@@ -540,6 +542,9 @@ def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
         # send button; with no answer it asked again and again and never got to the screenshot.
         if scope is not None and c and not is_link(c) and str(c.get("kind") or _kind_of_role(role)) == "button":
             acts = {r.action for r in scope.rules if r.action in COMMITS}
+            if "send" in acts and not any(r.action == "send" and _MESSAGE_SEND.search(str(getattr(r, "on", "") or ""))
+                                          for r in scope.rules):
+                acts = acts | {"submit"}  # "send the form": a form's send, where any button can commit
             # A form, a payment or a delete can commit on any button ("Next", "Continue"), so every button asks.
             # A send happens at a Send control: one whose words say so (commit_label below) or an icon with no words
             # (a paper plane). Live, 21 Dec, "... send it to Chetan on WhatsApp": "Chetan De Gea" in the chat list

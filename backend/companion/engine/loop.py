@@ -60,7 +60,10 @@ class EngineLimits:
     max_seconds: float = 300.0
     max_bad_lines: int = 3
     first_word_s: float = 20.0  # the planner's first chunk, per look
-    max_credits: float = 30.0  # E6: the planner's credits a task may spend (the worker's x-oculiz-credits)
+    # E6: the planner's credits a task may spend (the worker's x-oculiz-credits). 21 Dec: the worker now charges by
+    # size, about 2.5-3 credits a look with a picture (was 1), so 30 stopped "open the Amazon reviews, screenshot
+    # them and send them to Chetan on WhatsApp" at its 12th look, one step from the end. 60: about 20 looks.
+    max_credits: float = 60.0
     noop_looks: int = 2  # looks in a row with nothing done: the task ends (not live)
     live_poll_s: float = 1.0  # E6 live mode: how often the screen is read while waiting for a change
     live_idle_s: float = 120.0  # E6 live mode: nothing changed this long: stop watching

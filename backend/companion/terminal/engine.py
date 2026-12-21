@@ -433,6 +433,15 @@ def _user(turn, st: TurnState, blocks: list[str]) -> str:
     if ires is not None and getattr(ires, "goal", "") and getattr(ires, "outcome", "") == "label":
         # Part C: the intent call's reading of the goal; the user's words above decide (scope comes only from them)
         note = "\n".join(x for x in (note, f"GOAL (the router's reading; the REQUEST decides): {ires.goal}") if x)
+    step = str(getattr(turn, "files_step", "") or "").strip()
+    if step:
+        # Live, 21 Dec: in "... take a screenshot, save it in my Downloads folder and send it to Chetan on WhatsApp"
+        # Files took the screenshot and then said "I can't send WhatsApp messages, so you'll need to attach the
+        # screenshot to Chetan yourself", and Oculiz went on and pasted it into the chat. Files is one step there.
+        note = "\n".join(x for x in (note, f"YOUR STEP (Oculiz's screen engine handed you only this, and does the rest "
+                                           f"of the REQUEST on the screen after you): {step[:300]}. Do only YOUR "
+                                           "STEP. Your last words say only what you did; never say that you or "
+                                           "Oculiz can't do the rest of the REQUEST.") if x)
     parts = [f"REQUEST (the user's words): {turn.user_text}", *([note] if note else []), f"CURRENT FOLDER: {fmt_home(st.rc.cwd, st.rc.home)}",
              "APPROVED FOLDERS (Oculiz may change things only here; look here first): " +
              (", ".join(approved) if approved else "none yet (a change asks the user for its folder)"),

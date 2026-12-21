@@ -215,3 +215,25 @@ def test_a_form_still_asks_on_any_button():
 
     sc = tasks_mod.Scope(rules=(tasks_mod.ScopeRule("submit", "the feedback form"),))
     assert gate.control_tier("click", {"role": "button", "name": "Next"}, "Next", sc) == act.IRREVERSIBLE
+
+
+def test_files_is_told_it_is_one_step_and_never_speaks_for_the_rest():
+    """Live, 21 Dec: Files said "I can't send WhatsApp messages, so you'll need to attach the screenshot to Chetan
+    yourself" and the engine then pasted it into the chat."""
+    from types import SimpleNamespace
+
+    from backend.companion.terminal import engine as term
+
+    rc = SimpleNamespace(cwd="C:/Users/me", home="C:/Users/me", os_name="win")
+    st = SimpleNamespace(rc=rc, packet=None, office=None, rounds=1, max_rounds=4)
+    turn = SimpleNamespace(user_text=GOAL, files_step="take a screenshot and save it in Downloads")
+    text = term._user(turn, st, [])
+    assert "YOUR STEP" in text and "take a screenshot and save it in Downloads" in text and "can't do the rest" in text
+    turn.files_step = None
+    assert "YOUR STEP" not in term._user(turn, st, [])
+
+
+def test_a_task_may_spend_about_twenty_looks():
+    from backend.companion.engine.loop import EngineLimits
+
+    assert EngineLimits().max_credits >= 60

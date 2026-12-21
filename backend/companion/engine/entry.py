@@ -647,6 +647,7 @@ class FilesHost:
         t.files_refused = False
         t.files_screen, t.files_unable = screen, None
         t.files_now = what
+        t.files_step = what  # one step of the engine's task: Files does only it (terminal/engine._user)
         t.work = work  # `make`: a finished thing to write; loop.decide gives it the strongest AI
         if not str(getattr(t, "user_text", "") or "").strip():
             t.user_text = what  # never an empty REQUEST (session._engine_setup normally gives the user's own words)
@@ -654,6 +655,7 @@ class FilesHost:
             await session._files_now(t)
         finally:
             t.files_now = None
+            t.files_step = None
             t.work = False
             t.files_screen = False
             try:
