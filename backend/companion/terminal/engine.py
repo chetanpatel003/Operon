@@ -443,7 +443,11 @@ def _user(turn, st: TurnState, blocks: list[str]) -> str:
                                            f"of the REQUEST on the screen after you): {step[:300]}. Do only YOUR "
                                            "STEP. Your last words say only what you did; never say that you or "
                                            "Oculiz can't do the rest of the REQUEST.") if x)
-    parts = [f"REQUEST (the user's words): {turn.user_text}", *([note] if note else []), f"CURRENT FOLDER: {fmt_home(st.rc.cwd, st.rc.home)}",
+    earlier = _earlier_words(turn)
+    parts = [f"REQUEST (the user's words): {turn.user_text}",
+             *([f"EARLIER REQUEST (the user's words a moment ago; the REQUEST above may correct or continue it, so "
+                f"keep its subject): {earlier}"] if earlier else []),
+             *([note] if note else []), f"CURRENT FOLDER: {fmt_home(st.rc.cwd, st.rc.home)}",
              "APPROVED FOLDERS (Oculiz may change things only here; look here first): " +
              (", ".join(approved) if approved else "none yet (a change asks the user for its folder)"),
              *([pk.render_files()] if pk is not None and pk.render_files() else []),  # F105: the task's packet
@@ -453,6 +457,32 @@ def _user(turn, st: TurnState, blocks: list[str]) -> str:
              *[redact(b, st.rc.home) for b in blocks[-6:]], f"ROUND {st.rounds} of {st.max_rounds}." +
              (" Last round: finish now (commands, or words and done)." if st.rounds == st.max_rounds else "")]
     return "\n\n".join(parts)
+
+
+EARLIER_MAX_AGE_S = 5 * 60
+SHORT_WORDS = 14
+
+
+def _earlier_words(turn) -> str:
+    """Live, 21 Dec: after "search where traxen_be is located" went to GitHub, "I meant in my laptop, not in the
+    repository" reached Files alone ("turn 1 of this task") and Files asked two questions. A short request gets the
+    user's own words from the turn before (the conversation log, in memory; typed or spoken, never a card, a click or
+    anything a page or file said), when that turn was within 5 minutes. Longer requests stand on their own."""
+    from .. import convlog
+
+    words = (getattr(turn, "user_text", "") or "").strip()
+    if not words or len(words.split()) > SHORT_WORDS:
+        return ""
+    now = convlog.LOG.clock()
+    for e in reversed(convlog.LOG.entries):
+        if e.turn_id == getattr(turn, "turn_id", None) or (e.words or "").strip() == words:
+            continue
+        if now - e.at > EARLIER_MAX_AGE_S:
+            return ""
+        if e.source in ("typed", "voice") and (e.words or "").strip():
+            return e.words.strip()[:300]
+        return ""
+    return ""
 
 
 def fmt_home(p: str, home: str) -> str:
