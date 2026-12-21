@@ -267,7 +267,7 @@ def _x_list(c, rc, o):
 
 
 _FIND_KEYS = ("name", "newer_days", "older_days", "min_size", "max_size", "type", "max_depth", "sort", "reverse",
-              "limit", "kind", "time_of")
+              "limit", "kind", "time_of", "spotlight")
 
 
 def _search_args(q: dict, rc: RunCtx) -> dict:
@@ -287,7 +287,8 @@ def _found(q: dict, rc: RunCtx) -> list[str]:
 
     a = _search_args(q, rc)
     out = files_mod.search(a["folder"], rc.task_id, anywhere=True, limits=walk.Limits(deadline=rc.deadline),
-                           prune=walk.size_skip(rc.home, rc.os_name), **{k: v for k, v in a.items() if k != "folder"})
+                           prune=walk.size_skip(rc.home, rc.os_name),
+                           **{k: v for k, v in a.items() if k not in ("folder", "spotlight")})  # never from an index
     if out.get("partial"):  # F102: never change from a list cut short by the time limit
         raise FilesError("timed_out", "That search took too long, so I didn't change anything.")
     if out.get("truncated") or out["total"] > len(out["entries"]):
@@ -349,6 +350,8 @@ def skipped_line(label: str, rc: RunCtx) -> str:
         return f"{label} (app data) isn't counted."
     if label == "Trash":
         return "The Trash isn't counted." if rc.os_name != "win" else "The Recycle Bin isn't counted."
+    if label == "Dependencies":
+        return "Folders like node_modules and .git aren't searched."
     return "System folders aren't counted."
 
 
@@ -852,7 +855,8 @@ def do(step: Step, rc: RunCtx):
     if step.op == "search":
         from ..platform import walk
 
-        return F.search(a["folder"], t, anywhere=True, limits=rc.limits, prune=walk.size_skip(rc.home, rc.os_name),
+        return F.search(a["folder"], t, anywhere=True, limits=rc.limits,
+                        prune=walk.search_skip(rc.home, rc.os_name, a.get("name") or ""),
                         **{k: v for k, v in a.items() if k != "folder"})
     if step.op == "stat_many":
         rows = []
