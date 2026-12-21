@@ -303,7 +303,7 @@ async def best() -> tuple[str, str]:
 
 
 def current_choice() -> str:
-    """The saved choice of AI (settings "companion_choice"): "auto", "best", a tool id or "oculiz_ai:<model>"."""
+    """The saved choice of AI (settings "companion_choice"): "auto" (Oculiz AI), "best" or a tool id. An older "oculiz_ai:<model>" counts as "auto"."""
     try:
         return str(app_settings.load().get("companion_choice") or "auto").strip() or "auto"
     except Exception:
@@ -361,11 +361,8 @@ async def resolve(choice: str) -> tuple[str, str]:
     if choice == "best":
         return await best()
     if choice.startswith("oculiz_ai:"):
-        from .. import ai_models
-
-        key = choice.split(":", 1)[1]
-        if ai_models.is_model(key) and "oculiz_ai" in await registry.connected_tools():
-            return "oculiz_ai", key
+        # A single Oculiz model can no longer be picked: an older saved pick means Oculiz AI.
+        choice = "auto"
     if choice not in ("", "auto"):
         connected = await registry.connected_tools()
         if choice in connected:
@@ -396,25 +393,15 @@ async def resolve_screen(choice: str) -> tuple[str, str]:
 
 
 async def choices() -> list[dict]:
-    """What the model picker offers: Oculiz AI (the default), then each AI the
-    user has connected that can see the screen."""
-    from .. import ai_models
-
-    out = [{"id": "auto", "label": "Auto", "group": "oculiz", "logo": "", "tags": ["Recommended"],
-            "hint": "Oculiz picks the best model for each question"}]
+    """What the model picker offers: two kinds of AI only. Oculiz AI (the default; Oculiz picks
+    the model for each request) and each AI the user has connected with their own key that can
+    see the screen. Single Oculiz models are not offered."""
+    out = [{"id": "auto", "label": "Oculiz AI", "group": "oculiz", "logo": "", "tags": ["Recommended"],
+            "hint": "Included with your plan: Oculiz picks the right model for each request"}]
     try:
         connected = await registry.connected_tools()
     except Exception:
         connected = []
-    if "oculiz_ai" in connected:
-        import asyncio as _aio
-
-        await _aio.to_thread(ai_models.refresh_status)
-        for m in ai_models.catalog():
-            out.append({"id": "oculiz_ai:" + m["key"], "label": m["name"], "group": "oculiz", "maker": m["maker"],
-                        "logo": m["logo"], "tags": m["tags"], "hint": m["best"], "note": m["note"],
-                        "credits": m["credits"], "vision": m["vision"], "level": m["level"],
-                        "available": m["available"], "why": m["why"]})
     for tool in registry.VISION_CAPABLE_ORDER:
         if tool in connected and tool not in ("oculiz_ai",):
             out.append({"id": tool, "label": label(tool), "group": "yours", "hint": "Your connected AI · your key, no credits"})

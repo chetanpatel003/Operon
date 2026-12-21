@@ -202,8 +202,8 @@ async def models(mode: str = "companion") -> dict:
     except brain.NoModel:
         tool, model = "", ""
     label = brain.label(tool, model) if tool else "No AI connected"
-    if tool == "oculiz_ai" and choice == "auto":
-        label = "Auto"
+    if tool == "oculiz_ai":
+        label = "Oculiz AI"
     return {"choices": await brain.choices(), "choice": choice, "tool": tool, "model": model, "label": label}
 
 

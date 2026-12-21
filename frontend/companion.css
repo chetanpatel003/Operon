@@ -510,35 +510,6 @@ body.menu-open #bubble .pills { opacity: 0; pointer-events: none; }
 :root[data-theme="light"] img[src*="ai/ai21.svg"], :root[data-theme="light"] img[src*="ai/anthropic.svg"], :root[data-theme="light"] img[src*="ai/grok.svg"], :root[data-theme="light"] img[src*="ai/groq.svg"], :root[data-theme="light"] img[src*="ai/inflection.svg"], :root[data-theme="light"] img[src*="ai/moonshot.svg"], :root[data-theme="light"] img[src*="ai/nousresearch.svg"], :root[data-theme="light"] img[src*="ai/ollama.svg"], :root[data-theme="light"] img[src*="ai/openai.svg"], :root[data-theme="light"] img[src*="ai/openrouter.svg"], :root[data-theme="light"] img[src*="ai/xai.svg"], :root[data-theme="light"] img[src*="ai/zai.svg"] { filter: brightness(0) saturate(0) opacity(0.82); }
 :root[data-theme="light"] img.oc-ring { content: url("assets/logo-ring-light.png"); }
 
-/* ------------------------------------------------------------ teaching a skill */
-#teachPill {
-  position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 12px;
-  padding: 8px 8px 8px 14px; border-radius: 999px; background: rgba(var(--glass-rgb), 0.97); border: 1px solid rgba(124, 255, 206, 0.28);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5), 0 0 0 4px rgba(31, 227, 161, 0.06); font: 400 13px/1.25 var(--font); color: var(--text);
-  animation: pop 0.24s var(--ease-spring) both; max-width: min(640px, calc(100vw - 32px));
-}
-#teachPill.hidden { display: none; }
-#teachPill .tp-dot { width: 10px; height: 10px; border-radius: 50%; background: #ff5a6e; flex: none;
-  box-shadow: 0 0 0 0 rgba(255, 90, 110, 0.55); animation: tpPulse 1.6s ease-out infinite; }
-@keyframes tpPulse { 0% { box-shadow: 0 0 0 0 rgba(255, 90, 110, 0.5); } 70% { box-shadow: 0 0 0 9px rgba(255, 90, 110, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 90, 110, 0); } }
-#teachPill .tp-txt { display: grid; gap: 1px; min-width: 0; }
-#teachPill .tp-txt b { font-weight: 650; font-size: 13px; }
-#teachPill .tp-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 330px; }
-#teachPill.tick .tp-sub { animation: tpTick 0.5s ease both; }
-@keyframes tpTick { from { color: var(--accent); } to { color: var(--muted); } }
-#teachPill .tp-count { font-size: 11.5px; font-weight: 700; color: var(--accent); padding: 3px 9px; border-radius: 999px; background: rgba(31, 227, 161, 0.12); white-space: nowrap; }
-#teachPill button { appearance: none; border: 0; cursor: pointer; font: inherit; }
-#teachPill .tp-done { height: 30px; padding: 0 14px; border-radius: 999px; font-weight: 650; color: #04140e;
-  background: linear-gradient(180deg, #4ff0b8, #1fe3a1); box-shadow: 0 6px 16px -6px rgba(31, 227, 161, 0.7); transition: filter 0.12s, opacity 0.12s; }
-#teachPill .tp-done:hover { filter: brightness(1.06); }
-#teachPill .tp-done:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
-#teachPill .tp-cancel { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: rgba(var(--ink), 0.07); color: var(--muted); }
-#teachPill .tp-cancel:hover { background: rgba(var(--ink), 0.12); color: var(--text); }
-#teachPill .tp-cancel svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
-:root[data-theme="light"] #teachPill { border-color: rgba(11, 138, 98, 0.25); box-shadow: 0 18px 44px rgba(20, 45, 36, 0.18), 0 0 0 4px rgba(31, 227, 161, 0.08); }
-:root[data-theme="light"] #teachPill .tp-count { color: var(--accent-2); }
-@media (prefers-reduced-motion: reduce) { #teachPill .tp-dot { animation: none; } }
-
 #modelMenu button.off { opacity: 0.5; cursor: not-allowed; }
 #modelMenu button.off:hover { background: transparent; }
 #modelMenu .moff { font-size: 10.5px !important; font-weight: 600; color: #ffc46b !important; }

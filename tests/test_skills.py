@@ -10,6 +10,14 @@ from backend.companion import intent, script
 
 
 @pytest.fixture(autouse=True)
+def _skills_switched_on(monkeypatch):
+    """Skills are off for launch (skills.ENABLED); these tests keep the stored code working."""
+    from backend import skills as _sk
+
+    monkeypatch.setattr(_sk, "ENABLED", True)
+
+
+@pytest.fixture(autouse=True)
 def data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("OCULIZ_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("OCULIZ_NO_JOURNAL", "1")

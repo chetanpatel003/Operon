@@ -398,3 +398,11 @@ def play_stub(monkeypatch):
     import play_stub as stub
 
     yield stub.install(monkeypatch)
+
+
+# Skills are off for launch (skills.ENABLED = False). Tests of the stored Skills code switch it on with this.
+@pytest.fixture
+def skills_on(monkeypatch):
+    from backend import skills
+
+    monkeypatch.setattr(skills, "ENABLED", True)

@@ -60,6 +60,7 @@ def test_the_trace_has_the_task_id_and_its_events(replay, monkeypatch):
     assert GOAL not in json.dumps(first.trace) and GOAL not in json.dumps(done.trace)  # no user text
 
 
+@pytest.mark.usefixtures("skills_on")
 def test_a_shortcut_without_a_task_has_task_id_null(replay):
     r = replay.run(None, "watch me do this", 'say("never asked")')
     assert r.trace["task_id"] is None

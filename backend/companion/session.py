@@ -1838,6 +1838,12 @@ def _hints_for(turn) -> list[str]:
         return []
 
 
+def _skills_enabled() -> bool:
+    from .. import skills
+
+    return skills.ENABLED
+
+
 async def _hear(turn: "agent_loop.Turn", inp: TurnInput) -> tuple[str, dict | None] | None:
     """The request's words (typed, or transcribed after the talk key) and a
     skill started from the app. None when there is nothing to do (the user
@@ -1846,7 +1852,9 @@ async def _hear(turn: "agent_loop.Turn", inp: TurnInput) -> tuple[str, dict | No
     user_text = (inp.text or "").strip()
     turn.own_words = not inp.suggested
     skill_start = None
-    if inp.skill and not inp.continue_guide and not turn.present:
+    from .. import skills as _skills
+
+    if inp.skill and not inp.continue_guide and not turn.present and _skills.ENABLED:
         from .. import skills as skills_mod
 
         skill_start = skills_mod.get(inp.skill)
@@ -1925,7 +1933,7 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
         await _say_once(turn, "bye", "Anytime." if re.search(r"thank|cheers|\bta\b", user_text, re.I)
                         else "Okay.", 10)
         return None
-    if sc is not None and sc.name == "teach":
+    if sc is not None and sc.name == "teach" and _skills_enabled():
         tr.router(stage=1, profile="none", capture=False, rule="shortcut:teach")
         turn.emit({"type": "teach", "on": True})
         await _say_once(turn, "teach", "Okay, I'm watching. Do the task once, then press Done.", 30)

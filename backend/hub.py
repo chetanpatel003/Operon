@@ -1397,11 +1397,12 @@ async def usage() -> dict:
 # =============================================================== Oculiz AI models (the model picker)
 @router.get("/models/catalog")
 async def models_catalog() -> dict:
-    """The ten Oculiz AI models, with what each is good at, what it costs and
-    whether the server can serve it right now."""
+    """The picker offers two kinds of AI: Oculiz AI (Oculiz picks the model for each request) and
+    the user's own connected AIs (listed by the app from /api/capabilities). No single Oculiz model
+    is offered, so `models` is empty."""
     from . import ai_models
 
     st = await asyncio.to_thread(ai_models.refresh_status)
-    return {"resets_at": st.get("resets_at", 0),"auto": {"key": "auto", "name": "Auto", "best": "Oculiz picks the right model for each question",
-                     "note": "Recommended. Code goes to the coder, screens to a vision model, hard problems to the big thinker."},
-            "models": ai_models.catalog(), "levels": list(ai_models.LEVELS)}
+    return {"resets_at": st.get("resets_at", 0), "auto": {"key": "auto", "name": "Oculiz AI",
+            "best": "Included with your plan: Oculiz picks the right model for each request",
+            "note": "Recommended."}, "models": [], "levels": list(ai_models.LEVELS)}

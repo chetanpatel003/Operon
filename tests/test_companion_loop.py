@@ -127,6 +127,7 @@ def _cancel_skill() -> dict:
                        "window": {"process": "TextEdit", "title": "Untitled"}}]}
 
 
+@pytest.mark.usefixtures("skills_on")
 def test_a_replayed_skill_runs_as_guide_and_points_without_a_model(replay, loops, monkeypatch):
     from backend import skills as skills_mod
 
@@ -140,6 +141,7 @@ def test_a_replayed_skill_runs_as_guide_and_points_without_a_model(replay, loops
     assert target, r.events
 
 
+@pytest.mark.usefixtures("skills_on")
 def test_a_finished_skill_says_done_without_looking(replay, loops, monkeypatch):
     from backend import skills as skills_mod
     from backend.companion import session

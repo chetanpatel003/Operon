@@ -163,6 +163,7 @@ def test_open_site_is_a_one_turn_task(replay, monkeypatch):
     assert session.STATE.tasks.active.lead == "files" and session.STATE.tasks.files_recent
 
 
+@pytest.mark.usefixtures("skills_on")
 def test_teach_stays_task_free(replay):
     before = list(session.STATE.tasks.recent)
     r = replay.run(None, "watch me do this", 'say("never asked")')

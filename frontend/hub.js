@@ -763,17 +763,13 @@
   const EXPERT_FALLBACK = [["#2DD4BF", "#0EA5E9"], ["#FF8A65", "#FF4F8B"], ["#C084FC", "#7C3AED"], ["#FFB547", "#FF6A3D"]];
   const artUrl = (style, pal, w, h, seed) => (`/api/studio/art?style=${style}&p=${pal.map((c) => c.replace("#", "")).join("-")}&w=${w}&h=${h}&seed=${seed}`);
 
-  // Experts + the skills the user taught them. A skill is a task Oculiz
-  // watched them do once (with the companion); it's filed under an Expert,
-  // the Expert knows it in chat, and the companion can replay it.
+  // Experts: specialists to chat with.
   const fmtDur = (s) => {
     s = Math.round(s || 0);
     if (s < 60) return `${s}s`;
     const m = Math.round(s / 60);
     return m < 60 ? `${m}m` : m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`;
   };
-  const KIND_WORD = { button: "Button", splitbutton: "Button", edit: "Text box", menuitem: "Menu", tab: "Tab", checkbox: "Checkbox",
-    combobox: "Dropdown", link: "Link", listitem: "List item", treeitem: "Item", radio: "Option", header: "Header", dataitem: "Item", slider: "Slider" };
   const expertName = (id) => (S.expertList || []).find((x) => x.id === id)?.name || id;
   async function renderExperts(opts = {}) {
     const el = page("experts");
@@ -784,195 +780,31 @@
         ["rings", ["#0B1020", "#7C3AED", "#38BDF8", "#F2F5FA"], 3], ["orbs", ["#2A1206", "#FFB547", "#10B981", "#FFF6E5"], 9],
         ["mesh", ["#140B22", "#F472B6", "#60A5FA", "#F6F0FB"], 5],
       ].map(([st, pal, seed]) => `<img src="${artUrl(st, pal, 640, 520, seed)}" alt="" loading="lazy" />`);
-      el.innerHTML = `${collage(panels, "Experts", "Specialists for the work you do. Chat with one, or teach it your own way of doing things.")}
-        <section class="skills-band" id="skBand">
-          <div class="sk-head">
-            <div class="sk-title"><h2>${svg("teach")} Your skills</h2>
-              <p>Do a task once while Oculiz watches. It learns each step, files it under the right Expert, and walks you through it next time, or does it for you.</p></div>
-            <div class="sk-actions"><span class="sk-saved" id="skSaved" hidden></span>
-              <button type="button" class="hub-go" id="skTeach">${svg("teach")}<span>Teach a skill</span></button></div>
-          </div>
-          <div id="skList" class="sk-list"><div class="sk-skel"></div><div class="sk-skel"></div></div>
-          <div class="sk-learn" id="skLearn"></div>
-        </section>
-        <div class="ex-sec"><h2>All Experts</h2><span id="exPlan" class="ex-plan"></span></div>
+      el.innerHTML = `${collage(panels, "Experts", "Specialists for the work you do. Chat with one.")}
+        <div class="ex-sec"><h2>All Experts</h2></div>
         <div class="hub-grid experts" id="expGrid"></div>`;
-      $("#skTeach", el).addEventListener("click", teachSkill);
       $("#expGrid", el).addEventListener("click", (e) => {
         const c = e.target.closest(".expert-card");
         if (!c) return;
         startWith({ expert_id: c.dataset.id, expert_name: c.dataset.name });
       });
-      $("#skList", el).addEventListener("click", (e) => {
-        const b = e.target.closest("[data-sk]");
-        if (!b) return;
-        e.stopPropagation();
-        const id = b.closest(".skill-card")?.dataset.id;
-        if (!id) return;
-        if (b.dataset.sk === "run") runSkill(id, false);
-        else if (b.dataset.sk === "auto") runSkill(id, true);
-        else openSkill(id);
-      });
     }
-    await Promise.all([drawExpertGrid(el), drawSkills(el)]);
-    if (opts.skill) openSkill(opts.skill);
+    await drawExpertGrid(el);
   }
   async function drawExpertGrid(el) {
     try {
       const d = await api("/api/experts");
       S.expertList = d.items;
-      S.skillPlans = d.plans || {};
-      drawPlanLine();
       $("#expGrid", el).innerHTML = d.items.map((x, i) => {
         const [c1, c2] = EXPERT_HUES[x.id] || EXPERT_FALLBACK[i % EXPERT_FALLBACK.length];
         return `
         <button type="button" class="expert-card" data-id="${x.id}" data-name="${esc(x.name)}" style="--c1:${c1};--c2:${c2}">
           <span class="ex-ico">${svg(x.icon)}</span><span class="tag">${esc(x.tag)}</span>
           <b>${esc(x.name)}</b><span class="desc">${esc(x.desc)}</span>
-          <span class="cta">${svg("chat")} Start chatting${x.skills ? `<em class="ex-sk">${x.skills} skill${x.skills === 1 ? "" : "s"}</em>` : ""}</span></button>`;
+          <span class="cta">${svg("chat")} Start chatting</span></button>`;
       }).join("");
     } catch (e) { $("#expGrid", el).innerHTML = `<div class="hub-error">${esc(e.message)}</div>`; }
   }
-  function drawPlanLine() {
-    const host = $("#exPlan");
-    if (!host || !S.skillPlans || !S.usage) return; // until the plan is known, say nothing rather than guess
-    const plan = S.usage.plan === "max" || S.usage.plan === "pro" ? S.usage.plan : "free";
-    const pl = S.skillPlans[plan];
-    if (pl) host.innerHTML = `${svg(plan === "free" ? "sparkle" : "crown")} ${esc(planLabel(plan))}: ${esc(pl.label)}`;
-  }
-  async function drawSkills(el) {
-    el = el || page("experts");
-    const list = $("#skList", el);
-    if (!list) return;
-    let d;
-    try { d = await api("/api/skills"); } catch (e) { list.innerHTML = `<div class="hub-error">${esc(e.message)}</div>`; return; }
-    S.skills = d.items;
-    if (!S.expertList) S.expertList = d.experts;
-    const saved = $("#skSaved", el);
-    if (d.saved && d.saved.month_s > 0) {
-      saved.hidden = false;
-      saved.innerHTML = `${svg("clock")} Saved you <b>${fmtDur(d.saved.month_s)}</b> this month`;
-      saved.title = `${fmtDur(d.saved.week_s)} this week · ${fmtDur(d.saved.total_s)} in all`;
-    } else saved.hidden = true;
-    list.innerHTML = d.items.length ? d.items.map((s) => {
-      const [c1, c2] = EXPERT_HUES[s.expert] || EXPERT_FALLBACK[0];
-      const icon = (S.expertList || []).find((x) => x.id === s.expert)?.icon || "sparkle";
-      const meta = [expertName(s.expert), s.app_name, `${s.steps.length} step${s.steps.length === 1 ? "" : "s"}`,
-        s.runs ? `run ${s.runs}×` : "not run yet", s.saved_s ? `saved ${fmtDur(s.saved_s)}` : ""].filter(Boolean);
-      return `<div class="skill-card" data-id="${s.id}" style="--c1:${c1};--c2:${c2}" tabindex="0" role="button" aria-label="${esc(s.title)}">
-        <span class="sk-ico">${svg(icon)}</span>
-        <div class="sk-main"><b>${esc(s.title)}</b><span class="sk-meta">${meta.map(esc).join(" · ")}</span></div>
-        <div class="sk-btns">
-          <button type="button" class="sk-btn" data-sk="run" title="The companion points at each step; you click">${svg("play")}<span>Run with me</span></button>
-          <button type="button" class="sk-btn auto" data-sk="auto" title="The companion clicks through for you (Esc stops it)">${svg("bolt")}<span>Do it for me</span></button>
-          <button type="button" class="sk-btn icon" data-sk="open" title="Steps, name and Expert">${svg("dots")}</button>
-        </div></div>`;
-    }).join("") : `<div class="sk-empty">
-        <div class="sk-how"><span><i>1</i>Click <b>Teach a skill</b> (or tell the companion “watch me”)</span>
-          <span><i>2</i>Do the task once in any app: Excel, Tally, VS Code, a website</span>
-          <span><i>3</i>Press <b>Done</b>. Oculiz names it and files it under an Expert</span></div>
-        <p>Next time, say “run my invoice skill” or press Run here, and the companion walks you through it, step by step.</p></div>`;
-    list.querySelectorAll(".skill-card").forEach((c) => c.addEventListener("keydown", (e) => { if (e.key === "Enter") openSkill(c.dataset.id); }));
-    list.querySelectorAll(".skill-card").forEach((c) => c.addEventListener("click", (e) => { if (!e.target.closest("[data-sk]")) openSkill(c.dataset.id); }));
-    drawLearn(el, d.learn_from_work);
-  }
-  async function drawLearn(el, enabled) {
-    const box = $("#skLearn", el);
-    if (!box) return;
-    let ins = null;
-    if (enabled) { try { ins = await api("/api/skills/insights"); } catch { ins = null; } }
-    const apps = (ins && ins.apps) || [];
-    const max = Math.max(1, ...apps.map((a) => a.s));
-    box.innerHTML = `<div class="skl-row">
-        <div class="skl-txt"><b>${svg("eye")} Learn from my work</b>
-          <span>Oculiz notes which apps you spend time in (never what's in them, never keystrokes, never banking or password apps) and suggests skills worth teaching. Kept on this computer.</span></div>
-        <label class="hub-switch"><input type="checkbox" id="skLearnOn" ${enabled ? "checked" : ""} /><span></span></label></div>
-      ${enabled ? (apps.length ? `<div class="skl-grid">
-          <div class="skl-apps">${apps.slice(0, 6).map((a) => `<div class="skl-app"><span class="n">${esc(a.label)}</span>
-            <span class="bar"><i style="width:${Math.max(4, (a.s / max) * 100).toFixed(0)}%;--c1:${(EXPERT_HUES[a.expert] || EXPERT_FALLBACK[0])[0]};--c2:${(EXPERT_HUES[a.expert] || EXPERT_FALLBACK[0])[1]}"></i></span>
-            <span class="t">${fmtDur(a.s)}</span></div>`).join("")}</div>
-          <div class="skl-ideas">${(ins.suggestions || []).length ? ins.suggestions.map((s) => `<div class="skl-idea">
-              <div><b>${esc(s.title)}</b><span>${esc(expertName(s.expert))} · ${esc(s.why)}</span></div>
-              <button type="button" class="hub-ghost sm" data-teach="${esc(s.title)}">${svg("teach")}<span>Teach</span></button></div>`).join("")
-            : `<p class="skl-wait">Suggestions appear once a pattern shows up (about ten minutes in an app).</p>`}</div></div>
-          <button type="button" class="skl-clear" id="skLearnClear">Clear what Oculiz noted</button>`
-        : `<p class="skl-wait">Watching for patterns. Check back after you've worked for a while.</p>`) : ""}`;
-    $("#skLearnOn", box).addEventListener("change", async (e) => {
-      try { await api("/api/skills/learn", { method: "POST", body: { enabled: e.target.checked } }); } catch (err) { toast(err.message); }
-      drawLearn(el, e.target.checked);
-    });
-    $("#skLearnClear", box)?.addEventListener("click", async () => {
-      try { await api("/api/skills/journal", { method: "DELETE" }); toast("Cleared"); } catch (err) { toast(err.message); }
-      drawLearn(el, true);
-    });
-    box.querySelectorAll("[data-teach]").forEach((b) => b.addEventListener("click", teachSkill));
-  }
-  const tauriEmit = (name, payload) => { try { return window.__TAURI__?.event?.emit(name, payload); } catch (e) { return null; } };
-  const inApp = () => !!window.__TAURI__;
-  // Teaching and running need the companion switched on (it's what watches and points).
-  async function companionReady() {
-    if (!inApp()) { toast("Skills work in the Oculiz app, with the companion on."); return false; }
-    try {
-      const c = await api("/api/companion/config");
-      if (c.enabled === false) {
-        toast("Turn on the companion first: Settings, Companion.");
-        app()?.openSettings?.("companion");
-        return false;
-      }
-    } catch { /* can't tell: try anyway */ }
-    return true;
-  }
-  async function teachSkill() {
-    if (!(await companionReady())) return;
-    await tauriEmit("oc:teach-request", {});
-    toast("Teaching mode is on. Do the task once, then press Done at the top of your screen.");
-    setTimeout(() => window.__TAURI__.core.invoke("hide_main_window").catch(() => {}), 700);
-  }
-  async function runSkill(id, auto) {
-    if (!(await companionReady())) return;
-    let monitor = 0;
-    try { monitor = (await api("/api/companion/cursor-monitor")).monitor; } catch { /* the primary display */ }
-    try { await window.__TAURI__.core.invoke("hide_main_window"); } catch { /* fine */ }
-    // A moment for the app underneath to come forward before the companion looks.
-    setTimeout(() => tauriEmit("oc:skill-run", { id, auto, monitor }), 380);
-  }
-  function openSkill(id) {
-    const s = (S.skills || []).find((x) => x.id === id);
-    if (!s) return;
-    const experts = S.expertList || [];
-    modal(`<div class="hub-modal-head"><div><h3>Skill</h3><p>${esc(expertName(s.expert))} · ${esc(s.app_name || "")} · taught ${esc(fmtWhen(new Date(s.created * 1000).toISOString()))}</p></div>
-        <button type="button" class="hub-icon" data-close>${svg("x")}</button></div>
-      <label class="hub-field"><span>Name</span><input id="skName" maxlength="80" value="${esc(s.title)}" /></label>
-      <label class="hub-field"><span>Expert</span><select id="skExpert">${experts.map((x) => `<option value="${x.id}" ${x.id === s.expert ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
-      <div class="hub-field"><span>Steps <em class="hub-muted">(edit the wording the companion says)</em></span>
-        <ol class="sk-steps">${s.steps.map((st) => `<li data-n="${st.n}"><span class="sk-kind">${esc(st.action === "type" ? "Type" : KIND_WORD[st.kind] || "Click")}</span>
-          <input class="sk-say" maxlength="160" value="${esc(st.say)}" />${st.action === "type" ? `<input class="sk-val" maxlength="500" value="${esc(st.value)}" title="What to type" />` : ""}</li>`).join("")}</ol></div>
-      <p class="hub-note">${s.runs ? `Run ${s.runs}× · saved you ${fmtDur(s.saved_s)}.` : "Not run yet."} Steps are found by name, so they still work when windows move.</p>
-      <p class="hub-error" id="skErr" hidden></p>
-      <div class="hub-modal-actions"><button type="button" class="hub-ghost danger" id="skDel">${svg("trash")}<span>Delete</span></button>
-        <span class="grow"></span><button type="button" class="hub-ghost" data-close>Cancel</button>
-        <button type="button" class="hub-go" id="skSave">Save</button></div>`, (m, close) => {
-      $("#skSave", m).addEventListener("click", async () => {
-        const steps = [...m.querySelectorAll(".sk-steps li")].map((li) => ({ n: +li.dataset.n, say: $(".sk-say", li).value.trim(),
-          ...($(".sk-val", li) ? { value: $(".sk-val", li).value } : {}) }));
-        try {
-          await api(`/api/skills/${id}`, { method: "PUT", body: { title: $("#skName", m).value.trim(), expert: $("#skExpert", m).value, steps } });
-          close();
-          toast("Skill saved");
-          renderExperts();
-        } catch (e) { const er = $("#skErr", m); er.hidden = false; er.textContent = e.message; }
-      });
-      $("#skDel", m).addEventListener("click", async () => {
-        const b = $("#skDel", m);
-        if (!b.classList.contains("confirm")) { b.classList.add("confirm"); b.querySelector("span").textContent = "Delete for good?"; return; }
-        try { await api(`/api/skills/${id}`, { method: "DELETE" }); close(); toast("Skill deleted"); renderExperts(); }
-        catch (e) { toast(e.message); }
-      });
-    }, "wide");
-  }
-  // The companion learned or changed a skill: refresh, and open it when asked.
-  window.__TAURI__?.event?.listen("oc:skills-changed", () => { if (S.rendered.experts) renderExperts(); });
-  window.__TAURI__?.event?.listen("oc:open-skill", (e) => { open("experts", { skill: (e.payload || {}).id }); });
   // Phase 8: the overlay's "Open Settings" (a pack turned off): Settings, at What Oculiz can do.
   // PR D1: "Connect <Service>" (the play nudge) opens Settings at Connected apps.
   window.__TAURI__?.event?.listen("oc:open-settings", (e) => {
@@ -1113,53 +945,6 @@
         catch (e) { toast(e.message); }
       });
     }, "wide");
-  }
-
-  // ---- Settings → Memory: what Oculiz knows about you, and how you write
-  async function renderMemory() {
-    const host = $("#memoryPanel");
-    if (!host) return;
-    let d;
-    try { d = await api("/api/memory"); } catch (e) { host.innerHTML = `<div class="hub-error">${esc(e.message)}</div>`; return; }
-    const st = d.style || {};
-    host.innerHTML = `
-      <div class="set-group"><label class="set-row" data-ic="spark" data-tip-text="Kept on this computer. You can see and remove every line."><span class="set-words"><span class="set-title">Remember things about me</span></span><span class="set-ctl"><input type="checkbox" class="set-cb" id="memOn" ${d.enabled ? "checked" : ""} /><span class="set-sw"></span></span></label>
-        <label class="set-row" data-ic="chat" data-tip-text="Drafts match how you write, worked out from your own messages only."><span class="set-words"><span class="set-title">Write like me</span></span><span class="set-ctl"><input type="checkbox" class="set-cb" id="memStyle" ${d.write_like_me ? "checked" : ""} /><span class="set-sw"></span></span></label></div>
-      <h4 class="set-h">What Oculiz knows</h4>
-      <div class="mem-add"><input id="memText" maxlength="200" placeholder="Add something to remember" ${d.enabled ? "" : "disabled"} />
-        <button type="button" class="hub-go" id="memAdd" ${d.enabled ? "" : "disabled"}>${svg("plus")}<span>Add</span></button></div>
-      <div class="mem-list">${d.items.length ? d.items.map((i) => `<div class="mem-item" data-id="${i.id}">
-          <span class="mem-src ${i.source}">${i.source === "you" ? "You told me" : "Picked up"}</span><span class="mem-t">${esc(i.text)}</span>
-          <button type="button" class="hub-icon sm" data-forget title="Forget this">${svg("x")}</button></div>`).join("")
-        : `<p class="mem-empty">Nothing yet</p>`}</div>
-      ${d.items.length ? `<button type="button" class="skl-clear" id="memClear">Forget everything</button>` : ""}
-      <div class="mem-style">
-        <h4 class="set-h">Your writing style</h4>
-        ${st.ready ? `<div class="mem-traits">${st.traits.map((t) => `<span>${esc(t)}</span>`).join("")}</div>`
-          : `<div class="mem-learn"><i style="width:${Math.min(100, Math.round(((st.messages || 0) / 12) * 100))}%"></i></div><p class="hub-note">${st.messages || 0} of 12 messages</p>`}
-      </div>`;
-    window.OcSet?.hydrate(host);
-    const put = (body) => api("/api/memory", { method: "PUT", body }).then(renderMemory).catch((e) => toast(e.message));
-    $("#memOn", host).addEventListener("change", (e) => put({ enabled: e.target.checked }));
-    $("#memStyle", host).addEventListener("change", (e) => put({ write_like_me: e.target.checked }));
-    const add = async () => {
-      const t = $("#memText", host).value.trim();
-      if (!t) return;
-      try { await api("/api/memory", { method: "POST", body: { text: t } }); renderMemory(); } catch (e) { toast(e.message); }
-    };
-    $("#memAdd", host).addEventListener("click", add);
-    $("#memText", host).addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
-    host.querySelectorAll("[data-forget]").forEach((b) => b.addEventListener("click", async () => {
-      const row = b.closest(".mem-item");
-      row.classList.add("leaving");
-      try { await api(`/api/memory/${row.dataset.id}`, { method: "DELETE" }); } catch (e) { toast(e.message); }
-      setTimeout(renderMemory, 160);
-    }));
-    $("#memClear", host)?.addEventListener("click", async (e) => {
-      const b = e.currentTarget;
-      if (!b.classList.contains("confirm")) { b.classList.add("confirm"); b.textContent = "Forget everything? Click again"; return; }
-      try { await api("/api/memory", { method: "DELETE" }); renderMemory(); } catch (err) { toast(err.message); }
-    });
   }
 
   // ---- Projects
@@ -1688,7 +1473,7 @@
 
   // ----------------------------------------------------------- public
   window.oculizHub = {
-    open, toggleSidebar, onView, refreshHome, refreshUsage, openPlans, openUsage, renderMemory,
+    open, toggleSidebar, onView, refreshHome, refreshUsage, openPlans, openUsage,
     isPro: () => !!(S.usage && (S.usage.pro || S.usage.plan === "pro" || S.usage.plan === "max")),
     chatContext: () => ({ ...S.ctx }),
     clearChatContext: () => setCtx({}),

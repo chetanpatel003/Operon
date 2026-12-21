@@ -44,7 +44,7 @@
     orb: $("#orb"), orbCore: $("#orb .orb-core"), orbMenu: $("#orb .orb-menu"),
     presentChip: $("#presentChip"), presentText: $("#presentChip .ptext"),
     presentWave: Array.from(document.querySelectorAll("#presentChip .pwave i")),
-    modelMenu: $("#modelMenu"), dockGhost: $("#dockGhost"), teachPill: $("#teachPill"),
+    modelMenu: $("#modelMenu"), dockGhost: $("#dockGhost"),
   };
 
   const CALM = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -158,7 +158,6 @@
       add(els.typebox);
       add(els.presentChip);
       add(els.modelMenu);
-      add(els.teachPill);
       if (confirmCard) add(confirmCard.card.el);
       if (progressCard) add(progressCard.card.el);
       els.toasts.querySelectorAll(".toast").forEach(add);
@@ -177,7 +176,7 @@
       const r = el.getBoundingClientRect();
       return lx >= r.left - 4 && lx <= r.right + 4 && ly >= r.top - 4 && ly <= r.bottom + 4;
     };
-    return hit(els.pills) || (els.bubble.classList.contains("pinned") && hit(els.bubble)) || (!away && (hit(els.guidebar) || hit(els.planbar))) || hit(els.typebox) || hit(els.presentChip) || hit(els.modelMenu) || hit(els.teachPill) || Array.from(els.toasts.children).some(hit)
+    return hit(els.pills) || (els.bubble.classList.contains("pinned") && hit(els.bubble)) || (!away && (hit(els.guidebar) || hit(els.planbar))) || hit(els.typebox) || hit(els.presentChip) || hit(els.modelMenu) || Array.from(els.toasts.children).some(hit)
       || (orb.shown && (hit(els.orbCore) || (orb.open && hit(els.orbMenu))));
   }
 
@@ -990,15 +989,9 @@
           failTurn(t, ev.message, !!ev.no_model);
         }
         break;
-      case "teach":
-        if (ev.on) startTeach();
-        break;
       case "skill":
         skillRun = { id: ev.id, title: ev.title || "", auto: !!ev.auto };
         guideOnly = false;
-        break;
-      case "offer_skill":
-        t.offerSkill = ev;
         break;
       case "convo_end":
         t.convoEnd = true;
@@ -1048,16 +1041,7 @@
       setState("idle");
       if (skillRun && skillRun.auto) toast("Your turn for this step", "Do it, then press Done and I'll carry on.", "");
     } else {
-      if (t.guideDone && t.offerSkill) {
-        // A walkthrough that worked: keep it, and next time it's instant.
-        toast("All done. Save this as a skill?", "Tap to keep it: next time I'll walk you through it instantly.", "ok", async () => {
-          let r, data;
-          try { r = await post("/api/skills/from-guide", { title: "" }); data = await r.json(); } catch (e) { data = null; }
-          if (!r || !r.ok || !data) { toast("Couldn't save that one", (data && data.detail) || "Try teaching it instead.", "err"); return; }
-          emitAll("oc:skills-changed", { id: data.id });
-          toast(`Saved: ${data.title}`, `Filed under ${data.expert_name}. Say “run my ${data.title.toLowerCase()} skill” any time.`, "ok");
-        });
-      } else if (t.guideDone) toast("All done", "That's the whole task.", "ok");
+      if (t.guideDone) toast("All done", "That's the whole task.", "ok");
       setState("idle");
       showPills(t);
       clearTimeout(clearTimer);
@@ -1492,7 +1476,7 @@
   }
   /** After a spoken answer: listen for the next thing. */
   function convoContinue(t) {
-    if (!convo.on || present.on || typeOpen || listening || guide || teach.on) return;
+    if (!convo.on || present.on || typeOpen || listening || guide) return;
     if (t && (t.failed || t.convoEnd)) { endConvo(true); return; }
     setTimeout(() => {
       if (!convo.on || listening || typeOpen || guide || (turn && !turn.ended)) return;
@@ -1587,8 +1571,6 @@
       invoke("show_main_window");
     } else if (act === "model") {
       toggleModelMenu(els.orbCore);
-    } else if (act === "teach") {
-      startTeach();
     }
   }
   els.orbMenu.addEventListener("click", (e) => {
@@ -2089,11 +2071,11 @@
     let data;
     try { data = await (await fetch("/api/companion/models?mode=" + currentMode())).json(); } catch (e) { return; }
     const m = els.modelMenu;
-    m.innerHTML = '<div class="mhead"><b>Choose your AI</b><span>Every answer shows who replied</span></div><div class="msearch"><input type="text" placeholder="Search: code, fast, sees screens…" spellcheck="false" aria-label="Search AIs" /></div><div class="mlist" role="group"></div>';
+    m.innerHTML = '<div class="mhead"><b>Choose your AI</b><span>Every answer shows who replied</span></div><div class="msearch"><input type="text" placeholder="Search your AIs…" spellcheck="false" aria-label="Search AIs" /></div><div class="mlist" role="group"></div>';
     const list = m.querySelector(".mlist"), search = m.querySelector("input");
     let lastGroup = "";
     data.choices.forEach((c) => {
-      const group = c.id === "auto" ? "" : c.group === "yours" ? "Your connected AIs · no credits" : "Oculiz models · all plans";
+      const group = c.id === "auto" ? "" : "Your connected AIs · no credits";
       if (group && group !== lastGroup) {
         const g = document.createElement("div");
         g.className = "mgroup";
@@ -2147,7 +2129,7 @@
     });
     const hint = document.createElement("div");
     hint.className = "mhint";
-    hint.textContent = "Auto is the default. Or just say “switch to Claude”.";
+    hint.textContent = "Oculiz AI is the default. Or just say “switch to Claude”.";
     m.appendChild(hint);
     m.classList.remove("hidden");
     const a = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
@@ -2346,84 +2328,6 @@
     });
   }
 
-  // ------------------------------------------------------------ teaching a skill ("show me once")
-  // Every overlay hears about it (clicks can land on any display); the pill
-  // lives on the primary display. Clicks are reported by the shell's teach
-  // flag, which never swallows keys, so Esc still works in the app being taught.
-  const teach = { on: false, steps: 0, sub: "", busyPost: Promise.resolve() };
-  function applyTeach(p) {
-    const was = teach.on;
-    teach.on = !!p.on;
-    teach.steps = p.steps || 0;
-    if (p.say) teach.sub = "Got it: " + p.say;
-    if (!teach.on) teach.sub = "";
-    const pill = els.teachPill;
-    pill.classList.toggle("hidden", !(teach.on && MON.primary));
-    pill.querySelector(".tp-count").textContent = teach.steps === 1 ? "1 step" : teach.steps + " steps";
-    pill.querySelector(".tp-sub").textContent = teach.sub || "Do the task once. Each click becomes a step.";
-    pill.querySelector(".tp-done").disabled = teach.steps === 0;
-    if (teach.on && p.say) { pill.classList.remove("tick"); void pill.offsetWidth; pill.classList.add("tick"); }
-    document.body.classList.toggle("teaching", teach.on);
-    if (was !== teach.on) updateRegions();
-    else if (teach.on) updateRegions();
-  }
-  async function startTeach() {
-    if (teach.on) return;
-    if (guide) stopEverything();
-    clearAnswer(true);
-    const r = await postJSON("/api/skills/record/start", {});
-    if (!r || !r.id) { toast("Couldn't start teaching", "Is Oculiz still running?", "err"); return; }
-    await invoke("companion_teach", { on: true });
-    applyTeach({ on: true, steps: 0 });
-    emitAll("oc:teach", { on: true, steps: 0 });
-  }
-  async function endTeach(save) {
-    if (!teach.on) return;
-    await teach.busyPost; // the last click is still being read
-    await invoke("companion_teach", { on: false });
-    applyTeach({ on: false });
-    emitAll("oc:teach", { on: false });
-    if (!save) {
-      postJSON("/api/skills/record/cancel", {});
-      toast("Stopped teaching", "Nothing was saved.", "");
-      return;
-    }
-    toast("Learning your skill…", "Naming it and filing it under the right Expert.", "");
-    let r, data;
-    try {
-      r = await post("/api/skills/record/finish", { title: "" });
-      data = await r.json();
-    } catch (e) { data = null; }
-    if (!r || !r.ok || !data) {
-      toast("Couldn't save that skill", (data && data.detail) || "Try teaching it again.", "err");
-      return;
-    }
-    emitAll("oc:skills-changed", { id: data.id });
-    toast(`Learned: ${data.title}`, `${data.steps.length} steps · filed under ${data.expert_name}. Tap to see it in Oculiz.`, "ok",
-      () => { invoke("show_main_window"); emitAll("oc:open-skill", { id: data.id }); });
-  }
-  function teachClick(x, y) {
-    teach.busyPost = teach.busyPost.then(async () => {
-      const r = await postJSON("/api/skills/record/click", { x, y });
-      if (r && r.ok && !r.dup && !r.own) {
-        applyTeach({ on: true, steps: r.steps, say: r.say });
-        emitAll("oc:teach", { on: true, steps: r.steps, say: r.say });
-      }
-    }).catch(() => {});
-  }
-  els.teachPill.querySelector(".tp-done").addEventListener("click", (e) => { e.stopPropagation(); endTeach(true); });
-  els.teachPill.querySelector(".tp-cancel").addEventListener("click", (e) => { e.stopPropagation(); endTeach(false); });
-  // "Teach a skill" pressed in the app: the primary display's overlay starts it.
-  listen("oc:teach-request", () => { if (MON.primary) startTeach(); });
-  listen("oc:teach", (p) => { if (!!p.on !== teach.on || p.steps !== teach.steps) applyTeach(p || {}); });
-  // A skill run started from the app (Experts → Run with me / Do it for me).
-  listen("oc:skill-run", (p) => {
-    if (!forMe(p) || !p.id) return;
-    if (teach.on) return;
-    if (guide) { hideGuide(); guide = null; }
-    clearAnswer(true);
-    runTurn({ skill: p.id, auto: !!p.auto }, { status: p.auto ? "Running your skill…" : "Getting your skill ready…" });
-  });
 
   listen("oc:escape", () => {
     postJSON("/api/companion/engine/escape", {}); // the engine: Esc twice within a second stops everything
@@ -2442,12 +2346,6 @@
     lastDownEvent = { x: p.x, y: p.y, at };
     const [lx, ly] = toLocal(p.x, p.y);
     const onThisDisplay = lx >= 0 && ly >= 0 && lx < vw() && ly < vh();
-    if (teach.on) {
-      // Teaching: each left click in another app is a step (the display it
-      // landed on records it); nothing is cleared or stopped meanwhile.
-      if (onThisDisplay && p.button === 0 && !inOurUI(lx, ly)) teachClick(p.x, p.y);
-      return;
-    }
     if (onThisDisplay && inOurUI(lx, ly)) return;
     if (!els.modelMenu.classList.contains("hidden")) hideModelMenu();
     if (orb.open) setOrbOpen(false);

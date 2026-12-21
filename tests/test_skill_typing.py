@@ -13,6 +13,14 @@ from backend.companion import session
 from backend.companion.platform.base import NotAttempted
 from test_companion_act import replay  # noqa: F401 (fixture)
 
+
+@pytest.fixture(autouse=True)
+def _skills_switched_on(monkeypatch):
+    """Skills are off for launch (skills.ENABLED); these tests keep the stored code working."""
+    from backend import skills as _sk
+
+    monkeypatch.setattr(_sk, "ENABLED", True)
+
 VALUE = "demo@example.com"
 SKILL = {"id": "email", "title": "Fill my email", "steps": [
     {"n": 1, "say": "Type your email", "action": "type", "value": VALUE,

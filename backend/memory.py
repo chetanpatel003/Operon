@@ -27,6 +27,11 @@ from . import paths
 MAX_ITEMS = 80
 _lock = threading.RLock()
 
+# Memory is not part of the launch: off everywhere. With this False nothing is learned from messages,
+# no remembered facts or writing profile go into any prompt, Settings has no Memory page and /api/memory
+# answers 404. A memory.json left from an earlier build is kept on disk, unused.
+ENABLED = False
+
 
 def _path() -> Path:
     return paths.data_dir() / "memory.json"
@@ -128,7 +133,7 @@ _NOT_NAMES = {"Back", "Later", "Tomorrow", "Today", "When", "If", "Me", "Him", "
 
 def learn_from(text: str) -> list[dict]:
     """Pick facts out of one message the user wrote (or said). Returns what was added."""
-    if not text or len(text) > 2000:
+    if not ENABLED or not text or len(text) > 2000:
         return []
     with _lock:
         if not _load()["enabled"]:
@@ -162,6 +167,8 @@ def learn_from(text: str) -> list[dict]:
 
 def prompt_block(limit: int = 30) -> str:
     """The facts, for a system prompt (empty when memory is off or empty)."""
+    if not ENABLED:
+        return ""
     with _lock:
         d = _load()
     if not d["enabled"] or not d["items"]:
@@ -262,6 +269,8 @@ def writing_style() -> dict:
 
 def style_block(request_text: str, expert_id: str = "") -> str:
     """For writing requests (or the Writing Coach): write the way the user does."""
+    if not ENABLED:
+        return ""
     with _lock:
         d = _load()
     if not d["write_like_me"]:

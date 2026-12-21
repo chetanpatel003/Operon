@@ -327,7 +327,8 @@ async def test_switching_saves_one_choice_for_every_surface(monkeypatch):
     assert await model_switch.handle("use Claude") == "Now using " + brain.label("claude") + "."
     assert brain.current_choice() == "claude"
     line = await model_switch.handle("switch to gemini")
-    assert line.startswith("Now using") and brain.current_choice().startswith("oculiz_ai:gemini")  # Oculiz AI's Gemini
+    # Two kinds of AI only: with no Gemini key of their own there is no Oculiz "Gemini" to switch to; the choice stays.
+    assert "isn't connected" in line and brain.current_choice() == "claude"
     assert await model_switch.handle("go back to auto") and brain.current_choice() == "auto"
 
 

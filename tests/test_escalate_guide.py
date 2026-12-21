@@ -40,6 +40,7 @@ def test_a_step_no_way_could_do_is_handed_to_guide_then_resumes_at_the_next_step
     assert "The user just clicked the target" in nxt.calls[0]["messages"][-1]["content"]
 
 
+@pytest.mark.usefixtures("skills_on")
 def test_a_skill_hand_off_keeps_auto_run_for_the_next_step(replay, monkeypatch):
     from backend import skills as skills_mod
 

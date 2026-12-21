@@ -3,9 +3,9 @@ model". Matched before any model call; anything that doesn't name a known AI is 
 "use the calculator").
 
 The choice is one saved setting (brain.current_choice / set_choice): the orb's model menu, Settings → Engine's AI
-dropdown and these words all set it, and the engine plans with it (engine/models.py). A provider the user named:
-their own connected key when there is one, else Oculiz AI's model of the same family (Gemini, Llama, GPT-OSS,
-Mistral, Qwen), else a line saying how to connect it.
+dropdown and these words all set it, and the engine plans with it (engine/models.py). "auto" is Oculiz AI; a
+named provider is used only when it is connected, else a line says how to connect it. A single Oculiz model
+can't be chosen.
 """
 
 from __future__ import annotations
@@ -28,10 +28,6 @@ OWN = {
     "deepseek": "deepseek", "groq": "groq", "perplexity": "perplexity", "openrouter": "openrouter",
     "ollama": "ollama", "local": "ollama", "my local model": "ollama", "oculiz pro": "oculiz_pro",
 }
-# A provider's family on Oculiz AI, when the user has no key of their own for it.
-FAMILY = {"gemini": "gemini-flash", "google": "gemini-flash", "mistral": "mistral-small-3.1",
-          "llama": "llama-3.3-70b", "meta": "llama-3.3-70b", "qwen": "qwen-3.8-27b", "gpt oss": "gpt-oss-120b",
-          "openai": "gpt-oss-120b", "gpt": "gpt-oss-120b", "granite": "granite-micro", "ibm": "granite-micro"}
 AUTO = {"auto", "automatic", "default", "oculiz", "oculiz ai", "the default", "normal"}
 BEST = {"best", "the best", "the best one", "strongest", "the strongest", "the smartest", "smartest", "best model",
         "the best model", "best ai", "the best ai"}
@@ -55,28 +51,19 @@ def name_of(words: str) -> Optional[str]:
 async def resolve(name: str) -> tuple[str, str]:
     """(choice id, label) for a spoken AI name; ("", line) when it isn't connected or known ("" for not a model)."""
     from .. import brain
-    from ... import ai_models
 
     n = _norm(name)
     if n in AUTO:
-        return "auto", "Auto"
+        return "auto", "Oculiz AI"
     if n in BEST or n.replace(" ", "") in {b.replace(" ", "") for b in BEST}:
         return "best", "the best AI you have"
     try:
         connected = await brain.registry.connected_tools()
     except Exception:
         connected = []
-    by_name = {_norm(m["name"]): k for k, m in ai_models.MODELS.items()}
-    by_name.update({_norm(k): k for k in ai_models.MODELS})
-    if n in by_name and "oculiz_ai" in connected:
-        key = by_name[n]
-        return "oculiz_ai:" + key, ai_models.MODELS[key]["name"]
     tool = OWN.get(n)
     if tool and tool in connected:
         return tool, brain.label(tool)
-    fam = FAMILY.get(n)
-    if fam and "oculiz_ai" in connected:
-        return "oculiz_ai:" + fam, ai_models.MODELS[fam]["name"]
     if tool:
         from ... import edition
 
@@ -98,5 +85,5 @@ async def handle(words: str) -> Optional[str]:
         return label or None
     brain.set_choice(choice)
     if choice == "auto":
-        return "Back to Auto: Oculiz picks the AI for each request."
+        return "Back to Oculiz AI: Oculiz picks the model for each request."
     return f"Now using {label}."

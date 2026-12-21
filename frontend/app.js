@@ -125,7 +125,6 @@ function setSettingsPanel(name) {
   document.querySelectorAll(".settings-nav-item").forEach((btn) => btn.classList.toggle("active", btn.dataset.panel === name));
   document.querySelectorAll(".settings-panel").forEach((panel) => panel.classList.toggle("active", panel.dataset.panel === name));
   if (name !== "shortcuts") stopRecordingHotkey();
-  if (name === "memory") window.oculizHub?.renderMemory?.();
 }
 document.querySelectorAll(".settings-nav-item").forEach((btn) => {
   btn.addEventListener("click", () => setSettingsPanel(btn.dataset.panel));
@@ -790,14 +789,6 @@ async function attachFromLibrary(it) {
 }
 
 async function openAppsPicker() {
-  if (!window.oculizHub?.isPro?.()) {
-    const body = panel("Connected apps", { list: true });
-    body.innerHTML = `<div class="pp-nudge"><b>Get things done in your apps with Pro</b>
-      <p>With Oculiz Pro, ask in plain words and Oculiz works in Gmail, Google Calendar, Slack, Notion, GitHub and more: drafting, sending, scheduling and updating, always asking before it changes anything.</p>
-      <button type="button" class="pp-btn primary" data-plans>See Pro</button></div>`;
-    body.querySelector("[data-plans]").addEventListener("click", () => { closePlus(); window.oculizHub?.openPlans?.(); });
-    return;
-  }
   const body = panel("Use a connected app", { list: true });
   body.innerHTML = '<div class="pp-empty">Loading your apps…</div>';
   let apps = [];
@@ -915,9 +906,11 @@ function clearAttachments() {
   els.ctxPasted.value = "";
   renderAttachments();
 }
-/* ---------------- Model picker (Auto, the Oculiz models, your own AIs) ---------------- */
+/* ---------------- Model picker (Oculiz AI or your own connected AIs) ---------------- */
 const MODEL_PICK_KEY = "oculiz.model";
 let modelPick = (() => { try { return JSON.parse(localStorage.getItem(MODEL_PICK_KEY)) || { tool: "", model: "" }; } catch { return { tool: "", model: "" }; } })();
+// Two kinds of AI only: Oculiz AI (no tool) or the user's own. An older pick of one Oculiz model means Oculiz AI.
+if (modelPick.tool === "oculiz_ai") modelPick = { tool: "", model: "" };
 function applyModelPick() {
   const { tool, model } = modelPick;
   if (tool && ![...els.toolOverride.options].some((o) => o.value === tool)) {
@@ -930,8 +923,8 @@ function applyModelPick() {
   const label = tool ? (capabilities[tool]?.label || tool) : "";
   els.tuneToggle.querySelector(".mp-in").innerHTML = tool
     ? window.OculizModels.chip(tool, model, label)
-    : '<img class="ml-logo oc-ring" src="assets/logo-ring-t.png" alt="" /><span class="ml-name">Auto</span>';
-  els.tuneToggle.title = tool ? `Answering with ${els.tuneToggle.textContent.trim()}. Click to change.` : "Auto: Oculiz picks the best AI for each question. Click to choose.";
+    : '<img class="ml-logo oc-ring" src="assets/logo-ring-t.png" alt="" /><span class="ml-name">Oculiz AI</span>';
+  els.tuneToggle.title = tool ? `Answering with ${els.tuneToggle.textContent.trim()}. Click to change.` : "Oculiz AI: Oculiz picks the right model for each request. Click to choose.";
 }
 els.tuneToggle.addEventListener("click", () => {
   const connected = Object.entries(capabilities).filter(([, c]) => c.connected).map(([tool, c]) => ({ tool, label: c.label }));
@@ -1139,7 +1132,7 @@ async function loadEngine() {
     try { m = await (await fetch("/api/companion/models")).json(); } catch (e) {}
     if (!m) { anote.textContent = "Couldn't load the list"; return; }
     const groups = { oculiz: el("optgroup"), yours: el("optgroup") };
-    groups.oculiz.label = "Oculiz AI"; groups.yours.label = "Your connected AI";
+    groups.oculiz.label = "Oculiz"; groups.yours.label = "Your connected AI";
     (m.choices || []).forEach((c) => {
       const o = el("option", "", c.label + (c.available === false ? " (resting)" : ""));
       o.value = c.id;
@@ -1148,13 +1141,13 @@ async function loadEngine() {
     asel.appendChild(groups.oculiz);
     if (groups.yours.children.length) asel.appendChild(groups.yours);
     asel.value = m.choice || "auto";
-    anote.textContent = String(m.label || "Auto");
+    anote.textContent = String(m.label || "Oculiz AI");
     asel.addEventListener("change", async () => {
       asel.disabled = true;
       try {
         const r = await (await fetch("/api/companion/model", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ mode: "companion", choice: asel.value }) })).json();
-        anote.textContent = String(r.label || "Auto");
+        anote.textContent = String(r.label || "Oculiz AI");
       } catch (e) {}
       asel.disabled = false;
     });

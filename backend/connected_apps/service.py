@@ -42,7 +42,7 @@ class NotSetUp(ComposioError):
 
 class ProRequired(ComposioError):
     def __init__(self, message: str = "") -> None:
-        super().__init__(message or "Connect Apps is part of Oculiz Pro. Upgrade to let Oculiz work in Gmail, Calendar, Slack, Notion and more.", 402, "pro_required")
+        super().__init__(message or "Connecting apps isn't switched on for your account yet.", 402, "pro_required")
 
 
 def _is_pro() -> bool:

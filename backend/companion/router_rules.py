@@ -22,6 +22,13 @@ from .terminal import rules9
 # A follow-up this soon after a turn that looked is still about the screen.
 LOOK_FOLLOW_UP_S = 120
 
+
+def _skills_on() -> bool:
+    """Skills are off for launch (skills.ENABLED): "watch me" and "run my ... skill" are then ordinary requests."""
+    from .. import skills
+
+    return skills.ENABLED
+
 Test = Callable[["object"], object]  # a router.Request -> a truthy value when the rule applies
 
 # -- 1. shortcuts: handled before any profile runs, exactly as today ----------------------
@@ -38,14 +45,14 @@ SHORTCUTS: list[tuple[str, Test]] = [
     # "Okay thanks" / "stop" while talking: the conversation is over.
     ("bye", lambda r: r.voice and r.text and not r.continue_guide and not r.present and intent.is_done(r.text)),
     # "Watch me": start teaching a skill.
-    ("teach", lambda r: (r.text and not r.continue_guide and not r.skill_start and not r.present
+    ("teach", lambda r: (_skills_on() and r.text and not r.continue_guide and not r.skill_start and not r.present
                          and intent.wants_teach(r.text))),
     # "Undo that" (phase 4): take back the last reversible action, when there is one;
     # otherwise the words route as usual.
     ("undo", lambda r: (r.text and not r.continue_guide and not r.present and r.can_undo
                         and intent.is_undo(r.text))),
     # "Run my invoice skill" (the session looks the skill up; not found, the request routes as usual).
-    ("skill", lambda r: (r.text and not r.continue_guide and not r.skill_start and not r.present
+    ("skill", lambda r: (_skills_on() and r.text and not r.continue_guide and not r.skill_start and not r.present
                          and intent.skill_request(r.text))),
     # Phase 8 (F79): "open youtube" (F27) is no longer a shortcut: it routes to Files (words:open_site
     # below), whose rules fast path writes the command line "open https://…" with no model call.

@@ -204,6 +204,7 @@ def test_input_result_route_ignores_reports_nothing_waits_for(monkeypatch, tmp_p
     assert r.status_code == 200 and r.json() == {"ok": False}
 
 
+@pytest.mark.usefixtures("skills_on")
 def test_a_skills_auto_type_goes_through_act(replay, monkeypatch):
     """"Do it for me" on a replayed skill: the click, then the step's typing
     (set_value), both through act() (the typing through the ladder since F45);

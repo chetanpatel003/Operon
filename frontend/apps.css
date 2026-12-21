@@ -144,14 +144,7 @@
 .oa-signin > span { font-size: 12.5px; color: var(--muted); }
 .oa-pro { margin: 0; padding: 10px 12px; border-radius: 12px; font-size: 12.5px; color: var(--muted);
   background: rgba(243, 212, 138, 0.06); border: 1px solid rgba(243, 212, 138, 0.22); }
-/* Connect Apps on the free plan: catalogue visible, connecting is Pro. */
-.ax-pro { border-color: rgba(243, 212, 138, 0.35); background: linear-gradient(180deg, rgba(243, 212, 138, 0.08), rgba(243, 212, 138, 0.02)); transition: box-shadow 0.3s; }
-.ax-pro .ax-setup-icon { background: rgba(243, 212, 138, 0.14); }
-.ax-pro .ax-setup-icon svg { stroke: var(--gold-text); }
-.ax-pro.flash { box-shadow: 0 0 0 2px rgba(243, 212, 138, 0.55), 0 10px 30px -12px rgba(243, 212, 138, 0.6); }
-.ax-pro-badge { padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700; color: var(--gold-text); background: rgba(243, 212, 138, 0.12); border: 1px solid rgba(243, 212, 138, 0.4); flex: none; }
-.ax-btn.pro { color: var(--gold-text); background: rgba(243, 212, 138, 0.08); border-color: rgba(243, 212, 138, 0.35); box-shadow: none; }
-.ax-btn.pro:hover { background: rgba(243, 212, 138, 0.16); }
+
 /* Account: profile + sign-in rows */
 .oa-signin-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .oa-profile { display: grid; gap: 2px; padding: 12px 14px; border-radius: 14px; background: rgba(var(--ink), 0.025); border: 1px solid var(--border); }

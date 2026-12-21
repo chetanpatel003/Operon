@@ -1,5 +1,5 @@
-/* Oculiz model picker: Auto, the ten Oculiz AI models (what each is good at,
- * how strong it is, what it costs) and the user's own connected AIs.
+/* Oculiz model picker: two kinds of AI only. Oculiz AI (Oculiz picks the model
+ * for each request) and the user's own connected AIs.
  * Shared by the chat composer; the reply label uses the same details. */
 (function () {
   "use strict";
@@ -61,11 +61,11 @@
     catalog = null;
     await load();
     const cur = opts.current || {};
-    const curId = !cur.tool ? "auto" : cur.tool === "oculiz_ai" && byKey[cur.model] ? "oculiz_ai:" + cur.model : cur.tool;
+    const curId = !cur.tool || cur.tool === "oculiz_ai" ? "auto" : cur.tool;
     const rows = [];
     rows.push({ id: "auto", tool: "", model: "", html: `<span class="ml-auto"><img class="oc-ring" src="assets/logo-ring-t.png" alt="" /></span>
-      <span class="ml-main"><span class="ml-top"><b>Auto</b><em class="ml-tag rec">Recommended</em></span>
-      <small>${esc(catalog.auto?.best || "Oculiz picks the right model for each question")}</small></span>`, q: "auto recommended" });
+      <span class="ml-main"><span class="ml-top"><b>Oculiz AI</b><em class="ml-tag rec">Recommended</em></span>
+      <small>${esc(catalog.auto?.best || "Included with your plan: Oculiz picks the right model for each request")}</small></span>`, q: "oculiz ai auto recommended default" });
     const WHY = { off: "Not switched on yet", daily_limit: "Resting until tomorrow: today's allowance is used up" };
     (catalog.models || []).forEach((m) => rows.push({ id: "oculiz_ai:" + m.key, tool: "oculiz_ai", model: m.key, weak: m.level === "lite",
       off: m.available === false, offWhy: WHY[m.why] || "Not available right now",
@@ -85,18 +85,18 @@
     pop.className = "ml-pop";
     pop.setAttribute("role", "listbox");
     pop.innerHTML = `<div class="ml-head"><b>Choose your AI</b><span>Every reply shows which model answered.</span></div>
-      <label class="ml-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="text" placeholder="Search models: code, fast, sees screens…" spellcheck="false" /></label>
+      <label class="ml-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="text" placeholder="Search your AIs…" spellcheck="false" /></label>
       <div class="ml-list"></div>`;
     const list = pop.querySelector(".ml-list");
     const draw = (q) => {
       const show = rows.filter((r) => !q || r.q.includes(q));
       let html = "", lastGroup = "";
       show.forEach((r) => {
-        const g = r.id === "auto" ? "" : r.group === "yours" ? "Your connected AIs" : "Oculiz models · all plans";
+        const g = r.id === "auto" ? "" : "Your connected AIs";
         if (g && g !== lastGroup) { html += `<div class="ml-group">${g}</div>`; lastGroup = g; }
         html += `<button type="button" class="ml-row ${r.id === curId ? "on" : ""} ${r.weak ? "weak" : ""} ${r.off ? "off" : ""}" data-id="${esc(r.id)}" role="option" aria-selected="${r.id === curId}" ${r.off ? `aria-disabled="true" title="${esc(r.offWhy)}"` : ""}>${r.html}${r.id === curId ? '<span class="ml-check">✓</span>' : ""}</button>`;
       });
-      list.innerHTML = html || `<div class="ml-empty">No model matches.</div>`;
+      list.innerHTML = html || `<div class="ml-empty">No AI matches.</div>`;
     };
     draw("");
     document.body.appendChild(pop);

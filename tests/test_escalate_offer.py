@@ -91,6 +91,7 @@ def test_no_carries_on_and_it_is_never_offered_again(replay, monkeypatch, answer
     assert len(offer.shown) == 1 and session.STATE.guide.handovers == 3  # once per task
 
 
+@pytest.mark.usefixtures("skills_on")
 def test_yes_stops_a_skills_auto_run(replay, monkeypatch):
     from backend import skills as skills_mod
 

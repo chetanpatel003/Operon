@@ -65,8 +65,20 @@ def test_yes_answers_the_question_and_looks_at_the_earlier_request():
     ("watch me do this", False, "teach"),
     ("run my invoice skill", False, "skill"),
 ])
-def test_shortcuts_are_routed_around(text, voice, name):
+def test_shortcuts_are_routed_around(text, voice, name, monkeypatch):
+    from backend import skills
+
+    monkeypatch.setattr(skills, "ENABLED", True)  # teach / skill exist only with Skills on
     assert router.shortcut(R(text=text, voice=voice)).name == name
+
+
+@pytest.mark.parametrize("text", ["watch me do this", "run my invoice skill"])
+def test_with_skills_off_for_launch_teach_and_skill_words_are_ordinary_requests(text):
+    from backend import skills
+
+    assert skills.ENABLED is False
+    sc = router.shortcut(R(text=text, voice=False))
+    assert sc is None or sc.name not in ("teach", "skill")
 
 
 def test_shortcuts_keep_todays_guards():

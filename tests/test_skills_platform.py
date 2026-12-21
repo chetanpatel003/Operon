@@ -17,6 +17,14 @@ from fastapi.testclient import TestClient
 
 from backend import skills
 from backend.companion import session
+
+
+@pytest.fixture(autouse=True)
+def _skills_switched_on(monkeypatch):
+    """Skills are off for launch (skills.ENABLED); these tests keep the stored code working."""
+    from backend import skills as _sk
+
+    monkeypatch.setattr(_sk, "ENABLED", True)
 from backend.companion.platform.win import WinPlatform
 from companion_replay import Replay
 

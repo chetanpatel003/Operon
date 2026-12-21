@@ -148,6 +148,7 @@ def test_guide_continue_after_the_click_moves_to_step_two(replay, monkeypatch):
     assert r.trace["path"] == "guide_continue" and r.trace["profile"] == "guide"
 
 
+@pytest.mark.usefixtures("skills_on")
 def test_guide_finishes_and_offers_to_keep_it_as_a_skill(replay):
     """Spreadsheet: two targeted steps, then done(): the walkthrough ends and
     is offered as a skill."""

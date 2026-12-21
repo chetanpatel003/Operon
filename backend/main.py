@@ -84,6 +84,20 @@ app.include_router(agent_routes)
 
 
 @app.middleware("http")
+async def _not_launched(request, call_next):
+    """Skills and Memory are not part of the launch (skills.ENABLED / memory.ENABLED): their API answers 404."""
+    p = request.url.path
+    if p.startswith(("/api/skills", "/api/memory")):
+        from . import memory as _memory, skills as _skills
+
+        if (p.startswith("/api/skills") and not _skills.ENABLED) or (p.startswith("/api/memory") and not _memory.ENABLED):
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse({"detail": "Not available."}, status_code=404)
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def _connections_changed(request, call_next):
     """Adding or removing an AI key, or signing in/out, changes which AIs are
     connected: drop the short-lived cache so the next message sees it."""

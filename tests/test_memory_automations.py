@@ -10,6 +10,12 @@ from backend import automations, memory
 
 
 @pytest.fixture(autouse=True)
+def _memory_switched_on(monkeypatch):
+    """Memory is off for launch (memory.ENABLED); these tests keep the stored code working."""
+    monkeypatch.setattr(memory, "ENABLED", True)
+
+
+@pytest.fixture(autouse=True)
 def data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("OCULIZ_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(memory, "_style_cache", None)

@@ -30,6 +30,12 @@ from . import apps, paths
 
 _lock = threading.RLock()
 
+# Skills (teach Oculiz a task, replay it, "learn from my work") are not part of the launch: off everywhere.
+# With this False the app and orb show no Skills UI, "watch me" / "run my ... skill" are ordinary requests,
+# /api/skills answers 404, no walkthrough is offered as a skill and the work journal never starts.
+# The storage helpers below stay: routines and the time-saved ledger use them.
+ENABLED = False
+
 
 # =============================================================== storage
 def _dir() -> Path:
@@ -64,6 +70,8 @@ def get(sid: str) -> dict | None:
 
 
 def list_all() -> list[dict]:
+    if not ENABLED:
+        return []
     out = []
     for p in _dir().glob("*.json"):
         d = _read(p, None)
@@ -421,6 +429,8 @@ def _norm(s: str) -> str:
 
 def find(query: str) -> dict | None:
     """The skill a spoken name means ("my invoice skill" → "Record a sales invoice")."""
+    if not ENABLED:
+        return None
     words = {w for w in _norm(query).split() if len(w) > 2 and w not in ("the", "my", "and", "for")}
     if not words:
         return None
@@ -598,6 +608,8 @@ def _journal_path() -> Path:
 
 
 def journal_enabled() -> bool:
+    if not ENABLED:
+        return False
     from . import settings as app_settings
 
     return bool((app_settings.load_all().get("skills") or {}).get("learn_from_work", False))

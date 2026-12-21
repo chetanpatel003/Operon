@@ -1432,7 +1432,9 @@ class Output:
             t.guiding_after = False
             emit({"type": "guide_done"})
             tr.step("done", cmd.args, "guide_done")
-            if finished is not None and not finished.skill and len(finished.trail) >= 2:
+            from .. import skills as _skills
+
+            if _skills.ENABLED and finished is not None and not finished.skill and len(finished.trail) >= 2:
                 # A walkthrough that worked: offer to keep it (replays instantly, no AI).
                 # STATE.last_trail reads it from the finished task's step entries.
                 st.keep_trail(finished.rec)

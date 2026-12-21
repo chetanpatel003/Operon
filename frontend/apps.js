@@ -48,8 +48,6 @@
       btn = `<button type="button" class="ax-btn warn" data-act="connect">${SVG.warn}Reconnect</button>`;
     } else if (a.connected) {
       btn = `<button type="button" class="ax-btn on" data-act="disconnect"><span class="lbl-on">${SVG.check}Connected</span><span class="lbl-off">Disconnect</span></button>`;
-    } else if (state.mode === "pro") {
-      btn = `<button type="button" class="ax-btn pro" data-act="connect" title="Part of Oculiz Pro">Pro</button>`;
     } else {
       btn = `<button type="button" class="ax-btn" data-act="connect">Connect</button>`;
     }
@@ -65,18 +63,6 @@
     const q = state.query.trim().toLowerCase();
     return state.apps.filter((a) => (state.filter === "All" || (state.filter === "Connected" ? a.connected : a.category === state.filter))
       && (!q || [a.name, a.slug, a.description, a.category].some((t) => String(t || "").toLowerCase().includes(q))));
-  }
-
-  function proCard() {
-    if (state.mode !== "pro") return "";
-    return `<div class="ax-setup ax-pro${state.proFlash ? " flash" : ""}">
-      <div class="ax-setup-head">
-        <span class="ax-setup-icon">${SVG.plug}</span>
-        <div><b>Connect Apps is part of Oculiz Pro</b>
-          <span>Let Oculiz read, write and act in Gmail, Calendar, Slack, Notion and 80+ more apps. Pro is coming soon.</span></div>
-        <span class="ax-pro-badge">Pro</span>
-      </div>
-    </div>`;
   }
 
   function setupCard() {
@@ -123,7 +109,6 @@
     if (state.more.length) groups.push(["More apps", state.more]);
 
     root.innerHTML = `
-      ${proCard()}
       ${setupCard()}
       ${state.error ? `<div class="ax-banner">${SVG.warn}<span>${esc(state.error)}</span><button type="button" class="ghost-btn" data-act="retry">Try again</button></div>` : ""}
       <div class="ax-toolbar">
@@ -199,13 +184,8 @@
   }
 
   async function connect(slug) {
-    if (state.mode === "pro") {
-      state.proFlash = true;
-      render();
-      state.root.querySelector(".ax-pro")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      setTimeout(() => { state.proFlash = false; render(); }, 900);
-      return;
-    }
+    // The same Connect button for every account (no plan badges). If this account can't connect apps
+    // yet, the server says so and the line shows under the app.
     if (state.mode === "none") {
       state.setupOpen = true;
       render();
