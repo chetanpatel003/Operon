@@ -179,6 +179,9 @@ def wants_answer(goal: str) -> bool:
     return bool(_re.search(_ASKS, (goal or "").lower()))
 
 
+SLOW_RETRIES = 2  # a slow planner reply is asked again this many times in one task before the task gives up
+
+
 def web_lookup(goal: str) -> Optional[tuple]:
     """(site name, search URL, query) when the words ask to look something up on Google, Wikipedia or the web
     ("When was the Eiffel Tower built? Look it up on Wikipedia and tell me", "google the weather in Pune"), else None.
@@ -844,6 +847,7 @@ class Engine:
         self._driven = 0  # commands sent to the screen through the actor (click, type, key, scroll): not opens, play or Files
         self._opens = 0  # how many of those only opened an app or a page
         self._bad = 0
+        self._slow = 0  # planner replies that took too long and were tried again (SLOW_RETRIES at most)
         self._obs: Optional[Observation] = None
         self._home = None  # (the user's window, the pointer) before a play opened its app
         self._before: Optional[list] = None  # the controls before Oculiz acted (the done check compares)
@@ -1859,6 +1863,14 @@ class Engine:
                 except StopAsyncIteration:
                     break
                 except asyncio.TimeoutError:
+                    if self._slow < SLOW_RETRIES and not self.stopped():
+                        # Live, 21 Dec: the AI's reply to one big page (Amazon, 168 controls and a picture) took
+                        # 18-20 s now and then while most took 2-9 s, and one slow reply ended the whole task. A slow
+                        # reply is asked again (a fresh look); only a second or third in one task ends it.
+                        self._slow += 1
+                        self.trace.event("planner", outcome="timeout_retry", first=first, n=self._slow)
+                        self._again = True  # ask again at once: not a look with nothing to do
+                        return None
                     self.trace.event("planner", outcome="timeout", first=first)
                     return self._result(FAILED, "I couldn't reach the AI in time.")
                 if chunk is None:  # stopped while the planner was writing

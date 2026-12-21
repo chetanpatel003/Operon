@@ -335,3 +335,24 @@ def test_engine_never_calls_a_driver_act_itself():
 
     src = inspect.getsource(loop)
     assert "driver.act(" not in src and ".act(cmd" not in src
+
+
+async def test_one_slow_reply_is_asked_again_instead_of_ending_the_task():
+    """Live, 21 Dec: one 20 s reply to a big Amazon page ended "... send it to Chetan" with "I couldn't reach the AI
+    in time", while the replies before and after took 2-9 s."""
+    import asyncio as _asyncio
+
+    allow(Mode.DRIVE)
+    calls = []
+
+    class SlowOnce:
+        async def stream(self, req):
+            calls.append(1)
+            if len(calls) == 1:
+                await _asyncio.sleep(0.3)
+            yield 'done "ok"\n'
+
+    d = mail_driver()
+    res = await Engine(goal="x", driver=d, planner=SlowOnce(), host=RecHost(), actor=DirectActor(d),
+                       limits=EngineLimits(first_word_s=0.05)).run()
+    assert res.outcome != FAILED and len(calls) == 2

@@ -44,6 +44,18 @@ RISK_TIMEOUT_S = 2.5
 OWN_APP_NAMES = ("oculiz",)
 
 
+def own_app(where: str) -> bool:
+    """The window is Oculiz's own app (its process or bundle: "Oculiz", "oculiz.exe", "com.oculiz.app"). Never by a
+    window's title: live, 21 Dec, a terminal titled "Oculiz-Development-Session" was refused as Oculiz's own window,
+    and so would be a folder named Oculiz or a document called "Oculiz plan"."""
+    w = " ".join(str(where or "").split()).lower()
+    if not w or "://" in w:
+        return False
+    if w in ("com.oculiz.app", "oculiz app"):
+        return True
+    return w.removesuffix(".exe").removesuffix(".app") in OWN_APP_NAMES
+
+
 @dataclass(frozen=True)
 class Verdict:
     action: str
@@ -122,8 +134,7 @@ def _control_at(obs: Observation, x: float, y: float) -> Optional[Control]:
 
 
 def hard_deny(cmd: Command, ctl: Optional[Control], obs: Observation, check: Optional[object]) -> Optional[Verdict]:
-    where = f"{obs.where} {obs.title}".lower()
-    if cmd.kind in DRIVER_ACTING and any(n in where for n in OWN_APP_NAMES) and "://" not in (obs.where or ""):
+    if cmd.kind in DRIVER_ACTING and own_app(obs.where):
         return Verdict(DENY, "own_window", "I don't act on Oculiz's own windows.")
     if check is not None and getattr(check, "tier", None) == Tier.NEVER:
         code = getattr(check, "reason_code", "") or "tier_never"

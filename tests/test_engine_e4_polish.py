@@ -168,3 +168,14 @@ def test_first_run_guide_matches_what_ships():
     from backend.companion.engine.entry import plan_summary
 
     assert "This was a dry run, so nothing was clicked." in plan_summary(["a", "  b"])
+
+
+@pytest.mark.parametrize("where, own", [
+    ("Oculiz", True), ("oculiz.exe", True), ("com.oculiz.app", True), ("Oculiz.app", True),
+    ("WindowsTerminal", False), ("explorer", False), ("WINWORD", False), ("https://oculiz.com/", False), ("", False),
+])
+def test_oculiz_own_window_is_known_by_its_app_never_by_a_title(where, own):
+    """Live, 21 Dec: a terminal titled "Oculiz-Development-Session" was refused as Oculiz's own window."""
+    from backend.companion.engine import safety
+
+    assert safety.own_app(where) is own
