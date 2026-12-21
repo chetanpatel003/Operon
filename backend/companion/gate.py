@@ -494,6 +494,16 @@ def attach_only(name: str) -> bool:
     return bool(_ATTACH_ONLY.match(n)) and not commit_label(_ATTACH_ONLY.sub(" ", n, count=1))
 
 
+_ICON_ONLY = re.compile(r"^\W*(?:icon|button|img|image|svg|glyph|arrow|paper ?plane|plane|tick|check ?mark)?\W*$", re.I)
+
+
+def _has_words(name: str) -> bool:
+    """The control's name says what it does in words ("Chetan De Gea", "Attach"), not only a symbol or an icon's name
+    ("➤", "paper plane", "")."""
+    n = " ".join(str(name or "").split())
+    return bool(re.search(r"[^\W\d_]{2,}", n)) and not _ICON_ONLY.match(n)
+
+
 def is_link(control: dict | None) -> bool:
     """A web link (role or kind link / hyperlink): following it opens a page."""
     c = control or {}
@@ -528,9 +538,14 @@ def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
         # already says (fast:navigate). Live, 21 Dec: "open the Amazon reviews ... and send it to Chetan" asked to
         # click the book's title link and "10,714 ratings", because in a task that sends every control counted as the
         # send button; with no answer it asked again and again and never got to the screenshot.
-        if scope is not None and c and not is_link(c) and str(c.get("kind") or _kind_of_role(role)) == "button" \
-                and any(r.action in COMMITS for r in scope.rules):
-            return IRREVERSIBLE
+        if scope is not None and c and not is_link(c) and str(c.get("kind") or _kind_of_role(role)) == "button":
+            acts = {r.action for r in scope.rules if r.action in COMMITS}
+            # A form, a payment or a delete can commit on any button ("Next", "Continue"), so every button asks.
+            # A send happens at a Send control: one whose words say so (commit_label below) or an icon with no words
+            # (a paper plane). Live, 21 Dec, "... send it to Chetan on WhatsApp": "Chetan De Gea" in the chat list
+            # asked like the Send button; opening a chat, picking a contact or attaching never sends anything.
+            if acts - {"send"} or (acts and not (_has_words(label) or _has_words(str(c.get("name") or "")))):
+                return IRREVERSIBLE
     if commit_label(label or "") or commit_label(str(c.get("name") or "")):
         return IRREVERSIBLE
     return REVERSIBLE

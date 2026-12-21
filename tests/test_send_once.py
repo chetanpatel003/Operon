@@ -197,3 +197,21 @@ async def test_a_no_answer_on_the_gates_card_ends_the_task_instead_of_asking_aga
                        planner=ScriptedPlanner(["click @1\n", "click @2\n", "click @3\n"]), host=RecHost(),
                        actor=actor).run()
     assert res.outcome == DECLINED and len(calls) == 1
+
+
+def test_in_a_task_that_sends_opening_the_chat_never_asks_but_send_and_an_icon_do():
+    """Live, 21 Dec: 'Click "Chetan De Gea" in WhatsApp' asked, in "... send it to Chetan on WhatsApp"."""
+    from backend.companion import act, gate
+
+    sc = tasks_mod.Scope(rules=gate_scope.send_to_person(GOAL))
+    for name in ("Chetan De Gea", "Search or start a new chat", "Attach", "New chat"):
+        assert gate.control_tier("click", {"role": "button", "name": name}, name, sc) == act.REVERSIBLE, name
+    for name in ("Send", "", "➤", "paper plane"):
+        assert gate.control_tier("click", {"role": "button", "name": name}, name, sc) == act.IRREVERSIBLE, name
+
+
+def test_a_form_still_asks_on_any_button():
+    from backend.companion import act, gate
+
+    sc = tasks_mod.Scope(rules=(tasks_mod.ScopeRule("submit", "the feedback form"),))
+    assert gate.control_tier("click", {"role": "button", "name": "Next"}, "Next", sc) == act.IRREVERSIBLE
