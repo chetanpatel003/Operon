@@ -494,6 +494,12 @@ def attach_only(name: str) -> bool:
     return bool(_ATTACH_ONLY.match(n)) and not commit_label(_ATTACH_ONLY.sub(" ", n, count=1))
 
 
+def is_link(control: dict | None) -> bool:
+    """A web link (role or kind link / hyperlink): following it opens a page."""
+    c = control or {}
+    return any(str(c.get(k) or "").lower().replace(" ", "") in ("link", "hyperlink") for k in ("kind", "role"))
+
+
 def _kind_of_role(role: str) -> str:
     return "control" if (role or "").lower().replace(" ", "") in _NOT_BUTTONS else "button"
 
@@ -518,7 +524,11 @@ def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
         if scope is not None and any(r.action == "send" for r in scope.rules) and \
                 (attach_only(label) or attach_only(str(c.get("name") or ""))):
             return REVERSIBLE
-        if scope is not None and c and str(c.get("kind") or _kind_of_role(role)) == "button" \
+        # A link opens a page: it commits only when its words say so (commit_label below), as the engine's own check
+        # already says (fast:navigate). Live, 21 Dec: "open the Amazon reviews ... and send it to Chetan" asked to
+        # click the book's title link and "10,714 ratings", because in a task that sends every control counted as the
+        # send button; with no answer it asked again and again and never got to the screenshot.
+        if scope is not None and c and not is_link(c) and str(c.get("kind") or _kind_of_role(role)) == "button" \
                 and any(r.action in COMMITS for r in scope.rules):
             return IRREVERSIBLE
     if commit_label(label or "") or commit_label(str(c.get("name") or "")):

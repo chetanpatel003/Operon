@@ -161,3 +161,39 @@ def test_the_send_card_says_to_whom():
     assert asked_send.send_card(obs, "Send 1 selected") == "Send it to Chetan De Gea on WhatsApp now?"
     bare = Observation(lane=Lane.DESKTOP, controls=(), where="WhatsApp", title="WhatsApp")
     assert asked_send.send_card(bare, "Send") == 'Send it now? Oculiz will press "Send" on WhatsApp.'
+
+
+def test_in_a_task_that_sends_a_link_on_another_site_never_asks():
+    """Live, 21 Dec: the book's title link and its ratings link on Amazon asked, again and again, in "open the
+    reviews ... and send it to Chetan on WhatsApp"; the Send press is the one card."""
+    from backend.companion import act, gate
+
+    sc = tasks_mod.Scope(rules=gate_scope.send_to_person(GOAL))
+    for name in ("The Inner Game of Tennis: The Classic Guide", "10,714 ratings"):
+        assert gate.control_tier("click", {"role": "link", "name": name}, name, sc) == act.REVERSIBLE
+    assert gate.control_tier("click", {"role": "button", "name": "Send"}, "Send", sc) == act.IRREVERSIBLE
+
+
+async def test_a_no_answer_on_the_gates_card_ends_the_task_instead_of_asking_again():
+    """Live, 21 Dec: the gate's card got no answer, the planner tried the next link, the gate asked again, three
+    times. A no (or no answer) on any card ends the task, once."""
+    from backend.companion.engine.loop import DECLINED, Engine
+    from backend.companion.engine.planner import ScriptedPlanner
+    from backend.companion.autopilot.types import ActResult
+    from tests.engine_fakes import RecHost, mail_driver
+    from backend.companion.engine import modes
+    from backend.companion.engine.modes import Mode
+
+    modes.set_consent(Mode.DRIVE, True)
+    modes.set_mode(Mode.DRIVE)
+    d = mail_driver()
+    calls = []
+
+    async def actor(cmd, ctl, obs, confirmed):
+        calls.append(cmd)
+        return ActResult(False, reason="declined")
+
+    res = await Engine(goal="open the reviews and send it to Chetan", driver=d,
+                       planner=ScriptedPlanner(["click @1\n", "click @2\n", "click @3\n"]), host=RecHost(),
+                       actor=actor).run()
+    assert res.outcome == DECLINED and len(calls) == 1

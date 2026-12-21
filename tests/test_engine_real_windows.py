@@ -680,6 +680,48 @@ def test_a_lookup_opens_only_when_the_user_says_open():
     assert site == "Google" and "google.com/search?q=trains+from+Delhi+to+Pune" in url
 
 
+@pytest.mark.parametrize("task, query", [
+    ("open doom on wikipedia", "doom"),                                  # live, 21 Dec: searched "open doom"
+    ("Open the Wikipedia page for Ratan Tata", "Ratan Tata"),
+    ("pull up the eiffel tower article on wikipedia", "eiffel tower"),
+    ("show me black holes on wikipedia", "black holes"),
+    ("open wikipedia and look up Ratan Tata", "Ratan Tata"),
+])
+def test_the_asking_words_are_never_searched(task, query):
+    from backend.companion.engine.loop import web_lookup
+
+    assert web_lookup(task)[2] == query
+
+
+def test_opening_a_page_is_not_a_question():
+    from backend.companion.engine.loop import wants_answer
+
+    assert not wants_answer("open doom on wikipedia")
+    assert not wants_answer("open wikipedia and look up Ratan Tata")
+    assert wants_answer("open wikipedia and tell me when the Eiffel Tower was built")
+    assert wants_answer("Who is Ratan Tata? open it on wikipedia")
+
+
+async def test_open_doom_on_wikipedia_is_told_to_open_or_ask_never_to_answer(monkeypatch):
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost, mail_driver
+
+    d = mail_driver()
+    eng = Engine(goal="open doom on wikipedia", driver=d, planner=ScriptedPlanner(["done\n"]), host=RecHost(),
+                 actor=DirectActor(d))
+    opened = []
+
+    async def cmd(c, t0, **kw):
+        opened.append(c.url)
+
+    monkeypatch.setattr(eng, "_command", cmd)
+    await eng._web_lookup()
+    assert opened and opened[0].endswith("search=doom")
+    hint = eng._answers[-1]
+    assert "OPEN a page" in hint and "ask which one" in hint and "Read the answer" not in hint
+
+
 async def test_a_live_question_is_searched_in_the_background_and_answered_in_the_card(monkeypatch):
     from backend.companion.engine import loop
     from backend.companion.engine.loop import DONE, Engine

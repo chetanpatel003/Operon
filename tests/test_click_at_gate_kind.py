@@ -41,9 +41,18 @@ def test_a_pixel_click_into_a_field_is_not_a_commit_in_a_task_that_submits(monke
     assert a.label == "Your name"
 
 
-@pytest.mark.parametrize("kind", ["button", "splitbutton", "link", "menuitem"])
+@pytest.mark.parametrize("kind", ["button", "splitbutton", "menuitem"])
 def test_a_pixel_click_on_a_button_still_commits_in_a_task_that_submits(monkeypatch, kind):
     tier, _ = _tier(monkeypatch, "Next", {"kind": kind, "name": "Next"})
+    assert tier == act.IRREVERSIBLE
+
+
+@pytest.mark.parametrize("kind", ["link", "hyperlink"])
+def test_a_link_opens_a_page_and_commits_only_by_its_words(monkeypatch, kind):
+    """Live, 21 Dec: in a task that sends, the Amazon book link and "10,714 ratings" asked like a Send button."""
+    tier, _ = _tier(monkeypatch, "10,714 ratings", {"kind": kind, "name": "10,714 ratings"})
+    assert tier == act.REVERSIBLE
+    tier, _ = _tier(monkeypatch, "Buy now", {"kind": kind, "name": "Buy now"})
     assert tier == act.IRREVERSIBLE
 
 

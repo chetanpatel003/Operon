@@ -66,7 +66,9 @@ class Gate:
         ctl = {"app": app, "name": label, "role": control.role if control is not None else ""}
         if command.kind == CommandKind.CLICK_AT and control is None and at_point:
             # What Accessibility calls it: only a button, link or menu item is one the task's "submit" makes commit.
-            ctl["kind"] = "button" if str(at_point.get("kind") or "") in POINT_BUTTONS else "control"
+            got = str(at_point.get("kind") or "").lower()
+            # a link stays a link: it opens a page and commits only by its words (gate.is_link, live 21 Dec)
+            ctl["kind"] = "link" if got in ("link", "hyperlink") else "button" if got in POINT_BUTTONS else "control"
         done: list[ActResult] = []
 
         async def perform(turn, action, tier):

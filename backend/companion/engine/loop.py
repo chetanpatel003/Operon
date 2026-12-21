@@ -168,6 +168,17 @@ def kind_named(goal: str, app: str = "", host: str = "") -> bool:
     return False
 
 
+_ASKS = r"\?|\b(?:tell|what|what's|whats|who|who's|when|where|why|how|which|explain|summari[sz]e|find\s+out|" \
+        r"answer|meaning\s+of)\b"
+
+
+def wants_answer(goal: str) -> bool:
+    """The words ask for an answer (a question, "tell me", "find out"), not only for a page to be opened."""
+    import re as _re
+
+    return bool(_re.search(_ASKS, (goal or "").lower()))
+
+
 def web_lookup(goal: str) -> Optional[tuple]:
     """(site name, search URL, query) when the words ask to look something up on Google, Wikipedia or the web
     ("When was the Eiffel Tower built? Look it up on Wikipedia and tell me", "google the weather in Pune"), else None.
@@ -179,12 +190,13 @@ def web_lookup(goal: str) -> Optional[tuple]:
     low = g.lower()
     if not g or len(g) > 300 or _re.search(_LOOKUP_NOT, low):
         return None
-    if not _re.search(r"\b(?:open|go\s+to|pull\s+up|bring\s+up|show\s+(?:me\s+)?(?:it\s+)?(?:on|in))\b", low):
+    if not _re.search(r"\b(?:open|go\s+to|pull\s+up|bring\s+up|show\s+me|show\s+(?:it\s+)?(?:on|in))\b", low):
         return None  # a question is answered in a card (the planner's done, or its web search): nothing opens
     site = next((s for s in _LOOKUP_SITE if _re.search(r"\b" + s[0] + r"\b", low)), None)
     if site is None and not _re.match(r"^\W*google\s+", low):
         return None
-    if not _re.search(r"\b" + _LOOKUP_VERB + r"\b|\bon\s+(?:google|wikipedia)\b|^\W*google\s+", low):
+    if not _re.search(r"\b" + _LOOKUP_VERB + r"\b|\bon\s+(?:google|wikipedia)\b|^\W*google\s+|"
+                      r"\bwiki(?:pedia)?\s+(?:page|article|entry)\b", low):
         return None
     g = _re.sub(r"^\W*(?:please\s+)?(?:open|go\s+to|pull\s+up|bring\s+up)\s+(?:up\s+)?(?:google|wikipedia|the\s+web)"
                 r"(?:\s+in\s+\w+)?\s*(?:,|and|then)?\s*", "", g, flags=_re.I)
@@ -194,10 +206,16 @@ def web_lookup(goal: str) -> Optional[tuple]:
         q = _re.sub(r"\b" + _LOOKUP_VERB + r"\s+(?:(?:on|in|at)\s+)?(?:google|wikipedia|the\s+web|online|the\s+internet)"
                     r"(?:\s+(?:for|about))?\b", " ", g, flags=_re.I)
         q = _re.sub(r"^\W*google\s+(?:for\s+)?", " ", q, flags=_re.I)
-    q = _re.sub(r"\b(?:and\s+)?(?:tell|show|let)\s+me\b.*$", " ", q, flags=_re.I)
+    q = _re.sub(r"(?<=\w)[\s,]+(?:and\s+)?(?:tell|show|let)\s+me\b.*$", " ", q, flags=_re.I)  # "... and tell me": not a
+    # request that starts with "show me"
     q = _re.sub(r"^\W*(?:(?:hey|ok|okay)\s+)?(?:oculiz\W+)?(?:please\s+)?(?:can\s+you\s+)?", "", q, flags=_re.I)
     q = _re.sub(r"\s+(?:on|in)\s+(?:google|wikipedia|the\s+web|online)\s*$", "", q.strip(" .,;:!"), flags=_re.I)
     q = _re.sub(r"^\W*" + _LOOKUP_VERB + r"\s+(?:for\s+|about\s+)?", "", q.strip(), flags=_re.I)
+    # live, 21 Dec: "open doom on wikipedia" searched for "open doom". The asking words are never the thing searched
+    # for: "open / go to / pull up / bring up / show me (the page / article for)" go, so the search is "doom".
+    q = _re.sub(r"^\W*(?:open|go\s+to|pull\s+up|bring\s+up|show\s+(?:me\s+)?)\s*(?:up\s+)?(?:the\s+)?"
+                r"(?:(?:wiki(?:pedia)?\s+)?(?:page|article|entry)\s+(?:for|on|about|of)\s+)?", "", q.strip(), flags=_re.I)
+    q = _re.sub(r"\s+(?:(?:wiki(?:pedia)?\s+)?(?:page|article|entry))\s*$", "", q.strip(), flags=_re.I)
     q = " ".join(q.split()).strip(" .,;:!")
     if len(q) < 3:
         return None
@@ -1180,9 +1198,21 @@ class Engine:
                                 use_model=False)
         except _Replan:
             return
-        self._answers.append(f'THE {site.upper()} SEARCH FOR "{q[:120]}" IS OPEN ON THIS SCREEN. Read the answer off '
-                             "it (open the best result if the answer isn't shown), then write done with the answer "
-                             "itself, short. Never type the question anywhere else and never hand it to a job.")
+        if wants_answer(self.goal):
+            self._answers.append(f'THE {site.upper()} SEARCH FOR "{q[:120]}" IS OPEN ON THIS SCREEN. Read the answer '
+                                 "off it (open the best result if the answer isn't shown), then write done with the "
+                                 "answer itself, short. Never type the question anywhere else and never hand it to a "
+                                 "job.")
+        else:
+            # live, 21 Dec: "open doom on wikipedia" was told to "read the answer off it", opened nothing more, and
+            # said "I opened the article for Doom, the 1993 video game" over Wikipedia's list of meanings. Opening a
+            # page is not a question: open the page the words name, ask which one when the words fit several, and say
+            # only what the screen shows.
+            self._answers.append(f'THE {site.upper()} SEARCH FOR "{q[:120]}" IS OPEN ON THIS SCREEN. The user asked '
+                                 "to OPEN a page, not a question. If this screen is that page, write done. If it "
+                                 "lists several pages and the words fit one plainly, open it. If the words fit "
+                                 "several (a list of meanings), ask which one, with the main choices. Say only what "
+                                 "this screen shows: never name a page that isn't open.")
 
     async def _media(self, inst) -> Optional[EngineResult]:
         """A player's own controls, in the background: Windows' media sessions (platform/media.win_sessions). No
@@ -2592,6 +2622,14 @@ class Engine:
                          act_ms=int((time.monotonic() - t1) * 1000), line_ms=int((time.monotonic() - t0) * 1000))
         if self.stopped():
             raise _Finish(self._result(STOPPED, "Stopped."))
+        if not res.ok and res.reason == "declined":
+            # The gate's own card (act.py) got a no, or no answer. A no ends the task, as on the engine's card above.
+            # Live, 21 Dec: with no answer the planner tried the next link and the gate asked again, three times, and
+            # the task never got anywhere ("infinite confirmation"). act.py has already said "Okay, I didn't do that" /
+            # "No answer, so I didn't do that".
+            entry.state = tasks_mod.SKIPPED
+            self.trace.event("confirm", rule="gate", answer="no")
+            raise _Finish(self._result(DECLINED, "I stopped there. Nothing else changed."))
         if not res.ok:
             self._failed[key] = (tries[0] + 1, str(res.reason or ""))
             there = str(getattr(self.driver, "at_point", "") or "")
