@@ -11,6 +11,8 @@
  * button with its icon, name, short location and date; Cancel; click only)
  * and the choice card (ev.kind "choice": the model's ask(), its choices as
  * buttons; click only).
+ * The question card (ev.kind "question", 22 Dec): the engine's open question; the user types the answer in its box
+ * (Enter or Send) or says it; Stop or Esc ends the task. The answer goes back as "reply:<words>".
  * Loaded by companion.html before companion.js; tests/test_gate_confirm.py
  * runs build() under node with a stand-in document. */
 (function (root) {
@@ -114,6 +116,37 @@
       row.appendChild(cancel);
       el.appendChild(row);
       return { el, confirmButton: first, setHint(text) { hint.textContent = String(text || ""); } };
+    }
+
+    if (ev && ev.kind === "question") {
+      hint.textContent = "Type your answer, or say it. Esc to stop.";
+      const row = doc.createElement("div");
+      row.className = "cc-actions cc-question";
+      const input = doc.createElement("input");
+      input.type = "text";
+      input.className = "cc-input";
+      input.maxLength = 300;
+      input.setAttribute("aria-label", "Your answer");
+      input.placeholder = "Your answer";
+      const send = doc.createElement("button");
+      send.type = "button";
+      send.className = "cc-confirm";
+      send.textContent = "Send";
+      const stop = doc.createElement("button");
+      stop.type = "button";
+      stop.className = "cc-cancel";
+      stop.textContent = "Stop";
+      const go = () => { const v = String(input.value || "").trim(); if (v && on.answer) on.answer("reply:" + v.slice(0, 300)); };
+      send.addEventListener("click", (e) => { if (e && e.stopPropagation) e.stopPropagation(); go(); });
+      stop.addEventListener("click", (e) => { if (e && e.stopPropagation) e.stopPropagation(); on.cancel(); });
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { if (e.preventDefault) e.preventDefault(); go(); }
+      });
+      row.appendChild(input);
+      row.appendChild(send);
+      row.appendChild(stop);
+      el.appendChild(row);
+      return { el, confirmButton: input, input, setHint(text) { hint.textContent = String(text || ""); } };
     }
 
     if (ev && ev.kind === "choice" && Array.isArray(ev.choices)) {
@@ -284,6 +317,9 @@
       if (key === "Enter") return "allow_once";
       if (key === "Escape") return "deny";
       return "";
+    }
+    if (kind === "question") {
+      return key === "Escape" ? "cancel" : "";  // Enter belongs to the answer box (Send)
     }
     if (kind === "picker" || kind === "choice") {
       if (key === "Escape") return "cancel";

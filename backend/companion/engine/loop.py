@@ -93,6 +93,14 @@ class Host(Protocol):
 Actor = Callable[[Command, Optional[Control], Observation, bool], Awaitable[ActResult]]
 
 
+def is_open_question(cmd) -> bool:
+    """The model's `ask "question"` with no choices of its own: the translator gave it Done, carry on / Stop (F250b).
+    A bare `ask` (BARE_ASK: the step handed to the user) is not a question."""
+    from ..autopilot.translator import BARE_ASK, CARRY_ON, STOP_CHOICE
+
+    return tuple(cmd.choices or ()) == (CARRY_ON, STOP_CHOICE) and (cmd.text or "").strip() != BARE_ASK
+
+
 def control_names(obs: Optional[Observation]) -> list:
     """The screen's buttons and fields by name (and state): what "done" can be read from when the text doesn't change."""
     out = []
@@ -2819,7 +2827,13 @@ class Engine:
         if self.mode == Mode.DRY_RUN:
             self.tasks.add_command("Ask you a question", "ask", tasks_mod.PLANNED)
             raise _Finish(await self._show_plan())
-        answer = await self.host.ask(cmd.text[:200], cmd.choices)
+        open_ask = getattr(self.host, "ask_open", None)
+        if callable(open_ask) and is_open_question(cmd):
+            # 22 Dec: a question with nothing to pick from takes the user's own words, typed or said; never a
+            # "Done, carry on / Stop" card that drops the answer and asks the same thing again.
+            answer = await open_ask(cmd.text[:200])
+        else:
+            answer = await self.host.ask(cmd.text[:200], cmd.choices)
         self.trace.event("ask", answered=answer is not None)
         if answer is None:
             raise _Finish(self._result(ASKED, "OK, I've stopped."))

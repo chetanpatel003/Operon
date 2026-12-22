@@ -141,6 +141,15 @@ def objects(text: str) -> set[str]:
     return words(_DESTINATION.sub(" ", text) if _PUTS.search(text) else text)
 
 
+def _names_mostly(objs: set[str], task) -> bool:
+    """The words are mostly about that earlier task (or name three of its things), not one shared word in a long new
+    request. Live, 22 Dec: "take a screenshot of this screen ... and send that screenshot on Bitchless Bros in
+    WhatsApp" went back to the "find my logo in Downloads" task, because that task had listed a "Screenshot ....png";
+    the send ran with the logo task's permissions (open files in Downloads), so every WhatsApp click asked."""
+    known, new = _overlap(objs, vocab(task))
+    return known >= new or known >= 3
+
+
 def _antecedent_before(head: str, mine: set[str]) -> bool:
     """Live, 18 Dec: "make an Excel sheet of sales ... save it in Documents and open it" joined the weather task
     before it, because of "it". A pronoun points back to the task only when nothing before it in the same words can
@@ -212,7 +221,7 @@ def decide(text: str, store, *, click: bool = False, present: bool = False, guid
         n = _overlap(objs, vocab(t))[0]
         if n > best_n:
             best, best_n = t, n
-    if best is not None and best_n > _overlap(objs, mine)[0] and (objs - WEAK):
+    if best is not None and best_n > _overlap(objs, mine)[0] and (objs - WEAK) and _names_mostly(objs, best):
         return out("back", "words:names_earlier", best)
     if BACK.search(said):
         # "back to my desktop files", "the previous task": the recent task the words fit best (places and kinds

@@ -70,8 +70,25 @@ def _app(obs: Observation) -> str:
     return (obs.where or obs.title or "this app").removesuffix(".Root")[:60]
 
 
+# A chat or mail row's name carries its time and the last message ("Bitchless Bros 17:32 You : Confirmation card ka
+# issue solve"). Live, 22 Dec: the card read 'Click "Bitchless Bros 17:32 You : Confirmation " in WhatsApp?'. The card
+# names the row by what comes before its time.
+_ROW_TIME = re.compile(r"\s(?:\d{1,2}[:.]\d{2}(?:\s?[AaPp][Mm])?|yesterday|today|monday|tuesday|wednesday|thursday|"
+                       r"friday|saturday|sunday|\d{1,2}/\d{1,2}/\d{2,4})\b.*$", re.I)
+
+
+def card_name(s: str) -> str:
+    """A control's name as a card shows it: one line, a list row without its time and preview, at most 40 characters
+    (an ellipsis when cut)."""
+    n = " ".join((s or "").split())
+    head = _ROW_TIME.sub("", n).strip(" ,:;-")
+    if len(head) >= 2 and head != n and not re.search(r"\b(?:at|on|by|from|until|till|before|after|since)$", head, re.I):
+        n = head
+    return n if len(n) <= 40 else n[:39].rstrip() + "…"
+
+
 def _quote(s: str) -> str:
-    return '"' + " ".join((s or "").split())[:40] + '"'
+    return '"' + card_name(s) + '"'
 
 
 def secure_target(cmd: Command, ctl: Optional[Control]) -> bool:

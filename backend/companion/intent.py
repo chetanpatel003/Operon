@@ -273,6 +273,24 @@ def hands_free_yes_no(text: str) -> str:
     return "unclear"
 
 
+_STOP_ONLY = frozenset(("stop", "cancel", "never mind", "nevermind", "forget it", "leave it", "nothing", "no", "quit"))
+
+
+def question_answer(text: str) -> str:
+    """A question card's spoken answer (22 Dec): "stop" for a plain stop ("stop", "cancel", "never mind", with casual
+    words round it), "" for nothing heard, else the user's own words, as said."""
+    words = " ".join((text or "").split()).strip()
+    t = " ".join(re.sub(r"[^\w\s']", " ", words.lower()).split())
+    if not t:
+        return ""
+    rest = t
+    for w in sorted(_STOP_ONLY, key=len, reverse=True):
+        rest = re.sub(rf"(?<![\w']){re.escape(w)}(?![\w'])", " ", rest)
+    if rest != t and all(x in _HF_SOFT or x in ("that", "it", "please") for x in rest.split()):
+        return "stop"
+    return words
+
+
 # A choice card answered by voice ("Doctor Doom or Avengers: Doomsday?" -> "Dr. Doom"). The user, 20 Dec: when they are
 # talking to Oculiz, saying the choice is enough.
 _PICK_SAME = {"dr": "doctor", "mr": "mister", "mrs": "missus", "st": "saint", "vs": "versus", "&": "and", "1st": "first",
