@@ -242,14 +242,19 @@ def yes_no(text: str) -> str:
 # Live, 20 Dec (Windows): a hands-free listen once confirmed a card with nobody answering it, so a bare "okay", "sure"
 # or "yeah" (said, and misheard from noise, all the time) never answers. But the user saying "Yeah, confirm." was
 # refused too (later that day, the WhatsApp send): the answer word with casual words around it is an answer.
-_HF_YES = ("yes", "confirm", "confirmed", "go ahead", "send it", "send", "yes please")
+# Live, 22 Dec: "Yeah." said to a card four times was "unclear" each time and the card timed out. A plain yes-word said
+# on its own is a deliberate answer; "okay" and "sure" stay casual (the user, 20 Dec: room talk never confirms).
+_HF_YES = ("yes", "confirm", "confirmed", "go ahead", "send it", "send", "yes please", "yeah", "yep", "yup", "haan")
 _HF_NO = ("no", "nope", "cancel", "stop", "don't", "dont", "do not", "wait", "not now", "never mind", "nevermind")
 _HF_SOFT = frozenset("yeah yep yup ya ok okay sure please oculiz now it that just alright right correct do go ahead "
-                     "send yes confirm confirmed sir so".split())
+                     "send yes confirm confirmed sir so haan for".split())
 
 
 def _hf_has(t: str, words) -> bool:
     return any(re.search(rf"(?<![\w']){re.escape(w)}(?![\w'])", t) for w in words)
+
+
+CARD_TERMS = ("confirm", "cancel", "yes", "no", "stop", "go ahead")  # Deepgram key terms while a card listens
 
 
 def hands_free_yes_no(text: str) -> str:

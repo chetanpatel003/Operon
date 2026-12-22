@@ -1788,6 +1788,11 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
                 d = resolve.Decision("continue", "intent:pending", STATE.tasks.active.id, ms=d.ms)
         else:
             d = await resolve.resolve(text, STATE.tasks, click=click, guide=STATE.guide is not None)
+    if d.rule == "words:resume":
+        # "go on" after a task stopped: that task comes back, with its own words, scope and turns (F269's revive)
+        just = STATE.tasks.just_ended()
+        if just is None or just[0].id != d.task_id or STATE.tasks.revive(just[0]) is None:
+            d = resolve.Decision("new", "no_active", ms=d.ms)
     turn.resolved = d
     turn.tr.rec["resolver"] = d.trace()
     clar = d if d.rule == "words:clarify" else turn.backup_decision if (

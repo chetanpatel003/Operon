@@ -51,6 +51,7 @@ _NOT_FOR_TEXT = frozenset({"button", "checkbox", "radio", "link", "tab", "listit
 _SUM = re.compile(r"[\d.,+\-*/()= ]{1,200}")  # a calculator takes a sum whichever of its buttons has the focus
 NO_CURSOR = "no_cursor_in_a_text_place"
 WAIT_POLL_S = 0.5
+WAIT_SETTLED_S = 3.0  # a wait_for ends once the window hasn't changed for this long (the words aren't coming)
 WAIT_FOR_S = 15.0  # how long one wait_for watches for its words. Live, 19 Dec: words that never came (a title worded
 # differently on the page) held the task for the whole 60 s step limit. A miss goes back to the planner, which looks
 # again and decides: another wait if something is still loading, or another way
@@ -81,6 +82,11 @@ class DesktopDriver:
         self.profile = profile
         self.limits = limits
         self.user_asked = False  # the loop sets it for a command the user approved (Check, the plan card)
+        # A step that changed nothing is ringed for the user to do (Guide's hand-over) when the loop waits for them
+        # (UIX-A). The screen engine plans its own next way instead (keys, another control, a stronger model): there a
+        # ring only asked the user to act while Oculiz kept working, and their key press then stopped the task as a
+        # takeover (live, 22 Dec, WhatsApp's search box). The engine sets this to False.
+        self.hand_to_user = True
         self._confirmed: Optional[Command] = None  # F238: the one command the user said yes to on Check's card
         self._clock, self._sleep = clock, sleep
         base = host if host is not None else _host()
@@ -629,7 +635,7 @@ class DesktopDriver:
         ok, changed, reason = self.result_of(out)
         if ok and changed:
             self._ours = out.ours
-        if reason == errors.NOTHING_CHANGED:
+        if reason == errors.NOTHING_CHANGED and self.hand_to_user:
             # Every way that ran changed nothing: the step goes to the user, ringed, as Guide hands it over.
             reason = handoff.to_guide(self, out.hit or raw, out.reason or "no_change")
         return done(ok, changed=changed, reason=reason)
@@ -666,8 +672,10 @@ class DesktopDriver:
         return done(True, changed=None) if not reason else done(False, reason=reason)
 
     async def _wait_for(self, text: str, done) -> ActResult:
-        deadline = self._clock() + min(WAIT_FOR_S, self.limits.step_seconds)
+        t0 = self._clock()
+        deadline = t0 + min(WAIT_FOR_S, self.limits.step_seconds)
         needle = (text or "").strip().lower()
+        last, still_since = None, t0
         while True:
             if self.stop_requested():
                 return done(False, reason=errors.STOPPED)
@@ -675,7 +683,13 @@ class DesktopDriver:
             seen = " ".join([obs.title, obs.data_text, *(c.name for c in obs.controls)]).lower()
             if needle and needle in seen:
                 return done(True, changed=False)
-            if self._clock() >= deadline:
+            now = self._clock()
+            if seen != last:
+                last, still_since = seen, now
+            # Live, 22 Dec: "Customer reviews" was worded otherwise on the page; the wait held the task 20 s with
+            # the page long loaded. Once the window has stopped changing for WAIT_SETTLED_S, the words aren't coming:
+            # back to the planner, which looks and finds another way.
+            if now >= deadline or (now - t0 >= WAIT_SETTLED_S and now - still_since >= WAIT_SETTLED_S):
                 return done(False, reason=errors.STEP_TIMEOUT)
             await self._sleep(WAIT_POLL_S)
 

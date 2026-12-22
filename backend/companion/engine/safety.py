@@ -192,7 +192,10 @@ def _verb(cmd: Command) -> str:
 # an option) is reversible with Back, and by the time this runs the code rules have passed it: no risky word in its
 # name (always_confirm), and Check allowed it with nothing flagged (a click's own tier is CHANGE; ASK and NEVER were
 # handled above). Buttons, menu items, fields and keys still get the score.
-NAV_ROLES = frozenset({"link", "tab", "treeitem", "listitem", "dataitem", "row", "cell", "gridcell", "option"})
+NAV_ROLES = frozenset({"link", "tab", "treeitem", "listitem", "dataitem", "row", "cell", "gridcell", "option",
+                       # 22 Dec: clicking a text field only puts the cursor in it (what is typed there is judged on its
+                       # own); live, WhatsApp's "Search or start a new chat" waited 1.2 s for the risk model
+                       "edit", "textbox", "searchbox", "combobox", "text field", "search field"})
 
 
 # Keys of a calculator or a number pad: pressing one by name can't send, pay, delete or change anything outside it.

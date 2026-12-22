@@ -53,6 +53,17 @@ DONE, PLANNED, STOPPED, FAILED, LIMIT, DECLINED, REFUSED, ASKED = (
     "done", "planned", "stopped", "failed", "limit", "declined", "refused", "asked")
 
 
+# What a limit says (live, 22 Dec: a credit limit said "this is taking longer than it should"). "Continue" picks the
+# task up again (resolve.RESUME).
+TAKEOVER_LINE = "You took over the keyboard or mouse, so I've stopped. Say \"continue\" when you want me to carry on."
+LIMIT_LINES = {
+    "time": "I've stopped here: this is taking longer than it should. Say \"continue\" to carry on.",
+    "credits": "I've stopped here: this task has used as many credits as one task may. Say \"continue\" to carry on.",
+    "looks": "I've stopped here: this is taking more steps than it should. Say \"continue\" to carry on.",
+    "commands": "I've stopped here: this is taking more steps than it should. Say \"continue\" to carry on.",
+}
+
+
 @dataclass(frozen=True)
 class EngineLimits:
     max_looks: int = 15
@@ -161,6 +172,13 @@ _KINDS = (
                                                                     "skyscanner.co.in", "booking.com")),
     (r"pdfs?", ("adobe acrobat", "acrobat", "microsoft edge", "edge"), ()),
     (r"whatsapp|messages?|chat", ("whatsapp",), ("web.whatsapp.com",)),
+    # Live, 22 Dec: "take a screenshot and send it to Chetan" asked 'Open the app "WhatsApp"? That app isn't one you
+    # asked for.' A message to a person goes through a messaging or mail app: that kind of app is the one asked for.
+    (r"send|share|forward|text|dm|message|reply", ("whatsapp", "telegram", "signal", "slack", "microsoft teams",
+                                                   "teams", "discord", "messenger", "messages", "skype", "outlook",
+                                                   "outlook (new)", "outlook (classic)", "mail", "thunderbird"),
+     ("web.whatsapp.com", "web.telegram.org", "app.slack.com", "teams.microsoft.com", "discord.com",
+      "messenger.com", "mail.google.com", "outlook.live.com", "outlook.office.com")),
 )
 
 
@@ -891,11 +909,14 @@ class Engine:
         # change and plans again. Dry run stays one pass.
         self.live = bool(live) and modes.acts(self.mode)
         self.credits = 0.0
+        self.work_credits = 0.0  # the runaway guard: credits before the model multiplier (_count_credits)
         self.waits = 0
         # E7: an instant command matched before any model call (instant.match), and how to read the pointer
         self.instant = instant
         self._direct = direct  # (Call, named) -> Outcome: this computer and its players, in the background
         self._direct_lines: list[str] = []  # what those did, said by code
+        # what the planner's background lines couldn't do, by what they tried, until a later one does it (22 Dec)
+        self._direct_misses: dict[tuple, str] = {}
         self.office = office  # direct.OfficeHost: the user's open document, worked in through its own app
         self._pointer = pointer
         self.instant_ran = False
@@ -975,6 +996,9 @@ class Engine:
         return False
 
     def _result(self, outcome: str, line: str) -> EngineResult:
+        if outcome == STOPPED and line == "Stopped." and str(self._stop_reason or "").startswith("takeover"):
+            # Live, 22 Dec: a key press while Oculiz worked ended the task with only "Stopped.": say why, and how on
+            line = TAKEOVER_LINE
         if self._recipe is not None and outcome in (FAILED, LIMIT):
             try:
                 learned_mod.outcome(self._place, self._recipe, False)  # item 5: a way that didn't work here loses
@@ -984,7 +1008,7 @@ class Engine:
         return EngineResult(outcome, line, self.mode, self.tasks, self.looks, self.acted, self.task_id)
 
     def _limit(self) -> str:
-        if self.credits >= self.limits.max_credits:
+        if self.work_credits >= self.limits.max_credits:
             return "credits"
         if self.looks >= self.limits.max_looks:
             return "looks"
@@ -1043,7 +1067,7 @@ class Engine:
             lim = self._limit()
             if lim:
                 self.trace.event("limit", which=lim)
-                return self._result(LIMIT, "I've stopped here: this is taking longer than it should.")
+                return self._result(LIMIT, LIMIT_LINES.get(lim, LIMIT_LINES["time"]))
             want_play = getattr(self, "_play_want", None)
             if want_play and self.acted > getattr(self, "_play_checked", 0):
                 # live, 18 Dec: the song played after the planner's click, and the model's done check said "no" for
@@ -1422,8 +1446,12 @@ class Engine:
                              ms=int((time.monotonic() - t0) * 1000))
             self.tasks.add_command(line[3:].strip().strip('"')[:80], "pc", tasks_mod.DONE if out.ok else tasks_mod.FAILED)
             self._answers.append(f"{'DONE IN THE BACKGROUND' if out.ok else 'THAT DID NOT WORK'}: {out.line}")
+            key = (call.kind, call.what, (call.app or "").lower())
             if out.ok:
                 self._direct_lines.append(out.line)
+                self._direct_misses.pop(key, None)
+            elif out.line:
+                self._direct_misses[key] = out.line
             else:
                 self._again = True
                 raise _Replan()
@@ -1684,6 +1712,16 @@ class Engine:
         meter = getattr(self.planner, "last_meter", None) or {}
         try:
             self.credits += float(meter.get("credits") or 0)
+        except (TypeError, ValueError):
+            pass
+        # The runaway guard (max_credits) counts each look at its price before the model's multiplier. Live, 22 Dec:
+        # after one missed click the stronger planner (Sonnet, x7: about 20 credits a look) used up the 60 in three
+        # looks and ended "screenshot the Amazon reviews and send them to Chetan" one click from the reviews. Which
+        # model plans changes the bill, not how much work a task may do; the account's own credits are checked by the
+        # server on every call. An older server sends no base price: the charged credits count, as before.
+        try:
+            base = meter.get("credits_base")
+            self.work_credits += float(base if base is not None else (meter.get("credits") or 0))
         except (TypeError, ValueError):
             pass
 
@@ -2735,8 +2773,10 @@ class Engine:
         if self._direct_lines and self.acted == self._opens and self.mode != Mode.DRY_RUN:
             # everything was done in the background: what happened is known, not read off the screen
             self.tasks.add_command("Finish", "done", tasks_mod.DONE)
+            # Live, 22 Dec: "put the terminal top left and Edge in half screen" said only "Microsoft Edge is on the
+            # right.": what didn't work is said too, as code knows it.
             raise _Finish(self._result(DONE, words if cmd.text.strip() and "?" in self.goal
-                                       else " ".join(self._direct_lines)))
+                                       else " ".join([*self._direct_lines, *self._direct_misses.values()])))
         if self.mode == Mode.DRY_RUN:
             if not any(e.kind not in ("say", "ask", "done") and e.state != tasks_mod.DONE
                        for e in self.tasks.commands()):  # nothing left to plan (an answer, or a named open, done)

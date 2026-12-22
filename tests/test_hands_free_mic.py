@@ -73,7 +73,8 @@ def test_a_keyless_no(words):
     assert intent.hands_free_yes_no(words) == "no"
 
 
-@pytest.mark.parametrize("words", ["Okay.", "okay", "ok", "sure", "yeah", "correct", "do it", "Thank you.", "you", "",
+# 22 Dec: a plain "yeah" said to a card is a yes (live: said four times, the card timed out); "okay" and "sure" aren't
+@pytest.mark.parametrize("words", ["Okay.", "okay", "ok", "sure", "correct", "do it", "Thank you.", "you", "",
                                    "yes I think so but let me check", "I said yes to him yesterday", "okay so then",
                                    "yes no", "sure go ahead and send it to everyone",
                                    "Yeah, take a new screenshot of the Amazon page.", "no, confirm"])
@@ -81,7 +82,7 @@ def test_room_talk_and_misheard_noise_never_answer_a_keyless_card(words):
     assert intent.hands_free_yes_no(words) == "unclear"
 
 
-@pytest.mark.parametrize("words", ["Okay.", "sure", "yeah"])
+@pytest.mark.parametrize("words", ["Okay.", "sure", "ok"])
 async def test_a_casual_word_heard_with_no_key_leaves_the_card_up(monkeypatch, words):
     from backend.companion import act, session
 
@@ -107,7 +108,7 @@ async def test_a_casual_word_heard_with_no_key_leaves_the_card_up(monkeypatch, w
 
     monkeypatch.setattr(routes, "HANDS_FREE_QUIET_S", 0.05)
     monkeypatch.setattr(routes, "shared_recorder", lambda: Rec())
-    monkeypatch.setattr(session, "transcribe", lambda audio: words)
+    monkeypatch.setattr(session, "transcribe", lambda audio, *_: words)
     cid, fut = act.CONFIRMS.open()
     try:
         r = await routes.confirm_hands_free(routes.ConfirmVoiceBody(id=cid))
