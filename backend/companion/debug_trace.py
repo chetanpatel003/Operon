@@ -232,6 +232,15 @@ def said(text: str, request_id: Optional[str] = None) -> None:
     _put(ctx, {"type": "said", "text": str(text)})
 
 
+def _heard_via() -> str:
+    try:  # 22 Dec: which one heard it, Deepgram or Whisper
+        from . import session
+
+        return str(session.LAST_HEARD_VIA or "")
+    except Exception:
+        return ""
+
+
 def heard(text: str, *, clear: bool, audio_s: float, peak: float, hints: int, ms: int, request_id: Optional[str] = None) -> None:
     """What the speech-to-text made of a voice turn, with the clip's length and loudness: the way to see a real
     mishearing (and a mic that is too quiet) afterwards. Local debug log only, like every line here."""
@@ -241,7 +250,7 @@ def heard(text: str, *, clear: bool, audio_s: float, peak: float, hints: int, ms
     if ctx is not None:
         _flush_turn(ctx)
     _put(ctx, {"type": "heard", "text": str(text or ""), "clear": bool(clear), "audio_s": round(float(audio_s), 2),
-               "peak": round(float(peak), 4), "hint_terms": int(hints), "ms": int(ms)})
+               "peak": round(float(peak), 4), "hint_terms": int(hints), "ms": int(ms), "via": _heard_via()})
 
 
 def hands_free(cid: str, text: str, answer: str, request_id: Optional[str] = None) -> None:
