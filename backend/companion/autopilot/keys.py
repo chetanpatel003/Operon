@@ -121,11 +121,11 @@ def undo_of(key: str) -> str:
 
 async def check(key: str, app: str, focus: Callable[[], Awaitable[str]], ask: Callable[[str], Awaitable[bool]],
                 unsaved: Optional[Callable[[], Awaitable[bool]]] = None,
-                focus_name: Optional[Callable[[], Awaitable[str]]] = None) -> str:
+                focus_name: Optional[Callable[[], Awaitable[str]]] = None, confirmed: bool = False) -> str:
     """"" when the key may go on to the gate, else an errors code. `focus()`: TEXT, SECURE, OTHER or UNKNOWN; `ask(text)`:
     a code card, True on the user's yes; `unsaved()`: the front window has unsaved changes."""
     app = app or "the app"
-    if key in SEND_KEYS and focus_name is not None:
+    if key in SEND_KEYS and focus_name is not None and not confirmed:  # confirmed: the user already said yes to this send
         try:
             field = await focus_name()
         except Exception:

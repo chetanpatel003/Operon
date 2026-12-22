@@ -17,4 +17,7 @@ class GateActor:
     async def __call__(self, cmd: Command, ctl: Optional[Control], obs: Observation, confirmed: bool) -> ActResult:
         if confirmed:
             self.gate.confirm_next(cmd)  # the user said yes on the engine's card: the gate's card doesn't ask again
+            to_driver = getattr(self.driver, "confirm_next", None)
+            if callable(to_driver):
+                to_driver(cmd)  # and the driver's own gate (a key, a pointer op) doesn't either: live, 22 Dec
         return await self.gate.run(cmd, ctl, obs.where if obs is not None else "", lambda: self.driver.act(cmd))
