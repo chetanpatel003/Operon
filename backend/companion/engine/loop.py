@@ -934,6 +934,7 @@ class Engine:
         self._open_only = False
         self.files = files  # G4: the Files terminal's hand-off (entry.FilesHost)
         self._results_open = False  # Jarvis: a play search's results are on the screen (no second search)
+        self._played: Optional[tuple] = None  # (site name, link) once a planner's play opened and more is asked
         self._files_runs = 0  # Jarvis: Files ran once; the planner then finishes the job on the screen, or is done
         self._screen_instead = False  # Files handed back a job it has no built-in way to do: done on the screen
         self._asked_in: tuple[str, str] | None = None  # (app, title) in front when the request was made
@@ -1531,7 +1532,12 @@ class Engine:
                     await asyncio.to_thread(surface_mod.bring_changed, seen, is_browser)
                     if not await self._started(site, was):
                         return await self._not_playing(site, q, name)
-                return self._result(DONE, str(r.get("line") or "Playing it."))
+                line = str(r.get("line") or "Playing it.")
+                if origin == "planner" and modes.acts(self.mode):
+                    # live, 22 Dec: "play X and send the link to Sam" ended here with its next step unrun. A play the
+                    # planner wrote goes back to it with the link: it does the rest or writes done (the model decides)
+                    return await self._played_then_more(name, str(found["url"]), line)
+                return self._result(DONE, line)
             return self._result(DECLINED, "OK, I didn't open it.")
         if self._play_before is None and modes.acts(self.mode) and site == "youtube" and MEDIA is not None \
                 and SEES_VIDEO():
@@ -1652,6 +1658,20 @@ class Engine:
             await asyncio.sleep(0.5)
         self.trace.event("play", phase="playing", confirmed=False)
         self._play_want = (site, q)  # the planner carries on; each of its clicks is checked the same way
+        return None
+
+    async def _played_then_more(self, name: str, url: str, line: str) -> None:
+        """The play is done and the request asks for more: say so, give the planner the link it opened (Oculiz found it
+        for the user's own words, so it may be typed), and plan the rest on a fresh look."""
+        self._played = (name, url)
+        self.safety.allow_value(self.goal, url)
+        self.trace.event("play", phase="more", origin="planner")
+        await self.host.say(line)
+        self._stale = True
+        self._answers.append(f"DONE ALREADY: it is open and playing on {name}; its link is {url} . Do not write play "
+                             "again. Do the rest of the request now.")
+        if modes.acts(self.mode) and self._rebind is not None:
+            await self._look_again_after_open()
         return None
 
     async def _go_home(self) -> None:
@@ -2017,6 +2037,14 @@ class Engine:
                 self._bad += 1
                 self.trace.event("line", ok=False, reason="bad_play" if got is None else "no_player")
                 return
+            if self._played is not None:  # it is playing already: the planner is to do the rest
+                self.trace.event("line", ok=False, reason="played_already")
+                self._play_again = getattr(self, "_play_again", 0) + 1
+                if self._play_again >= 3:
+                    raise _Finish(self._result(DONE, f"Playing it on {self._played[0]}."))
+                self._answers.append(f"IT IS ALREADY PLAYING on {self._played[0]} (link: {self._played[1]} ). Do not "
+                                     "write play again: do the rest of the request, or write done.")
+                raise _Replan()
             if self._results_open:
                 # Jarvis: the results are on the screen already: never a second search; start one playing
                 self.trace.event("line", ok=False, reason="play_again")

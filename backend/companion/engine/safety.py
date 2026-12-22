@@ -295,6 +295,10 @@ class Safety:
         sc = self.scope(goal)
         self._scope = dataclasses.replace(sc, apps=frozenset(sc.apps | {_fold(app)}))
 
+    def allow_value(self, goal: str, value: str) -> None:
+        """A value Oculiz itself found for the user's own words (a play's link): it may be typed, like their words."""
+        self._scope = self.scope(goal).with_value(value)
+
     async def assess(self, cmd: Command, ctl: Optional[Control], obs: Observation, mode: Mode,
                      goal: str = "", use_model: bool = True) -> Verdict:
         t0 = time.monotonic()

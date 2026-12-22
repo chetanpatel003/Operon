@@ -152,6 +152,7 @@ async def test_the_planner_can_write_a_play_line():
                  actor=DirectActor(mail_driver()), player=p)
     res = await eng.run()
     assert res.outcome == DONE and p.finds == [("youtube", "lumora dreams", False)] and p.opened == [YT]
+    assert len(plan.requests) == 2  # back to the planner once, which writes done
 
 
 async def test_without_a_player_the_play_line_is_a_bad_line_and_the_shape_goes_to_the_planner():
@@ -202,3 +203,28 @@ async def test_the_engine_reuses_the_play_lanes_lookup(monkeypatch):
     res = await entry.run(t, host, "play lumora dreams on youtube")
     assert lookup.asked == ("youtube", "lumora dreams") and res.outcome == DONE and host.opened == [YT + "&t=0s"]  # G2; a video asked for plays from its start (19 Dec)
     assert NoPlanner.calls == 0
+
+
+# -- a play, then more (live, 22 Dec: "play the F1 theme and send the URL to … on WhatsApp" stopped at the play) ------
+
+async def test_a_planner_play_then_send_plans_the_rest_with_the_link():
+    drive()
+    p = Player({"url": YT})
+    plan = ScriptedPlanner(['play "lumora dreams" on youtube\nstep "Send the link"\n', 'done "Sent."\n'])
+    host = RecHost()
+    goal = "play lumora dreams and send the link to Sam on WhatsApp"
+    eng = Engine(goal=goal, driver=mail_driver(), planner=plan, host=host, actor=DirectActor(mail_driver()), player=p)
+    res = await eng.run()
+    assert p.opened == [YT] and res.outcome == DONE and res.line == "Sent."  # not "Playing it on YouTube."
+    assert len(plan.requests) == 2 and YT in str(plan.requests[1])  # the second plan was told the link
+    assert eng.safety.scope(goal).user_said(YT)  # the link may be typed
+
+
+async def test_a_second_play_line_after_the_play_is_not_a_second_search():
+    drive()
+    p = Player({"url": YT})
+    plan = ScriptedPlanner(['play "lumora dreams" on youtube\n', 'play "lumora dreams" on youtube\n', 'done "Sent."\n'])
+    eng = Engine(goal="play lumora dreams and send it to Sam", driver=mail_driver(), planner=plan, host=RecHost(),
+                 actor=DirectActor(mail_driver()), player=p)
+    res = await eng.run()
+    assert p.finds == [("youtube", "lumora dreams", False)] and res.outcome == DONE and res.line == "Sent."
