@@ -33,9 +33,16 @@ def test_a_button_with_words_on_a_shop_is_a_step_in_a_task_that_sends(app, name)
     assert gate.control_tier("click", c, name, SEND) == REVERSIBLE
 
 
-@pytest.mark.parametrize("app,name", [("WhatsApp", "Weiter"), ("WhatsApp.Root", "Mute"),
-                                      ("whatsapp.com", "Next"), ("olk", "Continue"), ("Slack", "Go")])
-def test_any_button_in_a_messaging_or_mail_app_still_asks(app, name):
+@pytest.mark.parametrize("app,name", [("WhatsApp", "New chat"), ("WhatsApp.Root", "Mute"), ("whatsapp.com", "Back"),
+                                      ("olk", "Search"), ("Slack", "Go")])
+def test_a_worded_button_in_a_messaging_app_is_a_step_too(app, name):
+    """22 Dec: which app a button sits in says nothing about what it does: its words do."""
+    c = {"app": app, "name": name, "role": "", "kind": "button"}
+    assert gate.control_tier("click", c, name, SEND) == REVERSIBLE
+
+
+@pytest.mark.parametrize("app,name", [("WhatsApp", "Send"), ("WhatsApp.Root", ""), ("olk", "Senden")])
+def test_the_send_in_a_messaging_app_still_asks(app, name):
     c = {"app": app, "name": name, "role": "", "kind": "button"}
     assert gate.control_tier("click", c, name, SEND) == IRREVERSIBLE
 
