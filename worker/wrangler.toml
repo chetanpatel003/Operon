@@ -91,8 +91,10 @@ AI_MODELS_FIRST = "or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite-latest
 # Files (kind=files) puts these first instead (22 Dec 2026, model test: Gemini 3.8 Flash right on 14 of 15 Files jobs
 # and 10 of 10 file searches, Haiku 13 of 15 and 7 of 10). Billed by AI_MODEL_MULT (Gemini 3.8 Flash = 3 credits).
 AI_MODELS_FILES_FIRST = "or:google/gemini-3.8-flash,or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite-latest"
-# How much an Anthropic model thinks outside the engine (low, medium, high; "" = its own default, medium): low answers fastest.
-AI_FIRST_EFFORT = "low"
+# How much an Anthropic model thinks (low, medium, high; "" = its own default, medium): low answers fastest. After ";",
+# "engine=" sets the screen engine's everyday planner and checks apart: "off" turns thinking off (Chetan, 22 Dec 2026:
+# hidden thinking made each plan's first word 4-7 s). The engine's second try (engine_hard) always keeps its own.
+AI_FIRST_EFFORT = "low; engine=off"
 
 # --- Oculiz AI models -----------------------------------------------------------
 # Free models on OpenRouter first ($0; 1,000/day for the service once $10 bought) ...

@@ -431,14 +431,27 @@ function forModel(env, model, body, kind) {
   // test measured (file search: 10 of 10). Its thinking is never streamed to the app.
   if (/^google\/gemini-3/.test(model) && !body.reasoning) return { ...body, reasoning: { effort: "minimal", exclude: true } };
   if (!/^anthropic\//.test(model)) return body;
-  const effort = String(env.AI_FIRST_EFFORT || "").trim().toLowerCase();
+  const { effort, engine } = efforts(env);
   if (ENGINE_KINDS.includes(kind)) {
-    const light = kind !== ENGINE_HARD_KIND && !body.reasoning && ["low", "medium", "high"].includes(effort);
-    return { ...body, messages: cachedSystem(body.messages), ...(light ? { reasoning: { effort, exclude: true } } : {}) };
+    const everyday = kind !== ENGINE_HARD_KIND && !body.reasoning;
+    // Live, 22 Dec: with { effort: "low", exclude: true } Haiku still thought 175-490 hidden tokens before every plan,
+    // and its first word took 4-7 s. "exclude" only hides thinking; { enabled: false } turns it off (OpenRouter's form of
+    // thinking: { type: "disabled" }, which Haiku 5.5 accepts at effort high or lower). The second try keeps its own.
+    const r = !everyday ? null : engine === "off" ? { enabled: false }
+      : ["low", "medium", "high"].includes(engine) ? { effort: engine, exclude: true } : null;
+    return { ...body, messages: cachedSystem(body.messages), ...(r ? { reasoning: r } : {}) };
   }
   const { temperature, top_p, top_k, ...rest } = body;
   return { ...rest, ...(body.max_tokens ? { max_tokens: body.max_tokens + 1000 } : {}),
     ...(["low", "medium", "high"].includes(effort) ? { reasoning: { effort, exclude: true } } : {}) };
+}
+
+/** AI_FIRST_EFFORT: "<effort outside the engine>[; engine=<effort or off>]", e.g. "low; engine=off". One var for both,
+ * because Cloudflare's 64 vars + secrets is full. Without "engine=", the engine's everyday calls use the first value. */
+function efforts(env) {
+  const [first, ...rest] = String(env.AI_FIRST_EFFORT || "").toLowerCase().split(";").map((x) => x.trim());
+  const eng = (rest.find((x) => x.startsWith("engine=")) || "").slice("engine=".length).trim();
+  return { effort: first || "", engine: eng || first || "" };
 }
 
 /** Long instructions that are the same on every call are kept by the provider for a few minutes: read once, then fast
