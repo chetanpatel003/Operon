@@ -48,7 +48,7 @@ WROTE_CLAIM = re.compile(r"\b(wrote|written|typed|drafted|composed|filled (it |t
 from .trace import EngineTrace, command_fields, target_fields
 
 # Outcomes
-ESCALATE_AFTER = 2  # item 3: misses before a stronger model takes over the planning
+ESCALATE_AFTER = 1  # item 3: misses before a stronger model takes over the planning (one, since the 22 Dec model test)
 DONE, PLANNED, STOPPED, FAILED, LIMIT, DECLINED, REFUSED, ASKED = (
     "done", "planned", "stopped", "failed", "limit", "declined", "refused", "asked")
 

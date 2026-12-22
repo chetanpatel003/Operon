@@ -86,6 +86,8 @@ MODELS: dict[str, Model] = {
                                         "step 11: the Files bake-off's pinned Flash (AI_MODELS_FILES_PINNABLE)"),
     # R8.3: the eval's OpenRouter pins (AI_MODELS_AUTOPILOT_PINNABLE, AI_MODELS_FILES_PINNABLE), eval accounts only
     "oculiz_ai:anthropic/claude-haiku-5.5": Model(1000000, OPENROUTER, "anthropic_hires"),
+    # 22 Dec 2026: the engine's planner after a miss (AI_MODELS_ENGINE_HARD_CHAIN)
+    "oculiz_ai:anthropic/claude-sonnet-5.5": Model(1000000, OPENROUTER + " (22 Dec 2026)", "anthropic_hires"),
     "oculiz_ai:openai/gpt-6-luna": Model(1050000, OPENROUTER, "default",
                                          "OpenAI's image page lists no multiplier for gpt-6-luna"),
     "oculiz_ai:openai/gpt-6.1-terra": Model(None, "unpublished: not checked yet; an eval pin only (R8), text only", "default"),

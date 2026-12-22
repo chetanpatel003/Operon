@@ -427,6 +427,9 @@ function hasImage(body) {
  * my screen" took 1.7 to 4.2 s; lightly, with its instructions cached, 1.0 to 1.4 s); engine_hard, the second try
  * after misses, keeps the model's own setting. */
 function forModel(env, model, body, kind) {
+  // Gemini 3.x on OpenRouter must think ("Reasoning is mandatory"): as little as it allows, the setting the 22 Dec model
+  // test measured (file search: 10 of 10). Its thinking is never streamed to the app.
+  if (/^google\/gemini-3/.test(model) && !body.reasoning) return { ...body, reasoning: { effort: "minimal", exclude: true } };
   if (!/^anthropic\//.test(model)) return body;
   const effort = String(env.AI_FIRST_EFFORT || "").trim().toLowerCase();
   if (ENGINE_KINDS.includes(kind)) {
@@ -532,7 +535,10 @@ function engineChain(list, gem, orZdr) {
 function routePlan(env, opts) {
   const { kind, wanted, geminiLeft, orScreenLeft } = opts;
   const own = kind === "search" || ENGINE_KINDS.includes(kind);
-  const lead = own ? [] : engineChain(env.AI_MODELS_FIRST,
+  // Model test, 22 Dec 2026 (Shahbaz): Files has its own first list (Gemini 3.8 Flash, then Haiku); every other route
+  // uses AI_MODELS_FIRST. Unset: Files uses AI_MODELS_FIRST like the rest.
+  const firstList = kind === "files" && env.AI_MODELS_FILES_FIRST ? env.AI_MODELS_FILES_FIRST : env.AI_MODELS_FIRST;
+  const lead = own ? [] : engineChain(firstList,
     (m) => (env.GEMINI_API_KEY && geminiLeft ? [{ model: m, via: "gemini", paid: true }] : []),
     (m) => (orForUsers(env) && orScreenLeft && !isFreeModel(m) ? [{ model: m, via: "or", paid: true, zdr: true }] : []));
   if (!lead.some((p) => p.via === "or")) return ownPlan(env, opts);
@@ -728,7 +734,10 @@ async function aiChat(request, env) {
   const counter = via === "cf" ? "ai_cf" : via === "gemini" ? "ai_gemini" : hit.web ? "ai_search"
     : zdr ? "ai_or_screen" : paid ? "ai_free_paid" : "ai_free_model";
   const usedKey = routeKey(model);
-  const mult = MODEL_ROUTES[usedKey]?.mult || (pin && pin.model === model ? pinnedMult(model) : 1);
+  // The engine's stronger planner and Files are billed by the model that answered (AI_MODEL_MULT; 22 Dec 2026): Sonnet
+  // after a miss costs what it costs, not a Haiku call's price. A model with no price there counts 1, as before.
+  const byModel = kind === ENGINE_HARD_KIND || kind === "files" ? pinnedMult(model) : undefined;
+  const mult = MODEL_ROUTES[usedKey]?.mult || (pin && pin.model === model ? pinnedMult(model) : byModel || 1);
   const cost = Math.round(baseCost * mult * 10) / 10;
   env.ctx?.waitUntil(Promise.all([
     bump(env, acct.id, day(), "ai_ask", 1),
