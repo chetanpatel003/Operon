@@ -86,7 +86,7 @@ class Escalating(ScriptedPlanner):
         return True
 
 
-async def test_two_misses_hand_the_rest_of_the_task_to_the_stronger_model():
+async def test_a_miss_hands_the_rest_of_the_task_to_the_stronger_model():
     modes.set_consent(Mode.DRIVE, True)
     try:
         s = Screen("form", [FakeControl("textbox", "Name"), FakeControl("button", "Save")], data_text="Form",
@@ -95,7 +95,7 @@ async def test_two_misses_hand_the_rest_of_the_task_to_the_stronger_model():
         plan = Escalating(['click @9\n', 'click @8\n', 'click @2\ndone "Saved."\n'])
         res = await Engine(goal="save the form", driver=d, planner=plan, host=RecHost(), actor=DirectActor(d),
                            mode=Mode.DRIVE).run()
-        assert ESCALATE_AFTER == 2 and plan.strong_from == 2  # after the second miss, before the third plan
+        assert ESCALATE_AFTER == 1 and plan.strong_from == 1  # after the first miss, before the second plan (22 Dec 2026)
         assert res.outcome == "done"
     finally:
         modes.set_consent(Mode.DRIVE, False)

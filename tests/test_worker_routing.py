@@ -30,7 +30,7 @@ const toml = require("fs").readFileSync(process.argv[3], "utf8");
 const vars = {};
 for (const m of toml.matchAll(/^([A-Z_]+)\s*=\s*"([^"]*)"/gm)) vars[m[1]] = m[2];
 // the routes' own lists, with the users' switch and Haiku first off unless a scenario sets them (wrangler.toml has both on)
-vars.TEAM_DAILY_LIMIT = ""; vars.OPENROUTER_FOR_USERS = "0"; vars.AI_MODELS_FIRST = ""; vars.GLOBAL_DAILY_PLAY_SEARCH_ASKS = "0";
+vars.TEAM_DAILY_LIMIT = ""; vars.OPENROUTER_FOR_USERS = "0"; vars.AI_MODELS_FIRST = ""; vars.AI_MODELS_FILES_FIRST = ""; vars.GLOBAL_DAILY_PLAY_SEARCH_ASKS = "0";
 const scenario = JSON.parse(process.argv[4]);
 // R8.1: these tests check the designed routes, i.e. OPENROUTER_FOR_USERS = "1"; scenario.toml_users keeps
 // wrangler.toml's own value (its default, "0": users never reach OpenRouter), tests/test_worker_openrouter_pins.py
@@ -324,3 +324,30 @@ console.log(JSON.stringify([of("boss@x.test"), of("user@x.test"), of(""), of("bo
     assert out.returncode == 0, out.stderr
     plan = [0, 2000, 300]
     assert json.loads(out.stdout) == [[3000, 90000, 3000], plan, plan, plan]
+
+
+# -- Files first (model test, 22 Dec 2026) ------------------------------------------------------------------------------
+G38 = "or:google/gemini-3.8-flash"
+FILES_FIRST = {**FIRST, "AI_MODELS_FILES_FIRST": "or:google/gemini-3.8-flash,or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite-latest"}
+
+
+def test_files_puts_gemini_3_8_flash_first_then_haiku(tmp_path):
+    r = run(tmp_path, kind="files", env=FILES_FIRST)
+    assert r["plan"][:3] == [G38, HAIKU, LITE] and r["answered"] == G38 and len(r["plan"]) == len(set(r["plan"]))
+    assert run(tmp_path, kind="files", env=FILES_FIRST, fail=["or"])["answered"] == LITE
+
+
+@pytest.mark.parametrize("kind,image", [("query", False), ("job", False), ("intent", True), ("look", True)])
+def test_only_files_reads_the_files_first_list(tmp_path, kind, image):
+    assert run(tmp_path, kind=kind, image=image, env=FILES_FIRST)["plan"][:2] == [HAIKU, LITE]
+
+
+def test_wrangler_files_first_and_the_stronger_planner():
+    import re
+
+    toml = (ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8")
+    v = dict(re.findall(r'^([A-Z_]+)\s*=\s*"([^"]*)"', toml, re.M))
+    assert v["AI_MODELS_FILES_FIRST"].split(",")[:2] == ["or:google/gemini-3.8-flash", "or:anthropic/claude-haiku-5.5"]
+    assert v["AI_MODELS_ENGINE_HARD_CHAIN"].split(",")[0] == "or:anthropic/claude-sonnet-5.5"
+    mult = dict(x.split("=") for x in v["AI_MODEL_MULT"].split(","))
+    assert mult["anthropic/claude-sonnet-5.5"] == "7" and mult["google/gemini-3.8-flash"] == "3"

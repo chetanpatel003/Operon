@@ -60,8 +60,9 @@ AI_MODELS_ENGINE_CHAIN = "or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite
 # Item 3 (18 Dec 2026): x-oculiz-kind engine_hard, the planner after two misses in one task (a failed action, a check
 # that didn't hold). Same rules as the engine chain; priced by AI_MODEL_MULT (gemini-flash-latest = 2 credits a call).
 # Listed in /ai/v1/models "kinds" only while set: the app never asks for it otherwise.
-# Off until its cost is approved; the value to use: "gemini:gemini-flash-latest,or:openai/gpt-6.1-terra"
-# AI_MODELS_ENGINE_HARD_CHAIN = ""
+# On since 22 Dec 2026 (Shahbaz, after the model test: Sonnet 5.5 clicked right 13 of 14, Haiku 12 of 14): Sonnet 5.5,
+# then Haiku. Billed by AI_MODEL_MULT (Sonnet = 7 credits a call). The app asks for it after one miss in a task.
+AI_MODELS_ENGINE_HARD_CHAIN = "or:anthropic/claude-sonnet-5.5,or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite-latest"
 AI_MODELS_ENGINE_QUICK_CHAIN = "or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite-latest,or:google/gemini-3.5-flash-lite"
 # --- E8: live talk (GET /ai/live, a WebSocket to Gemini's Live API) ----------------------------------------------
 # The live model: a Gemini model id (never ":free", "@cf/" or an OpenRouter "/" id). Empty = busy. Chetan, 16 Dec
@@ -87,6 +88,9 @@ TEAM_ACCOUNT_IDS = "DPIAi_flcs0tSHWg,rRDWrcTCMLhU-T-S,90AlKJJOc-gNGWU5"
 # order; the route's own list is what's left when they fail. Same form as the engine's chain. Only while
 # OPENROUTER_FOR_USERS = "1"; "" puts every route back to its own list. A model the user picks in the app still wins.
 AI_MODELS_FIRST = "or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite-latest"
+# Files (kind=files) puts these first instead (22 Dec 2026, model test: Gemini 3.8 Flash right on 14 of 15 Files jobs
+# and 10 of 10 file searches, Haiku 13 of 15 and 7 of 10). Billed by AI_MODEL_MULT (Gemini 3.8 Flash = 3 credits).
+AI_MODELS_FILES_FIRST = "or:google/gemini-3.8-flash,or:anthropic/claude-haiku-5.5,gemini:gemini-flash-lite-latest"
 # How much an Anthropic model thinks outside the engine (low, medium, high; "" = its own default, medium): low answers fastest.
 AI_FIRST_EFFORT = "low"
 
@@ -140,7 +144,7 @@ GLOBAL_DAILY_SEARCH_ASKS = "300"
 # for "play" only (its own switch, not OPENROUTER_FOR_USERS): 3 results, 3 credits charged only when a link is found;
 # "0" is off. Set it to "50" to turn it on.
 GLOBAL_DAILY_YT_SEARCHES = "95"
-GLOBAL_DAILY_SPOTIFY_SEARCHES = "1000"
+# GLOBAL_DAILY_SPOTIFY_SEARCHES = "1000"  (the code's own default; a comment to keep within 64 vars + secrets, 22 Dec 2026)
 GLOBAL_DAILY_PLAY_SEARCH_ASKS = "50"
 # Lookups one account may make a day (a miss counts too); over it: 429 "limit", and the app opens the results page.
 PLAY_PER_ACCOUNT_PER_DAY = "30"
@@ -159,7 +163,7 @@ WAITLIST_PER_IP_PER_DAY = "12"
 MAIL_FROM = "hello@oculiz.com"
 ZOHO_SMTP_USER = "hello@oculiz.com"
 ZOHO_SMTP_HOST = "smtp.zoho.in"
-SIGNUPS_PER_IP_PER_DAY = "10"
+# SIGNUPS_PER_IP_PER_DAY = "10"  (the code's own default; a comment to keep within 64 vars + secrets, 22 Dec 2026)
 
 # --- Connect Apps (Composio) - paid plans only ---------------------------------------
 # PRO_MAX_APPS = "10"  (the code's own default)
@@ -171,7 +175,7 @@ GLOBAL_MONTHLY_APP_ACTIONS = "19000"
 # The app's model picker: "key=via|model|credits multiplier[|vision]", separated by ";" (via: cf, gemini or or).
 AI_PICKER_MODELS = "claude-haiku-5.5=or|anthropic/claude-haiku-5.5|1|vision;llama-3.3-70b=cf|@cf/meta/llama-3.3-70b-instruct-fp8-fast|1;llama-4-scout=cf|@cf/meta/llama-4-scout-17b-16e-instruct|1|vision;gpt-oss-120b=cf|@cf/openai/gpt-oss-120b|3;gpt-oss-20b=cf|@cf/openai/gpt-oss-20b|1;qwen-3.8-27b=cf|@cf/qwen/qwen3.8-27b|2|vision;qwen-coder-32b=cf|@cf/qwen/qwen2.5-coder-32b-instruct|2;mistral-small-3.1=cf|@cf/mistralai/mistral-small-3.1-24b-instruct|1|vision;gemini-flash-lite=gemini|gemini-flash-lite-latest|1|vision;gemini-flash=gemini|gemini-flash-latest|2|vision;granite-micro=cf|@cf/ibm-granite/granite-4.0-h-micro|1"
 # A pinnable model's credits multiplier (R8.2's prices; a pinnable model missing here is refused, never guessed).
-AI_MODEL_MULT = "gemini-flash-lite-latest=1,gemini-flash-latest=2,gemini-3.8-flash=2,anthropic/claude-haiku-5.5=1,openai/gpt-6-luna=1,openai/gpt-6.1-terra=4,openai/gpt-6.2-sol=7,google/gemini-3.5-flash-lite=1"
+AI_MODEL_MULT = "gemini-flash-lite-latest=1,gemini-flash-latest=2,gemini-3.8-flash=2,anthropic/claude-haiku-5.5=1,openai/gpt-6-luna=1,openai/gpt-6.1-terra=4,openai/gpt-6.2-sol=7,google/gemini-3.5-flash-lite=1,google/gemini-3.8-flash=3,anthropic/claude-sonnet-5.5=7"
 # Image Studio's model (Workers AI).
 AI_MODEL_IMAGE = "@cf/black-forest-labs/flux-1-schnell"
 
