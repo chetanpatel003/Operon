@@ -100,6 +100,11 @@ class MacSource:
 
         return ax.focus_at(px, py)
 
+    def confirm_focused(self, pid: int, cancel: bool = False) -> str:
+        from .. import ax
+
+        return ax.confirm_focused(pid, cancel)
+
     def element_detail(self, px: float, py: float) -> dict | None:
         from .. import ax
 
@@ -369,6 +374,13 @@ class MacPlatform:
                 raise NotAttempted(r)
             return True
         raise NotAttempted(f"{action}: not supported")
+
+    def confirm_focused(self, pid: int, cancel: bool = False) -> str:
+        """Enter (cancel: Escape) on the focused field of app `pid` by Accessibility: "ran", "unsupported" or "gone"."""
+        try:
+            return str(self.src.confirm_focused(pid, cancel) or "unsupported")
+        except Exception:
+            return "unsupported"
 
     def focused(self) -> dict | None:
         """The element with keyboard focus (phase 5's check and keyboard way)."""

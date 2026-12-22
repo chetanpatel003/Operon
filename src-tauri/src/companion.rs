@@ -461,7 +461,7 @@ fn win_key(k: &str) -> Option<(u16, bool)> {
     })
 }
 
-pub fn browser_input(input: &crate::shell_socket::BrowserInput) -> bool {
+pub fn browser_input(_pid: i64, input: &crate::shell_socket::BrowserInput) -> bool {
     use crate::shell_socket::BrowserInput;
     const VK_LEFT: u16 = 0x25;
     match input {

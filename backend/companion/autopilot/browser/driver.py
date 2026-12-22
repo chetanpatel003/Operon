@@ -79,6 +79,7 @@ SETTLE_MAX_S = 3.0
 # on loading after the look that followed the click, its title changed again, and that counted as the user switching
 # tabs. A change this soon after our own action is the page loading; the user's own tab switch still pauses after it.
 ACT_GRACE_S = 8.0
+ENTER_CHECK_S = 1.5  # how long an Enter has to change the page (its address or title) before it counts as unseen
 
 
 class BrowserDriver(DesktopDriver):
@@ -192,7 +193,9 @@ class BrowserDriver(DesktopDriver):
             why = await keys_mod.check(command.key or "", app, self._focus_kind, lambda t: keys_mod.ask_card(self.turn, t))
             if why:
                 return done(False, reason=why)
-            r = await self.gate.run(command, None, where, lambda: self._shell(done, "key", key=key))
+            send = (lambda: self._enter(done, key)) if key in ("enter", "escape") else \
+                (lambda: self._shell(done, "key", key=key))
+            r = await self.gate.run(command, None, where, send)
             if r.ok:
                 keys_mod.keep_undo(self.turn, command.key or "", self.pid)
             return r
@@ -243,6 +246,40 @@ class BrowserDriver(DesktopDriver):
         except Exception:
             return done(False, reason=errors.NOT_SUPPORTED)
         return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
+
+    def _page_mark(self) -> tuple:
+        try:
+            page = platform.get().browser_page(self.scope.window) or {}
+        except Exception:
+            page = {}
+        title = str((platform.get().windows().front or {}).get("title") or "") if self._front_is_mine() else ""
+        return str(page.get("url") or ""), title
+
+    async def _changed_since(self, before: tuple, wait_s: float = ENTER_CHECK_S) -> bool:
+        waited = 0.0
+        while waited < wait_s:
+            await asyncio.sleep(0.25)
+            waited += 0.25
+            if await asyncio.to_thread(self._page_mark) != before:
+                return True
+        return False
+
+    async def _enter(self, done, key: str) -> ActResult:
+        """Enter (or Escape): first by Accessibility on the focused field itself (AXConfirm, AXCancel), which no other
+        window or panel can take; if that isn't there or the page doesn't change, the key, to the browser's own process.
+        Then: did the page change (its address or title)? Live, 22 Dec: four Enters "ok" and Amazon never searched."""
+        before = await asyncio.to_thread(self._page_mark)
+        why = await self._ready()
+        if why == errors.SECURE_FIELD:
+            return done(False, reason=errors.SECURE_FIELD)
+        if why is None:
+            got = await asyncio.to_thread(platform.get().confirm_focused, self.pid, key == "escape")
+            if got == "ran" and await self._changed_since(before):
+                return done(True, changed=True)
+        r = await self._shell(done, "key", key=key)
+        if not r.ok:
+            return r
+        return done(True, changed=True if await self._changed_since(before) else None)
 
     async def _back(self, done) -> ActResult:
         back = (self._page or {}).get("back")
