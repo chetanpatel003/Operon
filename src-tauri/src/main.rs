@@ -206,6 +206,14 @@ fn shell_dispatch(op: &str, req: &serde_json::Value) -> bool {
         }
         "type" => {
             let Some(text) = shell_socket::type_text(req) else { return false };
+            // 23 Dec: "keys": true types real key presses (Windows; the Mac pastes until its own is written), so the
+            // clipboard (a screenshot waiting to be pasted) is never touched
+            #[cfg(windows)]
+            {
+                if req.get("keys").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    return companion::type_keys(&text);
+                }
+            }
             #[cfg(any(windows, target_os = "macos"))]
             {
                 companion::paste(text).is_ok()

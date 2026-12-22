@@ -268,10 +268,14 @@ class ShellClient:
             if what == "back":
                 return bool(self.request("browser_input", what="back", pid=pid).get("ok"))
             raise NotAttempted(f"browser {what!r}: not supported")
-        if kind == "type":
+        if kind in ("type", "keys"):
             text = str(args.get("text") or "")
             if not text or len(text) > 2000:
                 raise NotAttempted("type: empty or too long")
+            if kind == "keys":  # real key presses, one line, never the clipboard (23 Dec)
+                if "\n" in text or "\r" in text:
+                    raise NotAttempted("keys: one line only")
+                return bool(self.request("type", text=text, keys=True).get("ok"))
             return bool(self.request("type", text=text).get("ok"))
         raise NotAttempted(f"{kind}: not supported")
 

@@ -1755,6 +1755,46 @@ fn with_clipboard<T>(f: impl FnOnce() -> T) -> Option<T> {
 
 /// Types `text` into whatever app has focus: clipboard + Ctrl+V, then puts
 /// the user's previous clipboard text back.
+/// 23 Dec: text typed as real key presses (KEYEVENTF_UNICODE), the way Claude's computer use types (xdotool type) and
+/// Freefall does. Never through the clipboard: a screenshot waiting there to be pasted into a chat stays (paste()
+/// puts back only text). One line only: a line break could submit a form or send a message, so text with one is
+/// refused here and the caller pastes it instead. Tagged OCULIZ_INJECTED, in short batches the app keeps up with.
+pub fn type_keys(text: &str) -> bool {
+    const KEYEVENTF_UNICODE: u32 = 0x4;
+    if text.is_empty() || text.contains('\n') || text.contains('\r') {
+        return false;
+    }
+    let mut batch: Vec<Input> = Vec::with_capacity(64);
+    let send = |b: &mut Vec<Input>| {
+        if !b.is_empty() {
+            unsafe {
+                SendInput(b.len() as u32, b.as_ptr(), std::mem::size_of::<Input>() as i32);
+            }
+            b.clear();
+            std::thread::sleep(Duration::from_millis(6));
+        }
+    };
+    for ch in text.chars() {
+        let ch = if ch == '\t' { ' ' } else { ch };
+        let mut buf = [0u16; 2];
+        for unit in ch.encode_utf16(&mut buf).iter() {
+            for up in [false, true] {
+                batch.push(Input {
+                    kind: INPUT_KEYBOARD,
+                    ki: KeybdInput { vk: 0, scan: *unit, flags: KEYEVENTF_UNICODE | if up { KEYEVENTF_KEYUP } else { 0 },
+                                     time: 0, extra_info: OCULIZ_INJECTED },
+                    _pad: [0; 8],
+                });
+            }
+        }
+        if batch.len() >= 48 {
+            send(&mut batch);
+        }
+    }
+    send(&mut batch);
+    true
+}
+
 pub fn paste(text: String) -> Result<(), String> {
     let previous = with_clipboard(clipboard_text).flatten();
     if with_clipboard(|| set_clipboard_text(&text)) != Some(true) {

@@ -51,6 +51,8 @@ _NOT_FOR_TEXT = frozenset({"button", "checkbox", "radio", "link", "tab", "listit
 _SUM = re.compile(r"[\d.,+\-*/()= ]{1,200}")  # a calculator takes a sum whichever of its buttons has the focus
 NO_CURSOR = "no_cursor_in_a_text_place"
 WAIT_POLL_S = 0.5
+SEEN_MAX = 3000  # Drive: how many controls' last places are remembered (cleared past this)
+TYPE_FOCUS_S = 0.12  # Drive: after clicking into a box, before typing (the app moves its cursor there)
 WAIT_SETTLED_S = 3.0  # a wait_for ends once the window hasn't changed for this long (the words aren't coming)
 WAIT_FOR_S = 15.0  # how long one wait_for watches for its words. Live, 19 Dec: words that never came (a title worded
 # differently on the page) held the task for the whole 60 s step limit. A miss goes back to the planner, which looks
@@ -149,6 +151,10 @@ class DesktopDriver:
             by_ref[ref] = c
             out.append(ctl.to_control(c, ref))
         self._raw = by_ref
+        seen = getattr(self, "_seen", None)
+        if seen is None or len(seen) > SEEN_MAX:
+            seen = self._seen = {}
+        seen.update(by_ref)  # where each control was last seen: a real click goes there without another look
         title = str(win.get("title") or "")
         image = None
         wanted, self._shot_next = getattr(self, "_shot_next", False), False
@@ -251,6 +257,20 @@ class DesktopDriver:
             return await self._pointer_click_ref(command, done)
         if k == CommandKind.TYPE and command.ref is None:
             return await self._type_here(command, done)
+        if getattr(self, "drive", False) and command.ref is not None:
+            # Drive works the way a person, Claude's computer use and Freefall do: the real pointer on the place the
+            # planner saw, the real keyboard, and the next look says whether it worked. Live, 22 Dec, 60 tasks: clicks
+            # through Accessibility took 2.5 s and 32% came back "not found" (the page moved while the planner
+            # thought; a big page's quick look stopped part way; a chat row's time changed); typing that way took 3 s
+            # and half never reached the box (WhatsApp, web apps ignore it). A real click took 0.16 s, real typing
+            # 0.22 s, and both always reached the app. Background (never moves the pointer) keeps the ladder below.
+            if k == CommandKind.CLICK and command.button == "left" and command.count == 1 and not command.mods:
+                return await self._drive_click_ref(command, done)
+            known = self._raw.get(command.ref) or (getattr(self, "_seen", None) or {}).get(command.ref) or {}
+            if k == CommandKind.TYPE and not known.get("page") and str(known.get("kind") or "") != "document":
+                # a writing page (Notepad, Word, Notes) keeps the ladder: typing there adds at its own cursor, and a
+                # click in the middle of the page would move that cursor
+                return await self._drive_type_ref(command, done)
         if k in _ON_CONTROL:
             if command.ref is None:
                 return done(False, reason=errors.NO_SUCH_CONTROL)
@@ -429,10 +449,7 @@ class DesktopDriver:
             return done(False, reason=NO_CURSOR)
 
         async def send() -> ActResult:
-            try:
-                ok = await asyncio.to_thread(P.input, "type", text=command.text)
-            except Exception:
-                ok = False
+            ok = await type_text(P, command.text)
             if not ok:
                 return done(False, reason=errors.NOT_SUPPORTED)
             seen = None
@@ -477,6 +494,129 @@ class DesktopDriver:
             return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
 
         return send
+
+    # -- Drive: the place the planner saw, the real pointer, the real keyboard -----------------------------------------
+    async def _drive_target(self, ref: int):
+        """The control at `ref` and the point to press: where it was when the planner looked, with no new look when
+        what is at that point now still agrees (the same place, or a name that matches). Else one fresh look, by its
+        ref and then by its fingerprint (role and name; a chat row whose time changed). (control, raw, x, y, "") or
+        (None, None, 0, 0, errors code)."""
+        raw = self._raw.get(ref) or (getattr(self, "_seen", None) or {}).get(ref)
+        for fresh in (False, True):
+            if fresh:
+                old = raw
+                await self.observe()
+                raw = self._raw.get(ref)
+                if raw is None and old is not None:
+                    c_old = ctl.to_control(old, ref)
+                    found = await self._refind(c_old.fingerprint)
+                    raw = found
+            if raw is None or not raw.get("rect"):
+                continue
+            x, y, w, h = raw["rect"]
+            cx, cy = x + w / 2, y + h / 2
+            pid = int(self.scope.window.get("pid") or 0)
+            if pid <= 0 or not self._front_is_this_app(pid):
+                return None, None, 0, 0, errors.OFF_WINDOW
+            if not self._in_window(cx, cy):
+                continue  # scrolled out of the window since: look again
+            why = await self._point_check(cx, cy, str(raw.get("name") or ""), need_name=False)
+            if why and why != errors.OFF_WINDOW:
+                return None, None, 0, 0, why
+            if not why and (fresh or _same_place(getattr(self, "_hit", None), raw)):
+                c = ctl.to_control(raw, self._ref_of(raw, ref))
+                return c, raw, cx, cy, ""
+        return None, None, 0, 0, errors.NO_SUCH_CONTROL
+
+    async def _refind(self, fingerprint: dict):
+        """The raw control matching a fingerprint on the current look (role, a close name, then its path), or None."""
+        raws = list(self._raw.values())
+        name = str((fingerprint or {}).get("name") or "")
+        want = _stable(name)
+        hit = fp_mod.find(fingerprint, raws)
+        if hit is not None and want and fp_mod.name_score(want, _stable(str(hit[0].get("name") or ""))) >= NAME_MIN:
+            return hit[0]
+        # a row whose time or preview changed: the same kind of control with the same stable name, if only one has it
+        kind = str((fingerprint or {}).get("kind") or (fingerprint or {}).get("role") or "")
+        same = [r for r in raws if want and _stable(str(r.get("name") or "")) == want
+                and (not kind or str(r.get("kind") or "") == kind)]
+        return same[0] if len(same) == 1 else None
+
+    def _ref_of(self, raw: dict, ref: int) -> int:
+        for r, v in self._raw.items():
+            if v is raw:
+                return r
+        return ref
+
+    async def _drive_click_ref(self, command: Command, done) -> ActResult:
+        c, raw, x, y, why = await self._drive_target(command.ref)
+        if why:
+            return done(False, reason=why)
+        if "disabled" in c.state:
+            return done(False, reason=errors.CONTROL_DISABLED)
+        if c.secure:
+            return done(False, reason=errors.SECURE_FIELD)
+        return await self._gate(command).run(command, c, self.scope.app, self._sender_click(done, x, y))
+
+    async def _drive_type_ref(self, command: Command, done) -> ActResult:
+        """type @N "text": click into the box (unless it already has the cursor), select what is in it (a one-line box
+        only: the planner's type replaces), type on the keyboard, and read the words back where the box can be read."""
+        c, raw, x, y, why = await self._drive_target(command.ref)
+        if why:
+            return done(False, reason=why)
+        if c.secure or raw.get("password") or tiers_mod._NEVER_NAME.search(c.name or ""):
+            return done(False, reason=errors.SECURE_FIELD)
+        if "disabled" in c.state:
+            return done(False, reason=errors.CONTROL_DISABLED)
+        P = platform.get()
+        pid = int(self.scope.window.get("pid") or 0)
+        kind = str(raw.get("kind") or "")
+
+        async def send() -> ActResult:
+            try:
+                f = await asyncio.to_thread(P.focused) or {}
+            except Exception:
+                f = {}
+            if not _overlaps(f.get("rect"), raw.get("rect")):
+                self.signals.expect(x, y)
+                try:
+                    ok = await asyncio.to_thread(P.input, "click", x=x, y=y)
+                finally:
+                    self.signals.done_acting()
+                if not ok:
+                    return done(False, reason=errors.NOT_SUPPORTED)
+                await self._sleep(TYPE_FOCUS_S)
+                try:
+                    f = await asyncio.to_thread(P.focused) or {}
+                except Exception:
+                    f = {}
+            if f.get("password") or f.get("secure"):
+                return done(False, reason=errors.SECURE_FIELD)
+            if str(f.get("kind") or "") in _NOT_FOR_TEXT and not _SUM.fullmatch(command.text or ""):
+                return done(False, reason=NO_CURSOR)  # the click didn't put a cursor anywhere: letters would be keys
+            had = str(f.get("value") or c.value or "")
+            if had.strip() and kind in ("edit", "combobox", "searchbox", "textbox", "") and not raw.get("page"):
+                try:
+                    await asyncio.to_thread(P.input, "browser", what="key", key="cmd+a", pid=pid)
+                except Exception:
+                    pass
+            ok = await type_text(P, command.text)
+            if not ok:
+                return done(False, reason=errors.NOT_SUPPORTED)
+            seen = None
+            box = f.get("rect") or raw.get("rect")
+            if box:
+                await self._sleep(0.1)
+                bx, by, bw, bh = box
+                try:
+                    now = await asyncio.to_thread(P.value_at, bx + bw / 2, by + bh / 2)
+                except Exception:
+                    now = None
+                if now and " ".join(command.text.split()) in " ".join(str(now).split()):
+                    seen = True
+            return done(True, changed=seen)
+
+        return await self._gate(command).run(command, c, self.scope.app, send)
 
     async def _pointer_click_ref(self, command: Command, done) -> ActResult:
         """click @N with another button, more presses or held keys: at the middle of that control on a fresh look,
@@ -700,6 +840,64 @@ class DesktopDriver:
             if now >= deadline or (now - t0 >= WAIT_SETTLED_S and now - still_since >= WAIT_SETTLED_S):
                 return done(False, reason=errors.STEP_TIMEOUT)
             await self._sleep(WAIT_POLL_S)
+
+
+_CHANGING = re.compile(r"\b\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m\.?)?\b|\b(?:yesterday|today|just now|\d+\s*(?:min|h|hr|d)s?(?: ago)?)\b"
+                       r"|\b\d[\d,.]*\b", re.I)
+
+
+async def type_text(P, text: str) -> bool:
+    """Type where the cursor is: real key presses (one line), else the shell's paste. Real keys leave the clipboard as
+    it was: live, 22 Dec, the screenshot waiting there for WhatsApp was lost when a name was typed into the search,
+    because the paste puts back only text. A shell without key typing (the Mac, for now) pastes as before."""
+    if text and "\n" not in text and "\r" not in text:
+        try:
+            if await asyncio.to_thread(P.input, "keys", text=text):
+                return True
+        except Exception:
+            pass
+    try:
+        return bool(await asyncio.to_thread(P.input, "type", text=text))
+    except Exception:
+        return False
+
+
+_CLOCK = re.compile(r"\b\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m\.?)?\b|\b(?:yesterday|today|just now)\b", re.I)
+
+
+def _stable(name: str) -> str:
+    """A name without its parts that change by themselves (a chat row's time, an unread count, a review count), and
+    without a chat row's message preview: what still names the same thing a moment later."""
+    head = re.split(r"\s[:\u2022|]\s|\s{2,}", name or "", maxsplit=1)[0]
+    t = _CLOCK.search(head)
+    if t and head[:t.start()].strip():
+        head = head[:t.start()]  # a chat or mail row: its title, then the time, then who wrote the last message
+    return " ".join(_CHANGING.sub(" ", head).split()).lower()
+
+
+def _overlaps(a, b, share: float = 0.5) -> bool:
+    """Two rects (x, y, w, h) overlap by at least `share` of the smaller one."""
+    if not a or not b or len(a) != 4 or len(b) != 4:
+        return False
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    ix = max(0.0, min(ax + aw, bx + bw) - max(ax, bx))
+    iy = max(0.0, min(ay + ah, by + bh) - max(ay, by))
+    small = min(aw * ah, bw * bh)
+    return small > 0 and ix * iy >= share * small
+
+
+def _same_place(hit, raw: dict) -> bool:
+    """What is at the control's old point now is still that control: nothing readable there (a canvas: the AI saw it),
+    the same place, or a name that agrees once the parts that change on their own are left out."""
+    if not hit:
+        return True
+    if _overlaps(hit.get("rect"), raw.get("rect")):
+        return True
+    a, b = _stable(str(hit.get("name") or "")), _stable(str(raw.get("name") or ""))
+    if not a or not b:
+        return not a  # a nameless thing at the point (an image inside a link) can be the control; a named other isn't
+    return a == b or a in b or b in a or fp_mod.name_score(a, b) >= NAME_MIN
 
 
 async def launch_app(turn, host, app: str, *, profile: str, user_asked: bool = False) -> str:
