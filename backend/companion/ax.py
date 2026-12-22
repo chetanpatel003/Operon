@@ -434,7 +434,41 @@ def _element_at_point(px: float, py: float):
         _e, pid = AXUIElementGetPid(el, None)
     except Exception:
         pid = 0
-    return el, int(pid or 0)
+    pid = int(pid or 0)
+    if pid in (os.getpid(), os.getppid()):
+        # Oculiz's own overlay (a card, a bubble, a ring) is over the point: ask the app whose window is under it.
+        # Live, 22 Dec: the press on Amazon's link was refused as "gone" because the overlay was on top.
+        under = _under_pid(px, py)
+        if under:
+            try:
+                err, el2 = AXUIElementCopyElementAtPosition(_app(under), float(px), float(py), None)
+            except Exception:
+                err, el2 = 1, None
+            if not err and el2 is not None:
+                return el2, under
+    return el, pid
+
+
+def _under_pid(px: float, py: float) -> int:
+    """The process of the top ordinary window at the point that isn't Oculiz's, or 0."""
+    try:
+        from Quartz import (CGWindowListCopyWindowInfo, kCGNullWindowID, kCGWindowListExcludeDesktopElements,
+                            kCGWindowListOptionOnScreenOnly)
+
+        rows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+                                          kCGNullWindowID) or []
+    except Exception:
+        return 0
+    mine = (os.getpid(), os.getppid())
+    for w in rows:
+        pid = int(w.get("kCGWindowOwnerPID") or 0)
+        if pid in mine or int(w.get("kCGWindowLayer") or 0) != 0:
+            continue
+        b = w.get("kCGWindowBounds") or {}
+        x, y = float(b.get("X", 0)), float(b.get("Y", 0))
+        if x <= px < x + float(b.get("Width", 0)) and y <= py < y + float(b.get("Height", 0)):
+            return pid
+    return 0
 
 
 def _clickable_ancestor(el):

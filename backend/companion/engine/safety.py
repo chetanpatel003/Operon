@@ -333,6 +333,12 @@ class Safety:
         sc = self.scope(goal)
         self._scope = dataclasses.replace(sc, apps=frozenset(sc.apps | {_fold(app)}))
 
+    def start_page(self, goal: str, url: str) -> None:
+        """The page the task starts on is the user's own context (they were looking at it), as in Autopilot: its
+        links are ordinary clicks. Live, 22 Dec: "the first one" on Amazon's results asked "this page isn't on a site
+        you asked for"."""
+        self._scope = self.scope(goal).with_start_page(url)
+
     def allow_value(self, goal: str, value: str) -> None:
         """A value Oculiz itself found for the user's own words (a play's link): it may be typed, like their words."""
         self._scope = self.scope(goal).with_value(value)
