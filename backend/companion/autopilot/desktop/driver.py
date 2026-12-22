@@ -391,6 +391,11 @@ class DesktopDriver:
         if not hit:
             return ""
         self._hit = dict(hit)
+        owner, mine = int(hit.get("pid") or 0), int(self.scope.window.get("pid") or 0)
+        if owner and mine and owner != mine:
+            # A real click lands on whatever is on top at the point: another app's window (or a panel) is there, so the
+            # click would go to it, not the task's app. Live, 22 Dec: clicks on Amazon's Go changed nothing.
+            return errors.OFF_WINDOW
         if hit.get("password") or hit.get("secure"):
             return errors.SECURE_FIELD
         if sensitive.classify(list(self._raw.values()) + [dict(hit)], target=dict(hit)) is not None:

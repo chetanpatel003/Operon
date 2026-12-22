@@ -84,6 +84,8 @@ extern "C" {
     fn CGEventCreateMouseEvent(source: *const c_void, t: u32, p: CGPoint, button: u32) -> CGEventRef;
     fn CGEventCreateKeyboardEvent(source: *const c_void, key: u16, down: bool) -> CGEventRef;
     fn CGEventPost(tap: u32, event: CGEventRef);
+    fn CGEventPostToPid(pid: i32, event: CGEventRef);
+    fn CGEventSourceCreate(state_id: i32) -> *const c_void;
     fn CGEventCreateScrollWheelEvent(source: *const c_void, units: u32, wheel_count: u32, wheel1: i32, ...) -> CGEventRef;
     fn CGGetActiveDisplayList(max: u32, ids: *mut u32, count: *mut u32) -> i32;
     fn CGDisplayBounds(id: u32) -> CGRect;
@@ -742,11 +744,7 @@ pub fn press_key(key: &str) -> bool {
         "tab" => 48,
         _ => return false,
     };
-    unsafe {
-        post_tagged(CGEventCreateKeyboardEvent(std::ptr::null(), code, true));
-        std::thread::sleep(Duration::from_millis(20));
-        post_tagged(CGEventCreateKeyboardEvent(std::ptr::null(), code, false));
-    }
+    tap_key_to(front_pid() as i32, code, 0); // the app in front's own process, never a panel above it
     true
 }
 
@@ -760,19 +758,33 @@ pub fn secure_input_active() -> bool {
     unsafe { IsSecureEventInputEnabled() }
 }
 
-fn tap_key(code: u16, flags: u64) {
+/// A key to one app's process (CGEventPostToPid), from a private event source, its modifier flags always set (none when
+/// it has none). Live, 22 Dec: Enter posted to the system-wide stream went to whatever had the keyboard (Oculiz's own
+/// panel, Spotlight) and Amazon never searched; and a key with no flags set could carry a modifier still held from the
+/// key before. Sent to the app's own process, a panel that takes the keyboard while the app stays in front never gets it.
+fn tap_key_to(pid: i32, code: u16, flags: u64) {
     unsafe {
-        let down = CGEventCreateKeyboardEvent(std::ptr::null(), code, true);
-        if !down.is_null() && flags != 0 {
-            CGEventSetFlags(down, flags);
+        let src = CGEventSourceCreate(-1); // kCGEventSourceStatePrivate: no modifier state shared with the keyboard
+        for down in [true, false] {
+            let e = CGEventCreateKeyboardEvent(src, code, down);
+            if e.is_null() {
+                continue;
+            }
+            CGEventSetFlags(e, flags);
+            CGEventSetIntegerValueField(e, kCGEventSourceUserData, OCULIZ_INJECTED);
+            if pid > 0 {
+                CGEventPostToPid(pid, e);
+            } else {
+                CGEventPost(kCGHIDEventTap, e);
+            }
+            CFRelease(e as CFTypeRef);
+            if down {
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
-        post_tagged(down);
-        std::thread::sleep(Duration::from_millis(20));
-        let up = CGEventCreateKeyboardEvent(std::ptr::null(), code, false);
-        if !up.is_null() && flags != 0 {
-            CGEventSetFlags(up, flags);
+        if !src.is_null() {
+            CFRelease(src as CFTypeRef);
         }
-        post_tagged(up);
     }
 }
 
@@ -841,7 +853,7 @@ fn mac_key_code(k: &str) -> Option<u16> {
     })
 }
 
-pub fn browser_input(input: &crate::shell_socket::BrowserInput) -> bool {
+pub fn browser_input(pid: i64, input: &crate::shell_socket::BrowserInput) -> bool {
     use crate::shell_socket::BrowserInput;
     match input {
         BrowserInput::Key(k) => {
@@ -872,7 +884,7 @@ pub fn browser_input(input: &crate::shell_socket::BrowserInput) -> bool {
                 Some(c) => c,
                 None => return false,
             };
-            tap_key(code, flags);
+            tap_key_to(pid as i32, code, flags);
             true
         }
         BrowserInput::Scroll(pages) => {
@@ -883,7 +895,7 @@ pub fn browser_input(input: &crate::shell_socket::BrowserInput) -> bool {
             true
         }
         BrowserInput::Back => {
-            tap_key(33, FLAG_COMMAND); // cmd+[
+            tap_key_to(pid as i32, 33, FLAG_COMMAND); // cmd+[
             true
         }
     }

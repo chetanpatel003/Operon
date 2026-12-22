@@ -179,7 +179,7 @@ fn shell_dispatch(op: &str, req: &serde_json::Value) -> bool {
                 if companion::front_pid() != pid || companion::secure_input_active() {
                     return false;
                 }
-                companion::browser_input(&input)
+                companion::browser_input(pid, &input)
             }
             #[cfg(not(any(windows, target_os = "macos")))]
             {

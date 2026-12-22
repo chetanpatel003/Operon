@@ -322,6 +322,9 @@ class NoPlatform:
     def perform(self, element, action, value=None) -> bool:
         raise NotAttempted("no platform")
 
+    def confirm_focused(self, pid: int, cancel: bool = False) -> str:
+        return "unsupported"  # Enter or Escape by Accessibility: the Mac only
+
     def value_of(self, element) -> str | None:
         return None
 

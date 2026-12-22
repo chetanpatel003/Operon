@@ -465,7 +465,7 @@ def _element_at(px: float, py: float) -> dict | None:
     kind = _KIND.get(role, "control")
     return {"kind": kind, "name": _label(a, kind), "aid": a.get("AXIdentifier", "")[:80], "cls": role,
             "rect": a["rect"], "password": role == "AXSecureTextField" or sub == "AXSecureTextField",
-            "editable": role in _EDITABLE}
+            "editable": role in _EDITABLE, "pid": pid}
 
 
 def element_at(px: float, py: float, timeout: float = 0.6) -> dict | None:
@@ -561,6 +561,37 @@ def _act_at(px: float, py: float, what: str) -> str:
     except Exception:
         return "unsupported"
     return "unsupported" if err in _NOT_DONE else "ran"
+
+
+def _confirm_focused(pid: int, action: str) -> str:
+    """AXConfirm (Enter) or AXCancel (Escape) on the element with the keyboard in the app `pid`: "ran", "unsupported" or
+    "gone". Never on a password field, never in Oculiz itself."""
+    from ApplicationServices import AXUIElementCopyActionNames, AXUIElementGetPid, AXUIElementPerformAction
+
+    if pid <= 0 or pid in (os.getpid(), os.getppid()):
+        return "gone"
+    el = _attr(_app(pid), "AXFocusedUIElement")
+    if el is None:
+        return "gone"
+    try:
+        _e, owner = AXUIElementGetPid(el, None)
+        if int(owner or 0) != pid:
+            return "gone"
+        if _attr(el, "AXRole") == "AXSecureTextField" or _attr(el, "AXSubrole") == "AXSecureTextField":
+            return "unsupported"
+        err, names = AXUIElementCopyActionNames(el, None)
+        if err or action not in (names or ()):
+            return "unsupported"
+        err = AXUIElementPerformAction(el, action)
+    except Exception:
+        return "unsupported"
+    return "unsupported" if err in _NOT_DONE else "ran"
+
+
+def confirm_focused(pid: int, cancel: bool = False, timeout: float = 0.6) -> str:
+    """Enter (or Escape) by Accessibility, delivered to the field itself: no key goes through the keyboard's stream, so
+    it can't reach another window or a panel above the app. Live, 22 Dec: Enter as a key never reached Amazon's search."""
+    return _run(lambda: _confirm_focused(pid, "AXCancel" if cancel else "AXConfirm"), timeout) or "unsupported"
 
 
 def press_at(px: float, py: float, timeout: float = 0.8) -> str:
