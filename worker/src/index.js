@@ -1732,6 +1732,57 @@ async function aiImage(request, env) {
   return json({ image, mime: "image/jpeg", model: "flux-1-schnell", credits: cost });
 }
 
+// --------------------------------------------------------------------------- listening (Deepgram)
+/* POST /ai/listen (body: a 16 kHz mono WAV clip; query: language, keyterm repeated) -> {text, confidence, seconds}.
+ * The user, 22 Dec 2026: Oculiz listens through Deepgram, for accuracy on tasks; it still speaks with Kokoro on the
+ * computer. The key (DEEPGRAM_API_KEY, a secret) never leaves this server. Deepgram is told not to keep the audio for
+ * training (mip_opt_out). Bounded: seconds per account a day and for the service a day (code defaults, so no new
+ * vars: Cloudflare's 64 vars + secrets is full). No credits: the app falls back to Whisper on any error here. */
+const DEEPGRAM_URL = "https://api.deepgram.com/v1/listen";
+const LISTEN_MAX_BYTES = 4 * 1024 * 1024;  // 120 s of 16 kHz 16-bit mono is 3.84 MB
+const LISTEN_LANGS = /^(?:multi|[a-z]{2}(?:-[A-Za-z]{2,4})?)$/;
+
+function listenParams(url) {
+  const q = new URLSearchParams({ model: "nova-3", smart_format: "true", punctuate: "true", mip_opt_out: "true" });
+  const lang = String(url.searchParams.get("language") || "multi");
+  q.set("language", LISTEN_LANGS.test(lang) ? lang : "multi");
+  const terms = url.searchParams.getAll("keyterm").map((t) => String(t).replace(/\s+/g, " ").trim().slice(0, 48))
+    .filter((t) => t.length >= 2).slice(0, 40);
+  return { q, terms };
+}
+
+async function deepgram(env, q, terms, audio) {
+  const u = new URLSearchParams(q);
+  for (const t of terms) u.append("keyterm", t);
+  return fetch(`${DEEPGRAM_URL}?${u}`, {
+    method: "POST", body: audio, signal: AbortSignal.timeout(8000),
+    headers: { Authorization: `Token ${env.DEEPGRAM_API_KEY}`, "Content-Type": "audio/wav" },
+  });
+}
+
+async function aiListen(request, url, env) {
+  if (!env.DEEPGRAM_API_KEY) throw new HttpError(503, "Listening through the server is off.", "off");
+  const pre = await preflight(request, env, ["listen_s"], ["listen_s"]);
+  if (pre.own("listen_s") >= num(env.LISTEN_S_PER_DAY, 3600)) throw new HttpError(429, "Today's listening is used up.", "limit");
+  if (pre.global("listen_s") >= num(env.GLOBAL_DAILY_LISTEN_S, 72000)) throw new HttpError(503, "Listening is busy.", "busy");
+  const audio = await request.arrayBuffer();
+  if (audio.byteLength < 44 + 3200 || audio.byteLength > LISTEN_MAX_BYTES) throw new HttpError(400, "That clip can't be heard.", "bad_audio");
+  const seconds = Math.ceil((audio.byteLength - 44) / 32000);
+  const { q, terms } = listenParams(url);
+  let r;
+  try {
+    r = await deepgram(env, q, terms, audio);
+    if (r.status === 400 && terms.length) r = await deepgram(env, q, [], audio);  // a model or language without key terms
+  } catch (e) {
+    throw new HttpError(503, "Listening is busy.", "busy");
+  }
+  if (!r.ok) throw new HttpError(503, "Listening is busy.", "busy");
+  const d = await r.json().catch(() => ({}));
+  const alt = d?.results?.channels?.[0]?.alternatives?.[0] || {};
+  env.ctx?.waitUntil(bump(env, pre.acct.id, day(), "listen_s", seconds));
+  return json({ text: String(alt.transcript || ""), confidence: Number(alt.confidence || 0), seconds });
+}
+
 // --------------------------------------------------------------------------- router
 // --------------------------------------------------------------------------- website waitlist
 /**
@@ -1884,6 +1935,7 @@ async function route(request, env) {
   if (m === "GET" && p === "/ai/v1/models") return json(await modelStatus(env));
   if (m === "POST" && p === "/ai/v1/chat/completions") return aiChat(request, env);
   if (m === "POST" && p === "/ai/play") return aiPlay(request, env);
+  if (m === "POST" && p === "/ai/listen") return aiListen(request, url, env);  // 22 Dec: Deepgram
   if (m === "GET" && p === "/ai/live") return aiLive(request, env);  // E8: live talk (WebSocket)
   if (m === "GET" && p === "/apps/v1/apps") return appsList(request, url, env);
   if (m === "POST" && p === "/apps/v1/connect") return appsConnect(request, env);

@@ -1,0 +1,110 @@
+"""Listening through Deepgram (the user, 22 Dec 2026: "oculiz listens via Deepgram, to increase its accuracy in doing
+tasks"). What the user says after the talk key or the wake word goes, as a short WAV clip, to the Oculiz server's
+POST /ai/listen, which sends it on to Deepgram; the Deepgram key lives only on the server. Speaking is unchanged
+(Kokoro). The wake word itself ("Hey Oculiz") is still heard on this computer, so the always-on mic never leaves it.
+
+Whisper on this computer stays the fallback: signed out, no internet, a slow or failed answer, or listening set to
+local (settings.json "listen_with": "local") all give None here, and session.heard uses Whisper as before.
+Windows and Mac: the same code (httpx, numpy, the account's token from the keychain)."""
+
+from __future__ import annotations
+
+import io
+import time
+import wave
+from dataclasses import dataclass
+from typing import Optional, Sequence
+
+RATE = 16000
+TIMEOUT_S = 6.0          # longer than this and Whisper answers instead
+MIN_S, MAX_S = 0.25, 120.0
+MAX_TERMS, MAX_TERM = 40, 48
+CLEAR_CONFIDENCE = 0.6   # Deepgram's own confidence for the words; below it the line isn't "clear" (as Whisper's odds)
+_COOLDOWN_S = 60.0       # after the server is unreachable, Whisper for this long (no 6 s wait on every turn)
+_down_until = 0.0
+
+
+@dataclass
+class Heard:
+    text: str
+    confidence: float
+    ms: int
+
+    @property
+    def clear(self) -> bool:
+        return bool(self.text) and self.confidence >= CLEAR_CONFIDENCE
+
+
+def wav_bytes(audio) -> bytes:
+    """16 kHz mono float audio as a 16-bit WAV file."""
+    import numpy as np
+
+    pcm = (np.clip(np.asarray(audio, dtype="float32").reshape(-1), -1.0, 1.0) * 32767).astype("<i2")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+def terms(hint_words: Optional[Sequence[str]]) -> list[str]:
+    """The names this turn likely uses (hearing.for_turn), as Deepgram key terms: short, one line each, no repeats."""
+    out: list[str] = []
+    for t in hint_words or ():
+        t = " ".join(str(t or "").split())[:MAX_TERM].strip(" .,:;")
+        if len(t) >= 2 and t.lower() not in (x.lower() for x in out):
+            out.append(t)
+        if len(out) >= MAX_TERMS:
+            break
+    return out
+
+
+def enabled() -> bool:
+    from .. import settings
+
+    try:
+        return str(settings.load().get("listen_with", "deepgram")).lower() != "local"
+    except Exception:
+        return True
+
+
+def transcribe(audio, hint_words: Optional[Sequence[str]] = None, language: Optional[str] = None) -> Optional[Heard]:
+    """The words Deepgram heard, or None (Whisper answers instead). Never raises. Blocking: run it in a thread."""
+    global _down_until
+    if audio is None or not enabled() or time.monotonic() < _down_until:
+        return None
+    n = int(getattr(audio, "size", 0) or 0)
+    if n < MIN_S * RATE or n > MAX_S * RATE:
+        return None
+    from .. import oculiz_account
+
+    token = oculiz_account.get_token() or ""
+    if not token:
+        return None
+    import httpx
+
+    params = [("language", language or "multi")] + [("keyterm", t) for t in terms(hint_words)]
+    t0 = time.perf_counter()
+    try:
+        r = httpx.post(oculiz_account.server_url() + "/ai/listen", params=params, content=wav_bytes(audio),
+                       headers={"authorization": "Bearer " + token, "content-type": "audio/wav"}, timeout=TIMEOUT_S)
+    except Exception:
+        _down_until = time.monotonic() + _COOLDOWN_S
+        return None
+    if r.status_code != 200:
+        if r.status_code >= 500:
+            _down_until = time.monotonic() + _COOLDOWN_S
+        return None
+    try:
+        d = r.json()
+        return Heard(" ".join(str(d.get("text") or "").split()), float(d.get("confidence") or 0.0),
+                     round((time.perf_counter() - t0) * 1000))
+    except Exception:
+        return None
+
+
+def _reset_for_tests() -> None:
+    global _down_until
+    _down_until = 0.0

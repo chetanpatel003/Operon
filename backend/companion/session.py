@@ -305,6 +305,9 @@ def _warm_voice() -> None:
         pass
 
 
+LAST_HEARD_VIA = ""  # "deepgram" or "whisper": which one heard the last words (the debug log's heard line)
+
+
 def transcribe(audio, hint_words: list[str] | None = None) -> str:
     return heard(audio, hint_words)[0]
 
@@ -321,16 +324,27 @@ def heard(audio, hint_words: list[str] | None = None) -> tuple[str, bool]:
 
     if audio is None or audio.size == 0:
         return "", False
-    _warm_voice()
     from .wake import loudness_fix
 
     audio = loudness_fix(audio)
     from .. import priority
 
-    model = stt._get_model()
     chosen = app_settings.load().get("companion_language")
     lang = hearing.language(chosen)
     style_line = hearing.style(hearing.os_locale(), chosen)
+    # 22 Dec: Deepgram listens first (through the Oculiz server; the names on screen go with it as key terms). An
+    # Indian locale or "auto" uses its multi-language model, which follows English mixed with Hindi. No answer in
+    # time, signed out or offline: Whisper on this computer, as before.
+    from ..voice import cloud_stt
+
+    got = cloud_stt.transcribe(audio, hint_words, language="multi" if lang is None or style_line else lang)
+    global LAST_HEARD_VIA
+    if got is not None:
+        LAST_HEARD_VIA = "deepgram"
+        return got.text, got.clear
+    LAST_HEARD_VIA = "whisper"
+    _warm_voice()
+    model = stt._get_model()
     with priority.interactive():
         segments, _info = model.transcribe(
             audio, language=lang, vad_filter=True, **stt.FAST,
