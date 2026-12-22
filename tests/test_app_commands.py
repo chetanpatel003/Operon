@@ -275,3 +275,24 @@ def test_files_reads_the_tab_commands(line, verb, tmp_path):
 
     rnd = parse.parse(f"```bash\n{line}\n```", home=str(tmp_path), log=False)
     assert rnd.commands and rnd.commands[0].verb == verb, rnd
+
+
+# -- live, 22 Dec: "Send "hi"?" was confirmed on the engine's card, then the driver's own gate asked again for that Enter --
+WA = dict(APP, app="WhatsApp", process="whatsapp", bundle_id="net.whatsapp.WhatsApp", title="WhatsApp")
+
+
+async def test_the_users_yes_reaches_the_drivers_own_gate(mac):
+    from backend.companion.autopilot.desktop.driver import DesktopDriver
+
+    mac.front = dict(WA)
+    mac.focus = {"kind": "edit", "name": "Compose message"}
+    t = Turn(answer="cancel")
+    d = DesktopDriver(t, dict(WA), poll=False, watch=False)
+    asked = await d.act(Command(CommandKind.KEY, key="Enter"))
+    cards = len(t.of("confirm"))
+    cmd = Command(CommandKind.KEY, key="Enter")
+    d.confirm_next(cmd)  # the user's yes on the engine's card
+    r = await d.act(cmd)
+    assert not asked.ok and cards == 1  # nobody said yes: the send card asked (answered Cancel), nothing pressed
+    assert r.ok and len(t.of("confirm")) == cards and presses(mac) == ["enter"]  # the confirmed one: no new card
+    await d.close()

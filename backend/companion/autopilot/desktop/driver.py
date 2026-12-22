@@ -303,7 +303,6 @@ class DesktopDriver:
         never into a text field (unknown focus: a card), a combination by its tier, never with a secure field focused;
         then act() and the gate; through the shell (the front-pid and secure-input checks again, in Rust)."""
         from .. import keys as keys_mod
-        from ..gated import Gate
 
         name = keys_mod.SHELL_NAME.get(command.key or "")
         pid = int(self.scope.window.get("pid") or 0)
@@ -313,7 +312,7 @@ class DesktopDriver:
             return done(False, reason=errors.NOT_SUPPORTED)  # a key goes only to the app the task is in, in front
         why = await keys_mod.check(command.key or "", self.scope.app, self._focus_kind,
                                    lambda t: keys_mod.ask_card(self.turn, t), self._unsaved,
-                                   focus_name=self._focus_name)
+                                   focus_name=self._focus_name, confirmed=self._confirmed is command)
         if why:
             return done(False, reason=why)
 
@@ -324,9 +323,7 @@ class DesktopDriver:
                 ok = False
             return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
 
-        gate = getattr(self, "_key_gate", None) or Gate(self.turn, self.host)
-        self._key_gate = gate
-        r = await gate.run(command, None, self.scope.app, send)
+        r = await self._gate(command).run(command, None, self.scope.app, send)
         if r.ok:
             keys_mod.keep_undo(self.turn, command.key or "", pid)
         return r
@@ -354,14 +351,21 @@ class DesktopDriver:
         # point for a button, and in a task that submits every button commits: the click into "Your name" waited 60 s
         # on a card. What Accessibility says is at the point decides, as for a click on a listed control; with nothing
         # read there it stays a button (it asks), as before.
-        return await self._gate().run(command, None, self.scope.app, send, at_point=hit)
+        return await self._gate(command).run(command, None, self.scope.app, send, at_point=hit)
 
     # -- Freefall parity: Drive mode's other pointer commands -------------------------------------------------------
-    def _gate(self):
+    def _gate(self, command: Optional[Command] = None):
+        """The driver's own gate for keys and pointer ops. Live, 22 Dec: "Send "hi"?" was confirmed on the engine's
+        card, then this gate asked again for the same Enter and the message was never sent: the user's yes on Check's
+        card (confirm_next) now reaches this gate too, for exactly that command."""
         from ..gated import Gate
 
         gate = getattr(self, "_key_gate", None) or Gate(self.turn, self.host)
         self._key_gate = gate
+        if command is not None:
+            if self._confirmed is command:
+                gate.confirm_next(command)
+            self._confirmed = None
         return gate
 
     def _in_window(self, x: float, y: float) -> bool:
@@ -439,7 +443,7 @@ class DesktopDriver:
             return done(True, changed=seen)
 
         box = Control(ref=-1, role="textbox", name=str(f.get("name") or ""))
-        return await self._gate().run(command, box, self.scope.app, send)
+        return await self._gate(command).run(command, box, self.scope.app, send)
 
     def _sender_click(self, done, x: float, y: float):
         """H0's plain click (the shell's click op), as Oculiz's own input: the pointer watch expects it."""
@@ -490,13 +494,12 @@ class DesktopDriver:
         why = await self._point_check(cx, cy, c.name or "", need_name=False)
         if why:
             return done(False, reason=why)
-        self._confirmed = None
         if not command.pointer():  # a plain left click (the fallback above): the shell's plain click op
             send = self._sender_click(done, cx, cy)
-            return await self._gate().run(command, c, self.scope.app, send)
+            return await self._gate(command).run(command, c, self.scope.app, send)
         send = self._sender("click", done, x=cx, y=cy, button=command.button, count=command.count,
                             mods=list(command.mods), pid=pid)
-        return await self._gate().run(command, c, self.scope.app, send)
+        return await self._gate(command).run(command, c, self.scope.app, send)
 
     async def _drag(self, command: Command, done) -> ActResult:
         """Press on what is named at the first point, move, let go at the second. Both points inside the app in front;
@@ -527,7 +530,7 @@ class DesktopDriver:
                 await asyncio.sleep(0.15)
             return await drag()
 
-        return await self._gate().run(command, None, self.scope.app, send)
+        return await self._gate(command).run(command, None, self.scope.app, send)
 
     async def _hover(self, command: Command, done) -> ActResult:
         pid = int(self.scope.window.get("pid") or 0)
@@ -535,7 +538,7 @@ class DesktopDriver:
                 or not self._in_window(command.x, command.y):
             return done(False, reason=errors.OFF_WINDOW)
         send = self._sender("move", done, x=command.x, y=command.y, pid=pid)
-        return await self._gate().run(command, None, self.scope.app, send)
+        return await self._gate(command).run(command, None, self.scope.app, send)
 
     async def _scroll(self, command: Command, done) -> ActResult:
         """A scroll at a point (Drive), or, in Drive mode, at the middle of the window. The wheel goes to what is under
@@ -551,7 +554,7 @@ class DesktopDriver:
         dx = {"left": -n, "right": n}.get(command.direction, 0)
         dy = {"up": -n, "down": n}.get(command.direction, 0)
         send = self._sender("scroll", done, x=x, y=y, dx=dx, dy=dy, pid=pid)
-        return await self._gate().run(command, None, self.scope.app, send)
+        return await self._gate(command).run(command, None, self.scope.app, send)
 
     def scroll_point(self, command: Command):
         """Where a scroll lands on the screen: its own point, else the middle of the task's window (what the wheel, or
