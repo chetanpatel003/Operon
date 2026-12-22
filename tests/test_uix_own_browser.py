@@ -222,6 +222,26 @@ async def test_a_tab_change_without_our_action_pauses_and_ours_does_not(fb):
     await d.close()
 
 
+async def test_the_page_still_loading_after_our_click_is_not_the_user(fb):
+    """Live, 22 Dec: Go on Amazon, then a video on YouTube: the look after the click reset "ours", the page went on
+    loading (its title changed again) and the task stopped as a takeover. Within ACT_GRACE_S it is the page."""
+    from backend.companion.autopilot.browser import driver as bdrv
+
+    d = _driver()
+    await d.observe()
+    await d.act(Command(CommandKind.BACK))
+    fb.page = dict(fb.page, url="https://other.example/")
+    await d.observe()  # the look right after our action
+    fb.page = dict(fb.page, url="https://other.example/watch")
+    await d.observe()  # still loading, a moment later
+    assert not d.pause_requested()
+    d._acted_at -= bdrv.ACT_GRACE_S + 1  # long after our action
+    fb.page = dict(fb.page, url=URL)  # the user's own switch
+    await d.observe()
+    assert d.pause_requested()
+    await d.close()
+
+
 # -- AXManualAccessibility ---------------------------------------------------------------------------------------------
 async def test_a_chromium_browser_is_never_switched(fb):
     """PR F: Chrome answers AXManualAccessibility with -25205 (unsupported) and its page reads fine without it (checked

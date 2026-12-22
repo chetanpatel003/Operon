@@ -75,6 +75,10 @@ def _inside(rect, area) -> bool:
 SETTLE_ENOUGH = 12   # a first look with this many controls is a loaded page
 SETTLE_POLL_S = 0.4
 SETTLE_MAX_S = 3.0
+# Live, 22 Dec: a click on Amazon's Go and on a YouTube video each stopped the task as "you took over": the page went
+# on loading after the look that followed the click, its title changed again, and that counted as the user switching
+# tabs. A change this soon after our own action is the page loading; the user's own tab switch still pauses after it.
+ACT_GRACE_S = 8.0
 
 
 class BrowserDriver(DesktopDriver):
@@ -89,6 +93,7 @@ class BrowserDriver(DesktopDriver):
         self._page: Optional[dict] = None
         self._last: Optional[tuple] = None   # (front window, title hash, host) at the last look
         self._acted = False                  # an action of ours since that look: a change is ours
+        self._acted_at = -1e9                # when our last action was (ACT_GRACE_S)
         self._away = False
         # PR F: no AXManualAccessibility on a browser (Chrome answers -25205, unsupported, and reads fine without it)
         self.scope.window["web_root"] = True  # the page's controls are read from its web area, not the whole window
@@ -154,7 +159,8 @@ class BrowserDriver(DesktopDriver):
         now = (self._front_is_mine(), front_mod.title_hash(obs.title), host_of(url))
         if not now[0]:
             self._away = True  # the user went to another window
-        elif self._last is not None and not self._acted and now != self._last:
+        elif self._last is not None and not self._acted and now != self._last \
+                and time.monotonic() - self._acted_at > ACT_GRACE_S:
             self._away = True  # the tab changed without an action of ours
         self._last, self._acted = now, False
         return Observation(lane=self.lane, controls=tuple(keep), data_text=obs.data_text, title=obs.title, where=url,
@@ -162,7 +168,7 @@ class BrowserDriver(DesktopDriver):
 
     # -- acting ------------------------------------------------------------------------------------------------------
     async def act(self, command: Command) -> ActResult:
-        self._acted = True
+        self._acted, self._acted_at = True, time.monotonic()
         k = command.kind
         if k in (CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT, CommandKind.WAIT_FOR):
             return await super().act(command)

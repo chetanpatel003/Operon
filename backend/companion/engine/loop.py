@@ -56,6 +56,7 @@ DONE, PLANNED, STOPPED, FAILED, LIMIT, DECLINED, REFUSED, ASKED = (
 # What a limit says (live, 22 Dec: a credit limit said "this is taking longer than it should"). "Continue" picks the
 # task up again (resolve.RESUME).
 TAKEOVER_LINE = "You took over the keyboard or mouse, so I've stopped. Say \"continue\" when you want me to carry on."
+TAB_LINE = "The browser went to another tab or window, so I've stopped. Say \"continue\" when you want me to carry on."
 LIMIT_LINES = {
     "time": "I've stopped here: this is taking longer than it should. Say \"continue\" to carry on.",
     "credits": "I've stopped here: this task has used as many credits as one task may. Say \"continue\" to carry on.",
@@ -990,7 +991,7 @@ class Engine:
                 self.trace.event("takeover", why=why, ref=list(ref) if ref else None, now=list(now) if now else None,
                                  tol=getattr(sig, "move_tol", None), acted=self.acted,
                                  last=getattr(sig, "last_event", None))
-                self.stop(f"takeover:{why or 'driver'}")
+                self.stop(f"takeover:{why or 'tab'}")  # no why: the browser driver saw another tab or window
                 return True
         except Exception:
             pass
@@ -999,7 +1000,7 @@ class Engine:
     def _result(self, outcome: str, line: str) -> EngineResult:
         if outcome == STOPPED and line == "Stopped." and str(self._stop_reason or "").startswith("takeover"):
             # Live, 22 Dec: a key press while Oculiz worked ended the task with only "Stopped.": say why, and how on
-            line = TAKEOVER_LINE
+            line = TAB_LINE if self._stop_reason == "takeover:tab" else TAKEOVER_LINE
         if self._recipe is not None and outcome in (FAILED, LIMIT):
             try:
                 learned_mod.outcome(self._place, self._recipe, False)  # item 5: a way that didn't work here loses
