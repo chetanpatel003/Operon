@@ -6,7 +6,8 @@ keeps its redaction; this file keeps everything as it was, for debugging:
 
     {"type": "turn", ... "words", "input": typed|voice|pill|card, "front_app", "front_title"}
     {"type": "model_call", ... "stage", "model", "answered_by", "system", "messages", "reply", "ms", "first_token_ms",
-     "tokens", "cost", "outcome"}       images sent to a model: logs/debug-images/<request_id>-<n>.jpg (768 px edge)
+     "tokens" (input, output, and cached / cache_write when the provider reports them), "provider", "cost",
+     "outcome"}       images sent to a model: logs/debug-images/<request_id>-<n>.jpg (768 px edge)
     {"type": "step", ... "n", "command", "target", "tier", "gate", "result", "reason", "phases"}
     {"type": "said", ... "text"} or {"type": "said", ... "card", "answer"}
     {"type": "end", ... "outcome", "latency_ms"}
@@ -346,7 +347,7 @@ def wrap_complete(fn):
     @functools.wraps(fn)  # keeps the client's own signature (callers look for max_tokens and the like)
     async def complete(self, *args, **kwargs):
         # a call that ends before the server answers must not carry the last call's credits, model or usage
-        for attr, blank in (("credits_used", 0.0), ("answered_by", ""), ("usage", None)):
+        for attr, blank in (("credits_used", 0.0), ("answered_by", ""), ("usage", None), ("answered_provider", "")):
             if attr in self.__dict__ or hasattr(type(self), attr):
                 try:
                     setattr(self, attr, blank)
@@ -446,6 +447,8 @@ def model_call(client, model, messages, system, image_b64, images_b64, reply, ms
            "answered_by": str(getattr(client, "answered_by", "") or getattr(client, "provider_name", "") or ""),
            "system": system or "", "messages": msgs, "reply": reply, "ms": ms, "first_token_ms": first_ms,
            "tokens": dict(usage) if isinstance(usage, dict) else None,
+           # 22 Dec: where the call was answered and how much of its prompt came from the cache (tokens: cached)
+           "provider": str(getattr(client, "answered_provider", "") or ""),
            "cost": getattr(client, "credits_used", None), "outcome": outcome, "chunks": chunks or []}
     t0 = (ctx or {}).get("t0")
     line = {"type": rec.pop("type"), "ts": _iso(time.time()),

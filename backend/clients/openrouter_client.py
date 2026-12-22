@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import AsyncIterator
 
 from .. import config
-from .base import ModelClient, ModelClientError, normalize_images, usage_from
+from .base import ModelClient, ModelClientError, normalize_images, provider_of, usage_from
 from .openai_client import _retry_after_seconds
 
 BASE_URL = "https://openrouter.ai/api/v1"
@@ -163,7 +163,10 @@ class OpenRouterClient(ModelClient):
                                                           stream_options={"include_usage": True},
                                                           **({"max_tokens": max_tokens} if max_tokens else {}))
             self.usage = None
+            self.answered_provider = ""
             async for chunk in stream:
+                if not self.answered_provider:
+                    self.answered_provider = provider_of(chunk)
                 if getattr(chunk, "usage", None):
                     self.usage = usage_from(chunk.usage)
                 delta = chunk.choices[0].delta.content if chunk.choices else None

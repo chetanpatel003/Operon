@@ -63,7 +63,27 @@ def usage_from(u) -> dict | None:
     inp, out = get("prompt_tokens"), get("completion_tokens")
     if inp is None and out is None:
         return None
-    return {"input": int(inp or 0), "output": int(out or 0)}
+    got = {"input": int(inp or 0), "output": int(out or 0)}
+    # 22 Dec: whether the provider's prompt cache was hit (OpenRouter and OpenAI report it here). Only numbers; added
+    # only when the provider says, so a usage without them keeps its two keys.
+    d = get("prompt_tokens_details")
+    if d is not None:
+        dget = (lambda k: d.get(k)) if isinstance(d, dict) else (lambda k: getattr(d, k, None))
+        for key, name in (("cached", "cached_tokens"), ("cache_write", "cache_write_tokens")):
+            v = dget(name)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                got[key] = int(v)
+    return got
+
+
+def provider_of(chunk) -> str:
+    """The provider OpenRouter routed a call to ("Anthropic", "Amazon Bedrock", "Google"), from a stream chunk's extra
+    field; "" when the chunk doesn't say. Each provider keeps its own prompt cache, so this explains a miss."""
+    extra = getattr(chunk, "model_extra", None) or {}
+    v = extra.get("provider") if isinstance(extra, dict) else None
+    if v is None and isinstance(chunk, dict):
+        v = chunk.get("provider")
+    return " ".join(str(v).split())[:60] if isinstance(v, str) else ""
 
 
 class ModelClientError(RuntimeError):

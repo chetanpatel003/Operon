@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import AsyncIterator
 
 from .. import oculiz_account
-from .base import ModelClient, ModelClientError, normalize_images, usage_from
+from .base import ModelClient, ModelClientError, normalize_images, provider_of, usage_from
 from .openai_client import _retry_after_seconds
 
 
@@ -20,6 +20,7 @@ class OculizAIClient(ModelClient):
     kind = "ask"
     answered_by = ""      # the model key the server reports (empty on older servers)
     files_pin = ""         # step 11: x-oculiz-files-pin ("applied: <model>" / "ignored: <reason>")
+    answered_provider = ""  # 22 Dec: where OpenRouter sent the call (its prompt cache is per provider)
     answered_version = ""  # F82: the model the provider says answered (a dated id, where an alias was asked for)
     # Phase 8 step 11: the Files bake-off's x-oculiz-files-model / x-oculiz-files-thinking. Set only by
     # tests/files_terminal_eval.py, never by the app; the worker honours them only for AI_EVAL_ACCOUNTS.
@@ -93,7 +94,10 @@ class OculizAIClient(ModelClient):
             stream = raw.parse()
             self.usage = None
             self.answered_version = ""
+            self.answered_provider = ""
             async for chunk in stream:
+                if not self.answered_provider:
+                    self.answered_provider = provider_of(chunk)
                 if not self.answered_version and getattr(chunk, "model", None):
                     self.answered_version = str(chunk.model)[:120]  # F82: the provider's own model field
                 if getattr(chunk, "usage", None):
