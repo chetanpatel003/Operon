@@ -105,6 +105,27 @@ async def test_read_only_and_the_users_own_text_skip_the_risk_call():
     assert v.action == ALLOW and v.rule == "fast:user_text_into_field" and qd.asked == []
 
 
+async def test_typing_never_waits_for_the_risk_model():
+    """Live, 22 Dec: a name typed into WhatsApp's search scored 0.9 and asked. Typing sends nothing; the Send is judged."""
+    qd = quick.ScriptedQuick({quick.RISK: 1.0})
+    o = obs_with(FIELD(1, "Search or start a new chat"), where="WhatsApp")
+    v = await Safety(qd).assess(Command(CommandKind.TYPE, ref=1, text="Arjit Shrivastav"), o.control(1), o, Mode.DRIVE,
+                                "send hi to Arjit")
+    assert v.action == ALLOW and v.rule.startswith("fast:") and qd.asked == []
+    v = await Safety(qd, use_check=False).assess(Command(CommandKind.TYPE, ref=1, text="hello"), o.control(1), o,
+                                                 Mode.DRIVE, "send hi to Arjit")
+    assert v.action == ALLOW and v.rule == "fast:typing" and qd.asked == []
+
+
+def test_the_risk_question_is_the_step_alone_never_the_request():
+    """Live, 22 Dec: "GOAL: send hi to Arjit" made harmless steps score as a send."""
+    from backend.companion.engine.safety import risk_text
+
+    o = obs_with(BTN(1, "New chat"), where="WhatsApp")
+    text = risk_text(Command(CommandKind.CLICK, ref=1), o.control(1), o, "send hi to Arjit")
+    assert "New chat" in text and "WhatsApp" in text and "GOAL" not in text and "Arjit" not in text
+
+
 # -- hard deny and always confirm (Autopilot's Check underneath) ------------------------------------------------------
 
 async def test_check_never_is_a_hard_deny():

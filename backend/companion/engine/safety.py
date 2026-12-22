@@ -241,7 +241,9 @@ def risk_text(cmd: Command, ctl: Optional[Control], obs: Observation, goal: str)
     if cmd.kind == CommandKind.DRAG and cmd.x2 is not None and cmd.y2 is not None:
         under = _control_at(obs, cmd.x2, cmd.y2)
         drop = f"\nDROP ON: {_quote(under.name) if under is not None else 'an empty place'}"
-    return f"ACTION: {act} {target}{drop}\nIN: {_app(obs)}\nGOAL: {goal[:300]}"
+    # Live, 22 Dec: with the request in it ("GOAL: send hi to Arjit"), typing a name into WhatsApp's search scored 0.9:
+    # the model scored the task, not the step. The step alone: what it does, to what, where.
+    return f"ACTION: {act} {target}{drop}\nIN: {_app(obs)}"
 
 
 # A fact about the user that the AI can't know: text it made up never goes into such a box; it asks the user instead.
@@ -331,6 +333,11 @@ class Safety:
         why = fast_allow(cmd, ctl, scope, check)
         if why:
             return Verdict(ALLOW, f"fast:{why}")
+        if cmd.kind == CommandKind.TYPE:
+            # Typing sends nothing and can be undone; the press that sends, pays or submits is judged on its own. Check
+            # (secure fields, a value nobody gave, a terminal) has already run. Live, 22 Dec: a name typed into
+            # WhatsApp's search asked "Type … ?" after 2 s of the risk model.
+            return Verdict(ALLOW, "fast:typing")
         decider = None if mode in (Mode.DRY_RUN, Mode.GUIDE) or not use_model else self.quick
         # Speed: the same action on the same control in the same app, in the same task (the goal), is scored once
         # (Calculator, 18 Dec: Equals was scored fourteen times). Only a score is kept, never a typed value.
