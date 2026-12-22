@@ -12,6 +12,8 @@ from backend.companion.engine.lines import LineReader, answer
 from backend.companion.engine.loop import live_question
 from backend.companion.platform import media
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 def _read(text, size=7):
     r, out = LineReader(), []

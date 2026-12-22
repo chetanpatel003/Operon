@@ -11,6 +11,9 @@ import context_harness as C
 from backend.companion import scope as scope_mod
 from backend.companion import session
 
+import pytest
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 LS_DESKTOP = "```bash\nls ~/Desktop\n```\ndone"
 RM_TODO = "```bash\nrm ~/Desktop/todo.txt\n```\ndone"
 

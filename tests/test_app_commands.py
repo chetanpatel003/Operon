@@ -15,6 +15,8 @@ from backend.companion.autopilot import errors, keys, translator
 from backend.companion.autopilot.types import COMBO_UNDO, KEY_COMBOS, KEYS, Command, CommandKind
 from tests.test_desktop_driver import Turn as _Turn
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 ROOT = Path(__file__).resolve().parents[1]
 
 

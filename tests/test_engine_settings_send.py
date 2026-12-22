@@ -183,17 +183,15 @@ def _whatsapp(box_name):
         FakeControl("button", "Send", box=(720, 700, 40, 40))], where="WhatsApp", title="WhatsApp")], lane=Lane.DESKTOP)
 
 
-@pytest.mark.parametrize("box, cards", [("Type to Tarun Mehra", 0), ("Type to Neha Rao", 1)])
-async def test_through_the_engine(acting, box, cards):
+@pytest.mark.parametrize("box, person", [("Type to Tarun Mehra", "Tarun Mehra"), ("Type to Neha Rao", "Neha Rao")])
+async def test_through_the_engine(acting, box, person):
+    """23 Dec: the one card is at Send, even when the request named the message and the person; it says what goes
+    and to whom (the chat that is really open)."""
     d, host = _whatsapp(box), RecHost()
     actor = DirectActor(d)
-    res = await Engine(goal=ASK, driver=d, planner=ScriptedPlanner(['type @1 "hi"\nclick @2\n', 'done "Sent"\n']), host=host,
-                       actor=actor, mode=Mode.DRIVE).run()
-    assert len(host.cards) == cards
-    if cards:
-        assert host.cards[0] == 'Send "hi" to Neha Rao?'
-    else:
-        assert res.outcome == DONE and [c[0].kind for c in actor.calls] == [CommandKind.TYPE, CommandKind.CLICK]
+    await Engine(goal=ASK, driver=d, planner=ScriptedPlanner(['type @1 "hi"\nclick @2\n', 'done "Sent"\n']), host=host,
+                 actor=actor, mode=Mode.DRIVE).run()
+    assert host.cards == [f'Send "hi" to {person}?']
 
 
 # -- the spelling and the place of things, as this Windows and WhatsApp show them --------------------------------------------

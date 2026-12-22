@@ -18,6 +18,8 @@ from backend.companion.platform.files import FilesError
 from backend.companion.terminal import pack, parse, programs, redact
 from terminal_guard import never_run  # noqa: F401
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 ROOT = Path(__file__).resolve().parent.parent
 HOMES = {"bash": "/Users/demo", "powershell": "C:\\Users\\demo"}
 DIALECTS = ("bash", "powershell")

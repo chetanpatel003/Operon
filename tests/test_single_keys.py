@@ -15,6 +15,8 @@ from backend.companion.autopilot.types import CHAR_KEYS, KEYS, Command, CommandK
 from tests.test_desktop_driver import Turn as _Turn
 from tests.test_uix_own_browser import WIN, fb  # noqa: F401
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 def test_the_keys_decide_may_use():
     assert set("abcdefghijklmnopqrstuvwxyz0123456789") <= set(KEYS) and "Space" in KEYS

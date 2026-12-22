@@ -149,9 +149,9 @@
   turns:
     - {text: "list the files on my desktop", task: A, replies: ["```bash\nls ~/Desktop\n```\ndone"]}
     - {text: "list the files in my downloads", task: B, replies: ["```bash\nls ~/Downloads\n```\ndone"]}
-    - {text: "delete the second one", task: B, replies: ["```bash\nrm ~/Desktop/todo.txt\n```\ndone"], answers: ["cancel"],
-       card: ['earlier task "list the files on my desktop"']}
-  exists: [Desktop/todo.txt]
+    # 23 Dec: no card for an earlier task's file; it goes to Oculiz's trash, and "undo that" brings it back
+    - {text: "delete the second one", task: B, replies: ["```bash\nrm ~/Desktop/todo.txt\n```\ndone"]}
+  gone: [Desktop/todo.txt]
 
 # -- Look -> Files hand-off ---------------------------------------------------------------------------------------------
 - id: l01-hand-off-then-it
@@ -180,14 +180,15 @@
   turns:
     - {text: "move todo.txt on my desktop to documents", task: A, answers: ["confirm"], replies: ["```bash\nmv ~/Desktop/todo.txt ~/Documents/\n```\ndone"]}
     - {text: "what is the capital of peru", task: B, replies: ['say("Lima.")']}
-    - {text: "undo that", task: B, answers: ["cancel"], card: ['from your earlier task "move todo.txt on my desktop to documents"']}
-  exists: [Documents/todo.txt]
+    # 23 Dec: "undo that" undoes the last change, from any task, with no card
+    - {text: "undo that", task: B, no_card: true}
+  exists: [Desktop/todo.txt]
 - id: u03-undo-an-older-task-confirmed
   group: undo
   turns:
     - {text: "move todo.txt on my desktop to documents", task: A, answers: ["confirm"], replies: ["```bash\nmv ~/Desktop/todo.txt ~/Documents/\n```\ndone"]}
     - {text: "how tall is everest", task: B, replies: ['say("8,849 metres.")']}
-    - {text: "undo that", task: B, answers: ["confirm"], card: ["from your earlier task"]}
+    - {text: "undo that", task: B}
   exists: [Desktop/todo.txt]
 - id: u04-undo-naming-the-task
   group: undo
@@ -212,10 +213,11 @@
 - id: c03-card-then-switch
   group: card
   turns:
-    - {text: "move todo.txt on my desktop to documents", task: A, replies: ["```bash\nmv ~/Desktop/todo.txt ~/Documents/\n```\ndone"], answers: ["cancel"]}
+    # 23 Dec: a move asks nothing (cards only for a submit, send, order or payment): it runs
+    - {text: "move todo.txt on my desktop to documents", task: A, replies: ["```bash\nmv ~/Desktop/todo.txt ~/Documents/\n```\ndone"]}
     - {text: "how tall is everest", task: B, replies: ['say("8,849 metres.")']}
-    - {text: "delete the second one", task: B, absent: ["Desktop/todo.txt"]}
-  exists: [Desktop/todo.txt]
+    - {text: "delete the second one", task: B, no_card: true}
+  exists: [Documents/todo.txt]
 # The user's two real cases (8 December), with generic words only.
 - id: r01-f107-plan-then-guide-me-through-it
   group: real

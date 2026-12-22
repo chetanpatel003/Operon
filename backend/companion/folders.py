@@ -32,6 +32,10 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 SETTING = "files_approved_folders"
 ANSWERS = ("allow_once", "always", "deny")
+def _ask_folder() -> bool:
+    from . import commits
+
+    return not commits.ONLY  # 23 Dec: the folder card is off under the user's rule
 CHOICES = [{"answer": "allow_once", "label": "Allow once"}, {"answer": "always", "label": "Always"},
            {"answer": "deny", "label": "Don't allow"}]
 
@@ -364,6 +368,11 @@ async def ensure(turn, folder: str | os.PathLike) -> Verdict:
         # Jarvis (17 Dec 2026): the user's own words named this folder ("save it in my Downloads folder"): that is
         # the answer, for this task only (Allow once). Folders that can't be approved never get here (check above).
         turn.tr.step("folder", {}, "named")
+        return check(folder, task_id)
+    if not _ask_folder() and allow(target, always=False, task_id=task_id):
+        # 23 Dec (the user: a card only for a submit, a send, an order or a payment): the folder the task works in is
+        # allowed for this task, no card. Folders that can never be approved (the system's) were refused above.
+        turn.tr.step("folder", {}, "no_card")
         return check(folder, task_id)
     cid, fut = act.CONFIRMS.open(ANSWERS)
     try:

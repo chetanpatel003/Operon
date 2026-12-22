@@ -17,6 +17,8 @@ from backend.companion.engine.planner import ScriptedPlanner
 from backend.companion.engine.safety import ALLOW, CONFIRM, DENY, Safety
 from tests.engine_fakes import DirectActor, RecHost, mail_driver
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 def allow(mode: Mode) -> None:
     modes.set_consent(mode, True)

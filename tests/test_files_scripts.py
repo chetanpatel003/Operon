@@ -13,6 +13,8 @@ import pytest
 from backend.companion import files_loop, platform
 from files_harness import Cards, Turn, approve, make_tree, quiet, reset, run_files, script_model, tree_of
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 @pytest.fixture(autouse=True)
 def _clean():

@@ -13,6 +13,8 @@ import files_terminal_harness as H
 from backend.companion.platform import apps, recipes
 from backend.companion.terminal import files_auto, parse, prompt
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 DIALECTS = ("bash", "powershell")
 FRIDAY = "every friday tidy my downloads"
 

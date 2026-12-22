@@ -19,6 +19,8 @@ import pytest
 from backend.companion import act, files_loop
 from files_harness import Cards, Host, Turn, approve, make_tree, quiet, reset, run_files, script_model, tree_of
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 ROOT = Path(__file__).resolve().parent.parent
 
 

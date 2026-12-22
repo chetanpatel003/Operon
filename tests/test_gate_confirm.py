@@ -21,6 +21,8 @@ from backend.companion import act, intent, session
 from backend.companion.tasks import Entry
 from companion_replay import Replay
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 ROOT = Path(__file__).resolve().parent.parent
 
 

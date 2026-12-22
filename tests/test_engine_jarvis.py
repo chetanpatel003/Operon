@@ -26,6 +26,8 @@ from backend.companion.engine.nowindow import NoWindow
 from backend.companion.engine.planner import SYSTEM, ScriptedPlanner
 from tests.engine_fakes import DirectActor, RecHost, mail_driver
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 REPORT = ["# Quarkle Sales", "A first paragraph with **bold** words.", "## Summary", "- Online up 31%", "- Stores flat",
           "1. Keep going", "2. Review hours", "> Mention the hires.", "## Numbers", "| Month | Sales | Growth |",
           "|---|---|---|", "| July | $12,000 | 5% |", "| August | 13,500 | 12.5% |", "| Total | =SUM(B2:B3) | |",

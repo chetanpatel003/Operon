@@ -15,6 +15,8 @@ from backend.companion import act, files_loop, intent, router, scope, session
 from backend.companion.platform import recipes
 from files_harness import Cards, Turn, approve, make_tree, quiet, reset, run_files, script_model
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 @pytest.fixture(autouse=True)
 def _clean():

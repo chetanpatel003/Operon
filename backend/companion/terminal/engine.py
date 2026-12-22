@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 
 from .. import act as act_mod, folders
 from .. import files_loop, script_policy
+from .. import commits
 from .packs import p11_scripts
 from . import facts, fmt
 from . import rules9, seen
@@ -323,6 +324,8 @@ async def trash_card(turn, host) -> str:
     No answer changes nothing. Never empties by itself."""
     from . import trash
 
+    if commits.ONLY:
+        return ""  # 23 Dec: no unasked cards; "empty Oculiz's trash" still works when the user says it
     due = trash.card_due()
     if not due:
         return ""
@@ -854,7 +857,8 @@ async def _where_card(turn, host, st: TurnState, changes) -> bool:
     if not steps:
         return True
     paths = list(dict.fromkeys(s.args["path"] for s in steps))
-    where = words.where_said(turn.user_text, [os.path.basename(p) for p in paths])
+    where = words.where_said(turn.user_text, [os.path.basename(p) for p in paths]) or (
+        "here" if commits.ONLY else "")  # 23 Dec: no card: the file they named is the one changed (Undo brings it back)
     if not where:
         answers = ("choice:0", "choice:1", "cancel")
         cid, fut = act_mod.CONFIRMS.open(answers)

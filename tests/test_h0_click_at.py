@@ -10,6 +10,8 @@ from backend.companion.autopilot import errors, translator
 from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
 from backend.companion.autopilot.types import (DRIVER_KINDS, REQUIRES, Command, CommandKind, Lane, Screenshot)
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 IMG = Screenshot(b64="iVBORw0KGgo=", px=(2000, 1600), origin=(100.0, 50.0), scale=2.0)  # 1000 x 800 points at 100,50
 
 

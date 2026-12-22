@@ -1010,11 +1010,20 @@ class Engine:
             self._recipe = None
         return EngineResult(outcome, line, self.mode, self.tasks, self.looks, self.acted, self.task_id)
 
+    def _note_step(self, cmd: Command, ctl: Optional[Control]) -> None:
+        """A step done since the last look that wasn't done before in this task is progress; the same step again
+        (typing "Pune" into From a tenth time because its check never passes) is not."""
+        done = self.__dict__.setdefault("_steps_done", set())
+        sig = (cmd.kind.value, ctl.name if ctl is not None else cmd.ref, cmd.text, cmd.key, cmd.url, cmd.x, cmd.y)
+        if sig not in done:
+            done.add(sig)
+            self._new_step = True
+
     def _count_look(self) -> None:
-        """One more look; the look before it was a moving one when a step acted since it."""
-        if self.looks and self.acted > getattr(self, "_acted_at_look", 0):
+        """One more look; the look before it was a moving one when a new step (not a repeat) was done since it."""
+        if self.looks and getattr(self, "_new_step", False):
             self._moving_looks = getattr(self, "_moving_looks", 0) + 1
-        self._acted_at_look = self.acted
+        self._new_step = False
         self.looks += 1
 
     def _limit(self) -> str:
@@ -1536,6 +1545,7 @@ class Engine:
                 self._play_before = (site, was)
             r = await self.player.open(site, found["url"])
             self.acted += 1
+            self._new_step = True
             self.trace.event("play", phase="open", origin=origin, ok=bool(r.get("ok")),
                              open_ms=int((time.monotonic() - t1) * 1000))
             if r.get("ok"):
@@ -1557,6 +1567,7 @@ class Engine:
         t1 = time.monotonic()
         status = await self.player.open_results(site, q)  # G2: an open the words named, in every mode
         self.acted += 1
+        self._new_step = True
         self.trace.event("play", phase="open", origin=origin, results=True, ok=status == "ok",
                          open_ms=int((time.monotonic() - t1) * 1000))
         if status != "ok":
@@ -2490,6 +2501,7 @@ class Engine:
         else:
             status = await self.opener.open_app(cmd.app, named=asked)
         self.acted += 1
+        self._note_step(cmd, None)
         self._opens += 1  # opening something proves itself; it isn't work on a screen that has to be checked
         ok = status == "ok"
         self.trace.event("open", kind=cmd.kind.value, named=named, mode=self.mode.value, ok=ok, reason="" if ok else
@@ -2656,7 +2668,11 @@ class Engine:
             # "Send a hi to Chetan on WhatsApp": the request is the yes, once the screen shows it is that message
             msg = asked_send.reading(cmd, ctl, self._obs, self._typed, frozenset(self._people))
             if msg is not None:
-                if asked_send.asked(self.goal, msg, frozenset(self._people)):
+                from .. import commits
+
+                # The user, 23 Dec (commits.ONLY): the one card of a send task is at Send, even when the request named
+                # the message and the person (that was the yes before): it shows exactly what goes, to whom
+                if not commits.ONLY and asked_send.asked(self.goal, msg, frozenset(self._people)):
                     self._approvals.grant(cmd, ctl, self._obs, verdict.rule)
                 else:
                     verdict = dataclasses.replace(verdict, card=asked_send.card(msg))
@@ -2714,6 +2730,7 @@ class Engine:
         res = await self.actor(cmd, ctl, self._obs, confirmed)
         self.acted += 1
         self._driven += 1
+        self._note_step(cmd, ctl)
         if cmd.kind in READ_ONLY_KINDS:
             self._read_acts += 1  # a wait, a scroll, a hover: nothing changed by it
         elif cmd.kind in TEXT_KINDS and res.ok:

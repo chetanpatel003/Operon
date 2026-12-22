@@ -20,6 +20,8 @@ from terminal_guard import never_run  # noqa: F401
 
 import files_terminal_harness as harness
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 @pytest.fixture(autouse=True)
 def _clean():

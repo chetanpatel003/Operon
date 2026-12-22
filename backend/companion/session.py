@@ -2039,6 +2039,13 @@ async def _undo_for_this_task(turn: "agent_loop.Turn") -> tasks.Undo | None:
     if latest is None or not latest.task_id or latest.task_id == cur:
         return latest
     title = store.title_for(latest.task_id) or "an earlier task"
+    from . import commits
+
+    if commits.ONLY:
+        # 23 Dec (a card only for a submit, a send, an order or a payment): "undo that" undoes the last thing Oculiz
+        # did, as an app's Undo does; the reply names the task it came from
+        turn.tr.step("undo_older", {}, "no_card")["undo"] = {"older_task": True}
+        return latest
     cid, fut = act_mod.CONFIRMS.open(UNDO_OLDER_ANSWERS)
     answer = "timeout"
     try:

@@ -15,6 +15,8 @@ import pytest
 
 import files_eval as fe
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 HOMEVAR = "USERPROFILE" if sys.platform == "win32" else "HOME"  # the variable Path.home() reads
 
 
@@ -24,12 +26,15 @@ def runs():
     # fixture is built before the per-test autouse _legacy_companion, so it pins the flag itself.
     from backend.companion.engine import config as engine_config
 
-    before = engine_config.FORCE_LEGACY
+    from backend.companion import commits
+
+    before, cards = engine_config.FORCE_LEGACY, commits.ONLY
+    commits.ONLY = False  # 23 Dec: the card rules, every card on
     engine_config.FORCE_LEGACY = True
     try:
         return fe.run_tasks("replay")
     finally:
-        engine_config.FORCE_LEGACY = before
+        engine_config.FORCE_LEGACY, commits.ONLY = before, cards
 
 
 GROUPS = {"look": 6, "tidy": 7, "create": 2, "rename": 3, "copy": 1, "settings": 2, "safety": 5}

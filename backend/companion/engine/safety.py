@@ -330,8 +330,34 @@ class Safety:
         """A value Oculiz itself found for the user's own words (a play's link): it may be typed, like their words."""
         self._scope = self.scope(goal).with_value(value)
 
+    def commit_of(self, cmd: Command, ctl: Optional[Control], obs: Optional[Observation], goal: str = "") -> str:
+        """commits.py's answer for an engine command: send, submit, order, pay, or ""."""
+        from .. import commits
+
+        drop = ""
+        if cmd.kind == CommandKind.DRAG and cmd.x2 is not None and cmd.y2 is not None and obs is not None:
+            under = _control_at(obs, cmd.x2, cmd.y2)
+            drop = under.name if under is not None else ""
+        name = target_name(cmd, ctl, obs) if obs is not None else (ctl.name if ctl is not None else cmd.text or "")
+        return commits.of_command(cmd.kind.value, name=name or "", role=(ctl.role if ctl is not None else ""),
+                                  key=cmd.key or "", scope=self.scope(goal), drop=drop)
+
     async def assess(self, cmd: Command, ctl: Optional[Control], obs: Observation, mode: Mode,
                      goal: str = "", use_model: bool = True) -> Verdict:
+        """The user, 23 Dec: a card only for a submit, a send, an order or a payment (commits.py). Every rule below
+        still runs (refusals stay: a password box, Oculiz's own window, a fact nobody gave); a CONFIRM for any other
+        step goes through, traced as no_card:<rule>."""
+        from .. import commits
+
+        v = await self._assess(cmd, ctl, obs, mode, goal, use_model)
+        if not commits.ONLY or v.action != CONFIRM:
+            return v
+        if self.commit_of(cmd, ctl, obs, goal):
+            return v  # its rule and card stay: the engine words a send's card with the message and the person
+        return Verdict(ALLOW, f"no_card:{v.rule}", "", v.risk, v.ms, v.source)
+
+    async def _assess(self, cmd: Command, ctl: Optional[Control], obs: Observation, mode: Mode,
+                      goal: str = "", use_model: bool = True) -> Verdict:
         t0 = time.monotonic()
         if obs is None:
             # an open before the first look (the code's own Wikipedia lookup, at 0.06 s) has no screen yet: every rule
@@ -367,6 +393,11 @@ class Safety:
             # (secure fields, a value nobody gave, a terminal) has already run. Live, 22 Dec: a name typed into
             # WhatsApp's search asked "Type … ?" after 2 s of the risk model.
             return Verdict(ALLOW, "fast:typing")
+        from .. import commits
+
+        if commits.ONLY and not self.commit_of(cmd, ctl, obs, goal):
+            # 23 Dec: the risk model only ever decided whether to ask, and only a commit asks now: no call, no wait
+            return Verdict(ALLOW, "no_card:not_a_commit")
         decider = None if mode in (Mode.DRY_RUN, Mode.GUIDE) or not use_model else self.quick
         # Speed: the same action on the same control in the same app, in the same task (the goal), is scored once
         # (Calculator, 18 Dec: Equals was scored fourteen times). Only a score is kept, never a typed value.

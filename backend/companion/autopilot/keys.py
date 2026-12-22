@@ -133,20 +133,27 @@ async def check(key: str, app: str, focus: Callable[[], Awaitable[str]], ask: Ca
         if sends(field):
             card = SEND_CARD.format(field=" ".join(str(field).split())[:40], app=app, key=key)
             return "" if await ask(card) else errors.DECLINED
+    # The user, 23 Dec: a card only for a submit, a send, an order or a payment (commits.py). Of the keys, only Enter in
+    # a field that sends is one of those (above). A letter where the focus isn't known, Delete in a list, Ctrl+Q, Ctrl+P,
+    # Ctrl+S and closing a window with unsaved changes (the app itself asks to save) go through. A secure field still
+    # never gets a key, and a letter never goes into a text box by mistake (the model clicks first).
+    from .. import commits
+
+    cards = not commits.ONLY
     if is_char(key):
         f = await focus()
         if f == SECURE:
             return errors.SECURE_FIELD
         if f == TEXT:
             return errors.NOT_SUPPORTED  # it would type there; the model may click elsewhere first
-        if f == OTHER:
+        if f == OTHER or not cards:
             return ""
         return "" if await ask(PRESS_CARD.format(key=key, app=app)) else errors.DECLINED
     if key == "Delete":
         f = await focus()
         if f == SECURE:
             return errors.SECURE_FIELD
-        if f == TEXT or _EDITORS.search(app):
+        if f == TEXT or _EDITORS.search(app) or not cards:
             return ""
         return "" if await ask(DELETE_CARD.format(app=app)) else errors.DECLINED
     tier = tier_of(key)
@@ -154,6 +161,8 @@ async def check(key: str, app: str, focus: Callable[[], Awaitable[str]], ask: Ca
         return ""  # a plain key (Enter, Tab, the arrows, the page keys): as before
     if (await focus()) == SECURE:
         return errors.SECURE_FIELD  # no combination while a secure field has focus
+    if not cards:
+        return ""
     if tier == COMBO_ASKS:
         text = ASKS_CARD.get(key, PRESS_CARD).format(key=key, app=app)
         return "" if await ask(text) else errors.DECLINED

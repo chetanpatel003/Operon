@@ -8,6 +8,8 @@ import pytest
 import files_terminal_harness as H
 from backend.companion.platform import apps
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 DIALECTS = ("bash", "powershell")
 
 

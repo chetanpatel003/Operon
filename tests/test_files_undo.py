@@ -18,6 +18,8 @@ from backend.companion.platform import files as F
 from companion_replay import Replay
 from files_harness import Cards, approve, make_tree, reset, tree_of
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 @pytest.fixture(autouse=True)
 def _clean():

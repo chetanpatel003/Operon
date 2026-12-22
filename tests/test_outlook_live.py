@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 def test_an_email_in_the_list_that_mentions_signing_in_is_not_a_sign_in_screen():
     from backend.companion import sensitive

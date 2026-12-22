@@ -201,7 +201,10 @@ async def play(turn, host, site: str, q: str, *, ready_fn=None, dry: bool = Fals
     device = next((d for d in devices if d.get("active")), None)
     if device is None:
         return {"url": url, "via": "connected"}  # nothing playing anywhere: open it (the app or the page), as D1
-    if device.get("type", "").lower() != "computer":
+    from . import commits
+
+    # 23 Dec (commits.ONLY): Spotify plays where it is already playing, as its own app does; no "Play on your phone?"
+    if not commits.ONLY and device.get("type", "").lower() != "computer":
         answer = await _card(turn, DEVICE_CARD.format(device=device.get("name") or "your other device"))
         if answer != "confirm":
             return {"done": "cancelled"}

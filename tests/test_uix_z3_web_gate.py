@@ -17,6 +17,8 @@ from backend.companion import act, tasks, trace
 from backend.companion.autopilot import errors
 from backend.companion.autopilot.types import ActResult, Command, CommandKind, Control, Lane, Observation
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 class Window:
     closed, stop, pages = False, False, []

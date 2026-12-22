@@ -18,6 +18,8 @@ from backend.companion.engine.loop import Engine
 from backend.companion.engine.modes import Mode
 from backend.companion.engine.safety import CONFIRM, Safety
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 WIKI = "https://en.wikipedia.org/w/index.php?search=doom"
 
 

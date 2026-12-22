@@ -16,6 +16,8 @@ from backend.companion.terminal import did, files_auto, parse, switches, words
 from backend.companion.terminal.command import ASK_FIRST, CHANGE, READ
 from conftest import dir_link
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 HOME = {"bash": "/Users/demo", "powershell": "C:\\Users\\demo"}
 DIALECTS = ("bash", "powershell")
 SAME = [("oculiz automation create", "automation_create", ASK_FIRST),

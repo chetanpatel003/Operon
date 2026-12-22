@@ -406,3 +406,14 @@ def skills_on(monkeypatch):
     from backend import skills
 
     monkeypatch.setattr(skills, "ENABLED", True)
+
+
+@pytest.fixture
+def every_card(monkeypatch):
+    """23 Dec: Oculiz shows a card only before a submit, a send, an order or a payment (commits.ONLY). The tests of the
+    card rules under it (the gate's rows, the screen tiers, the risk model, the key, Files, folder, trash, automation,
+    power and device cards) run with every card on, so those rules stay tested and can be turned back on one by one."""
+    from backend.companion import commits
+
+    monkeypatch.setattr(commits, "ONLY", False)
+    yield
