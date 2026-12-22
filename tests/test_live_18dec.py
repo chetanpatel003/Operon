@@ -339,6 +339,40 @@ console.log(JSON.stringify([go("anthropic/claude-haiku-5.5","engine"),go("anthro
     assert light["messages"][1]["content"] == "my screen" and isinstance(other["messages"][0]["content"], str)
 
 
+def test_the_engines_everyday_haiku_calls_can_have_thinking_off(tmp_path):
+    """Live, 22 Dec: { effort: low, exclude: true } still thought 175-490 hidden tokens before each plan (first word
+    4-7 s). AI_FIRST_EFFORT "low; engine=off" sends { enabled: false } on the engine's everyday calls only."""
+    import json
+    import subprocess
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "worker/src/index.js").read_text(encoding="utf-8")
+    a, b = src.index("function forModel("), src.index("async function callModel(")
+    f = tmp_path / "t.mjs"
+    f.write_text('const ENGINE_KINDS=["engine","engine_quick","engine_hard"], ENGINE_HARD_KIND="engine_hard";\n' + src[a:b] + """
+const body={messages:[{role:"system",content:"x".repeat(9000)},{role:"user",content:"q"}],max_tokens:900};
+const go=(e,m,k)=>forModel({AI_FIRST_EFFORT:e},m,body,k);
+const h="anthropic/claude-haiku-5.5";
+console.log(JSON.stringify([go("low; engine=off",h,"engine"),go("low; engine=off",h,"engine_quick"),
+  go("low; engine=off",h,"engine_hard"),go("low; engine=off",h,"answer"),go("Low ; Engine=Medium",h,"engine"),go("",h,"engine")]))
+""", encoding="utf-8")
+    eng, quick, hard, outside, medium, unset = json.loads(
+        subprocess.run(["node", str(f)], capture_output=True, text=True, check=True).stdout)
+    assert eng["reasoning"] == {"enabled": False} and quick["reasoning"] == {"enabled": False}
+    assert "reasoning" not in hard  # the second try thinks as the model does
+    assert outside["reasoning"] == {"effort": "low", "exclude": True}  # outside the engine: unchanged
+    assert medium["reasoning"] == {"effort": "medium", "exclude": True}
+    assert "reasoning" not in unset
+    assert eng["messages"][0]["content"][0]["cache_control"] == {"type": "ephemeral"}  # still cached
+
+
+def test_the_deployed_setting_turns_the_engines_thinking_off():
+    from pathlib import Path
+
+    toml = (Path(__file__).resolve().parents[1] / "worker/wrangler.toml").read_text(encoding="utf-8")
+    assert 'AI_FIRST_EFFORT = "low; engine=off"' in toml
+
+
 def test_a_line_of_an_answer_may_end_in_a_quoted_word():
     [line] = _read('done "On your screen:\n• A PDF called "Cover Drive"\n• A button, "Print"\n• Page 1 of 2"\n')
     assert answer(line) == 'On your screen:\n• A PDF called "Cover Drive"\n• A button, "Print"\n• Page 1 of 2'
