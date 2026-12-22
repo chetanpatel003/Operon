@@ -75,14 +75,14 @@ def _body(cid, pairs):
 
 
 async def test_saying_dr_doom_answers_the_ask_card_with_no_key(mic, monkeypatch):
-    monkeypatch.setattr(session, "transcribe", lambda audio: "Dr. Doom")
+    monkeypatch.setattr(session, "transcribe", lambda audio, *_: "Dr. Doom")
     cid, fut = act.CONFIRMS.open((*CHOICE_IDS[:2], "cancel", "dismiss"))
     r = await routes.confirm_hands_free(_body(cid, DOOM))
     assert r == {"answer": "choice_0"} and (await asyncio.wait_for(fut, 1)) == "choice_0"
 
 
 async def test_an_unclear_keyless_answer_leaves_the_choice_card_up(mic, monkeypatch):
-    monkeypatch.setattr(session, "transcribe", lambda audio: "Okay.")
+    monkeypatch.setattr(session, "transcribe", lambda audio, *_: "Okay.")
     cid, fut = act.CONFIRMS.open((*CHOICE_IDS[:2], "cancel", "dismiss"))
     try:
         assert await routes.confirm_hands_free(_body(cid, DOOM)) == {"answer": "none"}
@@ -92,7 +92,7 @@ async def test_an_unclear_keyless_answer_leaves_the_choice_card_up(mic, monkeypa
 
 
 async def test_saying_neither_cancels_the_choice_card(mic, monkeypatch):
-    monkeypatch.setattr(session, "transcribe", lambda audio: "neither")
+    monkeypatch.setattr(session, "transcribe", lambda audio, *_: "neither")
     cid, fut = act.CONFIRMS.open((*CHOICE_IDS[:2], "cancel", "dismiss"))
     assert await routes.confirm_hands_free(_body(cid, DOOM)) == {"answer": "cancel"}
     assert (await asyncio.wait_for(fut, 1)) == "cancel"
@@ -104,14 +104,14 @@ async def test_the_talk_key_answers_a_choice_card(monkeypatch):
             return np.ones(16000, dtype="float32")
 
     monkeypatch.setattr(routes, "shared_recorder", lambda: Stopped())
-    monkeypatch.setattr(session, "transcribe", lambda audio: "the doomsday one please")
+    monkeypatch.setattr(session, "transcribe", lambda audio, *_: "the doomsday one please")
     cid, fut = act.CONFIRMS.open((*CHOICE_IDS[:2], "cancel", "dismiss"))
     assert await routes.confirm_voice(_body(cid, DOOM)) == {"answer": "choice_1"}
     assert (await asyncio.wait_for(fut, 1)) == "choice_1"
 
 
 async def test_a_choice_that_acts_by_itself_stays_click_only(mic, monkeypatch):
-    monkeypatch.setattr(session, "transcribe", lambda audio: "Empty")
+    monkeypatch.setattr(session, "transcribe", lambda audio, *_: "Empty")
     cid, fut = act.CONFIRMS.open(("empty", "not_now"))  # the terminal's "Empty the Trash?" card
     try:
         pairs = [("empty", "Empty"), ("not_now", "Not now")]
@@ -123,7 +123,7 @@ async def test_a_choice_that_acts_by_itself_stays_click_only(mic, monkeypatch):
 
 
 async def test_an_answer_the_card_does_not_take_is_never_forced(mic, monkeypatch):
-    monkeypatch.setattr(session, "transcribe", lambda audio: "Dr. Doom")
+    monkeypatch.setattr(session, "transcribe", lambda audio, *_: "Dr. Doom")
     cid, fut = act.CONFIRMS.open((*CHOICE_IDS[:2], "cancel", "dismiss"))
     try:  # the overlay sent a made-up answer id: it is matched, and refused
         assert await routes.confirm_hands_free(_body(cid, [("delete_all", "Doctor Doom")])) == {"answer": "none"}
@@ -163,7 +163,7 @@ async def test_a_real_recording_is_transcribed_not_crashed(monkeypatch):
             return np.zeros(16000, dtype="float32")
 
     monkeypatch.setattr(routes, "shared_recorder", lambda: Stopped())
-    monkeypatch.setattr(session, "transcribe", lambda audio: "yes")
+    monkeypatch.setattr(session, "transcribe", lambda audio, *_: "yes")
     cid, fut = act.CONFIRMS.open()
     assert await routes.confirm_voice(routes.ConfirmVoiceBody(id=cid)) == {"answer": "confirm"}
     assert (await asyncio.wait_for(fut, 1)) == "confirm"

@@ -753,6 +753,9 @@ async function aiChat(request, env) {
   res.headers.set("x-oculiz-model", model);
   res.headers.set("x-oculiz-model-key", usedKey);
   res.headers.set("x-oculiz-credits", String(cost));
+  // 22 Dec: the price before the model's multiplier. The app's per-task runaway guard counts this, so a stronger model
+  // after a miss (Sonnet, x7) doesn't end a task three looks later; the account is still charged `cost`.
+  res.headers.set("x-oculiz-credits-base", String(baseCost));
   return res;
 }
 

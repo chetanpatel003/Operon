@@ -44,7 +44,7 @@ def hf(monkeypatch):
 
 
 def _said(monkeypatch, words):
-    monkeypatch.setattr(session, "transcribe", lambda audio: words)
+    monkeypatch.setattr(session, "transcribe", lambda audio, *_: words)
 
 
 @pytest.mark.parametrize("words", ["confirm", "confirmed", "go ahead", "yes", "Yes, go ahead."])

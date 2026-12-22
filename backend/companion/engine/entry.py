@@ -12,6 +12,8 @@ opened). Every action goes through GateActor (act() and the trust gate).
 
 from __future__ import annotations
 
+import re
+
 import asyncio
 import logging
 import time
@@ -194,7 +196,9 @@ async def _front_driver(turn, here: bool = False):
         if page_readable(platform.get(), front):
             return bdriver.BrowserDriver(turn, dict(front), bundle=bundle)
         # W1: its page can't be read (Windows today): that window as an app (its tree), never another tab
-    return DesktopDriver(turn, dict(front))
+    d = DesktopDriver(turn, dict(front))
+    d.hand_to_user = False  # the engine finds another way itself (driver.hand_to_user)
+    return d
 
 
 ACCESSIBILITY_LINE = ("I can't read or click in your apps yet: Oculiz needs Accessibility. Open System Settings, "
@@ -384,6 +388,17 @@ def app_window(stack, app: str):
     for w in ok:
         if str(w.get("app") or "").lower() in exes or str(w.get("process") or "").lower().removesuffix(".exe") in exes:
             return w
+    if a not in _APP_EXES:
+        # Live, 22 Dec: "put the terminal window top left" found no "Terminal": Windows Terminal's process is
+        # WindowsTerminal.exe, and no table can list every app. An app's process is named for it, with a maker's or
+        # platform's word added or cut ("WindowsTerminal" for Terminal, "WhatsApp.Root", "ms-teams" for Teams): a
+        # process name that holds the whole name, or that the name holds, as one word is that app's.
+        want = re.sub(r"[^a-z0-9]", "", a)
+        for w in ok:
+            for got in (str(w.get("process") or "").lower().removesuffix(".exe"), str(w.get("app") or "").lower()):
+                g = re.sub(r"[^a-z0-9]", "", got.split(".")[0])
+                if len(want) >= 4 and len(g) >= 4 and (g.endswith(want) or g.startswith(want) or want.endswith(g)):
+                    return w
     for w in ok:
         t = str(w.get("title") or "").lower()
         if t == a or t.endswith(" - " + a) or t.startswith(a + " - "):

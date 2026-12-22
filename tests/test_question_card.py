@@ -173,21 +173,21 @@ def mic(monkeypatch):
 
 
 async def test_saying_the_answer_with_no_key_answers_the_question_card(mic, monkeypatch):
-    monkeypatch.setattr(session, "transcribe", lambda audio: "Open the latest one I guess.")
+    monkeypatch.setattr(session, "transcribe", lambda audio, *_: "Open the latest one I guess.")
     cid, fut = act.CONFIRMS.open(act.QUESTION_ANSWERS)
     assert await routes.confirm_hands_free(routes.ConfirmVoiceBody(id=cid)) == {"answer": "reply"}
     assert (await asyncio.wait_for(fut, 1)) == "reply:Open the latest one I guess."
 
 
 async def test_saying_stop_cancels_the_question_card(mic, monkeypatch):
-    monkeypatch.setattr(session, "transcribe", lambda audio: "Okay, stop.")
+    monkeypatch.setattr(session, "transcribe", lambda audio, *_: "Okay, stop.")
     cid, fut = act.CONFIRMS.open(act.QUESTION_ANSWERS)
     assert await routes.confirm_hands_free(routes.ConfirmVoiceBody(id=cid)) == {"answer": "cancel"}
     assert (await asyncio.wait_for(fut, 1)) == "cancel"
 
 
 async def test_silence_leaves_the_question_card_up(mic, monkeypatch):
-    monkeypatch.setattr(session, "transcribe", lambda audio: "")
+    monkeypatch.setattr(session, "transcribe", lambda audio, *_: "")
     cid, fut = act.CONFIRMS.open(act.QUESTION_ANSWERS)
     try:
         assert await routes.confirm_hands_free(routes.ConfirmVoiceBody(id=cid)) == {"answer": "none"}
@@ -202,7 +202,7 @@ async def test_the_talk_key_answers_the_question_card(monkeypatch):
             return np.ones(16000, dtype="float32")
 
     monkeypatch.setattr(routes, "shared_recorder", lambda: Stopped())
-    monkeypatch.setattr(session, "transcribe", lambda audio: "the one called oculiz logo")
+    monkeypatch.setattr(session, "transcribe", lambda audio, *_: "the one called oculiz logo")
     cid, fut = act.CONFIRMS.open(act.QUESTION_ANSWERS)
     assert await routes.confirm_voice(routes.ConfirmVoiceBody(id=cid)) == {"answer": "reply"}
     assert (await asyncio.wait_for(fut, 1)) == "reply:the one called oculiz logo"

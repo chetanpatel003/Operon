@@ -523,6 +523,58 @@ def _kind_of_role(role: str) -> str:
     return "control" if (role or "").lower().replace(" ", "") in _NOT_BUTTONS else "button"
 
 
+# Where a message is sent from: messaging and mail apps (process or app names, folded), on Windows and on a Mac.
+MESSAGING_APPS = frozenset({"whatsapp", "whatsapp.root", "telegram", "signal", "slack", "ms-teams", "teams",
+                            "microsoft teams", "discord", "messenger", "messages", "skype", "outlook", "olk",
+                            "outlook (new)", "outlook (classic)", "mail", "hxoutlook", "thunderbird"})
+
+
+# Web mail and chat, by the site a page's control carries (gated.py: a page's site, e.g. "google.com" for Gmail).
+MESSAGING_SITES = frozenset({"google.com", "gmail.com", "live.com", "outlook.com", "office.com", "office365.com",
+                             "microsoft.com", "whatsapp.com", "slack.com", "discord.com", "messenger.com", "facebook.com",
+                             "telegram.org", "linkedin.com", "yahoo.com", "zoho.com", "proton.me", "icloud.com"})
+
+
+def messaging_app(app: str) -> bool:
+    """A messaging or mail app or site, or an app not known (it may be one: F19 asks)."""
+    a = " ".join(str(app or "").lower().replace(".exe", "").split())
+    return not a or a in MESSAGING_APPS or a.split(".")[0] in MESSAGING_APPS or a in MESSAGING_SITES
+
+
+def _has_words(name: str) -> bool:
+    """The control's name says what it does in words ("Go", "The Inner Game of Tennis"), not only a symbol or an
+    icon's name ("➤", "paper plane", "")."""
+    n = " ".join(str(name or "").split())
+    return bool(re.search(r"[^\W\d_]{2,}", n)) and not re.match(
+        r"^\W*(?:icon|button|img|image|svg|glyph|arrow|paper ?plane|plane|tick|check ?mark)?\W*$", n, re.I)
+
+
+def _button_may_commit(scope, c: dict, label: str) -> bool:
+    """In a task that sends, submits, pays or deletes, may this button be the one that does it?
+
+    A submit, a payment or a delete can happen on any button of a form or a shop ("Next", "Continue", "Weiter"):
+    every button asks, as before (F19). A message, though, is sent from a messaging or mail app, at its Send control.
+    Live, 22 Dec: "go to amazon.in, search the book, screenshot its reviews and send it to Chetan on WhatsApp" asked
+    before clicking Amazon's search button and the book's title, because in a task that sends every button counted
+    as Send. So in a send-only task a button asks when it is in a messaging or mail app (any button there, F19), when
+    its words say it commits (commit_label, in several languages), or when it has no words at all (a paper plane).
+    Anywhere else (a shop, a search page) a button with words is a step on the way. The Send press itself still asks
+    on its own (the engine's send card)."""
+    acts = {r.action for r in getattr(scope, "rules", ()) or () if r.action in COMMITS}
+    if not acts:
+        return False
+    if acts - {"send"} or not any(_MESSAGE_SEND.search(str(getattr(r, "on", "") or "")) for r in scope.rules
+                                  if r.action == "send"):
+        return True  # a form's submit, a payment, a delete, or "send the form": any button
+    name = str(c.get("name") or "")
+    return messaging_app(str(c.get("app") or "")) or bool(commit_label(label) or commit_label(name)) \
+        or not (_has_words(label) or _has_words(name))
+
+
+# A send to a person, as the scope names it ("message to Chetan", "email to Sam").
+_MESSAGE_SEND = re.compile(r"\b(?:messages?|e-?mails?|mail|chats?|dm|texts?|whatsapp)\b|\bto\s+[A-Za-z]", re.I)
+
+
 def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
     """irreversible or reversible for a click or set_value. The control's
     role decides first (a dialog's default button, a form's submit button:
@@ -554,7 +606,7 @@ def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
                 (names_recipient(label, scope) or names_recipient(str(c.get("name") or ""), scope)):
             return REVERSIBLE
         if scope is not None and c and not is_link(c) and str(c.get("kind") or _kind_of_role(role)) == "button" \
-                and any(r.action in COMMITS for r in scope.rules):
+                and _button_may_commit(scope, c, label):
             return IRREVERSIBLE
     if commit_label(label or "") or commit_label(str(c.get("name") or "")):
         return IRREVERSIBLE

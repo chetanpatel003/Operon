@@ -34,7 +34,7 @@ from dataclasses import dataclass
 
 # Follow-ups PR 2 (intent mode): the decisions code takes itself; every other turn's task is the intent call's to decide
 OBVIOUS = frozenset({"present", "click", "click:no_active", "words:new_task", "guide_active", "answer",
-                     "words:names_earlier", "words:back_to", "no_active", "skill"})
+                     "words:names_earlier", "words:back_to", "no_active", "skill", "words:resume"})
 IDLE_S = 15 * 60  # tasks.IDLE_EXPIRE_S: an older task is no longer "the active one" for "it"
 
 REFERENCE = re.compile(
@@ -56,6 +56,14 @@ CLARIFY = re.compile(
     r"|^\W*(?:" + _CORRECT + r"\W+)+(?:the|my|that|this)\s+[\w.'-]+(?:\s+[\w.'-]+)?(?:\s+(?:one|file|folder|version))?\W*$",
     re.I)
 CLARIFY_WORDS = 5
+# Live, 22 Dec: "Go on. Continue." after a task had stopped started a new task with only those words: it took the
+# screenshot again and asked 'Type "Chetan"? That text came from the WhatsApp window, not from you.' Words that only
+# say "go on" pick up the task that just stopped (failed, cancelled or cut short), with its own words and permissions.
+RESUME = re.compile(
+    r"^\W*(?:(?:ok(?:ay)?|yes|yeah|yep|so|now|please|alright|right|hmm|haan|accha|ab)\W+)*"
+    r"(?:(?:please\s+)?(?:go\s+on|continue|carry\s+on|keep\s+going|resume|proceed|go\s+ahead|try\s+(?:it\s+)?again|"
+    r"finish\s+(?:it|that|the\s+task)|do\s+it|complete\s+it|start\s+again|chalo|karo|aage\s+badho)"
+    r"(?:\s+(?:with\s+(?:it|that|the\s+task)|from\s+there|please|now|then|it))*\W*)+$", re.I)
 NEW_TASK = re.compile(r"^\s*(?:(?:start\s+)?(?:a\s+)?new\s+task|start\s+over)\b[\s,.:;!-]*", re.I)
 _YES_NO = re.compile(r"^\s*(?:yes|yeah|yep|yup|sure|ok(?:ay)?|no|nope|nah|haan|ha|nahi|na|please|go\s+ahead|do\s+it|"
                      r"don'?t|cancel|stop)\b[\s.!,]*(?:please|thanks?)?[\s.!]*$", re.I)
@@ -150,6 +158,15 @@ def _names_mostly(objs: set[str], task) -> bool:
     return known >= new or known >= 3
 
 
+def _new_request(said: str, objs: set[str], mine: set[str]) -> bool:
+    """A whole new request, whatever pronouns it has: a verb and several things the active task never had, and fewer
+    of its own. Live, 22 Dec: "Now I want you to go to amazon.in, search inner game of tennis, take its reviews
+    screenshot and send it to Chetan on WhatsApp" joined the "put Edge full screen" task, because it starts with
+    "Now" and says "its"."""
+    known, new = _overlap(objs, mine)
+    return has_verb(said) and new >= 3 and new > known
+
+
 def _antecedent_before(head: str, mine: set[str]) -> bool:
     """Live, 18 Dec: "make an Excel sheet of sales ... save it in Documents and open it" joined the weather task
     before it, because of "it". A pronoun points back to the task only when nothing before it in the same words can
@@ -233,9 +250,12 @@ def decide(text: str, store, *, click: bool = False, present: bool = False, guid
             pick = scored if objs & vocab(scored) else cands[0]
             return out("back", "words:back_to", pick)
     if active is None:
+        just = store.just_ended() if hasattr(store, "just_ended") else None
+        if just is not None and RESUME.match(said):
+            return out("back", "words:resume", just[0])
         return out("new", "no_active")
     ref = REFERENCE.search(said)
-    if ref and not _antecedent_before(said[:ref.start()], mine):
+    if ref and not _antecedent_before(said[:ref.start()], mine) and not _new_request(said, objs, mine):
         return out("continue", "words:reference", active)
     if len(said.split()) <= CLARIFY_WORDS and CLARIFY.match(said) and getattr(active, "turns", None):
         return out("continue", "words:clarify", active)

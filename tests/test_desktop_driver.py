@@ -494,9 +494,9 @@ async def test_wait_for_sees_text_and_times_out(installed):
     try:
         assert (await d.act(Command(CommandKind.WAIT_FOR, text="Cancel"))).ok
         r = await d.act(Command(CommandKind.WAIT_FOR, text="Thanks"))
-        from backend.companion.autopilot.desktop.driver import WAIT_FOR_S
-        # one wait is bounded well under the step limit; the planner decides what next
-        assert r.ok is False and r.reason == errors.STEP_TIMEOUT and WAIT_FOR_S <= now[0] < d.limits.step_seconds
+        from backend.companion.autopilot.desktop.driver import WAIT_FOR_S, WAIT_SETTLED_S
+        # one wait is bounded well under the step limit; a window that has stopped changing ends it sooner (22 Dec)
+        assert r.ok is False and r.reason == errors.STEP_TIMEOUT and WAIT_SETTLED_S <= now[0] < WAIT_FOR_S
     finally:
         await d.close()
 

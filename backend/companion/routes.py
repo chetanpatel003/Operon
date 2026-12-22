@@ -693,7 +693,7 @@ async def confirm_hands_free(body: ConfirmVoiceBody) -> dict:
     if audio is None:
         _log_hands_free(body.id, "", "no_speech")  # nothing heard in this listen; the overlay listens again
         return {"answer": "none"}
-    text = await asyncio.to_thread(session.transcribe, audio) or ""
+    text = await asyncio.to_thread(session.transcribe, audio, _card_terms(body)) or ""
     if question:  # 22 Dec: the user's own words are the answer ("open the latest one"); "stop" ends the task
         said = intent.question_answer(text)
         _log_hands_free(body.id, text, "stop" if said == "stop" else ("reply" if said else "no_speech"))
@@ -707,6 +707,18 @@ async def confirm_hands_free(body: ConfirmVoiceBody) -> dict:
     if heard == "unclear":
         return {"answer": "none"}
     return {"answer": act.CONFIRMS.voice(body.id, heard)}
+
+
+def _card_terms(body: "ConfirmVoiceBody") -> list:
+    """The words a card's spoken answer is likely to be, for the speech-to-text: its choices' names, or confirm, cancel,
+    yes, no (live, 22 Dec: short answers were heard as "Start" and "Stay")."""
+    from . import intent
+
+    from . import act
+
+    if act.CONFIRMS.kind(body.id) == "question":
+        return []
+    return [c.label for c in (body.choices or []) if c.label][:8] + list(intent.CARD_TERMS)
 
 
 def _log_hands_free(cid: str, text: str, answer: str) -> None:
@@ -756,7 +768,8 @@ async def confirm_voice(body: ConfirmVoiceBody) -> dict:
     if act.CONFIRMS.kind(body.id) in ("picker", "choice") and not (body.choices and act.CONFIRMS.picks_by_voice(body.id)):
         return {"answer": "click_only"}  # phase 8: the file picker and a choice that acts by itself take a click only
     # the recording is a numpy array: `if audio` raised for any real one, so every talk-key answer to a card failed
-    text = await asyncio.to_thread(session.transcribe, audio) if audio is not None and len(audio) else ""
+    text = await asyncio.to_thread(session.transcribe, audio, _card_terms(body)) if audio is not None and len(audio) \
+        else ""
     if act.CONFIRMS.kind(body.id) in ("picker", "choice"):
         # the user, 20 Dec: "Doctor Doom or Avengers: Doomsday?" -> saying "Dr. Doom" picks it
         done = _answer_choice(body.id, intent.pick_choice(text or "", [(c.answer, c.label) for c in body.choices]))

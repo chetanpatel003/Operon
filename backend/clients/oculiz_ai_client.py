@@ -85,6 +85,11 @@ class OculizAIClient(ModelClient):
                 self.credits_used = float(raw.headers.get("x-oculiz-credits") or 0)
             except ValueError:
                 self.credits_used = 0.0
+            try:  # 22 Dec: the same call's price before the model's multiplier (absent from an older server)
+                base = raw.headers.get("x-oculiz-credits-base")
+                self.credits_base = float(base) if base not in (None, "") else None
+            except ValueError:
+                self.credits_base = None
             stream = raw.parse()
             self.usage = None
             self.answered_version = ""

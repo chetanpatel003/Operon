@@ -470,6 +470,7 @@ def _meter_from(client, meter: dict | None) -> None:
     meter["answered_by"] = getattr(client, "answered_by", "") or ""
     meter["model_version"] = getattr(client, "answered_version", "") or ""  # F82
     meter["credits"] = getattr(client, "credits_used", None)
+    meter["credits_base"] = getattr(client, "credits_base", None)
     meter["usage"] = getattr(client, "usage", None)
     if hasattr(client, "http_status"):  # F102: Oculiz AI's HTTP status and pin diagnostic, for the Files trace
         meter["http_status"] = getattr(client, "http_status", None)
