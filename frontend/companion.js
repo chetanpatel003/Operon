@@ -1159,6 +1159,7 @@
     if (confirmCard.focus) await invoke("companion_focus", { focus: true });
     setTimeout(() => confirmCard && confirmCard.card.confirmButton.focus(), 30);
     if (confirmCard.kind === "confirm") confirmHandsFree(ev.id);
+    else if (confirmCard.kind === "question") confirmHandsFree(ev.id, null, true);  // 22 Dec: say the answer
     else if ((confirmCard.kind === "choice" || confirmCard.kind === "picker") && (spokenTurn || convo.on)
              && cardChoices(ev).length) confirmHandsFree(ev.id, cardChoices(ev));
   }
@@ -1169,7 +1170,7 @@
     return Array.isArray(ev && ev.choices) ? ev.choices.filter((c) => c && c.answer)
       .map((c) => ({ answer: String(c.answer), label: String(c.label || "") })).slice(0, 8) : [];
   }
-  async function confirmHandsFree(id, choices) {
+  async function confirmHandsFree(id, choices, question) {
     const t0 = Date.now();
     // Only a card read out loud is waited for. Live, 20 Dec (Windows, Voice replies off): turn.speaking stays true
     // while the card waits (the turn can't end before it is answered), so every listen started 8 s late.
@@ -1181,7 +1182,8 @@
     // took a click. It listens for as long as the card is up, a listen after another, until it is answered.
     let misses = 0;
     while (confirmCard && confirmCard.id === id && !confirmCard.listening) {
-      confirmCard.card.setHint(choices ? "Listening… say which one." : "Listening… say confirm or cancel.");
+      confirmCard.card.setHint(question ? "Listening… say your answer, or type it." : choices ? "Listening… say which one."
+        : "Listening… say confirm or cancel.");
       const r = await postJSON("/api/companion/confirm/hands_free", choices ? { id, choices } : { id });
       if (!confirmCard || confirmCard.id !== id) return;
       if (r.answer && !["none", "off", "skipped"].includes(r.answer)) { hideConfirm(); return; }  // answered (or stale)
@@ -1189,7 +1191,8 @@
       if (r.answer !== "none") break;  // switched off, this card takes no voice, or the request failed
       misses += 1;
       if (misses % 2 === 0 && !confirmCard.listening) {
-        confirmCard.card.setHint(choices ? "Didn't catch that: say it again, or click one." : "Didn't catch that: say confirm, or click.");
+        confirmCard.card.setHint(question ? "Didn't catch that: say it again, or type it." : choices
+          ? "Didn't catch that: say it again, or click one." : "Didn't catch that: say confirm, or click.");
       }
       await new Promise((r) => setTimeout(r, 250));
     }
@@ -1262,6 +1265,7 @@
     confirmCard.card.setHint(confirmCard.kind === "stuck" ? "Listening… say done, skip or stop."
       : confirmCard.kind === "away" ? "Listening… say carry on or go back."
       : confirmCard.kind === "folder" ? "Listening… say allow, always or no."
+      : confirmCard.kind === "question" ? "Listening… say your answer."
       : confirmCard.choices.length ? "Listening… say which one." : "Listening… say yes or no.");
     const r = await postJSON("/api/companion/confirm/listen", { id: confirmCard.id });
     if (!r.ok && confirmCard) { confirmCard.listening = false; stopLevel(); }

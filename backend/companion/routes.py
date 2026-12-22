@@ -677,7 +677,8 @@ async def confirm_hands_free(body: ConfirmVoiceBody) -> dict:
     if not act.CONFIRMS.pending(body.id):
         return {"answer": "stale"}
     choice = bool(body.choices) and act.CONFIRMS.picks_by_voice(body.id)
-    if act.CONFIRMS.kind(body.id) != "confirm" and not choice:
+    question = act.CONFIRMS.kind(body.id) == "question"
+    if act.CONFIRMS.kind(body.id) != "confirm" and not choice and not question:
         return {"answer": "skipped"}
     if shared_recorder().active:
         return {"answer": "busy"}  # another listen has the mic (the talk key): the overlay tries again in a moment
@@ -693,6 +694,10 @@ async def confirm_hands_free(body: ConfirmVoiceBody) -> dict:
         _log_hands_free(body.id, "", "no_speech")  # nothing heard in this listen; the overlay listens again
         return {"answer": "none"}
     text = await asyncio.to_thread(session.transcribe, audio) or ""
+    if question:  # 22 Dec: the user's own words are the answer ("open the latest one"); "stop" ends the task
+        said = intent.question_answer(text)
+        _log_hands_free(body.id, text, "stop" if said == "stop" else ("reply" if said else "no_speech"))
+        return {"answer": _answer_question(body.id, said) or "none"}
     if choice:
         picked = intent.pick_choice(text, [(c.answer, c.label) for c in body.choices], keyless=True)
         _log_hands_free(body.id, text, picked)
@@ -711,6 +716,17 @@ def _log_hands_free(cid: str, text: str, answer: str) -> None:
         debug_trace.hands_free(cid, text, answer)
     except Exception:
         pass
+
+
+def _answer_question(cid: str, said: str) -> str:
+    """A question card answered by voice: "cancel" for a stop, "reply" for words, "" for nothing heard."""
+    from . import act
+
+    if not said:
+        return ""
+    if said == "stop":
+        return "cancel" if act.CONFIRMS.answer(cid, "cancel") else ""
+    return "reply" if act.CONFIRMS.answer(cid, "reply:" + said) else ""
 
 
 def _answer_choice(cid: str, picked: str) -> str:
@@ -745,6 +761,8 @@ async def confirm_voice(body: ConfirmVoiceBody) -> dict:
         # the user, 20 Dec: "Doctor Doom or Avengers: Doomsday?" -> saying "Dr. Doom" picks it
         done = _answer_choice(body.id, intent.pick_choice(text or "", [(c.answer, c.label) for c in body.choices]))
         return {"answer": done or "again"}
+    if act.CONFIRMS.kind(body.id) == "question":
+        return {"answer": _answer_question(body.id, intent.question_answer(text or "")) or "again"}
     if act.CONFIRMS.kind(body.id) == "stuck":
         return {"answer": act.CONFIRMS.voice_stuck(body.id, intent.stuck_answer(text or ""))}
     if act.CONFIRMS.kind(body.id) == "offer":

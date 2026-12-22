@@ -289,6 +289,15 @@ OFFER_ANSWERS = ("yes", "no", "dismiss")
 AWAY_ANSWERS = ("carry_on", "go_back", "dismiss")
 # Phase 7 (a): may Files work in this folder? Enter = Allow once; Esc, no answer or unclear = Don't allow.
 FOLDER_ANSWERS = ("allow_once", "always", "deny")
+# The engine's open question (the user, 22 Dec: "What is the logo file's name?" came with Done, carry on / Stop, and the
+# spoken answer was thrown away): typed or said, the user's own words are the answer ("reply:<words>"); or Stop.
+QUESTION_ANSWERS = ("reply", "cancel")
+REPLY_MAX = 300
+
+
+def reply_of(answer: str) -> str:
+    """The words of a question card's answer ("reply:<words>"), or "" for any other answer."""
+    return answer[len("reply:"):].strip()[:REPLY_MAX] if isinstance(answer, str) and answer.startswith("reply:") else ""
 # Phase 7.2 (h): a card that also offers "Always allow" (its button only: never voice or typed text).
 GRANT_ANSWERS = ("confirm", "cancel", "always_allow")
 
@@ -382,6 +391,8 @@ class Confirms:
             return "picker"  # phase 8: click only
         if a and (a[0].startswith(("choice:", "choice_")) or a in (("search", "cancel"), ("empty", "not_now"))):
             return "choice"  # phase 8: click only
+        if a == QUESTION_ANSWERS:
+            return "question"
         return ("stuck" if a == STUCK_ANSWERS else "offer" if a == OFFER_ANSWERS
                 else "away" if a == AWAY_ANSWERS else "folder" if a == FOLDER_ANSWERS else "confirm")
 
@@ -389,7 +400,11 @@ class Confirms:
         """The user's answer to one card. False (and ignored) for an id
         nothing is waiting for (stale, already answered, never asked) or an
         answer that card doesn't take (confirm/cancel; the stuck card's own)."""
-        if answer not in self._answers.get(cid, ANSWERS):
+        if reply_of(answer):  # a question card's typed or spoken words
+            if "reply" not in self._answers.get(cid, ()):
+                return False
+            answer = "reply:" + reply_of(answer)
+        elif answer == "reply" or answer not in self._answers.get(cid, ANSWERS):  # a reply is words, never the bare id
             return False
         entry = self._waiting.pop(cid, None)
         if entry is None:

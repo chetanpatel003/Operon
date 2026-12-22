@@ -600,6 +600,17 @@ class EngineHost:
         await self.speak(question, wait_s=0)
         return await self.ui.ask(question, choices)
 
+    async def ask_open(self, question: str) -> Optional[str]:
+        """An open question: the user's own words (a question card), or None for Stop. A screen without that card
+        gets the old one (Done, carry on / Stop)."""
+        await self.speak(question, wait_s=0)
+        own = getattr(self.ui, "ask_open", None)
+        if callable(own):
+            return await own(question)
+        from ..autopilot.translator import CARRY_ON, STOP_CHOICE
+
+        return await self.ui.ask(question, (CARRY_ON, STOP_CHOICE))
+
 
 class PlayHost:
     """E9: the engine's play command through the play lane's own steps (play.prepare, find, open_found, open_results),

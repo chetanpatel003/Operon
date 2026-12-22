@@ -565,6 +565,11 @@ body.menu-open #bubble .pills { opacity: 0; pointer-events: none; }
 .confirm-card .cc-confirm { background: linear-gradient(180deg, #58f5c0, #1fe3a1); color: #04110c; font-weight: 650; }
 .confirm-card .cc-choice { background: rgba(255, 255, 255, 0.12); color: #fff; }
 .confirm-card .cc-choice:first-child { background: linear-gradient(180deg, #58f5c0, #1fe3a1); color: #04110c; font-weight: 650; } /* I did it (Enter) */
+/* 22 Dec: the question card's answer box */
+.confirm-card .cc-question { align-items: center; }
+.confirm-card .cc-input { flex: 1 1 auto; min-width: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08); color: #fff; font: inherit; font-size: 13px; outline: none; }
+.confirm-card .cc-input:focus { border-color: #1fe3a1; box-shadow: 0 0 0 2px rgba(31, 227, 161, 0.25); }
 /* Phase 8: the picker (one open per request) and the choice card */
 .confirm-card .cc-picker { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .confirm-card .cc-pick { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 6px 10px;

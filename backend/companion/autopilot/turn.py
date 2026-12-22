@@ -325,6 +325,12 @@ class OverlayHost:
             "choices": [{"answer": i, "label": c} for i, c in zip(ids, picks)]})
         return picks[ids.index(answer)] if answer in ids else None
 
+    async def ask_open(self, question: str) -> Optional[str]:
+        """An open question (no choices to pick from): the user's own words, typed in the card or said, or None for
+        Stop, Esc or no answer."""
+        answer = await self._card(act_mod.QUESTION_ANSWERS, {"kind": "question", "summary": str(question)[:200]})
+        return act_mod.reply_of(answer) or None
+
     async def hand_to_user(self, code: str, line: str) -> str:
         answer = await self._card(act_mod.STUCK_ANSWERS, {
             "kind": "stuck", "summary": line,

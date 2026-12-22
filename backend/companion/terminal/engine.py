@@ -549,8 +549,21 @@ async def _end(turn, host, st: TurnState, extra: str, how: str = "done") -> None
     if not st.failed and st.notes:
         lines += st.notes[:2]
     lines += _tail(st)
-    await _say(turn, host, " ".join(lines) if lines else "Done.")
+    await _say(turn, host, once_each(" ".join(lines)) if lines else "Done.")
     st.ended = st.ended or how
+
+
+def once_each(text: str) -> str:
+    """Each sentence once. Live, 22 Dec: two finds in Downloads ended "No matching files found in Downloads. No oculus
+    found in Downloads. No oculus found in Downloads."."""
+    seen, out = set(), []
+    for x in _SENTENCE.split(text or ""):
+        k = " ".join(x.lower().split()).rstrip(".!? ")
+        if k and k in seen:
+            continue
+        seen.add(k)
+        out.append(x)
+    return " ".join(out).strip()
 
 
 async def _fail(turn, host, st: TurnState, code: str, message: str, cmd=None) -> None:
