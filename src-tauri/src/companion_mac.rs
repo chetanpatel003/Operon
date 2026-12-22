@@ -638,7 +638,24 @@ fn post_tagged(e: CGEventRef) {
 }
 
 /// "Do it for me": click the highlighted control (points).
+/// Live, 22 Dec (Amazon): a card's or bubble's region under the point made the overlay catch Oculiz's own click, so the
+/// link under it never got it. While Oculiz clicks, and a moment after, the overlay lets every click through.
+static HUSH_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn overlay_hushed() -> bool {
+    HUSH_UNTIL.lock().ok().and_then(|g| *g).map_or(false, |t| Instant::now() < t)
+}
+
+/// Before an injected click: the overlay turns click-through (the cursor tracker sees it within a tick or two).
+fn hush_overlay() {
+    if let Ok(mut g) = HUSH_UNTIL.lock() {
+        *g = Some(Instant::now() + Duration::from_millis(700));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+}
+
 pub fn click_at(x: i32, y: i32) {
+    hush_overlay();
     let p = CGPoint { x: x as f64, y: y as f64 };
     unsafe {
         post_tagged(CGEventCreateMouseEvent(std::ptr::null(), 5, p, 0)); // move there first
@@ -682,6 +699,7 @@ fn post_mouse(t: u32, p: CGPoint, button: u32, clicks: i64, flags: u64) {
 /// checked the request's pid is the app in front. Modifiers ride on each event's flags, so nothing stays held.
 pub fn pointer(input: &crate::shell_socket::PointerInput) -> bool {
     use crate::shell_socket::{Button, PointerInput};
+    hush_overlay();
     match input {
         PointerInput::Click { x, y, button, count, mods } => {
             let p = CGPoint { x: *x as f64, y: *y as f64 };
@@ -1166,7 +1184,7 @@ fn run_cursor_tracker(app: AppHandle) {
                     let _ = app.emit_to(tauri::EventTarget::webview_window(label(d.index)), "oc:cursor", json!({ "x": p.x, "y": p.y }));
                 }
                 was_wanted = wanted;
-                let over = REGIONS
+                let over = !overlay_hushed() && REGIONS
                     .get()
                     .and_then(|r| r.lock().ok())
                     .and_then(|r| {

@@ -26,6 +26,10 @@ from .platform import fingerprint
 DONE, FAILED, UNSURE = "done", "failed", "unsure"
 CHECK_WITHIN_S = 1.5
 POLL_AT = (0.2, 0.5, 1.0, 1.5)  # seconds after the action
+# A link: the old page stays on screen until the next one arrives, often past 1.5 s (live, 22 Dec: an Amazon result
+# was judged "nothing changed" at 1.7 s and handed over). It waits up to 4 s, and the page changing is its result.
+LINK_WITHIN_S = 4.0
+LINK_POLL_AT = (2.0, 2.5, 3.0, 4.0)
 # Focus landing on the target is the click's result only for a field (clicking
 # a box to type in it); a button or radio that got focus wasn't pressed.
 FOCUS_KINDS = ("edit", "combobox")
@@ -121,7 +125,8 @@ def _still(prev: Check, last: Check) -> bool:
 
 
 async def check(look, before: Look, fp: dict | None, kind: str, value: str | None = None, read_value=None,
-                within: float = CHECK_WITHIN_S, sleep=asyncio.sleep, clock=time.monotonic, settle: bool = False) -> Check:
+                within: float = CHECK_WITHIN_S, sleep=asyncio.sleep, clock=time.monotonic, settle: bool = False,
+                link: bool = False) -> Check:
     """Look again at POLL_AT until `within` seconds: done as soon as it shows,
     else the last verdict. `look()` returns a fresh Look (blocking: run in a
     thread); `read_value()` the field's value now, for a typed step. `settle`: the caller checks the screen itself
@@ -129,7 +134,9 @@ async def check(look, before: Look, fp: dict | None, kind: str, value: str | Non
     target is gone, or a readable field didn't take the text. (Live, 18 Dec: each cost 1.8 s in WhatsApp.)"""
     t0 = clock()
     last = Check(UNSURE, "unreadable")
-    for at in POLL_AT:
+    if link:
+        within = max(within, LINK_WITHIN_S)
+    for at in (POLL_AT + LINK_POLL_AT if link else POLL_AT):
         if at > within + 1e-9:
             break
         wait = at - (clock() - t0)
@@ -146,6 +153,8 @@ async def check(look, before: Look, fp: dict | None, kind: str, value: str | Non
             except Exception:
                 now = None
         prev, last = last, judge(before, after, fp, kind, value, now)
+        if link and last.result != DONE and last.reason in ("target_gone", "other_change"):
+            last = Check(DONE, "page")  # the link's page replaced this one
         last.after = after
         if last.result == DONE:
             break
@@ -331,7 +340,8 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
         if kind == "set_value" and hasattr(host, "value_at"):
             read = (lambda: host.value_at(args["x"], args["y"]))
         c = await check(lambda: host.look(turn.prep), before, fp, kind, value, read,
-                        settle=getattr(host, "settles", False) is True)
+                        settle=getattr(host, "settles", False) is True,
+                        link=kind == "click" and str((fp or {}).get("role") or "") == "link")
         _attempt(Attempt(way, c.result, c.reason, round((clock() - t1) * 1000)))
         if c.result == DONE:
             if app and way == "keyboard" and any(a.way == "press" and a.reason == "no_change" for a in out.attempts):

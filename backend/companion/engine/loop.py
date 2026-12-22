@@ -1891,6 +1891,8 @@ class Engine:
             self._answers.append(line)
             self.trace.event("verify", outcome="failed", **self._ledger.counts())
             self._miss("check_failed")
+        if not self.acted and obs.lane == Lane.WEB and obs.where:
+            self.safety.start_page(self.goal, obs.where)
         if self._before is None or not self.acted:
             self._before = control_names(obs)  # the screen before Oculiz did anything: what "done" is checked against
         self.trace.event("look", n=self.looks, controls=len(obs.controls), picture=obs.image is not None,
