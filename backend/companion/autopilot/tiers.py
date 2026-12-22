@@ -235,6 +235,36 @@ def _is_commit_control(c: Control) -> bool:
     return bool(gate.commit_label(names) or _COMMIT_NAME_EXTRA.search(names))
 
 
+# Live, 21 Dec (NeetCode): "Sign In" and "Submit" both asked "This may send, buy, change or delete something." A sign-in
+# button is no purchase and a submit isn't a send. The card says what the control is named for, and a plain sign-in
+# button the user asked to press (their words say sign in or log in) needs no card: it only opens the sign-in; Oculiz
+# never types the password or code (secure fields stay Tier 4, and F245's password-page rule is unchanged).
+_SIGN_IN = re.compile(r"^\W*(?:sign[\s-]*in|log[\s-]*in|login|signin)\b", re.I)
+_SIGN_IN_ASKED = re.compile(r"\b(?:sign|signing|log|logging)[\s-]*(?:in|into|on)\b|\blogin\b|\bsignin\b", re.I)
+_KINDS = (
+    (re.compile(r"\b(?:pay|purchase|buy|checkout|check out|order|subscribe|donate|transfer|withdraw|book|reserve|"
+                r"place order|kharid|khareed|bhugtan|bhugtaan)\b", re.I), "This may charge you or spend money."),
+    (re.compile(r"\b(?:delete|remove|erase|trash|discard|destroy|wipe|uninstall|reset|format|hata|mita)", re.I),
+     "This may delete or reset something."),
+    (re.compile(r"\b(?:send|post|publish|share|reply|forward|e-?mail|message|bhej)", re.I),
+     "This sends or posts something."),
+    (re.compile(r"\b(?:submit|apply|confirm|save|update)\b", re.I), "This submits what is on the page."),
+)
+_GENERIC_CARD = "This may send, buy, change or delete something."
+
+
+def commit_line(name: str, request: str = "") -> str:
+    """The card's second line for a click that counts as a commit, by what its name says; "" when it needs no card
+    (a sign-in button the user's own words asked for, which has no commit word in its name)."""
+    n = " ".join(str(name or "").split())
+    if _SIGN_IN.search(n) and not (gate.commit_label(_SIGN_IN.sub(" ", n, count=1)) or _COMMIT_NAME_EXTRA.search(n)):
+        return "" if _SIGN_IN_ASKED.search(request or "") else "This signs you in."
+    for rx, line in _KINDS:
+        if rx.search(n):
+            return line
+    return _GENERIC_CARD
+
+
 def _typing_findings(cmd: Command, c: Control, obs: Observation, scope: TaskScope) -> list[_F]:
     """What a type or select of cmd.text into c needs. Tier 4 here agrees with the driver (it refuses a secure field)."""
     out: list[_F] = []
@@ -387,7 +417,9 @@ def _click_findings(c: Control, scope: TaskScope, sc: Scan, obs: Observation) ->
     # Attaching a file to what the user asked to send is a step of it, not the send: no card (the Send press asks once).
     attach_asked = (role in UPLOAD_ROLES or bool(_UPLOAD_NAME.search(name))) and scope.shares and not _commit_besides_attach(name)
     if _is_commit_control(c) and not attach_asked:
-        out.append(_F(Tier.ASK, errors.NEEDS_CONFIRM, "This may send, buy, change or delete something."))
+        line = commit_line(name, scope.request)
+        if line:
+            out.append(_F(Tier.ASK, errors.NEEDS_CONFIRM, line))
     elif _CONSENT_NAME.search(name) and not (said("accept", scope.request) and "cookie" in scope.request.lower()):
         # Z3 (UIX-Z): saying yes to cookies or tracking is the user's choice, not a step in their task
         out.append(_F(Tier.ASK, errors.NEEDS_CONFIRM, "This would accept cookies or tracking for you."))

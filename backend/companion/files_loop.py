@@ -99,7 +99,8 @@ def human(n: int) -> str:
     return str(n)
 
 
-def build_user(goal: str, folder: str, blocks: list[str], call_no: int, data_chars: int, calls: int) -> str:
+def build_user(goal: str, folder: str, blocks: list[str], call_no: int, data_chars: int, calls: int,
+               looked: list[str] | None = None) -> str:
     """The round's message: the user's task, the folder, then what was read (newest kept when over budget)."""
     kept, used = [], 0
     for b in reversed(blocks):
@@ -110,7 +111,14 @@ def build_user(goal: str, folder: str, blocks: list[str], call_no: int, data_cha
             b += "\n… (cut to fit)\n" + FENCE_CLOSE
         kept.append(b)
         used += len(b)
-    parts = [f"FOLDER: {folders.tilde(folder) if folder else 'none (a settings request)'}", f"TASK (the user's words): {goal}", *reversed(kept),
+    if looked and len(looked) > 1:
+        # No folder was named, so every approved folder was looked in. Saying "FOLDER: Documents" alone (the first)
+        # made the model answer "outside the selected Documents folder" about files it was shown in Downloads.
+        head = ("FOLDER: none named; the user's request covers all of these, listed below: " +
+                ", ".join(folders.tilde(x) for x in looked))
+    else:
+        head = f"FOLDER: {folders.tilde(folder) if folder else 'none (a settings request)'}"
+    parts = [head, f"TASK (the user's words): {goal}", *reversed(kept),
              f"CALL {call_no} of {calls}." + (" This is the last call: answer in words, or with all the changes."
                                               if call_no == calls else "")]
     return "\n\n".join(parts)
@@ -275,7 +283,7 @@ async def run(profile, turn, host) -> None:
     rewrote = False
     for call_no in range(1, calls + 1):
         reply = await _ask(turn, system, build_user(turn.user_text, folder, blocks, call_no,
-                                                    profile.caps.data * 4, calls))
+                                                    profile.caps.data * 4, calls, looked=where))
         if turn.cancel.is_set():
             return
         sc = T.translate(reply, home=os.path.expanduser("~"), default=dialect)
