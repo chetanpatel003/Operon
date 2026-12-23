@@ -257,6 +257,25 @@ def web_lookup(goal: str) -> Optional[tuple]:
     return site[1], site[2] + quote_plus(q), q
 
 
+_WINDOW_CLOSE = re.compile(r"^\s*close(?:\s+window)?\s*$", re.I)
+_NAMES_BROWSER = re.compile(r"\b(?:edge|chrome|firefox|brave|opera|safari|browser|the\s+window|all\s+(?:the\s+)?tabs|"
+                            r"every\s+tab)\b", re.I)
+
+
+def closes_every_tab(cmd, ctl, obs, window: dict, goal: str) -> bool:
+    """A click on a browser window's own Close (it shuts every tab) while it still has tabs (a "Close tab" control
+    shows), for a request that doesn't name the browser or the window."""
+    from .entry import BROWSER_APPS
+
+    if cmd.kind != CommandKind.CLICK or ctl is None or not _WINDOW_CLOSE.match(ctl.name or ""):
+        return False
+    app = str((window or {}).get("app") or (window or {}).get("process") or "").lower().removesuffix(".exe")
+    if app not in BROWSER_APPS and app + ".exe" not in BROWSER_APPS:
+        return False
+    tabs = sum(1 for c in (getattr(obs, "controls", None) or ()) if (c.name or "").lower().startswith("close tab"))
+    return tabs >= 1 and not _NAMES_BROWSER.search(goal or "")
+
+
 def _where_raised(e: BaseException) -> str:
     """file:line:function of the innermost frame of Oculiz's own code where e was raised (no values, no text)."""
     import os
@@ -2229,6 +2248,13 @@ class Engine:
             self.tasks.add_command(describe(cmd, None), k.value, tasks_mod.SKIPPED, "no_window")
             raise _Finish(self._result(REFUSED, self.no_window_line or "Click into the app you want, then ask again."))
         ctl = await self._target(cmd)
+        if closes_every_tab(cmd, ctl, self._obs, self._window(), self.goal):
+            # live, 23 Dec round 4: "close the pdf" closed the PDF's tab, then pressed the window's Close and every
+            # other tab in that Edge window went too. Never close more than was asked.
+            self.trace.event("line", ok=False, reason="closes_every_tab")
+            self._answers.append(f'@{ctl.ref} "{ctl.name}" CLOSES THE WHOLE BROWSER WINDOW AND ALL ITS TABS. The user '
+                                 "asked to close one thing: close only its tab, or write done if it is already closed.")
+            raise _Replan()
         if asked_send.searches(cmd, self._typed) and self.mode != Mode.DRY_RUN:
             verdict = Verdict(ALLOW, "search_enter")  # live, 18 Dec: WhatsApp's search asked "Press Enter?" as if it sent
         else:

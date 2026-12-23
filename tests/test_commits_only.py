@@ -791,3 +791,28 @@ async def test_live_23dec_round4_ctrl_l_then_copy_puts_the_address_on_the_clipbo
                                                                       'done "Copied."\n']),
                  host=RecHost(confirm=True), actor=DirectActor(d), mode=Mode.DRIVE).run()
     assert got == []  # a copy of something else is left alone
+
+
+def test_show_me_one_file_opens_it_and_show_me_files_lists_them():
+    from backend.companion.terminal import words
+    from backend.companion.terminal.engine import wants_open
+
+    assert wants_open("show me the report") and wants_open("open the latest pdf in downloads")
+    assert not wants_open("show me the pdf files in my downloads folder")
+    assert not words.only_shows("show me the invoice from amazon")
+    assert words.only_shows("show me all my photos from last week")
+
+
+def test_closing_one_tab_never_closes_the_whole_browser_window():
+    from backend.companion.autopilot.types import Command, CommandKind, Control, Lane, Observation
+    from backend.companion.engine.loop import closes_every_tab
+
+    close, tab = Control(9, "button", "Close"), Control(11, "button", "Close tab")
+    obs = Observation(Lane.DESKTOP, (close, tab, Control(12, "tab", "Amazon.in")), where="msedge")
+    click = Command(CommandKind.CLICK, ref=9)
+    edge = {"app": "msedge", "process": "msedge.exe"}
+    assert closes_every_tab(click, close, obs, edge, "close the pdf")
+    assert not closes_every_tab(click, close, obs, edge, "close edge")
+    assert not closes_every_tab(Command(CommandKind.CLICK, ref=11), tab, obs, edge, "close the pdf")
+    assert not closes_every_tab(click, close, obs, {"app": "winword"}, "close the document")
+    assert closes_every_tab(click, close, obs, {"app": "com.apple.safari"}, "close the youtube video")

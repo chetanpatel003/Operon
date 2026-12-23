@@ -131,8 +131,11 @@ _FILE_ON_DISK = re.compile(r"\b(?:csv|xlsx|workbook|spreadsheet|pdf|docx)\b|"
 _POINTED_AT = re.compile(r"\b(?:this|that|the)\s+(?:row|cell)\b(?!\s+(?:with|for|where|of|numbered|named|containing|\d))", _I)
 
 
-_SHOW_ONLY = re.compile(r"^\W*(?:(?:please|can\s+you|could\s+you|hey\s+oculiz)\W+)*(?:show(?:\s+me)?|list|find|"
-                        r"which|what|how\s+many|are\s+there|do\s+i\s+have|get\s+me\s+a\s+list|tell\s+me)\b", re.I)
+_SHOW_ONLY = re.compile(r"^\W*(?:(?:please|can\s+you|could\s+you|hey\s+oculiz)\W+)*(?:list|find|which|what|"
+                        r"how\s+many|are\s+there|do\s+i\s+have|get\s+me\s+a\s+list|tell\s+me|"
+                        r"show(?:\s+me)?(?=\s+(?:all\s+)?(?:the\s+|my\s+)?(?:\w+\s+){0,2}"
+                        r"(?:files|pdfs|photos|pictures|images|documents|docs|spreadsheets|sheets|videos|songs|"
+                        r"folders|presentations|decks|downloads|screenshots)\b))\b", re.I)
 _OPENS = re.compile(r"\b(?:open|launch|play|view|start|run|edit|reveal|show\s+(?:it|them)\s+in|in\s+(?:finder|explorer))\b",
                     re.I)
 

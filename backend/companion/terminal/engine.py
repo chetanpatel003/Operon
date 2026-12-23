@@ -80,7 +80,8 @@ TEXT_BLOCK_MAX = 4000
 
 
 def wants_open(text: str) -> bool:
-    return bool(_OPEN_WORDS.search(text or ""))
+    """Open a file: "open the report", "show me the invoice". Never "show me the pdf files" (words.only_shows)."""
+    return bool(_OPEN_WORDS.search(text or "")) and not words.only_shows(text)
 
 
 @dataclass
