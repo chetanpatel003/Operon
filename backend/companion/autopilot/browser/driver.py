@@ -99,6 +99,7 @@ class BrowserDriver(DesktopDriver):
         self._away = False
         self.away_why: Optional[dict] = None  # what set _away, for the trace: {why, front, ours} (codes and window ids)
         self._carried_at = -1e9              # what the user did before "Carry on" is settled
+        self.blank: Optional[dict] = None    # why the last look listed nothing, for the trace: {why, full_screen}
         self.may_raise = True                # False in a mode that touches nothing (the engine's dry run)
         # PR F: no AXManualAccessibility on a browser (Chrome answers -25205, unsupported, and reads fine without it)
         self.scope.window["web_root"] = True  # the page's controls are read from its web area, not the whole window
@@ -150,6 +151,9 @@ class BrowserDriver(DesktopDriver):
             return False
         return self._front_is_mine()
 
+    def _blank(self, why: str) -> None:
+        self.blank = {"why": why, "full_screen": self._reveal_band() is not None}
+
     def _went_away(self, why: str) -> None:
         self._away = True
         try:
@@ -198,10 +202,15 @@ class BrowserDriver(DesktopDriver):
         area = (page or {}).get("web_rect")
         url = str((page or {}).get("url") or "")
         self.url_unreadable = not area or not url.lower().startswith(("http://", "https://"))
+        self.blank = None
         if self.url_unreadable:
+            self._blank("not_front" if not self._front_is_mine() else "no_page" if not page else
+                        "no_web_rect" if not area else "url_unreadable")
             return Observation(lane=self.lane, controls=(), title=obs.title, where="", window_id=obs.window_id,
                                ts=obs.ts)
         keep = [c for c in obs.controls if _inside(self._raw.get(c.ref, {}).get("rect"), area)]
+        if not keep:
+            self._blank("no_controls_in_page" if self._front_is_mine() else "not_front")
         now = (self._front_is_mine(), front_mod.title_hash(obs.title), host_of(url))
         if not now[0]:
             self._went_away("front_window")  # the user went to another window

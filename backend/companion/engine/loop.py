@@ -1982,7 +1982,9 @@ class Engine:
             self.safety.start_page(self.goal, obs.where)
         if self._before is None or not self.acted:
             self._before = control_names(obs)  # the screen before Oculiz did anything: what "done" is checked against
+        blank = (getattr(self.driver, "blank", None) or {}) if not obs.controls else {}
         self.trace.event("look", n=self.looks, controls=len(obs.controls), picture=obs.image is not None,
+                         **({"blank": blank.get("why"), "full_screen": blank.get("full_screen")} if blank else {}),
                          ms=int((time.monotonic() - t0) * 1000))
         return obs
 
