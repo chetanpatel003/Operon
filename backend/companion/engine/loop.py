@@ -936,6 +936,7 @@ class Engine:
         self._recipe: Optional[dict] = None  # item 5: a way that worked here before, shown to the planner
         self._place = ""  # where the task began (an app's name or a site's host): where its recipe belongs
         self._misses = 0  # item 3: actions that failed or didn't hold; at ESCALATE_AFTER a stronger model plans
+        self._slips = 0  # every miss of the task, never reset: a run with any isn't kept as a way to follow (learned.py)
         self._escalated = False
         self._stale = False
         self._moved = False  # the task opened another window: the next look says where the work is
@@ -2737,7 +2738,10 @@ class Engine:
         if box is None:
             return
         self._obs, self._stale = fresh, False
-        res = await self.actor(Command(CommandKind.CLICK, ref=box.ref), box, fresh, True)
+        click = Command(CommandKind.CLICK, ref=box.ref)
+        res = await self.actor(click, box, fresh, True)
+        if res.ok:
+            self._trail.append(learned_mod.step_of(click, box))  # part of the way: a recipe without it pastes nowhere
         self.trace.event("clip", phase="message_box", got=("ready" if res.ok and await clip.wait_for_box() == "ready"
                                                             else "clicked" if res.ok else "failed"))
 
@@ -2954,7 +2958,11 @@ class Engine:
         self._unseen = self._unseen or res.changed is not True
         self._ledger.note(cmd, ctl)
         # typed at the cursor (no box named, live 23 Dec): the box the cursor was in
-        tctl = (ctl or asked_send.cursor_box(self._obs)) if cmd.kind == CommandKind.TYPE else None
+        # or, when the screen doesn't mark the cursor's box (live, 23 Dec round 7: "Bitchless Bros" typed in WhatsApp's
+        # "Search or start a new chat" went on the send card as the message), the text box clicked just before
+        clicked_box = self._clicked if self._clicked is not None and (self._clicked.role or "").lower() in (
+            "textbox", "edit", "textfield", "text field", "searchbox", "search field", "combobox") else None
+        tctl = (ctl or asked_send.cursor_box(self._obs) or clicked_box) if cmd.kind == CommandKind.TYPE else None
         self._typed = asked_send.Typed(cmd.text, tctl) if tctl is not None else None
         if asked_send.pastes(cmd):
             self._pasted = True
@@ -2984,9 +2992,13 @@ class Engine:
         """Item 5: a done with nothing the engine checked failing keeps its steps for the next task like it here."""
         if self.mode not in (Mode.DRIVE, Mode.BACKGROUND) or self._ledger.failed() or not self._place:
             return
+        clean = not self._slips and not learned_mod.wasteful(self._trail)
         try:
             if self._recipe is not None:
-                learned_mod.outcome(self._place, self._recipe, True)
+                learned_mod.outcome(self._place, self._recipe, clean)  # a way that led to a messy run counts against it
+            if not clean:
+                self.trace.event("learned", place=self._place, kept=False, slips=self._slips)
+                return  # it got there, but not a way to follow
             rec = learned_mod.learn(self._place, self.goal, self._trail)
             if rec is not None:
                 self.trace.event("learned", place=self._place, steps=len(rec["steps"]))
@@ -2997,6 +3009,7 @@ class Engine:
         """Item 3: the cheap model plans first; after ESCALATE_AFTER misses (a failed action, a check that didn't hold,
         a control that isn't there, a line that made no sense) the rest of the task is planned by a stronger one."""
         self._misses += 1
+        self._slips += 1
         if self._escalated or self._misses < ESCALATE_AFTER:
             return
         up = getattr(self.planner, "escalate", None)

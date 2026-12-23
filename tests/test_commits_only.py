@@ -563,7 +563,15 @@ async def test_the_clipboard_is_set_and_the_paste_waits_for_the_box(monkeypatch)
     p = P()
     monkeypatch.setattr(clip, "_platform", lambda: p)
     assert await clip.make_sure_copied("https://www.amazon.in/dp/1") == "set" and p.clip == "https://www.amazon.in/dp/1"
-    assert await clip.make_sure_copied("https://www.amazon.in/dp/1") == "kept"
+    p.clip = "https://www.amazon.in/dp/1"  # the app's own copy (Edge's carries a rich title too): replaced by the plain one
+    p.clip_sets = 0
+    orig = p.input
+
+    def counting(kind, **a):
+        p.clip_sets += 1
+        return orig(kind, **a)
+    p.input = counting
+    assert await clip.make_sure_copied("https://www.amazon.in/dp/1") == "set" and p.clip_sets == 1
     assert await clip.wait_for_box(1.5) == "ready"
     monkeypatch.setattr(clip, "_platform", lambda: None)
     assert await clip.wait_for_box() == "" and await clip.make_sure_copied("x") == ""
@@ -995,3 +1003,27 @@ async def test_live_23dec_round7_a_send_that_leaves_the_message_in_the_box_is_no
     told = " ".join(f"{r.history} {r.context}" for r in planner.requests[1:])
     assert "DID NOT SEND" in told, told[-400:]
     assert not eng._committed  # it didn't go: a second press is not "may have gone through"
+
+
+async def test_live_23dec_round7_words_typed_in_the_chat_search_are_not_the_message(monkeypatch):
+    """Typed with no box named, right after clicking WhatsApp's "Search or start a new chat": not the send card's text."""
+    from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
+    from backend.companion.autopilot.types import Lane
+    from backend.companion.engine import clip, modes
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost
+
+    async def box():
+        return "ready"
+    monkeypatch.setattr(clip, "wait_for_box", box)
+    modes.set_consent(Mode.DRIVE, True)
+    modes.set_mode(Mode.DRIVE)
+    wa = Screen("wa", [FakeControl("textbox", "Search or start a new chat")], where="WhatsApp.Root", title="WhatsApp")
+    d = FakeDriver([wa], lane=Lane.DESKTOP)
+    eng = Engine(goal="send the link to bitchless bros on whatsapp", driver=d, planner=ScriptedPlanner(
+        ['click @1 "Search or start a new chat"\ntype "Bitchless Bros"\n', 'done "Found it."\n']),
+        host=RecHost(confirm=True), actor=DirectActor(d), mode=Mode.DRIVE)
+    await eng.run()
+    assert eng._said_text == ""

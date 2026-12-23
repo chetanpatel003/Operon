@@ -110,8 +110,10 @@ def _platform():
 
 
 async def make_sure_copied(url: str, settle_s: float = 0.6) -> str:
-    """After the copy keys: the clipboard holds `url`. "kept" (the app's own copy put it there), "set" (Oculiz put it
-    there and read it back), or "" (couldn't: unreadable, or another app kept the clipboard)."""
+    """After the copy keys: the clipboard holds `url` as plain text and nothing else. "set" (read back), or "" (couldn't:
+    unreadable, or another app kept the clipboard). Live, 23 Dec (round 7): Edge's own copy of its address bar adds a
+    rich "title + link" next to the address, and WhatsApp pasted that: "Amazon.in: The Inner Game of Tennis..." with
+    only "Amazon.in" as a link. So the app's copy is let land first, then replaced by the plain address."""
     p = _platform()
     if p is None or not url:
         return ""
@@ -125,12 +127,7 @@ async def make_sure_copied(url: str, settle_s: float = 0.6) -> str:
         return None if got is None else " ".join(str(got).split())
 
     end = loop.time() + settle_s
-    while True:  # the app's own copy lands a moment after the keys
-        got = await have()
-        if got == url:
-            return "kept"
-        if loop.time() >= end:
-            break
+    while loop.time() < end and await have() != url:  # the app's own copy lands a moment after the keys
         await asyncio.sleep(0.1)
     for _ in range(3):
         try:
@@ -138,7 +135,7 @@ async def make_sure_copied(url: str, settle_s: float = 0.6) -> str:
         except Exception:
             ok = False
         got = await have()
-        if got == url or (ok and got is None):
+        if ok and (got == url or got is None):
             return "set"
         await asyncio.sleep(0.15)
     return ""
