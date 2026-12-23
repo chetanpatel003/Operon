@@ -108,3 +108,16 @@ class ModelClientError(RuntimeError):
         # treatment rather than surfacing a hard error, since it usually has
         # nothing to do with anything the user did.
         self.is_retryable = is_retryable or is_quota_error
+
+
+def image_mime(b64: str) -> str:
+    """An image's real type from its first bytes (every client said "image/jpeg", and a PNG or WebP upload could be
+    refused). JPEG when it can't be told."""
+    head = (b64 or "")[:16]
+    if head.startswith("iVBORw0KGgo"):
+        return "image/png"
+    if head.startswith("R0lGOD"):
+        return "image/gif"
+    if head.startswith("UklGR"):
+        return "image/webp"
+    return "image/jpeg"

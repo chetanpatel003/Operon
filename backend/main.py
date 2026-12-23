@@ -1700,6 +1700,9 @@ def _compose_prompt(request: QueryRequest) -> str:
                 f"({listing}). They may be from different apps or moments. Use whichever "
                 "are relevant to answer their spoken request, combining them if needed."
             )
+    elif request.attached_images_b64 and len(request.attached_images_b64) > 1:
+        parts.append(f"You are looking at {len(request.attached_images_b64)} images the user shared (pictures they "
+                     "uploaded, or the pages of a scanned document), in order. Answer their request using them.")
     elif request.attached_images_b64 or request.attached_image_b64:
         parts.append("You are looking at an image the user shared. Answer their request using it.")
 

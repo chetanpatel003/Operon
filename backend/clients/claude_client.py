@@ -4,6 +4,7 @@ from typing import AsyncIterator
 
 from .. import config
 from .base import ModelClient, ModelClientError, normalize_images
+from .base import image_mime
 
 
 def _retry_after_seconds(headers) -> float | None:
@@ -33,7 +34,7 @@ def _retry_after_seconds(headers) -> float | None:
 def _with_images(last_message: dict, images: list[str]) -> dict:
     text = last_message.get("content", "")
     content = [
-        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": img}}
+        {"type": "image", "source": {"type": "base64", "media_type": image_mime(img), "data": img}}
         for img in images
     ]
     content.append({"type": "text", "text": text})

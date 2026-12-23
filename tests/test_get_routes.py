@@ -47,6 +47,7 @@ READS: dict[str, str] = {
     "/api/logs": "/api/logs?limit=5",
     "/api/library": "/api/library",
     "/api/library/{item_id}/file": "/api/library/nope/file",
+    "/api/library/{item_id}/text": "/api/library/nope/text",
     "/api/activity": "/api/activity",
     "/api/projects": "/api/projects",
     "/api/projects/{pid}": "/api/projects/nope",

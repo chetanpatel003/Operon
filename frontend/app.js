@@ -660,7 +660,7 @@ els.activityOverlay.addEventListener("click", (e) => {
 
 let attachments = []; // {id, name, kind: "image"|"text", dataUrl?, content?}
 let attachmentSeq = 0;
-const TEXT_ATTACHMENT_MAX_CHARS = 12000;
+const TEXT_ATTACHMENT_MAX_CHARS = 60000; // backend/attachments.py MAX_CHARS
 
 /* ---------------- Home: the composer sits centred while a chat is empty ---------------- */
 function syncHome() {
@@ -782,8 +782,9 @@ async function attachFromLibrary(it) {
       const dataUrl = await new Promise((resolve) => { const fr = new FileReader(); fr.onload = () => resolve(fr.result); fr.readAsDataURL(blob); });
       attachments.push({ id, name: it.name, kind: "image", dataUrl, libId: it.id });
     } else {
-      const text = await r.text();
-      attachments.push({ id, name: it.name, kind: "text", content: text.slice(0, TEXT_ATTACHMENT_MAX_CHARS), libId: it.id });
+      const att = { id, name: it.name, kind: "text", content: "", libId: it.id };
+      att.content = await libraryText(att);
+      attachments.push(att);
     }
   } catch { /* skip that one */ }
 }
@@ -826,26 +827,80 @@ els.fileInput.addEventListener("change", async () => {
   for (const file of files) {
     const id = "att" + ++attachmentSeq;
     if (file.type.startsWith("image/")) {
-      const dataUrl = await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.readAsDataURL(file);
-      });
-      attachments.push({ id, name: file.name, kind: "image", dataUrl });
-      saveToLibrary(attachments[attachments.length - 1], { data_b64: dataUrl });
-    } else {
-      const content = await new Promise((resolve) => {
+      const original = await new Promise((resolve) => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result);
         reader.onerror = () => resolve("");
-        reader.readAsText(file);
+        reader.readAsDataURL(file);
       });
-      attachments.push({ id, name: file.name, kind: "text", content: content.slice(0, TEXT_ATTACHMENT_MAX_CHARS) });
-      saveToLibrary(attachments[attachments.length - 1], { text: content });
+      const dataUrl = await imageForAI(original);
+      if (!dataUrl) {  // a picture this computer can't open (HEIC, say): its name goes, and the AI says so
+        attachments.push({ id, name: file.name, kind: "text",
+          content: `(The picture "${file.name}" couldn't be opened here. Ask the user to send it as a PNG or JPEG.)` });
+        continue;
+      }
+      attachments.push({ id, name: file.name, kind: "image", dataUrl });
+      saveToLibrary(attachments[attachments.length - 1], { data_b64: original });
+    } else {
+      // Live, 23 Dec: a PDF read here as text reached the AI as its raw bytes ("I can't summarise this"). The file
+      // itself goes to the Library, and its words are read on the backend (PDF, Word, Excel, PowerPoint, text).
+      const att = { id, name: file.name, kind: "text", content: "", reading: true };
+      attachments.push(att);
+      renderAttachments();
+      const dataUrl = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => resolve("");
+        reader.readAsDataURL(file);
+      });
+      await saveToLibrary(att, { data_b64: dataUrl });
+      att.content = await libraryText(att);
+      att.reading = false;
     }
   }
   renderAttachments();
 });
+
+/** A picture as the AI takes it: PNG, JPEG, GIF or WebP, at most IMAGE_MAX_SIDE pixels a side (other kinds, like
+ * BMP or SVG, and very large photos are redrawn). "" when it can't be opened. */
+const IMAGE_MAX_SIDE = 2000;
+async function imageForAI(dataUrl) {
+  if (!dataUrl) return "";
+  const img = await new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = () => resolve(null);
+    im.src = dataUrl;
+  });
+  if (!img || !img.naturalWidth) return "";
+  const ok = /^data:image\/(png|jpeg|gif|webp);/.test(dataUrl);
+  const side = Math.max(img.naturalWidth, img.naturalHeight);
+  if (ok && side <= IMAGE_MAX_SIDE && dataUrl.length < 5_000_000) return dataUrl;
+  const k = Math.min(1, IMAGE_MAX_SIDE / side);
+  const c = document.createElement("canvas");
+  c.width = Math.round(img.naturalWidth * k);
+  c.height = Math.round(img.naturalHeight * k);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return /^data:image\/(png|gif)/.test(dataUrl) ? c.toDataURL("image/png") : c.toDataURL("image/jpeg", 0.9);
+}
+
+/** An uploaded file's words, read by the backend (/api/library/<id>/text): never its raw bytes. When it has none
+ * (a scanned PDF, a damaged file) the AI is told why, so it says so instead of guessing. */
+async function libraryText(att) {
+  if (!att.libId) return `(The file "${att.name}" couldn't be saved, so it couldn't be read.)`;
+  try {
+    const r = await fetch(`/api/library/${att.libId}/text`);
+    if (!r.ok) return `(The file "${att.name}" couldn't be read.)`;
+    const j = await r.json();
+    // a scanned PDF: its pages come as pictures, sent to the AI with the message
+    att.images = (j.images || []).map((b64) => `data:${b64.startsWith("iVBOR") ? "image/png" : "image/jpeg"};base64,${b64}`);
+    if (!j.text) return `[${att.name}] (${j.note || "The file has no text to read."})`;
+    return j.text.slice(0, TEXT_ATTACHMENT_MAX_CHARS) + (j.truncated || j.text.length > TEXT_ATTACHMENT_MAX_CHARS
+      ? "\n\n(Only the first part of this file was read: it is long.)" : "");
+  } catch {
+    return `(The file "${att.name}" couldn't be read.)`;
+  }
+}
 
 /** Every file sent to Oculiz is also kept in the Library (like other AI
  * apps), so it can be found and reused later. */
@@ -889,14 +944,17 @@ function buildContext() {
     .map((a) => `[Attached file: ${a.name}]\n${a.content}`);
   const pasted = els.ctxPasted.value.trim();
   if (pasted) textParts.push(pasted);
-  const image = attachments.find((a) => a.kind === "image");
+  // every picture goes: the ones uploaded, and the pages of a scanned PDF
+  const images = attachments.flatMap((a) => (a.kind === "image" ? [a.dataUrl] : (a.images || [])))
+    .map((u) => u.split(",")[1]).filter(Boolean);
   return {
     context: {
       app: null,
       pasted_text: textParts.join("\n\n") || null,
       file_name: attachments[0]?.name || null,
     },
-    attached_image_b64: image ? image.dataUrl.split(",")[1] : null,
+    attached_image_b64: images[0] || null,
+    attached_images_b64: images.length > 1 ? images : null,
   };
 }
 
@@ -1729,6 +1787,8 @@ async function send() {
   if (!transcript) return;
 
   setSending(true);
+  // a file still being read (a long PDF) goes with its words, never empty
+  for (let i = 0; i < 600 && attachments.some((a) => a.reading); i++) await new Promise((r) => setTimeout(r, 100));
   sendAbort = new AbortController();
   const timeoutTimer = setTimeout(() => sendAbort?.abort("timeout"), RESPONSE_TIMEOUT_MS);
   const pastedNow = els.ctxPasted.value.trim();

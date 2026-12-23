@@ -8,6 +8,7 @@ from typing import AsyncIterator
 from .. import config
 from .base import ModelClient, ModelClientError, normalize_images
 from .openai_client import _retry_after_seconds
+from .base import image_mime
 
 BASE_URLS = {
     "groq": "https://api.groq.com/openai/v1",
@@ -36,7 +37,7 @@ class OpenAICompatClient(ModelClient):
             last = full[-1]
             full = [*full[:-1], {**last, "content": [
                 {"type": "text", "text": last.get("content", "")},
-                *[{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{i}"}} for i in images],
+                *[{"type": "image_url", "image_url": {"url": f"data:{image_mime(i)};base64,{i}"}} for i in images],
             ]}]
         try:
             stream = await client.chat.completions.create(model=model, messages=full, stream=True)
