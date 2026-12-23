@@ -85,6 +85,7 @@ extern "C" {
     fn CGEventCreateKeyboardEvent(source: *const c_void, key: u16, down: bool) -> CGEventRef;
     fn CGEventPost(tap: u32, event: CGEventRef);
     fn CGEventPostToPid(pid: i32, event: CGEventRef);
+    fn CGEventKeyboardSetUnicodeString(event: CGEventRef, length: usize, string: *const u16);
     fn CGEventSourceCreate(state_id: i32) -> *const c_void;
     fn CGEventCreateScrollWheelEvent(source: *const c_void, units: u32, wheel_count: u32, wheel1: i32, ...) -> CGEventRef;
     fn CGGetActiveDisplayList(max: u32, ids: *mut u32, count: *mut u32) -> i32;
@@ -803,6 +804,97 @@ fn tap_key_to(pid: i32, code: u16, flags: u64) {
         if !src.is_null() {
             CFRelease(src as CFTypeRef);
         }
+    }
+}
+
+/// The most UTF-16 units one keyboard event carries (macOS drops the rest).
+const UNICODE_UNITS: usize = 20;
+
+/// `text` as the unit runs type_keys sends: at most UNICODE_UNITS each, a surrogate pair never split, a tab as a space
+/// (a tab would leave the field). None for empty text or text with a line break: that could submit a form or send a
+/// message, so the caller pastes it instead.
+fn key_chunks(text: &str) -> Option<Vec<Vec<u16>>> {
+    if text.is_empty() || text.contains('\n') || text.contains('\r') {
+        return None;
+    }
+    let mut out: Vec<Vec<u16>> = vec![Vec::with_capacity(UNICODE_UNITS)];
+    for ch in text.chars() {
+        let ch = if ch == '\t' { ' ' } else { ch };
+        let mut buf = [0u16; 2];
+        let units = ch.encode_utf16(&mut buf);
+        if out.last().map_or(0, |c| c.len()) + units.len() > UNICODE_UNITS {
+            out.push(Vec::with_capacity(UNICODE_UNITS));
+        }
+        if let Some(c) = out.last_mut() {
+            c.extend_from_slice(units);
+        }
+    }
+    Some(out)
+}
+
+/// Text typed as real key events that carry the characters themselves, as the Windows shell's type_keys does. Never
+/// through the clipboard: a screenshot waiting there to be pasted into a chat stays (paste() puts back only text). To
+/// the app in front's own process (tap_key_to's way), no modifiers, tagged OCULIZ_INJECTED, a few ms apart so the app
+/// keeps up. False, with nothing sent, when the text can't go this way.
+pub fn type_keys(text: &str) -> bool {
+    let Some(chunks) = key_chunks(text) else { return false };
+    let pid = frontmost_pid();
+    unsafe {
+        let src = CGEventSourceCreate(-1); // private: no modifier state shared with the keyboard
+        // every event is made before any is sent: a failure part way must not leave half the text (the caller would
+        // then paste the whole of it after that half)
+        let mut events: Vec<CGEventRef> = Vec::with_capacity(chunks.len() * 2);
+        let mut whole = true;
+        for c in &chunks {
+            for down in [true, false] {
+                let e = CGEventCreateKeyboardEvent(src, 0, down);
+                if e.is_null() {
+                    whole = false;
+                    continue;
+                }
+                CGEventKeyboardSetUnicodeString(e, c.len(), c.as_ptr());
+                CGEventSetFlags(e, 0);
+                CGEventSetIntegerValueField(e, kCGEventSourceUserData, OCULIZ_INJECTED);
+                events.push(e);
+            }
+        }
+        for e in events {
+            if whole {
+                if pid > 0 {
+                    CGEventPostToPid(pid, e);
+                } else {
+                    CGEventPost(kCGHIDEventTap, e);
+                }
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            CFRelease(e as CFTypeRef);
+        }
+        if !src.is_null() {
+            CFRelease(src as CFTypeRef);
+        }
+        whole
+    }
+}
+
+#[cfg(test)]
+mod type_keys_tests {
+    use super::{key_chunks, UNICODE_UNITS};
+
+    #[test]
+    fn a_line_break_is_never_typed() {
+        assert!(key_chunks("").is_none());
+        assert!(key_chunks("hi\nthere").is_none());
+        assert!(key_chunks("hi\r").is_none());
+    }
+
+    #[test]
+    fn long_text_goes_whole_in_short_runs_and_no_character_is_split() {
+        let text = format!("{}\u{1F600}{}", "a".repeat(UNICODE_UNITS - 1), "\u{0928}\u{092E}".repeat(15));
+        let got = key_chunks(&text).unwrap();
+        assert!(got.iter().all(|c| !c.is_empty() && c.len() <= UNICODE_UNITS));
+        assert!(got.iter().all(|c| String::from_utf16(c).is_ok()));
+        assert_eq!(String::from_utf16(&got.concat()).unwrap(), text);
+        assert_eq!(key_chunks("a\tb").unwrap().concat(), "a b".encode_utf16().collect::<Vec<u16>>());
     }
 }
 
