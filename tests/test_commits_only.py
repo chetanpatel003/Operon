@@ -839,6 +839,7 @@ async def test_live_23dec_round4_one_yes_is_one_press_of_submit():
                  host=host, actor=actor, mode=Mode.DRIVE).run()
     presses = [c for c, _ in actor.calls if c.kind.value == "click" and c.ref == 2]
     assert len(presses) == 2 and len(host.cards) == 2, (len(presses), host.cards)
+    assert host.cards[1].startswith("This was already pressed once"), host.cards
 
 
 async def test_live_23dec_round5_close_the_pdf_with_excel_in_front_is_not_an_excel_job(monkeypatch):

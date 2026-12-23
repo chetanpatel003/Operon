@@ -920,6 +920,7 @@ class Engine:
         self._told = 0  # say lines and drawings the user has seen
         self._shown_line = ""
         self._typed: Optional[asked_send.Typed] = None  # the last thing typed, until anything else is done
+        self._committed: set = set()  # commits pressed in this task (approvals.key_of): a second press says so
         self._address_key = False  # the last step was a key that puts the cursor in the address bar (clip.py)
         self._clicked: Optional[Control] = None  # the control the last step clicked (clip.py: its box, its address)
         self._chat = ""  # the chat this task opened (a row named in the user's words): the send card names it
@@ -2772,7 +2773,11 @@ class Engine:
         elif verdict.action == CONFIRM:
             if approvals_mod.purpose_of(cmd, ctl, verdict.rule) == approvals_mod.SEND and asked_send.generic(verdict.card):
                 verdict = dataclasses.replace(verdict, card=asked_send.send_card(self._obs, approvals_mod.label_of(cmd, ctl)))
-            yes = await self.host.confirm(verdict.card or f"{what}?")
+            card = verdict.card or f"{what}?"
+            if approvals_mod.key_of(cmd, ctl, self._obs) in self._committed:
+                # live, 23 Dec round 5: the planner pressed "Submit order" again while the page was still loading
+                card = "This was already pressed once and may have gone through. Press it again? " + card
+            yes = await self.host.confirm(card)
             self.trace.event("confirm", rule=verdict.rule, answer="yes" if yes else "no")
             if not yes:
                 self.tasks.add_command(what, cmd.kind.value, tasks_mod.SKIPPED, verdict.rule)
@@ -2833,6 +2838,7 @@ class Engine:
         self._note_step(cmd, ctl)
         if confirmed and res.ok and self.safety.commit_of(cmd, ctl, self._obs, self.goal):
             self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # one yes, one press of a commit
+            self._committed.add(approvals_mod.key_of(cmd, ctl, self._obs))
         if link and res.ok and modes.acts(self.mode):
             self.trace.event("clip", phase="copy_link", got=await clip.make_sure_copied(link))  # never the address
         self._clicked = ctl if cmd.kind == CommandKind.CLICK else None
