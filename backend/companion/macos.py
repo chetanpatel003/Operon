@@ -287,24 +287,52 @@ def popup_windows(area: tuple[int, int, int, int], limit: int = 2) -> list[dict]
     return out
 
 
-def get_clipboard() -> str | None:
-    """The clipboard's text (for undo), or None when it can't be read."""
-    try:
-        from .platform import proc
+_PLAIN = "public.utf8-plain-text"  # NSPasteboardTypeString
+CLIPBOARD_TRIES, CLIPBOARD_WAIT_S = 6, 0.05  # another app may be writing to the pasteboard at that moment
 
-        r = proc.call(["/usr/bin/pbpaste"], capture_output=True, timeout=3)
-        return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+
+def _pasteboard():
+    """The user's clipboard, or None. Never under pytest: a test puts its own here."""
+    import sys
+
+    if "pytest" in sys.modules:
+        return None
+    from AppKit import NSPasteboard
+
+    return NSPasteboard.generalPasteboard()
+
+
+def get_clipboard() -> str | None:
+    """The clipboard's text (for undo; "" when it holds none), or None when it can't be read."""
+    try:
+        pb = _pasteboard()
+        if pb is None:
+            return None
+        text = pb.stringForType_(_PLAIN)
+        return "" if text is None else str(text)
     except Exception:
         return None
 
 
 def set_clipboard(text: str) -> bool:
-    try:
-        from .platform import proc
+    """`text` as the clipboard's only content. Cleared first, so nothing another app put there stays beside it (a
+    browser's copy of its address bar adds a rich "title + link", which a chat then pastes instead). True only once it
+    reads back the same; a pasteboard another app is using is tried again for a moment."""
+    import time
 
-        return proc.call(["/usr/bin/pbcopy"], input=text.encode("utf-8"), timeout=3).returncode == 0
-    except Exception:
-        return False
+    for n in range(CLIPBOARD_TRIES):
+        if n:
+            time.sleep(CLIPBOARD_WAIT_S)
+        try:
+            pb = _pasteboard()
+            if pb is None:
+                return False
+            pb.clearContents()
+            if pb.setString_forType_(text, _PLAIN) and str(pb.stringForType_(_PLAIN) or "") == text:
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def set_clipboard_image(png_path: str) -> bool:
