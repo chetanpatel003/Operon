@@ -892,7 +892,7 @@ _CHANGING = re.compile(r"\b\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m\.?)?\b|\b(?:yesterday|
 async def type_text(P, text: str) -> bool:
     """Type where the cursor is: real key presses (one line), else the shell's paste. Real keys leave the clipboard as
     it was: live, 22 Dec, the screenshot waiting there for WhatsApp was lost when a name was typed into the search,
-    because the paste puts back only text. A shell without key typing (the Mac, for now) pastes as before."""
+    because the paste puts back only text. Text with a line break, or a shell that couldn't type it, is pasted."""
     if text and "\n" not in text and "\r" not in text:
         try:
             if await asyncio.to_thread(P.input, "keys", text=text):
