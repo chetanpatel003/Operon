@@ -336,6 +336,27 @@ def _mark_dialog_buttons(w, out: list[dict]) -> None:
             mark_roles(out, dr, cr)
 
 
+def _menu_in(app, rect):
+    """The open AXMenu shown in `rect` (a menu's own window), or None."""
+    from ApplicationServices import AXUIElementCopyElementAtPosition
+
+    if not rect:
+        return None
+    x, y, w, h = rect
+    for f in (0.5, 0.25, 0.75):  # a separator line answers for no item
+        try:
+            err, el = AXUIElementCopyElementAtPosition(app, float(x + w / 2), float(y + h * f), None)
+        except Exception:
+            continue
+        for _ in range(6):
+            if err or el is None:
+                break
+            if _attr(el, "AXRole") == "AXMenu":
+                return el
+            el = _attr(el, "AXParent")
+    return None
+
+
 def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]:
     pid = win.get("pid") or macos.WINDOW_PID.get(win.get("hwnd") or 0)
     if not pid or pid in (os.getpid(), os.getppid()):
@@ -350,6 +371,12 @@ def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]
             if _attr(item, "AXSelected"):
                 roots += [c for c in (_attr(item, "AXChildren") or [])]
         _walk(roots, bounds, budget, True, out, root="menu")
+        if not out:
+            # A right-click menu usually hangs under the control that was clicked, not under the app: ask what is
+            # inside the menu's own window and climb to its menu.
+            menu = _menu_in(app, win.get("rect") or bounds)
+            if menu is not None:
+                _walk([menu], bounds, budget, True, out, root="menu")
         return out
     w = _window_for(app, win.get("rect"))
     if w is not None and win.get("web_root"):
