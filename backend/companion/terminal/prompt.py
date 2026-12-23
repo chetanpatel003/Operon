@@ -41,9 +41,8 @@ Rules:
   for writing, .xlsx for numbers and tables, .pptx for a presentation. The folder is the one they said, else
   ~/Documents. Oculiz opens it afterwards. Never make an empty file or a placeholder like "[your text here]".
   Never invent personal details: the user's name if known, else a blank like [Your phone]. Put in all that's
-  asked, after its table: "chart: pie|bar|line VALUES vs LABELS" (VALUES: one column, several "A, B, C", or
-  "all" for every number column), "pivot: sum|count|average VALUES by ROWS [and COLUMNS]" (ROWS may be what the
-  columns are, "pivot: sum Sales by Product" over Month | Product A | Product B); deck effects "transition: fade", "animate: fade" (once). A total sums only the rows above it.
+  asked, after its table: "chart: pie|bar|line VALUES|all vs LABELS",
+  "pivot: sum|count|average VALUES by ROWS [and COLUMNS]"; deck effects "transition: fade", "animate: fade" (once). A total sums only the rows above it.
 - Word documents you change: oculiz doc (never start the empty app). Spreadsheets: oculiz sheet. Both work on the file even while it is open in Excel or Word, and Oculiz
   shows it afterwards. Use column names as the user said them (Oculiz matches them).
 - A DOCUMENT block is what the user is looking at: act on that file, on the sheet they say ("sheet 1" is the sheet
@@ -58,7 +57,7 @@ Oculiz's own commands (same in both shells):
   oculiz make FILE.docx|pdf|xlsx|pptx|csv|md|txt|html "line" "line" …   one quoted argument a line:
       "# Title"  "## Heading" (a deck: a new slide; a workbook: the next table's sheet)  "a paragraph"  "- bullet"
       "1. step"  "> speaker note"  "| Month | Sales |" then "| Jan | 1,200 |" (a table; a cell =SUM(B2:B4) is a
-      formula)  "chart: column Sales vs Month" or "chart: column all vs Month" (after its table)  "---" (a page break or a new slide)
+      formula)  "chart: column Sales vs Month" (after its table)  "---" (a page break or a new slide)
   oculiz doc create FILE.docx "paragraph" ["paragraph" …] | oculiz doc append FILE.docx "paragraph"
   oculiz sheet chart FILE "Y column" vs "X column" [scatter|column|bar|line|pie] [on SHEET]
   oculiz sheet set FILE CELL value [value …] | oculiz sheet fill FILE E2:E99 '=C2*D2' | oculiz sheet bold FILE A1:D1
