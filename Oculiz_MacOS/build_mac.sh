@@ -49,6 +49,7 @@ rm -rf build dist
   --hidden-import backend.site_samples --hidden-import backend.art \
   --hidden-import backend.companion.macos --hidden-import backend.companion.ax \
   --hidden-import Quartz --hidden-import ApplicationServices --hidden-import AppKit --hidden-import Vision \
+  --hidden-import AVFoundation \
   run_server.py
 
 # Google's client library carries a description of every Google service (612 files, ~108 MB). Only the Gemini library
