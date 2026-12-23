@@ -179,6 +179,17 @@ async def make_sure_copied(url: str, settle_s: float = 0.6) -> str:
     return ""
 
 
+async def focused() -> Optional[dict]:
+    """Where the computer says the cursor is (Platform.focused), or None when it can't."""
+    p = _platform()
+    if p is None:
+        return None
+    try:
+        return await asyncio.get_running_loop().run_in_executor(None, p.focused)
+    except Exception:
+        return None
+
+
 async def wait_for_box(timeout: float = 1.5) -> str:
     """Until a text box (not a password box) has the cursor: "ready", "waited_out", or "" (focus can't be read)."""
     p = _platform()

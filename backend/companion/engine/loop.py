@@ -29,7 +29,7 @@ from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Lane, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
-from . import asked_send, clip, open_doc, surface as surface_mod
+from . import asked_send, clip, open_doc, refind, surface as surface_mod
 from .open_doc import watches
 from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod
 from .frames import FrameGate
@@ -912,6 +912,7 @@ class Engine:
         self._bad = 0
         self._slow = 0  # planner replies that took too long and were tried again (SLOW_RETRIES at most)
         self._obs: Optional[Observation] = None
+        self._planned: Optional[Observation] = None  # the look the planner answered: its @N are that look's
         self._home = None  # (the user's window, the pointer) before a play opened its app
         self._before: Optional[list] = None  # the controls before Oculiz acted (the done check compares)
         self._ledger = verify_mod.Ledger()  # item 2: what each action should leave on the screen, read back in code
@@ -1943,6 +1944,7 @@ class Engine:
                           ts=time.time())
         self._count_look()
         self._obs, self._stale, self._unseen = obs, False, False
+        self._planned = obs
         self.trace.event("look", n=self.looks, controls=0, picture=False, ms=0, light=True)
         return obs
 
@@ -1957,6 +1959,7 @@ class Engine:
         obs = await self.driver.observe()
         self._count_look()
         self._obs, self._stale, self._unseen = obs, False, False
+        self._planned = obs
         if self._asked_in is None and (obs.where or obs.title):
             self._asked_in = (obs.where or "", obs.title or "")
         if (self.looks == 1 or self._moved) and modes.acts(self.mode):
@@ -2171,7 +2174,7 @@ class Engine:
             raise _Finish(res) if res is not None else _Replan()
         line = bare_url(line)
         line = key_as_control(line, self._obs)
-        line, wrong = named_ref(line, self._obs)
+        line, wrong = named_ref(line, self._planned or self._obs)
         if wrong:
             # the planner named what it meant to press, and that control is something else: say what it is, look again
             self._bad += 1
@@ -2196,9 +2199,9 @@ class Engine:
             return
         cmd = on_screen(parsed.command, self._obs, self._seen)
         if cmd.kind == CommandKind.TYPE and cmd.ref is not None and self._obs is not None:
-            ctl = self._obs.control(cmd.ref)
+            ctl = self._meant(cmd.ref)
             if ctl is not None and (ctl.role or "").lower() in LABEL_ROLES:
-                box = field_for(ctl, self._obs)
+                box = field_for(ctl, self._planned or self._obs)
                 if box is None:
                     self._bad += 1
                     self.trace.event("line", ok=False, reason="type_into_label")
@@ -2212,7 +2215,7 @@ class Engine:
                 cmd = dataclasses.replace(cmd, ref=box.ref)
         k = cmd.kind
         if k == CommandKind.TYPE and cmd.ref is not None and self._obs is not None:
-            ctl = self._obs.control(cmd.ref)
+            ctl = self._meant(cmd.ref)
             if ctl is not None and hands_the_request_on(self.goal, cmd.text, ctl.name or ""):
                 self.trace.event("line", ok=False, reason="request_into_chat")
                 self._bad += 1
@@ -2262,6 +2265,8 @@ class Engine:
             self.tasks.add_command(describe(cmd, None), k.value, tasks_mod.SKIPPED, "no_window")
             raise _Finish(self._result(REFUSED, self.no_window_line or "Click into the app you want, then ask again."))
         ctl = await self._target(cmd)
+        if ctl is not None and ctl.ref != cmd.ref:
+            cmd = dataclasses.replace(cmd, ref=ctl.ref)  # found again: every check and the press use its number now
         if closes_every_tab(cmd, ctl, self._obs, self._window(), self.goal):
             # live, 23 Dec round 4: "close the pdf" closed the PDF's tab, then pressed the window's Close and every
             # other tab in that Edge window went too. Never close more than was asked.
@@ -2714,11 +2719,17 @@ class Engine:
         self._again = True
         raise _Replan()
 
+    def _meant(self, ref: int) -> Optional[Control]:
+        """The control the planner calls @ref: on the look it answered, not on a newer one taken since."""
+        return next((c for c in (o.control(ref) for o in (self._planned, self._obs) if o is not None) if c is not None),
+                    None)
+
     async def _target(self, cmd: Command) -> Optional[Control]:
+        """The control a line acts on, as it is now. After an earlier line of the same reply acted, the screen is read
+        again and the planner's control is found there by what it is (refind.py): its number may have changed."""
         if cmd.ref is None or cmd.kind in INK_KINDS:
             return None
-        obs = self._obs
-        ctl = obs.control(cmd.ref) if obs is not None else None
+        ctl = self._meant(cmd.ref)
         if ctl is None:
             self.trace.event("line", **command_fields(cmd), outcome="no_such_control")
             if self.mode == Mode.DRY_RUN:
@@ -2726,16 +2737,25 @@ class Engine:
                 return None
             self._miss("no_such_control")
             raise _Replan()
-        if self._stale and modes.acts(self.mode):
-            fresh = await self.driver.observe()
-            again = fresh.control(cmd.ref)
-            if again is None or again.role != ctl.role or again.name != ctl.name:
+        if not modes.acts(self.mode):
+            return ctl
+        obs = await self.driver.observe() if self._stale else self._obs
+        now = obs.control(cmd.ref)
+        if now is None or now.role != ctl.role or now.name != ctl.name:
+            now = await self._found_again(cmd, ctl, obs)
+            if now is None:
                 self.trace.event("line", **command_fields(cmd), outcome="ref_moved")
                 self._miss("ref_moved")
                 raise _Replan()
-            self._obs, self._stale = fresh, False
-            return again
-        return ctl
+            self.trace.event("refind", ref=cmd.ref, now=now.ref)
+        self._obs, self._stale = obs, False
+        return now
+
+    async def _found_again(self, cmd: Command, ctl: Control, obs: Observation) -> Optional[Control]:
+        cursor, clicked = None, self._clicked is not None and self._clicked.ref == ctl.ref
+        if cmd.kind == CommandKind.TYPE and refind.is_box(ctl):
+            cursor = refind.cursor_in(obs, await clip.focused())
+        return refind.again(ctl, self._planned or obs, obs, cursor, clicked)
 
     async def _into_message_box(self) -> None:
         """Before a paste or typing with no box named, right after a click: the cursor reaches a text box. When it
