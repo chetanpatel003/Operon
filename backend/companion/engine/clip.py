@@ -18,6 +18,8 @@ from typing import Optional
 from ..autopilot.types import Command, CommandKind, Control
 
 COPY_KEYS = frozenset({"ctrl+c", "cmd+c", "ctrl+insert"})
+# keys that put the cursor in a browser's address bar (Windows/Linux, Mac): a copy right after them copies the address
+ADDRESS_KEYS = frozenset({"ctrl+l", "cmd+l", "alt+d", "f6"})
 _ADDRESS_BOX = re.compile(r"\b(?:address|url|location|search\s+or\s+(?:type|enter)\s+(?:a\s+)?(?:web\s+address|url))\b",
                           re.I)
 _URLISH = re.compile(r"^(?:https?://)?[\w-]+(?:\.[\w-]+)+(?:[/?#]\S*)?$", re.I)
@@ -25,6 +27,20 @@ _URLISH = re.compile(r"^(?:https?://)?[\w-]+(?:\.[\w-]+)+(?:[/?#]\S*)?$", re.I)
 
 def copies(cmd: Command) -> bool:
     return cmd.kind == CommandKind.KEY and (cmd.key or "").lower() in COPY_KEYS
+
+
+def to_address(cmd: Command) -> bool:
+    return cmd.kind == CommandKind.KEY and (cmd.key or "").lower() in ADDRESS_KEYS
+
+
+def address_bar(obs) -> str:
+    """The page's address from the browser's address bar on this screen (by the bar's name), or ""."""
+    for c in (getattr(obs, "controls", None) or ()):
+        if _ADDRESS_BOX.search(c.name or ""):
+            a = address_in(c)
+            if a:
+                return a
+    return ""
 
 
 def address_in(ctl: Optional[Control]) -> str:

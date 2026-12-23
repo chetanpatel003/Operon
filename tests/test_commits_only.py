@@ -758,3 +758,36 @@ async def test_live_23dec_copying_the_link_puts_the_address_on_the_clipboard(mon
         ['click @1 "Address and search bar"\nkey "ctrl+c"\n', 'done "Copied."\n']), host=host,
         actor=DirectActor(d), mode=Mode.DRIVE).run()
     assert got == ["https://www.amazon.in/IKIGAI-Japanese-secret/dp/178633089X"]
+
+
+async def test_live_23dec_round4_ctrl_l_then_copy_puts_the_address_on_the_clipboard(monkeypatch):
+    """Round 4: the planner pressed Ctrl+L then Ctrl+C (no click on the bar), and the paste in WhatsApp had nothing."""
+    from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
+    from backend.companion.autopilot.types import Lane
+    from backend.companion.engine import clip, modes
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost
+
+    got = []
+
+    async def copied(url):
+        got.append(url)
+        return "set"
+    monkeypatch.setattr(clip, "make_sure_copied", copied)
+    modes.set_consent(Mode.DRIVE, True)
+    modes.set_mode(Mode.DRIVE)
+    page = Screen("page", [FakeControl("textbox", "Address and search bar", value="www.amazon.in/Alchemist/dp/8172234988"),
+                           FakeControl("link", "The Alchemist")], where="msedge", title="The Alchemist - Microsoft Edge")
+    d = FakeDriver([page], lane=Lane.DESKTOP)
+    for keys in (['key "ctrl+l"\nkey "ctrl+c"\n'], ['key "cmd+l"\nkey "cmd+c"\n']):
+        got.clear()
+        await Engine(goal="copy the link of this page", driver=d, planner=ScriptedPlanner(keys + ['done "Copied."\n']),
+                     host=RecHost(confirm=True), actor=DirectActor(d), mode=Mode.DRIVE).run()
+        assert got == ["https://www.amazon.in/Alchemist/dp/8172234988"], keys
+    got.clear()
+    await Engine(goal="copy this", driver=d, planner=ScriptedPlanner(['click @2 "The Alchemist"\nkey "ctrl+c"\n',
+                                                                      'done "Copied."\n']),
+                 host=RecHost(confirm=True), actor=DirectActor(d), mode=Mode.DRIVE).run()
+    assert got == []  # a copy of something else is left alone

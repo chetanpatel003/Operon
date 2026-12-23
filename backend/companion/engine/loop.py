@@ -901,6 +901,7 @@ class Engine:
         self._told = 0  # say lines and drawings the user has seen
         self._shown_line = ""
         self._typed: Optional[asked_send.Typed] = None  # the last thing typed, until anything else is done
+        self._address_key = False  # the last step was a key that puts the cursor in the address bar (clip.py)
         self._clicked: Optional[Control] = None  # the control the last step clicked (clip.py: its box, its address)
         self._chat = ""  # the chat this task opened (a row named in the user's words): the send card names it
         self._said_text = ""  # the words typed since the last send, for the send card when the box can't be read
@@ -2792,6 +2793,8 @@ class Engine:
         # a copied link is that link (clip.py): the address bar it is copied from, read before the keys go
         link = next((a for a in (clip.address_in(c) for c in (ctl, self._clicked, asked_send.cursor_box(self._obs)))
                      if a), "") if clip.copies(cmd) else ""
+        if not link and clip.copies(cmd) and self._address_key:
+            link = clip.address_bar(self._obs)  # Ctrl+L / Cmd+L / Alt+D / F6, then the copy: the page's address
         if (asked_send.pastes(cmd) or (cmd.kind == CommandKind.TYPE and ctl is None)) and self._clicked is not None \
                 and modes.acts(self.mode):
             # right after a click that opened something (a chat): the cursor reaches its box before the text goes
@@ -2805,6 +2808,7 @@ class Engine:
         if link and res.ok and modes.acts(self.mode):
             self.trace.event("clip", phase="copy_link", got=await clip.make_sure_copied(link))  # never the address
         self._clicked = ctl if cmd.kind == CommandKind.CLICK else None
+        self._address_key = clip.to_address(cmd)
         if res.ok and res.changed is not False and cmd.kind not in READ_ONLY_KINDS:
             # Real progress (or the driver can't tell, as in a browser: live, 23 Dec Canva round 3, every click was
             # changed=None and the slips never reset): the planner's earlier slips are forgiven. max_bad_lines counts slips IN A ROW (live, 23
