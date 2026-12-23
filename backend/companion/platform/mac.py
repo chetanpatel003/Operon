@@ -132,6 +132,11 @@ class MacSource:
 
         return ax.set_value_at(px, py, value)
 
+    def grab_area(self, rect):
+        from .. import capture
+
+        return capture.capture_area(rect)
+
     def grab(self, monitor: Monitor) -> Shot | None:
         from .. import capture
 
@@ -471,6 +476,10 @@ class MacPlatform:
                 s()
 
         return stop
+
+    def capture_area(self, rect):
+        """A picture of one small area (logical points), or None."""
+        return self.src.grab_area(rect)
 
     def capture(self, display: Monitor) -> Shot | None:
         return self.src.grab(display)

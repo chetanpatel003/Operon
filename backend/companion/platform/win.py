@@ -102,6 +102,11 @@ class WinSource:
 
         return uia.set_value_at(px, py, value)
 
+    def grab_area(self, rect):
+        from .. import capture
+
+        return capture.capture_area(rect)
+
     def grab(self, monitor: Monitor) -> Shot | None:
         from .. import capture
 
@@ -444,6 +449,13 @@ class WinPlatform:
                 s()
 
         return stop
+
+    def capture_area(self, rect):
+        """A picture of one small area (logical points), or None."""
+        x, y, w, h = rect
+        m = self._map()
+        (px, py), (qx, qy) = m.to_phys(x, y), m.to_phys(x + w, y + h)
+        return self.src.grab_area((px, py, qx - px, qy - py))
 
     def capture(self, display: Monitor) -> Shot | None:
         """The capture is of the physical display; the Shot maps its pixels to logical points."""

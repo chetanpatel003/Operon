@@ -40,7 +40,7 @@ from .. import errors, tiers as tiers_mod
 from ..types import (PROFILE_NAME, ActResult, Command, CommandKind, Control, DRIVER_KINDS, Lane, Observation,
                      TaskLimits)
 from . import controls as ctl
-from . import handoff
+from . import handoff, spot
 from .bar import DrivingBar
 from .look import Scope, WindowHost, gather
 from .signals import Signals
@@ -55,6 +55,7 @@ WAIT_POLL_S = 0.5
 SEEN_MAX = 3000  # Drive: how many controls' last places are remembered (cleared past this)
 FOCUS_WAIT_S = 0.6  # Drive: how long the cursor may take to reach the clicked box before one more try
 FOCUS_ELSEWHERE = "focus_in_another_box"
+SCREEN_CHANGED = "screen_changed_there"  # the picture the planner aimed at isn't what is there now
 TEXT_NOT_THERE = "text_not_in_the_box"  # typed, then set, and the box still doesn't hold the words
 POINTER_AWAY_S = 0.4  # how long a bar or a menu takes to leave once the pointer has
 POINTER_SETTLE_S = 0.15  # a real click: the pointer is there this long before what is under it is checked again
@@ -168,6 +169,7 @@ class DesktopDriver:
         if wanted or not any(not str((c.get("path") or [""])[0]).startswith("menubar") for c in raw):
             # H2: the tree gave nothing usable, or the last step's target wasn't in it: the window's picture, once
             image = await asyncio.to_thread(self._screenshot)
+        self._last_image = image
         return Observation(lane=self.lane, controls=tuple(out), data_text=ctl.data_text(title, raw), title=title,
                            where=self.scope.app, window_id=str(self.scope.window.get("hwnd") or "") or None,
                            ts=time.time(), image=image)
@@ -370,15 +372,44 @@ class DesktopDriver:
         hit = getattr(self, "_hit", None)
         if command.pointer() and (command.button != "left" or command.count != 1 or command.mods):
             # Freefall parity: another button, more presses or held keys go through the shell's pointer op
-            send = self._sender("click", done, seen=(None, hit), x=x, y=y, button=command.button,
-                                count=command.count, mods=list(command.mods), pid=pid)
+            send = self._sender("click", done, seen=(None, hit), as_seen=self._as_seen(command, hit), x=x, y=y,
+                                button=command.button, count=command.count, mods=list(command.mods), pid=pid)
         else:
-            send = self._sure_click(done, x, y)
+            send = self._sure_click(done, x, y, as_seen=self._as_seen(command, hit))
         # Live, 20 Dec (a feedback form, "...then submit it"): the gate got no control for a click_at, so it took the
         # point for a button, and in a task that submits every button commits: the click into "Your name" waited 60 s
         # on a card. What Accessibility says is at the point decides, as for a click on a listed control; with nothing
         # read there it stays a button (it asks), as before.
         return await self._gate(command).run(command, None, self.scope.app, send, at_point=hit)
+
+    def _as_seen(self, command: Command, hit):
+        """For a click aimed at a picture: a check, run once the pointer is there, that the spot still looks as it did
+        in the picture the planner answered (`planner_frame`, set by the engine; else this driver's last one). Live,
+        24 Dec: a dialog closed before the click, and the click opened what was under it. None when Accessibility
+        names a control there that agrees with the label, or there is no picture to compare with."""
+        from ..fake_driver import names_agree
+
+        name = str((hit or {}).get("name") or "").strip()
+        if name and (command.text or "").strip() and str(hit.get("kind") or "control") != "control" \
+                and names_agree(name, command.text):
+            return None
+        frame = getattr(self, "planner_frame", None) or getattr(self, "_last_image", None)
+        if frame is None:
+            return None
+
+        def check() -> bool:
+            P = platform.get()
+            try:
+                window = (P.windows().front or {}).get("rect") or self.scope.window.get("rect")
+            except Exception:
+                window = self.scope.window.get("rect")
+            was = spot.planned(frame, command.x, command.y, window)
+            try:
+                now = P.capture_area(was[0]) if was is not None else None
+            except Exception:
+                now = None
+            return now is None or spot.same(was[1], now)  # no picture can be taken: as before
+        return check
 
     # -- Freefall parity: Drive mode's other pointer commands -------------------------------------------------------
     def _gate(self, command: Optional[Command] = None):
@@ -571,20 +602,21 @@ class DesktopDriver:
 
         return send
 
-    def _sure_click(self, done, x: float, y: float, raw=None, focus_only: bool = False):
+    def _sure_click(self, done, x: float, y: float, raw=None, focus_only: bool = False, as_seen=None):
         """A click on the control the planner meant, the same way everywhere on the screen: the pointer goes there, and
         the click goes only if the target is still what is under it. Else _act_covered, on the element that was there
-        before the move. focus_only: a box about to be typed into is given the cursor, never pressed."""
+        before the move. focus_only: a box about to be typed into is given the cursor, never pressed. as_seen: _as_seen."""
         before = dict(getattr(self, "_hit", None) or {})
 
         async def send() -> ActResult:
             P = platform.get()
             held = await self._hold(P, x, y, raw, before)
-            there, ok = False, False
+            there, ok, changed = False, False, False
             self.signals.expect(x, y)
             try:
                 there = await self._pointer_there(P, x, y, raw, before)
-                if there:
+                changed = there and as_seen is not None and not await asyncio.to_thread(as_seen)
+                if there and not changed:
                     ok = await asyncio.to_thread(P.input, "click", x=x, y=y)
             except Exception:
                 ok = False
@@ -592,11 +624,13 @@ class DesktopDriver:
                 self.signals.done_acting()
             if not there:
                 return await self._act_covered(done, P, held, focus_only)
+            if changed:
+                return done(False, reason=SCREEN_CHANGED)
             return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
 
         return send
 
-    def _sender(self, what: str, done, seen=None, **args):
+    def _sender(self, what: str, done, seen=None, as_seen=None, **args):
         """One shell pointer op, as Oculiz's own input (the watch doesn't take it for the user's). `seen`: (the control,
         what was at the point): a click then goes only while that is still under the pointer once it is there."""
         async def send() -> ActResult:
@@ -604,6 +638,8 @@ class DesktopDriver:
             try:
                 if seen is not None and not await self._pointer_there(platform.get(), args["x"], args["y"], *seen):
                     return done(False, reason=errors.OFF_WINDOW)
+                if as_seen is not None and not await asyncio.to_thread(as_seen):
+                    return done(False, reason=SCREEN_CHANGED)
                 ok = await asyncio.to_thread(platform.get().input, "pointer", what=what, **args)
             except Exception:
                 ok = False

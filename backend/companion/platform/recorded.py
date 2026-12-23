@@ -178,6 +178,9 @@ class RecordedMacSource:
     def focus_at(self, px: float, py: float) -> str:
         return "unsupported"
 
+    def grab_area(self, rect):
+        return None  # recordings keep no picture
+
     def grab(self, monitor: Monitor) -> Shot | None:
         """A Retina capture: the image is monitor size x scale in pixels, then scaled for the model."""
         self.captures += 1
@@ -318,6 +321,9 @@ class RecordedWinSource:
 
     def focus_at(self, px: float, py: float) -> str:
         return "unsupported"
+
+    def grab_area(self, rect):
+        return None  # recordings keep no picture
 
     def grab(self, monitor: Monitor) -> Shot | None:
         """A capture of the physical display, scaled for the model."""
