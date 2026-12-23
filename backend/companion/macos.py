@@ -348,8 +348,9 @@ def set_clipboard_image(png_path: str) -> bool:
 
 
 def permissions() -> dict:
-    """What the companion needs on a Mac, and whether it has it."""
-    ax = screen = False
+    """What the companion needs on a Mac, and whether it has it. A permission that can't be read is None (the
+    microphone: "unknown"), never False: "off" would send the user to turn on what may already be on."""
+    ax = screen = None
     try:
         from ApplicationServices import AXIsProcessTrusted
 

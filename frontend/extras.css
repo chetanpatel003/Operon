@@ -192,6 +192,8 @@
 .cmp-macperm .mp-row { display: flex; align-items: center; gap: 12px; }
 .cmp-macperm .mp-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn-text); flex: none; }
 .cmp-macperm .mp-row.ok .mp-dot { background: var(--accent); }
+.cmp-macperm .mp-row.unknown .mp-dot { background: var(--muted-2); }
+.cmp-macperm .mp-unknown { font-size: 12px; color: var(--muted); }
 .cmp-macperm .mp-txt { flex: 1; display: grid; gap: 2px; }
 .cmp-macperm .mp-txt small { color: var(--muted); font-size: 12px; }
 .cmp-macperm .mp-btn { appearance: none; border: 1px solid var(--border); background: var(--panel); color: var(--text); font: inherit; font-size: 12.5px;
