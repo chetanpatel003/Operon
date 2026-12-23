@@ -985,6 +985,7 @@ class Engine:
         self._told_only_opened = False  # a done after only opening something was questioned once
         self._read_acts = 0  # actions that change nothing (wait_for, scroll, hover)
         self._scrolled = 0  # scrolls that worked
+        self._on_web = False  # a web page has been looked at in this task
         self._text_acts = 0  # actions that put text in (type, key)
         self._told_no_text = False  # a done claiming writing with no text put in was questioned once
         self._told_not_opened = False  # a done for an open request with nothing opened was questioned once
@@ -1971,7 +1972,10 @@ class Engine:
             self._answers.append(line)
             self.trace.event("verify", outcome="failed", **self._ledger.counts())
             self._miss("check_failed")
-        if not self.acted and obs.lane == Lane.WEB and obs.where:
+        if obs.lane == Lane.WEB and obs.where and (not self.acted or not (self._on_web or self._driven)):
+            # the first page the task looks at, also when it opened something or worked on a file first; never a page
+            # it reached by clicking or typing (a link in a message is not the user's own page)
+            self._on_web = True
             self.safety.start_page(self.goal, obs.where)
         if self._before is None or not self.acted:
             self._before = control_names(obs)  # the screen before Oculiz did anything: what "done" is checked against
@@ -2598,6 +2602,8 @@ class Engine:
         self.tasks.add_command(what, cmd.kind.value, tasks_mod.DONE if ok else tasks_mod.FAILED, verdict.rule)
         if ok:
             self._trail.append(learned_mod.step_of(cmd, None))
+            if cmd.kind == CommandKind.OPEN_URL:
+                self.safety.allow_site(self.goal, cmd.url)
         if not ok:
             if status == "private":  # Freefall parity: Private mode opens only the shared app
                 from . import private
@@ -2756,7 +2762,7 @@ class Engine:
         before copying the link, then could only try clicks on Edge's address bar from WhatsApp's window (refused as
         off the window) until it gave up. The copy no longer depends on the AI doing it first, or at all."""
         bar = clip.address_bar(self._obs)
-        link = await clip.full_address(bar) if bar is not None else ""
+        link = (await clip.full_address(bar) if bar is not None else "") or clip.page_link(self._obs)
         if not link:
             return
         got = await clip.make_sure_copied(link, settle_s=0)

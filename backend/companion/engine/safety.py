@@ -339,6 +339,11 @@ class Safety:
         you asked for"."""
         self._scope = self.scope(goal).with_start_page(url)
 
+    def allow_site(self, goal: str, url: str) -> None:
+        """A site opened for this task, past the trust gate (the user named it, or said yes on its card): its links are
+        ordinary clicks from then on. Live, 23 Dec: after a yes to "Open amazon.in?" its links asked again."""
+        self._scope = self.scope(goal).with_site(url)
+
     def allow_value(self, goal: str, value: str) -> None:
         """A value Oculiz itself found for the user's own words (a play's link): it may be typed, like their words."""
         self._scope = self.scope(goal).with_value(value)

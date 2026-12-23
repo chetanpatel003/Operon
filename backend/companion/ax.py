@@ -336,6 +336,27 @@ def _mark_dialog_buttons(w, out: list[dict]) -> None:
             mark_roles(out, dr, cr)
 
 
+def _menu_in(app, rect):
+    """The open AXMenu shown in `rect` (a menu's own window), or None."""
+    from ApplicationServices import AXUIElementCopyElementAtPosition
+
+    if not rect:
+        return None
+    x, y, w, h = rect
+    for f in (0.5, 0.25, 0.75):  # a separator line answers for no item
+        try:
+            err, el = AXUIElementCopyElementAtPosition(app, float(x + w / 2), float(y + h * f), None)
+        except Exception:
+            continue
+        for _ in range(6):
+            if err or el is None:
+                break
+            if _attr(el, "AXRole") == "AXMenu":
+                return el
+            el = _attr(el, "AXParent")
+    return None
+
+
 def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]:
     pid = win.get("pid") or macos.WINDOW_PID.get(win.get("hwnd") or 0)
     if not pid or pid in (os.getpid(), os.getppid()):
@@ -350,6 +371,12 @@ def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]
             if _attr(item, "AXSelected"):
                 roots += [c for c in (_attr(item, "AXChildren") or [])]
         _walk(roots, bounds, budget, True, out, root="menu")
+        if not out:
+            # A right-click menu usually hangs under the control that was clicked, not under the app: ask what is
+            # inside the menu's own window and climb to its menu.
+            menu = _menu_in(app, win.get("rect") or bounds)
+            if menu is not None:
+                _walk([menu], bounds, budget, True, out, root="menu")
         return out
     w = _window_for(app, win.get("rect"))
     if w is not None and win.get("web_root"):
@@ -518,9 +545,17 @@ def _value_at(px: float, py: float):
     if el is None or pid in (os.getpid(), os.getppid()):
         return None
     a = _read(el)
+    # The point can land on a piece inside the box (the text an address field shows): the box itself holds the value.
+    cur, up = el, a
+    for _ in range(4):
+        if up and up.get("AXRole") in _EDITABLE:
+            a = up
+            break
+        cur = _attr(cur, "AXParent") if cur is not None else None
+        up = _read(cur) if cur is not None else None
     if not a or a.get("AXRole") == "AXSecureTextField" or a.get("AXSubrole") == "AXSecureTextField":
         return None  # never read what's typed into a password box
-    v = a.get("AXValue")
+    v = a.get("AXValue")  # whole: only the list of controls cuts it
     return v if isinstance(v, str) else None
 
 
@@ -555,7 +590,7 @@ def _describe(el) -> dict | None:
         return None
     role, sub = a.get("AXRole", ""), a.get("AXSubrole", "")
     return {"kind": _KIND.get(role, "control"), "name": _name(a), "rect": a["rect"],
-            "password": role == "AXSecureTextField" or sub == "AXSecureTextField"}
+            "editable": role in _EDITABLE, "password": role == "AXSecureTextField" or sub == "AXSecureTextField"}
 
 
 def _focused() -> dict | None:
@@ -703,6 +738,42 @@ def focused_window_rect(pid: int, timeout: float = 0.3):
         a = _read(w) if w is not None else None
         return a.get("rect") if a else None
     return _run(go, timeout)
+
+
+def pick_window(wins: list[dict], rect, title: str = ""):
+    """The index in `wins` ({"rect", "title"}) of the window with these bounds; two with the same bounds (both filling
+    the screen) are told apart by title. None when that leaves no single one: the wrong window is never raised."""
+    if not rect:
+        return None
+    hits = [i for i, w in enumerate(wins) if w.get("rect") and all(abs(a - b) <= 4 for a, b in zip(w["rect"], rect))]
+    if len(hits) > 1:
+        want = " ".join((title or "").split()).lower()
+        names = {i: " ".join(str(wins[i].get("title") or "").split()).lower() for i in hits}
+        # an app may add its own name to one of the two ("Cart" / "Cart - Google Chrome")
+        hits = [i for i in hits if want and names[i] and (names[i].startswith(want) or want.startswith(names[i]))]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _raise_window(pid: int, rect, title: str) -> bool:
+    from ApplicationServices import AXUIElementPerformAction, AXUIElementSetAttributeValue
+
+    if pid <= 0 or pid in (os.getpid(), os.getppid()):
+        return False
+    app = _app(pid)
+    wins = list(_attr(app, "AXWindows") or [])
+    read = [_read(w) or {} for w in wins]
+    i = pick_window([{"rect": a.get("rect"), "title": a.get("AXTitle")} for a in read], rect, title)
+    if i is None:
+        return False
+    AXUIElementSetAttributeValue(wins[i], "AXMain", True)
+    ok = AXUIElementPerformAction(wins[i], "AXRaise") == 0
+    AXUIElementSetAttributeValue(app, "AXFrontmost", True)
+    return ok
+
+
+def raise_window(pid: int, rect, title: str = "", timeout: float = 0.8) -> bool:
+    """One window of an app, by its bounds and title, in front of the app's others and the app in front."""
+    return bool(_run(lambda: _raise_window(pid, rect, title), timeout))
 
 
 def _equal(a, b) -> bool:

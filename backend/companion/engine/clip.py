@@ -91,6 +91,15 @@ async def full_address(ctl: Optional[Control]) -> str:
     return cut if len(shown) != SHOWN_CHARS else ""  # only a value of exactly that length can have been cut
 
 
+def page_link(obs) -> str:
+    """The open page's own whole address, when the look is of a web page. On the Mac a look lists the page's controls
+    only, never the browser's address bar, but it carries the page's address."""
+    from ..autopilot.types import Lane
+
+    where = str(getattr(obs, "where", "") or "").strip()
+    return where if getattr(obs, "lane", None) == Lane.WEB and re.match(r"https?://\S+$", where, re.I) else ""
+
+
 def message_box(obs) -> Optional[Control]:
     """The open chat's one message box on this screen (by how apps name it), or None (none, or more than one)."""
     hits = [c for c in (getattr(obs, "controls", None) or ())

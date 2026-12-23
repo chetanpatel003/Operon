@@ -997,7 +997,8 @@ def makes_new(words: str, open_docs=()) -> bool:
     m = _SAVE_AS.search(w)
     if m:
         name = " ".join(m.group("name").split()).lower()
-        return not any(os.path.splitext(os.path.basename(p))[0].lower() == name for p in open_docs)
+        # a path from either system, whichever this runs on
+        return not any(os.path.splitext(re.split(r"[\\/]", p)[-1])[0].lower() == name for p in open_docs)
     return False
 
 

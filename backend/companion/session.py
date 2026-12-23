@@ -1044,7 +1044,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     free = not (inp.look or inp.continue_guide or inp.mode == "present" or STATE.guide is not None or sg is not None)
     if free and not turn.files_open_doc and files_words.edits_document(route.text) \
             and route.profile in ("files", "look", "query"):
-        turn.files_open_doc = await asyncio.to_thread(_front_document)
+        turn.files_open_doc = await asyncio.to_thread(_front_document, route.text)
         if turn.files_open_doc and route.profile != "files":
             route = router.Route(profile="files", capture=False, rule="words:open_document",
                                  capture_rule="none:files", text=route.text)
@@ -1181,10 +1181,20 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     await _files_now(turn)
 
 
-def _front_document() -> str:
+def _front_document(words: str = "") -> str:
+    """The document in the Office window in front, or "". With the request's `words`: "" too when they ask for a new
+    file or name another open window, as the engine's Office path does on Windows (office_live.pick, entry._office):
+    "make an excel sheet ... save as Sales Test 5" never works in the workbook that happens to be open."""
     from .platform import office
 
-    return office.front()
+    front = office.front()
+    if front and words:
+        from .engine.entry import _names_another_window
+        from .platform import office_live
+
+        if office_live.makes_new(words, office.documents() or [front]) or _names_another_window(words):
+            return ""
+    return front
 
 
 async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> None:
