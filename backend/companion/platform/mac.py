@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 import time
 
-from .base import EMPTY_WINDOW, Monitor, NotAttempted, Shot, Windows, display_of, is_full_screen, mark_menu_bar_hidden
+from .base import EMPTY_WINDOW, Held, Monitor, NotAttempted, Shot, Windows, display_of, is_full_screen, mark_menu_bar_hidden
 from .base import NoShell
 from .shell import ShellClient
 from .watch import Poller
@@ -91,6 +91,16 @@ class MacSource:
         from .. import ax
 
         return ax.focused()
+
+    def hold_at(self, px: float, py: float):
+        from .. import ax
+
+        return ax.hold_at(px, py)
+
+    def act_on(self, el, focus_only: bool = False) -> str:
+        from .. import ax
+
+        return ax.act_on(el, focus_only)
 
     def press_at(self, px: float, py: float) -> str:
         from .. import ax
@@ -240,6 +250,16 @@ class MacPlatform:
 
     def element_at(self, px: float, py: float, full: bool = False) -> dict | None:
         return self.src.element_detail(px, py) if full else self.src.clickable_at(px, py)
+
+    def hold_at(self, px: float, py: float) -> Held | None:
+        got = self.src.hold_at(px, py)
+        if not got:
+            return None
+        info, ref = got
+        return Held(dict(info), ref)
+
+    def act_on(self, held: Held, focus_only: bool = False) -> str:
+        return self.src.act_on(held.ref, focus_only)
 
     def value_of(self, element: dict):
         x, y, w, h = element["rect"]

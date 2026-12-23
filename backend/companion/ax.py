@@ -519,7 +519,8 @@ def _clickable_ancestor(el):
     return first, a
 
 
-def _element_at(px: float, py: float) -> dict | None:
+def _element_at(px: float, py: float, keep: list | None = None) -> dict | None:
+    """`keep`: a list the element itself is added to."""
     el, pid = _element_at_point(px, py)
     if el is None or pid in (os.getpid(), os.getppid()):
         return None
@@ -532,6 +533,8 @@ def _element_at(px: float, py: float) -> dict | None:
         if label:
             a["AXTitle"] = label
     kind = _KIND.get(role, "control")
+    if keep is not None:
+        keep.append(el)
     return {"kind": kind, "name": _label(a, kind), "aid": a.get("AXIdentifier", "")[:80], "cls": role,
             "rect": a["rect"], "password": role == "AXSecureTextField" or sub == "AXSecureTextField",
             "editable": role in _EDITABLE, "pid": pid}
@@ -663,6 +666,47 @@ def _confirm_focused(pid: int, action: str) -> str:
     except Exception:
         return "unsupported"
     return "unsupported" if err in _NOT_DONE else "ran"
+
+
+def hold_at(px: float, py: float, timeout: float = 0.6):
+    """(what element_at says, the element itself), or None."""
+    def go():
+        keep: list = []
+        info = _element_at(px, py, keep)
+        return (info, keep[0]) if info and keep else None
+    return _run(go, timeout)
+
+
+def _act_on(el, focus_only: bool = False) -> str:
+    """What a click on this element would do, by an action it says it has: the cursor for a text box, else AXPress, else
+    AXConfirm. "focus", "press" or "confirm", or "" when it has none. A text box is never confirmed: that is Enter."""
+    from ApplicationServices import (AXUIElementCopyActionNames, AXUIElementGetPid, AXUIElementIsAttributeSettable,
+                                     AXUIElementPerformAction, AXUIElementSetAttributeValue)
+
+    try:
+        _e, pid = AXUIElementGetPid(el, None)
+        role = _attr(el, "AXRole")
+        if int(pid or 0) in (0, os.getpid(), os.getppid()) or not role \
+                or "AXSecureTextField" in (role, _attr(el, "AXSubrole")):
+            return ""  # gone, Oculiz's own, or a private field
+        if focus_only or role in _EDITABLE:
+            err, can = AXUIElementIsAttributeSettable(el, "AXFocused", None)
+            if not err and can and AXUIElementSetAttributeValue(el, "AXFocused", True) == 0:
+                return "focus"
+            if focus_only:
+                return ""
+        err, names = AXUIElementCopyActionNames(el, None)
+        for action, did in (("AXPress", "press"), ("AXConfirm", "confirm")):
+            if err or action not in (names or ()) or (did == "confirm" and role in _EDITABLE):
+                continue
+            return "" if AXUIElementPerformAction(el, action) in _NOT_DONE else did
+    except Exception:
+        pass
+    return ""
+
+
+def act_on(el, focus_only: bool = False, timeout: float = 0.8) -> str:
+    return _run(lambda: _act_on(el, focus_only), timeout) or ""
 
 
 def confirm_focused(pid: int, cancel: bool = False, timeout: float = 0.6) -> str:

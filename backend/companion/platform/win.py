@@ -12,7 +12,7 @@ that edge (routes.py), so companion.js is unchanged.
 
 from __future__ import annotations
 
-from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of, monitor_at
+from .base import EMPTY_WINDOW, Held, Monitor, Shot, Windows, display_of, monitor_at
 from .base import NoShell, NotAttempted
 from .shell import ShellClient
 from .watch import Poller
@@ -66,6 +66,16 @@ class WinSource:
         from .. import uia
 
         return uia.focused()
+
+    def hold_at(self, px: float, py: float):
+        from .. import uia
+
+        return uia.hold_at(px, py)
+
+    def act_on(self, el, focus_only: bool = False) -> str:
+        from .. import uia
+
+        return uia.act_on(el, focus_only)
 
     def press_at(self, px: float, py: float) -> str:
         from .. import uia
@@ -251,6 +261,16 @@ class WinPlatform:
         if not hit:
             return hit
         return dict(hit, rect=dm.rect_to_log(hit.get("rect")))
+
+    def hold_at(self, px: float, py: float) -> Held | None:
+        got = self.src.hold_at(*self._map().to_phys(px, py))
+        if not got:
+            return None
+        info, ref = got
+        return Held(dict(info, rect=self._map().rect_to_log(info.get("rect"))), ref)
+
+    def act_on(self, held: Held, focus_only: bool = False) -> str:
+        return self.src.act_on(held.ref, focus_only)
 
     def value_of(self, element: dict):
         x, y, w, h = element["rect"]

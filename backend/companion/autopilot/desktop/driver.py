@@ -35,7 +35,7 @@ from typing import Optional
 
 from ... import escalate, platform
 from ...platform import fingerprint as fp_mod
-from ...platform.base import is_full_screen
+from ...platform.base import Held, is_full_screen
 from .. import errors, tiers as tiers_mod
 from ..types import (PROFILE_NAME, ActResult, Command, CommandKind, Control, DRIVER_KINDS, Lane, Observation,
                      TaskLimits)
@@ -56,11 +56,7 @@ SEEN_MAX = 3000  # Drive: how many controls' last places are remembered (cleared
 FOCUS_WAIT_S = 0.6  # Drive: how long the cursor may take to reach the clicked box before one more try
 FOCUS_ELSEWHERE = "focus_in_another_box"
 TEXT_NOT_THERE = "text_not_in_the_box"  # typed, then set, and the box still doesn't hold the words
-# A full-screen Mac window: the pointer near the top slides the menu bar and the app's toolbar down over the page, so a
-# click meant for the page's header lands on them (live, 23 Dec: Amazon's search box and Go, at y 66). Nothing is
-# clicked in this band; its controls are pressed or focused through Accessibility, with the pointer kept below it.
-REVEAL_BAND = 130
-REVEAL_AWAY_S = 0.4      # how long the bars take to slide away once the pointer has left
+POINTER_AWAY_S = 0.4  # how long a bar or a menu takes to leave once the pointer has
 POINTER_SETTLE_S = 0.15  # a real click: the pointer is there this long before what is under it is checked again
 HOLDS_WAIT_S = 0.6  # how long typed words may take to show in the box's value
 TYPE_FOCUS_S = 0.12  # Drive: after clicking into a box, before typing (the app moves its cursor there)
@@ -476,73 +472,90 @@ class DesktopDriver:
         box = Control(ref=-1, role="textbox", name=str(f.get("name") or ""))
         return await self._gate(command).run(command, box, self.scope.app, send)
 
-    def _reveal_band(self):
-        """(top, bottom) of the strip a full-screen Mac window's hidden bars slide down over, else None."""
+    def _full_screen(self) -> bool:
         P = platform.get()
         try:
-            if P.os_name() != "macOS":
-                return None
             rect = (P.windows().front or {}).get("rect") or self.scope.window.get("rect")
-            full = any(is_full_screen(rect, m) for m in P.displays())
+            return any(is_full_screen(rect, m) for m in P.displays())
         except Exception:
-            return None
-        return (rect[1], rect[1] + REVEAL_BAND) if full else None
+            return False
 
-    def _in_band(self, y: float) -> bool:
-        band = self._reveal_band()
-        return band is not None and band[0] <= y < band[1]
-
-    async def _pointer_out(self, P) -> None:
-        """The pointer below the band, when it is in it, and the bars given time to slide away."""
-        band = self._reveal_band()
+    async def _pointer_away(self, P) -> bool:
+        """The pointer to the middle of the window, when it is still where Oculiz put it (never the user's), and what it
+        brought down (a full-screen window's bars, a menu) given time to leave. True when it was moved."""
+        left, self._left_at = getattr(self, "_left_at", None), None
+        if left is None:
+            return False
         try:
             cx, cy = await asyncio.to_thread(P.cursor)
-            if band is None or not band[0] <= cy < band[1]:
-                return
+            if abs(cx - left[0]) > 3 or abs(cy - left[1]) > 3:
+                return False
+            x, y, w, h = (P.windows().front or {}).get("rect") or self.scope.window["rect"]
             self.signals.expect()
             try:
-                await asyncio.to_thread(P.input, "pointer", what="move", x=cx, y=band[1] + 40,
+                await asyncio.to_thread(P.input, "pointer", what="move", x=x + w / 2, y=y + h / 2,
                                         pid=int(self.scope.window.get("pid") or 0))
-                await self._sleep(REVEAL_AWAY_S)
+                await self._sleep(POINTER_AWAY_S)
             finally:
                 self.signals.done_acting()
+            return True
         except Exception:
-            pass
+            return False
 
-    async def _still_there(self, P, x: float, y: float, raw, before) -> bool:
-        """What is at the point now is still the target: the control the planner meant (`raw`), and the thing that was
-        there a moment ago (`before`), not a bar or a menu that has come over it. True when it can't be read."""
-        now = await self._at(P, x, y)
+    def _is_target(self, now, raw, before) -> bool:
+        """What is at the point is the control the planner meant (`raw`), and the thing that was there a moment ago
+        (`before`). True when it can't be read."""
         if not now:
             return True
         owner, mine = int(now.get("pid") or 0), int(self.scope.window.get("pid") or 0)
         if owner and mine and owner != mine:
             return False
-        return (raw is None or _same_place(now, raw)) and _same_thing(before, now)
+        return (raw is None or _same_place(now, raw)) and _same_thing(before or {}, now)
+
+    async def _still_there(self, P, x: float, y: float, raw, before) -> bool:
+        """What is at the point now is still the target, not a bar or a menu that has come over it. What covers it is
+        kept in at_point, for the planner."""
+        now = await self._at(P, x, y)
+        if self._is_target(now, raw, before):
+            return True
+        self.at_point = " ".join(str(now.get("name") or "").split())[:60] or f"a {now.get('kind') or 'control'}"
+        return False
 
     async def _pointer_there(self, P, x: float, y: float, raw, before) -> bool:
         """The pointer at the point first: moving it there can bring something else under it. Then, still the target?"""
         try:
             await asyncio.to_thread(P.input, "pointer", what="move", x=x, y=y,
                                     pid=int(self.scope.window.get("pid") or 0))
+            self._left_at = (x, y)
             await self._sleep(POINTER_SETTLE_S)
         except Exception:
             pass  # a shell that can't move it alone: what is there now is still checked
         return await self._still_there(P, x, y, raw, before)
 
-    async def _ax_press(self, done, x: float, y: float, raw, before) -> ActResult:
-        """The control pressed (a text box: given the cursor) through Accessibility, with no click."""
-        P = platform.get()
-        await self._pointer_out(P)
-        if not await self._still_there(P, x, y, raw, before):
-            return done(False, reason=errors.OFF_WINDOW)
-        kind = str((raw or before or {}).get("kind") or "")
+    async def _hold(self, P, x: float, y: float, raw, before) -> Optional[Held]:
+        """The target itself, before the pointer moves: what comes over it later can't be taken for it. None when it
+        can't be read, isn't the target, or is a private field."""
         try:
-            ok = await asyncio.to_thread(P.perform, {"rect": [x - 0.5, y - 0.5, 1, 1]},
-                                         "focus" if kind in ("edit", "combobox") else "press")
+            held = await asyncio.to_thread(P.hold_at, x, y)
         except Exception:
-            ok = False
-        return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
+            return None
+        if held is None or held.info.get("password") or not self._is_target(held.info, raw, before):
+            return None
+        return held
+
+    async def _act_covered(self, done, P, held: Optional[Held], focus_only: bool) -> ActResult:
+        """Something came over the target once the pointer was there: no click. The target itself does its own action
+        through Accessibility; when it has none, off_window (at_point says what is in the way)."""
+        did = ""
+        if held is not None:
+            try:
+                did = await asyncio.to_thread(P.act_on, held, focus_only)
+            except Exception:
+                did = ""
+        await self._pointer_away(P)
+        if did:
+            self.at_point = ""
+        return done(bool(did), changed=None, reason="" if did else errors.OFF_WINDOW)
 
     def _sender_click(self, done, x: float, y: float):
         """H0's plain click (the shell's click op), as Oculiz's own input: the pointer watch expects it."""
@@ -558,16 +571,15 @@ class DesktopDriver:
 
         return send
 
-    def _sure_click(self, done, x: float, y: float, raw=None):
-        """A click on the control the planner meant (_sender_click, with a last look). The pointer goes there first and
-        what is under it is checked again; when a bar or a menu has come over the control, or its place is where a
-        full-screen window's bars come down, it is pressed through Accessibility instead."""
+    def _sure_click(self, done, x: float, y: float, raw=None, focus_only: bool = False):
+        """A click on the control the planner meant, the same way everywhere on the screen: the pointer goes there, and
+        the click goes only if the target is still what is under it. Else _act_covered, on the element that was there
+        before the move. focus_only: a box about to be typed into is given the cursor, never pressed."""
         before = dict(getattr(self, "_hit", None) or {})
 
         async def send() -> ActResult:
             P = platform.get()
-            if self._in_band(y):
-                return await self._ax_press(done, x, y, raw, before)
+            held = await self._hold(P, x, y, raw, before)
             there, ok = False, False
             self.signals.expect(x, y)
             try:
@@ -579,7 +591,7 @@ class DesktopDriver:
             finally:
                 self.signals.done_acting()
             if not there:
-                return await self._ax_press(done, x, y, raw, before)
+                return await self._act_covered(done, P, held, focus_only)
             return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
 
         return send
@@ -612,6 +624,7 @@ class DesktopDriver:
         for fresh in (False, True):
             if fresh:
                 old = raw
+                await self._pointer_away(platform.get())  # what is in the way may be there only because of the pointer
                 await self.observe()
                 raw = self._raw.get(ref)
                 if raw is None and old is not None:
@@ -666,10 +679,10 @@ class DesktopDriver:
             return done(False, reason=errors.SECURE_FIELD)
         return await self._gate(command).run(command, c, self.scope.app, self._sure_click(done, x, y, raw))
 
-    async def _cursor_reaches(self, P, rect, x, y, wait_s: float = FOCUS_WAIT_S, click: bool = True):
+    async def _cursor_reaches(self, P, rect, x, y, click, wait_s: float = FOCUS_WAIT_S):
         """After a click into a box: the focused element once the cursor is in that box. {} when focus can't be read
         or sits on no box we can place (as before: typing goes on). None when it stays in ANOTHER text box, after
-        one more try (accessibility focus there, then a click)."""
+        one more try (accessibility focus there, then `click`)."""
         loop = asyncio.get_running_loop()
         end = loop.time() + wait_s
         tried = False
@@ -699,13 +712,8 @@ class DesktopDriver:
                 return {}
             if not f.get("rect") or _overlaps(f.get("rect"), rect):
                 return f
-            if not click:
-                return None  # this box is never clicked (_reveal_band): the focus was its one more try
-            self.signals.expect(x, y)
-            try:
-                await asyncio.to_thread(P.input, "click", x=x, y=y)
-            finally:
-                self.signals.done_acting()
+            if not (await click()).ok:
+                return None
             end = loop.time() + wait_s
 
     async def _holds(self, P, rect, text: str):
@@ -739,21 +747,19 @@ class DesktopDriver:
         P = platform.get()
         pid = int(self.scope.window.get("pid") or 0)
         kind = str(raw.get("kind") or "")
-        click = self._sure_click(done, x, y, dict(raw, kind="edit"))  # never pressed: the cursor goes there
+        click = self._sure_click(done, x, y, raw, focus_only=True)
 
         async def send() -> ActResult:
             try:
                 f = await asyncio.to_thread(P.focused) or {}
             except Exception:
                 f = {}
-            if self._in_band(y):
-                await self._pointer_out(P)  # else the bars cover the box when it is read back
             if not _overlaps(f.get("rect"), raw.get("rect")):
                 r = await click()
                 if not r.ok:
                     return r
                 await self._sleep(TYPE_FOCUS_S)
-                f = await self._cursor_reaches(P, raw.get("rect"), x, y, click=not self._in_band(y))
+                f = await self._cursor_reaches(P, raw.get("rect"), x, y, click)
                 if f is None:
                     # the cursor is in another box: typing now would put the words there (live, 23 Dec: the phone
                     # number went into "Customer name:"). Nothing is typed; the planner looks again.
@@ -771,6 +777,8 @@ class DesktopDriver:
             ok = await type_text(P, command.text, pid)
             if not ok:
                 return done(False, reason=errors.NOT_SUPPORTED)
+            if not self._is_target(await self._at(P, x, y), raw, None):
+                await self._pointer_away(P)  # else what covers the box is read back in its place
             seen = await self._holds(P, raw["rect"], command.text)
             if seen is not False or raw.get("page"):  # a page is never set whole: that replaces all that is in it
                 return done(True, changed=seen or None)

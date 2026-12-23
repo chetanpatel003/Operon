@@ -165,6 +165,13 @@ class RecordedMacSource:
         f = self.snap.get("focused")
         return dict(f) if f else None
 
+    def hold_at(self, px: float, py: float):
+        got = self.element_detail(px, py)
+        return (got, None) if got else None
+
+    def act_on(self, el, focus_only: bool = False) -> str:
+        return ""
+
     def press_at(self, px: float, py: float) -> str:
         return "unsupported"  # replay tests click (way 2); escalation tests use FakePlatform
 
@@ -298,6 +305,13 @@ class RecordedWinSource:
         """Recordings hold no focus; a test may set snap["focused"] (logical points)."""
         f = self.snap.get("focused")
         return dict(f, rect=self._rect_phys(f["rect"])) if f and f.get("rect") else None
+
+    def hold_at(self, px: float, py: float):
+        got = self.element_detail(px, py)
+        return (got, None) if got else None
+
+    def act_on(self, el, focus_only: bool = False) -> str:
+        return ""
 
     def press_at(self, px: float, py: float) -> str:
         return "unsupported"  # replay tests click (way 2); escalation tests use FakePlatform

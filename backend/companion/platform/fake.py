@@ -10,7 +10,7 @@ conformance suite checks the conversion at 1x, 2x and 1.5x.
 from __future__ import annotations
 
 from .recorded import detail_of
-from .base import EMPTY_WINDOW, Monitor, Shot, Windows, display_of, scaled_size, to_device, to_logical, NoShell, NotAttempted
+from .base import EMPTY_WINDOW, Held, Monitor, Shot, Windows, display_of, scaled_size, to_device, to_logical, NoShell, NotAttempted
 
 
 class FakePlatform:
@@ -91,6 +91,14 @@ class FakePlatform:
         c, rect = best
         out = {"rect": rect, "kind": c.get("kind", ""), "name": c.get("name", "")}
         return {**out, **detail_of(c)} if full else out
+
+    def hold_at(self, px: float, py: float) -> Held | None:
+        info = self.element_at(px, py, True)
+        return Held(info) if info else None
+
+    def act_on(self, held: Held, focus_only: bool = False) -> str:
+        want = "focus" if focus_only or held.info.get("editable") else "press"
+        return want if want in self.supports and self.perform(held.info, want) else ""
 
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
         """set_value always works; press and focus as `self.supports` says
