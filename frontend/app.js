@@ -1725,7 +1725,9 @@ function addAssistantMessage() {
           <div><b>Best for:</b> ${escapeHtml(i.model.best)}</div>
           <div class="rd-note">${escapeHtml(i.model.note)}</div>`;
       } else {
-        const label = (capabilities[decision.tool]?.label || decision.tool) + (decision.model && decision.model !== "oculiz-ai" ? " · " + decision.model : "");
+        // Oculiz's own AI is just "Oculiz AI" (never "built in" or the model behind it); a user's own AI keeps its name
+        const label = /^oculiz_/.test(decision.tool || "") ? "Oculiz AI"
+          : (capabilities[decision.tool]?.label || decision.tool) + (decision.model && decision.model !== "oculiz-ai" ? " · " + decision.model : "");
         labelEl.innerHTML = i && i.logo ? `${M.logoImg(i.logo)}<span class="ml-name">${escapeHtml(label)}</span>` : escapeHtml(label);
         const tier = modelTier(decision.tool, decision.model);
         if (tier) { tierBadge.hidden = false; tierBadge.textContent = tier; } else { tierBadge.hidden = true; }
