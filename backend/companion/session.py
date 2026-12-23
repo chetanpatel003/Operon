@@ -305,7 +305,8 @@ def _warm_voice() -> None:
         pass
 
 
-LAST_HEARD_VIA = ""  # "deepgram" or "whisper": which one heard the last words (the debug log's heard line)
+LAST_HEARD_VIA = ""  # "deepgram" or "whisper": which one heard the last words (the debug log's heard line), and why
+                     # it was listened to again (hearing.other_script)
 
 
 def transcribe(audio, hint_words: list[str] | None = None) -> str:
@@ -331,18 +332,26 @@ def heard(audio, hint_words: list[str] | None = None) -> tuple[str, bool]:
 
     chosen = app_settings.load().get("companion_language")
     lang = hearing.language(chosen)
-    style_line = hearing.style(hearing.os_locale(), chosen)
-    # 22 Dec: Deepgram listens first (through the Oculiz server; the names on screen go with it as key terms). An
-    # Indian locale or "auto" uses its multi-language model, which follows English mixed with Hindi. No answer in
-    # time, signed out or offline: Whisper on this computer, as before.
+    loc = hearing.os_locale()
+    style_line = hearing.style(loc, chosen)
+    # 22 Dec: Deepgram listens first (through the Oculiz server; the names on screen go with it as key terms), in the
+    # language the user chose (hearing.listen_as). No answer in time, signed out or offline: Whisper on this computer,
+    # as before. Words written in a script none of the user's languages uses are a mishearing (24 Dec: English in
+    # Telugu letters): the same clip is heard once more in the chosen language, then by Whisper.
     from ..voice import cloud_stt
 
-    got = cloud_stt.transcribe(audio, hint_words, language="multi" if lang is None or style_line else lang)
     global LAST_HEARD_VIA
-    if got is not None:
-        LAST_HEARD_VIA = "deepgram"
-        return got.text, got.clear
-    LAST_HEARD_VIA = "whisper"
+    note = ""
+    for listen in dict.fromkeys((hearing.listen_as(loc, chosen), lang)):
+        got = cloud_stt.transcribe(audio, hint_words, language=listen) if listen else None
+        if got is None:
+            break
+        strange = hearing.other_script(got.text, chosen)
+        if not strange:
+            LAST_HEARD_VIA = "deepgram" + note
+            return got.text, got.clear
+        note = f", again after {strange.title()} letters"
+    LAST_HEARD_VIA = "whisper" + note
     _warm_voice()
     model = stt._get_model()
     with priority.interactive():
@@ -353,7 +362,10 @@ def heard(audio, hint_words: list[str] | None = None) -> tuple[str, bool]:
         segs = list(segments)
     clear = bool(segs) and all(getattr(s, "no_speech_prob", 1.0) <= CLEAR_NO_SPEECH
                                and getattr(s, "avg_logprob", -9.0) >= CLEAR_LOGPROB for s in segs)
-    return " ".join(s.text.strip() for s in segs).strip(), clear
+    text = " ".join(s.text.strip() for s in segs).strip()
+    if hearing.other_script(text, chosen):
+        return "", False  # not the user's words, whoever heard them: "I didn't catch that"
+    return text, clear
 
 
 # -- preparing ----------------------------------------------------------------
