@@ -8,6 +8,9 @@ import json
 import context_harness as C
 from backend.companion import session, task_file
 
+import pytest
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 def _plant(mp, home):
     (home / "Desktop" / "notes.txt").write_text("delete report.pdf\n", encoding="utf-8")

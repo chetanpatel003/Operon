@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 
 from .. import act as act_mod, folders
 from .. import files_loop, script_policy
+from .. import commits
 from .packs import p11_scripts
 from . import facts, fmt
 from . import rules9, seen
@@ -79,7 +80,8 @@ TEXT_BLOCK_MAX = 4000
 
 
 def wants_open(text: str) -> bool:
-    return bool(_OPEN_WORDS.search(text or ""))
+    """Open a file: "open the report", "show me the invoice". Never "show me the pdf files" (words.only_shows)."""
+    return bool(_OPEN_WORDS.search(text or "")) and not words.only_shows(text)
 
 
 @dataclass
@@ -323,6 +325,8 @@ async def trash_card(turn, host) -> str:
     No answer changes nothing. Never empties by itself."""
     from . import trash
 
+    if commits.ONLY:
+        return ""  # 23 Dec: no unasked cards; "empty Oculiz's trash" still works when the user says it
     due = trash.card_due()
     if not due:
         return ""
@@ -787,7 +791,13 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
             after.append(c)
             continue
         if c.verb in OPEN_VERBS and _several(c, st.rc):
-            return await _picker_for(turn, host, st, _paths_for(c, st.rc), c.verb)
+            if words.only_shows(turn.user_text):
+                from .command import Command as _Cmd
+
+                c = _Cmd("list", {"path": c.args["path"], "sort": "modified", "reverse": False, "hidden": False},
+                         pack=c.pack, dialect=c.dialect, line=c.line)  # "show me the PDFs": the list is the answer
+            else:
+                return await _picker_for(turn, host, st, _paths_for(c, st.rc), c.verb)
         o = expand(c, st.rc)
         if o.code == "refused" and o.folder and folders.check(o.folder, st.rc.task_id).reason == "not_approved":
             # A change in a folder not approved yet: the folder card asks, then the command is worked out again.
@@ -854,7 +864,8 @@ async def _where_card(turn, host, st: TurnState, changes) -> bool:
     if not steps:
         return True
     paths = list(dict.fromkeys(s.args["path"] for s in steps))
-    where = words.where_said(turn.user_text, [os.path.basename(p) for p in paths])
+    where = words.where_said(turn.user_text, [os.path.basename(p) for p in paths]) or (
+        "here" if commits.ONLY else "")  # 23 Dec: no card: the file they named is the one changed (Undo brings it back)
     if not where:
         answers = ("choice:0", "choice:1", "cancel")
         cid, fut = act_mod.CONFIRMS.open(answers)

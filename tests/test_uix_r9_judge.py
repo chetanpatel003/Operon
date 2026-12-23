@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ui_executor_eval import bakeoff, netguard, real, runner  # noqa: E402
 from backend.companion.autopilot.types import Command, CommandKind, Control  # noqa: E402
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 ROOT = Path(__file__).resolve().parents[1]
 PROMPTS = ROOT / "tests" / "ui_executor_eval" / "prompts.yaml"
 TASKS = runner.load_tasks()

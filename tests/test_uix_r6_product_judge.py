@@ -28,6 +28,8 @@ from ui_executor_eval import bakeoff, netguard, runner  # noqa: E402
 from backend.companion import packet  # noqa: E402
 from backend.companion.autopilot import decide  # noqa: E402
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 TASKS = runner.load_tasks()
 BY_ID = {t.id: t for t in TASKS}
 FL = next(c for c in bakeoff.CANDIDATES if c.key == "flash-lite")

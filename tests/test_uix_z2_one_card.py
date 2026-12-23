@@ -21,6 +21,8 @@ from backend.companion.autopilot.types import CommandKind
 from tests.test_desktop_driver import Turn, World, fake_notepad, fast, installed, load  # noqa: F401  (fixtures)
 from tests.ui_executor.uix_loop_helpers import FakeHost, ScriptDecider, ref
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 def task_turn(goal: str) -> Turn:
     turn = Turn()

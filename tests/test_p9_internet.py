@@ -10,6 +10,8 @@ from backend.companion.platform import apps
 from backend.companion.terminal import pack, parse, switches
 from backend.companion.terminal.command import ASK_FIRST, NEVER
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 HOME = {"bash": "/Users/demo", "powershell": "C:\\Users\\demo"}
 URL = "https://example.com/file.pdf"
 

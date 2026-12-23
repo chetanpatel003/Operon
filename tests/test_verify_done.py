@@ -14,6 +14,8 @@ from backend.companion.engine.modes import Mode
 from tests.engine_fakes import DirectActor, RecHost
 import pytest
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 @pytest.fixture
 def drive():

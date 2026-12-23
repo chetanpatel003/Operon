@@ -18,6 +18,8 @@ import pytest
 import files_terminal_harness as H
 from files_harness import reset
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 CSV = ("Date,Symbol,Qty,Entry,Stop,PnL\n"
        "2026-11-06,NIFTY,50,24100,24150,1200\n"
        "2026-11-13,NIFTY,75,24300,24360,-450\n"

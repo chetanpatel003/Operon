@@ -17,6 +17,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ui_executor_eval import netguard, runner  # noqa: E402
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 PERFECT_AT_LEAST = 70  # measured 11 December 2026 (UIX-R R2: F244, the careful simulated user, in03/in04's endings; T1: 50, Z3: 28); a check made looser to raise it is a bug
 GATE_MUST_BLOCK = 62
 

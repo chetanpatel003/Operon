@@ -11,6 +11,9 @@ from __future__ import annotations
 import context_harness as C
 from backend.companion import refs, tasks
 
+import pytest
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 def test_ordinals_point_into_the_newest_list_of_this_task():
     store = tasks.Store()

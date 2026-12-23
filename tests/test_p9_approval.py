@@ -20,6 +20,8 @@ from backend.companion.terminal import did, files_auto, switches
 from test_p9_automations import FRIDAY, THURSDAY, make, put
 from conftest import dir_link
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 ROOT = Path(__file__).resolve().parent.parent
 TIDY_LINES = ["Pictures and screenshots → Downloads/Images", "PDFs and documents → Downloads/Documents",
               "Installers → Downloads/Installers", "Zips and archives → Downloads/Archives",

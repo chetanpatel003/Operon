@@ -52,6 +52,8 @@ _SUM = re.compile(r"[\d.,+\-*/()= ]{1,200}")  # a calculator takes a sum whichev
 NO_CURSOR = "no_cursor_in_a_text_place"
 WAIT_POLL_S = 0.5
 SEEN_MAX = 3000  # Drive: how many controls' last places are remembered (cleared past this)
+FOCUS_WAIT_S = 0.6  # Drive: how long the cursor may take to reach the clicked box before one more try
+FOCUS_ELSEWHERE = "focus_in_another_box"
 TYPE_FOCUS_S = 0.12  # Drive: after clicking into a box, before typing (the app moves its cursor there)
 WAIT_SETTLED_S = 3.0  # a wait_for ends once the window hasn't changed for this long (the words aren't coming)
 WAIT_FOR_S = 15.0  # how long one wait_for watches for its words. Live, 19 Dec: words that never came (a title worded
@@ -558,6 +560,46 @@ class DesktopDriver:
             return done(False, reason=errors.SECURE_FIELD)
         return await self._gate(command).run(command, c, self.scope.app, self._sender_click(done, x, y))
 
+    async def _cursor_reaches(self, P, rect, x, y, wait_s: float = FOCUS_WAIT_S):
+        """After a click into a box: the focused element once the cursor is in that box. {} when focus can't be read
+        or sits on no box we can place (as before: typing goes on). None when it stays in ANOTHER text box, after
+        one more try (accessibility focus there, then a click)."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + wait_s
+        tried = False
+        while True:
+            try:
+                f = await asyncio.to_thread(P.focused) or {}
+            except Exception:
+                return {}
+            if not f or not f.get("rect") or not rect or _overlaps(f.get("rect"), rect):
+                return f
+            if str(f.get("kind") or "") != "edit":
+                return f  # a pane or a document holds focus: not a different box, so typing goes on as before
+            if loop.time() < end:
+                await self._sleep(0.08)
+                continue
+            if tried:
+                return None
+            tried = True
+            try:
+                await asyncio.to_thread(P.focus_at, x, y)
+            except Exception:
+                pass
+            await self._sleep(0.1)
+            try:
+                f = await asyncio.to_thread(P.focused) or {}
+            except Exception:
+                return {}
+            if not f.get("rect") or _overlaps(f.get("rect"), rect):
+                return f
+            self.signals.expect(x, y)
+            try:
+                await asyncio.to_thread(P.input, "click", x=x, y=y)
+            finally:
+                self.signals.done_acting()
+            end = loop.time() + wait_s
+
     async def _drive_type_ref(self, command: Command, done) -> ActResult:
         """type @N "text": click into the box (unless it already has the cursor), select what is in it (a one-line box
         only: the planner's type replaces), type on the keyboard, and read the words back where the box can be read."""
@@ -586,10 +628,11 @@ class DesktopDriver:
                 if not ok:
                     return done(False, reason=errors.NOT_SUPPORTED)
                 await self._sleep(TYPE_FOCUS_S)
-                try:
-                    f = await asyncio.to_thread(P.focused) or {}
-                except Exception:
-                    f = {}
+                f = await self._cursor_reaches(P, raw.get("rect"), x, y)
+                if f is None:
+                    # the cursor is in another box: typing now would put the words there (live, 23 Dec: the phone
+                    # number went into "Customer name:"). Nothing is typed; the planner looks again.
+                    return done(False, reason=FOCUS_ELSEWHERE)
             if f.get("password") or f.get("secure"):
                 return done(False, reason=errors.SECURE_FIELD)
             if str(f.get("kind") or "") in _NOT_FOR_TEXT and not _SUM.fullmatch(command.text or ""):

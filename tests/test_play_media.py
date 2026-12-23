@@ -12,6 +12,8 @@ from backend.companion import act, play, router, tasks
 from backend.companion.terminal import words
 from tests.test_desktop_driver import Turn as _Turn
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 VID = "dQw4w9WgXcQ"
 TRACK = "4uLU6hMCjMI75M1A2tKUQC"
 YT_URL = f"https://www.youtube.com/watch?v={VID}"

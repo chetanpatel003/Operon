@@ -20,6 +20,8 @@ from files_harness import Cards, Host, Turn, approve, make_tree, quiet, reset, s
 
 from terminal_guard import never_run  # noqa: F401
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 DAY = 86400
 
 

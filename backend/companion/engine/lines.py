@@ -8,24 +8,29 @@ dropped here; the translator refuses anything else that isn't a command.
 from __future__ import annotations
 
 import re
+from typing import Optional
 
 MAX_LINE = 600  # a longer "line" is junk: dropped, never run
 MAX_ANSWER_LINE = 4000  # `done "…"`: the answer, which may hold a list over several lines
 MAX_OFFICE_LINE = 4000  # an `office` line may hold a table's cells or a paragraph
+MAX_TASK_LINE = 3000  # `make`, `files`, `job`, `web`: a task in words, which may be a whole brief over several lines
 
 
 _DONE = re.compile(r'\s*(?:done|type(?:\s+@\d{1,7})?)\s+"', re.IGNORECASE)  # an answer, or text to write: either may have lines
+# a task handed on in words (live, 23 Dec: a 5-slide deck's brief, over several lines with a file name in quotes, was
+# dropped as junk lines and the task failed): it may have lines and quotes, and only its last quote closes it
+_TASK = re.compile(r'\s*(?:make|files|job|web)\s+"', re.IGNORECASE)
 
 
 def _too_long(s: str) -> bool:
     return len(s) > (MAX_OFFICE_LINE if s.lstrip()[:7].lower() == "office " else
-                     MAX_ANSWER_LINE if _DONE.match(s) else MAX_LINE)
+                     MAX_ANSWER_LINE if _DONE.match(s) else MAX_TASK_LINE if _TASK.match(s) else MAX_LINE)
 
 
 def _open_answer(s: str) -> bool:
     """`done "…` whose closing quote hasn't come: the answer goes on over the next lines (live, 18 Dec: a list of
     trains, one a line, was read as a command a line, and the task failed)."""
-    m = _DONE.match(s)
+    m = _DONE.match(s) or _TASK.match(s)
     if m and s.lstrip()[:4].lower() == "done":
         return True  # the last thing a reply says: a line of it may end in a quoted word, so only the reply's end ends it
     rest = s[m.end():].rstrip() if m else ""
@@ -119,3 +124,29 @@ class LineReader:
             self.dropped += 1
             return
         out.append(s)
+
+
+_SAY_DONE = re.compile(r'^\s*(say|done)\s+"(.*)"\s*$', re.I | re.S)
+_FACT = re.compile(r"[₹$€£¥]?\d[\d,.:]*%?")
+
+
+def said_of(line: str, kind: str) -> Optional[str]:
+    """The text of a `say "..."` (kind "say") or `done "..."` (kind "done") line, else None."""
+    m = _SAY_DONE.match(line or "")
+    return m.group(2) if m and m.group(1).lower() == kind else None
+
+
+def covers(done_text: str, say_text: str) -> bool:
+    """The done line already tells what the say line before it told: every number and price in it, and most of its
+    words. Live, 23 Dec (Amazon): 'say "Atomic Habits is ₹541..."' then 'done "...is ₹541 ... (40% off)..."' said
+    the same answer twice."""
+    d, s = (done_text or "").lower(), (say_text or "").lower()
+    if not d or not s:
+        return False
+    facts = [f.strip(".,") for f in _FACT.findall(s)]
+    if any(f and f not in d for f in facts):
+        return False
+    words = [w for w in re.findall(r"[a-z\u0900-\u097f]{3,}", s)]
+    if not words:
+        return bool(facts)
+    return sum(w in d for w in words) >= 0.6 * len(words)

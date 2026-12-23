@@ -166,7 +166,8 @@ def test_two_people_of_that_name_ask_unless_the_words_tell_them_apart():
 
 
 def test_a_box_that_changed_or_an_unknown_chat_asks():
-    assert _read(chat(value="hi there old draft")) is None
+    old = _read(chat(value="hi there old draft"))  # shown on the card as it stands, never the yes
+    assert old.text == "hi there old draft" and not old.own and not asked_send.asked("send hi there old draft to tarun mehra", old)
     unknown = _read(chat(box="Type a message"), box="Type a message")
     assert unknown.to == "" and not asked_send.asked(ASK, unknown)
 
@@ -183,17 +184,15 @@ def _whatsapp(box_name):
         FakeControl("button", "Send", box=(720, 700, 40, 40))], where="WhatsApp", title="WhatsApp")], lane=Lane.DESKTOP)
 
 
-@pytest.mark.parametrize("box, cards", [("Type to Tarun Mehra", 0), ("Type to Neha Rao", 1)])
-async def test_through_the_engine(acting, box, cards):
+@pytest.mark.parametrize("box, person", [("Type to Tarun Mehra", "Tarun Mehra"), ("Type to Neha Rao", "Neha Rao")])
+async def test_through_the_engine(acting, box, person):
+    """23 Dec: the one card is at Send, even when the request named the message and the person; it says what goes
+    and to whom (the chat that is really open)."""
     d, host = _whatsapp(box), RecHost()
     actor = DirectActor(d)
-    res = await Engine(goal=ASK, driver=d, planner=ScriptedPlanner(['type @1 "hi"\nclick @2\n', 'done "Sent"\n']), host=host,
-                       actor=actor, mode=Mode.DRIVE).run()
-    assert len(host.cards) == cards
-    if cards:
-        assert host.cards[0] == 'Send "hi" to Neha Rao?'
-    else:
-        assert res.outcome == DONE and [c[0].kind for c in actor.calls] == [CommandKind.TYPE, CommandKind.CLICK]
+    await Engine(goal=ASK, driver=d, planner=ScriptedPlanner(['type @1 "hi"\nclick @2\n', 'done "Sent"\n']), host=host,
+                 actor=actor, mode=Mode.DRIVE).run()
+    assert host.cards == [f'Send "hi" to {person}?']
 
 
 # -- the spelling and the place of things, as this Windows and WhatsApp show them --------------------------------------------
@@ -315,7 +314,9 @@ def test_the_box_beside_the_send_button_is_read():
     assert not asked_send.asked(ASK, asked_send.reading(CLICK, other.control(2), other, None))
     empty = chat(value="")
     assert asked_send.reading(CLICK, empty.control(2), empty, None) is None
-    assert asked_send.reading(Command(CommandKind.KEY, key="Enter"), None, chat(), None) is None
+    # Enter with nothing typed this task: the card shows the box's words, and they are never the yes
+    enter = asked_send.reading(Command(CommandKind.KEY, key="Enter"), None, chat(), None)
+    assert enter is None or not asked_send.asked(ASK, enter)
 
 
 @pytest.mark.parametrize("words, mode", [("only use the laptop display", "pc_only"), ("just use my monitor", "second_only"),

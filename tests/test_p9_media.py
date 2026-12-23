@@ -14,6 +14,8 @@ from backend.companion.terminal import parse, switches, words
 from backend.companion.terminal.command import ASK_FIRST, CHANGE, NEVER, READ
 from files_terminal_harness import FAKE_DRIVE
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 HOME = {"bash": "/Users/demo", "powershell": "C:\\Users\\demo"}
 DIALECTS = ("bash", "powershell")
 SAME = [("oculiz media pause", "media_play_pause", READ), ("oculiz media next", "media_next", READ),

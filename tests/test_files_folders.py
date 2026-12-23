@@ -21,6 +21,8 @@ import pytest
 from backend import settings
 from backend.companion import act, folders, intent
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 ROOT = Path(__file__).resolve().parents[1]
 
 

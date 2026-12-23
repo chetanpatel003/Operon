@@ -27,6 +27,8 @@ from test_terminal_t11 import turn_for
 
 from terminal_guard import never_run  # noqa: F401
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 TIMEOUT_LINE = "That was taking too long, so I stopped."
 
 

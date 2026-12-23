@@ -36,6 +36,8 @@ WIN_FIXTURES = ["win-explorer", "win-browser-form", "win-settings", "win-spreads
 # F234 (UIX-Z): the driver's own default profile, the one it really acts in (it used to be "guide").
 from backend.companion.autopilot.types import PROFILE_NAME as PROFILE  # noqa: E402  "autopilot"
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):

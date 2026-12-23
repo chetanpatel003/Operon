@@ -809,6 +809,12 @@ def _grant_files(turn) -> None:
         rec.approve(Approval("grant", f"files in {g.folder}"[:120], "user"))
 
 
+def _commits_only() -> bool:
+    from . import commits
+
+    return commits.ONLY
+
+
 async def show_plan(turn, on_card: list[act_mod.Action], separate: list[act_mod.Action], folder: str) -> str:
     """One card for the batch: Allow once (Confirm), Always allow in <folder>
     (when a grant would cover it), or Cancel; 60 s without an answer is Cancel."""
@@ -891,7 +897,9 @@ async def apply(turn, host, actions: list[act_mod.Action], plan: Plan | None = N
             else:
                 skip = {key(a) for a in off}
         rest = [(a, d) for a, d in checked if key(a) not in {key(o) for o in off}]
-        if _weight(a for a, _d in rest) > PLAN_OVER:  # F94: a folder counts every file inside it
+        # 23 Dec (the user: a card only for a submit, send, order or payment): the plan card is for a batch with a
+        # step that really asks; a big batch of moves, renames or trashes that commits nothing just runs.
+        if _weight(a for a, _d in rest) > PLAN_OVER and (any(d.asks for _a, d in rest) or not _commits_only()):  # F94: a folder counts every file
             on_card, separate, granted = [], [], []
             for a, decision in rest:
                 granted.append(decision.row == "granted" or (

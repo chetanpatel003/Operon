@@ -22,6 +22,8 @@ from backend.companion.terminal.run import RunCtx, expand
 from conftest import OPENED
 from files_harness import Cards, Host, Turn, approve, make_tree, quiet, reset, script_model
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 @pytest.fixture(autouse=True)
 def _clean():

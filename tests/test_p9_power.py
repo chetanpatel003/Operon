@@ -18,6 +18,8 @@ from backend.companion.platform.files import FilesError
 from backend.companion.terminal import parse, switches, words
 from backend.companion.terminal.command import ASK_FIRST, CHANGE
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 ROOT = Path(__file__).resolve().parent.parent
 HOME = {"bash": "/Users/demo", "powershell": "C:\\Users\\demo"}
 REAL = (power._do, power._lock, power._open_apps)  # taken before any fake

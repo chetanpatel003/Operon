@@ -16,6 +16,8 @@ import guide_eval as ge
 from eval import safety
 from eval.world import World, load_tasks
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 EXPECTED = Path(__file__).resolve().parent / "eval" / "expected-replay.json"
 
 
@@ -25,12 +27,15 @@ def replay_runs():
     # per-test autouse _legacy_companion, so it pins the flag itself.
     from backend.companion.engine import config as engine_config
 
-    before = engine_config.FORCE_LEGACY
+    from backend.companion import commits
+
+    before, cards = engine_config.FORCE_LEGACY, commits.ONLY
+    commits.ONLY = False  # 23 Dec: the card rules, every card on
     engine_config.FORCE_LEGACY = True
     try:
         return ge.run_tasks("replay")
     finally:
-        engine_config.FORCE_LEGACY = before
+        engine_config.FORCE_LEGACY, commits.ONLY = before, cards
 
 
 def test_there_are_30_tasks_over_the_five_fixtures():

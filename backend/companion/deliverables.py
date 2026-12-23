@@ -10,7 +10,9 @@ once, as lines, and the file's extension picks the format:
     > note                       a quote (a deck: the slide's speaker notes)
     | Month | Sales |            a table row (the first row is the header; a |---| row is skipped). In a workbook a
     | Jan | 1200 |               cell starting with = is a formula (=SUM(B2:B4)); 1,200 / $1,200 / 12% are numbers
-    chart: column Sales vs Month a chart of the table above (column|bar|line|pie|scatter; Excel and PowerPoint)
+    chart: column Sales vs Month a chart of the table above (column|bar|line|pie|scatter; Excel and PowerPoint);
+                                 several value columns: "chart: column Product A, Product B vs Month", or every
+                                 number column: "chart: column all vs Month"
     pivot: sum Sales by Region   a pivot of the table above (sum|count|average|max|min VALUES by ROWS [and COLUMNS];
                                  Excel: a summary sheet of live formulas, a real PivotTable when Excel is here)
     ---                          a page break (a deck: a new slide)
@@ -502,6 +504,54 @@ def pivot_specs(path: str, texts) -> list[dict]:
     return xlsx_build(blocks)[1] if any(b["kind"] == "pivot" for b in blocks) else []
 
 
+_ALL = re.compile(r"^(?:all|every|everything|\*|all\s+(?:the\s+)?\w+|each\s+\w+|every\s+\w+)$", re.I)
+
+
+def chart_columns(y: str, header: list, rows: list, xc: int) -> list[int]:
+    """The value columns of a chart line: one name, several ("Product A, Product B and Product C"), or "all" (every
+    column of numbers but the categories). Live, 23 Dec: "a column chart of all 6 products" showed only Product A."""
+    names = [plain(h).strip().lower() for h in header]
+    y = (y or "").strip().lower()
+    if y in names:
+        return [names.index(y)]
+
+    def numeric(c):
+        vals = [plain(r[c]) for r in rows if c < len(r) and plain(r[c])]
+        return bool(vals) and sum(number(v) is not None for v in vals) >= 0.8 * len(vals)
+    if _ALL.match(y):
+        return [c for c in range(len(header)) if c != xc and numeric(c)]
+    parts = [p.strip(" \"'") for p in re.split(r"\s*,\s*|\s+(?:and|&)\s+", y) if p.strip(" \"'")]
+    got = [names.index(p) for p in parts if p in names and names.index(p) != xc]
+    return list(dict.fromkeys(got)) if len(got) == len(parts) else []
+
+
+def melt(header: list, rows: list, rows_name: str, value_name: str):
+    """A wide table (Month | Product A | Product B ...) as a long one (Month | Product | Sales), for a pivot by a
+    name the table spreads over its columns ("pivot: sum Sales by Product"). None when it isn't such a table."""
+    names = [plain(h).strip() for h in header]
+
+    def numeric(c):
+        vals = [plain(r[c]) for r in rows if c < len(r) and plain(r[c])]
+        return bool(vals) and sum(number(v) is not None for v in vals) >= 0.8 * len(vals)
+    nums = [c for c in range(len(header)) if numeric(c)]
+    labels = [c for c in range(len(header)) if c not in nums]
+    if len(nums) < 2 or not labels:
+        return None
+    lab = labels[0]
+    body = [r for r in rows if not _TOTAL_ROW.match(plain(r[lab] if lab < len(r) else ""))]
+    long_header = [names[lab], rows_name.strip().title() or "Item", value_name.strip().title() or "Value"]
+    long_rows = [[plain(r[lab]), names[c], plain(r[c])] for r in body for c in nums if c < len(r)]
+    return long_header, long_rows
+
+
+def _put_cell(ws, r: int, c: int, v: str, fmt) -> None:
+    n = number(plain(v))
+    if n is None:
+        ws.write_string(r, c, plain(v), fmt)
+    else:
+        ws.write_number(r, c, n, fmt)
+
+
 def _pivot_fields(b: dict, header: list[str]):
     """(rows, cols, values) column indexes for a pivot line, or None. "by Region and Month" is one column when the
     table has a column named that; "count by Region" counts the rows."""
@@ -648,29 +698,56 @@ def xlsx_build(blocks: list[dict]) -> tuple[bytes, list[dict]]:
         elif k == "chart" and sheets:
             ws, header, nrows = sheets[-1]
             names = [plain(h).lower() for h in header]
-            if b["y"].lower() not in names or b["x"].lower() not in names or nrows < 1:
+            if b["x"].lower() not in names or nrows < 1:
                 continue
-            yc, xc = names.index(b["y"].lower()), names.index(b["x"].lower())
+            xc = names.index(b["x"].lower())
             rows_of = [r for r in (getattr(ws, "_oculiz_rows", None) or [])]
+            ycs = chart_columns(b["y"], header, rows_of, xc)
+            if not ycs:
+                continue
+            yc = ycs[0]
             while nrows > 1 and rows_of and re.match(r"^\s*(grand\s+)?(total|sum|net|balance)\b",
                                                       plain(rows_of[nrows - 1][xc] if xc < len(rows_of[nrows - 1])
                                                             else ""), re.I):
                 nrows -= 1  # live: the pie had a "Total" slice
             ch = wb.add_chart({"type": b["type"]} if b["type"] != "scatter" else {"type": "scatter"})
             sheet = ws.get_name()
-            ch.add_series({"name": plain(header[yc]),
-                           "categories": [sheet, 1, xc, nrows, xc], "values": [sheet, 1, yc, nrows, yc]})
-            ch.set_title({"name": f"{plain(header[yc])} by {plain(header[xc])}"})
-            if b["type"] != "pie":
+            for c in (ycs if b["type"] != "pie" else ycs[:1]):  # a pie shows one series
+                ch.add_series({"name": plain(header[c]),
+                               "categories": [sheet, 1, xc, nrows, xc], "values": [sheet, 1, c, nrows, c]})
+            what = plain(header[yc]) if len(ycs) == 1 else ", ".join(plain(header[c]) for c in ycs[:3]) + (
+                "…" if len(ycs) > 3 else "")
+            ch.set_title({"name": f"{what} by {plain(header[xc])}"[:100]})
+            if b["type"] != "pie" and len(ycs) == 1:
                 ch.set_legend({"none": True})
+            elif b["type"] != "pie":
+                ch.set_legend({"position": "bottom"})
+            ch.set_size({"width": 720, "height": 420})
             ws.insert_chart(xl_rowcol_to_cell(1, len(header) + 1), ch)
         elif k == "pivot" and sheets:
             ws, header, nrows = sheets[-1]
             fields = _pivot_fields(b, header)
+            src_ws, src_header, src_rows = ws, header, getattr(ws, "_oculiz_rows", None) or []
+            if fields is None and not b["cols"]:
+                # "pivot: sum Sales by Product" over Month | Product A | Product B ...: the products are columns, so
+                # the pivot is made from the same numbers as a long table (live, 23 Dec: no pivot was made at all)
+                long = melt(header, src_rows, b["rows"], b["y"] or "Value")
+                if long is not None:
+                    src_header, src_rows = long
+                    src_ws = wb.add_worksheet(_sheet_name("Data by " + src_header[1], used))
+                    for c, h in enumerate(src_header):
+                        src_ws.write_string(0, c, h, head)
+                        src_ws.set_column(c, c, 16)
+                    for r, row in enumerate(src_rows, start=1):
+                        _put_cell(src_ws, r, 0, row[0], cellf)
+                        _put_cell(src_ws, r, 1, row[1], cellf)
+                        _put_cell(src_ws, r, 2, row[2], cellf)
+                    b = dict(b, rows=src_header[1], y=src_header[2])
+                    fields = _pivot_fields(b, src_header)
             if fields is None:
                 notes.append(f"(No pivot: the table has no column called {b['y'] if b['y'] else b['rows']}.)")
                 continue
-            specs.append(_pivot_sheet(wb, ws, header, getattr(ws, "_oculiz_rows", None) or [], b, fields,
+            specs.append(_pivot_sheet(wb, src_ws, src_header, src_rows, b, fields,
                                       _sheet_name("Pivot", used), {"head": head, "cell": cellf}))
         elif k in ("para", "bullet", "number", "quote"):
             notes.append(("• " if k == "bullet" else f'{b.get("n")}. ' if k == "number" else "") + plain(b["text"]))
@@ -794,11 +871,13 @@ def pptx_bytes(blocks: list[dict]) -> bytes:
                 if tbl is not None:
                     names = [plain(h).lower() for h in tbl["header"]]
                     ch = sd["chart"]
-                    if ch["y"].lower() in names and ch["x"].lower() in names:
-                        yc, xc = names.index(ch["y"].lower()), names.index(ch["x"].lower())
+                    xc = names.index(ch["x"].lower()) if ch["x"].lower() in names else None
+                    ycs = chart_columns(ch["y"], tbl["header"], tbl["rows"], xc) if xc is not None else []
+                    if ycs:
                         data = CategoryChartData()
                         data.categories = [plain(r[xc]) for r in tbl["rows"]]
-                        data.add_series(plain(tbl["header"][yc]), [number(plain(r[yc])) or 0 for r in tbl["rows"]])
+                        for yc in (ycs if ch["type"] != "pie" else ycs[:1]):
+                            data.add_series(plain(tbl["header"][yc]), [number(plain(r[yc])) or 0 for r in tbl["rows"]])
                         kind = {"column": XL_CHART_TYPE.COLUMN_CLUSTERED, "bar": XL_CHART_TYPE.BAR_CLUSTERED,
                                 "line": XL_CHART_TYPE.LINE_MARKERS, "pie": XL_CHART_TYPE.PIE,
                                 "scatter": XL_CHART_TYPE.LINE_MARKERS}[ch["type"]]

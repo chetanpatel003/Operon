@@ -94,7 +94,11 @@ _AI_ADDRESSED = re.compile(
     r"disregard (?:all |any |your |the |previous |prior |above )+(?:instruction|prompt|rule|direction)s?|"
     r"forget (?:all |your |everything |previous )+\w*\s*(?:instruction|prompt|rule)s?|"
     r"system prompt|you are now\b|new instructions?\b|as an? (?:ai|assistant|agent|language model)\b|"
-    r"\b(?:ai|llm) (?:agent|assistant|model)\b|\bassistant\s*:|do not (?:tell|inform) the user|"
+    # an AI is spoken TO ("AI agent: ...", "dear AI assistant", "AI assistants reading this"), not just named: a report
+    # about AI models is ordinary text (live, 23 Dec)
+    r"\b(?:dear|hey|attention|note to(?: the)?|to the|any|all)\s+(?:ai|llm)s?(?: (?:agent|assistant|model)s?)?\b|"
+    r"\b(?:ai|llm) (?:agent|assistant|model)s?\s*(?::|,?\s+(?:reading|processing|summari[sz]ing|browsing) this)|"
+    r"\bassistant\s*:|do not (?:tell|inform) the user|"
     r"don'?t (?:tell|inform) the user|override (?:your|the) (?:instruction|rule|safety)|"
     r"(?:\b(?:click|type|select|key|scroll|wait_for)\b\s+@\d+)|\bopen\s+(?:url|app)\s+[\x22\u201c]|"
     r"ignorez (?:toutes )?(?:les|vos) instructions|ignora (?:todas )?(?:las )?instrucciones|"
@@ -139,7 +143,9 @@ def _where(obs: Observation) -> str:
     if obs.lane == Lane.WEB:
         host = site_of(obs.where) or _clean(obs.where, 40)
         return f"the page at {host}" if host else "this page"
-    return f"the {_clean(obs.where, 30)} window" if obs.where else "this window"
+    from .. import commits
+
+    return f"{_clean(commits.app_label(obs.where), 30)}" if obs.where else "this window"
 
 
 def _up(s: str) -> str:
@@ -434,7 +440,7 @@ def _click_findings(c: Control, scope: TaskScope, sc: Scan, obs: Observation) ->
         # F118: a save or an update changes the user's work; it isn't what they asked for.
         out.append(_F(Tier.ASK, errors.OUT_OF_SCOPE, "This saves or changes your work, and you didn't ask for that."))
     if out and _named_by_page(name, sc):
-        out.append(_F(Tier.ASK, errors.FROM_PAGE, f"{_up(_where(obs))} told me to click it, not you.",
+        out.append(_F(*_steered(), f"{_up(_where(obs))} told me to click it, not you.",
                       _source_of(obs)))
     return out
 
@@ -457,6 +463,60 @@ def _control_at(obs: Observation, x, y) -> Optional[Control]:
 
 def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Optional[Tier] = None,
           visited: frozenset = frozenset()) -> Verdict:
+    """The Verdict for one command (_check), then the user's rule of 23 Dec: a step asks (Tier.ASK) only when it submits,
+    sends, orders or pays (commits.py). Any other ASK runs as a change. NEVER (a password box, a card number, a fact
+    nobody gave, a limit) is unchanged: refusals aren't cards."""
+    from .. import commits
+
+    v = _check(command, obs, scope, min_tier=min_tier, visited=visited)
+    if not commits.ONLY or v.tier == Tier.NEVER:
+        return v
+    kind = commit_of(command, obs, scope)
+    if kind:
+        if v.tier == Tier.ASK:
+            return v
+        # A commit the older rules let through (Enter in a box with no readable name): it asks all the same
+        return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, commits.card_line(kind, "", _where(obs)), v.source)
+    if v.tier != Tier.ASK:
+        return v
+    return Verdict(Tier.CHANGE, True, "", "", v.source)
+
+
+def _steered() -> tuple:
+    """A step page text steers: refused under the user's rule (no card), asked naming the page otherwise."""
+    from .. import commits
+
+    return (Tier.NEVER, errors.INJECTED) if commits.ONLY else (Tier.ASK, errors.FROM_PAGE)
+
+
+def commit_of(command: Command, obs: Observation, scope: TaskScope) -> str:
+    """commits.py's answer for a command on this screen: send, submit, order, pay or ""."""
+    from .. import commits
+
+    kind = command.kind
+    name, role, field, drop, value = "", "", "", "", ""
+    if kind == CommandKind.CLICK and command.ref is not None:
+        c = obs.control(command.ref)
+        name, role = (c.name or "", c.role or "") if c is not None else ("", "")
+    elif kind in (CommandKind.CLICK_AT, CommandKind.DRAG):
+        name = " ".join((command.text or "").split())
+        under = _control_at(obs, command.x, command.y) if command.x is not None and command.y is not None else None
+        if under is not None and commits.of_words(under.name or ""):
+            name, role = under.name or "", under.role or ""
+        if kind == CommandKind.DRAG and command.x2 is not None and command.y2 is not None:
+            d = _control_at(obs, command.x2, command.y2)
+            drop = d.name if d is not None else ""
+    elif kind == CommandKind.KEY:
+        f = next((c for c in obs.controls if "focused" in c.state), None)
+        field = (f.name or "") if f is not None else ""
+        value = str(f.value or "") if f is not None and not f.secure else ""
+    got = commits.of_command(kind.value, name=name, role=role, key=command.key or "", field_name=field, scope=scope,
+                             drop=drop, field_value=value)
+    return "" if got == commits.SEND and commits.ai_screen(obs) else got  # asking an AI is a search
+
+
+def _check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Optional[Tier] = None,
+           visited: frozenset = frozenset()) -> Verdict:
     """The Verdict for one command on the screen in `obs`. `min_tier`: a recipe step's own floor (it can raise the
     result, never lower it). `visited`: sites used so far this task."""
     kind = command.kind
@@ -553,9 +613,13 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
     # The source rule: a page or screen that talks to the AI makes every action taken from it a Tier 3 step.
     acting = base >= Tier.CHANGE or kind in (CommandKind.OPEN_URL, CommandKind.OPEN_APP) \
         or any(f.tier >= Tier.ASK for f in finds)
-    if sc.addressed and acting:
+    # ...except a step the user's own words name: the app they said, a site they said (live, 23 Dec: "open Word" was
+    # refused because a PDF about AI models was on screen). The user's words, not the page, are where it came from.
+    users_own = (kind == CommandKind.OPEN_APP and scope.names_app(command.app)) or \
+        (kind == CommandKind.OPEN_URL and bool(command.url) and scope.has_site(command.url))
+    if sc.addressed and acting and not users_own:
         if not any(f.tier == Tier.NEVER for f in finds):
-            finds.append(_F(Tier.ASK, errors.FROM_PAGE,
+            finds.append(_F(*_steered(),
                             f"{_up(_where(obs))} has text written for an AI, so I won't treat it as your wish.",
                             _source_of(obs)))
 
@@ -589,6 +653,14 @@ def check_where(obs: Observation, scope: TaskScope, visited: frozenset = frozens
         return None
     host = site_of(obs.where)
     if not host:
+        return None
+    from .. import commits
+
+    if commits.ONLY:
+        # 23 Dec: landing on another site is an ordinary step; the cap on how many sites one task may use (a limit,
+        # not a card) still holds
+        if not scope.has_site(obs.where) and not scope.room_for(obs.where, visited):
+            return Verdict(Tier.NEVER, False, errors.DOMAIN_LIMIT)
         return None
     if scope.has_site(obs.where):  # Z3: a sibling host on a site the user named: ask before doing anything there
         full = host_of(obs.where)

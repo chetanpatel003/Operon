@@ -216,7 +216,8 @@ async def check(turn, action: Action, who: str):
                     entries=entries, screen_texts=_screen_texts(turn),
                     user_asked=action.user_asked, source=action.source, grants=_grants_for(turn, who),
                     unseen=action.unseen, user_words=_user_words(turn, task),
-                    code_links=tuple(getattr(turn, "code_links", None) or ()))
+                    code_links=tuple(getattr(turn, "code_links", None) or ()), control=action.control,
+                    field_name=str(action.args.get("field") or ""))
     if action.older and d.verdict == gate.ASK and d.row in ("unseen", "out_of_scope"):  # F106: either way it asks
         import dataclasses
         import os as _os
@@ -508,6 +509,9 @@ class Confirms:
 CONFIRMS = Confirms()
 
 
+TRACED_WEB = "A web page named that, not you, so I didn't do it. Ask me again in your own words if you meant it."
+TRACED_FILE = "A file's text asked for that, not you, so I didn't do it. Ask me again in your own words if you meant it."
+BEYOND_WORDS = "That goes beyond what you asked, so I left it. Say it in your own words if you want it too."
 NOT_HERE = "I can't do that from here."
 NOT_IN_LOOK = "I can only look and point here. Ask me to copy or open it and I'll do that."
 
@@ -539,9 +543,11 @@ async def _act(turn, host, action: Action, profile: str | None = None, confirmed
     who = profile or getattr(turn, "profile", "") or ""
     decision, tier = await check(turn, action, who)
     if decision.verdict == "refuse":
-        s = turn.tr.step(action.kind, action.args, "refused:not_in_profile", tier=tier)
+        s = turn.tr.step(action.kind, action.args, f"refused:{decision.row or 'not_in_profile'}", tier=tier)
         s["gate"] = {"row": decision.row, "verdict": decision.verdict}
-        turn.emit({"type": "notice", "message": NOT_IN_LOOK if who == "look" else NOT_HERE})
+        msg = {"traced_web": TRACED_WEB, "traced_file": TRACED_FILE, "beyond_words": BEYOND_WORDS}.get(
+            decision.row, NOT_IN_LOOK if who == "look" else NOT_HERE)
+        turn.emit({"type": "notice", "message": msg})
         return Result("refused", {"profile": who, "tier": tier})
     if decision.asks and not confirmed:
         res = await ask(turn, host, action, decision, tier, perform=perform)

@@ -607,6 +607,9 @@ def main(argv=None) -> int:
     _intent_config._DEFAULT_ROUTER_MODE = "rules"  # Part C: this eval measures the rules router (no intent calls)
     from backend.companion.engine import config as _engine_config
     _engine_config.FORCE_LEGACY = True  # this eval measures the old companion (the engine is parked off here)
+    from backend.companion import commits as _commits
+
+    _commits.ONLY = False  # 23 Dec: it measures the card rules too (every card on), as tests/conftest.py every_card
 
     secrets = None
     if a.mode == "live":

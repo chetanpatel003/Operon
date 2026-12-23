@@ -257,12 +257,29 @@ def test_a_long_task_that_keeps_moving_is_not_stopped_at_fifteen_looks():
 
     e = eloop.Engine.__new__(eloop.Engine)
     e.limits, e.looks, e.acted, e.work_credits, e._t0, e._clock = eloop.EngineLimits(), 0, 0, 0.0, 0.0, lambda: 1.0
-    for _ in range(20):  # every look followed by a working step
+    from backend.companion.autopilot.types import Command, CommandKind
+
+    for i in range(20):  # every look followed by a new working step
         e._count_look()
         e.acted += 1
+        e._note_step(Command(CommandKind.CLICK, ref=i), None)
     assert e.looks == 20 and e._limit() == ""
     for _ in range(15):  # then looks that change nothing
         e._count_look()
+    assert e._limit() == "looks"
+
+
+def test_the_same_step_again_and_again_is_not_progress():
+    """A type whose check never passes, repeated each look, still stops at the 15-look limit (test_verify_done)."""
+    from backend.companion.autopilot.types import Command, CommandKind
+    from backend.companion.engine import loop as eloop
+
+    e = eloop.Engine.__new__(eloop.Engine)
+    e.limits, e.looks, e.acted, e.work_credits, e._t0, e._clock = eloop.EngineLimits(), 0, 0, 0.0, 0.0, lambda: 1.0
+    for _ in range(17):
+        e._count_look()
+        e.acted += 1
+        e._note_step(Command(CommandKind.TYPE, ref=1, text="Pune"), None)
     assert e._limit() == "looks"
 
 

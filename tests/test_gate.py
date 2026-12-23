@@ -18,6 +18,8 @@ from backend.companion import act, ax, gate, scope, session
 from backend.companion.tasks import Entry, Scope, ScopeRule, TaskRecord
 from companion_replay import Replay, controls_in_prompt
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 @pytest.fixture
 def replay(monkeypatch, tmp_path):

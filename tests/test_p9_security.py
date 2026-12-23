@@ -15,6 +15,8 @@ from backend.companion.platform.files import FilesError
 from backend.companion.terminal import parse, switches, words
 from backend.companion.terminal.command import ASK_FIRST, READ
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 HOME = {"bash": "/Users/demo", "powershell": "C:\\Users\\demo"}
 DIALECTS = ("bash", "powershell")
 SAME = [("oculiz backup now", "backup_now", ASK_FIRST), ("oculiz scan", "virus_scan", ASK_FIRST),

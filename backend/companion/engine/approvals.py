@@ -110,6 +110,12 @@ class Approvals:
         k, pk = key_of(cmd, ctl, obs), purpose_key(cmd, ctl, obs, rule)
         return bool(k and k in self._yes) or bool(pk and pk in self._yes)
 
+    def spend(self, cmd: Command, ctl: Optional[Control], obs: Optional[Observation], rule: str = "") -> None:
+        """A yes to a commit (send, submit, order, pay) is for that one press: once it has gone, pressing it again
+        asks again. Live, 23 Dec round 4: "Submit order" was pressed three times on one yes."""
+        self._yes.discard(key_of(cmd, ctl, obs))
+        self._yes.discard(purpose_key(cmd, ctl, obs, rule))
+
     def grant(self, cmd: Command, ctl: Optional[Control], obs: Optional[Observation], rule: str = "") -> None:
         """The user said yes to this action on the engine's card (and so to its purpose here: SEND, UPLOAD)."""
         k = key_of(cmd, ctl, obs)

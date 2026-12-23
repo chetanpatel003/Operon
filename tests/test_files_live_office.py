@@ -19,6 +19,8 @@ from backend.companion.platform import office
 from backend.companion.platform.files import FilesError
 from backend.companion.terminal import words
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 NAME = "Friday_Short_Strategy_All_Trades"
 CSV = "Symbol,Entry,Exit\nAAA,70,71\nBBB,72,73\n"
 SHEET1 = [["Entry", "Exit", "Stop", "Qty"], [74, 73.45, 76.22, 151], [73.75, 73.2, 75.96, 156],

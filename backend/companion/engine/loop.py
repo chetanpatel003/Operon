@@ -29,7 +29,7 @@ from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Lane, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
-from . import asked_send, open_doc, surface as surface_mod
+from . import asked_send, clip, open_doc, surface as surface_mod
 from .open_doc import watches
 from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod
 from .frames import FrameGate
@@ -255,6 +255,38 @@ def web_lookup(goal: str) -> Optional[tuple]:
         return None
     site = site or _LOOKUP_SITE[1]
     return site[1], site[2] + quote_plus(q), q
+
+
+_WINDOW_CLOSE = re.compile(r"^\s*close(?:\s+window)?\s*$", re.I)
+_NAMES_BROWSER = re.compile(r"\b(?:edge|chrome|firefox|brave|opera|safari|browser|the\s+window|all\s+(?:the\s+)?tabs|"
+                            r"every\s+tab)\b", re.I)
+
+
+def closes_every_tab(cmd, ctl, obs, window: dict, goal: str) -> bool:
+    """A click on a browser window's own Close (it shuts every tab) while it still has tabs (a "Close tab" control
+    shows), for a request that doesn't name the browser or the window."""
+    from .entry import BROWSER_APPS
+
+    if cmd.kind != CommandKind.CLICK or ctl is None or not _WINDOW_CLOSE.match(ctl.name or ""):
+        return False
+    app = str((window or {}).get("app") or (window or {}).get("process") or "").lower().removesuffix(".exe")
+    if app not in BROWSER_APPS and app + ".exe" not in BROWSER_APPS:
+        return False
+    tabs = sum(1 for c in (getattr(obs, "controls", None) or ()) if (c.name or "").lower().startswith("close tab"))
+    return tabs >= 1 and not _NAMES_BROWSER.search(goal or "")
+
+
+def _where_raised(e: BaseException) -> str:
+    """file:line:function of the innermost frame of Oculiz's own code where e was raised (no values, no text)."""
+    import os
+    import traceback as _tb
+
+    frames = _tb.extract_tb(e.__traceback__) if e.__traceback__ else []
+    ours = [f for f in frames if "companion" in f.filename.replace("\\", "/")] or frames
+    if not ours:
+        return ""
+    f = ours[-1]
+    return f"{os.path.basename(f.filename)}:{f.lineno}:{f.name}"
 
 
 def _media(action: str, app: str) -> dict:
@@ -888,6 +920,12 @@ class Engine:
         self._told = 0  # say lines and drawings the user has seen
         self._shown_line = ""
         self._typed: Optional[asked_send.Typed] = None  # the last thing typed, until anything else is done
+        self._address_key = False  # the last step was a key that puts the cursor in the address bar (clip.py)
+        self._clicked: Optional[Control] = None  # the control the last step clicked (clip.py: its box, its address)
+        self._chat = ""  # the chat this task opened (a row named in the user's words): the send card names it
+        self._said_text = ""  # the words typed since the last send, for the send card when the box can't be read
+        self._last_insert = ""  # what went into a box just before: "paste" or the typed text (asked_send.joined)
+        self._pasted = False  # something was pasted since the last send: a send card says so (asked_send.Message.pasted)
         self._wrote: Optional[asked_send.Wrote] = None  # the AI's own words standing in a box, not sent by anyone yet
         self._people: set = set()  # asked_send: the chats the list offered under a name the user said
         self._approvals = approvals_mod.Approvals(getattr(getattr(getattr(actor, "gate", None), "turn", None), "task",
@@ -1010,11 +1048,20 @@ class Engine:
             self._recipe = None
         return EngineResult(outcome, line, self.mode, self.tasks, self.looks, self.acted, self.task_id)
 
+    def _note_step(self, cmd: Command, ctl: Optional[Control]) -> None:
+        """A step done since the last look that wasn't done before in this task is progress; the same step again
+        (typing "Pune" into From a tenth time because its check never passes) is not."""
+        done = self.__dict__.setdefault("_steps_done", set())
+        sig = (cmd.kind.value, ctl.name if ctl is not None else cmd.ref, cmd.text, cmd.key, cmd.url, cmd.x, cmd.y)
+        if sig not in done:
+            done.add(sig)
+            self._new_step = True
+
     def _count_look(self) -> None:
-        """One more look; the look before it was a moving one when a step acted since it."""
-        if self.looks and self.acted > getattr(self, "_acted_at_look", 0):
+        """One more look; the look before it was a moving one when a new step (not a repeat) was done since it."""
+        if self.looks and getattr(self, "_new_step", False):
             self._moving_looks = getattr(self, "_moving_looks", 0) + 1
-        self._acted_at_look = self.acted
+        self._new_step = False
         self.looks += 1
 
     def _limit(self) -> str:
@@ -1045,7 +1092,7 @@ class Engine:
             raise
         except Exception as e:  # a bug must end the task, never leave it half-acting
             res = self._result(FAILED, "Something went wrong, so I stopped.")
-            self.trace.event("error", error=type(e).__name__)
+            self.trace.event("error", error=type(e).__name__, where=_where_raised(e))
         if res.outcome == DONE and self._play_before is not None:
             await self._started_from_the_start()
         self.trace.event("end", outcome=res.outcome, looks=self.looks, acted=self.acted,
@@ -1063,7 +1110,16 @@ class Engine:
             self.trace.event("play", phase="start", origin="instant:play")
             await asyncio.sleep(0)  # let the lookup send its request before the look starts reading the screen
         if self.instant is not None:
-            res = await self._instant()
+            try:
+                res = await self._instant()
+            except (_Finish, _Replan, asyncio.CancelledError):
+                raise
+            except Exception as e:
+                # a shortcut's bug is never the task's end: the planner does it the ordinary way (live, 23 Dec:
+                # "pause spotify" ended "Something went wrong" on an AttributeError in the media shortcut)
+                self.trace.event("instant", kind=self.instant.kind, outcome="error_to_planner",
+                                 error=type(e).__name__, where=_where_raised(e))
+                res = None
             if res is not None:
                 return res
         elif live_question(self.goal):  # in every mode: nothing on the screen is touched
@@ -1536,6 +1592,7 @@ class Engine:
                 self._play_before = (site, was)
             r = await self.player.open(site, found["url"])
             self.acted += 1
+            self._new_step = True
             self.trace.event("play", phase="open", origin=origin, ok=bool(r.get("ok")),
                              open_ms=int((time.monotonic() - t1) * 1000))
             if r.get("ok"):
@@ -1557,6 +1614,7 @@ class Engine:
         t1 = time.monotonic()
         status = await self.player.open_results(site, q)  # G2: an open the words named, in every mode
         self.acted += 1
+        self._new_step = True
         self.trace.event("play", phase="open", origin=origin, results=True, ok=status == "ok",
                          open_ms=int((time.monotonic() - t1) * 1000))
         if status != "ok":
@@ -1816,6 +1874,14 @@ class Engine:
             names = []
         if names:
             parts.append("ROUTINES the user saved: " + ", ".join(f'"{n}"' for n in names))
+        try:
+            from ..platform import region
+
+            where = region.line()
+        except Exception:
+            where = ""
+        if where:
+            parts.append(where)
         if self.last_task and self.last_task.get("goal"):
             parts.append(f'LAST TASK (finished): "{str(self.last_task["goal"])[:200]}"')
         if self.last_exchange and self.last_exchange.get("reply"):
@@ -1923,9 +1989,9 @@ class Engine:
             try:
                 context = "\n".join(x for x in (context, await self.office.context()) if x)
                 self.trace.event("office", phase="read", app=self.office.app, ms=int((time.monotonic() - t0) * 1000))
-            except Exception as e:  # closed meanwhile, or showing a pop-up: the screen way is still there
+            except Exception as e:  # closed meanwhile, busy, or showing a pop-up: the screen way is still there
+                # (live, 23 Dec: Excel busy with a job just finished ended the whole task as "Excel didn't answer")
                 self.trace.event("office", phase="read", app=self.office.app, error=type(e).__name__)
-                return self._result(FAILED, getattr(e, "message", "") or f"{self.office.app} didn't answer.")
         req = PlanRequest(goal=self.goal, observation=obs, image=image,
                           screen_unchanged=obs.image is not None and image is None and not self._document, history=history, turn=self.looks,
                           context=context, document=self._document or "")
@@ -1935,6 +2001,7 @@ class Engine:
         t0 = time.monotonic()
         first = True
         n_lines = 0
+        held: Optional[str] = None  # a say line waiting for the next one (_line_held)
         agen = self.planner.stream(req)
         try:
             while True:
@@ -1963,9 +2030,11 @@ class Engine:
                     n_lines += 0 if line.lower().startswith("office ") else 1  # many small edits in one go are fine
                     if n_lines > MAX_LINES:
                         return None
-                    await self._line(line)
+                    held = await self._line_held(line, held)
             for line in reader.flush():
-                await self._line(line)
+                held = await self._line_held(line, held)
+            if held is not None:
+                await self._line(held)
         except _Replan:
             return None
         except PlannerError as e:
@@ -1977,6 +2046,22 @@ class Engine:
             except Exception:
                 pass
         self.trace.event("planner", outcome="end", ms=int((time.monotonic() - t0) * 1000), lines=n_lines)
+        return None
+
+    async def _line_held(self, line: str, held: Optional[str]) -> Optional[str]:
+        """A say line waits for the next line: a done right after it that already tells the same thing is the one
+        answer (lines.covers), so the say is dropped. Anything else runs the say first, then itself."""
+        from .lines import covers, said_of
+
+        if held is not None:
+            done = said_of(line, "done")
+            if done is not None and covers(done, said_of(held, "say") or ""):
+                self.trace.event("line", ok=True, reason="say_in_done")
+            else:
+                await self._line(held)
+        if said_of(line, "say") is not None:
+            return line
+        await self._line(line)
         return None
 
     async def _next_chunk(self, agen, timeout: float) -> Optional[str]:
@@ -2163,6 +2248,13 @@ class Engine:
             self.tasks.add_command(describe(cmd, None), k.value, tasks_mod.SKIPPED, "no_window")
             raise _Finish(self._result(REFUSED, self.no_window_line or "Click into the app you want, then ask again."))
         ctl = await self._target(cmd)
+        if closes_every_tab(cmd, ctl, self._obs, self._window(), self.goal):
+            # live, 23 Dec round 4: "close the pdf" closed the PDF's tab, then pressed the window's Close and every
+            # other tab in that Edge window went too. Never close more than was asked.
+            self.trace.event("line", ok=False, reason="closes_every_tab")
+            self._answers.append(f'@{ctl.ref} "{ctl.name}" CLOSES THE WHOLE BROWSER WINDOW AND ALL ITS TABS. The user '
+                                 "asked to close one thing: close only its tab, or write done if it is already closed.")
+            raise _Replan()
         if asked_send.searches(cmd, self._typed) and self.mode != Mode.DRY_RUN:
             verdict = Verdict(ALLOW, "search_enter")  # live, 18 Dec: WhatsApp's search asked "Press Enter?" as if it sent
         else:
@@ -2241,7 +2333,8 @@ class Engine:
         dry run included, as before the engine. The user's own words go to Files as the request."""
         import re as _re
 
-        m = _re.match(r'(files|make)\s+"([^"]{1,600})"\s*$', line.strip(), _re.IGNORECASE)
+        # the task is everything up to the last quote: it may hold quotes ('called "Q3 Summary"') and lines
+        m = _re.match(r'(files|make)\s+"(.{1,3000})"\s*$', line.strip(), _re.IGNORECASE | _re.DOTALL)
         work = bool(m) and m.group(1).lower() == "make"  # making a finished thing: the strongest AI writes it
         if not m or self.files is None:
             self._bad += 1
@@ -2390,7 +2483,7 @@ class Engine:
         starts in every mode, as Files does. The task the planner writes carries the user's own words."""
         import re as _re
 
-        m = _re.match(r'job\s+"(.{4,1500})"\s*$', line.strip(), _re.IGNORECASE | _re.DOTALL)
+        m = _re.match(r'job\s+"(.{4,3000})"\s*$', line.strip(), _re.IGNORECASE | _re.DOTALL)
         if not m or self.jobs is None:
             self._bad += 1
             self.trace.event("line", ok=False, reason="bad_job" if m is None else "no_jobs")
@@ -2490,6 +2583,7 @@ class Engine:
         else:
             status = await self.opener.open_app(cmd.app, named=asked)
         self.acted += 1
+        self._note_step(cmd, None)
         self._opens += 1  # opening something proves itself; it isn't work on a screen that has to be checked
         ok = status == "ok"
         self.trace.event("open", kind=cmd.kind.value, named=named, mode=self.mode.value, ok=ok, reason="" if ok else
@@ -2654,9 +2748,19 @@ class Engine:
         confirmed = False
         if verdict.action == CONFIRM and verdict.rule in asked_send.RULES:
             # "Send a hi to Chetan on WhatsApp": the request is the yes, once the screen shows it is that message
-            msg = asked_send.reading(cmd, ctl, self._obs, self._typed, frozenset(self._people))
+            msg = asked_send.reading(cmd, ctl, self._obs, self._typed, frozenset(self._people), pasted=self._pasted)
+            if msg is not None and not msg.to and self._chat:
+                msg = dataclasses.replace(msg, to=self._chat)
+            if msg is None and asked_send.sends(cmd, ctl):
+                # the box can't be read: the card still says what goes (the words typed, a paste) and to whom
+                verdict = dataclasses.replace(verdict, card=asked_send.send_card(
+                    self._obs, approvals_mod.label_of(cmd, ctl), self._said_text, self._pasted, self._chat))
             if msg is not None:
-                if asked_send.asked(self.goal, msg, frozenset(self._people)):
+                from .. import commits
+
+                # The user, 23 Dec (commits.ONLY): the one card of a send task is at Send, even when the request named
+                # the message and the person (that was the yes before): it shows exactly what goes, to whom
+                if not commits.ONLY and asked_send.asked(self.goal, msg, frozenset(self._people)):
                     self._approvals.grant(cmd, ctl, self._obs, verdict.rule)
                 else:
                     verdict = dataclasses.replace(verdict, card=asked_send.card(msg))
@@ -2711,9 +2815,39 @@ class Engine:
             raise _Replan()
         entry = self.tasks.add_command(what, cmd.kind.value, tasks_mod.RUNNING, verdict.rule, target)
         t1 = time.monotonic()
+        cmd, gap = asked_send.joined(cmd, self._last_insert)
+        # a copied link is that link (clip.py): the address bar it is copied from, read before the keys go
+        link = next((a for a in (clip.address_in(c) for c in (ctl, self._clicked, asked_send.cursor_box(self._obs)))
+                     if a), "") if clip.copies(cmd) else ""
+        if not link and clip.copies(cmd) and self._address_key:
+            link = clip.address_bar(self._obs)  # Ctrl+L / Cmd+L / Alt+D / F6, then the copy: the page's address
+        if (asked_send.pastes(cmd) or (cmd.kind == CommandKind.TYPE and ctl is None)) and self._clicked is not None \
+                and modes.acts(self.mode):
+            # right after a click that opened something (a chat): the cursor reaches its box before the text goes
+            self.trace.event("clip", phase="wait_box", got=await clip.wait_for_box())
+        if gap is not None:
+            await self.actor(gap, None, self._obs, True)  # a space between the words and what is pasted after them
         res = await self.actor(cmd, ctl, self._obs, confirmed)
         self.acted += 1
         self._driven += 1
+        self._note_step(cmd, ctl)
+        if confirmed and res.ok and self.safety.commit_of(cmd, ctl, self._obs, self.goal):
+            self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # one yes, one press of a commit
+        if link and res.ok and modes.acts(self.mode):
+            self.trace.event("clip", phase="copy_link", got=await clip.make_sure_copied(link))  # never the address
+        self._clicked = ctl if cmd.kind == CommandKind.CLICK else None
+        self._address_key = clip.to_address(cmd)
+        if res.ok and res.changed is not False and cmd.kind not in READ_ONLY_KINDS:
+            # Real progress (or the driver can't tell, as in a browser: live, 23 Dec Canva round 3, every click was
+            # changed=None and the slips never reset): the planner's earlier slips are forgiven. max_bad_lines counts slips IN A ROW (live, 23
+            # Dec: a Canva post was 7 steps in when its third scattered slip of the task ended it)
+            self._bad = 0
+        if asked_send.pastes(cmd):
+            self._last_insert = "paste"
+        elif cmd.kind == CommandKind.TYPE:
+            self._last_insert = cmd.text or ""
+        elif cmd.kind not in READ_ONLY_KINDS:
+            self._last_insert = ""  # a click, a key, anything else: the next words start fresh
         if cmd.kind in READ_ONLY_KINDS:
             self._read_acts += 1  # a wait, a scroll, a hover: nothing changed by it
         elif cmd.kind in TEXT_KINDS and res.ok:
@@ -2757,7 +2891,17 @@ class Engine:
             self._scrolled += 1
         self._unseen = self._unseen or res.changed is not True
         self._ledger.note(cmd, ctl)
-        self._typed = asked_send.Typed(cmd.text, ctl) if cmd.kind == CommandKind.TYPE and ctl is not None else None
+        # typed at the cursor (no box named, live 23 Dec): the box the cursor was in
+        tctl = (ctl or asked_send.cursor_box(self._obs)) if cmd.kind == CommandKind.TYPE else None
+        self._typed = asked_send.Typed(cmd.text, tctl) if tctl is not None else None
+        if asked_send.pastes(cmd):
+            self._pasted = True
+        elif asked_send.sends(cmd, ctl):
+            self._pasted, self._said_text = False, ""  # they went with that send
+        if cmd.kind == CommandKind.TYPE and not (self._typed is not None and self._typed.search):
+            self._said_text = (self._said_text + " " + cmd.text).strip() if self._said_text else cmd.text
+        if cmd.kind == CommandKind.CLICK:
+            self._chat = asked_send.opened_chat(ctl, self.goal) or self._chat
         if cmd.kind == CommandKind.TYPE:
             self._wrote = asked_send.Wrote(cmd.text, ctl) if verdict.rule == "fast:composed" else None
         elif cmd.kind == CommandKind.KEY and cmd.key == "Enter":

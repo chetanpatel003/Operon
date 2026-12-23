@@ -26,6 +26,8 @@ from backend.companion.engine.safety import ALLOW, CONFIRM, DENY, Safety, base_r
 from backend.companion.engine import quick
 from tests.engine_fakes import DirectActor, RecHost
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 
 # -- the translator ------------------------------------------------------------------------------------------------------
 

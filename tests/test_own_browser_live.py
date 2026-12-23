@@ -17,6 +17,8 @@ from backend.companion.autopilot.types import ActResult, Command, CommandKind, C
 from tests.test_desktop_driver import Turn, fast  # noqa: F401
 from tests.test_uix_own_browser import URL, FakeBrowser, OpenHost
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 GOAL = "play latest spider man trailer on youtube"
 
 

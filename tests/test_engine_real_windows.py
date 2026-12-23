@@ -28,6 +28,8 @@ from backend.companion.platform.base import Windows
 from tests.engine_fakes import DirectActor, RecHost, mail_driver
 from pathlib import Path
 
+pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("every_card")]  # 23 Dec: the card rules, every card on
+
 ROOT = Path(__file__).resolve().parents[1]
 
 WORD = {"title": "Document1 - Word", "process": "WINWORD.EXE", "app": "WINWORD", "rect": [0, 0, 1200, 800],

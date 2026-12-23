@@ -12,7 +12,8 @@ from companion_replay import Replay
 from backend import settings
 from backend.companion import brain, intent_call, intent_config, session
 
-pytestmark = pytest.mark.intent_mode
+
+pytestmark = [pytest.mark.intent_mode, pytest.mark.usefixtures("every_card")]  # 23 Dec: every card on
 
 
 def reply(**d) -> str:
