@@ -877,6 +877,10 @@ async def _office(turn, words: str, mode: Mode):
 
     if mode == Mode.GUIDE or not office_live.available():
         return None
+    if _names_another_window(words):
+        # live, 23 Dec round 5: "close the pdf" with Excel in front was worked in the Excel workbook (the Office path
+        # takes the document in front first): the request names another open window, so it is done there
+        return None
     try:
         path = await asyncio.to_thread(office_live.pick, words, str(getattr(getattr(turn, "task", None), "work_office",
                                                                             "") or ""))
@@ -887,6 +891,17 @@ async def _office(turn, words: str, mode: Mode):
     except Exception:
         log.exception("looking for an open Office document failed")
         return None
+
+
+def _names_another_window(words: str) -> bool:
+    """The request names an open window that isn't the one in front (named_window), so not the front document."""
+    from .. import platform
+
+    try:
+        wins = platform.get().windows()
+        return named_window(words, getattr(wins, "stack", None) or [], wins.front or {}) is not None
+    except Exception:
+        return False
 
 
 def _in_background(inst, in_settings: str = "") -> bool:

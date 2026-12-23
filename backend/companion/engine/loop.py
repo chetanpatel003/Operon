@@ -920,6 +920,7 @@ class Engine:
         self._told = 0  # say lines and drawings the user has seen
         self._shown_line = ""
         self._typed: Optional[asked_send.Typed] = None  # the last thing typed, until anything else is done
+        self._committed: set = set()  # commits pressed in this task (approvals.key_of): a second press says so
         self._address_key = False  # the last step was a key that puts the cursor in the address bar (clip.py)
         self._clicked: Optional[Control] = None  # the control the last step clicked (clip.py: its box, its address)
         self._chat = ""  # the chat this task opened (a row named in the user's words): the send card names it
@@ -935,6 +936,8 @@ class Engine:
         self._recipe: Optional[dict] = None  # item 5: a way that worked here before, shown to the planner
         self._place = ""  # where the task began (an app's name or a site's host): where its recipe belongs
         self._misses = 0  # item 3: actions that failed or didn't hold; at ESCALATE_AFTER a stronger model plans
+        self._page_link = ""  # the page's address Oculiz put on the clipboard when the task left the browser
+        self._slips = 0  # every miss of the task, never reset: a run with any isn't kept as a way to follow (learned.py)
         self._escalated = False
         self._stale = False
         self._moved = False  # the task opened another window: the next look says where the work is
@@ -2576,6 +2579,8 @@ class Engine:
                 asked = True  # item 4: the user's yes here is the opener's answer too: one card, not two
         if self.stopped():
             raise _Finish(self._result(STOPPED, "Stopped."))
+        if cmd.kind == CommandKind.OPEN_APP and modes.acts(self.mode) and clip.wants_link(self.goal):
+            await self._carry_link()
         t1 = time.monotonic()
         # live, 18 Dec: past the engine's own card, the opener's gate asked again ("out of scope") for "open my email"
         if cmd.kind == CommandKind.OPEN_URL:
@@ -2719,6 +2724,93 @@ class Engine:
             return again
         return ctl
 
+    async def _into_message_box(self) -> None:
+        """Before a paste or typing with no box named, right after a click: the cursor reaches a text box. When it
+        doesn't (live, 23 Dec round 7: two clicks on the chat in WhatsApp's list left the cursor on the list, and the
+        link was pasted nowhere), the open chat's own message box is clicked, as a person would; with no such box the
+        step goes as before (Excel cells, canvases: their cursor isn't a text box)."""
+        got = await clip.wait_for_box()
+        self.trace.event("clip", phase="wait_box", got=got)
+        if got != "waited_out":
+            return
+        try:
+            fresh = await self.driver.observe()
+        except Exception:
+            return
+        box = clip.message_box(fresh)
+        if box is None:
+            return
+        self._obs, self._stale = fresh, False
+        click = Command(CommandKind.CLICK, ref=box.ref)
+        res = await self.actor(click, box, fresh, True)
+        if res.ok:
+            self._trail.append(learned_mod.step_of(click, box))  # part of the way: a recipe without it pastes nowhere
+        self.trace.event("clip", phase="message_box", got=("ready" if res.ok and await clip.wait_for_box() == "ready"
+                                                            else "clicked" if res.ok else "failed"))
+
+    async def _carry_link(self) -> None:
+        """Leaving a browser page for another app, for a request to send its link: the page's whole address goes on
+        the clipboard as plain text, and the AI is told it is there. Live, 23 Dec (round 8): the AI opened WhatsApp
+        before copying the link, then could only try clicks on Edge's address bar from WhatsApp's window (refused as
+        off the window) until it gave up. The copy no longer depends on the AI doing it first, or at all."""
+        bar = clip.address_bar(self._obs)
+        link = await clip.full_address(bar) if bar is not None else ""
+        if not link:
+            return
+        got = await clip.make_sure_copied(link, settle_s=0)
+        self.trace.event("clip", phase="carry_link", got=got)
+        if got:
+            self._page_link = link
+            self._answers.append(f"THE PAGE'S LINK IS ALREADY ON THE CLIPBOARD, as plain text ({link}). Do not go "
+                                 "back to the browser and do not copy again. In the chat: click its message box, "
+                                 'key "ctrl+v", then send.')
+
+    async def _paste_landed(self) -> None:
+        """After Ctrl+V into a chat: when its message box is still surely empty, paste the way a person does it,
+        right-click inside the box, then "Paste" in the menu (the user, 23 Dec). With no such menu, it is closed."""
+        await asyncio.sleep(0.3)
+        try:
+            fresh = await self.driver.observe()
+        except Exception:
+            return
+        self._obs, self._stale = fresh, False
+        box = clip.empty_message_box(fresh)
+        if box is None:
+            return
+        res = await self.actor(Command(CommandKind.CLICK, ref=box.ref, button="right"), box, fresh, True)
+        got = "no_right_click"
+        if res.ok:
+            await asyncio.sleep(0.4)
+            menu = await self.driver.observe()
+            item = clip.paste_item(menu)
+            if item is not None:
+                res = await self.actor(Command(CommandKind.CLICK, ref=item.ref), item, menu, True)
+                got = "menu_paste" if res.ok else "menu_paste_failed"
+            else:
+                await self.actor(Command(CommandKind.KEY, key="Escape"), None, menu, True)
+                got = "no_paste_in_menu"
+        self.trace.event("clip", phase="paste_check", got=got)
+        self._stale = True
+
+    def _box_text(self) -> str:
+        """What the message box holds before a send press, as the screen shows it ("" when empty or unreadable)."""
+        box = asked_send.cursor_box(self._obs) or clip.message_box(self._obs)
+        return " ".join(str(box.value or "").split()) if box is not None and not box.secure else ""
+
+    async def _still_in_box(self, before: str) -> str:
+        """`before` when the message box still holds it after the send press (looked at twice: apps clear the box a
+        moment after), else ""."""
+        for wait in (0.4, 0.8):
+            await asyncio.sleep(wait)
+            try:
+                fresh = await self.driver.observe()
+            except Exception:
+                return ""
+            self._obs, self._stale = fresh, False
+            if self._box_text() != before:
+                return ""
+        return before
+
     async def _act(self, cmd: Command, ctl: Optional[Control], verdict: Verdict, what: str, t0: float) -> None:
         if verdict.action == DENY and verdict.rule in PLANNER_MISTAKES:
             # Live, 18 Dec (the form): a click_at at y=781 on a 576-pixel picture ended the task as "a step for you".
@@ -2772,7 +2864,11 @@ class Engine:
         elif verdict.action == CONFIRM:
             if approvals_mod.purpose_of(cmd, ctl, verdict.rule) == approvals_mod.SEND and asked_send.generic(verdict.card):
                 verdict = dataclasses.replace(verdict, card=asked_send.send_card(self._obs, approvals_mod.label_of(cmd, ctl)))
-            yes = await self.host.confirm(verdict.card or f"{what}?")
+            card = verdict.card or f"{what}?"
+            if approvals_mod.key_of(cmd, ctl, self._obs) in self._committed:
+                # live, 23 Dec round 5: the planner pressed "Submit order" again while the page was still loading
+                card = "This was already pressed once and may have gone through. Press it again? " + card
+            yes = await self.host.confirm(card)
             self.trace.event("confirm", rule=verdict.rule, answer="yes" if yes else "no")
             if not yes:
                 self.tasks.add_command(what, cmd.kind.value, tasks_mod.SKIPPED, verdict.rule)
@@ -2816,23 +2912,30 @@ class Engine:
         entry = self.tasks.add_command(what, cmd.kind.value, tasks_mod.RUNNING, verdict.rule, target)
         t1 = time.monotonic()
         cmd, gap = asked_send.joined(cmd, self._last_insert)
-        # a copied link is that link (clip.py): the address bar it is copied from, read before the keys go
-        link = next((a for a in (clip.address_in(c) for c in (ctl, self._clicked, asked_send.cursor_box(self._obs)))
-                     if a), "") if clip.copies(cmd) else ""
-        if not link and clip.copies(cmd) and self._address_key:
-            link = clip.address_bar(self._obs)  # Ctrl+L / Cmd+L / Alt+D / F6, then the copy: the page's address
+        # a copied link is that link (clip.py): the address bar it is copied from, read whole before the keys go
+        src = next((c for c in (ctl, self._clicked, asked_send.cursor_box(self._obs)) if clip.address_in(c)),
+                   None) if clip.copies(cmd) else None
+        if src is None and clip.copies(cmd) and self._address_key:
+            src = clip.address_bar(self._obs)  # Ctrl+L / Cmd+L / Alt+D / F6, then the copy: the page's address
+        link = await clip.full_address(src) if src is not None and modes.acts(self.mode) else ""
         if (asked_send.pastes(cmd) or (cmd.kind == CommandKind.TYPE and ctl is None)) and self._clicked is not None \
                 and modes.acts(self.mode):
             # right after a click that opened something (a chat): the cursor reaches its box before the text goes
-            self.trace.event("clip", phase="wait_box", got=await clip.wait_for_box())
+            await self._into_message_box()
         if gap is not None:
             await self.actor(gap, None, self._obs, True)  # a space between the words and what is pasted after them
+        unsent = self._box_text() if asked_send.sends(cmd, ctl) and modes.acts(self.mode) else ""
         res = await self.actor(cmd, ctl, self._obs, confirmed)
         self.acted += 1
         self._driven += 1
+        # the message still in its box after the send press: nothing went
+        unsent = await self._still_in_box(unsent) if unsent and res.ok else ""
+        if asked_send.pastes(cmd) and res.ok and modes.acts(self.mode):
+            await self._paste_landed()
         self._note_step(cmd, ctl)
-        if confirmed and res.ok and self.safety.commit_of(cmd, ctl, self._obs, self.goal):
+        if confirmed and res.ok and not unsent and self.safety.commit_of(cmd, ctl, self._obs, self.goal):
             self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # one yes, one press of a commit
+            self._committed.add(approvals_mod.key_of(cmd, ctl, self._obs))
         if link and res.ok and modes.acts(self.mode):
             self.trace.event("clip", phase="copy_link", got=await clip.make_sure_copied(link))  # never the address
         self._clicked = ctl if cmd.kind == CommandKind.CLICK else None
@@ -2857,6 +2960,18 @@ class Engine:
                          act_ms=int((time.monotonic() - t1) * 1000), line_ms=int((time.monotonic() - t0) * 1000))
         if self.stopped():
             raise _Finish(self._result(STOPPED, "Stopped."))
+        if unsent:
+            # live, 23 Dec round 7: Oculiz said "Sent" while the chat showed nothing new. A send that left the message
+            # in its box sent nothing: the AI is told, and may not say it went
+            self.trace.event("verify", outcome="not_sent")
+            self._bad += 1
+            self._answers.append(f'"{what[:80]}" DID NOT SEND: the message is still in the box. Do not say it was '
+                                 "sent. Make sure the cursor is in the message box, then press Enter or the Send button.")
+            if self._bad >= self.limits.max_bad_lines:
+                raise _Finish(self._result(FAILED, "I couldn't get the message to send, so I stopped. It's still in "
+                                                   "the box."))
+            self._miss("not_sent")
+            raise _Replan()
         if not res.ok and res.reason == "declined":
             # The gate's own card (act.py) got a no, or no answer. A no ends the task, as on the engine's card above.
             # Live, 21 Dec: with no answer the planner tried the next link and the gate asked again, three times, and
@@ -2873,7 +2988,11 @@ class Engine:
             self._answers.append(f'"{what[:80]}" DIDN\'T WORK ({res.reason or "no change"}): '
                                  + (f'what is really at that point is "{there}", which you did not mean. ' if there else
                                     "nothing that takes text has the cursor: click into the place to write first. "
-                                    if res.reason == "no_cursor_in_a_text_place" else "")
+                                    if res.reason == "no_cursor_in_a_text_place" else
+                                    # live, 23 Dec (round 8): from WhatsApp, five clicks at Edge's address bar
+                                    "that point is outside the window you are working in now; another app's window "
+                                    "can't be clicked from here: to use it, open app it first. "
+                                    if res.reason == "off_window" else "")
                                  + "Look at the screen and do it another way, not the same way again: the list, the "
                                    "PICTURE (click_at what you see, then type \"text\"), or the keyboard.")
             self._miss(res.reason or "act_failed")
@@ -2892,7 +3011,11 @@ class Engine:
         self._unseen = self._unseen or res.changed is not True
         self._ledger.note(cmd, ctl)
         # typed at the cursor (no box named, live 23 Dec): the box the cursor was in
-        tctl = (ctl or asked_send.cursor_box(self._obs)) if cmd.kind == CommandKind.TYPE else None
+        # or, when the screen doesn't mark the cursor's box (live, 23 Dec round 7: "Bitchless Bros" typed in WhatsApp's
+        # "Search or start a new chat" went on the send card as the message), the text box clicked just before
+        clicked_box = self._clicked if self._clicked is not None and (self._clicked.role or "").lower() in (
+            "textbox", "edit", "textfield", "text field", "searchbox", "search field", "combobox") else None
+        tctl = (ctl or asked_send.cursor_box(self._obs) or clicked_box) if cmd.kind == CommandKind.TYPE else None
         self._typed = asked_send.Typed(cmd.text, tctl) if tctl is not None else None
         if asked_send.pastes(cmd):
             self._pasted = True
@@ -2922,9 +3045,13 @@ class Engine:
         """Item 5: a done with nothing the engine checked failing keeps its steps for the next task like it here."""
         if self.mode not in (Mode.DRIVE, Mode.BACKGROUND) or self._ledger.failed() or not self._place:
             return
+        clean = not self._slips and not learned_mod.wasteful(self._trail)
         try:
             if self._recipe is not None:
-                learned_mod.outcome(self._place, self._recipe, True)
+                learned_mod.outcome(self._place, self._recipe, clean)  # a way that led to a messy run counts against it
+            if not clean:
+                self.trace.event("learned", place=self._place, kept=False, slips=self._slips)
+                return  # it got there, but not a way to follow
             rec = learned_mod.learn(self._place, self.goal, self._trail)
             if rec is not None:
                 self.trace.event("learned", place=self._place, steps=len(rec["steps"]))
@@ -2935,6 +3062,7 @@ class Engine:
         """Item 3: the cheap model plans first; after ESCALATE_AFTER misses (a failed action, a check that didn't hold,
         a control that isn't there, a line that made no sense) the rest of the task is planned by a stronger one."""
         self._misses += 1
+        self._slips += 1
         if self._escalated or self._misses < ESCALATE_AFTER:
             return
         up = getattr(self.planner, "escalate", None)

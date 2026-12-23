@@ -59,8 +59,9 @@ def step_of(cmd, ctl) -> str:
     k = cmd.kind
     if k == CommandKind.CLICK and name:
         return f'click "{name}"'
-    if k == CommandKind.TYPE and name:
-        return f'type into "{name}"'
+    if k == CommandKind.TYPE:
+        # where the cursor is, when no box was named: a way without it went from the chat straight to Enter
+        return f'type into "{name}"' if name else "type where the cursor is"
     if k == CommandKind.SELECT and name:
         return f'choose in "{name}"'
     if k == CommandKind.KEY and cmd.key:
@@ -117,6 +118,32 @@ def hint(recipe: Optional[dict]) -> str:
     steps = "; ".join(f"{i}. {s}" for i, s in enumerate(recipe.get("steps") or [], 1))
     return (f'A WAY THAT WORKED HERE BEFORE (for "{recipe.get("goal", "")[:120]}"): {steps}. Use it as a guide: check '
             "each step against this screen (it may have changed) and use what the user asked for this time.")
+
+
+_REDO_BOX = re.compile(r"\b(?:search|address|find|look\s+up|url)\b", re.I)
+
+
+def wasteful(steps: list[str]) -> bool:
+    """A run that redid something: the same step twice in a row (the chat clicked twice), the same app or page opened
+    twice, or a search typed again. It got there, but it is not a way to follow. Live, 23 Dec: such a run was kept,
+    shown as "A WAY THAT WORKED HERE BEFORE", and the next run repeated every wasted click and kept a longer one.
+    Writing line after line in one editor (type, Enter, type) is not a redo."""
+    prev, opened, searched = None, set(), set()
+    for s in steps:
+        if not s:
+            continue
+        if s == prev and not s.startswith(("key ", "wait ", "scroll")):
+            return True
+        if s.startswith(("open app ", "open url ")):
+            if s in opened:
+                return True
+            opened.add(s)
+        if s.startswith("type into ") and _REDO_BOX.search(s):
+            if s in searched:
+                return True
+            searched.add(s)
+        prev = s
+    return False
 
 
 def learn(where: str, goal: str, steps: list[str]) -> Optional[dict]:

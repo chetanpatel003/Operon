@@ -4,6 +4,7 @@ from typing import AsyncIterator
 
 from .. import config
 from .base import ModelClient, ModelClientError, normalize_images
+from .base import image_mime
 
 GEMINI_COMPAT = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
@@ -53,7 +54,7 @@ class GeminiClient(ModelClient):
         gm = genai.GenerativeModel(model_name=model, system_instruction=system)
 
         images = [
-            {"mime_type": "image/jpeg", "data": base64.b64decode(img)}
+            {"mime_type": image_mime(img), "data": base64.b64decode(img)}
             for img in normalize_images(image_b64, images_b64)
         ]
         contents = _to_gemini_contents(messages, images)
@@ -93,7 +94,7 @@ class GeminiClient(ModelClient):
             last = full[-1]
             full[-1] = {**last, "content": [
                 {"type": "text", "text": last.get("content", "")},
-                *[{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{i}"}} for i in images]]}
+                *[{"type": "image_url", "image_url": {"url": f"data:{image_mime(i)};base64,{i}"}} for i in images]]}
         try:
             stream = await client.chat.completions.create(model=model, messages=full, stream=True,
                                                           reasoning_effort=level,

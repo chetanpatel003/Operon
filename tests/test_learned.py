@@ -84,3 +84,13 @@ async def test_a_run_with_a_failed_check_teaches_nothing(drive):
     await Engine(goal="rename me to Sam", driver=d, planner=plan, host=RecHost(), actor=DirectActor(d),
                  mode=drive).run()
     assert not list((paths.data_dir() / "engine-learned").glob("*.json"))
+
+
+def test_live_23dec_a_messy_run_is_never_kept_as_the_way():
+    """A run that searched twice, clicked the chat twice and guessed a spot was kept and replayed, worse each time."""
+    messy = ['open url "https://www.amazon.in"', 'type into "Search Amazon.in"', 'key "Enter"',
+             'type into "Search Amazon.in"', 'key "Enter"', 'click "Bitchless Bros"', 'click "Bitchless Bros"']
+    assert learned.wasteful(messy)
+    clean = ['open url "https://www.amazon.in"', 'type into "Search Amazon.in"', 'key "Enter"',
+             'click "Address and search bar"', 'key "cmd+c"', 'open app "WhatsApp"', 'key "Enter"']
+    assert not learned.wasteful(clean)

@@ -197,6 +197,18 @@ def library_upload(body: LibUpload) -> dict:
                     conversation_id=body.conversation_id, project_id=body.project_id)
 
 
+@router.get("/library/{item_id}/text")
+def library_text(item_id: str) -> dict:
+    """An uploaded file's words for the chat's AI (attachments.py): a PDF, Word, Excel or PowerPoint file is read,
+    never sent as its raw bytes."""
+    from . import attachments
+
+    e = lib_get(item_id)
+    if not e or not lib_path(e).exists():
+        raise HTTPException(404, "Not in your Library.")
+    return attachments.text_of(lib_path(e), e["name"])
+
+
 @router.get("/library/{item_id}/file")
 def library_file(item_id: str):
     e = lib_get(item_id)

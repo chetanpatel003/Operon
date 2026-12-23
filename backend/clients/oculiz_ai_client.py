@@ -12,6 +12,7 @@ from typing import AsyncIterator
 from .. import oculiz_account
 from .base import ModelClient, ModelClientError, normalize_images, provider_of, usage_from
 from .openai_client import _retry_after_seconds
+from .base import image_mime
 
 
 class OculizAIClient(ModelClient):
@@ -70,7 +71,7 @@ class OculizAIClient(ModelClient):
             last = full[-1]
             full = [*full[:-1], {**last, "content": [
                 {"type": "text", "text": last.get("content", "")},
-                *[{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{i}"}} for i in images],
+                *[{"type": "image_url", "image_url": {"url": f"data:{image_mime(i)};base64,{i}"}} for i in images],
             ]}]
         try:
             # `model` is a model-picker key (see ai_models), or "oculiz-ai" for the server's own pick.

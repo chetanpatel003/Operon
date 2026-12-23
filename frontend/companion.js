@@ -707,13 +707,32 @@
     // back in view as soon as the shot is taken ("shot" event).
     await captureHide(true);
     let res;
-    try {
-      const mode = present.on ? "present" : "companion";
-      res = await post("/api/companion/turn", { monitor: monDict(), cursor: toPhys(cursor.x, cursor.y), ...body, mode,
-        look: present.on || !!body.look }, t.abort.signal);
-    } catch (e) {
+    // Live, 23 Dec: two requests typed while the app was still starting were lost without a word. While the
+    // backend isn't up (no connection, or the local server's not-ready answer), say so and try again for up to
+    // 30 s; a request the backend took (any 2xx, or its own 4xx) is never sent twice.
+    const mode = present.on ? "present" : "companion";
+    const until = Date.now() + 30000;
+    let told = false;
+    for (;;) {
+      try {
+        res = await post("/api/companion/turn", { monitor: monDict(), cursor: toPhys(cursor.x, cursor.y), ...body, mode,
+          look: present.on || !!body.look }, t.abort.signal);
+        if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 404 && res.status !== 408)) break;
+      } catch (e) {
+        if (t.abort.signal.aborted) { captureHide(false); return; }
+        res = null;
+      }
+      if (Date.now() > until || turn !== t) break;
+      if (!told && turn === t) {
+        told = true;
+        showBubble({ say: "Oculiz is starting up, one moment…", status: true });
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    if (!res || !res.ok) {
       captureHide(false);
-      if (turn === t) failTurn(t, "Oculiz isn't responding. Is the app still running?");
+      if (turn === t) failTurn(t, res ? "Oculiz couldn't take that just now. Please try again."
+                                      : "Oculiz isn't responding. Is the app still running?");
       return;
     }
     const reader = res.body.getReader();

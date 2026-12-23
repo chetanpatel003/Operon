@@ -21,6 +21,7 @@ from typing import AsyncIterator
 from .. import config
 from .base import ModelClient, ModelClientError, normalize_images, provider_of, usage_from
 from .openai_client import _retry_after_seconds
+from .base import image_mime
 
 BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -152,7 +153,7 @@ class OpenRouterClient(ModelClient):
                 "content": [
                     {"type": "text", "text": last.get("content", "")},
                     *[
-                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img}"}}
+                        {"type": "image_url", "image_url": {"url": f"data:{image_mime(img)};base64,{img}"}}
                         for img in images
                     ],
                 ],
