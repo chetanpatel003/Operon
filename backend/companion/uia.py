@@ -484,7 +484,8 @@ def clickable_at(px: float, py: float, timeout: float = 0.35) -> dict | None:
 _P_AID = 30011
 
 
-def _element_at(px: int, py: int) -> dict | None:
+def _element_at(px: int, py: int, keep: list | None = None) -> dict | None:
+    # keep: a list the element itself is added to
     import ctypes
 
     uia = _uia()
@@ -534,6 +535,8 @@ def _element_at(px: int, py: int) -> dict | None:
             except Exception:
                 pass
         page = _is_page_doc(el)
+        if keep is not None:
+            keep.append(el)
         return {"kind": "edit" if page else _CT.get(ct, "control"), "name": name or help_text, "aid": aid, "cls": cls,
                 "rect": [x, y, w, h], "password": password, "editable": page or ct in (50004, 50003)}
     except Exception:
@@ -668,10 +671,19 @@ def _act_at(px: int, py: int, what: str) -> str:
     el = uia.ElementFromPoint(UIA.tagPOINT(px, py))
     if el is None:
         return "gone"
-    try:
-        if what == "focus":
+    if what == "focus":
+        try:
             el.SetFocus()
             return "ran"
+        except Exception:
+            return "unsupported"
+    return _press(el)
+
+
+def _press(el) -> str:
+    """"ran" or "unsupported": the first of these patterns the element has."""
+    UIA = _state["mod"]
+    try:
         for pid, iface, call in ((_INVOKE, "IUIAutomationInvokePattern", "Invoke"),
                                  (_TOGGLE, "IUIAutomationTogglePattern", "Toggle"),
                                  (_SELECTION_ITEM, "IUIAutomationSelectionItemPattern", "Select"),
@@ -683,6 +695,35 @@ def _act_at(px: int, py: int, what: str) -> str:
     except Exception:
         return "unsupported"
     return "unsupported"
+
+
+def hold_at(px: float, py: float, timeout: float = 0.6):
+    """(what element_at says, the element itself), or None."""
+    def go():
+        keep: list = []
+        info = _element_at(int(px), int(py), keep)
+        return (info, keep[0]) if info and keep else None
+    return _run(go, timeout)
+
+
+def _act_on(el, focus_only: bool = False) -> str:
+    """What a click on this element would do: the cursor for a text box, else the pattern it has. "focus", "press" or ""."""
+    try:
+        if el.CurrentIsPassword:
+            return ""
+        if focus_only or _is_page_doc(el) or el.CurrentControlType in (50004, 50003):  # Edit, ComboBox
+            if el.CurrentIsKeyboardFocusable:
+                el.SetFocus()
+                return "focus"
+            if focus_only:
+                return ""
+    except Exception:
+        return ""
+    return "press" if _press(el) == "ran" else ""
+
+
+def act_on(el, focus_only: bool = False, timeout: float = 0.8) -> str:
+    return _run(lambda: _act_on(el, focus_only), timeout) or ""
 
 
 def press_at(px: float, py: float, timeout: float = 0.8) -> str:

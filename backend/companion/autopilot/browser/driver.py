@@ -152,7 +152,7 @@ class BrowserDriver(DesktopDriver):
         return self._front_is_mine()
 
     def _blank(self, why: str) -> None:
-        self.blank = {"why": why, "full_screen": self._reveal_band() is not None}
+        self.blank = {"why": why, "full_screen": self._full_screen()}
 
     def _went_away(self, why: str) -> None:
         self._away = True

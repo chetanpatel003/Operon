@@ -153,6 +153,14 @@ def _overlap(rect, area) -> float:
 
 
 @dataclass
+class Held:
+    """The element that was at a point, kept itself (`ref`, the OS's own object) and not only its place, so it can still
+    be acted on after something else has come over it. `info`: as element_at(full=True)."""
+    info: dict
+    ref: object = field(default=None, repr=False)
+
+
+@dataclass
 class Windows:
     """What is open, front to back: `front` is the user's active window
     (never Oculiz's own type box or overlay), `stack` the app windows in
@@ -265,6 +273,10 @@ class Platform(Protocol):
     def snapshot(self, window: dict, area, timeout: float = 0.9, keep_unnamed: bool = False) -> list[dict]: ...
     # full=True adds what teach mode records: aid, cls, editable, password (F34).
     def element_at(self, px: float, py: float, full: bool = False) -> dict | None: ...
+    def hold_at(self, px: float, py: float) -> Held | None: ...  # the element at the point itself, kept
+    # Does what a click on it would, by an action it says it has: "focus" (a text box), "press", "confirm"; "" for none.
+    # focus_only: only the cursor. Never on a private field or on Oculiz itself.
+    def act_on(self, held: Held, focus_only: bool = False) -> str: ...
     def value_of(self, element: dict) -> str | None: ...       # a field's value (undo, phase 4)
     def focused(self) -> dict | None: ...                      # the element with keyboard focus (phase 5)
     def read_clipboard(self) -> str | None: ...                # the clipboard's text (undo, phase 4)
@@ -318,6 +330,12 @@ class NoPlatform:
 
     def element_at(self, px, py, full=False) -> dict | None:
         return None
+
+    def hold_at(self, px, py) -> Held | None:
+        return None
+
+    def act_on(self, held, focus_only=False) -> str:
+        return ""
 
     def perform(self, element, action, value=None) -> bool:
         raise NotAttempted("no platform")

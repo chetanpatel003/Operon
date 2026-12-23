@@ -695,6 +695,7 @@ def test_enter_after_typing_in_an_address_bar_never_asks():
 # -- live, 23 Dec (round 3, form): the phone number was typed into "Customer name:" ---------------------------------
 async def test_typing_waits_for_the_cursor_in_its_box_and_never_types_into_another():
     from backend.companion.autopilot.desktop import driver as dmod
+    from backend.companion.autopilot.types import ActResult
 
     name_box, phone_box = [10, 10, 200, 20], [10, 50, 200, 20]
 
@@ -726,12 +727,17 @@ async def test_typing_waits_for_the_cursor_in_its_box_and_never_types_into_anoth
     async def nap(s):
         pass
     d._sleep = nap
+
+    def click(p):
+        async def go():
+            return ActResult(ok=p.input("click"), changed=None)
+        return go
     late = P([{"kind": "edit", "rect": name_box}] * 2 + [{"kind": "edit", "rect": phone_box}])
-    assert (await d._cursor_reaches(late, phone_box, 50, 60, wait_s=0.5))["rect"] == phone_box
+    assert (await d._cursor_reaches(late, phone_box, 50, 60, click(late), wait_s=0.5))["rect"] == phone_box
     stuck = P([{"kind": "edit", "rect": name_box}])
-    assert await d._cursor_reaches(stuck, phone_box, 50, 60, wait_s=0.05) is None and stuck.clicks == 1
+    assert await d._cursor_reaches(stuck, phone_box, 50, 60, click(stuck), wait_s=0.05) is None and stuck.clicks == 1
     blind = P([{}])
-    assert await d._cursor_reaches(blind, phone_box, 50, 60) == {}
+    assert await d._cursor_reaches(blind, phone_box, 50, 60, click(blind)) == {}
 
 
 async def test_live_23dec_copying_the_link_puts_the_address_on_the_clipboard(monkeypatch):
