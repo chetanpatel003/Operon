@@ -2720,6 +2720,46 @@ class Engine:
             return again
         return ctl
 
+    async def _into_message_box(self) -> None:
+        """Before a paste or typing with no box named, right after a click: the cursor reaches a text box. When it
+        doesn't (live, 23 Dec round 7: two clicks on the chat in WhatsApp's list left the cursor on the list, and the
+        link was pasted nowhere), the open chat's own message box is clicked, as a person would; with no such box the
+        step goes as before (Excel cells, canvases: their cursor isn't a text box)."""
+        got = await clip.wait_for_box()
+        self.trace.event("clip", phase="wait_box", got=got)
+        if got != "waited_out":
+            return
+        try:
+            fresh = await self.driver.observe()
+        except Exception:
+            return
+        box = clip.message_box(fresh)
+        if box is None:
+            return
+        self._obs, self._stale = fresh, False
+        res = await self.actor(Command(CommandKind.CLICK, ref=box.ref), box, fresh, True)
+        self.trace.event("clip", phase="message_box", got=("ready" if res.ok and await clip.wait_for_box() == "ready"
+                                                            else "clicked" if res.ok else "failed"))
+
+    def _box_text(self) -> str:
+        """What the message box holds before a send press, as the screen shows it ("" when empty or unreadable)."""
+        box = asked_send.cursor_box(self._obs) or clip.message_box(self._obs)
+        return " ".join(str(box.value or "").split()) if box is not None and not box.secure else ""
+
+    async def _still_in_box(self, before: str) -> str:
+        """`before` when the message box still holds it after the send press (looked at twice: apps clear the box a
+        moment after), else ""."""
+        for wait in (0.4, 0.8):
+            await asyncio.sleep(wait)
+            try:
+                fresh = await self.driver.observe()
+            except Exception:
+                return ""
+            self._obs, self._stale = fresh, False
+            if self._box_text() != before:
+                return ""
+        return before
+
     async def _act(self, cmd: Command, ctl: Optional[Control], verdict: Verdict, what: str, t0: float) -> None:
         if verdict.action == DENY and verdict.rule in PLANNER_MISTAKES:
             # Live, 18 Dec (the form): a click_at at y=781 on a 576-pixel picture ended the task as "a step for you".
@@ -2821,22 +2861,26 @@ class Engine:
         entry = self.tasks.add_command(what, cmd.kind.value, tasks_mod.RUNNING, verdict.rule, target)
         t1 = time.monotonic()
         cmd, gap = asked_send.joined(cmd, self._last_insert)
-        # a copied link is that link (clip.py): the address bar it is copied from, read before the keys go
-        link = next((a for a in (clip.address_in(c) for c in (ctl, self._clicked, asked_send.cursor_box(self._obs)))
-                     if a), "") if clip.copies(cmd) else ""
-        if not link and clip.copies(cmd) and self._address_key:
-            link = clip.address_bar(self._obs)  # Ctrl+L / Cmd+L / Alt+D / F6, then the copy: the page's address
+        # a copied link is that link (clip.py): the address bar it is copied from, read whole before the keys go
+        src = next((c for c in (ctl, self._clicked, asked_send.cursor_box(self._obs)) if clip.address_in(c)),
+                   None) if clip.copies(cmd) else None
+        if src is None and clip.copies(cmd) and self._address_key:
+            src = clip.address_bar(self._obs)  # Ctrl+L / Cmd+L / Alt+D / F6, then the copy: the page's address
+        link = await clip.full_address(src) if src is not None and modes.acts(self.mode) else ""
         if (asked_send.pastes(cmd) or (cmd.kind == CommandKind.TYPE and ctl is None)) and self._clicked is not None \
                 and modes.acts(self.mode):
             # right after a click that opened something (a chat): the cursor reaches its box before the text goes
-            self.trace.event("clip", phase="wait_box", got=await clip.wait_for_box())
+            await self._into_message_box()
         if gap is not None:
             await self.actor(gap, None, self._obs, True)  # a space between the words and what is pasted after them
+        unsent = self._box_text() if asked_send.sends(cmd, ctl) and modes.acts(self.mode) else ""
         res = await self.actor(cmd, ctl, self._obs, confirmed)
         self.acted += 1
         self._driven += 1
+        # the message still in its box after the send press: nothing went
+        unsent = await self._still_in_box(unsent) if unsent and res.ok else ""
         self._note_step(cmd, ctl)
-        if confirmed and res.ok and self.safety.commit_of(cmd, ctl, self._obs, self.goal):
+        if confirmed and res.ok and not unsent and self.safety.commit_of(cmd, ctl, self._obs, self.goal):
             self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # one yes, one press of a commit
             self._committed.add(approvals_mod.key_of(cmd, ctl, self._obs))
         if link and res.ok and modes.acts(self.mode):
@@ -2863,6 +2907,18 @@ class Engine:
                          act_ms=int((time.monotonic() - t1) * 1000), line_ms=int((time.monotonic() - t0) * 1000))
         if self.stopped():
             raise _Finish(self._result(STOPPED, "Stopped."))
+        if unsent:
+            # live, 23 Dec round 7: Oculiz said "Sent" while the chat showed nothing new. A send that left the message
+            # in its box sent nothing: the AI is told, and may not say it went
+            self.trace.event("verify", outcome="not_sent")
+            self._bad += 1
+            self._answers.append(f'"{what[:80]}" DID NOT SEND: the message is still in the box. Do not say it was '
+                                 "sent. Make sure the cursor is in the message box, then press Enter or the Send button.")
+            if self._bad >= self.limits.max_bad_lines:
+                raise _Finish(self._result(FAILED, "I couldn't get the message to send, so I stopped. It's still in "
+                                                   "the box."))
+            self._miss("not_sent")
+            raise _Replan()
         if not res.ok and res.reason == "declined":
             # The gate's own card (act.py) got a no, or no answer. A no ends the task, as on the engine's card above.
             # Live, 21 Dec: with no answer the planner tried the next link and the gate asked again, three times, and

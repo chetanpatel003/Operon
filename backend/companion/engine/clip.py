@@ -6,6 +6,16 @@ copied nothing, and Ctrl+V came before WhatsApp had put the cursor in the messag
    platform layer (Windows and Mac), and read back. The keys still go, so nothing else changes.
 2. A paste or typing with no box named waits (briefly) until a text box has the cursor.
 
+Live, 23 Dec (round 7, "send that book link on bitchless bros"): it said "Sent" and nothing went. The screen readers cut
+a box's value to 32 characters (so the link it would set was cut too), the clipboard write had never worked (a 64-bit
+handle overflowed: winclip.py), and after two clicks on the chat in the list the cursor wasn't in the message box, yet
+Ctrl+V and Enter went ahead. Now:
+
+3. The address is read whole from the box itself (platform value_of), never a cut one.
+4. The clipboard is read back after it is set: "set" only when it holds the link.
+5. When no text box has the cursor, the chat's own message box ("Type a message to ...") is the one place a paste can
+   mean; with none (or two), nothing is pasted and the AI is told (engine/loop.py).
+
 Everything here goes through platform.get(); where it can't tell (no platform, tests), it does nothing and waits for
 nothing."""
 
@@ -22,6 +32,9 @@ COPY_KEYS = frozenset({"ctrl+c", "cmd+c", "ctrl+insert"})
 ADDRESS_KEYS = frozenset({"ctrl+l", "cmd+l", "alt+d", "f6"})
 _ADDRESS_BOX = re.compile(r"\b(?:address|url|location|search\s+or\s+(?:type|enter)\s+(?:a\s+)?(?:web\s+address|url))\b",
                           re.I)
+SHOWN_CHARS = 32  # uia.py and ax.py cut a box's value to this many characters for the AI: a longer one may be cut
+# how apps name an open chat's message box ("Type a message to group X", "Message Chetan", "Write to ...")
+_MESSAGE_BOX = re.compile(r"^(?:type|write|enter)\b.*\b(?:message|to)\b|^message\b|^(?:reply|chat)\b", re.I)
 _URLISH = re.compile(r"^(?:https?://)?[\w-]+(?:\.[\w-]+)+(?:[/?#]\S*)?$", re.I)
 
 
@@ -33,14 +46,10 @@ def to_address(cmd: Command) -> bool:
     return cmd.kind == CommandKind.KEY and (cmd.key or "").lower() in ADDRESS_KEYS
 
 
-def address_bar(obs) -> str:
-    """The page's address from the browser's address bar on this screen (by the bar's name), or ""."""
-    for c in (getattr(obs, "controls", None) or ()):
-        if _ADDRESS_BOX.search(c.name or ""):
-            a = address_in(c)
-            if a:
-                return a
-    return ""
+def address_bar(obs) -> Optional[Control]:
+    """The browser's address bar on this screen (by its name) when it holds an address, or None."""
+    return next((c for c in (getattr(obs, "controls", None) or ()) if _ADDRESS_BOX.search(c.name or "") and address_in(c)),
+                None)
 
 
 def address_in(ctl: Optional[Control]) -> str:
@@ -56,6 +65,41 @@ def address_in(ctl: Optional[Control]) -> str:
     return value if "://" in value else "https://" + value
 
 
+def _bare(url: str) -> str:
+    return re.sub(r"^https?://", "", url, flags=re.I)
+
+
+async def full_address(ctl: Optional[Control]) -> str:
+    """The whole web address in this address box, or "". What the screen showed may be cut (SHOWN_CHARS), so the box is
+    read again whole (Windows UI Automation / Mac accessibility); an address that may be cut and can't be read whole is
+    "": the copy keys alone are trusted then, never a cut link put on the clipboard."""
+    cut = address_in(ctl)
+    if not cut:
+        return ""
+    shown = " ".join(str(ctl.value or "").split())
+    p = _platform()
+    whole = None
+    if p is not None and ctl.box:
+        try:
+            whole = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: p.value_of({"rect": [float(v) for v in ctl.box]}))
+        except Exception:
+            whole = None
+    whole = " ".join(str(whole or "").split())
+    if whole and " " not in whole and _URLISH.match(whole) and _bare(whole).startswith(_bare(shown)):
+        return whole if "://" in whole else "https://" + whole
+    return cut if len(shown) != SHOWN_CHARS else ""  # only a value of exactly that length can have been cut
+
+
+def message_box(obs) -> Optional[Control]:
+    """The open chat's one message box on this screen (by how apps name it), or None (none, or more than one)."""
+    hits = [c for c in (getattr(obs, "controls", None) or ())
+            if (c.role or "").lower() in ("textbox", "edit", "textfield", "text field", "textarea", "document")
+            and not c.secure and _MESSAGE_BOX.search(c.name or "") and not address_in(c)
+            and not re.search(r"\bsearch\b", c.name or "", re.I)]
+    return hits[0] if len(hits) == 1 else None
+
+
 def _platform():
     try:
         from ..platform import get
@@ -65,23 +109,39 @@ def _platform():
         return None
 
 
-async def make_sure_copied(url: str) -> str:
-    """After the copy keys: the clipboard holds `url`. "kept" (it did already), "set", or "" (couldn't tell/set)."""
+async def make_sure_copied(url: str, settle_s: float = 0.6) -> str:
+    """After the copy keys: the clipboard holds `url`. "kept" (the app's own copy put it there), "set" (Oculiz put it
+    there and read it back), or "" (couldn't: unreadable, or another app kept the clipboard)."""
     p = _platform()
     if p is None or not url:
         return ""
     loop = asyncio.get_running_loop()
-    try:
-        have = await loop.run_in_executor(None, p.read_clipboard)
-    except Exception:
-        have = None
-    if have is not None and " ".join(str(have).split()) == url:
-        return "kept"
-    try:
-        ok = await loop.run_in_executor(None, lambda: p.input("clipboard", text=url))
-    except Exception:
-        ok = False
-    return "set" if ok else ""
+
+    async def have() -> Optional[str]:
+        try:
+            got = await loop.run_in_executor(None, p.read_clipboard)
+        except Exception:
+            return None
+        return None if got is None else " ".join(str(got).split())
+
+    end = loop.time() + settle_s
+    while True:  # the app's own copy lands a moment after the keys
+        got = await have()
+        if got == url:
+            return "kept"
+        if loop.time() >= end:
+            break
+        await asyncio.sleep(0.1)
+    for _ in range(3):
+        try:
+            ok = await loop.run_in_executor(None, lambda: p.input("clipboard", text=url))
+        except Exception:
+            ok = False
+        got = await have()
+        if got == url or (ok and got is None):
+            return "set"
+        await asyncio.sleep(0.15)
+    return ""
 
 
 async def wait_for_box(timeout: float = 1.5) -> str:

@@ -873,3 +873,125 @@ def test_a_request_for_a_new_file_never_works_in_the_open_document():
     for t in ("make a chart of this data", "add a pivot table of sales by product", "add a slide about pricing",
               "save it as Sales Test 4", "bold the header row"):
         assert not makes_new(t, open_docs), t
+
+
+# -- live, 23 Dec (round 7): "send that book link on bitchless bros" said "Sent" and nothing went ---------------------
+def test_the_windows_clipboard_declares_every_prototype():
+    """A handle above 2**31 overflowed GlobalUnlock (no argtypes): reading raised, and writing said True with nothing set."""
+    import sys
+
+    if sys.platform != "win32":
+        return
+    from backend.companion import winclip
+
+    u, k, _ = winclip._api()
+    for f in (k.GlobalAlloc, k.GlobalLock, k.GlobalUnlock, k.GlobalFree, u.GetClipboardData, u.SetClipboardData):
+        assert f.argtypes and f.restype is not None, f
+
+
+async def test_a_cut_address_is_read_whole_and_never_set_cut(monkeypatch):
+    from backend.companion.autopilot.types import Control
+    from backend.companion.engine import clip
+
+    cut = "https://www.amazon.in/Inner-Game"  # the screen readers cut values to 32 characters
+    assert len(cut) == clip.SHOWN_CHARS
+    bar = Control(5, "textbox", "Address and search bar", value=cut, box=(100.0, 10.0, 600.0, 30.0))
+
+    class P:
+        whole = "https://www.amazon.in/Inner-Game-Tennis-classic-mental/dp/0330295136"
+
+        def value_of(self, el):
+            assert el["rect"] == [100.0, 10.0, 600.0, 30.0]
+            return self.whole
+
+    p = P()
+    monkeypatch.setattr(clip, "_platform", lambda: p)
+    assert await clip.full_address(bar) == P.whole
+    p.whole = None  # can't be read whole: never the cut one
+    assert await clip.full_address(bar) == ""
+    p.whole = "https://www.bing.com/something-else-entirely"  # another box answered: never that
+    assert await clip.full_address(bar) == ""
+    short = Control(6, "textbox", "Address and search bar", value="amazon.in/dp/1", box=(1.0, 1.0, 1.0, 1.0))
+    assert await clip.full_address(short) == "https://amazon.in/dp/1"  # shorter than the cut: whole already
+
+
+async def test_the_copy_is_read_back_before_it_counts(monkeypatch):
+    from backend.companion.engine import clip
+
+    class Stubborn:  # another app keeps the clipboard
+        def read_clipboard(self):
+            return "old"
+
+        def input(self, kind, **a):
+            return True
+
+    monkeypatch.setattr(clip, "_platform", lambda: Stubborn())
+    assert await clip.make_sure_copied("https://a.b/c", settle_s=0) == ""
+
+
+def test_the_open_chats_message_box_is_found_by_its_name():
+    from backend.companion.autopilot.types import Control, Lane, Observation
+    from backend.companion.engine import clip
+
+    obs = Observation(Lane.DESKTOP, controls=(Control(1, "textbox", "Search or start a new chat"),
+                                Control(2, "dataitem", "Bitchless Bros 12:56 Chetan De Gea : okay"),
+                                Control(3, "textbox", "Type a message to group Bitchless Bros")))
+    assert clip.message_box(obs).ref == 3
+    two = Observation(Lane.DESKTOP, controls=obs.controls + (Control(4, "textbox", "Message Chetan"),))
+    assert clip.message_box(two) is None
+    assert clip.message_box(Observation(Lane.DESKTOP, controls=(Control(1, "textbox", "Search Amazon.in"),))) is None
+
+
+async def test_live_23dec_round7_a_paste_with_the_cursor_on_the_chat_list_clicks_the_message_box(monkeypatch):
+    from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
+    from backend.companion.autopilot.types import CommandKind, Lane
+    from backend.companion.engine import clip, modes
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost
+
+    waits = iter(["waited_out", "ready"])
+
+    async def box():
+        return next(waits, "ready")
+    monkeypatch.setattr(clip, "wait_for_box", box)
+    modes.set_consent(Mode.DRIVE, True)
+    modes.set_mode(Mode.DRIVE)
+    chat = Screen("chat", [FakeControl("dataitem", "Bitchless Bros 12:56 Chetan De Gea : okay"),
+                           FakeControl("textbox", "Type a message to group Bitchless Bros")],
+                  where="WhatsApp.Root", title="WhatsApp")
+    d = FakeDriver([chat], lane=Lane.DESKTOP)
+    await Engine(goal="paste the link in bitchless bros chat", driver=d, planner=ScriptedPlanner(
+        ['click @1 "Bitchless Bros 12:56 Chetan De Gea : okay"\nkey "ctrl+v"\n', 'done "Pasted."\n']),
+        host=RecHost(confirm=True), actor=DirectActor(d), mode=Mode.DRIVE).run()
+    acts = [c[1] for c in d.calls if c[0] == "act"]
+    assert [(c.kind, c.ref) for c in acts[:2]] == [(CommandKind.CLICK, 1), (CommandKind.CLICK, 2)]
+    assert acts[2].kind == CommandKind.KEY and acts[2].key in ("ctrl+v", "cmd+v")
+
+
+async def test_live_23dec_round7_a_send_that_leaves_the_message_in_the_box_is_not_sent(monkeypatch):
+    from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
+    from backend.companion.autopilot.types import Lane
+    from backend.companion.engine import loop as loop_mod, modes
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost
+
+    async def nap(_s):
+        return None
+    monkeypatch.setattr(loop_mod.asyncio, "sleep", nap)
+    modes.set_consent(Mode.DRIVE, True)
+    modes.set_mode(Mode.DRIVE)
+    chat = Screen("chat", [FakeControl("textbox", "Type a message to group Bitchless Bros",
+                                       value="https://www.amazon.in/dp/1", state=frozenset({"focused"}))],
+                  where="WhatsApp.Root", title="WhatsApp")
+    d = FakeDriver([chat], lane=Lane.DESKTOP)
+    planner = ScriptedPlanner(['key "Enter"\n', 'done "Sent the link."\n'])
+    eng = Engine(goal="send the link to bitchless bros on whatsapp", driver=d, planner=planner,
+                 host=RecHost(confirm=True), actor=DirectActor(d), mode=Mode.DRIVE)
+    await eng.run()
+    told = " ".join(f"{r.history} {r.context}" for r in planner.requests[1:])
+    assert "DID NOT SEND" in told, told[-400:]
+    assert not eng._committed  # it didn't go: a second press is not "may have gone through"
