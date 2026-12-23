@@ -545,6 +545,14 @@ def _value_at(px: float, py: float):
     if el is None or pid in (os.getpid(), os.getppid()):
         return None
     a = _read(el)
+    # The point can land on a piece inside the box (the text an address field shows): the box itself holds the value.
+    cur, up = el, a
+    for _ in range(4):
+        if up and up.get("AXRole") in _EDITABLE:
+            a = up
+            break
+        cur = _attr(cur, "AXParent") if cur is not None else None
+        up = _read(cur) if cur is not None else None
     if not a or a.get("AXRole") == "AXSecureTextField" or a.get("AXSubrole") == "AXSecureTextField":
         return None  # never read what's typed into a password box
     v = a.get("AXValue")  # whole: only the list of controls cuts it
@@ -572,14 +580,6 @@ def _set_value_at(px: float, py: float, text: str) -> bool:
 
 
 def set_value_at(px: float, py: float, text: str, timeout: float = 0.8) -> bool:
-    # The point can land on a piece inside the box (the text an address field shows): the box itself holds the value.
-    cur, up = el, a
-    for _ in range(4):
-        if up and up.get("AXRole") in _EDITABLE:
-            a = up
-            break
-        cur = _attr(cur, "AXParent") if cur is not None else None
-        up = _read(cur) if cur is not None else None
     return bool(_run(lambda: _set_value_at(px, py, text), timeout))
 
 
@@ -590,7 +590,7 @@ def _describe(el) -> dict | None:
         return None
     role, sub = a.get("AXRole", ""), a.get("AXSubrole", "")
     return {"kind": _KIND.get(role, "control"), "name": _name(a), "rect": a["rect"],
-            "password": role == "AXSecureTextField" or sub == "AXSecureTextField"}
+            "editable": role in _EDITABLE, "password": role == "AXSecureTextField" or sub == "AXSecureTextField"}
 
 
 def _focused() -> dict | None:
@@ -738,6 +738,42 @@ def focused_window_rect(pid: int, timeout: float = 0.3):
         a = _read(w) if w is not None else None
         return a.get("rect") if a else None
     return _run(go, timeout)
+
+
+def pick_window(wins: list[dict], rect, title: str = ""):
+    """The index in `wins` ({"rect", "title"}) of the window with these bounds; two with the same bounds (both filling
+    the screen) are told apart by title. None when that leaves no single one: the wrong window is never raised."""
+    if not rect:
+        return None
+    hits = [i for i, w in enumerate(wins) if w.get("rect") and all(abs(a - b) <= 4 for a, b in zip(w["rect"], rect))]
+    if len(hits) > 1:
+        want = " ".join((title or "").split()).lower()
+        names = {i: " ".join(str(wins[i].get("title") or "").split()).lower() for i in hits}
+        # an app may add its own name to one of the two ("Cart" / "Cart - Google Chrome")
+        hits = [i for i in hits if want and names[i] and (names[i].startswith(want) or want.startswith(names[i]))]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _raise_window(pid: int, rect, title: str) -> bool:
+    from ApplicationServices import AXUIElementPerformAction, AXUIElementSetAttributeValue
+
+    if pid <= 0 or pid in (os.getpid(), os.getppid()):
+        return False
+    app = _app(pid)
+    wins = list(_attr(app, "AXWindows") or [])
+    read = [_read(w) or {} for w in wins]
+    i = pick_window([{"rect": a.get("rect"), "title": a.get("AXTitle")} for a in read], rect, title)
+    if i is None:
+        return False
+    AXUIElementSetAttributeValue(wins[i], "AXMain", True)
+    ok = AXUIElementPerformAction(wins[i], "AXRaise") == 0
+    AXUIElementSetAttributeValue(app, "AXFrontmost", True)
+    return ok
+
+
+def raise_window(pid: int, rect, title: str = "", timeout: float = 0.8) -> bool:
+    """One window of an app, by its bounds and title, in front of the app's others and the app in front."""
+    return bool(_run(lambda: _raise_window(pid, rect, title), timeout))
 
 
 def _equal(a, b) -> bool:

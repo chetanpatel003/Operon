@@ -79,6 +79,15 @@ def _same(a: dict | None, b: dict | None) -> bool:
         (b.get("kind"), b.get("name"), [round(v) for v in b.get("rect") or []])
 
 
+def _in_box(focused: dict | None, box: dict) -> bool:
+    """Is the keyboard's focus in this control? The same kind in the same place; its name may be read another way there
+    (a box with no label is named by what is typed in it)."""
+    if not focused or focused.get("kind") != box.get("kind"):
+        return False
+    a, b = focused.get("rect"), box.get("rect")
+    return _same(focused, box) or bool(a and b and all(abs(p - q) <= 4 for p, q in zip(a, b)))
+
+
 def judge(before: Look, after: Look, fp: dict | None, kind: str, value: str | None = None,
           value_now: str | None = None) -> Check:
     """done, failed or unsure for one action (see the module's notes)."""
@@ -105,9 +114,10 @@ def judge(before: Look, after: Look, fp: dict | None, kind: str, value: str | No
             tuple(sorted(ha.get("state") or ())) != tuple(sorted(hb.get("state") or ()))
             or ha.get("value") != hb.get("value")):
         return Check(DONE, "state")
-    if after.focused and ha is not None and _same(after.focused, ha) and ha.get("kind") in FOCUS_KINDS \
-            and (not _same(after.focused, before.focused) or (kind == "click" and ha.get("kind") == "edit")):
-        return Check(DONE, "focus")
+    if after.focused and ha is not None and _in_box(after.focused, ha) and ha.get("kind") in FOCUS_KINDS \
+            and (not _in_box(before.focused, ha)
+                 or (kind == "click" and (ha.get("kind") == "edit" or after.focused.get("editable")))):
+        return Check(DONE, "focus")  # a click into a box that already had the cursor is done too
     if ha is None:
         return Check(UNSURE, "target_gone")
     if not ha.get("enabled", True):
@@ -172,9 +182,49 @@ PRESS_FRACTIONS = ((0.5, 0.5), (0.5, 0.3), (0.5, 0.7), (0.5, 0.15), (0.5, 0.85),
                    (0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75))
 
 
+def _holds(rect, x: float, y: float) -> bool:
+    return bool(rect) and rect[0] <= x < rect[0] + rect[2] and rect[1] <= y < rect[1] + rect[3]
+
+
+def on_top(P, scope, x: float, y: float) -> bool | None:
+    """Would a click at this point land in the task's own window? None when it can't be told. The window itself counts,
+    and what it opened: a menu, or a window of the app that wasn't there when the task began (a dialog). Another window
+    of the same app doesn't: live, 23 Dec, a second Chrome window over the task's took its clicks."""
+    win = getattr(scope, "window", None) or {}
+    hwnd, pid = int(win.get("hwnd") or 0), int(win.get("pid") or 0)
+    if not hwnd and not pid:
+        return None
+    try:
+        W = P.windows(point=(x, y))
+        if any(_holds(m.get("rect"), x, y) and int(m.get("pid") or pid) == pid for m in getattr(W, "popups", None) or ()):
+            return True
+        under = W.under or {}
+        uh, up = int(under.get("hwnd") or 0), int(under.get("pid") or 0)
+    except Exception:
+        return None
+    if hwnd and uh:
+        return uh == hwnd or (up == pid > 0 and uh not in (getattr(scope, "already_open", None) or ()))
+    return up == pid if up and pid else None
+
+
+def bring_on_top(scope, x: float, y: float) -> bool:
+    """The task's window at this point, brought forward when another one covers it. False: still covered."""
+    from . import platform
+
+    P = platform.get()
+    if on_top(P, scope, x, y) is not False:
+        return True
+    try:
+        P.show_window(scope.window)
+    except Exception:
+        return False
+    return on_top(P, scope, x, y) is not False
+
+
 def press_point(host, rect) -> tuple[float, float]:
-    """A point inside `rect` where the driven window (host.scope.window's process) is the window on top. The centre
-    when it can't be told (no driven window, the platform can't say)."""
+    """A point inside `rect` where the driven window (host.scope.window) is the window on top; when another covers all
+    of it, the window is brought forward and it is looked for again. The centre when it can't be told (no driven window,
+    the platform can't say) or it stays covered (run_step then does nothing)."""
     x, y, w, h = rect
     centre = (x + w / 2, y + h / 2)
     win = getattr(getattr(host, "scope", None), "window", None) or {}
@@ -185,10 +235,16 @@ def press_point(host, rect) -> tuple[float, float]:
 
     try:
         P = platform.get()
-        for fx, fy in PRESS_FRACTIONS:
-            pt = (x + w * fx, y + h * fy)
-            if int((P.windows(point=pt).under or {}).get("pid") or 0) == pid:
-                return pt
+        for tried in (False, True):
+            if tried and not P.show_window(win):
+                break
+            for fx, fy in PRESS_FRACTIONS:
+                pt = (x + w * fx, y + h * fy)
+                top = on_top(P, host.scope, *pt)
+                if top:
+                    return pt
+                if top is None:
+                    return centre
     except Exception:
         pass
     return centre
@@ -313,6 +369,12 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
             turn.emit({"type": "status", "state": "retrying", "text": TRYING})
             record(turn, host, "retry", out.reason, "screen", way=way)
         px, py = await asyncio.to_thread(press_point, host, hit["rect"])
+        scope = getattr(host, "scope", None)
+        if scope is not None and not await asyncio.to_thread(bring_on_top, scope, px, py):
+            # every way acts on what is at that point: another window is there, so none of them may run
+            _attempt(Attempt(way, "not_attempted", "covered"))
+            out.result, out.reason, out.status = "covered", "covered", "unsure"
+            return out
         args = {"x": round(px), "y": round(py)}
         if kind == "set_value":
             args["value"] = value or ""

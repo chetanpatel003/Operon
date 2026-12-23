@@ -331,7 +331,7 @@ class DesktopDriver:
         if name is None or pid <= 0:
             return done(False, reason=errors.NOT_SUPPORTED)
         if not self._front_is_this_app(pid):
-            return done(False, reason=errors.NOT_SUPPORTED)  # a key goes only to the app the task is in, in front
+            return done(False, reason=errors.OFF_WINDOW)  # a key goes only to the app the task is in, in front
         why = await keys_mod.check(command.key or "", self.scope.app, self._focus_kind,
                                    lambda t: keys_mod.ask_card(self.turn, t), self._unsaved,
                                    focus_name=self._focus_name, confirmed=self._confirmed is command)
@@ -340,7 +340,7 @@ class DesktopDriver:
 
         async def send() -> ActResult:
             try:
-                ok = await asyncio.to_thread(platform.get().input, "browser", what="key", key=name, pid=pid)
+                ok = await self._send_key(what="key", key=name, pid=pid)
             except Exception:
                 ok = False
             return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
@@ -406,6 +406,8 @@ class DesktopDriver:
         from ..fake_driver import names_agree
 
         self._hit = None
+        if not await asyncio.to_thread(escalate.bring_on_top, self.scope, x, y):
+            return errors.OFF_WINDOW  # another window is over that point, and stayed there
         try:
             hit = await asyncio.to_thread(platform.get().element_at, x, y, True)
         except Exception:
@@ -504,6 +506,7 @@ class DesktopDriver:
         ref and then by its fingerprint (role and name; a chat row whose time changed). (control, raw, x, y, "") or
         (None, None, 0, 0, errors code)."""
         raw = self._raw.get(ref) or (getattr(self, "_seen", None) or {}).get(ref)
+        covered = False
         for fresh in (False, True):
             if fresh:
                 old = raw
@@ -525,10 +528,11 @@ class DesktopDriver:
             why = await self._point_check(cx, cy, str(raw.get("name") or ""), need_name=False)
             if why and why != errors.OFF_WINDOW:
                 return None, None, 0, 0, why
+            covered = bool(why)
             if not why and (fresh or _same_place(getattr(self, "_hit", None), raw)):
                 c = ctl.to_control(raw, self._ref_of(raw, ref))
                 return c, raw, cx, cy, ""
-        return None, None, 0, 0, errors.NO_SUCH_CONTROL
+        return None, None, 0, 0, errors.OFF_WINDOW if covered else errors.NO_SUCH_CONTROL
 
     async def _refind(self, fingerprint: dict):
         """The raw control matching a fingerprint on the current look (role, a close name, then its path), or None."""
@@ -764,7 +768,12 @@ class DesktopDriver:
             front = P.windows().front or {}
         except Exception:
             return False
-        if int(front.get("pid") or 0) == pid:
+        others = getattr(self.scope, "already_open", None) or ()
+
+        def mine(w: dict) -> bool:  # its own window, or one it opened; not another window the app already had
+            return int(w.get("pid") or 0) == pid and int(w.get("hwnd") or 0) not in others
+
+        if mine(front):
             return True
         try:
             if not P.show_window(self.scope.window):
@@ -772,7 +781,18 @@ class DesktopDriver:
             front = P.windows().front or {}
         except Exception:
             return False
-        return int(front.get("pid") or 0) == pid
+        return mine(front)
+
+    async def _send_key(self, **args) -> bool:
+        """A key through the shell. It says no, with nothing sent, when the task's app isn't the active one: Oculiz's
+        own card or box still has the keyboard after an answer (live, 23 Dec: Enter right after a hand-over). The
+        task's window is then brought forward and the key sent once more."""
+        P = platform.get()
+        if await asyncio.to_thread(P.input, "browser", **args):
+            return True
+        if not await asyncio.to_thread(P.show_window, self.scope.window):
+            return False
+        return bool(await asyncio.to_thread(P.input, "browser", **args))
 
     async def _focus_name(self) -> str:
         """The focused field's name ("Prompt", "Type a message"): whether Enter there sends (keys.sends)."""
@@ -846,6 +866,8 @@ class DesktopDriver:
             return False, None, SENSITIVE.get(out.reason, errors.UNEXPECTED_DIALOG)
         if r == "not_found" or (r == escalate.UNSURE and not ran):
             return False, None, errors.NO_SUCH_CONTROL
+        if r == "covered":
+            return False, None, errors.OFF_WINDOW
         if r == "declined":
             return False, None, errors.DECLINED
         if r == "cancelled":

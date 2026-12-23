@@ -79,6 +79,7 @@ SETTLE_MAX_S = 3.0
 # on loading after the look that followed the click, its title changed again, and that counted as the user switching
 # tabs. A change this soon after our own action is the page loading; the user's own tab switch still pauses after it.
 ACT_GRACE_S = 8.0
+FOCUS_OUTSIDE = "focus_outside_page"  # the address bar or a toolbar has the keyboard, not the page
 ENTER_CHECK_S = 1.5  # how long an Enter has to change the page (its address or title) before it counts as unseen
 
 
@@ -230,19 +231,30 @@ class BrowserDriver(DesktopDriver):
         if not self._front_is_mine():
             return "not_front"
         if not page or not page.get("focus_in_page"):
-            return "focus_outside_page"
+            return FOCUS_OUTSIDE
         if page.get("secure_focus"):
             return errors.SECURE_FIELD
         return None
 
-    async def _shell(self, done, what: str, **args) -> ActResult:
+    async def _ready_in_front(self) -> str:
+        """_ready(), with the task's window brought forward first when it isn't in front or its page lost the focus.
+        "" when a key may go, else the errors code that says why not."""
         why = await self._ready()
-        if why == errors.SECURE_FIELD:
-            return done(False, reason=errors.SECURE_FIELD)
-        if why is not None:
-            return done(False, reason=errors.NOT_SUPPORTED)
+        if why in ("not_front", FOCUS_OUTSIDE):
+            try:
+                shown = await asyncio.to_thread(platform.get().show_window, self.scope.window)
+            except Exception:
+                shown = False
+            if shown:
+                why = await self._ready()
+        return errors.OFF_WINDOW if why == "not_front" else why or ""
+
+    async def _shell(self, done, what: str, **args) -> ActResult:
+        why = await self._ready_in_front()
+        if why:
+            return done(False, reason=why)
         try:
-            ok = await asyncio.to_thread(platform.get().input, "browser", what=what, pid=self.pid, **args)
+            ok = await self._send_key(what=what, pid=self.pid, **args)
         except Exception:
             return done(False, reason=errors.NOT_SUPPORTED)
         return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
@@ -269,13 +281,12 @@ class BrowserDriver(DesktopDriver):
         window or panel can take; if that isn't there or the page doesn't change, the key, to the browser's own process.
         Then: did the page change (its address or title)? Live, 22 Dec: four Enters "ok" and Amazon never searched."""
         before = await asyncio.to_thread(self._page_mark)
-        why = await self._ready()
-        if why == errors.SECURE_FIELD:
-            return done(False, reason=errors.SECURE_FIELD)
-        if why is None:
-            got = await asyncio.to_thread(platform.get().confirm_focused, self.pid, key == "escape")
-            if got == "ran" and await self._changed_since(before):
-                return done(True, changed=True)
+        why = await self._ready_in_front()
+        if why:
+            return done(False, reason=why)
+        got = await asyncio.to_thread(platform.get().confirm_focused, self.pid, key == "escape")
+        if got == "ran" and await self._changed_since(before):
+            return done(True, changed=True)
         r = await self._shell(done, "key", key=key)
         if not r.ok:
             return r

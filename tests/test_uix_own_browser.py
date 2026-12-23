@@ -140,11 +140,11 @@ async def test_key_and_scroll_go_to_the_shell_only_when_front_focused_and_not_se
     r = await d.act(cmd)
     assert r.ok and fb.inputs[-1]["kind"] == "browser" and fb.inputs[-1]["pid"] == 70
     fb.inputs.clear()
-    fb.front = dict(WIN, hwnd=99, pid=99)  # another window in front
-    assert (await d.act(cmd)).reason == errors.NOT_SUPPORTED and fb.inputs == []
+    fb.front = dict(WIN, hwnd=99, pid=99)  # another window in front, and it can't be moved
+    assert (await d.act(cmd)).reason == errors.OFF_WINDOW and fb.inputs == []
     fb.front = dict(WIN)
     fb.page = dict(fb.page, focus_in_page=False)  # focus in the address bar, not the page
-    assert (await d.act(cmd)).reason == errors.NOT_SUPPORTED and fb.inputs == []
+    assert (await d.act(cmd)).reason == "focus_outside_page" and fb.inputs == []
     fb.page = dict(fb.page, focus_in_page=True, secure_focus=True)  # a password field
     assert (await d.act(cmd)).reason == errors.SECURE_FIELD and fb.inputs == []
     await d.close()

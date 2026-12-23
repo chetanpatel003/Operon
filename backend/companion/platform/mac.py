@@ -11,6 +11,7 @@ same logic (platform/recorded.py).
 from __future__ import annotations
 
 import os
+import time
 
 from .base import EMPTY_WINDOW, Monitor, NotAttempted, Shot, Windows, display_of, is_full_screen, mark_menu_bar_hidden
 from .base import NoShell
@@ -18,6 +19,7 @@ from .shell import ShellClient
 from .watch import Poller
 
 _POPUP_LAYERS = {3, 8, 19, 101, 102}
+SHOW_WAIT_S = 0.4  # show_window: how long a window may take to come forward
 DOCK_HWND = -2  # the Dock's stand-in window id: it has no app window of its own
 
 
@@ -187,6 +189,8 @@ class MacPlatform:
         popups = [macos._public(w, display=w["display"], popup=True) for w in wins if w["layer"] in _POPUP_LAYERS]
         everything = Windows(front=front, stack=stack, popups=popups, displays=mons)
         under = everything.at(*point) if point is not None else dict(EMPTY_WINDOW)
+        if under.get("hwnd"):  # a strip an app keeps over the top of its page is that page's window (macos.main_window)
+            under = dict(macos.main_window(under, stack))
         if area is not None:
             stack, popups = everything.on(area, limit=len(stack)), everything.popups_on(area, limit=len(popups))
         return Windows(front=front, stack=stack, popups=popups, displays=mons, under=under)
@@ -251,8 +255,9 @@ class MacPlatform:
         return False
 
     def show_window(self, window: dict) -> bool:
-        """F2 (tab_reuse): bring an app's window to the front by activating its app (tab_reuse only asks for an app's
-        frontmost window). A recorded source: False."""
+        """Bring this window to the front: raised over its app's other windows (by Accessibility, matched by its bounds
+        and title), and its app activated. Activating the app alone brings whichever of its windows was last used. True
+        once its app is in front. A recorded source: False."""
         if not isinstance(self.src, MacSource):
             return False
         pid = int((window or {}).get("pid") or 0)
@@ -261,8 +266,19 @@ class MacPlatform:
         try:
             from AppKit import NSRunningApplication
 
+            from .. import ax
+
+            raised = ax.raise_window(pid, (window or {}).get("rect"), str((window or {}).get("title") or ""))
             app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
-            return bool(app is not None and app.activateWithOptions_(2))  # NSApplicationActivateIgnoringOtherApps
+            if not (app is not None and app.activateWithOptions_(2)) and not raised:  # ...IgnoringOtherApps
+                return False
+            end = time.monotonic() + SHOW_WAIT_S
+            while time.monotonic() < end:  # the window server puts it there a moment later
+                front = self.windows().front or {}
+                if int(front.get("pid") or 0) == pid and (not raised or front.get("hwnd") == window.get("hwnd")):
+                    break
+                time.sleep(0.03)
+            return True
         except Exception:
             return False
 
