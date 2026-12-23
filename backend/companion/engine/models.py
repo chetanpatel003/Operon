@@ -37,6 +37,10 @@ class BrainPlanner:
         self.strong = True
         return True
 
+    def calm(self) -> None:
+        """Back to the everyday model, once the stronger one has the task moving again (23 Dec)."""
+        self.strong = False
+
     async def stream(self, request: PlanRequest) -> AsyncIterator[str]:
         from .. import brain
 

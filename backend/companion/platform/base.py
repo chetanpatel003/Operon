@@ -230,7 +230,7 @@ def mark_menu_bar_hidden(elements: list[dict], monitor: Monitor) -> list[dict]:
 
 # -- the interface ---------------------------------------------------------------
 PERFORM_ACTIONS = ("press", "set_value", "expand", "select", "focus")
-INPUT_KINDS = ("click", "type", "key", "clipboard", "pointer")
+INPUT_KINDS = ("click", "type", "keys", "key", "clipboard", "pointer")
 # Freefall parity: input("pointer", what=...) for the engine's Drive mode (src-tauri shell_socket::pointer_input)
 POINTER_WHATS = ("click", "drag", "move", "scroll")
 POINTER_BUTTONS = ("left", "right", "middle")

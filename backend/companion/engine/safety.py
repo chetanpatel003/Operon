@@ -40,7 +40,7 @@ VALUE_KINDS = frozenset({CommandKind.TYPE, CommandKind.SELECT})
 READ_ONLY_KINDS = frozenset({CommandKind.SCROLL, CommandKind.WAIT_FOR, CommandKind.BACK, CommandKind.HOVER})
 FIELD_ROLES = frozenset({"textbox", "searchbox", "textfield", "text field", "search field", "combobox", "textarea"})
 RISK_THRESHOLD = 0.6
-RISK_TIMEOUT_S = 2.5
+RISK_TIMEOUT_S = 1.5  # 23 Dec: 2.5 s; live, two checks ran out at 2.5 and 3.4 s and the offline answer decided anyway
 OWN_APP_NAMES = ("oculiz",)
 
 
@@ -205,6 +205,25 @@ divide equals equal percent point decimal clear + - * / = % . × ÷ − c ce ac"
     "square root", "square", "reciprocal", "left parenthesis", "right parenthesis"}
 
 
+# A button's words that commit only in context (the dialog around it says what OK does): these always get the risk
+# model, as do icons with no words and every name risky.which flags (send, pay, delete, order, share, ...).
+_DEPENDS = re.compile(r"\b(?:ok|okay|yes|continue|apply|accept|allow|agree|done|proceed|confirm|install|upload|attach|"
+                      r"block|report|leave|exit|quit|empty|clear|rent|reply|forward|archive|save|sign|log|enable|disable|"
+                      r"turn|grant|authori[sz]e|approve|finish|complete|start|run|execute|restart|update|upgrade|join|"
+                      r"follow|unfollow|like|vote|claim|redeem|cancel|close|end|stop|mark|move|copy|keep|replace|"
+                      r"overwrite|merge|connect|disconnect|link|unlink|invite|add|request|verify|use|switch|change|set)\b",
+                      re.I)
+
+
+def plainly_named(name: str) -> bool:
+    """A click target whose own words say it only moves around or shows something: real words (an icon or a lone
+    symbol isn't), nothing risky.which flags, and none of the words whose meaning depends on the dialog."""
+    from . import risky
+
+    words = " ".join((name or "").split())
+    return len(re.findall(r"[^\W\d_]", words)) >= 2 and not risky.which(words) and not _DEPENDS.search(words)
+
+
 def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope], check: Optional[object] = None) -> str:
     """Why this command needs no risk call, or ""."""
     if cmd.kind in READ_ONLY_KINDS:
@@ -218,6 +237,16 @@ def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope],
             and (ctl.role or "").lower() == "button" and " ".join((ctl.name or "").lower().split()) in _PAD \
             and check is not None and getattr(check, "allowed", False) and not getattr(check, "reason_code", ""):
         return "number_pad"
+    if cmd.kind in (CommandKind.CLICK, CommandKind.CLICK_AT) and cmd.count == 1 and cmd.button == "left" \
+            and not cmd.mods and not (ctl is not None and ctl.secure) \
+            and plainly_named(ctl.name if ctl is not None else (cmd.text or "")) \
+            and check is not None and getattr(check, "tier", None) in (Tier.READ, Tier.CHANGE) \
+            and getattr(check, "allowed", False) and not getattr(check, "reason_code", ""):
+        # 23 Dec (the user: "fast and smooth"): a click on "Search", a book's title or "10,509 Reviews" waited 1-3 s
+        # for the risk model. Freefall checks ordinary steps on the computer and asks a model only when unsure. The
+        # code rules have passed it; the driver checks that the thing really at the point agrees; the gate's commit
+        # rules (a send task's Send, a payment's every button) still ask.
+        return "plainly_named"
     if cmd.kind == CommandKind.KEY and cmd.key not in ("Enter", "Space") and cmd.key not in KEY_COMBOS:
         return "plain_key"  # Delete too: the Driver sees what has the keyboard, and asks unless it is text (keys.check)
     if cmd.kind == CommandKind.TYPE and ctl is not None and not ctl.secure and (ctl.role or "").lower() in FIELD_ROLES \

@@ -487,7 +487,7 @@ def _sight_driver(monkeypatch, at=None, focus=None):
             return focus
 
         def value_at(self, x, y):
-            return "".join(t for k, t in sent if k == "type")
+            return "".join(t for k, t in sent if k in ("type", "keys"))
 
         def input(self, what, **kw):
             sent.append((what, kw.get("text", "")))
@@ -501,7 +501,7 @@ def _sight_driver(monkeypatch, at=None, focus=None):
     d._raw, d.at_point = {}, ""
     d.scope = type("S", (), {"window": {"pid": 7}, "app": "Canvas"})()
     d._front_is_this_app = lambda pid: True
-    d._gate = lambda: Gate()
+    d._gate = lambda *a: Gate()
 
     async def nap(s):
         return None
@@ -690,7 +690,7 @@ def test_a_sum_goes_to_a_calculator_whatever_button_has_the_focus(monkeypatch):
     done = lambda ok, changed=None, reason="": ActResult(ok, changed=changed, reason=reason)
     d, sent = _sight_driver(monkeypatch, focus={"kind": "button", "name": "Clear"})
     assert asyncio.run(d._type_here(translator.translate('type "2340*0.15="').command, done)).ok
-    assert sent == [("type", "2340*0.15=")]
+    assert sent == [("keys", "2340*0.15=")]  # real key presses since 23 Dec (the clipboard stays)
 
 
 def test_a_video_that_does_not_start_is_not_called_playing(monkeypatch):
@@ -956,7 +956,7 @@ def test_a_drag_that_starts_on_selected_text_clicks_first_so_it_selects(monkeypa
         monkeypatch.setattr(platform, "get", lambda s=selected: types.SimpleNamespace(in_text_selection=lambda x, y: s))
         me = types.SimpleNamespace(scope=types.SimpleNamespace(window={"pid": 7}, app="Word"),
                                    _front_is_this_app=lambda pid: True, _in_window=lambda x, y: True,
-                                   _sender=sender, _sender_click=sender_click, _gate=lambda: Gate())
+                                   _sender=sender, _sender_click=sender_click, _gate=lambda *a: Gate())
 
         async def no_problem(*a, **k):
             return ""

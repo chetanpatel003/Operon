@@ -1793,6 +1793,12 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
         just = STATE.tasks.just_ended()
         if just is None or just[0].id != d.task_id or STATE.tasks.revive(just[0]) is None:
             d = resolve.Decision("new", "no_active", ms=d.ms)
+        elif str(getattr(just[0], "goal", "") or "").strip():
+            # Live, 22 Dec: "continue" came back as the request itself, so the engine's scope was "continue" and the
+            # task's own site asked "Open amazon.in? amazon.in isn't a site you asked for." The task's own words go on.
+            turn.resolved = d
+            turn.tr.rec["resolver"] = d.trace()
+            return resume_request(just[0].goal)
     turn.resolved = d
     turn.tr.rec["resolver"] = d.trace()
     clar = d if d.rule == "words:clarify" else turn.backup_decision if (
@@ -1815,6 +1821,11 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
     turn.emit({"type": "task", "title": "", "new": True})
     await _say_once(turn, "new_task", NEW_TASK_LINE, 10)
     return None
+
+
+def resume_request(goal: str) -> str:
+    """What a resumed task asks: its own words, and that what is already done stays done (the screen shows it)."""
+    return f"{goal.strip()} (carry on from where you stopped: what is already done stays done; look at the screen first)"
 
 
 SETTING_OFF_REASON = "setting_off"  # autopilot/errors.SETTING_OFF: the trace's reason for an R10 line

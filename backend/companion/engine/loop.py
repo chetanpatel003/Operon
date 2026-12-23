@@ -67,7 +67,8 @@ LIMIT_LINES = {
 
 @dataclass(frozen=True)
 class EngineLimits:
-    max_looks: int = 15
+    max_looks: int = 15  # looks that moved nothing forward (23 Dec; until then every look counted)
+    max_all_looks: int = 40  # every look, however well the task is going
     max_commands: int = 40
     max_seconds: float = 300.0
     max_bad_lines: int = 3
@@ -1009,10 +1010,20 @@ class Engine:
             self._recipe = None
         return EngineResult(outcome, line, self.mode, self.tasks, self.looks, self.acted, self.task_id)
 
+    def _count_look(self) -> None:
+        """One more look; the look before it was a moving one when a step acted since it."""
+        if self.looks and self.acted > getattr(self, "_acted_at_look", 0):
+            self._moving_looks = getattr(self, "_moving_looks", 0) + 1
+        self._acted_at_look = self.acted
+        self.looks += 1
+
     def _limit(self) -> str:
         if self.work_credits >= self.limits.max_credits:
             return "credits"
-        if self.looks >= self.limits.max_looks:
+        # Live, 22 Dec: Amazon -> a reviews screenshot -> WhatsApp stopped one click from the end at 15 looks, every one
+        # of which had moved the task on. A look that a working step followed isn't a wasted one.
+        idle = self.looks - getattr(self, "_moving_looks", 0)
+        if idle >= self.limits.max_looks or self.looks >= getattr(self.limits, "max_all_looks", 40):
             return "looks"
         if self.acted >= self.limits.max_commands:
             return "commands"
@@ -1857,7 +1868,7 @@ class Engine:
         obs = Observation(lane=getattr(self.driver, "lane", Lane.DESKTOP), controls=(), data_text="",
                           title=str(window.get("title") or ""), where="", window_id=str(window.get("hwnd") or ""),
                           ts=time.time())
-        self.looks += 1
+        self._count_look()
         self._obs, self._stale, self._unseen = obs, False, False
         self.trace.event("look", n=self.looks, controls=0, picture=False, ms=0, light=True)
         return obs
@@ -1871,7 +1882,7 @@ class Engine:
             except Exception:
                 pass
         obs = await self.driver.observe()
-        self.looks += 1
+        self._count_look()
         self._obs, self._stale, self._unseen = obs, False, False
         if self._asked_in is None and (obs.where or obs.title):
             self._asked_in = (obs.where or "", obs.title or "")
@@ -2733,6 +2744,15 @@ class Engine:
                                    "PICTURE (click_at what you see, then type \"text\"), or the keyboard.")
             self._miss(res.reason or "act_failed")
             raise _Replan()
+        if res.changed is not False and self._escalated:
+            # 23 Dec: after one miss the stronger planner (Sonnet, x7 credits, no faster) planned the rest of the task:
+            # live, 13 of 15 looks. Once a step it planned works, the everyday model plans again; another miss brings
+            # the stronger one back.
+            down = getattr(self.planner, "calm", None)
+            if callable(down):
+                down()
+                self._escalated, self._misses = False, 0
+                self.trace.event("calm")
         if cmd.kind == CommandKind.SCROLL:
             self._scrolled += 1
         self._unseen = self._unseen or res.changed is not True

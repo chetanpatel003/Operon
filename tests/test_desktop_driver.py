@@ -61,7 +61,7 @@ class FakeShell:
             x, y = self.world.to_log(args["x"], args["y"])
             self.world.snap["cursor"] = [round(x), round(y)]
             self.world.clicked(x, y)
-        elif kind == "type":
+        elif kind in ("type", "keys"):
             self.world.typed(args.get("text", ""))
         return True
 
