@@ -29,7 +29,7 @@ from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Lane, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
-from . import asked_send, open_doc, surface as surface_mod
+from . import asked_send, clip, open_doc, surface as surface_mod
 from .open_doc import watches
 from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod
 from .frames import FrameGate
@@ -255,6 +255,19 @@ def web_lookup(goal: str) -> Optional[tuple]:
         return None
     site = site or _LOOKUP_SITE[1]
     return site[1], site[2] + quote_plus(q), q
+
+
+def _where_raised(e: BaseException) -> str:
+    """file:line:function of the innermost frame of Oculiz's own code where e was raised (no values, no text)."""
+    import os
+    import traceback as _tb
+
+    frames = _tb.extract_tb(e.__traceback__) if e.__traceback__ else []
+    ours = [f for f in frames if "companion" in f.filename.replace("\\", "/")] or frames
+    if not ours:
+        return ""
+    f = ours[-1]
+    return f"{os.path.basename(f.filename)}:{f.lineno}:{f.name}"
 
 
 def _media(action: str, app: str) -> dict:
@@ -888,6 +901,7 @@ class Engine:
         self._told = 0  # say lines and drawings the user has seen
         self._shown_line = ""
         self._typed: Optional[asked_send.Typed] = None  # the last thing typed, until anything else is done
+        self._clicked: Optional[Control] = None  # the control the last step clicked (clip.py: its box, its address)
         self._chat = ""  # the chat this task opened (a row named in the user's words): the send card names it
         self._said_text = ""  # the words typed since the last send, for the send card when the box can't be read
         self._last_insert = ""  # what went into a box just before: "paste" or the typed text (asked_send.joined)
@@ -1058,7 +1072,7 @@ class Engine:
             raise
         except Exception as e:  # a bug must end the task, never leave it half-acting
             res = self._result(FAILED, "Something went wrong, so I stopped.")
-            self.trace.event("error", error=type(e).__name__)
+            self.trace.event("error", error=type(e).__name__, where=_where_raised(e))
         if res.outcome == DONE and self._play_before is not None:
             await self._started_from_the_start()
         self.trace.event("end", outcome=res.outcome, looks=self.looks, acted=self.acted,
@@ -1076,7 +1090,16 @@ class Engine:
             self.trace.event("play", phase="start", origin="instant:play")
             await asyncio.sleep(0)  # let the lookup send its request before the look starts reading the screen
         if self.instant is not None:
-            res = await self._instant()
+            try:
+                res = await self._instant()
+            except (_Finish, _Replan, asyncio.CancelledError):
+                raise
+            except Exception as e:
+                # a shortcut's bug is never the task's end: the planner does it the ordinary way (live, 23 Dec:
+                # "pause spotify" ended "Something went wrong" on an AttributeError in the media shortcut)
+                self.trace.event("instant", kind=self.instant.kind, outcome="error_to_planner",
+                                 error=type(e).__name__, where=_where_raised(e))
+                res = None
             if res is not None:
                 return res
         elif live_question(self.goal):  # in every mode: nothing on the screen is touched
@@ -1958,6 +1981,7 @@ class Engine:
         t0 = time.monotonic()
         first = True
         n_lines = 0
+        held: Optional[str] = None  # a say line waiting for the next one (_line_held)
         agen = self.planner.stream(req)
         try:
             while True:
@@ -1986,9 +2010,11 @@ class Engine:
                     n_lines += 0 if line.lower().startswith("office ") else 1  # many small edits in one go are fine
                     if n_lines > MAX_LINES:
                         return None
-                    await self._line(line)
+                    held = await self._line_held(line, held)
             for line in reader.flush():
-                await self._line(line)
+                held = await self._line_held(line, held)
+            if held is not None:
+                await self._line(held)
         except _Replan:
             return None
         except PlannerError as e:
@@ -2000,6 +2026,22 @@ class Engine:
             except Exception:
                 pass
         self.trace.event("planner", outcome="end", ms=int((time.monotonic() - t0) * 1000), lines=n_lines)
+        return None
+
+    async def _line_held(self, line: str, held: Optional[str]) -> Optional[str]:
+        """A say line waits for the next line: a done right after it that already tells the same thing is the one
+        answer (lines.covers), so the say is dropped. Anything else runs the say first, then itself."""
+        from .lines import covers, said_of
+
+        if held is not None:
+            done = said_of(line, "done")
+            if done is not None and covers(done, said_of(held, "say") or ""):
+                self.trace.event("line", ok=True, reason="say_in_done")
+            else:
+                await self._line(held)
+        if said_of(line, "say") is not None:
+            return line
+        await self._line(line)
         return None
 
     async def _next_chunk(self, agen, timeout: float) -> Optional[str]:
@@ -2747,14 +2789,25 @@ class Engine:
         entry = self.tasks.add_command(what, cmd.kind.value, tasks_mod.RUNNING, verdict.rule, target)
         t1 = time.monotonic()
         cmd, gap = asked_send.joined(cmd, self._last_insert)
+        # a copied link is that link (clip.py): the address bar it is copied from, read before the keys go
+        link = next((a for a in (clip.address_in(c) for c in (ctl, self._clicked, asked_send.cursor_box(self._obs)))
+                     if a), "") if clip.copies(cmd) else ""
+        if (asked_send.pastes(cmd) or (cmd.kind == CommandKind.TYPE and ctl is None)) and self._clicked is not None \
+                and modes.acts(self.mode):
+            # right after a click that opened something (a chat): the cursor reaches its box before the text goes
+            self.trace.event("clip", phase="wait_box", got=await clip.wait_for_box())
         if gap is not None:
             await self.actor(gap, None, self._obs, True)  # a space between the words and what is pasted after them
         res = await self.actor(cmd, ctl, self._obs, confirmed)
         self.acted += 1
         self._driven += 1
         self._note_step(cmd, ctl)
-        if res.ok and res.changed is True and cmd.kind not in READ_ONLY_KINDS:
-            # Real progress: the planner's earlier slips are forgiven. max_bad_lines counts slips IN A ROW (live, 23
+        if link and res.ok and modes.acts(self.mode):
+            self.trace.event("clip", phase="copy_link", got=await clip.make_sure_copied(link))  # never the address
+        self._clicked = ctl if cmd.kind == CommandKind.CLICK else None
+        if res.ok and res.changed is not False and cmd.kind not in READ_ONLY_KINDS:
+            # Real progress (or the driver can't tell, as in a browser: live, 23 Dec Canva round 3, every click was
+            # changed=None and the slips never reset): the planner's earlier slips are forgiven. max_bad_lines counts slips IN A ROW (live, 23
             # Dec: a Canva post was 7 steps in when its third scattered slip of the task ended it)
             self._bad = 0
         if asked_send.pastes(cmd):

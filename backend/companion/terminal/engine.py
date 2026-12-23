@@ -790,7 +790,13 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
             after.append(c)
             continue
         if c.verb in OPEN_VERBS and _several(c, st.rc):
-            return await _picker_for(turn, host, st, _paths_for(c, st.rc), c.verb)
+            if words.only_shows(turn.user_text):
+                from .command import Command as _Cmd
+
+                c = _Cmd("list", {"path": c.args["path"], "sort": "modified", "reverse": False, "hidden": False},
+                         pack=c.pack, dialect=c.dialect, line=c.line)  # "show me the PDFs": the list is the answer
+            else:
+                return await _picker_for(turn, host, st, _paths_for(c, st.rc), c.verb)
         o = expand(c, st.rc)
         if o.code == "refused" and o.folder and folders.check(o.folder, st.rc.task_id).reason == "not_approved":
             # A change in a folder not approved yet: the folder card asks, then the command is worked out again.

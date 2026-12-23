@@ -56,7 +56,14 @@ class Typed:
 
     @property
     def search(self) -> bool:
-        return (self.ctl.role or "").lower() in ("searchbox", "search field") or bool(_SEARCH.match((self.ctl.name or "").strip()))
+        """Enter in this box never sends: a search box, or any box commits.py says sends nothing (an address bar,
+        a subject, To/Cc, a file name), or what was typed is a web address. Live, 23 Dec: typing
+        "httpbin.org/forms/post" in Edge's "Address and search bar" and pressing Enter asked 'Send ... on Edge?'."""
+        from .. import commits
+
+        name = (self.ctl.name or "").strip()
+        return (self.ctl.role or "").lower() in ("searchbox", "search field") or bool(_SEARCH.match(name)) \
+            or bool(commits._NOT_SEND_FIELD.search(name)) or commits.looks_like_address(self.text or "")
 
 
 _SEARCH = re.compile(r"^(?:search|find|filter|look\s+up)\b", re.I)

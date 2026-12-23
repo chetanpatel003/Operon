@@ -439,12 +439,33 @@ def translate_many(reply: str) -> list:
     return out
 
 
+def without_aside(line: str) -> str:
+    """A command line with the model's own aside after it ("click @12 "Text" — the panel opens"): the part before
+    the first dash or semicolon outside quotes, or "" when there is no such aside. Live, 23 Dec (Canva)."""
+    if not isinstance(line, str) or "\n" in line.strip():
+        return ""
+    quoted = False
+    for i, ch in enumerate(line):
+        if ch == '"':
+            quoted = not quoted
+        elif not quoted and (ch in "\u2014\u2013;" or (ch == "-" and line[i - 1:i + 2] in (" - ", " --"))):
+            head = line[:i].rstrip()
+            return head if head and head != line.strip() else ""
+    return ""
+
+
 def translate(reply: str) -> Parsed:
     """The reply's one Command, or a refusal. Never raises, never runs anything."""
     try:
         cmd = _parse(reply)
         return Parsed(command=cmd)
     except _Bad as e:
+        head = without_aside(reply)
+        if head:
+            try:
+                return Parsed(command=_parse(head))  # the command stands; the aside is dropped, never run
+            except _Bad:
+                pass
         # The log holds the code and the reason only: not the reply (it may hold what the page told the model).
         log.warning("autopilot translator refused a reply: %s (%s)", e.reason, e.detail)
         return Parsed(reason=e.reason, detail=e.detail)

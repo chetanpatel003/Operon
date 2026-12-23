@@ -161,6 +161,22 @@ def ai_prompt(field_name: str, where: str = "") -> bool:
     return bool(_AI_PROMPT.search(_clean(field_name or "")[:80]) or (where and _AI_SITES.search(where)))
 
 
+_AI_TITLE = re.compile(r"(?:^|[-|\u2013\u2014]\s*)(?:claude|chatgpt|gemini|microsoft\s+copilot|copilot|perplexity|grok|"
+                       r"deepseek|le\s+chat|meta\s+ai)(?:\s*[-|\u2013\u2014]|\s*$)", re.I)
+
+
+def ai_screen(obs) -> bool:
+    """The screen is an AI assistant's chat: a prompt box on it, or the page/window is one (claude.ai, chatgpt.com,
+    "New chat - Claude - Microsoft Edge"). Its Send button asks the AI, like a search; no person gets anything."""
+    if obs is None:
+        return False
+    where, title = str(getattr(obs, "where", "") or ""), str(getattr(obs, "title", "") or "")
+    if _AI_SITES.search(where) or _AI_SITES.search(title) or _AI_TITLE.search(title):
+        return True
+    return any((getattr(c, "role", "") or "").lower() in ("textbox", "edit", "textarea", "document", "combobox")
+               and ai_prompt(getattr(c, "name", "") or "") for c in (getattr(obs, "controls", ()) or ()))
+
+
 def sends_on_enter(field_name: str) -> bool:
     """The focused field sends its words on Enter (a chat's message box, a comment box)."""
     n = _clean(field_name)[:80]

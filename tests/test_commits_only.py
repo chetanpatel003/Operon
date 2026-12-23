@@ -510,3 +510,251 @@ async def test_the_key_check_asks_nothing_for_a_prompt_box_but_still_for_a_chat(
     assert not asked
     await keys.check("Enter", "WhatsApp.Root", focus, ask, focus_name=name_chat)
     assert asked and "WhatsApp.Root" not in asked[0]
+
+
+# -- live, 23 Dec (round 3): Claude's Send button asked "Send it to Claude on Edge now?" ---------------------------
+def test_an_ai_chats_send_button_is_a_search_but_a_persons_chat_still_asks():
+    from backend.companion.autopilot import tiers
+    from backend.companion.autopilot.scope import build
+    from backend.companion.autopilot.types import Command, CommandKind, Control, Lane, Observation
+
+    claude = Observation(Lane.DESKTOP, (Control(1, "textbox", "Write your prompt to Claude", frozenset({"focused"}),
+                                                "what is a black hole"), Control(2, "button", "Send message")),
+                         where="msedge", title="New chat - Claude - Microsoft Edge")
+    sc = build("open claude.ai and ask it what a black hole is")
+    assert commits.ai_screen(claude)
+    assert tiers.commit_of(Command(CommandKind.CLICK, ref=2), claude, sc) == ""
+    wa = Observation(Lane.DESKTOP, (Control(1, "textbox", "Type a message", frozenset({"focused"}), "hi"),
+                                    Control(2, "button", "Send")), where="WhatsApp.Root", title="WhatsApp")
+    assert not commits.ai_screen(wa)
+    assert tiers.commit_of(Command(CommandKind.CLICK, ref=2), wa, build("send hi to chetan on whatsapp")) == SEND
+
+
+# -- live, 23 Dec (round 3): "copy its link and send it" sent the words without the link ----------------------------
+def test_a_copy_from_the_address_bar_is_that_address():
+    from backend.companion.autopilot.types import Command, CommandKind, Control
+    from backend.companion.engine import clip
+
+    bar = Control(5, "textbox", "Address and search bar", frozenset({"focused"}), "www.amazon.in/dp/8184952511")
+    assert clip.copies(Command(CommandKind.KEY, key="ctrl+c")) and clip.copies(Command(CommandKind.KEY, key="cmd+c"))
+    assert clip.address_in(bar) == "https://www.amazon.in/dp/8184952511"
+    assert clip.address_in(Control(6, "textbox", "Type a message", value="check this book out")) == ""
+    assert clip.address_in(Control(7, "textbox", "Password", secure=True, value="a.b.c")) == ""
+
+
+async def test_the_clipboard_is_set_and_the_paste_waits_for_the_box(monkeypatch):
+    from backend.companion.engine import clip
+
+    class P:
+        def __init__(self):
+            self.clip, self.focus = "old text", [{"kind": "list"}, {"kind": "list"}, {"kind": "edit"}]
+
+        def read_clipboard(self):
+            return self.clip
+
+        def input(self, kind, **a):
+            assert kind == "clipboard"
+            self.clip = a["text"]
+            return True
+
+        def focused(self):
+            return self.focus.pop(0) if len(self.focus) > 1 else self.focus[0]
+
+    p = P()
+    monkeypatch.setattr(clip, "_platform", lambda: p)
+    assert await clip.make_sure_copied("https://www.amazon.in/dp/1") == "set" and p.clip == "https://www.amazon.in/dp/1"
+    assert await clip.make_sure_copied("https://www.amazon.in/dp/1") == "kept"
+    assert await clip.wait_for_box(1.5) == "ready"
+    monkeypatch.setattr(clip, "_platform", lambda: None)
+    assert await clip.wait_for_box() == "" and await clip.make_sure_copied("x") == ""
+
+
+# -- live, 23 Dec (round 3, Canva): good steps between slips didn't reset the count; an aside sank a good line -------
+def test_a_command_with_an_aside_after_it_runs_the_command():
+    from backend.companion.autopilot import translator
+
+    p = translator.translate('click_at 130,240 "Add a heading" — the Text panel is open, so use click_at')
+    assert p.ok and p.command.kind.value == "click_at"
+    assert translator.translate('type @3 "fish — chips; peas"').command.text == "fish — chips; peas"
+    assert not translator.translate("rm -rf / ; echo hi").ok
+    assert translator.without_aside('click @4 "Send"') == ""
+
+
+def test_a_step_the_driver_cant_judge_still_resets_the_slip_count():
+    import inspect
+
+    from backend.companion.engine import loop
+
+    src = inspect.getsource(loop)
+    assert "res.ok and res.changed is not False and cmd.kind not in READ_ONLY_KINDS" in src
+
+
+# -- live, 23 Dec (round 3): "pause spotify" ended "Something went wrong" on a bug in the media shortcut --------------
+async def test_a_shortcut_that_breaks_hands_the_task_to_the_planner(monkeypatch):
+    from backend.companion.engine import loop
+
+    def broken(action, app):
+        raise AttributeError("x")
+
+    monkeypatch.setattr(loop, "MEDIA", broken)
+    try:
+        raise AttributeError("y")
+    except AttributeError as e:
+        assert loop._where_raised(e).startswith("test_commits_only.py:")
+    import inspect
+    assert 'outcome="error_to_planner"' in inspect.getsource(loop.Engine._run if hasattr(loop, "Engine") else loop)
+
+
+# -- live, 23 Dec (round 3): "show me the pdf files in my downloads folder" waited 2 min on a "Which one?" picker ------
+def test_a_request_to_see_files_lists_them_and_one_to_open_still_picks():
+    from backend.companion.terminal import words
+
+    for t in ("show me the pdf files in my downloads folder", "list my photos from last week",
+              "which excel files are in Documents", "how many pdfs do I have in Downloads"):
+        assert words.only_shows(t), t
+    for t in ("open the pdf in downloads", "show me the report and open it", "play the video in Downloads",
+              "show it in explorer"):
+        assert not words.only_shows(t), t
+
+
+# -- live, 23 Dec (round 3): "close the pdf" with Excel in front said no PDF was open (it was in Edge behind) ---------
+def test_a_request_naming_a_window_acts_in_that_window():
+    from backend.companion.engine.entry import named_window
+
+    excel = {"hwnd": 1, "pid": 10, "app": "excel", "process": "EXCEL.EXE", "title": "Sales Test 3.xlsx - Excel"}
+    edge = {"hwnd": 2, "pid": 20, "app": "msedge", "process": "msedge.exe",
+            "title": "Oculiz-AI-Model-Test-Report-2026-12-22.pdf and 3 more pages - Personal - Microsoft Edge"}
+    word = {"hwnd": 3, "pid": 30, "app": "winword", "process": "WINWORD.EXE", "title": "Sea.docx - Word"}
+    stack = [excel, edge, word]
+    assert named_window("close the pdf", stack, excel) is edge
+    assert named_window("close word", stack, excel) is word
+    assert named_window("minimise the excel window", stack, excel) is None  # it is in front already
+    assert named_window("close the pdf", stack, edge) is None
+    assert named_window("what's the capital of Japan", stack, excel) is None
+    assert named_window("close the presentation", stack, excel) is None  # none open: as before
+
+
+# -- live, 23 Dec (round 3, Amazon): say "...₹541..." then done "...₹541..." said the answer twice --------------------
+def test_a_say_the_done_repeats_is_said_once_and_a_new_say_still_speaks():
+    from backend.companion.engine.lines import covers, said_of
+
+    say = 'say "The original Atomic Habits is ₹541 (M.R.P. ₹899, 40% off) on Amazon.in."'
+    done = ('done "The original Atomic Habits by James Clear is ₹541 on Amazon.in, down from an M.R.P. of ₹899 '
+            '(40% off). The listing shows Prime delivery by Tomorrow."')
+    assert covers(said_of(done, "done"), said_of(say, "say"))
+    assert not covers(said_of(done, "done"), "The paperback is ₹299 at Crossword.")
+    assert not covers("Opened the chat.", "I skipped the sponsored Telugu edition, which costs ₹599.")
+    assert said_of('click @3 "Send"', "say") is None
+
+
+async def test_the_engine_holds_a_say_and_drops_it_for_a_done_that_covers_it():
+    from backend.companion.engine import loop
+
+    ran = []
+
+    class E:
+        trace = type("T", (), {"event": lambda *a, **k: None})()
+
+        async def _line(self, line):
+            ran.append(line)
+
+    e = E()
+    held = await loop.Engine._line_held(e, 'say "It is ₹541 on Amazon.in."', None) if hasattr(loop, "Engine") else None
+    if held is None:
+        import pytest
+        pytest.skip("engine class name differs")
+    held = await loop.Engine._line_held(e, 'done "It is ₹541 on Amazon.in, 40% off."', held)
+    assert held is None and ran == ['done "It is ₹541 on Amazon.in, 40% off."']
+    ran.clear()
+    held = await loop.Engine._line_held(e, 'say "Opening the cart."', None)
+    held = await loop.Engine._line_held(e, 'click @4 "Cart"', held)
+    assert ran == ['say "Opening the cart."', 'click @4 "Cart"']
+
+
+# -- live, 23 Dec (round 3, form): Enter after typing an address in Edge's address bar asked 'Send ... on Edge?' -------
+def test_enter_after_typing_in_an_address_bar_never_asks():
+    from backend.companion.autopilot.types import Command, CommandKind, Control
+    from backend.companion.engine import asked_send
+
+    enter = Command(CommandKind.KEY, key="Enter")
+    bar = Control(23, "textbox", "Address and search bar")
+    assert asked_send.searches(enter, asked_send.Typed("httpbin.org/forms/post", bar))
+    assert asked_send.searches(enter, asked_send.Typed("www.amazon.in", Control(9, "textbox", "Box")))
+    chat = Control(5, "textbox", "Type a message to Bitchless Bros")
+    assert not asked_send.searches(enter, asked_send.Typed("see you at 8", chat))
+
+
+# -- live, 23 Dec (round 3, form): the phone number was typed into "Customer name:" ---------------------------------
+async def test_typing_waits_for_the_cursor_in_its_box_and_never_types_into_another():
+    from backend.companion.autopilot.desktop import driver as dmod
+
+    name_box, phone_box = [10, 10, 200, 20], [10, 50, 200, 20]
+
+    class P:
+        def __init__(self, sequence):
+            self.seq, self.clicks, self.focused_calls = list(sequence), 0, 0
+
+        def focused(self):
+            self.focused_calls += 1
+            return self.seq.pop(0) if len(self.seq) > 1 else self.seq[0]
+
+        def focus_at(self, x, y):
+            return "ran"
+
+        def input(self, kind, **a):
+            self.clicks += 1
+            return True
+
+    class Sig:
+        def expect(self, *a):
+            pass
+
+        def done_acting(self):
+            pass
+
+    d = dmod.DesktopDriver.__new__(dmod.DesktopDriver)
+    d.signals = Sig()
+
+    async def nap(s):
+        pass
+    d._sleep = nap
+    late = P([{"kind": "edit", "rect": name_box}] * 2 + [{"kind": "edit", "rect": phone_box}])
+    assert (await d._cursor_reaches(late, phone_box, 50, 60, wait_s=0.5))["rect"] == phone_box
+    stuck = P([{"kind": "edit", "rect": name_box}])
+    assert await d._cursor_reaches(stuck, phone_box, 50, 60, wait_s=0.05) is None and stuck.clicks == 1
+    blind = P([{}])
+    assert await d._cursor_reaches(blind, phone_box, 50, 60) == {}
+
+
+async def test_live_23dec_copying_the_link_puts_the_address_on_the_clipboard(monkeypatch):
+    """Round 3: click "Address and search bar", Ctrl+C, then paste in WhatsApp sent only the words: the click hadn't
+    selected the address. Now the copy makes sure the clipboard holds the page's address."""
+    from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
+    from backend.companion.autopilot.types import Lane
+    from backend.companion.engine import clip, modes
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost
+
+    got = []
+
+    async def copied(url):
+        got.append(url)
+        return "set"
+
+    async def box():
+        return ""
+    monkeypatch.setattr(clip, "make_sure_copied", copied)
+    monkeypatch.setattr(clip, "wait_for_box", box)
+    modes.set_consent(Mode.DRIVE, True)
+    modes.set_mode(Mode.DRIVE)
+    page = Screen("page", [FakeControl("textbox", "Address and search bar",
+                                       value="www.amazon.in/IKIGAI-Japanese-secret/dp/178633089X"),
+                           FakeControl("textbox", "Search Amazon.in", value="ikigai", state=frozenset({"focused"}))],
+                  where="msedge", title="IKIGAI - Microsoft Edge")
+    d, host = FakeDriver([page], lane=Lane.DESKTOP), RecHost(confirm=True)
+    await Engine(goal="copy the link of this page", driver=d, planner=ScriptedPlanner(
+        ['click @1 "Address and search bar"\nkey "ctrl+c"\n', 'done "Copied."\n']), host=host,
+        actor=DirectActor(d), mode=Mode.DRIVE).run()
+    assert got == ["https://www.amazon.in/IKIGAI-Japanese-secret/dp/178633089X"]

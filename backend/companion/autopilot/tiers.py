@@ -510,8 +510,9 @@ def commit_of(command: Command, obs: Observation, scope: TaskScope) -> str:
         f = next((c for c in obs.controls if "focused" in c.state), None)
         field = (f.name or "") if f is not None else ""
         value = str(f.value or "") if f is not None and not f.secure else ""
-    return commits.of_command(kind.value, name=name, role=role, key=command.key or "", field_name=field, scope=scope,
-                              drop=drop, field_value=value)
+    got = commits.of_command(kind.value, name=name, role=role, key=command.key or "", field_name=field, scope=scope,
+                             drop=drop, field_value=value)
+    return "" if got == commits.SEND and commits.ai_screen(obs) else got  # asking an AI is a search
 
 
 def _check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Optional[Tier] = None,

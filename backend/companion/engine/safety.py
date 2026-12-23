@@ -351,10 +351,13 @@ class Safety:
             from .asked_send import cursor_box
 
             box = ctl if ctl is not None and (ctl.role or "").lower() in _BOXES else cursor_box(obs)
-        return commits.of_command(cmd.kind.value, name=name or "", role=(ctl.role if ctl is not None else ""),
+        kind = commits.of_command(cmd.kind.value, name=name or "", role=(ctl.role if ctl is not None else ""),
                                   key=cmd.key or "", scope=self.scope(goal), drop=drop,
                                   field_name=(box.name or "") if box is not None else "",
                                   field_value=str(box.value or "") if box is not None else "")
+        if kind == commits.SEND and commits.ai_screen(obs):
+            return ""  # asking an AI assistant (its Send button, Enter) is a search, not a message to a person
+        return kind
 
     async def assess(self, cmd: Command, ctl: Optional[Control], obs: Observation, mode: Mode,
                      goal: str = "", use_model: bool = True) -> Verdict:

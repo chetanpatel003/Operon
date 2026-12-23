@@ -158,6 +158,14 @@ async def _front_driver(turn, here: bool = False):
             platform.get().show_window(back)
         except Exception:
             pass
+    named = named_window(getattr(turn, "user_text", "") or "", getattr(wins, "stack", None) or [], front) \
+        if not opened and wins is not None else None
+    if named is not None:
+        front = named  # the window the request names, not whichever happens to be in front
+        try:
+            platform.get().show_window(named)
+        except Exception:
+            pass
     if opened and wins is not None:
         # the window that opened the page (its title changed), even if Windows kept it behind: never the one in front
         turn.engine_opened_hwnd = 0
@@ -375,6 +383,41 @@ def minimised_windows() -> list:
         return [w for w in arrange.windows() if isinstance(w, dict) and w.get("minimized")]
     except Exception:
         return []
+
+
+_ACT_ON = re.compile(r"\b(?:close|quit|exit|minimi[sz]e|maximi[sz]e|hide|switch\s+to|go\s+(?:back\s+)?to|bring\s+up|"
+                     r"focus(?:\s+on)?|scroll(?:\s+(?:down|up))?\s+(?:in|on))\s+(?:the\s+|my\s+|that\s+|this\s+)?"
+                     r"(?P<what>[\w .+-]{2,40}?)(?:\s+(?:window|tab|app|file))?\s*(?:[.,!?]|$|\s+(?:and|then)\b)", re.I)
+_DOC_KINDS = {"pdf": (".pdf",), "pdf file": (".pdf",), "spreadsheet": (".xlsx", ".xls", ".csv"),
+              "excel file": (".xlsx", ".xls", ".csv"), "workbook": (".xlsx", ".xls"), "document": (".docx", ".doc"),
+              "word file": (".docx", ".doc"), "doc": (".docx", ".doc"), "presentation": (".pptx", ".ppt"),
+              "deck": (".pptx", ".ppt"), "ppt": (".pptx", ".ppt"), "slides": (".pptx", ".ppt"),
+              "video": (" - youtube",), "youtube": (" - youtube",)}
+
+
+def named_window(text: str, stack, front: dict) -> Optional[dict]:
+    """The open window a request names to act on ("close the pdf", "minimise word", "close the youtube tab"), when
+    the one in front isn't it; else None. By the app (app_window), or by the kind of file its title shows. Live, 23
+    Dec: "close the pdf" with Excel in front said there was no PDF: it was open in an Edge window behind."""
+    m = _ACT_ON.search(text or "")
+    if not m:
+        return None
+    what = " ".join(m.group("what").lower().split())
+    what = re.sub(r"^(?:oculiz-?\w*\s+)?", "", what)
+    ends = _DOC_KINDS.get(what)
+
+    def is_it(w) -> bool:
+        if not isinstance(w, dict):
+            return False
+        t = str(w.get("title") or "").lower()
+        if ends:
+            return any(e in t for e in ends)
+        return app_window([w], what) is not None
+    if is_it(front or {}):
+        return None
+    ok = [w for w in stack or () if isinstance(w, dict) and w.get("hwnd") and w.get("pid") and not not_a_target(w)
+          and not w.get("overlay")]
+    return next((w for w in ok if is_it(w)), None)
 
 
 def app_window(stack, app: str):
