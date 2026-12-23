@@ -54,6 +54,8 @@ WAIT_POLL_S = 0.5
 SEEN_MAX = 3000  # Drive: how many controls' last places are remembered (cleared past this)
 FOCUS_WAIT_S = 0.6  # Drive: how long the cursor may take to reach the clicked box before one more try
 FOCUS_ELSEWHERE = "focus_in_another_box"
+TEXT_NOT_THERE = "text_not_in_the_box"  # typed, then set, and the box still doesn't hold the words
+HOLDS_WAIT_S = 0.6  # how long typed words may take to show in the box's value
 TYPE_FOCUS_S = 0.12  # Drive: after clicking into a box, before typing (the app moves its cursor there)
 WAIT_SETTLED_S = 3.0  # a wait_for ends once the window hasn't changed for this long (the words aren't coming)
 WAIT_FOR_S = 15.0  # how long one wait_for watches for its words. Live, 19 Dec: words that never came (a title worded
@@ -453,18 +455,14 @@ class DesktopDriver:
             return done(False, reason=NO_CURSOR)
 
         async def send() -> ActResult:
-            ok = await type_text(P, command.text)
+            ok = await type_text(P, command.text, pid)
             if not ok:
                 return done(False, reason=errors.NOT_SUPPORTED)
             seen = None
             if f.get("rect"):  # the words are there, when the place can be read; else the next look shows it
                 await self._sleep(0.15)
-                x, y, w, h = f["rect"]
-                try:
-                    now = await asyncio.to_thread(P.value_at, x + w / 2, y + h / 2)
-                except Exception:
-                    now = None
-                if now and " ".join(command.text.split()) in " ".join(str(now).split()):
+                now = await _value_in(P, f["rect"])
+                if now and _has_words(now, command.text):
                     seen = True
             return done(True, changed=seen)
 
@@ -604,6 +602,24 @@ class DesktopDriver:
                 self.signals.done_acting()
             end = loop.time() + wait_s
 
+    async def _holds(self, P, rect, text: str):
+        """Does the box hold these words? Asked for up to HOLDS_WAIT_S. None when its value can't be read."""
+        waited = 0.0
+        while True:
+            await self._sleep(0.1)
+            waited += 0.1
+            now = await _value_in(P, rect)
+            if now is not None and _has_words(now, text):
+                return True
+            if waited >= HOLDS_WAIT_S:
+                return None if now is None else False
+
+    async def _at(self, P, x: float, y: float) -> dict:
+        try:
+            return dict(await asyncio.to_thread(P.element_at, x, y, True) or {})
+        except Exception:
+            return {}
+
     async def _drive_type_ref(self, command: Command, done) -> ActResult:
         """type @N "text": click into the box (unless it already has the cursor), select what is in it (a one-line box
         only: the planner's type replaces), type on the keyboard, and read the words back where the box can be read."""
@@ -647,21 +663,24 @@ class DesktopDriver:
                     await asyncio.to_thread(P.input, "browser", what="key", key="cmd+a", pid=pid)
                 except Exception:
                     pass
-            ok = await type_text(P, command.text)
+            ok = await type_text(P, command.text, pid)
             if not ok:
                 return done(False, reason=errors.NOT_SUPPORTED)
-            seen = None
-            box = f.get("rect") or raw.get("rect")
-            if box:
-                await self._sleep(0.1)
-                bx, by, bw, bh = box
-                try:
-                    now = await asyncio.to_thread(P.value_at, bx + bw / 2, by + bh / 2)
-                except Exception:
-                    now = None
-                if now and " ".join(command.text.split()) in " ".join(str(now).split()):
-                    seen = True
-            return done(True, changed=seen)
+            seen = await self._holds(P, raw["rect"], command.text)
+            if seen is not False or raw.get("page"):  # a page is never set whole: that replaces all that is in it
+                return done(True, changed=seen or None)
+            # the box can be read and the words aren't in it (live, 23 Dec: "ok" and Amazon's search box stayed empty):
+            # its value is set through Accessibility, and read once more
+            hit = await self._at(P, x, y)
+            if (hit.get("password") or hit.get("secure")) or (hit and not _same_place(hit, raw)):
+                return done(False, reason=TEXT_NOT_THERE)
+            try:
+                await asyncio.to_thread(P.perform, {"rect": list(raw["rect"])}, "set_value", command.text)
+            except Exception:
+                return done(False, reason=TEXT_NOT_THERE)
+            if await self._holds(P, raw["rect"], command.text):
+                return done(True, changed=True)
+            return done(False, reason=TEXT_NOT_THERE)
 
         return await self._gate(command).run(command, c, self.scope.app, send)
 
@@ -911,13 +930,31 @@ _CHANGING = re.compile(r"\b\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m\.?)?\b|\b(?:yesterday|
                        r"|\b\d[\d,.]*\b", re.I)
 
 
-async def type_text(P, text: str) -> bool:
+def _letters(s) -> str:
+    return re.sub(r"[\W_]+", "", str(s)).casefold()
+
+
+def _has_words(now, text: str) -> bool:
+    """`now`, a box's value, holds `text`: spacing, case and punctuation aside (a box may format a phone number)."""
+    want = _letters(text)
+    return want in _letters(now) if want else " ".join(text.split()) in " ".join(str(now).split())
+
+
+async def _value_in(P, rect):
+    """The value of the box at `rect` now, or None when it can't be read."""
+    try:
+        return await asyncio.to_thread(P.value_of, {"rect": list(rect)})
+    except Exception:
+        return None
+
+
+async def type_text(P, text: str, pid: int = 0) -> bool:
     """Type where the cursor is: real key presses (one line), else the shell's paste. Real keys leave the clipboard as
     it was: live, 22 Dec, the screenshot waiting there for WhatsApp was lost when a name was typed into the search,
-    because the paste puts back only text. Text with a line break, or a shell that couldn't type it, is pasted."""
+    because the paste puts back only text. `pid`: the task's app, which the keys go to. Text with a line break, or a shell that couldn't type it, is pasted."""
     if text and "\n" not in text and "\r" not in text:
         try:
-            if await asyncio.to_thread(P.input, "keys", text=text):
+            if await asyncio.to_thread(P.input, "keys", text=text, pid=pid):
                 return True
         except Exception:
             pass

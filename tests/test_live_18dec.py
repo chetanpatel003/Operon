@@ -488,7 +488,7 @@ def _sight_driver(monkeypatch, at=None, focus=None):
         def focused(self):
             return focus
 
-        def value_at(self, x, y):
+        def value_of(self, element):  # the platform's own name for it (value_at was never there)
             return "".join(t for k, t in sent if k in ("type", "keys"))
 
         def input(self, what, **kw):

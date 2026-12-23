@@ -275,7 +275,8 @@ class ShellClient:
             if kind == "keys":  # real key presses, one line, never the clipboard (23 Dec)
                 if "\n" in text or "\r" in text:
                     raise NotAttempted("keys: one line only")
-                return bool(self.request("type", text=text, keys=True).get("ok"))
+                return bool(self.request("type", text=text, keys=True,
+                                         pid=int(args.get("pid") or 0)).get("ok"))
             return bool(self.request("type", text=text).get("ok"))
         raise NotAttempted(f"{kind}: not supported")
 

@@ -211,6 +211,9 @@ fn shell_dispatch(op: &str, req: &serde_json::Value) -> bool {
             #[cfg(any(windows, target_os = "macos"))]
             {
                 if req.get("keys").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    #[cfg(target_os = "macos")]
+                    return companion::type_keys(&text, req.get("pid").and_then(|v| v.as_i64()).unwrap_or(0));
+                    #[cfg(windows)]
                     return companion::type_keys(&text);
                 }
             }

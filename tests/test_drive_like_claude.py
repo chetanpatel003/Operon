@@ -292,3 +292,65 @@ def test_every_task_still_stops_at_forty_looks():
         e._count_look()
         e.acted += 1
     assert e._limit() == "looks"
+
+
+# -- typing is done only when the box holds the words (live, 23 Dec: "ok", and Amazon's search box stayed empty) --------
+class Box:
+    """The box's value through the platform's value_of: typing and set_value each work or not."""
+
+    def __init__(self, w, monkeypatch, typed=True, settable=True, readable=True):
+        self.value, self.set = "", []
+
+        def keys(text):
+            self.value += text if typed else ""
+
+        def perform(element, action, value=None):
+            self.set.append((action, value))
+            self.value = value if settable else self.value
+            return True
+        monkeypatch.setattr(w, "typed", keys)
+        monkeypatch.setattr(w.p, "perform", perform)
+        monkeypatch.setattr(w.p, "value_of", lambda el: self.value if readable else None)
+
+
+@pytest.mark.parametrize("typed,settable,readable,ok,changed,sets", [
+    (True, True, True, True, True, 0),
+    (False, True, True, True, True, 1),    # the keys were dropped: its value is set
+    (False, False, True, False, None, 1),  # neither worked: not done
+    (True, True, False, True, None, 0),    # can't be read: the next look tells, as before
+])
+@pytest.mark.parametrize("backend", ["mac", "win"])
+async def test_typing_is_read_back_and_set_when_the_keys_did_not_land(installed, monkeypatch, backend, typed, settable,
+                                                                      readable, ok, changed, sets):
+    from backend.companion.autopilot.desktop.driver import TEXT_NOT_THERE
+
+    w = installed(World(load("finder"), backend, 1.0))
+    d = make(w)
+    d.drive = True
+    nothing_at_point(monkeypatch, d)
+    b = Box(w, monkeypatch, typed, settable, readable)
+    try:
+        box = named(await d.observe(), "Name")
+        r = await d.act(Command(CommandKind.TYPE, ref=box.ref, text="The Inner Game of Tennis"))
+        assert (r.ok, r.changed, len(b.set)) == (ok, changed, sets)
+        assert ok or r.reason == TEXT_NOT_THERE
+        keys = next(s for s in w.shell.sent if s["kind"] == "keys")
+        assert keys["pid"] == int(w.window["pid"])  # to the task's own app
+    finally:
+        await d.close()
+
+
+def test_the_shell_is_told_which_app_the_keys_are_for(monkeypatch):
+    from backend.companion.platform.shell import ShellClient
+
+    c, sent = ShellClient.__new__(ShellClient), []
+    monkeypatch.setattr(c, "request", lambda op, **a: sent.append((op, a)) or {"ok": True}, raising=False)
+    assert c.input("keys", text="hi", pid=70)
+    assert sent == [("type", {"text": "hi", "keys": True, "pid": 70})]
+
+
+def test_a_formatted_value_still_holds_the_words():
+    from backend.companion.autopilot.desktop.driver import _has_words
+
+    assert _has_words("(987) 654-3210", "9876543210") and _has_words("a  b", "a b") and _has_words("=-", "=-")
+    assert not _has_words("The Iner Gam", "The Inner Game") and not _has_words("", "x")
