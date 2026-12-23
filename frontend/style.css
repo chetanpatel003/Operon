@@ -454,6 +454,20 @@ svg {
 }
 .msg-shot img { display: block; width: 100%; max-height: 200px; object-fit: cover; object-position: top; }
 
+/* Files sent with a message: picture thumbnails and document chips, above the bubble. */
+.msg-files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-bottom: 6px; max-width: 420px; }
+.msg-file {
+  font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 12px; overflow: hidden; padding: 0; cursor: pointer;
+}
+.msg-file-img img { display: block; width: 120px; height: 90px; object-fit: cover; }
+.msg-file-doc { display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 8px; max-width: 260px; font-size: 13px; }
+.msg-file-doc .file-icon { width: 28px; height: 28px; flex-shrink: 0; display: grid; place-items: center;
+  border-radius: 8px; background: var(--accent-soft, rgba(52, 211, 153, 0.15)); color: var(--accent, #34d399); }
+.msg-file-doc .file-icon svg { width: 16px; height: 16px; }
+.msg-file-doc .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-file:hover { border-color: var(--accent, #34d399); }
+
 .msg-bubble {
   border-radius: var(--radius-md);
   padding: 11px 14px;

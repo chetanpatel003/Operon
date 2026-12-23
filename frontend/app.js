@@ -600,7 +600,8 @@ async function loadConversation(id) {
   resetThread();
   for (const [i, m] of currentMessages.entries()) {
     if (m.role === "user") {
-      addUserMessage(m.text, m.image_lib_id ? `/api/library/${encodeURIComponent(m.image_lib_id)}/file` : null, i, { locked: m.locked });
+      addUserMessage(m.text, m.image_lib_id ? `/api/library/${encodeURIComponent(m.image_lib_id)}/file` : null, i,
+        { locked: m.locked, files: m.files || [] });
     } else {
       const assistant = addAssistantMessage();
       if (m.decision) assistant.setRoute(m.decision);
@@ -1549,6 +1550,8 @@ function addUserMessage(text, imageUrl, idx, opts) {
   } else {
     el.innerHTML = `<div class="msg-bubble"></div>`;
   }
+  const files = (opts && opts.files) || [];
+  if (files.length) el.insertBefore(sentFiles(files), el.querySelector(".msg-bubble"));
   el.querySelector(".msg-bubble").textContent = text;
   const acts = document.createElement("div");
   acts.className = "msg-user-actions";
@@ -1561,6 +1564,39 @@ function addUserMessage(text, imageUrl, idx, opts) {
   if (locked) el.classList.add("msg-presented");
   els.thread.appendChild(el);
   scrollThreadToBottom(true);
+}
+
+/** The files that went with a message, shown above it as in other AI chats: pictures as thumbnails, documents as
+ * a chip with their name. Each opens from the Library when clicked. */
+function sentFiles(files) {
+  const row = document.createElement("div");
+  row.className = "msg-files";
+  for (const f of files) {
+    const item = document.createElement(f.lib_id ? "button" : "div");
+    if (f.lib_id) item.type = "button";
+    item.title = f.name || "";
+    if (f.kind === "image") {
+      item.className = "msg-file msg-file-img";
+      const img = document.createElement("img");
+      img.alt = f.name || "picture";
+      if (f.dataUrl) img.src = f.dataUrl;
+      else if (f.lib_id) oculizLoad(img, `/api/library/${encodeURIComponent(f.lib_id)}/file`);
+      item.appendChild(img);
+    } else {
+      item.className = "msg-file msg-file-doc";
+      item.innerHTML = `<span class="file-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span><span class="name"></span>`;
+      item.querySelector(".name").textContent = f.name || "file";
+    }
+    if (f.lib_id) item.addEventListener("click", () => openLibraryFile(f.lib_id));
+    row.appendChild(item);
+  }
+  return row;
+}
+
+async function openLibraryFile(libId) {
+  try {
+    window.open(await window.oculizTicketUrl(`/api/library/${encodeURIComponent(libId)}/file`), "_blank");
+  } catch { /* nothing to open */ }
 }
 
 /** Edit a sent message: everything after it is replaced by the new answer. */
@@ -1798,7 +1834,9 @@ async function send() {
     if (att.libId) attachments.push({ id: "paste", name: att.name, kind: "pasted", libId: att.libId });
   }
   const body = buildRequestBody(transcript);
-  addUserMessage(transcript, null, currentMessages.length);
+  const sent = attachments.filter((a) => a.kind === "image" || a.kind === "text")
+    .map((a) => ({ name: a.name, kind: a.kind === "image" ? "image" : "file", lib_id: a.libId || "", dataUrl: a.dataUrl }));
+  addUserMessage(transcript, null, currentMessages.length, { files: sent });
   els.transcript.value = "";
   els.transcript.dispatchEvent(new Event("input"));
   clearAttachments();
@@ -1811,7 +1849,8 @@ async function send() {
 
   if (!body.dry_run) {
     await ensureConversation();
-    currentMessages.push({ role: "user", text: transcript });
+    const files = sent.filter((f) => f.lib_id).map(({ name, kind, lib_id }) => ({ name, kind, lib_id }));
+    currentMessages.push({ role: "user", text: transcript, ...(files.length ? { files } : {}) });
     persistConversation();  // titled and listed right away, even if the answer fails
   }
 

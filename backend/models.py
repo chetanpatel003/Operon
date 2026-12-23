@@ -139,6 +139,9 @@ class ConversationMessage(BaseModel):
     decision: Optional[dict[str, Any]] = None
     image_lib_id: Optional[str] = None  # a screenshot (Library item) shown with this message
     locked: bool = False  # Present-mode questions: shown with their screenshot, can't be edited
+    # the files sent with this message (live, 23 Dec: they went to the AI but never showed in the chat): each
+    # {"name", "kind": "image"|"file", "lib_id"} from the Library
+    files: Optional[list[dict[str, str]]] = None
 
 
 class ConversationSaveRequest(BaseModel):

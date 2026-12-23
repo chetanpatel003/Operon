@@ -86,3 +86,18 @@ def test_code_json_markdown_and_unknown_text_files_are_read(tmp_path):
     old = tmp_path / "old.doc"
     old.write_bytes(b"\xd0\xcf\x11\xe0" + b"\x00" * 50)
     assert ".docx" in attachments.text_of(old, "old.doc")["note"]
+
+
+def test_a_saved_chat_keeps_the_files_each_message_carried():
+    from backend.models import ConversationSaveRequest
+
+    req = ConversationSaveRequest(messages=[{"role": "user", "text": "summarise this",
+                                             "files": [{"name": "report.pdf", "kind": "file", "lib_id": "abc"}]}])
+    assert req.messages[0].files == [{"name": "report.pdf", "kind": "file", "lib_id": "abc"}]
+
+
+def test_the_chat_shows_what_was_sent_with_a_message():
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "frontend" / "app.js").read_text("utf-8")
+    assert "function sentFiles(" in js and "{ files: sent }" in js and "files: m.files || []" in js
