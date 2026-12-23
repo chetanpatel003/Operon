@@ -2831,6 +2831,8 @@ class Engine:
         self.acted += 1
         self._driven += 1
         self._note_step(cmd, ctl)
+        if confirmed and res.ok and self.safety.commit_of(cmd, ctl, self._obs, self.goal):
+            self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # one yes, one press of a commit
         if link and res.ok and modes.acts(self.mode):
             self.trace.event("clip", phase="copy_link", got=await clip.make_sure_copied(link))  # never the address
         self._clicked = ctl if cmd.kind == CommandKind.CLICK else None

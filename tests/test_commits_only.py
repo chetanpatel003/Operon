@@ -816,3 +816,26 @@ def test_closing_one_tab_never_closes_the_whole_browser_window():
     assert not closes_every_tab(Command(CommandKind.CLICK, ref=11), tab, obs, edge, "close the pdf")
     assert not closes_every_tab(click, close, obs, {"app": "winword"}, "close the document")
     assert closes_every_tab(click, close, obs, {"app": "com.apple.safari"}, "close the youtube video")
+
+
+async def test_live_23dec_round4_one_yes_is_one_press_of_submit():
+    """Round 4 (httpbin form): "Submit order" was pressed three times on one yes ("approved_earlier")."""
+    from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
+    from backend.companion.autopilot.types import Lane
+    from backend.companion.engine import modes
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost
+
+    modes.set_consent(Mode.DRIVE, True)
+    modes.set_mode(Mode.DRIVE)
+    form = Screen("form", [FakeControl("textbox", "Customer name:", value="Test User"),
+                           FakeControl("button", "Submit order")], where="msedge", title="httpbin - Microsoft Edge")
+    d, host = FakeDriver([form], lane=Lane.DESKTOP), RecHost(confirm=True)
+    actor = DirectActor(d)
+    await Engine(goal="fill the form at httpbin.org/forms/post and submit it", driver=d,
+                 planner=ScriptedPlanner(['click @2 "Submit order"\n', 'click @2 "Submit order"\n', 'done "Sent."\n']),
+                 host=host, actor=actor, mode=Mode.DRIVE).run()
+    presses = [c for c, _ in actor.calls if c.kind.value == "click" and c.ref == 2]
+    assert len(presses) == 2 and len(host.cards) == 2, (len(presses), host.cards)
