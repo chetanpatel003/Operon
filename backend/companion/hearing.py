@@ -5,7 +5,8 @@ Speech-to-text is local on both macOS and Windows (voice/stt.py: faster-whisper 
 go only there, as Whisper's `language` and `initial_prompt`. Nothing new leaves the computer, and "What leaves your
 computer" stays true.
 
-    language     the Settings choice (companion_language: a Whisper code, "auto" to detect); default "en"
+    language     the Settings choice (companion_language: a Whisper code, "auto" to detect); default "en". It alone
+                 decides the language, for Deepgram too (listen_as): the OS locale only picks the accent of English
     style        when the OS locale is Indian (xx_IN / xx-IN) or Hindi is chosen: "Indian English; Hindi words may be
                  spoken in Latin letters (Hinglish)". Whisper has no en-IN, so this line is its nearest equivalent.
     vocabulary   names on screen (the front window's and the window under the pointer's title and app, and the visible
@@ -18,6 +19,7 @@ from __future__ import annotations
 import locale as _locale
 import re
 import sys
+import unicodedata
 from typing import Callable, Iterable, Optional
 
 MAX_TERMS = 40
@@ -58,6 +60,71 @@ def indian(locale_id: str) -> bool:
 def language(settings_value: Optional[str]) -> Optional[str]:
     v = (settings_value or "en").strip() or "en"
     return None if v == "auto" else v
+
+
+ENGLISH_ACCENTS = frozenset({"AU", "GB", "IN", "NZ"})  # Deepgram nova-3's own English variants (plain "en" is US)
+MIXED = frozenset({"hi"})  # a choice that means two languages at once: Hinglish
+
+
+def listen_as(locale_id: str, settings_value: Optional[str]) -> str:
+    """Deepgram's language for the Settings choice. "multi" (it detects the language, sentence by sentence) only when
+    the user chose "auto" or a mixed choice. Live, 24 Dec: an Indian locale sent "multi" over an explicit English, and
+    English speech came back written in Telugu."""
+    lang = language(settings_value)
+    if lang is None or lang in MIXED:
+        return "multi"
+    region = re.search(r"[_-]([A-Z]{2})\b", str(locale_id or ""))
+    return f"en-{region.group(1)}" if lang == "en" and region and region.group(1) in ENGLISH_ACCENTS else lang
+
+
+# The scripts a language is written in, for every language not written in Latin letters, by the first word of its
+# letters' Unicode names. Latin is always fine: names and apps are said in every language.
+_SCRIPTS = {
+    "CYRILLIC": "ab ady av ba be bg ce cv kk ky mhr mk mn os ru sah sr tg tt udm uk",
+    "ARABIC": "ar ckb fa ks pa ps sd ug ur", "DEVANAGARI": "bho brx doi hi kok ks mai mr ne sa sd",
+    "BENGALI": "as bn mni", "GURMUKHI": "pa", "GUJARATI": "gu", "ORIYA": "or", "TAMIL": "ta", "TELUGU": "te",
+    "KANNADA": "kn", "MALAYALAM": "ml", "SINHALA": "si", "THAI": "th", "LAO": "lo", "TIBETAN": "bo dz",
+    "MYANMAR": "my", "KHMER": "km", "GEORGIAN": "ka", "ARMENIAN": "hy", "HEBREW": "he iw yi", "GREEK": "el",
+    "ETHIOPIC": "am ti", "HANGUL": "ko", "HIRAGANA": "ja", "KATAKANA": "ja", "CJK": "ja ko yue zh", "THAANA": "dv",
+    "OL": "sat", "MEETEI": "mni", "TIFINAGH": "ber zgh",
+}
+
+
+def os_languages() -> list[str]:
+    """The languages the user listed in the OS, best first ("en-IN", "hi-IN"); the locale when they can't be read."""
+    try:
+        if sys.platform == "darwin":
+            from Foundation import NSLocale
+
+            return [str(x) for x in NSLocale.preferredLanguages() or ()]
+        if sys.platform == "win32":
+            import ctypes
+
+            n, size = ctypes.c_ulong(0), ctypes.c_ulong(0)
+            get = ctypes.windll.kernel32.GetUserPreferredUILanguages
+            if get(8, ctypes.byref(n), None, ctypes.byref(size)) and size.value:  # 8: names, not numbers
+                buf = ctypes.create_unicode_buffer(size.value)
+                if get(8, ctypes.byref(n), buf, ctypes.byref(size)):
+                    return [x for x in buf[:size.value].split("\0") if x]
+    except Exception:
+        pass
+    return [os_locale()]
+
+
+def other_script(text: str, settings_value: Optional[str]) -> str:
+    """The script (its Unicode name) most of these letters are in when none of the user's languages is written in it,
+    else "". The user's languages: the Settings choice and the OS's list. With "auto" any language is one of them."""
+    lang = language(settings_value)
+    seen: dict[str, int] = {}
+    for ch in str(text or ""):
+        if ch.isalpha():
+            script = unicodedata.name(ch, "LATIN").split()[0].split("-")[0]
+            seen[script] = seen.get(script, 0) + 1
+    if lang is None or not seen or set(seen) == {"LATIN"}:
+        return ""
+    mine = {re.split(r"[-_.]", x)[0].lower() for x in [lang, *os_languages()] if x}
+    strange = {s: n for s, n in seen.items() if s in _SCRIPTS and not mine & set(_SCRIPTS[s].split())}
+    return max(strange, key=strange.get) if 2 * sum(strange.values()) > sum(seen.values()) else ""
 
 
 def style(locale_id: str, settings_value: Optional[str]) -> str:
