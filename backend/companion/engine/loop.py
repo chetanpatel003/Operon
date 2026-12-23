@@ -936,6 +936,7 @@ class Engine:
         self._recipe: Optional[dict] = None  # item 5: a way that worked here before, shown to the planner
         self._place = ""  # where the task began (an app's name or a site's host): where its recipe belongs
         self._misses = 0  # item 3: actions that failed or didn't hold; at ESCALATE_AFTER a stronger model plans
+        self._page_link = ""  # the page's address Oculiz put on the clipboard when the task left the browser
         self._slips = 0  # every miss of the task, never reset: a run with any isn't kept as a way to follow (learned.py)
         self._escalated = False
         self._stale = False
@@ -2578,6 +2579,8 @@ class Engine:
                 asked = True  # item 4: the user's yes here is the opener's answer too: one card, not two
         if self.stopped():
             raise _Finish(self._result(STOPPED, "Stopped."))
+        if cmd.kind == CommandKind.OPEN_APP and modes.acts(self.mode) and clip.wants_link(self.goal):
+            await self._carry_link()
         t1 = time.monotonic()
         # live, 18 Dec: past the engine's own card, the opener's gate asked again ("out of scope") for "open my email"
         if cmd.kind == CommandKind.OPEN_URL:
@@ -2745,6 +2748,50 @@ class Engine:
         self.trace.event("clip", phase="message_box", got=("ready" if res.ok and await clip.wait_for_box() == "ready"
                                                             else "clicked" if res.ok else "failed"))
 
+    async def _carry_link(self) -> None:
+        """Leaving a browser page for another app, for a request to send its link: the page's whole address goes on
+        the clipboard as plain text, and the AI is told it is there. Live, 23 Dec (round 8): the AI opened WhatsApp
+        before copying the link, then could only try clicks on Edge's address bar from WhatsApp's window (refused as
+        off the window) until it gave up. The copy no longer depends on the AI doing it first, or at all."""
+        bar = clip.address_bar(self._obs)
+        link = await clip.full_address(bar) if bar is not None else ""
+        if not link:
+            return
+        got = await clip.make_sure_copied(link, settle_s=0)
+        self.trace.event("clip", phase="carry_link", got=got)
+        if got:
+            self._page_link = link
+            self._answers.append(f"THE PAGE'S LINK IS ALREADY ON THE CLIPBOARD, as plain text ({link}). Do not go "
+                                 "back to the browser and do not copy again. In the chat: click its message box, "
+                                 'key "ctrl+v", then send.')
+
+    async def _paste_landed(self) -> None:
+        """After Ctrl+V into a chat: when its message box is still surely empty, paste the way a person does it,
+        right-click inside the box, then "Paste" in the menu (the user, 23 Dec). With no such menu, it is closed."""
+        await asyncio.sleep(0.3)
+        try:
+            fresh = await self.driver.observe()
+        except Exception:
+            return
+        self._obs, self._stale = fresh, False
+        box = clip.empty_message_box(fresh)
+        if box is None:
+            return
+        res = await self.actor(Command(CommandKind.CLICK, ref=box.ref, button="right"), box, fresh, True)
+        got = "no_right_click"
+        if res.ok:
+            await asyncio.sleep(0.4)
+            menu = await self.driver.observe()
+            item = clip.paste_item(menu)
+            if item is not None:
+                res = await self.actor(Command(CommandKind.CLICK, ref=item.ref), item, menu, True)
+                got = "menu_paste" if res.ok else "menu_paste_failed"
+            else:
+                await self.actor(Command(CommandKind.KEY, key="Escape"), None, menu, True)
+                got = "no_paste_in_menu"
+        self.trace.event("clip", phase="paste_check", got=got)
+        self._stale = True
+
     def _box_text(self) -> str:
         """What the message box holds before a send press, as the screen shows it ("" when empty or unreadable)."""
         box = asked_send.cursor_box(self._obs) or clip.message_box(self._obs)
@@ -2883,6 +2930,8 @@ class Engine:
         self._driven += 1
         # the message still in its box after the send press: nothing went
         unsent = await self._still_in_box(unsent) if unsent and res.ok else ""
+        if asked_send.pastes(cmd) and res.ok and modes.acts(self.mode):
+            await self._paste_landed()
         self._note_step(cmd, ctl)
         if confirmed and res.ok and not unsent and self.safety.commit_of(cmd, ctl, self._obs, self.goal):
             self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # one yes, one press of a commit
@@ -2939,7 +2988,11 @@ class Engine:
             self._answers.append(f'"{what[:80]}" DIDN\'T WORK ({res.reason or "no change"}): '
                                  + (f'what is really at that point is "{there}", which you did not mean. ' if there else
                                     "nothing that takes text has the cursor: click into the place to write first. "
-                                    if res.reason == "no_cursor_in_a_text_place" else "")
+                                    if res.reason == "no_cursor_in_a_text_place" else
+                                    # live, 23 Dec (round 8): from WhatsApp, five clicks at Edge's address bar
+                                    "that point is outside the window you are working in now; another app's window "
+                                    "can't be clicked from here: to use it, open app it first. "
+                                    if res.reason == "off_window" else "")
                                  + "Look at the screen and do it another way, not the same way again: the list, the "
                                    "PICTURE (click_at what you see, then type \"text\"), or the keyboard.")
             self._miss(res.reason or "act_failed")

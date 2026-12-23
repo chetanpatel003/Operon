@@ -100,6 +100,35 @@ def message_box(obs) -> Optional[Control]:
     return hits[0] if len(hits) == 1 else None
 
 
+_ASKS_LINK = re.compile(r"\b(?:links?|urls?)\b", re.I)
+_SHARES = re.compile(r"\b(?:send|share|forward|post|paste|text|message|whats?app|mail|email|tweet|dm)\b", re.I)
+
+
+def wants_link(goal: str) -> bool:
+    """The request asks to send or share a page's link ("send that book link on bitchless bros in whatsapp")."""
+    return bool(_ASKS_LINK.search(goal or "") and _SHARES.search(goal or ""))
+
+
+_EMPTY_NAME = re.compile(r"^(?:type|write)\s+a\s+message\b", re.I)  # WhatsApp names its box so only while it is empty
+_PASTE_ITEM = re.compile(r"^\W*paste\b", re.I)
+
+
+def empty_message_box(obs) -> Optional[Control]:
+    """The chat's message box when the screen shows it is surely empty (no value, and the name apps give an empty
+    box), or None (it holds something, or it can't be told)."""
+    box = message_box(obs)
+    if box is None or str(box.value or "").strip() or not _EMPTY_NAME.search(box.name or ""):
+        return None
+    return box
+
+
+def paste_item(obs) -> Optional[Control]:
+    """The "Paste" entry of an open right-click menu, or None."""
+    return next((c for c in (getattr(obs, "controls", None) or ())
+                 if (c.role or "").lower() in ("menuitem", "button", "listitem") and _PASTE_ITEM.match(c.name or "")),
+                None)
+
+
 def _platform():
     try:
         from ..platform import get

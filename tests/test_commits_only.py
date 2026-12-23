@@ -1027,3 +1027,67 @@ async def test_live_23dec_round7_words_typed_in_the_chat_search_are_not_the_mess
         host=RecHost(confirm=True), actor=DirectActor(d), mode=Mode.DRIVE)
     await eng.run()
     assert eng._said_text == ""
+
+
+async def test_live_23dec_round8_leaving_the_page_for_whatsapp_carries_its_link(monkeypatch):
+    """The AI opened WhatsApp before copying the link, then couldn't reach Edge's address bar. Now the page's link goes
+    on the clipboard when the task leaves the browser, whatever order the AI picks."""
+    from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
+    from backend.companion.autopilot.types import Lane
+    from backend.companion.engine import clip, modes
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost
+
+    got = []
+
+    async def copied(url, settle_s=0.6):
+        got.append(url)
+        return "set"
+    monkeypatch.setattr(clip, "make_sure_copied", copied)
+    modes.set_consent(Mode.DRIVE, True)
+    modes.set_mode(Mode.DRIVE)
+    page = Screen("page", [FakeControl("textbox", "Address and search bar",
+                                       value="www.amazon.in/Inner-Game-Tennis/dp/0330295136")],
+                  where="msedge", title="The Inner Game of Tennis - Microsoft Edge")
+    d = FakeDriver([page], lane=Lane.DESKTOP)
+    from tests.test_engine_g1_no_window import Opener
+
+    planner = ScriptedPlanner(['open app "WhatsApp"\n', 'done "Opened."\n'])
+    await Engine(goal="send that book link on bitchless bros in whatsapp", driver=d, planner=planner,
+                 host=RecHost(confirm=True), actor=DirectActor(d), mode=Mode.DRIVE, opener=Opener()).run()
+    assert got == ["https://www.amazon.in/Inner-Game-Tennis/dp/0330295136"]
+    assert clip.wants_link("send that book link on bitchless bros in whatsapp")
+    assert not clip.wants_link("open whatsapp") and not clip.wants_link("click the link on this page")
+
+
+async def test_live_23dec_a_paste_that_left_the_box_empty_pastes_from_the_right_click_menu(monkeypatch):
+    from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
+    from backend.companion.autopilot.types import CommandKind, Lane
+    from backend.companion.engine import clip, loop as loop_mod, modes
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost
+
+    async def nap(_s):
+        return None
+
+    async def box():
+        return "ready"
+    monkeypatch.setattr(loop_mod.asyncio, "sleep", nap)
+    monkeypatch.setattr(clip, "wait_for_box", box)
+    modes.set_consent(Mode.DRIVE, True)
+    modes.set_mode(Mode.DRIVE)
+    chat = Screen("chat", [FakeControl("textbox", "Type a message to group Bitchless Bros"),
+                           FakeControl("menuitem", "Paste")], where="WhatsApp.Root", title="WhatsApp")
+    d = FakeDriver([chat], lane=Lane.DESKTOP)
+    await Engine(goal="paste it in the chat", driver=d, planner=ScriptedPlanner(
+        ['click @1 "Type a message to group Bitchless Bros"\nkey "ctrl+v"\n', 'done "Pasted."\n']),
+        host=RecHost(confirm=True), actor=DirectActor(d), mode=Mode.DRIVE).run()
+    acts = [c[1] for c in d.calls if c[0] == "act"]
+    right = [c for c in acts if c.kind == CommandKind.CLICK and c.button == "right"]
+    assert right and right[0].ref == 1
+    assert any(c.kind == CommandKind.CLICK and c.ref == 2 for c in acts)  # "Paste" in the menu
+    assert clip.empty_message_box(type("O", (), {"controls": (FakeControl("textbox", "Message Chetan"),)})()) is None
