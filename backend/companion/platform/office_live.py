@@ -977,6 +977,30 @@ _NAMES = {
 }
 
 
+_NEW_DOC = re.compile(
+    r"^\W*(?:(?:please|can\s+you|could\s+you|hey\s+oculiz)\W+)*(?:make|create|build|generate|draft|write|prepare)\s+"
+    r"(?:me\s+)?(?:a|an|another|one|new)\s+(?:new\s+)?(?:\d+[\s-]*(?:slide|page)s?\s+)?"
+    r"(?:excel|word|powerpoint|ppt|pdf)?\s*(?:sheet|spreadsheet|workbook|file|document|doc|deck|presentation|report|"
+    r"essay|letter)\b|\bnew\s+(?:excel|word|powerpoint)?\s*(?:sheet|spreadsheet|workbook|document|doc|deck|presentation|"
+    r"file)\b", re.I)
+_SAVE_AS = re.compile(r"\bsave\s+(?:it|this|that|them)?\s*as\s+[\"']?(?P<name>[^\"',.]{1,60}?)[\"']?"
+                      r"(?:\s+(?:in|to|on)\b|[.,]|$)", re.I)
+
+
+def makes_new(words: str, open_docs=()) -> bool:
+    """The request makes a new file (a sheet, document, deck...), or saves as a name no open document has: it is a
+    job for the file maker, never the document in front. Live, 23 Dec: "make an excel sheet ... save it as Sales Test
+    5" with Sales Test 4 in front was written into Sales Test 4."""
+    w = words or ""
+    if _NEW_DOC.search(w):
+        return True
+    m = _SAVE_AS.search(w)
+    if m:
+        name = " ".join(m.group("name").split()).lower()
+        return not any(os.path.splitext(os.path.basename(p))[0].lower() == name for p in open_docs)
+    return False
+
+
 def pick(words: str, carries_on: str = "") -> str:
     """The open Office document a request is about: the one in front; else the one its words name ("slide 3", "my
     sheet"), else the one the request's task was working in. "" when there is none."""
@@ -992,6 +1016,8 @@ def pick(words: str, carries_on: str = "") -> str:
             return ""
         front = d.front()
     except FilesError:
+        return ""
+    if makes_new(words, docs):
         return ""
     # Live, 19 Dec: "open a new word document and write..." with the EV deck in front (and the last task's) was
     # worked against PowerPoint: its deck was read on every look and put before the AI. A request that names an Office

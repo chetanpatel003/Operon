@@ -839,3 +839,36 @@ async def test_live_23dec_round4_one_yes_is_one_press_of_submit():
                  host=host, actor=actor, mode=Mode.DRIVE).run()
     presses = [c for c, _ in actor.calls if c.kind.value == "click" and c.ref == 2]
     assert len(presses) == 2 and len(host.cards) == 2, (len(presses), host.cards)
+
+
+async def test_live_23dec_round5_close_the_pdf_with_excel_in_front_is_not_an_excel_job(monkeypatch):
+    from backend.companion.engine import entry
+
+    excel = {"hwnd": 1, "pid": 10, "app": "EXCEL", "process": "EXCEL.EXE", "title": "Sales Test 4.xlsx - Excel"}
+    edge = {"hwnd": 2, "pid": 20, "app": "msedge", "process": "msedge.exe",
+            "title": "Report-2026-12-22.pdf and 6 more pages - Microsoft Edge"}
+
+    class W:
+        front, stack = excel, [excel, edge]
+
+    class P:
+        def windows(self):
+            return W()
+    monkeypatch.setattr("backend.companion.platform.get", lambda: P())
+    assert entry._names_another_window("close the pdf")
+    assert not entry._names_another_window("add a chart of sales")
+    assert not entry._names_another_window("close the excel file")  # it is the one in front
+
+
+def test_a_request_for_a_new_file_never_works_in_the_open_document():
+    from backend.companion.platform.office_live import makes_new
+
+    open_docs = [r"C:\\Users\\x\\Documents\\Sales Test 4.xlsx"]
+    for t in ("make an excel sheet of monthly sales for 6 products, save it as Sales Test 5 in Documents",
+              "make a 5 slide powerpoint presentation summarising Sales Test 3.xlsx",
+              "create a new word document about the sea", "write me a report on Q3 sales",
+              "open a new workbook and put the totals in it"):
+        assert makes_new(t, open_docs), t
+    for t in ("make a chart of this data", "add a pivot table of sales by product", "add a slide about pricing",
+              "save it as Sales Test 4", "bold the header row"):
+        assert not makes_new(t, open_docs), t
