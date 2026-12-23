@@ -22,6 +22,18 @@ from .platform.base import MAX_EDGE, Shot, scaled_size  # noqa: F401  (kept impo
 JPEG_QUALITY = 80
 
 
+def capture_area(rect) -> object | None:
+    """A PIL picture of one small area (x, y, w, h), without the pointer; kept by the caller only. None if unreadable."""
+    enable_dpi_awareness()
+    try:
+        from PIL import ImageGrab
+
+        x, y, w, h = (round(v) for v in rect)
+        return ImageGrab.grab(bbox=(x, y, x + w, y + h), include_layered_windows=True, all_screens=True).convert("RGB")
+    except Exception:
+        return None
+
+
 def capture(monitor: Monitor, max_edge: int = MAX_EDGE, quality: int = JPEG_QUALITY) -> Shot | None:
     """Grab `monitor`. Returns None if the screen can't be read."""
     enable_dpi_awareness()

@@ -1997,6 +1997,7 @@ class Engine:
             self._seen = image  # the planner's pixels are this picture's (an unchanged screen: the last one sent)
         elif obs.image is None:
             self._seen = None
+        self.driver.planner_frame = self._seen  # what a click_at in this reply was aimed at (the driver's _as_seen)
         history = self.tasks.summary()
         if self._answers:
             history = (history + "\n" if history else "") + "\n".join(self._answers[-3:])
@@ -3025,9 +3026,14 @@ class Engine:
                                     # live, 23 Dec (round 8): from WhatsApp, five clicks at Edge's address bar
                                     "that point is outside the window you are working in now; another app's window "
                                     "can't be clicked from here: to use it, open app it first. "
-                                    if res.reason == "off_window" else "")
+                                    if res.reason == "off_window" else
+                                    "the screen at that point changed after your PICTURE was taken, so nothing was "
+                                    "clicked: aim at what the new PICTURE shows. "
+                                    if res.reason == "screen_changed_there" else "")
                                  + "Look at the screen and do it another way, not the same way again: the list, the "
                                    "PICTURE (click_at what you see, then type \"text\"), or the keyboard.")
+            if res.reason == "screen_changed_there":
+                self.frames.forget()  # the next picture is sent whatever it shows: it is what the next click is held to
             self._miss(res.reason or "act_failed")
             raise _Replan()
         if res.changed is not False and self._escalated:

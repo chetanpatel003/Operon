@@ -201,6 +201,9 @@ class FakePlatform:
     def warm_up(self) -> None:
         pass
 
+    def capture_area(self, rect):
+        return None
+
     def capture(self, display: Monitor) -> Shot | None:
         self.captures += 1
         sh = self.snap.get("shot") or {}
