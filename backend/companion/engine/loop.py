@@ -2756,7 +2756,7 @@ class Engine:
         before copying the link, then could only try clicks on Edge's address bar from WhatsApp's window (refused as
         off the window) until it gave up. The copy no longer depends on the AI doing it first, or at all."""
         bar = clip.address_bar(self._obs)
-        link = await clip.full_address(bar) if bar is not None else ""
+        link = (await clip.full_address(bar) if bar is not None else "") or clip.page_link(self._obs)
         if not link:
             return
         got = await clip.make_sure_copied(link, settle_s=0)

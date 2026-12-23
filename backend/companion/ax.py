@@ -520,7 +520,7 @@ def _value_at(px: float, py: float):
     a = _read(el)
     if not a or a.get("AXRole") == "AXSecureTextField" or a.get("AXSubrole") == "AXSecureTextField":
         return None  # never read what's typed into a password box
-    v = a.get("AXValue")
+    v = a.get("AXValue")  # whole: only the list of controls cuts it
     return v if isinstance(v, str) else None
 
 
@@ -545,6 +545,14 @@ def _set_value_at(px: float, py: float, text: str) -> bool:
 
 
 def set_value_at(px: float, py: float, text: str, timeout: float = 0.8) -> bool:
+    # The point can land on a piece inside the box (the text an address field shows): the box itself holds the value.
+    cur, up = el, a
+    for _ in range(4):
+        if up and up.get("AXRole") in _EDITABLE:
+            a = up
+            break
+        cur = _attr(cur, "AXParent") if cur is not None else None
+        up = _read(cur) if cur is not None else None
     return bool(_run(lambda: _set_value_at(px, py, text), timeout))
 
 
