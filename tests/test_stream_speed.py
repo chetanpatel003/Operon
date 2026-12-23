@@ -303,8 +303,10 @@ async def test_another_site_during_the_first_look_pauses_the_task(monkeypatch):
     p.browser_page = page
     try:
         d = bd.BrowserDriver(_turn("play the first video"), dict(CHROME), bundle="com.google.Chrome")
+        # the user's click on the tab: without one, another site there is the page's own redirect (Chetan, 23 Dec)
+        d.signals.on_event({"kind": "click", "x": 5, "y": 5})
         await d.observe()
-        assert d.pause_requested()
+        assert d._away
         await d.close()
     finally:
         platform.install(prev)

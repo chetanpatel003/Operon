@@ -213,9 +213,15 @@ def _attr(el, name):
         return None
 
 
-def _window_for(app, rect):
-    """The AXWindow matching a CGWindow's bounds (else the focused window)."""
+def _window_for(app, rect, title: str = ""):
+    """The AXWindow matching a CGWindow's bounds (else the focused window); with its `title` now, two windows with the
+    same bounds are told apart."""
     wins = _attr(app, "AXWindows") or []
+    if title and len(wins) > 1:
+        read = [_read(w) or {} for w in wins]
+        i = pick_window([{"rect": a.get("rect"), "title": a.get("AXTitle")} for a in read], rect, title)
+        if i is not None:
+            return wins[i]
     best, best_d = None, 1e9
     for w in wins:
         a = _read(w)
@@ -383,7 +389,9 @@ def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]
         # PR F: a browser driven by Autopilot: walk the page itself (its AXWebArea), deeper and further than a
         # window walk (Chrome's window is ~2,640 nodes; the tab strip and toolbar would use up a window walk's budget)
         focus = _attr(app, "AXFocusedUIElement")
-        web = _web_above(focus, _read) if focus is not None else None
+        at = _attr(focus, "AXWindow") if focus is not None else None
+        # the focus of another of the browser's windows says nothing about this one's page
+        web = _web_above(focus, _read) if focus is not None and (at is None or _equal(at, w)) else None
         web = web or walk_page(w, _read)["web"]
         if web is not None:
             _walk([web[0]], bounds, budget, keep_unnamed, out, root="web", max_visited=WEB_VISITED, max_depth=WEB_DEPTH)
@@ -795,9 +803,9 @@ def _url_of(el) -> str:
         return str(v) if isinstance(v, str) else ""
 
 
-def _page(pid: int, rect) -> dict | None:
+def _page(pid: int, rect, title: str = "") -> dict | None:
     app = _app(pid)
-    win = _window_for(app, rect)
+    win = _window_for(app, rect, title)
     if win is None:
         return None
     focus = _attr(app, "AXFocusedUIElement")
@@ -822,10 +830,10 @@ def _page(pid: int, rect) -> dict | None:
             "back": found["back"], "address": found["address"], "nodes": found["seen"], "focus_role": focus_role}
 
 
-def browser_page(pid: int, rect=None, timeout: float = PAGE_TIMEOUT_S) -> dict | None:
+def browser_page(pid: int, rect=None, timeout: float = PAGE_TIMEOUT_S, title: str = "") -> dict | None:
     """A browser window's page: {url, web_rect, focus_in_page, secure_focus, back, address, nodes}, or None (no web
     area readable, or Accessibility isn't allowed). Read only."""
-    return _run(lambda: _page(pid, rect), timeout)
+    return _run(lambda: _page(pid, rect, title), timeout)
 
 
 # -- PR F: AXManualAccessibility, only for Electron apps (they show no tree without it); never a browser -------------------

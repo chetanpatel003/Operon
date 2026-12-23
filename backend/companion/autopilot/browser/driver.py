@@ -97,6 +97,9 @@ class BrowserDriver(DesktopDriver):
         self._acted = False                  # an action of ours since that look: a change is ours
         self._acted_at = -1e9                # when our last action was (ACT_GRACE_S)
         self._away = False
+        self.away_why: Optional[dict] = None  # what set _away, for the trace: {why, front, ours} (codes and window ids)
+        self._carried_at = -1e9              # what the user did before "Carry on" is settled
+        self.may_raise = True                # False in a mode that touches nothing (the engine's dry run)
         # PR F: no AXManualAccessibility on a browser (Chrome answers -25205, unsupported, and reads fine without it)
         self.scope.window["web_root"] = True  # the page's controls are read from its web area, not the whole window
 
@@ -105,7 +108,8 @@ class BrowserDriver(DesktopDriver):
         return self._away or super().pause_requested()
 
     def carry_on(self) -> None:
-        self._away, self._last = False, None
+        self._away, self._last, self.away_why = False, None, None
+        self._carried_at = time.monotonic()
         super().carry_on()
 
     def confirm_next(self, command: Command) -> None:
@@ -122,6 +126,38 @@ class BrowserDriver(DesktopDriver):
             return front.get("hwnd") == self.scope.window.get("hwnd")
         return int(front.get("pid") or 0) == self.pid > 0
 
+    def _user_did(self) -> bool:
+        """Did the user click or type since our last action? Before our first one a key says nothing: they are only
+        using their computer while Oculiz reads and plans (the engine's own rule, loop.stopped). True when the shell
+        isn't telling us, so a change of window is never put down to the browser by guessing."""
+        if not self.signals.watching:
+            return True
+        since, at = max(self._acted_at, self._carried_at), self.signals.user_at
+        return at.get("click", -1e9) > since or (self._acted_at > 0 and at.get("key", -1e9) > since)
+
+    def _to_front(self) -> bool:
+        """Is the task's window in front? Several windows of one browser are normal (live, 23 Dec: Amazon opened in one
+        Chrome window with another in front, and the task stopped as "another tab or window"): when the one in front is
+        this browser's and the user did nothing, the task's window comes forward and it is checked again."""
+        if self._front_is_mine():
+            return True
+        P = platform.get()
+        try:
+            if not self.may_raise or int((P.windows().front or {}).get("pid") or 0) != self.pid or self._user_did():
+                return False
+            P.show_window(self.scope.window)
+        except Exception:
+            return False
+        return self._front_is_mine()
+
+    def _went_away(self, why: str) -> None:
+        self._away = True
+        try:
+            front = int((platform.get().windows().front or {}).get("hwnd") or 0)
+        except Exception:
+            front = 0
+        self.away_why = {"why": why, "front": front, "ours": int(self.scope.window.get("hwnd") or 0)}
+
     async def observe(self, patient: bool = False) -> Observation:
         obs = await self._observe_once(patient)
         if not getattr(self, "_settled", False) and not self.closed:
@@ -135,10 +171,14 @@ class BrowserDriver(DesktopDriver):
                 waited += SETTLE_POLL_S
                 self._acted = True  # the page's own load changes its title: not the user switching tabs
                 again = await self._observe_once()
-                if (self._last or (None, None, ""))[2] != host0:
-                    self._away = True  # another site in that window: the user went to another tab (pause)
-                    obs = again
-                    break
+                host = (self._last or (None, None, ""))[2]
+                if host != host0:
+                    if self._user_did():
+                        self._went_away("host_change")  # another site there: the user went to another tab (pause)
+                        obs = again
+                        break
+                    host0, obs, last = host, again, 0  # the page we opened went on to another site (a redirect)
+                    continue
                 if len(again.controls) <= last:
                     obs = again
                     break
@@ -146,10 +186,14 @@ class BrowserDriver(DesktopDriver):
         return obs
 
     async def _observe_once(self, patient: bool = False) -> Observation:
-        obs = await super().observe(patient=patient)
-        if self.closed:
-            return obs
-        page = await asyncio.to_thread(platform.get().browser_page, self.scope.window)
+        for again in (False, True):
+            await asyncio.to_thread(self._to_front)  # before reading: a browser's focus is in its front window
+            obs = await super().observe(patient=patient)
+            if self.closed:
+                return obs
+            page = await asyncio.to_thread(platform.get().browser_page, self.scope.window)
+            if again or self._front_is_mine() or not await asyncio.to_thread(self._to_front):
+                break  # else another window came forward while it read: the task's is back, so read it once more
         self._page = page
         area = (page or {}).get("web_rect")
         url = str((page or {}).get("url") or "")
@@ -160,10 +204,11 @@ class BrowserDriver(DesktopDriver):
         keep = [c for c in obs.controls if _inside(self._raw.get(c.ref, {}).get("rect"), area)]
         now = (self._front_is_mine(), front_mod.title_hash(obs.title), host_of(url))
         if not now[0]:
-            self._away = True  # the user went to another window
+            self._went_away("front_window")  # the user went to another window
         elif self._last is not None and not self._acted and now != self._last \
                 and time.monotonic() - self._acted_at > ACT_GRACE_S:
-            self._away = True  # the tab changed without an action of ours
+            # the tab changed without an action of ours
+            self._went_away("host_change" if now[2] != self._last[2] else "title_change")
         self._last, self._acted = now, False
         return Observation(lane=self.lane, controls=tuple(keep), data_text=obs.data_text, title=obs.title, where=url,
                            window_id=obs.window_id, ts=obs.ts)
