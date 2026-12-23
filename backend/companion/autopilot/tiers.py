@@ -143,7 +143,9 @@ def _where(obs: Observation) -> str:
     if obs.lane == Lane.WEB:
         host = site_of(obs.where) or _clean(obs.where, 40)
         return f"the page at {host}" if host else "this page"
-    return f"the {_clean(obs.where, 30)} window" if obs.where else "this window"
+    from .. import commits
+
+    return f"{_clean(commits.app_label(obs.where), 30)}" if obs.where else "this window"
 
 
 def _up(s: str) -> str:
@@ -492,7 +494,7 @@ def commit_of(command: Command, obs: Observation, scope: TaskScope) -> str:
     from .. import commits
 
     kind = command.kind
-    name, role, field, drop = "", "", "", ""
+    name, role, field, drop, value = "", "", "", "", ""
     if kind == CommandKind.CLICK and command.ref is not None:
         c = obs.control(command.ref)
         name, role = (c.name or "", c.role or "") if c is not None else ("", "")
@@ -507,8 +509,9 @@ def commit_of(command: Command, obs: Observation, scope: TaskScope) -> str:
     elif kind == CommandKind.KEY:
         f = next((c for c in obs.controls if "focused" in c.state), None)
         field = (f.name or "") if f is not None else ""
+        value = str(f.value or "") if f is not None and not f.secure else ""
     return commits.of_command(kind.value, name=name, role=role, key=command.key or "", field_name=field, scope=scope,
-                              drop=drop)
+                              drop=drop, field_value=value)
 
 
 def _check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Optional[Tier] = None,

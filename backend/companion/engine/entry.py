@@ -708,7 +708,9 @@ class JobsHost:
     async def start(self, task: str) -> dict:
         from ...agents import jobs
 
-        title = " ".join(task.split("\n")[0].split())[:60]
+        from ..tasks import title_of
+
+        title = title_of(task.split("\n")[0])  # cut at a word, never mid-word ("and on the Mon", live 23 Dec)
         job = await jobs.start(task, title, source="companion")
         try:
             self.turn.emit({"type": "handoff", "job": job["id"], "title": job["title"]})

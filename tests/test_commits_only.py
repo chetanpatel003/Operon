@@ -363,6 +363,7 @@ async def test_live_23dec_paste_type_enter_asks_once_at_enter(yes):
     await Engine(goal="send the amazon link to bitchless bros on whatsapp with the message check this book out",
                  driver=d, planner=ScriptedPlanner(script), host=host, actor=actor, mode=Mode.DRIVE).run()
     assert len(host.cards) == 1, host.cards
+    assert host.cards[0] == 'Send what you pasted with "check this book out" to Bitchless Bros?', host.cards
     enters = [c for c, _ in actor.calls if c.kind.value == "key" and c.key == "Enter"]
     assert bool(enters) == yes  # a no: Enter is never pressed
 
@@ -411,3 +412,101 @@ def test_a_send_the_rows_let_through_asks_with_its_own_words():
     assert d.verdict == gate.ASK and d.row == "commit" and "WhatsApp" in d.summary
     plain = gate.only_commits(gate.Decision(gate.PASS, "in_scope", ""), "click", {}, label="Search")
     assert plain.verdict == gate.PASS
+
+
+# -- live, 23 Dec: "check this book outhttps://..." : the link didn't open in WhatsApp ------------------------------
+def test_words_and_a_paste_always_have_a_space_between():
+    from backend.companion.autopilot.types import Command, CommandKind
+    from backend.companion.engine import asked_send
+
+    typed = Command(CommandKind.TYPE, text="check this book out")
+    paste = Command(CommandKind.KEY, key="ctrl+v")
+    run, gap = asked_send.joined(typed, "paste")
+    assert run.text == " check this book out" and gap is None
+    run, gap = asked_send.joined(paste, "check this book out")
+    assert run == paste and gap is not None and gap.text == " "
+    assert asked_send.joined(paste, "check this book out ")[1] is None
+    assert asked_send.joined(typed, "")[0].text == "check this book out"
+    assert asked_send.joined(Command(CommandKind.TYPE, text=" hi"), "paste")[0].text == " hi"
+
+
+# -- live, 23 Dec: a deck's brief over several lines, with a file name in quotes, was dropped ------------------------
+def test_a_long_make_brief_over_several_lines_reaches_files_whole():
+    from backend.companion.engine.lines import LineReader
+
+    reply = ('step "build the deck"\n'
+             'make "Create a 5 slide PowerPoint summarising the sales in \'Monthly Product Sales.xlsx\' in my Documents '
+             '(sheet Monthly Sales, A1:G13: months Jan to Dec, Products A to F). Save it as "Sales Summary.pptx" and open it.\n'
+             'Slide 1: title and overview. Slide 2: a column chart of annual totals by product. ' + "Detail. " * 60 + '\n'
+             'Slide 5: what to do next."\n'
+             'done "Made the deck."\n')
+    r = LineReader()
+    got = r.feed(reply) + r.flush()
+    makes = [x for x in got if x.lower().startswith("make ")]
+    assert len(makes) == 1 and "Slide 5" in makes[0] and '"Sales Summary.pptx"' in makes[0]
+    assert not [x for x in got if x.startswith("Slide")] and r.dropped == 0
+
+
+# -- live, 23 Dec: in a form task, Enter in the address bar (typing httpbin.org/forms/post) asked "Send it now?" -----
+def test_enter_in_an_address_bar_or_on_a_typed_address_commits_nothing():
+    from backend.companion.autopilot.scope import build
+
+    sc = build("go to httpbin.org/forms/post, fill the form with my name and submit it")
+    assert commits.task_kinds(sc) == {SUBMIT}  # the "post" in the address is no send
+    assert commits.of_key("Enter", "Address and search bar", sc, "httpbin.org/forms/post") == ""
+    assert commits.of_key("Enter", "", sc, "httpbin.org/forms/post") == ""  # an unnamed box holding an address
+    assert commits.of_key("Enter", "Customer name", sc, "Test User") == SUBMIT  # Enter in a form field submits it
+    assert commits.of_key("Enter", "", build("search youtube for lofi"), "lofi") == ""
+    assert commits.words_kinds("post this on linkedin") == {SEND}
+    assert commits.words_kinds("buy milk on blinkit.com") == {PAY}
+
+
+def test_cards_name_apps_as_people_say_them():
+    assert commits.app_label("WhatsApp.Root") == "WhatsApp"
+    assert commits.app_label("msedge") == "Edge"
+    assert commits.app_label("WINWORD.EXE") == "Word"
+    assert commits.app_label("https://httpbin.org/forms/post") == "https://httpbin.org/forms/post"
+    assert "msedge" not in commits.card_line(SEND, "", "msedge")
+
+
+def test_the_planner_is_told_the_users_country(monkeypatch):
+    from backend.companion.platform import region
+
+    monkeypatch.setattr(region, "code", lambda: "IN")
+    assert "INDIA" in region.line() and "own Amazon" in region.line()
+    monkeypatch.setattr(region, "code", lambda: "")
+    assert region.line() == ""
+
+
+# -- live, 23 Dec: "open claude.ai and ask it ..." stopped at a Send card for Claude's prompt box -------------------
+@pytest.mark.parametrize("box", ["Write your prompt to Claude", "Message ChatGPT", "Ask anything", "Ask Gemini",
+                                 "Ask me anything", "Prompt"])
+def test_an_ai_assistants_prompt_box_is_not_a_send(box):
+    from backend.companion.autopilot.scope import build
+
+    assert commits.ai_prompt(box)
+    assert commits.of_key("Enter", box, build("open claude.ai and ask it what a black hole is"), "what is a black hole") == ""
+
+
+async def test_the_key_check_asks_nothing_for_a_prompt_box_but_still_for_a_chat():
+    from backend.companion.autopilot import keys
+
+    asked = []
+
+    async def ask(card):
+        asked.append(card)
+        return False
+
+    async def focus():
+        return "TEXT"
+
+    async def name_ai():
+        return "Write your prompt to Claude"
+
+    async def name_chat():
+        return "Type a message"
+
+    assert await keys.check("Enter", "msedge", focus, ask, focus_name=name_ai) == ""
+    assert not asked
+    await keys.check("Enter", "WhatsApp.Root", focus, ask, focus_name=name_chat)
+    assert asked and "WhatsApp.Root" not in asked[0]

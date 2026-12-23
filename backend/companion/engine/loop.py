@@ -888,6 +888,9 @@ class Engine:
         self._told = 0  # say lines and drawings the user has seen
         self._shown_line = ""
         self._typed: Optional[asked_send.Typed] = None  # the last thing typed, until anything else is done
+        self._chat = ""  # the chat this task opened (a row named in the user's words): the send card names it
+        self._said_text = ""  # the words typed since the last send, for the send card when the box can't be read
+        self._last_insert = ""  # what went into a box just before: "paste" or the typed text (asked_send.joined)
         self._pasted = False  # something was pasted since the last send: a send card says so (asked_send.Message.pasted)
         self._wrote: Optional[asked_send.Wrote] = None  # the AI's own words standing in a box, not sent by anyone yet
         self._people: set = set()  # asked_send: the chats the list offered under a name the user said
@@ -1828,6 +1831,14 @@ class Engine:
             names = []
         if names:
             parts.append("ROUTINES the user saved: " + ", ".join(f'"{n}"' for n in names))
+        try:
+            from ..platform import region
+
+            where = region.line()
+        except Exception:
+            where = ""
+        if where:
+            parts.append(where)
         if self.last_task and self.last_task.get("goal"):
             parts.append(f'LAST TASK (finished): "{str(self.last_task["goal"])[:200]}"')
         if self.last_exchange and self.last_exchange.get("reply"):
@@ -1935,9 +1946,9 @@ class Engine:
             try:
                 context = "\n".join(x for x in (context, await self.office.context()) if x)
                 self.trace.event("office", phase="read", app=self.office.app, ms=int((time.monotonic() - t0) * 1000))
-            except Exception as e:  # closed meanwhile, or showing a pop-up: the screen way is still there
+            except Exception as e:  # closed meanwhile, busy, or showing a pop-up: the screen way is still there
+                # (live, 23 Dec: Excel busy with a job just finished ended the whole task as "Excel didn't answer")
                 self.trace.event("office", phase="read", app=self.office.app, error=type(e).__name__)
-                return self._result(FAILED, getattr(e, "message", "") or f"{self.office.app} didn't answer.")
         req = PlanRequest(goal=self.goal, observation=obs, image=image,
                           screen_unchanged=obs.image is not None and image is None and not self._document, history=history, turn=self.looks,
                           context=context, document=self._document or "")
@@ -2253,7 +2264,8 @@ class Engine:
         dry run included, as before the engine. The user's own words go to Files as the request."""
         import re as _re
 
-        m = _re.match(r'(files|make)\s+"([^"]{1,600})"\s*$', line.strip(), _re.IGNORECASE)
+        # the task is everything up to the last quote: it may hold quotes ('called "Q3 Summary"') and lines
+        m = _re.match(r'(files|make)\s+"(.{1,3000})"\s*$', line.strip(), _re.IGNORECASE | _re.DOTALL)
         work = bool(m) and m.group(1).lower() == "make"  # making a finished thing: the strongest AI writes it
         if not m or self.files is None:
             self._bad += 1
@@ -2402,7 +2414,7 @@ class Engine:
         starts in every mode, as Files does. The task the planner writes carries the user's own words."""
         import re as _re
 
-        m = _re.match(r'job\s+"(.{4,1500})"\s*$', line.strip(), _re.IGNORECASE | _re.DOTALL)
+        m = _re.match(r'job\s+"(.{4,3000})"\s*$', line.strip(), _re.IGNORECASE | _re.DOTALL)
         if not m or self.jobs is None:
             self._bad += 1
             self.trace.event("line", ok=False, reason="bad_job" if m is None else "no_jobs")
@@ -2668,6 +2680,12 @@ class Engine:
         if verdict.action == CONFIRM and verdict.rule in asked_send.RULES:
             # "Send a hi to Chetan on WhatsApp": the request is the yes, once the screen shows it is that message
             msg = asked_send.reading(cmd, ctl, self._obs, self._typed, frozenset(self._people), pasted=self._pasted)
+            if msg is not None and not msg.to and self._chat:
+                msg = dataclasses.replace(msg, to=self._chat)
+            if msg is None and asked_send.sends(cmd, ctl):
+                # the box can't be read: the card still says what goes (the words typed, a paste) and to whom
+                verdict = dataclasses.replace(verdict, card=asked_send.send_card(
+                    self._obs, approvals_mod.label_of(cmd, ctl), self._said_text, self._pasted, self._chat))
             if msg is not None:
                 from .. import commits
 
@@ -2728,10 +2746,23 @@ class Engine:
             raise _Replan()
         entry = self.tasks.add_command(what, cmd.kind.value, tasks_mod.RUNNING, verdict.rule, target)
         t1 = time.monotonic()
+        cmd, gap = asked_send.joined(cmd, self._last_insert)
+        if gap is not None:
+            await self.actor(gap, None, self._obs, True)  # a space between the words and what is pasted after them
         res = await self.actor(cmd, ctl, self._obs, confirmed)
         self.acted += 1
         self._driven += 1
         self._note_step(cmd, ctl)
+        if res.ok and res.changed is True and cmd.kind not in READ_ONLY_KINDS:
+            # Real progress: the planner's earlier slips are forgiven. max_bad_lines counts slips IN A ROW (live, 23
+            # Dec: a Canva post was 7 steps in when its third scattered slip of the task ended it)
+            self._bad = 0
+        if asked_send.pastes(cmd):
+            self._last_insert = "paste"
+        elif cmd.kind == CommandKind.TYPE:
+            self._last_insert = cmd.text or ""
+        elif cmd.kind not in READ_ONLY_KINDS:
+            self._last_insert = ""  # a click, a key, anything else: the next words start fresh
         if cmd.kind in READ_ONLY_KINDS:
             self._read_acts += 1  # a wait, a scroll, a hover: nothing changed by it
         elif cmd.kind in TEXT_KINDS and res.ok:
@@ -2781,7 +2812,11 @@ class Engine:
         if asked_send.pastes(cmd):
             self._pasted = True
         elif asked_send.sends(cmd, ctl):
-            self._pasted = False  # it went with that send
+            self._pasted, self._said_text = False, ""  # they went with that send
+        if cmd.kind == CommandKind.TYPE and not (self._typed is not None and self._typed.search):
+            self._said_text = (self._said_text + " " + cmd.text).strip() if self._said_text else cmd.text
+        if cmd.kind == CommandKind.CLICK:
+            self._chat = asked_send.opened_chat(ctl, self.goal) or self._chat
         if cmd.kind == CommandKind.TYPE:
             self._wrote = asked_send.Wrote(cmd.text, ctl) if verdict.rule == "fast:composed" else None
         elif cmd.kind == CommandKind.KEY and cmd.key == "Enter":

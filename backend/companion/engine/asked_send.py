@@ -139,6 +139,19 @@ def sends(cmd: Command, ctl: Optional[Control]) -> bool:
     return cmd.kind == CommandKind.CLICK and ctl is not None and bool(_SEND.match(ctl.name or ""))
 
 
+def joined(cmd: Command, last: str) -> tuple[Command, Optional[Command]]:
+    """Words and a paste in the same box run together with no space between ("check this book outhttps://...", live
+    23 Dec: the link no longer opened in WhatsApp). `last`: what went into the box just before ("paste", or the typed
+    text). Returns the command to run, and a space to type before it (a paste right after words), or None."""
+    from dataclasses import replace as _r
+
+    if cmd.kind == CommandKind.TYPE and last == "paste" and cmd.text and not cmd.text[:1].isspace():
+        return _r(cmd, text=" " + cmd.text), None
+    if pastes(cmd) and last and last != "paste" and not last[-1:].isspace():
+        return cmd, Command(CommandKind.TYPE, text=" ")
+    return cmd, None
+
+
 def _words(box: Control) -> str:
     return " ".join(str(box.value or "").split())
 
@@ -238,7 +251,8 @@ def asked(words: str, msg: Message, people: frozenset = frozenset()) -> bool:
 
 
 def card(msg: Message) -> str:
-    short = msg.text if len(msg.text) <= 120 else msg.text[:117] + "..."
+    text = " ".join(msg.text.split())
+    short = text if len(text) <= 120 else text[:117] + "..."
     to = f" to {msg.to}" if msg.to else ""
     if not short:
         return f"Send what's in the message box{to}?"
@@ -287,9 +301,27 @@ def chat_peer(obs: Observation) -> str:
     return heads.pop() if len(heads) == 1 else ""
 
 
-def send_card(obs: Observation, label: str) -> str:
-    """The Send press's card: to whom, and that it sends what is in the chat now (a picture, a file, words)."""
-    to = chat_peer(obs) if obs is not None else ""
-    app = " ".join(str(getattr(obs, "where", "") or "").split())[:40]
+_ROW_TIME = re.compile(r"\s(?:\d{1,2}[:.]\d{2}(?:\s?[AaPp][Mm])?|yesterday|today|monday|tuesday|wednesday|thursday|"
+                       r"friday|saturday|sunday|\d{1,2}/\d{1,2}/\d{2,4})\b.*$", re.I)
+
+
+def opened_chat(ctl: Optional[Control], words: str) -> str:
+    """The chat a click opened, by its row's name before the time and last message ("Bitchless Bros 05:42 You : ..."
+    -> "Bitchless Bros"), when that name is in the user's words; else ""."""
+    if ctl is None or (ctl.role or "").lower() not in _ROWS:
+        return ""
+    name = _ROW_TIME.sub("", " ".join((ctl.name or "").split())).strip(" ,:")
+    return name if name and said(_fold(name), words) else ""
+
+
+def send_card(obs: Observation, label: str, text: str = "", pasted: bool = False, chat: str = "") -> str:
+    """The Send press's card: what goes and to whom, from what is known (the box can't always be read back: live,
+    23 Dec, WhatsApp's read "Send it now in the WhatsApp.Root window?")."""
+    from .. import commits
+
+    to = (chat_peer(obs) if obs is not None else "") or chat
+    app = commits.app_label(str(getattr(obs, "where", "") or ""))[:40]
     on = f" on {app}" if app and not app.lower().startswith(("http://", "https://")) else ""
+    if text or pasted:
+        return card(Message(text, to, pasted=pasted)).removesuffix("?") + f"{on}?"
     return f"Send it to {to}{on} now?" if to else f'Send it now? Oculiz will press "{label or "Send"}"{on}.'

@@ -67,7 +67,9 @@ class Verdict:
 
 
 def _app(obs: Observation) -> str:
-    return (obs.where or obs.title or "this app").removesuffix(".Root")[:60]
+    from .. import commits
+
+    return commits.app_label(obs.where or obs.title or "this app")[:60]
 
 
 # A chat or mail row's name carries its time and the last message ("Bitchless Bros 17:32 You : Confirmation card ka
@@ -143,6 +145,9 @@ def floor(cmd: Command, ctl: Optional[Control], obs: Observation) -> str:
         drop = _control_at(obs, cmd.x2, cmd.y2)  # Freefall parity: where a drag lets go (Trash, Send, Delete)
         stem = risky.which(drop.name or "") if drop is not None else ""
     return f"risky_name:{stem}" if stem else ""
+
+
+_BOXES = {"textbox", "textfield", "text field", "textarea", "edit", "combobox", "searchbox", "search field", "document"}
 
 
 def _control_at(obs: Observation, x: float, y: float) -> Optional[Control]:
@@ -341,8 +346,15 @@ class Safety:
             under = _control_at(obs, cmd.x2, cmd.y2)
             drop = under.name if under is not None else ""
         name = target_name(cmd, ctl, obs) if obs is not None else (ctl.name if ctl is not None else cmd.text or "")
+        box = None
+        if cmd.kind == CommandKind.KEY:  # where the key lands: the box with the cursor (an address bar sends nothing)
+            from .asked_send import cursor_box
+
+            box = ctl if ctl is not None and (ctl.role or "").lower() in _BOXES else cursor_box(obs)
         return commits.of_command(cmd.kind.value, name=name or "", role=(ctl.role if ctl is not None else ""),
-                                  key=cmd.key or "", scope=self.scope(goal), drop=drop)
+                                  key=cmd.key or "", scope=self.scope(goal), drop=drop,
+                                  field_name=(box.name or "") if box is not None else "",
+                                  field_value=str(box.value or "") if box is not None else "")
 
     async def assess(self, cmd: Command, ctl: Optional[Control], obs: Observation, mode: Mode,
                      goal: str = "", use_model: bool = True) -> Verdict:

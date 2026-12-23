@@ -130,8 +130,11 @@ async def check(key: str, app: str, focus: Callable[[], Awaitable[str]], ask: Ca
             field = await focus_name()
         except Exception:
             field = ""
-        if sends(field):
-            card = SEND_CARD.format(field=" ".join(str(field).split())[:40], app=app, key=key)
+        from .. import commits as _commits
+
+        # the user's rule (commits.ONLY): a send is a message to someone; an AI assistant's prompt box isn't one
+        if sends(field) and not (_commits.ONLY and _commits.ai_prompt(field, app)):
+            card = SEND_CARD.format(field=" ".join(str(field).split())[:40], app=_commits.app_label(app), key=key)
             return "" if await ask(card) else errors.DECLINED
     # The user, 23 Dec: a card only for a submit, a send, an order or a payment (commits.py). Of the keys, only Enter in
     # a field that sends is one of those (above). A letter where the focus isn't known, Delete in a list, Ctrl+Q, Ctrl+P,

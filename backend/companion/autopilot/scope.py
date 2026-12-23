@@ -253,7 +253,9 @@ def build(request: str, *, profile_fields=(), start_page: str = "", apps=()) -> 
     """The scope from the user's words. `apps`: app names the user named (desktop lane); `start_page`: the URL or
     app the user was on."""
     req = request or ""
-    commits = frozenset(k for k, pat in _COMMIT_WORDS.items() if re.search(r"\b(?:" + pat + r")\b", req, re.I))
+    # the user's words, not an address in them ("httpbin.org/forms/post" is no "post", live 23 Dec)
+    words = re.sub(r"\S*[./]\S*[./]\S*|\S+\.(?:com|org|net|in|io|co|ai|app|dev)\b\S*", " ", req, flags=re.I)
+    commits = frozenset(k for k, pat in _COMMIT_WORDS.items() if re.search(r"\b(?:" + pat + r")\b", words, re.I))
     domains = set(request_domains(req))
     sc = TaskScope(request=req, domains=frozenset(sorted(domains)[:MAX_DOMAINS]),
                    apps=frozenset(_fold(a) for a in apps), commits=commits,
