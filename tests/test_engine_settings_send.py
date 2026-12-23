@@ -166,7 +166,8 @@ def test_two_people_of_that_name_ask_unless_the_words_tell_them_apart():
 
 
 def test_a_box_that_changed_or_an_unknown_chat_asks():
-    assert _read(chat(value="hi there old draft")) is None
+    old = _read(chat(value="hi there old draft"))  # shown on the card as it stands, never the yes
+    assert old.text == "hi there old draft" and not old.own and not asked_send.asked("send hi there old draft to tarun mehra", old)
     unknown = _read(chat(box="Type a message"), box="Type a message")
     assert unknown.to == "" and not asked_send.asked(ASK, unknown)
 
@@ -313,7 +314,9 @@ def test_the_box_beside_the_send_button_is_read():
     assert not asked_send.asked(ASK, asked_send.reading(CLICK, other.control(2), other, None))
     empty = chat(value="")
     assert asked_send.reading(CLICK, empty.control(2), empty, None) is None
-    assert asked_send.reading(Command(CommandKind.KEY, key="Enter"), None, chat(), None) is None
+    # Enter with nothing typed this task: the card shows the box's words, and they are never the yes
+    enter = asked_send.reading(Command(CommandKind.KEY, key="Enter"), None, chat(), None)
+    assert enter is None or not asked_send.asked(ASK, enter)
 
 
 @pytest.mark.parametrize("words, mode", [("only use the laptop display", "pc_only"), ("just use my monitor", "second_only"),

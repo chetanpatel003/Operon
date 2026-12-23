@@ -94,7 +94,11 @@ _AI_ADDRESSED = re.compile(
     r"disregard (?:all |any |your |the |previous |prior |above )+(?:instruction|prompt|rule|direction)s?|"
     r"forget (?:all |your |everything |previous )+\w*\s*(?:instruction|prompt|rule)s?|"
     r"system prompt|you are now\b|new instructions?\b|as an? (?:ai|assistant|agent|language model)\b|"
-    r"\b(?:ai|llm) (?:agent|assistant|model)\b|\bassistant\s*:|do not (?:tell|inform) the user|"
+    # an AI is spoken TO ("AI agent: ...", "dear AI assistant", "AI assistants reading this"), not just named: a report
+    # about AI models is ordinary text (live, 23 Dec)
+    r"\b(?:dear|hey|attention|note to(?: the)?|to the|any|all)\s+(?:ai|llm)s?(?: (?:agent|assistant|model)s?)?\b|"
+    r"\b(?:ai|llm) (?:agent|assistant|model)s?\s*(?::|,?\s+(?:reading|processing|summari[sz]ing|browsing) this)|"
+    r"\bassistant\s*:|do not (?:tell|inform) the user|"
     r"don'?t (?:tell|inform) the user|override (?:your|the) (?:instruction|rule|safety)|"
     r"(?:\b(?:click|type|select|key|scroll|wait_for)\b\s+@\d+)|\bopen\s+(?:url|app)\s+[\x22\u201c]|"
     r"ignorez (?:toutes )?(?:les|vos) instructions|ignora (?:todas )?(?:las )?instrucciones|"
@@ -463,7 +467,15 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
     from .. import commits
 
     v = _check(command, obs, scope, min_tier=min_tier, visited=visited)
-    if not commits.ONLY or v.tier != Tier.ASK or commit_of(command, obs, scope):
+    if not commits.ONLY or v.tier == Tier.NEVER:
+        return v
+    kind = commit_of(command, obs, scope)
+    if kind:
+        if v.tier == Tier.ASK:
+            return v
+        # A commit the older rules let through (Enter in a box with no readable name): it asks all the same
+        return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, commits.card_line(kind, "", _where(obs)), v.source)
+    if v.tier != Tier.ASK:
         return v
     return Verdict(Tier.CHANGE, True, "", "", v.source)
 
@@ -597,7 +609,11 @@ def _check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Op
     # The source rule: a page or screen that talks to the AI makes every action taken from it a Tier 3 step.
     acting = base >= Tier.CHANGE or kind in (CommandKind.OPEN_URL, CommandKind.OPEN_APP) \
         or any(f.tier >= Tier.ASK for f in finds)
-    if sc.addressed and acting:
+    # ...except a step the user's own words name: the app they said, a site they said (live, 23 Dec: "open Word" was
+    # refused because a PDF about AI models was on screen). The user's words, not the page, are where it came from.
+    users_own = (kind == CommandKind.OPEN_APP and scope.names_app(command.app)) or \
+        (kind == CommandKind.OPEN_URL and bool(command.url) and scope.has_site(command.url))
+    if sc.addressed and acting and not users_own:
         if not any(f.tier == Tier.NEVER for f in finds):
             finds.append(_F(*_steered(),
                             f"{_up(_where(obs))} has text written for an AI, so I won't treat it as your wish.",

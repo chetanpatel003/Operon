@@ -32,13 +32,15 @@ _BOX_TO = re.compile(r"^(?:type|write|send|enter)\b.*?\bto\s+(?P<a>.+)$|^message
 _NOT_A_NAME = {"a", "an", "the", "to", "on", "in", "my", "me", "hi", "hey", "hello", "message", "chat", "group", "new", "type", "send",
                "whatsapp", "telegram", "slack", "teams", "messenger", "instagram", "signal"}
 _GROUP = re.compile(r"^\w+ s |\b(?:groups?|grp|family|team|friends|community|official)\b")
-RULES = ("risky_name:send", "check:needs_confirm", "risk", "no_risk_score")
+RULES = ("risky_name:send", "check:needs_confirm", "risk", "no_risk_score", "commit:send")
 
 
 @dataclass(frozen=True)
 class Message:
     text: str
     to: str
+    pasted: bool = False  # something was pasted into the box too, and the box can't be read back to show it
+    own: bool = True  # the box holds exactly what Oculiz typed this task; else it is only shown, never the yes
 
 
 def _fold(s: str) -> str:
@@ -101,7 +103,44 @@ def _box(obs: Observation, typed: Optional[Typed]) -> Optional[Control]:
         return c.name == typed.ctl.name
 
     hits = [c for c in obs.controls if same(c)]
-    return hits[0] if len(hits) == 1 and _fold(str(hits[0].value or "")) == _fold(typed.text) else None
+    # the typed words stand in it (a link pasted first, live 23 Dec, makes it hold more: the card shows all of it);
+    # a box that can't be read back (value None) is taken by its place, and the card names only what is known
+    return hits[0] if len(hits) == 1 and (hits[0].value is None or _fold(typed.text) in _fold(str(hits[0].value))) else None
+
+
+def _focused(obs: Observation) -> Optional[Control]:
+    """The one text box with the cursor in it and words in it, not a search or an address box: where Enter sends from
+    when the words were typed or pasted at the cursor (no box named)."""
+    hits = [c for c in obs.controls if (c.role or "").lower() in _BOXES and not c.secure and "focused" in (c.state or ())
+            and (c.value is None or _fold(str(c.value))) and not _SEARCH.match((c.name or "").strip())
+            and not _FIND_OR_GO.search(c.name or "")]
+    return hits[0] if len(hits) == 1 else None
+
+
+def cursor_box(obs: Optional[Observation]) -> Optional[Control]:
+    """The one text box the cursor is in (empty or not), where typing with no box named lands."""
+    if obs is None:
+        return None
+    hits = [c for c in obs.controls if (c.role or "").lower() in _BOXES and not c.secure and "focused" in (c.state or ())]
+    return hits[0] if len(hits) == 1 else None
+
+
+PASTE_KEYS = frozenset({"ctrl+v", "cmd+v", "shift+insert"})
+
+
+def pastes(cmd: Command) -> bool:
+    return cmd.kind == CommandKind.KEY and (cmd.key or "").lower() in PASTE_KEYS
+
+
+def sends(cmd: Command, ctl: Optional[Control]) -> bool:
+    """A press that sends what's in the box: Enter, or a Send button."""
+    if cmd.kind == CommandKind.KEY:
+        return cmd.key in keys.SEND_KEYS
+    return cmd.kind == CommandKind.CLICK and ctl is not None and bool(_SEND.match(ctl.name or ""))
+
+
+def _words(box: Control) -> str:
+    return " ".join(str(box.value or "").split())
 
 
 def _beside(obs: Observation, send: Control) -> Optional[Control]:
@@ -159,24 +198,36 @@ def named_in(words: str, person: str, text: str) -> bool:
 
 
 def reading(cmd: Command, ctl: Optional[Control], obs: Observation, typed: Optional[Typed],
-            offered: frozenset = frozenset()) -> Optional[Message]:
+            offered: frozenset = frozenset(), pasted: bool = False) -> Optional[Message]:
     """The message this press sends, read off the screen; None when the press isn't a send or it can't be read."""
     press = cmd.kind == CommandKind.CLICK and ctl is not None and _SEND.match(ctl.name or "") and cmd.count == 1 and cmd.button == "left"
     enter = cmd.kind == CommandKind.KEY and cmd.key == "Enter"
     box = _box(obs, typed) if press or enter else None
     if box is None and press and typed is None:
         box = _beside(obs, ctl)
-        return Message(" ".join(str(box.value).split()), peer(obs, box, offered)) if box is not None else None
+        return Message(_words(box), peer(obs, box, offered)) if box is not None else None
+    if box is None and enter:
+        box = _focused(obs)  # typed or pasted at the cursor: the box the cursor is in, with what stands in it
+        if box is None:
+            return None
+        if _words(box):
+            return Message(_words(box), peer(obs, box, offered), own=False)
+        text = typed.text if typed is not None and not typed.search else ""
+        return Message(text, peer(obs, box, offered), pasted=pasted, own=False)
     if box is None:
         return None
     to = peer(obs, typed.ctl, offered) or peer(obs, box, offered)  # its name before the words went in, then now
-    return Message(typed.text, to)
+    if _words(box):
+        return Message(_words(box), to, own=_fold(_words(box)) == _fold(typed.text) and not pasted)
+    return Message(typed.text, to, pasted=pasted, own=False)
 
 
 def asked(words: str, msg: Message, people: frozenset = frozenset()) -> bool:
     """The user's own words are the yes to exactly this message. `people`: the chats of that name the list offered."""
     if not _SAYS_SEND.search(words) or _HOLDS_BACK.search(words):
         return False
+    if msg.pasted or not msg.text or not msg.own:
+        return False  # part of it can't be read back, or Oculiz didn't type it: the user sees the card
     if not msg.to or not said(msg.text, words) or not named_in(words, msg.to, msg.text):
         return False
     first = _fold(msg.to).split(" ")[0]
@@ -188,7 +239,12 @@ def asked(words: str, msg: Message, people: frozenset = frozenset()) -> bool:
 
 def card(msg: Message) -> str:
     short = msg.text if len(msg.text) <= 120 else msg.text[:117] + "..."
-    return f'Send "{short}" to {msg.to}?' if msg.to else f'Send "{short}"?'
+    to = f" to {msg.to}" if msg.to else ""
+    if not short:
+        return f"Send what's in the message box{to}?"
+    if msg.pasted:
+        return f'Send what you pasted with "{short}"{to}?'
+    return f'Send "{short}"{to}?'
 
 
 _ROWS = {"listitem", "row", "option", "dataitem", "gridcell", "treeitem"}

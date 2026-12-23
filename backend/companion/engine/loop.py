@@ -888,6 +888,7 @@ class Engine:
         self._told = 0  # say lines and drawings the user has seen
         self._shown_line = ""
         self._typed: Optional[asked_send.Typed] = None  # the last thing typed, until anything else is done
+        self._pasted = False  # something was pasted since the last send: a send card says so (asked_send.Message.pasted)
         self._wrote: Optional[asked_send.Wrote] = None  # the AI's own words standing in a box, not sent by anyone yet
         self._people: set = set()  # asked_send: the chats the list offered under a name the user said
         self._approvals = approvals_mod.Approvals(getattr(getattr(getattr(actor, "gate", None), "turn", None), "task",
@@ -2666,7 +2667,7 @@ class Engine:
         confirmed = False
         if verdict.action == CONFIRM and verdict.rule in asked_send.RULES:
             # "Send a hi to Chetan on WhatsApp": the request is the yes, once the screen shows it is that message
-            msg = asked_send.reading(cmd, ctl, self._obs, self._typed, frozenset(self._people))
+            msg = asked_send.reading(cmd, ctl, self._obs, self._typed, frozenset(self._people), pasted=self._pasted)
             if msg is not None:
                 from .. import commits
 
@@ -2774,7 +2775,13 @@ class Engine:
             self._scrolled += 1
         self._unseen = self._unseen or res.changed is not True
         self._ledger.note(cmd, ctl)
-        self._typed = asked_send.Typed(cmd.text, ctl) if cmd.kind == CommandKind.TYPE and ctl is not None else None
+        # typed at the cursor (no box named, live 23 Dec): the box the cursor was in
+        tctl = (ctl or asked_send.cursor_box(self._obs)) if cmd.kind == CommandKind.TYPE else None
+        self._typed = asked_send.Typed(cmd.text, tctl) if tctl is not None else None
+        if asked_send.pastes(cmd):
+            self._pasted = True
+        elif asked_send.sends(cmd, ctl):
+            self._pasted = False  # it went with that send
         if cmd.kind == CommandKind.TYPE:
             self._wrote = asked_send.Wrote(cmd.text, ctl) if verdict.rule == "fast:composed" else None
         elif cmd.kind == CommandKind.KEY and cmd.key == "Enter":

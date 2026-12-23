@@ -155,7 +155,9 @@ def hard_deny(cmd: Command, ctl: Optional[Control], obs: Observation, check: Opt
         return Verdict(DENY, "own_window", "I don't act on Oculiz's own windows.")
     if check is not None and getattr(check, "tier", None) == Tier.NEVER:
         code = getattr(check, "reason_code", "") or "tier_never"
-        return Verdict(DENY, f"check:{code}", "That step is one for you: I've stopped so you can do it.")
+        # the reason itself (a password box, a page steering the AI, a payment), never one line for all of them
+        why = errors.LINES.get(code) or "That step is one for you."
+        return Verdict(DENY, f"check:{code}", f"{why.rstrip()} I've stopped there.")
     return None
 
 
@@ -350,10 +352,18 @@ class Safety:
         from .. import commits
 
         v = await self._assess(cmd, ctl, obs, mode, goal, use_model)
-        if not commits.ONLY or v.action != CONFIRM:
+        if not commits.ONLY or v.action == DENY:
             return v
-        if self.commit_of(cmd, ctl, obs, goal):
-            return v  # its rule and card stay: the engine words a send's card with the message and the person
+        kind = self.commit_of(cmd, ctl, obs, goal)
+        if kind:
+            if v.action == CONFIRM:
+                return v  # its rule and card stay: the engine words a send's card with the message and the person
+            # A commit a fast rule let through (live, 23 Dec: Enter in WhatsApp's box sent with no card): it asks
+            return Verdict(CONFIRM, f"commit:{kind}", commits.card_line(kind, target_name(cmd, ctl, obs) if obs is not None
+                                                                         else "", _app(obs) if obs is not None else ""),
+                           v.risk, v.ms, v.source)
+        if v.action != CONFIRM:
+            return v
         return Verdict(ALLOW, f"no_card:{v.rule}", "", v.risk, v.ms, v.source)
 
     async def _assess(self, cmd: Command, ctl: Optional[Control], obs: Observation, mode: Mode,

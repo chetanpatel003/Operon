@@ -36,7 +36,7 @@ can be traced back to them.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace as _replace
 from urllib.parse import urlsplit
 
 from . import scope as scope_mod
@@ -408,9 +408,13 @@ def only_commits(d: Decision, kind: str, args: dict, *, label: str = "", control
 
     from . import commits
 
-    if not commits.ONLY or d.verdict != ASK or d.row in KEEPS_CARD:
+    if not commits.ONLY or d.verdict == REFUSE or d.row in KEEPS_CARD:
         return d
-    if commits.of_action(kind, args, label=label, control=control, scope=scope, field_name=field_name):
+    committed = commits.of_action(kind, args, label=label, control=control, scope=scope, field_name=field_name)
+    if committed:
+        # a commit asks, whatever the rows said (a press the rows passed in scope included)
+        return d if d.verdict == ASK else _replace(d, verdict=ASK, row="commit", summary=d.summary or commits.card_line(committed, label, app))
+    if d.verdict != ASK:
         return d
     if d.row == "traced" and d.source in ("web", "file"):
         return dataclasses.replace(d, verdict=REFUSE, row="traced_web" if d.source == "web" else "traced_file")

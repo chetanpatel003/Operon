@@ -58,8 +58,9 @@ NOT_BUTTONS = frozenset({"radio", "radiobutton", "checkbox", "option", "listitem
 
 # A field that sends what is typed in it when Enter is pressed (a chat or a comment box). Words, any app.
 _SEND_FIELD = re.compile(r"\b(?:type\s+a\s+message|message|reply|write\s+a\s+(?:message|comment|reply)|comment|chat|"
-                         r"send\s+a\s+message|aa\s+message|nachricht|mensaje|messaggio|bericht)\b", re.I)
-_NOT_SEND_FIELD = re.compile(r"\b(?:search|find|subject|to|cc|bcc|address|url|filter|name)\b", re.I)
+                         r"send\s+a\s+message|aa\s+message|nachricht|mensaje|messaggio|bericht|type\s+to\s+\S)", re.I)
+# To/Cc/Bcc only lead an email's address fields ("To", "Cc recipients"); "Type to Bitchless Bros" is WhatsApp's message box
+_NOT_SEND_FIELD = re.compile(r"\b(?:search|find|subject|address|url|filter|name)\b|^\s*(?:to|cc|bcc)\b", re.I)
 SEND_KEYS = frozenset({"Enter", "ctrl+Enter", "cmd+Enter", "ctrl+enter", "cmd+enter", "enter"})
 
 
@@ -131,9 +132,18 @@ def sends_on_enter(field_name: str) -> bool:
     return bool(n and _SEND_FIELD.search(n) and not _NOT_SEND_FIELD.search(n))
 
 
-def of_key(key: str, field_name: str = "") -> str:
-    """Enter (or Ctrl/Cmd+Enter) in a field that sends is a send; every other key is not a commit."""
-    return SEND if key in SEND_KEYS and sends_on_enter(field_name) else ""
+def of_key(key: str, field_name: str = "", scope=None) -> str:
+    """Enter (or Ctrl/Cmd+Enter) is a send in a field that sends (a chat's message box), and, in a task whose words
+    send, in any field that isn't plainly a search, an address or a subject (live, 23 Dec: WhatsApp's message box had
+    no name the screen could read, and Enter sent the message with no card). Every other key is not a commit."""
+    if key not in SEND_KEYS:
+        return ""
+    if sends_on_enter(field_name):
+        return SEND
+    n = _clean(field_name)[:80]
+    if SEND in task_kinds(scope) and not (n and _NOT_SEND_FIELD.search(n)):
+        return SEND
+    return ""
 
 
 # A connected app's action, by its own name (gmail_send_email, slack_post_message, stripe_create_payment).
@@ -160,7 +170,7 @@ def of_action(kind: str, args: dict | None = None, *, label: str = "", control: 
     if kind in ("click", "click_at", "ui_click", "press"):
         return of_press(label or str(c.get("name") or ""), str(c.get("role") or c.get("kind") or ""), scope)
     if kind == "key":
-        return of_key(str(args.get("key") or ""), field_name)
+        return of_key(str(args.get("key") or ""), field_name, scope)
     if kind in ("app_action", "app_write", "connected"):
         return of_app_action(str(args.get("action") or args.get("name") or ""))
     if kind in ("send", "send_email", "send_message"):
@@ -176,7 +186,7 @@ def of_command(kind: str, *, name: str = "", role: str = "", key: str = "", fiel
     if kind == "drag":
         return of_words(drop)  # a file dropped on "Send"
     if kind == "key":
-        return of_key(key, field_name)
+        return of_key(key, field_name, scope)
     return ""
 
 
