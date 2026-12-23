@@ -268,7 +268,7 @@ class MacPlatform:
 
             from .. import ax
 
-            raised = ax.raise_window(pid, (window or {}).get("rect"), str((window or {}).get("title") or ""))
+            raised = ax.raise_window(pid, *self._now(window))
             app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
             if not (app is not None and app.activateWithOptions_(2)) and not raised:  # ...IgnoringOtherApps
                 return False
@@ -295,7 +295,20 @@ class MacPlatform:
         from .. import ax
 
         pid = int((window or {}).get("pid") or 0)
-        return ax.browser_page(pid, (window or {}).get("rect")) if pid > 0 else None
+        if pid <= 0:
+            return None
+        rect, title = self._now(window)
+        return ax.browser_page(pid, rect, title=title)
+
+    def _now(self, window: dict) -> tuple:
+        """This window's bounds and title as they are now (a page changes its window's title, and the user may have
+        moved it); as given, with no title, when it isn't on the screen."""
+        try:
+            hwnd = int((window or {}).get("hwnd") or 0)
+            w = next((w for w in self.windows().stack if hwnd and int(w.get("hwnd") or 0) == hwnd), None)
+        except Exception:
+            w = None
+        return (w.get("rect"), str(w.get("title") or "")) if w else ((window or {}).get("rect"), "")
 
     def app_accessibility(self, pid: int) -> str:
         """PR F: an Electron app's tree switched on, once per process ("on", "unsupported", "not_electron",

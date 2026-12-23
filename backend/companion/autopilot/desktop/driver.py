@@ -35,6 +35,7 @@ from typing import Optional
 
 from ... import escalate, platform
 from ...platform import fingerprint as fp_mod
+from ...platform.base import is_full_screen
 from .. import errors, tiers as tiers_mod
 from ..types import (PROFILE_NAME, ActResult, Command, CommandKind, Control, DRIVER_KINDS, Lane, Observation,
                      TaskLimits)
@@ -54,6 +55,14 @@ WAIT_POLL_S = 0.5
 SEEN_MAX = 3000  # Drive: how many controls' last places are remembered (cleared past this)
 FOCUS_WAIT_S = 0.6  # Drive: how long the cursor may take to reach the clicked box before one more try
 FOCUS_ELSEWHERE = "focus_in_another_box"
+TEXT_NOT_THERE = "text_not_in_the_box"  # typed, then set, and the box still doesn't hold the words
+# A full-screen Mac window: the pointer near the top slides the menu bar and the app's toolbar down over the page, so a
+# click meant for the page's header lands on them (live, 23 Dec: Amazon's search box and Go, at y 66). Nothing is
+# clicked in this band; its controls are pressed or focused through Accessibility, with the pointer kept below it.
+REVEAL_BAND = 130
+REVEAL_AWAY_S = 0.4      # how long the bars take to slide away once the pointer has left
+POINTER_SETTLE_S = 0.15  # a real click: the pointer is there this long before what is under it is checked again
+HOLDS_WAIT_S = 0.6  # how long typed words may take to show in the box's value
 TYPE_FOCUS_S = 0.12  # Drive: after clicking into a box, before typing (the app moves its cursor there)
 WAIT_SETTLED_S = 3.0  # a wait_for ends once the window hasn't changed for this long (the words aren't coming)
 WAIT_FOR_S = 15.0  # how long one wait_for watches for its words. Live, 19 Dec: words that never came (a title worded
@@ -365,10 +374,10 @@ class DesktopDriver:
         hit = getattr(self, "_hit", None)
         if command.pointer() and (command.button != "left" or command.count != 1 or command.mods):
             # Freefall parity: another button, more presses or held keys go through the shell's pointer op
-            send = self._sender("click", done, x=x, y=y, button=command.button, count=command.count,
-                                mods=list(command.mods), pid=pid)
+            send = self._sender("click", done, seen=(None, hit), x=x, y=y, button=command.button,
+                                count=command.count, mods=list(command.mods), pid=pid)
         else:
-            send = self._sender_click(done, x, y)
+            send = self._sure_click(done, x, y)
         # Live, 20 Dec (a feedback form, "...then submit it"): the gate got no control for a click_at, so it took the
         # point for a button, and in a task that submits every button commits: the click into "Your name" waited 60 s
         # on a card. What Accessibility says is at the point decides, as for a click on a listed control; with nothing
@@ -453,23 +462,87 @@ class DesktopDriver:
             return done(False, reason=NO_CURSOR)
 
         async def send() -> ActResult:
-            ok = await type_text(P, command.text)
+            ok = await type_text(P, command.text, pid)
             if not ok:
                 return done(False, reason=errors.NOT_SUPPORTED)
             seen = None
             if f.get("rect"):  # the words are there, when the place can be read; else the next look shows it
                 await self._sleep(0.15)
-                x, y, w, h = f["rect"]
-                try:
-                    now = await asyncio.to_thread(P.value_at, x + w / 2, y + h / 2)
-                except Exception:
-                    now = None
-                if now and " ".join(command.text.split()) in " ".join(str(now).split()):
+                now = await _value_in(P, f["rect"])
+                if now and _has_words(now, command.text):
                     seen = True
             return done(True, changed=seen)
 
         box = Control(ref=-1, role="textbox", name=str(f.get("name") or ""))
         return await self._gate(command).run(command, box, self.scope.app, send)
+
+    def _reveal_band(self):
+        """(top, bottom) of the strip a full-screen Mac window's hidden bars slide down over, else None."""
+        P = platform.get()
+        try:
+            if P.os_name() != "macOS":
+                return None
+            rect = (P.windows().front or {}).get("rect") or self.scope.window.get("rect")
+            full = any(is_full_screen(rect, m) for m in P.displays())
+        except Exception:
+            return None
+        return (rect[1], rect[1] + REVEAL_BAND) if full else None
+
+    def _in_band(self, y: float) -> bool:
+        band = self._reveal_band()
+        return band is not None and band[0] <= y < band[1]
+
+    async def _pointer_out(self, P) -> None:
+        """The pointer below the band, when it is in it, and the bars given time to slide away."""
+        band = self._reveal_band()
+        try:
+            cx, cy = await asyncio.to_thread(P.cursor)
+            if band is None or not band[0] <= cy < band[1]:
+                return
+            self.signals.expect()
+            try:
+                await asyncio.to_thread(P.input, "pointer", what="move", x=cx, y=band[1] + 40,
+                                        pid=int(self.scope.window.get("pid") or 0))
+                await self._sleep(REVEAL_AWAY_S)
+            finally:
+                self.signals.done_acting()
+        except Exception:
+            pass
+
+    async def _still_there(self, P, x: float, y: float, raw, before) -> bool:
+        """What is at the point now is still the target: the control the planner meant (`raw`), and the thing that was
+        there a moment ago (`before`), not a bar or a menu that has come over it. True when it can't be read."""
+        now = await self._at(P, x, y)
+        if not now:
+            return True
+        owner, mine = int(now.get("pid") or 0), int(self.scope.window.get("pid") or 0)
+        if owner and mine and owner != mine:
+            return False
+        return (raw is None or _same_place(now, raw)) and _same_thing(before, now)
+
+    async def _pointer_there(self, P, x: float, y: float, raw, before) -> bool:
+        """The pointer at the point first: moving it there can bring something else under it. Then, still the target?"""
+        try:
+            await asyncio.to_thread(P.input, "pointer", what="move", x=x, y=y,
+                                    pid=int(self.scope.window.get("pid") or 0))
+            await self._sleep(POINTER_SETTLE_S)
+        except Exception:
+            pass  # a shell that can't move it alone: what is there now is still checked
+        return await self._still_there(P, x, y, raw, before)
+
+    async def _ax_press(self, done, x: float, y: float, raw, before) -> ActResult:
+        """The control pressed (a text box: given the cursor) through Accessibility, with no click."""
+        P = platform.get()
+        await self._pointer_out(P)
+        if not await self._still_there(P, x, y, raw, before):
+            return done(False, reason=errors.OFF_WINDOW)
+        kind = str((raw or before or {}).get("kind") or "")
+        try:
+            ok = await asyncio.to_thread(P.perform, {"rect": [x - 0.5, y - 0.5, 1, 1]},
+                                         "focus" if kind in ("edit", "combobox") else "press")
+        except Exception:
+            ok = False
+        return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
 
     def _sender_click(self, done, x: float, y: float):
         """H0's plain click (the shell's click op), as Oculiz's own input: the pointer watch expects it."""
@@ -485,11 +558,40 @@ class DesktopDriver:
 
         return send
 
-    def _sender(self, what: str, done, **args):
-        """One shell pointer op, as Oculiz's own input (the watch doesn't take it for the user's)."""
+    def _sure_click(self, done, x: float, y: float, raw=None):
+        """A click on the control the planner meant (_sender_click, with a last look). The pointer goes there first and
+        what is under it is checked again; when a bar or a menu has come over the control, or its place is where a
+        full-screen window's bars come down, it is pressed through Accessibility instead."""
+        before = dict(getattr(self, "_hit", None) or {})
+
+        async def send() -> ActResult:
+            P = platform.get()
+            if self._in_band(y):
+                return await self._ax_press(done, x, y, raw, before)
+            there, ok = False, False
+            self.signals.expect(x, y)
+            try:
+                there = await self._pointer_there(P, x, y, raw, before)
+                if there:
+                    ok = await asyncio.to_thread(P.input, "click", x=x, y=y)
+            except Exception:
+                ok = False
+            finally:
+                self.signals.done_acting()
+            if not there:
+                return await self._ax_press(done, x, y, raw, before)
+            return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
+
+        return send
+
+    def _sender(self, what: str, done, seen=None, **args):
+        """One shell pointer op, as Oculiz's own input (the watch doesn't take it for the user's). `seen`: (the control,
+        what was at the point): a click then goes only while that is still under the pointer once it is there."""
         async def send() -> ActResult:
             self.signals.expect(args.get("x"), args.get("y"))
             try:
+                if seen is not None and not await self._pointer_there(platform.get(), args["x"], args["y"], *seen):
+                    return done(False, reason=errors.OFF_WINDOW)
                 ok = await asyncio.to_thread(platform.get().input, "pointer", what=what, **args)
             except Exception:
                 ok = False
@@ -562,9 +664,9 @@ class DesktopDriver:
             return done(False, reason=errors.CONTROL_DISABLED)
         if c.secure:
             return done(False, reason=errors.SECURE_FIELD)
-        return await self._gate(command).run(command, c, self.scope.app, self._sender_click(done, x, y))
+        return await self._gate(command).run(command, c, self.scope.app, self._sure_click(done, x, y, raw))
 
-    async def _cursor_reaches(self, P, rect, x, y, wait_s: float = FOCUS_WAIT_S):
+    async def _cursor_reaches(self, P, rect, x, y, wait_s: float = FOCUS_WAIT_S, click: bool = True):
         """After a click into a box: the focused element once the cursor is in that box. {} when focus can't be read
         or sits on no box we can place (as before: typing goes on). None when it stays in ANOTHER text box, after
         one more try (accessibility focus there, then a click)."""
@@ -597,12 +699,32 @@ class DesktopDriver:
                 return {}
             if not f.get("rect") or _overlaps(f.get("rect"), rect):
                 return f
+            if not click:
+                return None  # this box is never clicked (_reveal_band): the focus was its one more try
             self.signals.expect(x, y)
             try:
                 await asyncio.to_thread(P.input, "click", x=x, y=y)
             finally:
                 self.signals.done_acting()
             end = loop.time() + wait_s
+
+    async def _holds(self, P, rect, text: str):
+        """Does the box hold these words? Asked for up to HOLDS_WAIT_S. None when its value can't be read."""
+        waited = 0.0
+        while True:
+            await self._sleep(0.1)
+            waited += 0.1
+            now = await _value_in(P, rect)
+            if now is not None and _has_words(now, text):
+                return True
+            if waited >= HOLDS_WAIT_S:
+                return None if now is None else False
+
+    async def _at(self, P, x: float, y: float) -> dict:
+        try:
+            return dict(await asyncio.to_thread(P.element_at, x, y, True) or {})
+        except Exception:
+            return {}
 
     async def _drive_type_ref(self, command: Command, done) -> ActResult:
         """type @N "text": click into the box (unless it already has the cursor), select what is in it (a one-line box
@@ -617,22 +739,21 @@ class DesktopDriver:
         P = platform.get()
         pid = int(self.scope.window.get("pid") or 0)
         kind = str(raw.get("kind") or "")
+        click = self._sure_click(done, x, y, dict(raw, kind="edit"))  # never pressed: the cursor goes there
 
         async def send() -> ActResult:
             try:
                 f = await asyncio.to_thread(P.focused) or {}
             except Exception:
                 f = {}
+            if self._in_band(y):
+                await self._pointer_out(P)  # else the bars cover the box when it is read back
             if not _overlaps(f.get("rect"), raw.get("rect")):
-                self.signals.expect(x, y)
-                try:
-                    ok = await asyncio.to_thread(P.input, "click", x=x, y=y)
-                finally:
-                    self.signals.done_acting()
-                if not ok:
-                    return done(False, reason=errors.NOT_SUPPORTED)
+                r = await click()
+                if not r.ok:
+                    return r
                 await self._sleep(TYPE_FOCUS_S)
-                f = await self._cursor_reaches(P, raw.get("rect"), x, y)
+                f = await self._cursor_reaches(P, raw.get("rect"), x, y, click=not self._in_band(y))
                 if f is None:
                     # the cursor is in another box: typing now would put the words there (live, 23 Dec: the phone
                     # number went into "Customer name:"). Nothing is typed; the planner looks again.
@@ -647,21 +768,24 @@ class DesktopDriver:
                     await asyncio.to_thread(P.input, "browser", what="key", key="cmd+a", pid=pid)
                 except Exception:
                     pass
-            ok = await type_text(P, command.text)
+            ok = await type_text(P, command.text, pid)
             if not ok:
                 return done(False, reason=errors.NOT_SUPPORTED)
-            seen = None
-            box = f.get("rect") or raw.get("rect")
-            if box:
-                await self._sleep(0.1)
-                bx, by, bw, bh = box
-                try:
-                    now = await asyncio.to_thread(P.value_at, bx + bw / 2, by + bh / 2)
-                except Exception:
-                    now = None
-                if now and " ".join(command.text.split()) in " ".join(str(now).split()):
-                    seen = True
-            return done(True, changed=seen)
+            seen = await self._holds(P, raw["rect"], command.text)
+            if seen is not False or raw.get("page"):  # a page is never set whole: that replaces all that is in it
+                return done(True, changed=seen or None)
+            # the box can be read and the words aren't in it (live, 23 Dec: "ok" and Amazon's search box stayed empty):
+            # its value is set through Accessibility, and read once more
+            hit = await self._at(P, x, y)
+            if (hit.get("password") or hit.get("secure")) or (hit and not _same_place(hit, raw)):
+                return done(False, reason=TEXT_NOT_THERE)
+            try:
+                await asyncio.to_thread(P.perform, {"rect": list(raw["rect"])}, "set_value", command.text)
+            except Exception:
+                return done(False, reason=TEXT_NOT_THERE)
+            if await self._holds(P, raw["rect"], command.text):
+                return done(True, changed=True)
+            return done(False, reason=TEXT_NOT_THERE)
 
         return await self._gate(command).run(command, c, self.scope.app, send)
 
@@ -687,9 +811,9 @@ class DesktopDriver:
         if why:
             return done(False, reason=why)
         if not command.pointer():  # a plain left click (the fallback above): the shell's plain click op
-            send = self._sender_click(done, cx, cy)
+            send = self._sure_click(done, cx, cy, raw)
             return await self._gate(command).run(command, c, self.scope.app, send)
-        send = self._sender("click", done, x=cx, y=cy, button=command.button, count=command.count,
+        send = self._sender("click", done, seen=(raw, getattr(self, "_hit", None)), x=cx, y=cy, button=command.button, count=command.count,
                             mods=list(command.mods), pid=pid)
         return await self._gate(command).run(command, c, self.scope.app, send)
 
@@ -911,13 +1035,31 @@ _CHANGING = re.compile(r"\b\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m\.?)?\b|\b(?:yesterday|
                        r"|\b\d[\d,.]*\b", re.I)
 
 
-async def type_text(P, text: str) -> bool:
+def _letters(s) -> str:
+    return re.sub(r"[\W_]+", "", str(s)).casefold()
+
+
+def _has_words(now, text: str) -> bool:
+    """`now`, a box's value, holds `text`: spacing, case and punctuation aside (a box may format a phone number)."""
+    want = _letters(text)
+    return want in _letters(now) if want else " ".join(text.split()) in " ".join(str(now).split())
+
+
+async def _value_in(P, rect):
+    """The value of the box at `rect` now, or None when it can't be read."""
+    try:
+        return await asyncio.to_thread(P.value_of, {"rect": list(rect)})
+    except Exception:
+        return None
+
+
+async def type_text(P, text: str, pid: int = 0) -> bool:
     """Type where the cursor is: real key presses (one line), else the shell's paste. Real keys leave the clipboard as
     it was: live, 22 Dec, the screenshot waiting there for WhatsApp was lost when a name was typed into the search,
-    because the paste puts back only text. Text with a line break, or a shell that couldn't type it, is pasted."""
+    because the paste puts back only text. `pid`: the task's app, which the keys go to. Text with a line break, or a shell that couldn't type it, is pasted."""
     if text and "\n" not in text and "\r" not in text:
         try:
-            if await asyncio.to_thread(P.input, "keys", text=text):
+            if await asyncio.to_thread(P.input, "keys", text=text, pid=pid):
                 return True
         except Exception:
             pass
@@ -950,6 +1092,17 @@ def _overlaps(a, b, share: float = 0.5) -> bool:
     iy = max(0.0, min(ay + ah, by + bh) - max(ay, by))
     small = min(aw * ah, bw * bh)
     return small > 0 and ix * iy >= share * small
+
+
+def _same_thing(before, now) -> bool:
+    """Is what is at a point now what was there a moment before? The same place, or the same name (a row that moved a
+    little). A bar over a page overlaps what is under it, so overlapping isn't enough. True when it can't be told."""
+    if not before or not before.get("rect") or not now.get("rect"):
+        return True
+    if all(abs(p - q) <= 4 for p, q in zip(before["rect"], now["rect"])):
+        return True
+    a, b = _stable(str(before.get("name") or "")), _stable(str(now.get("name") or ""))
+    return bool(a and b) and (a == b or a in b or b in a or fp_mod.name_score(a, b) >= NAME_MIN)
 
 
 def _same_place(hit, raw: dict) -> bool:

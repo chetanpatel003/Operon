@@ -810,35 +810,44 @@ fn tap_key_to(pid: i32, code: u16, flags: u64) {
 /// The most UTF-16 units one keyboard event carries (macOS drops the rest).
 const UNICODE_UNITS: usize = 20;
 
-/// `text` as the unit runs type_keys sends: at most UNICODE_UNITS each, a surrogate pair never split, a tab as a space
-/// (a tab would leave the field). None for empty text or text with a line break: that could submit a form or send a
-/// message, so the caller pastes it instead.
+/// Joins the character before it: a combining accent, a variation selector, an emoji's skin tone, a joiner.
+fn joins(ch: char) -> bool {
+    matches!(ch as u32, 0x300..=0x36F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0x200D
+        | 0xFE00..=0xFE0F | 0x1F3FB..=0x1F3FF)
+}
+
+/// `text` as the unit runs type_keys sends: one character as a person sees it in each (web pages drop most of a longer
+/// run: live, 23 Dec, Amazon's search box stayed empty), a tab as a space (a tab would leave the field). None for empty
+/// text or text with a line break: that could submit a form or send a message, so the caller pastes it instead.
 fn key_chunks(text: &str) -> Option<Vec<Vec<u16>>> {
     if text.is_empty() || text.contains('\n') || text.contains('\r') {
         return None;
     }
-    let mut out: Vec<Vec<u16>> = vec![Vec::with_capacity(UNICODE_UNITS)];
+    let mut out: Vec<Vec<u16>> = Vec::new();
+    let mut joined = false; // the last character was a joiner: the next one belongs to it
     for ch in text.chars() {
         let ch = if ch == '\t' { ' ' } else { ch };
         let mut buf = [0u16; 2];
         let units = ch.encode_utf16(&mut buf);
-        if out.last().map_or(0, |c| c.len()) + units.len() > UNICODE_UNITS {
-            out.push(Vec::with_capacity(UNICODE_UNITS));
+        match out.last_mut() {
+            Some(c) if (joined || joins(ch)) && c.len() + units.len() <= UNICODE_UNITS => c.extend_from_slice(units),
+            _ => out.push(units.to_vec()),
         }
-        if let Some(c) = out.last_mut() {
-            c.extend_from_slice(units);
-        }
+        joined = ch == '\u{200D}';
     }
     Some(out)
 }
 
 /// Text typed as real key events that carry the characters themselves, as the Windows shell's type_keys does. Never
 /// through the clipboard: a screenshot waiting there to be pasted into a chat stays (paste() puts back only text). To
-/// the app in front's own process (tap_key_to's way), no modifiers, tagged OCULIZ_INJECTED, a few ms apart so the app
-/// keeps up. False, with nothing sent, when the text can't go this way.
-pub fn type_keys(text: &str) -> bool {
+/// `pid`, the task's app (the app in front when none is given: that can be stale, or Oculiz itself), no modifiers,
+/// tagged OCULIZ_INJECTED, a few ms apart so the app keeps up. False, with nothing sent, when the text can't go this way.
+pub fn type_keys(text: &str, pid: i64) -> bool {
     let Some(chunks) = key_chunks(text) else { return false };
-    let pid = frontmost_pid();
+    if pid == std::process::id() as i64 {
+        return false; // never into Oculiz itself
+    }
+    let pid = if pid > 0 { pid as i32 } else { frontmost_pid() };
     unsafe {
         let src = CGEventSourceCreate(-1); // private: no modifier state shared with the keyboard
         // every event is made before any is sent: a failure part way must not leave half the text (the caller would
@@ -865,7 +874,7 @@ pub fn type_keys(text: &str) -> bool {
                 } else {
                     CGEventPost(kCGHIDEventTap, e);
                 }
-                std::thread::sleep(Duration::from_millis(4));
+                std::thread::sleep(Duration::from_millis(2));
             }
             CFRelease(e as CFTypeRef);
         }
@@ -888,7 +897,11 @@ mod type_keys_tests {
     }
 
     #[test]
-    fn long_text_goes_whole_in_short_runs_and_no_character_is_split() {
+    fn each_character_goes_in_its_own_event_and_none_is_split() {
+        assert_eq!(key_chunks("Tennis").unwrap().len(), 6);
+        // an accent, a skin tone and a joined family stay with their character
+        assert_eq!(key_chunks("e\u{301}x").unwrap().len(), 2);
+        assert_eq!(key_chunks("\u{1F44D}\u{1F3FD}\u{1F468}\u{200D}\u{1F469}").unwrap().len(), 2);
         let text = format!("{}\u{1F600}{}", "a".repeat(UNICODE_UNITS - 1), "\u{0928}\u{092E}".repeat(15));
         let got = key_chunks(&text).unwrap();
         assert!(got.iter().all(|c| !c.is_empty() && c.len() <= UNICODE_UNITS));

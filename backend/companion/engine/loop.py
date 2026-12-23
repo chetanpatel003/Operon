@@ -1031,7 +1031,10 @@ class Engine:
                     now = sig._read() if sig is not None else None
                 except Exception:
                     now = None
-                self.trace.event("takeover", why=why, ref=list(ref) if ref else None, now=list(now) if now else None,
+                # the browser driver's own answer (which check, the two windows) when no click, key or mouse did it
+                away = (getattr(self.driver, "away_why", None) or {}) if not why else {}
+                self.trace.event("takeover", why=why or str(away.get("why") or ""), front=away.get("front"),
+                                 ours=away.get("ours"), ref=list(ref) if ref else None, now=list(now) if now else None,
                                  tol=getattr(sig, "move_tol", None), acted=self.acted,
                                  last=getattr(sig, "last_event", None))
                 self.stop(f"takeover:{why or 'tab'}")  # no why: the browser driver saw another tab or window
@@ -1979,7 +1982,9 @@ class Engine:
             self.safety.start_page(self.goal, obs.where)
         if self._before is None or not self.acted:
             self._before = control_names(obs)  # the screen before Oculiz did anything: what "done" is checked against
+        blank = (getattr(self.driver, "blank", None) or {}) if not obs.controls else {}
         self.trace.event("look", n=self.looks, controls=len(obs.controls), picture=obs.image is not None,
+                         **({"blank": blank.get("why"), "full_screen": blank.get("full_screen")} if blank else {}),
                          ms=int((time.monotonic() - t0) * 1000))
         return obs
 

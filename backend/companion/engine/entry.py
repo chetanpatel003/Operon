@@ -271,6 +271,7 @@ async def _driver(turn, host, mode: Mode, here: bool = False):
     if d is not None:
         try:
             d.drive = mode == Mode.DRIVE  # Freefall parity: only Drive may move the pointer for a plain scroll
+            d.may_raise = modes.acts(mode)  # a dry run moves no window
         except Exception:
             pass
     return d
@@ -504,6 +505,54 @@ async def _forward_opened(turn) -> None:
     _bring_forward_what_opened(turn, browser=want[0] == "browser")
 
 
+PAGE_WINDOW_S = 1.5  # with several browser windows: how long the opened page gets to show in one of them
+PAGE_WINDOWS_MAX = 6
+
+
+def _browser_windows(stack) -> list:
+    """The browser windows in the stack, front first; on a Mac without the helper strips a browser keeps over them."""
+    out = [w for w in stack or () if isinstance(w, dict) and w.get("hwnd") and w.get("pid") and not not_a_target(w)
+           and _is_what_opened(w, ("browser", ""))]
+    if _is_mac():
+        from .. import macos
+
+        out = [w for w in out if w.get("rect") and not macos.is_helper(w) and macos.main_window(w, out) is w]
+    return out[:PAGE_WINDOWS_MAX]
+
+
+async def _page_window(turn, url: str) -> Optional[dict]:
+    """With several browser windows open, the one that shows the page just opened: on its site, and changed by the open
+    (a new window, a new title) or on exactly that page. An older window on the same site is the user's own, never
+    taken. None: one window, pages that can't be read (Windows today), or none shows it (a redirect to another site):
+    the window in front is used, as before."""
+    from .. import platform
+    from ..tab_reuse import page_key, same_page
+
+    want, titles = page_key(url), getattr(turn, "engine_titles", None) or {}
+    if want is None:
+        return None
+    t_end = time.monotonic() + PAGE_WINDOW_S
+    while True:
+        try:
+            P = platform.get()
+            wins = _browser_windows(P.windows().stack)
+            if len(wins) < 2:
+                return None
+            read = False
+            for w in wins:
+                got = str((await asyncio.to_thread(P.browser_page, w) or {}).get("url") or "")
+                read = read or bool(got)
+                key = page_key(got)
+                if key and key[0] == want[0] and (same_page(got, url)
+                                                  or titles.get(int(w["hwnd"])) != str(w.get("title") or "")):
+                    return w
+        except Exception:
+            return None
+        if not read or time.monotonic() >= t_end:
+            return None
+        await asyncio.sleep(0.25)
+
+
 async def _rebind(turn, host, mode: Mode):
     """G1: the window in front after an open, ready to act on: the web lane's gate attached (act() and the gate).
     Jarvis: an app takes a moment to come up (Spotify, Word); until a new usable window is in front (not the one
@@ -517,6 +566,18 @@ async def _rebind(turn, host, mode: Mode):
         if want[0] == "app":
             await _wait_for_app_window(want[1])
         _bring_forward_what_opened(turn, browser=want[0] == "browser")
+    url, turn.engine_opened_url = str(getattr(turn, "engine_opened_url", "") or ""), ""
+    page = await _page_window(turn, url) if DRIVER_FACTORY is None and want[0] == "browser" and url else None
+    if page is not None:
+        from .. import platform
+
+        turn.engine_opened_hwnd = int(page["hwnd"])  # the window to work in (_front_driver)
+        try:
+            P = platform.get()
+            turn.engine_opened_shown = int((P.windows().front or {}).get("hwnd") or 0) == int(page["hwnd"]) \
+                or bool(P.show_window(page))
+        except Exception:
+            turn.engine_opened_shown = False
     d = await _driver(turn, host, mode)
     if d is not None:
         from ..autopilot.turn import attach_gate
@@ -798,6 +859,7 @@ class OpenHost:
             seed_gate_scope(getattr(self.turn, "task", None), {host})
         if not addr:
             self.turn.engine_opened_kind = "browser"  # the rebind waits for a browser window, not just any new one
+            self.turn.engine_opened_url = page  # and, of several, takes the one that shows this page
         res = await act_mod.act(self.turn, self.host, act_mod.Action("open_url", {"url": url}), profile=PROFILE_NAME)
         return "ok" if res.ok else str(res.status)
 

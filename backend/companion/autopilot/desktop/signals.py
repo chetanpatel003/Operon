@@ -58,6 +58,8 @@ class Signals:
         self._paused = False
         self.why = ""                       # what paused it: mouse, click or key (codes only, for the trace)
         self.last_event: Optional[dict] = None  # the event that paused it (kind and point; never which key)
+        self.watching = False               # the shell tells us of the user's clicks and keys
+        self.user_at: dict = {}             # "click" / "key" -> when the user last did it (not on Oculiz's own card)
         self._ref: Optional[tuple] = None  # where Oculiz left the cursor
         self._acting = 0
         self._own_click: Optional[tuple] = None  # (x, y, at)
@@ -113,8 +115,10 @@ class Signals:
                     and abs(float(ev.get("x", 1e9)) - oc[0]) <= MOVE_TOLERANCE \
                     and abs(float(ev.get("y", 1e9)) - oc[1]) <= MOVE_TOLERANCE:
                 return
+            self.user_at["click"] = self._clock()
             self.pause("click")
         elif kind == "key_pressed":
+            self.user_at["key"] = self._clock()
             self.pause("key")
 
     # -- the cursor ----------------------------------------------------------------------------------------------------
@@ -147,6 +151,7 @@ class Signals:
         if watch is not None:
             try:
                 self._unwatch = watch(WATCH_KINDS, self.on_event)
+                self.watching = self._unwatch is not None
             except Exception:
                 self._unwatch = None
         if poll and self._thread is None:
