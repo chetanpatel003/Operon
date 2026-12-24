@@ -9,12 +9,22 @@ from types import SimpleNamespace as N
 
 import pytest
 
-from backend.companion import ax, commits, escalate, prompt, uia
+from backend.companion import ax, commits, escalate, platform, prompt, uia
+from backend.companion.autopilot.browser.driver import BrowserDriver
 from backend.companion.autopilot.desktop import controls as ctl
+from backend.companion.autopilot.desktop.driver import DesktopDriver
 from backend.companion.autopilot.scope import build
 from backend.companion.autopilot.types import Command, CommandKind, Control, Lane, Observation
-from backend.companion.engine import asked_send, instant, loop
+from backend.companion.engine import asked_send, instant, loop, modes
+from backend.companion.engine.actor import GateActor
+from backend.companion.engine.loop import Engine
+from backend.companion.engine.modes import Mode
+from backend.companion.engine.planner import ScriptedPlanner
+from backend.companion.platform.base import Windows
 from tests.chrome_tree import node
+from tests.engine_fakes import RecHost
+from tests.test_single_keys import Turn
+from tests.test_uix_own_browser import WIN, FakeBrowser
 
 RECT = [0, 36, 1000, 800]
 
@@ -215,3 +225,91 @@ def test_a_link_in_a_message_box_still_asks_before_enter_sends_it(name):
     assert loop.Engine._box_text(e) == "https://www.amazon.in/dp/1"
     bar = _obs(_box("Address and search bar", "www.amazon.in/dp/1"))
     assert Safety(None).commit_of(enter, None, bar, goal) == ""
+
+
+# -- end to end: the real reader, driver, engine, safety and gate; only the tree and the key's last step are fakes ------
+class Shop(FakeBrowser):
+    """A Mac whose windows are read by ax.py itself from the made-up tree."""
+
+    def __init__(self):
+        super().__init__()
+        self.front = self.window = dict(WIN, title="Shop", rect=RECT)
+        self.keys = []
+
+    def windows(self, area=None, point=None):
+        return Windows(front=dict(self.window), stack=[dict(self.window)], popups=[], displays=self.displays())
+
+    def snapshot(self, window, area, timeout=0.9, keep_unnamed=False):
+        return ax.elements(window["hwnd"], area, win=dict(window, popup=False))
+
+    def browser_page(self, window, enable=False):
+        return ax.browser_page(window["pid"], window["rect"], title=window["title"])
+
+    def browser_focus(self, window):
+        return ax.page_focus(window["pid"], window["rect"], title=window["title"])
+
+    def focused(self):
+        return ax._describe(ax._app(70).attrs.get("AXFocusedUIElement") or {})
+
+    def confirm_focused(self, pid, cancel=False):
+        return "unsupported"  # an element with no AXConfirm of its own: the key itself goes
+
+    def input(self, kind, **args):
+        self.keys.append(str(args.get("key")).lower())
+        return True
+
+
+@pytest.fixture
+def shop(mac, monkeypatch):
+    monkeypatch.setattr(ax, "_url_of", lambda el: "https://shop.example.com/cart")
+
+    def up(el, kid):
+        el["AXParent"] = kid
+        for c in el["children"]:
+            up(c, el)
+    up(mac.win, None)
+    p = Shop()
+    prev = platform.install(p)
+    modes.set_consent(Mode.DRIVE, True)
+    modes.set_mode(Mode.DRIVE)
+    yield p
+    platform.install(prev)
+
+
+async def _press(shop, key, browser, yes=True):
+    """The planner answers with one key; what the user was asked, and what had been pressed when asked."""
+    turn, host = Turn(), RecHost(confirm=yes)
+    if browser:
+        d = BrowserDriver(turn, dict(shop.window), bundle="com.google.Chrome", poll=False, watch=False)
+    else:
+        d = DesktopDriver(turn, dict(shop.window), poll=False, watch=False)
+    before, ask = [], host.confirm
+
+    async def confirm(text):
+        before.append(list(shop.keys))
+        return await ask(text)
+    host.confirm = confirm
+    await Engine(goal="open the lamp page on shop.example.com", driver=d, planner=ScriptedPlanner(
+        [f'key "{key}"\n', 'done "Done."\n']), host=host, actor=GateActor(turn, None, d), mode=Mode.DRIVE).run()
+    await d.close()
+    return host.cards + [e for e in turn.events if e.get("type") == "confirm"], before
+
+
+@pytest.mark.parametrize("browser", [False, True], ids=["app", "own browser"])
+@pytest.mark.parametrize("key", ["Enter", "Space"])
+@pytest.mark.parametrize("name", ["Pay now", "Send"])
+@pytest.mark.parametrize("yes", [True, False])
+async def test_a_key_on_a_focused_commit_button_asks_once_on_a_real_look(mac, shop, name, key, browser, yes):
+    mac.pay["AXDescription"] = name
+    mac.attrs["AXFocusedUIElement"] = mac.pay
+    cards, before = await _press(shop, key, browser, yes)
+    assert len(cards) == 1 and before == [[]]  # one card, and nothing pressed before it was answered
+    assert shop.keys == ([key.lower()] if yes else [])
+
+
+@pytest.mark.parametrize("browser", [False, True], ids=["app", "own browser"])
+async def test_a_key_on_another_focused_button_doesnt_ask(mac, shop, browser):
+    mac.pay["AXDescription"] = "Show details"
+    mac.attrs["AXFocusedUIElement"] = mac.pay
+    cards, _ = await _press(shop, "Space", browser)
+    assert cards == [] and shop.keys == ["space"]
