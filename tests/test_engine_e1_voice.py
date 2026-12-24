@@ -71,7 +71,8 @@ async def test_a_refusal_is_spoken_once(monkeypatch, spoken):
     t, _ = _run_with(monkeypatch, 'type @4 "hunter2"\n', driver=mail_driver(password=True))
     await entry.run(t, None, "log in with hunter2")
     said = [s for s, _ in spoken]
-    assert len(said) == 1 and "password" in said[0].lower()
+    assert len([s for s in said if "password" in s.lower()]) == 1  # bug 37: said once, on the card that hands it over
+    assert len(said) == 2 and "continue" in said[1]  # not done: how to go on
 
 
 @pytest.mark.engine_routing

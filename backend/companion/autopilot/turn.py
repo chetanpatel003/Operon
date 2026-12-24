@@ -288,11 +288,12 @@ class OverlayHost:
         self.turn, self.host, self.driver, self.timeout_s = turn, host, driver, timeout_s
         self.said: list[str] = []
 
-    async def _card(self, answers: tuple, event: dict) -> str:
+    async def _card(self, answers: tuple, event: dict, timeout_s: Optional[float] = None) -> str:
+        wait_s = timeout_s or self.timeout_s
         cid, fut = act_mod.CONFIRMS.open(answers)
         try:
-            self.turn.emit({"type": "confirm", "id": cid, "timeout_s": self.timeout_s, **event})
-            answer = await act_mod.CONFIRMS.wait(self.turn, cid, fut, self.timeout_s)
+            self.turn.emit({"type": "confirm", "id": cid, "timeout_s": wait_s, **event})
+            answer = await act_mod.CONFIRMS.wait(self.turn, cid, fut, wait_s)
         finally:
             act_mod.CONFIRMS.close(cid)
         self.turn.emit({"type": "confirm_end", "id": cid, "answer": answer})
@@ -332,10 +333,10 @@ class OverlayHost:
         answer = await self._card(act_mod.QUESTION_ANSWERS, {"kind": "question", "summary": str(question)[:200]})
         return act_mod.reply_of(answer) or None
 
-    async def hand_to_user(self, code: str, line: str) -> str:
+    async def hand_to_user(self, code: str, line: str, timeout_s: Optional[float] = None) -> str:
         answer = await self._card(act_mod.STUCK_ANSWERS, {
             "kind": "stuck", "summary": line,
-            "choices": [{"answer": "did_it", "label": "I did it"}, {"answer": "stop", "label": "Stop"}]})
+            "choices": [{"answer": "did_it", "label": "I did it"}, {"answer": "stop", "label": "Stop"}]}, timeout_s)
         return "done" if answer in ("did_it", "skip") else "stop"  # no answer: stop, never carry on unasked
 
     async def hand_to_guide(self, control, line: str) -> None:

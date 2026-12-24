@@ -134,15 +134,16 @@ def also(name: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def find_app(name: str, os_name: str | None = None) -> str | None:
-    """The installed app a name means ("Spotify", "winword", "calc", "zoom.us"), or None."""
+def find_app(name: str, os_name: str | None = None, exact: bool = False) -> str | None:
+    """The installed app a name means ("Spotify", "winword", "calc", "zoom.us"), or None. exact: only its own name or
+    another it goes by (SAME_APP), never the start of one ("page" isn't Pages)."""
     apps = _win_apps() if _win(os_name) else _mac_apps()
     keys = also(name)
     for key in keys:
         if key in apps:
             return apps[key]
     n = keys[0] if keys else ""
-    starts = [k for k in apps if k.startswith(n) and len(n) >= 3]
+    starts = [] if exact else [k for k in apps if k.startswith(n) and len(n) >= 3]
     if len(starts) == 1:
         return apps[starts[0]]
     if _win(os_name):

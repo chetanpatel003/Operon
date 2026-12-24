@@ -41,7 +41,7 @@ def _open_answer(s: str) -> bool:
 
 
 # The first words of the lines the engine reads itself; every other command is the translator's.
-ENGINE_WORDS = frozenset(("step", "routine", "files", "make", "job", "web", "pc", "office", "screen", "play"))
+ENGINE_WORDS = frozenset(("step", "routine", "files", "make", "job", "web", "pc", "office", "screen", "play", "yours"))
 
 
 def is_attempt(line: str) -> bool:
@@ -51,7 +51,7 @@ def is_attempt(line: str) -> bool:
 
 
 _VERB = re.compile(r"\s*(?:step|click|click_at|drag|hover|type|select|key|open\s+(?:app|url)|scroll|point|highlight|circle|"
-                   r"arrow|clear|play|pc|files|make|web|job|office|screen|wait_for|back|say|ask|done|routine)\b[ \t]*"
+                   r"arrow|clear|play|pc|files|make|web|job|office|screen|wait_for|back|say|ask|yours|done|routine)\b[ \t]*"
                    r"(?:[@\"\d]|up|down|left|right|$)")
 
 
