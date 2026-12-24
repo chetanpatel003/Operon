@@ -395,15 +395,23 @@ _SEARCH_ROLES = frozenset({"searchbox", "search field", "searchfield"})
 FOCUS_KEYS = SEND_KEYS | {"Space"}
 
 
+def of_drop(name: str, scope=None, words=()) -> str:
+    """The commit letting go of a drag on this control makes, or "" (a file dropped on "Send")."""
+    k = of_words(name)
+    return _ended(scope, words) if k == END else k
+
+
 def of_action(kind: str, args: dict | None = None, *, label: str = "", control: dict | None = None,
-              scope=None, field_name: str = "", live: bool = False, words=()) -> str:
-    """The commit an act() step makes, or "". Only a press (click, click at a point, a key) or a connected app's action
-    can commit; opening, typing, files, settings, media and scrolling never do."""
+              scope=None, field_name: str = "", live: bool = False, words=(), drop: str = "") -> str:
+    """The commit an act() step makes, or "". Only a press (click, click at a point, a key), letting go of a drag on a
+    control that commits (`drop`: its name) or a connected app's action can commit; opening, typing, files, settings, media and scrolling never do."""
     args = args or {}
     c = control or {}
     if kind in ("click", "click_at", "ui_click", "press"):
         return of_press(label or str(c.get("name") or ""), str(c.get("role") or c.get("kind") or ""), scope,
                         live=live, words=words)
+    if kind == "drag":
+        return of_drop(drop, scope, words)
     if kind == "key":
         return of_focused_key(str(args.get("key") or ""), c.get("focus"), scope, live=live, words=words)
     if kind in ("app_action", "app_write", "connected"):
@@ -420,8 +428,7 @@ def of_command(kind: str, *, name: str = "", role: str = "", key: str = "", fiel
     if kind in ("click", "click_at"):
         return of_press(name, role, scope, live=live)
     if kind == "drag":
-        k = of_words(drop)  # a file dropped on "Send"
-        return _ended(scope) if k == END else k
+        return of_drop(drop, scope)
     if kind == "key":
         return (of_key_press(key, *focused, scope=scope, live=live) if focused else "") or \
             of_key(key, field_name, scope, field_value, live=live)
