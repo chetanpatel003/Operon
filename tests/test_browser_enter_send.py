@@ -222,3 +222,15 @@ async def test_through_the_engine_enter_in_a_search_box_never_asks(world):
     p = world("Search", "AXComboBox")
     _res, above, cards = await _engine(p, "press enter here")
     assert above == [] and cards == [] and len(p.inputs) == 1
+
+
+# -- a look that does mark the focus: the check above and the driver's both apply, and there is one card -----------------
+@BOTH
+@pytest.mark.parametrize("name, role, kind", [(BOX, "AXTextArea", "edit"), ("Send", "AXButton", "button"),
+                                              ("Pay now", "AXButton", "button")])
+@pytest.mark.parametrize("yes", [True, False])
+async def test_when_the_check_above_sees_the_focus_too_there_is_one_card_never_two(world, cls, name, role, kind, yes):
+    p = world(name, role)
+    p.controls = [*p.controls, {"kind": kind, "name": name, "rect": [300, 600, 400, 40], "state": ["focused"]}]
+    _res, above, cards = await _engine(p, "press enter here", cls, driver_answer="confirm", engine_yes=yes)
+    assert len(above) == 1 and cards == [] and len(p.inputs) == (1 if yes else 0)
