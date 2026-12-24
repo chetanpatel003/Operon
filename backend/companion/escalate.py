@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass, field
 
 from .platform import fingerprint
+from .readback import letters as _letters
 
 DONE, FAILED, UNSURE = "done", "failed", "unsure"
 CHECK_WITHIN_S = 1.5
@@ -108,8 +109,10 @@ def judge(before: Look, after: Look, fp: dict | None, kind: str, value: str | No
     if kind in ("set_value", "type") and value and value_now and hb is not None and hb.get("page") \
             and _words(value) in _words(value_now):
         return Check(DONE, "value")  # a writing page: the text is in it, with whatever was there before
-    if kind in ("set_value", "type") and value is not None and value_now is not None and value_now == value:
-        return Check(DONE, "value")
+    if kind in ("set_value", "type") and value is not None and value_now is not None and (
+            value_now == value or (_letters(value) and _letters(value_now).startswith(_letters(value))
+                                   and str((hb or {}).get("value") or "") != value_now)):
+        return Check(DONE, "value")  # the box may format the words, or finish them itself
     if ha is not None and hb is not None and (
             tuple(sorted(ha.get("state") or ())) != tuple(sorted(hb.get("state") or ()))
             or ha.get("value") != hb.get("value")):
@@ -400,7 +403,9 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
             return out
         read = None
         if kind == "set_value" and hasattr(host, "value_at"):
-            read = (lambda: host.value_at(args["x"], args["y"]))
+            typed = getattr(host, "typed_value", None)
+            read = (lambda: typed(hit, args["x"], args["y"])) if callable(typed) \
+                else (lambda: host.value_at(args["x"], args["y"]))
         c = await check(lambda: host.look(turn.prep), before, fp, kind, value, read,
                         settle=getattr(host, "settles", False) is True,
                         link=kind == "click" and str((fp or {}).get("role") or "") == "link")

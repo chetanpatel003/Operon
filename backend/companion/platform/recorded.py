@@ -165,6 +165,16 @@ class RecordedMacSource:
         f = self.snap.get("focused")
         return dict(f) if f else None
 
+    def hold_focused(self):
+        f = self.focused()
+        return (dict(f, value=None), None) if f else None
+
+    def value_on(self, el):
+        return None
+
+    def set_on(self, el, text: str) -> bool:
+        return False
+
     def hold_at(self, px: float, py: float):
         got = self.element_detail(px, py)
         return (got, None) if got else None
@@ -308,6 +318,16 @@ class RecordedWinSource:
         """Recordings hold no focus; a test may set snap["focused"] (logical points)."""
         f = self.snap.get("focused")
         return dict(f, rect=self._rect_phys(f["rect"])) if f and f.get("rect") else None
+
+    def hold_focused(self):
+        f = self.focused()
+        return (dict(f, value=None), None) if f else None
+
+    def value_on(self, el):
+        return None
+
+    def set_on(self, el, text: str) -> bool:
+        return False
 
     def hold_at(self, px: float, py: float):
         got = self.element_detail(px, py)

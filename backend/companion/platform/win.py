@@ -67,6 +67,21 @@ class WinSource:
 
         return uia.focused()
 
+    def hold_focused(self):
+        from .. import uia
+
+        return uia.hold_focused()
+
+    def value_on(self, el):
+        from .. import uia
+
+        return uia.value_on(el)
+
+    def set_on(self, el, text: str) -> bool:
+        from .. import uia
+
+        return uia.set_on(el, text)
+
     def hold_at(self, px: float, py: float):
         from .. import uia
 
@@ -273,6 +288,19 @@ class WinPlatform:
             return None
         info, ref = got
         return Held(dict(info, rect=self._map().rect_to_log(info.get("rect"))), ref)
+
+    def hold_focused(self) -> Held | None:
+        got = self.src.hold_focused()
+        if not got:
+            return None
+        info, ref = got
+        return Held(dict(info, rect=self._map().rect_to_log(info.get("rect"))), ref)
+
+    def value_on(self, held: Held) -> str | None:
+        return self.src.value_on(held.ref)
+
+    def set_on(self, held: Held, text: str) -> bool:
+        return self.src.set_on(held.ref, text)
 
     def act_on(self, held: Held, focus_only: bool = False) -> str:
         return self.src.act_on(held.ref, focus_only)

@@ -274,6 +274,9 @@ class Platform(Protocol):
     # full=True adds what teach mode records: aid, cls, editable, password (F34).
     def element_at(self, px: float, py: float, full: bool = False) -> dict | None: ...
     def hold_at(self, px: float, py: float) -> Held | None: ...  # the element at the point itself, kept
+    def hold_focused(self) -> Held | None: ...  # the element with the cursor itself; info also has its "value"
+    def value_on(self, held: Held) -> str | None: ...  # what a held element's box holds now (never a private field)
+    def set_on(self, held: Held, text: str) -> bool: ...
     # Does what a click on it would, by an action it says it has: "focus" (a text box), "press", "confirm"; "" for none.
     # focus_only: only the cursor. Never on a private field or on Oculiz itself.
     def act_on(self, held: Held, focus_only: bool = False) -> str: ...
@@ -334,6 +337,15 @@ class NoPlatform:
 
     def hold_at(self, px, py) -> Held | None:
         return None
+
+    def hold_focused(self) -> Held | None:
+        return None
+
+    def value_on(self, held) -> str | None:
+        return None
+
+    def set_on(self, held, text) -> bool:
+        return False
 
     def act_on(self, held, focus_only=False) -> str:
         return ""

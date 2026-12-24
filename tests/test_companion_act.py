@@ -221,7 +221,7 @@ def test_a_skills_auto_type_goes_through_act(replay, monkeypatch):
     typed = []
     monkeypatch.setattr(s.CompanionHost, "perform",
                         lambda self, el, action, value=None: typed.append(value) or True if action == "set_value" else False)
-    monkeypatch.setattr(s.CompanionHost, "value_at", lambda self, x, y: typed[-1] if typed else "")
+    monkeypatch.setattr(s.CompanionHost, "typed_value", lambda self, box, x, y: typed[-1] if typed else "")
     snap = replay.fixture("browser-form")
     first = replay.run(snap, "do my fill my email skill for me", 'say("never asked")')
     assert first.first("skill")["auto"] is True and session.STATE.guide.target

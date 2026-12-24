@@ -553,8 +553,11 @@ def _value_at(px: int, py: int) -> str | None:
     uia = _uia()
     UIA = _state["mod"]
     el = uia.ElementFromPoint(UIA.tagPOINT(px, py))
-    if el is None:
-        return None
+    return None if el is None else _value_on(el)
+
+
+def _value_on(el) -> str | None:
+    UIA = _state["mod"]
     try:
         if el.CurrentIsPassword:
             return None  # never read what's typed into a password box
@@ -570,6 +573,11 @@ def _value_at(px: int, py: int) -> str | None:
     return None
 
 
+def value_on(el, timeout: float = 0.5) -> str | None:
+    """What this element holds, wherever it is now."""
+    return _run(lambda: _value_on(el), timeout)
+
+
 def value_at(px: float, py: float, timeout: float = 0.5) -> str | None:
     """What's typed in the field at a point (None for password boxes or
     controls without a value)."""
@@ -580,8 +588,11 @@ def _set_value_at(px: int, py: int, text: str) -> bool:
     uia = _uia()
     UIA = _state["mod"]
     el = uia.ElementFromPoint(UIA.tagPOINT(px, py))
-    if el is None:
-        return False
+    return False if el is None else _set_on(el, text)
+
+
+def _set_on(el, text: str) -> bool:
+    UIA = _state["mod"]
     try:
         if el.CurrentIsPassword:
             return False
@@ -595,6 +606,10 @@ def _set_value_at(px: int, py: int, text: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def set_on(el, text: str, timeout: float = 0.8) -> bool:
+    return bool(_run(lambda: _set_on(el, text), timeout))
 
 
 def set_value_at(px: float, py: float, text: str, timeout: float = 0.8) -> bool:
@@ -619,7 +634,8 @@ if sys.platform == "darwin":
 _INVOKE, _TOGGLE, _SELECTION_ITEM, _EXPAND = 10000, 10015, 10010, 10005
 
 
-def _focused() -> dict | None:
+def _focused(keep: list | None = None) -> dict | None:
+    # keep: a list the element itself is added to
     uia = _uia()
     el = uia.GetFocusedElement()
     if el is None:
@@ -632,6 +648,8 @@ def _focused() -> dict | None:
         except Exception:
             pass
         kind = "edit" if _is_page_doc(el) or _caret_live(el) else _CT.get(el.CurrentControlType, "control")
+        if keep is not None:
+            keep.append(el)
         return {"kind": kind, "name": " ".join((el.CurrentName or "").split())[:80],
                 "rect": [x, y, w, h], "password": pw,
                 "read_only": kind != "edit" and el.CurrentControlType == _DOCUMENT
@@ -657,6 +675,19 @@ def _caret_live(el) -> bool:
         return bool(active)
     except Exception:
         return False
+
+
+def hold_focused(timeout: float = 0.5):
+    """(what focused() says and its "value", the element itself), or None. Never Oculiz's own."""
+    def go():
+        import ctypes
+
+        keep: list = []
+        info = _focused(keep)
+        if not info or not keep or keep[0].CurrentProcessId == ctypes.windll.kernel32.GetCurrentProcessId():
+            return None
+        return dict(info, value=_value_on(keep[0])), keep[0]
+    return _run(go, timeout)
 
 
 def focused(timeout: float = 0.4) -> dict | None:
