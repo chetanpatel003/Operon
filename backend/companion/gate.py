@@ -392,11 +392,12 @@ def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", lab
               screen_texts=screen_texts, user_asked=user_asked, source=source, grants=grants, unseen=unseen,
               user_words=user_words, code_links=code_links)
     return only_commits(d, kind, args, label=label, control=control, scope=scope, field_name=field_name, app=app,
-                        user_asked=user_asked, user_words=user_words)
+                        user_asked=user_asked, user_words=user_words, screen_texts=screen_texts)
 
 
 def only_commits(d: Decision, kind: str, args: dict, *, label: str = "", control: dict | None = None, scope=None,
-                 field_name: str = "", app: str = "", user_asked: bool = False, user_words=()) -> Decision:
+                 field_name: str = "", app: str = "", user_asked: bool = False, user_words=(),
+                 screen_texts=()) -> Decision:
     """Under commits.ONLY an ASK becomes one of three things, never a card unless it commits:
     - a submit, a send, an order or a payment: it still asks (the one card the user wants);
     - a change to the user's files beyond what their own words asked (a file outside the folder they named, a kind they
@@ -410,7 +411,10 @@ def only_commits(d: Decision, kind: str, args: dict, *, label: str = "", control
 
     if not commits.ONLY or d.verdict == REFUSE or d.row in KEEPS_CARD:
         return d
-    committed = commits.of_action(kind, args, label=label, control=control, scope=scope, field_name=field_name)
+    # bug 10: on a call's or a meeting's screen, a bare "Leave" or closing its window ends it (commits.END)
+    live = commits.live_session(names=screen_texts, titles=(app, str((control or {}).get("app") or "")))
+    committed = commits.of_action(kind, args, label=label, control=control, scope=scope, field_name=field_name,
+                                  live=live, words=user_words)
     if committed:
         # a commit asks, whatever the rows said (a press the rows passed in scope included)
         return d if d.verdict == ASK else _replace(d, verdict=ASK, row="commit", summary=d.summary or commits.card_line(committed, label, app))

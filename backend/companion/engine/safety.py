@@ -349,7 +349,7 @@ class Safety:
         self._scope = self.scope(goal).with_value(value)
 
     def commit_of(self, cmd: Command, ctl: Optional[Control], obs: Optional[Observation], goal: str = "") -> str:
-        """commits.py's answer for an engine command: send, submit, order, pay, or ""."""
+        """commits.py's answer for an engine command: send, submit, order, pay, end (a call), or ""."""
         from .. import commits
 
         drop = ""
@@ -365,7 +365,8 @@ class Safety:
         kind = commits.of_command(cmd.kind.value, name=name or "", role=(ctl.role if ctl is not None else ""),
                                   key=cmd.key or "", scope=self.scope(goal), drop=drop,
                                   field_name=(box.name or "") if box is not None else "",
-                                  field_value=str(box.value or "") if box is not None else "")
+                                  field_value=str(box.value or "") if box is not None else "",
+                                  live=commits.live_session(obs))
         if kind == commits.SEND and commits.ai_screen(obs):
             return ""  # asking an AI assistant (its Send button, Enter) is a search, not a message to a person
         return kind

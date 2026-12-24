@@ -476,7 +476,11 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
         if v.tier == Tier.ASK:
             return v
         # A commit the older rules let through (Enter in a box with no readable name): it asks all the same
-        return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, commits.card_line(kind, "", _where(obs)), v.source)
+        named = ""
+        if kind == commits.END:  # the card says what ends: the call, the meeting, the screen share
+            c = obs.control(command.ref) if command.ref is not None else None
+            named = (c.name if c is not None else "") or command.text or ""
+        return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, commits.card_line(kind, named, _where(obs)), v.source)
     if v.tier != Tier.ASK:
         return v
     return Verdict(Tier.CHANGE, True, "", "", v.source)
@@ -490,7 +494,7 @@ def _steered() -> tuple:
 
 
 def commit_of(command: Command, obs: Observation, scope: TaskScope) -> str:
-    """commits.py's answer for a command on this screen: send, submit, order, pay or ""."""
+    """commits.py's answer for a command on this screen: send, submit, order, pay, end (a call) or ""."""
     from .. import commits
 
     kind = command.kind
@@ -511,7 +515,7 @@ def commit_of(command: Command, obs: Observation, scope: TaskScope) -> str:
         field = (f.name or "") if f is not None else ""
         value = str(f.value or "") if f is not None and not f.secure else ""
     got = commits.of_command(kind.value, name=name, role=role, key=command.key or "", field_name=field, scope=scope,
-                             drop=drop, field_value=value)
+                             drop=drop, field_value=value, live=commits.live_session(obs))
     return "" if got == commits.SEND and commits.ai_screen(obs) else got  # asking an AI is a search
 
 
