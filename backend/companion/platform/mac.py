@@ -486,7 +486,8 @@ class MacPlatform:
         raise NotAttempted(f"{action}: not supported")
 
     def confirm_focused(self, pid: int, cancel: bool = False) -> str:
-        """Enter (cancel: Escape) on the focused field of app `pid` by Accessibility: "ran", "unsupported" or "gone"."""
+        """Enter (cancel: Escape) on the focused field of app `pid` by Accessibility: "ran", "unsupported",
+        "gone" or "unsure" (it may have run)."""
         try:
             return str(self.src.confirm_focused(pid, cancel) or "unsupported")
         except Exception:

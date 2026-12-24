@@ -22,6 +22,7 @@ from ...same_name import visible
 from ..autopilot import keys
 from ..autopilot.scope import said
 from ..autopilot.types import Command, CommandKind, Control, Observation
+from . import clip
 
 _SAYS_SEND = re.compile(r"\b(?:send|text|message|msg|dm|ping|tell|reply|whats?app|bhej\w*|bol\s+d\w+|bata\s+d\w+)\b", re.I)
 _HOLDS_BACK = re.compile(r"\b(?:don'?t|do\s+not|never|without)\s+(?:\w+\s+){0,2}(?:send|sending|text|message)\b|\bdraft\b|\b(?:mat|na)\s+bhej\w*"
@@ -229,8 +230,8 @@ def reading(cmd: Command, ctl: Optional[Control], obs: Observation, typed: Optio
         return Message(_words(box), peer(obs, box, offered)) if box is not None else None
     if box is None and enter:
         box = _focused(obs)  # typed or pasted at the cursor: the box the cursor is in, with what stands in it
-        if box is None:
-            return None
+        if box is None or len(str(box.value or "")) == clip.SHOWN_CHARS:
+            return None  # a value this long was cut by the reader: the card uses the typed words, never half a message
         if _words(box):
             return Message(_words(box), peer(obs, box, offered), own=False)
         text = typed.text if typed is not None and not typed.search else ""
