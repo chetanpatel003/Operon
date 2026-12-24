@@ -947,6 +947,7 @@ def test_a_drag_that_starts_on_selected_text_clicks_first_so_it_selects(monkeypa
     def sender_click(done, x, y):
         async def go():
             sent.append("click")
+            return types.SimpleNamespace(ok=True, reason="")
         return go
 
     class Gate:
@@ -955,7 +956,8 @@ def test_a_drag_that_starts_on_selected_text_clicks_first_so_it_selects(monkeypa
 
     for selected, want in ((True, ["click", "drag"]), (False, ["drag"])):
         sent.clear()
-        monkeypatch.setattr(platform, "get", lambda s=selected: types.SimpleNamespace(in_text_selection=lambda x, y: s))
+        monkeypatch.setattr(platform, "get", lambda s=selected: types.SimpleNamespace(
+            in_text_selection=lambda x, y: s, input=lambda kind, **a: True))
         me = types.SimpleNamespace(scope=types.SimpleNamespace(window={"pid": 7}, app="Word"),
                                    _front_is_this_app=lambda pid: True, _in_window=lambda x, y: True,
                                    _sender=sender, _sender_click=sender_click, _gate=lambda *a: Gate())
@@ -963,7 +965,8 @@ def test_a_drag_that_starts_on_selected_text_clicks_first_so_it_selects(monkeypa
         async def no_problem(*a, **k):
             return ""
 
-        me._point_check = no_problem
+        me._ends_check, me._sleep, me._halted = no_problem, no_problem, lambda: ""
+        me.signals = types.SimpleNamespace(expect=lambda *a: None, done_acting=lambda: None)
         cmd = Command(CommandKind.DRAG, x=10, y=10, x2=50, y2=10, text="It has been")
         assert asyncio.run(DesktopDriver._drag(me, cmd, lambda *a, **k: None)) == "dragged"
         assert sent == want
