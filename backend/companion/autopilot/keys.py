@@ -58,6 +58,15 @@ def sends(field_name: str) -> bool:
     return bool(n and _SENDS.search(n) and not _NOT_SENDS.search(n))
 
 
+def field_name(focused: Optional[dict]) -> str:
+    """The name of the box the keyboard is in, for `sends`: both drivers read it here (bug 62). `focused`: the focused
+    element as the platform describes it ({kind, name}). "" when it isn't a box or its name can't be read: the key then
+    goes through, and only the task's own words (commits.of_key, above the driver) can make it ask."""
+    if not focused or str(focused.get("kind") or "") not in ("edit", "combobox", "document", "text", ""):
+        return ""
+    return str(focused.get("name") or focused.get("placeholder") or "")
+
+
 # The Delete key edits in a text box and in these apps (undo brings it back). Anywhere else (a folder, a mail list, a
 # chat) it removes the thing that is selected, so a card asks first.
 DELETE_CARD = "Press Delete in {app}? It removes what's selected."
@@ -122,9 +131,11 @@ def undo_of(key: str) -> str:
 
 async def check(key: str, app: str, focus: Callable[[], Awaitable[str]], ask: Callable[[str], Awaitable[bool]],
                 unsaved: Optional[Callable[[], Awaitable[bool]]] = None,
-                focus_name: Optional[Callable[[], Awaitable[str]]] = None, confirmed: bool = False) -> str:
+                focus_name: Optional[Callable[[], Awaitable[str]]] = None, confirmed: bool = False,
+                page: Optional[Callable[[], str]] = None) -> str:
     """"" when the key may go on to the gate, else an errors code. `focus()`: TEXT, SECURE, OTHER or UNKNOWN; `ask(text)`:
-    a code card, True on the user's yes; `unsaved()`: the front window has unsaved changes."""
+    a code card, True on the user's yes; `unsaved()`: the front window has unsaved changes. `focus_name()`:
+    field_name of what has the keyboard; `page()`: in a browser, the address of the page it is on, from the same read."""
     app = app or "the app"
     if key in SEND_KEYS and focus_name is not None and not confirmed:  # confirmed: the user already said yes to this send
         try:
@@ -134,7 +145,7 @@ async def check(key: str, app: str, focus: Callable[[], Awaitable[str]], ask: Ca
         from .. import commits as _commits
 
         # the user's rule (commits.ONLY): a send is a message to someone; an AI assistant's prompt box isn't one
-        if sends(field) and not (_commits.ONLY and _commits.ai_prompt(field, app)):
+        if sends(field) and not (_commits.ONLY and _commits.ai_prompt(field, page() if page is not None else app)):
             card = SEND_CARD.format(field=" ".join(str(field).split())[:40], app=_commits.app_label(app), key=key)
             return "" if await ask(card) else errors.DECLINED
     # The user, 23 Dec: a card only for a submit, a send, an order or a payment (commits.py). Of the keys, only Enter in

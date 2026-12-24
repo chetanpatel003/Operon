@@ -924,6 +924,14 @@ def _url_of(el) -> str:
         return str(v) if isinstance(v, str) else ""
 
 
+def _focus_of(el) -> dict:
+    """The focused element as a key's rules need it, for both reads below: its role, whether it is a secure field, and
+    its name (as focused() names it: bug 62, whether Enter there sends)."""
+    f = (_read(el) if el is not None else None) or {}
+    return {"secure_focus": "AXSecureTextField" in (f.get("AXRole"), f.get("AXSubrole")),
+            "focus_role": str(f.get("AXRole") or ""), "focus_name": _name(f)}
+
+
 def _page(pid: int, rect, title: str = "") -> dict | None:
     app = _app(pid)
     win = _window_for(app, rect, title)
@@ -936,24 +944,21 @@ def _page(pid: int, rect, title: str = "") -> dict | None:
     if web is None:
         return None
     el, a = web
-    inside, secure, focus_role = False, False, ""
+    inside = False
     if focus is not None:
-        f = _read(focus) or {}
-        secure = f.get("AXRole") == "AXSecureTextField" or f.get("AXSubrole") == "AXSecureTextField"
-        focus_role = str(f.get("AXRole") or "")  # fix 5: a letter key never goes into a text field
         cur, hops = focus, 0
         while cur is not None and hops < 80:
             if _equal(cur, el):
                 inside = True
                 break
             cur, hops = _attr(cur, "AXParent"), hops + 1
-    return {"url": _url_of(el), "web_rect": a.get("rect"), "focus_in_page": inside, "secure_focus": secure,
-            "back": found["back"], "address": found["address"], "nodes": found["seen"], "focus_role": focus_role}
+    return {"url": _url_of(el), "web_rect": a.get("rect"), "focus_in_page": inside, **_focus_of(focus),
+            "back": found["back"], "address": found["address"], "nodes": found["seen"]}
 
 
 def browser_page(pid: int, rect=None, timeout: float = PAGE_TIMEOUT_S, title: str = "") -> dict | None:
-    """A browser window's page: {url, web_rect, focus_in_page, secure_focus, back, address, nodes}, or None (no web
-    area readable, or Accessibility isn't allowed). Read only."""
+    """A browser window's page: {url, web_rect, focus_in_page, secure_focus, focus_role, focus_name, back,
+    address, nodes}, or None (no web area readable, or Accessibility isn't allowed). Read only."""
     return _run(lambda: _page(pid, rect, title), timeout)
 
 
@@ -978,16 +983,14 @@ def _page_focus(pid: int, rect, title: str = "") -> dict | None:
         cur, hops = _attr(cur, "AXParent"), hops + 1
     if web is None or top is None or not _equal(top, win):
         return None  # focus outside any page (the address bar), in another window, or unreadable: the whole read decides
-    a, f = _read(web) or {}, _read(focus) or {}
-    secure = f.get("AXRole") == "AXSecureTextField" or f.get("AXSubrole") == "AXSecureTextField"
-    return {"url": _url_of(web), "web_rect": a.get("rect"), "focus_in_page": True, "secure_focus": secure,
-            "focus_role": str(f.get("AXRole") or "")}
+    a = _read(web) or {}
+    return {"url": _url_of(web), "web_rect": a.get("rect"), "focus_in_page": True, **_focus_of(focus)}
 
 
 def page_focus(pid: int, rect=None, timeout: float = FOCUS_TIMEOUT_S, title: str = "") -> dict | None:
     """Where the keyboard is in a browser window's page, without walking the window: {url, web_rect, focus_in_page
-    (always True), secure_focus, focus_role}, or None when focus isn't inside this window's page (or can't be read), so
-    the caller reads the whole page (browser_page). Read only."""
+    (always True), secure_focus, focus_role, focus_name}, or None when focus isn't inside this window's page (or can't
+    be read), so the caller reads the whole page (browser_page). Read only."""
     return _run(lambda: _page_focus(pid, rect, title), timeout)
 
 

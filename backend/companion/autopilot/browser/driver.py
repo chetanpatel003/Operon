@@ -256,15 +256,21 @@ class BrowserDriver(DesktopDriver):
             # Bug 12: one read of where the keyboard is serves the key's rules and the check before it is sent (a
             # raise in between reads it once more); each part is timed for the trace
             self._key_page, self.key_timing = _UNREAD, None
+            confirmed, self._confirmed = self._confirmed is command, None  # the user's yes to exactly this key
             timing = self._timing = keys_mod.Timing()
             try:
                 # the task's window in front before anything is read: a page behind another window isn't read, and
                 # one that can't come forward ends the key here (at most one raise per key press)
-                if await self._ready() == "not_front" and await self._raise_once() is False:
+                why = await self._ready()
+                if why == "not_front" and await self._raise_once() is False:
                     return done(False, reason=errors.OFF_WINDOW)
+                if why == FOCUS_OUTSIDE and command.key in keys_mod.SEND_KEYS:
+                    await self._raise_once()  # bug 62: the box the keyboard comes back to is the one Enter is judged in
                 t = time.monotonic()
                 why = await keys_mod.check(command.key or "", app, self._focus_kind,
-                                           timing.timed("card")(lambda t: keys_mod.ask_card(self.turn, t)))
+                                           timing.timed("card")(lambda t: keys_mod.ask_card(self.turn, t)),
+                                           focus_name=self._focus_name, confirmed=confirmed,
+                                           page=lambda: self._key_url() or where)
                 timing.add("check", t)
                 if why:
                     return done(False, reason=why)
@@ -322,6 +328,17 @@ class BrowserDriver(DesktopDriver):
         if role in TEXT_ROLES:
             return keys_mod.TEXT
         return keys_mod.OTHER if role else keys_mod.UNKNOWN
+
+    async def _focus_name(self) -> str:
+        """The name of the box the keyboard is in (keys.field_name), from this key press's read."""
+        page = await self._page_focus() or {}
+        role = str(page.get("focus_role") or "")
+        return keys_mod.field_name({"kind": "edit" if role in TEXT_ROLES else "control" if role else "",
+                                    "name": page.get("focus_name")})
+
+    def _key_url(self) -> str:
+        """The address of the page this key press's read found ("" before that read, or when it can't be told)."""
+        return "" if self._key_page is _UNREAD else str((self._key_page or {}).get("url") or "")
 
     async def _ready(self) -> Optional[str]:
         """Why the shell mustn't send a key now (None: it may): this browser in front, focus inside its page, and the
