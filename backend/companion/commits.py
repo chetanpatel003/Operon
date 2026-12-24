@@ -11,14 +11,26 @@ Refusals are not cards and stay: Oculiz never types into a password or card-numb
 never makes up a fact about the user. A question it needs answered (which file, what to write) is not a confirmation.
 
 `of_press` judges a click on a control; `of_key` a key; `of_action` any act() step; `of_command` the engine's
-commands. Each returns the kind ("send", "submit", "order", "pay") or "". Windows and Mac read the same words."""
+commands. Each returns the kind ("send", "submit", "order", "pay", "end") or "". Windows and Mac read the same words.
+
+Bug 10 (live, 23 Dec: "send the link for shahbaz on whatsapp" pressed WhatsApp's "leave call" with no card): ending a
+live session with other people (leaving or ending a call, a meeting, a live stream; stopping a screen share) is one
+more kind, END. It can't be undone and the others notice. Unlike a send it asks only when the task's own words didn't
+ask for it ("hang up the call" runs; a click on "Leave call" in a task about a link asks)."""
 
 from __future__ import annotations
 
 import re
 
-SEND, SUBMIT, ORDER, PAY = "send", "submit", "order", "pay"
-KINDS = (SEND, SUBMIT, ORDER, PAY)
+SEND, SUBMIT, ORDER, PAY, END = "send", "submit", "order", "pay", "end"
+KINDS = (SEND, SUBMIT, ORDER, PAY, END)
+
+# END's words. What a live session is called, and the verbs that leave or end one. A bare "Leave", "End" or "Hang up"
+# is an END only on a screen that is a live session (live_session); "Leave page" or "Exit" on a form never is.
+_SESSION = (r"(?:(?:video|voice|audio|group|conference)\s+)?(?:call|meeting|huddle|webinar|conference|"
+            r"live(?:\s*(?:stream|video|broadcast))?|stream|broadcast)")
+_END_VERB = r"(?:end|leave|exit|quit|hang\s*up|disconnect(?:\s+from)?)"
+_END_BARE = re.compile(rf"{_END_VERB}(?:\s+for\s+(?:all|everyone))?(?:\s+now)?", re.I)
 
 # The policy, in one place. True (the user's rule, 23 Dec): a card only before a submit, a send, an order or a payment;
 # every other card in Oculiz is off and its step runs. False: every card of the rule tables below it asks again (the
@@ -40,6 +52,9 @@ _WORDS = (
              r"invia\s+modulo|indienen"),
     (SEND, r"send(?:\s+(?:now|message|email|e-mail|mail|reply|it|to\s+.+))?|reply\s+and\s+send|post(?:\s+now)?|publish|"
            r"tweet|share\s+now|senden|absenden|envoyer|enviar|invia|inviare|verzenden|verstuur|skicka|enviar\s+mensaje"),
+    (END, rf"{_END_VERB}\s+(?:the\s+|this\s+|my\s+)?{_SESSION}(?:\s+for\s+(?:all|everyone))?|hang\s*up|"
+          rf"end\s+for\s+(?:all|everyone)|stop\s+(?:sharing|presenting|streaming|broadcasting|screen\s*shar(?:e|ing))|"
+          rf"end\s+screen\s*share"),
 )
 _LEAD = re.compile(r"^\W*")
 _TAIL = re.compile(r"\s*(?:\(.*\)|[-–:|·•].*)?\W*$")
@@ -68,14 +83,21 @@ def _clean(name: str) -> str:
     return " ".join(str(name or "").split())[:120]
 
 
-def of_words(name: str) -> str:
-    """The commit a control's own words name, or "". "Send", "Place your order", "Buy now", "Pay ₹499", "Submit",
-    "Senden"; never "Search", "Add to cart", "Proceed to checkout", "The Inner Game of Tennis", "Sent items"."""
+def _core(name: str) -> str:
     n = _clean(name)
     if not n:
         return ""
     core = _TAIL.sub("", _LEAD.sub("", n)) or n
-    core = _AMOUNT.sub("", core).strip() or core  # "Pay ₹499.00", "Place order · $23.99"
+    return _AMOUNT.sub("", core).strip() or core  # "Pay ₹499.00", "Place order · $23.99"
+
+
+def of_words(name: str) -> str:
+    """The commit a control's own words name, or "". "Send", "Place your order", "Buy now", "Pay ₹499", "Submit",
+    "Senden", "Leave call"; never "Search", "Add to cart", "Proceed to checkout", "The Inner Game of Tennis", "Sent
+    items", "Leave page"."""
+    core = _core(name)
+    if not core:
+        return ""
     for kind, words in _WORDS:
         # the whole name is the phrase: "Purchase history", "Buy it again" and "Sent items" are not presses that commit
         if re.fullmatch(rf"(?:{words})", core, re.I):
@@ -99,6 +121,9 @@ _TASK_WORDS = (
                       r"tweet|bhej\w*)\b", re.I)),
     (SUBMIT, re.compile(r"\b(?:submit|apply|register|sign\s*up|enrol+|file\s+(?:a|the|my)|fill\s+(?:in|out|up)?\s*(?:and|&)\s+send)\b", re.I)),
     (PAY, re.compile(r"\b(?:pay|buy|purchase|order|checkout|check\s+out|book|reserve|subscribe|donate|tip)\b", re.I)),
+    # ending a live session: "hang up", "end the call", "leave my 3 pm meeting", "stop sharing my screen"
+    (END, re.compile(rf"\bhang\s*up\b|\b{_END_VERB}\b(?:\s+(?!(?:and|then|or|to|a)\b)[^\s,;]+){{0,3}}?\s+{_SESSION}\b|"
+                     r"\bstop\s+(?:sharing|presenting|streaming|broadcasting)\b", re.I)),
 )
 _ADDRESS = re.compile(r"\S*[./]\S*[./]\S*|\S+\.(?:com|org|net|in|io|co|ai|app|dev|gov|edu)\b\S*|https?://\S+", re.I)
 
@@ -108,13 +133,15 @@ def words_kinds(request: str) -> set:
     return {k for k, rx in _TASK_WORDS if rx.search(words)}
 
 
-def task_kinds(scope) -> set:
-    """What the task's own words commit to: send, submit, pay (an order is paid for). Read from the request itself
-    when the scope has it (the engine's TaskScope), else from the gate scope's rules."""
+def task_kinds(scope, words=()) -> set:
+    """What the task's own words commit to: send, submit, pay (an order is paid for), end (a call). Read from the
+    request itself when the scope has it (the engine's TaskScope), else from the gate scope's rules; `words`: the
+    user's own words in the task (the gate has them beside its scope)."""
+    extra = words_kinds(" ".join(str(w or "") for w in ((words,) if isinstance(words, str) else words or ())))
     req = getattr(scope, "request", None)
     if isinstance(req, str) and req.strip():
-        return words_kinds(req)
-    out = set()
+        return words_kinds(req) | extra
+    out = set(extra)
     for r in getattr(scope, "rules", ()) or ():  # the gate's scope (scope.py): rules with an action
         a = str(getattr(r, "action", "") or "")
         if a in (SEND, SUBMIT, PAY):
@@ -126,16 +153,46 @@ def task_kinds(scope) -> set:
     return out
 
 
-def of_press(name: str, role: str = "", scope=None) -> str:
+def live_session(obs=None, *, names=(), titles=()) -> bool:
+    """The screen is a live session with other people: its window or page title is one ("Zoom Meeting", "Call with
+    Sam", "Meeting in General | Microsoft Teams"), or one of its controls ends one ("Leave call", "End meeting").
+    `names` and `titles`: control names and window titles when there is no observation (the gate)."""
+    t = [str(getattr(obs, "title", "") or ""), str(getattr(obs, "where", "") or "")] if obs is not None else []
+    n = [str(getattr(c, "name", "") or "") for c in (getattr(obs, "controls", ()) or ())] if obs is not None else []
+    n += [str(x or "") for x in (names or ())]
+    t += [str(x or "") for x in (titles or ())]
+    if any(of_words(x) == END for x in n):
+        return True
+    return any(_TITLE_LIKE.search(x) for x in t if x and "://" not in x and len(x) <= 120)
+
+
+# A title that is a session's own: the session's noun leads it, ends it, or is followed by "with", "in", "-" or "|"
+# ("Zoom Meeting", "Call with Sam", "Meeting in General | Teams"). "Live" alone is too common in titles to count.
+_TITLE_NOUN = r"(?:(?:video|voice|audio|group)\s+)?(?:call|meeting|huddle|webinar|live\s*stream|broadcast)"
+_TITLE_LIKE = re.compile(rf"^\W*{_TITLE_NOUN}\b|\b{_TITLE_NOUN}\s+(?:with|in)\b|\b{_TITLE_NOUN}\s*[-|\u2013\u2014:]|"
+                         rf"\b{_TITLE_NOUN}\W*$", re.I)
+
+
+def _ended(scope, words=()) -> str:
+    """END, unless the task's own words asked to end, leave or hang up the session."""
+    return "" if END in task_kinds(scope, words) else END
+
+
+def of_press(name: str, role: str = "", scope=None, *, live: bool = False, words=()) -> str:
     """The commit a click on this control makes, or "". Its own words first; then, in a task that pays or submits, the
     last button's generic words ("Confirm", "OK") are that payment or submission; in a task that sends, a button with
-    no words at all (a paper plane, an icon) may be the Send."""
+    no words at all (a paper plane, an icon) may be the Send. `live`: the screen is a call or a meeting, where a bare
+    "Leave", "End" or "Hang up" ends it. Ending a session the task's words asked to end is not asked about."""
     k = of_words(name)
+    if k == END:
+        return _ended(scope, words)
     if k:
         return k
     r = (role or "").lower().strip()
     if r in NOT_BUTTONS:
         return ""
+    if live and _END_BARE.fullmatch(_core(name) or ""):
+        return _ended(scope, words)
     if r in ("default", "submit") and task_kinds(scope) & {SUBMIT, PAY}:
         return PAY if PAY in task_kinds(scope) else SUBMIT
     kinds = task_kinds(scope)
@@ -189,10 +246,19 @@ def looks_like_address(text: str) -> bool:
     return bool(t) and " " not in t and bool(re.match(r"^(?:https?://)?[\w-]+(?:\.[\w-]+)+(?:[/?#]\S*)?$", t, re.I))
 
 
-def of_key(key: str, field_name: str = "", scope=None, field_value: str = "") -> str:
+# Shortcuts that close the window or quit the app (autopilot.types.KEY_COMBOS; Windows maps cmd to ctrl, cmd+q to
+# alt+F4): in a call's or a meeting's window they end it.
+CLOSE_KEYS = frozenset({"cmd+w", "cmd+q", "ctrl+w", "ctrl+q", "alt+F4", "alt+f4"})
+
+
+def of_key(key: str, field_name: str = "", scope=None, field_value: str = "", *, live: bool = False,
+           words=()) -> str:
     """Enter (or Ctrl/Cmd+Enter) is a send in a field that sends (a chat's message box), and, in a task whose words
     send, in any field that isn't plainly a search, an address or a subject (live, 23 Dec: WhatsApp's message box had
-    no name the screen could read, and Enter sent the message with no card). Every other key is not a commit."""
+    no name the screen could read, and Enter sent the message with no card). Closing the window or quitting the app
+    in a call or a meeting (`live`) ends it. Every other key is not a commit."""
+    if live and key in CLOSE_KEYS:
+        return _ended(scope, words)
     if key not in SEND_KEYS or looks_like_address(field_value) or ai_prompt(field_name):
         return ""
     if sends_on_enter(field_name):
@@ -200,7 +266,7 @@ def of_key(key: str, field_name: str = "", scope=None, field_value: str = "") ->
     n = _clean(field_name)[:80]
     if n and _NOT_SEND_FIELD.search(n):
         return ""  # a search, an address bar, a subject, a To field: Enter there commits nothing
-    kinds = task_kinds(scope)
+    kinds = task_kinds(scope, words)
     if SEND in kinds:
         return SEND
     if SUBMIT in kinds:
@@ -224,15 +290,16 @@ def of_app_action(action: str) -> str:
 
 
 def of_action(kind: str, args: dict | None = None, *, label: str = "", control: dict | None = None,
-              scope=None, field_name: str = "") -> str:
+              scope=None, field_name: str = "", live: bool = False, words=()) -> str:
     """The commit an act() step makes, or "". Only a press (click, click at a point, a key) or a connected app's action
     can commit; opening, typing, files, settings, media and scrolling never do."""
     args = args or {}
     c = control or {}
     if kind in ("click", "click_at", "ui_click", "press"):
-        return of_press(label or str(c.get("name") or ""), str(c.get("role") or c.get("kind") or ""), scope)
+        return of_press(label or str(c.get("name") or ""), str(c.get("role") or c.get("kind") or ""), scope,
+                        live=live, words=words)
     if kind == "key":
-        return of_key(str(args.get("key") or ""), field_name, scope)
+        return of_key(str(args.get("key") or ""), field_name, scope, live=live, words=words)
     if kind in ("app_action", "app_write", "connected"):
         return of_app_action(str(args.get("action") or args.get("name") or ""))
     if kind in ("send", "send_email", "send_message"):
@@ -241,14 +308,15 @@ def of_action(kind: str, args: dict | None = None, *, label: str = "", control: 
 
 
 def of_command(kind: str, *, name: str = "", role: str = "", key: str = "", field_name: str = "", scope=None,
-               drop: str = "", field_value: str = "") -> str:
-    """The engine's command kinds (autopilot.types.CommandKind values)."""
+               drop: str = "", field_value: str = "", live: bool = False) -> str:
+    """The engine's command kinds (autopilot.types.CommandKind values). `live`: the screen is a call or a meeting."""
     if kind in ("click", "click_at"):
-        return of_press(name, role, scope)
+        return of_press(name, role, scope, live=live)
     if kind == "drag":
-        return of_words(drop)  # a file dropped on "Send"
+        k = of_words(drop)  # a file dropped on "Send"
+        return _ended(scope) if k == END else k
     if kind == "key":
-        return of_key(key, field_name, scope, field_value)
+        return of_key(key, field_name, scope, field_value, live=live)
     return ""
 
 
@@ -273,6 +341,14 @@ def card_line(kind: str, name: str = "", app: str = "") -> str:
     app = app_label(app)
     where = f" in {app}" if app else ""
     what = f' "{_clean(name)[:60]}"' if _clean(name) else ""
+    if kind == END:
+        n = _clean(name)
+        if re.search(r"\b(?:shar(?:e|ing)|present(?:ing)?)\b", n, re.I):
+            return f"Stop sharing your screen{where}?"
+        m = re.search(r"\b(meeting|huddle|webinar|conference|stream|broadcast|live)\b", n, re.I)
+        noun = m.group(1).lower() if m else "call"
+        verb = "Leave" if noun != "call" and re.match(r"^\W*(?:leave|exit|quit)", n, re.I) else "End"
+        return f"{verb} the {noun}{where}?"  # "End the call in WhatsApp?", "Leave the meeting in Zoom?"
     return {SEND: f"Send it now{where}?{(' (' + _clean(name)[:40] + ')') if what else ''}",
             SUBMIT: f"Submit this{where}?",
             ORDER: f"Place this order{where}?",
