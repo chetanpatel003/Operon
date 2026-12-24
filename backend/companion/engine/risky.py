@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from ...same_name import visible
+from ...same_name import either
 
 # Stems, matched at a word start (so "Sender" and "Payments" count, "Display" doesn't).
 _STEMS = (
@@ -29,7 +29,10 @@ def risky_name(name: str) -> bool:
 
 def which(name: str) -> str:
     """The risky stem found in a name ("" when none), for the trace's rule."""
-    name = visible(name)  # "Del\u200bete" is Delete
+    return either(_which, name)  # "Del\u200bete" is Delete, and so is "New\u200bdelete"
+
+
+def _which(name: str) -> str:
     if not name or _BACKS_OUT.match(name):
         return ""
     m = _RISKY.search(name)

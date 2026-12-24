@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from ... import paths, settings
-from ...same_name import visible
+from ...same_name import either, readings
 from .. import task_file
 from . import errors
 from .protocols import TaskEntry, TaskLog, UseLog
@@ -100,7 +100,7 @@ def is_never_field(control: Optional[Control]) -> bool:
     """A password, card, ID or one-time-code field: a secure control, or one named like it."""
     if control is None:
         return True  # nothing to type into
-    return bool(control.secure or _NEVER.search(visible(control.name)))
+    return bool(control.secure or either(_NEVER.search, control.name))
 
 
 def classify(control: Control) -> str:
@@ -109,7 +109,11 @@ def classify(control: Control) -> str:
         return "never"
     if control.role not in _TEXT_ROLES:
         return "unknown"
-    name = visible(control.name)
+    got = {_field_of(n) for n in readings(control.name)}
+    return got.pop() if len(got) == 1 else "unknown"  # its readings name two fields: ask
+
+
+def _field_of(name: str) -> str:
     if _LOGIN_NAME.search(name):
         return "unknown"
     for field_name, rx in _MATCH:

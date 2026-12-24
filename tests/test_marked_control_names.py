@@ -9,6 +9,7 @@ from types import SimpleNamespace as N
 
 import pytest
 
+from backend import same_name
 from backend.companion import commits, gate, sensitive
 from backend.companion.autopilot import detect, errors, keys, profile_data, tiers
 from backend.companion.autopilot.scope import build
@@ -31,6 +32,12 @@ def put(name: str, mark: str, where: str) -> str:
     word = max(name.split(), key=len)
     i = name.index(word) + len(word) // 2
     return name[:i] + mark + name[i:]
+
+
+def LET_THROUGH(where, plain, asks):
+    """What lets a step through needs both readings of the name (same_name.both). Inside a word they differ ("Subject",
+    "Sub ject"), so there the step asks; at the start or the end the name is the plain one."""
+    return asks if where == "inside" else plain
 
 
 every_mark = pytest.mark.parametrize("mark", [LRM, ZWSP, SHY], ids=["lrm", "zwsp", "shy"])
@@ -69,7 +76,7 @@ def test_a_commit_by_what_is_around_it(mark, where):
     assert commits.live_session(_obs(_c(put("End meeting", mark, where))))
     assert commits.live_session(titles=(put("Zoom Meeting", mark, where),))
     assert commits.of_key("Enter", put("Type a message", mark, where)) == commits.SEND
-    assert commits.of_key("Enter", put("Subject", mark, where), build(SEND_LINK)) == ""
+    assert commits.of_key("Enter", put("Subject", mark, where), build(SEND_LINK)) == LET_THROUGH(where, "", commits.SEND)
 
 
 # -- the gate ---------------------------------------------------------------------------------------------------------
@@ -90,7 +97,7 @@ def test_the_gates_attach_exception_never_hides_a_send(mark, where):
     assert not gate.attach_only(n)
     assert gate.control_tier("click", {"name": n, "role": "button", "app": "WhatsApp"}, n, scope) == "irreversible"
     chat = put("Shahbaz Khan", mark, where)
-    assert gate.names_recipient(chat, scope)
+    assert gate.names_recipient(chat, scope) is LET_THROUGH(where, True, False)
 
 
 @every_mark
@@ -189,7 +196,7 @@ def test_the_call_card_names_what_ends(mark, where):
 def test_a_yes_to_send_never_covers_sending_money(mark, where):
     n = "Send " + put("money", mark, where)
     assert approvals.purpose_of(CLICK, _c(n)) == ""
-    assert approvals.purpose_of(CLICK, _c(put("Send", mark, where))) == approvals.SEND
+    assert approvals.purpose_of(CLICK, _c(put("Send", mark, where))) == LET_THROUGH(where, approvals.SEND, "")
 
 
 @every_mark
@@ -278,7 +285,8 @@ async def test_enter_in_a_box_that_sends_asks(mark, where):
     async def name():
         return n
 
-    assert keys.sends(n) and not keys.sends(put("Search", mark, where) + " messages")
+    assert keys.sends(n)
+    assert keys.sends(put("Search", mark, where) + " messages") is LET_THROUGH(where, False, True)
     assert await keys.check("Enter", "WhatsApp", focus, ask, focus_name=name) == errors.DECLINED
     assert len(cards) == 1 and n in cards[0]
 
@@ -328,6 +336,86 @@ async def test_nothing_changes_the_name_the_driver_gets(mark, where):
     detect.classify(obs)
     await safety.Safety(quick.ScriptedQuick({quick.RISK: 0.0})).assess(CLICK, c, obs, Mode.DRIVE, SEND_LINK)
     assert obs.controls[0] is c and c.name == put("Leave call", mark, where)
+
+
+# -- a mark as the only thing between two words -----------------------------------------------------------------------
+def between(name: str, mark: str) -> str:
+    return name.replace(" ", mark)
+
+
+@every_mark
+def test_a_mark_between_two_words_hides_neither(mark):
+    """"New\\u200bdelete" is "Newdelete" and "New delete": a rule that asks or refuses takes the stricter of the two."""
+    assert risky.which(between("New delete", mark)) == "delete"
+    assert risky.which(between("Cancel order", mark)) == "order"
+    assert gate.commit_label(between("New delete", mark))
+    assert not safety.plainly_named(between("New delete", mark))
+    assert keys.sends(between("Your message", mark))
+    assert tiers.never_name(between("Card number", mark)) and tiers.never_name(between("Your password", mark))
+    assert sensitive.field_kind(between("Verification code", mark)) == "code"
+    assert profile_data.is_never_field(_c(between("Your password", mark), "textbox"))
+    screen = _obs(_c("Video", ref=2), title=between("Zoom Meeting", mark))
+    assert commits.live_session(screen)
+
+
+@every_mark
+@pytest.mark.parametrize("name,kind", [("Pay now", commits.PAY), ("Leave call", commits.END), ("Order now", commits.ORDER),
+                                       ("Submit order", commits.ORDER), ("Send message", commits.SEND)])
+def test_a_commit_with_a_mark_for_its_space_asks(name, kind, mark):
+    n = between(name, mark)
+    assert commits.of_words(n) == kind
+    v = tiers.check(CLICK, _obs(_c(n)), build("open the first one"))
+    assert (v.tier, v.allowed) == (Tier.ASK, False)
+    press = tiers.check(ENTER, _obs(_c(n, state=frozenset({"focused"}))), build("open the first one"))
+    assert (press.tier, press.allowed) == (Tier.ASK, False)
+
+
+@every_mark
+def test_autopilots_check_takes_the_stricter_reading(mark, every_card):
+    for n in (between("New delete", mark), put("Delete", mark, "inside")):
+        v = tiers.check(CLICK, _obs(_c(n)), build("open the first one"))
+        assert v.tier == Tier.ASK and n in v.card_text  # the card has the name as it came
+    assert tiers.check(CLICK, _obs(_c(put("Lamp", mark, "inside"))), build("open the first one")).allowed
+
+
+@every_mark
+def test_what_lets_a_step_through_needs_both_readings(mark):
+    assert commits.ai_prompt("Ask anything") and not commits.ai_prompt(between("Ask anything", mark))
+    assert gate.attach_only("Upload file") and not gate.attach_only(between("Upload and send", mark))
+    assert safety.plainly_named(between("Lamp shades", mark))
+    ok = N(tier=Tier.CHANGE, allowed=True, reason_code="")
+    pad = lambda n: safety.fast_allow(CLICK, _c(n), None, ok)
+    assert pad("Clear entry") == "number_pad" and pad(between("Clear entry", mark)) == ""
+
+
+def test_a_dialog_oculiz_opened_is_still_its_own():
+    box = _c("Save\u200bfile", "dialog")
+    o = _obs(box, _c("Name", "textbox", 2))
+    assert detect.step_blocked(o, o.controls[1], ours=detect.dialog_keys(o)) == ""
+    assert detect.step_blocked(o, o.controls[1]) == errors.UNEXPECTED_DIALOG
+
+
+# -- scripts that spell with joiners ----------------------------------------------------------------------------------
+@pytest.mark.parametrize("name", ["भुगतान क\u200dरें", "क्\u200dया", "می\u200cخواهم", "پرداخت\u200cها", "\U0001f469\u200d\U0001f4bb Profile"])
+def test_a_joiner_that_spells_a_word_is_no_gap(name):
+    plain = name.replace("\u200c", "").replace("\u200d", "")
+    assert same_name.readings(name) == (plain,)
+    assert commits.of_words(name) == commits.of_words(plain) and risky.which(name) == risky.which(plain)
+    assert safety.plainly_named(name) == safety.plainly_named(plain)
+    want, got = (tiers.check(CLICK, _obs(_c(n)), build("open the first one")) for n in (plain, name))
+    assert (got.tier, got.allowed) == (want.tier, want.allowed)
+
+
+def test_the_joined_hindi_pay_button_still_asks():
+    assert commits.of_words("भुगतान क\u200dरें") == commits.PAY
+
+
+def test_the_readings_of_a_name():
+    r = same_name.readings
+    assert r("Pay now") == ("Pay now",) and r("") == ("",)
+    assert r("\u200eleave call") == ("leave call",) and r("New \u200bdelete") == ("New delete",)
+    assert r("New\u200bdelete") == ("Newdelete", "New delete")
+    assert r("Pay\u200cnow") == ("Paynow", "Pay now")  # a joiner between Latin letters spells nothing
 
 
 def test_plain_names_are_judged_as_before():

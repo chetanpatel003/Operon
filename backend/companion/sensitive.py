@@ -26,7 +26,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from ..same_name import visible
+from ..same_name import either, visible
 
 FIELD_KINDS = ("edit", "combobox")  # what the walk calls text fields (ax._KIND, uia._CT)
 DIALOG_KINDS = ("sheet", "dialog", "popover")
@@ -70,7 +70,11 @@ def dialog_key(c: dict) -> tuple:
 def field_kind(name: str) -> str:
     """UIX-T (F242): what one field is by its own name: "code" (a one-time or verification code), "payment" (a card
     number, CVV, expiry), "sign_in" (a password), or "". The same rules as classify(), for one field."""
-    n = visible(name).strip()
+    return either(_field_kind, name)
+
+
+def _field_kind(name: str) -> str:
+    n = name.strip()
     if _CODE.search(n):
         return "code"
     if _PAYMENT.search(n) or _FIELD_CARD.search(n):
@@ -92,31 +96,34 @@ def _own_words(c: dict) -> bool:
     return c.get("kind") not in _LISTED and len(_name(c)) <= OWN_WORDS_MAX
 
 
+def _any(rx, controls, most: int = 0) -> bool:
+    """A control here is named so, in either reading of its name. `most`: only names this short."""
+    return any(either(rx.search, c.get("name") or "") for c in controls if not most or len(_name(c)) <= most)
+
+
 def classify(controls: list[dict], target: dict | None = None, ours: frozenset | set = frozenset()) -> Hit | None:
     """The first rule the look fires, or None. `target`: the step's control
     as found now; `ours`: dialog_keys of what our own last action opened."""
-    names = [_name(c) for c in controls]
-    own = [_name(c) for c in controls if _own_words(c)]
+    own = [c for c in controls if _own_words(c)]
     fields = [c for c in controls if c.get("kind") in FIELD_KINDS and not c.get("password")]
     secure = any(c.get("password") for c in controls)
 
     if any(c.get("dialog") == "alert" for c in controls):
         return Hit("dialog", "alert")
-    for c in controls:
-        # A CAPTCHA frame or box: its own short name, never a sentence that mentions one.
-        if _CAPTCHA.search(_name(c)) and len(_name(c)) <= 40 and c.get("kind") not in _NOT_A_FRAME:
-            return Hit("captcha", "frame")
-    if any(_CODE.search(n) for n in names):
+    # A CAPTCHA frame or box: its own short name, never a sentence that mentions one.
+    if _any(_CAPTCHA, [c for c in controls if c.get("kind") not in _NOT_A_FRAME], most=40):
+        return Hit("captcha", "frame")
+    if _any(_CODE, controls):
         if secure:
             return Hit("code", "secure_field")
-        if any(_FIELD_CODE.search(_name(f)) for f in fields) and any(_CODE.search(n) for n in own):
+        if _any(_FIELD_CODE, fields) and _any(_CODE, own):
             return Hit("code", "code_field")
-    if any(_SIGN_IN.search(n) for n in names):
+    if _any(_SIGN_IN, controls):
         if secure:
             return Hit("sign_in", "secure_field")
-        if any(_FIELD_USER.search(_name(f)) for f in fields) and any(_SIGN_IN.search(n) for n in own):
+        if _any(_FIELD_USER, fields) and _any(_SIGN_IN, own):
             return Hit("sign_in", "user_field")
-    if any(_PAYMENT.search(n) for n in names) and any(_FIELD_CARD.search(_name(f)) for f in fields):
+    if _any(_PAYMENT, controls) and _any(_FIELD_CARD, fields):
         return Hit("payment", "card_field")
     dialogs = [c for c in controls if c.get("dialog") in DIALOG_KINDS]
     if dialogs and not (target and target.get("dialog") in DIALOG_KINDS):

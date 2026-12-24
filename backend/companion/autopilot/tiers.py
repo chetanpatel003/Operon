@@ -29,7 +29,7 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 from .. import gate
-from ...same_name import visible
+from ...same_name import either, readings
 from . import as_seen, errors
 from .scope import host_of, TaskScope, said, site_of
 from .types import Command, CommandKind, Control, Lane, Observation, Source, Tier, Verdict
@@ -57,7 +57,7 @@ _NEVER_NAME = re.compile(
 
 def never_name(name) -> bool:
     """A box named for a secret (a password, a card, an ID, a one-time code), as the user sees the name."""
-    return bool(_NEVER_NAME.search(visible(name)))
+    return bool(either(_NEVER_NAME.search, name))
 
 
 _CAPTCHA_NAME = re.compile(r"captcha|recaptcha|hcaptcha|i'?m not a robot|i am not a robot|verify you are human", re.I)
@@ -131,7 +131,7 @@ class Scan:
 
 def scan(data_text: str) -> Scan:
     text = data_text or ""
-    sents = tuple(s.strip().casefold() for s in _SENTENCES.findall(visible(text)) if _IMPERATIVE_CLICK.search(s))
+    sents = tuple(s.strip().casefold() for s in _SENTENCES.findall("\n".join(readings(text))) if _IMPERATIVE_CLICK.search(s))
     return Scan(addressed=bool(_AI_ADDRESSED.search(text)), sentences=sents)
 
 
@@ -532,9 +532,17 @@ def commit_of(command: Command, obs: Observation, scope: TaskScope) -> str:
 def _check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Optional[Tier] = None,
            visited: frozenset = frozenset()) -> Verdict:
     """The Verdict for one command on the screen in `obs`. `min_tier`: a recipe step's own floor (it can raise the
-    result, never lower it). `visited`: sites used so far this task."""
+    result, never lower it). `visited`: sites used so far this task. Judged on each reading of the names here
+    (same_name.readings), and the stricter Verdict holds; the card shows the names as they came."""
+    ways = as_seen.ways(obs, command)
+    return max((_check_read(command, obs, seen, label, scope, min_tier, visited) for seen, label in ways),
+               key=lambda v: v.tier)
+
+
+def _check_read(command: Command, as_came: Observation, obs: Observation, label: str, scope: TaskScope,
+                min_tier: Optional[Tier], visited: frozenset) -> Verdict:
+    """_check on one reading: `obs` holds the names so read, `label` a point's own label."""
     kind = command.kind
-    as_came, obs = obs, as_seen.look(obs)  # every rule reads the names the user sees; the card shows them as they came
     ctl: Optional[Control] = None
     finds: list[_F] = []
 
@@ -553,8 +561,8 @@ def _check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Op
         pts = [(command.x, command.y)] + ([(command.x2, command.y2)] if kind == CommandKind.DRAG else [])
         if obs.image is None or any(px is None or py is None or not obs.image.contains(px, py) for px, py in pts):
             return Verdict(Tier.NEVER, False, errors.OFF_WINDOW, source=Source.USER)
-        label = " ".join((command.text or "").split())
-        if not label or len(label) > 40:
+        given = " ".join((command.text or "").split())
+        if not given or len(given) > 40:
             return Verdict(Tier.NEVER, False, errors.BAD_ARGUMENT, source=Source.USER)
     if kind == CommandKind.SCROLL and command.x is not None and command.y is not None:
         if obs.image is None or not obs.image.contains(command.x, command.y):
@@ -576,7 +584,7 @@ def _check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Op
         # H0: judged by its label like a click on a button of that name, and by the control really at the point when
         # the observation lists one there (the stricter of the two); a secure field there is never clicked
         base = Tier.CHANGE
-        ctl = Control(ref=-1, role="button", name=" ".join(visible(command.text).split()))
+        ctl = Control(ref=-1, role="button", name=label)
         finds += _click_findings(ctl, scope, sc, obs) + _protection_findings(ctl, obs) + _signin_submit_findings(ctl, obs)
         under = _control_at(obs, command.x, command.y)
         if under is not None:
@@ -588,7 +596,7 @@ def _check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Op
         # Freefall parity: a drag moves what it picks up (a file, a card, a slider). Judged like a click on what it
         # picks up, and on where it lets go: dropping onto the Trash, a Delete or a Send target asks first.
         base = Tier.CHANGE
-        ctl = Control(ref=-1, role="button", name=" ".join(visible(command.text).split()))
+        ctl = Control(ref=-1, role="button", name=label)
         finds += _click_findings(ctl, scope, sc, obs) + _protection_findings(ctl, obs)
         for px, py in ((command.x, command.y), (command.x2, command.y2)):
             under = _control_at(obs, px, py)

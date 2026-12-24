@@ -39,7 +39,7 @@ import re
 from dataclasses import dataclass, replace as _replace
 from urllib.parse import urlsplit
 
-from ..same_name import visible
+from ..same_name import both, either, readings, visible
 from . import scope as scope_mod
 
 REFUSE, PASS, ASK = "refuse", "pass", "ask"
@@ -190,19 +190,18 @@ class FileText:
         self.name, self.text = name, text
 
 
-def _plain(text) -> str:
-    return visible(text).lower()
+def _plain(text) -> list[str]:
+    return [r.lower() for r in readings(text)]
 
 
 def _sought(kind: str, args: dict, label: str) -> list[str]:
     """_needles as _holds compares them. One that is nothing but invisible marks is left out: "" is in every text."""
-    return [p for p in map(_plain, _needles(kind, args, label)) if p]
+    return [p for n in _needles(kind, args, label) for p in _plain(n) if p]
 
 
 def _holds(text, needles: list[str]) -> bool:
     """The text says one of the needles; marks nobody sees in either don't count (bug 50)."""
-    t = _plain(text)
-    return any(n in t for n in needles)
+    return any(n in t for t in _plain(text) for n in needles)
 
 
 def _file_named(kind: str, args: dict, label: str, entries) -> str:
@@ -556,7 +555,11 @@ _EITHER = {"post", "order", "share", "book", "sign", "reserve", "transfer", "att
 
 def commit_label(name: str) -> bool:
     """A control's name reads as a commit: a commit verb anywhere, or a noun-verb at its start."""
-    n = " ".join(visible(name).split())
+    return either(_commit_label, name)
+
+
+def _commit_label(name: str) -> bool:
+    n = " ".join(name.split())
     if not n:
         return False
     if _NOUN_VERBS.match(n):
@@ -571,7 +574,11 @@ _ATTACH_ONLY = re.compile(r"^\W*(?:attach(?:ment)?s?|upload|add (?:a )?(?:file|p
 def attach_only(name: str) -> bool:
     """A control that only attaches a file ("Attach", "Attach paperclip", "Upload"), and says nothing else that commits
     ("Upload and send" is a send)."""
-    n = " ".join(visible(name).split())
+    return both(_attach_only, name)
+
+
+def _attach_only(name: str) -> bool:
+    n = " ".join(name.split())
     return bool(_ATTACH_ONLY.match(n)) and not commit_label(_ATTACH_ONLY.sub(" ", n, count=1))
 
 
@@ -581,7 +588,11 @@ _TO_NAME = re.compile(r"\bto\s+([A-Za-z][\w'.-]*(?:\s+[A-Z][\w'.-]*)?)")
 def names_recipient(name: str, scope) -> bool:
     """The control's name carries the name of the person the task's words send to ("Chetan De Gea" for "message to
     Chetan"): their chat or contact, not a Send control. A control that also says send, pay or delete is not."""
-    n = " ".join(visible(name).split()).lower()
+    return both(lambda n: _names_recipient(n, scope), name)
+
+
+def _names_recipient(name: str, scope) -> bool:
+    n = " ".join(name.split()).lower()
     if not n or commit_label(name):
         return False
     for r in getattr(scope, "rules", ()) or ():
@@ -607,7 +618,11 @@ def _kind_of_role(role: str) -> str:
 def _has_words(name: str) -> bool:
     """The control's name says what it does in words ("Go", "The Inner Game of Tennis"), not only a symbol or an
     icon's name ("➤", "paper plane", "")."""
-    n = " ".join(visible(name).split())
+    return both(_in_words, name)
+
+
+def _in_words(name: str) -> bool:
+    n = " ".join(name.split())
     return bool(re.search(r"[^\W\d_]{2,}", n)) and not re.match(
         r"^\W*(?:icon|button|img|image|svg|glyph|arrow|paper ?plane|plane|tick|check ?mark)?\W*$", n, re.I)
 

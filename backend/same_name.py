@@ -16,6 +16,52 @@ def visible(text: str) -> str:
     return s if s.isascii() else "".join(c for c in s if unicodedata.category(c) != "Cf")
 
 
+def spaced(text: str) -> str:
+    """The text with its invisible marks read as a gap between words ("New\\u200bdelete" -> "New delete"). A joiner
+    (ZWJ, ZWNJ) is part of the spelling in Hindi, Persian and emoji, scripts with no upper and lower case: it is a gap
+    only between cased letters or digits, and is left out elsewhere."""
+    s = str(text or "")
+    if s.isascii():
+        return s
+    out, run = [], ""
+    for c in s:
+        if unicodedata.category(c) == "Cf":
+            run += c
+            continue
+        if run:
+            if run.strip("\u200c\u200d") or (out and _cased(out[-1]) and _cased(c)):
+                out.append(" ")
+            run = ""
+        out.append(c)
+    return "".join(out)
+
+
+def _cased(c: str) -> bool:
+    return c.isdigit() or c.lower() != c.upper()
+
+
+def readings(text: str) -> tuple:
+    """The ways a name can be read: its invisible marks left out ("Pa\\u200by now" is "Pay now") and, when that is
+    another name, read as gaps ("New\\u200bdelete" is "New delete"). One reading for a name with no marks inside it."""
+    a, b = visible(text), spaced(text)
+    return (a,) if a.split() == b.split() else (a, b)
+
+
+def either(rule, text: str):
+    """A rule that asks or refuses, on every reading of a name: the first answer that isn't empty, else the last."""
+    got = None
+    for r in readings(text):
+        got = rule(r)
+        if got:
+            break
+    return got
+
+
+def both(rule, text: str) -> bool:
+    """A rule that lets a step through on a name: only when every reading agrees."""
+    return all(rule(r) for r in readings(text))
+
+
 def fold(name: str) -> str:
     """A name as it is compared: no invisible marks, one Unicode form, no case, single spaces."""
     s = visible(name)
