@@ -35,7 +35,7 @@ from .open_doc import watches
 from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod
 from .frames import FrameGate
 from .killswitch import KillSwitch
-from .lines import LineReader
+from .lines import MAX_LINE, LineReader, TooLong
 from .lines import answer as answer_words, is_attempt
 from .modes import Mode
 from .planner import MAX_LINES, PlanRequest, PlannerError
@@ -516,6 +516,12 @@ class _Unread(Exception):
     def __init__(self, reason: str, detail: str = ""):
         super().__init__(reason)
         self.reason, self.detail = reason, detail
+
+
+def over(line: str, limit: int) -> str:
+    """Why a task in words wasn't read, when it is its length: for the planner."""
+    n = len(line.strip().partition(" ")[2].strip().strip('"'))
+    return f"{n} characters, at most {limit}; shorten it" if n > limit else ""
 
 
 class _Finish(Exception):
@@ -2235,7 +2241,7 @@ class Engine:
         (the planner is told why), or it was prose, the planner explaining itself: never run, no mistake by itself."""
         if self.stopped():
             raise _Finish(self._result(STOPPED, "Stopped."))
-        if line.lower().startswith("step "):
+        if line.lower().startswith("step ") and not isinstance(line, TooLong):
             text = line[5:].strip().strip('"').strip()
             if text:
                 self.tasks.add_step(text)
@@ -2245,8 +2251,9 @@ class Engine:
             await self._run_line(line)
             self._ran = True
         except _Unread as e:
-            prose = not is_attempt(line)
-            self.trace.event("line", ok=False, reason="prose" if prose else e.reason)
+            prose = not is_attempt(line) and not isinstance(line, TooLong)
+            self.trace.event("line", ok=False, reason="prose" if prose else e.reason,
+                             chars=getattr(line, "chars", len(line)))  # its length, never its words
             if prose:
                 self._prose = True
             else:
@@ -2254,6 +2261,8 @@ class Engine:
 
     async def _run_line(self, line: str) -> None:
         t0 = time.monotonic()
+        if isinstance(line, TooLong):
+            raise _Unread("too_long", f"{line.chars} characters, at most {MAX_LINE}; shorten it or do it in parts")
         if line.lower().startswith("routine "):
             await self._routine(line)
             return
@@ -2477,7 +2486,7 @@ class Engine:
         m = _re.match(r'(files|make)\s+"(.{1,3000})"\s*$', line.strip(), _re.IGNORECASE | _re.DOTALL)
         work = bool(m) and m.group(1).lower() == "make"  # making a finished thing: the strongest AI writes it
         if not m or self.files is None:
-            raise _Unread("bad_files" if m is None else "no_files")
+            raise _Unread("bad_files" if m is None else "no_files", over(line, 3000) if m is None else "")
         t0 = time.monotonic()
         self.trace.event("files", phase="start", mode=self.mode.value)
         # Files may hand back what it has no built-in way to do, once a task, when this mode may use the screen
@@ -2542,7 +2551,7 @@ class Engine:
 
         m = _re.match(r'web\s+"(.{3,400})"\s*$', line.strip(), _re.IGNORECASE | _re.DOTALL)
         if not m:
-            raise _Unread("bad_web")
+            raise _Unread("bad_web", over(line, 400))
         self._searches = getattr(self, "_searches", 0) + 1
         if self._searches > 2:
             self._answers.append("NO MORE WEB SEARCHES: write done with the answer from what was found.")
@@ -2621,7 +2630,7 @@ class Engine:
 
         m = _re.match(r'job\s+"(.{4,3000})"\s*$', line.strip(), _re.IGNORECASE | _re.DOTALL)
         if not m or self.jobs is None:
-            raise _Unread("bad_job" if m is None else "no_jobs")
+            raise _Unread("bad_job" if m is None else "no_jobs", over(line, 3000) if m is None else "")
         what = m.group(1).strip()
         if self.goal and self.goal.lower() not in what.lower():
             what = f"{what}\n\nThe user's own words: {self.request}"

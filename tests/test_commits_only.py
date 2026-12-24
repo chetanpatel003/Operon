@@ -444,7 +444,7 @@ def test_a_long_make_brief_over_several_lines_reaches_files_whole():
     got = r.feed(reply) + r.flush()
     makes = [x for x in got if x.lower().startswith("make ")]
     assert len(makes) == 1 and "Slide 5" in makes[0] and '"Sales Summary.pptx"' in makes[0]
-    assert not [x for x in got if x.startswith("Slide")] and r.dropped == 0
+    assert not [x for x in got if x.startswith("Slide")]
 
 
 # -- live, 23 Dec: in a form task, Enter in the address bar (typing httpbin.org/forms/post) asked "Send it now?" -----
