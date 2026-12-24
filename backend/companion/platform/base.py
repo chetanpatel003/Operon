@@ -152,6 +152,10 @@ def _overlap(rect, area) -> float:
     return ix * iy
 
 
+class Unsure(Exception):
+    """perform() got no answer in time: the action may have run, or may run yet. Never tried another way."""
+
+
 @dataclass
 class Held:
     """The element that was at a point, kept itself (`ref`, the OS's own object) and not only its place, so it can still
@@ -294,6 +298,11 @@ class Platform(Protocol):
     # The window of another app that is in the way of this one, over a point of it or over all of it, or None:
     # {app, title, level, floating, rect, hwnd, pid} (shared.cover_of). Read only.
     def covering(self, window: dict, point=None) -> dict | None: ...
+    # Has a floating window of another app something at this point of `window`? None: it can't be told. Only on a
+    # platform whose windows(point=).under is found among ordinary windows (the Mac). Read only.
+    # def floating_at(self, window: dict, point) -> bool | None
+    # The element's "at": the point to act at (else its centre). "in_app": the app's pid, asked itself for what it has
+    # there, whatever is over it; it acts only on this very element (the Mac).
     def perform(self, element: dict, action: str, value: str | None = None) -> bool: ...
     def input(self, kind: str, **args) -> bool: ...
     def watch(self, kinds, callback: Callable[[dict], None]) -> Callable[[], None]: ...

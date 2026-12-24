@@ -182,6 +182,12 @@ class RecordedMacSource:
     def act_on(self, el, focus_only: bool = False, menu: bool = False) -> str:
         return ""
 
+    def has_at(self, pid: int, px: float, py: float):
+        return True  # a recorded window is all there
+
+    def act_in(self, pid: int, px: float, py: float, what: str, want: dict, value: str = "") -> str:
+        return "unsupported"
+
     def press_at(self, px: float, py: float) -> str:
         return "unsupported"  # replay tests click (way 2); escalation tests use FakePlatform
 

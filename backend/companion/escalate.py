@@ -185,6 +185,16 @@ PRESS_FRACTIONS = ((0.5, 0.5), (0.5, 0.3), (0.5, 0.7), (0.5, 0.15), (0.5, 0.85),
                    (0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75))
 
 
+def _centre(rect) -> tuple[float, float]:
+    return rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+
+
+def platform_get():
+    from . import platform
+
+    return platform.get()
+
+
 def _holds(rect, x: float, y: float) -> bool:
     return bool(rect) and rect[0] <= x < rect[0] + rect[2] and rect[1] <= y < rect[1] + rect[3]
 
@@ -192,7 +202,33 @@ def _holds(rect, x: float, y: float) -> bool:
 def on_top(P, scope, x: float, y: float) -> bool | None:
     """Would a click at this point land in the task's own window? None when it can't be told. The window itself counts,
     and what it opened: a menu, or a window of the app that wasn't there when the task began (a dialog). Another window
-    of the same app doesn't: live, 23 Dec, a second Chrome window over the task's took its clicks."""
+    of the same app doesn't: live, 23 Dec, a second Chrome window over the task's took its clicks. Nor does another
+    app's window that floats above them all (bug 34: a picture-in-picture video took Background's press)."""
+    mine = _own_window_at(P, scope, x, y)
+    if mine is False or not getattr(scope, "window", None):
+        return mine
+    over = _floating_at(P, scope, x, y)
+    return False if over else None if over is None else mine
+
+
+def _floating_at(P, scope, x: float, y: float) -> bool | None:
+    """Another app's floating window has something at this point (Platform.floating_at). False where the platform has no
+    such read: there the window under the point is found whatever its level."""
+    read = getattr(P, "floating_at", None)
+    try:
+        return read(scope.window, (x, y)) if callable(read) else False
+    except Exception:
+        return None
+
+
+def only_a_float_covers(P, scope, x: float, y: float) -> bool:
+    """The task's own window is right there, and only another app's floating window is over it. Not when a window the
+    app itself opened, or any ordinary one, is what is in between (then nothing under it is pressed)."""
+    return _own_window_at(P, scope, x, y) is True and _floating_at(P, scope, x, y) is True
+
+
+def _own_window_at(P, scope, x: float, y: float) -> bool | None:
+    """on_top among the ordinary windows, menus and popups."""
     win = getattr(scope, "window", None) or {}
     hwnd, pid = int(win.get("hwnd") or 0), int(win.get("pid") or 0)
     if not hwnd and not pid:
@@ -240,7 +276,7 @@ def press_point(host, rect) -> tuple[float, float]:
     of it, the window is brought forward and it is looked for again. The centre when it can't be told (no driven window,
     the platform can't say) or it stays covered (run_step then does nothing)."""
     x, y, w, h = rect
-    centre = (x + w / 2, y + h / 2)
+    centre = _centre(rect)
     win = getattr(getattr(host, "scope", None), "window", None) or {}
     pid = int(win.get("pid") or 0) if isinstance(win, dict) else 0
     if not pid or w <= 0 or h <= 0:
@@ -331,7 +367,7 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
     tr = turn.tr
     t0 = clock()
     out = Outcome(FAILED, "not_attempted", "failed")
-    ran = 0
+    ran, blocked = 0, False  # blocked: a way was left out, a floating window being over the control
 
     def _attempt(a: Attempt) -> None:
         out.attempts.append(a)
@@ -389,16 +425,27 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
             record(turn, host, "retry", out.reason, "screen", way=way)
         px, py = await asyncio.to_thread(press_point, host, hit["rect"])
         scope = getattr(host, "scope", None)
+        control, through = hit, False
         if scope is not None and not await asyncio.to_thread(bring_on_top, scope, px, py):
-            # every way acts on what is at that point: another window is there, so none of them may run
-            _attempt(Attempt(way, "not_attempted", "covered"))
-            out.result, out.reason, out.status = "covered", "covered", "unsure"
-            return out
+            # Another window is at that point, so no way may act on what is there. Under a floating window, which can't
+            # be put behind, the task's own app is asked for the control instead (Platform.perform, "in_app"): only the
+            # ways that need no pointer.
+            through = await asyncio.to_thread(lambda: only_a_float_covers(platform_get(), scope, px, py))
+            if way == "click" or not through:
+                _attempt(Attempt(way, "not_attempted", "covered"))
+                blocked = True
+                if through:
+                    continue
+                out.result, out.reason, out.status = "covered", "covered", "unsure"
+                return out
+            control = dict(hit, at=[px, py], in_app=int(scope.window.get("pid") or 0))
+        elif (px, py) != _centre(hit["rect"]):
+            control = dict(hit, at=[px, py])  # its centre is covered: the press goes where the click would
         args = {"x": round(px), "y": round(py)}
         if kind == "set_value":
             args["value"] = value or ""
         t1 = clock()
-        res = await act_mod.act(turn, host, act_mod.Action(kind, args, label=label, control=hit, user_asked=user_asked,
+        res = await act_mod.act(turn, host, act_mod.Action(kind, args, label=label, control=control, user_asked=user_asked,
                                                            source=source, way=way), profile=profile,
                                 confirmed=confirmed)
         out.tier = res.detail.get("tier", out.tier)
@@ -418,7 +465,7 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
             out.result, out.reason, out.status = UNSURE, res.status, res.status
             return out
         read = None
-        if kind == "set_value" and hasattr(host, "value_at"):
+        if kind == "set_value" and hasattr(host, "value_at") and not through:  # by point: it would read the other window
             typed = getattr(host, "typed_value", None)
             read = (lambda: typed(hit, args["x"], args["y"])) if callable(typed) \
                 else (lambda: host.value_at(args["x"], args["y"]))
@@ -441,6 +488,8 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
             out.result, out.reason, out.status = UNSURE, c.reason, "unsure"
             return out
         out.result, out.reason, out.status = FAILED, c.reason, "failed"
+    if blocked and not ran:
+        out.result, out.reason, out.status = "covered", "covered", "unsure"
     return out
 
 

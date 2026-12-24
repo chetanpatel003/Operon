@@ -150,6 +150,29 @@ def parse_windows(infos, own_pids: set[int], bundle_of=lambda pid: "") -> list[d
     return out
 
 
+def floating_over(infos, own_pids: set[int], window: dict, point, bundle_of=lambda pid: "") -> list[int]:
+    """The apps (pids) whose floating windows (above level 0) are over `window` at `point`, front first. macOS's own
+    (the Dock, a notification) are in it: whether they have anything there is the caller's to ask. Oculiz's never are.
+    It ends at the task app's own window: what is under its menu or dialog is not in the way."""
+    mine, out = int(window.get("pid") or 0), []
+    for w in infos:
+        try:
+            b, pid = w.get("kCGWindowBounds") or {}, int(w.get("kCGWindowOwnerPID") or 0)
+            x, y = float(b.get("X", 0)), float(b.get("Y", 0))
+            if not (x <= point[0] < x + float(b.get("Width", 0)) and y <= point[1] < y + float(b.get("Height", 0))):
+                continue
+            if int(w.get("kCGWindowLayer") or 0) <= 0 or pid == mine:
+                break
+            if pid in own_pids or pid in out or float(w.get("kCGWindowAlpha", 1) or 0) < 0.05 \
+                    or str(w.get("kCGWindowName") or "") in _OWN_OVERLAYS \
+                    or apps.for_mac(str(w.get("kCGWindowOwnerName") or ""), bundle_of(pid) or "") in apps.OWN:
+                continue
+            out.append(pid)
+        except Exception:
+            continue
+    return out
+
+
 def _public(w: dict, **extra) -> dict:
     # "app" is the real Mac name ("Finder"); "process" is Oculiz's internal key
     # ("explorer.exe"), which must never reach the model: it reads as Windows.

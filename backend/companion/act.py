@@ -1123,7 +1123,7 @@ async def _by_way(turn, host, action: Action) -> Result:
     (a click) or type (a field). click, for a field: click into it, then
     type. Before any key or typing, focus must be on the target (fix 1), or
     nothing is sent. not_attempted: refused before acting (fix 2)."""
-    from .platform.base import NoShell, NotAttempted
+    from .platform.base import NoShell, NotAttempted, Unsure
 
     c = action.control or {}
     value = str(action.args.get("value", ""))
@@ -1157,6 +1157,8 @@ async def _by_way(turn, host, action: Action) -> Result:
         return Result("ok" if ok else "not_attempted", {"path": "socket", "sent": bool(ok)})
     except NotAttempted as e:
         return Result("not_attempted", {"reason": str(e)[:40]})
+    except Unsure:
+        return Result("unknown", {"path": "accessibility", "sent": True})
     except NoShell:
         return Result("not_attempted", {"reason": "no_shell"})
 

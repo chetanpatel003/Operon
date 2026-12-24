@@ -14,7 +14,7 @@ import os
 import time
 
 from .base import EMPTY_WINDOW, Held, Monitor, NotAttempted, Shot, Windows, display_of, is_full_screen, mark_menu_bar_hidden
-from .base import NoShell
+from .base import NoShell, Unsure
 from .shell import ShellClient
 from .watch import Poller
 
@@ -121,6 +121,16 @@ class MacSource:
         from .. import ax
 
         return ax.press_at(px, py)
+
+    def has_at(self, pid: int, px: float, py: float) -> bool | None:
+        from .. import ax
+
+        return ax.has_at(pid, px, py)
+
+    def act_in(self, pid: int, px: float, py: float, what: str, want: dict, value: str = "") -> str:
+        from .. import ax
+
+        return ax.act_in(pid, px, py, what, want, value)
 
     def focus_at(self, px: float, py: float) -> str:
         from .. import ax
@@ -321,6 +331,16 @@ class MacPlatform:
         except Exception:
             return None
 
+    def floating_at(self, window: dict, point) -> bool | None:
+        """Bug 34. The window server gives every window's level and place, but not whether it is see-through or empty
+        at a point (the Dock's covers the whole display): its app is asked what it has there. None when one can't say
+        and no other has anything. Whether a window lets clicks pass, macOS doesn't tell: it counts as there."""
+        from .. import macos
+
+        told = [self.src.has_at(pid, *point) for pid in
+                macos.floating_over(self.src.window_infos(), self.src.own_pids(), window, point, self.src.bundle_id)]
+        return True if True in told else None if None in told else False
+
     def show_window(self, window: dict) -> bool:
         """Bring this window to the front: raised over its app's other windows (by Accessibility, matched by its bounds
         and title), and its app activated. Activating the app alone brings whichever of its windows was last used. True
@@ -476,10 +496,18 @@ class MacPlatform:
         if not element.get("rect"):
             raise NotAttempted("no element")
         x, y, w, h = element["rect"]
+        px, py = element.get("at") or (x + w / 2, y + h / 2)
+        if element.get("in_app") and action in ("set_value", "press", "focus"):
+            r = self.src.act_in(int(element["in_app"]), px, py, action, element, value or "")
+            if r == "unsure":
+                raise Unsure(action)
+            if r not in ("ran", "failed"):
+                raise NotAttempted(r)
+            return r == "ran"
         if action == "set_value":
-            return bool(self.src.set_value_at(x + w / 2, y + h / 2, value or ""))
+            return bool(self.src.set_value_at(px, py, value or ""))
         if action in ("press", "focus"):
-            r = (self.src.press_at if action == "press" else self.src.focus_at)(x + w / 2, y + h / 2)
+            r = (self.src.press_at if action == "press" else self.src.focus_at)(px, py)
             if r != "ran":
                 raise NotAttempted(r)
             return True
