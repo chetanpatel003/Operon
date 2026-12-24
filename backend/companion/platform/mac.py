@@ -367,6 +367,20 @@ class MacPlatform:
         rect, title = self._now(window)
         return ax.browser_page(pid, rect, title=title)
 
+    def browser_focus(self, window: dict) -> dict | None:
+        """Bug 12: where the keyboard is in a browser window's page (ax.page_focus), without walking the window: what a
+        key press needs. None when focus isn't inside this window's page or can't be read: then browser_page decides.
+        Read only. A recorded source: None."""
+        if not isinstance(self.src, MacSource):
+            return None
+        from .. import ax
+
+        pid = int((window or {}).get("pid") or 0)
+        if pid <= 0:
+            return None
+        rect, title = self._now(window)
+        return ax.page_focus(pid, rect, title=title)
+
     def _now(self, window: dict) -> tuple:
         """This window's bounds and title as they are now (a page changes its window's title, and the user may have
         moved it); as given, with no title, when it isn't on the screen."""

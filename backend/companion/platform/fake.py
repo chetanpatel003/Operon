@@ -171,6 +171,11 @@ class FakePlatform:
         b = self.snap.get("browser")
         return dict(b) if isinstance(b, dict) else None
 
+    def browser_focus(self, window: dict) -> dict | None:
+        """Bug 12: as recorded (the snapshot's "browser_focus" dict), or None: the caller then reads the whole page."""
+        b = self.snap.get("browser_focus")
+        return dict(b) if isinstance(b, dict) else None
+
     def front_app(self) -> dict | None:
         """Part B: as recorded (the snapshot's front window and focused control); a test may set `front_override`."""
         if getattr(self, "front_override", None) is not None:

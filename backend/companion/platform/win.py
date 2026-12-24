@@ -357,6 +357,9 @@ class WinPlatform:
         None, so "yours" mode falls back to Oculiz's own window and says so."""
         return None
 
+    def browser_focus(self, window: dict) -> dict | None:
+        return None  # bug 12: no page read on Windows yet (browser_page above)
+
     def document_text(self, window: dict, cap: int = 12000) -> str:
         """The whole text of the window's document or web page, scrolled away or not (UIA Text pattern, one call)."""
         from .. import uia

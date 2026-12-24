@@ -3048,9 +3048,13 @@ class Engine:
         if gap is not None:
             await self.actor(gap, None, self._obs, True)  # a space between the words and what is pasted after them
         unsent = self._box_text() if asked_send.sends(cmd, ctl) and modes.acts(self.mode) else ""
+        if cmd.kind == CommandKind.KEY and hasattr(self.driver, "key_timing"):
+            self.driver.key_timing = None  # bug 12: this key's own parts only (a gate's no never reaches the driver)
+        t2 = time.monotonic()
         res = await self.actor(cmd, ctl, self._obs, confirmed)
         self.acted += 1
         self._driven += 1
+        actor_ms = int((time.monotonic() - t2) * 1000)
         # the message still in its box after the send press: nothing went
         unsent = await self._still_in_box(unsent) if unsent and res.ok else ""
         if asked_send.pastes(cmd) and res.ok and modes.acts(self.mode):
@@ -3080,8 +3084,15 @@ class Engine:
         elif cmd.kind in TEXT_KINDS and res.ok:
             self._text_acts += 1  # text went in (typed, keyed or pasted)
         entry.state = tasks_mod.DONE if res.ok else tasks_mod.FAILED
+        parts = {}
+        if cmd.kind == CommandKind.KEY:
+            # bug 12: where a key press's time went: the gate and the driver (driver_ms), and the driver's parts
+            # (keys.Timing: front, focus, check, card, raise, send, in ms; reads, raises and sends counted)
+            timing = getattr(self.driver, "key_timing", None)
+            parts = {"driver_ms": actor_ms, **({"key_parts": dict(timing)} if isinstance(timing, dict) else {})}
         self.trace.event("act", **command_fields(cmd), ok=res.ok, reason=res.reason, changed=res.changed,
-                         act_ms=int((time.monotonic() - t1) * 1000), line_ms=int((time.monotonic() - t0) * 1000))
+                         act_ms=int((time.monotonic() - t1) * 1000), line_ms=int((time.monotonic() - t0) * 1000),
+                         **parts)
         if self.stopped():
             raise _Finish(self._result(STOPPED, "Stopped."))
         if unsent:

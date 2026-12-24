@@ -287,6 +287,7 @@ class Platform(Protocol):
     def front_selection(self) -> list[str]: ...                # its selected items, when it is in front (phase 8)
     def front_app(self) -> dict | None: ...                    # app, window title, focused role (Part B; front.py)
     def browser_page(self, window: dict, enable: bool = False) -> dict | None: ...  # PR B: a browser window's page
+    def browser_focus(self, window: dict) -> dict | None: ...  # bug 12: only where the keyboard is in that page, or None
     def document_text(self, window: dict, cap: int = 12000) -> str: ...  # the window's page/document, all its text
     def show_window(self, window: dict) -> bool: ...           # F2: bring a window to the front (tab_reuse)
     # The window of another app that is in the way of this one, over a point of it or over all of it, or None:
@@ -316,6 +317,9 @@ class NoPlatform:
 
     def browser_page(self, window: dict, enable: bool = False) -> dict | None:
         return None  # PR B: no screen access, no browser page
+
+    def browser_focus(self, window: dict) -> dict | None:
+        return None  # bug 12: no quick read here; the caller reads the whole page (browser_page)
 
     def document_text(self, window: dict, cap: int = 12000) -> str:
         return ""  # no screen access
