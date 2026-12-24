@@ -206,7 +206,7 @@
   // ------------------------------------------------------------ companion settings
   const cmp = {
     enabled: $("#cmpEnabled"), provider: $("#cmpVoiceProvider"),
-    voice: $("#cmpVoice"), lang: $("#cmpLanguage"), status: $("#cmpStatus"), note: $("#cmpVoiceNote"),
+    voice: $("#cmpVoice"), lang: $("#cmpLanguage"), langNote: $("#cmpLanguageNote"), status: $("#cmpStatus"), note: $("#cmpVoiceNote"),
     wake: $("#cmpWake"), convo: $("#cmpConvo"), replies: $("#cmpReplies"), wakeStatus: $("#cmpWakeStatus"),
     orb: $("#cmpOrb"), orbRow: $("#cmpOrbRow"), orbOpen: $("#cmpOrbOpen"), orbReset: $("#cmpOrbReset"),
     background: $("#cmpBackground"), login: $("#cmpLogin"), loginNote: $("#cmpLoginNote"),
@@ -254,6 +254,20 @@
     loadMics();
     setTimeout(loadCompanion, 1500);
   });
+
+  // The languages come from the backend (hearing.choices); the browser knows each one's name.
+  async function loadLanguages() {
+    let d;
+    try { d = await (await fetch("/api/companion/languages")).json(); } catch (e) { return; }  // backend restarting
+    const name = (code) => { try { return new Intl.DisplayNames(["en"], { type: "language" }).of(code) || code; } catch (e) { return code; } };
+    const label = (i) => i.label || name(i.value);
+    const named = d.items.filter((i) => i.label);
+    const rest = d.items.filter((i) => !i.label).sort((a, b) => label(a).localeCompare(label(b)));
+    cmp.lang.innerHTML = [...named, ...rest].map((i) => `<option value="${esc(i.value)}">${esc(label(i))}</option>`).join("");
+    cmp.lang.value = d.selected;
+    const now = d.items.find((i) => i.value === d.selected);
+    cmp.langNote.textContent = now ? now.hint.replace("{name}", name(now.value)) : "";
+  }
 
   // A Mac asks the user to allow the companion twice: Accessibility (the talk
   // key, clicks, reading buttons) and Screen Recording (seeing the screen).
@@ -340,7 +354,7 @@
     cmp.enabled.checked = c.enabled_setting !== undefined ? c.enabled_setting : c.enabled;
     loadMics();
     cmp.provider.value = s.companion_voice_provider || "auto";
-    cmp.lang.value = s.companion_language === "auto" ? "auto" : "en";
+    loadLanguages();
     // The speaker list follows the voice actually in use.
     const vp = c.voice.provider;
     cmp.voice.dataset.kind = vp;
@@ -385,7 +399,7 @@
         companion_voice_provider: cmp.provider.value,
         ...(cmp.voice.dataset.kind === "openai" ? { companion_voice: cmp.voice.value } : {}),
         ...(cmp.voice.dataset.kind === "natural" ? { natural_voice: cmp.voice.value } : {}),
-        companion_language: cmp.lang.value,
+        ...(cmp.lang.value ? { companion_language: cmp.lang.value } : {}),  // empty: the list never loaded
         wake_word_enabled: cmp.wake.checked,
         companion_conversation: cmp.convo.checked,
         companion_voice_replies: cmp.replies.checked,

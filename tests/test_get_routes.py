@@ -72,6 +72,7 @@ READS: dict[str, str] = {
     "/api/companion/models": "/api/companion/models",
     "/api/companion/focus": "/api/companion/focus",
     "/api/companion/mics": "/api/companion/mics",
+    "/api/companion/languages": "/api/companion/languages",
     "/api/companion/config": "/api/companion/config",
     "/api/companion/grants": "/api/companion/grants",
     "/api/companion/files/trash": "/api/companion/files/trash",
