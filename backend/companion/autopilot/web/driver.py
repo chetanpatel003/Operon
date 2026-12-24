@@ -169,10 +169,13 @@ class WebDriver:
             return res(False, reason=errors.PAUSED)
         if self.gate is not None:
             # F237: the trust gate first (act() with this driver's own perform); the page only if it passes
+            from ..gated import focus_of
+
             last = self._last
             ctl = last.control(command.ref) if (last is not None and command.ref is not None) else None
             return await self.gate.run(command, ctl, last.where if last is not None else "",
-                                       lambda: self._page_step(command, res))
+                                       lambda: self._page_step(command, res),
+                                       focus=focus_of(last) if command.kind == CommandKind.KEY else None)
         return await self._page_step(command, res)
 
     async def _page_step(self, command: Command, res) -> ActResult:

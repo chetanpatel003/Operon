@@ -430,6 +430,9 @@ def only_commits(d: Decision, kind: str, args: dict, *, label: str = "", control
     live = commits.live_session(names=screen_texts, titles=(app, str((control or {}).get("app") or "")))
     committed = commits.of_action(kind, args, label=label, control=control, scope=scope, field_name=field_name,
                                   live=live, words=user_words)
+    if committed and kind == "key":  # its words name what the key presses, or the box it sends from
+        focus = (control or {}).get("focus") or {}
+        d = _replace(d, summary=commits.card_line(committed, str(focus.get("name") or ""), app))
     if committed:
         # a commit asks, whatever the rows said (a press the rows passed in scope included)
         return d if d.verdict == ASK else _replace(d, verdict=ASK, row="commit", summary=d.summary or commits.card_line(committed, label, app))

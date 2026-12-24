@@ -269,7 +269,7 @@ class BrowserDriver(DesktopDriver):
                     await self._raise_once()  # bug 62: the box the keyboard comes back to is the one Enter is judged in
                 t = time.monotonic()
                 why = await keys_mod.check(command.key or "", app, self._focus_kind,
-                                           timing.timed("card")(lambda t: keys_mod.ask_card(self.turn, t)),
+                                           timing.timed("card")(lambda t: self._ask_key(command, t)),
                                            focus_name=self._focus_name, confirmed=confirmed,
                                            page=lambda: self._key_url() or where)
                 timing.add("check", t)
@@ -277,7 +277,9 @@ class BrowserDriver(DesktopDriver):
                     return done(False, reason=why)
                 send = (lambda: self._enter(done, key)) if key in ("enter", "escape") else \
                     (lambda: self._shell(done, "key", key=key))
-                r = await self.gate.run(command, None, where, send)
+                yes = confirmed or self._confirmed is command  # said above, or just now on the key's own card
+                self._confirmed = None
+                r = await self.gate.run(command, None, where, send, focus=None if yes else await self._key_at(command))
                 if r.ok:
                     keys_mod.keep_undo(self.turn, command.key or "", self.pid)
                 return r
@@ -340,6 +342,21 @@ class BrowserDriver(DesktopDriver):
             return None
         return {"name": str(page.get("focus_name") or ""), "box": str(page["focus_role"]) in TEXT_ROLES,
                 "secure": bool(page.get("secure_focus")), "page": str(page.get("url") or "")}
+
+    async def _key_at(self, command: Command) -> dict:
+        """As the desktop driver's, from the page this key press read."""
+        import dataclasses
+
+        from ... import commits
+        from ..gated import key_focus
+
+        page = (await self._page_focus() or {}) if command.key in commits.FOCUS_KEYS else {}
+        role, look = str(page.get("focus_role") or ""), self._looked
+        url = str(page.get("url") or (self._page or {}).get("url") or "")
+        if look is not None and url:
+            look = dataclasses.replace(look, where=url)
+        return key_focus(str(page.get("focus_name") or ""), "edit" if role in TEXT_ROLES else role.removeprefix("AX"),
+                         known=bool(role), screen=look)
 
     async def _focus_name(self) -> str:
         """The name of the box the keyboard is in (keys.field_name), from this key press's read."""

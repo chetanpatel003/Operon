@@ -8,7 +8,7 @@ user confirmed on the gate's card.
     command     gate kind   args (never a typed value)   label            control app
     click       click       {}                           control name     the page's site
     type/select set_value   {}                           control name     the page's site
-    key         key         {}                           the key          the page's site
+    key         key         {"key": key}                 the key          the page's site; "focus": focus_of
     open url    open_url    {"url": url}                 ""               the page's site
     scroll, back, wait_for: read-only rows (pass, traced)
 
@@ -35,6 +35,26 @@ GATE_KIND = {CommandKind.CLICK: "click", CommandKind.CLICK_AT: "click", CommandK
 POINT_BUTTONS = frozenset({"button", "splitbutton", "link", "menuitem"})
 
 
+def key_focus(name: str = "", role: str = "", *, address: bool = False, known: bool = True, screen=None) -> dict:
+    """What the gate judges a key by (bug 71): the control that has the keyboard, and what kind of screen it is on.
+    Never what the box holds, only whether that is a web address. `known` False: where the keyboard is can't be told.
+    `screen`: an Observation."""
+    from .. import commits
+
+    return {"name": " ".join(str(name or "").split()), "role": str(role or "").lower(), "address": bool(address),
+            "known": known, "live": commits.live_session(screen), "ai": commits.ai_screen(screen)}
+
+
+def focus_of(obs, control: Optional[Control] = None) -> dict:
+    """key_focus from a look, for a lane whose driver doesn't read the keyboard itself at the press."""
+    from .. import commits
+
+    c = control or next((x for x in (getattr(obs, "controls", ()) or ()) if "focused" in x.state), None)
+    if c is None:
+        return key_focus(known=False, screen=obs)
+    return key_focus(c.name, c.role, address=not c.secure and commits.looks_like_address(str(c.value or "")), screen=obs)
+
+
 class Gate:
     def __init__(self, turn, host=None, profile: str = PROFILE_NAME) -> None:
         self.turn, self.host, self.profile = turn, host, profile
@@ -46,13 +66,17 @@ class Gate:
         self._confirmed = command
 
     async def run(self, command: Command, control: Optional[Control], where: str,
-                  do: Callable[[], Awaitable[ActResult]], at_point: Optional[dict] = None) -> ActResult:
-        """`at_point`: for a click_at, what Accessibility read at the point ({"kind", "name"}), or None."""
+                  do: Callable[[], Awaitable[ActResult]], at_point: Optional[dict] = None,
+                  focus: Optional[dict] = None, on_yes: Optional[Callable[[], None]] = None) -> ActResult:
+        """`at_point`: for a click_at, what Accessibility read at the point ({"kind", "name"}), or None. `focus`: for a
+        key, key_focus. `on_yes`: called when the user says yes on the gate's own card, before `do`: a gate further
+        down judges the same press and mustn't ask again."""
         t0 = time.monotonic()
         kind = GATE_KIND.get(command.kind)
         if kind is None:
             return ActResult(False, reason=errors.NOT_SUPPORTED)
-        args: dict = {"url": command.url} if command.kind == CommandKind.OPEN_URL else {}
+        args: dict = {"url": command.url} if command.kind == CommandKind.OPEN_URL else \
+            {"key": command.key or ""} if command.kind == CommandKind.KEY else {}
         label = (control.name if control is not None else "") or (command.key if command.kind == CommandKind.KEY
                                                                    else "")
         if not label and command.kind in (CommandKind.DRAG, CommandKind.HOVER):
@@ -69,9 +93,13 @@ class Gate:
             got = str(at_point.get("kind") or "").lower()
             # a link stays a link: it opens a page and commits only by its words (gate.is_link, live 21 Dec)
             ctl["kind"] = "link" if got in ("link", "hyperlink") else "button" if got in POINT_BUTTONS else "control"
+        if command.kind == CommandKind.KEY and focus is not None:
+            ctl["focus"] = focus
         done: list[ActResult] = []
 
         async def perform(turn, action, tier):
+            if action.said_yes and on_yes is not None:
+                on_yes()
             r = await do()
             done.append(r)
             turn.tr.step(action.kind, {}, "ok" if r.ok else f"failed:{r.reason or 'unknown'}", tier=tier)

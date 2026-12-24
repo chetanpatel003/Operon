@@ -321,15 +321,17 @@ CLOSE_KEYS = frozenset({"cmd+w", "cmd+q", "ctrl+w", "ctrl+q", "alt+F4", "alt+f4"
 
 
 def of_key(key: str, field_name: str = "", scope=None, field_value: str = "", *, live: bool = False,
-           words=()) -> str:
+           words=(), address: bool = False) -> str:
     """Enter (or Ctrl/Cmd+Enter) is a send in a field that sends (a chat's message box), and, in a task whose words
     send, in any field that isn't plainly a search, an address or a subject (live, 23 Dec: WhatsApp's message box had
     no name the screen could read, and Enter sent the message with no card). Closing the window or quitting the app
-    in a call or a meeting (`live`) ends it. Every other key is not a commit."""
-    return either(lambda n: _key(key, n, scope, field_value, live, words), field_name)
+    in a call or a meeting (`live`) ends it. Every other key is not a commit. `address`: the field holds a web address,
+    for a caller that isn't given what it holds (`field_value`)."""
+    address = address or looks_like_address(field_value)
+    return either(lambda n: _key(key, n, scope, address, live, words), field_name)
 
 
-def _key(key: str, field_name: str, scope, field_value: str, live: bool, words) -> str:
+def _key(key: str, field_name: str, scope, address: bool, live: bool, words) -> str:
     if live and key in CLOSE_KEYS:
         return _ended(scope, words)
     if key not in SEND_KEYS or ai_prompt(field_name):
@@ -344,7 +346,7 @@ def _key(key: str, field_name: str, scope, field_value: str, live: bool, words) 
         return SUBMIT if SUBMIT in kinds and SEND not in kinds and not _GOES.search(n) else ""
     if SEND in kinds:
         return SEND  # whatever it holds: a link alone in it is the message (bug 17), not an address bar's
-    if not n and looks_like_address(field_value):
+    if not n and address:
         return ""
     if SUBMIT in kinds:
         return SUBMIT  # Enter in a form's field submits the form
@@ -366,6 +368,33 @@ def of_app_action(action: str) -> str:
     return ""
 
 
+def of_focused_key(key: str, focus: dict | None, scope=None, *, live: bool = False, words=()) -> str:
+    """The commit a key makes at the gate, or "". `focus`: autopilot/gated.key_focus. When where the keyboard is can't be
+    told, the checks above the gate have already judged that (they may know the box from the typing): not guessed here."""
+    from .engine.asked_send import _SEARCH
+
+    f = focus or {}
+    live = live or bool(f.get("live"))
+    if key in CLOSE_KEYS:
+        return of_key(key, scope=scope, live=live, words=words)
+    if not f.get("known"):
+        return ""
+    name, role = str(f.get("name") or ""), str(f.get("role") or "")
+    if key == "Enter" and _BODY.search(name):
+        return ""  # an email's own text: Enter starts a new line there (autopilot/keys.sends); Ctrl+Enter sends it
+    got = of_key_press(key, name, role, scope, live=live, words=words)
+    if not got and role not in _SEARCH_ROLES and not _SEARCH.match(name):
+        box = not role or role in _TEXT_BOXES
+        got = of_key(key, name if box else "", scope, live=live, words=words, address=bool(f.get("address")))
+    return "" if got == SEND and f.get("ai") else got  # asking an AI assistant is a search
+
+
+_BODY = re.compile(r"\bbody\b", re.I)
+_SEARCH_ROLES = frozenset({"searchbox", "search field", "searchfield"})
+# The keys whose meaning depends on what has the keyboard.
+FOCUS_KEYS = SEND_KEYS | {"Space"}
+
+
 def of_action(kind: str, args: dict | None = None, *, label: str = "", control: dict | None = None,
               scope=None, field_name: str = "", live: bool = False, words=()) -> str:
     """The commit an act() step makes, or "". Only a press (click, click at a point, a key) or a connected app's action
@@ -376,7 +405,7 @@ def of_action(kind: str, args: dict | None = None, *, label: str = "", control: 
         return of_press(label or str(c.get("name") or ""), str(c.get("role") or c.get("kind") or ""), scope,
                         live=live, words=words)
     if kind == "key":
-        return of_key(str(args.get("key") or ""), field_name, scope, live=live, words=words)
+        return of_focused_key(str(args.get("key") or ""), c.get("focus"), scope, live=live, words=words)
     if kind in ("app_action", "app_write", "connected"):
         return of_app_action(str(args.get("action") or args.get("name") or ""))
     if kind in ("send", "send_email", "send_message"):
