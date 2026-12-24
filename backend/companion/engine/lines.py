@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from ..autopilot.translator import FIRST_WORDS, MAX_REPLY
+from ..autopilot.translator import FIRST_WORDS, MAX_REPLY, starts_command
 
 # The one length limit here, for memory and junk: the most a whole reply may hold, so no real command meets it. What a
 # command may hold (text to type, an address, a brief) is its own reader's limit, which tells the planner.
@@ -72,7 +72,7 @@ def _end_of_text(rows: list[str]) -> int:
     the text went on to there, and what looked like commands on the way are its own words. With no such line, a first
     line whose marks pair up is a line of its own (a remark after the closing quote), and one that never closed is all
     of it."""
-    ends = [i for i, x in enumerate(rows) if _ends_quoted(x) and (len(_QUOTE.findall(x)) > 1 if not i else not _VERB.match(x))]
+    ends = [i for i, x in enumerate(rows) if _ends_quoted(x) and (len(_QUOTE.findall(x)) > 1 if not i else not is_command(x))]
     later = [i for i in ends if i and _lone(rows[i])]
     if later or ends:
         return (later[-1] if later else ends[0]) + 1
@@ -86,11 +86,25 @@ def _own_quotes(text: str) -> str:
     body = text.rstrip()
     if not m or "\n" not in body or not _lone(body.rpartition("\n")[2]):
         return text
-    return body[:m.end()] + _QUOTE.sub(r'\\"', body[m.end():-1]) + '"'
+    return _escaped(body, m.end())
 
 
-# The first words of the lines the engine reads itself; every other command is the translator's.
-ENGINE_WORDS = frozenset(("step", "routine", "files", "make", "job", "web", "pc", "office", "screen", "play", "yours"))
+def _escaped(s: str, start: int) -> str:
+    """`s` with the quote marks between `start`, just after its opening one, and its last one escaped."""
+    return s[:start] + _QUOTE.sub(r'\\"', s[start:-1]) + '"'
+
+
+# The first words of the lines the engine reads itself, and how what follows each begins; every other command is the
+# translator's. A word is added here once: what is an attempt, what is cut off an
+# answer and where a held text ends all read this table.
+_WORDS = r'"'
+ENGINE_FORMS = {
+    "step": _WORDS, "files": _WORDS, "make": _WORDS, "job": _WORDS, "web": _WORDS, "pc": _WORDS, "play": _WORDS,
+    "yours": _WORDS,
+    "routine": r'(?:save|run)\s+"', "screen": r"$",
+    "office": r"[A-Za-z]\w*(?:\.\w|\(|\s*=)|each\s+\w+\s+in\b",  # a statement: Range("A1").Value = 1
+}
+ENGINE_WORDS = frozenset(ENGINE_FORMS)
 
 
 def is_attempt(line: str) -> bool:
@@ -99,16 +113,23 @@ def is_attempt(line: str) -> bool:
     return bool(m) and m.group(1).lower() in ENGINE_WORDS | FIRST_WORDS
 
 
-_VERB = re.compile(r"\s*(?:step|click|click_at|drag|hover|type|select|key|open\s+(?:app|url)|scroll|point|highlight|circle|"
-                   r"arrow|clear|play|pc|files|make|web|job|office|screen|wait_for|back|say|ask|yours|done|routine)\b[ \t]*"
-                   r"(?:[@\"\d]|up|down|left|right|$)")
+def is_command(row: str) -> bool:
+    """A line written as a command, not a sentence that only starts with one's word: "make 2 copies" is a sentence."""
+    row = row.strip()
+    m = re.match(r"([A-Za-z_]+)\s*", row)
+    if not m:
+        return False
+    if form := ENGINE_FORMS.get(m.group(1)):
+        return m.end() == len(row) or bool(re.match(form, row[m.end():]))
+    # its words may hold a quote mark of their own: say "A 24" TV"
+    return starts_command(row) or _lone(row) and starts_command(_escaped(row, row.index('"') + 1))
 
 
 def _answer_only(s: str) -> str:
     """A `done "…"` as it was when the reply ended, without commands written after its closing quote."""
     rows = s.split("\n")
     for i in range(1, len(rows)):
-        if rows[i - 1].rstrip().endswith('"') and _VERB.match(rows[i]):
+        if rows[i - 1].rstrip().endswith('"') and is_command(rows[i]):
             return "\n".join(rows[:i])
     return s
 

@@ -222,6 +222,24 @@ def safe_url(url: str) -> bool:
         return False
 
 
+def _verb(toks: list[tuple[str, str]]) -> tuple[str, CommandKind, list]:
+    """The command a line starts with: (its word, its kind, the words after it). "open" takes its second word: url, app."""
+    if not toks:
+        raise _Bad(errors.MISSING_ARGUMENT, "empty reply")
+    if toks[0][0] != "word":
+        raise _Bad(errors.UNKNOWN_COMMAND, "no verb")
+    verb, rest = toks[0][1].lower(), toks[1:]
+    if verb == "open":
+        if not rest or rest[0][0] != "word" or rest[0][1].lower() not in ("url", "app"):
+            raise _Bad(errors.UNKNOWN_COMMAND if rest else errors.MISSING_ARGUMENT, "open what")
+        verb = "open_" + rest[0][1].lower()
+        rest = rest[1:]
+    kind = _VERBS.get(verb)
+    if kind is None:
+        raise _Bad(errors.UNKNOWN_COMMAND, f"verb {verb[:20]!r}")
+    return verb, kind, rest
+
+
 def _parse(reply: str) -> Command:
     if not isinstance(reply, str) or not reply.strip():
         raise _Bad(errors.MISSING_ARGUMENT, "empty reply")
@@ -232,22 +250,7 @@ def _parse(reply: str) -> Command:
         raise _Bad(errors.CODE_REFUSED, "code fence")
     if ("\n" in s or "\r" in s) and not _TYPES.match(s):
         raise _Bad(errors.BAD_ARGUMENT, "more than one line")
-    toks = _tokens(s)
-    if not toks:
-        raise _Bad(errors.MISSING_ARGUMENT, "empty reply")
-    head = toks[0]
-    if head[0] != "word":
-        raise _Bad(errors.UNKNOWN_COMMAND, "no verb")
-    verb = head[1].lower()
-    rest = toks[1:]
-    if verb == "open":
-        if not rest or rest[0][0] != "word" or rest[0][1].lower() not in ("url", "app"):
-            raise _Bad(errors.UNKNOWN_COMMAND if rest else errors.MISSING_ARGUMENT, "open what")
-        verb = "open_" + rest[0][1].lower()
-        rest = rest[1:]
-    kind = _VERBS.get(verb)
-    if kind is None:
-        raise _Bad(errors.UNKNOWN_COMMAND, f"verb {verb[:20]!r}")
+    _, kind, rest = _verb(_tokens(s))
 
     def need(count: int) -> None:
         if len(rest) < count:
@@ -456,6 +459,30 @@ def without_aside(line: str) -> str:
             head = line[:i].rstrip()
             return head if head and head != line.strip() else ""
     return ""
+
+
+def starts_command(line: str) -> bool:
+    """This line is a command, not a sentence that starts with a command's word ("make 2 copies", "open the door"), by
+    this file's own grammar: a whole command, one with an aside after it or its last quote missing, its word alone, or
+    a word followed by what only a command has: an @ref, or a word with "_" in it and no plain word next."""
+    s = without_aside(line) or line.strip()
+    for text in (s, s + '"'):  # the closing quote may be missing
+        try:
+            verb, _, rest = _verb(_tokens(text))
+        except _Bad:
+            continue
+        if rest and rest[0][0] == "word" and rest[0][1].startswith("@"):
+            return True
+        if not s[0].islower():
+            return False  # a sentence of the answer: 'Type "hello"'
+        if not rest or ("_" in verb and not (rest[0][0] == "word" and rest[0][1].isalpha())):
+            return True
+        try:
+            _parse(text)
+            return True
+        except _Bad:
+            continue
+    return False
 
 
 def translate(reply: str) -> Parsed:
