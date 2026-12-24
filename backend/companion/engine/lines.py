@@ -1,7 +1,8 @@
 """Cut a streamed planner reply into whole command lines, each handed on the moment its newline arrives.
 
 A line counts only once it is ended: "click @2" never runs while "click @22" is still being written. The last line
-of a reply, with no newline, is handed on only when the stream ends (flush). Blank lines and a code fence are
+of a reply, with no newline, is handed on only when the stream ends by itself (flush); one that stopped early leaves
+it unfinished (cut). Blank lines and a code fence are
 dropped here; the translator refuses anything else that isn't a command.
 """
 
@@ -127,6 +128,14 @@ class LineReader:
         line, self._buf = self._buf, ""
         self._take(_answer_only(line) if _DONE.match(line) else line, out)
         return out
+
+    def cut(self) -> tuple[list[str], str]:
+        """The stream stopped early: (whole lines still held, the unfinished last line). Only an answer is held whole:
+        its newline and its closing quote came, and it was waiting for the reply's end."""
+        if self._buf.endswith("\n") and re.search(r'(?<!\\)"\s*$', self._buf):
+            return self.flush(), ""
+        tail, self._buf = self._buf.strip(), ""
+        return [], "" if tail.startswith("```") else tail
 
     def _take(self, line: str, out: list[str]) -> None:
         s = line.strip()

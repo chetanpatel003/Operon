@@ -153,7 +153,8 @@ class PlanRequest:
 
 class Planner(Protocol):
     def stream(self, request: PlanRequest) -> AsyncIterator[str]:
-        """The reply's text, chunk by chunk."""
+        """The reply's text, chunk by chunk. When it is over, `ended` (an attribute; missing means "") says how: "" by
+        itself, or why it stopped early ("length", "timeout", "closed"): then its last line may be half-written."""
 
 
 class PlannerError(RuntimeError):
@@ -198,6 +199,8 @@ class ScriptedPlanner:
     delay_s: float = 0.0
     requests: list = field(default_factory=list)
     fail: Optional[Exception] = None
+    ends: Sequence[str] = ()  # how each reply's stream ends (Planner.stream); "" after the last
+    ended: str = ""
 
     async def stream(self, request: PlanRequest) -> AsyncIterator[str]:
         self.requests.append(request)
@@ -205,6 +208,7 @@ class ScriptedPlanner:
             raise self.fail
         i = len(self.requests) - 1
         text = self.replies[i] if i < len(self.replies) else 'done "Finished."\n'
+        self.ended = self.ends[i] if i < len(self.ends) else ""
         for k in range(0, len(text), self.chunk):
             if self.delay_s:
                 await asyncio.sleep(self.delay_s)

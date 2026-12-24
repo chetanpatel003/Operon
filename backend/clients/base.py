@@ -28,6 +28,10 @@ class ModelClient(ABC):
     # companion's trace then estimates them). Set per instance, per call.
     usage: dict | None = None
 
+    # How the last complete() call's stream ended: "" by itself (or a client that doesn't say), "length" (the reply's
+    # token limit), "closed" (it stopped with no word that it was finished). Early means its last line may be half.
+    ended: str = ""
+
     @abstractmethod
     async def complete(
         self,
@@ -74,6 +78,13 @@ def usage_from(u) -> dict | None:
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 got[key] = int(v)
     return got
+
+
+def ended_from(finish: str | None, usage: dict | None) -> str:
+    """ModelClient.ended from an OpenAI-style stream: its finish_reason, else whether the closing usage chunk came."""
+    if finish == "length":
+        return "length"
+    return "closed" if finish in ("error", "content_filter") or (not finish and usage is None) else ""
 
 
 def provider_of(chunk) -> str:

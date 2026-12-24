@@ -472,6 +472,8 @@ def _meter_from(client, meter: dict | None) -> None:
     meter["credits"] = getattr(client, "credits_used", None)
     meter["credits_base"] = getattr(client, "credits_base", None)
     meter["usage"] = getattr(client, "usage", None)
+    if getattr(client, "ended", ""):  # "length" or "closed": the reply stopped early (clients/base.py)
+        meter["ended"] = client.ended
     if hasattr(client, "http_status"):  # F102: Oculiz AI's HTTP status and pin diagnostic, for the Files trace
         meter["http_status"] = getattr(client, "http_status", None)
         meter["files_pin"] = getattr(client, "files_pin", "") or ""

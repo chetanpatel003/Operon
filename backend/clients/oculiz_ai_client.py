@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import AsyncIterator
 
 from .. import oculiz_account
-from .base import ModelClient, ModelClientError, normalize_images, provider_of, usage_from
+from .base import ModelClient, ModelClientError, ended_from, normalize_images, provider_of, usage_from
 from .openai_client import _retry_after_seconds
 from .base import image_mime
 
@@ -41,7 +41,7 @@ class OculizAIClient(ModelClient):
         self, model: str, messages: list[dict], system: str | None = None,
         image_b64: str | None = None, images_b64: list[str] | None = None, max_tokens: int | None = None,
     ) -> AsyncIterator[str]:
-        self.http_status, self.busy_reason, self.error_code = None, "", ""
+        self.http_status, self.busy_reason, self.error_code, self.ended = None, "", "", ""
         token = oculiz_account.get_token() if oculiz_account.signed_in() else None
         if not token:
             raise ModelClientError(self.provider_name, "Sign in to Oculiz to use Oculiz AI.")
@@ -93,7 +93,7 @@ class OculizAIClient(ModelClient):
             except ValueError:
                 self.credits_base = None
             stream = raw.parse()
-            self.usage = None
+            self.usage, finish = None, None
             self.answered_version = ""
             self.answered_provider = ""
             async for chunk in stream:
@@ -103,9 +103,11 @@ class OculizAIClient(ModelClient):
                     self.answered_version = str(chunk.model)[:120]  # F82: the provider's own model field
                 if getattr(chunk, "usage", None):
                     self.usage = usage_from(chunk.usage)
+                finish = (getattr(chunk.choices[0], "finish_reason", None) if chunk.choices else None) or finish
                 delta = chunk.choices[0].delta.content if chunk.choices else None
                 if delta:
                     yield delta
+            self.ended = ended_from(finish, self.usage)
         except RateLimitError as e:
             self.http_status = getattr(e, "status_code", None)
             self._note_failure(e)  # R6.2: a 429 (the account's credits or daily cap) says which, too
