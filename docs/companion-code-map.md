@@ -389,7 +389,7 @@ worker thread. Coordinates are global points.
 | `elements` | Visible controls of a window (`_collect`, `_walk`, `_item`, `_read`), including the menu bar. |
 | `element_at`, `clickable_at` | The element at a point, or its nearest clickable ancestor (`_element_at_point`, `_clickable_ancestor`). |
 | `value_at`, `set_value_at` | Reads or sets a field's value (`AXValue`). |
-| `trusted`, `warm_up` | Accessibility permission check; pre-warms the pool. |
+| `warm_up` | Pre-warms the pool. (The Accessibility permission is read in `macos.py`, like every permission.) |
 | `_app`, `_window_for`, `_attr` | Gets an app by pid (from `macos.WINDOW_PID`) and matches its AX window to a CGWindow rectangle. |
 
 Called by: nothing directly. `uia.py` rebinds `warm_up`, `elements`,
@@ -789,7 +789,7 @@ API, a shell-out or a platform branch reached from somewhere else.
 
 | Where | What |
 |---|---|
-| `backend/screen.py` `capture_permitted`, `capture_screenshot_b64` | `ctypes` CoreGraphics `CGPreflightScreenCaptureAccess`; `PIL.ImageGrab.grab` |
+| `backend/screen.py` `capture_permitted`, `capture_screenshot_b64` | `macos.screen_recording_allowed`; `PIL.ImageGrab.grab` |
 | `backend/live.py` `_active_window_title`, `LiveSession._capture_loop` / `capture_now` / `context_for_query` | `subprocess` (`lsappinfo`) on macOS, `ctypes.windll.user32` on Windows; `ImageGrab.grab` |
 | `backend/voice/tts.py` | `subprocess` `say` on macOS, SAPI via `pyttsx3` on Windows |
 | `backend/voice/devices.py` `default_input_name` | `ctypes.windll.winmm` |

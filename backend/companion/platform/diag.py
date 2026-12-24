@@ -15,7 +15,7 @@ import sys
 def dump(app_name: str, max_depth: int = 9, max_nodes: int = 400) -> int:
     from .. import ax, macos
 
-    if not ax.trusted():
+    if macos.accessibility_allowed() is False:
         print("Accessibility isn't allowed for this terminal (System Settings > Privacy & Security > Accessibility).")
         return 2
     wins = [w for w in macos._list_windows() if w["owner"].lower() == app_name.lower() and w["layer"] == 0]

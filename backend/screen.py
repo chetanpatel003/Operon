@@ -24,22 +24,16 @@ PERMISSION_HELP = (
 
 def capture_permitted() -> bool:
     """Whether this process may capture the screen. macOS only: asks
-    CoreGraphics (CGPreflightScreenCaptureAccess) rather than trying a grab
+    macOS (companion/macos.py, the one reader) rather than trying a grab
     and inspecting the result — without the grant, `screencapture` (what
     PIL.ImageGrab shells out to) doesn't fail, it silently returns a
     wallpaper-only image, and the OS shows its "would like to record this
     computer's screen" alert on every launch. Other platforms: always True."""
     if sys.platform != "darwin":
         return True
-    try:
-        import ctypes
-        import ctypes.util
+    from .companion import macos
 
-        cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics"))
-        cg.CGPreflightScreenCaptureAccess.restype = ctypes.c_bool
-        return bool(cg.CGPreflightScreenCaptureAccess())
-    except Exception:
-        return True  # can't tell — don't block capture on a preflight failure
+    return macos.screen_recording_allowed() is not False  # can't tell (None): don't block capture
 
 
 def capture_screenshot_b64() -> str | None:
