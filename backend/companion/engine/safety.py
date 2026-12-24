@@ -357,16 +357,18 @@ class Safety:
             under = _control_at(obs, cmd.x2, cmd.y2)
             drop = under.name if under is not None else ""
         name = target_name(cmd, ctl, obs) if obs is not None else (ctl.name if ctl is not None else cmd.text or "")
-        box = None
+        box, focused = None, ()
         if cmd.kind == CommandKind.KEY:  # where the key lands: the box with the cursor (an address bar sends nothing)
             from .asked_send import cursor_box
 
             box = ctl if ctl is not None and (ctl.role or "").lower() in _BOXES else cursor_box(obs)
+            on = ctl if ctl is not None else _focused(obs) if obs is not None else None
+            focused = (on.name or "", on.role or "") if on is not None else ()
         kind = commits.of_command(cmd.kind.value, name=name or "", role=(ctl.role if ctl is not None else ""),
                                   key=cmd.key or "", scope=self.scope(goal), drop=drop,
                                   field_name=(box.name or "") if box is not None else "",
                                   field_value=str(box.value or "") if box is not None else "",
-                                  live=commits.live_session(obs))
+                                  live=commits.live_session(obs), focused=focused)
         if kind == commits.SEND and commits.ai_screen(obs):
             return ""  # asking an AI assistant (its Send button, Enter) is a search, not a message to a person
         return kind
