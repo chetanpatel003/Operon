@@ -51,6 +51,8 @@ _VERBS = {
     "drag": CommandKind.DRAG, "hover": CommandKind.HOVER, "point": CommandKind.POINT, "circle": CommandKind.CIRCLE,
     "arrow": CommandKind.ARROW, "highlight": CommandKind.HIGHLIGHT, "clear": CommandKind.CLEAR,
 }
+# The first words a line of the language can have.
+FIRST_WORDS = frozenset(_VERBS) | {"open"}
 MAX_COORD = 100000
 _BUTTON_WORDS = {"left": "left", "right": "right", "middle": "middle"}
 _COUNT_WORDS = {"double": 2, "triple": 3, "x2": 2, "x3": 3}

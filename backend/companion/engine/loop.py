@@ -35,7 +35,7 @@ from . import modes, quick as quick_mod, routines as routines_mod, tasks as task
 from .frames import FrameGate
 from .killswitch import KillSwitch
 from .lines import LineReader
-from .lines import answer as answer_words
+from .lines import answer as answer_words, is_attempt
 from .modes import Mode
 from .planner import MAX_LINES, PlanRequest, PlannerError
 from .safety import ALLOW, CONFIRM, DENY, READ_ONLY_KINDS, Safety, Verdict
@@ -505,6 +505,14 @@ class _Replan(Exception):
     """Stop reading this reply; look again."""
 
 
+class _Unread(Exception):
+    """A line that isn't a command that can be read: why, as a code, and the translator's own words for it."""
+
+    def __init__(self, reason: str, detail: str = ""):
+        super().__init__(reason)
+        self.reason, self.detail = reason, detail
+
+
 class _Finish(Exception):
     def __init__(self, result: EngineResult) -> None:
         self.result = result
@@ -942,7 +950,9 @@ class Engine:
         self._escalated = False
         self._stale = False
         self._moved = False  # the task opened another window: the next look says where the work is
-        self._bad_look = -1  # the look whose reply had a line that couldn't be read
+        self._ran = False  # this reply had a command that could be read
+        self._prose = False  # it had a line that is no command at all
+        self._unread = ""  # this reply's last command that couldn't be, and why (for the planner)
         self._unseen = False  # an action since the last look whose effect nothing confirmed
         self._answers: list[str] = []
         self.last_task = last_task  # E3: {"goal", "steps"} of the last finished task, for `routine save`
@@ -1187,7 +1197,7 @@ class Engine:
                 # Live, 18 Dec ("what's on my screen"): the answer came in 4 s, the line couldn't be read, and the task
                 # watched the screen in silence until it was stopped. Nothing to watch for: say what was wrong, ask again
                 # (max_bad_lines ends it).
-                self._answers.append('YOUR LAST REPLY COULD NOT BE READ. One command a line, as listed; an answer to the '
+                self._answers.append(self._unread + 'YOUR LAST REPLY COULD NOT BE READ. One command a line, as listed; an answer to the '
                                      'user goes in done "<the answer>" and nothing else.')
                 continue
             if self._told > told and not watches(self.goal):
@@ -2020,6 +2030,7 @@ class Engine:
         first = True
         n_lines = 0
         held: Optional[str] = None  # a say line waiting for the next one (_line_held)
+        bad, self._ran, self._prose, self._unread = self._bad, False, False, ""
         agen = self.planner.stream(req)
         try:
             while True:
@@ -2047,7 +2058,7 @@ class Engine:
                 for line in reader.feed(chunk):
                     n_lines += 0 if line.lower().startswith("office ") else 1  # many small edits in one go are fine
                     if n_lines > MAX_LINES:
-                        return None
+                        return self._reply_read(bad)
                     held = await self._line_held(line, held)
             for line in reader.flush():
                 held = await self._line_held(line, held)
@@ -2064,6 +2075,20 @@ class Engine:
             except Exception:
                 pass
         self.trace.event("planner", outcome="end", ms=int((time.monotonic() - t0) * 1000), lines=n_lines)
+        return self._reply_read(bad)
+
+    def _reply_read(self, bad: int) -> Optional[EngineResult]:
+        """The end of a reply. One with no command that could be read is one mistake, however many lines it has (live,
+        19 Dec, Calculator: an answer in three plain lines ended the task on the spot). One that ran a command isn't,
+        whatever it explained around it (live, 24 Dec: a sentence before each scroll ended the task at the third).
+        `bad`: the slips before it; a line that counted its own is not counted twice."""
+        if self._ran:
+            if self._unread:
+                self._answers.append(self._unread.strip())
+        elif (self._prose or self._unread) and self._bad == bad:
+            self._bad += 1
+            if self._bad >= self.limits.max_bad_lines:
+                return self._result(FAILED, "The AI's plan didn't make sense, so I stopped.")
         return None
 
     async def _line_held(self, line: str, held: Optional[str]) -> Optional[str]:
@@ -2115,7 +2140,8 @@ class Engine:
     # -- one line --------------------------------------------------------------------------------------------------
 
     async def _line(self, line: str) -> None:
-        t0 = time.monotonic()
+        """One line of the reply. What it leaves for the reply's end (_reply_read): a command ran, one couldn't be read
+        (the planner is told why), or it was prose, the planner explaining itself: never run, no mistake by itself."""
         if self.stopped():
             raise _Finish(self._result(STOPPED, "Stopped."))
         if line.lower().startswith("step "):
@@ -2124,6 +2150,19 @@ class Engine:
                 self.tasks.add_step(text)
                 self.trace.event("step", n=len(self.tasks.steps()))
             return
+        try:
+            await self._run_line(line)
+            self._ran = True
+        except _Unread as e:
+            prose = not is_attempt(line)
+            self.trace.event("line", ok=False, reason="prose" if prose else e.reason)
+            if prose:
+                self._prose = True
+            else:
+                self._unread = f"NOT RUN ({e.reason}{': ' + e.detail if e.detail else ''}): {line[:80]}\n"
+
+    async def _run_line(self, line: str) -> None:
+        t0 = time.monotonic()
         if line.lower().startswith("routine "):
             await self._routine(line)
             return
@@ -2149,9 +2188,7 @@ class Engine:
 
             got = play_line(line, self.goal)
             if got is None or self.player is None:
-                self._bad += 1
-                self.trace.event("line", ok=False, reason="bad_play" if got is None else "no_player")
-                return
+                raise _Unread("bad_play" if got is None else "no_player")
             if self._played is not None:  # it is playing already: the planner is to do the rest
                 self.trace.event("line", ok=False, reason="played_already")
                 self._play_again = getattr(self, "_play_again", 0) + 1
@@ -2189,15 +2226,7 @@ class Engine:
         parsed = translator.Parsed(Command(CommandKind.DONE if line.lstrip()[:4].lower() == "done" else CommandKind.SAY,
                                            text=said)) if said else translator.translate(line)
         if not parsed.ok:
-            # A reply written as prose is one mistake, however many lines it has. Live, 19 Dec (Calculator): the sum was
-            # right there, the AI told it in three plain lines, and the task ended as "didn't make sense" on the spot.
-            if self._bad_look != self.looks:
-                self._bad += 1
-                self._bad_look = self.looks
-            self.trace.event("line", ok=False, reason=parsed.reason)
-            if self._bad >= self.limits.max_bad_lines:
-                raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
-            return
+            raise _Unread(parsed.reason, parsed.detail)
         cmd = on_screen(parsed.command, self._obs, self._seen)
         if cmd.kind == CommandKind.TYPE and cmd.ref is not None and self._obs is not None:
             ctl = self._meant(cmd.ref)
@@ -2357,9 +2386,7 @@ class Engine:
         m = _re.match(r'(files|make)\s+"(.{1,3000})"\s*$', line.strip(), _re.IGNORECASE | _re.DOTALL)
         work = bool(m) and m.group(1).lower() == "make"  # making a finished thing: the strongest AI writes it
         if not m or self.files is None:
-            self._bad += 1
-            self.trace.event("line", ok=False, reason="bad_files" if m is None else "no_files")
-            return
+            raise _Unread("bad_files" if m is None else "no_files")
         t0 = time.monotonic()
         self.trace.event("files", phase="start", mode=self.mode.value)
         # Files may hand back what it has no built-in way to do, once a task, when this mode may use the screen
@@ -2424,9 +2451,7 @@ class Engine:
 
         m = _re.match(r'web\s+"(.{3,400})"\s*$', line.strip(), _re.IGNORECASE | _re.DOTALL)
         if not m:
-            self._bad += 1
-            self.trace.event("line", ok=False, reason="bad_web")
-            return
+            raise _Unread("bad_web")
         self._searches = getattr(self, "_searches", 0) + 1
         if self._searches > 2:
             self._answers.append("NO MORE WEB SEARCHES: write done with the answer from what was found.")
@@ -2505,9 +2530,7 @@ class Engine:
 
         m = _re.match(r'job\s+"(.{4,3000})"\s*$', line.strip(), _re.IGNORECASE | _re.DOTALL)
         if not m or self.jobs is None:
-            self._bad += 1
-            self.trace.event("line", ok=False, reason="bad_job" if m is None else "no_jobs")
-            return
+            raise _Unread("bad_job" if m is None else "no_jobs")
         what = m.group(1).strip()
         if self.goal and self.goal.lower() not in what.lower():
             what = f"{what}\n\nThe user's own words: {self.goal}"
@@ -2688,9 +2711,7 @@ class Engine:
 
         m = _re.match(r'routine\s+(save|run)\s+"([^"]{1,60})"\s*$', line.strip(), _re.IGNORECASE)
         if not m:
-            self._bad += 1
-            self.trace.event("line", ok=False, reason="bad_routine")
-            return
+            raise _Unread("bad_routine")
         verb, name = m.group(1).lower(), routines_mod.clean_name(m.group(2))
         self.trace.event("routine", verb=verb, name_len=len(name))
         if verb == "save":
