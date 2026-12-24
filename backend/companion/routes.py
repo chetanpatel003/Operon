@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from ..same_name import fold
 from .. import settings as app_settings
 from .. import apps
 from ..clients import oculiz_conn
@@ -224,8 +225,8 @@ def focus() -> dict:
     import sys
 
     w = platform.get().windows().front
-    proc = (w.get("process") or "").lower()
-    own = apps.canonical(proc or w.get("app") or "") in apps.OWN or proc == os.path.basename(sys.executable).lower()
+    proc = fold(w.get("process"))
+    own = apps.canonical(proc or w.get("app") or "") in apps.OWN or proc == fold(os.path.basename(sys.executable))
     return {"hwnd": w.get("hwnd") or 0, "title": w.get("title") or "", "process": w.get("process") or "", "own": own}
 
 

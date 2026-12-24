@@ -15,6 +15,8 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
+from ...same_name import fold, program
+
 
 @dataclass(frozen=True)
 class Page:
@@ -135,7 +137,7 @@ _CONTROL = re.compile(r"control panel|^(?:system and security|network and intern
 
 def _spell(name: str) -> str:
     """One spelling: Windows says "Personalisation" and "Colours" in British English, "Personalization" in American."""
-    n = " ".join((name or "").split()).casefold().replace("&", "and")
+    n = fold(name).replace("&", "and")
     return re.sub(r"isation\b", "ization", re.sub(r"(?<=col)our", "or", n))
 
 
@@ -146,8 +148,8 @@ def same(a: str, b: str) -> bool:
 def is_settings(w: Optional[dict]) -> str:
     """"settings", "control" or "": what kind of settings window this is."""
     w = w or {}
-    names = {str(w.get(k) or "").lower().removesuffix(".exe") for k in ("process", "app", "bundle_id")}
-    title = str(w.get("title") or "").strip().lower()
+    names = {program(w.get(k)) for k in ("process", "app", "bundle_id")}
+    title = fold(w.get("title"))
     if names & {"systemsettings", "system settings", "system preferences", "com.apple.systempreferences"} \
             or ("applicationframehost" in names and title == "settings"):
         return "settings"

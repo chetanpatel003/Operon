@@ -21,6 +21,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from ...same_name import fold, program
 from . import files as F
 from . import links
 from . import proc
@@ -120,7 +121,7 @@ SAME_APP = (
 
 def also(name: str) -> list[str]:
     """The normalised names `name` may be listed under, its own first: "the Word app", "winword", "WINWORD.EXE"."""
-    words = (name or "").strip().lower()
+    words = fold(name)
     short = re.sub(r"^(?:the|my)\s+|\s+(?:app|application|program)$", "", words)
     out = []
     for n in (_norm(words), _norm(short)):
@@ -242,14 +243,14 @@ def open_with_app(path: str, app: str) -> str:
 def _key(name: str) -> str:
     """A name as Open with's entries are matched: case, spaces, dots and dashes don't count; "+" and "#" do, so
     Notepad++ is never Notepad."""
-    n = re.sub(r"\.exe$", "", (name or "").lower().strip())
+    n = program(name)
     return re.sub(r"[\s._-]+", "", n)
 
 
 def _handler_keys(app: str) -> set:
     """The keys `app` may be listed under: its own, and its known other names (also) when nothing in it is a symbol
     that also() would drop."""
-    words = (app or "").strip().lower()
+    words = fold(app)
     short = re.sub(r"^(?:the|my)\s+|\s+(?:app|application|program)$", "", words)
     keys = {_key(words), _key(short)} - {""}
     if all(k == _norm(k) for k in keys):

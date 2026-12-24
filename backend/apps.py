@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import sys
 
+from .same_name import fold, visible
+
 # id -> (name, Windows process names, macOS bundle ids, macOS app names)
 APPS: dict[str, tuple[str, set[str], set[str], set[str]]] = {
     "excel": ("Excel", {"excel.exe"}, {"com.microsoft.excel"}, {"microsoft excel"}),
@@ -107,15 +109,16 @@ for _id, (_name, *_rest) in APPS.items():  # display names last: "Terminal" is t
 def canonical(key: str, platform: str | None = None) -> str:
     """The app id for a process name, bundle id, app name or id. Unknown apps
     get their own name, lower-cased, without ".exe"/".app"."""
-    k = (key or "").strip().lower()
+    k = visible(key).strip().lower()  # "\u200ewhatsapp" is "whatsapp" (same_name.py)
     if not k:
         return ""
     if (platform or sys.platform) == "darwin" and k in _LEGACY_MAC:
         return _LEGACY_MAC[k]
-    if k in _BY_KEY:
-        return _BY_KEY[k]
-    if k.endswith(".app") and k[:-4] in _BY_KEY:
-        return _BY_KEY[k[:-4]]
+    f = fold(k)
+    if f in _BY_KEY:
+        return _BY_KEY[f]
+    if f.endswith(".app") and f[:-4] in _BY_KEY:
+        return _BY_KEY[f[:-4]]
     return k[:-4] if k.endswith((".exe", ".app")) else k
 
 
@@ -135,7 +138,7 @@ def name(key: str) -> str:
 
 
 def same(a: str, b: str) -> bool:
-    return bool(a) and canonical(a) == canonical(b)
+    return bool(a) and fold(canonical(a)) == fold(canonical(b))
 
 
 BROWSERS = {"chrome", "edge", "firefox", "brave", "opera", "vivaldi", "arc", "safari"}

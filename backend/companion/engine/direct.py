@@ -20,6 +20,8 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
+from ...same_name import fold, program
+
 MAX_PARTS = 5
 
 
@@ -488,7 +490,7 @@ def _in_a_canvas() -> bool:
     from .entry import BROWSER_APPS, not_a_target
 
     front = next((w for w in arrange.windows() if not w.get("minimized") and not not_a_target(w)), None) or {}
-    names = {re.sub(r"\.exe$", "", str(front.get(k) or "").lower()) for k in ("app", "process")}
+    names = {program(front.get(k)) for k in ("app", "process")}
     return bool(names & (_CANVASES | set(BROWSER_APPS)))
 
 
@@ -689,9 +691,9 @@ def _full_screen(wins: list[dict], leave: bool) -> Optional[Outcome]:
     got = media.sessions("", "browser")
     if not got.get("found"):
         return None
-    title = " ".join(str(got.get("title") or "").lower().split())[:24]
-    shown = [w for w in wins if str(w.get("app") or "").lower() in BROWSER_APPS and not w.get("minimized")]
-    win = next((w for w in shown if title and title in " ".join(str(w.get("title") or "").lower().split())), None) or next(
+    title = fold(got.get("title"))[:24]
+    shown = [w for w in wins if fold(w.get("app")) in BROWSER_APPS and not w.get("minimized")]
+    win = next((w for w in shown if title and title in fold(w.get("title"))), None) or next(
         (w for w in shown if re.search(r"\b(?:netflix|prime video|hotstar|youtube)\b", str(w.get("title") or ""), re.I)), None)
     if win is None or not get().show_window(win):
         return None
@@ -749,11 +751,11 @@ def _run_window(call: Call) -> Outcome:
         win = next((w for w in wins if not w.get("minimized")), None)
         name = "that window"
     elif call.app in ("browser", "web browser", "internet"):
-        win = next((w for w in wins if str(w.get("app") or "").lower() in BROWSER_APPS), None)
+        win = next((w for w in wins if fold(w.get("app")) in BROWSER_APPS), None)
         name = "your browser"
     else:
         win = app_window(wins, call.app) or (None if call.value else next(
-            (w for w in wins if re.search(rf"\b{re.escape(call.app)}\b", str(w.get("title") or ""), re.I)), None))
+            (w for w in wins if re.search(rf"\b{re.escape(fold(call.app))}\b", fold(w.get("title")))), None))
         name = call.app if any(c.isupper() for c in call.app) else " ".join(
             p[:1].upper() + p[1:] for p in call.app.split())
     if win is None:

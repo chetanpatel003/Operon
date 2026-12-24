@@ -11,6 +11,7 @@ import re
 import time
 from pathlib import Path
 
+from ...same_name import fold
 from ... import testclock
 from . import files as F
 from . import proc
@@ -238,7 +239,7 @@ _VLC = {"play": 46, "pause": 47, "stop": 13, "next": 11, "previous": 12}
 def _win_vlc(action: str) -> dict | None:
     from . import arrange
 
-    win = next((w for w in arrange.windows() if w["app"].lower() == "vlc"), None)
+    win = next((w for w in arrange.windows() if fold(w["app"]) == "vlc"), None)
     if win is None or action not in _VLC:
         return None
     import ctypes
@@ -397,7 +398,7 @@ def _front_window_id() -> int:
 
     for w in CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
                                         kCGNullWindowID) or []:
-        if w.get("kCGWindowLayer") == 0 and "oculiz" not in str(w.get("kCGWindowOwnerName", "")).lower():
+        if w.get("kCGWindowLayer") == 0 and "oculiz" not in fold(w.get("kCGWindowOwnerName")):
             return int(w.get("kCGWindowNumber"))
     return 0
 

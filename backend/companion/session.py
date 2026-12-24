@@ -39,6 +39,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
+from ..same_name import fold
 from .. import paths
 from .. import apps
 from . import anchor, brain, debug_trace, intent, platform, profiles, router, router_fallback, script, snapshot, speech, task_file, tasks, trace
@@ -632,10 +633,10 @@ def _focus_window(prep: Prepared) -> dict:
     overlay hides its marks while the user is in another window or tab."""
     import os
 
-    me = os.path.basename(sys.executable).lower()
+    me = fold(os.path.basename(sys.executable))
     for w in (prep.window, prep.under):
         proc = (w or {}).get("process") or ""
-        if w and w.get("hwnd") and apps.canonical(proc or w.get("app") or "") not in apps.OWN and proc.lower() != me:
+        if w and w.get("hwnd") and apps.canonical(proc or w.get("app") or "") not in apps.OWN and fold(proc) != me:
             return {"hwnd": w["hwnd"], "title": w.get("title") or "", "process": w.get("process") or ""}
     return {}
 

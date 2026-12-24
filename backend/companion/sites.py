@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+from ..same_name import fold, visible
+
 # name -> (what Oculiz calls it, URL). Aliases point at the same entry.
 SITES: dict[str, tuple[str, str]] = {
     "youtube": ("YouTube", "https://www.youtube.com"),
@@ -75,12 +77,12 @@ _DO_IN = re.compile(r"^(?:send|message|text|tell|ping|dm|reply|write|post|search
 def service_named(words: str) -> tuple[str, str] | None:
     """(the app's name, its website) when the words ask to do something in a service that has both ("send a hi to
     Chetan on WhatsApp"); None for a question about it, and when the words ask for the browser."""
-    s = " ".join(re.sub(r"^\W*(?:(?:hey|ok|okay|oculiz|please|can you|could you)\W+)+", "", words or "", flags=re.I).split()).strip(" .!")
+    s = " ".join(re.sub(r"^\W*(?:(?:hey|ok|okay|oculiz|please|can you|could you)\W+)+", "", visible(words), flags=re.I).split()).strip(" .!")
     m = _DO_IN.match(s)
     if not m or s.endswith("?") or re.match(r"^(?:tell|show)\s+me\b", s, re.I) or _WANTS_WEB.search(s):
         return None
-    said = (m.group("a") or m.group("b") or "").lower().strip()
-    names = {n.lower(): n for n in WEB_APP.values()} | {"teams": "Microsoft Teams"}
+    said = fold(m.group("a") or m.group("b") or "")
+    names = {fold(n): n for n in WEB_APP.values()} | {"teams": "Microsoft Teams"}
     name = names.get(said)
     if name is None or name == "Spotify":  # Spotify is worked in the background (platform/spotify.py)
         return None
@@ -112,7 +114,7 @@ def app_for_web(url: str, words: str = "") -> tuple[str, str] | None:
 
 def web_for_app(app: str) -> tuple[str, str] | None:
     """(name, URL) of an app's web version, or None."""
-    key = re.sub(r"\.(?:app|exe)$", "", (app or "").strip(), flags=re.I).lower()
+    key = re.sub(r"\.(?:app|exe)$", "", fold(app))
     site = APP_WEB.get(key)
     return SITES[site] if site else None
 

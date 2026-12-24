@@ -19,6 +19,7 @@ import logging
 import time
 from typing import Optional, Sequence
 
+from ...same_name import fold, letters, program, visible
 from . import direct as direct_mod
 from . import config, instant as instant_mod, modes
 from .actor import GateActor
@@ -272,7 +273,7 @@ def own_window(front: dict) -> bool:
 
     if front.get("pid") and int(front.get("pid") or 0) in (os.getpid(), os.getppid()):
         return True
-    names = {str(front.get(k) or "").strip().lower().removesuffix(".exe") for k in ("bundle_id", "process", "app")}
+    names = {program(front.get(k)) for k in ("bundle_id", "process", "app")}
     return bool(names & {"com.oculiz.app", "oculiz", "oculiz.app"})
 
 
@@ -316,7 +317,7 @@ def _opened_kind(turn) -> tuple[str, str]:
 def _is_what_opened(front: dict, want: tuple[str, str]) -> bool:
     kind, app = want
     if kind == "browser":
-        names = {str(front.get(k) or "").lower().removesuffix(".exe") for k in ("process", "app", "bundle_id")}
+        names = {program(front.get(k)) for k in ("process", "app", "bundle_id")}
         return bool(names & BROWSER_APPS)
     if kind == "app":
         return app_window([front], app) is not None
@@ -417,17 +418,17 @@ def named_window(text: str, stack, front: dict) -> Optional[dict]:
     """The open window a request names to act on ("close the pdf", "minimise word", "close the youtube tab"), when
     the one in front isn't it; else None. By the app (app_window), or by the kind of file its title shows. Live, 23
     Dec: "close the pdf" with Excel in front said there was no PDF: it was open in an Edge window behind."""
-    m = _ACT_ON.search(text or "")
+    m = _ACT_ON.search(visible(text))
     if not m:
         return None
-    what = " ".join(m.group("what").lower().split())
+    what = fold(m.group("what"))
     what = re.sub(r"^(?:oculiz-?\w*\s+)?", "", what)
     ends = _DOC_KINDS.get(what)
 
     def is_it(w) -> bool:
         if not isinstance(w, dict):
             return False
-        t = str(w.get("title") or "").lower()
+        t = fold(w.get("title"))
         if ends:
             return any(e in t for e in ends)
         return app_window([w], what) is not None
@@ -440,28 +441,28 @@ def named_window(text: str, stack, front: dict) -> Optional[dict]:
 
 def app_window(stack, app: str):
     """The app's own top window in the stack (by its process, else a title ending in its name), or None."""
-    a = " ".join(str(app or "").lower().split())
+    a = fold(app)
     if not a:
         return None
     exes = _APP_EXES.get(a, (a.replace(" ", ""),))
     ok = [w for w in stack or () if isinstance(w, dict) and w.get("hwnd") and w.get("pid") and not not_a_target(w)
           and not w.get("overlay")]
     for w in ok:
-        if str(w.get("app") or "").lower() in exes or str(w.get("process") or "").lower().removesuffix(".exe") in exes:
+        if fold(w.get("app")) in exes or program(w.get("process")) in exes:
             return w
     if a not in _APP_EXES:
         # Live, 22 Dec: "put the terminal window top left" found no "Terminal": Windows Terminal's process is
         # WindowsTerminal.exe, and no table can list every app. An app's process is named for it, with a maker's or
         # platform's word added or cut ("WindowsTerminal" for Terminal, "WhatsApp.Root", "ms-teams" for Teams): a
         # process name that holds the whole name, or that the name holds, as one word is that app's.
-        want = re.sub(r"[^a-z0-9]", "", a)
+        want = letters(app)
         for w in ok:
-            for got in (str(w.get("process") or "").lower().removesuffix(".exe"), str(w.get("app") or "").lower()):
-                g = re.sub(r"[^a-z0-9]", "", got.split(".")[0])
+            for got in (w.get("process"), w.get("app")):
+                g = letters(str(got or "").split(".")[0])
                 if len(want) >= 4 and len(g) >= 4 and (g.endswith(want) or g.startswith(want) or want.endswith(g)):
                     return w
     for w in ok:
-        t = str(w.get("title") or "").lower()
+        t = fold(w.get("title"))
         if t == a or t.endswith(" - " + a) or t.startswith(a + " - "):
             return w
     return None

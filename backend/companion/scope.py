@@ -34,6 +34,7 @@ import re
 import time
 from urllib.parse import parse_qsl, unquote, unquote_plus, urlsplit
 
+from ..same_name import fold
 from .tasks import Scope, ScopeRule
 
 # The kinds of action a scope can allow.
@@ -665,8 +666,8 @@ def covers(scope: Scope, action: str, target: str, app: str = "") -> bool:
         else:  # click, type, submit: in an app
             if on == DRIVEN_WINDOW and action in ("click", "type"):
                 return True  # an engine task: whatever window it drives (its driver acts in no other)
-            where = (on or app or "").strip().lower()
-            if where and where == (target or "").strip().lower():
+            where = fold(on or app)
+            if where and where == fold(target):
                 return True
     return False
 

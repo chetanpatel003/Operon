@@ -29,6 +29,7 @@ import time
 from typing import Optional
 from urllib.parse import urlsplit
 
+from ....same_name import program
 from ... import escalate, platform
 from ...platform import front as front_mod
 from .. import errors
@@ -53,7 +54,7 @@ PRESS_CARD = keys_mod.PRESS_CARD
 def supported(bundle: str) -> str:
     """The browser's name when "yours" mode can drive it, else ""."""
     b = (bundle or "").strip()
-    return SUPPORTED_MAC.get(b) or SUPPORTED_WIN.get(b.lower().removesuffix(".exe"), "")
+    return SUPPORTED_MAC.get(b) or SUPPORTED_WIN.get(program(b), "")
 
 
 def host_of(url: str) -> str:

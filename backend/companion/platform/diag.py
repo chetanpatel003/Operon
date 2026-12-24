@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import sys
 
+from ...same_name import fold
+
 
 def dump(app_name: str, max_depth: int = 9, max_nodes: int = 400) -> int:
     from .. import ax, macos
@@ -18,7 +20,7 @@ def dump(app_name: str, max_depth: int = 9, max_nodes: int = 400) -> int:
     if macos.accessibility_allowed() is False:
         print("Accessibility isn't allowed for this terminal (System Settings > Privacy & Security > Accessibility).")
         return 2
-    wins = [w for w in macos._list_windows() if w["owner"].lower() == app_name.lower() and w["layer"] == 0]
+    wins = [w for w in macos._list_windows() if fold(w["owner"]) == fold(app_name) and w["layer"] == 0]
     if not wins:
         print(f"No open window of {app_name!r} on screen.")
         return 1

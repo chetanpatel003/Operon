@@ -24,6 +24,7 @@ import dataclasses
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional, Protocol, Sequence
 
+from ...same_name import fold, program
 from ..autopilot import translator
 from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
@@ -272,7 +273,7 @@ def closes_every_tab(cmd, ctl, obs, window: dict, goal: str) -> bool:
 
     if cmd.kind != CommandKind.CLICK or ctl is None or not _WINDOW_CLOSE.match(ctl.name or ""):
         return False
-    app = str((window or {}).get("app") or (window or {}).get("process") or "").lower().removesuffix(".exe")
+    app = program((window or {}).get("app") or (window or {}).get("process"))
     if app not in BROWSER_APPS and app + ".exe" not in BROWSER_APPS:
         return False
     tabs = sum(1 for c in (getattr(obs, "controls", None) or ()) if (c.name or "").lower().startswith("close tab"))
@@ -740,7 +741,7 @@ BROWSER_NAMES = frozenset({"chrome", "google chrome", "edge", "microsoft edge", 
 
 def is_browser(app: str) -> bool:
     """A web browser, by the name a plan gives it ("Google Chrome", "chrome.exe", "Microsoft Edge")."""
-    a = " ".join((app or "").lower().replace(".exe", "").split())
+    a = fold(fold(app).replace(".exe", ""))
     return a in BROWSER_NAMES
 
 
@@ -1268,7 +1269,7 @@ class Engine:
         from .entry import BROWSER_APPS
 
         window = getattr(getattr(self.driver, "scope", None), "window", None) or {}
-        cmds = instant_mod.bind(inst, obs, pointer, browser=str(window.get("app") or "").lower() in BROWSER_APPS)
+        cmds = instant_mod.bind(inst, obs, pointer, browser=fold(window.get("app")) in BROWSER_APPS)
         if not cmds:
             self.trace.event("instant", kind=inst.kind, outcome="to_planner")
             return None
@@ -1317,7 +1318,7 @@ class Engine:
             return
         name, url = got
         win = self._window()
-        if not self.no_window and name.lower() in f"{win.get('app') or ''} {win.get('process') or ''} {win.get('title') or ''}".lower():
+        if not self.no_window and fold(name) in fold(f"{win.get('app') or ''} {win.get('process') or ''} {win.get('title') or ''}"):
             return  # it is the window in front
         if not self.no_window and takes_from_screen(self.goal):
             # live, 23 Dec: "open the first one and send the link to <name> on whatsapp", Amazon's results in Chrome:
@@ -2672,7 +2673,7 @@ class Engine:
         # no card (live, 18 Dec: 'Open the app "Mail"? That app isn't one you asked for.'). A dry run still only
         # opens what the words name outright.
         asked = named or kind_named(" " + " ".join(self.goal.lower().split()) + " ",
-                                    app=" ".join((cmd.app or "").lower().split()) if cmd.kind == CommandKind.OPEN_APP
+                                    app=fold(cmd.app) if cmd.kind == CommandKind.OPEN_APP
                                     else "", host="" if cmd.kind == CommandKind.OPEN_APP else
                                     (urlsplit(cmd.url).hostname or "").lower().removeprefix("www."))
         if verdict.action == CONFIRM and not asked:
@@ -2713,7 +2714,7 @@ class Engine:
             if cmd.kind == CommandKind.OPEN_APP:
                 if origin.startswith("instant"):
                     raise _Replan()  # an app this computer can't open by that name: the planner decides
-                if not any(cmd.app.lower() in a.lower() and "ISN'T AN APP" in a for a in self._answers):
+                if not any(fold(cmd.app) in fold(a) and "ISN'T AN APP" in a for a in self._answers):
                     # Jarvis: no such app here: its website instead (once), never a dead end
                     self._answers.append(f'"{cmd.app}" ISN\'T AN APP ON THIS COMPUTER: use its website instead '
                                          "(open url), then finish the job there.")
