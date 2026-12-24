@@ -63,7 +63,7 @@ def language(settings_value: Optional[str]) -> Optional[str]:
 
 
 ENGLISH_ACCENTS = frozenset({"AU", "GB", "IN", "NZ"})  # Deepgram nova-3's own English variants (plain "en" is US)
-MIXED = frozenset({"hi"})  # a choice that means two languages at once: Hinglish
+MIXED = {"hi": "Hindi / Hinglish"}  # a choice that means two languages at once, and its name in Settings
 
 
 def listen_as(locale_id: str, settings_value: Optional[str]) -> str:
@@ -88,6 +88,30 @@ _SCRIPTS = {
     "ETHIOPIC": "am ti", "HANGUL": "ko", "HIRAGANA": "ja", "KATAKANA": "ja", "CJK": "ja ko yue zh", "THAANA": "dv",
     "OL": "sat", "MEETEI": "mni", "TIFINAGH": "ber zgh",
 }
+
+
+def _whisper_codes() -> frozenset[str]:
+    """The languages Whisper knows (it raises on any other code); none when it can't be loaded."""
+    try:
+        from faster_whisper.tokenizer import _LANGUAGE_CODES
+
+        return frozenset(_LANGUAGE_CODES)
+    except Exception:
+        return frozenset()
+
+
+def choices(saved: Optional[str]) -> list[dict]:
+    """Settings' language list: detect, English, the mixed choices, then every other language of _SCRIPTS that both
+    recognisers take (Whisper by its own list, the server's listening route by two-letter codes). A saved value outside
+    the list is one more item, as itself. The page names a language whose label is empty, and fills {name} in a hint."""
+    both = {c for codes in _SCRIPTS.values() for c in codes.split() if len(c) == 2} & _whisper_codes()
+    items = [{"value": "auto", "label": "Auto", "hint": "Listens for any language"},
+             {"value": "en", "label": "English", "hint": "Listens as {name} only"}]
+    items += [{"value": c, "label": name, "hint": "Follows mixed {name} and English"} for c, name in MIXED.items()]
+    items += [{"value": c, "label": "", "hint": "Listens as {name} only"} for c in sorted(both - set(MIXED))]
+    if saved and saved not in {i["value"] for i in items}:
+        items.append({"value": saved, "label": saved, "hint": "Saved earlier; not one of the listed languages"})
+    return items
 
 
 def os_languages() -> list[str]:

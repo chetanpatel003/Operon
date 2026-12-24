@@ -821,6 +821,15 @@ def mics() -> dict:
             "reason": why}
 
 
+@router.get("/languages")
+def languages() -> dict:
+    """The languages Settings offers for listening, and the saved one exactly as it is."""
+    from . import hearing
+
+    saved = str(app_settings.load().get("companion_language") or "en")
+    return {"items": hearing.choices(saved), "selected": saved}
+
+
 def _signed_in() -> bool:
     from .. import oculiz_account
 
