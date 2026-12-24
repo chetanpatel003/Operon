@@ -135,11 +135,29 @@ async def test_a_shortcut_goes_to_the_front_app(mac):
     await d.close()
 
 
-async def test_never_to_an_app_that_isnt_in_front(mac):
-    mac.front = dict(APP, pid=999, hwnd=99, app="Finder")
+FINDER = dict(APP, pid=999, hwnd=99, app="Finder")
+
+
+@pytest.mark.parametrize("key", ["cmd+t", "Enter", "k", "cmd+q"])
+async def test_never_to_an_app_that_isnt_in_front(mac, key):
+    """The task's window is asked for first; when another app stays in front, nothing at all reaches the shell and no
+    card is shown. off_window, not not_supported: the engine then names the window in the way (_in_the_way)."""
+    mac.front, asked = dict(FINDER), []
+    mac.show_window = lambda w: asked.append(w["hwnd"]) or True  # it says yes, and Finder is still in front
+    t = Turn()
+    d = _desktop(t)
+    r = await d.act(Command(CommandKind.KEY, key=key))
+    assert mac.inputs == [] and asked == [APP["hwnd"]] and t.of("confirm") == []
+    assert not r.ok and r.reason == errors.OFF_WINDOW
+    await d.close()
+
+
+async def test_a_key_goes_once_its_app_is_back_in_front(mac):
+    mac.front = dict(FINDER)
+    mac.show_window = lambda w: setattr(mac, "front", dict(APP)) or True
     d = _desktop()
     r = await d.act(Command(CommandKind.KEY, key="cmd+t"))
-    assert not r.ok and r.reason == errors.NOT_SUPPORTED and presses(mac) == []
+    assert r.ok and presses(mac) == ["cmd+t"] and mac.inputs[-1]["pid"] == APP["pid"]
     await d.close()
 
 
