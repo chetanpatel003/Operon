@@ -2274,6 +2274,13 @@ class CompanionHost:
         except Exception:
             return None
 
+    def typed_value(self, box: dict, x: float, y: float) -> str | None:
+        """What a box holds after typing: the box itself when it has the cursor (readback.py), else what is at x, y."""
+        from . import readback
+
+        where, held = readback.cursor(platform.get(), box)
+        return held.info.get("value") if where == readback.HERE else self.value_at(x, y)
+
     def value_at(self, x: float, y: float) -> str | None:
         """A field's value before set_value, for its undo (phase 4)."""
         try:

@@ -92,6 +92,16 @@ class FakePlatform:
         out = {"rect": rect, "kind": c.get("kind", ""), "name": c.get("name", "")}
         return {**out, **detail_of(c)} if full else out
 
+    def hold_focused(self) -> Held | None:
+        f = self.focused()
+        return Held(dict(f, value=self.value_of(f) if f.get("rect") else None)) if f else None
+
+    def value_on(self, held: Held) -> str | None:
+        return self.value_of(held.info) if held.info.get("rect") else None
+
+    def set_on(self, held: Held, text: str) -> bool:
+        return self.perform(held.info, "set_value", text)
+
     def hold_at(self, px: float, py: float) -> Held | None:
         info = self.element_at(px, py, True)
         return Held(info) if info else None

@@ -570,16 +570,33 @@ def _value_at(px: float, py: float):
     return v if isinstance(v, str) else None
 
 
+def _value_on(el) -> str | None:
+    a = _read(el)
+    if not a or "AXSecureTextField" in (a.get("AXRole"), a.get("AXSubrole")):
+        return None
+    v = a.get("AXValue")
+    return v if isinstance(v, str) else None
+
+
+def value_on(el, timeout: float = 0.5) -> str | None:
+    """What this element holds, wherever it is now."""
+    return _run(lambda: _value_on(el), timeout)
+
+
 def value_at(px: float, py: float, timeout: float = 0.5) -> str | None:
     return _run(lambda: _value_at(px, py), timeout)
 
 
 def _set_value_at(px: float, py: float, text: str) -> bool:
-    from ApplicationServices import AXUIElementSetAttributeValue
-
     el, pid = _element_at_point(px, py)
     if el is None or pid in (os.getpid(), os.getppid()):
         return False
+    return _set_on(el, text)
+
+
+def _set_on(el, text: str) -> bool:
+    from ApplicationServices import AXUIElementSetAttributeValue
+
     a = _read(el)
     if not a or a.get("AXRole") not in _EDITABLE or a.get("AXRole") == "AXSecureTextField" \
             or a.get("AXSubrole") == "AXSecureTextField":
@@ -592,6 +609,10 @@ def _set_value_at(px: float, py: float, text: str) -> bool:
 
 def set_value_at(px: float, py: float, text: str, timeout: float = 0.8) -> bool:
     return bool(_run(lambda: _set_value_at(px, py, text), timeout))
+
+
+def set_on(el, text: str, timeout: float = 0.8) -> bool:
+    return bool(_run(lambda: _set_on(el, text), timeout))
 
 
 # -- phase 5: focus, press, the focused element ------------------------------------
@@ -609,6 +630,29 @@ def _focused() -> dict | None:
 
     el = _attr(AXUIElementCreateSystemWide(), "AXFocusedUIElement")
     return _describe(el) if el is not None else None
+
+
+def _front_pid() -> int:
+    try:
+        return int(macos.foreground_window().get("pid") or 0)  # by the window order: AppKit's own answer goes stale (F10)
+    except Exception:
+        return 0
+
+
+def hold_focused(timeout: float = 0.5):
+    """(what focused() says and its "value", the element itself), or None. Never Oculiz's own."""
+    def go():
+        from ApplicationServices import AXUIElementCreateSystemWide, AXUIElementGetPid
+
+        el = _attr(AXUIElementCreateSystemWide(), "AXFocusedUIElement")
+        if el is None:  # some apps don't answer through the system (error -25204), only when asked themselves
+            pid = _front_pid()
+            el = _attr(_app(pid), "AXFocusedUIElement") if pid else None
+        if el is None or int(AXUIElementGetPid(el, None)[1] or 0) in (os.getpid(), os.getppid()):
+            return None
+        info = _describe(el)
+        return (dict(info, value=_value_on(el)), el) if info else None
+    return _run(go, timeout)
 
 
 def focused(timeout: float = 0.4) -> dict | None:

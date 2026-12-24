@@ -33,9 +33,10 @@ import re
 import time
 from typing import Optional
 
-from ... import escalate, platform
+from ... import escalate, platform, readback
 from ...platform import fingerprint as fp_mod
 from ...platform.base import Held, is_full_screen
+from ...readback import has_words as _has_words, overlaps as _overlaps
 from .. import errors, tiers as tiers_mod
 from ..types import (PROFILE_NAME, ActResult, Command, CommandKind, Control, DRIVER_KINDS, Lane, Observation,
                      TaskLimits)
@@ -489,16 +490,14 @@ class DesktopDriver:
             return done(False, reason=NO_CURSOR)
 
         async def send() -> ActResult:
+            held = (await asyncio.to_thread(readback.cursor, P, None))[1]
             ok = await type_text(P, command.text, pid)
             if not ok:
                 return done(False, reason=errors.NOT_SUPPORTED)
-            seen = None
-            if f.get("rect"):  # the words are there, when the place can be read; else the next look shows it
-                await self._sleep(0.15)
-                now = await _value_in(P, f["rect"])
-                if now and _has_words(now, command.text):
-                    seen = True
-            return done(True, changed=seen)
+            # the words are there, when the box can be read; else the next look shows it
+            await self._sleep(0.15)
+            seen = (await self._typed_in(P, f if f.get("rect") else None, held, command.text))[0]
+            return done(True, changed=seen or None)
 
         box = Control(ref=-1, role="textbox", name=str(f.get("name") or ""))
         return await self._gate(command).run(command, box, self.scope.app, send)
@@ -715,10 +714,15 @@ class DesktopDriver:
             return done(False, reason=errors.SECURE_FIELD)
         return await self._gate(command).run(command, c, self.scope.app, self._sure_click(done, x, y, raw))
 
-    async def _cursor_reaches(self, P, rect, x, y, click, wait_s: float = FOCUS_WAIT_S):
+    async def _cursor_reaches(self, P, rect, x, y, click, wait_s: float = FOCUS_WAIT_S, box=None, before=None):
         """After a click into a box: the focused element once the cursor is in that box. {} when focus can't be read
         or sits on no box we can place (as before: typing goes on). None when it stays in ANOTHER text box, after
-        one more try (accessibility focus there, then `click`)."""
+        one more try (accessibility focus there, then `click`). A box may jump when it gets the cursor: one of
+        `box`'s kind and name counts too, when the cursor wasn't there `before` the click."""
+        def reached(f) -> bool:
+            return _overlaps(f.get("rect"), rect) or bool(
+                box and readback.same_box(f, box) and not _overlaps(f.get("rect"), (before or {}).get("rect")))
+
         loop = asyncio.get_running_loop()
         end = loop.time() + wait_s
         tried = False
@@ -727,7 +731,7 @@ class DesktopDriver:
                 f = await asyncio.to_thread(P.focused) or {}
             except Exception:
                 return {}
-            if not f or not f.get("rect") or not rect or _overlaps(f.get("rect"), rect):
+            if not f or not f.get("rect") or not rect or reached(f):
                 return f
             if str(f.get("kind") or "") != "edit":
                 return f  # a pane or a document holds focus: not a different box, so typing goes on as before
@@ -746,23 +750,41 @@ class DesktopDriver:
                 f = await asyncio.to_thread(P.focused) or {}
             except Exception:
                 return {}
-            if not f.get("rect") or _overlaps(f.get("rect"), rect):
+            if not f.get("rect") or reached(f):
                 return f
             if not (await click()).ok:
                 return None
             end = loop.time() + wait_s
 
-    async def _holds(self, P, rect, text: str):
-        """Does the box hold these words? Asked for up to HOLDS_WAIT_S. None when its value can't be read."""
+    async def _typed_in(self, P, box, held, text: str) -> tuple:
+        """(are the words in, where the cursor is, the box to set when they aren't), after typing: readback.py.
+        `held`: the box that had the cursor when the keys were sent. It is asked itself, wherever it or the cursor is
+        now (a code box moves on by itself), then the box with the cursor (a page may put a new one in its place).
+        `box`'s old place is read only when the cursor can't be. None when nothing says what it holds."""
+        where, now = await asyncio.to_thread(readback.cursor, P, box, held)
+        mine = await asyncio.to_thread(readback.value_on, P, held) if held is not None else None
+        values = [mine, now.info.get("value") if where == readback.HERE else None]
+        if held is None and where == readback.UNKNOWN and box:
+            values.append(await _value_in(P, box["rect"]))
+        values = [v for v in values if v is not None]
+        seen = any(_has_words(v, text) for v in values) if values else None
+        return seen, where, held if mine is not None else now if where == readback.HERE else None
+
+    async def _holds(self, P, raw, held, text: str) -> tuple:
+        """_typed_in, asked for up to HOLDS_WAIT_S."""
         waited = 0.0
         while True:
             await self._sleep(0.1)
             waited += 0.1
-            now = await _value_in(P, rect)
-            if now is not None and _has_words(now, text):
-                return True
-            if waited >= HOLDS_WAIT_S:
-                return None if now is None else False
+            got = await self._typed_in(P, raw, held, text)
+            if got[0] or waited >= HOLDS_WAIT_S:
+                return got
+
+    def _note_readback(self, where: str, seen) -> None:
+        try:  # where the cursor was and whether the words were there: codes only
+            self.turn.tr.step("readback", {}, f"{where}:{'yes' if seen else 'no' if seen is False else 'unread'}")
+        except Exception:
+            pass
 
     async def _at(self, P, x: float, y: float) -> dict:
         try:
@@ -795,7 +817,7 @@ class DesktopDriver:
                 if not r.ok:
                     return r
                 await self._sleep(TYPE_FOCUS_S)
-                f = await self._cursor_reaches(P, raw.get("rect"), x, y, click)
+                f = await self._cursor_reaches(P, raw.get("rect"), x, y, click, box=raw, before=f)
                 if f is None:
                     # the cursor is in another box: typing now would put the words there (live, 23 Dec: the phone
                     # number went into "Customer name:"). Nothing is typed; the planner looks again.
@@ -810,26 +832,36 @@ class DesktopDriver:
                     await asyncio.to_thread(P.input, "browser", what="key", key="cmd+a", pid=pid)
                 except Exception:
                     pass
+            where, held = await asyncio.to_thread(readback.cursor, P, raw)
+            held = held if where == readback.HERE else None  # words in another box are never "in"
             ok = await type_text(P, command.text, pid)
             if not ok:
                 return done(False, reason=errors.NOT_SUPPORTED)
-            if not self._is_target(await self._at(P, x, y), raw, None):
-                await self._pointer_away(P)  # else what covers the box is read back in its place
-            seen = await self._holds(P, raw["rect"], command.text)
+            seen, where, at = await self._holds(P, raw, held, command.text)
+            if not seen and where == readback.UNKNOWN \
+                    and not self._is_target(await self._at(P, x, y), raw, None):
+                await self._pointer_away(P)  # what the pointer brought down covers the old place
+                seen, where, at = await self._holds(P, raw, held, command.text)
+            self._note_readback(where, seen)
+            if not seen and (where == readback.ELSEWHERE or seen is False and where == readback.NO_BOX):
+                return done(False, reason=FOCUS_ELSEWHERE)  # the cursor has left the box: nothing is set anywhere
             if seen is not False or raw.get("page"):  # a page is never set whole: that replaces all that is in it
                 return done(True, changed=seen or None)
             # the box can be read and the words aren't in it (live, 23 Dec: "ok" and Amazon's search box stayed empty):
-            # its value is set through Accessibility, and read once more
-            hit = await self._at(P, x, y)
-            if (hit.get("password") or hit.get("secure")) or (hit and not _same_place(hit, raw)):
-                return done(False, reason=TEXT_NOT_THERE)
+            # its value is set through Accessibility, on the box itself, and read once more
             try:
-                await asyncio.to_thread(P.perform, {"rect": list(raw["rect"])}, "set_value", command.text)
+                if at is not None:
+                    await asyncio.to_thread(P.set_on, at, command.text)
+                else:  # the cursor can't be read, only the box's place is known: only while the box is still there
+                    hit = await self._at(P, x, y)
+                    if (hit.get("password") or hit.get("secure")) or (hit and not _same_place(hit, raw)):
+                        return done(False, reason=TEXT_NOT_THERE)
+                    await asyncio.to_thread(P.perform, {"rect": list(raw["rect"])}, "set_value", command.text)
             except Exception:
                 return done(False, reason=TEXT_NOT_THERE)
-            if await self._holds(P, raw["rect"], command.text):
-                return done(True, changed=True)
-            return done(False, reason=TEXT_NOT_THERE)
+            seen, where, _ = await self._holds(P, raw, held, command.text)
+            self._note_readback(where, seen)
+            return done(True, changed=True) if seen else done(False, reason=TEXT_NOT_THERE)
 
         return await self._gate(command).run(command, c, self.scope.app, send)
 
@@ -1079,16 +1111,6 @@ _CHANGING = re.compile(r"\b\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m\.?)?\b|\b(?:yesterday|
                        r"|\b\d[\d,.]*\b", re.I)
 
 
-def _letters(s) -> str:
-    return re.sub(r"[\W_]+", "", str(s)).casefold()
-
-
-def _has_words(now, text: str) -> bool:
-    """`now`, a box's value, holds `text`: spacing, case and punctuation aside (a box may format a phone number)."""
-    want = _letters(text)
-    return want in _letters(now) if want else " ".join(text.split()) in " ".join(str(now).split())
-
-
 async def _value_in(P, rect):
     """The value of the box at `rect` now, or None when it can't be read."""
     try:
@@ -1124,18 +1146,6 @@ def _stable(name: str) -> str:
     if t and head[:t.start()].strip():
         head = head[:t.start()]  # a chat or mail row: its title, then the time, then who wrote the last message
     return " ".join(_CHANGING.sub(" ", head).split()).lower()
-
-
-def _overlaps(a, b, share: float = 0.5) -> bool:
-    """Two rects (x, y, w, h) overlap by at least `share` of the smaller one."""
-    if not a or not b or len(a) != 4 or len(b) != 4:
-        return False
-    ax, ay, aw, ah = a
-    bx, by, bw, bh = b
-    ix = max(0.0, min(ax + aw, bx + bw) - max(ax, bx))
-    iy = max(0.0, min(ay + ah, by + bh) - max(ay, by))
-    small = min(aw * ah, bw * bh)
-    return small > 0 and ix * iy >= share * small
 
 
 def _same_thing(before, now) -> bool:
