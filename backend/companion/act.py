@@ -34,6 +34,7 @@ import re
 import threading
 import time
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 READ_ONLY, REVERSIBLE, IRREVERSIBLE = "read_only", "reversible", "irreversible"
@@ -129,6 +130,11 @@ class Action:
     said_yes: bool = False         # set by ask(): the user confirmed this action on the gate's own card
 
 
+# Bug 97: what the look a step was chosen from says about its screen (autopilot/gated.screen_of), for every gate that step
+# passes: its lane's own, and the driver's or the press ladder's behind it. Set for that one step; None: nothing is known.
+SCREEN: ContextVar = ContextVar("gate_screen", default=None)
+
+
 @dataclass
 class Result:
     status: str                    # ok, failed, timeout, unknown, cancelled, declined, refused, not_attempted
@@ -218,7 +224,7 @@ async def check(turn, action: Action, who: str):
                     user_asked=action.user_asked, source=action.source, grants=_grants_for(turn, who),
                     unseen=action.unseen, user_words=_user_words(turn, task),
                     code_links=tuple(getattr(turn, "code_links", None) or ()), control=action.control,
-                    field_name=str(action.args.get("field") or ""))
+                    screen=SCREEN.get(), field_name=str(action.args.get("field") or ""))
     if action.older and d.verdict == gate.ASK and d.row in ("unseen", "out_of_scope"):  # F106: either way it asks
         import dataclasses
         import os as _os

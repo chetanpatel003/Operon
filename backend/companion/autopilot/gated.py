@@ -45,6 +45,19 @@ def key_focus(name: str = "", role: str = "", *, address: bool = False, known: b
             "known": known, "live": commits.live_session(screen), "ai": commits.ai_screen(screen)}
 
 
+def screen_of(command: Command, obs) -> Optional[dict]:
+    """What the gate judges any other step by (bug 97), from the look it was chosen from, as the engine's own check
+    reads it: a call or a meeting, an AI assistant's chat, and the name of what a drag lets go on. None with no look."""
+    from .. import commits
+    from .tiers import _control_at
+
+    if obs is None:
+        return None
+    under = _control_at(obs, command.x2, command.y2) if command.kind == CommandKind.DRAG and command.x2 is not None \
+        and command.y2 is not None else None
+    return {"live": commits.live_session(obs), "ai": commits.ai_screen(obs), "drop": under.name if under is not None else ""}
+
+
 def focus_of(obs, control: Optional[Control] = None) -> dict:
     """key_focus from a look, for a lane whose driver doesn't read the keyboard itself at the press."""
     from .. import commits
@@ -67,10 +80,12 @@ class Gate:
 
     async def run(self, command: Command, control: Optional[Control], where: str,
                   do: Callable[[], Awaitable[ActResult]], at_point: Optional[dict] = None,
-                  focus: Optional[dict] = None, on_yes: Optional[Callable[[], None]] = None) -> ActResult:
+                  focus: Optional[dict] = None, on_yes: Optional[Callable[[], None]] = None,
+                  screen: Optional[dict] = None) -> ActResult:
         """`at_point`: for a click_at, what Accessibility read at the point ({"kind", "name"}), or None. `focus`: for a
         key, key_focus. `on_yes`: called when the user says yes on the gate's own card, before `do`: a gate further
-        down judges the same press and mustn't ask again."""
+        down judges the same press and mustn't ask again. `screen`: screen_of; the gates behind this one, inside `do`,
+        judge by it too."""
         t0 = time.monotonic()
         kind = GATE_KIND.get(command.kind)
         if kind is None:
@@ -107,8 +122,13 @@ class Gate:
 
         confirmed = self._confirmed is command
         self._confirmed = None
-        res = await act_mod.act(self.turn, self.host, act_mod.Action(kind, args, label=label, control=ctl),
-                                profile=self.profile, perform=perform, confirmed=confirmed)
+        known = act_mod.SCREEN.set(screen) if screen is not None else None
+        try:
+            res = await act_mod.act(self.turn, self.host, act_mod.Action(kind, args, label=label, control=ctl),
+                                    profile=self.profile, perform=perform, confirmed=confirmed)
+        finally:
+            if known is not None:
+                act_mod.SCREEN.reset(known)
         if done:
             return done[0]
         ms = int((time.monotonic() - t0) * 1000)

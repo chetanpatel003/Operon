@@ -401,18 +401,19 @@ LONG_PATH = 100  # F42: a link path this long to a host nobody named can carry d
 def decide(kind: str, args: dict, *, tier: str, tools, scope, app: str = "", label: str = "",
            entries=(), screen_texts=(), user_asked: bool = False, source: str = "", grants=(),
            unseen: bool = False, user_words=(), code_links=(), control: dict | None = None,
-           field_name: str = "") -> Decision:
-    """The gate's answer for one action: the rows (_rows), then commits.py decides whether an ASK really asks."""
+           field_name: str = "", screen: dict | None = None) -> Decision:
+    """The gate's answer for one action: the rows (_rows), then commits.py decides whether an ASK really asks.
+    `screen`: autopilot/gated.screen_of, or None when nothing is known of the screen."""
     d = _rows(kind, args, tier=tier, tools=tools, scope=scope, app=app, label=label, entries=entries,
               screen_texts=screen_texts, user_asked=user_asked, source=source, grants=grants, unseen=unseen,
               user_words=user_words, code_links=code_links)
     return only_commits(d, kind, args, label=label, control=control, scope=scope, field_name=field_name, app=app,
-                        user_asked=user_asked, user_words=user_words, screen_texts=screen_texts)
+                        user_asked=user_asked, user_words=user_words, screen_texts=screen_texts, screen=screen)
 
 
 def only_commits(d: Decision, kind: str, args: dict, *, label: str = "", control: dict | None = None, scope=None,
                  field_name: str = "", app: str = "", user_asked: bool = False, user_words=(),
-                 screen_texts=()) -> Decision:
+                 screen_texts=(), screen: dict | None = None) -> Decision:
     """Under commits.ONLY an ASK becomes one of three things, never a card unless it commits:
     - a submit, a send, an order or a payment: it still asks (the one card the user wants);
     - a change to the user's files beyond what their own words asked (a file outside the folder they named, a kind they
@@ -427,12 +428,19 @@ def only_commits(d: Decision, kind: str, args: dict, *, label: str = "", control
     if not commits.ONLY or d.verdict == REFUSE or d.row in KEEPS_CARD:
         return d
     # bug 10: on a call's or a meeting's screen, a bare "Leave" or closing its window ends it (commits.END)
-    live = commits.live_session(names=screen_texts, titles=(app, str((control or {}).get("app") or "")))
+    screen = screen or {}
+    live = bool(screen.get("live")) or commits.live_session(names=screen_texts, titles=(app, str((control or {}).get("app") or "")))
     committed = commits.of_action(kind, args, label=label, control=control, scope=scope, field_name=field_name,
-                                  live=live, words=user_words)
+                                  live=live, words=user_words, drop=str(screen.get("drop") or ""))
+    if committed == commits.SEND and screen.get("ai") and kind != "key":  # (a key's facts are read as it is pressed)
+        if d.row == "traced":
+            return d  # a page or a file supplied it: it still asks
+        committed = ""  # asking an AI assistant is a search, not a message to a person: as the engine judges it
     if committed and kind == "key":  # its words name what the key presses, or the box it sends from
         focus = (control or {}).get("focus") or {}
         d = _replace(d, summary=commits.card_line(committed, str(focus.get("name") or ""), app))
+    if committed and kind == "drag":  # what letting go does, not the drag
+        d = _replace(d, summary=commits.card_line(committed, label, app))
     if committed:
         # a commit asks, whatever the rows said (a press the rows passed in scope included)
         return d if d.verdict == ASK else _replace(d, verdict=ASK, row="commit", summary=d.summary or commits.card_line(committed, label, app))
