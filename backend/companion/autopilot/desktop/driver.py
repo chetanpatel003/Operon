@@ -1057,10 +1057,9 @@ class DesktopDriver:
 
     async def _focus_name(self) -> str:
         """The focused field's name ("Prompt", "Type a message"): whether Enter there sends (keys.sends)."""
-        f = await self._focused_now()
-        if not f or str(f.get("kind") or "") not in ("edit", "combobox", "document", "text", ""):
-            return ""
-        return str(f.get("name") or f.get("placeholder") or "")
+        from .. import keys as keys_mod
+
+        return keys_mod.field_name(await self._focused_now())
 
     async def _focus_kind(self) -> str:
         from .. import keys as keys_mod
