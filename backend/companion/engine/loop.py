@@ -2314,7 +2314,7 @@ class Engine:
             self._ran = True
         except _Unread as e:
             self.trace.event("line", ok=False, reason=e.reason, chars=getattr(line, "chars", len(line)))
-            self._own_key = line.lower().startswith("key ") and keys_mod.never(line[4:].strip().strip('"'))
+            self._own_key = e.detail == keys_mod.NEVER_NOTE
             self._unread = f"NOT RUN ({e.reason}{': ' + e.detail if e.detail else ''}): {line[:80]}\n"
             if self.mode != Mode.DRY_RUN:  # a dry run only lists the steps: nothing is pressed
                 self._unread += "So nothing after it in that reply was run either. Carry on from this screen.\n"
