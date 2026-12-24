@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from ..autopilot.translator import FIRST_WORDS, MAX_REPLY
+from ..autopilot.translator import FIRST_WORDS, MAX_REPLY, starts_command
 
 # The one length limit here, for memory and junk: the most a whole reply may hold, so no real command meets it. What a
 # command may hold (text to type, an address, a brief) is its own reader's limit, which tells the planner.
@@ -40,8 +40,15 @@ def _open_answer(s: str) -> bool:
     return bool(m) and (not rest.endswith('"') or rest.endswith('\\"'))
 
 
-# The first words of the lines the engine reads itself; every other command is the translator's.
-ENGINE_WORDS = frozenset(("step", "routine", "files", "make", "job", "web", "pc", "office", "screen", "play"))
+# The first words of the lines the engine reads itself, and how what follows each begins; every other command is the
+# translator's. A word is added here once: what is an attempt and what is cut off an answer both read this table.
+_WORDS = r'"'
+ENGINE_FORMS = {
+    "step": _WORDS, "files": _WORDS, "make": _WORDS, "job": _WORDS, "web": _WORDS, "pc": _WORDS, "play": _WORDS,
+    "routine": r'(?:save|run)\s+"', "screen": r"$",
+    "office": r"[A-Za-z]\w*(?:\.\w|\(|\s*=)|each\s+\w+\s+in\b",  # a statement: Range("A1").Value = 1
+}
+ENGINE_WORDS = frozenset(ENGINE_FORMS)
 
 
 def is_attempt(line: str) -> bool:
@@ -50,16 +57,18 @@ def is_attempt(line: str) -> bool:
     return bool(m) and m.group(1).lower() in ENGINE_WORDS | FIRST_WORDS
 
 
-_VERB = re.compile(r"\s*(?:step|click|click_at|drag|hover|type|select|key|open\s+(?:app|url)|scroll|point|highlight|circle|"
-                   r"arrow|clear|play|pc|files|make|web|job|office|screen|wait_for|back|say|ask|done|routine)\b[ \t]*"
-                   r"(?:[@\"\d]|up|down|left|right|$)")
+def is_command(row: str) -> bool:
+    """A line written as a command, not a sentence that only starts with one's word: "make 2 copies" is a sentence."""
+    word, _, rest = row.strip().partition(" ")
+    form = ENGINE_FORMS.get(word)
+    return bool(re.match(form, rest.strip()) or not rest) if form else starts_command(row)
 
 
 def _answer_only(s: str) -> str:
     """A `done "…"` as it was when the reply ended, without commands written after its closing quote."""
     rows = s.split("\n")
     for i in range(1, len(rows)):
-        if rows[i - 1].rstrip().endswith('"') and _VERB.match(rows[i]):
+        if rows[i - 1].rstrip().endswith('"') and is_command(rows[i]):
             return "\n".join(rows[:i])
     return s
 
