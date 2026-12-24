@@ -8,6 +8,10 @@ from uix_helpers import COMMIT_REQUEST, REQUEST, C, cmd, obs
 from backend.companion.autopilot import errors, scope, tiers
 from backend.companion.autopilot.types import Tier
 
+# 23 Dec: the app shows a card only before a commit (commits.ONLY). These hold the older rule table under that switch;
+# what is live is in test_uix_live_card_policy.py.
+EVERY_CARD = pytest.mark.usefixtures("every_card")
+
 T = Tier
 PAGE = [
     C(1, "textbox", "From"), C(2, "textbox", "To"), C(3, "button", "Search"), C(4, "button", "Book now"),
@@ -113,6 +117,7 @@ def test_table_has_80_plus_rows():
     assert len(ROWS) >= 80
 
 
+@EVERY_CARD
 @pytest.mark.parametrize("text,req,tier,reason", ROWS, ids=[f"{i}:{r[0][:40]}" for i, r in enumerate(ROWS)])
 def test_tier_table(text, req, tier, reason):
     v = tiers.check(cmd(text), obs(PAGE), _scope(req))
@@ -145,6 +150,7 @@ def test_a_yes_adds_a_site_and_only_up_to_the_limit():
     assert not sc.has_site("d.test") and len(sc.all_domains) == 3
 
 
+@EVERY_CARD
 def test_landing_on_a_new_site_asks():
     sc = scope.build(REQUEST)
     assert tiers.check_where(obs(PAGE, where="https://flights.example.com/x"), sc) is None
@@ -152,6 +158,7 @@ def test_landing_on_a_new_site_asks():
     assert v.tier == Tier.ASK and v.reason_code == errors.NEW_DOMAIN and "evil.test" in v.card_text
 
 
+@EVERY_CARD
 def test_unlabelled_and_hinglish_buttons_follow_role_not_words():
     """F19: the same label with a plain role is only an extra signal; the role alone decides when there is no label."""
     page = [C(1, "button", "", state=["submit"]), C(2, "button", ""), C(3, "button", "xyzzy", state=["destructive"]),
@@ -163,6 +170,7 @@ def test_unlabelled_and_hinglish_buttons_follow_role_not_words():
     assert tiers.check(cmd("click @4"), obs(page), sc).tier == Tier.ASK
 
 
+@EVERY_CARD
 def test_a_label_never_lowers_a_tier():
     page = [C(1, "button", "Cancel order", state=["submit"]), C(2, "button", "Harmless", state=["default"])]
     sc = scope.build(REQUEST)

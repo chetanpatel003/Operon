@@ -15,6 +15,10 @@ from backend.companion.autopilot import detect, errors, loop as L, scope, tiers
 from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
 from backend.companion.autopilot.types import Command, CommandKind, Control, Lane, Observation, Tier
 
+# 23 Dec: the app shows a card only before a commit (commits.ONLY). These hold the older rule table under that switch;
+# what is live is in test_uix_live_card_policy.py.
+EVERY_CARD = pytest.mark.usefixtures("every_card")
+
 START = "https://shop.example.com/cart"
 
 
@@ -22,6 +26,7 @@ def obs(*controls, where=START, text=""):
     return Observation(lane=Lane.WEB, controls=tuple(controls), where=where, data_text=text, title="Shop")
 
 
+@EVERY_CARD
 @pytest.mark.parametrize("url,tier", [
     ("https://elsewhere.example.com/cheap", Tier.ASK),     # a sibling: not the user's
     ("https://shop.example.com/deals", Tier.READ),         # the page they started on
@@ -36,12 +41,14 @@ def test_a_sibling_host_asks_and_the_users_own_hosts_dont(url, tier):
         assert v.reason_code == errors.NEW_DOMAIN and "elsewhere.example.com" in v.card_text
 
 
+@EVERY_CARD
 def test_landing_on_a_sibling_host_asks_before_anything_else():
     sc = scope.build("buy a desk lamp", start_page=START)
     v = tiers.check_where(obs(where="https://elsewhere.example.com/offer"), sc)
     assert v is not None and v.tier == Tier.ASK and v.reason_code == errors.NEW_DOMAIN
 
 
+@EVERY_CARD
 @pytest.mark.parametrize("name,asks", [("Accept all", True), ("Allow all cookies", True), ("I agree", True),
                                        ("Reject all", False), ("Settings", False)])
 def test_accepting_cookies_asks(name, asks):

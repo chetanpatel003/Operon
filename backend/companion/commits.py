@@ -56,6 +56,23 @@ _WORDS = (
           rf"end\s+for\s+(?:all|everyone)|stop\s+(?:sharing|presenting|streaming|broadcasting|screen\s*shar(?:e|ing))|"
           rf"end\s+screen\s*share"),
 )
+# The same commits in the languages Check's label signals read (autopilot/tiers._COMMIT_NAME_EXTRA, whose words these
+# are, less the deletes): the 23 Dec rule read European words only, so "भुगतान करें", "送信" and "Купить" ran with no
+# card. Hindi and Hinglish put the verb last ("संदेश भेजें", "abhi kharidein"), so there the name must END in a request
+# form of it: "भुगतान इतिहास" (payment history) and "Bheje gaye" (sent) commit nothing. The others are the whole name.
+# A Devanagari vowel sign isn't a \w, so \W* after a stem reads its endings (भेजें, भेजो).
+_HI_KAR = r"\s*कर\W*(?:ए\W*|द\W*)?"
+_HI_ASK = r"\W*(?:ए\W*|द\W*)?"
+_ROMAN_ASK = r"(?:o|ein|en|iye|\s+(?:do|dein|den))"
+_ROMAN_KAR = rf"\s*kar{_ROMAN_ASK}"
+_BEFORE = r"(?:\S+\s+){0,3}"
+_MORE_WORDS = tuple((kind, re.compile(rf"\W*(?:{_BEFORE}(?:{verb_last})|{whole})\W*", re.I)) for kind, verb_last, whole in (
+    (PAY, rf"भुगतान{_HI_KAR}|(?:bhugtaa?n|payment){_ROMAN_KAR}", r"支払(?:う|い|います)?|支付|결제(?:하기)?|оплатить|دفع"),
+    (ORDER, rf"खरीद{_HI_ASK}|(?:ऑर्डर|बुक){_HI_KAR}|(?:kharid|khareed){_ROMAN_ASK}|order{_ROMAN_KAR}",
+     r"(?:購入|予約)(?:する)?|购买|预订|купить|شراء"),
+    (SUBMIT, rf"जमा{_HI_KAR}|(?:submit|jama){_ROMAN_KAR}", r"提交"),
+    (SEND, rf"भेज{_HI_ASK}|bhej{_ROMAN_ASK}", r"送信(?:する)?|发送|보내기|отправить|إرسال"),
+))
 _LEAD = re.compile(r"^\W*")
 _TAIL = re.compile(r"\s*(?:\(.*\)|[-–:|·•].*)?\W*$")
 
@@ -77,6 +94,23 @@ _SEND_FIELD = re.compile(r"\b(?:type\s+a\s+message|message|reply|write\s+a\s+(?:
 # To/Cc/Bcc only lead an email's address fields ("To", "Cc recipients"); "Type to Bitchless Bros" is WhatsApp's message box
 _NOT_SEND_FIELD = re.compile(r"\b(?:search|find|subject|address|url|filter|file\s*name)\b|^\s*(?:to|cc|bcc)\b", re.I)
 SEND_KEYS = frozenset({"Enter", "ctrl+Enter", "cmd+Enter", "ctrl+enter", "cmd+enter", "enter"})
+
+
+# Enter or Space on a focused button presses it, and Enter on a focused link opens it: the same press as a click, so
+# the same rule. The 23 Dec rule read a key only for the box it types in, and Enter or Space on a focused "Pay now" ran
+# with no card. Space in a field is a space; a role nobody read ("") counts only when its own words commit.
+_KEY_PRESSED = frozenset({"button", "submit", "default", "destructive", "splitbutton", "togglebutton", "menuitem"})
+_LINKS = frozenset({"link", "hyperlink"})
+
+
+def of_key_press(key: str, name: str = "", role: str = "", scope=None, *, live: bool = False, words=()) -> str:
+    """The commit Enter or Space makes by pressing the control that has the focus, or ""."""
+    if key not in ("Enter", "Space"):
+        return ""
+    r = (role or "").lower().strip()
+    if r in _KEY_PRESSED or r in _LINKS and key == "Enter" or not r and of_words(name):
+        return of_press(name, r, scope, live=live, words=words)
+    return ""
 
 
 def _clean(name: str) -> str:
@@ -102,7 +136,8 @@ def of_words(name: str) -> str:
         # the whole name is the phrase: "Purchase history", "Buy it again" and "Sent items" are not presses that commit
         if re.fullmatch(rf"(?:{words})", core, re.I):
             return kind
-    return ""
+    whole = _AMOUNT.sub("", _clean(name))  # not the core: its trim drops a Devanagari word's last vowel sign
+    return next((kind for kind, rx in _MORE_WORDS if rx.fullmatch(whole)), "")
 
 
 _AMOUNT = re.compile(r"\s*(?:[^\w\s]{1,3}\s?|(?:rs\.?|inr|usd|eur|gbp)\s?)?\d[\d,]*(?:\.\d+)?\s*(?:[^\w\s]{1,3})?\s*$", re.I)
@@ -308,15 +343,17 @@ def of_action(kind: str, args: dict | None = None, *, label: str = "", control: 
 
 
 def of_command(kind: str, *, name: str = "", role: str = "", key: str = "", field_name: str = "", scope=None,
-               drop: str = "", field_value: str = "", live: bool = False) -> str:
-    """The engine's command kinds (autopilot.types.CommandKind values). `live`: the screen is a call or a meeting."""
+               drop: str = "", field_value: str = "", live: bool = False, focused: tuple = ()) -> str:
+    """The engine's command kinds (autopilot.types.CommandKind values). `live`: the screen is a call or a meeting.
+    `focused`: (name, role) of the control that has the focus, for a key that presses it."""
     if kind in ("click", "click_at"):
         return of_press(name, role, scope, live=live)
     if kind == "drag":
         k = of_words(drop)  # a file dropped on "Send"
         return _ended(scope) if k == END else k
     if kind == "key":
-        return of_key(key, field_name, scope, field_value, live=live)
+        return (of_key_press(key, *focused, scope=scope, live=live) if focused else "") or \
+            of_key(key, field_name, scope, field_value, live=live)
     return ""
 
 

