@@ -274,16 +274,29 @@ _AI_TITLE = re.compile(r"(?:^|[-|\u2013\u2014]\s*)(?:claude|chatgpt|gemini|micro
                        r"deepseek|le\s+chat|meta\s+ai)(?:\s*[-|\u2013\u2014]|\s*$)", re.I)
 
 
+_TEXT_BOXES = frozenset({"textbox", "edit", "textarea", "textfield", "text field", "document", "combobox"})
+
+
 def ai_screen(obs) -> bool:
-    """The screen is an AI assistant's chat: a prompt box on it, or the page/window is one (claude.ai, chatgpt.com,
-    "New chat - Claude - Microsoft Edge"). Its Send button asks the AI, like a search; no person gets anything."""
+    """The screen is an AI assistant's chat, so its Send button asks the AI, like a search, and no person gets anything.
+    Its page's address says so (claude.ai, chatgpt.com). Else the boxes do (bug 95): one that goes to people means no,
+    whatever else is there (an AI's panel beside an email, WhatsApp's "Ask Meta AI or Search" above a chat); a search
+    never counts either way. Then the window's title ("New chat - Claude - Microsoft Edge"), or a prompt box when no
+    box on the screen is without a name (that one may be the chat's)."""
     if obs is None:
         return False
-    where, title = str(getattr(obs, "where", "") or ""), str(getattr(obs, "title", "") or "")
-    if _AI_SITES.search(where) or _AI_SITES.search(title) or _AI_TITLE.search(title):
+    if _AI_SITES.search(str(getattr(obs, "where", "") or "")):
         return True
-    return any((getattr(c, "role", "") or "").lower() in ("textbox", "edit", "textarea", "document", "combobox")
-               and ai_prompt(getattr(c, "name", "") or "") for c in (getattr(obs, "controls", ()) or ()))
+    names = [str(getattr(c, "name", "") or "").strip() for c in (getattr(obs, "controls", ()) or ())
+             if (getattr(c, "role", "") or "").lower() in _TEXT_BOXES]
+    names = [n for n in names if not _GOES.search(n)]
+    prompts = [n for n in names if ai_prompt(n)]
+    if any(sends_on_enter(n) for n in names if n not in prompts):
+        return False
+    title = str(getattr(obs, "title", "") or "")
+    if _AI_SITES.search(title) or _AI_TITLE.search(title):
+        return True
+    return bool(prompts) and all(names)
 
 
 def sends_on_enter(field_name: str) -> bool:
