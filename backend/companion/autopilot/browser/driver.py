@@ -250,7 +250,7 @@ class BrowserDriver(DesktopDriver):
             return done(False, reason=errors.PAUSED)
         where = str((self._page or {}).get("url") or "")
         if k == CommandKind.KEY:
-            key = KEY_MAP.get(command.key or "")
+            key = keys_mod.shell_name(command.key or "")
             if key is None:
                 return done(False, reason=errors.NOT_SUPPORTED)
             app = str(self.scope.window.get("app") or self.scope.app or "the browser")

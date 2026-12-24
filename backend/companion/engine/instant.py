@@ -11,7 +11,7 @@ before.
     find, go back, go forward, reload, new tab  cmd+f, back, cmd+], cmd+r, cmd+t: only in a supported browser
                                                 (dhundo, wapas jao, aage jao, reload/refresh karo, naya tab)
     undo                                        cmd+z (any app)                 undo karo
-    press <key or combination>                  only types.KEYS and types.KEY_COMBOS
+    press <key or combination>                  any key autopilot/keys.canonical knows
     click                                       the control under the pointer   click karo
     type <text>                                 into the focused field
     open <app>                                  open app (the Files launch, through act())    <app> kholo
@@ -44,7 +44,7 @@ from typing import Optional
 
 from . import direct
 from ..autopilot.keys import canonical
-from ..autopilot.types import Command, CommandKind, Control, KEY_COMBOS, KEYS, Lane, MAX_SCROLL, Observation
+from ..autopilot.types import Command, CommandKind, Control, KEYS, Lane, MAX_SCROLL, Observation
 
 REPEAT_S = 15.0
 FOLLOW_S = 120.0  # "keep scrolling", "scroll more": these say what they are, so the last scroll's direction holds this
@@ -184,8 +184,9 @@ _KEY_NAMES = {"enter": "Enter", "return": "Enter", "tab": "Tab", "escape": "Esca
               "arrow down": "ArrowDown", "arrow left": "ArrowLeft", "arrow right": "ArrowRight",
               "page up": "PageUp", "page down": "PageDown", "pageup": "PageUp", "pagedown": "PageDown",
               "home": "Home", "end": "End"}
-_MODS = {"cmd": "cmd", "command": "cmd", "⌘": "cmd", "ctrl": "ctrl", "control": "ctrl", "shift": "shift"}
-_MOD_ORDER = ("cmd", "ctrl", "shift")
+_MODS = {"cmd": "cmd", "command": "cmd", "⌘": "cmd", "ctrl": "ctrl", "control": "ctrl", "shift": "shift",
+         "alt": "alt"}
+_MOD_ORDER = ("cmd", "ctrl", "alt", "shift")
 _COMBO_KEYS = {"delete": "delete", "del": "delete", "tab": "tab", "[": "[", "]": "]"}
 
 
@@ -290,8 +291,8 @@ def _pages(direction: str, n: int) -> Instant:
 
 
 def _key(spec: str) -> str:
-    """A key or combination from the user's words, as the contract names it; "" when it isn't in types.KEYS or
-    types.KEY_COMBOS."""
+    """A key or combination from the user's words, as the contract names it; "" when it is no key, or
+    one only the user presses."""
     s = spec.strip().strip('"').strip("'").lower()
     if s in _KEY_NAMES:
         return _KEY_NAMES[s]
@@ -310,7 +311,7 @@ def _key(spec: str) -> str:
     last = parts[-1]
     last = _COMBO_KEYS.get(last, last)
     combo = "+".join([m for m in _MOD_ORDER if m in mods] + [last])
-    return combo if combo in KEY_COMBOS else ""
+    return canonical(combo)
 
 
 def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] = None) -> Optional[Instant]:

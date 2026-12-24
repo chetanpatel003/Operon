@@ -97,29 +97,44 @@ pub const TYPE_MAX: usize = 2000;
 /// input field is active (main.rs).
 // Fix 5 (Chetan, 15 Dec 2026): single letters a-z and digits 0-9 too (YouTube's "f", "k"), with the same checks:
 // the request's pid in front, no secure input active (main.rs), and the backend's focus check (never into a text field).
-pub const BROWSER_KEYS: [&str; 56] = [
+pub const BROWSER_KEYS: [&str; 79] = [
     "enter", "tab", "space", "escape", "backspace", "up", "down", "left", "right", "pageup", "pagedown", "home", "end",
     "forwarddelete", // the Delete key (removes the character after the caret, or what is selected)
     "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
     // Jarvis (17 Dec 2026): media and volume keys, for whatever is playing (an app or a browser player)
     "mediaplaypause", "medianext", "mediaprev", "volumeup", "volumedown", "volumemute",
+    "[", "]", "=", "-", "/", "\\", ";", "'", ",", ".", "`",
+    "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
 ];
 pub const SCROLL_MAX: i64 = 10;
-// PR G (Chetan, 15 Dec 2026): key combinations, exactly the backend's types.KEY_COMBOS (its safe, reversible and asks
-// rows; the backend asks first for "asks") plus cmd+shift+t (cmd+w's undo). Mac names; Windows maps cmd to ctrl.
-// Force quit, lock, log out, power and screenshot combinations are not here: never sent.
-// Freefall parity: cmd+= / cmd+- / cmd+0 (zoom in, zoom out, actual size), safe.
-// Live, 18 Dec 2026: cmd+n (a new email, document or window) and cmd+a (select all), safe.
-pub const KEY_COMBOS: [&str; 50] = [
-    "cmd+t", "cmd+n", "cmd+f", "cmd+a", "cmd+r", "cmd+l", "cmd+[", "cmd+]", "ctrl+tab", "ctrl+shift+tab", "cmd+c", "cmd+z", "cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9", "cmd+w", "cmd+v", "cmd+x", "cmd+q", "cmd+delete", "cmd+shift+delete", "cmd+s", "cmd+p", "cmd+shift+t",
-    "cmd+=", "cmd+-", "cmd+0",
-    // editing and selecting (18 Dec 2026): redo, bold, italic, underline, the field before, select by keys
-    "cmd+shift+z", "cmd+b", "cmd+i", "cmd+u", "shift+tab", "shift+left", "shift+right", "shift+up", "shift+down", "shift+home", "shift+end", "alt+shift+left", "alt+shift+right", "cmd+home", "cmd+end", "cmd+shift+home", "cmd+shift+end",
-];
+// Bug 106 (Chetan, 25 Dec 2026): any combination of real keys, by rule and not by a list; the backend judges what it
+// does. Exactly backend platform/base.is_combo (a test runs both). Mac names; Windows maps cmd to ctrl.
+const COMBO_MODS: [&str; 4] = ["cmd", "ctrl", "alt", "shift"];
+
+/// A combination the shell sends: its modifiers, each once and in COMBO_MODS' order, then one key. Never force quit,
+/// log out, lock, or Windows' security screen: those are the user's.
+pub fn is_combo(name: &str) -> bool {
+    let parts: Vec<&str> = name.split('+').collect();
+    let (base, mods) = match parts.split_last() {
+        Some((b, m)) if !m.is_empty() => (*b, m),
+        _ => return false,
+    };
+    let in_order: Vec<&str> = COMBO_MODS.iter().copied().filter(|m| mods.contains(m)).collect();
+    if in_order != mods {
+        return false;
+    }
+    let real = base == "delete"
+        || (BROWSER_KEYS.contains(&base) && base != "backspace" && !base.starts_with("media") && !base.starts_with("volume"));
+    let has = |m: &str| mods.contains(&m);
+    let users_own = (base == "q" && has("cmd") && (has("ctrl") || has("shift")))
+        || (base == "escape" && has("cmd") && has("alt"))
+        || ((base == "delete" || base == "forwarddelete") && has("alt") && (has("ctrl") || has("cmd")));
+    real && !users_own
+}
 
 #[derive(Debug, PartialEq)]
 pub enum BrowserInput {
-    Key(&'static str),
+    Key(String),
     Scroll(i32), // pages: positive scrolls down
     Back,
 }
@@ -130,7 +145,10 @@ pub fn browser_input(req: &Value) -> Option<(i64, BrowserInput)> {
     let input = match req.get("what").and_then(|v| v.as_str())? {
         "key" => {
             let k = req.get("key").and_then(|v| v.as_str())?;
-            BrowserInput::Key(BROWSER_KEYS.iter().chain(KEY_COMBOS.iter()).copied().find(|x| *x == k)?)
+            if !BROWSER_KEYS.contains(&k) && !is_combo(k) {
+                return None;
+            }
+            BrowserInput::Key(k.to_string())
         }
         "scroll" => {
             let dy = req.get("dy").and_then(|v| v.as_i64()).filter(|d| *d != 0 && d.abs() <= SCROLL_MAX)?;
@@ -600,19 +618,25 @@ mod tests {
     #[test]
     fn browser_input_has_its_own_allowlist_and_needs_a_pid() {
         for k in BROWSER_KEYS {
-            assert_eq!(browser_input(&json!({ "what": "key", "key": k, "pid": 42 })), Some((42, BrowserInput::Key(k))));
+            assert_eq!(browser_input(&json!({ "what": "key", "key": k, "pid": 42 })), Some((42, BrowserInput::Key(k.to_string()))));
         }
         for k in ["a", "z", "f", "k", "0", "9"] {
-            assert_eq!(browser_input(&json!({ "what": "key", "key": k, "pid": 42 })), Some((42, BrowserInput::Key(k))), "{k}");
+            assert_eq!(browser_input(&json!({ "what": "key", "key": k, "pid": 42 })), Some((42, BrowserInput::Key(k.to_string()))), "{k}");
         }
-        for k in KEY_COMBOS {
-            assert_eq!(browser_input(&json!({ "what": "key", "key": k, "pid": 42 })), Some((42, BrowserInput::Key(k))), "{k}");
+        for k in ["cmd+shift+t", "cmd+w", "cmd+enter", "cmd+alt+i", "ctrl+cmd", "cmd+shift+3", "cmd+f5", "alt+delete"] {
+            let want = (k != "ctrl+cmd").then(|| (42, BrowserInput::Key(k.to_string())));
+            assert_eq!(browser_input(&json!({ "what": "key", "key": k, "pid": 42 })), want, "{k}");
         }
-        for k in ["cmd+alt+escape", "cmd+option+esc", "ctrl+cmd+q", "cmd+shift+q", "cmd+shift+3", "cmd+shift+4",
-                  "cmd+shift+5", "cmd+alt+eject", "ctrl+alt+delete", "alt+f4", "cmd+w+q", "cmd+", "+t"] {
+        for k in ["cmd+alt+escape", "cmd+alt+shift+escape", "cmd+ctrl+q", "cmd+shift+q", "cmd+alt+shift+q", "ctrl+alt+delete",
+                  "ctrl+alt+forwarddelete", "ctrl+cmd+q", "shift+cmd+t", "cmd+cmd+t", "cmd+w+q", "cmd+", "+t", "cmd+volumeup", "win+l"] {
             assert_eq!(browser_input(&json!({ "what": "key", "key": k, "pid": 42 })), None, "{k}");
         }
-        for k in ["cmd", "delete", "A", "F", "ab", "Return", "f5", "", "!", "é"] {
+        // the same cases the backend's rule is tested on (tests/test_any_shortcut.py)
+        for row in include_str!("../../tests/fixtures/shortcuts.txt").lines() {
+            let (want, k) = row.split_once(' ').unwrap();
+            assert_eq!(is_combo(k), want == "yes", "{k}");
+        }
+        for k in ["cmd", "delete", "A", "F", "ab", "Return", "f13", "", "!", "é"] {
             assert_eq!(browser_input(&json!({ "what": "key", "key": k, "pid": 42 })), None, "{k}");
         }
         assert_eq!(browser_input(&json!({ "what": "key", "key": "enter" })), None); // no pid

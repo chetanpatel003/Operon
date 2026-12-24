@@ -366,7 +366,7 @@ class DesktopDriver:
         then act() and the gate; through the shell (the front-pid and secure-input checks again, in Rust)."""
         from .. import keys as keys_mod
 
-        name = keys_mod.SHELL_NAME.get(command.key or "")
+        name = keys_mod.shell_name(command.key or "")
         pid = int(self.scope.window.get("pid") or 0)
         if name is None or pid <= 0:
             return done(False, reason=errors.NOT_SUPPORTED)

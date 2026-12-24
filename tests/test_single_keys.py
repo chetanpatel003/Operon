@@ -24,13 +24,14 @@ def test_the_keys_decide_may_use():
         assert bad not in KEYS
 
 
-@pytest.mark.parametrize("text,key", [('key "f"', "f"), ("key F", "f"), ('key "7"', "7"), ("key Space", "Space")])
+@pytest.mark.parametrize("text,key", [('key "f"', "f"), ("key F", "f"), ('key "7"', "7"), ("key Space", "Space"),
+                                      ('key "/"', "/"), ('key "?"', "shift+/"), ('key "F1"', "f1")])
 def test_the_translator_reads_them(text, key):
     got = translator.translate(text)
     assert got.ok and got.command.kind == CommandKind.KEY and got.command.key == key
 
 
-@pytest.mark.parametrize("text", ['key "F1"', 'key "cmd+shift+q"', 'key "ab"', 'key "!"'])
+@pytest.mark.parametrize("text", ['key "F13"', 'key "cmd+shift+q"', 'key "ab"', 'key "é"'])
 def test_the_translator_refuses_anything_else(text):
     got = translator.translate(text)
     assert not got.ok and got.reason == errors.BAD_ARGUMENT
@@ -112,9 +113,10 @@ async def test_the_old_keys_dont_ask_or_check_focus(fb):  # noqa: F811
 
 def test_every_char_key_maps_to_the_shell_and_the_shell_list_matches():
     from backend.companion.autopilot.browser.driver import KEY_MAP
-    from backend.companion.platform.base import BROWSER_KEYS, SHELL_COMBOS
+    from backend.companion.platform.base import BROWSER_KEYS, is_combo
 
-    assert all(KEY_MAP[c] == c for c in CHAR_KEYS) and set(KEY_MAP.values()) <= set(BROWSER_KEYS) | set(SHELL_COMBOS)
+    assert all(KEY_MAP[c] == c for c in CHAR_KEYS) \
+        and all(v in BROWSER_KEYS or is_combo(v) for v in KEY_MAP.values())
 
 
 async def test_f_in_a_youtube_task_goes_with_no_card_of_any_kind(fb):  # noqa: F811

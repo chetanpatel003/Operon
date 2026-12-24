@@ -250,14 +250,14 @@ class ShellClient:
         if kind == "browser":
             # PR B (uix/own-browser): the browser driver's key, scroll or back, into the browser in front only (the
             # shell checks the pid and refuses while a secure field is active)
-            from .base import BROWSER_KEYS, BROWSER_SCROLL_MAX, SHELL_COMBOS
+            from .base import BROWSER_KEYS, BROWSER_SCROLL_MAX, is_combo
 
             what, pid = str(args.get("what") or ""), int(args.get("pid") or 0)
             if pid <= 0:
                 raise NotAttempted("browser: no pid")
             if what == "key":
                 key = str(args.get("key") or "")
-                if key not in BROWSER_KEYS and key not in SHELL_COMBOS:
+                if key not in BROWSER_KEYS and not is_combo(key):
                     raise NotAttempted(f"browser key {key!r} not allowed")
                 return bool(self.request("browser_input", what="key", key=key, pid=pid).get("ok"))
             if what == "scroll":

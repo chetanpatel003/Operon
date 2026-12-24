@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import sys
 import time
 import uuid
 import dataclasses
@@ -25,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional, Protocol, Sequence
 
 from ...same_name import either, fold, program
-from ..autopilot import errors, translator
+from ..autopilot import errors, keys as keys_mod, translator
 from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Lane, Observation
@@ -39,7 +40,7 @@ from .lines import MAX_LINE, LineReader, TooLong
 from .lines import answer as answer_words, is_attempt
 from .modes import Mode
 from .planner import MAX_LINES, PlanRequest, PlannerError
-from .safety import ALLOW, CONFIRM, DENY, READ_ONLY_KINDS, Safety, Verdict
+from .safety import ALLOW, CONFIRM, DENY, READ_ONLY_KINDS, Safety, Verdict, _app as app_of
 
 TEXT_KINDS = frozenset({CommandKind.TYPE, CommandKind.KEY})  # the lines that put text in (a key line can paste)
 # a done line saying text was written by this task
@@ -825,6 +826,8 @@ def key_as_control(line: str, obs: Optional[Observation]) -> str:
     return f"click @{hits[0].ref}" if len(hits) == 1 else line
 
 
+OWN_KEY_LINE = "Force quitting, logging out and locking are yours to do: I don't press those keys."
+
 PLANNER_MISTAKES = frozenset({"invented_value", "check:off_window", "check:no_such_control", "check:control_disabled",
                               "check:bad_argument"})
 
@@ -945,6 +948,8 @@ class Engine:
         self.trace = trace or EngineTrace(self.task_id)
         self.frames = frames or FrameGate()
         self._seen = None  # the last picture the planner was shown
+        self._shortcuts: dict = {}  # (app, window, shortcut) -> it sends or submits (bug 106)
+        self._own_key = False  # the last line refused was a shortcut only the user presses
         self.tasks = tasks_mod.TaskList(goal=goal)
         self._clock = clock
         self._t0 = clock()
@@ -2232,7 +2237,8 @@ class Engine:
         elif (self._prose or self._unread) and self._bad == bad:
             self._bad += 1
             if self._bad >= self.limits.max_bad_lines:
-                return self._result(FAILED, "The AI's plan didn't make sense, so I stopped.")
+                return self._result(FAILED, OWN_KEY_LINE if self._own_key else
+                                    "The AI's plan didn't make sense, so I stopped.")
         return None
 
     async def _line_held(self, line: str, held: Optional[str]) -> Optional[str]:
@@ -2303,6 +2309,7 @@ class Engine:
             self._ran = True
         except _Unread as e:
             self.trace.event("line", ok=False, reason=e.reason, chars=getattr(line, "chars", len(line)))
+            self._own_key = line.lower().startswith("key ") and keys_mod.never(line[4:].strip().strip('"'))
             self._unread = f"NOT RUN ({e.reason}{': ' + e.detail if e.detail else ''}): {line[:80]}\n"
             if self.mode != Mode.DRY_RUN:  # a dry run only lists the steps: nothing is pressed
                 self._unread += "So nothing after it in that reply was run either. Carry on from this screen.\n"
@@ -2464,6 +2471,10 @@ class Engine:
         if verdict.action == ALLOW and asked_send.sends_unseen(cmd, self._wrote, self._obs.where or "") \
                 and not await self._keeps_to_itself(cmd, use_model):
             verdict = Verdict(CONFIRM, "sends_own_words", asked_send.card(asked_send.Message(self._wrote.text, "")))
+        elif verdict.action == ALLOW and use_model and cmd.kind == CommandKind.KEY and keys_mod.unfamiliar(cmd.key) \
+                and self.mode != Mode.DRY_RUN and await self._shortcut_commits(cmd):
+            verdict = Verdict(CONFIRM, "shortcut", f"Press {cmd.key} in {app_of(self._obs)}? It may send or submit "
+                                                   "something.")
         what = describe(cmd, ctl)
         extra = {"origin": origin} if origin else {}
         self.trace.event("line", **command_fields(cmd), **target_fields(ctl), verdict=verdict.action,
@@ -2476,6 +2487,23 @@ class Engine:
             await self._guide(cmd, ctl, verdict, what)
             return
         await self._act(cmd, ctl, verdict, what, t0)
+
+    async def _shortcut_commits(self, cmd: Command) -> bool:
+        """A shortcut the planner wrote that Oculiz has no rule for (bug 106): does it send, submit, order, pay or end a
+        call in this app? The decision call says, once for each shortcut in an app; no answer counts as yes, and the
+        card asks. A shortcut the user named themselves (an instant command) isn't asked about."""
+        app = app_of(self._obs)
+        known = (app, self._obs.title or "", cmd.key)
+        if known not in self._shortcuts:
+            ans = await quick_mod.ask(self.quick, quick_mod.SHORTCUT, (
+                f"KEY: {cmd.key} ({'Mac' if sys.platform == 'darwin' else 'Windows, where cmd is Ctrl'})\nAPP: {app}\n"
+                f"SCREEN: {(self._obs.title or '')[:120]}"))
+            out = ans.value if ans.source == "model" else None
+            self.trace.event("quick", question="shortcut", answer=out, by=ans.source, ms=ans.ms)
+            if out is None:
+                return True
+            self._shortcuts[known] = out
+        return self._shortcuts[known]
 
     async def _keeps_to_itself(self, cmd: Command, use_model: bool) -> bool:
         """Enter with the AI's own words in a box: True when it reaches nobody else, spends nothing and can be undone,

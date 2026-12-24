@@ -46,7 +46,9 @@ type "text"              the same where the cursor is, for a place to write that
 select @N "option"       pick an option
 key "Enter"              a key or shortcut: Enter, Tab, Escape, Backspace, Delete, arrows, Home, End, a letter or digit,
                          "ctrl+a" all, "ctrl+c" copy, "ctrl+x" cut, "ctrl+v" paste, "ctrl+z" undo, "ctrl+y" redo, "ctrl+b",
-                         "ctrl+t", "shift+left", "ctrl+shift+left" (a word), "shift+end" select
+                         "ctrl+t", "shift+left", "ctrl+shift+left" (a word), "shift+end" select,
+                         "ctrl+shift+t" reopen a closed tab, or any other shortcut this app has; never force quit,
+                         log out or lock
 open app "Name"          open an app on this computer (Word, Excel, Spotify, WhatsApp, Notepad, Settings …)
 scroll up | scroll down  also left and right, a count of 1-20 notches, and a place: scroll down 5 at X,Y
 point @N "label"         show the user where something is (ink on the screen; nothing is clicked); or point X,Y

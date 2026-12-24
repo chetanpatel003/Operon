@@ -970,6 +970,25 @@ fn mac_key_code(k: &str) -> Option<u16> {
                 "]" => 30,
                 "=" => 24,
                 "-" => 27,
+                "/" => 44,
+                "\\" => 42,
+                ";" => 41,
+                "'" => 39,
+                "," => 43,
+                "." => 47,
+                "`" => 50,
+                "f1" => 122,
+                "f2" => 120,
+                "f3" => 99,
+                "f4" => 118,
+                "f5" => 96,
+                "f6" => 97,
+                "f7" => 98,
+                "f8" => 100,
+                "f9" => 101,
+                "f10" => 109,
+                "f11" => 103,
+                "f12" => 111,
                 "delete" => 51,
                 "forwarddelete" => 117,
                 _ => return None,
@@ -981,7 +1000,7 @@ pub fn browser_input(pid: i64, input: &crate::shell_socket::BrowserInput) -> boo
     match input {
         BrowserInput::Key(k) => {
             // Windows' way of naming a Mac's: the start and end of a line or of everything are cmd with an arrow
-            let k: &str = match *k {
+            let k: &str = match k.as_str() {
                 "shift+home" => "cmd+shift+left",
                 "shift+end" => "cmd+shift+right",
                 "cmd+home" => "cmd+up",

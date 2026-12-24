@@ -4,6 +4,7 @@ browser's tabs and windows from Files by the browser's own AppleScript. Fakes on
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import re
 from pathlib import Path
@@ -21,23 +22,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 # -- the table -------------------------------------------------------------------------------------------------------------
-def test_the_table_and_the_two_shell_lists_agree():
-    from backend.companion.platform.base import SHELL_COMBOS
+def test_the_shell_takes_every_combination_in_the_table_and_the_two_key_lists_agree():
+    from backend.companion.platform.base import BROWSER_KEYS, is_combo
 
     rust = (ROOT / "src-tauri" / "src" / "shell_socket.rs").read_text(encoding="utf-8")
-    block = rust[rust.index("pub const KEY_COMBOS"):]
-    rust_list = re.findall(r'"([^"]+)"', block[: block.index("];")])
-    want = list(KEY_COMBOS) + ["cmd+shift+t"]
-    assert sorted(SHELL_COMBOS) == sorted(want) == sorted(rust_list)
-    assert set(COMBO_UNDO.values()) <= set(SHELL_COMBOS)
+    block = rust[rust.index("pub const BROWSER_KEYS"):]
+    rows = re.sub(r"//.*", "", block[block.index("= [") + 2: block.index("];") + 1])
+    assert sorted(ast.literal_eval(rows)) == sorted(BROWSER_KEYS)
+    assert all(is_combo(c) for c in KEY_COMBOS) and set(COMBO_UNDO.values()) <= set(KEY_COMBOS)
 
 
-@pytest.mark.parametrize("combo", ["cmd+alt+escape", "ctrl+cmd+q", "cmd+shift+q", "cmd+shift+3", "cmd+shift+4",
-                                   "cmd+option+esc", "ctrl+alt+delete", "alt+f4"])
+@pytest.mark.parametrize("combo", ["cmd+alt+escape", "ctrl+cmd+q", "cmd+shift+q", "cmd+option+esc", "ctrl+alt+delete"])
 def test_never_combinations_are_not_keys(combo):
     assert combo not in KEYS
     got = translator.translate(f'key "{combo}"')
-    assert not got.ok and got.reason == errors.BAD_ARGUMENT
+    assert not got.ok and got.reason == errors.BAD_ARGUMENT and "only the user" in got.detail
 
 
 def test_the_tiers():

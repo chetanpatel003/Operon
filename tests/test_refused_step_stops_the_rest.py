@@ -14,7 +14,7 @@ from tests.engine_fakes import DirectActor, RecHost, mail_driver
 from tests.test_engine_t1 import allow
 
 END = 'done "ok"\n'
-REFUSED = ['key "shift+Escape"', "type @", 'type @1 "' + "a" * 3001 + '"', "type hello there", "click @",
+REFUSED = ['key "cmd+alt+Escape"', "type @", 'type @1 "' + "a" * 3001 + '"', "type hello there", "click @",
            "scroll sideways", 'open url "nonsense"', "files x", "job", "web", "routine", "play", "yours", "select @1",
            "wait_for", "drag 1,2"]
 AFTER = ['key "Enter"', 'click @3 "Send"', 'type @1 "hello"', "scroll down 2", 'open url "https://example.com"',

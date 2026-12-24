@@ -31,6 +31,7 @@ from urllib.parse import urlsplit
 from .. import gate
 from ...same_name import either, readings
 from . import as_seen, errors
+from .keys import unfamiliar
 from .scope import host_of, TaskScope, said, site_of
 from .types import Command, CommandKind, Control, Lane, Observation, Source, Tier, Verdict
 
@@ -489,6 +490,9 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
             c = obs.control(command.ref) if command.ref is not None else None
             named = (c.name if c is not None else "") or command.text or ""
         return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, commits.card_line(kind, named, _where(obs)), v.source)
+    if command.kind == CommandKind.KEY and unfamiliar(command.key or ""):
+        # Bug 106: what it does depends on the app. Here it asks; the engine has its own check instead (a quick AI call)
+        return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, f"Press {command.key} in {_where(obs)}?", v.source)
     if v.tier != Tier.ASK:
         return v
     return Verdict(Tier.CHANGE, True, "", "", v.source)
