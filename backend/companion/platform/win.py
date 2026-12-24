@@ -307,7 +307,9 @@ class WinPlatform:
     def set_on(self, held: Held, text: str) -> bool:
         return self.src.set_on(held.ref, text)
 
-    def act_on(self, held: Held, focus_only: bool = False) -> str:
+    def act_on(self, held: Held, focus_only: bool = False, menu: bool = False) -> str:
+        if menu:
+            return ""  # UI Automation's own way to show a menu hasn't been checked on a Windows PC
         return self.src.act_on(held.ref, focus_only)
 
     def value_of(self, element: dict):

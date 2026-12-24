@@ -106,7 +106,9 @@ class FakePlatform:
         info = self.element_at(px, py, True)
         return Held(info) if info else None
 
-    def act_on(self, held: Held, focus_only: bool = False) -> str:
+    def act_on(self, held: Held, focus_only: bool = False, menu: bool = False) -> str:
+        if menu:
+            return ""
         want = "focus" if focus_only or held.info.get("editable") else "press"
         return want if want in self.supports and self.perform(held.info, want) else ""
 

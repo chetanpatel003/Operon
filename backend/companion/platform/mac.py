@@ -112,10 +112,10 @@ class MacSource:
 
         return ax.hold_at(px, py)
 
-    def act_on(self, el, focus_only: bool = False) -> str:
+    def act_on(self, el, focus_only: bool = False, menu: bool = False) -> str:
         from .. import ax
 
-        return ax.act_on(el, focus_only)
+        return ax.act_on(el, focus_only, menu=menu)
 
     def press_at(self, px: float, py: float) -> str:
         from .. import ax
@@ -291,8 +291,8 @@ class MacPlatform:
     def set_on(self, held: Held, text: str) -> bool:
         return self.src.set_on(held.ref, text)
 
-    def act_on(self, held: Held, focus_only: bool = False) -> str:
-        return self.src.act_on(held.ref, focus_only)
+    def act_on(self, held: Held, focus_only: bool = False, menu: bool = False) -> str:
+        return self.src.act_on(held.ref, focus_only, menu)
 
     def value_of(self, element: dict):
         x, y, w, h = element["rect"]

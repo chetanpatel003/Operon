@@ -98,6 +98,11 @@ class Signals:
             if x is not None and y is not None:
                 self._own_click = (float(x), float(y), self._clock())
 
+    def click_at(self, x: float, y: float) -> None:
+        """The click Oculiz is about to make goes here instead of where expect() said."""
+        with self._lock:
+            self._own_click = (float(x), float(y), self._clock())
+
     def done_acting(self) -> None:
         with self._lock:
             self._acting = max(0, self._acting - 1)

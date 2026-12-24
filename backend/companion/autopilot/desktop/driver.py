@@ -59,6 +59,10 @@ FOCUS_ELSEWHERE = "focus_in_another_box"
 SCREEN_CHANGED = "screen_changed_there"  # the picture the planner aimed at isn't what is there now
 TEXT_NOT_THERE = "text_not_in_the_box"  # typed, then set, and the box still doesn't hold the words
 POINTER_AWAY_S = 0.4  # how long a bar or a menu takes to leave once the pointer has
+# Bug 21: where else on a control the same click may go when something covers its middle, and the kinds of control that
+# do the same wherever they are pressed (never text, where another point is another word, nor a slider or a header).
+OTHER_POINTS = ((0.5, 0.15), (0.5, 0.85), (0.15, 0.5), (0.85, 0.5))
+_SAME_ALL_OVER = {"button", "checkbox", "radio", "link", "menuitem", "listitem", "treeitem", "dataitem", "tab"}
 POINTER_SETTLE_S = 0.15  # a real click: the pointer is there this long before what is under it is checked again
 HOLDS_WAIT_S = 0.6  # how long typed words may take to show in the box's value
 TYPE_FOCUS_S = 0.12  # Drive: after clicking into a box, before typing (the app moves its cursor there)
@@ -435,26 +439,32 @@ class DesktopDriver:
         hit = getattr(self, "_hit", None)
         if command.pointer() and (command.button != "left" or command.count != 1 or command.mods):
             # Freefall parity: another button, more presses or held keys go through the shell's pointer op
-            send = self._sender("click", done, seen=(None, hit), as_seen=self._as_seen(command, hit), x=x, y=y,
-                                button=command.button, count=command.count, mods=list(command.mods), pid=pid)
+            send = self._sure_click(done, x, y, as_seen=self._as_seen(command, hit),
+                                    want=hit if self._label_names(command, hit) else None, how=command)
         else:
-            send = self._sure_click(done, x, y, as_seen=self._as_seen(command, hit))
+            send = self._sure_click(done, x, y, as_seen=self._as_seen(command, hit),
+                                    want=hit if self._label_names(command, hit) else None)
         # Live, 20 Dec (a feedback form, "...then submit it"): the gate got no control for a click_at, so it took the
         # point for a button, and in a task that submits every button commits: the click into "Your name" waited 60 s
         # on a card. What Accessibility says is at the point decides, as for a click on a listed control; with nothing
         # read there it stays a button (it asks), as before.
         return await self._gate(command).run(command, None, self.scope.app, send, at_point=hit)
 
+    @staticmethod
+    def _label_names(command: Command, hit) -> bool:
+        """Accessibility names a control at the point, and it agrees with the label."""
+        from ..fake_driver import names_agree
+
+        name = str((hit or {}).get("name") or "").strip()
+        return bool(name and (command.text or "").strip() and str(hit.get("kind") or "control") != "control"
+                    and names_agree(name, command.text))
+
     def _as_seen(self, command: Command, hit):
         """For a click aimed at a picture: a check, run once the pointer is there, that the spot still looks as it did
         in the picture the planner answered (`planner_frame`, set by the engine; else this driver's last one). Live,
         24 Dec: a dialog closed before the click, and the click opened what was under it. None when Accessibility
         names a control there that agrees with the label, or there is no picture to compare with."""
-        from ..fake_driver import names_agree
-
-        name = str((hit or {}).get("name") or "").strip()
-        if name and (command.text or "").strip() and str(hit.get("kind") or "control") != "control" \
-                and names_agree(name, command.text):
+        if self._label_names(command, hit):
             return None
         frame = getattr(self, "planner_frame", None) or getattr(self, "_last_image", None)
         if frame is None:
@@ -635,15 +645,71 @@ class DesktopDriver:
             return None
         return held
 
-    async def _act_covered(self, done, P, held: Optional[Held], focus_only: bool) -> ActResult:
+    def _halted(self) -> str:
+        return errors.STOPPED if self.stop_requested() else errors.PAUSED if self.pause_requested() else ""
+
+    def _other_points(self, P, want, x: float, y: float):
+        """Other places on the control `want` for the same click, where its window is on top (bug 21)."""
+        if not want or not want.get("rect") or want.get("editable") or want.get("kind") not in _SAME_ALL_OVER:
+            return
+        left, top, w, h = want["rect"]
+        for fx, fy in OTHER_POINTS:
+            p = (left + w * fx, top + h * fy)
+            if p != (x, y) and self._in_window(*p) and escalate.on_top(P, self.scope, *p) is not False:
+                yield p
+
+    async def _is_control(self, P, x: float, y: float, want) -> bool:
+        """What is at another point of `want` is seen to be `want` itself, and nothing private: unreadable is no."""
+        from ... import sensitive
+
+        now = await self._at(P, x, y)
+        owner, mine = int(now.get("pid") or 0), int(self.scope.window.get("pid") or 0)
+        return bool(now) and not (owner and mine and owner != mine) and not (now.get("password") or now.get("secure")) \
+            and _same_control(now, want) \
+            and sensitive.classify(list(self._raw.values()) + [dict(now)], target=dict(now)) is None
+
+    async def _reach(self, P, x: float, y: float, raw, before, want):
+        """The pointer on the target: at (x, y), else at another point of the same control `want` that isn't covered.
+        The point, or None (at_point then says what is over the first one)."""
+        if await self._pointer_there(P, x, y, raw, before):
+            return x, y
+        in_the_way = self.at_point
+        for px, py in self._other_points(P, want, x, y):
+            if self._halted():
+                return None
+            self.signals.expect(px, py)
+            try:
+                await asyncio.to_thread(P.input, "pointer", what="move", x=px, y=py,
+                                        pid=int(self.scope.window.get("pid") or 0))
+                self._left_at = (px, py)
+                await self._sleep(POINTER_SETTLE_S)
+                if await self._is_control(P, px, py, want) and not self._halted():
+                    self.at_point = ""
+                    return px, py
+            except Exception:
+                break  # a shell that can't move the pointer alone
+            finally:
+                self.signals.done_acting()
+        self.at_point = in_the_way
+        return None
+
+    async def _act_covered(self, done, P, held: Optional[Held], focus_only: bool, how=None) -> ActResult:
         """Something came over the target once the pointer was there: no click. The target itself does its own action
-        through Accessibility; when it has none, off_window (at_point says what is in the way)."""
+        through Accessibility; when it has none, off_window (at_point says what is in the way). `how`: a click with
+        another button, count or held keys: only a plain right click has such an action, the control's own menu. When
+        the control doesn't answer in time the menu may be open: that counts as sent, and nothing follows it."""
         did = ""
+        if how is not None and (how.button != "right" or how.count != 1 or how.mods):
+            held = None
         if held is not None:
             try:
-                did = await asyncio.to_thread(P.act_on, held, focus_only)
+                did = await asyncio.to_thread(P.act_on, held, focus_only) if how is None \
+                    else await asyncio.to_thread(P.act_on, held, menu=True)
             except Exception:
                 did = ""
+        if did and how is not None:
+            self.at_point = ""
+            return done(True, changed=None)
         await self._pointer_away(P)
         if did:
             self.at_point = ""
@@ -663,44 +729,56 @@ class DesktopDriver:
 
         return send
 
-    def _sure_click(self, done, x: float, y: float, raw=None, focus_only: bool = False, as_seen=None):
+    def _sure_click(self, done, x: float, y: float, raw=None, focus_only: bool = False, as_seen=None, want=None,
+                    how: Optional[Command] = None):
         """A click on the control the planner meant, the same way everywhere on the screen: the pointer goes there, and
         the click goes only if the target is still what is under it. Else _act_covered, on the element that was there
-        before the move. focus_only: a box about to be typed into is given the cursor, never pressed. as_seen: _as_seen."""
+        before the move. focus_only: a box about to be typed into is given the cursor, never pressed. as_seen: _as_seen.
+        want: the control whose other points may take the click when its middle is covered (`raw` when not given).
+        how: the command, for another button, more presses or held keys. One click or one action, never both."""
         before = dict(getattr(self, "_hit", None) or {})
+        want = None if focus_only else want or raw
 
         async def send() -> ActResult:
             P = platform.get()
             held = await self._hold(P, x, y, raw, before)
-            there, ok, changed = False, False, False
+            if how is not None and held is not None and (as_seen is not None or held.info.get("kind") == "edit"
+                                                                or not _same_control(held.info, want)):
+                held = None  # its menu is asked for only on the control that was meant, never in text
+            there, ok, changed = None, False, False
             self.signals.expect(x, y)
             try:
-                there = await self._pointer_there(P, x, y, raw, before)
+                there = await self._reach(P, x, y, raw, before, want)
                 changed = there and as_seen is not None and not await asyncio.to_thread(as_seen)
                 if there and not changed:
-                    ok = await asyncio.to_thread(P.input, "click", x=x, y=y)
+                    px, py = there
+                    if there != (x, y):
+                        self.signals.click_at(px, py)
+                    if how is None:
+                        ok = await asyncio.to_thread(P.input, "click", x=px, y=py)
+                    else:
+                        ok = await asyncio.to_thread(P.input, "pointer", what="click", x=px, y=py, button=how.button,
+                                                     count=how.count, mods=list(how.mods),
+                                                     pid=int(self.scope.window.get("pid") or 0))
             except Exception:
                 ok = False
             finally:
                 self.signals.done_acting()
             if not there:
-                return await self._act_covered(done, P, held, focus_only)
+                if self._halted():
+                    return done(False, reason=self._halted())
+                return await self._act_covered(done, P, held, focus_only, how)
             if changed:
                 return done(False, reason=SCREEN_CHANGED)
             return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
 
         return send
 
-    def _sender(self, what: str, done, seen=None, as_seen=None, **args):
-        """One shell pointer op, as Oculiz's own input (the watch doesn't take it for the user's). `seen`: (the control,
-        what was at the point): a click then goes only while that is still under the pointer once it is there."""
+    def _sender(self, what: str, done, **args):
+        """One shell pointer op, as Oculiz's own input (the watch doesn't take it for the user's)."""
         async def send() -> ActResult:
             self.signals.expect(args.get("x"), args.get("y"))
             try:
-                if seen is not None and not await self._pointer_there(platform.get(), args["x"], args["y"], *seen):
-                    return done(False, reason=errors.OFF_WINDOW)
-                if as_seen is not None and not await asyncio.to_thread(as_seen):
-                    return done(False, reason=SCREEN_CHANGED)
                 ok = await asyncio.to_thread(platform.get().input, "pointer", what=what, **args)
             except Exception:
                 ok = False
@@ -711,6 +789,23 @@ class DesktopDriver:
         return send
 
     # -- Drive: the place the planner saw, the real pointer, the real keyboard -----------------------------------------
+    async def _free_point(self, raw: dict):
+        """Where to press `raw`: its middle, else, when that is covered, another point of it that is seen to be it.
+        (x, y, "") or (its middle, an errors code)."""
+        x, y, w, h = raw["rect"]
+        cx, cy = x + w / 2, y + h / 2
+        why = await self._point_check(cx, cy, str(raw.get("name") or ""), need_name=False)
+        if why != errors.OFF_WINDOW:
+            return cx, cy, why
+        P = platform.get()
+        for px, py in self._other_points(P, raw, cx, cy):
+            other = await self._point_check(px, py, str(raw.get("name") or ""), need_name=False)
+            if other == errors.SENSITIVE_REGION:
+                return cx, cy, other
+            if not other and _same_control(getattr(self, "_hit", None), raw):
+                return px, py, ""
+        return cx, cy, why
+
     async def _drive_target(self, ref: int):
         """The control at `ref` and the point to press: where it was when the planner looked, with no new look when
         what is at that point now still agrees (the same place, or a name that matches). Else one fresh look, by its
@@ -737,7 +832,7 @@ class DesktopDriver:
                 return None, None, 0, 0, errors.OFF_WINDOW
             if not self._in_window(cx, cy):
                 continue  # scrolled out of the window since: look again
-            why = await self._point_check(cx, cy, str(raw.get("name") or ""), need_name=False)
+            cx, cy, why = await self._free_point(raw)
             if why and why != errors.OFF_WINDOW:
                 return None, None, 0, 0, why
             covered = bool(why)
@@ -945,14 +1040,11 @@ class DesktopDriver:
         pid = int(self.scope.window.get("pid") or 0)
         if pid <= 0 or not self._front_is_this_app(pid) or not self._in_window(cx, cy):
             return done(False, reason=errors.OFF_WINDOW)
-        why = await self._point_check(cx, cy, c.name or "", need_name=False)
+        cx, cy, why = await self._free_point(raw)
         if why:
             return done(False, reason=why)
-        if not command.pointer():  # a plain left click (the fallback above): the shell's plain click op
-            send = self._sure_click(done, cx, cy, raw)
-            return await self._gate(command).run(command, c, self.scope.app, send)
-        send = self._sender("click", done, seen=(raw, getattr(self, "_hit", None)), x=cx, y=cy, button=command.button, count=command.count,
-                            mods=list(command.mods), pid=pid)
+        # a plain left click (the fallback above) goes by the shell's plain click op
+        send = self._sure_click(done, cx, cy, raw, how=command if command.pointer() else None)
         return await self._gate(command).run(command, c, self.scope.app, send)
 
     async def _drag(self, command: Command, done) -> ActResult:
@@ -1249,6 +1341,19 @@ def _same_thing(before, now) -> bool:
         return True
     a, b = _stable(str(before.get("name") or "")), _stable(str(now.get("name") or ""))
     return bool(a and b) and (a == b or a in b or b in a or fp_mod.name_score(a, b) >= NAME_MIN)
+
+
+def _same_control(now, want) -> bool:
+    """What is at another point of `want` is `want` itself (its kind, its place, its name), or a plain cell of that row.
+    Stricter than _same_place: a link or a checkbox inside a row has its own action, and a bar can overlap anything."""
+    if not now or not want or not now.get("rect") or not want.get("rect"):
+        return False
+    (x, y, w, h), (wx, wy, ww, wh) = now["rect"], want["rect"]
+    if now.get("kind") == "dataitem" and want.get("kind") == "listitem":
+        return x >= wx - 4 and y >= wy - 4 and x + w <= wx + ww + 4 and y + h <= wy + wh + 4
+    a, b = _stable(str(now.get("name") or "")), _stable(str(want.get("name") or ""))
+    return now.get("kind") == want.get("kind") and a == b \
+        and all(abs(p - q) <= 4 for p, q in zip(now["rect"], want["rect"]))
 
 
 def _same_place(hit, raw: dict) -> bool:
