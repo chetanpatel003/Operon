@@ -330,6 +330,17 @@ class BrowserDriver(DesktopDriver):
             return keys_mod.TEXT
         return keys_mod.OTHER if role else keys_mod.UNKNOWN
 
+    async def typing_in(self) -> Optional[dict]:
+        """As the desktop driver's, from the task's own page: None when the keyboard isn't in it."""
+        try:
+            page = await self._page_focus()
+        except Exception:
+            return None
+        if not page or not page.get("focus_in_page") or not page.get("focus_role"):
+            return None
+        return {"name": str(page.get("focus_name") or ""), "box": str(page["focus_role"]) in TEXT_ROLES,
+                "secure": bool(page.get("secure_focus")), "page": str(page.get("url") or "")}
+
     async def _focus_name(self) -> str:
         """The name of the box the keyboard is in (keys.field_name), from this key press's read."""
         page = await self._page_focus() or {}

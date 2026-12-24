@@ -2452,7 +2452,8 @@ class Engine:
             verdict = Verdict(ALLOW, "search_enter")  # live, 18 Dec: WhatsApp's search asked "Press Enter?" as if it sent
         else:
             verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.request, use_model=use_model)
-        if verdict.action == ALLOW and asked_send.sends_unseen(cmd, self._wrote, self._obs.where or ""):
+        if verdict.action == ALLOW and asked_send.sends_unseen(cmd, self._wrote, self._obs.where or "") \
+                and not await self._keeps_to_itself(cmd, use_model):
             verdict = Verdict(CONFIRM, "sends_own_words", asked_send.card(asked_send.Message(self._wrote.text, "")))
         what = describe(cmd, ctl)
         extra = {"origin": origin} if origin else {}
@@ -2466,6 +2467,29 @@ class Engine:
             await self._guide(cmd, ctl, verdict, what)
             return
         await self._act(cmd, ctl, verdict, what, t0)
+
+    async def _keeps_to_itself(self, cmd: Command, use_model: bool) -> bool:
+        """Enter with the AI's own words in a box: True when it reaches nobody else, spends nothing and can be undone,
+        so no card (bug 86; Chetan, 25 Dec: something reversible doesn't need asking). The look is from before the
+        typing and words typed at the cursor kept no box, so a YouTube search and prompts to an AI asked "Send ...?".
+        Where the keyboard is now is read first; the box's own name settles it when it can, else the decision call.
+        Not known, no answer, any doubt: False, and the card asks."""
+        if self.mode == Mode.DRY_RUN:
+            return False  # nothing was typed: there is no box to read
+        read, named = getattr(self.driver, "typing_in", None), self._wrote.ctl
+        at = await read() if callable(read) else None
+        if at is not None and (at["secure"] or not at["box"]):
+            return False  # the keyboard isn't in a text box: Enter there may press a button
+        name = at["name"] if at is not None else (named.name or "") if named is not None else ""
+        page = at["page"] if at is not None else ""
+        out, by, ms = asked_send.reaches(name, page), "box", 0
+        if out is None and use_model and self.quick is not None:
+            ans = await quick_mod.ask(self.quick, quick_mod.COMMITS, (
+                f"KEY: {cmd.key}\nFIELD: {name[:80] or '(no name)'}\nWHERE: {(page or self._obs.where or '')[:200]}\n"
+                f"SCREEN: {(self._obs.title or '')[:120]}\nTEXT: {self._wrote.text[:300]}\nTASK: {self.goal[:300]}"))
+            out, by, ms = ans.value if ans.source == "model" else None, ans.source, ans.ms
+        self.trace.event("quick", question="commits", answer=out, by=by, ms=ms, field_read=at is not None)
+        return out is False
 
     async def _guide(self, cmd: Command, ctl: Optional[Control], verdict: Verdict, what: str) -> None:
         """Freefall parity, Guide: show the step (its ring, a point, the step said aloud) and let the user do it.

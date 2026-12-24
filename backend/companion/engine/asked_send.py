@@ -92,6 +92,19 @@ def sends_unseen(cmd: Command, wrote: Optional[Wrote], app: str) -> bool:
                              or _FIND_OR_GO.search(c.name or ""))
 
 
+def reaches(name: str, page: str = "") -> Optional[bool]:
+    """Whether Enter in this box gives its words to other people, as far as its own name (and its page's address) says:
+    True (a chat's or a comment's box), False (a search, an address bar, a prompt to an AI), None (it doesn't say: an
+    unnamed box, or a form's own field, where Enter may send the form in)."""
+    from .. import commits
+
+    if commits.ai_prompt(name, page):
+        return False
+    if commits.sends_on_enter(name):
+        return True
+    return False if commits._GOES.search(name or "") else None
+
+
 def searches(cmd: Command, typed: Optional[Typed]) -> bool:
     """Enter right after typing in a search box: it searches, it never sends."""
     return cmd.kind == CommandKind.KEY and cmd.key == "Enter" and typed is not None and typed.search
