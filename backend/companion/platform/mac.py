@@ -307,6 +307,20 @@ class MacPlatform:
         # on selected text may move it (as on Windows before 19 Dec).
         return False
 
+    def covering(self, window: dict, point=None) -> dict | None:
+        """What is in the way, from the window server's list: every level, unlike windows().stack."""
+        from .. import macos
+        from .shared import cover_of
+
+        try:
+            wins = macos.parse_windows(self.src.window_infos(), self.src.own_pids(), self.src.bundle_id)
+            at = next((i for i, w in enumerate(wins) if w["hwnd"] == window.get("hwnd")), None)
+            now = dict(window, rect=wins[at]["rect"]) if at is not None else window
+            above = [macos._public(w, level=w["layer"], floating=w["layer"] > 0) for w in wins[:at]]
+            return cover_of(above, self.windows().front, now, point)
+        except Exception:
+            return None
+
     def show_window(self, window: dict) -> bool:
         """Bring this window to the front: raised over its app's other windows (by Accessibility, matched by its bounds
         and title), and its app activated. Activating the app alone brings whichever of its windows was last used. True

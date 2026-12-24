@@ -47,6 +47,7 @@ class Scope:
     window: dict
     already_open: set = field(default_factory=set)  # the app's other windows when the driver started
     app: str = ""
+    stuck_under: tuple | None = None  # the floating window that bringing ours forward didn't uncover (escalate.bring_forward)
     no_tree: set = field(default_factory=set)  # windows that gave no controls even when given time, look after look
     tree_misses: dict = field(default_factory=dict)  # a window -> looks in a row that were empty even given time
     slow_tree: set = field(default_factory=set)  # windows that answer only when given time: given it at once

@@ -953,6 +953,7 @@ class Engine:
         self._ran = False  # this reply had a command that could be read
         self._prose = False  # it had a line that is no command at all
         self._unread = ""  # this reply's last command that couldn't be, and why (for the planner)
+        self._covered: Optional[tuple] = None  # (the window in the way, the first look whose planner was told of it)
         self._unseen = False  # an action since the last look whose effect nothing confirmed
         self._answers: list[str] = []
         self.last_task = last_task  # E3: {"goal", "steps"} of the last finished task, for `routine save`
@@ -1999,7 +2000,38 @@ class Engine:
         self.trace.event("look", n=self.looks, controls=len(obs.controls), picture=obs.image is not None,
                          **({"blank": blank.get("why"), "full_screen": blank.get("full_screen")} if blank else {}),
                          ms=int((time.monotonic() - t0) * 1000))
+        if blank.get("why") == "not_front":
+            self._in_the_way(self.looks)
         return obs
+
+    def _in_the_way(self, told_at: int) -> str:
+        """Another app's window is over the task's (the driver's `covered`): the line for the planner, "" when there is
+        none. Live, 23 Dec (eng-eec129307c): a call window over Chrome refused every click and key for 96 s and nobody
+        said so. `told_at`: the first look whose planner sees the line; one that saw it and is still stopped by the same
+        window can't get past it, so the user is told which one it is."""
+        cover = getattr(self.driver, "covered", None)
+        if not cover:
+            return ""
+
+        def text(s, n: int) -> str:  # another app's words: one line of data
+            return " ".join(str(s or "").replace('"', "'").split())[:n]
+        scope = getattr(self.driver, "scope", None)
+        app, ours = text(cover["app"], 40) or "another app", text(getattr(scope, "app", ""), 40) or "the app"
+        self.trace.event("covered", app=app, floating=cover["floating"], level=cover["level"])
+        was, at = self._covered or (0, 0)
+        if was != cover["hwnd"]:
+            self._covered = (cover["hwnd"], told_at)
+        elif at < told_at and modes.acts(self.mode):
+            raise _Finish(self._result(FAILED, f"{app}'s window is in front of {ours}. Move or close it, then say "
+                                               "continue."))
+        title = text(cover["title"], 60)
+        named = f' ("{title}")' if title else ""
+        line = (f"A window of {app}{named} "
+                + (f"floats above {ours} and covers it here" if cover["floating"] else f"is in front of {ours} and stays there")
+                + ": move it, close it, or ask the user.")
+        if line not in self._answers[-3:]:
+            self._answers.append(line)
+        return line
 
     async def _plan_and_run(self, obs: Observation) -> Optional[EngineResult]:
         image = self.frames.pick(obs.image) if not self._document else None  # its own words are all there
@@ -3000,6 +3032,7 @@ class Engine:
             # changed=None and the slips never reset): the planner's earlier slips are forgiven. max_bad_lines counts slips IN A ROW (live, 23
             # Dec: a Canva post was 7 steps in when its third scattered slip of the task ended it)
             self._bad = 0
+            self._covered = None  # the window in the way was got past
         if asked_send.pastes(cmd):
             self._last_insert = "paste"
         elif cmd.kind == CommandKind.TYPE:
@@ -3040,6 +3073,9 @@ class Engine:
             there = str(getattr(self.driver, "at_point", "") or "")
             if there:
                 self.driver.at_point = ""
+            if res.reason == "off_window" and self._in_the_way(self.looks + 1):
+                self._miss("off_window")
+                raise _Replan()
             self._answers.append(f'"{what[:80]}" DIDN\'T WORK ({res.reason or "no change"}): '
                                  + (f'what is really at that point is "{there}", which you did not mean. ' if there else
                                     "nothing that takes text has the cursor: click into the place to write first. "

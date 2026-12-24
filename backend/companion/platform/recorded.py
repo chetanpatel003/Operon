@@ -291,6 +291,11 @@ class RecordedWinSource:
                 return self._win(w)
         return self._win(None)
 
+    def windows_above(self, hwnd: int) -> list[dict]:
+        """snap["above"]: the windows a test puts over the others (logical points)."""
+        return [dict(self._win(w), level=int(bool(w.get("floating"))), floating=bool(w.get("floating")))
+                for w in (self.snap.get("above") or [])]
+
     def app_windows(self, area, limit: int) -> list[dict]:
         return [self._win(w) for w in (self.snap.get("app_windows") or [])][:limit]
 

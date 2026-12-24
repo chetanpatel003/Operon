@@ -346,6 +346,40 @@ def shell_surfaces(area: tuple[int, int, int, int] | None = None, desktop: bool 
     return [w for w in out if w]
 
 
+def windows_above(hwnd: int) -> list[dict]:
+    """The windows over this one (all of them when it isn't there), top first, in physical pixels: any that can be
+    seen and takes clicks, also an always-on-top one ("floating") or a tool window."""
+    if not IS_WINDOWS:
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    out: list[dict] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, _l):
+        if int(h) == int(hwnd or 0):
+            return False
+        ex = user32.GetWindowLongW(h, -20)
+        if not user32.IsWindowVisible(h) or user32.IsIconic(h) or ex & 0x20:  # WS_EX_TRANSPARENT: clicks go through
+            return True
+        cloaked = ctypes.c_int(0)
+        try:
+            ctypes.windll.dwmapi.DwmGetWindowAttribute(h, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+        except Exception:
+            pass
+        info = _window_info(h) if not cloaked.value else {}
+        if not info or info["title"] in _OWN_OVERLAYS or info["rect"][2] < 8 or info["rect"][3] < 8:
+            return True
+        top = bool(ex & 0x8)  # WS_EX_TOPMOST
+        out.append(dict(info, level=int(top), floating=top))
+        return len(out) < 40
+
+    user32.EnumWindows(cb, 0)
+    return out
+
+
 def window_at(px: float, py: float) -> dict:
     """The topmost real app window at a physical screen point (skipping
     Oculiz's overlays, tool windows, hidden and cloaked windows)."""

@@ -289,6 +289,9 @@ class Platform(Protocol):
     def browser_page(self, window: dict, enable: bool = False) -> dict | None: ...  # PR B: a browser window's page
     def document_text(self, window: dict, cap: int = 12000) -> str: ...  # the window's page/document, all its text
     def show_window(self, window: dict) -> bool: ...           # F2: bring a window to the front (tab_reuse)
+    # The window of another app that is in the way of this one, over a point of it or over all of it, or None:
+    # {app, title, level, floating, rect, hwnd, pid} (shared.cover_of). Read only.
+    def covering(self, window: dict, point=None) -> dict | None: ...
     def perform(self, element: dict, action: str, value: str | None = None) -> bool: ...
     def input(self, kind: str, **args) -> bool: ...
     def watch(self, kinds, callback: Callable[[dict], None]) -> Callable[[], None]: ...
@@ -316,6 +319,9 @@ class NoPlatform:
 
     def document_text(self, window: dict, cap: int = 12000) -> str:
         return ""  # no screen access
+
+    def covering(self, window: dict, point=None) -> dict | None:
+        return None
 
     def show_window(self, window: dict) -> bool:
         return False  # F2: no screen access

@@ -152,6 +152,11 @@ class FakePlatform:
         copied = [i["text"] for i in self.inputs if i.get("kind") == "clipboard"]
         return copied[-1] if copied else self.clipboard_before
 
+    def covering(self, window: dict, point=None) -> dict | None:
+        from .shared import cover_of
+
+        return cover_of(list(self.snap.get("above") or []), self.windows().front, window, point)
+
     def show_window(self, window: dict) -> bool:
         """F2: recorded, never done."""
         self.inputs.append({"kind": "show_window", "hwnd": (window or {}).get("hwnd")})

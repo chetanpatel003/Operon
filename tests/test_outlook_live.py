@@ -53,7 +53,7 @@ async def test_a_control_the_quick_look_missed_is_looked_for_again_with_time(mon
 
     import inspect
 
-    src = inspect.getsource(dmod.DesktopDriver.act)
+    src = inspect.getsource(dmod.DesktopDriver._act)
     assert "observe(patient=True)" in src  # the press path looks once more, with time, before no_such_control
     assert dmod.PATIENT_LOOK_S >= 2.0
     d = D()

@@ -8,6 +8,45 @@ import re
 import time
 
 MAX_ELEMENTS = 110
+COVER_SHARE = 0.05  # with no point asked about: a window over less of the task's window than this isn't what covers it
+
+
+def cover_of(above: list[dict], front: dict | None, window: dict, point=None) -> dict | None:
+    """Which window of another app is in the way of `window`: over `point`, else over the window, or in front of it.
+    `above`: the windows over it, front to back, each with its "level" (0: an ordinary window) and "floating" (kept
+    above every app's ordinary windows, so bringing `window` forward can't uncover it). None when nothing is, or when
+    it is a window of its own app (a dialog, a menu), or when the point isn't in the window at all."""
+    pid, rect = int(window.get("pid") or 0), window.get("rect")
+    if not pid or not rect:
+        return None
+
+    def over(r) -> float:
+        w = min(r[0] + r[2], rect[0] + rect[2]) - max(r[0], rect[0])
+        h = min(r[1] + r[3], rect[1] + rect[3]) - max(r[1], rect[1])
+        return max(0, w) * max(0, h)
+
+    def holds(r) -> bool:
+        return r[0] <= point[0] < r[0] + r[2] and r[1] <= point[1] < r[1] + r[3]
+
+    above = [w for w in above if w.get("rect")]
+    other = front if front and front.get("hwnd") and int(front.get("pid") or 0) not in (0, pid) else None
+    hit = next((w for w in above if other and w.get("hwnd") == other["hwnd"]), other)
+    if point is not None:
+        if not holds(rect):
+            return None
+        there = next((w for w in above if holds(w["rect"])), None)
+        if there is not None:
+            hit = there
+    elif hit is None:
+        most = max(above, key=lambda w: over(w["rect"]), default=None)
+        hit = most if most and over(most["rect"]) >= COVER_SHARE * rect[2] * rect[3] else None
+    if hit is None or int(hit.get("pid") or 0) in (0, pid):
+        return None
+    app = str(hit.get("app") or hit.get("process") or "")
+    title = str(hit.get("title") or "")
+    return {"app": app, "title": "" if title == app else title, "level": int(hit.get("level") or 0),
+            "floating": bool(hit.get("floating")), "rect": hit.get("rect"), "hwnd": int(hit.get("hwnd") or 0),
+            "pid": int(hit.get("pid") or 0)}
 
 _STOP = {"the", "and", "for", "how", "can", "where", "what", "this", "that", "with", "from", "into", "get", "want",
          "need", "make", "show", "tell", "find", "button", "exactly", "please", "highlight", "click", "here", "there",
