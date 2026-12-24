@@ -73,15 +73,6 @@ def _run(fn, timeout: float):
         return None
 
 
-def trusted() -> bool:
-    try:
-        from ApplicationServices import AXIsProcessTrusted
-
-        return bool(AXIsProcessTrusted())
-    except Exception:
-        return False
-
-
 def warm_up() -> None:
     _run(lambda: __import__("ApplicationServices"), timeout=20)
 

@@ -4,8 +4,9 @@ nothing, clicks nothing and calls no model (so it costs no credits).
     In the app:  GET /api/companion/engine/doctor (Settings → Engine → Check)
     From a CLI:  oculiz-backend --doctor   (or: python run_server.py --doctor)
 
-Each check is {"check", "ok": True | False | None (couldn't tell), "line"}. Missing permissions say how to grant them,
-and that a new version of the app needs them granted again.
+Each check is {"check", "ok": True | False | None (couldn't tell, or a next step), "line"}. Missing permissions say how
+to grant them, and that a new version of the app needs them granted again. Permissions come from P.health() (on a Mac,
+macos.permissions(), the one reader) and are worded as Settings → Companion words them; the doctor never asks macOS.
 """
 
 from __future__ import annotations
@@ -22,23 +23,28 @@ PANES = {"screen_recording": "System Settings → Privacy & Security → Screen 
          "microphone": "System Settings → Privacy & Security → Microphone"}
 WHAT_FOR = {"screen_recording": "to see the screen", "accessibility": "to read buttons and fields and to act",
             "microphone": "for push-to-talk"}
+ASK_BUTTON = "Ask macOS now"  # the Microphone row's button in Settings → Companion
 
 
 def _row(check: str, ok: Optional[bool], line: str) -> dict:
     return {"check": check, "ok": ok, "line": line}
 
 
-def _microphone() -> Optional[bool]:
-    try:
-        from AVFoundation import AVCaptureDevice, AVMediaTypeAudio  # not always bundled
-
-        return int(AVCaptureDevice.authorizationStatusForMediaType_(AVMediaTypeAudio)) == 3  # authorized
-    except Exception:
-        return None
+def _permission(key: str, value) -> dict:
+    """One permission's row. `value` is as macos.permissions() gives it; anything that isn't a clear answer couldn't be
+    checked, and is never called missing (permState in frontend/extras.js reads it the same way)."""
+    name = key.replace("_", " ").capitalize()
+    if value is True or value == "allowed":
+        return _row(key, True, f"{name}: allowed.")
+    if value is False or value == "denied":
+        return _row(key, False, f"{name} is missing ({WHAT_FOR[key]}). Turn on Oculiz in {PANES[key]}. {REGRANT}")
+    if value == "undecided":  # Oculiz isn't in macOS's list until macOS has asked once
+        return _row(key, None, f"{name}: macOS hasn't asked you yet ({WHAT_FOR[key]}). Press '{ASK_BUTTON}' in "
+                               "Settings → Companion.")
+    return _row(key, None, f"{name}: couldn't check. If something doesn't work, look in {PANES[key]}.")
 
 
 def permissions() -> list[dict]:
-    out: list[dict] = []
     try:
         from .. import platform
 
@@ -51,20 +57,7 @@ def permissions() -> list[dict]:
         h = P.health() or {}
     except Exception:
         h = {}
-    status = {"screen_recording": h.get("screen_recording"), "accessibility": h.get("accessibility"),
-              "microphone": _microphone()}
-    for key, ok in status.items():
-        name = key.replace("_", " ").capitalize()
-        if ok is True:
-            out.append(_row(key, True, f"{name}: allowed."))
-        elif ok is False:
-            out.append(_row(key, False, f"{name} is missing ({WHAT_FOR[key]}). Turn on Oculiz in {PANES[key]}. "
-                                        f"{REGRANT}"))
-        else:
-            out.append(_row(key, None, f"{name}: couldn't tell. If push-to-talk doesn't hear you, check "
-                                       f"{PANES[key]}." if key == "microphone" else
-                            f"{name}: couldn't tell. Check {PANES[key]}."))
-    return out
+    return [_permission(key, h.get(key)) for key in PANES]
 
 
 def drivers() -> list[dict]:

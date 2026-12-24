@@ -349,21 +349,30 @@ def set_clipboard_image(png_path: str) -> bool:
 
 def permissions() -> dict:
     """What the companion needs on a Mac, and whether it has it. A permission that can't be read is None (the
-    microphone: "unknown"), never False: "off" would send the user to turn on what may already be on."""
-    ax = screen = None
+    microphone: "unknown"), never False: "off" would send the user to turn on what may already be on. The reads are
+    here and nowhere else in the backend (tests/permission_guard.py)."""
+    return {"accessibility": accessibility_allowed(), "screen_recording": screen_recording_allowed(),
+            "microphone": microphone_status()}
+
+
+def accessibility_allowed() -> bool | None:
+    """None: it couldn't be read. Never asks."""
     try:
         from ApplicationServices import AXIsProcessTrusted
 
-        ax = bool(AXIsProcessTrusted())
+        return bool(AXIsProcessTrusted())
     except Exception:
-        pass
+        return None
+
+
+def screen_recording_allowed() -> bool | None:
+    """None: it couldn't be read. Never asks."""
     try:
         from Quartz import CGPreflightScreenCaptureAccess
 
-        screen = bool(CGPreflightScreenCaptureAccess())
+        return bool(CGPreflightScreenCaptureAccess())
     except Exception:
-        pass
-    return {"accessibility": ax, "screen_recording": screen, "microphone": microphone_status()}
+        return None
 
 
 def microphone_status() -> str:
