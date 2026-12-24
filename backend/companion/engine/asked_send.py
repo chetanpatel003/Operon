@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
+from ...same_name import readings, visible
 from ..autopilot import keys
 from ..autopilot.scope import said
 from ..autopilot.types import Command, CommandKind, Control, Observation
@@ -45,7 +46,7 @@ class Message:
 
 
 def _fold(s: str) -> str:
-    return " ".join(re.findall(r"\w+", (s or "").casefold()))
+    return " ".join(re.findall(r"\w+", visible(s).casefold()))
 
 
 @dataclass(frozen=True)
@@ -279,10 +280,11 @@ def people(obs: Observation, words: str) -> set:
     for c in obs.controls:
         if (c.role or "").lower() not in _ROWS:
             continue
-        name = _fold(re.sub(r"^\d+\s+unread\s+messages?\s+", "", c.name or "", flags=re.I))
-        first = name.split(" ")[0] if name else ""
-        if len(first) > 2 and first not in _NOT_A_NAME and said(first, words):
-            out.add(" ".join(name.split()[:8]))
+        for row in readings(c.name):  # a second person by either reading is a second person
+            name = _fold(re.sub(r"^\d+\s+unread\s+messages?\s+", "", row, flags=re.I))
+            first = name.split(" ")[0] if name else ""
+            if len(first) > 2 and first not in _NOT_A_NAME and said(first, words):
+                out.add(" ".join(name.split()[:8]))
     return out
 
 

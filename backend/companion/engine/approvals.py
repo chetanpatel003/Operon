@@ -33,6 +33,7 @@ import re
 from typing import Optional
 from urllib.parse import urlsplit
 
+from ...same_name import readings
 from ..autopilot.types import Command, CommandKind, Control, Observation
 
 log = logging.getLogger(__name__)
@@ -85,7 +86,11 @@ def purpose_of(cmd: Command, ctl: Optional[Control], rule: str = "") -> str:
         return ""
     if cmd.kind == CommandKind.KEY:
         return SEND if rule == "risky_name:send" else ""
-    label = " ".join(label_of(cmd, ctl).split())
+    got = {_label_purpose(" ".join(n.split()), rule) for n in readings(label_of(cmd, ctl))}
+    return got.pop() if len(got) == 1 else ""  # a yes reaches further only when every reading is the same act
+
+
+def _label_purpose(label: str, rule: str) -> str:
     if _SEND_NAME.match(label) and not _NOT_JUST_SEND.search(label):
         return SEND
     if rule == "check:upload" or _UPLOAD_NAME.match(label):

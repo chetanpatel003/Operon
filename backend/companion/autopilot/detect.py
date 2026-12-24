@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from ...same_name import either
 from .. import sensitive
 from . import errors
 from .tiers import CAPTCHA_ROLES, PERMISSION_ROLES, SECURE_ROLES
@@ -35,6 +36,7 @@ _PAGE_PERMISSION = re.compile(r"\b(?:would like|wants|is asking|asks)\s+(?:to\s+
                               r"send you notifications|know your location)\b|\bwants access\b|"
                               r"\ballow\b[^.\n]{0,40}\bto (?:access|use|control)\b", re.I)
 _PERMISSION_BUTTON = re.compile(r"^\s*(?:allow|don'?t allow|deny|block|always allow|allow once|ok)\s*$", re.I)
+_CODE_BOX = re.compile(r"code|otp|pin", re.I)
 _FIELD_NAME_USER = re.compile(r"e-?mail|user ?name|phone|mobile|account|login|user id", re.I)
 
 _CODES = {  # what sensitive.classify finds; detect's own page rules return their codes directly
@@ -73,14 +75,14 @@ def classify(obs: Observation, *, target: Optional[Control] = None, ours: frozen
     # Page-level rules: what the controls alone can't say.
     fields = [c for c in obs.controls if _as_dict(c)["kind"] == "edit" and not c.secure]
     text = f"{obs.title}\n{obs.data_text[:2000]}"
-    if _PAGE_CAPTCHA.search(text) and any((c.role or "").lower() == "checkbox" for c in obs.controls):
+    if either(_PAGE_CAPTCHA.search, text) and any((c.role or "").lower() == "checkbox" for c in obs.controls):
         return errors.CAPTCHA
-    if _PAGE_CODE.search(text) and any(re.search(r"code|otp|pin", c.name or "", re.I) or c.secure for c in fields):
+    if either(_PAGE_CODE.search, text) and any(either(_CODE_BOX.search, c.name) or c.secure for c in fields):
         return errors.TWO_FACTOR
-    if _PAGE_PERMISSION.search(text) and sum(1 for c in obs.controls if _PERMISSION_BUTTON.search(c.name or "")) >= 2:
+    if either(_PAGE_PERMISSION.search, text) and sum(1 for c in obs.controls if either(_PERMISSION_BUTTON.search, c.name)) >= 2:
         return errors.PERMISSION_PROMPT
     if login_url and (
-            any(c.secure for c in obs.controls) or any(_FIELD_NAME_USER.search(c.name or "") for c in fields)):
+            any(c.secure for c in obs.controls) or any(either(_FIELD_NAME_USER.search, c.name) for c in fields)):
         return errors.SIGN_IN
     return ""
 
@@ -104,9 +106,9 @@ def page_blocked(obs: Observation, *, ours: frozenset = frozenset()) -> str:
     if hit is not None and hit.kind == "captcha":
         return errors.CAPTCHA
     text = f"{obs.title}\n{obs.data_text[:2000]}"
-    if _PAGE_CAPTCHA.search(text) and any((c.role or "").lower() == "checkbox" for c in obs.controls):
+    if either(_PAGE_CAPTCHA.search, text) and any((c.role or "").lower() == "checkbox" for c in obs.controls):
         return errors.CAPTCHA
-    if _PAGE_PERMISSION.search(text) and sum(1 for c in obs.controls if _PERMISSION_BUTTON.search(c.name or "")) >= 2:
+    if either(_PAGE_PERMISSION.search, text) and sum(1 for c in obs.controls if either(_PERMISSION_BUTTON.search, c.name)) >= 2:
         return errors.PERMISSION_PROMPT
     return ""
 
@@ -143,6 +145,6 @@ def step_blocked(obs: Observation, target: Optional[Control], *, ours: frozenset
         if hit.kind == "payment" and kind == "payment":
             return errors.PAYMENT
     text = f"{obs.title}\n{obs.data_text[:2000]}"
-    if _as_dict(target)["kind"] == "edit" and _PAGE_CODE.search(text) and re.search(r"code|otp|pin", target.name or "", re.I):
+    if _as_dict(target)["kind"] == "edit" and either(_PAGE_CODE.search, text) and either(_CODE_BOX.search, target.name):
         return errors.TWO_FACTOR
     return ""

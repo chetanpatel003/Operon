@@ -27,6 +27,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
+from ...same_name import both, either
 from ..autopilot import errors, tiers
 from ..autopilot.scope import TaskScope, build as build_scope
 from ..autopilot.types import COMBO_ASKS, KEY_COMBOS, Command, CommandKind, Control, Lane, Observation, Tier
@@ -225,9 +226,13 @@ _DEPENDS = re.compile(r"\b(?:ok|okay|yes|continue|apply|accept|allow|agree|done|
 def plainly_named(name: str) -> bool:
     """A click target whose own words say it only moves around or shows something: real words (an icon or a lone
     symbol isn't), nothing risky.which flags, and none of the words whose meaning depends on the dialog."""
+    return both(_plainly, name)
+
+
+def _plainly(name: str) -> bool:
     from . import risky
 
-    words = " ".join((name or "").split())
+    words = " ".join(name.split())
     return len(re.findall(r"[^\W\d_]", words)) >= 2 and not risky.which(words) and not _DEPENDS.search(words)
 
 
@@ -241,7 +246,7 @@ def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope],
             and getattr(check, "allowed", False) and not getattr(check, "reason_code", ""):
         return "navigate"
     if cmd.kind == CommandKind.CLICK and ctl is not None and not ctl.secure and cmd.button == "left" and not cmd.mods \
-            and (ctl.role or "").lower() == "button" and " ".join((ctl.name or "").lower().split()) in _PAD \
+            and (ctl.role or "").lower() == "button" and both(lambda n: " ".join(n.lower().split()) in _PAD, ctl.name) \
             and check is not None and getattr(check, "allowed", False) and not getattr(check, "reason_code", ""):
         return "number_pad"
     if cmd.kind in (CommandKind.CLICK, CommandKind.CLICK_AT) and cmd.count == 1 and cmd.button == "left" \
@@ -291,6 +296,10 @@ _CONTACT = re.compile(r"\s*(?:[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\+?[\d\s()-]{8,20})\s
 _TERMINAL = re.compile(r"terminal|powershell|\bcmd\b|command prompt|conhost|\bbash\b|iterm|warp|putty", re.I)
 
 
+def _asks_a_fact(name: str) -> bool:
+    return bool(_FACT_FIELD.search(name)) and not _NOT_A_FACT.search(name)
+
+
 def composed(cmd: Command, ctl: Optional[Control], obs: Observation, scope: TaskScope, check: Optional[object]) -> str:
     """Text that isn't the user's own words. "" when that isn't why Check refused; "write": the AI wrote it, as asked (a
     list, a letter, a search); "invented": a fact about the user nobody gave; "terminal": text there can run.
@@ -303,8 +312,8 @@ def composed(cmd: Command, ctl: Optional[Control], obs: Observation, scope: Task
         return ""
     if _TERMINAL.search(f"{obs.where or ''} {obs.title or ''}"):
         return "terminal"
-    name = (ctl.name or "") if ctl is not None else ""
-    if _CONTACT.fullmatch(cmd.text or "") or (_FACT_FIELD.search(name) and not _NOT_A_FACT.search(name)):
+    name = ctl.name if ctl is not None else ""
+    if _CONTACT.fullmatch(cmd.text or "") or either(_asks_a_fact, name):
         return "invented"
     return "write"
 

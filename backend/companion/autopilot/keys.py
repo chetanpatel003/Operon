@@ -12,6 +12,7 @@ from __future__ import annotations
 import time
 from typing import Awaitable, Callable, Optional
 
+from ...same_name import either
 from . import errors
 from .types import CHAR_KEYS, COMBO_ASKS, COMBO_REVERSIBLE, COMBO_UNDO, KEY_COMBOS, KEYS
 
@@ -54,7 +55,11 @@ SEND_CARD = 'Send what\'s typed in "{field}" in {app}? Pressing {key} there send
 
 def sends(field_name: str) -> bool:
     """The focused field sends what is typed in it when Enter is pressed (by its accessible name)."""
-    n = " ".join(str(field_name or "").split())[:80]
+    return either(_sending, field_name)
+
+
+def _sending(field_name: str) -> bool:
+    n = " ".join(field_name.split())[:80]
     return bool(n and _SENDS.search(n) and not _NOT_SENDS.search(n))
 
 

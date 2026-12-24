@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import re
 
+from ..same_name import both, either, readings, visible
+
 SEND, SUBMIT, ORDER, PAY, END = "send", "submit", "order", "pay", "end"
 KINDS = (SEND, SUBMIT, ORDER, PAY, END)
 
@@ -115,8 +117,13 @@ def of_key_press(key: str, name: str = "", role: str = "", scope=None, *, live: 
     return ""
 
 
-def _clean(name: str) -> str:
+def _shown(name: str) -> str:
     return " ".join(str(name or "").split())[:120]
+
+
+def _clean(name: str) -> str:
+    """A name as every rule here reads it: without the marks nobody sees ("\\u200eleave call", bug 50)."""
+    return _shown(visible(name))
 
 
 def _core(name: str) -> str:
@@ -131,6 +138,10 @@ def of_words(name: str) -> str:
     """The commit a control's own words name, or "". "Send", "Place your order", "Buy now", "Pay ₹499", "Submit",
     "Senden", "Leave call"; never "Search", "Add to cart", "Proceed to checkout", "The Inner Game of Tennis", "Sent
     items", "Leave page"."""
+    return either(_words_kind, name)
+
+
+def _words_kind(name: str) -> str:
     core = _core(name)
     if not core:
         return ""
@@ -200,7 +211,7 @@ def live_session(obs=None, *, names=(), titles=()) -> bool:
     t += [str(x or "") for x in (titles or ())]
     if any(of_words(x) == END for x in n):
         return True
-    return any(_TITLE_LIKE.search(x) for x in t if x and "://" not in x and len(x) <= 120)
+    return any(_TITLE_LIKE.search(x) for y in t for x in readings(y) if x and "://" not in x and len(x) <= 120)
 
 
 # A title that is a session's own: the session's noun leads it, ends it, or is followed by "with", "in", "-" or "|"
@@ -220,6 +231,10 @@ def of_press(name: str, role: str = "", scope=None, *, live: bool = False, words
     last button's generic words ("Confirm", "OK") are that payment or submission; in a task that sends, a button with
     no words at all (a paper plane, an icon) may be the Send. `live`: the screen is a call or a meeting, where a bare
     "Leave", "End" or "Hang up" ends it. Ending a session the task's words asked to end is not asked about."""
+    return either(lambda n: _press(n, role, scope, live, words), name)
+
+
+def _press(name: str, role: str, scope, live: bool, words) -> str:
     k = of_words(name)
     if k == END:
         return _ended(scope, words)
@@ -252,7 +267,7 @@ _AI_SITES = re.compile(r"(?:^|[/.])(?:claude\.ai|chatgpt\.com|chat\.openai\.com|
 
 def ai_prompt(field_name: str, where: str = "") -> bool:
     """The box is an AI assistant's prompt (by its name, or the page it is on)."""
-    return bool(_AI_PROMPT.search(_clean(field_name or "")[:80]) or (where and _AI_SITES.search(where)))
+    return bool(both(lambda n: _AI_PROMPT.search(_clean(n)[:80]), field_name) or (where and _AI_SITES.search(where)))
 
 
 _AI_TITLE = re.compile(r"(?:^|[-|\u2013\u2014]\s*)(?:claude|chatgpt|gemini|microsoft\s+copilot|copilot|perplexity|grok|"
@@ -273,6 +288,10 @@ def ai_screen(obs) -> bool:
 
 def sends_on_enter(field_name: str) -> bool:
     """The focused field sends its words on Enter (a chat's message box, a comment box)."""
+    return either(_sending_box, field_name)
+
+
+def _sending_box(field_name: str) -> bool:
     n = _clean(field_name)[:80]
     return bool(n and _SEND_FIELD.search(n) and not _NOT_SEND_FIELD.search(n))
 
@@ -294,6 +313,10 @@ def of_key(key: str, field_name: str = "", scope=None, field_value: str = "", *,
     send, in any field that isn't plainly a search, an address or a subject (live, 23 Dec: WhatsApp's message box had
     no name the screen could read, and Enter sent the message with no card). Closing the window or quitting the app
     in a call or a meeting (`live`) ends it. Every other key is not a commit."""
+    return either(lambda n: _key(key, n, scope, field_value, live, words), field_name)
+
+
+def _key(key: str, field_name: str, scope, field_value: str, live: bool, words) -> str:
     if live and key in CLOSE_KEYS:
         return _ended(scope, words)
     if key not in SEND_KEYS or ai_prompt(field_name):
@@ -383,7 +406,6 @@ def card_line(kind: str, name: str = "", app: str = "") -> str:
     """The card's words for a commit."""
     app = app_label(app)
     where = f" in {app}" if app else ""
-    what = f' "{_clean(name)[:60]}"' if _clean(name) else ""
     if kind == END:
         n = _clean(name)
         if re.search(r"\b(?:shar(?:e|ing)|present(?:ing)?)\b", n, re.I):
@@ -392,7 +414,7 @@ def card_line(kind: str, name: str = "", app: str = "") -> str:
         noun = m.group(1).lower() if m else "call"
         verb = "Leave" if noun != "call" and re.match(r"^\W*(?:leave|exit|quit)", n, re.I) else "End"
         return f"{verb} the {noun}{where}?"  # "End the call in WhatsApp?", "Leave the meeting in Zoom?"
-    return {SEND: f"Send it now{where}?{(' (' + _clean(name)[:40] + ')') if what else ''}",
+    return {SEND: f"Send it now{where}?{(' (' + _shown(name)[:40] + ')') if _clean(name) else ''}",
             SUBMIT: f"Submit this{where}?",
             ORDER: f"Place this order{where}?",
             PAY: f"Pay now{where}?"}.get(kind, f"Go ahead{where}?")
