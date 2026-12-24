@@ -217,11 +217,22 @@ def bring_on_top(scope, x: float, y: float) -> bool:
     P = platform.get()
     if on_top(P, scope, x, y) is not False:
         return True
+    return bring_forward(P, scope, lambda: on_top(P, scope, x, y) is not False, (x, y))
+
+
+def bring_forward(P, scope, there, point=None) -> bool:
+    """The task's window brought to the front; `there()` says whether that worked. A window that floats above every app
+    can't be put behind: one try for each, then no more waiting on it (the driver says what is in the way)."""
     try:
-        P.show_window(scope.window)
+        cover = P.covering(scope.window, point) if hasattr(P, "covering") else None
+        key = (cover["hwnd"], point is not None) if cover and cover["floating"] else None
+        if key is None or getattr(scope, "stuck_under", None) != key:
+            P.show_window(scope.window)
+        ok = bool(there())
     except Exception:
         return False
-    return on_top(P, scope, x, y) is not False
+    scope.stuck_under = None if ok else key
+    return ok
 
 
 def press_point(host, rect) -> tuple[float, float]:

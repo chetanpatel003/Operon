@@ -29,7 +29,7 @@ import time
 from typing import Optional
 from urllib.parse import urlsplit
 
-from ... import platform
+from ... import escalate, platform
 from ...platform import front as front_mod
 from .. import errors
 from ..desktop.driver import DesktopDriver
@@ -146,13 +146,14 @@ class BrowserDriver(DesktopDriver):
         try:
             if not self.may_raise or int((P.windows().front or {}).get("pid") or 0) != self.pid or self._user_did():
                 return False
-            P.show_window(self.scope.window)
         except Exception:
             return False
-        return self._front_is_mine()
+        return escalate.bring_forward(P, self.scope, self._front_is_mine)
 
     def _blank(self, why: str) -> None:
         self.blank = {"why": why, "full_screen": self._full_screen()}
+        if why == "not_front":
+            self.covered = self._cover()
 
     def _went_away(self, why: str) -> None:
         self._away = True
@@ -202,7 +203,7 @@ class BrowserDriver(DesktopDriver):
         area = (page or {}).get("web_rect")
         url = str((page or {}).get("url") or "")
         self.url_unreadable = not area or not url.lower().startswith(("http://", "https://"))
-        self.blank = None
+        self.blank = self.covered = None
         if self.url_unreadable:
             self._blank("not_front" if not self._front_is_mine() else "no_page" if not page else
                         "no_web_rect" if not area else "url_unreadable")
@@ -223,11 +224,11 @@ class BrowserDriver(DesktopDriver):
                            window_id=obs.window_id, ts=obs.ts)
 
     # -- acting ------------------------------------------------------------------------------------------------------
-    async def act(self, command: Command) -> ActResult:
+    async def _act(self, command: Command) -> ActResult:
         self._acted, self._acted_at = True, time.monotonic()
         k = command.kind
         if k in (CommandKind.CLICK, CommandKind.TYPE, CommandKind.SELECT, CommandKind.WAIT_FOR):
-            return await super().act(command)
+            return await super()._act(command)
         t0 = time.monotonic()
 
         def done(ok: bool, changed=None, reason: str = "") -> ActResult:
@@ -256,12 +257,12 @@ class BrowserDriver(DesktopDriver):
             return r
         if k == CommandKind.SCROLL:
             if command.direction in ("left", "right") or command.x is not None:
-                return await super().act(command)  # Freefall parity: sideways or at a point: the pointer (Drive)
+                return await super()._act(command)  # Freefall parity: sideways or at a point: the pointer (Drive)
             pages = max(1, min(10, round(command.amount / 3))) if command.amount else 1
             dy = pages if (command.direction or "down") == "down" else -pages
             return await self.gate.run(command, None, where, lambda: self._shell(done, "scroll", dy=dy))
         if k in (CommandKind.DRAG, CommandKind.HOVER):
-            return await super().act(command)  # Freefall parity: Drive's pointer, the same checks as the desktop lane
+            return await super()._act(command)  # Freefall parity: Drive's pointer, the same checks as the desktop lane
         if k == CommandKind.BACK:
             return await self.gate.run(command, None, where, lambda: self._back(done))
         if k == CommandKind.OPEN_URL:
@@ -295,11 +296,7 @@ class BrowserDriver(DesktopDriver):
         "" when a key may go, else the errors code that says why not."""
         why = await self._ready()
         if why in ("not_front", FOCUS_OUTSIDE):
-            try:
-                shown = await asyncio.to_thread(platform.get().show_window, self.scope.window)
-            except Exception:
-                shown = False
-            if shown:
+            if await asyncio.to_thread(escalate.bring_forward, platform.get(), self.scope, self._front_is_mine):
                 why = await self._ready()
         return errors.OFF_WINDOW if why == "not_front" else why or ""
 

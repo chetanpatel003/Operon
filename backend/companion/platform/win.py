@@ -37,6 +37,11 @@ class WinSource:
 
         return displays.foreground_window()
 
+    def windows_above(self, hwnd: int) -> list[dict]:
+        from .. import displays
+
+        return displays.windows_above(hwnd)
+
     def window_at(self, px: float, py: float) -> dict:
         from .. import displays
 
@@ -317,6 +322,23 @@ class WinPlatform:
         from .. import uia
 
         return uia.in_selection(*self._map().to_phys(px, py))
+
+    def covering(self, window: dict, point=None) -> dict | None:
+        """What is in the way, from Win32's own order: always-on-top and tool windows too, unlike windows().stack."""
+        from ... import apps
+        from .shared import cover_of
+
+        try:
+            dm = self._map()
+            hwnd = int(window.get("hwnd") or 0)
+            above = [dm.window(w) for w in self.src.windows_above(hwnd)]
+            wins = self.windows()
+            now = next((w for w in [wins.front, *wins.stack] if hwnd and w.get("hwnd") == hwnd and w.get("rect")), window)
+            front = wins.front if apps.canonical(str(wins.front.get("process") or "")) not in apps.OWN else None
+            return cover_of([w for w in above if apps.canonical(str(w.get("process") or "")) not in apps.OWN],
+                            front, now, point)
+        except Exception:
+            return None
 
     def show_window(self, window: dict) -> bool:
         """F2 (tab_reuse): bring a window to the front (restored if minimised). A recorded source: False."""

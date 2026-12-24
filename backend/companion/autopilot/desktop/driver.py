@@ -98,6 +98,7 @@ class DesktopDriver:
         # ring only asked the user to act while Oculiz kept working, and their key press then stopped the task as a
         # takeover (live, 22 Dec, WhatsApp's search box). The engine sets this to False.
         self.hand_to_user = True
+        self.covered: Optional[dict] = None  # the other app's window behind the last off_window or empty look, if any
         self._confirmed: Optional[Command] = None  # F238: the one command the user said yes to on Check's card
         self._clock, self._sleep = clock, sleep
         base = host if host is not None else _host()
@@ -249,6 +250,26 @@ class DesktopDriver:
         return obs.control(refs[raws.index(hit[0])])
 
     async def act(self, command: Command) -> ActResult:
+        r = await self._act(command)
+        self.covered = await asyncio.to_thread(self._cover, command) if r.reason == errors.OFF_WINDOW else None
+        return r
+
+    def _cover(self, command: Optional[Command] = None) -> Optional[dict]:
+        """The other app's window that is in the way of the task's (Platform.covering), at the command's own place."""
+        point = None
+        if command is not None and command.x is not None and command.y is not None:
+            point = (command.x, command.y)
+        elif command is not None and command.ref is not None:
+            raw = self._raw.get(command.ref) or (getattr(self, "_seen", None) or {}).get(command.ref) or {}
+            if raw.get("rect"):
+                x, y, w, h = raw["rect"]
+                point = (x + w / 2, y + h / 2)
+        try:
+            return platform.get().covering(self.scope.window, point)
+        except Exception:
+            return None
+
+    async def _act(self, command: Command) -> ActResult:
         t0 = time.monotonic()
 
         def done(ok: bool, changed=None, reason: str = "") -> ActResult:
@@ -975,13 +996,7 @@ class DesktopDriver:
 
         if mine(front):
             return True
-        try:
-            if not P.show_window(self.scope.window):
-                return False
-            front = P.windows().front or {}
-        except Exception:
-            return False
-        return mine(front)
+        return escalate.bring_forward(P, self.scope, lambda: mine(P.windows().front or {}))
 
     async def _send_key(self, **args) -> bool:
         """A key through the shell. It says no, with nothing sent, when the task's app isn't the active one: Oculiz's
