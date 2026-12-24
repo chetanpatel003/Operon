@@ -788,8 +788,15 @@ def act_on(el, focus_only: bool = False, timeout: float = 0.8) -> str:
 
 def confirm_focused(pid: int, cancel: bool = False, timeout: float = 0.6) -> str:
     """Enter (or Escape) by Accessibility, delivered to the field itself: no key goes through the keyboard's stream, so
-    it can't reach another window or a panel above the app. Live, 22 Dec: Enter as a key never reached Amazon's search."""
-    return _run(lambda: _confirm_focused(pid, "AXCancel" if cancel else "AXConfirm"), timeout) or "unsupported"
+    it can't reach another window or a panel above the app. Live, 22 Dec: Enter as a key never reached Amazon's search.
+    "unsure" (bug 63): no answer in time. The app may have taken it, or take it yet, so it is never pressed another way."""
+    def go() -> str:
+        try:
+            return _confirm_focused(pid, "AXCancel" if cancel else "AXConfirm")
+        except Exception:
+            return "unsupported"  # it broke before the press
+
+    return _run(go, timeout) or "unsure"
 
 
 def press_at(px: float, py: float, timeout: float = 0.8) -> str:
