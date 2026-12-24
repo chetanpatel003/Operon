@@ -81,15 +81,15 @@ def dead_button(text="Nothing to see"):
     return FakeDriver([Screen("a", [FakeControl("button", "Refresh")], data_text=text, where="https://a.test/")])
 
 
-async def test_a_dead_button_fails_and_so_does_the_enter_retry_then_guide():
+async def test_a_dead_button_is_pressed_once_then_guide():
     d = dead_button()
-    d.screens["a"].controls[0].state = frozenset({"focused"})  # F231: Enter only while the button holds focus
+    d.screens["a"].controls[0].state = frozenset({"focused"})  # bug 87: no Enter on it either
     host = FakeHost()
     ap = L.Autopilot(goal="click Refresh on a.test", driver=d, decider=ScriptDecider([click("Refresh")]), host=host,
                      enabled=lambda: True)
     res = await ap.run()
     acts = [c[1] for c in d.calls if c[0] == "act"]
-    assert [(c.kind, c.key) for c in acts] == [(CommandKind.CLICK, ""), (CommandKind.KEY, "Enter")]
+    assert [(c.kind, c.key) for c in acts] == [(CommandKind.CLICK, "")]
     assert (res.state, res.reason) == (L.TO_GUIDE, errors.HANDED_TO_GUIDE)
 
 

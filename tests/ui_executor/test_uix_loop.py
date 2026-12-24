@@ -71,7 +71,7 @@ async def test_ok_steps_have_an_empty_reason():
 
 # -- retry a different way, then Guide ---------------------------------------------------------------------------
 async def test_a_retry_that_works_the_second_way():
-    d = form_driver(results=[ActResult(ok=True, changed=False)])  # the first click does nothing
+    d = form_driver(results=[ActResult(ok=False, reason=errors.NO_SUCH_CONTROL)])  # the first click never went
     d.screens["form"].controls[4].state = frozenset({"focused"})  # F231: Enter only while the button holds focus
     dec = ScriptDecider([click("Search"), 'done "ok"'])
     ap, host, trace, did, clock = make(d, dec)
@@ -81,7 +81,7 @@ async def test_a_retry_that_works_the_second_way():
     assert [a.kind.value for a in acts] == ["click", "key"] and acts[1].key == "Enter"  # a different way
     outs = [r["outcome"] for r in trace.rows]
     assert outs[0].startswith("failed") and outs[1].startswith("done") and "2nd way" in outs[1]
-    assert trace.rows[0]["reason"] == errors.NOTHING_CHANGED and host.guides == []
+    assert trace.rows[0]["reason"] == errors.NO_SUCH_CONTROL and host.guides == []
 
 
 async def test_typing_that_does_not_take_is_not_retried():
@@ -94,7 +94,7 @@ async def test_typing_that_does_not_take_is_not_retried():
 
 
 async def test_a_step_that_fails_twice_goes_to_guide():
-    d = form_driver(results=[ActResult(ok=True, changed=False), ActResult(ok=True, changed=False)])
+    d = form_driver(results=[ActResult(ok=False, reason=errors.NO_SUCH_CONTROL), ActResult(ok=True, changed=False)])
     d.screens["form"].controls[4].state = frozenset({"focused"})  # F231: the second way needs the button focused
     dec = ScriptDecider([click("Search")])
     ap, host, trace, did, clock = make(d, dec)

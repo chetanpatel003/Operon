@@ -121,10 +121,34 @@ async def test_a_dead_plain_button_without_focus_gets_no_enter():
 
 
 @pytest.mark.parametrize("role", ["button", "link"])
-async def test_a_dead_plain_button_or_link_that_holds_focus_gets_one_enter(role):
+async def test_a_click_that_went_through_is_never_made_again(role):
     d = Page([FakeControl(role, "Refresh")], focus_after_click=True)
     res, host, _ = await run(d, lambda o: f'click @{ref(o, "Refresh")}', goal="click Refresh on a.test")
-    assert d.sent() == ["click", "Enter"]  # once, on the button itself, then the user
+    assert d.sent() == ["click"]  # bug 87: a slow page may still act on it
+    assert "check the screen" in handed_over(res, host)
+
+
+@pytest.mark.parametrize("role", ["button", "link"])
+async def test_a_click_that_never_went_through_gets_one_enter_on_the_focused_button(role):
+    d = Page([FakeControl(role, "Refresh", state=frozenset({"focused"}))],
+             results=[ActResult(False, reason=errors.NO_SUCH_CONTROL)])
+    res, host, _ = await run(d, lambda o: f'click @{ref(o, "Refresh")}', goal="click Refresh on a.test")
+    assert d.sent() == ["click", "Enter"]  # the first press this button gets
+    handed_over(res, host)
+
+
+async def test_a_click_that_went_through_is_not_made_again_where_the_button_moved_to():
+    d = Page([FakeControl("button", "Next", path=("Form", "button:0"))])
+    real = d.act
+
+    async def ran_then_moved(command):
+        res = await real(command)
+        d.screens["a"].controls = [FakeControl("button", "Next", path=("Form", "Footer", "button:0"))]
+        return ActResult(False, changed=False, reason=errors.NOTHING_CHANGED)
+
+    d.act = ran_then_moved
+    res, host, _ = await run(d, lambda o: f'click @{ref(o, "Next")}', goal="click Next on a.test")
+    assert d.sent() == ["click"]
     handed_over(res, host)
 
 
