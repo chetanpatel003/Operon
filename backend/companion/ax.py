@@ -804,7 +804,33 @@ def _act_on(el, focus_only: bool = False) -> str:
     return ""
 
 
-def act_on(el, focus_only: bool = False, timeout: float = 0.8) -> str:
+def _show_menu(el) -> str:
+    """A right click's own action: "menu" when the control showed its menu, "unsure" when the app didn't say, "" when
+    nothing was done. Not in text: there the menu is about the word under the pointer."""
+    from ApplicationServices import AXUIElementCopyActionNames, AXUIElementGetPid, AXUIElementPerformAction
+
+    try:
+        _e, pid = AXUIElementGetPid(el, None)
+        role = _attr(el, "AXRole")
+        if int(pid or 0) in (0, os.getpid(), os.getppid()) or not role or role in _EDITABLE \
+                or _attr(el, "AXSubrole") == "AXSecureTextField":
+            return ""  # gone, Oculiz's own, or a box
+        err, names = AXUIElementCopyActionNames(el, None)
+        if err or "AXShowMenu" not in (names or ()):
+            return ""
+    except Exception:
+        return ""
+    try:
+        err = AXUIElementPerformAction(el, "AXShowMenu")
+    except Exception:
+        return "unsure"
+    return "menu" if err == 0 else "" if err in _NOT_DONE else "unsure"
+
+
+def act_on(el, focus_only: bool = False, timeout: float = 0.8, menu: bool = False) -> str:
+    if menu:  # an app may answer only once the menu closes: no answer in time means it may well be open
+        said = _run(lambda: _show_menu(el), timeout)
+        return "unsure" if said is None else said
     return _run(lambda: _act_on(el, focus_only), timeout) or ""
 
 

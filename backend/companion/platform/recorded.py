@@ -179,7 +179,7 @@ class RecordedMacSource:
         got = self.element_detail(px, py)
         return (got, None) if got else None
 
-    def act_on(self, el, focus_only: bool = False) -> str:
+    def act_on(self, el, focus_only: bool = False, menu: bool = False) -> str:
         return ""
 
     def press_at(self, px: float, py: float) -> str:
@@ -338,7 +338,7 @@ class RecordedWinSource:
         got = self.element_detail(px, py)
         return (got, None) if got else None
 
-    def act_on(self, el, focus_only: bool = False) -> str:
+    def act_on(self, el, focus_only: bool = False, menu: bool = False) -> str:
         return ""
 
     def press_at(self, px: float, py: float) -> str:

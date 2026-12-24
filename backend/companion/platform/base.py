@@ -278,8 +278,9 @@ class Platform(Protocol):
     def value_on(self, held: Held) -> str | None: ...  # what a held element's box holds now (never a private field)
     def set_on(self, held: Held, text: str) -> bool: ...
     # Does what a click on it would, by an action it says it has: "focus" (a text box), "press", "confirm"; "" for none.
-    # focus_only: only the cursor. Never on a private field or on Oculiz itself.
-    def act_on(self, held: Held, focus_only: bool = False) -> str: ...
+    # focus_only: only the cursor. Never on a private field or on Oculiz itself. menu: a right click's action instead:
+    # "menu", "unsure" (no answer in time: it may be open) or "" (nothing was done).
+    def act_on(self, held: Held, focus_only: bool = False, menu: bool = False) -> str: ...
     def value_of(self, element: dict) -> str | None: ...       # a field's value (undo, phase 4)
     def focused(self) -> dict | None: ...                      # the element with keyboard focus (phase 5)
     def read_clipboard(self) -> str | None: ...                # the clipboard's text (undo, phase 4)
@@ -357,7 +358,7 @@ class NoPlatform:
     def set_on(self, held, text) -> bool:
         return False
 
-    def act_on(self, held, focus_only=False) -> str:
+    def act_on(self, held, focus_only=False, menu=False) -> str:
         return ""
 
     def perform(self, element, action, value=None) -> bool:
