@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from ..autopilot.translator import FIRST_WORDS, MAX_REPLY, starts_command
+from ..autopilot.translator import FIRST_WORDS, MAX_REPLY, after_capital, full_stop, is_sentence, starts_command
 
 # The one length limit here, for memory and junk: the most a whole reply may hold, so no real command meets it. What a
 # command may hold (text to type, an address, a brief) is its own reader's limit, which tells the planner.
@@ -108,9 +108,14 @@ ENGINE_WORDS = frozenset(ENGINE_FORMS)
 
 
 def is_attempt(line: str) -> bool:
-    """The line starts with a word of the command language: a command, or one written wrongly. Anything else is prose."""
+    """The line starts with a word of the command language: a command, or one written wrongly. Anything else is prose,
+    and so is a line that is clearly a sentence ("Make sure the box is ticked."): the planner explaining itself."""
     m = re.match(r"\s*([A-Za-z_]+)", line or "")
-    return bool(m) and m.group(1).lower() in ENGINE_WORDS | FIRST_WORDS
+    word = m.group(1).lower() if m else ""
+    if word in ENGINE_WORDS:  # its words may be the task itself, the quotes forgotten: only a full stop makes it clear
+        rest = after_capital(line)
+        return not (rest and full_stop(line) and not rest.startswith('"') and not re.match(ENGINE_FORMS[word], rest))
+    return word in FIRST_WORDS and not is_sentence(line)
 
 
 def is_command(row: str) -> bool:

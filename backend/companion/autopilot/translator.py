@@ -485,6 +485,51 @@ def starts_command(line: str) -> bool:
     return False
 
 
+_SENTENCE = re.compile(r"\s*[A-Z][a-z]*[,:]?\s+(.+)")  # a word with a capital, then more words, on one line
+_FULL_STOP = re.compile(r"[.!?:\u2026][\"'\u201d\u2019)]*\s*$")
+# Their words may be the text itself, its quotes forgotten ("Type Hello, see you soon."), and what comes after them
+# needs it typed, asked or waited for: never taken for a sentence.
+_NEEDED = (CommandKind.TYPE, CommandKind.ASK, CommandKind.WAIT_FOR)
+SENTENCE_WORDS = 5  # with no full stop: "Click the link to go on", not "Click Send"
+
+
+def after_capital(line: str) -> str:
+    """What follows the first word of a line that starts as a sentence does, with a capital; "" when it doesn't. The
+    language is written in lower case, and so is every command in the logs (24 Dec: 810 of 810)."""
+    m = _SENTENCE.fullmatch(line or "")
+    return m.group(1).strip() if m else ""
+
+
+def full_stop(line: str) -> bool:
+    return bool(_FULL_STOP.search(line))
+
+
+def is_sentence(line: str) -> bool:
+    """A line that starts with one of this file's command words and is clearly a sentence, not a command written badly
+    ("Click the link to go on"). A capital first, a plain word next (no quote, @ref or number: a command's), and a full
+    stop, or enough words with no part of them a command. When it isn't clear it is a command (bug 75)."""
+    rest = after_capital(line)
+    if not rest[:1].isalpha() or re.search(r"@\d|://", rest):
+        return False
+    words, stop = line.split(), full_stop(line)
+
+    def reads(text: str) -> bool:
+        try:
+            return bool(_parse(text))
+        except _Bad:
+            return False
+
+    try:
+        _, kind, _ = _verb([("word", w) for w in words])
+    except _Bad:  # "Open the inbox": the language has only open url and open app
+        kind = None
+    if kind in _NEEDED or kind in (CommandKind.OPEN_URL, CommandKind.OPEN_APP):
+        return False
+    if stop:
+        return len(words) > 2 and not reads(_FULL_STOP.sub("", line))
+    return len(words) >= SENTENCE_WORDS and kind not in (CommandKind.SAY, CommandKind.DONE) and not reads(" ".join(words[:2]))
+
+
 def translate(reply: str) -> Parsed:
     """The reply's one Command, or a refusal. Never raises, never runs anything."""
     try:
