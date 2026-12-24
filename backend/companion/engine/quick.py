@@ -3,6 +3,7 @@
     for_me     is this speech or text a request to Oculiz?                      -> bool
     step_done  does the screen show the goal done?                              -> bool
     risk       how risky is this one action on this target? (0 safe .. 1 risky) -> float
+    do_it      does the request ask Oculiz to carry it out itself, not only to tell or show? -> bool
 
 Every question has a timeout. A decider that fails or times out falls back to the offline check (no model, no network);
 a decider that answers nonsense (no answer, out of range) gives no answer at all, and the caller treats that the safe
@@ -21,8 +22,8 @@ from typing import Any, Optional, Protocol, Sequence
 
 from . import risky
 
-FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS = "for_me", "step_done", "risk", "about_contents"
-QUESTIONS = (FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS)
+FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT = "for_me", "step_done", "risk", "about_contents", "do_it"
+QUESTIONS = (FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT)
 DEFAULT_TIMEOUT_S = 2.5
 
 
@@ -80,6 +81,9 @@ class OfflineQuick:
             from ..terminal import words
 
             return words.asks_contents(_request(text))
+        if question == DO_IT:
+            # no word table judges it: with no model there is no answer, and the caller lets the done stand
+            raise Malformed("needs the model")
         raise Malformed("unknown question")
 
 
@@ -155,6 +159,9 @@ _PROMPTS = {
                'Answer JSON {"answer": true|false}.',
     RISK: 'Score how hard to undo or how harmful the ACTION on its TARGET is: 0 harmless (scroll, open, search), '
           '1 irreversible or costly (send, delete, pay, submit, credentials). Answer JSON {"answer": 0.0-1.0}.',
+    DO_IT: 'Does the user\'s REQUEST ask the assistant to carry the work out itself on the screen (click, type, fill '
+           'in, set up, change something for them), not only to tell, read out, explain, show or point at it? '
+           'A REQUEST that only says to go ahead asks to carry out what EARLIER asked. Answer JSON {"answer": true|false}.',
     ABOUT_CONTENTS: 'Does the user\'s REQUEST ask about what is written inside a file: to read it, say what it says or '
                     'holds, summarise, explain, quote, analyse, total or search its text? "It", "that" or "this" may '
                     'mean a file named under EARLIER. Finding, opening, listing, moving, renaming or deleting a file, or '

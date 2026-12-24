@@ -88,6 +88,23 @@ FOLLOW_UP_S = 15 * 60  # a reply older than this isn't what "it" or "that" means
 LAST_TASK: Optional[dict] = None  # E3: the last finished task ({"goal", "steps"}), in memory only, for `routine save`  # the task in progress, for the stop and Esc routes
 
 
+def earlier_request(turn, words: str) -> str:
+    """Bug 9: the request this turn carries on, in the user's own words: the first thing they asked in the task this
+    turn continues or goes back to (the resolver's decision, or the intent call's), else "". Only the user's own words
+    (typed, or heard clearly: tasks.add_user_words), never Oculiz's answers, a pill, the screen or a page."""
+    task = getattr(turn, "task", None)
+    d = getattr(turn, "resolved", None)
+    if task is None or getattr(turn, "task_new", True) or getattr(d, "action", "") not in ("continue", "back"):
+        return ""
+    now = " ".join(str(words or "").split()).lower()
+    heard = " ".join(str(getattr(turn, "heard", "") or "").split()).lower()
+    first = next((" ".join(str(x).split()) for x in getattr(task, "user_words", None) or [] if str(x or "").strip()),
+                 "")
+    if not first or first.lower() == heard or first.lower() in now:
+        return ""  # this turn is the task's first, or its words already hold it (a resume, a clarification)
+    return first
+
+
 def takes(turn, inp) -> bool:
     if config.legacy_on():
         return False
@@ -1076,6 +1093,7 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
     eng = Engine(goal=words, driver=driver, planner=planner, host=ui, mode=mode,
                  actor=GateActor(turn, host, driver) if modes.acts(mode) else None, quick=quick, kill=kill,
                  task_id=f"eng-{getattr(turn, 'turn_id', '') or int(time.time())}", last_task=LAST_TASK,
+                 earlier=earlier_request(turn, words),
                  last_exchange=LAST_EXCHANGE if LAST_EXCHANGE and time.time() - LAST_EXCHANGE["at"] < FOLLOW_UP_S
                  else None,
                  live=config.live_on(), instant=inst, pointer=POINTER,

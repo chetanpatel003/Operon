@@ -210,6 +210,9 @@ def wants_answer(goal: str) -> bool:
     return bool(_re.search(_ASKS, (goal or "").lower()))
 
 
+DO_IT_PUSH = ("THE USER ASKED YOU TO DO IT, AND NOTHING HAS BEEN DONE IN THIS TASK: nothing was clicked, typed or "
+              "changed. Act on the screen now. If a step must be the user's own (signing in, a password, a key or "
+              "code only they have, a permission prompt), write done saying exactly which step is theirs and why.")
 SLOW_RETRIES = 2  # a slow planner reply is asked again this many times in one task before the task gives up
 
 
@@ -890,10 +893,16 @@ class Engine:
                  quick: Optional[quick_mod.QuickDecider] = None, limits: EngineLimits = EngineLimits(),
                  task_id: str = "", trace: Optional[EngineTrace] = None, frames: Optional[FrameGate] = None,
                  kill: Optional[KillSwitch] = None, last_task: Optional[dict] = None, live: bool = False,
-                 last_exchange: Optional[dict] = None,
+                 last_exchange: Optional[dict] = None, earlier: str = "",
                  instant=None, pointer=None, player=None, opener=None, rebind=None, files=None, jobs=None, direct=None, office=None,
                  forward=None, clock=time.monotonic) -> None:
         self.goal = goal
+        # Bug 9 (live, 24 Dec): "Yeah. Do it for me." after "help me with the Splitwise sync steps on this page" was
+        # planned with only its own words, read step 1 out again and acted on nothing. A follow-up that carries its
+        # task on brings the task's earlier request, the user's own words, to the planner and the scope (`request`).
+        # Code's checks on what kind of request this is still read this turn's words (`goal`).
+        self.earlier = " ".join(str(earlier or "").split())
+        self._pushed_to_act = False  # bug 9: a do-request that ended done with nothing done was asked once more
         self.driver, self.planner, self.host = driver, planner, host
         self.mode = modes.effective(mode)  # a fresh profile, or an acting mode without its Settings row: dry-run
         if modes.acts(self.mode) and actor is None:
@@ -1100,7 +1109,7 @@ class Engine:
     # -- run -------------------------------------------------------------------------------------------------------
 
     async def run(self) -> EngineResult:
-        self.trace.event("start", mode=self.mode.value, goal_len=len(self.goal))
+        self.trace.event("start", mode=self.mode.value, goal_len=len(self.request), carried=bool(self.request != self.goal))
         try:
             res = await self._run()
         except _Finish as f:
@@ -1264,7 +1273,7 @@ class Engine:
             await self.host.say(line)
             return self._result(REFUSED, line)
         if inst.kind == "open":
-            self.safety.allow_app(self.goal, inst.text)  # the user named this app: it's in the task's scope
+            self.safety.allow_app(self.request, inst.text)  # the user named this app: it's in the task's scope
         self.trace.event("instant", kind=inst.kind, outcome="run", commands=len(cmds))
         t0 = time.monotonic()
         self._open_only = inst.kind in ("open", "open_site") and len(cmds) == 1 \
@@ -1753,7 +1762,7 @@ class Engine:
         """The play is done and the request asks for more: say so, give the planner the link it opened (Oculiz found it
         for the user's own words, so it may be typed), and plan the rest on a fresh look."""
         self._played = (name, url)
-        self.safety.allow_value(self.goal, url)
+        self.safety.allow_value(self.request, url)
         self.trace.event("play", phase="more", origin="planner")
         await self.host.say(line)
         self._stale = True
@@ -1884,6 +1893,18 @@ class Engine:
         self.trace.event("document", read=bool(self._document), chars=len(self._document),
                          ms=int((time.monotonic() - t0) * 1000))  # never its name or words
 
+    @property
+    def request(self) -> str:
+        """What the user asks in this task, in their own words: this turn's, and the task's earlier request when this
+        turn carries it on (this turn's words first, so a cut never loses them)."""
+        if not self.earlier or self.earlier.lower() in (self.goal or "").lower():
+            return self.goal
+        room = max(0, 560 - len(self.goal))
+        if room < 40:
+            return self.goal
+        before = self.earlier if len(self.earlier) <= room else self.earlier[:room - 1].rstrip() + "…"
+        return f'{self.goal} (this carries on the task the user started with: "{before}")'
+
     def _context(self) -> str:
         """E3: what the planner may know about routines: names only, and the last finished task's words."""
         parts = []
@@ -1993,7 +2014,7 @@ class Engine:
             # the first page the task looks at, also when it opened something or worked on a file first; never a page
             # it reached by clicking or typing (a link in a message is not the user's own page)
             self._on_web = True
-            self.safety.start_page(self.goal, obs.where)
+            self.safety.start_page(self.request, obs.where)
         if self._before is None or not self.acted:
             self._before = control_names(obs)  # the screen before Oculiz did anything: what "done" is checked against
         blank = (getattr(self.driver, "blank", None) or {}) if not obs.controls else {}
@@ -2052,7 +2073,7 @@ class Engine:
             except Exception as e:  # closed meanwhile, busy, or showing a pop-up: the screen way is still there
                 # (live, 23 Dec: Excel busy with a job just finished ended the whole task as "Excel didn't answer")
                 self.trace.event("office", phase="read", app=self.office.app, error=type(e).__name__)
-        req = PlanRequest(goal=self.goal, observation=obs, image=image,
+        req = PlanRequest(goal=self.request, observation=obs, image=image,
                           screen_unchanged=obs.image is not None and image is None and not self._document, history=history, turn=self.looks,
                           context=context, document=self._document or "")
         self.trace.event("plan", look=self.looks, frame_px=list(image.px) if image is not None else None,
@@ -2339,7 +2360,7 @@ class Engine:
         if asked_send.searches(cmd, self._typed) and self.mode != Mode.DRY_RUN:
             verdict = Verdict(ALLOW, "search_enter")  # live, 18 Dec: WhatsApp's search asked "Press Enter?" as if it sent
         else:
-            verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.goal, use_model=use_model)
+            verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.request, use_model=use_model)
         if verdict.action == ALLOW and asked_send.sends_unseen(cmd, self._wrote, self._obs.where or ""):
             verdict = Verdict(CONFIRM, "sends_own_words", asked_send.card(asked_send.Message(self._wrote.text, "")))
         what = describe(cmd, ctl)
@@ -2565,7 +2586,7 @@ class Engine:
             raise _Unread("bad_job" if m is None else "no_jobs")
         what = m.group(1).strip()
         if self.goal and self.goal.lower() not in what.lower():
-            what = f"{what}\n\nThe user's own words: {self.goal}"
+            what = f"{what}\n\nThe user's own words: {self.request}"
         self.trace.event("job", phase="start", mode=self.mode.value)
         try:
             out = await self.jobs.start(what)
@@ -2622,7 +2643,7 @@ class Engine:
             self.tasks.add_command(what, cmd.kind.value, tasks_mod.SKIPPED, "browser_not_needed")
             self._answers.append(f'"{cmd.app}" WAS NOT OPENED: a page opens in the user\'s own browser with open url.')
             return
-        verdict = await self.safety.assess(cmd, None, self._obs, self.mode, self.goal, use_model=use_model)
+        verdict = await self.safety.assess(cmd, None, self._obs, self.mode, self.request, use_model=use_model)
         self.trace.event("line", **command_fields(cmd), verdict=verdict.action, rule=verdict.rule, named=named,
                          via="opener", **({"origin": origin} if origin else {}))
         if self.mode == Mode.DRY_RUN and not named:
@@ -2669,7 +2690,7 @@ class Engine:
         if ok:
             self._trail.append(learned_mod.step_of(cmd, None))
             if cmd.kind == CommandKind.OPEN_URL:
-                self.safety.allow_site(self.goal, cmd.url)
+                self.safety.allow_site(self.request, cmd.url)
         if not ok:
             if status == "private":  # Freefall parity: Private mode opens only the shared app
                 from . import private
@@ -2763,6 +2784,7 @@ class Engine:
             raise _Finish(self._result(DONE, f'I don\'t have a routine called "{name}".'))
         self.routine_action = "run"
         self.goal = rec["goal"]  # its own words: the scope, the checks and the plan all follow them
+        self.earlier = ""  # a routine is a whole request of its own
         hint = "; ".join(str(x) for x in (rec.get("steps") or [])[:8])
         self._answers.append(f'ROUTINE "{rec["name"]}": plan it again on this screen.'
                              + (f" Last time the plan was: {hint}" if hint else ""))
@@ -3020,7 +3042,7 @@ class Engine:
         if asked_send.pastes(cmd) and res.ok and modes.acts(self.mode):
             await self._paste_landed()
         self._note_step(cmd, ctl)
-        if confirmed and res.ok and not unsent and self.safety.commit_of(cmd, ctl, self._obs, self.goal):
+        if confirmed and res.ok and not unsent and self.safety.commit_of(cmd, ctl, self._obs, self.request):
             self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # one yes, one press of a commit
             self._committed.add(approvals_mod.key_of(cmd, ctl, self._obs))
         if link and res.ok and modes.acts(self.mode):
@@ -3175,6 +3197,21 @@ class Engine:
                 and not just_open(self.goal) and "?" not in self.goal and not live_question(self.goal)
                 and not just_asked(self.goal))
 
+    async def _should_have_acted(self, words: str) -> bool:
+        """The planner ended done having done nothing in this task (no action, nothing opened, nothing done in the
+        background, by Files or in a document), in a mode that acts, for a request that asks Oculiz to do it. Whether
+        it asks that is the decision call's (do_it), never a word table; with no answer the done stands. Asked once."""
+        if (self._pushed_to_act or self.quick is None or not modes.acts(self.mode) or self.acted
+                or self._direct_lines or self._files_acted is not None
+                or (self.office is not None and self.office.changes) or just_asked(self.goal)):
+            return False  # (a question with nothing to do in it is answered in words: no call needed)
+        text = f"REQUEST: {self.goal[:400]}"
+        if self.request != self.goal:
+            text += f"\nEARLIER: {self.earlier[:400]}"
+        ans = await quick_mod.ask(self.quick, quick_mod.DO_IT, text)
+        self.trace.event("quick", question="do_it", answer=ans.value, by=ans.source, ms=ans.ms)
+        return ans.source == "model" and ans.value is True
+
     def _wrote_nothing(self, words: str) -> bool:
         """The done line says text was written, and nothing in this task could have put text anywhere: no type or key
         line, no change through the document's own commands, no file work, nothing done in the background."""
@@ -3218,6 +3255,14 @@ class Engine:
             self._answers.append("THE USER ASKED TO OPEN IT AND NOTHING HAS BEEN OPENED OR BROUGHT FORWARD: they want "
                                  "to see it. If it is already open, open it again (open app on the app that has it: "
                                  "the open window comes to the front), then done.")
+            raise _Replan()
+        if await self._should_have_acted(words):
+            # Bug 9 (live, 24 Dec): "Yeah. Do it for me." on a page of setup steps pointed at step 1, read it out and
+            # ended done, with nothing clicked or typed. Code knows nothing was done: asked once more; a second done
+            # with nothing done ends with the reason the planner gives, said to the user.
+            self._pushed_to_act = True
+            self.trace.event("verify", outcome="acted_nothing")
+            self._answers.append(DO_IT_PUSH)
             raise _Replan()
         if self._wrote_nothing(words) and not self._told_no_text:
             # live, 19 Dec (round 6): Word was already open with a note from an earlier task; Oculiz brought it forward,
