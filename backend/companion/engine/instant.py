@@ -453,7 +453,10 @@ def bind(inst: Instant, obs: Observation, pointer: Optional[tuple] = None, brows
             return None
     if inst.kind == "type":
         f = focused_field(obs)
-        return [Command(CommandKind.TYPE, ref=f.ref, text=inst.text)] if f is not None else None
+        if f is None:
+            return None
+        # a box that already holds words: typed at the cursor, as a person would (`type @N` replaces what is in it)
+        return [Command(CommandKind.TYPE, ref=None if f.value else f.ref, text=inst.text)]
     if inst.kind == "click":
         c = control_at(obs, pointer)
         if c is None:

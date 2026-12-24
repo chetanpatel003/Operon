@@ -1907,7 +1907,8 @@ class Engine:
 
     @staticmethod
     def _signature(obs: Observation) -> tuple:
-        return (obs.title, obs.where, tuple((c.role, c.name, c.value, tuple(sorted(c.state)))
+        # not "focused": the cursor going to another box is no change worth a paid look
+        return (obs.title, obs.where, tuple((c.role, c.name, c.value, tuple(sorted(c.state - {"focused"})))
                                             for c in obs.controls[:300]))
 
     async def _wait_for_change(self, obs: Observation) -> bool:
@@ -3004,7 +3005,13 @@ class Engine:
 
     def _box_text(self) -> str:
         """What the message box holds before a send press, as the screen shows it ("" when empty or unreadable)."""
-        box = asked_send.cursor_box(self._obs) or clip.message_box(self._obs)
+        from .. import commits
+
+        box = asked_send.cursor_box(self._obs)
+        if box is not None and commits.of_key("Enter", box.name or "", self.safety.scope(self.request),
+                                              str(box.value or "")) != commits.SEND:
+            box = None  # a search or a form's field keeps its words after Enter: that is no unsent message
+        box = box or clip.message_box(self._obs)
         return " ".join(str(box.value or "").split()) if box is not None and not box.secure else ""
 
     async def _still_in_box(self, before: str) -> str:

@@ -296,7 +296,8 @@ def _child_label(children: list, depth: int = 3) -> str:
 
 
 def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict], root: str = "window",
-          max_visited: int = MAX_VISITED, max_depth: int = MAX_DEPTH) -> None:
+          max_visited: int = MAX_VISITED, max_depth: int = MAX_DEPTH, focus=None) -> None:
+    """`focus`: the element with the keyboard; the one item that is it gets "focused" (bug 17)."""
     bx, by, bw, bh = bounds
     deadline = time.perf_counter() + budget
     # Each entry carries its path from the window (C2 fingerprints): "n:<child index>" per level.
@@ -326,6 +327,8 @@ def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict
                     if page and not it.get("password"):
                         it["page"] = True  # typing adds at the cursor, never replaces (escalate.run_step)
                     it["path"] = path
+                    if focus is not None and _equal(el, focus):  # the element itself: no call to the app
+                        it["focused"], focus = True, None
                     out.append(it)
         inside = r is None or (r[2] > 0 and r[3] > 0 and r[0] < bx + bw and r[1] < by + bh and r[0] + r[2] > bx and r[1] + r[3] > by)
         if role not in _SKIP_SUBTREE and depth + 1 < max_depth and inside:
@@ -418,19 +421,25 @@ def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]
                 _walk([menu], bounds, budget, True, out, root="menu")
         return out
     w = _window_for(app, win.get("rect"))
+    # Bug 17: the control with the keyboard is marked in the list. One read a look, of the app's own focus (what a key
+    # sent to this app reaches; the system's answer is Oculiz's box while the user types there). None: it can't be read,
+    # and nothing is marked; nor when it is no listed control (a page's text, the page itself, another window's).
+    t0 = time.perf_counter()
+    focus = _attr(app, "AXFocusedUIElement") if w is not None else None
+    budget = max(0.1, budget - (time.perf_counter() - t0))
     if w is not None and win.get("web_root"):
         # PR F: a browser driven by Autopilot: walk the page itself (its AXWebArea), deeper and further than a
         # window walk (Chrome's window is ~2,640 nodes; the tab strip and toolbar would use up a window walk's budget)
-        focus = _attr(app, "AXFocusedUIElement")
         at = _attr(focus, "AXWindow") if focus is not None else None
         # the focus of another of the browser's windows says nothing about this one's page
         web = _web_above(focus, _read) if focus is not None and (at is None or _equal(at, w)) else None
         web = web or walk_page(w, _read)["web"]
         if web is not None:
-            _walk([web[0]], bounds, budget, keep_unnamed, out, root="web", max_visited=WEB_VISITED, max_depth=WEB_DEPTH)
+            _walk([web[0]], bounds, budget, keep_unnamed, out, root="web", max_visited=WEB_VISITED, max_depth=WEB_DEPTH,
+                  focus=focus)
             return out
     if w is not None:
-        _walk([w], bounds, budget * 0.85, keep_unnamed, out)
+        _walk([w], bounds, budget * 0.85, keep_unnamed, out, focus=focus)
         _mark_dialog_buttons(w, out)
         _mark_dialogs(w, out)
     # The menu bar (File, Edit, View…) belongs to the app, not the window.
