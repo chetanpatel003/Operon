@@ -667,10 +667,26 @@ def _describe(el) -> dict | None:
             "editable": role in _EDITABLE, "password": role == "AXSecureTextField" or sub == "AXSecureTextField"}
 
 
-def _focused() -> dict | None:
-    from ApplicationServices import AXUIElementCreateSystemWide
+def _focused_el():
+    """The element with the keyboard, or None. Bug 26: the system can fail to say (-25204, -25208 on a real Mac, now and
+    then or for as long as some app is in front), and None left every check behind it blind (a password box, a text box).
+    Then the app with the keyboard is asked itself, else the one whose window is in front; those two aren't always the
+    same. Never Oculiz in the system's place."""
+    from ApplicationServices import AXUIElementCreateSystemWide, AXUIElementGetPid
 
-    el = _attr(AXUIElementCreateSystemWide(), "AXFocusedUIElement")
+    system = AXUIElementCreateSystemWide()
+    el = _attr(system, "AXFocusedUIElement")
+    if el is not None:
+        return el
+    app = _attr(system, "AXFocusedApplication")
+    pid = int(AXUIElementGetPid(app, None)[1] or 0) if app is not None else _front_pid()
+    if pid and pid not in (os.getpid(), os.getppid()):
+        el = _attr(_app(pid), "AXFocusedUIElement")
+    return el if el is not None else _attr(system, "AXFocusedUIElement")
+
+
+def _focused() -> dict | None:
+    el = _focused_el()
     return _describe(el) if el is not None else None
 
 
@@ -684,12 +700,9 @@ def _front_pid() -> int:
 def hold_focused(timeout: float = 0.5):
     """(what focused() says and its "value", the element itself), or None. Never Oculiz's own."""
     def go():
-        from ApplicationServices import AXUIElementCreateSystemWide, AXUIElementGetPid
+        from ApplicationServices import AXUIElementGetPid
 
-        el = _attr(AXUIElementCreateSystemWide(), "AXFocusedUIElement")
-        if el is None:  # some apps don't answer through the system (error -25204), only when asked themselves
-            pid = _front_pid()
-            el = _attr(_app(pid), "AXFocusedUIElement") if pid else None
+        el = _focused_el()
         if el is None or int(AXUIElementGetPid(el, None)[1] or 0) in (os.getpid(), os.getppid()):
             return None
         info = _describe(el)
