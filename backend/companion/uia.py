@@ -215,8 +215,10 @@ def _rect_tuple(r) -> tuple[int, int, int, int]:
     return (int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top))
 
 
-def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_unnamed: bool = False) -> list[dict]:
-    """Walk the window's control tree breadth-first, within a time budget.
+def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_unnamed: bool = False,
+             ids: list | None = None) -> list[dict]:
+    """Walk the window's control tree breadth-first, within a time budget. `ids` gets each listed control's own id, in
+    the list's order.
 
     Breadth-first means the top-level structure (menus, ribbons, toolbars,
     tabs, side panels) is read before deep content, so even a partial walk
@@ -328,6 +330,8 @@ def _collect(hwnd: int, bounds: tuple[int, int, int, int], budget: float, keep_u
                         if page and not item.get("password"):
                             item["page"] = True
                         out.append(item)
+                        if ids is not None:
+                            ids.append(rid)
                         seen_names.add(item["name"][:60])
             # Go into anything on this display (or unsized but not hidden), except data grids
             # and document surfaces.
@@ -368,10 +372,33 @@ def elements(hwnd: int, bounds: tuple[int, int, int, int], timeout: float = 0.9,
     """Visible controls of window `hwnd` whose centre is inside `bounds`
     (physical x, y, w, h), in physical coordinates, in reading order.
     Whatever was found within the time; [] when UIA is unavailable."""
+    return _listed(hwnd, bounds, timeout, keep_unnamed)
+
+
+FOCUS_READ_S = 0.2
+
+
+def _focus_id() -> tuple:
+    """The own id of the control with the keyboard, in one call; () when it has none."""
+    uia = _uia()
+    cache = uia.CreateCacheRequest()
+    cache.AddProperty(_P_RUNTIME_ID)
+    el = uia.GetFocusedElementBuildCache(cache)
+    return _own_id(el) if el else ()
+
+
+def _listed(hwnd: int, bounds: tuple[int, int, int, int], timeout: float, keep_unnamed: bool) -> list[dict]:
     if not hwnd:
         return []
     budget = max(0.2, timeout * 0.8)
-    out = _run(lambda: _collect(hwnd, bounds, budget, keep_unnamed), timeout) or []
+    ids: list = []
+    out = _run(lambda: _collect(hwnd, bounds, budget, keep_unnamed, ids), timeout) or []
+    # Bug 17: the control with the keyboard is marked in the list, by its own id. A read of its own, after the walk: the
+    # keyboard may be in another app that doesn't answer, and that costs the mark, never the list. Unreadable, or no
+    # listed control (a page's text, another window's): nothing is marked.
+    focus = _run(_focus_id, FOCUS_READ_S) if out else None
+    if focus and focus in ids:
+        out[ids.index(focus)]["focused"] = True
     out.sort(key=lambda e: (round(e["rect"][1] / 12), e["rect"][0]))
     return out
 

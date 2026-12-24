@@ -93,6 +93,8 @@ _SEND_FIELD = re.compile(r"\b(?:type\s+a\s+message|message|reply|write\s+a\s+(?:
                          r"send\s+a\s+message|aa\s+message|nachricht|mensaje|messaggio|bericht|type\s+to\s+\S)", re.I)
 # To/Cc/Bcc only lead an email's address fields ("To", "Cc recipients"); "Type to Bitchless Bros" is WhatsApp's message box
 _NOT_SEND_FIELD = re.compile(r"\b(?:search|find|subject|address|url|filter|file\s*name)\b|^\s*(?:to|cc|bcc)\b", re.I)
+# The ones of these that search or go somewhere, in a form too.
+_GOES = re.compile(r"\b(?:search|find|url|filter|file\s*name|address\s+bar)\b", re.I)
 SEND_KEYS = frozenset({"Enter", "ctrl+Enter", "cmd+Enter", "ctrl+enter", "cmd+enter", "enter"})
 
 
@@ -294,16 +296,20 @@ def of_key(key: str, field_name: str = "", scope=None, field_value: str = "", *,
     in a call or a meeting (`live`) ends it. Every other key is not a commit."""
     if live and key in CLOSE_KEYS:
         return _ended(scope, words)
-    if key not in SEND_KEYS or looks_like_address(field_value) or ai_prompt(field_name):
+    if key not in SEND_KEYS or ai_prompt(field_name):
         return ""
     if sends_on_enter(field_name):
         return SEND
     n = _clean(field_name)[:80]
-    if n and _NOT_SEND_FIELD.search(n):
-        return ""  # a search, an address bar, a subject, a To field: Enter there commits nothing
     kinds = task_kinds(scope, words)
+    if n and _NOT_SEND_FIELD.search(n):
+        # a search, an address bar, a subject, a To field: Enter there sends nothing. "Email address" and "Subject" are
+        # also a form's own fields, and Enter there submits the form in a task that submits
+        return SUBMIT if SUBMIT in kinds and SEND not in kinds and not _GOES.search(n) else ""
     if SEND in kinds:
-        return SEND
+        return SEND  # whatever it holds: a link alone in it is the message (bug 17), not an address bar's
+    if not n and looks_like_address(field_value):
+        return ""
     if SUBMIT in kinds:
         return SUBMIT  # Enter in a form's field submits the form
     return ""
