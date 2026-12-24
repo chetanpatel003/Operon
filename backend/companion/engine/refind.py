@@ -5,6 +5,8 @@ dropdown, a suggestion list) gives the same box another number. `again` says whi
 the planner meant, or None when that isn't certain (the planner then looks again):
 
 - the one control of the same kind with the same name, when neither look has two of them;
+- one of several (a "Delete" in every row): the one whose row still says what the planner's row said and its twins'
+  didn't (bug 18: with a.txt's row gone, b.txt's Delete took its place and its number);
 - for a text box, whose name may change once it has the cursor: the box with the cursor, where the planner's box was
   (or, right after a click on it, with its kind and name); else a box new to this look, there, with a close name.
 
@@ -46,6 +48,85 @@ def _same(old: Control, obs: Observation) -> list:
     return [c for c in obs.controls if not c.hidden and c.role == old.role and _name(c) == _name(old)]
 
 
+# -- one of several with the same name: the row it is in ----------------------------------------------------------------
+def _path(c: Control) -> tuple:
+    return tuple(str(p) for p in (c.fingerprint or {}).get("path") or ())
+
+
+def _common(a: tuple, b: tuple) -> int:
+    n = 0
+    while n < min(len(a), len(b)) and a[n] == b[n]:
+        n += 1
+    return n
+
+
+def _beside(a, b) -> bool:
+    """At the same height: at least half of the lower one's."""
+    if not a or not b or len(a) != 4 or len(b) != 4:
+        return False
+    return min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]) >= SHARE * min(a[3], b[3]) > 0
+
+
+def _around(c: Control, obs: Observation, up: int) -> list:
+    """The other named controls inside the ancestor `up` levels above `c`; with up 0 (no ancestor holds `c` without its
+    twins, or the computer gives a flat list) those with its parent and at its height."""
+    path = _path(c)
+    inside = path[:-up] if up else path[:-1]
+    return [x for x in obs.controls if x is not c and not x.hidden and _name(x) and _path(x)[:len(inside)] == inside
+            and (up or _beside(c.box, x.box))]
+
+
+def _own(c: Control, twins: list, obs: Observation) -> tuple[list, int]:
+    """What tells `c` from its twins: the controls of its nearest ancestor (or line) with a name no twin's has, and how
+    far up that ancestor is. ([], 0) when nothing does."""
+    path, others = _path(c), [t for t in twins if t is not c]
+    shared = max((_common(path, _path(t)) for t in others), default=len(path))
+    for up in [*range(1, len(path) - shared), 0]:  # each ancestor below the one they share, then its line
+        theirs = {_name(x) for t in others for x in _around(t, obs, up)} | {_name(c)}
+        own = [x for x in _around(c, obs, up) if _name(x) not in theirs]
+        if own:
+            return own, up
+    return [], 0
+
+
+def _says(c: Control, names: set, obs: Observation, up: int) -> bool:
+    return names <= {_name(x) for x in _around(c, obs, up)}
+
+
+def _in_its_row(old: Control, planned: Observation, now: Observation) -> Optional[Control]:
+    """`old`, one of several alike, on the newer look: the one with all of its row's own names. A row that kept its
+    words and changed only a number (a count, a time, a price) is still itself while every other row is as it was, in
+    the same order. With nothing in the row to tell it by: the same place among as many."""
+    was, are = _same(old, planned), _same(old, now)
+    own, up = _own(old, was, planned)
+    if not own:
+        same = now.control(old.ref)
+        return same if same in are and len(was) == len(are) else None
+    hits = []
+    for c in are:
+        # beside it only by chance (a sidebar): it stayed where it was and the row moved
+        stayed = {(x.role, _name(x), x.box) for x in now.controls} if not up and c.box != old.box else set()
+        names = {_name(x) for x in own if (x.role, _name(x), x.box) not in stayed}
+        if names and _says(c, names, now, up):
+            hits.append(c)
+    if hits or len(was) != len(are):
+        return hits[0] if len(hits) == 1 else None
+    words = {_name(x) for x in own if any(ch.isalpha() for ch in _name(x))}
+    for t, c in zip(was, are):
+        mine, level = _own(t, was, planned)
+        names = words if t is old else {_name(x) for x in mine}
+        if not names or not _says(c, names, now, level):
+            return None
+    return are[was.index(old)]
+
+
+def still(old: Control, planned: Observation, now: Observation, same: Control) -> bool:
+    """Whether `same`, with `old`'s number, kind and name on a newer look, is `old`: always when it is the only one."""
+    if now is planned or (len(_same(old, planned)) == 1 and len(_same(old, now)) == 1):
+        return True
+    return _in_its_row(old, planned, now) is same
+
+
 def cursor_in(obs: Observation, focused: Optional[dict]) -> Optional[Control]:
     """The text box with the cursor: the one the look marks, else the one where the computer says it is (`focused`,
     Platform.focused()). None when that isn't exactly one, or it is private."""
@@ -65,6 +146,10 @@ def again(old: Control, planned: Observation, now: Observation, cursor: Optional
     same = _same(old, now) if _name(old) else []
     if len(same) == 1 and len(_same(old, planned)) == 1:
         return None if same[0].secure else same[0]
+    if same:
+        found = _in_its_row(old, planned, now)
+        if found is not None:
+            return None if found.secure else found
     if not is_box(old):
         return None
     if cursor is not None:

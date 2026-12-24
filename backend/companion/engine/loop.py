@@ -9,8 +9,8 @@
 
 Dry-run (the default, and the only mode a fresh profile has) plans on the real screen, checks every line and shows the
 plan card; it never calls the actor. In an acting mode, after a command that changed the screen, a later line of the
-same reply runs only while its @ref still names the same control (role and name) on a fresh look; otherwise the
-planner looks again.
+same reply runs only while its @ref still names the same control (role and name, and its row when several are alike:
+refind.py) on a fresh look; otherwise the planner looks again.
 """
 
 from __future__ import annotations
@@ -2832,10 +2832,14 @@ class Engine:
             return ctl
         obs = await self.driver.observe() if self._stale else self._obs
         now = obs.control(cmd.ref)
-        if now is None or now.role != ctl.role or now.name != ctl.name:
+        seen = self._planned if self._planned is not None and self._planned.control(cmd.ref) is ctl else self._obs
+        if now is None or now.role != ctl.role or now.name != ctl.name or not refind.still(ctl, seen or obs, obs, now):
             now = await self._found_again(cmd, ctl, obs)
             if now is None:
                 self.trace.event("line", **command_fields(cmd), outcome="ref_moved")
+                self._answers.append(f'@{cmd.ref} ("{(ctl.name or "")[:30]}") IS GONE: it is not on the screen now, or '
+                                     "can't be told from others like it. Nothing was done with it. Look at this screen "
+                                     "and use its numbers.")
                 self._miss("ref_moved")
                 raise _Replan()
             self.trace.event("refind", ref=cmd.ref, now=now.ref)
