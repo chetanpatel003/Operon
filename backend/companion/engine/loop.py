@@ -214,6 +214,7 @@ def wants_answer(goal: str) -> bool:
 DO_IT_PUSH = ("THE USER ASKED YOU TO DO IT, AND NOTHING HAS BEEN DONE IN THIS TASK: nothing was clicked, typed or "
               "changed. Act on the screen now. If a step must be the user's own (signing in, a password, a key or "
               "code only they have, a permission prompt), write done saying exactly which step is theirs and why.")
+CUT_RETRIES = 2  # replies in a row that stopped early with nothing run, asked again; the next one ends the task
 SLOW_RETRIES = 2  # a slow planner reply is asked again this many times in one task before the task gives up
 
 
@@ -936,6 +937,7 @@ class Engine:
         self._driven = 0  # commands sent to the screen through the actor (click, type, key, scroll): not opens, play or Files
         self._opens = 0  # how many of those only opened an app or a page
         self._bad = 0
+        self._cuts = 0  # replies in a row that stopped early with nothing run (CUT_RETRIES at most)
         self._slow = 0  # planner replies that took too long and were tried again (SLOW_RETRIES at most)
         self._obs: Optional[Observation] = None
         self._planned: Optional[Observation] = None  # the look the planner answered: its @N are that look's
@@ -2128,7 +2130,9 @@ class Engine:
                     if n_lines > MAX_LINES:
                         return self._reply_read(bad)
                     held = await self._line_held(line, held)
-            for line in reader.flush():
+            why = getattr(self.planner, "ended", "") or ""  # it stopped early: its last line may be half a line
+            whole, tail = reader.cut() if why else (reader.flush(), "")
+            for line in whole:
                 held = await self._line_held(line, held)
             if held is not None:
                 await self._line(held)
@@ -2143,7 +2147,26 @@ class Engine:
             except Exception:
                 pass
         self.trace.event("planner", outcome="end", ms=int((time.monotonic() - t0) * 1000), lines=n_lines)
-        return self._reply_read(bad)
+        return self._reply_cut(bad, why, tail) if why else self._reply_read(bad)
+
+    def _reply_cut(self, bad: int, why: str, tail: str) -> Optional[EngineResult]:
+        """The end of a reply whose stream stopped early (`why`). Its unfinished last line, `tail`, was never run and is
+        no mistake, nor is a sentence before it; a whole line that couldn't be read still is. The planner is told once
+        and asked again, a few times in a row at most when nothing ran."""
+        self.trace.event("planner", outcome="cut", why=why, partial=bool(tail), ran=self._ran)
+        self._prose = False
+        unread = self._unread  # _reply_read tells it itself when a command ran
+        res = self._reply_read(bad)
+        if res is not None:
+            return res
+        self._cuts = 0 if self._ran else self._cuts + 1
+        if self._cuts > CUT_RETRIES:
+            return self._result(FAILED, "The AI's replies kept stopping partway, so I stopped.")
+        self._answers.append(("" if self._ran else unread) + "YOUR LAST REPLY WAS CUT OFF"
+                             + (f" in the middle of its last line, NOT RUN: {tail[:80]}\n" if tail else ". ")
+                             + "The whole lines before that were read. Carry on from there, in a shorter reply.")
+        self._again = True  # ask again at once, in a dry run too
+        return None
 
     def _reply_read(self, bad: int) -> Optional[EngineResult]:
         """The end of a reply. One with no command that could be read is one mistake, however many lines it has (live,

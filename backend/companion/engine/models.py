@@ -31,6 +31,7 @@ class BrainPlanner:
     ScriptedPlanner, or replace brain.stream)."""
     last_meter: dict = field(default_factory=dict)
     last_ms: int = 0
+    ended: str = ""  # how the last reply's stream ended (Planner.stream)
     strong: bool = False  # item 3: set by the loop after repeated misses; the rest of the task uses a stronger model
 
     def escalate(self) -> bool:
@@ -42,9 +43,12 @@ class BrainPlanner:
         self.strong = False
 
     async def stream(self, request: PlanRequest) -> AsyncIterator[str]:
+        import httpx
+
         from .. import brain
 
         t0 = time.monotonic()
+        self.ended = ""
         try:
             tool, model = await brain.for_screen(strong=self.strong)  # the user's choice, else Auto (or stronger)
         except brain.NoModel as e:
@@ -64,18 +68,25 @@ class BrainPlanner:
                     size += len(chunk)
                     yield chunk
                     if size >= MAX_REPLY_CHARS:
+                        self.ended = "length"
                         break
             finally:
                 try:
                     await agen.aclose()
                 except Exception:
                     pass
+            self.ended = self.ended or meter.get("ended") or ""
         except brain.ModelClientError as e:
+            if size and not getattr(e, "is_quota_error", False):
+                self.ended = "closed"  # it broke off while writing: what came stands, and the planner is asked again
+                return
             line = str(getattr(e, "detail", "") or "")[:200] if getattr(e, "is_quota_error", False) else ""
             line = re.sub(r"^Error code: \d+\s*-\s*", "", line)  # the server's sentence, without the code
             raise PlannerError(str(e), user_line=line) from e  # E4: "today's credits are used" reaches the user
-        except brain.ModelTimeout as e:
-            raise PlannerError(str(e)) from e
+        except (brain.ModelTimeout, httpx.TransportError) as e:
+            if not size:
+                raise PlannerError(str(e)) from e
+            self.ended = "timeout" if isinstance(e, brain.ModelTimeout) else "closed"
         finally:
             self.last_meter = meter
             self.last_ms = int((time.monotonic() - t0) * 1000)

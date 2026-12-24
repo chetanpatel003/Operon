@@ -155,6 +155,11 @@ def quiet_limit(text: str) -> Optional[float]:
     return IDLE_UNENDED_S if first.strip() and translator.translate(first).ok else None
 
 
+def whole_lines(text: str) -> str:
+    """What reading stopped early leaves: once a whole command is in, the half-written line after it is dropped."""
+    return text[:text.rfind("\n") + 1] if reply_whole(text) else text
+
+
 @dataclass
 class BrainDecider:
     """The real Decide: one call through the companion's own model client. Nothing here runs in the suite."""
@@ -171,7 +176,7 @@ class BrainDecider:
             raise DecideError(str(e)) from e
         meter: dict = {}
         out: list[str] = []
-        size = 0
+        size, early = 0, True
         text = build_prompt(request)
         img = request.observation.image
         content = text if img is None else [{"type": "text", "text": text}, {
@@ -188,6 +193,7 @@ class BrainDecider:
                         chunk = await (asyncio.wait_for(agen.__anext__(), quiet) if quiet is not None
                                        else agen.__anext__())
                     except StopAsyncIteration:
+                        early = False
                         break
                     except asyncio.TimeoutError:
                         break
@@ -207,7 +213,8 @@ class BrainDecider:
         self.last_meter = meter
         usage = meter.get("usage") or None
         tokens = {"input": int(usage.get("input", 0)), "output": int(usage.get("output", 0))} if usage else None
-        return DecideReply(text="".join(out), tokens=tokens, cost=meter.get("credits"),
+        reply = "".join(out)
+        return DecideReply(text=whole_lines(reply) if early else reply, tokens=tokens, cost=meter.get("credits"),
                            ms=round((time.monotonic() - t0) * 1000))
 
 
