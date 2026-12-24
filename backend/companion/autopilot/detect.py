@@ -17,7 +17,7 @@ import re
 from typing import Optional
 
 from .. import sensitive
-from . import errors
+from . import as_seen, errors
 from .tiers import CAPTCHA_ROLES, PERMISSION_ROLES, SECURE_ROLES
 from .types import Control, Lane, Observation
 
@@ -59,6 +59,7 @@ def dialog_keys(obs: Observation) -> frozenset:
 def classify(obs: Observation, *, target: Optional[Control] = None, ours: frozenset = frozenset()) -> str:
     """An errors code (sign_in, two_factor, captcha, payment, unexpected_dialog) when the screen goes to the user,
     else "". `ours`: dialog keys our own last action opened."""
+    obs = as_seen.look(obs)
     dicts = [_as_dict(c) for c in obs.controls]
     # A role that says CAPTCHA is one, whatever the words.
     if any((c.role or "").lower() in CAPTCHA_ROLES for c in obs.controls):
@@ -96,6 +97,7 @@ _PAGE_ONLY = {errors.CAPTCHA, errors.PERMISSION_PROMPT}
 
 def page_blocked(obs: Observation, *, ours: frozenset = frozenset()) -> str:
     """A CAPTCHA or a permission prompt that blocks the whole page: its code, else ""."""
+    obs = as_seen.look(obs)
     if any((c.role or "").lower() in CAPTCHA_ROLES for c in obs.controls):
         return errors.CAPTCHA
     if any((c.role or "").lower() in PERMISSION_ROLES for c in obs.controls):
@@ -113,6 +115,7 @@ def page_blocked(obs: Observation, *, ours: frozenset = frozenset()) -> str:
 
 def step_blocked(obs: Observation, target: Optional[Control], *, ours: frozenset = frozenset()) -> str:
     """The step's own reason to go to the user, else "". `target`: the control it acts on (a key: the focused one)."""
+    obs, target = as_seen.look(obs), as_seen.control(target)
     dialogs = [c for c in obs.controls if (c.role or "").lower() in _DIALOG_ROLES]
     if dialogs:
         # An unexpected dialog (or an alert) is in front of every step: one on its own buttons too ("Restart now").

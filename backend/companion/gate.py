@@ -39,6 +39,7 @@ import re
 from dataclasses import dataclass, replace as _replace
 from urllib.parse import urlsplit
 
+from ..same_name import visible
 from . import scope as scope_mod
 
 REFUSE, PASS, ASK = "refuse", "pass", "ask"
@@ -170,7 +171,7 @@ def _needles(kind: str, args: dict, label: str) -> list[str]:
     if kind == "term_ask" and args.get("op") == "download":
         url = str(args.get("url") or "")
         return [x for x in dict.fromkeys((url, (urlsplit(url).hostname or "").lower())) if len(x) >= 4]
-    return [label] if len(label or "") >= 3 else []
+    return [label] if len(visible(label)) >= 3 else []
 
 
 def _tilde(p: str) -> str:
@@ -189,11 +190,26 @@ class FileText:
         self.name, self.text = name, text
 
 
+def _plain(text) -> str:
+    return visible(text).lower()
+
+
+def _sought(kind: str, args: dict, label: str) -> list[str]:
+    """_needles as _holds compares them. One that is nothing but invisible marks is left out: "" is in every text."""
+    return [p for p in map(_plain, _needles(kind, args, label)) if p]
+
+
+def _holds(text, needles: list[str]) -> bool:
+    """The text says one of the needles; marks nobody sees in either don't count (bug 50)."""
+    t = _plain(text)
+    return any(n in t for n in needles)
+
+
 def _file_named(kind: str, args: dict, label: str, entries) -> str:
     """The file whose text holds this action's target (a FileText), or ""."""
-    needles = [n.lower() for n in _needles(kind, args, label) if n]
+    needles = _sought(kind, args, label)
     for e in entries or ():
-        if isinstance(e, FileText) and any(n in str(e.text).lower() for n in needles):
+        if isinstance(e, FileText) and _holds(e.text, needles):
             return e.name
     return ""
 
@@ -201,14 +217,14 @@ def _file_named(kind: str, args: dict, label: str, entries) -> str:
 def traced_source(kind: str, args: dict, label: str, entries, screen_texts) -> str:
     """screen, web or file when the target appears in such an entry (the
     task's) or in what's on screen this turn; "" otherwise."""
-    needles = [n.lower() for n in _needles(kind, args, label) if n]
+    needles = _sought(kind, args, label)
     if not needles:
         return ""
     for e in entries or ():
-        if getattr(e, "source", "") in UNTRUSTED and any(n in str(e.text).lower() for n in needles):
+        if getattr(e, "source", "") in UNTRUSTED and _holds(e.text, needles):
             return e.source
     for t in screen_texts or ():
-        if any(n in str(t).lower() for n in needles):
+        if _holds(t, needles):
             return "screen"
     return ""
 
@@ -222,9 +238,9 @@ def traced_name(kind: str, args: dict, label: str, entries, screen_texts, source
     if source == "file":
         return _file_named(kind, args, label, entries) or "a file"
     if source == "web":
-        needles = [n.lower() for n in _needles(kind, args, label) if n]
+        needles = _sought(kind, args, label)
         for e in entries or ():
-            if getattr(e, "source", "") == "web" and any(n in str(e.text).lower() for n in needles):
+            if getattr(e, "source", "") == "web" and _holds(e.text, needles):
                 ref = getattr(e, "ref", None) or {}
                 host = ref.get("host") or (urlsplit(str(ref.get("url") or "")).hostname or "")
                 return host or "the web page you're on"
@@ -540,7 +556,7 @@ _EITHER = {"post", "order", "share", "book", "sign", "reserve", "transfer", "att
 
 def commit_label(name: str) -> bool:
     """A control's name reads as a commit: a commit verb anywhere, or a noun-verb at its start."""
-    n = " ".join(str(name or "").split())
+    n = " ".join(visible(name).split())
     if not n:
         return False
     if _NOUN_VERBS.match(n):
@@ -555,7 +571,7 @@ _ATTACH_ONLY = re.compile(r"^\W*(?:attach(?:ment)?s?|upload|add (?:a )?(?:file|p
 def attach_only(name: str) -> bool:
     """A control that only attaches a file ("Attach", "Attach paperclip", "Upload"), and says nothing else that commits
     ("Upload and send" is a send)."""
-    n = " ".join(str(name or "").split())
+    n = " ".join(visible(name).split())
     return bool(_ATTACH_ONLY.match(n)) and not commit_label(_ATTACH_ONLY.sub(" ", n, count=1))
 
 
@@ -565,7 +581,7 @@ _TO_NAME = re.compile(r"\bto\s+([A-Za-z][\w'.-]*(?:\s+[A-Z][\w'.-]*)?)")
 def names_recipient(name: str, scope) -> bool:
     """The control's name carries the name of the person the task's words send to ("Chetan De Gea" for "message to
     Chetan"): their chat or contact, not a Send control. A control that also says send, pay or delete is not."""
-    n = " ".join(str(name or "").split()).lower()
+    n = " ".join(visible(name).split()).lower()
     if not n or commit_label(name):
         return False
     for r in getattr(scope, "rules", ()) or ():
@@ -591,7 +607,7 @@ def _kind_of_role(role: str) -> str:
 def _has_words(name: str) -> bool:
     """The control's name says what it does in words ("Go", "The Inner Game of Tennis"), not only a symbol or an
     icon's name ("➤", "paper plane", "")."""
-    n = " ".join(str(name or "").split())
+    n = " ".join(visible(name).split())
     return bool(re.search(r"[^\W\d_]{2,}", n)) and not re.match(
         r"^\W*(?:icon|button|img|image|svg|glyph|arrow|paper ?plane|plane|tick|check ?mark)?\W*$", n, re.I)
 

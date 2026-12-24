@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import re
 
+from ..same_name import visible
+
 SEND, SUBMIT, ORDER, PAY, END = "send", "submit", "order", "pay", "end"
 KINDS = (SEND, SUBMIT, ORDER, PAY, END)
 
@@ -113,8 +115,13 @@ def of_key_press(key: str, name: str = "", role: str = "", scope=None, *, live: 
     return ""
 
 
-def _clean(name: str) -> str:
+def _shown(name: str) -> str:
     return " ".join(str(name or "").split())[:120]
+
+
+def _clean(name: str) -> str:
+    """A name as every rule here reads it: without the marks nobody sees ("\\u200eleave call", bug 50)."""
+    return _shown(visible(name))
 
 
 def _core(name: str) -> str:
@@ -198,7 +205,7 @@ def live_session(obs=None, *, names=(), titles=()) -> bool:
     t += [str(x or "") for x in (titles or ())]
     if any(of_words(x) == END for x in n):
         return True
-    return any(_TITLE_LIKE.search(x) for x in t if x and "://" not in x and len(x) <= 120)
+    return any(_TITLE_LIKE.search(x) for x in map(visible, t) if x and "://" not in x and len(x) <= 120)
 
 
 # A title that is a session's own: the session's noun leads it, ends it, or is followed by "with", "in", "-" or "|"
@@ -377,7 +384,6 @@ def card_line(kind: str, name: str = "", app: str = "") -> str:
     """The card's words for a commit."""
     app = app_label(app)
     where = f" in {app}" if app else ""
-    what = f' "{_clean(name)[:60]}"' if _clean(name) else ""
     if kind == END:
         n = _clean(name)
         if re.search(r"\b(?:shar(?:e|ing)|present(?:ing)?)\b", n, re.I):
@@ -386,7 +392,7 @@ def card_line(kind: str, name: str = "", app: str = "") -> str:
         noun = m.group(1).lower() if m else "call"
         verb = "Leave" if noun != "call" and re.match(r"^\W*(?:leave|exit|quit)", n, re.I) else "End"
         return f"{verb} the {noun}{where}?"  # "End the call in WhatsApp?", "Leave the meeting in Zoom?"
-    return {SEND: f"Send it now{where}?{(' (' + _clean(name)[:40] + ')') if what else ''}",
+    return {SEND: f"Send it now{where}?{(' (' + _shown(name)[:40] + ')') if _clean(name) else ''}",
             SUBMIT: f"Submit this{where}?",
             ORDER: f"Place this order{where}?",
             PAY: f"Pay now{where}?"}.get(kind, f"Go ahead{where}?")

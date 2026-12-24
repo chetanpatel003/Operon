@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
+from ...same_name import visible
 from ..autopilot import keys
 from ..autopilot.scope import said
 from ..autopilot.types import Command, CommandKind, Control, Observation
@@ -44,7 +45,7 @@ class Message:
 
 
 def _fold(s: str) -> str:
-    return " ".join(re.findall(r"\w+", (s or "").casefold()))
+    return " ".join(re.findall(r"\w+", visible(s).casefold()))
 
 
 @dataclass(frozen=True)

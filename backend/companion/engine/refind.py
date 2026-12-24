@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from ...same_name import visible
 from ..autopilot.types import Control, Observation
 from ..platform.fingerprint import name_score
 
@@ -41,7 +42,7 @@ def overlaps(a, b) -> bool:
 
 
 def _name(c: Control) -> str:
-    return " ".join((c.name or "").split()).casefold()
+    return " ".join(visible(c.name).split()).casefold()  # a mark nobody sees that comes or goes is not another name
 
 
 def _same(old: Control, obs: Observation) -> list:

@@ -27,6 +27,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
+from ...same_name import visible
 from ..autopilot import errors, tiers
 from ..autopilot.scope import TaskScope, build as build_scope
 from ..autopilot.types import COMBO_ASKS, KEY_COMBOS, Command, CommandKind, Control, Lane, Observation, Tier
@@ -227,7 +228,7 @@ def plainly_named(name: str) -> bool:
     symbol isn't), nothing risky.which flags, and none of the words whose meaning depends on the dialog."""
     from . import risky
 
-    words = " ".join((name or "").split())
+    words = " ".join(visible(name).split())
     return len(re.findall(r"[^\W\d_]", words)) >= 2 and not risky.which(words) and not _DEPENDS.search(words)
 
 
@@ -241,7 +242,7 @@ def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope],
             and getattr(check, "allowed", False) and not getattr(check, "reason_code", ""):
         return "navigate"
     if cmd.kind == CommandKind.CLICK and ctl is not None and not ctl.secure and cmd.button == "left" and not cmd.mods \
-            and (ctl.role or "").lower() == "button" and " ".join((ctl.name or "").lower().split()) in _PAD \
+            and (ctl.role or "").lower() == "button" and " ".join(visible(ctl.name).lower().split()) in _PAD \
             and check is not None and getattr(check, "allowed", False) and not getattr(check, "reason_code", ""):
         return "number_pad"
     if cmd.kind in (CommandKind.CLICK, CommandKind.CLICK_AT) and cmd.count == 1 and cmd.button == "left" \
@@ -303,7 +304,7 @@ def composed(cmd: Command, ctl: Optional[Control], obs: Observation, scope: Task
         return ""
     if _TERMINAL.search(f"{obs.where or ''} {obs.title or ''}"):
         return "terminal"
-    name = (ctl.name or "") if ctl is not None else ""
+    name = visible(ctl.name) if ctl is not None else ""
     if _CONTACT.fullmatch(cmd.text or "") or (_FACT_FIELD.search(name) and not _NOT_A_FACT.search(name)):
         return "invented"
     return "write"

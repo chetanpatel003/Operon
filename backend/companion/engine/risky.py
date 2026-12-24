@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+from ...same_name import visible
+
 # Stems, matched at a word start (so "Sender" and "Payments" count, "Display" doesn't).
 _STEMS = (
     "send", "delete", "remove", "erase", "trash", "recycle bin", "discard", "destroy", "wipe",
@@ -22,15 +24,12 @@ _BACKS_OUT = re.compile(r"^\s*(?:cancel|no|not now|close|back|dismiss|keep|don'?
 
 
 def risky_name(name: str) -> bool:
-    if not name:
-        return False
-    if _BACKS_OUT.match(name):
-        return False
-    return bool(_RISKY.search(name))
+    return bool(which(name))
 
 
 def which(name: str) -> str:
     """The risky stem found in a name ("" when none), for the trace's rule."""
+    name = visible(name)  # "Del\u200bete" is Delete
     if not name or _BACKS_OUT.match(name):
         return ""
     m = _RISKY.search(name)

@@ -521,7 +521,7 @@ class DesktopDriver:
             f = await asyncio.to_thread(P.focused) or {}
         except Exception:
             f = {}
-        if f.get("password") or f.get("secure") or tiers_mod._NEVER_NAME.search(str(f.get("name") or "")):
+        if f.get("password") or f.get("secure") or tiers_mod.never_name(f.get("name")):
             return done(False, reason=errors.SECURE_FIELD)
         if (str(f.get("kind") or "") in _NOT_FOR_TEXT or f.get("read_only")) and not _SUM.fullmatch(command.text):
             return done(False, reason=NO_CURSOR)
@@ -835,7 +835,7 @@ class DesktopDriver:
         c, raw, x, y, why = await self._drive_target(command.ref)
         if why:
             return done(False, reason=why)
-        if c.secure or raw.get("password") or tiers_mod._NEVER_NAME.search(c.name or ""):
+        if c.secure or raw.get("password") or tiers_mod.never_name(c.name):
             return done(False, reason=errors.SECURE_FIELD)
         if "disabled" in c.state:
             return done(False, reason=errors.CONTROL_DISABLED)

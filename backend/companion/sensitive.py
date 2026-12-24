@@ -26,6 +26,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from ..same_name import visible
+
 FIELD_KINDS = ("edit", "combobox")  # what the walk calls text fields (ax._KIND, uia._CT)
 DIALOG_KINDS = ("sheet", "dialog", "popover")
 
@@ -58,7 +60,7 @@ LINES = {
 
 
 def _name(c: dict) -> str:
-    return str(c.get("name") or "")
+    return visible(c.get("name") or "")  # as the user sees it: no invisible marks (bug 50)
 
 
 def dialog_key(c: dict) -> tuple:
@@ -68,7 +70,7 @@ def dialog_key(c: dict) -> tuple:
 def field_kind(name: str) -> str:
     """UIX-T (F242): what one field is by its own name: "code" (a one-time or verification code), "payment" (a card
     number, CVV, expiry), "sign_in" (a password), or "". The same rules as classify(), for one field."""
-    n = (name or "").strip()
+    n = visible(name).strip()
     if _CODE.search(n):
         return "code"
     if _PAYMENT.search(n) or _FIELD_CARD.search(n):

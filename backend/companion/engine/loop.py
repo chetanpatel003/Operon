@@ -24,7 +24,7 @@ import dataclasses
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional, Protocol, Sequence
 
-from ...same_name import fold, program
+from ...same_name import fold, program, visible
 from ..autopilot import errors, translator
 from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
@@ -279,12 +279,12 @@ def closes_every_tab(cmd, ctl, obs, window: dict, goal: str) -> bool:
     shows), for a request that doesn't name the browser or the window."""
     from .entry import BROWSER_APPS
 
-    if cmd.kind != CommandKind.CLICK or ctl is None or not _WINDOW_CLOSE.match(ctl.name or ""):
+    if cmd.kind != CommandKind.CLICK or ctl is None or not _WINDOW_CLOSE.match(visible(ctl.name)):
         return False
     app = program((window or {}).get("app") or (window or {}).get("process"))
     if app not in BROWSER_APPS and app + ".exe" not in BROWSER_APPS:
         return False
-    tabs = sum(1 for c in (getattr(obs, "controls", None) or ()) if (c.name or "").lower().startswith("close tab"))
+    tabs = sum(1 for c in (getattr(obs, "controls", None) or ()) if visible(c.name).lower().startswith("close tab"))
     return tabs >= 1 and not _NAMES_BROWSER.search(goal or "")
 
 
