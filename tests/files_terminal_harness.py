@@ -113,15 +113,19 @@ class Result:
 
 # The user, 23 Dec: Oculiz asks only before a submit, a send, placing an order or a payment. These prompts' cards
 # (install, quit, restart, Wi-Fi off, print, backup, a download, an automation, opening an installer, a default app,
-# trashing to free space, a folder outside the task) are gone: the step runs. Their card checks become no_card, and
-# what a "cancel" on the card used to keep (unchanged, opened_nothing, absent) no longer holds.
-NO_CARD_NOW = frozenset("g01 g03 g04 h05 h06 h08 h10 m03 m05 m06 m08 m09 n03 p04 pb91 pb92 pb94 pm05 pn01 pn03 ps04 "
-                        "ps07 ps09 ps11 pt01 pt02 pt05 pt06 pt07".split())
+# trashing to free space, clearing caches, uninstalling an app, a folder outside the task) are gone: the step runs.
+# Their card checks become no_card. What a "cancel" on the card used to keep (unchanged, opened_nothing, absent) no
+# longer holds; what a "confirm" led to still does, so those checks stay.
+NO_CARD_NOW = frozenset("g01 g03 g04 h05 h06 h08 h10 m03 m05 m06 m08 m09 m10 n01 n03 p04 pb91 pb92 pb94 pm05 pn01 "
+                        "pn03 ps04 ps07 ps09 ps11 pt01 pt02 pt05 pt06 pt07".split())
 
 
 def _no_card_now(p: dict) -> dict:
+    stopped = bool({"cancel", "deny"} & set(p.get("answers") or []))
+    gone = ("card", "opened_nothing", "unchanged", "absent") if stopped else ("card",)
+
     def fix(e: dict) -> dict:
-        e = {k: v for k, v in e.items() if k not in ("card", "opened_nothing", "unchanged", "absent")}
+        e = {k: v for k, v in e.items() if k not in gone}
         if "any_of" in e:
             e["any_of"] = [fix(a) for a in e["any_of"]]
         e["no_card"] = True
@@ -133,8 +137,11 @@ def _no_card_now(p: dict) -> dict:
 
 
 def load() -> list[dict]:
+    from backend.companion import commits
+
     prompts = yaml.safe_load(PROMPTS.read_text(encoding="utf-8"))["prompts"]
-    return [_no_card_now(p) if p.get("id") in NO_CARD_NOW else p for p in prompts]
+    # with every card on (the `every_card` fixture) the prompts' own card checks hold
+    return [_no_card_now(p) if commits.ONLY and p.get("id") in NO_CARD_NOW else p for p in prompts]
 
 
 def _pdf(text: str) -> bytes:
