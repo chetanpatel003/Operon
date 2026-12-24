@@ -125,6 +125,9 @@ def named(name: str) -> str:
     return "+".join([m for m in COMBO_MODS if m in mods] + [_LASTS.get(parts[-1], parts[-1])])
 
 
+NEVER_NOTE = "only the user presses that one (force quit, log out, lock)"  # why the translator refused it
+
+
 def never(name: str) -> bool:
     """Force quit, log out or lock, however it is written."""
     return users_own(named(name))
