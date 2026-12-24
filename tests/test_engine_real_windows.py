@@ -294,7 +294,7 @@ def test_media_keys_are_in_every_key_table():
 def test_the_planner_knows_app_first_media_keys_and_sign_in():
     from backend.companion.engine.planner import SYSTEM
 
-    assert 'open app "Name"' in SYSTEM and 'pc "command"' in SYSTEM and "not signed in" in SYSTEM
+    assert 'open app "Name"' in SYSTEM and 'pc "command"' in SYSTEM and 'yours "Sign in' in SYSTEM
     assert "Never hand that to files" in SYSTEM
 
 
