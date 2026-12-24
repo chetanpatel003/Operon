@@ -828,6 +828,14 @@ def mistake_note(rule: str, obs: Optional[Observation]) -> str:
             "over 40 characters). Do it another way.")
 
 
+def takes_from_screen(goal: str) -> bool:
+    """The request takes something from the screen in front, or works on it first: a link to send (clip.wants_link),
+    "the first one" (refs.ordinal), "this page", "that link", "send it" (intent.screen_thing)."""
+    from .. import intent, refs
+
+    return clip.wants_link(goal) or refs.ordinal(goal) is not None or intent.screen_thing(goal)
+
+
 def on_screen(cmd: Command, obs: Optional[Observation], seen=None) -> Command:
     """The planner answers in the PICTURE's pixels; the drivers, the gate and the overlay work in logical screen
     points. Live, 18 Dec: the engine passed pixels on as points, so on the right-hand monitor (its windows start at
@@ -1311,6 +1319,12 @@ class Engine:
         win = self._window()
         if not self.no_window and name.lower() in f"{win.get('app') or ''} {win.get('process') or ''} {win.get('title') or ''}".lower():
             return  # it is the window in front
+        if not self.no_window and takes_from_screen(self.goal):
+            # live, 23 Dec: "open the first one and send the link to <name> on whatsapp", Amazon's results in Chrome:
+            # WhatsApp opened first, and the planner had to find its way back to Chrome for the link. What the words
+            # take from the screen in front is taken there first; the planner orders the steps.
+            self.trace.event("app_first", app=name, skipped="takes_from_screen")
+            return
         here = await asyncio.to_thread(APP_HERE, name)
         self.trace.event("app_first", app=name, installed=here)
         try:
