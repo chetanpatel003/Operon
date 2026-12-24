@@ -86,6 +86,7 @@ PATIENT_LOOK_S = 2.5  # a second look at press time, when the quick one missed t
 
 class DesktopDriver:
     lane = Lane.DESKTOP
+    gates_keys = True  # a key is judged by this driver's own gate, with the focus read as it is pressed (bug 71)
 
     def __init__(self, turn, window: dict, host=None, profile: str = PROFILE_NAME,
                  limits: TaskLimits = TaskLimits(), watch: bool = True, poll: bool = True,
@@ -112,6 +113,7 @@ class DesktopDriver:
         self.signals.start(watch=getattr(base, "watch", None) if watch else None, poll=poll)
         self._refs = ctl.Refs()
         self._raw: dict[int, dict] = {}
+        self._looked: Optional[Observation] = None  # the last look: what kind of screen a key is pressed on
         self._ours: frozenset = frozenset()
         self.closed = False
         self.drive = False  # Freefall parity: the engine's Drive mode; only then may a plain scroll move the pointer
@@ -176,9 +178,10 @@ class DesktopDriver:
             # H2: the tree gave nothing usable, or the last step's target wasn't in it: the window's picture, once
             image = await asyncio.to_thread(self._screenshot)
         self._last_image = image
-        return Observation(lane=self.lane, controls=tuple(out), data_text=ctl.data_text(title, raw), title=title,
-                           where=self.scope.app, window_id=str(self.scope.window.get("hwnd") or "") or None,
-                           ts=time.time(), image=image)
+        self._looked = Observation(lane=self.lane, controls=tuple(out), data_text=ctl.data_text(title, raw), title=title,
+                                   where=self.scope.app, window_id=str(self.scope.window.get("hwnd") or "") or None,
+                                   ts=time.time(), image=image)
+        return self._looked
 
     def want_screenshot(self) -> None:
         """H2: the loop's hint after a step failed (no such control, or nothing changed): the next look carries a
@@ -375,7 +378,7 @@ class DesktopDriver:
                 return done(False, reason=errors.OFF_WINDOW)  # a key goes only to the app the task is in, in front
             t = time.monotonic()
             why = await keys_mod.check(command.key or "", self.scope.app, self._focus_kind,
-                                       timing.timed("card")(lambda t: keys_mod.ask_card(self.turn, t)), self._unsaved,
+                                       timing.timed("card")(lambda t: self._ask_key(command, t)), self._unsaved,
                                        focus_name=self._focus_name, confirmed=self._confirmed is command)
             timing.add("check", t)
             if why:
@@ -388,12 +391,34 @@ class DesktopDriver:
                     ok = False
                 return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
 
-            r = await self._gate(command).run(command, None, self.scope.app, send)
+            focus = None if self._confirmed is command else await self._key_at(command)
+            r = await self._gate(command).run(command, None, self.scope.app, send, focus=focus)
             if r.ok:
                 keys_mod.keep_undo(self.turn, command.key or "", pid)
             return r
         finally:
             self.key_timing, self._timing, self._key_focus = timing.summary(), None, _UNREAD
+
+    async def _ask_key(self, command: Command, text: str) -> bool:
+        """keys.check's card; a yes is the yes to this press, so the gate behind it doesn't ask again (bug 71)."""
+        from .. import keys as keys_mod
+
+        yes = await keys_mod.ask_card(self.turn, text)
+        if yes:
+            self.confirm_next(command)
+        return yes
+
+    async def _key_at(self, command: Command) -> dict:
+        """What the gate judges this key by (gated.key_focus): the focused element, from this key press's own read."""
+        from ... import commits
+        from ..gated import key_focus
+
+        f = await self._focused_now() if command.key in commits.FOCUS_KEYS else None
+        if not f:
+            return key_focus(known=False, screen=self._looked)
+        secure = f.get("password") or f.get("secure")
+        return key_focus(f.get("name") or f.get("placeholder") or "", f.get("kind") or "", screen=self._looked,
+                         address=not secure and commits.looks_like_address(str(f.get("value") or "")))
 
     # -- H2: a click at a point of this turn's screenshot ----------------------------------------------------------
     async def _click_at(self, command: Command, done) -> ActResult:
