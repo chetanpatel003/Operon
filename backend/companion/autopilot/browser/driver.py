@@ -82,6 +82,10 @@ SETTLE_MAX_S = 3.0
 ACT_GRACE_S = 8.0
 FOCUS_OUTSIDE = "focus_outside_page"  # the address bar or a toolbar has the keyboard, not the page
 ENTER_CHECK_S = 1.5  # how long an Enter has to change the page (its address or title) before it counts as unseen
+_UNREAD = object()   # no read of the page's focus yet in this key press (bug 12)
+# Bug 12: how old this key press's read of the page's focus may be when it is used again. The rules and the send are
+# milliseconds apart; a card in between (the user's answer takes longer) means a fresh read.
+KEY_READ_REUSE_S = 0.5
 
 
 class BrowserDriver(DesktopDriver):
@@ -102,6 +106,8 @@ class BrowserDriver(DesktopDriver):
         self._carried_at = -1e9              # what the user did before "Carry on" is settled
         self.blank: Optional[dict] = None    # why the last look listed nothing, for the trace: {why, full_screen}
         self.may_raise = True                # False in a mode that touches nothing (the engine's dry run)
+        self._key_page = _UNREAD             # bug 12: this key press's one read of where the keyboard is
+        self._key_page_at = 0.0
         # PR F: no AXManualAccessibility on a browser (Chrome answers -25205, unsupported, and reads fine without it)
         self.scope.window["web_root"] = True  # the page's controls are read from its web area, not the whole window
 
@@ -247,15 +253,29 @@ class BrowserDriver(DesktopDriver):
             if key is None:
                 return done(False, reason=errors.NOT_SUPPORTED)
             app = str(self.scope.window.get("app") or self.scope.app or "the browser")
-            why = await keys_mod.check(command.key or "", app, self._focus_kind, lambda t: keys_mod.ask_card(self.turn, t))
-            if why:
-                return done(False, reason=why)
-            send = (lambda: self._enter(done, key)) if key in ("enter", "escape") else \
-                (lambda: self._shell(done, "key", key=key))
-            r = await self.gate.run(command, None, where, send)
-            if r.ok:
-                keys_mod.keep_undo(self.turn, command.key or "", self.pid)
-            return r
+            # Bug 12: one read of where the keyboard is serves the key's rules and the check before it is sent (a
+            # raise in between reads it once more); each part is timed for the trace
+            self._key_page, self.key_timing = _UNREAD, None
+            timing = self._timing = keys_mod.Timing()
+            try:
+                # the task's window in front before anything is read: a page behind another window isn't read, and
+                # one that can't come forward ends the key here (at most one raise per key press)
+                if await self._ready() == "not_front" and await self._raise_once() is False:
+                    return done(False, reason=errors.OFF_WINDOW)
+                t = time.monotonic()
+                why = await keys_mod.check(command.key or "", app, self._focus_kind,
+                                           timing.timed("card")(lambda t: keys_mod.ask_card(self.turn, t)))
+                timing.add("check", t)
+                if why:
+                    return done(False, reason=why)
+                send = (lambda: self._enter(done, key)) if key in ("enter", "escape") else \
+                    (lambda: self._shell(done, "key", key=key))
+                r = await self.gate.run(command, None, where, send)
+                if r.ok:
+                    keys_mod.keep_undo(self.turn, command.key or "", self.pid)
+                return r
+            finally:
+                self.key_timing, self._timing, self._key_page = timing.summary(), None, _UNREAD
         if k == CommandKind.SCROLL:
             if command.direction in ("left", "right") or command.x is not None:
                 return await super()._act(command)  # Freefall parity: sideways or at a point: the pointer (Drive)
@@ -270,9 +290,32 @@ class BrowserDriver(DesktopDriver):
             return await self.gate.run(command, None, where, lambda: self._open_url(command.url or "", done))
         return done(False, reason=errors.NOT_SUPPORTED)  # open app (F268), anything else
 
+    async def _page_focus(self) -> Optional[dict]:
+        """Where the keyboard is in the task's page, read once per key press (bug 12): the quick read of the focused
+        element and the page above it (Platform.browser_focus), and the whole page (browser_page) only when that can't
+        say (focus outside the page, or no quick read on this platform). Outside a key press: a fresh read each time."""
+        if self._key_page is not _UNREAD and time.monotonic() - self._key_page_at <= KEY_READ_REUSE_S:
+            return self._key_page
+        P, timing, t = platform.get(), self._timing, time.monotonic()
+        quick = getattr(P, "browser_focus", None)
+        page = await asyncio.to_thread(quick, self.scope.window) if callable(quick) else None
+        if timing is not None:
+            timing.count("focus_reads")
+        looked = (self._page or {}).get("web_rect")
+        if page is not None and looked and list(page.get("web_rect") or []) != list(looked):
+            page = None  # the keyboard is in another web area than the page the task looks at (a side panel): read all
+        if page is None:
+            page = await asyncio.to_thread(P.browser_page, self.scope.window)
+            if timing is not None:
+                timing.count("page_reads")
+        if timing is not None:
+            timing.add("focus", t)
+            self._key_page, self._key_page_at = page, time.monotonic()
+        return page
+
     async def _focus_kind(self) -> str:
-        """What holds focus in the page (keys.TEXT, SECURE, OTHER or UNKNOWN), from a fresh page read."""
-        page = await asyncio.to_thread(platform.get().browser_page, self.scope.window)
+        """What holds focus in the page (keys.TEXT, SECURE, OTHER or UNKNOWN), from this key press's read."""
+        page = await self._page_focus()
         role = str((page or {}).get("focus_role") or "")
         if (page or {}).get("secure_focus") or role == "AXSecureTextField":
             return keys_mod.SECURE
@@ -282,10 +325,14 @@ class BrowserDriver(DesktopDriver):
 
     async def _ready(self) -> Optional[str]:
         """Why the shell mustn't send a key now (None: it may): this browser in front, focus inside its page, and the
-        focused field not a secure one."""
-        page = await asyncio.to_thread(platform.get().browser_page, self.scope.window)
-        if not self._front_is_mine():
+        focused field not a secure one. The window list first (cheap): a page behind another window isn't read."""
+        t = time.monotonic()
+        front = self._front_is_mine()
+        if self._timing is not None:
+            self._timing.add("front", t)
+        if not front:
             return "not_front"
+        page = await self._page_focus()
         if not page or not page.get("focus_in_page"):
             return FOCUS_OUTSIDE
         if page.get("secure_focus"):
@@ -294,28 +341,44 @@ class BrowserDriver(DesktopDriver):
 
     async def _ready_in_front(self) -> str:
         """_ready(), with the task's window brought forward first when it isn't in front or its page lost the focus.
-        "" when a key may go, else the errors code that says why not."""
+        "" when a key may go, else the errors code that says why not. A window already in front with the keyboard in
+        its page is never raised; after a raise, where the keyboard is is read once more."""
         why = await self._ready()
-        if why in ("not_front", FOCUS_OUTSIDE):
-            if await asyncio.to_thread(escalate.bring_forward, platform.get(), self.scope, self._front_is_mine):
-                why = await self._ready()
+        if why in ("not_front", FOCUS_OUTSIDE) and await self._raise_once():
+            why = await self._ready()
         return errors.OFF_WINDOW if why == "not_front" else why or ""
+
+    async def _raise_once(self) -> Optional[bool]:
+        """The task's window brought forward (escalate.bring_forward): True when it is then in front. In a key press,
+        once only (None when it was already tried), and where the keyboard is is read again after it."""
+        timing = self._timing
+        if timing is not None and timing.n.get("raises"):
+            return None
+        t = time.monotonic()
+        raised = await asyncio.to_thread(escalate.bring_forward, platform.get(), self.scope, self._front_is_mine)
+        if timing is not None:
+            timing.add("raise", t)
+            timing.count("raises")
+            self._key_page = _UNREAD
+        return bool(raised)
 
     async def _shell(self, done, what: str, **args) -> ActResult:
         why = await self._ready_in_front()
         if why:
             return done(False, reason=why)
         try:
-            ok = await self._send_key(what=what, pid=self.pid, **args)
+            ok = await self._send_key(what=what, pid=self.pid, timing=self._timing, **args)
         except Exception:
             return done(False, reason=errors.NOT_SUPPORTED)
         return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
 
-    def _page_mark(self) -> tuple:
-        try:
-            page = platform.get().browser_page(self.scope.window) or {}
-        except Exception:
-            page = {}
+    def _page_mark(self, page: Optional[dict] = None) -> tuple:
+        """(the page's address, the front window's title): a fresh read, or from `page` when the caller has one."""
+        if page is None:
+            try:
+                page = platform.get().browser_page(self.scope.window) or {}
+            except Exception:
+                page = {}
         title = str((platform.get().windows().front or {}).get("title") or "") if self._front_is_mine() else ""
         return str(page.get("url") or ""), title
 
@@ -332,10 +395,12 @@ class BrowserDriver(DesktopDriver):
         """Enter (or Escape): first by Accessibility on the focused field itself (AXConfirm, AXCancel), which no other
         window or panel can take; if that isn't there or the page doesn't change, the key, to the browser's own process.
         Then: did the page change (its address or title)? Live, 22 Dec: four Enters "ok" and Amazon never searched."""
-        before = await asyncio.to_thread(self._page_mark)
         why = await self._ready_in_front()
         if why:
             return done(False, reason=why)
+        # the page as it is before the key: this key press's read (its address), not a second read of the page
+        seen = self._key_page if self._key_page is not _UNREAD and self._key_page else None
+        before = await asyncio.to_thread(self._page_mark, seen)
         got = await asyncio.to_thread(platform.get().confirm_focused, self.pid, key == "escape")
         if got == "ran" and await self._changed_since(before):
             return done(True, changed=True)

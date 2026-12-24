@@ -9,6 +9,7 @@ pid and secure input)."""
 
 from __future__ import annotations
 
+import time
 from typing import Awaitable, Callable, Optional
 
 from . import errors
@@ -199,3 +200,42 @@ def keep_undo(turn, key: str, pid: int) -> None:
         act_mod._keep_undo(turn, "key", {"key": undo, "pid": int(pid)}, f"the {key}", act_mod.Action("key"))
     except Exception:
         pass
+
+
+# Bug 12 (24 Dec): one key press took over a second (cmd+a 1,070 ms on a Google results page; Enter in the same run
+# 31 ms). Each driver times its key press by part, and the engine's trace keeps it on the key's act event: numbers and
+# counts only, never a key's target, a field's name or a page's address.
+class Timing:
+    """How long each part of one key press took, in ms, and how often it read the screen or raised a window."""
+
+    PARTS = ("front", "focus", "check", "card", "raise", "send")
+    COUNTS = ("focus_reads", "page_reads", "raises", "sends")
+
+    def __init__(self) -> None:
+        self._t0 = time.monotonic()
+        self.ms: dict[str, int] = {}
+        self.n: dict[str, int] = {}
+
+    def add(self, part: str, since: float) -> None:
+        self.ms[part] = self.ms.get(part, 0) + int(round((time.monotonic() - since) * 1000))
+
+    def count(self, what: str) -> None:
+        self.n[what] = self.n.get(what, 0) + 1
+
+    def timed(self, part: str):
+        """An async wrapper: `await timing.timed("card")(ask)(text)` adds the call's time to `part`."""
+        def wrap(fn):
+            async def run(*a, **kw):
+                t = time.monotonic()
+                try:
+                    return await fn(*a, **kw)
+                finally:
+                    self.add(part, t)
+            return run
+        return wrap
+
+    def summary(self) -> dict:
+        out = {f"{p}_ms": self.ms[p] for p in self.PARTS if p in self.ms}
+        out.update({c: self.n[c] for c in self.COUNTS if self.n.get(c)})
+        out["total_ms"] = int(round((time.monotonic() - self._t0) * 1000))
+        return out

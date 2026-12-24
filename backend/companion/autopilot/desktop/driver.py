@@ -80,6 +80,7 @@ def _host():
     return session.HOST
 
 
+_UNREAD = object()  # bug 12: no read of the focused element yet in this key press
 PATIENT_LOOK_S = 2.5  # a second look at press time, when the quick one missed the control
 
 
@@ -90,6 +91,9 @@ class DesktopDriver:
                  limits: TaskLimits = TaskLimits(), watch: bool = True, poll: bool = True,
                  clock=time.monotonic, sleep=asyncio.sleep) -> None:
         self.turn = turn
+        self.key_timing: Optional[dict] = None  # bug 12: the last key press's parts in ms, for the engine's trace
+        self._timing = None                     # the key press in progress (keys.Timing)
+        self._key_focus = _UNREAD               # its one read of the focused element
         self.profile = profile
         self.limits = limits
         self.user_asked = False  # the loop sets it for a command the user approved (Check, the plan card)
@@ -359,25 +363,37 @@ class DesktopDriver:
         pid = int(self.scope.window.get("pid") or 0)
         if name is None or pid <= 0:
             return done(False, reason=errors.NOT_SUPPORTED)
-        if not self._front_is_this_app(pid):
-            return done(False, reason=errors.OFF_WINDOW)  # a key goes only to the app the task is in, in front
-        why = await keys_mod.check(command.key or "", self.scope.app, self._focus_kind,
-                                   lambda t: keys_mod.ask_card(self.turn, t), self._unsaved,
-                                   focus_name=self._focus_name, confirmed=self._confirmed is command)
-        if why:
-            return done(False, reason=why)
+        # Bug 12: each part of the key press is timed for the trace, and the focused element is read once for all of
+        # the key's rules (its kind and, for Enter, its name)
+        self.key_timing, self._key_focus = None, _UNREAD
+        timing = self._timing = keys_mod.Timing()
+        try:
+            t = time.monotonic()
+            front = self._front_is_this_app(pid)
+            timing.add("front", t)
+            if not front:
+                return done(False, reason=errors.OFF_WINDOW)  # a key goes only to the app the task is in, in front
+            t = time.monotonic()
+            why = await keys_mod.check(command.key or "", self.scope.app, self._focus_kind,
+                                       timing.timed("card")(lambda t: keys_mod.ask_card(self.turn, t)), self._unsaved,
+                                       focus_name=self._focus_name, confirmed=self._confirmed is command)
+            timing.add("check", t)
+            if why:
+                return done(False, reason=why)
 
-        async def send() -> ActResult:
-            try:
-                ok = await self._send_key(what="key", key=name, pid=pid)
-            except Exception:
-                ok = False
-            return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
+            async def send() -> ActResult:
+                try:
+                    ok = await self._send_key(what="key", key=name, pid=pid, timing=timing)
+                except Exception:
+                    ok = False
+                return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
 
-        r = await self._gate(command).run(command, None, self.scope.app, send)
-        if r.ok:
-            keys_mod.keep_undo(self.turn, command.key or "", pid)
-        return r
+            r = await self._gate(command).run(command, None, self.scope.app, send)
+            if r.ok:
+                keys_mod.keep_undo(self.turn, command.key or "", pid)
+            return r
+        finally:
+            self.key_timing, self._timing, self._key_focus = timing.summary(), None, _UNREAD
 
     # -- H2: a click at a point of this turn's screenshot ----------------------------------------------------------
     async def _click_at(self, command: Command, done) -> ActResult:
@@ -998,23 +1014,50 @@ class DesktopDriver:
             return True
         return escalate.bring_forward(P, self.scope, lambda: mine(P.windows().front or {}))
 
-    async def _send_key(self, **args) -> bool:
+    async def _send_key(self, timing=None, **args) -> bool:
         """A key through the shell. It says no, with nothing sent, when the task's app isn't the active one: Oculiz's
         own card or box still has the keyboard after an answer (live, 23 Dec: Enter right after a hand-over). The
-        task's window is then brought forward and the key sent once more."""
+        task's window is then brought forward and the key sent once more. `timing` (keys.Timing): the parts timed."""
         P = platform.get()
-        if await asyncio.to_thread(P.input, "browser", **args):
+        t = time.monotonic()
+        ok = await asyncio.to_thread(P.input, "browser", **args)
+        if timing is not None:
+            timing.add("send", t)
+            timing.count("sends")
+        if ok:
             return True
-        if not await asyncio.to_thread(P.show_window, self.scope.window):
+        t = time.monotonic()
+        shown = await asyncio.to_thread(P.show_window, self.scope.window)
+        if timing is not None:
+            timing.add("raise", t)
+            timing.count("raises")
+        if not shown:
             return False
-        return bool(await asyncio.to_thread(P.input, "browser", **args))
+        t = time.monotonic()
+        ok = bool(await asyncio.to_thread(P.input, "browser", **args))
+        if timing is not None:
+            timing.add("send", t)
+            timing.count("sends")
+        return ok
 
-    async def _focus_name(self) -> str:
-        """The focused field's name ("Prompt", "Type a message"): whether Enter there sends (keys.sends)."""
+    async def _focused_now(self) -> Optional[dict]:
+        """The element with keyboard focus: read once per key press (bug 12), else fresh each time."""
+        if getattr(self, "_key_focus", _UNREAD) is not _UNREAD:
+            return self._key_focus
+        timing, t = getattr(self, "_timing", None), time.monotonic()
         try:
             f = await asyncio.to_thread(platform.get().focused)
         except Exception:
             f = None
+        if timing is not None:
+            timing.add("focus", t)
+            timing.count("focus_reads")
+            self._key_focus = f
+        return f
+
+    async def _focus_name(self) -> str:
+        """The focused field's name ("Prompt", "Type a message"): whether Enter there sends (keys.sends)."""
+        f = await self._focused_now()
         if not f or str(f.get("kind") or "") not in ("edit", "combobox", "document", "text", ""):
             return ""
         return str(f.get("name") or f.get("placeholder") or "")
@@ -1022,10 +1065,7 @@ class DesktopDriver:
     async def _focus_kind(self) -> str:
         from .. import keys as keys_mod
 
-        try:
-            f = await asyncio.to_thread(platform.get().focused)
-        except Exception:
-            f = None
+        f = await self._focused_now()
         if not f:
             return keys_mod.UNKNOWN
         if f.get("password") or f.get("secure"):

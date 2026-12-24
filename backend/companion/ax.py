@@ -957,6 +957,40 @@ def browser_page(pid: int, rect=None, timeout: float = PAGE_TIMEOUT_S, title: st
     return _run(lambda: _page(pid, rect, title), timeout)
 
 
+# Bug 12 (24 Dec): a key press read the whole page twice (browser_page walks the browser's tab strip and toolbar to find
+# Back and the address field) only to learn where the keyboard is: cmd+a took 1,070 ms on a Google results page. A key
+# needs only the focused element and the web area above it, a few calls whatever the page's size.
+FOCUS_TIMEOUT_S = 0.5
+
+
+def _page_focus(pid: int, rect, title: str = "") -> dict | None:
+    app = _app(pid)
+    win = _window_for(app, rect, title)
+    focus = _attr(app, "AXFocusedUIElement") if win is not None else None
+    web, cur, hops, top = None, focus, 0, None
+    while cur is not None and hops < 80:  # up from the focused element: the outermost page (not a frame's), its window
+        role = _attr(cur, "AXRole")
+        if role == "AXWebArea":
+            web = cur
+        elif role == "AXWindow":
+            top = cur
+            break
+        cur, hops = _attr(cur, "AXParent"), hops + 1
+    if web is None or top is None or not _equal(top, win):
+        return None  # focus outside any page (the address bar), in another window, or unreadable: the whole read decides
+    a, f = _read(web) or {}, _read(focus) or {}
+    secure = f.get("AXRole") == "AXSecureTextField" or f.get("AXSubrole") == "AXSecureTextField"
+    return {"url": _url_of(web), "web_rect": a.get("rect"), "focus_in_page": True, "secure_focus": secure,
+            "focus_role": str(f.get("AXRole") or "")}
+
+
+def page_focus(pid: int, rect=None, timeout: float = FOCUS_TIMEOUT_S, title: str = "") -> dict | None:
+    """Where the keyboard is in a browser window's page, without walking the window: {url, web_rect, focus_in_page
+    (always True), secure_focus, focus_role}, or None when focus isn't inside this window's page (or can't be read), so
+    the caller reads the whole page (browser_page). Read only."""
+    return _run(lambda: _page_focus(pid, rect, title), timeout)
+
+
 # -- PR F: AXManualAccessibility, only for Electron apps (they show no tree without it); never a browser -------------------
 _ELECTRON: dict[int, str] = {}  # pid -> "on" | "unsupported" | "not_electron" | "failed": tried once per process
 _ERR_UNSUPPORTED = -25205       # kAXErrorAttributeUnsupported (what Chrome answers)
