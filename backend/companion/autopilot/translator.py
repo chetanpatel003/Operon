@@ -129,8 +129,10 @@ def _text(tok: tuple[str, str], limit: int, what: str, lines: bool = False) -> s
     if tok[0] != "str":
         raise _Bad(errors.BAD_ARGUMENT, f"{what} must be in quotes")
     v = tok[1].replace("\\n", "\n") if lines else tok[1]
-    if len(v) > limit or _CONTROL.search(v) or (not lines and "\n" in v) or "\r" in v:
-        raise _Bad(errors.BAD_ARGUMENT, f"{what} too long or has control characters")
+    if len(v) > limit:
+        raise _Bad(errors.BAD_ARGUMENT, f"{what} too long: {len(v)} characters, at most {limit}; shorten it or do it in parts")
+    if _CONTROL.search(v) or (not lines and "\n" in v) or "\r" in v:
+        raise _Bad(errors.BAD_ARGUMENT, f"{what} has control characters")
     return v
 
 

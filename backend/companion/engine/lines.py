@@ -11,23 +11,23 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from ..autopilot.translator import FIRST_WORDS
+from ..autopilot.translator import FIRST_WORDS, MAX_REPLY
 
-MAX_LINE = 600  # a longer "line" is junk: dropped, never run
-MAX_ANSWER_LINE = 4000  # `done "…"`: the answer, which may hold a list over several lines
-MAX_OFFICE_LINE = 4000  # an `office` line may hold a table's cells or a paragraph
-MAX_TASK_LINE = 3000  # `make`, `files`, `job`, `web`: a task in words, which may be a whole brief over several lines
+# The one length limit here, for memory and junk: the most a whole reply may hold, so no real command meets it. What a
+# command may hold (text to type, an address, a brief) is its own reader's limit, which tells the planner.
+MAX_LINE = MAX_REPLY
+KEEP = 80  # characters kept of each end of a longer line: how it starts, and whether its quote has closed
+
+
+class TooLong(str):
+    """A line over MAX_LINE, never run: its first words (the planner is told which line), and in `chars` its length."""
+    chars = 0
 
 
 _DONE = re.compile(r'\s*(?:done|type(?:\s+@\d{1,7})?)\s+"', re.IGNORECASE)  # an answer, or text to write: either may have lines
 # a task handed on in words (live, 23 Dec: a 5-slide deck's brief, over several lines with a file name in quotes, was
 # dropped as junk lines and the task failed): it may have lines and quotes, and only its last quote closes it
 _TASK = re.compile(r'\s*(?:make|files|job|web)\s+"', re.IGNORECASE)
-
-
-def _too_long(s: str) -> bool:
-    return len(s) > (MAX_OFFICE_LINE if s.lstrip()[:7].lower() == "office " else
-                     MAX_ANSWER_LINE if _DONE.match(s) else MAX_TASK_LINE if _TASK.match(s) else MAX_LINE)
 
 
 def _open_answer(s: str) -> bool:
@@ -104,7 +104,7 @@ def tidy(text: str) -> str:
 class LineReader:
     def __init__(self) -> None:
         self._buf = ""
-        self.dropped = 0
+        self._gone = 0  # characters of the line being read that were let go
 
     def feed(self, chunk: str) -> list[str]:
         if not chunk:
@@ -118,10 +118,20 @@ class LineReader:
                 continue
             line, self._buf, at = self._buf[:end], self._buf[end + 1:], 0
             self._take(line, out)
-        if _too_long(self._buf):
-            self._buf = ""
-            self.dropped += 1
+        if len(self._buf) > MAX_LINE:
+            self._shorten()
         return out
+
+    def _shorten(self) -> None:
+        """Let go of the middle of a line over the limit; the line itself goes on to its own end. Its rest is never read
+        as new lines: an email's own words ("click @3") would run as commands. The backslash keeps the join from
+        reading as a closing quote."""
+        s = self._buf.lstrip()
+        if len(s) > MAX_LINE:
+            kept = s[:KEEP] + "\\" + s[-KEEP:]
+            self._gone += len(s) - len(kept)
+            s = kept
+        self._buf = s
 
     def flush(self) -> list[str]:
         out: list[str] = []
@@ -134,16 +144,17 @@ class LineReader:
         its newline and its closing quote came, and it was waiting for the reply's end."""
         if self._buf.endswith("\n") and re.search(r'(?<!\\)"\s*$', self._buf):
             return self.flush(), ""
-        tail, self._buf = self._buf.strip(), ""
+        tail, self._buf, self._gone = self._buf.strip(), "", 0
         return [], "" if tail.startswith("```") else tail
 
     def _take(self, line: str, out: list[str]) -> None:
         s = line.strip()
         if not s or s.startswith("```"):
             return
-        if _too_long(s):
-            self.dropped += 1
-            return
+        chars, self._gone = len(s) + self._gone, 0
+        if chars > MAX_LINE:
+            s = TooLong(s[:KEEP])
+            s.chars = chars
         out.append(s)
 
 
