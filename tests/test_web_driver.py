@@ -841,31 +841,75 @@ def test_only_a_known_installed_browser_or_the_managed_one_may_start(monkeypatch
     assert Window(executable="managed").executable is None and Window().executable is None
 
 
-def test_nothing_else_in_the_web_package_starts_a_process_or_a_browser():
+START_NAMES = {"Popen", "system", "popen", "startfile", "spawn", "execv", "execve", "fork", "create_subprocess_exec",
+               "create_subprocess_shell", "check_output"}
+COMMON_NAMES = {"run", "call"}  # names an object's own method may have too (the trust gate's self.gate.run)
+
+
+def _starts_and_launches(name: str, source: str) -> tuple[list[str], list[str]]:
+    """(process starts, browser launches) in one file of the web package. A start is a call by a start's name. For a
+    common name only when it is a module's or a bare function (proc.run, run), not an object's method. The platform
+    layer that starts programs (platform/proc.py) may only be used as proc.stream(...), so it can't be handed to one."""
     import ast
 
-    web = Path(__file__).resolve().parents[1] / "backend" / "companion" / "autopilot" / "web"
-    launches, starts = [], []
+    tree = ast.parse(source)
+    launches, starts, imported, streams = [], [], set(), set()
     banned_imports = {"subprocess", "multiprocessing", "pty", "pexpect", "webbrowser"}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            mods = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+            if any(m.split(".")[0] in banned_imports for m in mods):
+                starts.append(f"{name}:{node.lineno} imports {mods}")
+            imported |= {(a.asname or a.name).split(".")[0] for a in node.names}
+            if (mods[0] or "").split(".")[-1] == "proc" or any(a.name == "proc" and a.asname for a in node.names):
+                starts.append(f"{name}:{node.lineno} imports from proc")
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        called = fn.attr if isinstance(fn, ast.Attribute) else fn.id if isinstance(fn, ast.Name) else ""
+        root = fn
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        if called in ("launch_persistent_context", "launch", "connect_over_cdp", "connect", "launch_server"):
+            launches.append(f"{name}:{node.lineno} {called}")
+        if called in START_NAMES or called in COMMON_NAMES and isinstance(root, ast.Name) and (
+                root is fn or root.id in imported):
+            starts.append(f"{name}:{node.lineno} {called}")
+        if called == "stream" and isinstance(root, ast.Name) and root.id == "proc":
+            streams.add(id(root))
+    starts += [f"{name}:{n.lineno} proc" for n in ast.walk(tree)
+               if isinstance(n, ast.Name) and n.id == "proc" and id(n) not in streams]
+    return starts, launches
+
+
+def test_nothing_else_in_the_web_package_starts_a_process_or_a_browser():
+    from terminal_guard import direct_starts
+
+    web = Path(__file__).resolve().parents[1] / "backend" / "companion" / "autopilot" / "web"
+    launches, starts = [], direct_starts(roots=("backend/companion/autopilot/web",))
     for f in sorted(web.glob("*.py")):
-        for node in ast.walk(ast.parse(f.read_text())):
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                mods = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
-                if any(m.split(".")[0] in banned_imports for m in mods):
-                    starts.append(f"{f.name}:{node.lineno} imports {mods}")
-            if isinstance(node, ast.Call):
-                fn = node.func
-                name = fn.attr if isinstance(fn, ast.Attribute) else fn.id if isinstance(fn, ast.Name) else ""
-                if name in ("launch_persistent_context", "launch", "connect_over_cdp", "connect", "launch_server"):
-                    launches.append(f"{f.name}:{node.lineno} {name}")
-                if name in ("Popen", "system", "popen", "startfile", "spawn", "execv", "execve", "fork", "run",
-                            "create_subprocess_exec", "create_subprocess_shell", "check_output", "call"):
-                    starts.append(f"{f.name}:{node.lineno} {name}")
+        got = _starts_and_launches(f.name, f.read_text(encoding="utf-8"))
+        starts += got[0]
+        launches += got[1]
     assert [x.split(":")[0] for x in launches] == ["launch.py"] and len(launches) == 1, launches
     assert launches[0].endswith("launch_persistent_context")
     assert starts == [], starts  # the one-off browser download is proc.stream in install.py, which isn't in this list
-    install = (web / "install.py").read_text()
-    assert install.count("proc.stream(") == 1
+    streams = {f.name: n for f in web.glob("*.py") if (n := f.read_text(encoding="utf-8").count("proc.stream("))}
+    assert streams == {"install.py": 1}
+
+
+@pytest.mark.parametrize("source,caught", [
+    ("from ...platform import proc\nproc.run(['x'])", True), ("from ...platform import proc\nproc.call(['x'])", True),
+    ("from ...platform import proc as p\np.run(['x'])", True), ("from ...platform.proc import run\nrun(['x'])", True),
+    ("from ...platform.proc import run as go\ngo(['x'])", True),
+    ("from ...platform import proc\nclass A:\n    def f(self):\n        self.go = proc\n        self.go.run(['x'])", True),
+    ("import subprocess as sp\nsp.run(['x'])", True), ("import os\nos.system('x')", True), ("x.y.Popen(['x'])", True),
+    ("import asyncio\nasyncio.run(f())", True),  # not a program, but nothing in this package needs it
+    ("class A:\n    async def f(self):\n        await self.gate.run(1)", False),
+    ("from ...platform import proc\nproc.stream(['x'], timeout=1)", False)])
+def test_the_guard_knows_a_process_start_from_an_objects_own_run(source, caught):
+    assert bool(_starts_and_launches("x.py", source)[0]) is caught
 
 
 async def test_endless_page_load_more_never_runs_out(pages):

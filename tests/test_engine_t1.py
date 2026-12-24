@@ -314,7 +314,7 @@ async def test_gate_actor_goes_through_gated_gate(monkeypatch):
 
     seen = []
 
-    async def fake_run(self, command, control, where, do):
+    async def fake_run(self, command, control, where, do, **_kw):
         seen.append((command.kind, where, self._confirmed is command))
         return await do()
 

@@ -85,6 +85,7 @@ PLAYER_FACTORY = None  # E9, tests: (turn, host) -> a player (None: PlayHost)
 POINTER = None  # E7, tests: a stand-in for the platform's pointer read (None: platform.get().cursor())
 RUNNING: Optional[Engine] = None
 LAST_EXCHANGE: Optional[dict] = None  # the last request and Oculiz's reply ({"words", "reply", "at"}), in memory only
+HAND_OVER_S = 300.0  # signing in, a code from a phone, copying a key: longer than a yes or no
 FOLLOW_UP_S = 15 * 60  # a reply older than this isn't what "it" or "that" means
 LAST_TASK: Optional[dict] = None  # E3: the last finished task ({"goal", "steps"}), in memory only, for `routine save`  # the task in progress, for the stop and Esc routes
 
@@ -733,6 +734,11 @@ class EngineHost:
         """What the card shows while it works ("searching"): the answer takes its place."""
         self.turn.emit({"type": "status", "state": state})
 
+    async def hand_over(self, line: str) -> bool:
+        """A step only the user can do: the "I did it / Stop" card. True once they say it is done."""
+        await self.speak(line, wait_s=0)
+        return await self.ui.hand_to_user("engine", line, timeout_s=HAND_OVER_S) == "done"
+
     async def ask(self, question: str, choices: Sequence[str]) -> Optional[str]:
         await self.speak(question, wait_s=0)
         return await self.ui.ask(question, choices)
@@ -895,6 +901,18 @@ class OpenHost:
         except Exception:
             found = None
         return got if found else None
+
+    def can_open(self, name: str) -> bool:
+        """Something open_app has a way to open: an app installed here, one with a window open now (run from another
+        folder), or one whose website is known (the terminal's launch offers that on its card, F268)."""
+        from .. import platform, sites
+        from ..platform import apps
+
+        if apps.find_app(name, exact=True) or sites.web_for_app(name):
+            return True
+        want = fold(name)
+        return any(isinstance(w, dict) and want and want in (fold(w.get("app")), program(w.get("process")))
+                   for w in [*(platform.get().windows().stack or ()), *minimised_windows()])
 
     def use_open(self, name: str) -> bool:
         """Live, 18 Dec: "use Calculator to work out 845 times 37" launched a second Calculator exactly over the one

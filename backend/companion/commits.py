@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import re
 
+from ..same_name import both, either, readings, visible
+
 SEND, SUBMIT, ORDER, PAY, END = "send", "submit", "order", "pay", "end"
 KINDS = (SEND, SUBMIT, ORDER, PAY, END)
 
@@ -56,6 +58,23 @@ _WORDS = (
           rf"end\s+for\s+(?:all|everyone)|stop\s+(?:sharing|presenting|streaming|broadcasting|screen\s*shar(?:e|ing))|"
           rf"end\s+screen\s*share"),
 )
+# The same commits in the languages Check's label signals read (autopilot/tiers._COMMIT_NAME_EXTRA, whose words these
+# are, less the deletes): the 23 Dec rule read European words only, so "भुगतान करें", "送信" and "Купить" ran with no
+# card. Hindi and Hinglish put the verb last ("संदेश भेजें", "abhi kharidein"), so there the name must END in a request
+# form of it: "भुगतान इतिहास" (payment history) and "Bheje gaye" (sent) commit nothing. The others are the whole name.
+# A Devanagari vowel sign isn't a \w, so \W* after a stem reads its endings (भेजें, भेजो).
+_HI_KAR = r"\s*कर\W*(?:ए\W*|द\W*)?"
+_HI_ASK = r"\W*(?:ए\W*|द\W*)?"
+_ROMAN_ASK = r"(?:o|ein|en|iye|\s+(?:do|dein|den))"
+_ROMAN_KAR = rf"\s*kar{_ROMAN_ASK}"
+_BEFORE = r"(?:\S+\s+){0,3}"
+_MORE_WORDS = tuple((kind, re.compile(rf"\W*(?:{_BEFORE}(?:{verb_last})|{whole})\W*", re.I)) for kind, verb_last, whole in (
+    (PAY, rf"भुगतान{_HI_KAR}|(?:bhugtaa?n|payment){_ROMAN_KAR}", r"支払(?:う|い|います)?|支付|결제(?:하기)?|оплатить|دفع"),
+    (ORDER, rf"खरीद{_HI_ASK}|(?:ऑर्डर|बुक){_HI_KAR}|(?:kharid|khareed){_ROMAN_ASK}|order{_ROMAN_KAR}",
+     r"(?:購入|予約)(?:する)?|购买|预订|купить|شراء"),
+    (SUBMIT, rf"जमा{_HI_KAR}|(?:submit|jama){_ROMAN_KAR}", r"提交"),
+    (SEND, rf"भेज{_HI_ASK}|bhej{_ROMAN_ASK}", r"送信(?:する)?|发送|보내기|отправить|إرسال"),
+))
 _LEAD = re.compile(r"^\W*")
 _TAIL = re.compile(r"\s*(?:\(.*\)|[-–:|·•].*)?\W*$")
 
@@ -76,11 +95,35 @@ _SEND_FIELD = re.compile(r"\b(?:type\s+a\s+message|message|reply|write\s+a\s+(?:
                          r"send\s+a\s+message|aa\s+message|nachricht|mensaje|messaggio|bericht|type\s+to\s+\S)", re.I)
 # To/Cc/Bcc only lead an email's address fields ("To", "Cc recipients"); "Type to Bitchless Bros" is WhatsApp's message box
 _NOT_SEND_FIELD = re.compile(r"\b(?:search|find|subject|address|url|filter|file\s*name)\b|^\s*(?:to|cc|bcc)\b", re.I)
+# The ones of these that search or go somewhere, in a form too.
+_GOES = re.compile(r"\b(?:search|find|url|filter|file\s*name|address\s+bar)\b", re.I)
 SEND_KEYS = frozenset({"Enter", "ctrl+Enter", "cmd+Enter", "ctrl+enter", "cmd+enter", "enter"})
 
 
-def _clean(name: str) -> str:
+# Enter or Space on a focused button presses it, and Enter on a focused link opens it: the same press as a click, so
+# the same rule. The 23 Dec rule read a key only for the box it types in, and Enter or Space on a focused "Pay now" ran
+# with no card. Space in a field is a space; a role nobody read ("") counts only when its own words commit.
+_KEY_PRESSED = frozenset({"button", "submit", "default", "destructive", "splitbutton", "togglebutton", "menuitem"})
+_LINKS = frozenset({"link", "hyperlink"})
+
+
+def of_key_press(key: str, name: str = "", role: str = "", scope=None, *, live: bool = False, words=()) -> str:
+    """The commit Enter or Space makes by pressing the control that has the focus, or ""."""
+    if key not in ("Enter", "Space"):
+        return ""
+    r = (role or "").lower().strip()
+    if r in _KEY_PRESSED or r in _LINKS and key == "Enter" or not r and of_words(name):
+        return of_press(name, r, scope, live=live, words=words)
+    return ""
+
+
+def _shown(name: str) -> str:
     return " ".join(str(name or "").split())[:120]
+
+
+def _clean(name: str) -> str:
+    """A name as every rule here reads it: without the marks nobody sees ("\\u200eleave call", bug 50)."""
+    return _shown(visible(name))
 
 
 def _core(name: str) -> str:
@@ -95,6 +138,10 @@ def of_words(name: str) -> str:
     """The commit a control's own words name, or "". "Send", "Place your order", "Buy now", "Pay ₹499", "Submit",
     "Senden", "Leave call"; never "Search", "Add to cart", "Proceed to checkout", "The Inner Game of Tennis", "Sent
     items", "Leave page"."""
+    return either(_words_kind, name)
+
+
+def _words_kind(name: str) -> str:
     core = _core(name)
     if not core:
         return ""
@@ -102,7 +149,8 @@ def of_words(name: str) -> str:
         # the whole name is the phrase: "Purchase history", "Buy it again" and "Sent items" are not presses that commit
         if re.fullmatch(rf"(?:{words})", core, re.I):
             return kind
-    return ""
+    whole = _AMOUNT.sub("", _clean(name))  # not the core: its trim drops a Devanagari word's last vowel sign
+    return next((kind for kind, rx in _MORE_WORDS if rx.fullmatch(whole)), "")
 
 
 _AMOUNT = re.compile(r"\s*(?:[^\w\s]{1,3}\s?|(?:rs\.?|inr|usd|eur|gbp)\s?)?\d[\d,]*(?:\.\d+)?\s*(?:[^\w\s]{1,3})?\s*$", re.I)
@@ -163,7 +211,7 @@ def live_session(obs=None, *, names=(), titles=()) -> bool:
     t += [str(x or "") for x in (titles or ())]
     if any(of_words(x) == END for x in n):
         return True
-    return any(_TITLE_LIKE.search(x) for x in t if x and "://" not in x and len(x) <= 120)
+    return any(_TITLE_LIKE.search(x) for y in t for x in readings(y) if x and "://" not in x and len(x) <= 120)
 
 
 # A title that is a session's own: the session's noun leads it, ends it, or is followed by "with", "in", "-" or "|"
@@ -183,6 +231,10 @@ def of_press(name: str, role: str = "", scope=None, *, live: bool = False, words
     last button's generic words ("Confirm", "OK") are that payment or submission; in a task that sends, a button with
     no words at all (a paper plane, an icon) may be the Send. `live`: the screen is a call or a meeting, where a bare
     "Leave", "End" or "Hang up" ends it. Ending a session the task's words asked to end is not asked about."""
+    return either(lambda n: _press(n, role, scope, live, words), name)
+
+
+def _press(name: str, role: str, scope, live: bool, words) -> str:
     k = of_words(name)
     if k == END:
         return _ended(scope, words)
@@ -215,27 +267,44 @@ _AI_SITES = re.compile(r"(?:^|[/.])(?:claude\.ai|chatgpt\.com|chat\.openai\.com|
 
 def ai_prompt(field_name: str, where: str = "") -> bool:
     """The box is an AI assistant's prompt (by its name, or the page it is on)."""
-    return bool(_AI_PROMPT.search(_clean(field_name or "")[:80]) or (where and _AI_SITES.search(where)))
+    return bool(both(lambda n: _AI_PROMPT.search(_clean(n)[:80]), field_name) or (where and _AI_SITES.search(where)))
 
 
 _AI_TITLE = re.compile(r"(?:^|[-|\u2013\u2014]\s*)(?:claude|chatgpt|gemini|microsoft\s+copilot|copilot|perplexity|grok|"
                        r"deepseek|le\s+chat|meta\s+ai)(?:\s*[-|\u2013\u2014]|\s*$)", re.I)
 
 
+_TEXT_BOXES = frozenset({"textbox", "edit", "textarea", "textfield", "text field", "document", "combobox"})
+
+
 def ai_screen(obs) -> bool:
-    """The screen is an AI assistant's chat: a prompt box on it, or the page/window is one (claude.ai, chatgpt.com,
-    "New chat - Claude - Microsoft Edge"). Its Send button asks the AI, like a search; no person gets anything."""
+    """The screen is an AI assistant's chat, so its Send button asks the AI, like a search, and no person gets anything.
+    Its page's address says so (claude.ai, chatgpt.com). Else the boxes do (bug 95): one that goes to people means no,
+    whatever else is there (an AI's panel beside an email, WhatsApp's "Ask Meta AI or Search" above a chat); a search
+    never counts either way. Then the window's title ("New chat - Claude - Microsoft Edge"), or a prompt box when no
+    box on the screen is without a name (that one may be the chat's)."""
     if obs is None:
         return False
-    where, title = str(getattr(obs, "where", "") or ""), str(getattr(obs, "title", "") or "")
-    if _AI_SITES.search(where) or _AI_SITES.search(title) or _AI_TITLE.search(title):
+    if _AI_SITES.search(str(getattr(obs, "where", "") or "")):
         return True
-    return any((getattr(c, "role", "") or "").lower() in ("textbox", "edit", "textarea", "document", "combobox")
-               and ai_prompt(getattr(c, "name", "") or "") for c in (getattr(obs, "controls", ()) or ()))
+    names = [str(getattr(c, "name", "") or "").strip() for c in (getattr(obs, "controls", ()) or ())
+             if (getattr(c, "role", "") or "").lower() in _TEXT_BOXES]
+    names = [n for n in names if not _GOES.search(n)]
+    prompts = [n for n in names if ai_prompt(n)]
+    if any(sends_on_enter(n) for n in names if n not in prompts):
+        return False
+    title = str(getattr(obs, "title", "") or "")
+    if _AI_SITES.search(title) or _AI_TITLE.search(title):
+        return True
+    return bool(prompts) and all(names)
 
 
 def sends_on_enter(field_name: str) -> bool:
     """The focused field sends its words on Enter (a chat's message box, a comment box)."""
+    return either(_sending_box, field_name)
+
+
+def _sending_box(field_name: str) -> bool:
     n = _clean(field_name)[:80]
     return bool(n and _SEND_FIELD.search(n) and not _NOT_SEND_FIELD.search(n))
 
@@ -252,23 +321,33 @@ CLOSE_KEYS = frozenset({"cmd+w", "cmd+q", "ctrl+w", "ctrl+q", "alt+F4", "alt+f4"
 
 
 def of_key(key: str, field_name: str = "", scope=None, field_value: str = "", *, live: bool = False,
-           words=()) -> str:
+           words=(), address: bool = False) -> str:
     """Enter (or Ctrl/Cmd+Enter) is a send in a field that sends (a chat's message box), and, in a task whose words
     send, in any field that isn't plainly a search, an address or a subject (live, 23 Dec: WhatsApp's message box had
     no name the screen could read, and Enter sent the message with no card). Closing the window or quitting the app
-    in a call or a meeting (`live`) ends it. Every other key is not a commit."""
+    in a call or a meeting (`live`) ends it. Every other key is not a commit. `address`: the field holds a web address,
+    for a caller that isn't given what it holds (`field_value`)."""
+    address = address or looks_like_address(field_value)
+    return either(lambda n: _key(key, n, scope, address, live, words), field_name)
+
+
+def _key(key: str, field_name: str, scope, address: bool, live: bool, words) -> str:
     if live and key in CLOSE_KEYS:
         return _ended(scope, words)
-    if key not in SEND_KEYS or looks_like_address(field_value) or ai_prompt(field_name):
+    if key not in SEND_KEYS or ai_prompt(field_name):
         return ""
     if sends_on_enter(field_name):
         return SEND
     n = _clean(field_name)[:80]
-    if n and _NOT_SEND_FIELD.search(n):
-        return ""  # a search, an address bar, a subject, a To field: Enter there commits nothing
     kinds = task_kinds(scope, words)
+    if n and _NOT_SEND_FIELD.search(n):
+        # a search, an address bar, a subject, a To field: Enter there sends nothing. "Email address" and "Subject" are
+        # also a form's own fields, and Enter there submits the form in a task that submits
+        return SUBMIT if SUBMIT in kinds and SEND not in kinds and not _GOES.search(n) else ""
     if SEND in kinds:
-        return SEND
+        return SEND  # whatever it holds: a link alone in it is the message (bug 17), not an address bar's
+    if not n and address:
+        return ""
     if SUBMIT in kinds:
         return SUBMIT  # Enter in a form's field submits the form
     return ""
@@ -289,6 +368,33 @@ def of_app_action(action: str) -> str:
     return ""
 
 
+def of_focused_key(key: str, focus: dict | None, scope=None, *, live: bool = False, words=()) -> str:
+    """The commit a key makes at the gate, or "". `focus`: autopilot/gated.key_focus. When where the keyboard is can't be
+    told, the checks above the gate have already judged that (they may know the box from the typing): not guessed here."""
+    from .engine.asked_send import _SEARCH
+
+    f = focus or {}
+    live = live or bool(f.get("live"))
+    if key in CLOSE_KEYS:
+        return of_key(key, scope=scope, live=live, words=words)
+    if not f.get("known"):
+        return ""
+    name, role = str(f.get("name") or ""), str(f.get("role") or "")
+    if key == "Enter" and _BODY.search(name):
+        return ""  # an email's own text: Enter starts a new line there (autopilot/keys.sends); Ctrl+Enter sends it
+    got = of_key_press(key, name, role, scope, live=live, words=words)
+    if not got and role not in _SEARCH_ROLES and not _SEARCH.match(name):
+        box = not role or role in _TEXT_BOXES
+        got = of_key(key, name if box else "", scope, live=live, words=words, address=bool(f.get("address")))
+    return "" if got == SEND and f.get("ai") else got  # asking an AI assistant is a search
+
+
+_BODY = re.compile(r"\bbody\b", re.I)
+_SEARCH_ROLES = frozenset({"searchbox", "search field", "searchfield"})
+# The keys whose meaning depends on what has the keyboard.
+FOCUS_KEYS = SEND_KEYS | {"Space"}
+
+
 def of_action(kind: str, args: dict | None = None, *, label: str = "", control: dict | None = None,
               scope=None, field_name: str = "", live: bool = False, words=()) -> str:
     """The commit an act() step makes, or "". Only a press (click, click at a point, a key) or a connected app's action
@@ -299,7 +405,7 @@ def of_action(kind: str, args: dict | None = None, *, label: str = "", control: 
         return of_press(label or str(c.get("name") or ""), str(c.get("role") or c.get("kind") or ""), scope,
                         live=live, words=words)
     if kind == "key":
-        return of_key(str(args.get("key") or ""), field_name, scope, live=live, words=words)
+        return of_focused_key(str(args.get("key") or ""), c.get("focus"), scope, live=live, words=words)
     if kind in ("app_action", "app_write", "connected"):
         return of_app_action(str(args.get("action") or args.get("name") or ""))
     if kind in ("send", "send_email", "send_message"):
@@ -308,15 +414,17 @@ def of_action(kind: str, args: dict | None = None, *, label: str = "", control: 
 
 
 def of_command(kind: str, *, name: str = "", role: str = "", key: str = "", field_name: str = "", scope=None,
-               drop: str = "", field_value: str = "", live: bool = False) -> str:
-    """The engine's command kinds (autopilot.types.CommandKind values). `live`: the screen is a call or a meeting."""
+               drop: str = "", field_value: str = "", live: bool = False, focused: tuple = ()) -> str:
+    """The engine's command kinds (autopilot.types.CommandKind values). `live`: the screen is a call or a meeting.
+    `focused`: (name, role) of the control that has the focus, for a key that presses it."""
     if kind in ("click", "click_at"):
         return of_press(name, role, scope, live=live)
     if kind == "drag":
         k = of_words(drop)  # a file dropped on "Send"
         return _ended(scope) if k == END else k
     if kind == "key":
-        return of_key(key, field_name, scope, field_value, live=live)
+        return (of_key_press(key, *focused, scope=scope, live=live) if focused else "") or \
+            of_key(key, field_name, scope, field_value, live=live)
     return ""
 
 
@@ -340,7 +448,6 @@ def card_line(kind: str, name: str = "", app: str = "") -> str:
     """The card's words for a commit."""
     app = app_label(app)
     where = f" in {app}" if app else ""
-    what = f' "{_clean(name)[:60]}"' if _clean(name) else ""
     if kind == END:
         n = _clean(name)
         if re.search(r"\b(?:shar(?:e|ing)|present(?:ing)?)\b", n, re.I):
@@ -349,7 +456,7 @@ def card_line(kind: str, name: str = "", app: str = "") -> str:
         noun = m.group(1).lower() if m else "call"
         verb = "Leave" if noun != "call" and re.match(r"^\W*(?:leave|exit|quit)", n, re.I) else "End"
         return f"{verb} the {noun}{where}?"  # "End the call in WhatsApp?", "Leave the meeting in Zoom?"
-    return {SEND: f"Send it now{where}?{(' (' + _clean(name)[:40] + ')') if what else ''}",
+    return {SEND: f"Send it now{where}?{(' (' + _shown(name)[:40] + ')') if _clean(name) else ''}",
             SUBMIT: f"Submit this{where}?",
             ORDER: f"Place this order{where}?",
             PAY: f"Pay now{where}?"}.get(kind, f"Go ahead{where}?")

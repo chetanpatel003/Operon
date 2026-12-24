@@ -18,9 +18,11 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
+from ...same_name import readings, visible
 from ..autopilot import keys
 from ..autopilot.scope import said
 from ..autopilot.types import Command, CommandKind, Control, Observation
+from . import clip
 
 _SAYS_SEND = re.compile(r"\b(?:send|text|message|msg|dm|ping|tell|reply|whats?app|bhej\w*|bol\s+d\w+|bata\s+d\w+)\b", re.I)
 _HOLDS_BACK = re.compile(r"\b(?:don'?t|do\s+not|never|without)\s+(?:\w+\s+){0,2}(?:send|sending|text|message)\b|\bdraft\b|\b(?:mat|na)\s+bhej\w*"
@@ -44,7 +46,7 @@ class Message:
 
 
 def _fold(s: str) -> str:
-    return " ".join(re.findall(r"\w+", (s or "").casefold()))
+    return " ".join(re.findall(r"\w+", visible(s).casefold()))
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,19 @@ def sends_unseen(cmd: Command, wrote: Optional[Wrote], app: str) -> bool:
     c = wrote.ctl
     return c is None or not ((c.box and c.box[3] >= PAGE_H) or (c.role or "").lower() in ("searchbox", "search field")
                              or _FIND_OR_GO.search(c.name or ""))
+
+
+def reaches(name: str, page: str = "") -> Optional[bool]:
+    """Whether Enter in this box gives its words to other people, as far as its own name (and its page's address) says:
+    True (a chat's or a comment's box), False (a search, an address bar, a prompt to an AI), None (it doesn't say: an
+    unnamed box, or a form's own field, where Enter may send the form in)."""
+    from .. import commits
+
+    if commits.ai_prompt(name, page):
+        return False
+    if commits.sends_on_enter(name):
+        return True
+    return False if commits._GOES.search(name or "") else None
 
 
 def searches(cmd: Command, typed: Optional[Typed]) -> bool:
@@ -228,8 +243,8 @@ def reading(cmd: Command, ctl: Optional[Control], obs: Observation, typed: Optio
         return Message(_words(box), peer(obs, box, offered)) if box is not None else None
     if box is None and enter:
         box = _focused(obs)  # typed or pasted at the cursor: the box the cursor is in, with what stands in it
-        if box is None:
-            return None
+        if box is None or len(str(box.value or "")) == clip.SHOWN_CHARS:
+            return None  # a value this long was cut by the reader: the card uses the typed words, never half a message
         if _words(box):
             return Message(_words(box), peer(obs, box, offered), own=False)
         text = typed.text if typed is not None and not typed.search else ""
@@ -278,10 +293,11 @@ def people(obs: Observation, words: str) -> set:
     for c in obs.controls:
         if (c.role or "").lower() not in _ROWS:
             continue
-        name = _fold(re.sub(r"^\d+\s+unread\s+messages?\s+", "", c.name or "", flags=re.I))
-        first = name.split(" ")[0] if name else ""
-        if len(first) > 2 and first not in _NOT_A_NAME and said(first, words):
-            out.add(" ".join(name.split()[:8]))
+        for row in readings(c.name):  # a second person by either reading is a second person
+            name = _fold(re.sub(r"^\d+\s+unread\s+messages?\s+", "", row, flags=re.I))
+            first = name.split(" ")[0] if name else ""
+            if len(first) > 2 and first not in _NOT_A_NAME and said(first, words):
+                out.add(" ".join(name.split()[:8]))
     return out
 
 

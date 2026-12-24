@@ -86,7 +86,7 @@ def redact_args(cmd: str, args: dict) -> dict:
     if cmd in FILE_CMDS:
         return out  # phase 7: a Files step keeps counts and kinds only (its "files" entry), never a name or path
     for k, v in (args or {}).items():
-        if k == "b64":
+        if k == "b64" or cmd == "key" and k == "key":  # which key was pressed isn't kept, nor its length
             continue
         if k == "url" and isinstance(v, str):
             out["host"] = urlparse(v).hostname or ""

@@ -126,6 +126,7 @@ class Action:
     unseen: bool = False           # F97: the user neither named this target nor was shown it: always a card
     older: str = ""                # F106: only an older task showed this target: its title, named on the card
     weight: int = 1                # F94: the files a change touches (a folder: every file inside); the plan card counts it
+    said_yes: bool = False         # set by ask(): the user confirmed this action on the gate's own card
 
 
 @dataclass
@@ -605,6 +606,7 @@ async def ask(turn, host, action: Action, decision, tier: str, perform=None) -> 
                        else "No answer, so I didn't do that."})
         return Result("declined", {"row": decision.row, "answer": answer})
     _approve(turn, action, decision)
+    action.said_yes = True
     res = await (perform(turn, action, tier) if perform is not None else run(turn, host, action, tier))
     res.detail["confirmed"] = True
     return res

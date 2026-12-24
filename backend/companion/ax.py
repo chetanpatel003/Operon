@@ -296,7 +296,8 @@ def _child_label(children: list, depth: int = 3) -> str:
 
 
 def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict], root: str = "window",
-          max_visited: int = MAX_VISITED, max_depth: int = MAX_DEPTH) -> None:
+          max_visited: int = MAX_VISITED, max_depth: int = MAX_DEPTH, focus=None) -> None:
+    """`focus`: the element with the keyboard; the one item that is it gets "focused" (bug 17)."""
     bx, by, bw, bh = bounds
     deadline = time.perf_counter() + budget
     # Each entry carries its path from the window (C2 fingerprints): "n:<child index>" per level.
@@ -326,6 +327,8 @@ def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict
                     if page and not it.get("password"):
                         it["page"] = True  # typing adds at the cursor, never replaces (escalate.run_step)
                     it["path"] = path
+                    if focus is not None and _equal(el, focus):  # the element itself: no call to the app
+                        it["focused"], focus = True, None
                     out.append(it)
         inside = r is None or (r[2] > 0 and r[3] > 0 and r[0] < bx + bw and r[1] < by + bh and r[0] + r[2] > bx and r[1] + r[3] > by)
         if role not in _SKIP_SUBTREE and depth + 1 < max_depth and inside:
@@ -418,19 +421,25 @@ def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]
                 _walk([menu], bounds, budget, True, out, root="menu")
         return out
     w = _window_for(app, win.get("rect"))
+    # Bug 17: the control with the keyboard is marked in the list. One read a look, of the app's own focus (what a key
+    # sent to this app reaches; the system's answer is Oculiz's box while the user types there). None: it can't be read,
+    # and nothing is marked; nor when it is no listed control (a page's text, the page itself, another window's).
+    t0 = time.perf_counter()
+    focus = _attr(app, "AXFocusedUIElement") if w is not None else None
+    budget = max(0.1, budget - (time.perf_counter() - t0))
     if w is not None and win.get("web_root"):
         # PR F: a browser driven by Autopilot: walk the page itself (its AXWebArea), deeper and further than a
         # window walk (Chrome's window is ~2,640 nodes; the tab strip and toolbar would use up a window walk's budget)
-        focus = _attr(app, "AXFocusedUIElement")
         at = _attr(focus, "AXWindow") if focus is not None else None
         # the focus of another of the browser's windows says nothing about this one's page
         web = _web_above(focus, _read) if focus is not None and (at is None or _equal(at, w)) else None
         web = web or walk_page(w, _read)["web"]
         if web is not None:
-            _walk([web[0]], bounds, budget, keep_unnamed, out, root="web", max_visited=WEB_VISITED, max_depth=WEB_DEPTH)
+            _walk([web[0]], bounds, budget, keep_unnamed, out, root="web", max_visited=WEB_VISITED, max_depth=WEB_DEPTH,
+                  focus=focus)
             return out
     if w is not None:
-        _walk([w], bounds, budget * 0.85, keep_unnamed, out)
+        _walk([w], bounds, budget * 0.85, keep_unnamed, out, focus=focus)
         _mark_dialog_buttons(w, out)
         _mark_dialogs(w, out)
     # The menu bar (File, Edit, View…) belongs to the app, not the window.
@@ -788,8 +797,15 @@ def act_on(el, focus_only: bool = False, timeout: float = 0.8) -> str:
 
 def confirm_focused(pid: int, cancel: bool = False, timeout: float = 0.6) -> str:
     """Enter (or Escape) by Accessibility, delivered to the field itself: no key goes through the keyboard's stream, so
-    it can't reach another window or a panel above the app. Live, 22 Dec: Enter as a key never reached Amazon's search."""
-    return _run(lambda: _confirm_focused(pid, "AXCancel" if cancel else "AXConfirm"), timeout) or "unsupported"
+    it can't reach another window or a panel above the app. Live, 22 Dec: Enter as a key never reached Amazon's search.
+    "unsure" (bug 63): no answer in time. The app may have taken it, or take it yet, so it is never pressed another way."""
+    def go() -> str:
+        try:
+            return _confirm_focused(pid, "AXCancel" if cancel else "AXConfirm")
+        except Exception:
+            return "unsupported"  # it broke before the press
+
+    return _run(go, timeout) or "unsure"
 
 
 def press_at(px: float, py: float, timeout: float = 0.8) -> str:
@@ -924,6 +940,14 @@ def _url_of(el) -> str:
         return str(v) if isinstance(v, str) else ""
 
 
+def _focus_of(el) -> dict:
+    """The focused element as a key's rules need it, for both reads below: its role, whether it is a secure field, and
+    its name (as focused() names it: bug 62, whether Enter there sends)."""
+    f = (_read(el) if el is not None else None) or {}
+    return {"secure_focus": "AXSecureTextField" in (f.get("AXRole"), f.get("AXSubrole")),
+            "focus_role": str(f.get("AXRole") or ""), "focus_name": _name(f)}
+
+
 def _page(pid: int, rect, title: str = "") -> dict | None:
     app = _app(pid)
     win = _window_for(app, rect, title)
@@ -936,24 +960,21 @@ def _page(pid: int, rect, title: str = "") -> dict | None:
     if web is None:
         return None
     el, a = web
-    inside, secure, focus_role = False, False, ""
+    inside = False
     if focus is not None:
-        f = _read(focus) or {}
-        secure = f.get("AXRole") == "AXSecureTextField" or f.get("AXSubrole") == "AXSecureTextField"
-        focus_role = str(f.get("AXRole") or "")  # fix 5: a letter key never goes into a text field
         cur, hops = focus, 0
         while cur is not None and hops < 80:
             if _equal(cur, el):
                 inside = True
                 break
             cur, hops = _attr(cur, "AXParent"), hops + 1
-    return {"url": _url_of(el), "web_rect": a.get("rect"), "focus_in_page": inside, "secure_focus": secure,
-            "back": found["back"], "address": found["address"], "nodes": found["seen"], "focus_role": focus_role}
+    return {"url": _url_of(el), "web_rect": a.get("rect"), "focus_in_page": inside, **_focus_of(focus),
+            "back": found["back"], "address": found["address"], "nodes": found["seen"]}
 
 
 def browser_page(pid: int, rect=None, timeout: float = PAGE_TIMEOUT_S, title: str = "") -> dict | None:
-    """A browser window's page: {url, web_rect, focus_in_page, secure_focus, back, address, nodes}, or None (no web
-    area readable, or Accessibility isn't allowed). Read only."""
+    """A browser window's page: {url, web_rect, focus_in_page, secure_focus, focus_role, focus_name, back,
+    address, nodes}, or None (no web area readable, or Accessibility isn't allowed). Read only."""
     return _run(lambda: _page(pid, rect, title), timeout)
 
 
@@ -978,16 +999,14 @@ def _page_focus(pid: int, rect, title: str = "") -> dict | None:
         cur, hops = _attr(cur, "AXParent"), hops + 1
     if web is None or top is None or not _equal(top, win):
         return None  # focus outside any page (the address bar), in another window, or unreadable: the whole read decides
-    a, f = _read(web) or {}, _read(focus) or {}
-    secure = f.get("AXRole") == "AXSecureTextField" or f.get("AXSubrole") == "AXSecureTextField"
-    return {"url": _url_of(web), "web_rect": a.get("rect"), "focus_in_page": True, "secure_focus": secure,
-            "focus_role": str(f.get("AXRole") or "")}
+    a = _read(web) or {}
+    return {"url": _url_of(web), "web_rect": a.get("rect"), "focus_in_page": True, **_focus_of(focus)}
 
 
 def page_focus(pid: int, rect=None, timeout: float = FOCUS_TIMEOUT_S, title: str = "") -> dict | None:
     """Where the keyboard is in a browser window's page, without walking the window: {url, web_rect, focus_in_page
-    (always True), secure_focus, focus_role}, or None when focus isn't inside this window's page (or can't be read), so
-    the caller reads the whole page (browser_page). Read only."""
+    (always True), secure_focus, focus_role, focus_name}, or None when focus isn't inside this window's page (or can't
+    be read), so the caller reads the whole page (browser_page). Read only."""
     return _run(lambda: _page_focus(pid, rect, title), timeout)
 
 

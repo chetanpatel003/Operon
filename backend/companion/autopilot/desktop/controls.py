@@ -1,6 +1,8 @@
 """The platform's controls (dicts from Platform.snapshot) as the executor's Control list.
 
-A platform control: {kind, name, rect, enabled, state?, value?, password?, path?, dialog?} in logical points.
+A platform control: {kind, name, rect, enabled, state?, value?, password?, path?, dialog?, focused?} in logical points.
+"focused" (bug 17) is a key of its own there, not a state: escalate.judge compares states, and a button that only took
+the keyboard has not changed. In a Control it is the state "focused", as the web lane and the fakes give it.
 
     visible(c, displays)  shown to the user: not marked hidden or off screen, a real box, on a display
     role(kind)            the executor's role name for a platform kind (edit -> textbox, ...)
@@ -68,6 +70,8 @@ def state_of(c: dict) -> frozenset:
     st = {str(s) for s in (c.get("state") or ()) if str(s) not in HIDDEN_STATES and s != "secure"}
     if c.get("enabled") is False:
         st.add("disabled")
+    if c.get("focused"):
+        st.add("focused")
     return frozenset(st)
 
 

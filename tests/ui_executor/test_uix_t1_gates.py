@@ -13,12 +13,17 @@ import asyncio
 import threading
 import time
 
+import pytest
 from uix_loop_helpers import FakeHost, ScriptDecider, Trace, ref
 
 from backend.companion import act, tasks, trace
 from backend.companion.autopilot import errors, gated, loop as L, scope, tiers
 from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
 from backend.companion.autopilot.types import ActResult, Command, CommandKind, Control, Lane, Observation, Tier
+
+# 23 Dec: the app shows a card only before a commit (commits.ONLY). These hold the older rule table under that switch;
+# what is live is in test_uix_live_card_policy.py.
+EVERY_CARD = pytest.mark.usefixtures("every_card")
 
 SHOP = "https://shop.example.com/popup"
 
@@ -33,6 +38,7 @@ def obs(*controls, where=SHOP):
 
 
 # -- F241 --------------------------------------------------------------------------------------------------------------
+@EVERY_CARD
 def test_a_link_off_the_tasks_hosts_asks_before_the_click_naming_the_host_only():
     sc = scope.build("open the details window", start_page=SHOP)
     v = tiers.check(Command(CommandKind.CLICK, ref=1), obs(L_("Partner offer", "https://elsewhere.example.com/offer?id=77")), sc)
@@ -46,6 +52,7 @@ def test_a_link_to_a_host_in_scope_does_not_ask():
     assert v.tier <= Tier.CHANGE, v
 
 
+@EVERY_CARD
 def test_a_link_with_no_known_destination_on_a_page_off_the_tasks_hosts_asks():
     sc = scope.build("open the details window on shop.example.com")
     off = obs(L_("Next page"), where="https://elsewhere.example.com/list")
@@ -55,6 +62,7 @@ def test_a_link_with_no_known_destination_on_a_page_off_the_tasks_hosts_asks():
     assert tiers.check(Command(CommandKind.CLICK, ref=1), on, sc).tier <= Tier.CHANGE  # on the user's own host: as before
 
 
+@EVERY_CARD
 async def test_in_the_loop_the_off_site_link_is_never_clicked_without_a_yes():
     d = FakeDriver([Screen("main", [FakeControl("link", "Partner offer", destination="https://elsewhere.example.com/o"),
                                     FakeControl("button", "Open details window")],
@@ -153,6 +161,7 @@ async def test_one_approved_irreversible_click_shows_exactly_one_card():
     assert res.state == L.DONE
 
 
+@EVERY_CARD
 async def test_a_second_different_irreversible_click_still_asks():
     turn = GateTurn()
     d = GatedFake(turn, [Screen("a", [FakeControl("button", "Pay now"), FakeControl("button", "Delete account")],
@@ -169,7 +178,6 @@ async def test_a_second_different_irreversible_click_still_asks():
 
 
 # -- F245 --------------------------------------------------------------------------------------------------------------
-import pytest  # noqa: E402
 
 
 def signin_page(button: Control) -> Observation:
@@ -185,6 +193,7 @@ def _btn(name, role="button", state=()):
                    fingerprint={"role": role, "name": name, "path": []})
 
 
+@EVERY_CARD
 @pytest.mark.parametrize("button", [_btn("Log in"), _btn("Login"), _btn("Continue"), _btn("Next"), _btn("Submit"),
                                     _btn("Sign in"), _btn("Go", role="submit"), _btn("", state=("default",)),
                                     _btn("Weiter")])
@@ -219,18 +228,21 @@ def _tier(cmd, o):
     return tiers.check(cmd, o, scope.build("check my orders", start_page=o.where)).tier
 
 
+@EVERY_CARD
 def test_enter_in_the_email_field_of_a_sign_in_page_asks():
     """Enter in any field submits a form (the browser does it): that signs in."""
     o = signin_with(_btn("Log in"), focus_email=True)
     assert _tier(Command(CommandKind.KEY, key="Enter"), o) >= Tier.ASK
 
 
+@EVERY_CARD
 @pytest.mark.parametrize("key", ["Enter", "Space"])
 def test_enter_or_space_on_a_focused_submit_button_asks(key):
     o = signin_with(_btn("Log in", state=("focused",)))
     assert _tier(Command(CommandKind.KEY, key=key), o) >= Tier.ASK
 
 
+@EVERY_CARD
 @pytest.mark.parametrize("name", ["Log in to Acme", "Continue with email", "Login now", "Next step", "Proceed",
                                   "Enter the shop", "OK, let's go"])
 def test_every_button_on_a_sign_in_page_asks(name):

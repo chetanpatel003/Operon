@@ -25,6 +25,7 @@ COMMANDS = {
     "step": 'step "Save it"', "routine": 'routine save "Morning"', "files": 'files "tidy my Downloads"',
     "make": 'make "a letter as a PDF"', "job": 'job "compare five phones"', "web": 'web "trains to Pune"',
     "pc": 'pc "volume 40"', "office": 'office Range("A1").Value = 1', "screen": "screen", "play": 'play "Yesterday" on spotify',
+    "yours": 'yours "Sign in"',
 }
 
 
@@ -65,6 +66,37 @@ def test_there_is_no_second_list():
     "office each s in Slides: s.X = 1", "office ActiveSlide.Y = 2", 'routine run "Morning"', 'step "One', "scroll down"])
 def test_the_other_ways_a_command_is_written(row):
     assert is_command(row) and shown(row) == "All set."
+
+
+@pytest.mark.parametrize("row", [
+    'say "A 24" TV"', 'type "24""', 'type @1 "He said "hi""', 'hover 5,6 "Dell 24" Monitor"', 'open_app "a "b""',
+    'click @3 "Dell 24" Monitor"', 'step "Find a 24" TV"', 'yours "Pick "Home""', 'routine save "My "best" one"',
+    'office Range("A1").Value = "24""', 'step\t"One"', 'wait_for "24""', 'drag 1,2 3,4 "24""'])
+def test_a_command_with_a_quote_mark_in_its_words_is_one(row):
+    assert is_command(row) and shown(row) == "All set."
+
+
+# -- where a text to type ends (bug 74) reads the same table ----------------------------------------------------------------
+@pytest.mark.parametrize("word", sorted(set(COMMANDS) - {"done"}))
+def test_every_command_after_a_text_whose_end_isnt_sure_is_a_command(word):
+    r = LineReader()
+    got = r.feed(f'type @2 "5211"\n{COMMANDS[word]}\nscroll down\n') + r.flush()
+    assert got == ['type @2 "5211"', COMMANDS[word], "scroll down"]
+
+
+@pytest.mark.parametrize("row", ['routine save "A 24" TV"', 'office Range("A1").Value = "24""', 'open_app "24""',
+                                 'say "A 24" TV"', 'yours "Pick the 24""', 'hover 5,6 "24""'])
+def test_a_command_ending_in_a_mark_alone_isnt_typed(row):
+    r = LineReader()
+    assert r.feed(f'type @2 "5211"\n{row}\n') + r.flush() == ['type @2 "5211"', row]
+
+
+@pytest.mark.parametrize("row", ['select 3 files, each 24"', 'make 2 copies of the 24"', 'step 2: measure 32"', 'back up the 24"'])
+def test_a_texts_own_line_that_starts_with_a_command_word_is_typed_not_run(row):
+    r = LineReader()
+    got = r.feed(f'type @2 "Sizes:\n24"\n{row}"\nkey "Tab"\n') + r.flush()
+    assert len(got) == 2 and got[1] == 'key "Tab"'
+    assert translator.translate(got[0]).command.text == f'Sizes:\n24"\n{row}'
 
 
 # -- the answer's own words ---------------------------------------------------------------------------------------------------

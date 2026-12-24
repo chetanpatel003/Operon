@@ -103,6 +103,7 @@ class BrowserDriver(DesktopDriver):
         self._acted_at = -1e9                # when our last action was (ACT_GRACE_S)
         self._away = False
         self.away_why: Optional[dict] = None  # what set _away, for the trace: {why, front, ours} (codes and window ids)
+        self._confirm_unseen = False  # an Enter by Accessibility showed no change: later ones go as the key
         self._carried_at = -1e9              # what the user did before "Carry on" is settled
         self.blank: Optional[dict] = None    # why the last look listed nothing, for the trace: {why, full_screen}
         self.may_raise = True                # False in a mode that touches nothing (the engine's dry run)
@@ -256,21 +257,29 @@ class BrowserDriver(DesktopDriver):
             # Bug 12: one read of where the keyboard is serves the key's rules and the check before it is sent (a
             # raise in between reads it once more); each part is timed for the trace
             self._key_page, self.key_timing = _UNREAD, None
+            confirmed, self._confirmed = self._confirmed is command, None  # the user's yes to exactly this key
             timing = self._timing = keys_mod.Timing()
             try:
                 # the task's window in front before anything is read: a page behind another window isn't read, and
                 # one that can't come forward ends the key here (at most one raise per key press)
-                if await self._ready() == "not_front" and await self._raise_once() is False:
+                why = await self._ready()
+                if why == "not_front" and await self._raise_once() is False:
                     return done(False, reason=errors.OFF_WINDOW)
+                if why == FOCUS_OUTSIDE and command.key in keys_mod.SEND_KEYS:
+                    await self._raise_once()  # bug 62: the box the keyboard comes back to is the one Enter is judged in
                 t = time.monotonic()
                 why = await keys_mod.check(command.key or "", app, self._focus_kind,
-                                           timing.timed("card")(lambda t: keys_mod.ask_card(self.turn, t)))
+                                           timing.timed("card")(lambda t: self._ask_key(command, t)),
+                                           focus_name=self._focus_name, confirmed=confirmed,
+                                           page=lambda: self._key_url() or where)
                 timing.add("check", t)
                 if why:
                     return done(False, reason=why)
                 send = (lambda: self._enter(done, key)) if key in ("enter", "escape") else \
                     (lambda: self._shell(done, "key", key=key))
-                r = await self.gate.run(command, None, where, send)
+                yes = confirmed or self._confirmed is command  # said above, or just now on the key's own card
+                self._confirmed = None
+                r = await self.gate.run(command, None, where, send, focus=None if yes else await self._key_at(command))
                 if r.ok:
                     keys_mod.keep_undo(self.turn, command.key or "", self.pid)
                 return r
@@ -322,6 +331,43 @@ class BrowserDriver(DesktopDriver):
         if role in TEXT_ROLES:
             return keys_mod.TEXT
         return keys_mod.OTHER if role else keys_mod.UNKNOWN
+
+    async def typing_in(self) -> Optional[dict]:
+        """As the desktop driver's, from the task's own page: None when the keyboard isn't in it."""
+        try:
+            page = await self._page_focus()
+        except Exception:
+            return None
+        if not page or not page.get("focus_in_page") or not page.get("focus_role"):
+            return None
+        return {"name": str(page.get("focus_name") or ""), "box": str(page["focus_role"]) in TEXT_ROLES,
+                "secure": bool(page.get("secure_focus")), "page": str(page.get("url") or "")}
+
+    async def _key_at(self, command: Command) -> dict:
+        """As the desktop driver's, from the page this key press read."""
+        import dataclasses
+
+        from ... import commits
+        from ..gated import key_focus
+
+        page = (await self._page_focus() or {}) if command.key in commits.FOCUS_KEYS else {}
+        role, look = str(page.get("focus_role") or ""), self._looked
+        url = str(page.get("url") or (self._page or {}).get("url") or "")
+        if look is not None and url:
+            look = dataclasses.replace(look, where=url)
+        return key_focus(str(page.get("focus_name") or ""), "edit" if role in TEXT_ROLES else role.removeprefix("AX"),
+                         known=bool(role), screen=look)
+
+    async def _focus_name(self) -> str:
+        """The name of the box the keyboard is in (keys.field_name), from this key press's read."""
+        page = await self._page_focus() or {}
+        role = str(page.get("focus_role") or "")
+        return keys_mod.field_name({"kind": "edit" if role in TEXT_ROLES else "control" if role else "",
+                                    "name": page.get("focus_name")})
+
+    def _key_url(self) -> str:
+        """The address of the page this key press's read found ("" before that read, or when it can't be told)."""
+        return "" if self._key_page is _UNREAD else str((self._key_page or {}).get("url") or "")
 
     async def _ready(self) -> Optional[str]:
         """Why the shell mustn't send a key now (None: it may): this browser in front, focus inside its page, and the
@@ -393,21 +439,29 @@ class BrowserDriver(DesktopDriver):
 
     async def _enter(self, done, key: str) -> ActResult:
         """Enter (or Escape): first by Accessibility on the focused field itself (AXConfirm, AXCancel), which no other
-        window or panel can take; if that isn't there or the page doesn't change, the key, to the browser's own process.
-        Then: did the page change (its address or title)? Live, 22 Dec: four Enters "ok" and Amazon never searched."""
+        window or panel can take; if it isn't there, the key, to the browser's own process. Then: did the page change
+        (its address or title)? Live, 22 Dec: four Enters "ok" and Amazon never searched.
+        Bug 63: one press for one command, whatever the page shows after. A payment still going through, or a message
+        that went (a chat's address never changes), looks just like an Enter that did nothing, so a press that ran or
+        may have run is never followed by another here. The planner looks again; if it presses again, that is a new
+        command with its own checks and card, and it goes as the key, since the first way showed nothing."""
         why = await self._ready_in_front()
         if why:
             return done(False, reason=why)
         # the page as it is before the key: this key press's read (its address), not a second read of the page
         seen = self._key_page if self._key_page is not _UNREAD and self._key_page else None
         before = await asyncio.to_thread(self._page_mark, seen)
-        got = await asyncio.to_thread(platform.get().confirm_focused, self.pid, key == "escape")
-        if got == "ran" and await self._changed_since(before):
-            return done(True, changed=True)
-        r = await self._shell(done, "key", key=key)
-        if not r.ok:
-            return r
-        return done(True, changed=True if await self._changed_since(before) else None)
+        got = "unsupported" if self._confirm_unseen else \
+            await asyncio.to_thread(platform.get().confirm_focused, self.pid, key == "escape")
+        pressed = got in ("ran", "unsure")
+        if not pressed:
+            r = await self._shell(done, "key", key=key)
+            if not r.ok:
+                return r
+        changed = await self._changed_since(before)
+        if pressed and not changed:
+            self._confirm_unseen = True
+        return done(True, changed=True if changed else None)
 
     async def _back(self, done) -> ActResult:
         back = (self._page or {}).get("back")

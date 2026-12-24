@@ -127,9 +127,9 @@ async def test_the_acting_path_still_goes_through_act_and_the_gate_once_it_is_wi
     seen = []
     orig = gated.Gate.run
 
-    async def spy(self, command, control, where, do):
+    async def spy(self, command, control, where, do, **kw):
         seen.append(command.kind.value)
-        return await orig(self, command, control, where, do)
+        return await orig(self, command, control, where, do, **kw)
 
     monkeypatch.setattr(gated.Gate, "run", spy)
     s, d = server(["scroll down\n", 'done "Scrolled."\n'])
