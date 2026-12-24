@@ -103,6 +103,7 @@ class BrowserDriver(DesktopDriver):
         self._acted_at = -1e9                # when our last action was (ACT_GRACE_S)
         self._away = False
         self.away_why: Optional[dict] = None  # what set _away, for the trace: {why, front, ours} (codes and window ids)
+        self._confirm_unseen = False  # an Enter by Accessibility showed no change: later ones go as the key
         self._carried_at = -1e9              # what the user did before "Carry on" is settled
         self.blank: Optional[dict] = None    # why the last look listed nothing, for the trace: {why, full_screen}
         self.may_raise = True                # False in a mode that touches nothing (the engine's dry run)
@@ -410,21 +411,29 @@ class BrowserDriver(DesktopDriver):
 
     async def _enter(self, done, key: str) -> ActResult:
         """Enter (or Escape): first by Accessibility on the focused field itself (AXConfirm, AXCancel), which no other
-        window or panel can take; if that isn't there or the page doesn't change, the key, to the browser's own process.
-        Then: did the page change (its address or title)? Live, 22 Dec: four Enters "ok" and Amazon never searched."""
+        window or panel can take; if it isn't there, the key, to the browser's own process. Then: did the page change
+        (its address or title)? Live, 22 Dec: four Enters "ok" and Amazon never searched.
+        Bug 63: one press for one command, whatever the page shows after. A payment still going through, or a message
+        that went (a chat's address never changes), looks just like an Enter that did nothing, so a press that ran or
+        may have run is never followed by another here. The planner looks again; if it presses again, that is a new
+        command with its own checks and card, and it goes as the key, since the first way showed nothing."""
         why = await self._ready_in_front()
         if why:
             return done(False, reason=why)
         # the page as it is before the key: this key press's read (its address), not a second read of the page
         seen = self._key_page if self._key_page is not _UNREAD and self._key_page else None
         before = await asyncio.to_thread(self._page_mark, seen)
-        got = await asyncio.to_thread(platform.get().confirm_focused, self.pid, key == "escape")
-        if got == "ran" and await self._changed_since(before):
-            return done(True, changed=True)
-        r = await self._shell(done, "key", key=key)
-        if not r.ok:
-            return r
-        return done(True, changed=True if await self._changed_since(before) else None)
+        got = "unsupported" if self._confirm_unseen else \
+            await asyncio.to_thread(platform.get().confirm_focused, self.pid, key == "escape")
+        pressed = got in ("ran", "unsure")
+        if not pressed:
+            r = await self._shell(done, "key", key=key)
+            if not r.ok:
+                return r
+        changed = await self._changed_since(before)
+        if pressed and not changed:
+            self._confirm_unseen = True
+        return done(True, changed=True if changed else None)
 
     async def _back(self, done) -> ActResult:
         back = (self._page or {}).get("back")
