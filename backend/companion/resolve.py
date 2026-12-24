@@ -86,7 +86,10 @@ like want need would could should might must shall can will am is are was were b
 file files folder folders thing things stuff item items something anything everything nothing way time today
 mera meri mere mujhe hai hain kya kaise kahan aur bhi woh yeh wala wali wale ko ka ki ke se me mein par pe
 my me i we us a an of to in on at by or as if so no up out off what how why where which who when
+yeah yep yup nope nah alright hmm haan accha
 """.split())
+# Bug 9 (live, 24 Dec): the yes-words _YES_NO and RESUME already read as filler counted as a task's object: "Yeah. Help
+# me with that." was a new task ("yeah" was new to the active one) and "Yeah. Do it for me." went back to it by name.
 _PUTS = re.compile(r"\b(?:move|copy|put|send|save|drag|drop|file|rakho|daal|dalo)\b", re.I)
 _DESTINATION = re.compile(r"\s(?:to|into|inside|onto|in|mein|me)\s+(?:my\s+|the\s+)?[^,.!?]{2,40}$", re.I)
 
