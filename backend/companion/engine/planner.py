@@ -145,6 +145,9 @@ changes the screen, stop and wait for the next look.
   number or account detail: ask.
 - A spoken GOAL may be misheard: read it against this screen and the task, and prefer the control whose name sounds
 like the words (made-up: "open the lumen file" with "Loomin Report" on screen means Loomin Report).
+- Closing, deleting, moving or changing some of several things ("close the tabs"): first be sure which ones the user
+  means. Right after a task it is what that task opened or made, never what was there before it, unless they say all.
+  Not clear: ask once, with the choices. Then do only those, one by one, and say in done which.
 - Do only what the GOAL asks. Sending, deleting, paying, submitting: write the command; code asks the \
 user first when it must.
 - When the goal is done, write done."""
@@ -177,6 +180,30 @@ class PlannerError(RuntimeError):
         self.user_line = user_line
 
 
+# What a control can sit in: a tab with its own Close, a row with its own Delete
+HOLDERS = frozenset({"tab", "listitem", "treeitem", "dataitem", "row", "menuitem", "option", "group", "article", "cell"})
+
+
+def sits_in(controls: Sequence[Control]) -> dict[int, Control]:
+    """{ref: what it sits in} for controls that share their name with another, so the list says which is which. Bug 107:
+    three tabs gave three buttons called just "Close", and the wrong tabs were closed."""
+    names: dict = {}
+    for c in controls:
+        names.setdefault((c.role, " ".join((c.name or "").split()).casefold()), []).append(c)
+    holders = [c for c in controls if c.role in HOLDERS and c.box and (c.name or "").strip() and not c.secure]
+    out = {}
+    for same in names.values():
+        for c in same if len(same) > 1 else ():
+            if not c.box:
+                continue
+            x, y, w, h = c.box
+            around = [b for b in holders if b.ref != c.ref and b.name != c.name and b.box[2] * b.box[3] > w * h
+                      and b.box[0] <= x + w / 2 <= b.box[0] + b.box[2] and b.box[1] <= y + h / 2 <= b.box[1] + b.box[3]]
+            if around:
+                out[c.ref] = min(around, key=lambda b: b.box[2] * b.box[3])
+    return out
+
+
 def build_prompt(req: PlanRequest) -> str:
     obs = req.observation
     parts = [f"GOAL (the user's words): {req.goal.strip()[:600]}"]
@@ -186,7 +213,10 @@ def build_prompt(req: PlanRequest) -> str:
         parts.append("SO FAR:\n" + req.history)
     parts.append(f"LOOK {req.turn}, NOW ON: {obs.where} {obs.title}".strip())
     controls = obs.controls[:MAX_CONTROLS]
-    parts.append("CONTROLS:\n" + ("\n".join(render_control(c) for c in controls) or "(none readable)"))
+    inside = sits_in(controls)
+    parts.append("CONTROLS:\n" + ("\n".join(
+        render_control(c) + (f' in {inside[c.ref].role} "{" ".join(inside[c.ref].name.split())[:50]}"' if c.ref in inside else "")
+        for c in controls) or "(none readable)"))
     if len(obs.controls) > MAX_CONTROLS:
         parts.append(f"({len(obs.controls) - MAX_CONTROLS} more not shown; scroll to see them)")
     if req.image is not None:

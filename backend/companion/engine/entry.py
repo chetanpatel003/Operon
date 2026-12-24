@@ -1142,9 +1142,9 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
     if ui.go and res.outcome == PLANNED and not again and grant_hands() == Mode.DRIVE:
         return await _run(turn, host, words, live_task, again=True)  # "Do it for me": the same request, done for real
     if res.outcome in (DONE, PLANNED) and not eng.routine_action and res.tasks.commands():
-        LAST_TASK = {"goal": words, "steps": res.tasks.card_lines()}  # E3: what `routine save` keeps (scrubbed then)
+        LAST_TASK = {"goal": words, "steps": res.tasks.card_lines(), "opened": res.tasks.opened()}  # E3: what `routine save` keeps (scrubbed then)
     elif eng.routine_action == "run" and res.outcome in (DONE, PLANNED):
-        LAST_TASK = {"goal": eng.goal, "steps": res.tasks.card_lines()}
+        LAST_TASK = {"goal": eng.goal, "steps": res.tasks.card_lines(), "opened": res.tasks.opened()}
     if res.outcome != PLANNED and res.line and res.line not in ui.said:
         await ui.say(res.line)
     # Live, 19 Dec: "what transition would suit this deck" -> "A subtle Fade…", then "add it to all slides" asked which
