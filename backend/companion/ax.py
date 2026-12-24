@@ -213,25 +213,66 @@ def _attr(el, name):
         return None
 
 
+SAME_BOUNDS = 80  # points, over x, y, width and height together: an AX window and a CGWindow this close are one window
+
+
+def _off_by(a: dict | None, rect) -> float:
+    """How far an AX window's bounds are from `rect`, in all (points); no bounds: never the one."""
+    r = (a or {}).get("rect")
+    return sum(abs(p - q) for p, q in zip(r, rect)) if r and rect else 1e9
+
+
+def _hit_in(app, px: float, py: float):
+    """The app's own element at a point, whatever another app shows above it (read only), or None."""
+    from ApplicationServices import AXUIElementCopyElementAtPosition
+
+    try:
+        err, el = AXUIElementCopyElementAtPosition(app, float(px), float(py), None)
+    except Exception:
+        return None
+    return None if err else el
+
+
+def _windows(app, rect=None) -> list:
+    """The app's windows. AXWindows can leave out one that is on the screen: bug 19, Chrome in full screen on a second
+    display read 0 controls (on Chetan's Mac AXWindows was empty for a full-screen Chrome on a Space that wasn't the
+    active one, while AXMainWindow named its window). When none listed has the bounds `rect`, the app's main and
+    focused windows, the one with the keyboard and the ones under points of `rect` are added."""
+    wins = list(_attr(app, "AXWindows") or [])
+    if not rect or any(_off_by(_read(w), rect) < SAME_BOUNDS for w in wins):
+        return wins
+
+    def add(w) -> None:
+        if w is not None and not any(_equal(w, have) for have in wins):
+            wins.append(w)
+
+    add(_attr(app, "AXMainWindow"))
+    add(_attr(app, "AXFocusedWindow"))
+    focus = _attr(app, "AXFocusedUIElement")
+    add(_attr(focus, "AXWindow") if focus is not None else None)
+    x, y, w, h = rect
+    for fx, fy in ((0.5, 0.5), (0.5, 0.75), (0.25, 0.5), (0.75, 0.5)):  # a bubble or a dialog may be over the middle
+        if any(_off_by(_read(have), rect) < SAME_BOUNDS for have in wins):
+            break
+        el = _hit_in(app, x + w * fx, y + h * fy)
+        if el is not None:
+            add(el if _attr(el, "AXRole") == "AXWindow" else _attr(el, "AXWindow"))
+    return wins
+
+
 def _window_for(app, rect, title: str = ""):
     """The AXWindow matching a CGWindow's bounds (else the focused window); with its `title` now, two windows with the
     same bounds are told apart."""
-    wins = _attr(app, "AXWindows") or []
+    wins = _windows(app, rect)
     if title and len(wins) > 1:
         read = [_read(w) or {} for w in wins]
         i = pick_window([{"rect": a.get("rect"), "title": a.get("AXTitle")} for a in read], rect, title)
         if i is not None:
             return wins[i]
-    best, best_d = None, 1e9
-    for w in wins:
-        a = _read(w)
-        if not a or not a["rect"]:
-            continue
-        if rect:
-            d = sum(abs(p - q) for p, q in zip(a["rect"], rect))
-            if d < best_d:
-                best, best_d = w, d
-    return best if best is not None and best_d < 80 else (_attr(app, "AXFocusedWindow") or (wins[0] if wins else None))
+    off = [_off_by(_read(w), rect) for w in wins]
+    if off and min(off) < SAME_BOUNDS:
+        return wins[off.index(min(off))]
+    return _attr(app, "AXFocusedWindow") or (wins[0] if wins else None)
 
 
 # F11: a row in a sidebar or outline (System Settings' sidebar, Finder's)
@@ -856,7 +897,7 @@ def _raise_window(pid: int, rect, title: str) -> bool:
     if pid <= 0 or pid in (os.getpid(), os.getppid()):
         return False
     app = _app(pid)
-    wins = list(_attr(app, "AXWindows") or [])
+    wins = _windows(app, rect)
     read = [_read(w) or {} for w in wins]
     i = pick_window([{"rect": a.get("rect"), "title": a.get("AXTitle")} for a in read], rect, title)
     if i is None:
