@@ -525,6 +525,11 @@ class _Unread(Exception):
         self.reason, self.detail = reason, detail
 
 
+class _Refused(Exception):
+    """A command of this reply couldn't be read: the rest of the reply was written for the screen it would have left, so
+    none of it runs (bug 75). _reply_read tells the planner."""
+
+
 def over(line: str, limit: int) -> str:
     """Why a task in words wasn't read, when it is its length: for the planner."""
     n = len(line.strip().partition(" ")[2].strip().strip('"'))
@@ -2184,6 +2189,8 @@ class Engine:
                 await self._line(held)
         except _Replan:
             return None
+        except _Refused:
+            return self._reply_read(bad)
         except PlannerError as e:
             self.trace.event("planner", outcome="error", limit=bool(getattr(e, "user_line", "")))
             return self._result(FAILED, getattr(e, "user_line", "") or "I couldn't reach the AI.")
@@ -2298,6 +2305,9 @@ class Engine:
                 self._prose = True
             else:
                 self._unread = f"NOT RUN ({e.reason}{': ' + e.detail if e.detail else ''}): {line[:80]}\n"
+                if self.mode != Mode.DRY_RUN:  # a dry run only lists the steps: nothing is pressed
+                    self._unread += "So nothing after it in that reply was run either. Carry on from this screen.\n"
+                    raise _Refused()
 
     async def _run_line(self, line: str) -> None:
         t0 = time.monotonic()
