@@ -10,12 +10,14 @@ from __future__ import annotations
 import os
 import time
 
+from ...same_name import fold
+
 WITHIN_S = 3.0
 EVERY_S = 0.15
 
 
 def _titled(window: dict, name: str) -> bool:
-    return name in " ".join(str((window or {}).get("title") or "").casefold().split())
+    return name in fold((window or {}).get("title"))
 
 
 def bring(opened: str, within: float = WITHIN_S, sleep=time.sleep, clock=time.monotonic) -> bool:
@@ -24,7 +26,7 @@ def bring(opened: str, within: float = WITHIN_S, sleep=time.sleep, clock=time.mo
     from .. import platform
 
     base = os.path.basename(str(opened or "").replace("\\", "/").rstrip("/. "))  # a Windows path names its file on a Mac too
-    name = " ".join((os.path.splitext(base)[0] or base).casefold().split())
+    name = fold(os.path.splitext(base)[0] or base)
     if len(name) < 2:
         return False
     P, end = platform.get(), clock() + within

@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
+from ...same_name import fold, visible
 from .. import files_translate as T
 from .command import CANT_YET, NOT_DEV, NOT_INSIDE, READ, Command, Filter
 
@@ -310,8 +311,8 @@ def open_target(t: T.Word, ctx: Ctx) -> Command:
 
 
 def launch(app: str, ctx: Ctx) -> Command:
-    name = re.sub(r"\.(app|exe)$", "", app.strip(), flags=re.I)
-    if name.lower() in NEVER_APPS:
+    name = re.sub(r"\.(app|exe)$", "", visible(app).strip(), flags=re.I)
+    if fold(name) in NEVER_APPS:
         raise Never(f"Oculiz doesn't open {name}.")
     if re.search(r"[\\/]", name):
         return launch_path(app, ctx)
@@ -319,8 +320,8 @@ def launch(app: str, ctx: Ctx) -> Command:
 
 
 def launch_path(p: str, ctx: Ctx) -> Command:
-    name = re.sub(r"\.app$", "", re.split(r"[\\/]", p.rstrip("\\/"))[-1], flags=re.I)
-    if name.lower() in NEVER_APPS:
+    name = re.sub(r"\.app$", "", visible(re.split(r"[\\/]", p.rstrip("\\/"))[-1]), flags=re.I)
+    if fold(name) in NEVER_APPS:
         raise Never(f"Oculiz doesn't open {name}.")
     folder = os.path.dirname(p.rstrip("\\/"))
     usual = [os.path.normcase(x) for x in ("/Applications", "/System/Applications", os.path.join(ctx.home, "Applications"))]
@@ -497,9 +498,9 @@ def b_kill(ws, ctx) -> Command:
     if len(rest) > 1:
         raise Unsupported("quit one app at a time")
     app = rest[0].text
-    if app.lower() in NEVER_APPS or app.lower() in ("finder", "dock", "systemuiserver", "loginwindow", "windowserver",
-                                                    "kernel_task", "launchd", "explorer", "winlogon", "csrss", "lsass",
-                                                    "svchost", "dwm", "oculiz", "oculiz-backend"):
+    if fold(app) in NEVER_APPS or fold(app) in ("finder", "dock", "systemuiserver", "loginwindow", "windowserver",
+                                                "kernel_task", "launchd", "explorer", "winlogon", "csrss", "lsass",
+                                                "svchost", "dwm", "oculiz", "oculiz-backend"):
         raise Never(f"Oculiz doesn't quit {app}.")
     return C("force_quit_app" if force else "quit_app", app=app)
 
@@ -743,8 +744,8 @@ def p_start_process(ws, ctx) -> Command:
 
 
 def launch_win_path(p: str, ctx: Ctx) -> Command:
-    name = re.sub(r"\.exe$", "", re.split(r"[\\/]", p)[-1], flags=re.I)
-    if name.lower() in NEVER_APPS or name.lower() in SHELL_RUNNERS:
+    name = re.sub(r"\.exe$", "", visible(re.split(r"[\\/]", p)[-1]), flags=re.I)
+    if fold(name) in NEVER_APPS or fold(name) in SHELL_RUNNERS:
         raise Never(f"Oculiz doesn't open {name}.")
     low = p.lower().replace("/", "\\")
     usual = ("c:\\program files\\", "c:\\program files (x86)\\",

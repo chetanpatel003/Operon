@@ -16,14 +16,14 @@ import base64
 import io
 from typing import Optional
 
+from ...same_name import program
 from ... import settings
 
 KEY = "engine_private_app"
 
 
 def _norm(s: str) -> str:
-    s = (s or "").strip().lower()
-    return s[:-4] if s.endswith(".exe") else s
+    return program(s)
 
 
 def shared() -> Optional[dict]:

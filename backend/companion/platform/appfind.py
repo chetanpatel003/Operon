@@ -9,11 +9,12 @@ import re
 import sys
 import time
 
+from ...same_name import letters, visible
 from . import proc
 
 
 def _norm(name: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", (name or "").lower().removesuffix(".app").removesuffix(".exe").removesuffix(".lnk"))
+    return letters(visible(name).lower().removesuffix(".app").removesuffix(".exe").removesuffix(".lnk"))
 
 
 _SHELL_TTL_S = 300.0

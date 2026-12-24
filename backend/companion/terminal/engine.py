@@ -31,6 +31,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from ...same_name import fold
 from .. import act as act_mod, folders
 from .. import files_loop, script_policy
 from .. import commits
@@ -784,7 +785,7 @@ async def _round(turn, host, rnd: Round, st: TurnState, blocks: list[str]):
         if c.verb == "script":
             script = script or c
             continue
-        if makes and c.verb == "launch_app" and str(c.args.get("app", "")).strip().lower() in OFFICE_APPS:
+        if makes and c.verb == "launch_app" and fold(c.args.get("app")) in OFFICE_APPS:
             office_app = True
             continue
         if makes and c.verb in ("open", "open_with", "reveal"):

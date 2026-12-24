@@ -32,6 +32,8 @@ import threading
 import time
 from pathlib import Path
 
+from ....same_name import fold
+
 NOTEPAD_TEXT = "Hello from Oculiz (UIX-D check 70)."
 CARD_WAIT_S = 60.0
 
@@ -93,7 +95,7 @@ def _window(process: str, title: str = "") -> dict | None:
     from ... import platform
 
     for w in platform.get().windows().stack:
-        if str(w.get("process") or "").lower() == process and title.lower() in str(w.get("title") or "").lower():
+        if fold(w.get("process")) == process and fold(title) in fold(w.get("title")):
             return w
     return None
 

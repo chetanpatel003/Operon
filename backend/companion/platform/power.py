@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import sys
 
+from ...same_name import fold
 from ... import testclock
 from . import proc
 from .files import FilesError
@@ -90,7 +91,7 @@ def open_apps(os_name: str) -> list[str] | None:
     except Exception:  # noqa: BLE001: a card must still show
         return None
     skip = {"finder", "oculiz", "explorer", ""}
-    return sorted({n for n in names if n.lower() not in skip}, key=str.lower)
+    return sorted({n for n in names if fold(n) not in skip}, key=str.lower)
 
 
 def act(action: str, os_name: str) -> dict:

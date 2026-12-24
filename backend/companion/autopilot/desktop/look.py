@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from ....same_name import fold
 from ... import platform
 from ...escalate import Look
 from ...platform import fingerprint as fp_mod
@@ -38,8 +39,8 @@ def _area(w: dict) -> float:
 def _same_app(w: dict, main: dict) -> bool:
     if main.get("pid") and w.get("pid"):
         return int(w["pid"]) == int(main["pid"])
-    a = str(w.get("process") or w.get("app") or "").lower()
-    return bool(a) and a == str(main.get("process") or main.get("app") or "").lower()
+    a = fold(w.get("process") or w.get("app"))
+    return bool(a) and a == fold(main.get("process") or main.get("app"))
 
 
 @dataclass

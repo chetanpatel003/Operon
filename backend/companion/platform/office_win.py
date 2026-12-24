@@ -15,6 +15,7 @@ from ctypes import wintypes
 import pythoncom
 import pywintypes
 
+from ...same_name import fold
 from . import proc
 from .files import FilesError
 from .office import APP_NAMES, kind_of, same
@@ -154,9 +155,9 @@ class WinOffice:
         user32.EnumWindows(_ENUM(look), 0)
         if not seen["frame"]:
             return ""
-        shown = seen["title"].rsplit(" - ", 1)[0].lower()
+        shown = fold(seen["title"].rsplit(" - ", 1)[0])
         for doc in self.documents():
-            base = os.path.basename(doc).lower()
+            base = fold(os.path.basename(doc))
             if kind_of(doc) == seen["frame"] and (shown.startswith(base) or shown == os.path.splitext(base)[0]):
                 return doc
         return ""
@@ -453,7 +454,7 @@ class WinOffice:
 def _frame_of(kind: str, path: str) -> int:
     """The top-level window of an open document: its app's frame class, titled with the file's name."""
     want = {c for c, k in FRAMES.items() if k == kind}
-    base = os.path.basename(path).lower()
+    base = fold(os.path.basename(path))
     stem = os.path.splitext(base)[0]
     found = {"hwnd": 0}
 
@@ -464,7 +465,7 @@ def _frame_of(kind: str, path: str) -> int:
             return True
         title = ctypes.create_unicode_buffer(400)
         user32.GetWindowTextW(hwnd, title, 400)
-        shown = title.value.rsplit(" - ", 1)[0].lower()
+        shown = fold(title.value.rsplit(" - ", 1)[0])
         if shown.startswith(base) or shown == stem or shown.startswith(stem):
             found["hwnd"] = hwnd
             return False

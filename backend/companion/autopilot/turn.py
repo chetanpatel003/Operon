@@ -29,6 +29,7 @@ import logging
 import time
 from typing import Awaitable, Callable, Optional, Sequence
 
+from ...same_name import fold
 from ... import settings
 from .. import act as act_mod
 from . import errors
@@ -74,7 +75,7 @@ def site_names(host: str) -> tuple:
 
 def title_shows(window: dict, host: str) -> bool:
     """W1: the window's title plausibly shows that site (its name in the title)."""
-    t = f" {str((window or {}).get('title') or '').lower()} "
+    t = f" {fold((window or {}).get('title'))} "
     return any(n in t for n in site_names(host))
 
 

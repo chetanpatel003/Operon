@@ -22,6 +22,7 @@ import threading
 import time
 from collections import deque
 
+from ..same_name import fold
 from . import macos
 from .platform.shared import name_from_id
 
@@ -843,8 +844,8 @@ def pick_window(wins: list[dict], rect, title: str = ""):
         return None
     hits = [i for i, w in enumerate(wins) if w.get("rect") and all(abs(a - b) <= 4 for a, b in zip(w["rect"], rect))]
     if len(hits) > 1:
-        want = " ".join((title or "").split()).lower()
-        names = {i: " ".join(str(wins[i].get("title") or "").split()).lower() for i in hits}
+        want = fold(title)
+        names = {i: fold(wins[i].get("title")) for i in hits}
         # an app may add its own name to one of the two ("Cart" / "Cart - Google Chrome")
         hits = [i for i in hits if want and names[i] and (names[i].startswith(want) or want.startswith(names[i]))]
     return hits[0] if len(hits) == 1 else None
