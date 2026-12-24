@@ -2288,6 +2288,10 @@ class Engine:
         (the planner is told why), or it was prose, the planner explaining itself: never run, no mistake by itself."""
         if self.stopped():
             raise _Finish(self._result(STOPPED, "Stopped."))
+        if not isinstance(line, TooLong) and not is_attempt(line):
+            self.trace.event("line", ok=False, reason="prose", chars=len(line))  # its length, never its words
+            self._prose = True
+            return
         if line.lower().startswith("step ") and not isinstance(line, TooLong):
             text = line[5:].strip().strip('"').strip()
             if text:
@@ -2298,16 +2302,11 @@ class Engine:
             await self._run_line(line)
             self._ran = True
         except _Unread as e:
-            prose = not is_attempt(line) and not isinstance(line, TooLong)
-            self.trace.event("line", ok=False, reason="prose" if prose else e.reason,
-                             chars=getattr(line, "chars", len(line)))  # its length, never its words
-            if prose:
-                self._prose = True
-            else:
-                self._unread = f"NOT RUN ({e.reason}{': ' + e.detail if e.detail else ''}): {line[:80]}\n"
-                if self.mode != Mode.DRY_RUN:  # a dry run only lists the steps: nothing is pressed
-                    self._unread += "So nothing after it in that reply was run either. Carry on from this screen.\n"
-                    raise _Refused()
+            self.trace.event("line", ok=False, reason=e.reason, chars=getattr(line, "chars", len(line)))
+            self._unread = f"NOT RUN ({e.reason}{': ' + e.detail if e.detail else ''}): {line[:80]}\n"
+            if self.mode != Mode.DRY_RUN:  # a dry run only lists the steps: nothing is pressed
+                self._unread += "So nothing after it in that reply was run either. Carry on from this screen.\n"
+                raise _Refused()
 
     async def _run_line(self, line: str) -> None:
         t0 = time.monotonic()
