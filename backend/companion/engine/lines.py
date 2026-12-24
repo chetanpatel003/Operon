@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from ..autopilot.translator import FIRST_WORDS
+
 MAX_LINE = 600  # a longer "line" is junk: dropped, never run
 MAX_ANSWER_LINE = 4000  # `done "…"`: the answer, which may hold a list over several lines
 MAX_OFFICE_LINE = 4000  # an `office` line may hold a table's cells or a paragraph
@@ -35,6 +37,16 @@ def _open_answer(s: str) -> bool:
         return True  # the last thing a reply says: a line of it may end in a quoted word, so only the reply's end ends it
     rest = s[m.end():].rstrip() if m else ""
     return bool(m) and (not rest.endswith('"') or rest.endswith('\\"'))
+
+
+# The first words of the lines the engine reads itself; every other command is the translator's.
+ENGINE_WORDS = frozenset(("step", "routine", "files", "make", "job", "web", "pc", "office", "screen", "play"))
+
+
+def is_attempt(line: str) -> bool:
+    """The line starts with a word of the command language: a command, or one written wrongly. Anything else is prose."""
+    m = re.match(r"\s*([A-Za-z_]+)", line or "")
+    return bool(m) and m.group(1).lower() in ENGINE_WORDS | FIRST_WORDS
 
 
 _VERB = re.compile(r"\s*(?:step|click|click_at|drag|hover|type|select|key|open\s+(?:app|url)|scroll|point|highlight|circle|"
