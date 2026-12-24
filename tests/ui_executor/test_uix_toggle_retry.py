@@ -97,14 +97,14 @@ async def test_an_already_set_toggle_stops_with_verify_unknown(role, state):
     assert d.sent() == ["click"] and not host.guides
 
 
-# c. plain buttons and links keep the Enter retry, only while they hold focus (F231: Enter goes to whatever has focus)
+# c. plain buttons and links: a click that went through is never made again either, focused or not (bug 87)
 @pytest.mark.parametrize("role", ["button", "link"])
-async def test_a_dead_button_or_link_still_gets_the_enter_retry(role):
+async def test_a_dead_button_or_link_gets_no_second_press(role):
     d = Page(role, focused=True)
     res, host, trace = await run(d)
-    assert d.sent() == ["click", "Enter"]
+    assert d.sent() == ["click"]
     assert (res.state, res.reason) == (L.TO_GUIDE, errors.HANDED_TO_GUIDE)
-    assert host.guides[0][1] == errors.line(errors.HANDED_TO_GUIDE)
+    assert host.guides[0][1].startswith("I clicked") and "check the screen" in host.guides[0][1]
 
 
 @pytest.mark.parametrize("role", ["button", "link"])

@@ -380,6 +380,11 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
             if out.tier == act_mod.IRREVERSIBLE:
                 out.reason = "irreversible"  # checked once, then handed over: never tried again
                 break
+            if confirmed and kind == "click":
+                # bug 87: one yes is one press, whatever the button is called and in any language: nothing showed yet
+                # doesn't mean nothing happened (a slow page)
+                out.reason = "confirmed"
+                break
             turn.emit({"type": "status", "state": "retrying", "text": TRYING})
             record(turn, host, "retry", out.reason, "screen", way=way)
         px, py = await asyncio.to_thread(press_point, host, hit["rect"])

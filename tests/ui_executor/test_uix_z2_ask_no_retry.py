@@ -36,7 +36,7 @@ async def test_an_approved_ask_click_that_changes_nothing_is_clicked_once_and_ha
     assert sent(d) == ["click"]  # no second click, no Enter
     assert (res.state, res.reason) == (L.TO_GUIDE, errors.HANDED_TO_GUIDE)
     line = host.guides[0][1]
-    assert line.startswith('I clicked "Book now", but nothing changed, and I haven\'t tried again'), line
+    assert line.startswith('I clicked "Book now", but nothing has changed yet, and I haven\'t tried again'), line
 
 
 async def test_nor_when_the_driver_could_not_click_it():

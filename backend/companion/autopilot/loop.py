@@ -186,7 +186,8 @@ def _no_retry_line(cmd: Command, ctl: Optional[Control], ran: bool) -> str:
     if k == CommandKind.CLICK:
         what = f'"{name}"' if name else "that"
         if ran:
-            return f"I clicked {what}, but nothing changed, and I haven't tried again. Please do this step yourself."
+            return (f"I clicked {what}, but nothing has changed yet, and I haven't tried again. Please check the "
+                    "screen, and do this step yourself if it's still needed.")
         return f"I couldn't click {what}, and I haven't tried another way. Please do this step yourself."
     what = {CommandKind.BACK: "go back", CommandKind.OPEN_URL: "open that page", CommandKind.OPEN_APP: "open that app",
             CommandKind.WAIT_FOR: "see what I was waiting for", CommandKind.SCROLL: "scroll"}.get(k, "do that step")
@@ -851,10 +852,11 @@ class Autopilot:
 
     async def _second_way(self, cmd: Command, min_tier: Tier, obs: Observation, t_start: float,
                           first: _Attempt) -> _Attempt:
-        """At most one retry, and only for a click on a plain button or link (F231), by another route to the same
-        control: clicking it where find() by fingerprint finds it now, or Enter while that button holds focus (Enter
-        goes to whatever has focus, so never otherwise). A key the model chose, typed text, a choice and every other
-        action are never repeated: the step goes to the user with a plain line."""
+        """At most one retry, and only for a click on a plain button or link (F231) that never went through, by another
+        route to the same control: clicking it where find() by fingerprint finds it now, or Enter while that button
+        holds focus (Enter goes to whatever has focus, so never otherwise). A click that was carried out isn't made
+        again when nothing changed (bug 87): a slow page may still act on it. A key the model chose, typed text, a
+        choice and every other action are never repeated: the step goes to the user with a plain line."""
         if first.reason in errors.TO_USER:
             return first
         ctl = obs.control(cmd.ref) if cmd.ref is not None else None
@@ -878,7 +880,7 @@ class Autopilot:
                 target = ctl or found
                 return _Attempt("failed", first.reason, target, line=_toggle_line(target, ran))
             steps = [Command(CommandKind.CLICK, ref=found.ref)]
-        elif not _plain_click_target(ctl):
+        elif ran or not _plain_click_target(ctl):
             return _Attempt("failed", first.reason, ctl or found, line=_no_retry_line(cmd, ctl or found, ran))
         elif found is not None and found.ref != cmd.ref and _plain_click_target(found):
             steps = [Command(CommandKind.CLICK, ref=found.ref)]
