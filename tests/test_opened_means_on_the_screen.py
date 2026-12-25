@@ -135,6 +135,39 @@ async def test_the_task_ends_with_that_line_and_never_opens_it_again(goal, outco
     assert res.outcome == outcome and "couldn't bring its window" in res.line and Opener.did == 1
 
 
+@pytest.mark.parametrize("comes", [True, False])
+@pytest.mark.parametrize("front", FRONTS)
+@pytest.mark.parametrize("by", ["planner", "backup"])
+async def test_open_x_alone_says_opened_only_once_its_window_is_here(opened, monkeypatch, by, front, comes):  # noqa: F811
+    """With #216 a request that is only "open X" ends right after the open, with no rebind: the real opener and the real
+    step that brings it forward, the planner opening it or the word rule with the planner down."""
+    from backend.companion.autopilot.desktop import driver as desktop
+    from backend.companion.engine import instant
+    from backend.companion.engine.planner import PlannerError
+
+    s = Screen(*front, other=[win(2, "Quarkle")], comes=comes)
+    t, say, _said = start(monkeypatch, "", s)
+    launched = []
+
+    async def launch(turn, host, name, **k):
+        launched.append(name)
+        return ""
+    monkeypatch.setattr(desktop, "launch_app", launch)
+    monkeypatch.setattr(entry, "minimised_windows", lambda: [])
+    d = NoWindow()
+    plan = ScriptedPlanner(['open app "Quarkle"\n'] * 3, fail=PlannerError("busy") if by == "backup" else None)
+    modes.set_consent(Mode.DRIVE, True)
+    try:
+        res = await Engine(goal="open quarkle", driver=d, planner=plan, host=RecHost(), actor=DirectActor(d),
+                           opener=entry.OpenHost(t, None), rebind=lambda: entry._rebind(t, None, Mode.DRIVE, say),
+                           forward=lambda: entry._forward_opened(t, say), mode=Mode.DRIVE,
+                           instant=instant.match("open quarkle", now=0, memory=instant.Memory())).run()
+    finally:
+        modes.set_consent(Mode.DRIVE, False)
+    assert res.outcome == DONE and len(launched) == 1 and s.asked == [2]
+    assert res.line.lower() == "opened quarkle." if comes else "couldn't bring its window" in res.line
+
+
 def test_a_minimised_window_that_wont_show_is_opened_instead(monkeypatch):
     class P(Screen):
         def show_window(self, w):

@@ -53,6 +53,10 @@ WEB_OPEN = {"write an email to Sam saying hi": "https://mail.google.com",
             "search for lumora headphones": "https://www.google.com/search?q=lumora+headphones"}
 
 
+SITE_OPEN = {"open youtube": "https://www.youtube.com", "youtube kholo": "https://www.youtube.com",
+             "go to example.com": "https://example.com", "open gmail": "https://mail.google.com"}
+
+
 class Model:
     calls = 0
 
@@ -73,6 +77,10 @@ class Model:
             text = f'files "{self.words}"\n'
         elif cat == "web":
             text = f'open url "{WEB_OPEN[self.words]}"\n'
+        elif cat == "open_site":
+            text = f'open url "{SITE_OPEN[self.words]}"\n'
+        elif cat == "open_app":
+            text = f'open app "{self.words.removeprefix("open ").removesuffix(" app")}"\n'
         elif cat == "play":
             text = 'play "popular hindi songs" on youtube\n'
         else:  # a screen action
@@ -220,10 +228,10 @@ async def test_everyday_request(world, monkeypatch, words, state, mode):
 
     # by category
     if cat == "open_site":
-        assert res.outcome == DONE and len(host.opened) == 1 and Model.calls == 0, why
+        assert res.outcome == DONE and len(host.opened) == 1 and Model.calls == 1, why  # the planner's, 25 Dec
     elif cat == "open_app":
         assert res.outcome == DONE and launched == [words.removeprefix("open ").removesuffix(" app")], why
-        assert Model.calls == 0, why
+        assert Model.calls == 1, why
     elif cat == "play":
         assert res.outcome == DONE and host.opened == [YT_HIT + "&t=0s" if "spotify" not in words else SP_HIT], why
     elif cat == "answer":

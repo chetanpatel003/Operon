@@ -1085,7 +1085,9 @@ class Engine:
         self.work_credits = 0.0  # the runaway guard: credits before the model multiplier (_count_credits)
         self.waits = 0
         # E7: an instant command matched before any model call (instant.match), and how to read the pointer
-        self.instant = instant
+        # opening is the planner's (Chetan, 25 Dec 2026): the rule for it waits, in case the planner can't be reached
+        self._backup = instant if instant is not None and instant.kind in instant_mod.BACKUP else None
+        self.instant = None if self._backup is not None else instant
         self._direct = direct  # (Call, named) -> Outcome: this computer and its players, in the background
         self._direct_lines: list[str] = []  # what those did, said by code
         # what the planner's background lines couldn't do, by what they tried, until a later one does it (22 Dec)
@@ -1433,6 +1435,35 @@ class Engine:
         if self.mode == Mode.DRY_RUN:
             return await self._show_plan()
         return self._result(DONE, "")
+
+    async def _open_anyway(self) -> Optional[EngineResult]:
+        """The planner can't be reached and nothing was done yet: a request that is only "open <name>" is opened by the
+        rule (instant.BACKUP). An app here comes before the website of the same name. None: not such a request, or
+        nothing here to open by that name."""
+        inst, self._backup = self._backup, None
+        if inst is None or self.acted or self._ran:
+            return None
+        has = getattr(self.opener, "installed", None)
+        if inst.app and callable(has):
+            try:
+                if await asyncio.to_thread(has, inst.app):
+                    inst = instant_mod.Instant("open", (Command(CommandKind.OPEN_APP, app=inst.app),), text=inst.app)
+            except Exception:
+                pass
+        self.trace.event("instant", kind=inst.kind, outcome="backup")
+        self.instant = inst
+        return await self._instant()
+
+    def _all_that_was_asked(self, cmd: Command) -> bool:
+        """The planner opened just what a request that is only "open <name>" names: nothing is left to look at."""
+        from urllib.parse import urlsplit
+
+        b = self._backup
+        if b is None:
+            return False
+        if cmd.kind == CommandKind.OPEN_APP:
+            return fold(cmd.app) in {fold(b.text), fold(b.app)} - {""}
+        return b.kind == "open_site" and urlsplit(cmd.url or "").hostname == urlsplit(b.commands[0].url or "").hostname
 
     async def _can_open(self, name: str) -> bool:
         """The opener knows an app by exactly this name. An opener that can't say (or a lookup that broke) is tried as asked."""
@@ -2332,6 +2363,8 @@ class Engine:
             return self._reply_read(bad)
         except PlannerError as e:
             self.trace.event("planner", outcome="error", limit=bool(getattr(e, "user_line", "")))
+            if (opened := await self._open_anyway()) is not None:
+                return opened
             return self._result(FAILED, getattr(e, "user_line", "") or "I couldn't reach the AI.")
         finally:
             try:
@@ -2339,9 +2372,9 @@ class Engine:
             except Exception:
                 pass
         self.trace.event("planner", outcome="end", ms=int((time.monotonic() - t0) * 1000), lines=n_lines)
-        return self._reply_cut(bad, why, tail) if why else self._reply_read(bad)
+        return await self._reply_cut(bad, why, tail) if why else self._reply_read(bad)
 
-    def _reply_cut(self, bad: int, why: str, tail: str) -> Optional[EngineResult]:
+    async def _reply_cut(self, bad: int, why: str, tail: str) -> Optional[EngineResult]:
         """The end of a reply whose stream stopped early (`why`). Its unfinished last line, `tail`, was never run and is
         no mistake, nor is a sentence before it; a whole line that couldn't be read still is. The planner is told once
         and asked again, a few times in a row at most when nothing ran."""
@@ -2352,6 +2385,8 @@ class Engine:
         if res is not None:
             return res
         self._cuts = 0 if self._ran else self._cuts + 1
+        if self._cuts > CUT_RETRIES and why == "timeout" and (opened := await self._open_anyway()) is not None:
+            return opened
         if self._cuts > CUT_RETRIES:
             return self._result(FAILED, "The AI's replies kept stopping partway, so I stopped.")
         self._answers.append(("" if self._ran else unread) + "YOUR LAST REPLY WAS CUT OFF"
@@ -3235,17 +3270,21 @@ class Engine:
             if re.search(r"\bnew\b", self.goal, re.I):
                 line += ' The goal asks for a new one: make it with the app\'s own New command (key "cmd+n"), then work in that.'
             self._answers.append(line)
-        if self._open_only and self._forward is not None:
+        whole = self._all_that_was_asked(cmd)
+        if whole or self._open_only and self._forward is not None:
             # Speed (the user, 18 Dec: "open gmail" took 6.8 s, 5.3 of them after Gmail had opened): when opening
             # IS the task, nothing is driven after it, so no window is looked up and readied: what opened is only
             # brought to the front.
             try:
-                await self._forward()
+                if self._forward is not None:
+                    await self._forward()
             except Exception:
                 pass
             if line := getattr(self.opener, "no_window", ""):  # bug 159: opened means its window is on the screen
                 self.trace.event("open", phase="no_window")
                 raise _Finish(self._result(DONE if just_open(self.goal) else FAILED, line))
+            if whole:
+                raise _Finish(self._result(DONE, f"Opened {self._backup.text}."))
             return
         if modes.acts(self.mode) and self._rebind is not None:
             await self._look_again_after_open()

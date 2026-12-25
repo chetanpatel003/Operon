@@ -1058,6 +1058,12 @@ class OpenHost:
         return any(isinstance(w, dict) and want and want in (fold(w.get("app")), program(w.get("process")))
                    for w in [*(platform.get().windows().stack or ()), *minimised_windows()])
 
+    def installed(self, name: str) -> bool:
+        """An app here goes by exactly this name."""
+        from ..platform import apps
+
+        return bool(apps.find_app(name, exact=True))
+
     def use_open(self, name: str) -> bool:
         """Live, 18 Dec: "use Calculator to work out 845 times 37" launched a second Calculator exactly over the one
         already open (same place, same size, same process); presses then went to the wrong copy and the sum came out
@@ -1216,6 +1222,8 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
             key = settings_pages.match(direct_mod.clean(words), inside=True)  # "go to storage", in the Settings window
             if key:
                 inst = instant_mod.Instant("settings", commands=(direct_mod.Call("page", key),), text=key)
+    backup = inst if inst is not None and inst.kind in instant_mod.BACKUP else None
+    inst = None if backup is not None else inst  # opening is the planner's: the rule waits in case it can't be reached
     # what is done in the background (a player's controls, a setting, a song in the Spotify app) needs no window:
     # never choose or bring one forward for it
     office = None if inst is not None else await _office(turn, words, mode)
@@ -1262,7 +1270,7 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
                  earlier=earlier_request(turn, words),
                  last_exchange=LAST_EXCHANGE if LAST_EXCHANGE and time.time() - LAST_EXCHANGE["at"] < FOLLOW_UP_S
                  else None,
-                 live=config.live_on(), instant=inst, pointer=POINTER,
+                 live=config.live_on(), instant=inst or backup, pointer=POINTER,
                  player=PLAYER_FACTORY(turn, host) if PLAYER_FACTORY is not None else PlayHost(turn, host),
                  opener=OPENER_FACTORY(turn, host) if OPENER_FACTORY is not None else OpenHost(turn, host),
                  rebind=lambda: _rebind(turn, host, mode, ui.say), forward=lambda: _forward_opened(turn, ui.say),
