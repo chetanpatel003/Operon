@@ -152,6 +152,12 @@ def parse_windows(infos, own_pids: set[int], bundle_of=lambda pid: "") -> list[d
     return out
 
 
+def overlay_unseen(infos) -> bool:
+    """None of Oculiz's own drawings on the screen would be in a picture taken now (NSWindowSharingNone is 0)."""
+    return all(int(w.get("kCGWindowSharingState", 0) or 0) == 0 for w in infos
+               if str(w.get("kCGWindowName") or "") in _OWN_OVERLAYS)
+
+
 def floating_over(infos, own_pids: set[int], window: dict, point, bundle_of=lambda pid: "") -> list[int]:
     """The apps (pids) whose floating windows (above level 0) are over `window` at `point`, front first. macOS's own
     (the Dock, a notification) are in it: whether they have anything there is the caller's to ask. Oculiz's never are.

@@ -2159,7 +2159,9 @@ class Engine:
         if self._before is None or not self.acted:
             self._before = control_names(obs)  # the screen before Oculiz did anything: what "done" is checked against
         blank = (getattr(self.driver, "blank", None) or {}) if not obs.controls else {}
+        ours = obs.image is not None and getattr(self.driver, "shot_drawn_on", False)  # bug 151
         self.trace.event("look", n=self.looks, controls=len(obs.controls), picture=obs.image is not None,
+                         **({"own_drawings": True} if ours else {}),
                          **({"blank": blank.get("why"), "full_screen": blank.get("full_screen")} if blank else {}),
                          ms=int((time.monotonic() - t0) * 1000))
         if blank.get("why") == "not_front":
@@ -2204,6 +2206,7 @@ class Engine:
         image = self.frames.pick(obs.image) if not self._document else None  # its own words are all there
         if image is not None:
             self._seen = image  # the planner's pixels are this picture's (an unchanged screen: the last one sent)
+            self.driver.planner_drawn_on = getattr(self.driver, "shot_drawn_on", False)  # bug 151
         elif obs.image is None:
             self._seen = None
         self.driver.planner_frame = self._seen  # what a click_at in this reply was aimed at (the driver's _as_seen)
@@ -3555,6 +3558,9 @@ class Engine:
             # (keys.Timing: front, focus, check, card, raise, send, in ms; reads, raises and sends counted)
             timing = getattr(self.driver, "key_timing", None)
             parts = {"driver_ms": actor_ms, **({"key_parts": dict(timing)} if isinstance(timing, dict) else {})}
+        if getattr(self.driver, "held_to_drawn_on", False):  # bug 151: they couldn't be left out
+            self.driver.held_to_drawn_on = False
+            parts["own_drawings"] = True
         self.trace.event("act", **command_fields(cmd), ok=res.ok, reason=res.reason, changed=res.changed,
                          act_ms=int((time.monotonic() - t1) * 1000), line_ms=int((time.monotonic() - t0) * 1000),
                          **parts)

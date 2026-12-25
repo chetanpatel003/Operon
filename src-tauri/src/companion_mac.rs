@@ -177,7 +177,6 @@ static TALK_KEY: OnceLock<Mutex<Chord>> = OnceLock::new();
 static KEYS: OnceLock<Mutex<KeyState>> = OnceLock::new();
 static DISPLAYS: OnceLock<Mutex<Vec<Display>>> = OnceLock::new();
 static REGIONS: OnceLock<Mutex<HashMap<usize, Vec<[f64; 4]>>>> = OnceLock::new();
-static CAPTURE_HIDDEN_AT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
 fn want_mouse() -> bool {
     BUSY.load(Ordering::Relaxed) || TEACHING.load(Ordering::Relaxed)
@@ -1615,31 +1614,31 @@ pub fn set_active(active: bool) {
     }
 }
 
-/// Hide the overlays from screen capture while Oculiz takes its own
-/// screenshot (so the AI sees the screen, not Oculiz's drawings).
-pub fn set_capture_hidden(hidden: bool) {
+/// Hide Oculiz's own windows from screen capture while it takes its own
+/// picture (so the AI sees the screen, not Oculiz's drawings).
+pub fn set_capture_hidden(by: crate::capture_hide::By, hidden: bool) {
+    crate::capture_hide::ask(by, hidden, protect_windows);
+}
+
+fn protect_windows(hidden: bool) {
     let Some(app) = APP.get() else { return };
-    let slot = CAPTURE_HIDDEN_AT.get_or_init(|| Mutex::new(None));
-    if let Ok(mut s) = slot.lock() {
-        *s = if hidden { Some(Instant::now()) } else { None };
-    }
-    for d in displays() {
-        if let Some(w) = app.get_webview_window(&label(d.index)) {
+    let labels = displays().into_iter().map(|d| label(d.index)).chain(["overlay".into(), "quickpanel".into()]);
+    for l in labels {
+        if let Some(w) = app.get_webview_window(&l) {
             let _ = w.set_content_protected(hidden);
         }
     }
-    if hidden {
-        std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_secs(12));
-            let stale = CAPTURE_HIDDEN_AT
-                .get()
-                .and_then(|s| s.lock().ok().map(|t| t.map(|t| t.elapsed() >= Duration::from_secs(12)).unwrap_or(false)))
-                .unwrap_or(false);
-            if stale {
-                set_capture_hidden(false);
-            }
-        });
-    }
+}
+
+/// The windows are changed on the main thread, in the order asked: true once it has got that far.
+pub fn capture_hidden_applied() -> bool {
+    let Some(app) = APP.get() else { return false };
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(());
+    })
+    .is_ok()
+        && rx.recv_timeout(Duration::from_millis(500)).is_ok()
 }
 
 /// The type box needs keyboard focus; afterwards focus goes back to the

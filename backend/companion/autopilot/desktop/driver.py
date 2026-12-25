@@ -36,6 +36,7 @@ from typing import Optional
 from .... import apps
 from ... import escalate, platform, readback
 from ...platform import fingerprint as fp_mod
+from ...platform import unseen
 from ...platform.base import Held, Unsure, is_full_screen
 from ...platform.shared import iou
 from ...readback import has_words as _has_words, overlaps as _overlaps
@@ -301,6 +302,7 @@ class DesktopDriver:
             shot = P.capture(mon) if mon is not None else None
         except Exception:
             return None
+        self.shot_drawn_on = bool(getattr(shot, "drawn_on", False))  # bug 151
         if shot is None or not getattr(shot, "b64", "") or not mon.w:
             return None
         b64 = shot.b64
@@ -621,12 +623,25 @@ class DesktopDriver:
             return None
         return self._as_pictured(command.x, command.y)
 
+    @staticmethod
+    def _same_beside_ours(P, frame, x: float, y: float, window) -> bool:
+        """Bug 151: a picture that may hold Oculiz's own drawings can't say by itself that the screen changed, nor that
+        it didn't: what is not under them has to match, over a wider area."""
+        was = spot.planned(frame, x, y, window, wider=spot.WIDER)
+        try:
+            now = P.capture_area(was[0]) if was is not None else None
+        except Exception:
+            now = None
+        return now is not None and spot.same_beside_ours(was[1], now, frame.scale)
+
     def _as_pictured(self, x: float, y: float, moving: bool = False):
         """A check that the spot looks as it did in the planner's picture; None when there is no picture. moving: a spot
         that doesn't stand still (a video, a clock) can't be held to a picture, so it is no reason to stop."""
         frame = self._frame()
         if frame is None:
             return None
+        planners = getattr(self, "planner_frame", None) is not None
+        frame_drawn_on = getattr(self, "planner_drawn_on" if planners else "shot_drawn_on", False)
 
         def check() -> bool:
             P = platform.get()
@@ -639,6 +654,9 @@ class DesktopDriver:
                 now = P.capture_area(was[0]) if was is not None else None
             except Exception:
                 now = None
+            if now is not None and (frame_drawn_on or unseen.drawn_on(now)):
+                self.held_to_drawn_on = True  # the engine's trace says so
+                return self._same_beside_ours(P, frame, x, y, window)
             if now is None or spot.same(was[1], now):  # no picture can be taken: as before
                 return True
             if not moving:

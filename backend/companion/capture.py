@@ -5,9 +5,9 @@ The model answers in the screenshot's own pixel space ("ring the button at
 back into real screen positions: the monitor it came from (physical pixels on
 the virtual desktop) and the scaled image size.
 
-Oculiz's own overlay windows are excluded from capture by the shell
-(SetWindowDisplayAffinity WDA_EXCLUDEFROMCAPTURE), so the model never sees
-its own rings and companion drawn on top of the user's screen.
+Oculiz's own overlay windows are left out by the shell while a picture is
+taken (platform/unseen.py, used by the platforms' capture and capture_area),
+so the model never sees its own rings and companion on the user's screen.
 """
 
 from __future__ import annotations

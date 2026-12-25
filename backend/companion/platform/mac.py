@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import os
 import time
+from dataclasses import replace
 
 from .base import EMPTY_WINDOW, Held, Monitor, NotAttempted, Shot, Windows, display_of, is_full_screen, mark_menu_bar_hidden
 from .base import NoShell, Unsure
 from .shell import ShellClient
+from .unseen import Unseen, mark
 from .watch import Poller
 
 _POPUP_LAYERS = {3, 8, 19, 101, 102}
@@ -162,6 +164,11 @@ class MacSource:
 
         return ax.set_value_at(px, py, value)
 
+    def overlay_unseen(self) -> bool:
+        from .. import macos
+
+        return macos.overlay_unseen(macos.window_infos())
+
     def grab_area(self, rect):
         from .. import capture
 
@@ -205,6 +212,7 @@ class MacPlatform:
         self.src = src or MacSource()
         # The Rust shell's socket (T2); none for a recorded source (tests never reach a real socket).
         self.shell = ShellClient() if src is None else None
+        self.unseen = Unseen(self.shell, self.src.overlay_unseen if src is None else None)  # bug 151
 
     # -- displays -------------------------------------------------------------
     def displays(self) -> list[Monitor]:
@@ -617,11 +625,14 @@ class MacPlatform:
         return stop
 
     def capture_area(self, rect):
-        """A picture of one small area (logical points), or None."""
-        return self.src.grab_area(rect)
+        """A picture of one small area (logical points), or None. Never with Oculiz's own drawings in it."""
+        with self.unseen() as clean:
+            return mark(self.src.grab_area(rect), clean)
 
     def capture(self, display: Monitor) -> Shot | None:
-        return self.src.grab(display)
+        with self.unseen() as clean:
+            shot = self.src.grab(display)
+        return shot if clean or shot is None else replace(shot, drawn_on=True)
 
     def health(self) -> dict:
         return self.src.permissions()
