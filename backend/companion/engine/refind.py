@@ -16,6 +16,7 @@ A secure field is never the answer. The caller's safety checks run on what is re
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from ...same_name import visible
@@ -26,6 +27,9 @@ BOX_ROLES = frozenset({"textbox", "searchbox", "textfield", "text field", "searc
                        "document", "edit"})
 NAME_MIN = 0.8  # as the desktop driver's own re-find
 SHARE = 0.5  # of the smaller box: the same place
+# A name that is nothing but a number, a time or an age: it changes by itself while its row stays the same row.
+_TICKING = re.compile(r"(?:[\W\d_]|\b(?:[ap]m|just now|now|ago|an?|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|weeks?"
+                      r"|months?|years?)\b|(?<=\d)[smhdwy]\b)+", re.I)
 
 
 def is_box(c: Control) -> bool:
@@ -94,10 +98,21 @@ def _says(c: Control, names: set, obs: Observation, up: int) -> bool:
     return names <= {_name(x) for x in _around(c, obs, up)}
 
 
+def twins(c: Control, obs: Observation) -> bool:
+    """Whether the look has another control of `c`'s kind with its name."""
+    return len(_same(c, obs)) > 1
+
+
+def row_words(c: Control, obs: Observation) -> list:
+    """The controls that tell `c` from its twins on that look; [] when nothing does."""
+    return _own(c, _same(c, obs), obs)[0]
+
+
 def _in_its_row(old: Control, planned: Observation, now: Observation) -> Optional[Control]:
-    """`old`, one of several alike, on the newer look: the one with all of its row's own names. A row that kept its
-    words and changed only a number (a count, a time, a price) is still itself while every other row is as it was, in
-    the same order. With nothing in the row to tell it by: the same place among as many."""
+    """`old`, one of several alike, on the newer look: the one with all of its row's own names. Rows that kept
+    their words and changed only what changes by itself (a count, a time, "2 min ago") are still themselves while there
+    are as many, in the same order, and each still says its own words. With nothing in the row to tell it by: the same
+    place among as many."""
     was, are = _same(old, planned), _same(old, now)
     own, up = _own(old, was, planned)
     if not own:
@@ -112,11 +127,11 @@ def _in_its_row(old: Control, planned: Observation, now: Observation) -> Optiona
             hits.append(c)
     if hits or len(was) != len(are):
         return hits[0] if len(hits) == 1 else None
-    words = {_name(x) for x in own if any(ch.isalpha() for ch in _name(x))}
     for t, c in zip(was, are):
         mine, level = _own(t, was, planned)
-        names = words if t is old else {_name(x) for x in mine}
-        if not names or not _says(c, names, now, level):
+        names = {_name(x) for x in mine}
+        words = {n for n in names if not _TICKING.fullmatch(n)}
+        if not (words and _says(c, words, now, level) or t is not old and names and _says(c, names, now, level)):
             return None
     return are[was.index(old)]
 

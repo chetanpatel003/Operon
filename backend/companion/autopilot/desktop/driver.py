@@ -55,6 +55,8 @@ _SUM = re.compile(r"[\d.,+\-*/()= ]{1,200}")  # a calculator takes a sum whichev
 NO_CURSOR = "no_cursor_in_a_text_place"
 WAIT_POLL_S = 0.5
 SEEN_MAX = 3000  # Drive: how many controls' last places are remembered (cleared past this)
+ROW_FRESH_S = 1.0  # a row found longer ago than this (a card was up) is found again before the press
+ROW_WORDS_MAX = 4  # a row with more words of its own than this is looked at again, not read place by place
 LOOKS_KEPT = 6  # looks whose controls are kept, to know which window a command was chosen in (press_is_over)
 FOCUS_WAIT_S = 0.6  # Drive: how long the cursor may take to reach the clicked box before one more try
 FOCUS_ELSEWHERE = "focus_in_another_box"
@@ -127,6 +129,8 @@ class DesktopDriver:
         self._ours: frozenset = frozenset()
         self._pressed: Optional[dict] = None  # the last click that went through: its window, its place, how (bug 40)
         self._again: Optional[dict] = None    # the same, while the command being run is that press once more
+        self.chosen_on: Optional[Observation] = None  # the look the next command was chosen on (GateActor sets it)
+        self._from: Optional[Observation] = None      # the same, for the command being run (_now_is)
         self._raws: dict = {}                 # the last looks' controls, by the look's time (Observation.ts)
         self.closed = False
         self.drive = False  # Freefall parity: the engine's Drive mode; only then may a plain scroll move the pointer
@@ -325,6 +329,9 @@ class DesktopDriver:
         if await asyncio.to_thread(self._is_gone, self._again):
             self.covered = None
             return ActResult(ok=False, reason=errors.NO_SUCH_CONTROL, ms=0)
+        chosen, self.chosen_on = getattr(self, "chosen_on", None), None
+        self._from = next((o for o in (chosen, self._looked) if o is not None and command.ref is not None
+                           and o.control(command.ref) is not None), None)
         r = await self._act(command)
         self._again = None
         if r.ok and press:
@@ -384,14 +391,16 @@ class DesktopDriver:
             if command.ref is None:
                 return done(False, reason=errors.NO_SUCH_CONTROL)
             obs = await self.observe()  # on the screen now, not when the model looked
-            c, raw = obs.control(command.ref), self._raw.get(command.ref)
+            ref = self._now_is(command.ref)
+            c, raw = obs.control(ref), self._raw.get(ref)
             if await asyncio.to_thread(self._is_gone, self._again):
                 return done(False, reason=errors.NO_SUCH_CONTROL)  # the look moved on to another window (bug 40)
             if c is None or raw is None:
                 # Live, 18 Dec (Outlook): a heavy app's tree (a WebView) didn't finish in the quick look, so the
                 # control the planner had just seen "wasn't there". One more look, with time, before saying so.
                 obs = await self.observe(patient=True)
-                c, raw = obs.control(command.ref), self._raw.get(command.ref)
+                ref = self._now_is(command.ref)
+                c, raw = obs.control(ref), self._raw.get(ref)
             if c is None or raw is None:
                 return done(False, reason=errors.NO_SUCH_CONTROL)
             if "disabled" in c.state:
@@ -400,7 +409,7 @@ class DesktopDriver:
                 return done(False, reason=errors.SECURE_FIELD)
             confirmed, self._confirmed = self._confirmed is command, None
             if k == CommandKind.CLICK:
-                res = await self._step(raw, "click", None, done, confirmed=confirmed)
+                res = await self._step(raw, "click", None, done, confirmed=confirmed, row=self._row_of(ref))
                 if not res.ok and res.reason == errors.NOT_SUPPORTED and raw.get("rect") and getattr(self, "drive", False):
                     # Live, 17 Dec: Spotify's "Play" button: no accessibility way could press it ("I can't do that
                     # kind of step here") and the task stalled. In Drive, a real click at its middle, as Freefall
@@ -411,7 +420,7 @@ class DesktopDriver:
                 return res
             if k == CommandKind.SELECT and str(raw.get("kind") or "") != "combobox":
                 return done(False, reason=errors.NOT_SUPPORTED)  # F216: no select/expand in the platform layer
-            return await self._step(raw, "set_value", command.text, done, confirmed=confirmed)
+            return await self._step(raw, "set_value", command.text, done, confirmed=confirmed, row=self._row_of(ref))
         if k == CommandKind.WAIT_FOR:
             return await self._wait_for(command.text, done)
         if k == CommandKind.OPEN_APP:
@@ -799,17 +808,19 @@ class DesktopDriver:
         return send
 
     def _sure_click(self, done, x: float, y: float, raw=None, focus_only: bool = False, as_seen=None, want=None,
-                    how: Optional[Command] = None):
+                    how: Optional[Command] = None, row=None):
         """A click on the control the planner meant, the same way everywhere on the screen: the pointer goes there, and
         the click goes only if the target is still what is under it. Else _act_covered, on the element that was there
         before the move. focus_only: a box about to be typed into is given the cursor, never pressed. as_seen: _as_seen.
         want: the control whose other points may take the click when its middle is covered (`raw` when not given).
-        how: the command, for another button, more presses or held keys. One click or one action, never both."""
+        how: the command, for another button, more presses or held keys. row: _row_of. One click or one action, never both."""
         before = dict(getattr(self, "_hit", None) or {})
         want = None if focus_only else want or raw
 
         async def send() -> ActResult:
             P = platform.get()
+            if row is not None and not await row():
+                return done(False, reason=errors.NO_SUCH_CONTROL)  # the list changed while a card was up (bug 53)
             held = await self._hold(P, x, y, raw, before)
             if how is not None and held is not None and (as_seen is not None or held.info.get("kind") == "edit"
                                                                 or not _same_control(held.info, want)):
@@ -885,8 +896,9 @@ class DesktopDriver:
     async def _drive_target(self, ref: int):
         """The control at `ref` and the point to press: where it was when the planner looked, with no new look when
         what is at that point now still agrees (the same place, or a name that matches). Else one fresh look, by its
-        ref and then by its fingerprint (role and name; a chat row whose time changed). (control, raw, x, y, "") or
-        (None, None, 0, 0, errors code)."""
+        ref and then by its fingerprint (role and name; a chat row whose time changed). One of several alike (a "Delete"
+        in every row) also goes by its row's own words (bug 53). (control, raw, x, y, "") or (None, None, 0, 0, errors
+        code)."""
         raw = self._raw.get(ref) or (getattr(self, "_seen", None) or {}).get(ref)
         covered = False
         for fresh in (False, True):
@@ -894,12 +906,14 @@ class DesktopDriver:
                 old = raw
                 await self._pointer_away(platform.get())  # what is in the way may be there only because of the pointer
                 await self.observe()
-                raw = self._raw.get(ref)
-                if raw is None and old is not None:
+                raw = self._raw.get(self._now_is(ref))
+                if raw is None and old is not None and not self._one_of_several(ref):
                     c_old = ctl.to_control(old, ref)
                     found = await self._refind(c_old.fingerprint)
                     raw = found
             if raw is None or not raw.get("rect"):
+                continue
+            if not fresh and not await self._row_in_place(ref):
                 continue
             x, y, w, h = raw["rect"]
             cx, cy = x + w / 2, y + h / 2
@@ -916,6 +930,69 @@ class DesktopDriver:
                 c = ctl.to_control(raw, self._ref_of(raw, ref))
                 return c, raw, cx, cy, ""
         return None, None, 0, 0, errors.OFF_WINDOW if covered else errors.NO_SUCH_CONTROL
+
+    # -- one of several alike: the row it is in (bug 53; engine/refind.py says which) -----------------------------------
+    def _now_is(self, ref: Optional[int]) -> Optional[int]:
+        """The number the control chosen as `ref` has on the last look; None when it is gone, or it was one of several
+        alike and which one it is now isn't certain. `ref` itself when the look it was chosen on isn't known."""
+        from ...engine import refind
+
+        was, now = self._from, self._looked
+        old = was.control(ref) if was is not None and ref is not None else None
+        if old is None or now is None or now is was:
+            return ref
+        same = now.control(ref)
+        if same is not None and refind.still(old, was, now, same):
+            return ref
+        if same is None and not refind.twins(old, was) and not refind.twins(old, now):
+            return ref  # not there: the caller's own ways of finding it
+        found = refind.again(old, was, now)
+        return found.ref if found is not None else None
+
+    def _one_of_several(self, ref: int) -> bool:
+        from ...engine import refind
+
+        old = self._from.control(ref) if self._from is not None else None
+        return old is not None and (refind.twins(old, self._from) or refind.twins(old, self._looked))
+
+    async def _row_in_place(self, ref: int) -> bool:
+        """For one of several alike: what its row says is still where it was, by what Accessibility says is at those
+        places now (a few quick reads, no look). True for any other control. False when it isn't, or can't be told."""
+        from ...engine import refind
+
+        old = self._from.control(ref) if self._from is not None else None
+        if old is None or not refind.twins(old, self._from):
+            return True
+        words = [w for w in refind.row_words(old, self._from) if w.box]
+        if not words or len(words) > ROW_WORDS_MAX:
+            return False
+        P = platform.get()
+        for w in words:
+            now = await self._at(P, w.box[0] + w.box[2] / 2, w.box[1] + w.box[3] / 2)
+            if " ".join(str(now.get("name") or "").split()).casefold() != " ".join(w.name.split()).casefold():
+                return False
+        return True
+
+    def _row_of(self, ref: Optional[int]):
+        """For one of several alike, found on the last look as `ref`: a check to run right before the press. After a card
+        (ROW_FRESH_S) the list may have changed: it must still be the same control in the same place. None otherwise."""
+        from ...engine import refind
+
+        look, t0 = self._looked, self._clock()
+        c = look.control(ref) if look is not None and ref is not None else None
+        if c is None or not refind.twins(c, look):
+            return None
+
+        async def there() -> bool:
+            if self._clock() - t0 < ROW_FRESH_S:
+                return True
+            self._from = look
+            if await self._row_in_place(ref):
+                return True
+            await self.observe()
+            now = self._looked.control(self._now_is(ref) or -1)
+            return now is not None and now.box == c.box
+        return there
 
     async def _refind(self, fingerprint: dict):
         """The raw control matching a fingerprint on the current look (role, a close name, then its path), or None."""
@@ -945,7 +1022,8 @@ class DesktopDriver:
             return done(False, reason=errors.CONTROL_DISABLED)
         if c.secure:
             return done(False, reason=errors.SECURE_FIELD)
-        return await self._gate(command).run(command, c, self.scope.app, self._sure_click(done, x, y, raw))
+        send = self._sure_click(done, x, y, raw, row=self._row_of(c.ref))
+        return await self._gate(command).run(command, c, self.scope.app, send)
 
     async def _cursor_reaches(self, P, rect, x, y, click, wait_s: float = FOCUS_WAIT_S, box=None, before=None):
         """After a click into a box: the focused element once the cursor is in that box, or in the editor it opened
@@ -1058,7 +1136,7 @@ class DesktopDriver:
         P = platform.get()
         pid = int(self.scope.window.get("pid") or 0)
         kind = str(raw.get("kind") or "")
-        click = self._sure_click(done, x, y, raw, focus_only=True)
+        click = self._sure_click(done, x, y, raw, focus_only=True, row=self._row_of(c.ref))
 
         async def send() -> ActResult:
             try:
@@ -1129,7 +1207,8 @@ class DesktopDriver:
         if command.ref is None:
             return done(False, reason=errors.NO_SUCH_CONTROL)
         obs = await self.observe()
-        c, raw = obs.control(command.ref), self._raw.get(command.ref)
+        ref = self._now_is(command.ref)
+        c, raw = obs.control(ref), self._raw.get(ref)
         if c is None or raw is None or not raw.get("rect"):
             return done(False, reason=errors.NO_SUCH_CONTROL)
         if "disabled" in c.state:
@@ -1145,7 +1224,7 @@ class DesktopDriver:
         if why:
             return done(False, reason=why)
         # a plain left click (the fallback above) goes by the shell's plain click op
-        send = self._sure_click(done, cx, cy, raw, how=command if command.pointer() else None)
+        send = self._sure_click(done, cx, cy, raw, how=command if command.pointer() else None, row=self._row_of(ref))
         return await self._gate(command).run(command, c, self.scope.app, send)
 
     async def _drag(self, command: Command, done) -> ActResult:
@@ -1365,13 +1444,14 @@ class DesktopDriver:
         await self.bar.hide()
 
     # -- internals -----------------------------------------------------------------------------------------------
-    async def _step(self, raw: dict, kind: str, value: Optional[str], done, confirmed: bool = False) -> ActResult:
+    async def _step(self, raw: dict, kind: str, value: Optional[str], done, confirmed: bool = False,
+                    row=None) -> ActResult:
         px, py = await asyncio.to_thread(escalate.press_point, self.host, raw["rect"])
         self.signals.expect(px, py)  # where the ladder will press: the visible part of the control
         try:
             out = await escalate.run_step(self.turn, self.host, fp_mod.fingerprint(raw), kind,
                                           label=str(raw.get("name") or ""), value=value, user_asked=self.user_asked,
-                                          profile=self.profile, ours=self._ours, confirmed=confirmed)
+                                          profile=self.profile, ours=self._ours, confirmed=confirmed, still=row)
         finally:
             self.signals.done_acting()
         self.last_outcome = out
