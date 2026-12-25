@@ -167,7 +167,8 @@ def gather(scope: Scope, timeout: float = 0.9) -> tuple[list[dict], Look, dict]:
                     out.append(c)
         for w in wins.popups:
             if not w.get("pid") or _same_app(w, main):
-                out += _tagged(P.snapshot(w, w.get("rect")) or [], f"{scope.app}:popup")
+                out += [{**c, "in_popup": int(w.get("hwnd") or 0)}
+                        for c in _tagged(P.snapshot(w, w.get("rect")) or [], f"{scope.app}:popup")]
     shown = [c for c in out if ctl.visible(c, displays)]
     ids = tuple(int(w.get("hwnd") or 0) for w in [*wins.popups, *wins.stack])
     try:

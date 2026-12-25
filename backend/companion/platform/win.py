@@ -13,7 +13,7 @@ that edge (routes.py), so companion.js is unchanged.
 from __future__ import annotations
 
 from .base import EMPTY_WINDOW, Held, Monitor, Shot, Windows, display_of, monitor_at
-from .base import NoShell, NotAttempted
+from .base import NoShell, NotAttempted, Unsure
 from .shell import ShellClient
 from .watch import Poller
 
@@ -421,9 +421,14 @@ class WinPlatform:
         x, y, w, h = element["rect"]
         px, py = self._map().to_phys(x + w / 2, y + h / 2)
         if action == "set_value":
-            return bool(self.src.set_value_at(px, py, value or ""))
+            r = self.src.set_value_at(px, py, value or "")
+            if r is None:
+                raise Unsure(action)
+            return bool(r)
         if action in ("press", "focus"):
             r = (self.src.press_at if action == "press" else self.src.focus_at)(px, py)
+            if r == "unsure":
+                raise Unsure(action)
             if r != "ran":
                 raise NotAttempted(r)
             return True

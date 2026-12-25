@@ -518,9 +518,14 @@ class MacPlatform:
                 raise NotAttempted(r)
             return r == "ran"
         if action == "set_value":
-            return bool(self.src.set_value_at(px, py, value or ""))
+            r = self.src.set_value_at(px, py, value or "")
+            if r is None:
+                raise Unsure(action)
+            return bool(r)
         if action in ("press", "focus"):
             r = (self.src.press_at if action == "press" else self.src.focus_at)(px, py)
+            if r == "unsure":
+                raise Unsure(action)
             if r != "ran":
                 raise NotAttempted(r)
             return True

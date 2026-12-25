@@ -205,6 +205,27 @@ def _run(fn, timeout: float):
         return None
 
 
+def _answer(fn, timeout: float, broke, late):
+    """What fn answered; `broke` when it raised or never began (nothing was done); `late` when it began and didn't answer
+    in time (bug 111): it may have acted, or may act yet, so that is never "it didn't run"."""
+    began, lock, given_up = [], threading.Lock(), []
+
+    def go():
+        with lock:
+            if given_up:
+                return (broke,)  # its turn came after nobody waited for it any more: it does nothing
+            began.append(True)
+        try:
+            return (fn(),)
+        except Exception:
+            return (broke,)
+
+    got = _run(go, timeout)
+    with lock:
+        given_up.append(True)
+        return got[0] if got is not None else late if began else broke
+
+
 def warm_up() -> None:
     """Create the COM object ahead of the first turn (first use generates
     the comtypes wrapper module, ~1s)."""
@@ -611,14 +632,23 @@ def value_at(px: float, py: float, timeout: float = 0.5) -> str | None:
     return _run(lambda: _value_at(int(px), int(py)), timeout)
 
 
-def _set_value_at(px: int, py: int, text: str) -> bool:
+# The errors that say an app didn't answer in time, or its answer was lost: UIA_E_TIMEOUT, RPC_E_CALL_CANCELED and
+# RPC_S_CALL_FAILED. It may have acted (bug 111). Any other error: it didn't.
+_NO_ANSWER = {-2146233083, -2147418110, -2147023170}
+
+
+def _no_answer(e: Exception) -> bool:
+    return getattr(e, "hresult", None) in _NO_ANSWER
+
+
+def _set_value_at(px: int, py: int, text: str) -> bool | None:
     uia = _uia()
     UIA = _state["mod"]
     el = uia.ElementFromPoint(UIA.tagPOINT(px, py))
     return False if el is None else _set_on(el, text)
 
 
-def _set_on(el, text: str) -> bool:
+def _set_on(el, text: str) -> bool | None:
     UIA = _state["mod"]
     try:
         if el.CurrentIsPassword:
@@ -631,18 +661,19 @@ def _set_on(el, text: str) -> bool:
             return False
         vp.SetValue(text)
         return True
-    except Exception:
-        return False
+    except Exception as e:
+        return None if _no_answer(e) else False
 
 
-def set_on(el, text: str, timeout: float = 0.8) -> bool:
-    return bool(_run(lambda: _set_on(el, text), timeout))
+def set_on(el, text: str, timeout: float = 0.8) -> bool | None:
+    return _answer(lambda: _set_on(el, text), timeout, False, None)
 
 
-def set_value_at(px: float, py: float, text: str, timeout: float = 0.8) -> bool:
+def set_value_at(px: float, py: float, text: str, timeout: float = 0.8) -> bool | None:
     """Type into the field at a point the accessible way (ValuePattern), for
-    "Do it for me" skill runs. Never touches password boxes."""
-    return bool(_run(lambda: _set_value_at(int(px), int(py), text), timeout))
+    "Do it for me" skill runs. Never touches password boxes. None: no answer in time, so it may be
+    set, or may be yet."""
+    return _answer(lambda: _set_value_at(int(px), int(py), text), timeout, False, None)
 
 
 # -- macOS: the same functions, from the Accessibility API (ax.py) ------------------
@@ -739,7 +770,7 @@ def _act_at(px: int, py: int, what: str) -> str:
 
 
 def _press(el) -> str:
-    """"ran" or "unsupported": the first of these patterns the element has."""
+    """"ran", "unsupported" or "unsure" (the app didn't answer): the first of these patterns the element has."""
     UIA = _state["mod"]
     try:
         for pid, iface, call in ((_INVOKE, "IUIAutomationInvokePattern", "Invoke"),
@@ -750,8 +781,8 @@ def _press(el) -> str:
             if p:
                 getattr(p.QueryInterface(getattr(UIA, iface)), call)()
                 return "ran"
-    except Exception:
-        return "unsupported"
+    except Exception as e:
+        return "unsure" if _no_answer(e) else "unsupported"
     return "unsupported"
 
 
@@ -777,15 +808,16 @@ def _act_on(el, focus_only: bool = False) -> str:
                 return ""
     except Exception:
         return ""
-    return "press" if _press(el) == "ran" else ""
+    did = _press(el)
+    return "press" if did == "ran" else did if did == "unsure" else ""
 
 
 def act_on(el, focus_only: bool = False, timeout: float = 0.8) -> str:
-    return _run(lambda: _act_on(el, focus_only), timeout) or ""
+    return _answer(lambda: _act_on(el, focus_only), timeout, "", "" if focus_only else "unsure")
 
 
 def press_at(px: float, py: float, timeout: float = 0.8) -> str:
-    return _run(lambda: _act_at(int(px), int(py), "press"), timeout) or "unsupported"
+    return _answer(lambda: _act_at(int(px), int(py), "press"), timeout, "unsupported", "unsure")
 
 
 def focus_at(px: float, py: float, timeout: float = 0.6) -> str:
