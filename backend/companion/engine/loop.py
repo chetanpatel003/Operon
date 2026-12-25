@@ -3410,7 +3410,11 @@ class Engine:
                                     off_window_note(cmd, *self._window_and_app()) if res.reason == "off_window" else
                                     "the screen at that point changed after your PICTURE was taken, so nothing was "
                                     "clicked: aim at what the new PICTURE shows. "
-                                    if res.reason == "screen_changed_there" else "")
+                                    if res.reason == "screen_changed_there" else
+                                    "the words where the drag starts are already selected, and they are on a link or "
+                                    "a button: dragging would move them, clicking there would press it. Nothing was "
+                                    "done. Click plain text or an empty place first, so nothing is selected, then "
+                                    "drag again. " if res.reason == "selected_words_on_a_control" else "")
                                  + "Look at the screen and do it another way, not the same way again: the list, the "
                                    "PICTURE (click_at what you see, then type \"text\"), or the keyboard.")
             if res.reason == "screen_changed_there":

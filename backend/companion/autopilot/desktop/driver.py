@@ -62,6 +62,9 @@ LOOKS_KEPT = 6  # looks whose controls are kept, to know which window a command 
 FOCUS_WAIT_S = 0.6  # Drive: how long the cursor may take to reach the clicked box before one more try
 FOCUS_ELSEWHERE = "focus_in_another_box"
 SCREEN_CHANGED = "screen_changed_there"  # the picture the planner aimed at isn't what is there now
+SELECTED_ACTS = "selected_words_on_a_control"  # a drag would move them, and the click that lets go of them would press it
+# What a click does something to, by its kind. Rows and cells aren't here: the words selected in one are its text.
+_ACTS = {"button", "splitbutton", "link", "checkbox", "radio", "menuitem", "tab", "slider", "header", "combobox"}
 TEXT_NOT_THERE = "text_not_in_the_box"  # typed, then set, and the box still doesn't hold the words
 POINTER_AWAY_S = 0.4  # how long a bar or a menu takes to leave once the pointer has
 # Bug 21: where else on a control the same click may go when something covers its middle, and the kinds of control that
@@ -80,6 +83,7 @@ WAIT_FOR_S = 15.0  # how long one wait_for watches for its words. Live, 19 Dec: 
 # differently on the page) held the task for the whole 60 s step limit. A miss goes back to the planner, which looks
 # again and decides: another wait if something is still loading, or another way
 SCROLL_NOTCHES = 3  # Freefall parity: a scroll with no count moves this many wheel notches
+STILL_S = 0.2  # between two pictures of a spot, to see whether it stands still
 DRAGS_KEPT = 50  # earlier drags remembered (_moved_here): more than one reply holds
 NAME_MIN = 0.8  # find(): how close a name must be (fingerprint.name_score) for the same control
 
@@ -601,11 +605,11 @@ class DesktopDriver:
     def _frame(self):
         return getattr(self, "planner_frame", None) or getattr(self, "_last_image", None)
 
-    def _moved_here(self, command: Command) -> bool:
-        """The spot a drag starts on was changed by an earlier drag of ours, chosen from this same picture."""
+    def _moved_here(self, px: float, py: float) -> bool:
+        """An end of a drag was changed by an earlier drag of ours, chosen from this same picture."""
         frame = self._frame()
-        return any(f is frame and min(x, x2) - spot.HALF_W <= command.x <= max(x, x2) + spot.HALF_W
-                   and min(y, y2) - spot.HALF_H <= command.y <= max(y, y2) + spot.HALF_H
+        return any(f is frame and min(x, x2) - spot.HALF_W <= px <= max(x, x2) + spot.HALF_W
+                   and min(y, y2) - spot.HALF_H <= py <= max(y, y2) + spot.HALF_H
                    for f, (x, y, x2, y2) in getattr(self, "_drags", ()))
 
     def _as_seen(self, command: Command, hit):
@@ -615,6 +619,11 @@ class DesktopDriver:
         names a control there that agrees with the label, or there is no picture to compare with."""
         if self._label_names(command, hit):
             return None
+        return self._as_pictured(command.x, command.y)
+
+    def _as_pictured(self, x: float, y: float, moving: bool = False):
+        """A check that the spot looks as it did in the planner's picture; None when there is no picture. moving: a spot
+        that doesn't stand still (a video, a clock) can't be held to a picture, so it is no reason to stop."""
         frame = self._frame()
         if frame is None:
             return None
@@ -625,12 +634,21 @@ class DesktopDriver:
                 window = (P.windows().front or {}).get("rect") or self.scope.window.get("rect")
             except Exception:
                 window = self.scope.window.get("rect")
-            was = spot.planned(frame, command.x, command.y, window)
+            was = spot.planned(frame, x, y, window)
             try:
                 now = P.capture_area(was[0]) if was is not None else None
             except Exception:
                 now = None
-            return now is None or spot.same(was[1], now)  # no picture can be taken: as before
+            if now is None or spot.same(was[1], now):  # no picture can be taken: as before
+                return True
+            if not moving:
+                return False
+            time.sleep(STILL_S)
+            try:
+                again = P.capture_area(was[0])
+            except Exception:
+                again = None
+            return again is not None and not spot.same(now, again)
         return check
 
     # -- Freefall parity: Drive mode's other pointer commands -------------------------------------------------------
@@ -1316,15 +1334,19 @@ class DesktopDriver:
             return done(False, reason=why)
         # bug 109: a start nothing names (a canvas) is held to the planner's picture, as a click_at is; not where a
         # drag of Oculiz's own has changed that picture since (the next stroke of a drawing)
-        as_seen = None if self._moved_here(command) else self._as_seen(command, first[0])
+        as_seen = None if self._moved_here(command.x, command.y) else self._as_seen(command, first[0])
+        # bug 128: and the place it is let go, whatever is read there (a folder can have moved up a row since). Both
+        # before the button goes down: from then on the end may look different, and nothing is left half dragged
+        end_seen = None if self._moved_here(command.x2, command.y2) else self._as_pictured(command.x2, command.y2, moving=True)
         drag = self._sender("drag", done, x=command.x, y=command.y, x2=command.x2, y2=command.y2,
                             mods=list(command.mods), pid=pid)
 
         async def ready() -> str:
             """Just before a press: nobody stopped it, and both ends are still what they were."""
             why = self._halted() or await self._ends_check(command, first)
-            if not why and as_seen is not None and not await asyncio.to_thread(as_seen):
-                why = SCREEN_CHANGED
+            for same in (as_seen, end_seen):
+                if not why and same is not None and not await asyncio.to_thread(same):
+                    why = SCREEN_CHANGED
             return why or self._halted()
 
         async def send() -> ActResult:
@@ -1360,6 +1382,9 @@ class DesktopDriver:
                 hit = False
             if not hit:
                 return ""
+            now = await self._at(P, command.x, command.y)  # the control the words belong to
+            if now.get("kind") in _ACTS and not now.get("editable"):
+                return SELECTED_ACTS  # a link would open: the planner clears the selection itself, where that is safe
             r = await self._sender_click(done, command.x, command.y)()
             if not r.ok:
                 return r.reason  # still selected: a drag would move the text

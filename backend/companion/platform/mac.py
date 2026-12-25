@@ -117,6 +117,11 @@ class MacSource:
 
         return ax.act_on(el, focus_only, menu=menu)
 
+    def in_selection(self, px: float, py: float) -> bool:
+        from .. import ax
+
+        return ax.in_selection(px, py)
+
     def press_at(self, px: float, py: float) -> str:
         from .. import ax
 
@@ -313,9 +318,7 @@ class MacPlatform:
         return self.src.get_clipboard()
 
     def in_text_selection(self, px: float, py: float) -> bool:
-        # TODO(Mac): AXSelectedTextRange of the AXTextArea at the point, against AXRangeForPosition. Until then a drag
-        # on selected text may move it (as on Windows before 19 Dec).
-        return False
+        return bool(self.src.in_selection(px, py))
 
     def covering(self, window: dict, point=None) -> dict | None:
         """What is in the way, from the window server's list: every level, unlike windows().stack."""

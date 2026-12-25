@@ -570,6 +570,70 @@ def _under_pid(px: float, py: float) -> int:
     return 0
 
 
+def _ask(el, what: str, arg):
+    """A parameterised attribute's answer, or None."""
+    from ApplicationServices import AXUIElementCopyParameterizedAttributeValue
+
+    try:
+        err, v = AXUIElementCopyParameterizedAttributeValue(el, what, arg, None)
+    except Exception:
+        return None
+    return v if not err else None
+
+
+def _range(v) -> tuple[int, int] | None:
+    from ApplicationServices import AXValueGetValue, kAXValueCFRangeType
+
+    ok, r = AXValueGetValue(v, kAXValueCFRangeType, None) if v is not None else (False, None)
+    return (int(r[0]), int(r[1])) if ok else None
+
+
+def _selected_at(el, at) -> bool | None:
+    """Is the text of `el` at the point `at` (an AXValue) selected? None: it has no selection to tell by."""
+    sel = _range(_attr(el, "AXSelectedTextRange"))
+    if sel is not None:
+        here = _range(_ask(el, "AXRangeForPosition", at)) if sel[1] > 0 else None
+        return None if sel[1] > 0 and here is None else bool(here and sel[0] <= here[0] < sel[0] + sel[1])
+    marks = _attr(el, "AXSelectedTextMarkerRange")  # a web page: its text has places, not numbers
+    if marks is None:
+        return None
+    from ApplicationServices import AXTextMarkerRangeCopyEndMarker, AXTextMarkerRangeCopyStartMarker
+
+    def size(r) -> int:
+        n = _ask(el, "AXLengthForTextMarkerRange", r) if r is not None else None
+        return int(n) if n is not None else -1
+
+    total, here = size(marks), _ask(el, "AXTextMarkerForPosition", at)
+    if total <= 0 or here is None:
+        return False if total == 0 else None
+    before, after = (size(_ask(el, "AXTextMarkerRangeForUnorderedTextMarkers", [end, here]))
+                     for end in (AXTextMarkerRangeCopyStartMarker(marks), AXTextMarkerRangeCopyEndMarker(marks)))
+    return None if min(before, after) < 0 else before + after == total and after > 0
+
+
+def _in_selection(px: float, py: float) -> bool:
+    from ApplicationServices import AXValueCreate, kAXValueCGPointType
+    from Quartz import CGPoint
+
+    el, pid = _element_at_point(px, py)
+    if el is None or pid in (os.getpid(), os.getppid()):
+        return False
+    at = AXValueCreate(kAXValueCGPointType, CGPoint(px, py))
+    for _ in range(4):  # the text's own element, or the document around it
+        if el is None or _attr(el, "AXSubrole") == "AXSecureTextField":
+            return False
+        got = _selected_at(el, at)
+        if got is not None:
+            return got
+        el = _attr(el, "AXParent")
+    return False
+
+
+def in_selection(px: float, py: float, timeout: float = 0.5) -> bool:
+    """Is the point on selected text? A drag from there would move the text. Read only; False when it can't be told."""
+    return bool(_run(lambda: _in_selection(px, py), timeout))
+
+
 def _clickable_ancestor(el):
     first = el
     for _ in range(6):

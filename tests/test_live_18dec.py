@@ -966,7 +966,11 @@ def test_a_drag_that_starts_on_selected_text_clicks_first_so_it_selects(monkeypa
             return ""
 
         me._ends_check, me._sleep, me._halted = no_problem, no_problem, lambda: ""
-        me._moved_here, me._frame = lambda c: True, lambda: None  # no picture to compare with
+        async def plain(*a):
+            return {"kind": "edit", "editable": True}
+
+        me._at = plain
+        me._moved_here, me._frame = lambda x, y: True, lambda: None  # no picture to compare with
         me.signals = types.SimpleNamespace(expect=lambda *a: None, done_acting=lambda: None)
         cmd = Command(CommandKind.DRAG, x=10, y=10, x2=50, y2=10, text="It has been")
         assert asyncio.run(DesktopDriver._drag(me, cmd, lambda *a, **k: None)).ok
