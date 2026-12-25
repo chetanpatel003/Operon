@@ -22,25 +22,34 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 
 from .base import Platform
 
 _current: Platform | None = None
 
 
+_LOCK = threading.RLock()
+
+
 def get() -> Platform:
     """The platform the backend runs on (or the one a test installed)."""
     global _current
-    if _current is None:
-        _current = _default()
-    return _current
+    p = _current
+    if p is None:
+        with _LOCK:  # bug 164: one made on a thread never goes over the one installed meanwhile
+            if _current is None:
+                _current = _default()
+            p = _current
+    return p
 
 
 def install(p: Platform | None) -> Platform | None:
     """Use `p` from now on (tests: a FakePlatform). Returns the previous one;
     None resets to the default."""
     global _current
-    prev, _current = _current, p
+    with _LOCK:
+        prev, _current = _current, p
     return prev
 
 
