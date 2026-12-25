@@ -104,10 +104,13 @@ async def test_a_key_counts_only_once_oculiz_has_acted(two):
     await d.close()
 
 
-@pytest.mark.parametrize("change", ["another app", "no watch", "dry run"])
+@pytest.mark.parametrize("change", ["the user went to another app", "no watch", "dry run"])
 async def test_no_window_is_raised_when_it_should_not_be(two, change):
     d = driver()
-    two.front = dict(OTHER, pid=98) if change == "another app" else dict(OTHER)
+    two.front = dict(OTHER)
+    if change == "the user went to another app":  # one that came up by itself: bug 35, test_another_window_in_front.py
+        two.front = dict(OTHER, pid=98)
+        d.signals.on_event({"kind": "click", "x": 5, "y": 5})
     d.signals.watching = change != "no watch"
     d.may_raise = change != "dry run"
     await d.observe()

@@ -1196,24 +1196,26 @@ class DesktopDriver:
         """The task's app is in front, so keys and clicks land in it. Live, 17 Dec: when it isn't (a page opened in a
         browser Windows kept behind, Oculiz's own box still up), bring the task's own window forward first; only if
         that fails is the step refused."""
-        P = platform.get()
+        return self._app_in_front(pid) or escalate.bring_forward(platform.get(), self.scope,
+                                                                 lambda: self._app_in_front(pid))
+
+    def _app_in_front(self, pid: int) -> bool:
+        """The window in front is the task's own, or one its app opened; not another window the app already had."""
         try:
-            front = P.windows().front or {}
+            front = platform.get().windows().front or {}
         except Exception:
             return False
         others = getattr(self.scope, "already_open", None) or ()
+        return int(front.get("pid") or 0) == pid and int(front.get("hwnd") or 0) not in others
 
-        def mine(w: dict) -> bool:  # its own window, or one it opened; not another window the app already had
-            return int(w.get("pid") or 0) == pid and int(w.get("hwnd") or 0) not in others
-
-        if mine(front):
-            return True
-        return escalate.bring_forward(P, self.scope, lambda: mine(P.windows().front or {}))
+    def _task_in_front(self) -> bool:
+        return self._app_in_front(int(self.scope.window.get("pid") or 0))
 
     async def _send_key(self, timing=None, **args) -> bool:
         """A key through the shell. It says no, with nothing sent, when the task's app isn't the active one: Oculiz's
         own card or box still has the keyboard after an answer (live, 23 Dec: Enter right after a hand-over). The
-        task's window is then brought forward and the key sent once more. `timing` (keys.Timing): the parts timed."""
+        task's window is then brought forward (escalate.bring_forward: seen in front, and no more waiting on a floating
+        window that can't be put behind) and the key sent once more. `timing` (keys.Timing): the parts timed."""
         P = platform.get()
         t = time.monotonic()
         ok = await asyncio.to_thread(P.input, "browser", **args)
@@ -1223,7 +1225,7 @@ class DesktopDriver:
         if ok:
             return True
         t = time.monotonic()
-        shown = await asyncio.to_thread(P.show_window, self.scope.window)
+        shown = await asyncio.to_thread(escalate.bring_forward, P, self.scope, self._task_in_front)
         if timing is not None:
             timing.add("raise", t)
             timing.count("raises")

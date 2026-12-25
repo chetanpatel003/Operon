@@ -253,6 +253,8 @@ def bring_on_top(scope, x: float, y: float) -> bool:
     P = platform.get()
     if on_top(P, scope, x, y) is not False:
         return True
+    if only_a_float_covers(P, scope, x, y):
+        return False  # raising ours can't uncover it
     return bring_forward(P, scope, lambda: on_top(P, scope, x, y) is not False, (x, y))
 
 
@@ -277,27 +279,37 @@ def press_point(host, rect) -> tuple[float, float]:
     the platform can't say) or it stays covered (run_step then does nothing)."""
     x, y, w, h = rect
     centre = _centre(rect)
-    win = getattr(getattr(host, "scope", None), "window", None) or {}
+    scope = getattr(host, "scope", None)
+    win = getattr(scope, "window", None) or {}
     pid = int(win.get("pid") or 0) if isinstance(win, dict) else 0
     if not pid or w <= 0 or h <= 0:
         return centre
     from . import platform
 
+    def in_sight() -> tuple[float, float] | None:
+        for fx, fy in PRESS_FRACTIONS:
+            pt = (x + w * fx, y + h * fy)
+            top = on_top(P, scope, *pt)
+            if top:
+                return pt
+            if top is None:
+                return centre
+        return None
+
+    found: list = []
+
+    def uncovered() -> bool:
+        found.append(in_sight())
+        return found[-1] is not None
+
     try:
         P = platform.get()
-        for tried in (False, True):
-            if tried and not P.show_window(win):
-                break
-            for fx, fy in PRESS_FRACTIONS:
-                pt = (x + w * fx, y + h * fy)
-                top = on_top(P, host.scope, *pt)
-                if top:
-                    return pt
-                if top is None:
-                    return centre
+        if not uncovered() and not all(only_a_float_covers(P, scope, x + w * fx, y + h * fy)
+                                       for fx, fy in PRESS_FRACTIONS):
+            bring_forward(P, scope, uncovered, centre)
     except Exception:
         pass
-    return centre
+    return (found[-1] if found else None) or centre
 
 
 # -- step (b): the ways ---------------------------------------------------------------
