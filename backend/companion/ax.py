@@ -569,14 +569,18 @@ def _element_at(px: float, py: float, keep: list | None = None) -> dict | None:
     el, a = _clickable_ancestor(el)
     if not a or not a.get("rect"):
         return None
+    if keep is not None:
+        keep.append(el)
+    return _info(a, pid)
+
+
+def _info(a: dict, pid: int) -> dict:
     role, sub = a.get("AXRole", ""), a.get("AXSubrole", "")
     if role == "AXRow" and not _name(a):  # named the way the list names it (F11), or a ring on it looks lost
         label = _child_label(a.get("children") or [])
         if label:
             a["AXTitle"] = label
     kind = _KIND.get(role, "control")
-    if keep is not None:
-        keep.append(el)
     return {"kind": kind, "name": _label(a, kind), "aid": a.get("AXIdentifier", "")[:80], "cls": role,
             "rect": a["rect"], "password": role == "AXSecureTextField" or sub == "AXSecureTextField",
             "editable": role in _EDITABLE, "pid": pid}
@@ -721,14 +725,16 @@ _NOT_DONE = {-25205, -25206, -25201, -25202, -25207, -25208}  # attribute/action
 
 def _act_at(px: float, py: float, what: str) -> str:
     """"ran", "unsupported" or "gone" for press or focus on the control at a point."""
-    from ApplicationServices import AXUIElementCopyActionNames, AXUIElementPerformAction, AXUIElementSetAttributeValue
-
     el, pid = _element_at_point(px, py)
     if el is None or pid in (os.getpid(), os.getppid()):
         return "gone"
     el, a = _clickable_ancestor(el)
-    if not a:
-        return "gone"
+    return _do(el, what) if a else "gone"
+
+
+def _do(el, what: str) -> str:
+    from ApplicationServices import AXUIElementCopyActionNames, AXUIElementPerformAction, AXUIElementSetAttributeValue
+
     try:
         if what == "press":
             err, names = AXUIElementCopyActionNames(el, None)
@@ -740,6 +746,66 @@ def _act_at(px: float, py: float, what: str) -> str:
     except Exception:
         return "unsupported"
     return "unsupported" if err in _NOT_DONE else "ran"
+
+
+_NO_VALUE = -25212  # kAXErrorNoValue: the app has nothing at that point
+
+
+def _in_app_at(pid: int, px: float, py: float):
+    """(error, element): what the app `pid` itself has at a point, whatever other apps have over it."""
+    from ApplicationServices import AXUIElementCopyElementAtPosition
+
+    try:
+        return AXUIElementCopyElementAtPosition(_app(pid), float(px), float(py), None)
+    except Exception:
+        return 1, None
+
+
+def _has_at(pid: int, px: float, py: float) -> bool | None:
+    err, el = _in_app_at(pid, px, py)
+    if err == _NO_VALUE:
+        return False
+    if err or el is None:
+        return None
+    return _attr(el, "AXRole") != "AXApplication"  # the app itself: none of its windows
+
+
+def has_at(pid: int, px: float, py: float, timeout: float = 0.4) -> bool | None:
+    """Has this app anything at a point: a control, a window? None when it can't be told."""
+    return _run(lambda: _has_at(pid, px, py), timeout)
+
+
+def _is_that(a: dict, want: dict) -> bool:
+    """These attributes are the control `want` (a look's): its kind, its name and its place."""
+    from .platform.shared import iou
+
+    if not want.get("rect") or not a.get("rect") or iou(tuple(a["rect"]), tuple(want["rect"])) < 0.6:
+        return False
+    named = (str(want.get("kind") or ""), str(want.get("name") or ""))
+    return any(c and (c["kind"], c["name"]) == named for c in (_info(dict(a), 0), _item(dict(a), True)))
+
+
+def _act_in(pid: int, px: float, py: float, what: str, want: dict, value: str) -> str:
+    if pid in (0, os.getpid(), os.getppid()):
+        return "gone"
+    err, el = _in_app_at(pid, px, py)
+    if err or el is None:
+        return "gone"
+    el, a = _clickable_ancestor(el)
+    if not a or not _is_that(a, want):
+        return "gone"
+    if "AXSecureTextField" in (a.get("AXRole"), a.get("AXSubrole")):
+        return "unsupported"
+    if what == "set_value":
+        return "ran" if _set_on(el, value) else "failed"
+    return _do(el, what)
+
+
+def act_in(pid: int, px: float, py: float, what: str, want: dict, value: str = "", timeout: float = 0.8) -> str:
+    """Bug 34: press, focus or set_value on the control `want` of the app `pid`, with another app's window over it: the
+    app is asked what it has at the point, and only `want` itself is acted on. As press_at, or "failed" (the value
+    didn't take) or "unsure" (no answer in time: it may have run)."""
+    return _run(lambda: _act_in(pid, px, py, what, want, value), timeout) or "unsure"
 
 
 def _confirm_focused(pid: int, action: str) -> str:
