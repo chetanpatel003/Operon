@@ -33,7 +33,8 @@ from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_K
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
 from . import alike, asked_send, clip, closing, open_doc, orders, refind, surface as surface_mod
 from .open_doc import watches
-from . import instant as instant_mod, modes, quick as quick_mod, right_box, routines as routines_mod, tasks as tasks_mod
+from . import instant as instant_mod, modes, quick as quick_mod, refused, right_box, routines as routines_mod
+from . import tasks as tasks_mod
 from . import unplaced as unplaced_mod
 from .frames import FrameGate
 from .killswitch import KillSwitch
@@ -1056,6 +1057,8 @@ class Engine:
                                                           None))
         self._last_press: Optional[tuple] = None  # the click that went through last, with nothing done since (bug 40)
         self._failed: dict[tuple, tuple[int, str]] = {}  # actions that failed, by control: never repeated blindly
+        self._refused: dict[tuple, tuple[refused.Screen, str]] = {}  # bug 149: where, and the user's line about it
+        self._repeats = 0
         self._trail: list[str] = []  # item 5: the steps taken, by control name (never a typed value)
         self._recipe: Optional[dict] = None  # item 5: a way that worked here before, shown to the planner
         self._place = ""  # where the task began (an app's name or a site's host): where its recipe belongs
@@ -2217,6 +2220,10 @@ class Engine:
             return ""
         said = next((s for s in alike.sought(self.request) if alike.like(s, [name])), "")
         return alike.not_sure(said, name) if said else ""
+
+    def _tell(self, note: str) -> None:
+        """A note for the planner, once: the same one again would only push the others out of the few it is shown."""
+        self._answers = [a for a in self._answers if a != note] + [note]
 
     def _window_and_app(self) -> tuple:
         """The task's window and its app's name, as the driver has them ({}, "" when it doesn't say)."""
@@ -3554,16 +3561,22 @@ class Engine:
                     raise _Finish(self._result(STOPPED, "Stopped."))
         key = self._attempt_key(cmd, ctl)
         tries = self._failed.get(key, (0, ""))
-        if tries[0] >= (1 if tries[1] in ("declined", "cancelled") else 2):
+        on, blocked = self._refused.get(key, (None, ""))
+        same = on is not None and tries[0] > 0 and cmd.x is None and tries[1] in refused.SAME_AGAIN \
+            and on.same(self._obs, control_names(self._obs))
+        if tries[0] >= (1 if tries[1] in ("declined", "cancelled") or same else 2):
             # Live, 18 Dec (a time field): the same failing type ran five times. An action that failed twice on the
             # same control (or that the user declined once) is not run again: the planner must find another way.
             self._bad += 1
             self.trace.event("line", ok=False, reason="repeat_of_failed", kind=cmd.kind.value)
-            self._answers.append(f'"{what[:80]}" HAS ALREADY FAILED ({tries[1] or "no change"}). Do NOT repeat it. '
-                                 "Do it another way (click the field, then key lines; another control), or leave it "
-                                 "and say what's left in done.")
-            if self._bad >= self.limits.max_bad_lines:
-                raise _Finish(self._result(FAILED, "I couldn't find a way to do that, so I stopped."))
+            self._repeats += 1
+            self._tell(f'"{what[:80]}" HAS ALREADY FAILED ({tries[1] or "no change"}). Do NOT repeat it. '
+                       "Do it another way (click the field, then key lines; another control), or leave it "
+                       "and say what's left in done. " + refused.keyboard_there(cmd, ctl))
+            if self._repeats >= refused.MAX_REPEATS or self._bad >= self.limits.max_bad_lines:
+                raise _Finish(self._result(FAILED, blocked or "I couldn't find a way to do that, so I stopped."))
+            self.frames.forget()  # it chooses again with the picture in front of it
+            self._miss("repeat_of_failed", planners=tries[1] in refused.SAME_AGAIN)  # not a page still loading
             raise _Replan()
         entry = self.tasks.add_command(what, cmd.kind.value, tasks_mod.RUNNING, verdict.rule, target)
         t1 = time.monotonic()
@@ -3677,10 +3690,14 @@ class Engine:
             if res.reason == "off_window" and self._in_the_way(self.looks + 1):
                 self._miss("off_window", planners=False)
                 raise _Replan()
-            self._answers.append(f'"{what[:80]}" DIDN\'T WORK ({res.reason or "no change"}): '
+            over = res.reason == "off_window" and refused.is_over(self.driver, cmd)
+            self._refused[key] = (refused.Screen(self._obs, control_names(self._obs)),
+                                  refused.for_user(what, res.reason or "", there, over, self._window_and_app()[1]))
+            self._tell(f'"{what[:80]}" DIDN\'T WORK ({res.reason or "no change"}): '
                                  + (f'what is really at that point is "{there}", which you did not mean. ' if there else
                                     "nothing that takes text has the cursor: click into the place to write first. "
                                     if res.reason == "no_cursor_in_a_text_place" else
+                                    refused.OVER if over else
                                     off_window_note(cmd, *self._window_and_app()) if res.reason == "off_window" else
                                     "the screen at that point changed after your PICTURE was taken, so nothing was "
                                     "clicked: aim at what the new PICTURE shows. "
@@ -3689,10 +3706,10 @@ class Engine:
                                     "a button: dragging would move them, clicking there would press it. Nothing was "
                                     "done. Click plain text or an empty place first, so nothing is selected, then "
                                     "drag again. " if res.reason == "selected_words_on_a_control" else "")
+                                 + (refused.keyboard_there(cmd, ctl) if res.reason == "off_window" else "")
                                  + "Look at the screen and do it another way, not the same way again: the list, the "
                                    "PICTURE (click_at what you see, then type \"text\"), or the keyboard.")
-            if res.reason == "screen_changed_there":
-                self.frames.forget()  # the next picture is sent whatever it shows: it is what the next click is held to
+            self.frames.forget()  # the next picture is sent whatever it shows: it is what the next step is chosen from
             self._miss(res.reason or "act_failed", planners=planners_miss(res.reason or "", cmd))
             raise _Replan()
         if res.changed is not False and self._escalated:
