@@ -426,7 +426,8 @@ def _not_sent(res) -> bool:
 
 async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: str | None = None,
                    user_asked: bool = True, source: str = "", profile: str = "guide",
-                   ours: frozenset = frozenset(), clock=time.monotonic, confirmed: bool = False) -> Outcome:
+                   ours: frozenset = frozenset(), clock=time.monotonic, confirmed: bool = False,
+                   still=None) -> Outcome:
     """Do one step (a click or a typed value) and make sure it took effect.
     Before each way: a fresh look, find() by fingerprint, and the gate (act).
     After each way that ran: check(). Only a failed check moves on to the
@@ -436,13 +437,23 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
     sensitive.py names (sign-in, codes, payment, CAPTCHA, an unexpected
     dialog) goes straight to the user: result "sensitive", nothing run.
     `ours`: what our last action opened (not unexpected). `confirmed` (F238, UIX-T): the user already said yes to this
-    step on the UI executor's own card, so the gate doesn't ask again (as for this ladder's next way)."""
+    step on the UI executor's own card, so the gate doesn't ask again (as for this ladder's next way).
+    `still` (bug 53): `await still()` right before each way, after any card: False when the control is no longer the one
+    that was meant (a list changed): nothing is done."""
     from . import act as act_mod
     from . import sensitive
 
     tr = turn.tr
     t0 = clock()
     out = Outcome(FAILED, "not_attempted", "failed")
+    gone: list = []
+
+    async def _if_still(turn, action, tier):
+        if await still():
+            return await act_mod.run(turn, host, action, tier)
+        gone.append(True)
+        return act_mod.Result("not_attempted", {"reason": "target_gone"})
+
     ran, blocked = 0, False  # blocked: a way was left out, a floating window being over the control
 
     def _attempt(a: Attempt) -> None:
@@ -524,12 +535,16 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
         t1 = clock()
         res = await act_mod.act(turn, host, act_mod.Action(kind, args, label=label, control=control, user_asked=user_asked,
                                                            source=source, way=way), profile=profile,
-                                confirmed=confirmed)
+                                confirmed=confirmed, perform=_if_still if still is not None else None)
         out.tier = res.detail.get("tier", out.tier)
         confirmed = confirmed or bool(res.detail.get("confirmed"))
         if res.status in ("declined", "cancelled", "refused"):
             _attempt(Attempt(way, res.status, ms=round((clock() - t1) * 1000)))
             out.result, out.reason, out.status = res.status, res.status, res.status
+            return out
+        if gone:
+            _attempt(Attempt(way, "not_attempted", "target_gone", round((clock() - t1) * 1000)))
+            out.result, out.reason, out.status = (UNSURE, "target_gone", "unsure") if ran else ("not_found",) * 3
             return out
         if _not_sent(res):
             _attempt(Attempt(way, "not_attempted", str(res.detail.get("reason") or "")[:40],

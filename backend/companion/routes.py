@@ -140,7 +140,10 @@ def permissions() -> dict:
     P = platform.get()
     if P.name != "mac":
         return {"platform": sys.platform, "needed": False}
-    return {"platform": "darwin", "needed": True, **P.health()}
+    from .engine import doctor
+
+    h = P.health()
+    return {"platform": "darwin", "needed": True, **h, "all_set": doctor.all_set(doctor.permission_rows(h))}
 
 
 class PermissionPane(BaseModel):

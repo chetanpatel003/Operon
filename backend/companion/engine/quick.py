@@ -25,8 +25,9 @@ from typing import Any, Optional, Protocol, Sequence
 from . import risky
 
 FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT = "for_me", "step_done", "risk", "about_contents", "do_it"
-COMMITS, SHORTCUT, LEFT = "commits", "shortcut", "left"
-QUESTIONS = (FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT, COMMITS, SHORTCUT, LEFT)
+COMMITS, SHORTCUT, PRESS, LEFT, KIND = "commits", "shortcut", "press", "left", "kind"
+QUESTIONS = (FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT, COMMITS, SHORTCUT, PRESS, LEFT, KIND)
+KINDS = ("send", "submit", "order", "pay", "none")  # what a request asks for in the end (kind)
 DEFAULT_TIMEOUT_S = 2.5
 
 
@@ -58,6 +59,10 @@ def valid(question: str, value: Any) -> Any:
         if math.isnan(v) or not 0.0 <= v <= 1.0:
             raise Malformed("out of range")
         return v
+    if question == KIND:
+        if not isinstance(value, str) or value not in KINDS:
+            raise Malformed("not a kind")
+        return value
     if not isinstance(value, bool):
         raise Malformed("not a yes/no")
     return value
@@ -84,9 +89,9 @@ class OfflineQuick:
             from ..terminal import words
 
             return words.asks_contents(_request(text))
-        if question in (DO_IT, COMMITS, SHORTCUT, LEFT):
+        if question in (DO_IT, COMMITS, SHORTCUT, PRESS, LEFT, KIND):
             # no word table judges it: with no model there is no answer, and the caller lets the done stand (do_it),
-            # asks the user (commits, shortcut) or has the planner look again (left)
+            # asks the user (commits, shortcut, press, kind) or has the planner look again (left)
             raise Malformed("needs the model")
         raise Malformed("unknown question")
 
@@ -184,6 +189,18 @@ _PROMPTS = {
               'submit a form, place an order, pay, or end a call or meeting? Shortcuts that open, close, move, show, '
               'format, select, save or delete do not. A shortcut the APP does not have does nothing: answer false. '
               'When it may well do one of those, answer true. Answer JSON {"answer": true|false}.',
+    KIND: 'What does the user\'s REQUEST ask the assistant to get done in the end? "send": give a message, an email, '
+          'a post, a comment or a file to other people (telling or letting someone know is one). "submit": hand in a '
+          'form or an application, or sign up. "order": buy, order, book, reserve or call for something. "pay": pay a '
+          'bill or transfer money. "none": anything else, such as to search, open, read, play, write or edit a file, '
+          'change a setting, answer a question or ask an AI assistant. The REQUEST can be in any language. When it '
+          'only carries on EARLIER ("do it", "yes, that one"), answer for the two together. '
+          'Answer JSON {"answer": "send"|"submit"|"order"|"pay"|"none"}.',
+    PRESS: 'Would pressing BUTTON, by itself, on this SCREEN send or publish something to other people, submit a form, '
+           'place an order or pay? Its name can be in any language. A button that opens, picks, searches, attaches, '
+           'goes back or only moves on to a later step does not; the button of the last step does. Judge this one '
+           'press, not the TASK, by its name and what is AROUND IT. When you cannot tell, answer true. '
+           'Answer JSON {"answer": true|false}.',
     ABOUT_CONTENTS: 'Does the user\'s REQUEST ask about what is written inside a file: to read it, say what it says or '
                     'holds, summarise, explain, quote, analyse, total or search its text? "It", "that" or "this" may '
                     'mean a file named under EARLIER. Finding, opening, listing, moving, renaming or deleting a file, or '

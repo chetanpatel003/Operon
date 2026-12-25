@@ -26,14 +26,14 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional, Protocol, Sequence
 
 from ...same_name import either, fold, program, words as name_words
-from ..autopilot import errors, keys as keys_mod, translator
+from ..autopilot import errors, keys as keys_mod, tiers, translator
 from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Lane, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
 from . import asked_send, clip, open_doc, refind, surface as surface_mod
 from .open_doc import watches
-from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod
+from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod, unplaced as unplaced_mod
 from .frames import FrameGate
 from .killswitch import KillSwitch
 from .lines import MAX_LINE, LineReader, TooLong
@@ -860,6 +860,8 @@ def key_as_control(line: str, obs: Optional[Observation]) -> str:
     return f"click @{hits[0].ref}" if len(hits) == 1 else line
 
 
+KIND_UNKNOWN = "kind_unknown"  # the card of a press that sends if the request does, and nobody could say (bug 123)
+OWN_CARD = frozenset({"end", "pay", "order"})  # commits.py's kinds whose card is never reworded as a send
 OWN_KEY_LINE = "Force quitting, logging out and locking are yours to do: I don't press those keys."
 
 PLANNER_MISTAKES = frozenset({"invented_value", "check:off_window", "check:no_such_control", "check:control_disabled",
@@ -885,12 +887,29 @@ def mistake_note(rule: str, obs: Optional[Observation]) -> str:
             "over 40 characters). Do it another way.")
 
 
-def takes_from_screen(goal: str) -> bool:
-    """The request takes something from the screen in front, or works on it first: a link to send (clip.wants_link),
-    "the first one" (refs.ordinal), "this page", "that link", "send it" (intent.screen_thing)."""
-    from .. import intent, refs
+def as_app(driver) -> dict:
+    """Bug 61, for the trace: a browser is worked in as an app because its page couldn't be read, and why (a code)."""
+    why = str(getattr(driver, "page_unread", "") or "")
+    return {"page_unread": why} if why else {}
 
-    return clip.wants_link(goal) or refs.ordinal(goal) is not None or intent.screen_thing(goal)
+
+def off_window_note(cmd: Command, window: dict, app: str) -> str:
+    """Bug 59: why a command didn't reach the task's window, with nothing seen in the way, in the terms of what the
+    command aimed at: a point, a control, or (a key, typing at the cursor, a plain scroll) only the app in front."""
+    ours = " ".join(str(app or "").replace('"', "'").split())[:40] or "the app you are working in"
+    front = f"open app {ours} first. " if app else "open that app first. "
+    points = [(x, y) for x, y in ((cmd.x, cmd.y), (cmd.x2, cmd.y2)) if x is not None and y is not None]
+    if points:
+        x0, y0, w, h = (window or {}).get("rect") or (0, 0, 0, 0)
+        if any(not (x0 <= x < x0 + w and y0 <= y < y0 + h) for x, y in points):
+            # live, 23 Dec (round 8): from WhatsApp, five clicks at Edge's address bar
+            return ("that point is outside the window you are working in now; another app's window can't be clicked "
+                    "from here: to use it, open app it first. ")
+        return f"{ours} couldn't be brought in front at that point, so nothing was done there: {front}"
+    if cmd.ref is not None:
+        return ("that control is outside the window you are working in now, or that window isn't in front: scroll to "
+                f"it, or {front}")
+    return f"{ours} isn't in front, so nothing was sent to it: {front}"
 
 
 def on_screen(cmd: Command, obs: Optional[Observation], seen=None) -> Command:
@@ -984,6 +1003,8 @@ class Engine:
         self.frames = frames or FrameGate()
         self._seen = None  # the last picture the planner was shown
         self._shortcuts: dict = {}  # (app, window, shortcut) -> it sends or submits (bug 106)
+        self._presses: dict = {}  # a button on a page (unplaced.page_key) -> it may send (bug 122)
+        self._kind_ask: Optional[tuple] = None  # (the request, the quick check on what it commits to) (bug 123)
         self._own_key = False  # the last line refused was a shortcut only the user presses
         self.tasks = tasks_mod.TaskList(goal=goal)
         self._clock = clock
@@ -1191,7 +1212,8 @@ class Engine:
     # -- run -------------------------------------------------------------------------------------------------------
 
     async def run(self) -> EngineResult:
-        self.trace.event("start", mode=self.mode.value, goal_len=len(self.request), carried=bool(self.request != self.goal))
+        self.trace.event("start", mode=self.mode.value, goal_len=len(self.request),
+                         carried=bool(self.request != self.goal), **as_app(self.driver))
         try:
             res = await self._run()
         except _Finish as f:
@@ -1206,6 +1228,8 @@ class Engine:
         finally:
             if self._do_it is not None:
                 self._do_it.cancel()  # not needed any more (nothing happens to one that has answered)
+            if self._kind_ask is not None:
+                self._kind_ask[1].cancel()
         if res.outcome == DONE and self._play_before is not None:
             await self._started_from_the_start()
         self.trace.event("end", outcome=res.outcome, looks=self.looks, acted=self.acted,
@@ -1403,24 +1427,18 @@ class Engine:
             return True
 
     async def _app_first(self) -> None:
-        """"Send a hi to Chetan on WhatsApp", with another window in front: the app the user named opens first, before
-        any plan; with no such app on this computer, its website in their own browser. What to do there is the
-        planner's (a sign-in page is left for the user)."""
+        """"Send a hi to Chetan on WhatsApp", with no window in front: the app the user named opens first, before any
+        plan; with no such app on this computer, its website in their own browser. What to do there is the planner's
+        (a sign-in page is left for the user). With a window in front the planner looks at it first and orders the
+        steps: the request may take something from it ("send it to ..."), and which words do is not code's to guess."""
+        if not self.no_window:
+            return
         from .. import sites
 
         got = sites.service_named(self.goal)
         if got is None:
             return
         name, url = got
-        win = self._window()
-        if not self.no_window and fold(name) in fold(f"{win.get('app') or ''} {win.get('process') or ''} {win.get('title') or ''}"):
-            return  # it is the window in front
-        if not self.no_window and takes_from_screen(self.goal):
-            # live, 23 Dec: "open the first one and send the link to <name> on whatsapp", Amazon's results in Chrome:
-            # WhatsApp opened first, and the planner had to find its way back to Chrome for the link. What the words
-            # take from the screen in front is taken there first; the planner orders the steps.
-            self.trace.event("app_first", app=name, skipped="takes_from_screen")
-            return
         here = await asyncio.to_thread(APP_HERE, name)
         self.trace.event("app_first", app=name, installed=here)
         try:
@@ -2142,6 +2160,11 @@ class Engine:
             self._in_the_way(self.looks)
         return obs
 
+    def _window_and_app(self) -> tuple:
+        """The task's window and its app's name, as the driver has them ({}, "" when it doesn't say)."""
+        scope = getattr(self.driver, "scope", None)
+        return getattr(scope, "window", None) or {}, str(getattr(scope, "app", "") or "")
+
     def _in_the_way(self, told_at: int) -> str:
         """Another app's window is over the task's (the driver's `covered`): the line for the planner, "" when there is
         none. Live, 23 Dec (eng-eec129307c): a call window over Chrome refused every click and key for 96 s and nobody
@@ -2201,6 +2224,7 @@ class Engine:
         n_lines = 0
         held: Optional[str] = None  # a say line waiting for the next one (_line_held)
         bad, self._ran, self._prose, self._unread = self._bad, False, False, ""
+        self._ask_kind()  # beside the plan, so no step waits for it
         agen = self.planner.stream(req)
         try:
             while True:
@@ -2512,7 +2536,15 @@ class Engine:
         if asked_send.searches(cmd, self._typed) and self.mode != Mode.DRY_RUN:
             verdict = Verdict(ALLOW, "search_enter")  # live, 18 Dec: WhatsApp's search asked "Press Enter?" as if it sent
         else:
+            self.safety.look_is_old = self._stale
             verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.request, use_model=use_model)
+            kind = await self._learn_kind(cmd, ctl) if verdict.action == ALLOW and use_model else ""
+            if kind is None and not asked_send.sends_unseen(cmd, self._wrote, self._obs.where or ""):  # that box is
+                # judged below by where the keyboard is, and any doubt there asks
+                verdict = Verdict(CONFIRM, KIND_UNKNOWN, f"{describe(cmd, ctl)} in {app_of(self._obs)}? It may send, "
+                                                         "submit or order something.")
+            elif kind and kind != "none":  # judged again, as a task whose own words say it
+                verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.request, use_model=use_model)
         if verdict.action == ALLOW and asked_send.sends_unseen(cmd, self._wrote, self._obs.where or "") \
                 and not await self._keeps_to_itself(cmd, use_model):
             verdict = Verdict(CONFIRM, "sends_own_words", asked_send.card(asked_send.Message(self._wrote.text, "")))
@@ -2520,6 +2552,9 @@ class Engine:
                 and self.mode != Mode.DRY_RUN and await self._shortcut_commits(cmd):
             verdict = Verdict(CONFIRM, "shortcut", f"Press {cmd.key} in {app_of(self._obs)}? It may send or submit "
                                                    "something.")
+        elif verdict.action == ALLOW and use_model and modes.acts(self.mode) and verdict.rule != "search_enter":
+            card = await self._may_send_unnamed(cmd)
+            verdict = Verdict(CONFIRM, unplaced_mod.RULE, card) if card else verdict
         what = describe(cmd, ctl)
         extra = {"origin": origin} if origin else {}
         self.trace.event("line", **command_fields(cmd), **target_fields(ctl), verdict=verdict.action,
@@ -2549,6 +2584,73 @@ class Engine:
                 return True
             self._shortcuts[known] = out
         return self._shortcuts[known]
+
+    def _ask_kind(self) -> Optional[asyncio.Task]:
+        """Bug 123: the quick check on what the request sends, submits, orders or pays, when its words don't say so in
+        any language our rules read. Asked once for a request, in a mode that acts."""
+        request = self.request
+        if self.quick is None or not modes.acts(self.mode) or self.safety.knows_kind(request):
+            return None
+        if self._kind_ask is None or self._kind_ask[0] != request:
+            text = f"REQUEST: {self.goal[:400]}"
+            if request != self.goal:
+                text += f"\nEARLIER: {self.earlier[:400]}"
+
+            async def ask() -> Optional[str]:
+                ans = await quick_mod.ask(self.quick, quick_mod.KIND, text)
+                self.trace.event("quick", question="kind", answer=ans.value, by=ans.source, ms=ans.ms)
+                return ans.value if ans.source == "model" else None
+            self._kind_ask = (request, asyncio.ensure_future(ask()))
+        return self._kind_ask[1]
+
+    async def _learn_kind(self, cmd: Command, ctl: Optional[Control]) -> Optional[str]:
+        """Before a step that asks only in a task that commits to something: the check's answer is waited for, and asked
+        for once more when there was none. "" when there is nothing to learn here. None: no answer twice, so this one
+        step asks the user; the next one tries again."""
+        searched = self._typed is not None and self._typed.search
+        if self._ask_kind() is None or not (
+                self.safety.kind_matters(cmd, ctl, self._obs, self.request, searched=searched)
+                or self._stale and cmd.key == "Space"):  # what has the keyboard isn't known yet
+            return ""
+        for _ in range(2):
+            asked = self._ask_kind()
+            kind = await asked
+            if kind is not None:
+                self.safety.request_is(self.request, kind)
+                return kind
+            if self._kind_ask is not None and self._kind_ask[1] is asked:
+                self._kind_ask = None
+        return None
+
+    async def _may_send_unnamed(self, cmd: Command) -> str:
+        """Bug 122: the card for a press that may be the send in words Oculiz's rules can't place, or "". The quick
+        check says; no answer asks. An answer holds for that button on the same page only (unplaced.page_key). The step
+        right after typing in a search box runs the search or picks a result, as Enter there does."""
+        if self._typed is not None and self._typed.search:
+            return ""
+        obs = self._obs
+        old = self._stale and cmd.kind in (CommandKind.KEY, CommandKind.CLICK_AT)  # a click's look is already fresh
+        if old and cmd.key not in ("Space", "Enter") and cmd.kind == CommandKind.KEY:
+            return ""
+        scope = self.safety.scope(self.request)
+        press = tiers.unplaced(cmd, obs, scope)
+        if old and (press is not None or cmd.kind == CommandKind.KEY):  # a step ran since: the page may be another one
+            try:
+                obs = await self.driver.observe()
+            except Exception:
+                return tiers.unplaced_card(press, app_of(self._obs)) if press is not None else ""
+            press = tiers.unplaced(cmd, obs, scope)
+        if press is None:
+            return ""
+        known = unplaced_mod.page_key(press, obs)
+        out = self._presses.get(known) if known is not None else None
+        if out is None:
+            ans = await quick_mod.ask(self.quick, quick_mod.PRESS, unplaced_mod.question(cmd, press, obs, self.request))
+            out = ans.value if ans.source == "model" else None
+            self.trace.event("quick", question="press", answer=out, by=ans.source, ms=ans.ms)
+            if known is not None and out is not None:
+                self._presses[known] = out
+        return "" if out is False else tiers.unplaced_card(press, app_of(obs))
 
     async def _keeps_to_itself(self, cmd: Command, use_model: bool) -> bool:
         """Enter with the AI's own words in a box: True when it reaches nobody else, spends nothing and can be undone,
@@ -2964,7 +3066,8 @@ class Engine:
         self.no_window_line = str(getattr(new, "line", "") or "")
         win = getattr(getattr(new, "scope", None), "window", None) or {}
         self.trace.event("rebind", no_window=self.no_window, app=str(win.get("process") or win.get("app") or "")[:40],
-                         hwnd=int(win.get("hwnd") or 0))  # which window, never its title (private)
+                         hwnd=int(win.get("hwnd") or 0),  # which window, never its title (private)
+                         **as_app(new))
         if old is not new:
             try:
                 await old.close()
@@ -3176,7 +3279,9 @@ class Engine:
                 self._miss("check_failed")
                 raise _Replan()
         confirmed = False
-        if verdict.action == CONFIRM and verdict.rule in asked_send.RULES:
+        # bug 119: a card for a press that ends, pays or orders keeps its own words, also when the key is Enter
+        if verdict.action == CONFIRM and verdict.rule in asked_send.RULES \
+                and self.safety.commit_of(cmd, ctl, self._obs, self.request) not in OWN_CARD:
             # "Send a hi to Chetan on WhatsApp": the request is the yes, once the screen shows it is that message
             msg = asked_send.reading(cmd, ctl, self._obs, self._typed, frozenset(self._people), pasted=self._pasted)
             if msg is not None and not msg.to and self._chat:
@@ -3278,6 +3383,8 @@ class Engine:
         if asked_send.pastes(cmd) and res.ok and modes.acts(self.mode):
             await self._paste_landed()
         self._note_step(cmd, ctl)
+        if confirmed and res.ok and verdict.rule in (unplaced_mod.RULE, KIND_UNKNOWN):
+            self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # the same name on the next step is another press
         if confirmed and res.ok and not unsent and self.safety.commit_of(cmd, ctl, self._obs, self.request):
             self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # one yes, one press of a commit
             self._committed.add(approvals_mod.key_of(cmd, ctl, self._obs))
@@ -3349,10 +3456,7 @@ class Engine:
                                  + (f'what is really at that point is "{there}", which you did not mean. ' if there else
                                     "nothing that takes text has the cursor: click into the place to write first. "
                                     if res.reason == "no_cursor_in_a_text_place" else
-                                    # live, 23 Dec (round 8): from WhatsApp, five clicks at Edge's address bar
-                                    "that point is outside the window you are working in now; another app's window "
-                                    "can't be clicked from here: to use it, open app it first. "
-                                    if res.reason == "off_window" else
+                                    off_window_note(cmd, *self._window_and_app()) if res.reason == "off_window" else
                                     "the screen at that point changed after your PICTURE was taken, so nothing was "
                                     "clicked: aim at what the new PICTURE shows. "
                                     if res.reason == "screen_changed_there" else
@@ -3514,10 +3618,12 @@ class Engine:
         never a word table. Only its clear no ends the task; with no answer the planner looks again, as before."""
         from .. import commits
         from ..autopilot.decide import FENCE
-        from ..autopilot.scope import build
 
         # a request that sends, orders or pays is never finished by looking at something (the chat may well be open)
-        if self.quick is None or commits.task_kinds(build(self.request)):
+        if self.quick is None or commits.task_kinds(self.safety.scope(self.request)):
+            return False
+        asked = self._ask_kind()
+        if asked is not None and await asked not in (None, "none"):  # said in words our rules don't read (bug 123)
             return False
         obs = await self._settled()
         if obs is None:

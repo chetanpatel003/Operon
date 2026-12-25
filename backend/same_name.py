@@ -76,6 +76,27 @@ def program(name: str) -> str:
     return fold(name).removesuffix(".exe")
 
 
+def _marks_read(text: str) -> str:
+    """The text with each mark after a letter counted as a letter: a vowel sign of Hindi, Tamil or Thai is part of the
+    word it is written in, but not a \\w. By Unicode category (M), for every script; an accent that has a letter of its
+    own is composed with it, and the signs that pick how an emoji is drawn are no part of a word."""
+    if text.isascii():
+        return text
+    out = []
+    for c in unicodedata.normalize("NFC", text):
+        if "\ufe00" <= c <= "\ufe0f":
+            continue
+        out.append("x" if unicodedata.category(c)[0] == "M" and out and out[-1].isalpha() else c)
+    return "".join(out)
+
+
+def in_words(name: str) -> bool:
+    """A control's name says what it does in words ("Go", "खोजें"), not only a symbol, a letter or an icon's name."""
+    n = " ".join(_marks_read(visible(name)).split())
+    return bool(re.search(r"[^\W\d_]{2,}", n)) and not re.match(
+        r"^\W*(?:icon|button|img|image|svg|glyph|arrow|paper ?plane|plane|tick|check ?mark)?\W*$", n, re.I)
+
+
 def letters(name: str) -> str:
     """Only the letters and digits of a name, as words() reads them. Symbols go before NFKC spells them out ("Acrobat™"
     is "acrobat", not "acrobattm")."""

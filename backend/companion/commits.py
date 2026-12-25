@@ -22,10 +22,11 @@ from __future__ import annotations
 
 import re
 
-from ..same_name import both, either, readings, visible
+from ..same_name import both, either, in_words, readings, visible
 
 SEND, SUBMIT, ORDER, PAY, END = "send", "submit", "order", "pay", "end"
 KINDS = (SEND, SUBMIT, ORDER, PAY, END)
+ASKS = frozenset({SEND, SUBMIT, ORDER, PAY})  # what a request can commit to; ending a call asks only on a call's screen
 
 # END's words. What a live session is called, and the verbs that leave or end one. A bare "Leave", "End" or "Hang up"
 # is an END only on a screen that is a live session (live_session); "Leave page" or "Exit" on a form never is.
@@ -117,6 +118,15 @@ def of_key_press(key: str, name: str = "", role: str = "", scope=None, *, live: 
     return ""
 
 
+def backs_out(key: str, name: str = "", role: str = "") -> bool:
+    """Bug 67: Enter on a focused button that is known to back out (risky.backs_out: Cancel, Close, Back) presses that
+    button and sends nothing. Every other button keeps asking in a task that sends: its name may be a Send in a language
+    no list here has. Ctrl+Enter and Cmd+Enter send wherever the keyboard is in many apps, so they aren't this."""
+    from .engine import risky
+
+    return key == "Enter" and (role or "").lower().strip() in _KEY_PRESSED | _LINKS and risky.backs_out(name)
+
+
 def _shown(name: str) -> str:
     return " ".join(str(name or "").split())[:120]
 
@@ -157,9 +167,7 @@ _AMOUNT = re.compile(r"\s*(?:[^\w\s]{1,3}\s?|(?:rs\.?|inr|usd|eur|gbp)\s?)?\d[\d
 
 
 def _has_words(name: str) -> bool:
-    n = _clean(name)
-    return bool(re.search(r"[^\W\d_]{2,}", n)) and not re.match(
-        r"^\W*(?:icon|button|img|image|svg|glyph|arrow|paper ?plane|plane|tick|check ?mark)?\W*$", n, re.I)
+    return in_words(_shown(name))
 
 
 # What a REQUEST's words commit to, finer than the scope's groups (TaskScope puts "submit" under "send": live, 23 Dec,
@@ -188,7 +196,7 @@ def task_kinds(scope, words=()) -> set:
     extra = words_kinds(" ".join(str(w or "") for w in ((words,) if isinstance(words, str) else words or ())))
     req = getattr(scope, "request", None)
     if isinstance(req, str) and req.strip():
-        return words_kinds(req) | extra
+        return words_kinds(req) | extra | set(getattr(scope, "kinds", ()) or ())
     out = set(extra)
     for r in getattr(scope, "rules", ()) or ():  # the gate's scope (scope.py): rules with an action
         a = str(getattr(r, "action", "") or "")
@@ -269,6 +277,46 @@ def _press(name: str, role: str, scope, live: bool, words) -> str:
     if SEND in kinds and not _has_words(name):
         return SEND
     return ""
+
+
+def unplaced(name: str, role: str = "", scope=None, *, live: bool = False) -> bool:
+    """Bug 122: in a task that sends, submits, orders or pays, a button whose words no rule here can place: it may be
+    the send in a language no list has ("Küldés"). Not one: a name a rule knows as a commit or as none (Cancel, Attach,
+    Search, a number pad's key), one that starts with an English word the rules read and don't count as a commit (Share,
+    Continue, Add to Cart: the user, 23 Dec), the chat of the person the task names, a link, a row, a box or a tab."""
+    if (role or "").lower().strip() in NOT_BUTTONS or not task_kinds(scope) & ASKS:
+        return False
+    return bool(either(lambda n: _unplaced(n, role, scope, live), name))
+
+
+def _unplaced(name: str, role: str, scope, live: bool) -> bool:
+    from .engine import asked_send, risky
+    from .engine.safety import _DEPENDS, _PAD
+    from .gate import attach_only, commit_label
+
+    n = _clean(name)
+    if not _has_words(n) or of_words(n) or _press(n, role, scope, live, ()):
+        return False
+    if risky.backs_out(n) or n.lower() in _PAD or attach_only(n):
+        return False
+    start = _LEAD.sub("", n)
+    if n.isascii() and any(m and not start[m.end():m.end() + 1].isalnum()
+                           for m in (_DEPENDS.match(start), risky._RISKY.match(start))):
+        # the whole first word, as English words a button: "Kirim link" (send link) has one further on, and "Confirmar"
+        # and "Poster" only begin like one (_RISKY holds stems)
+        return False
+    return commit_label(n) or not (asked_send._SEARCH.match(n) or _their_chat(n, getattr(scope, "request", "") or ""))
+
+
+def _their_chat(name: str, request: str) -> bool:
+    """The name is the person's the task sends to and nothing else: "Tarun", "Tarun Sharma" for "send hi to Tarun". Not
+    "Wyślij do Tarun" or "Tarun'a gönder", which say send in words no rule knows."""
+    from .gate import _TO_NAME
+
+    first, *rest = name.split()
+    who = {m.group(1).split()[0].lower() for m in _TO_NAME.finditer(request)}
+    named = all(w[0].isupper() and (len(w) == 1 or not w.isupper()) for w in rest)
+    return len(first) >= 3 and first.lower() in who and named
 
 
 # An AI assistant's prompt box: Enter there asks the assistant, like a search; it sends nothing to a person (live, 23
@@ -399,7 +447,7 @@ def of_focused_key(key: str, focus: dict | None, scope=None, *, live: bool = Fal
     if key == "Enter" and _BODY.search(name):
         return ""  # an email's own text: Enter starts a new line there (autopilot/keys.sends); Ctrl+Enter sends it
     got = of_key_press(key, name, role, scope, live=live, words=words)
-    if not got and role not in _SEARCH_ROLES and not _SEARCH.match(name):
+    if not got and role not in _SEARCH_ROLES and not _SEARCH.match(name) and not backs_out(key, name, role):
         box = not role or role in _TEXT_BOXES
         got = of_key(key, name if box else "", scope, live=live, words=words, address=bool(f.get("address")))
     return "" if got == SEND and f.get("ai") else got  # asking an AI assistant is a search
@@ -438,16 +486,19 @@ def of_action(kind: str, args: dict | None = None, *, label: str = "", control: 
 
 
 def of_command(kind: str, *, name: str = "", role: str = "", key: str = "", field_name: str = "", scope=None,
-               drop: str = "", field_value: str = "", live: bool = False, focused: tuple = ()) -> str:
+               drop: str = "", field_value: str = "", live: bool = False, focused: tuple = (), alone: bool = False) -> str:
     """The engine's command kinds (autopilot.types.CommandKind values). `live`: the screen is a call or a meeting.
-    `focused`: (name, role) of the control that has the focus, for a key that presses it."""
+    `focused`: (name, role) of the control that has the focus, for a key that presses it. `alone`: nothing else shows
+    as focused, on a look no step has been taken since; without it a key is judged by the box it may be in, too."""
     if kind in ("click", "click_at"):
         return of_press(name, role, scope, live=live)
     if kind == "drag":
         return of_drop(drop, scope)
     if kind == "key":
-        return (of_key_press(key, *focused, scope=scope, live=live) if focused else "") or \
-            of_key(key, field_name, scope, field_value, live=live)
+        got = of_key_press(key, *focused, scope=scope, live=live) if focused else ""
+        if got or (alone and focused and backs_out(key, *focused)):
+            return got
+        return of_key(key, field_name, scope, field_value, live=live)
     return ""
 
 

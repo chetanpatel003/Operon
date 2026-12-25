@@ -203,7 +203,7 @@ def prepare(turn, site: str) -> None:
         from . import tasks as tasks_mod
 
         try:
-            turn.task.add_user_rules([tasks_mod.ScopeRule("play", "spotify")])
+            turn.task.add_word_rules([tasks_mod.ScopeRule("play", "spotify")])
         except Exception:
             pass
 

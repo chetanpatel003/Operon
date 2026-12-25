@@ -217,13 +217,16 @@ async def _front_driver(turn, here: bool = False):
     turn.engine_titles = {int(w.get("hwnd") or 0): str(w.get("title") or "")
                           for w in (getattr(wins, "stack", None) or []) if isinstance(w, dict) and w.get("hwnd")}
     bundle = str(front.get("bundle_id") or front.get("process") or "")
+    unread = ""
     if bdriver.supported(bundle):
-        from ..autopilot.turn import page_readable
+        from ..autopilot.turn import page_unread
 
-        if page_readable(platform.get(), front):
+        unread = page_unread(platform.get(), front)
+        if not unread:
             return bdriver.BrowserDriver(turn, dict(front), bundle=bundle)
         # W1: its page can't be read (Windows today): that window as an app (its tree), never another tab
     d = DesktopDriver(turn, dict(front))
+    d.page_unread = unread  # for the trace
     d.hand_to_user = False  # the engine finds another way itself (driver.hand_to_user)
     return d
 

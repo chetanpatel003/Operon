@@ -148,7 +148,8 @@ class Result:
 
 def _user_named_setting(scope, name: str) -> bool:
     return any(getattr(r, "action", "") == "setting" and getattr(r, "on", "") == name
-               and getattr(r, "source", "user") == "user" for r in (getattr(scope, "rules", None) or ()))
+               and getattr(r, "source", "user") == "user" and getattr(r, "allows", True)
+               for r in (getattr(scope, "rules", None) or ()))
 
 
 def tier_of(action: Action, scope=None) -> str:

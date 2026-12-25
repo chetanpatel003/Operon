@@ -62,6 +62,15 @@ def language(settings_value: Optional[str]) -> Optional[str]:
     return None if v == "auto" else v
 
 
+def whisper_language(settings_value: Optional[str]) -> Optional[str]:
+    """Whisper's `language` for the Settings choice: the code when Whisper knows it, else its language alone ("en-IN" is
+    en), else None: it detects. It raises on any other code, and then nothing at all was heard (bug 47)."""
+    lang, codes = language(settings_value), _whisper_codes()
+    if lang is None or not codes:
+        return lang
+    return next((c for c in (lang, lang.lower(), re.split(r"[-_.]", lang)[0].lower()) if c in codes), None)
+
+
 ENGLISH_ACCENTS = frozenset({"AU", "GB", "IN", "NZ"})  # Deepgram nova-3's own English variants (plain "en" is US)
 MIXED = {"hi": "Hindi / Hinglish"}  # a choice that means two languages at once, and its name in Settings
 
@@ -101,10 +110,14 @@ def _whisper_codes() -> frozenset[str]:
 
 
 def choices(saved: Optional[str]) -> list[dict]:
-    """Settings' language list: detect, English, the mixed choices, then every other language of _SCRIPTS that both
-    recognisers take (Whisper by its own list, the server's listening route by two-letter codes). A saved value outside
-    the list is one more item, as itself. The page names a language whose label is empty, and fills {name} in a hint."""
-    both = {c for codes in _SCRIPTS.values() for c in codes.split() if len(c) == 2} & _whisper_codes()
+    """Settings' language list: detect, English, the mixed choices, then every other language in Whisper's own
+    list that the server's listening route takes (two-letter codes: Deepgram's list, cloud_stt.LANGUAGES, and _SCRIPTS).
+    A saved value outside the list is one more item, as itself. The page names a language whose label is
+    empty, and fills {name} in a hint."""
+    from ..voice import cloud_stt
+
+    listed = cloud_stt.LANGUAGES.union(*(codes.split() for codes in _SCRIPTS.values()))
+    both = {c for c in _whisper_codes() & listed if len(c) == 2} - {"en"}
     items = [{"value": "auto", "label": "Auto", "hint": "Listens for any language"},
              {"value": "en", "label": "English", "hint": "Listens as {name} only"}]
     items += [{"value": c, "label": name, "hint": "Follows mixed {name} and English"} for c, name in MIXED.items()]
