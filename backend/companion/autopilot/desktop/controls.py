@@ -15,10 +15,11 @@ dicts) and find() agree.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Optional
 
 from ...platform import fingerprint as fp_mod
-from ..types import Control
+from ..types import Control, Observation
 
 # Platform kinds (ax._KIND, uia._CT) -> the executor's roles. Anything else keeps its own name.
 ROLES = {
@@ -106,8 +107,28 @@ def to_control(c: dict, ref: int) -> Control:
                    fingerprint=fp_mod.fingerprint(c), secure=secure, hidden=False)
 
 
+@dataclass(frozen=True)
+class WindowLook(Observation):
+    """A look at a window that also has its words (bug 52, the Mac): static text with its place, to tell one row from
+    another. They are not controls: they have no number, so nothing can press one or find one in a control's place."""
+    words: tuple[Control, ...] = ()
+
+
+def word(c: dict) -> Control:
+    r = c.get("rect")
+    return Control(ref=-1, role="text", name=str(c.get("name") or ""), box=tuple(float(v) for v in r) if r else None,
+                   fingerprint=fp_mod.fingerprint(c))
+
+
 def data_text(title: str, controls: list[dict], cap: int = 4000) -> str:
-    """The window's own text, for the model's DATA section only: its title and its text controls' words."""
+    """The window's own text, for the model's DATA section only: its title and its text controls' words. The Mac's words
+    (`only_text`) are said once, and not when a control already has that name (it is in the list)."""
     parts = [title] if title else []
-    parts += [str(c.get("name") or "") for c in controls if str(c.get("kind") or "") in TEXT_KINDS and c.get("name")]
+    known = {title, *(str(c.get("name") or "") for c in controls if not c.get("only_text"))}
+    for c in controls:
+        name = str(c.get("name") or "")
+        if str(c.get("kind") or "") in TEXT_KINDS and name and not (c.get("only_text") and name in known):
+            parts.append(name)
+            if c.get("only_text"):
+                known.add(name)
     return "\n".join(parts)[:cap]

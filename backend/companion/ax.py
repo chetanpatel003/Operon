@@ -40,6 +40,11 @@ _EDITABLE = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecu
 _SKIP_SUBTREE = {"AXTable", "AXBrowser", "AXGrid", "AXLayoutArea", "AXStaticText", "AXImage", "AXTextArea"}
 _ATTRS = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXHelp", "AXPlaceholderValue", "AXPosition",
           "AXSize", "AXEnabled", "AXSelected", "AXExpanded", "AXIdentifier", "AXChildren"]
+_SECURE = "AXSecureTextField"
+# Bug 52: a window's static text (what a row says, a result, a dialog's message), listed as {"kind": "text", "only_text":
+# True} only for a window dict with "words" (the desktop driver's look). The walk reads these elements anyway: no more
+# calls to the app. The same cap and length as Windows (uia.TEXT_MAX).
+TEXT_MAX, TEXT_CHARS = 80, 160
 MAX_VISITED = 2200
 MAX_DEPTH = 30
 WEB_VISITED = 6000   # PR F: a page walked from its AXWebArea (a YouTube watch page's player sits deep)
@@ -137,6 +142,12 @@ def _name(a: dict) -> str:
         if a.get(k):
             return " ".join(a[k].split())[:60]
     return ""
+
+
+def _words_of(a: dict) -> str:
+    """What a static text says."""
+    v = a.get("AXValue")
+    return " ".join(str(v if isinstance(v, str) and v.strip() else a.get("AXTitle") or a.get("AXDescription") or "").split())
 
 
 def _label(a: dict, kind: str) -> str:
@@ -296,14 +307,16 @@ def _child_label(children: list, depth: int = 3) -> str:
 
 
 def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict], root: str = "window",
-          max_visited: int = MAX_VISITED, max_depth: int = MAX_DEPTH, focus=None) -> None:
-    """`focus`: the element with the keyboard; the one item that is it gets "focused" (bug 17)."""
+          max_visited: int = MAX_VISITED, max_depth: int = MAX_DEPTH, focus=None, words: bool = False) -> None:
+    """`focus`: the element with the keyboard; the one item that is it gets "focused" (bug 17). `words`: static text
+    too (TEXT_MAX), except what only repeats the name of a control it is inside. A secure field is never entered."""
     bx, by, bw, bh = bounds
     deadline = time.perf_counter() + budget
     # Each entry carries its path from the window (C2 fingerprints): "n:<child index>" per level.
     queue = deque((r, 0, [f"{root}:{i}"]) for i, r in enumerate(roots))
     visited = 0
     labelled = 0
+    texts, named = 0, {}  # named: the listed controls' names, by path
     while queue and visited < max_visited and time.perf_counter() < deadline:
         el, depth, path = queue.popleft()
         visited += 1
@@ -323,6 +336,14 @@ def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict
             cx, cy = r[0] + r[2] / 2, r[1] + r[3] / 2
             if bx <= cx < bx + bw and by <= cy < by + bh:
                 it = _item(a, keep_unnamed)
+                if words and it:
+                    named[tuple(path)] = it["name"].casefold()
+                elif words and role == "AXStaticText" and texts < TEXT_MAX:
+                    said = _words_of(a)[:TEXT_CHARS]
+                    if said and said[:60].casefold() not in {named.get(tuple(path[:k])) for k in range(1, len(path))}:
+                        texts += 1
+                        out.append({"kind": "text", "name": said, "rect": r, "enabled": True, "only_text": True,
+                                    "path": path})
                 if it:
                     if page and not it.get("password"):
                         it["page"] = True  # typing adds at the cursor, never replaces (escalate.run_step)
@@ -331,7 +352,7 @@ def _walk(roots: list, bounds, budget: float, keep_unnamed: bool, out: list[dict
                         it["focused"], focus = True, None
                     out.append(it)
         inside = r is None or (r[2] > 0 and r[3] > 0 and r[0] < bx + bw and r[1] < by + bh and r[0] + r[2] > bx and r[1] + r[3] > by)
-        if role not in _SKIP_SUBTREE and depth + 1 < max_depth and inside:
+        if role not in _SKIP_SUBTREE and _SECURE not in (role, a.get("AXSubrole")) and depth + 1 < max_depth and inside:
             for i, c in enumerate(a["children"]):
                 queue.append((c, depth + 1, path + [f"n:{i}"]))
 
@@ -436,10 +457,10 @@ def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]
         web = web or walk_page(w, _read)["web"]
         if web is not None:
             _walk([web[0]], bounds, budget, keep_unnamed, out, root="web", max_visited=WEB_VISITED, max_depth=WEB_DEPTH,
-                  focus=focus)
+                  focus=focus, words=bool(win.get("words")))
             return out
     if w is not None:
-        _walk([w], bounds, budget * 0.85, keep_unnamed, out, focus=focus)
+        _walk([w], bounds, budget * 0.85, keep_unnamed, out, focus=focus, words=bool(win.get("words")))
         _mark_dialog_buttons(w, out)
         _mark_dialogs(w, out)
     # The menu bar (File, Edit, View…) belongs to the app, not the window.
@@ -548,12 +569,15 @@ def _under_pid(px: float, py: float) -> int:
     return 0
 
 
-def _clickable_ancestor(el):
+def _clickable_ancestor(el, leaf: list | None = None):
+    """`leaf`: a list what was read of `el` itself is added to."""
     first = el
-    for _ in range(6):
+    for i in range(6):
         if el is None:
             break
         a = _read(el)
+        if i == 0 and leaf is not None:
+            leaf.append(a or {})
         if a and a.get("AXRole") in _KIND:
             return el, a
         el = _attr(el, "AXParent")
@@ -566,12 +590,16 @@ def _element_at(px: float, py: float, keep: list | None = None) -> dict | None:
     el, pid = _element_at_point(px, py)
     if el is None or pid in (os.getpid(), os.getppid()):
         return None
-    el, a = _clickable_ancestor(el)
+    leaf: list = []
+    el, a = _clickable_ancestor(el, leaf)
     if not a or not a.get("rect"):
         return None
     if keep is not None:
         keep.append(el)
-    return _info(a, pid)
+    info = _info(a, pid)
+    if leaf and leaf[0].get("AXRole") == "AXStaticText" and not info.get("password"):
+        info["text"] = _words_of(leaf[0])[:TEXT_CHARS]  # the very words at the point, whatever holds them (bug 52)
+    return info
 
 
 def _info(a: dict, pid: int) -> dict:

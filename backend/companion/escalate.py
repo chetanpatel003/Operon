@@ -253,6 +253,8 @@ def bring_on_top(scope, x: float, y: float) -> bool:
     P = platform.get()
     if on_top(P, scope, x, y) is not False:
         return True
+    if only_a_float_covers(P, scope, x, y):
+        return False  # raising ours can't uncover it
     return bring_forward(P, scope, lambda: on_top(P, scope, x, y) is not False, (x, y))
 
 
@@ -277,27 +279,37 @@ def press_point(host, rect) -> tuple[float, float]:
     the platform can't say) or it stays covered (run_step then does nothing)."""
     x, y, w, h = rect
     centre = _centre(rect)
-    win = getattr(getattr(host, "scope", None), "window", None) or {}
+    scope = getattr(host, "scope", None)
+    win = getattr(scope, "window", None) or {}
     pid = int(win.get("pid") or 0) if isinstance(win, dict) else 0
     if not pid or w <= 0 or h <= 0:
         return centre
     from . import platform
 
+    def in_sight() -> tuple[float, float] | None:
+        for fx, fy in PRESS_FRACTIONS:
+            pt = (x + w * fx, y + h * fy)
+            top = on_top(P, scope, *pt)
+            if top:
+                return pt
+            if top is None:
+                return centre
+        return None
+
+    found: list = []
+
+    def uncovered() -> bool:
+        found.append(in_sight())
+        return found[-1] is not None
+
     try:
         P = platform.get()
-        for tried in (False, True):
-            if tried and not P.show_window(win):
-                break
-            for fx, fy in PRESS_FRACTIONS:
-                pt = (x + w * fx, y + h * fy)
-                top = on_top(P, host.scope, *pt)
-                if top:
-                    return pt
-                if top is None:
-                    return centre
+        if not uncovered() and not all(only_a_float_covers(P, scope, x + w * fx, y + h * fy)
+                                       for fx, fy in PRESS_FRACTIONS):
+            bring_forward(P, scope, uncovered, centre)
     except Exception:
         pass
-    return centre
+    return (found[-1] if found else None) or centre
 
 
 # -- step (b): the ways ---------------------------------------------------------------
@@ -350,7 +362,8 @@ def _not_sent(res) -> bool:
 
 async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: str | None = None,
                    user_asked: bool = True, source: str = "", profile: str = "guide",
-                   ours: frozenset = frozenset(), clock=time.monotonic, confirmed: bool = False) -> Outcome:
+                   ours: frozenset = frozenset(), clock=time.monotonic, confirmed: bool = False,
+                   still=None) -> Outcome:
     """Do one step (a click or a typed value) and make sure it took effect.
     Before each way: a fresh look, find() by fingerprint, and the gate (act).
     After each way that ran: check(). Only a failed check moves on to the
@@ -360,13 +373,23 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
     sensitive.py names (sign-in, codes, payment, CAPTCHA, an unexpected
     dialog) goes straight to the user: result "sensitive", nothing run.
     `ours`: what our last action opened (not unexpected). `confirmed` (F238, UIX-T): the user already said yes to this
-    step on the UI executor's own card, so the gate doesn't ask again (as for this ladder's next way)."""
+    step on the UI executor's own card, so the gate doesn't ask again (as for this ladder's next way).
+    `still` (bug 53): `await still()` right before each way, after any card: False when the control is no longer the one
+    that was meant (a list changed): nothing is done."""
     from . import act as act_mod
     from . import sensitive
 
     tr = turn.tr
     t0 = clock()
     out = Outcome(FAILED, "not_attempted", "failed")
+    gone: list = []
+
+    async def _if_still(turn, action, tier):
+        if await still():
+            return await act_mod.run(turn, host, action, tier)
+        gone.append(True)
+        return act_mod.Result("not_attempted", {"reason": "target_gone"})
+
     ran, blocked = 0, False  # blocked: a way was left out, a floating window being over the control
 
     def _attempt(a: Attempt) -> None:
@@ -447,12 +470,16 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
         t1 = clock()
         res = await act_mod.act(turn, host, act_mod.Action(kind, args, label=label, control=control, user_asked=user_asked,
                                                            source=source, way=way), profile=profile,
-                                confirmed=confirmed)
+                                confirmed=confirmed, perform=_if_still if still is not None else None)
         out.tier = res.detail.get("tier", out.tier)
         confirmed = confirmed or bool(res.detail.get("confirmed"))
         if res.status in ("declined", "cancelled", "refused"):
             _attempt(Attempt(way, res.status, ms=round((clock() - t1) * 1000)))
             out.result, out.reason, out.status = res.status, res.status, res.status
+            return out
+        if gone:
+            _attempt(Attempt(way, "not_attempted", "target_gone", round((clock() - t1) * 1000)))
+            out.result, out.reason, out.status = (UNSURE, "target_gone", "unsure") if ran else ("not_found",) * 3
             return out
         if _not_sent(res):
             _attempt(Attempt(way, "not_attempted", str(res.detail.get("reason") or "")[:40],

@@ -204,6 +204,17 @@ def sits_in(controls: Sequence[Control]) -> dict[int, Control]:
     return out
 
 
+def in_rows(obs: Observation, known: dict) -> dict[int, str]:
+    """{ref: its row's words} for controls that share their name with another, on a look that has the window's words (the
+    Mac, bug 52; Windows lists its text among the controls). `known`: controls already told apart (sits_in)."""
+    if not getattr(obs, "words", ()):
+        return {}
+    from . import refind
+
+    return {ref: ", ".join(" ".join(w.name.split()) for w in own[:2]).replace(FENCE, "").replace('"', "'")[:50]
+            for ref, own in refind.rows(obs).items() if ref not in known}
+
+
 def build_prompt(req: PlanRequest) -> str:
     obs = req.observation
     parts = [f"GOAL (the user's words): {req.goal.strip()[:600]}"]
@@ -214,9 +225,10 @@ def build_prompt(req: PlanRequest) -> str:
     parts.append(f"LOOK {req.turn}, NOW ON: {obs.where} {obs.title}".strip())
     controls = obs.controls[:MAX_CONTROLS]
     inside = sits_in(controls)
+    rows = in_rows(obs, inside)
     parts.append("CONTROLS:\n" + ("\n".join(
         render_control(c) + (f' in {inside[c.ref].role} "{" ".join(inside[c.ref].name.split())[:50]}"' if c.ref in inside else "")
-        for c in controls) or "(none readable)"))
+        + (f' in the row "{rows[c.ref]}"' if c.ref in rows else "") for c in controls) or "(none readable)"))
     if len(obs.controls) > MAX_CONTROLS:
         parts.append(f"({len(obs.controls) - MAX_CONTROLS} more not shown; scroll to see them)")
     if req.image is not None:

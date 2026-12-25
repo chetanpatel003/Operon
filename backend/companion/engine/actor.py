@@ -18,6 +18,9 @@ class GateActor:
         if confirmed:
             self.gate.confirm_next(cmd)  # the user said yes on the engine's card: the gate's card doesn't ask again
             self._tell_driver(cmd)  # and the driver's own gate (a key, a pointer op) doesn't either: live, 22 Dec
+        # The look `cmd` was chosen on: the driver goes by it when it finds a row's button again (bug 53); it may have
+        # looked since (to check the last step).
+        self.driver.chosen_on = obs
         # A key is judged by the control that has the keyboard as it is pressed. The desktop and browser drivers read
         # that and have a gate of their own; this look may be from before the last click or the typing (bug 71).
         focus = focus_of(obs, ctl) if cmd.kind == CommandKind.KEY and not getattr(self.driver, "gates_keys", False) else None
