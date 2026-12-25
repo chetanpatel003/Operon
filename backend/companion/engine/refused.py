@@ -15,7 +15,8 @@ from .frames import FrameGate
 
 # Refused with nothing done, for something the screen shows: on the same screen the same step is refused again. (A page
 # still loading, or a step that ran and changed nothing, may go differently the next time.)
-SAME_AGAIN = frozenset({errors.OFF_WINDOW, errors.CONTROL_DISABLED, errors.NOT_SUPPORTED})
+SAME_AGAIN = frozenset({errors.OFF_WINDOW, errors.CONTROL_DISABLED, errors.NOT_SUPPORTED,
+                        errors.SENSITIVE_REGION})
 MAX_REPEATS = 2  # the same refused step written again this often: there is no other way the planner can find
 
 
@@ -57,6 +58,17 @@ def keyboard_there(cmd: Command, ctl: Optional[Control]) -> str:
     if cmd.kind == CommandKind.TYPE and ctl is not None and "focused" in (ctl.state or ()):
         return 'The list shows the keyboard already in that box: type "text" with no @ number writes where it is. '
     return ""
+
+
+_USERS = {"sign_in": "a sign-in", "code": "a one-time code", "payment": "payment details",
+          "captcha": "a check that the user is a person",
+          "dialog": "a message or sheet that no step of this task opened"}
+
+
+def users_own(kind: str) -> str:
+    """The planner's note for a place Oculiz leaves to the user (sensitive.py's kind)."""
+    return (f"{_USERS.get(kind, 'something private')} is on this screen, and that is the user's: nothing was done, "
+            'and no key or another way is right either. Write yours "what to do" for it, then go on from there. ')
 
 
 def for_user(what: str, reason: str, there: str, over: bool, app: str) -> str:

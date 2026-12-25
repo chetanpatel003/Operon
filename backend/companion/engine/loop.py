@@ -3687,6 +3687,7 @@ class Engine:
             there = str(getattr(self.driver, "at_point", "") or "")
             if there:
                 self.driver.at_point = ""
+            whose = str(getattr(self.driver, "whose", "") or "") if res.reason == errors.SENSITIVE_REGION else ""
             if res.reason == "off_window" and self._in_the_way(self.looks + 1):
                 self._miss("off_window", planners=False)
                 raise _Replan()
@@ -3697,6 +3698,7 @@ class Engine:
                                  + (f'what is really at that point is "{there}", which you did not mean. ' if there else
                                     "nothing that takes text has the cursor: click into the place to write first. "
                                     if res.reason == "no_cursor_in_a_text_place" else
+                                    refused.users_own(whose) if whose else
                                     refused.OVER if over else
                                     off_window_note(cmd, *self._window_and_app()) if res.reason == "off_window" else
                                     "the screen at that point changed after your PICTURE was taken, so nothing was "
@@ -3707,8 +3709,9 @@ class Engine:
                                     "done. Click plain text or an empty place first, so nothing is selected, then "
                                     "drag again. " if res.reason == "selected_words_on_a_control" else "")
                                  + (refused.keyboard_there(cmd, ctl) if res.reason == "off_window" else "")
-                                 + "Look at the screen and do it another way, not the same way again: the list, the "
-                                   "PICTURE (click_at what you see, then type \"text\"), or the keyboard.")
+                                 + ("" if whose else
+                                    "Look at the screen and do it another way, not the same way again: the list, the "
+                                    "PICTURE (click_at what you see, then type \"text\"), or the keyboard."))
             self.frames.forget()  # the next picture is sent whatever it shows: it is what the next step is chosen from
             self._miss(res.reason or "act_failed", planners=planners_miss(res.reason or "", cmd))
             raise _Replan()
