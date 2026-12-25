@@ -52,7 +52,7 @@ def kinds(inst):
     ("undo that", [("key", "cmd+z")]),
     ("press enter", [("key", "Enter")]),
     ("press cmd+t", [("key", "cmd+t")]),
-    ("press command shift t", []),  # not in the table: no match (below)
+    ("press command shift t", [("key", "cmd+shift+t")]),  # bug 106: any shortcut
     ("press control tab", [("key", "ctrl+tab")]),
     ("press k", [("key", "k")]),
     ("press page down", [("key", "PageDown")]),
@@ -80,7 +80,7 @@ def test_type_and_click_are_bound_to_the_look(words, kind, text):
     "type a reply to Anna",  # G1: sites below. ("scroll down to the bottom" is the page's End now: a browser only)
     "type hello, world", "scroll down!", "next tab then reload", "open Notes with my list", "press enter after typing",
     "go back to the home page", "open my mail", "open https://x.y",
-    "zoom to fit", "triple click", "press cmd+shift+q", "press alt+f4", "what is this",
+    "zoom to fit", "triple click", "press cmd+shift+q", "press alt+ctrl+delete", "what is this",
     "scroll sideways", "type " + "x" * 300, "", "find the cheapest flight",
 ])
 def test_tasks_and_unknowns_go_to_the_planner(words):

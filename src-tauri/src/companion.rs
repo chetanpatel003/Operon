@@ -449,7 +449,15 @@ fn win_key(k: &str) -> Option<(u16, bool)> {
                 "=" => (0xBB, false), // VK_OEM_PLUS (the = / + key)
                 "-" => (0xBD, false), // VK_OEM_MINUS
                 "delete" | "forwarddelete" => (0x2E, true),
-                "f4" => (0x73, false),
+                "/" => (0xBF, false),
+                "\\" => (0xDC, false),
+                ";" => (0xBA, false),
+                "'" => (0xDE, false),
+                "," => (0xBC, false),
+                "." => (0xBE, false),
+                "`" => (0xC0, false),
+                // f1 to f12: 0x70 to 0x7B
+                s if s.len() > 1 && s.starts_with('f') && matches!(s[1..].parse::<u16>(), Ok(1..=12)) => (0x6F + s[1..].parse::<u16>().ok()?, false),
                 // Jarvis: media and volume keys (VK_MEDIA_PLAY_PAUSE, NEXT, PREV; VK_VOLUME_UP, DOWN, MUTE)
                 "mediaplaypause" => (0xB3, true),
                 "medianext" => (0xB0, true),
@@ -471,7 +479,7 @@ pub fn browser_input(_pid: i64, input: &crate::shell_socket::BrowserInput) -> bo
             const VK_CONTROL: u16 = 0x11;
             const VK_SHIFT: u16 = 0x10;
             const VK_MENU: u16 = 0x12;
-            let (mods, base): (Vec<u16>, &str) = match *k {
+            let (mods, base): (Vec<u16>, &str) = match k.as_str() {
                 "cmd+[" => (vec![VK_MENU], "left"),
                 "cmd+]" => (vec![VK_MENU], "right"),
                 "cmd+q" => (vec![VK_MENU], "f4"),

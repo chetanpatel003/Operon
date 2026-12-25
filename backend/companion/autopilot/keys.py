@@ -2,8 +2,10 @@
 
 - Single keys: a letter, digit or Space only when the focused element isn't a text field (it would type there), never
   a secure one; focus unknown: a code card "Press <key> in <App>?".
-- Combinations (types.KEY_COMBOS): "safe" runs; "reversible" runs and keeps its undo (types.COMBO_UNDO); "asks" shows a
-  code card every time; cmd+w on a window with unsaved changes asks too. Anything else isn't in types.KEYS: refused.
+- Combinations it knows (types.KEY_COMBOS): "safe" runs; "reversible" runs and keeps its undo (types.COMBO_UNDO); "asks"
+  shows a code card every time; cmd+w on a window with unsaved changes asks too.
+- Any other combination or F-key (`unfamiliar`, bug 106) is pressed too, once the engine's quick check says it doesn't
+  send, submit, order, pay or end a call. Force quit, log out and lock never are (platform/base.users_own).
 Every key still goes through act() and the gate afterwards (gated.Gate), to the front app only (the shell checks the
 pid and secure input)."""
 
@@ -13,6 +15,7 @@ import time
 from typing import Awaitable, Callable, Optional
 
 from ...same_name import either
+from ..platform.base import COMBO_MODS, PUNCTUATION, combo_parts, is_combo, users_own
 from . import errors
 from .types import CHAR_KEYS, COMBO_ASKS, COMBO_REVERSIBLE, COMBO_UNDO, KEY_COMBOS, KEYS
 
@@ -30,6 +33,13 @@ SHELL_NAME = {"Enter": "enter", "Tab": "tab", "Escape": "escape", "Space": "spac
               "MediaPlayPause": "mediaplaypause", "MediaNextTrack": "medianext", "MediaPreviousTrack": "mediaprev",
               "VolumeUp": "volumeup", "VolumeDown": "volumedown", "VolumeMute": "volumemute",
               **{c: c for c in KEY_COMBOS}}
+
+
+def shell_name(key: str) -> Optional[str]:
+    """The shell's name for a key canonical() gave, or None."""
+    return SHELL_NAME.get(key) or (key if key in _SINGLES or is_combo(key) else None)
+
+
 TEXT_ROLES = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXSecureTextField"})
 
 PRESS_CARD = "Press {key} in {app}?"
@@ -92,38 +102,78 @@ def is_editor(app: str) -> bool:
 _ALIAS = {"del": "Delete", "return": "Enter", "esc": "Escape", "spacebar": "Space", "back space": "Backspace", "up": "ArrowUp",
           "down": "ArrowDown", "left": "ArrowLeft", "right": "ArrowRight", "pgup": "PageUp", "pgdn": "PageDown",
           "page up": "PageUp", "page down": "PageDown", "ctrl+y": "cmd+shift+z", "cmd+y": "cmd+shift+z",
-          "alt+left": "cmd+[", "alt+right": "cmd+]", "ctrl+shift+left": "alt+shift+left",
+          "alt+f4": "cmd+q", "alt+left": "cmd+[", "alt+right": "cmd+]", "ctrl+shift+left": "alt+shift+left",
           "ctrl+shift+right": "alt+shift+right"}
 _MODS = {"control": "ctrl", "command": "cmd", "option": "alt", "⌘": "cmd"}
-_LASTS = {"arrowleft": "left", "arrowright": "right", "arrowup": "up", "arrowdown": "down", "del": "delete", "plus": "="}
+_LASTS = {"arrowleft": "left", "arrowright": "right", "arrowup": "up", "arrowdown": "down", "del": "delete", "plus": "=",
+          "backspace": "delete", "return": "enter", "esc": "escape", "spacebar": "space", "pgup": "pageup",
+          "pgdn": "pagedown", "minus": "-", "slash": "/", "comma": ",", "period": "."}
+_F_KEYS = frozenset(f"f{n}" for n in range(1, 13))
+_SINGLES = _F_KEYS | frozenset(PUNCTUATION)  # keys on their own that aren't in types.KEYS
+# A character that needs Shift, as people write it ("?" opens many sites' list of shortcuts)
+_SHIFTED = dict(zip('!@#$%^&*()_{}|:"<>?~', "1234567890-[]\\;',./`"))
+
+
+def named(name: str) -> str:
+    """A combination's one spelling ("Shift+Command+T" -> "cmd+shift+t"), whether or not it may be pressed; else ""."""
+    parts = [p.strip() for p in " ".join(str(name or "").strip().lower().split()).split("+")]
+    if len(parts) < 2 or not all(parts):
+        return ""
+    mods = [_MODS.get(p, p) for p in parts[:-1]]
+    if len(set(mods)) != len(mods) or not set(mods) <= set(COMBO_MODS):
+        return ""
+    return "+".join([m for m in COMBO_MODS if m in mods] + [_LASTS.get(parts[-1], parts[-1])])
+
+
+NEVER_NOTE = "only the user presses that one (force quit, log out, lock)"  # why the translator refused it
+
+
+def never(name: str) -> bool:
+    """Force quit, log out or lock, however it is written."""
+    return users_own(named(name))
 
 
 def canonical(name: str) -> str:
-    """The table's name of a key or combination, whatever it was called ("Ctrl+C", "del", "shift+ArrowLeft"); "" when it
-    isn't one Oculiz may press. Nothing new is allowed here: the answer is always in types.KEYS."""
+    """The one name of a key or combination, whatever it was called ("Ctrl+C", "del", "shift+ArrowLeft"); "" when it is
+    no key, or one only the user presses (`never`). One Oculiz knows comes first (types.KEYS, on a Mac ctrl for cmd)."""
     s = " ".join(str(name or "").strip().lower().split())
     if s in _BY_LOWER:
         return _BY_LOWER[s]
     if s in _ALIAS:
         return _ALIAS[s]
-    parts = [p.strip() for p in s.split("+")]
-    if len(parts) < 2 or not all(parts):
+    if s in _SINGLES:
+        return s
+    if s in _SHIFTED:
+        return f"shift+{_SHIFTED[s]}"
+    s = named(s)
+    if not s or users_own(s):
         return ""
-    mods = [_MODS.get(p, p) for p in parts[:-1]]
-    if len(set(mods)) != len(mods) or not set(mods) <= {"cmd", "ctrl", "alt", "shift"}:
-        return ""
-    s = "+".join([m for m in ("cmd", "ctrl", "alt", "shift") if m in mods] + [_LASTS.get(parts[-1], parts[-1])])
     if s in _BY_LOWER:
         return _BY_LOWER[s]
     if s in _ALIAS:
         return _ALIAS[s]
-    if "ctrl" in mods and "cmd" not in mods:
-        return _BY_LOWER.get(s.replace("ctrl", "cmd", 1), "")
-    return ""
+    mods = s.split("+")[:-1]
+    if "ctrl" in mods and "cmd" not in mods and s.replace("ctrl", "cmd", 1) in _BY_LOWER:
+        return _BY_LOWER[s.replace("ctrl", "cmd", 1)]
+    return s if is_combo(s) else ""
+
+
+# Keys that only move, select or leave: with any modifiers they send nothing.
+_MOVES = frozenset({"left", "right", "up", "down", "home", "end", "pageup", "pagedown", "tab", "escape"})
+
+
+def unfamiliar(key: str) -> bool:
+    """A shortcut Oculiz has no rule for: what it does depends on the app, so it is judged before it is pressed."""
+    if key in KEYS or is_char(key):
+        return False
+    parts = combo_parts(key)
+    return key in _F_KEYS or bool(parts and parts[1] not in _MOVES)
 
 
 def is_char(key: str) -> bool:
-    return key in CHAR_KEYS or key == "Space"
+    """It types a character: a letter, a digit, a sign or Space, alone or with Shift."""
+    base = key[6:] if key.startswith("shift+") else key
+    return base in CHAR_KEYS or base in PUNCTUATION or base.lower() == "space"
 
 
 def tier_of(key: str) -> str:
@@ -177,13 +227,13 @@ async def check(key: str, app: str, focus: Callable[[], Awaitable[str]], ask: Ca
             return ""
         return "" if await ask(DELETE_CARD.format(app=app)) else errors.DECLINED
     tier = tier_of(key)
-    if not tier:
+    if not tier and "+" not in key and key not in _F_KEYS:
         return ""  # a plain key (Enter, Tab, the arrows, the page keys): as before
     if (await focus()) == SECURE:
         return errors.SECURE_FIELD  # no combination while a secure field has focus
     if not cards:
         return ""
-    if tier == COMBO_ASKS:
+    if tier == COMBO_ASKS or not tier:
         text = ASKS_CARD.get(key, PRESS_CARD).format(key=key, app=app)
         return "" if await ask(text) else errors.DECLINED
     if key == "cmd+w" and unsaved is not None and await unsaved():

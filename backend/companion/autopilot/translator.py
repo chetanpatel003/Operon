@@ -18,7 +18,7 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 from . import errors
-from .keys import canonical
+from .keys import NEVER_NOTE, canonical, never
 from .types import DIRECTIONS, MAX_CLICKS, MAX_SCROLL, MODIFIERS, REQUIRES, Command, CommandKind
 
 log = logging.getLogger("oculiz.autopilot.translator")
@@ -331,10 +331,10 @@ def _parse(reply: str) -> Command:
         cmd = Command(kind, ref=_ref(rest[0]), text=_text(rest[1], MAX_WRITE if writes else MAX_TEXT, "text", writes))
     elif kind is CommandKind.KEY:
         exactly(1)
-        k = _text(rest[0], 20, "key") if rest[0][0] == "str" else rest[0][1]
+        k = _text(rest[0], 40, "key") if rest[0][0] == "str" else rest[0][1]
         name = canonical(k)
         if not name:
-            raise _Bad(errors.BAD_ARGUMENT, "key not allowed")
+            raise _Bad(errors.BAD_ARGUMENT, NEVER_NOTE if never(k) else "no such key")
         cmd = Command(kind, key=name)
     elif kind is CommandKind.SCROLL:
         # scroll up|down|left|right [N] [at X,Y]: N notches (1-20); "at" a point of this screenshot moves the pointer

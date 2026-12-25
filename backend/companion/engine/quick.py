@@ -24,8 +24,8 @@ from typing import Any, Optional, Protocol, Sequence
 from . import risky
 
 FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT = "for_me", "step_done", "risk", "about_contents", "do_it"
-COMMITS = "commits"
-QUESTIONS = (FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT, COMMITS)
+COMMITS, SHORTCUT = "commits", "shortcut"
+QUESTIONS = (FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT, COMMITS, SHORTCUT)
 DEFAULT_TIMEOUT_S = 2.5
 
 
@@ -83,9 +83,9 @@ class OfflineQuick:
             from ..terminal import words
 
             return words.asks_contents(_request(text))
-        if question in (DO_IT, COMMITS):
+        if question in (DO_IT, COMMITS, SHORTCUT):
             # no word table judges it: with no model there is no answer, and the caller lets the done stand (do_it) or
-            # asks the user (commits)
+            # asks the user (commits, shortcut)
             raise Malformed("needs the model")
         raise Malformed("unknown question")
 
@@ -169,6 +169,10 @@ _PROMPTS = {
              'message, a comment, a post, an email, a form sent in), spend money, or do something that cannot be undone? '
              'A search, a filter, an address, a question to an AI assistant, a note or a draft does not. When you cannot '
              'tell, answer true. Answer JSON {"answer": true|false}.',
+    SHORTCUT: 'In this APP, on this SCREEN, does the keyboard shortcut KEY send or publish something to other people, '
+              'submit a form, place an order, pay, or end a call or meeting? Shortcuts that open, close, move, show, '
+              'format, select, save or delete do not. A shortcut the APP does not have does nothing: answer false. '
+              'When it may well do one of those, answer true. Answer JSON {"answer": true|false}.',
     ABOUT_CONTENTS: 'Does the user\'s REQUEST ask about what is written inside a file: to read it, say what it says or '
                     'holds, summarise, explain, quote, analyse, total or search its text? "It", "that" or "this" may '
                     'mean a file named under EARLIER. Finding, opening, listing, moving, renaming or deleting a file, or '

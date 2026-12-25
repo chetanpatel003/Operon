@@ -692,13 +692,14 @@ off by default and only a click on its own Settings row turns it on; no words, m
   (`types.CHAR_KEYS`; Space was already there). A letter, digit or Space goes only when the focused element isn't a
   text field (`browser_page`'s `focus_role`; the own window asks the page), never a secure one; focus unknown: a
   code card "Press <key> in <App>?". The shell's `browser_input` list has them too (front pid, no secure input).
-- Key combinations (PR G, contract change approved by Chetan 15 Dec 2026): one table, `types.KEY_COMBOS`, with a tier
-  each: safe (cmd+t, cmd+f, cmd+r, cmd+l, cmd+[, cmd+], ctrl+tab, ctrl+shift+tab, cmd+1-9, cmd+c, cmd+z), reversible
-  (cmd+w, undo cmd+shift+t; cmd+v, cmd+x), asks (cmd+q, cmd+delete, cmd+shift+delete, cmd+s, cmd+p; cmd+w with unsaved
-  changes). Never (force quit, lock, log out, power, screenshots): not in the table, refused. The rules in one place
-  (`autopilot/keys.py`); the browser and DesktopDriver (any front app: Spotify, Keynote, Finder) use them, through
-  act() and the gate, then the shell (`shell_socket::KEY_COMBOS`; Windows maps cmd to ctrl, back/forward to alt+arrows,
-  cmd+q to alt+F4), only to the app in front, never with a secure field focused.
+- Shortcuts (PR G; bug 106, Chetan 25 Dec 2026: "shouldn't it press anything the planner asks?"): any combination of
+  real keys is pressed, by one rule and not a list (`platform/base.is_combo`, the same in Rust `shell_socket::is_combo`;
+  shared cases in `tests/fixtures/shortcuts.txt`). Never: force quit, log out, lock (`base.users_own`).
+  `types.KEY_COMBOS` is only what Oculiz knows about some: their tier and undo. One it doesn't know
+  (`keys.unfamiliar`) is judged first: the engine's quick question `shortcut` (does it send, submit, order, pay or end a
+  call here?), no answer or yes asks on a card; the older Autopilot always asks. Never with a secure field focused, only
+  to the app in front; one that types a character never goes into a text box. Windows maps cmd to ctrl, back/forward to
+  alt+arrows, cmd+q to alt+F4.
 - Browser tabs from Files (PR G): `oculiz tab close|new|reload|back|forward|next|prev|goto N|goto HOST`, `oculiz window
   close` (P3, `platform/browser_tabs.py`): the front browser's own AppleScript through proc.py (Chrome, Edge, Brave,
   Safari), keys for Arc and Windows; a closed tab or window is journalled (`reopen_tab`), and "undo that" reopens it.
@@ -768,7 +769,7 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
 - **Instant commands (E7, `instant.py`). Chetan, 16 Dec 2026: "keep … instant commands", an exception to "the model
   decides, no word table" for the engine only.** A small grammar is matched before any model call, so a match costs
   no model call, no network and no credits:
-  - scroll and pages, next and previous tab, undo, `press <key>` (only `types.KEYS` and `KEY_COMBOS`);
+  - scroll and pages, next and previous tab, undo, `press <key>` (any key or shortcut `keys.canonical` knows);
   - in a supported browser only: find, back, forward, reload, new tab;
   - click under the pointer, `type <text>` into the focused field, `open <app>` (the Files launch through act());
   - again, a little more and another page, within 15 s of a scroll;

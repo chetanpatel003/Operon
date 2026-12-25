@@ -251,19 +251,38 @@ POINTER_SCROLL_MAX = 20
 POINTER_MAX_CLICKS = 3
 KEYS = ("space", "return", "tab")  # the only keys input("key") sends (phase 5's keyboard way)
 # PR B (uix/own-browser): input("browser", what="key") has its own list (src-tauri shell_socket::BROWSER_KEYS)
+PUNCTUATION = tuple("[]=-/\\;',.`")
 BROWSER_KEYS = ("enter", "tab", "space", "escape", "backspace", "up", "down", "left", "right", "pageup", "pagedown",
                 "home", "end", "forwarddelete") + tuple("abcdefghijklmnopqrstuvwxyz0123456789") \
-    + ("mediaplaypause", "medianext", "mediaprev", "volumeup", "volumedown", "volumemute")  # Jarvis: media
+    + ("mediaplaypause", "medianext", "mediaprev", "volumeup", "volumedown", "volumemute") \
+    + PUNCTUATION + tuple(f"f{n}" for n in range(1, 13))
 BROWSER_SCROLL_MAX = 10
-# PR G: the key combinations the shell sends (src-tauri shell_socket::KEY_COMBOS): autopilot/types.KEY_COMBOS plus
-# cmd+shift+t (cmd+w's undo). A test checks the three lists agree.
-SHELL_COMBOS = ("cmd+t", "cmd+n", "cmd+f", "cmd+a", "cmd+r", "cmd+l", "cmd+[", "cmd+]", "ctrl+tab", "ctrl+shift+tab", "cmd+c", "cmd+z",
-                "cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9", "cmd+w", "cmd+v",
-                "cmd+x", "cmd+q", "cmd+delete", "cmd+shift+delete", "cmd+s", "cmd+p", "cmd+shift+t",
-                "cmd+=", "cmd+-", "cmd+0",  # Freefall parity: zoom
-                "cmd+shift+z", "cmd+b", "cmd+i", "cmd+u", "shift+tab", "shift+left", "shift+right", "shift+up",
-                "shift+down", "shift+home", "shift+end", "alt+shift+left", "alt+shift+right", "cmd+home", "cmd+end",
-                "cmd+shift+home", "cmd+shift+end")  # editing and selecting
+# Bug 106 (Chetan, 25 Dec 2026: "shouldn't it press anything the planner asks?"): any combination of real keys, by rule
+# and not by a list; only users_own is never pressed. shell_socket::is_combo is the same rule (a test runs both).
+COMBO_MODS = ("cmd", "ctrl", "alt", "shift")  # the order a combination is written in
+COMBO_BASES = frozenset(k for k in BROWSER_KEYS if not k.startswith(("media", "volume")) and k != "backspace") | {"delete"}
+
+
+def combo_parts(name: str) -> tuple | None:
+    """(modifiers, key) of a combination written the one way both sides read it ("cmd+shift+t"), else None."""
+    *mods, base = str(name or "").split("+")
+    if not mods or base not in COMBO_BASES or mods != [m for m in COMBO_MODS if m in mods]:
+        return None
+    return frozenset(mods), base
+
+
+def users_own(name: str) -> bool:
+    """Force quit, log out, lock, and Windows' security screen: the user's to press, never Oculiz's."""
+    mods, base = combo_parts(name) or (frozenset(), "")
+    return (base == "q" and "cmd" in mods and bool(mods & {"ctrl", "shift"})) \
+        or (base == "escape" and {"cmd", "alt"} <= mods) \
+        or (base in ("delete", "forwarddelete") and "alt" in mods and bool(mods & {"ctrl", "cmd"}))
+
+
+def is_combo(name: str) -> bool:
+    return combo_parts(name) is not None and not users_own(name)
+
+
 WATCH_KINDS = ("window_opened", "focus_changed", "value_changed", "user_input")
 
 

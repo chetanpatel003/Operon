@@ -30,6 +30,7 @@ from typing import Optional
 from ...same_name import both, either
 from ..autopilot import errors, tiers
 from ..autopilot.scope import TaskScope, build as build_scope
+from ..autopilot import keys
 from ..autopilot.types import COMBO_ASKS, KEY_COMBOS, Command, CommandKind, Control, Lane, Observation, Tier
 from . import quick as quick_mod, risky
 from .modes import Mode
@@ -259,7 +260,8 @@ def fast_allow(cmd: Command, ctl: Optional[Control], scope: Optional[TaskScope],
         # code rules have passed it; the driver checks that the thing really at the point agrees; the gate's commit
         # rules (a send task's Send, a payment's every button) still ask.
         return "plainly_named"
-    if cmd.kind == CommandKind.KEY and cmd.key not in ("Enter", "Space") and cmd.key not in KEY_COMBOS:
+    if cmd.kind == CommandKind.KEY and cmd.key not in ("Enter", "Space") and cmd.key not in KEY_COMBOS \
+            and not keys.unfamiliar(cmd.key):
         return "plain_key"  # Delete too: the Driver sees what has the keyboard, and asks unless it is text (keys.check)
     if cmd.kind == CommandKind.TYPE and ctl is not None and not ctl.secure and (ctl.role or "").lower() in FIELD_ROLES \
             and (ctl.name or "").strip() and "\n" not in cmd.text and scope is not None and scope.user_said(cmd.text):

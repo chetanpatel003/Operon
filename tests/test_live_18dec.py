@@ -164,7 +164,7 @@ def test_keys_by_any_usual_name():
                       ("ctrl+shift+end", "cmd+shift+end"), ("Return", "Enter"), ("left", "ArrowLeft")):
         assert canonical(said) == key, said
         assert translator.translate(f'key "{said}"').command.key == key
-    for never in ("ctrl+alt+delete", "alt+f4", "cmd+alt+escape", "ctrl+cmd+q", "win+l", "cmd+shift+3", "ctrl+", "+c", "F1", ""):
+    for never in ("ctrl+alt+delete", "cmd+alt+escape", "ctrl+cmd+q", "win+l", "ctrl+", "+c", "F13", ""):
         assert canonical(never) == "", never
 
 
