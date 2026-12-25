@@ -322,7 +322,7 @@ async def _driver(turn, host, mode: Mode, here: bool = False):
 
 FRONT_WAIT_S = 4.0
 FORWARD_WAIT_S = 1.5  # an open-only task: how long what opened gets to come forward on its own
-APP_WAIT_S = 12.0  # live, 18 Dec: Outlook (new) took longer than FRONT_WAIT_S; Calculator, in front, was driven
+APP_WAIT_S = 20.0  # live, 18 Dec: Outlook (new) took longer than FRONT_WAIT_S; Calculator, in front, was driven
 
 
 # Browser processes (Windows exe names) and macOS bundle ids: where an opened page shows
