@@ -429,6 +429,8 @@ def only_commits(d: Decision, kind: str, args: dict, *, label: str = "", control
         return d
     # bug 10: on a call's or a meeting's screen, a bare "Leave" or closing its window ends it (commits.END)
     screen = screen or {}
+    session = str(screen.get("session") or ((control or {}).get("focus") or {}).get("session") or "") or \
+        commits.session_of(names=screen_texts, titles=(app, str((control or {}).get("app") or "")))
     live = bool(screen.get("live")) or commits.live_session(names=screen_texts, titles=(app, str((control or {}).get("app") or "")))
     committed = commits.of_action(kind, args, label=label, control=control, scope=scope, field_name=field_name,
                                   live=live, words=user_words, drop=str(screen.get("drop") or ""))
@@ -438,12 +440,12 @@ def only_commits(d: Decision, kind: str, args: dict, *, label: str = "", control
         committed = ""  # asking an AI assistant is a search, not a message to a person: as the engine judges it
     if committed and kind == "key":  # its words name what the key presses, or the box it sends from
         focus = (control or {}).get("focus") or {}
-        d = _replace(d, summary=commits.card_line(committed, str(focus.get("name") or ""), app))
+        d = _replace(d, summary=commits.card_line(committed, str(focus.get("name") or ""), app, session))
     if committed and kind == "drag":  # what letting go does, not the drag
-        d = _replace(d, summary=commits.card_line(committed, label, app))
+        d = _replace(d, summary=commits.card_line(committed, label, app, session))
     if committed:
         # a commit asks, whatever the rows said (a press the rows passed in scope included)
-        return d if d.verdict == ASK else _replace(d, verdict=ASK, row="commit", summary=d.summary or commits.card_line(committed, label, app))
+        return d if d.verdict == ASK else _replace(d, verdict=ASK, row="commit", summary=d.summary or commits.card_line(committed, label, app, session))
     if d.verdict != ASK:
         return d
     if d.row == "traced" and d.source in ("web", "file"):

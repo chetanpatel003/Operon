@@ -42,7 +42,7 @@ def key_focus(name: str = "", role: str = "", *, address: bool = False, known: b
     from .. import commits
 
     return {"name": " ".join(str(name or "").split()), "role": str(role or "").lower(), "address": bool(address),
-            "known": known, "live": commits.live_session(screen), "ai": commits.ai_screen(screen)}
+            "known": known, "live": commits.live_session(screen), "session": commits.session_of(screen), "ai": commits.ai_screen(screen)}
 
 
 def screen_of(command: Command, obs) -> Optional[dict]:
@@ -55,7 +55,8 @@ def screen_of(command: Command, obs) -> Optional[dict]:
         return None
     under = _control_at(obs, command.x2, command.y2) if command.kind == CommandKind.DRAG and command.x2 is not None \
         and command.y2 is not None else None
-    return {"live": commits.live_session(obs), "ai": commits.ai_screen(obs), "drop": under.name if under is not None else ""}
+    return {"live": commits.live_session(obs), "session": commits.session_of(obs), "ai": commits.ai_screen(obs),
+            "drop": under.name if under is not None else ""}
 
 
 def focus_of(obs, control: Optional[Control] = None) -> dict:

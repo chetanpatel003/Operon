@@ -202,16 +202,32 @@ def task_kinds(scope, words=()) -> set:
 
 
 def live_session(obs=None, *, names=(), titles=()) -> bool:
-    """The screen is a live session with other people: its window or page title is one ("Zoom Meeting", "Call with
-    Sam", "Meeting in General | Microsoft Teams"), or one of its controls ends one ("Leave call", "End meeting").
+    """The screen is a live session with other people (session_of)."""
+    return bool(session_of(obs, names=names, titles=titles))
+
+
+def session_of(obs=None, *, names=(), titles=()) -> str:
+    """What the live session with other people on this screen is called ("meeting", "call", "huddle"), "" when it is
+    none: its window or page title is one ("Zoom Meeting", "Call with Sam", "Meeting in General | Microsoft Teams"), or
+    one of its controls ends one ("Leave call", "End meeting"; "call" when that names none: "Stop sharing").
     `names` and `titles`: control names and window titles when there is no observation (the gate)."""
     t = [str(getattr(obs, "title", "") or ""), str(getattr(obs, "where", "") or "")] if obs is not None else []
     n = [str(getattr(c, "name", "") or "") for c in (getattr(obs, "controls", ()) or ())] if obs is not None else []
     n += [str(x or "") for x in (names or ())]
     t += [str(x or "") for x in (titles or ())]
-    if any(of_words(x) == END for x in n):
-        return True
-    return any(_TITLE_LIKE.search(x) for y in t for x in readings(y) if x and "://" not in x and len(x) <= 120)
+    for x in (x for y in t for x in readings(y) if x and "://" not in x and len(x) <= 120):
+        m = _TITLE_LIKE.search(x)
+        if m:
+            return _noun(m.group(0)) or "call"
+    ends = [x for x in n if of_words(x) == END]
+    return next((s for s in map(_noun, ends) if s), "call") if ends else ""
+
+
+def _noun(words: str) -> str:
+    """The session's noun in these words ("End meeting for all" -> "meeting"), or ""."""
+    m = re.search(r"\b(call|meeting|huddle|webinar|conference(?!\s+call)|live\s*(?:stream|video|broadcast)|stream|"
+                  r"broadcast|live)\b", _clean(words), re.I)
+    return " ".join(m.group(1).lower().split()) if m else ""
 
 
 # A title that is a session's own: the session's noun leads it, ends it, or is followed by "with", "in", "-" or "|"
@@ -451,16 +467,16 @@ def app_label(where: str) -> str:
         return w
 
 
-def card_line(kind: str, name: str = "", app: str = "") -> str:
-    """The card's words for a commit."""
+def card_line(kind: str, name: str = "", app: str = "", session: str = "") -> str:
+    """The card's words for a commit. `session`: what the screen's live session is called (session_of), for a button
+    that doesn't say it (bug 41: a bare "Leave" in a meeting said "End the call")."""
     app = app_label(app)
     where = f" in {app}" if app else ""
     if kind == END:
         n = _clean(name)
         if re.search(r"\b(?:shar(?:e|ing)|present(?:ing)?)\b", n, re.I):
             return f"Stop sharing your screen{where}?"
-        m = re.search(r"\b(meeting|huddle|webinar|conference|stream|broadcast|live)\b", n, re.I)
-        noun = m.group(1).lower() if m else "call"
+        noun = _noun(n) or session or "call"
         verb = "Leave" if noun != "call" and re.match(r"^\W*(?:leave|exit|quit)", n, re.I) else "End"
         return f"{verb} the {noun}{where}?"  # "End the call in WhatsApp?", "Leave the meeting in Zoom?"
     return {SEND: f"Send it now{where}?{(' (' + _shown(name)[:40] + ')') if _clean(name) else ''}",

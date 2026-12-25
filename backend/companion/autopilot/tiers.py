@@ -489,7 +489,8 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
         if kind == commits.END:  # the card says what ends: the call, the meeting, the screen share
             c = obs.control(command.ref) if command.ref is not None else None
             named = (c.name if c is not None else "") or command.text or ""
-        return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, commits.card_line(kind, named, _where(obs)), v.source)
+        return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, commits.card_line(kind, named, _where(obs), commits.session_of(obs)),
+                       v.source)
     if command.kind == CommandKind.KEY and unfamiliar(command.key or ""):
         # Bug 106: what it does depends on the app. Here it asks; the engine has its own check instead (a quick AI call)
         return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, f"Press {command.key} in {_where(obs)}?", v.source)

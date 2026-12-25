@@ -130,13 +130,13 @@ def gather(scope: Scope, timeout: float = 0.9) -> tuple[list[dict], Look, dict]:
         if got:
             scope.tree_misses.pop(hwnd, None)
             scope.no_tree.discard(hwnd)
-        out += _tagged(got, scope.app)
+        out += [{**c, "in_window": hwnd} for c in _tagged(got, scope.app)]
         for w in wins.stack:  # what the app opened since the driver started: a dialog of this task
             h = int(w.get("hwnd") or 0)
             if h and h != hwnd and h not in scope.already_open and _same_app(w, main) \
                     and _area(w) < MAIN_SIZED * _area(main):  # another window of its own size is no dialog
                 for c in _tagged(P.snapshot(w, w.get("rect")) or [], f"{scope.app}:dialog"):
-                    c["dialog"] = c.get("dialog") or "dialog"
+                    c["dialog"], c["in_window"] = c.get("dialog") or "dialog", h
                     out.append(c)
         for w in wins.popups:
             if not w.get("pid") or _same_app(w, main):
