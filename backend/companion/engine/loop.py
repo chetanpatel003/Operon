@@ -26,14 +26,14 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional, Protocol, Sequence
 
 from ...same_name import either, fold, program
-from ..autopilot import errors, keys as keys_mod, translator
+from ..autopilot import errors, keys as keys_mod, tiers, translator
 from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Lane, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
 from . import asked_send, clip, open_doc, refind, surface as surface_mod
 from .open_doc import watches
-from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod
+from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod, unplaced as unplaced_mod
 from .frames import FrameGate
 from .killswitch import KillSwitch
 from .lines import MAX_LINE, LineReader, TooLong
@@ -972,6 +972,7 @@ class Engine:
         self.frames = frames or FrameGate()
         self._seen = None  # the last picture the planner was shown
         self._shortcuts: dict = {}  # (app, window, shortcut) -> it sends or submits (bug 106)
+        self._presses: dict = {}  # a button on a page (unplaced.page_key) -> it may send (bug 122)
         self._own_key = False  # the last line refused was a shortcut only the user presses
         self.tasks = tasks_mod.TaskList(goal=goal)
         self._clock = clock
@@ -2503,6 +2504,9 @@ class Engine:
                 and self.mode != Mode.DRY_RUN and await self._shortcut_commits(cmd):
             verdict = Verdict(CONFIRM, "shortcut", f"Press {cmd.key} in {app_of(self._obs)}? It may send or submit "
                                                    "something.")
+        elif verdict.action == ALLOW and use_model and modes.acts(self.mode) and verdict.rule != "search_enter":
+            card = await self._may_send_unnamed(cmd)
+            verdict = Verdict(CONFIRM, unplaced_mod.RULE, card) if card else verdict
         what = describe(cmd, ctl)
         extra = {"origin": origin} if origin else {}
         self.trace.event("line", **command_fields(cmd), **target_fields(ctl), verdict=verdict.action,
@@ -2532,6 +2536,36 @@ class Engine:
                 return True
             self._shortcuts[known] = out
         return self._shortcuts[known]
+
+    async def _may_send_unnamed(self, cmd: Command) -> str:
+        """Bug 122: the card for a press that may be the send in words Oculiz's rules can't place, or "". The quick
+        check says; no answer asks. An answer holds for that button on the same page only (unplaced.page_key). The step
+        right after typing in a search box runs the search or picks a result, as Enter there does."""
+        if self._typed is not None and self._typed.search:
+            return ""
+        obs = self._obs
+        old = self._stale and cmd.kind in (CommandKind.KEY, CommandKind.CLICK_AT)  # a click's look is already fresh
+        if old and cmd.key not in ("Space", "Enter") and cmd.kind == CommandKind.KEY:
+            return ""
+        scope = self.safety.scope(self.request)
+        press = tiers.unplaced(cmd, obs, scope)
+        if old and (press is not None or cmd.kind == CommandKind.KEY):  # a step ran since: the page may be another one
+            try:
+                obs = await self.driver.observe()
+            except Exception:
+                return tiers.unplaced_card(press, app_of(self._obs)) if press is not None else ""
+            press = tiers.unplaced(cmd, obs, scope)
+        if press is None:
+            return ""
+        known = unplaced_mod.page_key(press, obs)
+        out = self._presses.get(known) if known is not None else None
+        if out is None:
+            ans = await quick_mod.ask(self.quick, quick_mod.PRESS, unplaced_mod.question(cmd, press, obs, self.request))
+            out = ans.value if ans.source == "model" else None
+            self.trace.event("quick", question="press", answer=out, by=ans.source, ms=ans.ms)
+            if known is not None and out is not None:
+                self._presses[known] = out
+        return "" if out is False else tiers.unplaced_card(press, app_of(obs))
 
     async def _keeps_to_itself(self, cmd: Command, use_model: bool) -> bool:
         """Enter with the AI's own words in a box: True when it reaches nobody else, spends nothing and can be undone,
@@ -3255,6 +3289,8 @@ class Engine:
         if asked_send.pastes(cmd) and res.ok and modes.acts(self.mode):
             await self._paste_landed()
         self._note_step(cmd, ctl)
+        if confirmed and res.ok and verdict.rule == unplaced_mod.RULE:
+            self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # the same name on the next step is another press
         if confirmed and res.ok and not unsent and self.safety.commit_of(cmd, ctl, self._obs, self.request):
             self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # one yes, one press of a commit
             self._committed.add(approvals_mod.key_of(cmd, ctl, self._obs))

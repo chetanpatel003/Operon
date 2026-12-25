@@ -494,6 +494,10 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
     if command.kind == CommandKind.KEY and unfamiliar(command.key or ""):
         # Bug 106: what it does depends on the app. Here it asks; the engine has its own check instead (a quick AI call)
         return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, f"Press {command.key} in {_where(obs)}?", v.source)
+    press = unplaced(command, obs, scope)
+    if press is not None:
+        # Bug 122: the same here: this one asks, the engine has its quick check (engine/unplaced.py)
+        return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, unplaced_card(press, _where(obs)), v.source)
     if v.tier != Tier.ASK:
         return v
     return Verdict(Tier.CHANGE, True, "", "", v.source)
@@ -533,6 +537,55 @@ def commit_of(command: Command, obs: Observation, scope: TaskScope) -> str:
                              drop=drop, field_value=value, live=commits.live_session(obs), focused=focused,
                              alone=sum("focused" in c.state for c in obs.controls) == 1)
     return "" if got == commits.SEND and commits.ai_screen(obs) else got  # asking an AI is a search
+
+
+@dataclass(frozen=True)
+class Press:
+    """The button a command presses. `control`: None when the look lists nothing at the point."""
+    name: str
+    role: str
+    control: Optional[Control] = None
+    box: Optional[tuple] = None
+
+
+def pressed(command: Command, obs: Observation) -> Optional[Press]:
+    """What a left click, or Space or Enter on a focused button, presses. None: it presses no button. A point goes by
+    what the look shows there (a button's own text is listed on top of it), else by the label the AI gave."""
+    from ..commits import _KEY_PRESSED as buttons
+
+    kind = command.kind
+    if kind == CommandKind.KEY:
+        c = next((c for c in obs.controls if "focused" in c.state and (c.role or "").lower() in buttons), None)
+        return Press(c.name or "", c.role, c, c.box) if c is not None and command.key in ("Space", "Enter") else None
+    if kind not in (CommandKind.CLICK, CommandKind.CLICK_AT) or command.button != "left":
+        return None
+    if kind == CommandKind.CLICK:
+        c = obs.control(command.ref) if command.ref is not None else None
+        return Press(c.name or "", c.role or "", c, c.box) if c is not None else None
+    x, y = command.x, command.y
+    there = [c for c in obs.controls if c.box and (c.role or "").lower() != "document"]  # the page itself is no control
+    here = [c for c in there if x is not None and y is not None
+            and c.box[0] <= x < c.box[0] + c.box[2] and c.box[1] <= y < c.box[1] + c.box[3]]
+    c = min([c for c in here if (c.role or "").lower() in buttons] or here, key=lambda c: c.box[2] * c.box[3],
+            default=None)
+    if c is None:
+        return Press(command.text or "", "", None, (x, y, 0, 0) if x is not None and y is not None else None)
+    return Press(c.name or command.text or "", c.role or "", c, c.box)
+
+
+def unplaced(command: Command, obs: Observation, scope: TaskScope) -> Optional[Press]:
+    """Bug 122: the button this presses, when the task commits to something and no rule can place the name
+    (commits.unplaced), so it may be the send. The caller has asked commit_of first. None otherwise."""
+    from .. import commits
+
+    p = pressed(command, obs)
+    if p is None or commits.ai_screen(obs):
+        return None
+    return p if commits.unplaced(p.name, p.role, scope, live=commits.live_session(obs)) else None
+
+
+def unplaced_card(press: Press, where: str) -> str:
+    return f'Press "{" ".join(press.name.split())[:60]}" in {where}? It may send, submit or order something.'
 
 
 def _check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Optional[Tier] = None,
