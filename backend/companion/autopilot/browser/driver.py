@@ -33,6 +33,7 @@ from .... import apps
 from ....same_name import program
 from ... import escalate, platform
 from ...platform import front as front_mod
+from ...platform.base import Unsure
 from .. import errors
 from ..desktop.driver import DesktopDriver
 from ..gated import Gate
@@ -499,6 +500,8 @@ class BrowserDriver(DesktopDriver):
             try:
                 if await asyncio.to_thread(platform.get().perform, dict(back), "press"):
                     return done(True, changed=None)
+            except Unsure:
+                return done(True, changed=None)  # it may have gone back: never twice (bug 111)
             except Exception:
                 pass
         return await self._shell(done, "back")

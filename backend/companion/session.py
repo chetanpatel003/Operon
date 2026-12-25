@@ -2222,12 +2222,14 @@ class CompanionHost:
         return _keep_present_shot(shot, question)
 
     def set_value_at(self, x: float, y: float, value: str) -> bool:
-        from .platform.base import NotAttempted
+        from .platform.base import NotAttempted, Unsure
 
         try:
             return platform.get().perform({"rect": [x, y, 0, 0]}, "set_value", value)
         except NotAttempted:
             return False
+        except Unsure:
+            return self.value_at(x, y) == value  # no answer in time: what the field holds says it
 
     def perform(self, element: dict, action: str, value: str | None = None) -> bool:
         """The accessibility action (phase 5). Raises NotAttempted when refused before acting."""
