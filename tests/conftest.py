@@ -21,6 +21,25 @@ home_guard.install()
 os.environ["HF_HUB_OFFLINE"] = "1"  # no model download from a test (the app's startup warms speech-to-text)
 
 
+# -- Bug 105: no test leaves a setting changed for the next one (tests/settings_guard.py) ------------------
+import settings_guard  # noqa: E402
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_setup(item):
+    item._settings_before = settings_guard.take()
+    return (yield)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_teardown(item):
+    result = yield  # the test's own fixtures put theirs back first
+    left = settings_guard.put_back(item._settings_before)
+    if left:
+        pytest.fail("this test left settings changed for the tests after it:\n  " + "\n  ".join(left[:10]), pytrace=False)
+    return result
+
+
 @pytest.fixture(autouse=True)
 def _router_mode_rules(request, monkeypatch):
     """Part C: router_mode defaults to "intent" (Chetan, 12 Dec 2026); tests written for the rules router pin it to

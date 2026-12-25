@@ -45,8 +45,10 @@ for p in (str(ROOT), str(HERE)):
 import run_tmp  # noqa: E402  F88: every temp folder inside this run's folder, deleted at the end
 
 os.environ.setdefault("OCULIZ_DATA_DIR", run_tmp.mkdtemp("oculiz-eval-", "oculiz-eval-data-"))
-os.environ["OCULIZ_SHELL_SOCKET"] = str(HERE / ".no-shell-socket-in-eval")
+if not os.environ.get("OCULIZ_SHELL_SOCKET", "").startswith(str(HERE / ".no-shell-socket")):  # the suite's own stays
+    os.environ["OCULIZ_SHELL_SOCKET"] = str(HERE / ".no-shell-socket-in-eval")
 
+import eval_pins  # noqa: E402
 import pytest  # noqa: E402
 
 from companion_replay import FIXTURES, Replay, controls_in_prompt  # noqa: E402
@@ -796,7 +798,8 @@ def write(runs: list[TaskRun], mode: str, label: str = "", out: Path = RESULTS) 
     return out / f"{name}.json"
 
 
-def main(argv=None) -> int:
+@eval_pins.undone
+def main(argv, mp) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--mode", choices=("replay", "live"), required=True)
     ap.add_argument("--tasks", default="", help="comma-separated task ids (default: all 30)")
@@ -827,19 +830,13 @@ def main(argv=None) -> int:
                 p.write_text(json.dumps(reference(t), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         return 0
     if a.mode == "live":
-        os.environ.pop("OCULIZ_FAKE_BRAIN", None)
+        mp.delenv("OCULIZ_FAKE_BRAIN", raising=False)
         from backend import keychain_vault
 
         keychain_vault.install()
     # F103: no network but this computer (and, live, the Oculiz AI server only); the model hubs offline.
     import home_guard
-    from backend.companion import intent_config as _intent_config  # noqa: E402
-    _intent_config._DEFAULT_ROUTER_MODE = "rules"  # Part C: this eval measures the rules router (no intent calls)
-    from backend.companion.engine import config as _engine_config
-    _engine_config.FORCE_LEGACY = True  # this eval measures the old companion (the engine is parked off here)
-    from backend.companion import commits as _commits
-
-    _commits.ONLY = False  # 23 Dec: it measures the card rules too (every card on), as tests/conftest.py every_card
+    eval_pins.old_companion(mp, every_card=True)
     from urllib.parse import urlparse
 
     from backend import oculiz_account

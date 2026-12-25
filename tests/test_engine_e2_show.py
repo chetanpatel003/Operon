@@ -130,12 +130,20 @@ async def test_the_overlay_gets_show_rings_while_the_dry_run_plan_card_is_up(mon
     async def answer_later():
         from backend.companion import act
 
-        await asyncio.sleep(0.1)
-        card = next(e for e in t.events if e.get("kind") == "engine_plan")
-        act.CONFIRMS.answer(card["id"], "dismiss")
+        def up():
+            return next((e for e in t.events if e.get("kind") == "engine_plan"), None)
 
-    asyncio.ensure_future(answer_later())
-    await entry.run(t, None, "send it")
+        # bug 100: when the card and both its rings are there, however slow this computer is; after 20 s as it is, so a
+        # card with no rings fails below
+        for _ in range(2000):
+            if up() and len({e["text"] for e in t.events if e.get("state") == "show"}) == 2:
+                break
+            await asyncio.sleep(0.01)
+        act.CONFIRMS.answer(up()["id"], "dismiss")
+
+    answer = asyncio.ensure_future(answer_later())
+    await asyncio.wait_for(entry.run(t, None, "send it"), 40)
+    await answer
     shows = [e for e in t.events if e.get("type") == "driving" and e.get("state") == "show"]
     assert {e["text"] for e in shows} == {'Click "To"', 'Click "Send"'} and len(shows) >= 2
     assert t.events[-1] == {"type": "driving", "state": "show_off", "id": ""} or any(

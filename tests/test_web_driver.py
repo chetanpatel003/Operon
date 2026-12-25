@@ -51,6 +51,16 @@ def _browsers_path() -> str | None:
     return None
 
 
+@pytest.fixture(autouse=True)
+def _browsers_path_put_back():
+    """_need_chromium points Playwright at the downloaded Chromium for its own test only."""
+    before = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    yield
+    os.environ.pop("PLAYWRIGHT_BROWSERS_PATH", None)
+    if before is not None:
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = before
+
+
 def _need_chromium() -> None:
     path = _browsers_path()
     if not path:

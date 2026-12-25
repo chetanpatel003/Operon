@@ -41,6 +41,7 @@ sys.path[:0] = [str(HERE), str(ROOT)]
 
 import pytest  # noqa: E402
 
+import eval_pins  # noqa: E402
 import run_tmp  # noqa: E402  F88: every temp folder inside this run's folder, deleted at the end
 
 from eval import credits as credits_mod  # noqa: E402
@@ -578,7 +579,8 @@ def write(runs: list[Run], mode: str, label: str = "", out: Path = RESULTS, as_k
     return path
 
 
-def main(argv=None) -> int:
+@eval_pins.undone
+def main(argv, mp) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--mode", choices=("replay", "live"), required=True)
     ap.add_argument("--tasks", default="", help="comma-separated task ids (default: all 26)")
@@ -603,13 +605,7 @@ def main(argv=None) -> int:
     # The home guard (tests/home_guard.py), offline and live. Live reads the sign-in token once, before the
     # guard goes on; after that the keychain is an in-memory one holding only that token.
     import home_guard
-    from backend.companion import intent_config as _intent_config  # noqa: E402
-    _intent_config._DEFAULT_ROUTER_MODE = "rules"  # Part C: this eval measures the rules router (no intent calls)
-    from backend.companion.engine import config as _engine_config
-    _engine_config.FORCE_LEGACY = True  # this eval measures the old companion (the engine is parked off here)
-    from backend.companion import commits as _commits
-
-    _commits.ONLY = False  # 23 Dec: it measures the card rules too (every card on), as tests/conftest.py every_card
+    eval_pins.old_companion(mp, every_card=True)
 
     secrets = None
     if a.mode == "live":

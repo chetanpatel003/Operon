@@ -38,7 +38,7 @@ class Opener(entry.OpenHost):
 
 
 @pytest.fixture(autouse=True)
-def computer(monkeypatch):
+def this_computer(monkeypatch):
     monkeypatch.setattr(apps, "_mac_apps", lambda: dict(INSTALLED))
     monkeypatch.setattr(apps, "_win_apps", lambda: dict(INSTALLED))
     stack = [{"app": "Blender", "process": "Blender", "title": "scene", "hwnd": 7, "pid": 70}]
