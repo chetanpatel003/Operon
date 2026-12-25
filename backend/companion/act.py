@@ -33,6 +33,7 @@ import os
 import re
 import threading
 import time
+import types
 import uuid
 import weakref
 from contextvars import ContextVar
@@ -129,6 +130,7 @@ class Action:
     older: str = ""                # F106: only an older task showed this target: its title, named on the card
     weight: int = 1                # F94: the files a change touches (a folder: every file inside); the plan card counts it
     said_yes: bool = False         # set by ask(): the user confirmed this action on the gate's own card
+    loss: tuple = ()               # bug 68: (kind, screen) of a press that deletes or cancels, as _loss_on read it
 
 
 # Bug 97: what the look a step was chosen from says about its screen (autopilot/gated.screen_of), for every gate that step
@@ -191,6 +193,27 @@ def _screen_texts(turn) -> list[str]:
     return out
 
 
+def _loss_on(turn, rec, action: Action, app: str) -> dict | None:
+    """Bug 68: what losses.py says of a press whose step brought no look: by the controls this turn read. There is no
+    quick check here, so what the rules can't tell asks too. The user's yes to the press that opened this dialog covers
+    it (losses.same_thing), once."""
+    from . import losses
+    from .autopilot.desktop.controls import to_control
+
+    raw = getattr(turn, "controls", None) or []
+    ctls = tuple(to_control(c, i + 1) for i, c in enumerate(raw))
+    look = types.SimpleNamespace(controls=ctls, data_text="", title="", where=app)
+    screen = losses.screen_of(look) if ctls else losses.screen_from(_screen_texts(turn), where=app)
+    name, role = action.label or str((action.control or {}).get("name") or ""), str(
+        (action.control or {}).get("role") or (action.control or {}).get("kind") or "")
+    kind, sure = losses.judge(name, role, screen)
+    yes = getattr(rec, "loss_yes", None)
+    action.loss = (kind, screen)
+    if not kind or yes is not None and yes.kind == kind and losses.same_thing(yes, name, screen):
+        return None
+    return {"loss": kind, "unsure": not sure}
+
+
 def _user_words(turn, task) -> tuple:
     """F117: the user's own words in this task (typed, or heard clearly), this turn's too: a Files link's data is
     the user's only when it is in these."""
@@ -220,13 +243,16 @@ async def check(turn, action: Action, who: str):
     task = getattr(turn, "task", None)
     texts = {**(getattr(task, "file_texts", None) or {}), **(getattr(turn, "files_texts", None) or {})}
     entries += tuple(gate.FileText(n, t) for n, t in texts.items())
+    screen = SCREEN.get()
+    if screen is None and action.kind == "click":
+        screen = _loss_on(turn, rec, action, app)  # bug 68: "Do it for me", a skill: no look came with the step
     d = gate.decide(action.kind, action.args, tier=tier, tools=tools, scope=sc or scope_mod.Scope(), app=app,
                     label=action.label or str((action.control or {}).get("name") or ""),
                     entries=entries, screen_texts=_screen_texts(turn),
                     user_asked=action.user_asked, source=action.source, grants=_grants_for(turn, who),
                     unseen=action.unseen, user_words=_user_words(turn, task),
                     code_links=tuple(getattr(turn, "code_links", None) or ()), control=action.control,
-                    screen=SCREEN.get(), field_name=str(action.args.get("field") or ""))
+                    screen=screen, field_name=str(action.args.get("field") or ""))
     if action.older and d.verdict == gate.ASK and d.row in ("unseen", "out_of_scope"):  # F106: either way it asks
         import dataclasses
         import os as _os
@@ -577,6 +603,8 @@ async def _act(turn, host, action: Action, profile: str | None = None, confirmed
             decision.row, NOT_IN_LOOK if who == "look" else NOT_HERE)
         turn.emit({"type": "notice", "message": msg})
         return Result("refused", {"profile": who, "tier": tier})
+    if action.kind == "click" and getattr(getattr(turn, "task", None), "loss_yes", None) is not None:
+        turn.task.loss_yes = None  # one yes covers the next press at most (bug 68)
     if decision.asks and not confirmed:
         res = await ask(turn, host, action, decision, tier, perform=perform)
         res.detail.setdefault("tier", tier)
@@ -636,6 +664,11 @@ async def ask(turn, host, action: Action, decision, tier: str, perform=None) -> 
     action.said_yes = True
     res = await (perform(turn, action, tier) if perform is not None else run(turn, host, action, tier))
     res.detail["confirmed"] = True
+    if action.loss and action.loss[0] and getattr(turn, "task", None) is not None:
+        from . import losses
+
+        turn.task.loss_yes = losses.yes_to(action.loss[0], decision.summary, action.label, " ".join(
+            _user_words(turn, turn.task)), action.loss[1])
     return res
 
 

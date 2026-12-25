@@ -39,9 +39,10 @@ def key_focus(name: str = "", role: str = "", *, address: bool = False, known: b
     """What the gate judges a key by (bug 71): the control that has the keyboard, and what kind of screen it is on.
     Never what the box holds, only whether that is a web address. `known` False: where the keyboard is can't be told.
     `screen`: an Observation."""
-    from .. import commits
+    from .. import commits, losses
 
-    return {"name": " ".join(str(name or "").split()), "role": str(role or "").lower(), "address": bool(address),
+    loss, sure = losses.judge(name, role, losses.screen_of(screen)) if role and screen is not None else ("", False)
+    return {"loss": loss if sure else "", "name": " ".join(str(name or "").split()), "role": str(role or "").lower(), "address": bool(address),
             "known": known, "live": commits.live_session(screen), "session": commits.session_of(screen), "ai": commits.ai_screen(screen),
             "email": commits.writes_email(screen)}
 
@@ -49,15 +50,15 @@ def key_focus(name: str = "", role: str = "", *, address: bool = False, known: b
 def screen_of(command: Command, obs) -> Optional[dict]:
     """What the gate judges any other step by (bug 97), from the look it was chosen from, as the engine's own check
     reads it: a call or a meeting, an AI assistant's chat, and the name of what a drag lets go on. None with no look."""
-    from .. import commits
-    from .tiers import _control_at
+    from .. import commits, losses
+    from .tiers import _control_at, loss_of
 
     if obs is None:
         return None
     under = _control_at(obs, command.x2, command.y2) if command.kind == CommandKind.DRAG and command.x2 is not None \
         and command.y2 is not None else None
     return {"live": commits.live_session(obs), "session": commits.session_of(obs), "ai": commits.ai_screen(obs),
-            "drop": under.name if under is not None else ""}
+            "drop": under.name if under is not None else "", "loss": loss_of(command, obs), "look": losses.screen_of(obs)}
 
 
 def focus_of(obs, control: Optional[Control] = None) -> dict:
@@ -112,6 +113,13 @@ class Gate:
             ctl["kind"] = "link" if got in ("link", "hyperlink") else "button" if got in POINT_BUTTONS else "control"
         if command.kind == CommandKind.KEY and focus is not None:
             ctl["focus"] = focus
+        if screen is not None and command.kind == CommandKind.CLICK_AT and command.button == "left" and not screen.get("loss"):
+            # bug 68: what Accessibility says is at the point, which the look may not have listed
+            from .. import losses
+
+            loss, sure = losses.judge(str((at_point or {}).get("name") or ""), str((at_point or {}).get("kind") or ""),
+                                      screen.get("look") or losses.Screen())
+            screen = {**screen, "loss": loss if sure else ""}
         done: list[ActResult] = []
 
         async def perform(turn, action, tier):

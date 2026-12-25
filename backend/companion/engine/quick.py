@@ -6,7 +6,9 @@
     do_it      does the request ask Oculiz to carry it out itself, not only to tell or show? -> bool
     left       does the request still need something, with what was opened and what is on the screen? -> bool
     commits    does this key reach other people, spend money, or do what can't be undone? -> bool
-    orders     would Enter in this box place an order or pay? -> bool
+    orders     would Enter in this box place an order, pay or send a form in? -> bool
+    deletes    does this Delete key remove something for good? -> bool
+    same       is this dialog about what the user agreed to, and no more? -> bool
 
 Every question has a timeout. A decider that fails or times out falls back to the offline check (no model, no network);
 a decider that answers nonsense (no answer, out of range) gives no answer at all, and the caller treats that the safe
@@ -27,8 +29,10 @@ from . import risky
 
 FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT = "for_me", "step_done", "risk", "about_contents", "do_it"
 COMMITS, SHORTCUT, PRESS, LEFT, KIND, ORDERS = "commits", "shortcut", "press", "left", "kind", "orders"
-QUESTIONS = (FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT, COMMITS, SHORTCUT, PRESS, LEFT, KIND, ORDERS)
-KINDS = ("send", "submit", "order", "pay", "none")  # what a request asks for in the end (kind)
+DELETES, SAME = "deletes", "same"  # bug 68
+QUESTIONS = (FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT, COMMITS, SHORTCUT, PRESS, LEFT, KIND, ORDERS,
+             DELETES, SAME)
+KINDS = ("send", "submit", "order", "pay", "delete", "cancel", "none")  # what a request asks for in the end (kind)
 DEFAULT_TIMEOUT_S = 2.5
 
 
@@ -90,7 +94,7 @@ class OfflineQuick:
             from ..terminal import words
 
             return words.asks_contents(_request(text))
-        if question in (DO_IT, COMMITS, SHORTCUT, PRESS, LEFT, KIND, ORDERS):
+        if question in (DO_IT, COMMITS, SHORTCUT, PRESS, LEFT, KIND, ORDERS, DELETES, SAME):
             # no word table judges it: with no model there is no answer, and the caller lets the done stand (do_it),
             # asks the user (commits, shortcut, press, kind, orders) or has the planner look again (left)
             raise Malformed("needs the model")
@@ -186,10 +190,11 @@ _PROMPTS = {
              'message, a comment, a post, an email, a form sent in), spend money, or do something that cannot be undone? '
              'A search, a filter, an address, a question to an AI assistant, a note or a draft does not. When you cannot '
              'tell, answer true. Answer JSON {"answer": true|false}.',
-    ORDERS: 'The cursor is in FIELD, on this SCREEN. Would pressing KEY there, now, place an order, book, or pay? In a '
+    ORDERS: 'The cursor is in FIELD, on this SCREEN. Would pressing KEY there, now, place an order, book, pay, or send '
+            'a form with the user\'s details to the website? In a '
             'form it presses the form\'s own button. Going on to a later step, applying a code, changing a quantity, '
-            'saving an address, signing in, filtering or searching does not order or pay; the last step of a checkout '
-            'does. Names can be in any language. When you cannot tell, answer true. Answer JSON {"answer": true|false}.',
+            'saving an address, signing in, filtering or searching does none of these; the last step of a checkout '
+            'or of a form does. Names can be in any language. When you cannot tell, answer true. Answer JSON {"answer": true|false}.',
     SHORTCUT: 'In this APP, on this SCREEN, does the keyboard shortcut KEY send or publish something to other people, '
               'submit a form, place an order, pay, or end a call or meeting? Shortcuts that open, close, move, show, '
               'format, select, save or delete do not. A shortcut the APP does not have does nothing: answer false. '
@@ -197,16 +202,26 @@ _PROMPTS = {
     KIND: 'What does the user\'s REQUEST ask the assistant to get done in the end? "send": give a message, an email, '
           'a post, a comment or a file to other people (telling or letting someone know is one). "submit": hand in a '
           'form or an application, or sign up. "order": buy, order, book, reserve or call for something. "pay": pay a '
-          'bill or transfer money. "none": anything else, such as to search, open, read, play, write or edit a file, '
+          'bill or transfer money. "delete": delete or discard something for good, such as an account, a chat or a '
+          'draft. "cancel": cancel an order or a booking. "none": anything else, such as to search, open, read, play, write or edit a file, '
           'change a setting, answer a question or ask an AI assistant. The REQUEST can be in any language. When it '
           'only carries on EARLIER ("do it", "yes, that one"), answer for the two together. '
-          'Answer JSON {"answer": "send"|"submit"|"order"|"pay"|"none"}.',
-    PRESS: 'Would pressing BUTTON, by itself, on this SCREEN send or publish something to other people, submit a form, '
-           'place an order or pay? Its name can be in any language. A button that opens, picks, searches, attaches, '
-           'goes back or only moves on to a later step does not; the button of the last step does. Judge this one '
+          'Answer JSON {"answer": "send"|"submit"|"order"|"pay"|"delete"|"cancel"|"none"}.',
+    PRESS: 'Would pressing BUTTON, by itself, on this SCREEN send or publish something to other people, send a form with the '
+           'user\'s details to a website, place an order, pay, delete or discard something that cannot be got back, or '
+           'cancel an order or a booking? Its name can be in any language. A button that opens, picks, searches, attaches, '
+           'goes back, saves or only moves on to a later step does not; the button of the last step does. Nor does one that '
+           'takes something off a cart, a list or a filter, unlikes, unfollows, closes a dialog, or deletes what the '
+           'screen says goes to a bin or can be undone. Judge this one '
            'press, not the TASK, by its name and what is AROUND IT. One with no name is an icon: go by what is around '
            'it and whether a form or an order is finished here. When you cannot tell, answer true. '
            'Answer JSON {"answer": true|false}.',
+    DELETES: 'In this APP, with SELECTED selected, would pressing KEY delete something that cannot be got back? Going back, '
+             'editing text, opening a dialog, and moving a file or an email to a bin do not. When you cannot tell, '
+             'answer true. Answer JSON {"answer": true|false}.',
+    SAME: 'The user agreed to AGREED TO. That opened the DIALOG. Would pressing BUTTON in it do that same thing to that '
+          'same thing, and nothing more? Answer false when the DIALOG names another person, chat, order or item, or '
+          'does more: more items, for everyone. When you cannot tell, answer false. Answer JSON {"answer": true|false}.',
     ABOUT_CONTENTS: 'Does the user\'s REQUEST ask about what is written inside a file: to read it, say what it says or '
                     'holds, summarise, explain, quote, analyse, total or search its text? "It", "that" or "this" may '
                     'mean a file named under EARLIER. Finding, opening, listing, moving, renaming or deleting a file, or '

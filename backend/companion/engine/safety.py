@@ -342,8 +342,10 @@ class Safety:
     def _commits_to(self, kind: str) -> None:
         import dataclasses
 
-        from .. import commits
+        from .. import commits, losses
 
+        if kind in losses.LOSSES:
+            self._scope = dataclasses.replace(self._scope, kinds=frozenset({kind}))
         got = {"send": commits.SEND, "submit": commits.SUBMIT, "order": commits.PAY, "pay": commits.PAY}.get(kind)
         if got:  # as a request whose own words say it: an order is paid for (commits.words_kinds), and scope's groups
             group = "pay" if got == commits.PAY else "send"
@@ -371,7 +373,10 @@ class Safety:
             for kind in ("send", "submit", "pay"):
                 self._scope = was
                 self._commits_to(kind)
-                if self.commit_of(cmd, ctl, obs, goal) or not searched and tiers.unplaced(cmd, obs, self._scope):
+                press = tiers.unplaced(cmd, obs, self._scope)
+                if press is not None and press.why:
+                    return False  # bug 68: checked by name, whatever the request is
+                if self.commit_of(cmd, ctl, obs, goal) or not searched and press is not None:
                     return True
             return False
         finally:
@@ -431,20 +436,23 @@ class Safety:
                                   live=commits.live_session(obs), focused=focused, alone=not self.look_is_old
                                   and obs is not None and sum("focused" in c.state for c in obs.controls) == 1)
         if kind == commits.SEND and commits.ai_screen(obs):
-            return ""  # asking an AI assistant (its Send button, Enter) is a search, not a message to a person
-        return kind
+            kind = ""  # asking an AI assistant (its Send button, Enter) is a search, not a message to a person
+        return kind or tiers.loss_of(cmd, obs)  # bug 68
 
     async def assess(self, cmd: Command, ctl: Optional[Control], obs: Observation, mode: Mode,
                      goal: str = "", use_model: bool = True) -> Verdict:
         """The user, 23 Dec: a card only for a submit, a send, an order or a payment (commits.py). Every rule below
         still runs (refusals stay: a password box, Oculiz's own window, a fact nobody gave); a CONFIRM for any other
         step goes through, traced as no_card:<rule>."""
-        from .. import commits
+        from .. import commits, losses
 
         v = await self._assess(cmd, ctl, obs, mode, goal, use_model)
         if not commits.ONLY or v.action == DENY:
             return v
         kind = self.commit_of(cmd, ctl, obs, goal)
+        if kind in losses.LOSSES:
+            return Verdict(CONFIRM, f"commit:{kind}", losses.card(kind, tiers.losses_name(cmd, obs), _app(obs)),
+                           v.risk, v.ms, v.source)
         if kind:
             if v.action == CONFIRM:
                 return v  # its rule and card stay: the engine words a send's card with the message and the person
@@ -496,7 +504,7 @@ class Safety:
             return Verdict(ALLOW, "fast:typing")
         from .. import commits
 
-        if commits.ONLY and not self.commit_of(cmd, ctl, obs, goal):
+        if commits.ONLY and (tiers.loss_of(cmd, obs) or not self.commit_of(cmd, ctl, obs, goal)):  # (a loss: assess asks)
             # 23 Dec: the risk model only ever decided whether to ask, and only a commit asks now: no call, no wait
             return Verdict(ALLOW, "no_card:not_a_commit")
         decider = None if mode in (Mode.DRY_RUN, Mode.GUIDE) or not use_model else self.quick

@@ -39,9 +39,9 @@ def question(key: str, name: str, page: str, obs: Observation, task: str) -> str
                       f"SCREEN: {_line(obs.title, 120)}", f"KEY: {key}", f"FIELD: {field}", beside(obs)])
 
 
-def doubt_card(key: str, name: str) -> str:
+def doubt_card(key: str, name: str, pays: bool = True) -> str:
     where = f" in {PRIVATE}" if name == PRIVATE else f' in "{_line(name, 40)}"' if name else ""
-    return f"Press {key}{where}? It may place the order."
+    return f"Press {key}{where}? It may {'place the order' if pays else 'send this form with your details'}."
 
 
 def place(name: str, page: str, obs: Optional[Observation]) -> tuple:

@@ -159,7 +159,7 @@ def test_tiers_click_on_another_sites_link_runs():
     sc = build("send the amazon link for the inner game of tennis to chetan on whatsapp")
     obs = _obs([_ctl(1, "Add to Cart"), _ctl(2, "Delete"), _ctl(3, "Send")])
     assert tiers.check(_click(1), obs, sc).tier != Tier.ASK
-    assert tiers.check(_click(2), obs, sc).tier != Tier.ASK
+    assert tiers.check(_click(2), obs, sc).tier == Tier.ASK  # 26 Dec (bug 68): a delete asks
     assert tiers.check(_click(3), obs, sc).tier == Tier.ASK
 
 

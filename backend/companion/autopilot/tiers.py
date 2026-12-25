@@ -475,12 +475,17 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
     """The Verdict for one command (_check), then the user's rule of 23 Dec: a step asks (Tier.ASK) only when it submits,
     sends, orders or pays (commits.py). Any other ASK runs as a change. NEVER (a password box, a card number, a fact
     nobody gave, a limit) is unchanged: refusals aren't cards."""
-    from .. import commits
+    from .. import commits, losses
 
     v = _check(command, obs, scope, min_tier=min_tier, visited=visited)
     if not commits.ONLY or v.tier == Tier.NEVER:
         return v
+    if v.tier == Tier.ASK and min_tier is not None and min_tier >= Tier.ASK:
+        return v  # bug 68: a recipe's step marked "always ask"
     kind = commit_of(command, obs, scope)
+    if kind in losses.LOSSES:
+        name = losses_name(command, obs)
+        return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, losses.card(kind, name, _where(obs)), v.source)
     if kind:
         if v.tier == Tier.ASK:
             return v
@@ -491,6 +496,9 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
             named = (c.name if c is not None else "") or command.text or ""
         return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, commits.card_line(kind, named, _where(obs), commits.session_of(obs)),
                        v.source)
+    if command.kind == CommandKind.KEY and losses.key_deletes(command.key or "", obs)[0]:
+        card = losses.card(losses.DELETE, command.key, _where(obs), sure=False)
+        return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, card, v.source)
     if command.kind == CommandKind.KEY and unfamiliar(command.key or ""):
         # Bug 106: what it does depends on the app. Here it asks; the engine has its own check instead (a quick AI call)
         return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, f"Press {command.key} in {_where(obs)}?", v.source)
@@ -511,9 +519,45 @@ def _steered() -> tuple:
     return (Tier.NEVER, errors.INJECTED) if commits.ONLY else (Tier.ASK, errors.FROM_PAGE)
 
 
+_NOT_PRESSED = frozenset({"textbox", "edit", "textarea", "searchbox", "combobox", "row", "listitem", "cell", "option",
+                          "dataitem", "treeitem"})
+
+
+def losses_name(command: Command, obs: Observation) -> str:
+    """What a card about a loss calls the press: the button, or the key."""
+    p = pressed(command, obs)
+    return (p.name if p is not None else "") or command.key or ""
+
+
+def loss_of(command: Command, obs: Optional[Observation], *, unsure: bool = False) -> str:
+    """Bug 68: losses.py's answer for a command on this screen: "delete", "cancel" or "". Judged by what is at the point
+    and by the label the AI gave it. `unsure`: only what the rules can't tell."""
+    from .. import commits, losses
+
+    if obs is None or not commits.ONLY:  # with every card on, the older rules ask about these themselves
+        return ""
+    if command.kind == CommandKind.KEY and command.key in losses.DELETE_KEYS:
+        kind, sure = losses.key_deletes(command.key, obs)
+        return kind if sure and not unsure else ""  # not sure: the key's own check (loop._key_deletes, check above)
+    p = pressed(command, obs)
+    if p is None:
+        return ""
+    screen = losses.screen_of(obs)
+    got = [losses.judge(p.name, p.role, screen)]
+    if command.kind == CommandKind.CLICK_AT and command.text and (p.role or "").lower() not in _NOT_PRESSED:
+        got.append(losses.judge(command.text, "", screen))
+    if any(k and s for k, s in got):
+        return "" if unsure else next(k for k, s in got if k and s)
+    return next((k for k, _s in got if k), "") if unsure else ""
+
+
 def commit_of(command: Command, obs: Observation, scope: TaskScope) -> str:
-    """commits.py's answer for a command on this screen: send, submit, order, pay, end (a call) or ""."""
-    from .. import commits
+    """commits.py's answer for a command on this screen: send, submit, order, pay, end (a call), delete, cancel or ""."""
+    return _commit_of(command, obs, scope) or loss_of(command, obs)
+
+
+def _commit_of(command: Command, obs: Observation, scope: TaskScope) -> str:
+    from .. import commits, losses
 
     kind = command.kind
     name, role, field, drop, value = "", "", "", "", ""
@@ -546,6 +590,10 @@ def commit_of(command: Command, obs: Observation, scope: TaskScope) -> str:
             and not commits.looks_like_address(value) and not commits.writes_email(obs) and commits.order_buttons(obs) \
             and not commits.ai_screen(obs):
         return commits.ORDER  # bug 130: Enter may press that button. There is no model here to ask (the engine has one)
+    if not got and kind == CommandKind.KEY and command.key in commits.SEND_KEYS and focused \
+            and focused[1].lower() in commits._TEXT_BOXES and commits.ordinary_box(focused[0], obs.where or "") \
+            and losses.filled_form(obs):
+        return commits.SUBMIT  # bug 68: the same for a website's form with the user's details in it
     return "" if got == commits.SEND and commits.ai_screen(obs) else got  # asking an AI is a search
 
 
@@ -556,6 +604,7 @@ class Press:
     role: str
     control: Optional[Control] = None
     box: Optional[tuple] = None
+    why: str = ""  # bug 68: what the rules think it may do ("delete", "cancel", "form"); "": it may send
 
 
 def pressed(command: Command, obs: Observation) -> Optional[Press]:
@@ -585,12 +634,19 @@ def pressed(command: Command, obs: Observation) -> Optional[Press]:
 
 def unplaced(command: Command, obs: Observation, scope: TaskScope) -> Optional[Press]:
     """Bug 122: the button this presses, when the task commits to something and no rule can place the name
-    (commits.unplaced), so it may be the send. The caller has asked commit_of first. None otherwise."""
-    from .. import commits
+    (commits.unplaced), so it may be the send. Bug 68: or, in any task, one that may delete, cancel or send a filled-in
+    form (losses.py). The caller has asked commit_of first. None otherwise."""
+    from .. import commits, losses
 
     p = pressed(command, obs)
-    if p is None or commits.ai_screen(obs):
+    if p is None:
         return None
+    if loss := loss_of(command, obs, unsure=True):
+        return replace(p, why=loss)
+    if commits.ai_screen(obs):
+        return None
+    if losses.sends_form(p.name, p.role, obs):
+        return replace(p, why="form")
     live = commits.live_session(obs)
     fact = _known_by(p.control, obs) if p.control is not None and not in_words(p.name) else ""
     if fact:  # judged by it, and a fact that commits is checked too: it isn't the button's own name
@@ -615,7 +671,13 @@ def _known_by(c: Control, obs: Observation) -> str:
 
 
 def unplaced_card(press: Press, where: str) -> str:
+    from .. import losses
+
     name = " ".join(visible(press.name).split())[:60]
+    if press.why in losses.LOSSES:
+        return losses.card(press.why, press.name, where, sure=False)
+    if press.why == "form":
+        return f'Press "{name}" in {where}? It may send this form with your details.'
     what = f'"{name}"' if name else "a button with no name"
     return f"Press {what} in {where}? It may send, submit or order something."
 

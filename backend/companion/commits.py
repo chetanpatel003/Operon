@@ -29,6 +29,7 @@ from ..same_name import both, either, in_words, readings, visible
 SEND, SUBMIT, ORDER, PAY, END = "send", "submit", "order", "pay", "end"
 KINDS = (SEND, SUBMIT, ORDER, PAY, END)
 ASKS = frozenset({SEND, SUBMIT, ORDER, PAY})  # what a request can commit to; ending a call asks only on a call's screen
+# Bug 68: two more kinds of press that ask, whatever the user's words asked. They need the screen: losses.py judges them.
 
 # END's words. What a live session is called, and the verbs that leave or end one. A bare "Leave", "End" or "Hang up"
 # is an END only on a screen that is a live session (live_session); "Leave page" or "Exit" on a form never is.
@@ -204,9 +205,19 @@ _TASK_WORDS = (
 _ADDRESS = re.compile(r"\S*[./]\S*[./]\S*|\S+\.(?:com|org|net|in|io|co|ai|app|dev|gov|edu)\b\S*|https?://\S+", re.I)
 
 
+_BOOKING = r"(?:order|booking|reservation|appointment|ticket|trip|ride|flight)s?"
+_CANCEL_ASKED = re.compile(rf"\bcancel\w*\s+(?:(?!(?:and|then|or)\b)[^\s,;]+\s+){{0,3}}?{_BOOKING}\b|"
+                           rf"\b{_BOOKING}\s+(?:ko\s+)?cancel\s+kar\w*", re.I)
+_DELETE_ASKED = re.compile(r"\b(?:delete|erase|discard|wipe|mita(?:o|do|ein|yen))\b|डिलीट|मिटा", re.I)
+
+
 def words_kinds(request: str) -> set:
+    from .losses import CANCEL, DELETE
+
     words = _ADDRESS.sub(" ", request or "")
-    return {k for k, rx in _TASK_WORDS if rx.search(words)}
+    left = _CANCEL_ASKED.sub(" ", words)  # "cancel my order" orders nothing
+    out = {k for k, rx in _TASK_WORDS if rx.search(left)}
+    return out | ({CANCEL} if left != words else set()) | ({DELETE} if _DELETE_ASKED.search(left) else set())
 
 
 def task_kinds(scope, words=()) -> set:
@@ -304,8 +315,15 @@ def unplaced(name: str, role: str = "", scope=None, *, live: bool = False) -> bo
     the send in a language no list has ("Küldés"). Not one: a name a rule knows as a commit or as none (Cancel, Attach,
     Search, a number pad's key), one that starts with an English word the rules read and don't count as a commit (Share,
     Continue, Add to Cart: the user, 23 Dec), the chat of the person the task names, a link, a row, a box or a tab."""
-    if (role or "").lower().strip() in NOT_BUTTONS or not task_kinds(scope) & ASKS:
+    from .losses import LOSSES, moves_on
+
+    kinds = task_kinds(scope)
+    if (role or "").lower().strip() in NOT_BUTTONS or not kinds & (ASKS | LOSSES):
         return False
+    if not kinds & ASKS and both(moves_on, name):
+        return False  # "Next", "Search", "Save": in a task that only deletes or cancels
+    if kinds & LOSSES and either(lambda n: bool(_GENERIC.match(_clean(n))), name):
+        return True  # bug 68: the "Confirm" of a dialog no rule could read, in a task that deletes or cancels
     return bool(either(lambda n: _unplaced(n, role, scope, live), name))
 
 
