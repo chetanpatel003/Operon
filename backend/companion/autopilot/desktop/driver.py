@@ -881,17 +881,18 @@ class DesktopDriver:
         return await self._gate(command).run(command, c, self.scope.app, self._sure_click(done, x, y, raw))
 
     async def _cursor_reaches(self, P, rect, x, y, click, wait_s: float = FOCUS_WAIT_S, box=None, before=None):
-        """After a click into a box: the focused element once the cursor is in that box. {} when focus can't be read
-        or sits on no box we can place (as before: typing goes on). None when it stays in ANOTHER text box, after
-        one more try (accessibility focus there, then `click`). A box may jump when it gets the cursor: one of
-        `box`'s kind and name counts too, when the cursor wasn't there `before` the click."""
+        """After a click into a box: the focused element once the cursor is in that box, or in the editor it opened
+        (_in_another_box says which). {} when focus can't be read or sits on no box we can place (as before: typing
+        goes on). None when it stays in ANOTHER text box, after one more try (accessibility focus there, then `click`).
+        A box may jump when it gets the cursor: one of `box`'s kind and name counts too, when the cursor wasn't there
+        `before` the click."""
         def reached(f) -> bool:
             return _overlaps(f.get("rect"), rect) or bool(
                 box and readback.same_box(f, box) and not _overlaps(f.get("rect"), (before or {}).get("rect")))
 
         loop = asyncio.get_running_loop()
         end = loop.time() + wait_s
-        tried = False
+        tried = opened = False
         while True:
             try:
                 f = await asyncio.to_thread(P.focused) or {}
@@ -899,8 +900,15 @@ class DesktopDriver:
                 return {}
             if not f or not f.get("rect") or not rect or reached(f):
                 return f
-            if str(f.get("kind") or "") != "edit":
+            if not _takes_text(f):
                 return f  # a pane or a document holds focus: not a different box, so typing goes on as before
+            if not self._in_another_box(f, rect, before):
+                if opened:
+                    return f
+                opened = True  # its own editor, when the cursor is still there at the next read
+                await self._sleep(0.08)
+                continue
+            opened = False
             if loop.time() < end:
                 await self._sleep(0.08)
                 continue
@@ -921,6 +929,18 @@ class DesktopDriver:
             if not (await click()).ok:
                 return None
             end = loop.time() + wait_s
+
+    def _in_another_box(self, f: dict, rect, before) -> bool:
+        """The text box `f` has the cursor, and it isn't at `rect`, where we clicked. Is it another box (bug 28)? Yes when
+        the cursor was in it `before` the click, or it is a different box on the look; and when what had the cursor
+        before can't be read, an edit is (as before) and a combo box can't be told. Else our click opened it: a search
+        panel's or a popup's own editor, and the words belong there."""
+        if any(_takes_text(c) and _same_focus(f, c) and not _overlaps(c.get("rect"), rect)
+               for c in (getattr(self, "_raw", None) or {}).values()):
+            return True
+        if (before or {}).get("rect"):
+            return _takes_text(before) and _same_focus(f, before)
+        return f.get("kind") == "edit"
 
     async def _typed_in(self, P, box, held, text: str) -> tuple:
         """(are the words in, where the cursor is, the box to set when they aren't), after typing: readback.py.
@@ -978,12 +998,13 @@ class DesktopDriver:
                 f = await asyncio.to_thread(P.focused) or {}
             except Exception:
                 f = {}
+            before = f
             if not _overlaps(f.get("rect"), raw.get("rect")):
                 r = await click()
                 if not r.ok:
                     return r
                 await self._sleep(TYPE_FOCUS_S)
-                f = await self._cursor_reaches(P, raw.get("rect"), x, y, click, box=raw, before=f)
+                f = await self._cursor_reaches(P, raw.get("rect"), x, y, click, box=raw, before=before)
                 if f is None:
                     # the cursor is in another box: typing now would put the words there (live, 23 Dec: the phone
                     # number went into "Customer name:"). Nothing is typed; the planner looks again.
@@ -992,13 +1013,17 @@ class DesktopDriver:
                 return done(False, reason=errors.SECURE_FIELD)
             if str(f.get("kind") or "") in _NOT_FOR_TEXT and not _SUM.fullmatch(command.text or ""):
                 return done(False, reason=NO_CURSOR)  # the click didn't put a cursor anywhere: letters would be keys
+            where, held = await asyncio.to_thread(readback.cursor, P, raw, Held(f) if _takes_text(f) else None)
+            if where == readback.NO_BOX and held is None:
+                return done(False, reason=errors.SECURE_FIELD)  # the cursor has gone to a private field since
+            if where == readback.ELSEWHERE and self._in_another_box(held.info, raw.get("rect"), before):
+                return done(False, reason=FOCUS_ELSEWHERE)  # it has moved on to another box since
             had = str(f.get("value") or c.value or "")
             if had.strip() and kind in ("edit", "combobox", "searchbox", "textbox", "") and not raw.get("page"):
                 try:
                     await asyncio.to_thread(P.input, "browser", what="key", key="cmd+a", pid=pid)
                 except Exception:
                     pass
-            where, held = await asyncio.to_thread(readback.cursor, P, raw)
             held = held if where == readback.HERE else None  # words in another box are never "in"
             ok = await type_text(P, command.text, pid)
             if not ok:
@@ -1384,6 +1409,19 @@ def _stable(name: str) -> str:
     if t and head[:t.start()].strip():
         head = head[:t.start()]  # a chat or mail row: its title, then the time, then who wrote the last message
     return " ".join(_CHANGING.sub(" ", head).split()).lower()
+
+
+def _takes_text(f) -> bool:
+    return bool(f) and (f.get("kind") in readback.TEXT_KINDS or bool(f.get("editable")))
+
+
+def _same_focus(a: dict, b: dict) -> bool:
+    """Two reads of the box with the cursor are the same box: about the same place, or its kind and name. A small box
+    over a big one isn't the big one."""
+    if a.get("rect") and b.get("rect") and iou(a["rect"], b["rect"]) >= 0.5:
+        return True
+    p, q = (" ".join(str(d.get("name") or "").split()).casefold() for d in (a, b))
+    return bool(p) and p == q and a.get("kind") == b.get("kind")
 
 
 def _same_thing(before, now) -> bool:
