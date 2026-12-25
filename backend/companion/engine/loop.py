@@ -1014,6 +1014,7 @@ class Engine:
         self._stop_reason = ""
         self.looks = 0
         self.acted = 0
+        self.acted_at: Optional[float] = None  # when the last press or typing was over (late_windows)
         self._driven = 0  # commands sent to the screen through the actor (click, type, key, scroll): not opens, play or Files
         self._opens = 0  # how many of those only opened an app or a page
         self._bad = 0
@@ -3513,6 +3514,7 @@ class Engine:
             res = await self.actor(cmd, ctl, self._obs, confirmed)
             self.acted += 1
             self._driven += 1
+            self.acted_at = time.monotonic()
         if res.ok:
             self._worked += 1
             self._handed_in_row = 0

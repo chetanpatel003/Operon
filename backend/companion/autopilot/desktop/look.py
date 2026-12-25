@@ -37,6 +37,10 @@ def _area(w: dict) -> float:
         return 0.0
 
 
+def _place(c: dict) -> tuple:
+    return c.get("kind"), c.get("name"), tuple(c.get("rect") or ())
+
+
 def _same_app(w: dict, main: dict) -> bool:
     if main.get("pid") and w.get("pid"):
         return int(w["pid"]) == int(main["pid"])
@@ -67,6 +71,13 @@ class Scope:
             stack = []
         others = {int(x.get("hwnd") or 0) for x in stack if _same_app(x, w) and x.get("hwnd") != w.get("hwnd")}
         return cls(window=w, already_open=others, app=str(w.get("app") or w.get("process") or ""))
+
+    def opened(self) -> set[tuple[int, int]]:
+        """(pid, hwnd) of the windows on the screen that the app opened since the driver started."""
+        pid, main = int(self.window.get("pid") or 0), int(self.window.get("hwnd") or 0)
+        seen = {int(w.get("hwnd") or 0) for w in platform.get().windows().stack
+                if pid and int(w.get("pid") or 0) == pid}
+        return {(pid, h) for h in seen - self.already_open - {0, main}}
 
 
 def _may_work_here(P, scope: Scope, front: int, same: list[dict]) -> bool:
@@ -162,7 +173,12 @@ def gather(scope: Scope, timeout: float = 0.9) -> tuple[list[dict], Look, dict]:
             h = int(w.get("hwnd") or 0)
             if h and h != hwnd and h not in scope.already_open and _same_app(w, main) \
                     and _area(w) < MAIN_SIZED * _area(main):  # another window of its own size is no dialog
-                for c in _tagged(P.snapshot(w, w.get("rect")) or [], f"{scope.app}:dialog"):
+                its = _tagged(P.snapshot(w, w.get("rect")) or [], f"{scope.app}:dialog")
+                # Bug 148: with a panel open, asking for the main window can give the panel's own controls (its tree is
+                # the only one the app offers). They are the panel's: listed once, as in it.
+                there = {_place(c) for c in its}
+                out = [c for c in out if c.get("in_window") not in (None, hwnd) or _place(c) not in there]
+                for c in its:
                     c["dialog"], c["in_window"] = c.get("dialog") or "dialog", h
                     out.append(c)
         for w in wins.popups:

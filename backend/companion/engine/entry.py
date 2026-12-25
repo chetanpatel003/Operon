@@ -24,6 +24,7 @@ from . import direct as direct_mod
 from . import config, instant as instant_mod, modes
 from .actor import GateActor
 from .killswitch import KillSwitch
+from .late_windows import LateWindows
 from .loop import ASKED, DECLINED, DONE, FAILED, LIMIT, PLANNED, REFUSED, STOPPED, Engine, EngineResult
 from .modes import Mode
 
@@ -131,9 +132,10 @@ def task_window(turn, wins) -> Optional[dict]:
     return None
 
 
-def remember_task_window(turn, driver, acted: int) -> None:
+def remember_task_window(turn, driver, acted: int, acted_at: Optional[float] = None) -> None:
     """After a task acted on a window, that window is the task's (a later request carrying the task on goes back to
-    it). A request that only answered (acted nothing) never changes it."""
+    it). A request that only answered (acted nothing) never changes it. acted_at: when it last pressed or typed
+    something (time.monotonic), for a window that is still to come (late_windows)."""
     task = getattr(turn, "task", None)
     win = getattr(getattr(driver, "scope", None), "window", None)
     if task is None or not acted or not isinstance(win, dict) or not win.get("hwnd") or not win.get("pid"):
@@ -142,6 +144,9 @@ def remember_task_window(turn, driver, acted: int) -> None:
         return
     try:
         task.work_window = {k: win.get(k) for k in ("hwnd", "pid", "process", "app", "title")}
+        task.opened_windows = driver.scope.opened() | (getattr(task, "opened_windows", None) or set())
+        if acted_at is not None:
+            task.late_windows = LateWindows(task, driver, acted_at).start()
     except Exception:
         pass
 
@@ -150,6 +155,22 @@ def remember_task_window(turn, driver, acted: int) -> None:
 # window. Live, 19 Dec: with Excel brought forward, "scroll down" went back to the Edge window the last task used and
 # scrolled it. (A request carrying the task's work on, "add the Fade transition to it", still goes back.)
 HERE_KINDS = frozenset({"scroll", "page", "sideways", "press", "click", "type", "undo", "tab", "browser"})
+
+
+def _knows_its_own(turn, d):
+    """Bug 148 (live, 25 Dec): "New Chat" opened a panel, the task stopped, and after "continue" every type into that
+    panel was refused: the new driver took it for a window the user had open. What the task's app opened while the task
+    worked stays the task's, and so does the panel its last press brings up just after (late_windows). Any other window
+    opened after it stopped isn't: nobody can say whose that is."""
+    task = getattr(turn, "task", None)
+    late = getattr(task, "late_windows", None)
+    if late is not None:
+        late.look()  # one that came up since its last look
+    opened = getattr(task, "opened_windows", None)
+    if opened:
+        pid = int(d.scope.window.get("pid") or 0)
+        d.scope.already_open -= {h for p, h in opened if p == pid}
+    return d
 
 
 async def _front_driver(turn, here: bool = False):
@@ -223,12 +244,12 @@ async def _front_driver(turn, here: bool = False):
 
         unread = page_unread(platform.get(), front)
         if not unread:
-            return bdriver.BrowserDriver(turn, dict(front), bundle=bundle)
+            return _knows_its_own(turn, bdriver.BrowserDriver(turn, dict(front), bundle=bundle))
         # W1: its page can't be read (Windows today): that window as an app (its tree), never another tab
     d = DesktopDriver(turn, dict(front))
     d.page_unread = unread  # for the trace
     d.hand_to_user = False  # the engine finds another way itself (driver.hand_to_user)
-    return d
+    return _knows_its_own(turn, d)
 
 
 ACCESSIBILITY_LINE = ("I can't read or click in your apps yet: Oculiz needs Accessibility. Open System Settings, "
@@ -1132,7 +1153,7 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
         RUNNING = None
         ui.unring()
         ui.pointer_off()
-        remember_task_window(turn, eng.driver, eng.acted)
+        remember_task_window(turn, eng.driver, eng.acted, eng.acted_at)
         if office is not None:
             try:
                 await office.close()

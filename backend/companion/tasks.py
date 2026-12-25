@@ -195,6 +195,8 @@ class TaskRecord:
         self._files: list[str] = []
         self.made: set = set()                # files this task made (oculiz make): its own to change without asking
         self.work_window: dict | None = None  # the window this task last acted in (engine/entry.py: back to it)
+        self.opened_windows: set = set()  # (pid, hwnd) its app opened while it worked: a panel, a dialog (entry.py)
+        self.late_windows = None  # the short look for one its last press still brings up (engine/late_windows.py)
         self._approvals: list[Approval] = []
         self._scope = Scope()
         self.scope_info: dict = {}            # how the scope was built (scope.build), for the trace
