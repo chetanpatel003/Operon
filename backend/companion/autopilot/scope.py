@@ -177,6 +177,7 @@ class TaskScope:
     # under one of them (shop.example.com under example.com) or its www twin is theirs; a sibling on the same
     # registrable domain (elsewhere.example.com next to shop.example.com) is not, and asks. The limit counts sites.
     hosts: frozenset = frozenset()
+    kinds: frozenset = frozenset()  # commits.py's kinds the engine's quick check found in the request (bug 123)
 
     # -- what is the user's ---------------------------------------------------------------------------------
     @property

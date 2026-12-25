@@ -860,6 +860,7 @@ def key_as_control(line: str, obs: Optional[Observation]) -> str:
     return f"click @{hits[0].ref}" if len(hits) == 1 else line
 
 
+KIND_UNKNOWN = "kind_unknown"  # the card of a press that sends if the request does, and nobody could say (bug 123)
 OWN_CARD = frozenset({"end", "pay", "order"})  # commits.py's kinds whose card is never reworded as a send
 OWN_KEY_LINE = "Force quitting, logging out and locking are yours to do: I don't press those keys."
 
@@ -1003,6 +1004,7 @@ class Engine:
         self._seen = None  # the last picture the planner was shown
         self._shortcuts: dict = {}  # (app, window, shortcut) -> it sends or submits (bug 106)
         self._presses: dict = {}  # a button on a page (unplaced.page_key) -> it may send (bug 122)
+        self._kind_ask: Optional[tuple] = None  # (the request, the quick check on what it commits to) (bug 123)
         self._own_key = False  # the last line refused was a shortcut only the user presses
         self.tasks = tasks_mod.TaskList(goal=goal)
         self._clock = clock
@@ -1226,6 +1228,8 @@ class Engine:
         finally:
             if self._do_it is not None:
                 self._do_it.cancel()  # not needed any more (nothing happens to one that has answered)
+            if self._kind_ask is not None:
+                self._kind_ask[1].cancel()
         if res.outcome == DONE and self._play_before is not None:
             await self._started_from_the_start()
         self.trace.event("end", outcome=res.outcome, looks=self.looks, acted=self.acted,
@@ -2220,6 +2224,7 @@ class Engine:
         n_lines = 0
         held: Optional[str] = None  # a say line waiting for the next one (_line_held)
         bad, self._ran, self._prose, self._unread = self._bad, False, False, ""
+        self._ask_kind()  # beside the plan, so no step waits for it
         agen = self.planner.stream(req)
         try:
             while True:
@@ -2533,6 +2538,13 @@ class Engine:
         else:
             self.safety.look_is_old = self._stale
             verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.request, use_model=use_model)
+            kind = await self._learn_kind(cmd, ctl) if verdict.action == ALLOW and use_model else ""
+            if kind is None and not asked_send.sends_unseen(cmd, self._wrote, self._obs.where or ""):  # that box is
+                # judged below by where the keyboard is, and any doubt there asks
+                verdict = Verdict(CONFIRM, KIND_UNKNOWN, f"{describe(cmd, ctl)} in {app_of(self._obs)}? It may send, "
+                                                         "submit or order something.")
+            elif kind and kind != "none":  # judged again, as a task whose own words say it
+                verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.request, use_model=use_model)
         if verdict.action == ALLOW and asked_send.sends_unseen(cmd, self._wrote, self._obs.where or "") \
                 and not await self._keeps_to_itself(cmd, use_model):
             verdict = Verdict(CONFIRM, "sends_own_words", asked_send.card(asked_send.Message(self._wrote.text, "")))
@@ -2572,6 +2584,43 @@ class Engine:
                 return True
             self._shortcuts[known] = out
         return self._shortcuts[known]
+
+    def _ask_kind(self) -> Optional[asyncio.Task]:
+        """Bug 123: the quick check on what the request sends, submits, orders or pays, when its words don't say so in
+        any language our rules read. Asked once for a request, in a mode that acts."""
+        request = self.request
+        if self.quick is None or not modes.acts(self.mode) or self.safety.knows_kind(request):
+            return None
+        if self._kind_ask is None or self._kind_ask[0] != request:
+            text = f"REQUEST: {self.goal[:400]}"
+            if request != self.goal:
+                text += f"\nEARLIER: {self.earlier[:400]}"
+
+            async def ask() -> Optional[str]:
+                ans = await quick_mod.ask(self.quick, quick_mod.KIND, text)
+                self.trace.event("quick", question="kind", answer=ans.value, by=ans.source, ms=ans.ms)
+                return ans.value if ans.source == "model" else None
+            self._kind_ask = (request, asyncio.ensure_future(ask()))
+        return self._kind_ask[1]
+
+    async def _learn_kind(self, cmd: Command, ctl: Optional[Control]) -> Optional[str]:
+        """Before a step that asks only in a task that commits to something: the check's answer is waited for, and asked
+        for once more when there was none. "" when there is nothing to learn here. None: no answer twice, so this one
+        step asks the user; the next one tries again."""
+        searched = self._typed is not None and self._typed.search
+        if self._ask_kind() is None or not (
+                self.safety.kind_matters(cmd, ctl, self._obs, self.request, searched=searched)
+                or self._stale and cmd.key == "Space"):  # what has the keyboard isn't known yet
+            return ""
+        for _ in range(2):
+            asked = self._ask_kind()
+            kind = await asked
+            if kind is not None:
+                self.safety.request_is(self.request, kind)
+                return kind
+            if self._kind_ask is not None and self._kind_ask[1] is asked:
+                self._kind_ask = None
+        return None
 
     async def _may_send_unnamed(self, cmd: Command) -> str:
         """Bug 122: the card for a press that may be the send in words Oculiz's rules can't place, or "". The quick
@@ -3334,7 +3383,7 @@ class Engine:
         if asked_send.pastes(cmd) and res.ok and modes.acts(self.mode):
             await self._paste_landed()
         self._note_step(cmd, ctl)
-        if confirmed and res.ok and verdict.rule == unplaced_mod.RULE:
+        if confirmed and res.ok and verdict.rule in (unplaced_mod.RULE, KIND_UNKNOWN):
             self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # the same name on the next step is another press
         if confirmed and res.ok and not unsent and self.safety.commit_of(cmd, ctl, self._obs, self.request):
             self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # one yes, one press of a commit
@@ -3569,10 +3618,12 @@ class Engine:
         never a word table. Only its clear no ends the task; with no answer the planner looks again, as before."""
         from .. import commits
         from ..autopilot.decide import FENCE
-        from ..autopilot.scope import build
 
         # a request that sends, orders or pays is never finished by looking at something (the chat may well be open)
-        if self.quick is None or commits.task_kinds(build(self.request)):
+        if self.quick is None or commits.task_kinds(self.safety.scope(self.request)):
+            return False
+        asked = self._ask_kind()
+        if asked is not None and await asked not in (None, "none"):  # said in words our rules don't read (bug 123)
             return False
         obs = await self._settled()
         if obs is None:
