@@ -41,7 +41,7 @@ def key_focus(name: str = "", role: str = "", *, address: bool = False, known: b
     `screen`: an Observation."""
     from .. import commits, losses
 
-    loss, sure = losses.judge(name, role, losses.screen_of(screen)) if role and screen is not None else ("", False)
+    loss, sure = losses.weigh(name, role, losses.screen_of(screen)) if role and screen is not None else ("", False)
     return {"loss": loss if sure else "", "name": " ".join(str(name or "").split()), "role": str(role or "").lower(), "address": bool(address),
             "known": known, "live": commits.live_session(screen), "session": commits.session_of(screen), "ai": commits.ai_screen(screen),
             "email": commits.writes_email(screen)}
@@ -117,7 +117,7 @@ class Gate:
             # bug 68: what Accessibility says is at the point, which the look may not have listed
             from .. import losses
 
-            loss, sure = losses.judge(str((at_point or {}).get("name") or ""), str((at_point or {}).get("kind") or ""),
+            loss, sure = losses.weigh(str((at_point or {}).get("name") or ""), str((at_point or {}).get("kind") or ""),
                                       screen.get("look") or losses.Screen())
             screen = {**screen, "loss": loss if sure else ""}
         done: list[ActResult] = []

@@ -206,7 +206,7 @@ def _loss_on(turn, rec, action: Action, app: str) -> dict | None:
     screen = losses.screen_of(look) if ctls else losses.screen_from(_screen_texts(turn), where=app)
     name, role = action.label or str((action.control or {}).get("name") or ""), str(
         (action.control or {}).get("role") or (action.control or {}).get("kind") or "")
-    kind, sure = losses.judge(name, role, screen)
+    kind, sure = losses.weigh(name, role, screen)
     yes = getattr(rec, "loss_yes", None)
     action.loss = (kind, screen)
     if not kind or yes is not None and yes.kind == kind and losses.same_thing(yes, name, screen):

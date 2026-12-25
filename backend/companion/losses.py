@@ -6,7 +6,7 @@ commits.py judges a press by the button's own words. These need the screen too: 
 "Delete this chat?", and "Delete" loses nothing where the screen says it goes to a bin. So this is the same question,
 asked of a button on a screen:
 
-    judge(...)      -> (kind, sure). DELETE or CANCEL, and whether the rules are certain. Not sure: the quick check says
+    weigh(...)      -> (kind, sure). DELETE or CANCEL, and whether the rules are certain. Not sure: the quick check says
                        (engine/unplaced.py), and no answer asks. ("", False): neither.
     sends_form(...) -> the button may send a filled-in form, whatever it is called. Always the quick check's to say.
     same_thing(...) -> does the user's yes to the button cover the dialog it opened? None: can't tell.
@@ -71,8 +71,14 @@ _LONGEST = 220  # a dialog's sentence, not a page of text
 _YES = re.compile(r"^\W*(?:yes\b.*|ok|okay|confirm\b.*|continue|proceed|done|i\s+(?:agree|understand)|haa?n\b.*|हाँ.*|हां.*|"
                   r"ji\s+haa?n)\W*$", re.I)
 _KEEPS = re.compile(r"^\W*(?:keep|save|undo|restore|no|not\s+now|don['\u2019]?t(?!\s+save)|back|go\s+back|close|never\s*mind|"
-                    r"nahi\w*|नहीं|रद्द\s+करें)\b", re.I)
-_BARE_CANCEL = re.compile(r"^\W*cancel\W*$", re.I)
+                    r"nahi\w*|नहीं)\b", re.I)
+# Hindi and Hinglish put the verb last: "Cancel karo", "रद्द करें" say Cancel and nothing about what. The verb's own
+# forms only: "Cancel Karachi trip" names something.
+_DO_IT = (r"(?:kar(?:o|do|de|dein|den|ein|en|iye|iyega|na|dijiye)?|kijiye|kijiyega|करो|करें|करे|करिए|करिये|करना|कर|कीजिए|कीजिये)"
+          r"(?:\s+(?:do|de|dein|den|dijiye|dijiyega|दो|दे|दें|दीजिए|दीजिये))?")
+_BARE_CANCEL = re.compile(rf"^\W*(?:cancel|कैंसल|कैंसिल|रद्द)(?:\s+{_DO_IT})?\W*$", re.I)
+# Cancelling what the user is in the middle of closes it, as a bare Cancel does: nothing that was there is lost.
+_UNDER_WAY = re.compile(r"^\W*cancel\s+(?:the\s+|this\s+|my\s+)?(?:changes|edit(?:ing|s)?|reply(?:ing)?|uploads?|downloads?)\W*$", re.I)
 
 _PRESSED = frozenset({"button", "submit", "default", "destructive", "splitbutton", "menuitem", "link", "hyperlink", "control",
                       ""})
@@ -149,13 +155,13 @@ def _edits(name: str, screen: Screen) -> bool:
         and not re.search(r"\b(?:file|document|account|forever|permanent\w*|discard|save|saving)\b", name, re.I)
 
 
-def judge(name: str, role: str = "", screen: Screen = Screen()) -> tuple:
+def weigh(name: str, role: str = "", screen: Screen = Screen()) -> tuple:
     """(kind, sure) for pressing this. The strictest of the ways its name can be read."""
     if (role or "").lower().strip() not in _PRESSED:
         return "", False
     got: list = []
     link = (role or "").lower().strip() in ("link", "hyperlink")
-    either(lambda n: got.append(_judge(_line(n), screen, link)) or "", name)
+    either(lambda n: got.append(_weigh(_line(n), screen, link)) or "", name)
     return max(got, key=lambda g: (bool(g[0]), g[1]), default=("", False))
 
 
@@ -164,7 +170,7 @@ def _path_of(where: str) -> str:
     return where.split("?")[0].split("#")[0] if "://" in where else ""
 
 
-def _judge(n: str, screen: Screen, link: bool = False) -> tuple:
+def _weigh(n: str, screen: Screen, link: bool = False) -> tuple:
     if _TO_A_BIN.search(n) and not _FOR_GOOD.search(n):
         return "", False  # the button itself says it: "Move to Bin"
     asked = _asks_about(screen)
@@ -179,7 +185,7 @@ def _judge(n: str, screen: Screen, link: bool = False) -> tuple:
             _YES.match(b) for b in screen.buttons) else ("", False)
     if asked and not _KEEPS.match(n) and (not link or _YES.match(n)):
         return asked, bool(_YES.match(n)) and not (asked == DELETE and _may_come_back(n, screen))
-    if _MAYBE_CANCELS.match(n) and not _OFF_A_LIST.search(n):
+    if _MAYBE_CANCELS.match(n) and not _OFF_A_LIST.search(n) and not _BARE_CANCEL.match(n) and not _UNDER_WAY.match(n):
         return CANCEL, False
     if _MAYBE_DELETES.match(n) and not _OFF_A_LIST.search(n) and not _edits(n, screen) \
             and not (_BARE_REMOVE.match(n) and _A_CART.search(_path_of(screen.where))):

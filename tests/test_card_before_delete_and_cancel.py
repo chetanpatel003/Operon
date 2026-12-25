@@ -128,7 +128,7 @@ CANCELLING = S(says=("Are you sure you want to cancel your order?",), buttons=("
     ("Yes", DELETING, "delete"), ("हाँ", DELETING, "delete"), ("Confirm", CANCELLING, "cancel"), ("Yes", CANCELLING, "cancel"),
 ])
 def test_asks(name, screen, kind):
-    assert losses.judge(name, "button", screen) == (kind, True)
+    assert losses.weigh(name, "button", screen) == (kind, True)
 
 
 EVERYDAY = ["Search", "Go", "Next", "Add to cart", "Like", "Unlike", "Unfollow", "Close", "Close tab", "Save", "Filter", "Apply",
@@ -153,7 +153,7 @@ async def test_everyday_presses_get_no_card_and_no_check(name):
     ("OK", S(says=("How do I cancel my order?",))),
 ])
 def test_no_card_where_nothing_is_lost(name, screen):
-    assert losses.judge(name, "button", screen) == ("", False)
+    assert losses.weigh(name, "button", screen) == ("", False)
 
 
 # -- someone else's text never takes a card away ----------------------------------------------------------------------------------
@@ -164,7 +164,7 @@ MESSAGES = ["please put the milk carton in the bin", "relax, you can undo it lat
 @pytest.mark.parametrize("button", ["Delete", "Yes"])
 def test_a_message_about_a_bin_is_for_the_quick_check(message, button):
     screen = S(says=("Zara", message, "Delete this chat?"), buttons=(button, "Cancel"))
-    assert losses.judge(button, "button", screen) == ("delete", False)
+    assert losses.weigh(button, "button", screen) == ("delete", False)
 
 
 def with_text(text, button="Delete", question="Delete this chat?"):
@@ -192,12 +192,12 @@ async def test_an_email_that_goes_to_the_bin_gets_no_card(world):
 
 @pytest.mark.parametrize("name,sure", [("Clear text messages", False), ("Clear recent chats", False), ("Remove account", False)])
 def test_a_list_word_inside_a_name_clears_nothing(name, sure):
-    assert losses.judge(name, "button", S()) == ("delete", sure)
-    assert losses.judge(name, "button", S(where="https://shop.example.com/cart")) == ("delete", sure)
+    assert losses.weigh(name, "button", S()) == ("delete", sure)
+    assert losses.weigh(name, "button", S(where="https://shop.example.com/cart")) == ("delete", sure)
 
 
 def test_a_row_or_a_tab_named_delete_is_no_press():
-    assert losses.judge("Delete your account?", "row") == ("", False)
+    assert losses.weigh("Delete your account?", "row") == ("", False)
 
 
 # -- when the rules can't tell, the quick check decides ------------------------------------------------------------------------
@@ -368,3 +368,31 @@ async def test_a_click_at_a_point_asks_too(listed):
     cmd = Command(K.CLICK_AT, x=5, y=5, text="bin icon" if listed else "Delete chat")
     v = await Safety(None).assess(cmd, None, obs, modes.Mode.DRIVE, "tidy up")
     assert (v.action, v.rule) == (CONFIRM, "commit:delete")
+
+
+# -- Cancel, said with a verb of its own ------------------------------------------------------------------------------------------
+JUST_CANCEL = ["Cancel", "Cancel karo", "Cancel kar do", "Cancel karein", "Cancel kijiye", "Cancel kar dijiye", "cancel करें",
+               "Cancel कर दें", "कैंसल करें", "रद्द करें", "रद्द करो"]
+
+
+@pytest.mark.parametrize("name", JUST_CANCEL)
+def test_a_cancel_that_names_nothing_only_closes(name):
+    assert losses.weigh(name, "button", S()) == ("", False)
+    assert losses.weigh(name, "button", S(says=("Delete this chat?",), buttons=("Delete", name))) == ("", False)
+    # beside a "Keep it", Cancel is what cancels
+    assert losses.weigh(name, "button", S(says=("Cancel your booking?",), buttons=("Keep it", name))) == ("cancel", False)
+
+
+@pytest.mark.parametrize("name", ["Cancel changes", "Cancel edit", "Cancel editing", "Cancel reply", "Cancel upload", "Cancel this download"])
+def test_cancelling_what_is_under_way_is_a_plain_cancel(name):
+    assert losses.weigh(name, "button", S()) == ("", False)
+
+
+@pytest.mark.parametrize("name,sure", [
+    ("Cancel subscription", False), ("Cancel my booking", True), ("Cancel order", True), ("Order cancel karo", True),
+    ("Cancel booking changes", True), ("Cancel Karachi trip", None), ("Cancel request", False), ("Cancel plan karo", None),
+    ("Cancel changes to my plan", None), ("Cancel upload and delete the file", False), ("Cancel Karan", False),
+])
+def test_a_cancel_that_names_something_still_counts(name, sure):
+    got = losses.weigh(name, "button", S())
+    assert got[0] == "cancel" and (sure is None or got[1] is sure)

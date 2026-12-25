@@ -471,10 +471,11 @@ def _control_at(obs: Observation, x, y) -> Optional[Control]:
 
 
 def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Optional[Tier] = None,
-          visited: frozenset = frozenset()) -> Verdict:
+          visited: frozenset = frozenset(), in_box: Optional[bool] = None) -> Verdict:
     """The Verdict for one command (_check), then the user's rule of 23 Dec: a step asks (Tier.ASK) only when it submits,
     sends, orders or pays (commits.py). Any other ASK runs as a change. NEVER (a password box, a card number, a fact
-    nobody gave, a limit) is unchanged: refusals aren't cards."""
+    nobody gave, a limit) is unchanged: refusals aren't cards. `in_box`: a Delete key's keyboard is in a text box, when
+    that was read just now; None: the look says."""
     from .. import commits, losses
 
     v = _check(command, obs, scope, min_tier=min_tier, visited=visited)
@@ -496,7 +497,7 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
             named = (c.name if c is not None else "") or command.text or ""
         return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, commits.card_line(kind, named, _where(obs), commits.session_of(obs)),
                        v.source)
-    if command.kind == CommandKind.KEY and losses.key_deletes(command.key or "", obs)[0]:
+    if command.kind == CommandKind.KEY and losses.key_deletes(command.key or "", obs, in_box)[0]:
         card = losses.card(losses.DELETE, command.key, _where(obs), sure=False)
         return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, card, v.source)
     if command.kind == CommandKind.KEY and unfamiliar(command.key or ""):
@@ -543,9 +544,9 @@ def loss_of(command: Command, obs: Optional[Observation], *, unsure: bool = Fals
     if p is None:
         return ""
     screen = losses.screen_of(obs)
-    got = [losses.judge(p.name, p.role, screen)]
+    got = [losses.weigh(p.name, p.role, screen)]
     if command.kind == CommandKind.CLICK_AT and command.text and (p.role or "").lower() not in _NOT_PRESSED:
-        got.append(losses.judge(command.text, "", screen))
+        got.append(losses.weigh(command.text, "", screen))
     if any(k and s for k, s in got):
         return "" if unsure else next(k for k, s in got if k and s)
     return next((k for k, _s in got if k), "") if unsure else ""
